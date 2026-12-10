@@ -16,6 +16,7 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use tauri::Manager;
 
+use crate::apps::verbs::Holds;
 use crate::apps::view::{app_tile, AppTile, ViewStore};
 use crate::dashboard_stream::frame::{FrameRecord, FrameStore};
 use crate::verbs::mcp_call::{self, HubOp};
@@ -132,4 +133,108 @@ pub async fn app_view<R: tauri::Runtime>(
     })
     .await?;
     Ok(json!({"status": "ok", "rows": count, "cached": cached}))
+}
+
+fn holds<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<Arc<Holds>> {
+    app.try_state::<Arc<Holds>>().map(|s| s.inner().clone())
+}
+
+/// The answer for a refused call: `{status:"error", error, message}`.
+fn refusal(error: &str, message: String) -> Value {
+    json!({"status": "error", "error": error, "message": message})
+}
+
+/// `app.call(verb, args, why?)`: one of the app's declared data verbs, through the hub as
+/// `Caller::AppVerb`, admitted only for the tool the verb names. A `confirm: always` verb has
+/// already passed the person's confirm sheet in the dispatcher; its `hold` runs here, and
+/// `app.cancel` ends it with nothing sent.
+#[tauri::command]
+pub async fn app_call<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    verb: String,
+    args: Option<Value>,
+    why: Option<String>,
+    frame_id: Option<String>,
+) -> Result<Value, String> {
+    let (frame, tile) = match tile_frame(&app, frame_id.as_deref(), "app.call") {
+        Ok(found) => found,
+        Err(refusal) => return Ok(refusal),
+    };
+    let decl = match crate::apps::verbs::declared(&tile.manifest, &verb) {
+        Ok(decl) => decl.clone(),
+        Err(message) => return Ok(refusal("unknown-verb", message)),
+    };
+    let (tool, tool_args) =
+        match crate::apps::verbs::tool_call(&verb, &decl, args.as_ref().unwrap_or(&Value::Null)) {
+            Ok(call) => call,
+            Err(message) => return Ok(refusal("invalid-args", message)),
+        };
+    let names = tool_args.clone();
+    let event = |phase: &str| {
+        crate::apps::verbs::verb_event(
+            &tile.app,
+            &verb,
+            &names,
+            why.as_deref(),
+            phase,
+            crate::records::notes::now_millis(),
+        )
+    };
+    if let (Some(hold), Some(holds)) = (decl.hold().filter(|_| decl.confirms()), holds(&app)) {
+        crate::apps::actions::emit_action_event(&app, event("held"));
+        let cancelled = holds.start(&frame.frame_id, &verb);
+        tokio::select! {
+            _ = tokio::time::sleep(hold) => holds.finish(&frame.frame_id, &verb),
+            _ = cancelled => {
+                crate::apps::actions::emit_action_event(&app, event("cancelled"));
+                return Ok(json!({"status": "cancelled"}));
+            }
+        }
+    }
+    let server = tile.manifest.server.clone().unwrap_or_default();
+    let caller = crate::mcp::hub::Caller::AppVerb {
+        app: tile.app.clone(),
+        verb: verb.clone(),
+        server: server.clone(),
+        tool: tool.clone(),
+    };
+    let call_args = Value::Object(tool_args);
+    let result = match super::mcp_call::frame_hub(&app, &frame).await {
+        Ok(hub) => {
+            mcp_call::hub_op(
+                &hub,
+                &caller,
+                &server,
+                HubOp::Call {
+                    tool: &tool,
+                    args: &call_args,
+                },
+            )
+            .await
+        }
+        Err(error) => Err(error),
+    };
+    crate::apps::actions::emit_action_event(
+        &app,
+        event(if result.is_ok() { "sent" } else { "failed" }),
+    );
+    Ok(match result {
+        Ok(answer) => json!({"status": "ok", "result": answer}),
+        Err(error) => error.to_value(),
+    })
+}
+
+/// `app.cancel(verb)`: ends this tile's held call of `verb`, which then answers `cancelled`.
+#[tauri::command]
+pub async fn app_cancel<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    verb: String,
+    frame_id: Option<String>,
+) -> Result<Value, String> {
+    let (frame, _) = match tile_frame(&app, frame_id.as_deref(), "app.cancel") {
+        Ok(found) => found,
+        Err(refusal) => return Ok(refusal),
+    };
+    let cancelled = holds(&app).is_some_and(|h| h.cancel(&frame.frame_id, &verb));
+    Ok(json!({"status": "ok", "cancelled": cancelled}))
 }

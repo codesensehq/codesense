@@ -11,6 +11,8 @@ import {
   agentReadSessions,
   fileSurfaceCall,
   fileSurfacePrepareView,
+  appCall,
+  appCancel,
   appRead,
   appView,
   mcpCall,
@@ -1410,6 +1412,28 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
     return appRead(tool, a.args ?? {}, ctx?.frame?.frameId);
   },
   // [app.view] What an app tile shows now, kept for tile_read; the host checks the rows.
+  // [app.call] One data verb the app's manifest declares, run on its tool. A confirm: always
+  // verb has passed the person's confirm sheet in admission; its hold runs in the host.
+  "app.call": async (args, ctx) => {
+    const a = argObject(args, "app.call");
+    if (Object.keys(a).some((key) => !["verb", "args", "why"].includes(key)))
+      throw new Error("app.call: unknown field");
+    const verb = requiredId(a, ["verb"], "app.call: verb is required");
+    if (
+      a.args !== undefined &&
+      (a.args === null || typeof a.args !== "object" || Array.isArray(a.args))
+    )
+      throw new Error("app.call: args must be an object");
+    if (a.why !== undefined && typeof a.why !== "string")
+      throw new Error("app.call: why must be a string");
+    return appCall(verb, a.args ?? {}, a.why as string | undefined, ctx?.frame?.frameId);
+  },
+  // [app.cancel] Ends this tile's held call of a verb.
+  "app.cancel": async (args, ctx) => {
+    const a = argObject(args, "app.cancel");
+    if (Object.keys(a).some((key) => key !== "verb")) throw new Error("app.cancel: unknown field");
+    return appCancel(requiredId(a, ["verb"], "app.cancel: verb is required"), ctx?.frame?.frameId);
+  },
   "app.view": async (args, ctx) => {
     const a = argObject(args, "app.view");
     if (

@@ -76,7 +76,7 @@ pub fn resolve_app_action(
 }
 
 /// Whether `value` fits an argument declared as `decl`. A missing argument always fits.
-fn fits(decl: &FieldDecl, value: &Value) -> bool {
+pub(crate) fn fits(decl: &FieldDecl, value: &Value) -> bool {
     let allowed = match decl {
         FieldDecl::Full { allowed_values, .. } => allowed_values.as_slice(),
         FieldDecl::Type(_) => &[],

@@ -31,6 +31,26 @@ export const VERB_REGISTRY = [
     "presentationOnlyReason": "Host presentation or dashboard-local operation"
   },
   {
+    "name": "app.call",
+    "class": "send",
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "action": false,
+    "mcpTwin": "app_call",
+    "presentationOnlyReason": null
+  },
+  {
+    "name": "app.cancel",
+    "class": "read",
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "action": false,
+    "mcpTwin": null,
+    "presentationOnlyReason": "ends a held call of the page's own app.call; an agent has no held call"
+  },
+  {
     "name": "app.read",
     "class": "read",
     "grant": "apps:tile",

@@ -254,7 +254,7 @@ fn capability_for_verb(name: &str) -> &'static str {
         "getDependencyStatus" | "machines" | "setupState" => "machines:read",
         "setModelRate" => "accounts:manage",
         "mcp.tools" | "mcp.call" => super::capabilities::MCP_CALL_GRANT,
-        "app.read" | "app.view" => "apps:tile",
+        "app.read" | "app.view" | "app.call" | "app.cancel" => "apps:tile",
         _ => panic!("no capability for verb {name}"),
     }
 }
@@ -456,6 +456,32 @@ fn register_resources(registry: &mut Registry) {
             ),
         );
     }
+    // An app tile's data verbs: one declared verb, run through the hub for its one tool. The
+    // manifest, not the policy, decides whether the person confirms (`dispatch_frame`).
+    registry.register(
+        "app",
+        spec(
+            "app.call",
+            Class::Send,
+            false,
+            Some("app_call"),
+            None,
+            false,
+            false,
+        ),
+    );
+    registry.register(
+        "app",
+        spec(
+            "app.cancel",
+            Class::Read,
+            false,
+            None,
+            Some("ends a held call of the page's own app.call; an agent has no held call"),
+            false,
+            false,
+        ),
+    );
     for name in ["showMenu", "showPopover", "focusOut", "focusTerminal"] {
         registry.register_existing(
             "records",

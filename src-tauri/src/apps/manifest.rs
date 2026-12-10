@@ -114,7 +114,7 @@ pub(crate) struct ActionDecl {
     pub(crate) description: Option<String>,
 }
 
-/// A data verb as declared. Only what `app_describe` reports is read here.
+/// A data verb as declared: `app.call` runs it (`super::verbs`), `app_describe` lists it.
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct VerbDecl {
     #[serde(default)]
@@ -124,6 +124,87 @@ pub(crate) struct VerbDecl {
     pub(crate) confirm: Option<String>,
     #[serde(default)]
     pub(crate) description: Option<String>,
+    /// The write tool on the app's own `server` this verb calls.
+    #[serde(default)]
+    pub(crate) tool: Option<String>,
+    /// The tool's arguments: `"$args.<name>"` or a constant. Without it, the verb's arguments
+    /// pass through as the tool's.
+    #[serde(default)]
+    pub(crate) map: Option<BTreeMap<String, serde_json::Value>>,
+    /// How long a confirmed `confirm: always` verb waits, with Cancel, before it runs.
+    #[serde(default)]
+    pub(crate) hold: Option<String>,
+}
+
+/// The rules for one data verb, each finding at `verbs.<name>…`.
+fn verb_findings(app: &str, name: &str, verb: &VerbDecl) -> Vec<Finding> {
+    let at = format!("verbs.{name}");
+    let mut out = vec![];
+    if !name.starts_with(&format!("{app}.")) {
+        out.push(finding(
+            &at,
+            format!("verb names start with the app id: {app}.…"),
+        ));
+    }
+    if !matches!(verb.confirm.as_deref(), None | Some("always" | "never")) {
+        out.push(finding(format!("{at}.confirm"), "use always or never"));
+    }
+    if verb.tool.as_deref().is_some_and(|t| t.trim().is_empty()) {
+        out.push(finding(
+            format!("{at}.tool"),
+            "name a tool on the app's server",
+        ));
+    }
+    if let Some(hold) = &verb.hold {
+        match parse_interval(hold) {
+            Some(_) if !verb.confirms() => out.push(finding(
+                format!("{at}.hold"),
+                "only a confirm: always verb holds",
+            )),
+            Some(d) if d.is_zero() || d > MAX_HOLD => {
+                out.push(finding(format!("{at}.hold"), "hold between 1s and 60s"))
+            }
+            Some(_) => {}
+            None => out.push(finding(
+                format!("{at}.hold"),
+                "write a number and s, like 10s",
+            )),
+        }
+    }
+    for (arg, def) in &verb.args {
+        if field_type(FieldDecl::kind(def)).is_none() {
+            out.push(finding(
+                format!("{at}.args.{arg}"),
+                "use text, number, boolean, yes-no, choice, date or list",
+            ));
+        }
+    }
+    for (key, value) in verb.map.iter().flatten() {
+        if let Some(arg) = value.as_str().and_then(|v| v.strip_prefix("$args.")) {
+            if !verb.args.contains_key(arg) {
+                out.push(finding(
+                    format!("{at}.map.{key}"),
+                    format!("{arg} is not one of the verb's args"),
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// The longest `hold` a verb may ask for.
+pub(crate) const MAX_HOLD: Duration = Duration::from_secs(60);
+
+impl VerbDecl {
+    /// Whether the person confirms each call.
+    pub(crate) fn confirms(&self) -> bool {
+        self.confirm.as_deref() == Some("always")
+    }
+
+    /// The hold after confirm, when the verb declares one.
+    pub(crate) fn hold(&self) -> Option<Duration> {
+        self.hold.as_deref().and_then(parse_interval)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -404,6 +485,9 @@ impl Manifest {
                     ));
                 }
             }
+        }
+        for (name, verb) in &self.verbs {
+            out.extend(verb_findings(&self.app, name, verb));
         }
         out
     }

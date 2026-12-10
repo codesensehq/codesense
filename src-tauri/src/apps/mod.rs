@@ -20,6 +20,9 @@ mod runner_tests;
 #[cfg(test)]
 mod tests;
 pub(crate) mod upstream;
+pub(crate) mod verbs;
+#[cfg(test)]
+mod verbs_tests;
 pub(crate) mod view;
 #[cfg(test)]
 mod view_tests;
@@ -150,7 +153,7 @@ pub(crate) fn app_collections(
 use crate::records::binding::Binding;
 
 /// Every package `binding` can see: Private first, then the team's.
-fn packages(binding: &Binding) -> Vec<(Scope, Package)> {
+pub(crate) fn packages(binding: &Binding) -> Vec<(Scope, Package)> {
     let roots = std::iter::once((binding.private_root.as_path(), Scope::Private)).chain(
         binding
             .team_root

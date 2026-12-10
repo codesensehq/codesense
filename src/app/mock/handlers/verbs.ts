@@ -19,6 +19,8 @@ export const verbHandlers: HandlerRegistry = {
   mcp_tools: () => unknownServer,
   // Mock mode has no app packages: an app tile's read reaches no server, and a view is kept.
   app_read: () => unknownServer,
+  app_call: () => unknownServer,
+  app_cancel: () => ({ status: "ok", cancelled: false }),
   app_view: ({ view }) => ({
     status: "ok",
     rows: Array.isArray((view as { rows?: unknown[] } | undefined)?.rows)

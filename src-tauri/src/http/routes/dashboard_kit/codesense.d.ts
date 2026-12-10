@@ -384,6 +384,14 @@ declare namespace CodesenseSdk {
          */
         state?: Record<string, unknown>;
       }): ReturnType<VerbMethods["app.view"]>;
+      /** Runs one data verb the app's manifest declares; a confirm: always verb asks the person first. */
+      call(
+        verb: string,
+        args?: Record<string, unknown>,
+        why?: string,
+      ): ReturnType<VerbMethods["app.call"]>;
+      /** Ends this tile's held call of `verb`. */
+      cancel(verb: string): ReturnType<VerbMethods["app.cancel"]>;
       /**
        * Handles a view action an agent asks for with `tile_act`. The engine has already checked
        * that the manifest declares `name` for this tile and that `args` fit its types. Resolve
@@ -1410,6 +1418,35 @@ declare namespace CodesenseSdk {
     agents(args?: Record<string, unknown>): Promise<Array<Record<string, unknown>>>;
     /** read · context:read */
     analyze(args?: Record<string, unknown>): Promise<unknown>;
+    /** send · apps:tile · MCP twin app_call */
+    "app.call"(args: {
+      args?: Record<string, unknown>;
+      verb: string;
+      why?: string;
+      [key: string]: unknown;
+    }): Promise<{
+      result: Record<string, unknown>;
+      status: "ok";
+      [key: string]: unknown;
+    } | {
+      status: "cancelled";
+      [key: string]: unknown;
+    } | {
+      error: "not-granted" | "unknown-verb" | "invalid-args" | "unknown-server" | "needs-login" | "tool-refused" | "upstream" | "timeout";
+      message: string;
+      server?: string;
+      status: "error";
+      [key: string]: unknown;
+    }>;
+    /** read · apps:tile */
+    "app.cancel"(args: {
+      verb: string;
+      [key: string]: unknown;
+    }): Promise<{
+      cancelled: boolean;
+      status: "ok";
+      [key: string]: unknown;
+    }>;
     /** read · apps:tile · MCP twin tile_read */
     "app.read"(args: {
       args?: Record<string, unknown>;

@@ -510,8 +510,23 @@ impl CodesenseHandler {
     async fn records_reply(
         &self,
         operation: &'static str,
-        mut params: super::records_tools::RecordsParams,
+        params: super::records_tools::RecordsParams,
     ) -> Result<CallToolResult, ErrorData> {
+        match self.records_value(operation, params).await? {
+            Ok(value) => envelope_json(&super::tool_envelope::ToolEnvelope::Ok(value)),
+            Err(message) => {
+                envelope_json(&super::tool_envelope::ToolEnvelope::<()>::Validation { message })
+            }
+        }
+    }
+
+    /// A records or app operation's value in the caller's org and team, or the validation
+    /// message to answer with.
+    async fn records_value(
+        &self,
+        operation: &'static str,
+        mut params: super::records_tools::RecordsParams,
+    ) -> Result<Result<serde_json::Value, String>, ErrorData> {
         let scope = self.caller_scope().await;
         params.session_id = Some(self.own_session(params.session_id.as_deref())?);
         let (home, user_id) = if let Some(authority) = &self.remote_authority {
@@ -543,15 +558,13 @@ impl CodesenseHandler {
                 })
         };
         if context.is_none() && params.session_id.is_some() && params.org.is_none() {
-            return envelope_json(&super::tool_envelope::ToolEnvelope::<()>::Validation {
-                message: "the session has no org context: pass org and team explicitly".into(),
-            });
+            return Ok(Err(
+                "the session has no org context: pass org and team explicitly".into(),
+            ));
         }
         super::records_tools::bind_defaults(&mut params, context.as_ref());
         let Some(org) = params.org.clone() else {
-            return envelope_json(&super::tool_envelope::ToolEnvelope::<()>::Validation {
-                message: "no org context: pass org and team explicitly".into(),
-            });
+            return Ok(Err("no org context: pass org and team explicitly".into()));
         };
         let actor = self.notes_actor(params.session_id.as_deref()).await?;
         let team = params.team.clone();
@@ -576,6 +589,24 @@ impl CodesenseHandler {
                             &home,
                             user_id,
                         )
+                    } else if operation == "appCall" {
+                        // The plan only: the hub call is async and runs in `app_call`.
+                        crate::apps::verbs::agent_call(
+                            &binding,
+                            params.id.as_deref().unwrap_or_default(),
+                            params.query.as_deref().unwrap_or_default(),
+                            &params
+                                .fields
+                                .clone()
+                                .map(|f| serde_json::Value::Object(f.into_iter().collect()))
+                                .unwrap_or(serde_json::Value::Null),
+                        )
+                        .map(|call| {
+                            serde_json::json!({
+                                "app": call.app, "verb": call.verb, "server": call.server,
+                                "tool": call.tool, "args": call.args,
+                            })
+                        })
                     } else {
                         super::records_tools::run(&binding, operation, &params, &actor, index)
                     }
@@ -584,12 +615,7 @@ impl CodesenseHandler {
         })
         .await
         .map_err(|e| ErrorData::internal_error(e, None))?;
-        match result {
-            Ok(value) => envelope_json(&super::tool_envelope::ToolEnvelope::Ok(value)),
-            Err(message) => {
-                envelope_json(&super::tool_envelope::ToolEnvelope::<()>::Validation { message })
-            }
-        }
+        Ok(result)
     }
 
     /// Which org's notes a notes tool works on, and where they live: the org the
@@ -4103,6 +4129,86 @@ impl CodesenseHandler {
         Parameters(params): Parameters<super::records_tools::AppParams>,
     ) -> Result<CallToolResult, ErrorData> {
         self.records_reply("appValidate", params.records()).await
+    }
+
+    #[tool(
+        description = "App packages: run one data verb an app's manifest declares (`verbs:` in `content/apps/<app>/app.yaml`; app_describe lists them with their args). It calls the verb's one tool on the app's own MCP server with your `args`, mapped as the manifest says; nothing else on that server is reachable this way. Returns `{status:\"ok\", result:{app, verb, result}}` with the tool's answer as `result`, or `{status:\"validation\", message}` for an unknown app or verb, args that do not fit (an undeclared one, a wrong type, a missing required one) or a hub refusal (needs-login, tool-refused, upstream, timeout). A verb declared `confirm: always` is not run for an agent: the message starts `confirm-required`. Pass `why`, one short line, so the person can see why you called it. Org and team default to the session context."
+    )]
+    async fn app_call(
+        &self,
+        Parameters(params): Parameters<super::records_tools::AppCallParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let why = params.why.clone();
+        let plan = self
+            .records_value(
+                "appCall",
+                super::records_tools::RecordsParams {
+                    id: Some(params.app),
+                    query: Some(params.verb),
+                    fields: params
+                        .args
+                        .and_then(|a| a.as_object().cloned())
+                        .map(|m| m.into_iter().collect()),
+                    org: params.org,
+                    team: params.team,
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let plan = match plan {
+            Ok(plan) => plan,
+            Err(message) => {
+                return envelope_json(&super::tool_envelope::ToolEnvelope::<()>::Validation {
+                    message,
+                })
+            }
+        };
+        let text = |key: &str| plan[key].as_str().unwrap_or_default().to_string();
+        let (app, verb, server, tool) = (text("app"), text("verb"), text("server"), text("tool"));
+        let ctx = derive_active_context(&self.app_handle).await?;
+        let hub = super::hub::tools::active_hub(ctx)
+            .await
+            .map_err(|e| ErrorData::invalid_params(e, None))?;
+        let caller = super::hub::Caller::AppVerb {
+            app: app.clone(),
+            verb: verb.clone(),
+            server: server.clone(),
+            tool: tool.clone(),
+        };
+        let args = plan["args"].clone();
+        let names = args.as_object().cloned().unwrap_or_default();
+        let result = crate::verbs::mcp_call::hub_op(
+            &hub,
+            &caller,
+            &server,
+            crate::verbs::mcp_call::HubOp::Call {
+                tool: &tool,
+                args: &args,
+            },
+        )
+        .await;
+        crate::apps::actions::emit_action_event(
+            &self.app_handle,
+            crate::apps::verbs::verb_event(
+                &app,
+                &verb,
+                &names,
+                why.as_deref(),
+                if result.is_ok() { "sent" } else { "failed" },
+                crate::records::notes::now_millis(),
+            ),
+        );
+        match result {
+            Ok(answer) => envelope_json(&super::tool_envelope::ToolEnvelope::Ok(
+                serde_json::json!({ "app": app, "verb": verb, "result": answer }),
+            )),
+            Err(error) => envelope_json(&super::tool_envelope::ToolEnvelope::<()>::Validation {
+                message: error.to_value()["message"]
+                    .as_str()
+                    .unwrap_or("the call failed")
+                    .to_string(),
+            }),
+        }
     }
 
     #[tool(
@@ -19463,6 +19569,7 @@ pub(crate) mod tests {
         "tile_list",
         "tile_act",
         "tile_read",
+        "app_call",
         "tile_rename",
         "tile_minimize",
         "tile_restore",
