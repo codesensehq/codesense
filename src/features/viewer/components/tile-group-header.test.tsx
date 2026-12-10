@@ -209,6 +209,19 @@ describe("TileGroupHeader as the group's drag handle", () => {
     expect(onDragPress).toHaveBeenCalledTimes(3);
   });
 
+  it("a press that starts the drag selects no text; a press on a control keeps its default", () => {
+    render(<TileGroupHeader name="Calm Fox" onDragPress={vi.fn()} onClose={vi.fn()} />);
+    const header = screen.getByTestId("tile-group-header");
+    expect(header.className).toContain("select-none");
+    // fireEvent returns false when the handler called preventDefault.
+    expect(fireEvent.pointerDown(screen.getByTestId("tile-group-header-name"), { button: 0 })).toBe(
+      false,
+    );
+    expect(fireEvent.pointerDown(header, { button: 0 })).toBe(false);
+    expect(fireEvent.pointerDown(button("Close tile group"), { button: 0 })).toBe(true);
+    expect(fireEvent.pointerDown(header, { button: 2 })).toBe(true);
+  });
+
   it("a press on a header button or the ⋯ menu does not start it", () => {
     const onDragPress = vi.fn();
     render(

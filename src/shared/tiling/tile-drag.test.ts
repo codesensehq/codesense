@@ -38,6 +38,19 @@ describe("beginTileDrag", () => {
     expect(cb.onCancel).not.toHaveBeenCalled();
   });
 
+  it("clears a running text selection when the drag goes live, not on the press", () => {
+    const text = document.body.appendChild(document.createElement("p"));
+    text.textContent = "A note's text";
+    const selectText = () => window.getSelection()!.selectAllChildren(text);
+    selectText();
+    beginTileDrag({ x: 100, y: 100, pointerId: 1 }, callbacks());
+    window.dispatchEvent(pointer("pointermove", 101, 100));
+    expect(window.getSelection()!.isCollapsed).toBe(false);
+    window.dispatchEvent(pointer("pointermove", 120, 100));
+    expect(window.getSelection()!.rangeCount).toBe(0);
+    text.remove();
+  });
+
   it("a press released before the threshold is a click: nothing starts, drops or cancels", () => {
     const cb = callbacks();
     const drag = beginTileDrag({ x: 100, y: 100, pointerId: 1 }, cb);
