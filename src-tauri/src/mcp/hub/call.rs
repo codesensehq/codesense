@@ -136,7 +136,7 @@ pub(crate) fn text_of(result: &CallToolResult) -> String {
     let mut parts: Vec<&str> = Vec::new();
     for content in &result.content {
         if let rmcp::model::ContentBlock::Text(text) = content {
-            parts.push(String::as_str(&text.text));
+            parts.push(&text.text[..]);
         }
     }
     <[&str]>::join(&parts, "\n")

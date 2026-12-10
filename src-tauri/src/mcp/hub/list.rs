@@ -184,7 +184,7 @@ impl SignIn {
     /// Whether a server's error text asks the person to sign in again.
     pub(crate) fn asked_by(&self, said: &str) -> bool {
         for want in &self.when {
-            if str::contains(said, String::as_str(want)) {
+            if str::contains(said, &want[..]) {
                 return true;
             }
         }
@@ -244,7 +244,7 @@ fn sign_in_of(raw: RawSignIn) -> Result<SignIn, String> {
             "sign_in needs the tool that starts the server's sign-in",
         ));
     }
-    let when: Vec<String> = Option::unwrap_or_else(raw.when, || vec![String::clone(&tool)]);
+    let when: Vec<String> = Option::unwrap_or_else(raw.when, || vec![tool.clone()]);
     let blank = Iterator::any(&mut <[String]>::iter(&when), |w| {
         str::is_empty(str::trim(w))
     });
