@@ -40,7 +40,12 @@ export function revealOpenedWorkspace(payload: OpenWorkspaceRevealPayload): Prom
       lastOutputMs: null,
       ...(payload.runId ? { provenance: { runId: payload.runId, storyId: "" } } : {}),
     };
-    return showAgent(row, { teamKey: payload.teamKey, stayInTeam: true }).then(() => undefined);
+    // Shown where it is; keyboard focus moves only when the call asked for it (`focus`).
+    return showAgent(row, {
+      teamKey: payload.teamKey,
+      stayInTeam: true,
+      preserveFocus: !payload.focus,
+    }).then(() => undefined);
   }
   if (payload.target === "team-workspace") {
     if (!payload.workspaceId || !payload.cwd) {

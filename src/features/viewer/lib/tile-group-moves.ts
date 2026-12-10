@@ -336,7 +336,7 @@ export async function closeRequest(args: Record<string, unknown>): Promise<unkno
   if (text(args.tab)) {
     const from = ref ? openGroupOf(scopeId, ref) : null;
     const tab = tabOf(scopeId, args.tab, from?.tileId);
-    const result = await closeTabInTiles(scopeId, tab.cell, tab.key);
+    const result = await closeTabInTiles(scopeId, tab.cell, tab.key, { keepFocus: true });
     if (!result) throw new Error("tiles are off or that group is not on screen");
     if (!result.closed) throw new Error(`not closed: ${result.reason}. ${result.fix}`);
     return { closed: "tab", tab: tab.key };
@@ -345,10 +345,10 @@ export async function closeRequest(args: Record<string, unknown>): Promise<unkno
   const group = groupToClose(scopeId, ref);
   if (group.minimized) {
     const entry = minimizedGroupsOf(scopeId).find((g) => g.tileKey === group.tileId);
-    if (!entry || !(await closeMinimizedGroup(scopeId, entry))) {
+    if (!entry || !(await closeMinimizedGroup(scopeId, entry, { keepFocus: true }))) {
       throw new Error(`${group.name} was not closed: it was declined or has unsaved edits`);
     }
-  } else if (!(await closeTileIn(scopeId, group.tileId))) {
+  } else if (!(await closeTileIn(scopeId, group.tileId, { keepFocus: true }))) {
     throw new Error(`${group.name} was not closed: it was declined or has unsaved edits`);
   }
   return { closed: "group", tileId: group.tileId, name: group.name };
