@@ -921,6 +921,21 @@
         openCompose({ threadId: view.thread, to: last.from, subject: /^re:/i.test(subject) ? subject : `Re: ${subject}` });
         $("cBody").focus();
       }
+      /** How long "Sent" stays up before the compose view closes, so nobody watching sees it vanish. */
+      const SENT_SHOWN_MS = 3000;
+      /** Marks the draft sent, then closes the compose view after SENT_SHOWN_MS, unless another
+       *  draft has opened in its place by then. */
+      function markSent() {
+        setStatus("sent");
+        fillCompose();
+        const sentId = draft.id;
+        setTimeout(() => {
+          if (!draft.open || draft.status !== "sent" || draft.id !== sentId) return;
+          draft.open = false;
+          fillCompose();
+          void publish();
+        }, SENT_SHOWN_MS);
+      }
       /** Creates or updates the real Gmail draft. Nothing leaves the account. */
       async function saveDraft() {
         if (!cs?.app?.call) return false;
@@ -964,9 +979,11 @@
           answer = null;
         }
         draft.sending = false;
-        if (verbOk(answer)) setStatus("sent");
-        else setStatus(answer?.status === "cancelled" ? "cancelled" : "failed");
-        fillCompose();
+        if (verbOk(answer)) markSent();
+        else {
+          setStatus(answer?.status === "cancelled" ? "cancelled" : "failed");
+          fillCompose();
+        }
         void publish();
       }
       $("new").hidden = !canCall;
@@ -1007,8 +1024,7 @@
             const same = draft.open && args?.draftId && args.draftId === draft.id;
             if (args?.sent === true) {
               if (!same) throw new Error("show the draft before marking it sent");
-              setStatus("sent");
-              fillCompose();
+              markSent();
               await publish();
               return;
             }

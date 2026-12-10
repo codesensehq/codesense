@@ -145,7 +145,8 @@ impl Holds {
 
 /// One action event for a data verb: the app, the verb, the argument names (never their
 /// values: a body or an address stays out of events) and why, at a phase: `confirmed`,
-/// `held`, `cancelled`, `sent` or `failed`.
+/// `held`, `cancelled`, `sent` or `failed`. The event that ends a call also carries its
+/// [`with_result`].
 pub(crate) fn verb_event(
     app: &str,
     verb: &str,
@@ -163,6 +164,21 @@ pub(crate) fn verb_event(
         "why": super::actions::why_line(why),
         "at": at,
     })
+}
+
+/// How a verb's call ended, by the tool's own answer: `ok`, or `failed` when the call did not
+/// complete or the tool answered with `isError` (`sent` only says the call completed).
+pub(crate) fn call_result<E>(result: &Result<Value, E>) -> &'static str {
+    match result {
+        Ok(answer) if answer.get("isError") != Some(&Value::Bool(true)) => "ok",
+        _ => "failed",
+    }
+}
+
+/// `event` with the call's outcome beside its phase: `ok`, `failed` or `cancelled`.
+pub(crate) fn with_result(mut event: Value, result: &str) -> Value {
+    event["result"] = Value::String(result.to_string());
+    event
 }
 
 /// What an agent's `app_call` runs: the app's server, the verb's tool and its mapped arguments,

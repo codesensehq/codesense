@@ -378,6 +378,8 @@ test("the package: read-only tile, text only, actions and how_to an agent can le
 
 // ---- Draft first, then send ----
 /** The verb calls the tile made, in order, with their args. */
+/** Lets the tile's own timers run for `ms` of wall time. */
+const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const verbCalls = async (pane: MountedPane) =>
   (await calls(pane))
     .filter((c) => c[0] === "app_call")
@@ -427,6 +429,13 @@ test("a reply is saved as a real draft, and Send sends that draft id and nothing
     status: "sent",
     body: "Thanks, signed copy attached tonight.",
   });
+
+  // "Sent" stays up for about 3 s, so someone watching sees it, and then the compose view closes.
+  await settle(1000);
+  await expect(frame.locator("#compose")).toBeVisible();
+  await expect(frame.locator("#cStatus")).toHaveText("Sent");
+  await expect(frame.locator("#compose")).toBeHidden({ timeout: 5000 });
+  await expect.poll(async () => (await lastView(pane, "gmail-threads")).state.compose).toBeNull();
 });
 
 test("an agent's draft shows in the tile, each version as it arrives, before it is marked sent", async ({
@@ -464,6 +473,24 @@ test("an agent's draft shows in the tile, each version as it arrives, before it 
   expect(await pane.act("gmail.showDraft", { draftId: "r-201", sent: true })).toEqual({ ok: true });
   await expect(frame.locator("#cStatus")).toHaveAttribute("data-state", "sent");
   expect(await verbCalls(pane)).toEqual([]);
+});
+
+test("a draft opened while the last one shows Sent stays open", async ({ mountPane }) => {
+  const pane = await mount(mountPane);
+  const { frame } = pane;
+  await expect(frame.locator("#list li[role=option]")).toHaveCount(15);
+  const first = { draftId: "r-201", to: "Alan Fixture <alan@example.com>", subject: "One", body: "a" };
+  expect(await pane.act("gmail.showDraft", first)).toEqual({ ok: true });
+  expect(await pane.act("gmail.showDraft", { draftId: "r-201", sent: true })).toEqual({ ok: true });
+  await expect(frame.locator("#cStatus")).toHaveAttribute("data-state", "sent");
+
+  // The next draft arrives inside the 3 s "Sent" shows for; the first one's close leaves it alone.
+  const next = { draftId: "r-202", to: "Alan Fixture <alan@example.com>", subject: "Two", body: "b" };
+  expect(await pane.act("gmail.showDraft", next)).toEqual({ ok: true });
+  await settle(3500);
+  await expect(frame.locator("#compose")).toBeVisible();
+  await expect(frame.locator("#cSubject")).toHaveValue("Two");
+  await expect(frame.locator("#cStatus")).toHaveAttribute("data-state", "agent");
 });
 
 test("a send Gmail refuses keeps the draft and says so", async ({ mountPane }) => {
