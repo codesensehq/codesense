@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MIT
+// The page SDK contract in mcp/live_data_authoring.rs is one large `json!` literal; each entry
+// is a step of serde_json's macro, past the default limit of 128.
+#![recursion_limit = "256"]
 pub(crate) mod gif;
 pub(crate) mod media;
 /// Rust mirror of the canonical agent-state literals (TS home: `agent-state.ts`).
