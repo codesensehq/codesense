@@ -1,20 +1,23 @@
 // SPDX-License-Identifier: MIT
 /**
- * The presence roster for this window, fed from the launch tree, the presence stream, each
- * session's progress and the group it set. Locations are read from the stores as the roster is
- * built; a click resolves the session's place again, at the click.
+ * The presence roster for this window, fed from the agents list's rows, the presence stream and
+ * each session's progress. Locations are read from the stores as the roster is built; a click
+ * resolves the session's place again, at the click.
  *
- * `presenceOn` says which agents have presence on; until per-agent presence lands, none do and
+ * The roster is keyed by role. This window remembers the first session it saw for each role, so a
+ * later session in the role shows as a fresh context on the same entry.
+ *
+ * `presenceOn` says which roles have presence on; until per-agent presence lands, none do and
  * every agent is in the quiet count.
  */
 import { useCallback, useMemo } from "react";
 
 import { readPlaceInput, selectSessionPlace } from "@/features/agents-live/lib/session-place";
-import type { AgentTreeNode } from "@/features/viewer/lib/agent-list-view";
+import { flattenRows } from "@/features/viewer/lib/agent-list-view";
 import { projectedSession, useAgentListTrees } from "@/features/viewer/lib/agent-list-projection";
 import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { useViewerStore } from "@/shared/stores/viewer-store";
-import type { SessionProgress } from "@/tauri/commands";
+import type { AgentSessionRow, SessionProgress } from "@/tauri/commands";
 
 import { goToRosterEntry } from "../lib/presence-go-to";
 import { locationOf, readTileHome } from "../lib/presence-location";
@@ -24,37 +27,47 @@ import { usePresenceStore } from "../lib/presence-store";
 
 const NONE_ON = () => false;
 
-/** The group an agent set itself with `work_group_set`, as its session row carries it. */
-const workGroupOfNode = (node: AgentTreeNode): string | null =>
-  node.row.workGroup?.trim() || null;
+/** The first session this window saw for each role. */
+const firstSessions = new Map<string, string>();
 
-function locate(node: AgentTreeNode, presence: AgentPresence | null) {
-  const place = selectSessionPlace(readPlaceInput(node.row, getActiveTeamKey(), null));
+function locate(row: AgentSessionRow, presence: AgentPresence | null) {
+  const place = selectSessionPlace(readPlaceInput(row, getActiveTeamKey(), null));
   return locationOf({ tile: presence?.tile ?? null, place, tileHome: readTileHome });
 }
 
-export function usePresenceRoster(presenceOn: (session: string) => boolean = NONE_ON): {
+type Node = Roster["groups"][number]["leads"][number];
+function remember(node: Node) {
+  if (!firstSessions.has(node.role.key)) firstSessions.set(node.role.key, node.currentSession);
+  node.children.forEach(remember);
+}
+
+export function usePresenceRoster(presenceOn: (roleKey: string) => boolean = NONE_ON): {
   roster: Roster;
   goTo: (entry: RosterEntry) => void;
 } {
   const trees = useAgentListTrees();
   const presence = usePresenceStore((s) => s.bySession);
   const progress = useViewerStore((s) => s.progressBySession);
-  const roster = useMemo(
-    () =>
-      buildRoster({
-        trees,
-        presence,
-        progressOf: (session) => {
-          const p = progress[session];
-          return p ? ({ ...p, atMs: 0 } as SessionProgress) : null;
-        },
-        workGroupOf: workGroupOfNode,
-        presenceOn,
-        locate,
-      }),
-    [trees, presence, progress, presenceOn],
-  );
+  const roster = useMemo(() => {
+    const built = buildRoster({
+      // A row an other team's group also lists is one row.
+      rows: [
+        ...new Map(
+          [...trees.values()].flatMap((nodes) => flattenRows(nodes)).map((r) => [r.handle, r]),
+        ).values(),
+      ],
+      presence,
+      progressOf: (session) => {
+        const p = progress[session];
+        return p ? ({ ...p, atMs: 0 } as SessionProgress) : null;
+      },
+      presenceOn,
+      locate,
+      firstSessionOf: (role) => firstSessions.get(role) ?? null,
+    });
+    built.groups.forEach((group) => group.leads.forEach(remember));
+    return built;
+  }, [trees, presence, progress, presenceOn]);
   const goTo = useCallback((entry: RosterEntry) => {
     goToRosterEntry(entry, (session) => {
       const row = projectedSession(session);

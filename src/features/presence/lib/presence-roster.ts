@@ -1,143 +1,195 @@
 // SPDX-License-Identifier: MIT
 /**
- * The presence roster: every running agent in every workspace, read from the launch tree the
- * agents list already has. Pure; `usePresenceRoster` feeds it.
+ * The presence roster: every running agent in every workspace, as a tree of **roles**. Pure;
+ * `usePresenceRoster` feeds it from the agents list's rows.
  *
- * - **Leads by default.** A top-level agent is a lead; the agents it launched, at any depth, roll
- *   up under it with their states counted. A helper never raises its own waiting mark: its lead's
- *   carries it.
- * - **Work groups.** An agent sets its group (`work_group_set`); a helper without one is in its
- *   lead's. The roster groups leads by work group, then by lead; agents with no group come last.
- * - **Presence first.** Agents with presence on are listed by themselves, waiting ones first;
- *   the rest are a quiet count, by lead.
+ * - **A node is a role**, not a session: the role a session claimed (`queueRole`), which a later
+ *   session can take over, else its tab's handle, which a refresh in that tab keeps. Its sessions
+ *   sit under it: the current one (the newest running), and the earlier ones still listed. A new
+ *   session in the same role refreshes the node in place: same key, face, place in the tree and
+ *   chat, with `freshContext` set once its session is newer than the first the roster saw.
+ * - **Lineage by role.** A role's parent is the role of the session that launched its current
+ *   one. Roots are leads; the tree goes as deep as the launches go. Each node rolls up its
+ *   subtree's states and whether any of it waits on the person; the person's mark is a lead's.
+ * - **Work groups** are a role's (`work_group_set`); a role with none is in its parent's.
+ *   Leads are grouped by work group, then waiting first and by name; no group comes last.
+ * - **Presence first.** Roles with presence on are listed by themselves, waiting ones first; the
+ *   rest are a quiet count, by lead.
  *
- * Each entry's item is {@link presenceItemOf}'s, so every surface draws the same agent the same way.
+ * Each entry's item is {@link presenceItemOf}'s, so every surface draws an agent the same way.
  */
-import type { AgentTreeNode } from "@/features/viewer/lib/agent-list-view";
-import type { SessionProgress } from "@/tauri/commands";
+import type { AgentSessionRow, SessionProgress } from "@/tauri/commands";
 
 import { presenceItemOf, type PresenceItem } from "./presence-item";
 import type { PresenceLocation } from "./presence-location";
 import type { AgentPresence, PresenceBySession, PresenceState } from "./presence-model";
 
+/** The role a session works as: its claimed role, else its tab's handle. */
+export const roleKeyOfRow = (row: Pick<AgentSessionRow, "queueRole" | "handle">): string =>
+  row.queueRole?.trim() || row.handle;
+
 export interface RosterEntry {
+  /** The role this entry is: its key is the entry's identity. Null parent for a lead. */
+  role: { key: string; parentKey: string | null };
+  /** The session that works the role now. */
+  currentSession: string;
+  /** Its sessions still listed, newest first (the current one first). */
+  sessions: string[];
+  /** Its current session is newer than the first the roster saw for the role. */
+  freshContext: boolean;
   item: PresenceItem;
   location: PresenceLocation;
-  /** Its own group, else the nearest launcher's that has one. */
+  /** The role's own group, else the nearest ancestor's that has one. */
   workGroup: string | null;
   presenceOn: boolean;
-  /** Whether this entry shows a waiting mark: a lead that waits on the person, or whose helper
-   *  does. Always false on a helper, whose item still says why it waits. */
+  /** Its own state waits on the person. The person's mark is a lead's `rollup.waiting`. */
   waiting: boolean;
-  /** The session of the lead it rolls up under; its own for a lead. */
+  /** The key of the lead (root) it is under; its own for a lead. */
   lead: string;
 }
 
-interface RosterLead extends RosterEntry {
-  /** Every agent it launched, at any depth, depth first. */
-  helpers: RosterEntry[];
-  /** How many of its helpers are in each state. */
-  helperStates: Partial<Record<PresenceState, number>>;
+interface RosterNode extends RosterEntry {
+  children: RosterNode[];
+  /** Its subtree below it: how many roles, in each state, and whether any (it included) waits. */
+  rollup: { count: number; states: Partial<Record<PresenceState, number>>; waiting: boolean };
 }
 
 interface RosterGroup {
-  /** Null for leads that set no group. */
   workGroup: string | null;
-  leads: RosterLead[];
+  leads: RosterNode[];
 }
 
 export interface Roster {
-  /** Agents with presence on, lead or helper: waiting first, then by name. */
+  /** Roles with presence on, lead or not: waiting first, then by name. */
   presence: RosterEntry[];
-  /** Every lead, by work group, then waiting first and by name. */
+  /** Every lead with its tree, by work group. */
   groups: RosterGroup[];
-  /** The agents without presence on, counted under their lead (the lead included when its own
+  /** The roles without presence on, counted under their lead (the lead included when its own
    *  presence is off). */
   quiet: { count: number; byLead: { lead: string; name: string; count: number }[] };
-  /** Every agent in the roster. */
+  /** Every role in the roster. */
   total: number;
 }
 
 export interface RosterInput {
-  /** The launch tree of each team, as `useAgentListTrees` has it. */
-  trees: ReadonlyMap<string, readonly AgentTreeNode[]>;
+  /** The agents list's rows, running or not: ended rows still name a launcher's role. */
+  rows: readonly AgentSessionRow[];
   presence: PresenceBySession;
   progressOf?: (session: string) => SessionProgress | null;
-  /** The group the agent set itself, if any. */
-  workGroupOf: (node: AgentTreeNode) => string | null;
-  presenceOn: (session: string) => boolean;
-  locate: (node: AgentTreeNode, presence: AgentPresence | null) => PresenceLocation;
+  presenceOn: (roleKey: string) => boolean;
+  locate: (row: AgentSessionRow, presence: AgentPresence | null) => PresenceLocation;
+  /** The first session the roster saw working `roleKey`, if it saw one before. */
+  firstSessionOf?: (roleKey: string) => string | null;
 }
 
+const sessionOf = (row: AgentSessionRow) => row.sessionId ?? row.handle;
+const newestFirst = (a: AgentSessionRow, b: AgentSessionRow) =>
+  (b.startedAtMs ?? 0) - (a.startedAtMs ?? 0);
 const byWaitingThenName = (a: RosterEntry, b: RosterEntry) =>
-  Number(b.waiting || b.item.state === "needs") - Number(a.waiting || a.item.state === "needs") ||
-  a.item.persona.name.localeCompare(b.item.persona.name);
+  Number(b.waiting) - Number(a.waiting) || a.item.persona.name.localeCompare(b.item.persona.name);
 
 export function buildRoster(input: RosterInput): Roster {
-  const leads: RosterLead[] = [];
-  const all: RosterEntry[] = [];
+  // Every handle's role, ended sessions included, to place a launcher that has gone.
+  const roleOfHandle = new Map(input.rows.map((r) => [r.handle, roleKeyOfRow(r)]));
+  const byRole = new Map<string, AgentSessionRow[]>();
+  for (const row of input.rows) {
+    if (!row.alive) continue;
+    const key = roleKeyOfRow(row);
+    byRole.set(key, [...(byRole.get(key) ?? []), row]);
+  }
 
-  const entryOf = (node: AgentTreeNode, lead: string, inherited: string | null): RosterEntry => {
-    const session = node.row.sessionId ?? node.row.handle;
+  const entries = new Map<string, RosterEntry>();
+  for (const [key, rows] of byRole) {
+    const sorted = [...rows].sort(newestFirst);
+    const current = sorted[0]!;
+    const session = sessionOf(current);
     const presence = input.presence[session] ?? null;
+    const launcher = current.launcher;
+    const parent = launcher ? (roleOfHandle.get(launcher) ?? launcher) : null;
+    const first = input.firstSessionOf?.(key) ?? null;
     const item = presenceItemOf({
-      row: { ...node.row, storyId: node.story?.storyId ?? node.row.story ?? null },
+      row: { ...current, storyId: current.story ?? null },
       presence,
       progress: input.progressOf?.(session) ?? null,
     });
-    return {
+    entries.set(key, {
+      role: { key, parentKey: parent && parent !== key ? parent : null },
+      currentSession: session,
+      sessions: sorted.map(sessionOf),
+      freshContext: first !== null && first !== session,
       item,
-      location: input.locate(node, presence),
-      workGroup: input.workGroupOf(node) ?? inherited,
-      presenceOn: input.presenceOn(item.session),
-      waiting: false,
-      lead,
-    };
-  };
+      location: input.locate(current, presence),
+      workGroup: current.workGroup?.trim() || null,
+      presenceOn: input.presenceOn(key),
+      waiting: item.state === "needs",
+      lead: key,
+    });
+  }
 
-  const helpersOf = (node: AgentTreeNode, lead: string, group: string | null): RosterEntry[] =>
-    node.children
-      .filter((child) => child.row.alive)
-      .flatMap((child) => {
-        const entry = entryOf(child, lead, group);
-        return [entry, ...helpersOf(child, lead, entry.workGroup)];
-      });
-
-  for (const nodes of input.trees.values()) {
-    for (const node of nodes) {
-      if (!node.row.alive) continue;
-      const own = entryOf(node, "", null);
-      const session = own.item.session;
-      const helpers = helpersOf(node, session, own.workGroup);
-      const helperStates: RosterLead["helperStates"] = {};
-      for (const h of helpers) helperStates[h.item.state] = (helperStates[h.item.state] ?? 0) + 1;
-      const lead: RosterLead = {
-        ...own,
-        lead: session,
-        waiting: own.item.state === "needs" || helpers.some((h) => h.item.state === "needs"),
-        helpers,
-        helperStates,
-      };
-      leads.push(lead);
-      all.push(lead, ...helpers);
+  // A role whose parent is not running is a lead.
+  const childrenOf = new Map<string, string[]>();
+  const roots: string[] = [];
+  for (const [key, entry] of entries) {
+    const parent = entry.role.parentKey;
+    if (parent && entries.has(parent))
+      childrenOf.set(parent, [...(childrenOf.get(parent) ?? []), key]);
+    else {
+      entry.role.parentKey = null;
+      roots.push(key);
     }
   }
 
-  const grouped = new Map<string | null, RosterLead[]>();
-  for (const lead of leads) {
-    const list = grouped.get(lead.workGroup) ?? [];
-    list.push(lead);
-    grouped.set(lead.workGroup, list);
+  const seen = new Set<string>();
+  const nodeOf = (key: string, lead: string, inherited: string | null): RosterNode => {
+    seen.add(key);
+    const entry = entries.get(key)!;
+    const workGroup = entry.workGroup ?? inherited;
+    const children = (childrenOf.get(key) ?? [])
+      .filter((child) => !seen.has(child))
+      .map((child) => nodeOf(child, lead, workGroup))
+      .sort(byWaitingThenName);
+    const states: Partial<Record<PresenceState, number>> = {};
+    let count = 0;
+    for (const child of children) {
+      count += 1 + child.rollup.count;
+      states[child.item.state] = (states[child.item.state] ?? 0) + 1;
+      for (const [state, n] of Object.entries(child.rollup.states)) {
+        states[state as PresenceState] = (states[state as PresenceState] ?? 0) + n;
+      }
+    }
+    const waiting = entry.waiting || children.some((child) => child.rollup.waiting);
+    return { ...entry, workGroup, lead, children, rollup: { count, states, waiting } };
+  };
+  const leads = roots.map((key) => nodeOf(key, key, null));
+  // Roles launched in a loop have no root: each is a lead of its own.
+  for (const key of entries.keys()) {
+    if (seen.has(key)) continue;
+    entries.get(key)!.role.parentKey = null;
+    leads.push(nodeOf(key, key, null));
   }
+
+  const all: RosterEntry[] = [];
+  const walk = (node: RosterNode) => {
+    all.push(node);
+    node.children.forEach(walk);
+  };
+  leads.forEach(walk);
+
+  const grouped = new Map<string | null, RosterNode[]>();
+  for (const lead of leads)
+    grouped.set(lead.workGroup, [...(grouped.get(lead.workGroup) ?? []), lead]);
+  const leadOrder = (a: RosterNode, b: RosterNode) =>
+    Number(b.rollup.waiting) - Number(a.rollup.waiting) ||
+    a.item.persona.name.localeCompare(b.item.persona.name);
   const groups = [...grouped.entries()]
     .sort(([a], [b]) => (a === null ? 1 : b === null ? -1 : a.localeCompare(b)))
-    .map(([workGroup, list]) => ({ workGroup, leads: list.sort(byWaitingThenName) }));
+    .map(([workGroup, list]) => ({ workGroup, leads: list.sort(leadOrder) }));
 
   const byLead = leads
     .map((lead) => ({
-      lead: lead.item.session,
+      lead: lead.role.key,
       name: lead.item.persona.name,
-      count: [lead, ...lead.helpers].filter((e) => !e.presenceOn).length,
+      count: all.filter((e) => e.lead === lead.role.key && !e.presenceOn).length,
     }))
     .filter((q) => q.count > 0);
 

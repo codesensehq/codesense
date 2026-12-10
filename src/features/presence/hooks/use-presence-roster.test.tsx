@@ -2,7 +2,8 @@
 /**
  * The roster hook over the live stores: an agent that acted in an app page's frame is located at
  * the workspace whose tile holds that page, through the frame registry and the team's tile cells;
- * its group is the one its session row carries; and a click with presence on goes to that tile.
+ * its group is the one its session row carries; it is keyed by its role; and a click with
+ * presence on goes to that tile.
  */
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -42,6 +43,7 @@ const row = {
   launcher: null,
   startedWith: null,
   workGroup: "launch",
+  startedAtMs: 1,
 } as unknown as AgentSessionRow;
 
 let unregister = () => {};
@@ -86,6 +88,8 @@ describe("usePresenceRoster", () => {
     const { result } = renderHook(() => usePresenceRoster());
     const [group] = result.current.roster.groups;
     expect(group!.workGroup).toBe("launch");
+    expect(group!.leads[0]!.role.key).toBe("acme/default#ada");
+    expect(group!.leads[0]!.currentSession).toBe("tab-ada");
     expect(group!.leads[0]!.location).toEqual({
       teamKey: TEAM,
       workspaceId: "ws-launch",
@@ -109,7 +113,7 @@ describe("usePresenceRoster", () => {
         at: 1,
       }),
     );
-    const on = (session: string) => session === "tab-ada";
+    const on = (role: string) => role === "acme/default#ada";
     const { result } = renderHook(() => usePresenceRoster(on));
     const [entry] = result.current.roster.presence;
     act(() => result.current.goTo(entry!));

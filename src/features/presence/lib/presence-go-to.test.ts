@@ -33,6 +33,10 @@ const ACTED: PresenceLocation = {
   source: "action",
 };
 const entry = (presenceOn: boolean, location: PresenceLocation = ACTED): RosterEntry => ({
+  role: { key: "team/ada", parentKey: null },
+  currentSession: "tab-1",
+  sessions: ["tab-1"],
+  freshContext: false,
   item: { session: "tab-1" } as PresenceItem,
   location,
   workGroup: null,

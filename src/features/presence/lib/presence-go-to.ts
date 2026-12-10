@@ -47,10 +47,10 @@ export function goToPlanOf(entry: RosterEntry): GoToPlan {
       ? { teamKey: at.teamKey, workspaceId: at.workspaceId, scopeId: at.scopeId, cell: at.cell }
       : null;
   if (entry.presenceOn && at.source === "action" && tile) {
-    return { kind: "presence", session: entry.item.session, ...tile };
+    return { kind: "presence", session: entry.currentSession, ...tile };
   }
   if (at.source === "none" && !tile) return { kind: "none" };
-  return { kind: "session", session: entry.item.session, fallback: tile };
+  return { kind: "session", session: entry.currentSession, fallback: tile };
 }
 
 /** The latest request for the presence overlay to land on an agent. */
