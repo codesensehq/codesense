@@ -59,6 +59,12 @@ import { FileTileEditor } from "@/features/viewer/components/file-tile-editor";
 import { FileTileFooter } from "@/features/viewer/components/file-tile-footer";
 import { FileTilePanels } from "@/features/viewer/components/file-tile-panels";
 import { HtmlSourceIdentity } from "@/features/viewer/components/tile-tab-faces";
+import {
+  appTileNameOfKey,
+  isReloadChord,
+  reloadAppTile,
+  useAppTileReloads,
+} from "@/features/viewer/lib/app-tile-title";
 import { useTabBarFit } from "@/shared/tiling/use-tile-size-class";
 import { DiffWorktreesProvider } from "@/features/viewer/components/diff-worktrees";
 import { NotFoundBody } from "@/features/viewer/components/not-found-tile";
@@ -134,6 +140,7 @@ import {
   useViewerStore,
 } from "@/shared/stores/viewer-store";
 import { hasMod } from "@/shared/lib/shortcuts/keystroke";
+import { useScopeActive } from "@/shared/lib/warm-scopes";
 import { resizeTileSplit } from "@/features/viewer/lib/tile-key-actions";
 import { feedTileFocus } from "@/features/viewer/lib/tile-focus-feed";
 import {
@@ -209,7 +216,8 @@ const isFindKey = (key: KeyboardEventInit & { key: string }) =>
 function HtmlSourceLine({ tileKey }: { tileKey: string }) {
   const fit = useTabBarFit();
   const ref = tileRefOfKey(tileKey);
-  if (!fit.folders || ref?.kind !== "file") return null;
+  // An app's tile is the app, not a file of a team: it shows no source line.
+  if (!fit.folders || ref?.kind !== "file" || appTileNameOfKey(tileKey)) return null;
   return (
     <div
       data-tile-source-line=""
@@ -243,11 +251,13 @@ function DocBody({ tileKey, context }: { tileKey: string; context: TileBodyConte
   // the workspace it was opened in, read once. Interim: the host keeps one body per tile key,
   // so the same app tile shown in two workspaces shares the opening workspace's settings until
   // the workspace saved-state story keys bodies per workspace.
-  const [openingWorkspace] = useState(
-    () => useViewerStore.getState().activeWorkspace?.[file?.teamKey ?? ""] ?? "none",
-  );
+  const activeWorkspace = useViewerStore((s) => s.activeWorkspace?.[file?.teamKey ?? ""] ?? "none");
+  const [openingWorkspace] = useState(activeWorkspace);
   const instanceId =
     file && APP_TILE_PATH.test(file.filePath) ? `${tileKey}@${openingWorkspace}` : undefined;
+  // An app's tile reloads its page from the package on ⋯ → Reload or ⌘R: a new frame.
+  const app = tileKindOf(tileKey) === "app";
+  const reloads = useAppTileReloads(tileKey);
   const onBadge = useCallback(
     (badge: DocBadge | null) => report(tileKey, badge),
     [report, tileKey],
@@ -258,11 +268,16 @@ function DocBody({ tileKey, context }: { tileKey: string; context: TileBodyConte
         void toggleTileFileMode(tileKey, copy);
         return true;
       }
+      // ⌘R in an app's tile reloads it.
+      if (app && isReloadChord(key)) {
+        reloadAppTile(tileKey);
+        return true;
+      }
       if (!isFindKey(key)) return false;
       setTileFilePanel(tileKey, "find", true);
       return true;
     },
-    [tileKey, copy],
+    [tileKey, copy, app],
   );
   if (!file) return null;
   return (
@@ -276,6 +291,7 @@ function DocBody({ tileKey, context }: { tileKey: string; context: TileBodyConte
             </ViewerPath>
           ) : (
             <DocFrame
+              key={reloads}
               filePath={file.filePath}
               instanceId={instanceId}
               teamContentPath={file.teamContentPath}
@@ -574,6 +590,12 @@ function TerminalLeafBody({ tileKey, context }: { tileKey: string; context: Tile
 }
 
 const KINDS: readonly BodyKind[] = [
+  {
+    // An app's tile: its page from its own package, never a file tile's.
+    matches: (key) => tileKindOf(key) === "app",
+    Body: DocBody,
+    skeleton: docSkeleton,
+  },
   {
     matches: (key) => isHtml(docRef(key)?.path ?? ""),
     Body: changeAware(DocBody),
@@ -908,6 +930,20 @@ function ScopeHost({
   // Keyboard focus in a tile focuses it; its frames draw the focus edge.
   useEffect(() => (scopeId ? feedTileFocus(scopeId) : undefined), [scopeId]);
   const focused = useTileFocus((s) => (scopeId ? focusOfTeam(s.byTeam, scopeId).focused : null));
+  // ⌘R with an app's tile focused reloads it: only in the scope on screen, so a warm hidden
+  // team's tiles never take it.
+  const ownsKeys = useScopeActive(scopeId);
+  const focusedKey = focused && ownsKeys ? tabsOf(cellTabs.cells, focused).active : null;
+  useEffect(() => {
+    if (!focusedKey || tileKindOf(focusedKey) !== "app") return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!isReloadChord(event)) return;
+      event.preventDefault();
+      reloadAppTile(focusedKey);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [focusedKey]);
   // The tree's top-left tile carries `leading`; with none, no row has a leading.
   const leadCell = leading ? switcherTileOf(root) : null;
   const tabs = useMemo(

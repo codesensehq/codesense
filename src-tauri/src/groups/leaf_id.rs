@@ -38,6 +38,10 @@
 //!     `remote:<workspace id>`, `ws:<named workspace slug>` or `generic:<absolute directory>`):
 //!     machine-local, valid only in the private layer. The room is the rest after `party:`,
 //!     verbatim.
+//!   - `app:private:<org>/<app>/<tile>` and `app:team:<org>:<team>/<app>/<tile>`: an app's tile
+//!     (`content/apps/<app>/tiles/<tile>.html` in the person's Private content or a team's), the
+//!     one identity of that tile however its file is opened. A team's is portable; a private one
+//!     stays in the private layer. The app is a team name's shape and the tile a local id.
 //!   - `page:<name>[/<rest>]`: a page the app draws (Settings, Agents, a message, a diff route),
 //!     by its virtual path `virtual://<name>…`; machine-local, valid only in the private layer.
 //!     The name is `[a-z0-9][a-z0-9-]{0,63}`. The rest is the path after the name's `/` (or
@@ -73,6 +77,7 @@ const DIFF_PREFIX: &str = "diff:";
 const NOTES_PREFIX: &str = "notes:";
 const PARTY_PREFIX: &str = "party:";
 const PAGE_PREFIX: &str = "page:";
+const APP_PREFIX: &str = "app:";
 const REMOTE_PREFIX: &str = "remote:";
 const NAMED_PREFIX: &str = "ws:";
 const GENERIC_PATH_MAX: usize = 4096;
@@ -135,7 +140,7 @@ pub fn leaf_ref_problem(leaf: &str, layer: Layer) -> Option<String> {
         return machine_local(leaf, layer);
     }
     Some(format!(
-        "{leaf:?}: not a tile ref (agent:, doc:, docpath:, story-page:, inbox:, dashboard:, diff:, notes:, party:, \
+        "{leaf:?}: not a tile ref (agent:, doc:, docpath:, app:, story-page:, inbox:, dashboard:, diff:, notes:, party:, \
          page:, generic:, root:, story:, ws:, integration:, a workspace or a terminal tab id)"
     ))
 }
@@ -197,6 +202,12 @@ fn content_tab_problem(leaf: &str) -> Option<Result<Reach, &'static str>> {
             Reach::Private,
             "a page ref is page:<name>[/<percent-encoded rest>]",
         );
+    }
+    if let Some(rest) = leaf.strip_prefix(APP_PREFIX) {
+        return Some(app_reach(rest).ok_or(
+            "an app tile ref is app:private:<org>/<app>/<tile> or \
+             app:team:<org>:<team>/<app>/<tile>",
+        ));
     }
     if let Some(rest) = leaf.strip_prefix(DASHBOARD_PREFIX) {
         return Some(dashboard_reach(rest).ok_or(
@@ -303,12 +314,32 @@ fn dashboard_reach(rest: &str) -> Option<Reach> {
     }
 }
 
+/// Where an `app:` ref's rest may be stored, or `None` when it is not valid: an app's tile, one
+/// identity however its file was opened (`crate::apps::view::app_tile_key`). The app is a team
+/// name's shape and the tile its file's stem in `tiles/`; an org may hold `/`.
+fn app_reach(rest: &str) -> Option<Reach> {
+    let (scope, owner) = rest.split_once(':')?;
+    let (owner, tile) = owner.rsplit_once('/')?;
+    let (owner, app) = owner.rsplit_once('/')?;
+    if !is_segment(app) || !is_local_id(tile) {
+        return None;
+    }
+    match scope {
+        "private" => is_repo_slug(owner).then_some(Reach::Private),
+        "team" => {
+            let (org, team) = owner.rsplit_once(':')?;
+            (is_repo_slug(org) && is_segment(team)).then_some(Reach::Portable)
+        }
+        _ => None,
+    }
+}
+
 /// A key that names this machine's or this person's own things: the private layer only.
 fn private_only(leaf: &str, layer: Layer) -> Option<String> {
     match layer {
         Layer::Private => None,
         Layer::Shared => Some(format!(
-            "{leaf:?}: a diff, notes, party, page or private dashboard ref is this machine's or \
+            "{leaf:?}: a diff, notes, party, page, private dashboard or private app ref is this machine's or \
              this person's own and stays in the private layer"
         )),
     }
@@ -403,7 +434,7 @@ fn is_segment(segment: &str) -> bool {
 
 /// An agent or doc ref's rest, `<org>:<team>/<rest>`, as its org, team and rest. An org may
 /// hold `/` but never `:`, so the org ends at the first `:` and the team at the next `/`.
-pub(super) fn org_team_rest(rest: &str) -> Option<(&str, &str, &str)> {
+pub(crate) fn org_team_rest(rest: &str) -> Option<(&str, &str, &str)> {
     let (org, rest) = rest.split_once(':')?;
     let (team, rest) = rest.split_once('/')?;
     Some((org, team, rest))

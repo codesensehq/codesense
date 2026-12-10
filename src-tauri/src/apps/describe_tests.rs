@@ -262,3 +262,42 @@ fn only_the_same_person_whose_scope_admits_the_page_may_drive_a_tile() {
     assert!(super::view::may_read(&human, "42")("42", page));
     assert!(!super::view::may_read(&human, "42")("43", page));
 }
+
+#[test]
+fn a_tile_tab_reads_the_app_title_then_the_tile_title_never_the_file() {
+    let titled = APP
+        .replacen("app: fixture\n", "app: fixture\ntitle: Fixture Mail\n", 1)
+        .replacen(
+            "  - file: tiles/inbox.html\n",
+            "  - file: tiles/inbox.html\n    title: Inbox\n",
+            1,
+        );
+    assert_eq!(findings(&titled), vec![]);
+    let m = manifest(&titled);
+    assert_eq!(m.display_title(), "Fixture Mail");
+    assert_eq!(m.tile_title(&m.tiles[0].decl()), "Fixture Mail Inbox");
+    let package = Package {
+        folder: "fixture".into(),
+        dir: std::path::PathBuf::from("/fixture"),
+        manifest: Ok(m.clone()),
+        warnings: vec![],
+    };
+    let d = describe(&package, &m, "private", |_| {
+        std::path::PathBuf::from("/cache")
+    });
+    assert_eq!(d["title"], "Fixture Mail");
+    assert_eq!(d["tiles"][0]["title"], "Fixture Mail Inbox");
+
+    // No titles: the app's id in title case, for the app and each tile alike.
+    let m = manifest(&APP.replacen("app: fixture\n", "app: fixture-mail\n", 1));
+    assert_eq!(m.display_title(), "Fixture Mail");
+    assert_eq!(m.tile_title(&m.tiles[0].decl()), "Fixture Mail");
+
+    // A blank title is a finding; leaving it out is not.
+    let blank = titled.replacen("    title: Inbox\n", "    title: \" \"\n", 1);
+    let got = findings(&blank);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].0, "tiles.0.title");
+    let blank = titled.replacen("title: Fixture Mail\n", "title: \"\"\n", 1);
+    assert_eq!(findings(&blank)[0].0, "title");
+}

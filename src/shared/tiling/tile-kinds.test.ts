@@ -31,6 +31,7 @@ const REFS: Record<string, TileRef> = {
     team: "core",
     path: "/home/me/code/app/src/main.ts",
   },
+  "app tile": { kind: "app", scope: "private", org: "acme", app: "gmail", tile: "inbox" },
   "story page": { kind: "story", storyId: "DEMO-63" },
   diff: { kind: "diff", worktree: { kind: "source", id: "wt-demo-63" } },
   notes: { kind: "notes" },
@@ -320,7 +321,13 @@ describe("tile keys and the leaf-id grammar", () => {
   );
 
   it("keeps a worktree's diff, a scratch note, a chat room and an outside file out of a shared layer", () => {
-    for (const ref of [REFS.diff, REFS.notes, REFS.party, REFS["file outside content"]])
+    for (const ref of [
+      REFS.diff,
+      REFS.notes,
+      REFS.party,
+      REFS["file outside content"],
+      REFS["app tile"],
+    ])
       expect(validIn(tileKeyOf(ref), "shared")).toBe(false);
     for (const ref of [REFS["story page"], REFS.inbox, REFS.dashboard])
       expect(validIn(tileKeyOf(ref), "shared")).toBe(true);

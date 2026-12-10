@@ -10,12 +10,14 @@
  * place (`tile-tab-rename.ts`). + New tab asks for its tile's menu (`tile-new-tab-request.ts`), the
  * same request ⌥⇧⌘N makes, and the tile's bar opens it.
  */
-import { createContext, useCallback, useMemo, useState } from "react";
+import { createContext, useCallback, useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import type { DocBadge } from "@/features/dashboard/components/html-viewer";
 import { useDashboardTabTitles } from "@/features/dashboard/lib/use-dashboard-titles";
 import { tabFaceOfKey, withPrivateOverride } from "@/features/viewer/components/tile-tab-faces";
+import { appTileKeyOf, useAppTileTitles } from "@/features/viewer/lib/app-tile-title";
+import { adoptAppTileKeys } from "@/features/viewer/lib/not-found-actions";
 import { confirmEnd } from "@/features/viewer/lib/terminal-close";
 import { useDirtyTileFiles } from "@/features/viewer/lib/tile-dirty-guard";
 import type { FileCopy } from "@/features/viewer/lib/tile-file-edit";
@@ -119,6 +121,16 @@ export function useCellTabs(
   const dashboardTitles = useDashboardTabTitles(
     useMemo(() => [...cells.values()].flatMap(({ keys }) => keys), [cells]),
   );
+  // An app's tile is named by its manifest ("Gmail Inbox", not its file): named again once read.
+  const appTitles = useAppTileTitles();
+  // An app's page held by a file's key (a layout saved before app tiles had their own key, or a
+  // page opened from the nav) becomes its app's tile: one identity.
+  const tree = useViewerStore((s) => (scopeId ? selectScopeTileRoot(s, scopeId) : null));
+  useEffect(() => {
+    if (!scopeId) return;
+    const keys = [...leafWorkspaceIds(tree), ...[...cells.values()].flatMap(({ keys }) => keys)];
+    if (keys.some((key) => appTileKeyOf(key) !== null)) void adoptAppTileKeys(scopeId);
+  }, [scopeId, tree, cells]);
   const previews = useTilePreviews();
   const { orgSlug = null, teamName = null } = teamKey ? parseTeamKey(teamKey) : {};
   // A shell's or an agent's label, by key, for the tabs of every cell. Each read is narrow: the
@@ -264,6 +276,7 @@ export function useCellTabs(
     evicted,
     privateShown,
     dashboardTitles,
+    appTitles,
     previews,
     labels,
     orgSlug,

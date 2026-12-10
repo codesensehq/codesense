@@ -341,3 +341,86 @@ fn every_row_id_maps_to_one_safe_file_inside_its_folder() {
     let text = std::fs::read_to_string(dir.join(&names[0])).unwrap();
     assert!(text.contains("id: ../x"), "{text}");
 }
+
+/// The Gmail example installed in a Private org space at the host's layout
+/// (`…/users/<id>/scratch/orgs/<org>/content/apps/gmail/`), opened by `file:`: the page resolves
+/// to its one app tile, whose frame is rooted at the package's own content, so agents can drive
+/// it. `app_list`'s `enabled` (the background sync) plays no part.
+#[test]
+fn a_private_app_page_opened_by_file_is_its_app_tile_and_agents_can_drive_it() {
+    let tmp = tempdir().unwrap();
+    let space = tmp.path().join("users/42/scratch/orgs/acme");
+    let example = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../codesense-docs/getting-started/content/examples/apps/gmail");
+    let package = space.join(APPS_DIR).join("gmail");
+    std::fs::create_dir_all(package.join("tiles")).unwrap();
+    std::fs::copy(example.join("app.yaml"), package.join("app.yaml")).unwrap();
+    std::fs::copy(
+        example.join("tiles/inbox.html"),
+        package.join("tiles/inbox.html"),
+    )
+    .unwrap();
+    let page = package.join("tiles/inbox.html");
+
+    // `tile_open file:<page>`, from any team: the app's tile key, never a file's.
+    let key = crate::apps::tile_key::canonical_key(&format!(
+        "docpath:acme:docs/{}",
+        page.to_string_lossy()
+    ))
+    .unwrap();
+    assert_eq!(key, "app:private:acme/gmail/inbox");
+    let b = Binding {
+        private_root: space.clone(),
+        ..binding(&tmp)
+    };
+    let resolved =
+        crate::apps::tile_key::resolve(&b, &crate::apps::tile_key::parse(&key).unwrap()).unwrap();
+    assert_eq!(resolved.title, "Gmail Inbox");
+
+    // The window mints the frame at the resolved content root, whatever team it shows.
+    let store = FrameStore::default();
+    let record = frame(
+        &store,
+        Path::new(&resolved.content_root),
+        Path::new(&resolved.path),
+    );
+    let found = app_tile(&record).unwrap();
+    assert_eq!(
+        (found.app.as_str(), found.tile.as_str()),
+        ("gmail", "tiles/inbox.html")
+    );
+    // A frame minted at a team's content root is re-rooted by `mint_frame` to this one.
+    assert_eq!(
+        crate::apps::tile_key::content_root_of(Path::new(&resolved.path)),
+        Some(PathBuf::from(&resolved.content_root))
+    );
+
+    // Its view publishes, `tile_read {app}` lists it, and `tile_act gmail.filter` is admitted.
+    let views = ViewStore::default();
+    let view = json!({
+        "collection": "gmail-threads",
+        "rows": [],
+        "query": {"query": "from:ada@example.com", "label": "inbox"},
+        "selected": null,
+        "state": {},
+    });
+    views
+        .publish(&record.frame_id, &found, "42", &view, 1)
+        .unwrap();
+    let listed = views.list(Some("gmail"), anyone);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0]["tile"], record.frame_id.as_str());
+    let snapshot = views.read(&record.frame_id, anyone).unwrap().unwrap();
+    assert_eq!(
+        snapshot["views"]["gmail-threads"]["query"]["query"],
+        "from:ada@example.com"
+    );
+    let args = super::actions::check(
+        &found.manifest,
+        &found.tile,
+        "gmail.filter",
+        &json!({"query": "from:ada@example.com", "label": "unread"}),
+    )
+    .unwrap();
+    assert_eq!(args["label"], "unread");
+}

@@ -6,6 +6,7 @@ import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
 
+import { readResolvedAppTile, useResolvedAppTile } from "./app-tile-title";
 import {
   tilePrivateOverrideOf,
   useTilePrivateOverride,
@@ -39,12 +40,35 @@ export function useTileDocFile(tileKey: string): TileDocFile | null {
   const org = ref?.kind === "file" || ref?.kind === "path" ? ref.org : null;
   const orgRoot = useOrgStore((s) => s.orgs.find((o) => o.slug === org)?.org_root ?? "");
   const mine = useTilePrivateOverride(tileKey);
+  const app = useResolvedAppTile(ref?.kind === "app" ? tileKey : null);
+  const activeTeam = useOrgStore((s) =>
+    s.activeOrgSlug && s.activeTeamName ? buildTeamKey(s.activeOrgSlug, s.activeTeamName) : "",
+  );
+  if (ref?.kind === "app") return app && appDocFile(ref, app, activeTeam);
   return docFileOf(tileKey, orgRoot, mine);
+}
+
+/** An app tile's page, served from its own package's content: a Private app's belongs to the
+ *  team on screen, a team app's to its team. */
+function appDocFile(
+  ref: Extract<ReturnType<typeof tileRefOfKey>, { kind: "app" }>,
+  app: { path: string; contentRoot: string },
+  activeTeam: string,
+): TileDocFile {
+  const teamKey = ref.scope === "team" && ref.team ? buildTeamKey(ref.org, ref.team) : activeTeam;
+  return { filePath: app.path, teamContentPath: app.contentRoot, teamKey, private: false };
 }
 
 /** `useTileDocFile` read once, outside a render: for a key an action acts on. */
 export function readTileDocFile(tileKey: string): TileDocFile | null {
   const ref = tileRefOfKey(tileKey);
+  if (ref?.kind === "app") {
+    const app = readResolvedAppTile(tileKey);
+    const { activeOrgSlug, activeTeamName } = useOrgStore.getState();
+    const activeTeam =
+      activeOrgSlug && activeTeamName ? buildTeamKey(activeOrgSlug, activeTeamName) : "";
+    return app && appDocFile(ref, app, activeTeam);
+  }
   if (ref?.kind !== "file" && ref?.kind !== "path") return null;
   const orgRoot = useOrgStore.getState().orgs.find((o) => o.slug === ref.org)?.org_root ?? "";
   return docFileOf(tileKey, orgRoot, tilePrivateOverrideOf(tileKey));

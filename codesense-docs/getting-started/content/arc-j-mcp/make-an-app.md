@@ -41,7 +41,7 @@ the person's Private content is. Then edit four things:
 ```yaml
 app: weather
 version: 1
-title: Weather
+title: Weather                  # the app's name on its tiles' tabs
 scope: private                  # private in Private content, team in a team's content
 server: forecast                # the person's own hub entry id
 read_tools: [get_forecast]      # the only tools the tile may read
@@ -57,10 +57,13 @@ how_to: |
 
 tiles:
   - file: tiles/forecast.html
+    title: Forecast             # the tab reads "Weather Forecast"
     actions: {}                 # required, even when the tile has none
 ```
 
-`how_to` and each tile's `actions` are required. A tile is an HTML file with
+`how_to` and each tile's `actions` are required. A tile's tab reads the app's `title` and then the
+tile's own `title` ("Weather Forecast"), or the app's title alone for a tile with none. It never
+shows the tile's file name. A tile is an HTML file with
 `<meta name="codesense:capabilities" content="apps:tile" />`.
 
 ## 3. Read a source

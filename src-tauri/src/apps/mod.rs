@@ -16,6 +16,7 @@ pub(crate) mod file_cache;
 pub(crate) mod manifest;
 pub(crate) mod runner;
 pub(crate) mod settings;
+pub(crate) mod tile_key;
 #[cfg(test)]
 mod runner_tests;
 #[cfg(test)]

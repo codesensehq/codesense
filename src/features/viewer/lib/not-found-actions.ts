@@ -15,6 +15,7 @@ import type { TileLayout } from "@/shared/tiling/tile-keys";
 import { parseTileRef, tileKeyOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { replaceTab, tabsOf, withCell } from "@/shared/tiling/tile-tabs";
 
+import { appTileKeyOf } from "./app-tile-title";
 import {
   closeTabIn,
   commitTileLayout,
@@ -105,4 +106,25 @@ export async function removeNotFound(ref: string): Promise<boolean> {
 /** Focuses the nav's search, where a moved file can be found by name. */
 export function findInNav(): void {
   useUiStore.getState().requestFocusLeftNavSearch();
+}
+
+/** Puts each app page `scope`'s tiles hold by a file's key (`doc:` or `docpath:`, a layout saved
+ *  before app tiles had their own key, or a file opened from the nav) in its app tile's key: an
+ *  app's tile is one tile, never a file's. A page whose app tile is already open closes, and
+ *  the app tile shows. True when anything moved. */
+export async function adoptAppTileKeys(scope: string): Promise<boolean> {
+  const held = tileLayoutOf(scope);
+  const keys = leafWorkspaceIds(held.tree).flatMap((cell) => tabsOf(held.cells, cell).keys);
+  let moved = false;
+  for (const from of keys) {
+    const to = appTileKeyOf(from);
+    if (!to) continue;
+    const layout = tileLayoutOf(scope);
+    const cell = cellHolding(layout, from);
+    if (!cell) continue;
+    if (cellHolding(layout, to)) {
+      if (await closeTabIn(scope, cell, from, { gesture: "tab.close" })) moved = true;
+    } else if (showInGonePlace(scope, from, to)) moved = true;
+  }
+  return moved;
 }

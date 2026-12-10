@@ -46,6 +46,7 @@ how_to: |
 
 tiles:
   - file: tiles/pulls.html
+    title: Pull requests
     actions:
       github-prs.open:
         description: "Select a pull request by number and show its details."
