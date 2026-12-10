@@ -9894,6 +9894,13 @@ impl CodesenseHandler {
             crate::apps::drive::Driving::begin(&driving, frame_id, driver.clone());
         }
         let timeout = std::time::Duration::from_millis(crate::apps::drive::DRIVE_TIMEOUT_MS);
+        // The agent drives (it passed the gate above), so it may move the person's view in its
+        // tile; the driver still keeps that inside the tile and waits for the person's hand.
+        serde_json::Map::insert(
+            &mut op,
+            "mayDrive".into(),
+            serde_json::json!(crate::apps::drive::may_drive(signals.chat_agent(), present)),
+        );
         let mut answer = self.target_op(&target, op.clone(), timeout).await;
         // A confirm control (approve, send, allow, the person's composer, a sensitive setting):
         // the policy decides, and every attempt is audited. Only an allowed one goes back to the

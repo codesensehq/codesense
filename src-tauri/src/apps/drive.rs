@@ -522,10 +522,12 @@ pub(crate) fn generic_event(
 
 /// What `tile_act` answers for a generic action, from the frame's answer (or the engine's
 /// refusal): `{status:"ok", data:{ok, tile, action, target, typed?, elements}}` once done;
-/// `{status:"yielded", reason:"person-editing", …}` when the person took over the field;
+/// `{status:"yielded", reason:"person-editing", …}` when the person took over the field, or
+/// `reason:"person-active"` when a scroll waited for the person's hand in the tile;
 /// `{status:"stale", message:"stale: re-read"}` for a ref that names nothing now;
-/// `{status:"refused", reason, message, target}` when the confirm policy refused, or with
-/// `needs-focus` when the control takes text only with the person's focus;
+/// `{status:"refused", reason, message, target}` when the confirm policy refused, with
+/// `needs-focus` when the control takes text only with the person's focus, or with
+/// `not-talking-to` when an agent the person is not talking to asked to scroll;
 /// `{status:"validation", data:{message}}` otherwise.
 pub(crate) fn generic_reply(tile: &str, action: &str, answer: Result<Value, String>) -> Value {
     let validation =
@@ -546,6 +548,16 @@ pub(crate) fn generic_reply(tile: &str, action: &str, answer: Result<Value, Stri
             done["ok"] = json!(true);
             json!({"status": "ok", "data": done})
         }
+        Some("yielded") if answer["reason"] == "person-active" => {
+            done["status"] = json!("yielded");
+            done["reason"] = json!("person-active");
+            done["message"] = json!(
+                "the person is scrolling, typing or clicking in this tile, so it was not \
+                 scrolled; their view stays theirs. Try again once they stop, or work without \
+                 scrolling"
+            );
+            done
+        }
         Some("yielded") => {
             done["status"] = json!("yielded");
             done["reason"] = json!("person-editing");
@@ -564,6 +576,14 @@ pub(crate) fn generic_reply(tile: &str, action: &str, answer: Result<Value, Stri
             done
         }
         Some("stale") => json!({"status": "stale", "message": "stale: re-read"}),
+        Some("refused") if answer["reason"] == "not-talking-to" => json!({
+            "status": "refused",
+            "reason": "not-talking-to",
+            "message": "only the agent the person is talking to may scroll their view; you work \
+                        in the background. Read the whole tile instead (tile_read lists every \
+                        element, in view or not), or act on the element by its ref",
+            "target": field("target"),
+        }),
         Some("refused") if answer["reason"] == "needs-focus" => json!({
             "status": "refused",
             "reason": "needs-focus",
