@@ -481,6 +481,46 @@
     0 0 0 1px var(--ag-tab-cut, var(--ag-bg)),
     0 0 0 2.5px var(--ag-tab-ring, var(--ag-muted));
 }
+/* An agent chat tab's status ring, outside the active tab's own ring: green with a slight pulse
+   while it works (the only one that moves), steady yellow when it needs you, steady green when
+   ready, red when it failed, grey when it stopped. Reduced motion stops the pulse. */
+.ag-tab-face-ring {
+  position: absolute;
+  inset: -3px;
+  border-radius: 999px;
+  border: 1.5px solid var(--ag-tab-status-ring);
+  pointer-events: none;
+}
+.ag-tab-face-ring[data-ring="working"],
+.ag-tab-face-ring[data-ring="ready"] {
+  --ag-tab-status-ring: var(--cs-status-done);
+}
+.ag-tab-face-ring[data-ring="needs"] {
+  --ag-tab-status-ring: var(--cs-status-needs);
+}
+.ag-tab-face-ring[data-ring="failed"] {
+  --ag-tab-status-ring: var(--cs-status-failed);
+}
+.ag-tab-face-ring[data-ring="stopped"] {
+  --ag-tab-status-ring: var(--cs-status-idle);
+}
+.ag-tab-face-ring[data-ring="working"] {
+  animation: ag-tab-ring-pulse 1.8s ease-in-out infinite;
+}
+@keyframes ag-tab-ring-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ag-tab-face-ring[data-ring="working"] {
+    animation: none;
+  }
+}
 /* The live status, on the face's lower-right corner, cut out by the tab's own background (a
    hollow dot's hole shows that background, not the face). Nothing shows while there is no
    status. */

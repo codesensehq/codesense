@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { AgentFaceView } from "@/features/viewer/components/agent-identity";
 import type { AgentFace } from "@/features/viewer/lib/agent-list-view";
+import type { TabRing } from "@/features/viewer/lib/tab-status-ring";
+import type { StatusMarkKind } from "@/shared/lib/status-mark";
 
 /** A tab face, and the box it sits in: room for the active face's ring, so selecting a tab
  *  never shifts its name. */
@@ -17,6 +19,7 @@ export function TabFace({
   face,
   active,
   status,
+  ring,
   title,
   tag,
 }: {
@@ -26,6 +29,8 @@ export function TabFace({
   tag?: number;
   /** The status dot, placed on the face's corner. */
   status?: React.ReactNode;
+  /** The status ring around the face, in place of the dot: its mark, and the words for it. */
+  ring?: { ring: TabRing; mark: StatusMarkKind; label?: string } | null;
   title?: string;
 }): React.JSX.Element {
   return (
@@ -36,8 +41,32 @@ export function TabFace({
       title={title}
     >
       <AgentFaceView face={face} size={TAB_FACE} tag={tag} />
+      {ring && <TabStatusRing {...ring} />}
       {status && <span className="ag-tab-face-status">{status}</span>}
     </span>
+  );
+}
+
+/** A status ring around a tab's face: `working` pulses unless reduced motion is on. It carries
+ *  the status mark it stands for, as the corner dot did. */
+export function TabStatusRing({
+  ring,
+  mark,
+  label,
+}: {
+  ring: TabRing;
+  mark: StatusMarkKind;
+  label?: string;
+}) {
+  return (
+    <span
+      className="ag-tab-face-ring"
+      data-ring={ring}
+      data-mark={mark}
+      data-agent-tab-mark=""
+      role="img"
+      aria-label={label || ring}
+    />
   );
 }
 
