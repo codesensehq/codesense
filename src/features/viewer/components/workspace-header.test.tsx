@@ -38,7 +38,7 @@ import { useTileExpand } from "@/shared/stores/tile-expand";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 
 import { sampleDayRows } from "../lib/story-workspace.test-util";
-import { ActiveWorkspacePartyButton } from "./workspace-party-button";
+import { StoryWorkspacePartyButton } from "./workspace-party-button";
 import { StoryWorkspaceHeader, WorkspaceHeader } from "./workspace-header";
 
 const TEAM = "acme:delivery";
@@ -86,22 +86,25 @@ beforeEach(() => {
 });
 
 describe("WorkspaceHeader", () => {
-  it("is one line: the name, ⋯ and close, with no Party (the title bar's, SV-TW-331)", async () => {
+  it("is one line: the name, ◉ Party with its unread, ⋯ and close (no app-wide bar holds Party)", async () => {
     acts.unread = 3;
     withRoom();
     await renderHeader();
     expect(screen.getByRole("toolbar", { name: "Workspace header" })).toBeTruthy();
     expect(screen.getByTestId("workspace-header-name").textContent).toBe("Pins per window");
-    expect(screen.queryByTestId("workspace-header-party")).toBeNull();
+    expect(screen.getByTestId("workspace-header-party-badge").textContent).toBe("3");
     const row = [...screen.getByTestId("workspace-header").children].map((c) =>
       c.getAttribute("data-testid"),
     );
     expect(row).toEqual([
       "workspace-header-name",
       null,
+      "workspace-header-party",
       "workspace-header-more",
       "workspace-header-close",
     ]);
+    fireEvent.click(screen.getByTestId("workspace-header-party"));
+    expect(party.tab).toHaveBeenCalled();
     for (const gone of ["diff", "stage", "team", "threads", "merged", "needs", "chain", "id"]) {
       expect(screen.queryByTestId(`workspace-header-${gone}`)).toBeNull();
     }
@@ -128,6 +131,7 @@ describe("WorkspaceHeader", () => {
     expect(row).toEqual([
       "workspace-header-name",
       null,
+      "workspace-header-party",
       "workspace-header-more",
       "Minimize tile group",
       "Maximize tile group",
@@ -142,12 +146,12 @@ describe("WorkspaceHeader", () => {
     expect(onMinimize).toHaveBeenCalledOnce();
   });
 
-  it("the title bar's Party button is the active story workspace's, with its unread, and none for a folder workspace", async () => {
+  it("the Party chip is a story workspace's, with its unread, and none for a folder workspace", async () => {
     acts.unread = 3;
     withRoom();
     render(
       <TooltipProvider>
-        <ActiveWorkspacePartyButton teamKey={TEAM} workspace={WS} />
+        <StoryWorkspacePartyButton teamKey={TEAM} workspace={WS} />
       </TooltipProvider>,
     );
     await act(async () => {});
@@ -156,7 +160,7 @@ describe("WorkspaceHeader", () => {
     expect(party.tab).toHaveBeenCalled();
     cleanup();
     render(
-      <ActiveWorkspacePartyButton
+      <StoryWorkspacePartyButton
         teamKey={TEAM}
         workspace={{ id: "ws-dir", kind: "generic", cwd: "/w" } as Workspace}
       />,
