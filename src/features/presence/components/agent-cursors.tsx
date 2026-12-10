@@ -7,6 +7,10 @@
  *   agent stops driving.
  * - An agent working in a tile behind another tab shows its face on that tab's pill. Clicking the
  *   pill is the person's own way to look.
+ * - Once the pointer settles, a bubble beside it shows the agent's latest message to the person,
+ *   so it can talk where it points. It never shows while the pointer moves (nobody chases moving
+ *   text), stays inside the tile, and the agent's chat tab keeps the whole thread. A message the
+ *   agent sends while parked keeps its pointer there a little longer, for the bubble.
  *
  * Nothing here moves the person: it takes no focus and no pointer input, scrolls nothing and
  * switches no tab or workspace. The marks sit in the tile's own frame, above its content and
@@ -17,7 +21,9 @@ import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 
 import { AgentFaceView } from "@/features/viewer/components/agent-identity";
+import { useAgentChat } from "@/features/inbox/hooks/use-agent-chat";
 import { useAgentSessions } from "@/features/viewer/hooks/use-agent-sessions";
+import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { usePresenceControl } from "../lib/presence-control";
 import { presenceItemOf, type PresenceItem, type PresenceRow } from "../lib/presence-item";
@@ -27,6 +33,11 @@ import { usePresenceStore } from "../lib/presence-store";
 
 /** How long a pointer stays after the agent's last step: it stopped driving. */
 const DRIVING_MS = 2_000;
+/** How long a message the agent sends while parked keeps its pointer and bubble there. */
+const BUBBLE_MS = 8_000;
+/** The bubble's widest and how much of a message it shows. */
+const BUBBLE_W = 240;
+const BUBBLE_CHARS = 160;
 /** The face on a cursor and on a tab pill. */
 const CURSOR_FACE_PX = 16;
 const PILL_FACE_PX = 14;
@@ -98,20 +109,40 @@ function faceStackOf(pill: HTMLElement): HTMLElement {
   return stack;
 }
 
+/** The agent's latest message to the person, from its chat thread: what its bubble says. */
+function useLatestToPerson(item: PresenceItem) {
+  const { messages, handle } = useAgentChat(item.session, getActiveTeamKey());
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.to === "human" && m.from === (handle || item.agent.handle)) return m;
+  }
+  return null;
+}
+
+/** A message's words for a bubble: its own preview, else its text, short and on one plain line. */
+function bubbleText(message: { summary: string | null; text: string }): string {
+  const words = (message.summary?.trim() || message.text).replace(/\s+/g, " ").trim();
+  return words.length > BUBBLE_CHARS ? `${words.slice(0, BUBBLE_CHARS - 1)}…` : words;
+}
+
 /** One agent: its pointer in the tile it drives, or its face on a background tab's pill. */
 function AgentMark({ item, presence, now, glides }: Presenced & { now: number; glides: boolean }) {
   const { hidden } = usePresenceControl(item);
   const place = hidden ? null : placeOf(item.tile);
+  const latest = useLatestToPerson(item);
+  // A message sent since its last step, and still fresh: the agent talks where it points.
+  const talking =
+    !!latest && latest.createdAtMs >= presence.at && now - latest.createdAtMs < BUBBLE_MS;
   const driving =
-    place?.kind === "tile" && !!presence.rect && now - presence.at < DRIVING_MS
+    place?.kind === "tile" && !!presence.rect && (now - presence.at < DRIVING_MS || talking)
       ? pointAt(presence.rect)
       : null;
-  // Where the pointer is and how long its latest move takes: only the latest target counts, and
-  // a new one glides from where the pointer is (or jumps, by the setting).
-  const [move, setMove] = useState<{ x: number; y: number; ms: number } | null>(null);
+  // Where the pointer is, how long its latest move takes and when it started: only the latest
+  // target counts, and a new one glides from where the pointer is (or jumps, by the setting).
+  const [move, setMove] = useState<{ x: number; y: number; ms: number; at: number } | null>(null);
   if (!driving && move) setMove(null);
   if (driving && (!move || move.x !== driving.x || move.y !== driving.y))
-    setMove({ ...driving, ms: glides ? glideMs(move, driving) : 0 });
+    setMove({ ...driving, ms: glides ? glideMs(move, driving) : 0, at: now });
   if (!place) return null;
   const color = { "--cs-agent-c": colorOf(item) } as CSSProperties;
   if (place.kind === "pill") {
@@ -125,6 +156,17 @@ function AgentMark({ item, presence, now, glides }: Presenced & { now: number; g
   if (!driving) return null;
   const tip = driving;
   const moveMs = move && move.x === tip.x && move.y === tip.y ? move.ms : 0;
+  // Settled once its glide has run: only then does the bubble show, and it goes when it moves.
+  const settled = !!move && move.x === tip.x && move.y === tip.y && now >= move.at + move.ms;
+  const bubble = settled && talking && latest ? bubbleText(latest) : null;
+  // Inside the tile, however narrow: the bubble is no wider than the tile allows.
+  const bubbleW = Math.max(80, Math.min(BUBBLE_W, place.frame.clientWidth - 8));
+  const bubbleAt = bubble
+    ? {
+        left: Math.max(4, Math.min(tip.x + 14, place.frame.clientWidth - bubbleW - 4)),
+        top: Math.max(4, Math.min(tip.y + 36, place.frame.clientHeight - 72)),
+      }
+    : null;
   return createPortal(
     <div className="cs-agent-layer" aria-hidden>
       <div
@@ -145,6 +187,15 @@ function AgentMark({ item, presence, now, glides }: Presenced & { now: number; g
           <span className="cs-agent-name">{item.persona.name}</span>
         </span>
       </div>
+      {bubble && bubbleAt && (
+        <div
+          className="cs-agent-bubble"
+          data-agent-bubble={item.session}
+          style={{ ...color, left: bubbleAt.left, top: bubbleAt.top, maxWidth: bubbleW }}
+        >
+          {bubble}
+        </div>
+      )}
     </div>,
     place.frame,
   );

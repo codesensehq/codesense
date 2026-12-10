@@ -10,6 +10,20 @@ import { usePresenceStore } from "../lib/presence-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { AgentCursors } from "./agent-cursors";
 
+/** The agents' chat threads, as their chat tabs read them (the bubble mirrors the latest). */
+const chats = vi.hoisted(() => ({
+  messages: [] as Array<{
+    from: string;
+    to: string | null;
+    text: string;
+    summary: string | null;
+    createdAtMs: number;
+  }>,
+}));
+vi.mock("@/features/inbox/hooks/use-agent-chat", () => ({
+  useAgentChat: () => ({ messages: chats.messages, handle: "team/mira" }),
+}));
+
 const MIRA = {
   handle: "team/mira",
   sessionId: "tab-1",
@@ -68,6 +82,7 @@ const cursorIn = (frame: HTMLElement) =>
   frame.querySelector<HTMLElement>('[data-agent-cursor="tab-1"]');
 
 beforeEach(() => {
+  chats.messages = [];
   vi.useFakeTimers({ now: Date.parse("2026-12-10T09:05:07"), toFake: ["Date", "setInterval"] });
   usePresenceStore.setState({ bySession: {} });
   resetPresenceControlsForTests();
@@ -182,5 +197,82 @@ describe("agents at work in the tiles", () => {
     expect(
       document.querySelector('[data-tile-body="doc:a"]')!.getAttribute("data-tile-shown"),
     ).toBe("true");
+  });
+
+  describe("the bubble", () => {
+    const say = (text: string, at = Date.now()) =>
+      act(() => {
+        chats.messages = [
+          ...chats.messages,
+          { from: "team/mira", to: "human", text, summary: null, createdAtMs: at },
+        ];
+        // The thread re-reads on its change events; the clock's tick redraws.
+        vi.advanceTimersByTime(0);
+      });
+    const bubbleIn = (frame: HTMLElement) =>
+      frame.querySelector<HTMLElement>('[data-agent-bubble="tab-1"]');
+
+    it("shows the agent's latest message once the pointer settles, never while it moves", () => {
+      const { frame, send } = setup();
+      send(step());
+      send(step({ rect: { x: 400, y: 200, w: 40, h: 20 } }));
+      say("This paragraph sets the offsite dates.");
+      send(step({ rect: { x: 400, y: 200, w: 40, h: 20 } }));
+      // Still gliding (its move takes 335 ms): no bubble.
+      expect(bubbleIn(frame)).toBeNull();
+      act(() => vi.advanceTimersByTime(600));
+      expect(bubbleIn(frame)?.textContent).toBe("This paragraph sets the offsite dates.");
+      // It moves: the bubble goes at once.
+      send(step({ rect: { x: 100, y: 50, w: 120, h: 24 } }));
+      expect(bubbleIn(frame)).toBeNull();
+    });
+
+    it("keeps the parked pointer a while for its message, then both go", () => {
+      const { frame, send } = setup();
+      act(() => useViewerStore.getState().updateSettings({ agentCursor: "jump" }));
+      send(step());
+      act(() => vi.advanceTimersByTime(1_500));
+      say("Here: the venue line.");
+      act(() => vi.advanceTimersByTime(1_000));
+      // Past the 2 s a pointer stays without a message, it is still there, talking.
+      expect(cursorIn(frame)).not.toBeNull();
+      expect(bubbleIn(frame)?.textContent).toBe("Here: the venue line.");
+      act(() => vi.advanceTimersByTime(8_000));
+      expect(cursorIn(frame)).toBeNull();
+      act(() => useViewerStore.getState().updateSettings({ agentCursor: "glide" }));
+    });
+
+    it("stays inside a narrow tile: no wider than the tile allows, never past its right edge", () => {
+      const { frame, send } = setup();
+      Object.defineProperty(frame, "clientWidth", { configurable: true, value: 200 });
+      Object.defineProperty(frame, "clientHeight", { configurable: true, value: 400 });
+      act(() => useViewerStore.getState().updateSettings({ agentCursor: "jump" }));
+      send(step({ rect: { x: 150, y: 50, w: 40, h: 20 } }));
+      say("A long note about the venue, the dates and who is coming along.");
+      act(() => vi.advanceTimersByTime(600));
+      const bubble = bubbleIn(frame)!;
+      const left = parseFloat(bubble.style.left);
+      const maxWidth = parseFloat(bubble.style.maxWidth);
+      expect(left).toBeGreaterThanOrEqual(4);
+      expect(left + maxWidth).toBeLessThanOrEqual(196);
+      act(() => useViewerStore.getState().updateSettings({ agentCursor: "glide" }));
+    });
+
+    it("a message from before its last step, or to someone else, never shows", () => {
+      const { frame, send } = setup();
+      chats.messages = [
+        { from: "team/mira", to: "human", text: "old news", summary: null, createdAtMs: 1 },
+        {
+          from: "team/mira",
+          to: "team/bo",
+          text: "to Bo",
+          summary: null,
+          createdAtMs: Date.now() + 1,
+        },
+      ];
+      send(step());
+      act(() => vi.advanceTimersByTime(600));
+      expect(bubbleIn(frame)).toBeNull();
+    });
   });
 });
