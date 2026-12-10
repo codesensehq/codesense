@@ -176,7 +176,7 @@ import { TileSizeProvider } from "@/shared/tiling/use-tile-size-class";
 import { tileBodyKinds, type TileBodyKind, type TilePlace } from "./tile-body-kinds";
 import { isExpandEscapeTarget } from "@/features/viewer/lib/tile-expand-escape";
 import { TileDragLayer } from "./tile-drag-layer";
-import { cancelTileDrag } from "./tile-drop-handler";
+import { cancelTileDrag, startTileDrag } from "./tile-drop-handler";
 import { MinimizedTileBar, useMinimizedGroups } from "./minimized-tile-bar";
 import { DocBadgeContext, useCellTabs } from "./use-cell-tabs";
 
@@ -697,6 +697,17 @@ function WorkspaceLeafHeader({
         maximized: view.maximizedOf?.(workspaceId),
         canMaximize: view.canMaximize?.(workspaceId),
       }}
+      // The header drags the workspace's whole tile, as its bar's empty part does.
+      onDragPress={(e) =>
+        void startTileDrag({
+          teamKey,
+          source: { kind: "tile", cell: workspaceId },
+          pointerId: e.pointerId,
+          x: e.clientX,
+          y: e.clientY,
+          bar: null,
+        })
+      }
     />
   );
 }

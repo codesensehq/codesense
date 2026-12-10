@@ -245,6 +245,8 @@ function CellFrame({
         maximized={view.maximizedOf?.(cell)}
         canMaximize={view.canMaximize?.(cell)}
         onClose={view.onCloseGroup && (() => view.onCloseGroup?.(cell))}
+        // The header drags the whole group, as the bar's empty part does: the same zones.
+        onDragPress={onDragPress && ((e) => onDragPress(cell, null, e))}
       />
     ) : null;
   const tabBar = (
