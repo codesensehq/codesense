@@ -126,15 +126,15 @@ describe("act", () => {
     expect(input.value).toBe("Hel!");
   });
 
-  it("yields when focus moves elsewhere without the driver", async () => {
+  it("yields when focus leaves the field without the driver", async () => {
     const { root, refs, ref } = mount(`<input aria-label="To"><input aria-label="Cc">`);
-    const [, cc] = Array.from(root.querySelectorAll("input"));
+    const [to, cc] = Array.from(root.querySelectorAll("input"));
     let steps = 0;
     const sleep = async () => {
       if (++steps === 2) {
-        const event = new FocusEvent("focusin", { bubbles: true });
+        const event = new FocusEvent("focusout", { bubbles: true, relatedTarget: cc });
         Object.defineProperty(event, "isTrusted", { value: true });
-        cc.dispatchEvent(event);
+        to.dispatchEvent(event);
       }
     };
     const result = await act(

@@ -400,3 +400,40 @@ fn a_pane_agent_in_no_workspace_may_read_and_type_into_a_private_app_tile() {
     let op = generic_op("type", &json!({"ref": "e3", "text": "invoice"})).unwrap();
     assert_eq!(op["action"], "type");
 }
+
+#[test]
+fn a_tile_key_names_a_host_tile_or_an_app_tiles_frame_and_a_frame_id_does_not() {
+    use super::drive::{frame_of_key, is_tile_key};
+    for key in [
+        "doc:acme:core/notes/plan.md",
+        "inbox:acme",
+        "app:private:acme/gmail/inbox",
+        "notes:scratch",
+        "story-page:DEMO-63",
+    ] {
+        assert!(is_tile_key(key), "{key}");
+    }
+    // A frame id is looked up first; these name nothing at all.
+    for id in ["", "doc:", "inbox:a/b/c", "ws 1"] {
+        assert!(!is_tile_key(id), "{id}");
+    }
+    let store = FrameStore::default();
+    let mint = |document: &str| {
+        store.mint(
+            9321,
+            grant(false),
+            "/ctx".into(),
+            document.into(),
+            "/ctx".into(),
+            FramePolicy::default(),
+            None,
+        )
+    };
+    let gmail = mint("/ctx/content/apps/gmail/tiles/inbox.html");
+    store.set_instance(&gmail.frame_id, "app:private:acme/gmail/inbox@ws:demo");
+    let other = mint("/ctx/content/apps/gmail/tiles/inbox.html");
+    store.set_instance(&other.frame_id, "app:private:acme/gmail/inbox-2@ws:demo");
+    let found = frame_of_key(store.all(), "app:private:acme/gmail/inbox").unwrap();
+    assert_eq!(found.frame_id, gmail.frame_id);
+    assert!(frame_of_key(store.all(), "app:private:acme/gmail/sent").is_none());
+}
