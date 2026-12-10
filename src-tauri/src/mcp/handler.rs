@@ -3881,7 +3881,9 @@ impl CodesenseHandler {
                     }
                     return envelope_json(&super::tool_envelope::ToolEnvelope::Ok(result));
                 }
-                let tile = frame.as_ref().map_or(tile, |f| String::as_str(&f.frame_id));
+                let tile = frame
+                    .as_ref()
+                    .map_or(tile, |f| std::string::String::as_str(&f.frame_id));
                 let published = match views.read(tile, &may_read) {
                     Ok(Some(mut snapshot)) => {
                         // The instance's settings beside what it shows (AD-23).
