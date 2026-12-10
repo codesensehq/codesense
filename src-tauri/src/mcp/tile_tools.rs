@@ -328,7 +328,7 @@ pub fn close_request(params: &TileCloseParams) -> Result<(&'static str, Value), 
 pub fn open_in_request(
     tile: &str,
     target: &TileOpenTarget,
-    focus: bool,
+    view: crate::apps::drive::ViewGrant,
 ) -> Result<(&'static str, Value), String> {
     let Some(group) = target.group.as_deref().filter(|g| !g.trim().is_empty()) else {
         return Err("target.side and target.workspace need target.group".into());
@@ -353,7 +353,9 @@ pub fn open_in_request(
             "group": group,
             "side": target.side,
             "workspace": target.workspace,
-            "focus": focus,
+            "focus": view.focus,
+            "activate": view.activate,
+            "refused": view.refused,
         }),
     ))
 }
@@ -491,30 +493,40 @@ mod group_tool_tests {
 
     #[test]
     fn an_open_in_a_group_checks_the_ref_and_the_target() {
+        use crate::apps::drive::ViewGrant;
         let target = TileOpenTarget {
             group: Some("agent".into()),
             side: Some("left".into()),
             ..Default::default()
         };
-        let (op, args) = open_in_request("inbox:acme", &target, false).unwrap();
+        let behind = ViewGrant::default();
+        let (op, args) = open_in_request("inbox:acme", &target, behind).unwrap();
         assert_eq!(op, "tile.openIn");
         assert_eq!(args["key"], "inbox:acme");
         assert_eq!(args["group"], "agent");
         assert_eq!(args["focus"], false);
-        let (_, asked) = open_in_request("inbox:acme", &target, true).unwrap();
+        assert_eq!(args["activate"], false);
+        assert_eq!(args["refused"], false);
+        let shown = ViewGrant {
+            focus: true,
+            activate: true,
+            refused: false,
+        };
+        let (_, asked) = open_in_request("inbox:acme", &target, shown).unwrap();
         assert_eq!(asked["focus"], true);
-        assert!(open_in_request("doc:acme", &target, false).is_err());
-        assert!(open_in_request("page:x", &target, false).is_err());
+        assert_eq!(asked["activate"], true);
+        assert!(open_in_request("doc:acme", &target, behind).is_err());
+        assert!(open_in_request("page:x", &target, behind).is_err());
         let with_window = TileOpenTarget {
             window: Some(2),
             ..target
         };
-        assert!(open_in_request("inbox:acme", &with_window, false).is_err());
+        assert!(open_in_request("inbox:acme", &with_window, behind).is_err());
         let no_group = TileOpenTarget {
             side: Some("left".into()),
             ..Default::default()
         };
-        assert!(open_in_request("inbox:acme", &no_group, false).is_err());
+        assert!(open_in_request("inbox:acme", &no_group, behind).is_err());
     }
 
     #[test]
@@ -575,9 +587,17 @@ pub struct TileOpenParams {
     #[serde(default)]
     pub at: Option<String>,
     /// `true` moves the person's keyboard focus to the opened tile. Default `false`: an open
-    /// never takes their focus unless they asked to be taken there.
+    /// never takes their focus unless they asked to be taken there. Only for the agent the
+    /// person is talking to; anyone else's is refused (`activated: false`,
+    /// `reason: "not-talking-to"`).
     #[serde(default)]
     pub focus: Option<bool>,
+    /// `true` makes the opened tab its group's shown tab; `false` adds it behind the shown one.
+    /// Default: shown in a `target.group`, behind by the landing rule. Only the agent the person
+    /// is talking to shows a tab; anyone else's tab is added behind, and `activate: true` is
+    /// refused (`activated: false`, `reason: "not-talking-to"`).
+    #[serde(default)]
+    pub activate: Option<bool>,
 }
 
 /// `file_rename` inputs.
@@ -735,6 +755,8 @@ struct AgentOpened<'a> {
     team_key: Option<&'a str>,
     /// The person asked to be taken to it: the window focuses the opened tile.
     focus: bool,
+    /// A joined tab becomes its tile's shown tab; otherwise it is added behind.
+    activate: bool,
 }
 
 /// What the landing window is told of a pin-first refusal.
@@ -975,7 +997,7 @@ pub fn tile_open<R: tauri::Runtime>(
     handle: Option<&str>,
     tile: &str,
     window: Option<u32>,
-    focus: bool,
+    view: crate::apps::drive::ViewGrant,
 ) -> Result<Reply, String> {
     let registry = app
         .try_state::<WindowRegistry>()
@@ -1022,7 +1044,8 @@ pub fn tile_open<R: tauri::Runtime>(
                 _ => None,
             }
             .map(|ws| String::as_str(&ws.team_key)),
-            focus,
+            focus: view.focus,
+            activate: view.activate,
         };
         let target = EventTarget::labeled(opened.shown.window.as_str());
         if let Err(e) = app.emit_to(target, AGENT_OPENED_EVENT, told) {

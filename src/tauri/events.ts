@@ -486,6 +486,9 @@ export interface TilesAgentOpenedPayload {
   teamKey?: string | null;
   /** The person asked to be taken to it (`tile_open`'s `focus`): focus the opened tile. */
   focus?: boolean;
+  /** A joined tab becomes its tile's shown tab: only for an agent the engine let move the
+   *  person's view (`tile_open`'s `activate`). Otherwise it is added behind. */
+  activate?: boolean;
 }
 
 /** An agent tried to open a ref from another context repo that the window has not pinned, and

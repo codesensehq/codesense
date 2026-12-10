@@ -47,7 +47,13 @@ const UNDO_KEY_HINT = formatKeystrokeDisplay("CmdOrCtrl+Alt+Z");
 /** Adds a joined open's tab without moving focus or switching workspace: to `cell` behind the
  *  tab it shows, so the agent stays in view, or with no cell to the focused tile. A tab some
  *  tile already holds stays where it is. The layout undo records it as `agent`'s step. */
-function joinAgentOpen(teamKey: string, tileKey: string, cell: string | null, agent: string): void {
+function joinAgentOpen(
+  teamKey: string,
+  tileKey: string,
+  cell: string | null,
+  agent: string,
+  activate: boolean,
+): void {
   const by = { kind: "agent", id: agent } as const;
   if (cell === null) {
     tryOpenKeyInTiles(teamKey, tileKey, { focus: false, by });
@@ -57,9 +63,7 @@ function joinAgentOpen(teamKey: string, tileKey: string, cell: string | null, ag
   useTileCellTabs
     .getState()
     .update(teamKey, (cells) =>
-      cellHoldingTab(cells, tileKey) === null
-        ? openTab(cells, cell, tileKey, { activate: false })
-        : cells,
+      cellHoldingTab(cells, tileKey) === null ? openTab(cells, cell, tileKey, { activate }) : cells,
     );
   recordTileLayoutChange(teamKey, before, by);
 }
@@ -88,7 +92,14 @@ function focusOpened(
 function onAgentOpened(opened: TilesAgentOpenedPayload): void {
   const { tileKey, landing, agent } = opened;
   if (opened.join)
-    joinAgentOpen(opened.teamKey ?? getActiveTeamKey(), tileKey, opened.cell ?? null, agent);
+    joinAgentOpen(
+      opened.teamKey ?? getActiveTeamKey(),
+      tileKey,
+      opened.cell ?? null,
+      agent,
+      // Shown only when the engine let this agent move the person's view.
+      opened.activate === true,
+    );
   useAgentOpensStore.getState().mark(tileKey, { agent, landing });
   const teamKey = opened.teamKey ?? getActiveTeamKey();
   if (opened.focus === true) focusOpened(teamKey, tileKey);

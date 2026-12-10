@@ -367,6 +367,46 @@ pub(crate) fn may_drive(chat_agent: bool, present: bool) -> bool {
     }
 }
 
+/// What an agent's open may do to the person's view, as the host decides it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ViewGrant {
+    /// The opened tile takes the keyboard focus.
+    pub focus: bool,
+    /// The opened tab becomes its group's shown tab (or the opened workspace the shown one).
+    pub activate: bool,
+    /// The agent asked to focus or activate and may not drive: it was added behind instead.
+    pub refused: bool,
+}
+
+/// The view an agent's open gets. One that may drive ([`may_drive`]) gets what it asked:
+/// `focus`, and `activate`, else the open's own default (`shown_by_default`). Any other agent's
+/// open moves nothing: the tile or workspace is added behind the person, and `refused` says when
+/// it had asked for more.
+pub(crate) fn grant_view(
+    may_drive: bool,
+    focus: bool,
+    activate: Option<bool>,
+    shown_by_default: bool,
+) -> ViewGrant {
+    ViewGrant {
+        focus: focus && may_drive,
+        activate: Option::unwrap_or(activate, shown_by_default) && may_drive,
+        refused: !may_drive && (focus || activate == Some(true)),
+    }
+}
+
+/// Adds the grant to an open's result: `activated`, and `reason: "not-talking-to"` when the
+/// agent asked to be shown and was not.
+pub(crate) fn tell_view(result: &mut Value, grant: ViewGrant) {
+    let Some(result) = Value::as_object_mut(result) else {
+        return;
+    };
+    Map::insert(result, "activated".into(), json!(grant.activate));
+    if grant.refused {
+        Map::insert(result, "reason".into(), json!("not-talking-to"));
+    }
+}
+
 /// What `tile_act` answers an agent that may not drive the person's tiles: nothing was done, and
 /// the app's verbs are the way to work.
 pub(crate) fn not_present_reply(tile: &str, action: &str) -> Value {

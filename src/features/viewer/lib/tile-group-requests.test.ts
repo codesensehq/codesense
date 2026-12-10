@@ -311,6 +311,19 @@ describe("tile.openIn", () => {
     expect(focused()).toBe(BOARD);
   });
 
+  it("with activate false, adds the tab behind the shown one, and says why when refused", () => {
+    const reply = call("tile.openIn", { key: SPEC, group: PLAN, activate: false, refused: true });
+    expect(reply).toMatchObject({ activated: false, reason: "not-talking-to" });
+    expect(tabsOf(cells(), PLAN)).toEqual({ keys: [PLAN, SPEC], active: PLAN });
+    expect(focused()).toBe(BOARD);
+  });
+
+  it("an open the engine let show says so", () => {
+    const reply = call("tile.openIn", { key: SPEC, group: PLAN, activate: true });
+    expect(reply).toMatchObject({ activated: true });
+    expect(reply).not.toHaveProperty("reason");
+  });
+
   it("with focus, takes the person to the group it opened in", () => {
     call("tile.openIn", { key: SPEC, group: PLAN, focus: true });
     expect(focused()).toBe(PLAN);
