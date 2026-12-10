@@ -192,8 +192,9 @@ import { isRemoteMachineId } from "@/features/machines/lib/machine-offline";
 
 /** Left inset of a row. */
 const ROW_INSET_PX = 2;
-/** Horizontal step per launch level: a worker sits under its launcher's chevron. */
-const TREE_INDENT_PX = 18;
+/** Horizontal step per launch level: half a face (13) plus 14, so a worker's face starts 14px
+ *  right of its launcher's centre and the rounded elbow into it stays visible. */
+const TREE_INDENT_PX = 27;
 /** An agent in a workspace card sits this far in, so it reads as part of that card. */
 const WORKSPACE_INDENT_PX = 10;
 /** The avatar size of a row. */
@@ -1763,6 +1764,9 @@ function PaneRowView({
               ? getManagedTreeAccent(`${row.teamKey}|${row.treeHandle}`, isLight)
               : undefined
           }
+          railCont={row.railCont}
+          lastChild={row.lastChild}
+          hasKids={row.hasKids}
           managerFolded={row.managerFolded}
           foldedNeeds={
             flattenRows(row.node.children).filter((child) =>
@@ -2806,6 +2810,27 @@ function avatarStatusGroup(mark: StatusMarkKind): AvatarStatusGroup {
   }
 }
 
+/** The ring on a row's face (D52): working pulses green, needs-you is steady yellow, ready is
+ *  steady green, and anything else has no ring (its status mark stays). */
+type AvatarRing = "working" | "needs" | "ready";
+function avatarRing(mark: StatusMarkKind): AvatarRing | undefined {
+  switch (mark) {
+    case "thinking":
+    case "tool":
+      return "working";
+    case "question":
+    case "permission":
+    case "blocked":
+    case "error":
+    case "crashed":
+      return "needs";
+    case "ready":
+      return "ready";
+    default:
+      return undefined;
+  }
+}
+
 /** The colour family of a mark that waits on the person; read from the mapping above so a row
  *  that asks "does the dot call for you" follows it instead of restating the predicate. */
 const CALLING_GROUP = avatarStatusGroup("question");
@@ -2835,6 +2860,50 @@ function AvatarStatusDot({
       style={{ width: sizePx, height: sizePx }}
     >
       <StatusMark mark={mark} size={sizePx} />
+    </span>
+  );
+}
+
+/** A row's share of its tree's lines, drawn per parent: the parent's rail drops from under its
+ *  face at its centre and, at each child's centre, turns right through a 6px curve into a stub
+ *  that stops just short of the child's face (the face starts 14px right of the rail). The rail
+ *  runs on past a child while later siblings follow and ends at the last child's elbow. */
+const ROW_MAIN_PAD_PX = 4; // the row button's pl-1, before the face
+function TreeRails({
+  base,
+  depth,
+  railCont,
+  lastChild,
+  hasKids,
+}: {
+  base: number;
+  depth: number;
+  railCont: boolean[];
+  lastChild: boolean;
+  hasKids: boolean;
+}): React.JSX.Element {
+  const centreAt = (d: number) => base + d * TREE_INDENT_PX + ROW_MAIN_PAD_PX + AVATAR_PX / 2;
+  const faceLeft = base + depth * TREE_INDENT_PX + ROW_MAIN_PAD_PX;
+  return (
+    <span className="ag-tree-guide" data-testid="agent-tree-guide" aria-hidden>
+      {railCont.map((on, j) =>
+        on && j >= 1 && j < depth ? (
+          <span key={j} className="ag-tree-rail" style={{ left: centreAt(j - 1) - 0.5 }} />
+        ) : null,
+      )}
+      {depth > 0 && !lastChild && (
+        <span className="ag-tree-rail" style={{ left: centreAt(depth - 1) - 0.5 }} />
+      )}
+      {depth > 0 && (
+        <span
+          className="ag-tree-elbow"
+          style={{
+            left: centreAt(depth - 1) - 0.5,
+            width: faceLeft - centreAt(depth - 1) - 1.5,
+          }}
+        />
+      )}
+      {hasKids && <span className="ag-tree-stem" style={{ left: centreAt(depth) - 0.5 }} />}
     </span>
   );
 }
@@ -3003,6 +3072,10 @@ type AgentListRowProps = {
   inWorkspace?: boolean;
   managerView?: boolean;
   treeAccent?: string;
+  /** Rail geometry from the row builder (see {@link TreeRails}). */
+  railCont?: boolean[];
+  lastChild?: boolean;
+  hasKids?: boolean;
   managerFolded?: boolean;
   foldedNeeds?: number;
   managerFoldsFrozen?: boolean;
@@ -3039,6 +3112,9 @@ const AgentListRow = memo(function AgentListRow({
   inWorkspace = false,
   managerView = false,
   treeAccent,
+  railCont,
+  lastChild = true,
+  hasKids = false,
   managerFolded,
   foldedNeeds = 0,
   managerFoldsFrozen,
@@ -3261,10 +3337,7 @@ const AgentListRow = memo(function AgentListRow({
           data-actions={actionCount || undefined}
           style={
             {
-              ...(treeAccent && {
-                "--ag-guide": treeAccent,
-                "--ag-elbow-width": `${16 + Math.min(depth, MAX_INDENT_LEVELS) * TREE_INDENT_PX}px`,
-              }),
+              ...(treeAccent && { "--ag-guide": treeAccent }),
               paddingLeft:
                 ROW_INSET_PX +
                 (managerView ? 16 : 0) +
@@ -3277,11 +3350,12 @@ const AgentListRow = memo(function AgentListRow({
           }
         >
           {treeAccent && (
-            <span
-              className="ag-tree-guide"
-              data-testid="agent-tree-guide"
-              aria-hidden
-              style={{ left: ROW_INSET_PX + 7 }}
+            <TreeRails
+              base={ROW_INSET_PX + (managerView ? 16 : 0) + (inWorkspace ? WORKSPACE_INDENT_PX : 0)}
+              depth={Math.min(depth, MAX_INDENT_LEVELS)}
+              railCont={railCont ?? []}
+              lastChild={lastChild}
+              hasKids={hasKids}
             />
           )}
           {onFoldManager && (
@@ -3292,7 +3366,18 @@ const AgentListRow = memo(function AgentListRow({
               aria-expanded={!managerFolded}
               disabled={managerFoldsFrozen}
               onClick={onFoldManager}
-              style={{ left: 2 + Math.min(depth, MAX_INDENT_LEVELS) * TREE_INDENT_PX }}
+              // Left of the rail it hangs from, so it never sits on an elbow.
+              style={{
+                left:
+                  depth > 0
+                    ? ROW_INSET_PX +
+                      16 +
+                      (Math.min(depth, MAX_INDENT_LEVELS) - 1) * TREE_INDENT_PX +
+                      ROW_MAIN_PAD_PX +
+                      AVATAR_PX / 2 -
+                      16
+                    : 2,
+              }}
             >
               <ChevronDown className="size-3" data-folded={managerFolded || undefined} />
             </button>
@@ -3346,7 +3431,11 @@ const AgentListRow = memo(function AgentListRow({
           >
             {/* The status dot sits on the avatar's bottom-right, inside its box, so its ring
                 reads against the face rather than the row. The trailing markers say the rest. */}
-            <span className="ag-avatar-wrap mt-px" data-tone={avatarStatusGroup(rowMark)}>
+            <span
+              className="ag-avatar-wrap mt-px"
+              data-tone={avatarStatusGroup(rowMark)}
+              data-ring={avatarRing(rowMark)}
+            >
               <AgentAvatar
                 face={face}
                 role={null}

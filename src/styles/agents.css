@@ -935,6 +935,49 @@
   display: inline-flex;
   flex: none;
 }
+/* The status ring on the face (D52): working pulses slightly, needs-you and ready hold steady.
+   Where a ring shows, it replaces the corner status mark, which stays for screen readers. */
+.ag-avatar-wrap[data-ring]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  pointer-events: none;
+  box-shadow: 0 0 0 2px var(--ag-ring);
+}
+.ag-avatar-wrap[data-ring="working"] {
+  --ag-ring: var(--cs-status-added);
+}
+.ag-avatar-wrap[data-ring="needs"] {
+  --ag-ring: var(--cs-status-needs);
+}
+.ag-avatar-wrap[data-ring="ready"] {
+  --ag-ring: var(--cs-status-added);
+}
+.ag-avatar-wrap[data-ring="working"]::before {
+  animation: ag-ring-pulse 1.6s ease-out infinite;
+}
+@keyframes ag-ring-pulse {
+  0% {
+    box-shadow:
+      0 0 0 2px var(--ag-ring),
+      0 0 0 2px color-mix(in oklab, var(--ag-ring) 40%, transparent);
+  }
+  100% {
+    box-shadow:
+      0 0 0 2px var(--ag-ring),
+      0 0 0 6px color-mix(in oklab, var(--ag-ring) 0%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ag-avatar-wrap[data-ring="working"]::before {
+    animation: none;
+  }
+}
+.ag-avatar-wrap[data-ring] > .ag-avatar-dot {
+  opacity: 0;
+  clip-path: inset(50%);
+}
 .ag-avatar-dot {
   position: absolute;
   right: -2px;
@@ -2169,21 +2212,34 @@ html[data-ag-card-drag="refused"] * {
 .ag-row[data-manager-view] .ag-main {
   flex-basis: calc(100% - 8px);
 }
+/* A tree's lines, per parent: each parent's rail drops from under its face at its centre; at each
+   child's centre a 6px curve turns right into a stub that stops short of the child's face. The
+   face centre sits 20px down a row (6px padding, 1px nudge, half a 26px face); the elbow is 19.5px tall plus its 1px border, so its line lands on that centre. */
 .ag-tree-guide {
   position: absolute;
+  inset: 0;
+  pointer-events: none;
+  --ag-guide-line: color-mix(in oklab, var(--ag-guide) 40%, var(--ag-bg));
+}
+.ag-tree-rail,
+.ag-tree-elbow,
+.ag-tree-stem {
+  position: absolute;
+  border-left: 1px solid var(--ag-guide-line);
+}
+.ag-tree-rail {
   top: 0;
   bottom: 0;
-  width: 1px;
-  background: var(--ag-guide);
-  pointer-events: none;
 }
-.ag-tree-guide::after {
-  content: "";
-  position: absolute;
-  top: 20px;
-  height: 1px;
-  width: var(--ag-elbow-width);
-  background: var(--ag-guide);
+.ag-tree-elbow {
+  top: 0;
+  height: 19.5px;
+  border-bottom: 1px solid var(--ag-guide-line);
+  border-bottom-left-radius: 6px;
+}
+.ag-tree-stem {
+  top: 36px;
+  bottom: 0;
 }
 .ag-manager-fold {
   position: absolute;
