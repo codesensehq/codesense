@@ -26340,7 +26340,7 @@ IN THE SOFTWARE.
 ```text
 MIT License
 
-Copyright (c) the cose-base authors
+Copyright (c) 2019 - present, iVis@Bilkent.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -26366,7 +26366,7 @@ SOFTWARE.
 ```text
 MIT License
 
-Copyright (c) 2019 - present, iVis@Bilkent.
+Copyright (c) the cose-base authors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -29304,7 +29304,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SO
 ```text
 MIT License
 
-Copyright (c) the layout-base authors
+Copyright (c) 2019 iVis@Bilkent
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -29330,7 +29330,7 @@ SOFTWARE.
 ```text
 MIT License
 
-Copyright (c) 2019 iVis@Bilkent
+Copyright (c) the layout-base authors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -30680,7 +30680,7 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE
 OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### points-on-curve 1.0.1, roughjs 4.6.6
+### points-on-curve 1.0.1, roughjs 4.6.4
 
 ```text
 MIT License
@@ -31451,7 +31451,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### roughjs 4.6.4
+### roughjs 4.6.6
 
 ```text
 MIT License
