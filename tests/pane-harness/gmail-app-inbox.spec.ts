@@ -479,13 +479,23 @@ test("a draft opened while the last one shows Sent stays open", async ({ mountPa
   const pane = await mount(mountPane);
   const { frame } = pane;
   await expect(frame.locator("#list li[role=option]")).toHaveCount(15);
-  const first = { draftId: "r-201", to: "Alan Fixture <alan@example.com>", subject: "One", body: "a" };
+  const first = {
+    draftId: "r-201",
+    to: "Alan Fixture <alan@example.com>",
+    subject: "One",
+    body: "a",
+  };
   expect(await pane.act("gmail.showDraft", first)).toEqual({ ok: true });
   expect(await pane.act("gmail.showDraft", { draftId: "r-201", sent: true })).toEqual({ ok: true });
   await expect(frame.locator("#cStatus")).toHaveAttribute("data-state", "sent");
 
   // The next draft arrives inside the 3 s "Sent" shows for; the first one's close leaves it alone.
-  const next = { draftId: "r-202", to: "Alan Fixture <alan@example.com>", subject: "Two", body: "b" };
+  const next = {
+    draftId: "r-202",
+    to: "Alan Fixture <alan@example.com>",
+    subject: "Two",
+    body: "b",
+  };
   expect(await pane.act("gmail.showDraft", next)).toEqual({ ok: true });
   await settle(3500);
   await expect(frame.locator("#compose")).toBeVisible();
@@ -511,7 +521,13 @@ test("a send Gmail refuses keeps the draft and says so", async ({ mountPane }) =
 });
 
 // What an agent reads of the tile (tile_read's snapshot), flattened.
-type TileNode = { ref: string; name?: string; text?: string; confirm?: true; children?: TileNode[] };
+type TileNode = {
+  ref: string;
+  name?: string;
+  text?: string;
+  confirm?: true;
+  children?: TileNode[];
+};
 const flatNodes = (nodes: TileNode[]): TileNode[] =>
   nodes.flatMap((n) => [n, ...flatNodes(n.children ?? [])]);
 async function tileNodes(pane: MountedPane): Promise<TileNode[]> {
