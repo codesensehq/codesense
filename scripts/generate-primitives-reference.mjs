@@ -1817,6 +1817,14 @@ const EVENT_META = {
       "Internal focus notification: the host records frame ownership and delivers focus-in for ordinary entry. A return from host UI preserves the focus-return anchor.",
     example: "// Posted automatically by the shim.",
   },
+  "codesense:frame-press": {
+    direction: "doc-to-parent",
+    payload: "{}",
+    timing: "On a trusted primary-button press inside the child document",
+    description:
+      "Internal tile focus notification: the host focuses the tile holding the frame, even when the frame already had focus. It sends no focus-in, so a press is not a second entry.",
+    example: "// Posted automatically by the shim.",
+  },
   "codesense:key-escape": {
     direction: "doc-to-parent",
     payload: "{}",
