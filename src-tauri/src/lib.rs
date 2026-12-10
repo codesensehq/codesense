@@ -689,6 +689,7 @@ pub fn run() {
         .manage(std::sync::Arc::new(apps::actions::ActionRequests::default()))
         .manage(std::sync::Arc::new(apps::drive::Driving::new()))
         .manage(std::sync::Arc::new(apps::drive::Paused::new()))
+        .manage(std::sync::Arc::new(apps::present::PresentSet::new()))
         .manage(std::sync::Arc::new(apps::settings::FrameSettings::default()))
         // SW-DX-7: the dashboard execution-loop registry (SpawnCap + storyId↔sessionId).
         .manage(commands::dashboard_launch::DashboardLaunchState::default())
@@ -1929,6 +1930,9 @@ pub fn run() {
             commands::frames::release_frame,
             commands::app_tile::presence_pause,
             commands::app_tile::presence_resume,
+            commands::app_tile::presence_present_get,
+            commands::app_tile::presence_control_set,
+            commands::app_tile::presence_take_back_all,
             commands::app_tile::app_read,
             commands::app_tile::app_view,
             commands::app_tile::app_call,

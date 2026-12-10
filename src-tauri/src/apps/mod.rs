@@ -17,6 +17,7 @@ pub(crate) mod drive;
 mod drive_tests;
 pub(crate) mod file_cache;
 pub(crate) mod manifest;
+pub(crate) mod present;
 pub(crate) mod runner;
 pub(crate) mod settings;
 pub(crate) mod tile_key;
