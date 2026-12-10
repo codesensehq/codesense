@@ -38,6 +38,7 @@ import {
 import {
   registerAppActionTarget,
   registerAppSettingsTarget,
+  registerDriveTarget,
 } from "@/shared/hooks/use-app-action-bridge";
 import { registerSnapshotTrigger } from "@/shared/lib/snapshot-request";
 import { releaseFrame, type FrameRecord, type RenderedDocumentCapture } from "@/tauri/commands";
@@ -125,6 +126,8 @@ const THEME_ACK_FALLBACK_MS = 500;
 const SNAPSHOT_TIMEOUT_MS = 10_000;
 /** A view action's handler gets 5 s in the tile; the parent waits a little longer for its answer. */
 const APP_ACTION_TIMEOUT_MS = 5_500;
+/** A tile driver op (an agent's read or generic action): paced typing of a long text takes a while. */
+const DRIVE_TIMEOUT_MS = 19_000;
 
 // Child-frame focus does not bubble into the host document.
 const focusOwner: {
@@ -621,6 +624,10 @@ export function HtmlViewer({
     new Map<number, { resolve: () => void; reject: (e: Error) => void; timer: number }>(),
   );
   const appActionIdRef = useRef(0);
+  // Generic agent control: the tile driver's answers, by the parent's own id.
+  const driveWaitersRef = useRef(
+    new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: number }>(),
+  );
   const rejectCaptures = useCallback(() => {
     snapshotWaitersRef.current.forEach((w) => {
       clearTimeout(w.timer);
@@ -866,6 +873,39 @@ export function HtmlViewer({
     },
     [port, frameOrigin],
   );
+
+  const driveTile = useCallback(
+    (op: Record<string, unknown>): Promise<unknown> => {
+      const cw = iframeRef.current?.contentWindow;
+      if (!cw || typeof port !== "number")
+        return Promise.reject(new Error("the tile is not ready"));
+      const id = ++appActionIdRef.current;
+      return new Promise<unknown>((resolve, reject) => {
+        const timer = window.setTimeout(() => {
+          if (driveWaitersRef.current.delete(id))
+            reject(new Error("the tile did not answer; it may not take agent control"));
+        }, DRIVE_TIMEOUT_MS);
+        driveWaitersRef.current.set(id, { resolve, reject, timer });
+        cw.postMessage({ type: "codesense:drive", id, op }, frameOrigin ?? "*");
+      });
+    },
+    [port, frameOrigin],
+  );
+
+  useEffect(() => {
+    const frameId = frameRecord?.frameId;
+    if (!live || !frameId || !viewerUrl) return;
+    const unregisterDrive = registerDriveTarget(frameId, driveTile);
+    const drivers = driveWaitersRef.current;
+    return () => {
+      unregisterDrive();
+      drivers.forEach((w) => {
+        clearTimeout(w.timer);
+        w.reject(new Error("the tile closed before it answered"));
+      });
+      drivers.clear();
+    };
+  }, [live, frameRecord?.frameId, viewerUrl, driveTile]);
 
   useEffect(() => {
     const frameId = frameRecord?.frameId;
@@ -2227,6 +2267,23 @@ export function HtmlViewer({
         clearTimeout(waiter.timer);
         appActionWaitersRef.current.delete(id);
         if (data.ok === true) waiter.resolve();
+        else
+          waiter.reject(
+            new Error(typeof data.error === "string" ? data.error : "the tile refused the action"),
+          );
+        return;
+      }
+
+      // The tile driver's answer to an agent's read or generic action (`tile_read`, `tile_act`).
+      if (type === "codesense:drive-result") {
+        const id = data.id;
+        if (typeof id !== "number") return;
+        if (!live || typeof port !== "number" || event.origin !== frameOrigin) return;
+        const waiter = driveWaitersRef.current.get(id);
+        if (!waiter) return;
+        clearTimeout(waiter.timer);
+        driveWaitersRef.current.delete(id);
+        if (data.ok === true) waiter.resolve(data.result ?? null);
         else
           waiter.reject(
             new Error(typeof data.error === "string" ? data.error : "the tile refused the action"),

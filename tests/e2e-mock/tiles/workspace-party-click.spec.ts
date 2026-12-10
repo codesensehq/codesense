@@ -5,8 +5,8 @@ import { skipForemanLanding } from "./fixtures/app-layout";
 test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
- * A folder workspace's Party (`?tiles=on`): it has no header row (its Workspaces list row names it), so
- * Party chat opens from ⌥⌘G. Once a live session's room is the workspace's, the key opens the room
+ * A folder workspace's Party (`?tiles=on`): its header is the plain group header, with no Party chip
+ * (only a story's header has one), so Party chat opens from ⌥⌘G. Once a live session's room is the workspace's, the key opens the room
  * as a Party tab among the workspace cell's own tabs, its composer focused. Pressed again it
  * selects that tab: never a second one.
  */
@@ -58,19 +58,20 @@ const seatInActiveRoom = (page: Page) =>
     return { room, workspaceId: ws.id, kind: ws.kind };
   }, TEAM_KEY);
 
-test("a folder workspace has no header row; ⌥⌘G opens its room among the cell's tabs, then focuses it @p0", async ({
+test("a folder workspace's header is its plain group header, with no Party chip; ⌥⌘G opens its room among the cell's tabs, then focuses it @p0", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.goto("/?agents=team&tiles=on");
   await expect.poll(() => viewerLoaded(page), { timeout: 60_000 }).toBe(true);
   await expect(openRow(page)).toBeVisible();
-  await expect(page.getByTestId("workspace-header")).toHaveCount(0);
+  // Its header is the plain group header: name, the group's controls and ×, no Party chip.
+  await expect(page.getByTestId("workspace-header")).toHaveCount(1);
 
   const { room, kind } = await seatInActiveRoom(page);
   expect(kind).toBe("generic");
   expect(room).toMatch(/^generic:\//);
-  // Still no header, and no Party button: the room is one key away.
+  // Still no Party chip in its header: the room is one key away.
   await expect(page.getByTestId("workspace-header-party")).toHaveCount(0);
 
   const shell = page.locator('[data-tile-tab="demo-shell"]:visible').getByRole("tab");

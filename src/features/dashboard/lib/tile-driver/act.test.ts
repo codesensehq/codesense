@@ -1,0 +1,265 @@
+// SPDX-License-Identifier: MIT
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { act, parseKey, type ActEnv } from "./act";
+import { RefRegistry } from "./refs";
+import { snapshot, type SnapshotNode } from "./snapshot";
+
+const FAST: ActEnv = {
+  timing: { highlightMs: 0, charMs: 0, longTextMs: 0, settleMs: 0 },
+};
+
+function mount(html: string) {
+  const root = document.createElement("div");
+  root.innerHTML = html;
+  document.body.appendChild(root);
+  const refs = new RefRegistry();
+  const flat = (nodes: SnapshotNode[]): SnapshotNode[] =>
+    nodes.flatMap((n) => [n, ...flat(n.children ?? [])]);
+  const ref = (name: string) => {
+    const node = flat(snapshot(root, refs).elements).find(
+      (n) => n.name === name || n.text === name,
+    );
+    if (!node) throw new Error(`no node ${name}`);
+    return node.ref;
+  };
+  return { root, refs, ref };
+}
+afterEach(() => {
+  document.body.innerHTML = "";
+});
+
+describe("act", () => {
+  it("clicks with the pointer and mouse sequence, focusing the target", async () => {
+    const { root, refs, ref } = mount(`<button>Open</button>`);
+    const button = root.querySelector("button")!;
+    const seen: string[] = [];
+    for (const type of ["pointerdown", "mousedown", "focus", "pointerup", "mouseup", "click"])
+      button.addEventListener(type, () => seen.push(type));
+    const result = await act(root, refs, { action: "click", ref: ref("Open") }, FAST);
+    expect(result).toMatchObject({ status: "ok", target: { role: "button", name: "Open" } });
+    expect(seen).toEqual(["pointerdown", "mousedown", "focus", "pointerup", "mouseup", "click"]);
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("types through the native setter with key and input events per character", async () => {
+    const { root, refs, ref } = mount(`<input aria-label="Search" value="old">`);
+    const input = root.querySelector("input")!;
+    // A React-style tracker: an own `value` property that would hide a plain assignment.
+    const proto = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!;
+    const setter = vi.fn((v: string) => proto.set!.call(input, v));
+    Object.defineProperty(HTMLInputElement.prototype, "value", { ...proto, set: setter });
+    const events: string[] = [];
+    for (const type of ["keydown", "keypress", "input", "keyup", "change"])
+      input.addEventListener(type, (e) => events.push(`${type}:${(e as KeyboardEvent).key ?? ""}`));
+    try {
+      const result = await act(
+        root,
+        refs,
+        { action: "type", ref: ref("Search"), text: "ab" },
+        FAST,
+      );
+      expect(result).toMatchObject({ status: "ok", typed: 2 });
+    } finally {
+      Object.defineProperty(HTMLInputElement.prototype, "value", proto);
+    }
+    expect(input.value).toBe("ab");
+    expect(setter).toHaveBeenCalled();
+    expect(events.filter((e) => !e.startsWith("input"))).toEqual([
+      "keydown:a",
+      "keypress:a",
+      "keyup:a",
+      "keydown:b",
+      "keypress:b",
+      "keyup:b",
+      "change:",
+    ]);
+    expect(events.filter((e) => e.startsWith("input"))).toHaveLength(3);
+  });
+
+  it("submits the form after typing when asked", async () => {
+    const { root, refs, ref } = mount(`<form><input aria-label="Query"></form>`);
+    const submitted = vi.fn((e: Event) => e.preventDefault());
+    root.querySelector("form")!.addEventListener("submit", submitted);
+    await act(root, refs, { action: "type", ref: ref("Query"), text: "x", submit: true }, FAST);
+    expect(submitted).toHaveBeenCalledTimes(1);
+  });
+
+  it("paces typing unless instant, a word at a time for long text", async () => {
+    const { root, refs, ref } = mount(`<textarea aria-label="Body"></textarea>`);
+    const sleep = vi.fn(() => Promise.resolve());
+    const env: ActEnv = { sleep, timing: { highlightMs: 300, charMs: 50, settleMs: 0 } };
+    await act(root, refs, { action: "type", ref: ref("Body"), text: "hello" }, env);
+    const typing = sleep.mock.calls.map((c) => (c as unknown as [number])[0]);
+    expect(typing).toEqual([300, 50, 50, 50, 50, 50, 0]);
+    sleep.mockClear();
+    const long = Array.from({ length: 40 }, (_, i) => `word${i}`).join(" ");
+    await act(root, refs, { action: "type", ref: ref("Body"), text: long }, env);
+    expect(sleep.mock.calls.length).toBe(1 + 40 + 1);
+    sleep.mockClear();
+    await act(root, refs, { action: "type", ref: ref("Body"), text: "fast", pace: "instant" }, env);
+    expect(sleep.mock.calls.map((c) => (c as unknown as [number])[0])).toEqual([300, 0]);
+    expect((root.querySelector("textarea") as HTMLTextAreaElement).value).toBe("fast");
+  });
+
+  it("yields to the person: trusted input on the field stops typing and keeps their text", async () => {
+    const { root, refs, ref } = mount(`<input aria-label="Subject">`);
+    const input = root.querySelector("input")!;
+    let steps = 0;
+    const sleep = async () => {
+      steps++;
+      if (steps === 4) {
+        // The person types: a trusted event, as a real key press is.
+        input.value += "!";
+        const event = new Event("input", { bubbles: true });
+        Object.defineProperty(event, "isTrusted", { value: true });
+        input.dispatchEvent(event);
+      }
+    };
+    const result = await act(
+      root,
+      refs,
+      { action: "type", ref: ref("Subject"), text: "Hello there" },
+      { sleep, timing: { highlightMs: 1, charMs: 1, settleMs: 0 } },
+    );
+    expect(result).toMatchObject({ status: "yielded", reason: "person-editing", typed: 3 });
+    expect(input.value).toBe("Hel!");
+  });
+
+  it("yields when focus moves elsewhere without the driver", async () => {
+    const { root, refs, ref } = mount(`<input aria-label="To"><input aria-label="Cc">`);
+    const [, cc] = Array.from(root.querySelectorAll("input"));
+    let steps = 0;
+    const sleep = async () => {
+      if (++steps === 2) {
+        const event = new FocusEvent("focusin", { bubbles: true });
+        Object.defineProperty(event, "isTrusted", { value: true });
+        cc.dispatchEvent(event);
+      }
+    };
+    const result = await act(
+      root,
+      refs,
+      { action: "type", ref: ref("To"), text: "abc" },
+      { sleep, timing: { highlightMs: 1, charMs: 1 } },
+    );
+    expect(result).toMatchObject({ status: "yielded", typed: 1 });
+  });
+
+  it("answers stale for an unknown or removed ref, and never guesses", async () => {
+    const { root, refs, ref } = mount(`<button>Gone</button>`);
+    const gone = ref("Gone");
+    root.innerHTML = `<button>Gone</button>`;
+    const click = vi.fn();
+    root.querySelector("button")!.addEventListener("click", click);
+    expect(await act(root, refs, { action: "click", ref: gone }, FAST)).toEqual({
+      status: "stale",
+      message: "stale: re-read",
+    });
+    expect(await act(root, refs, { action: "click", ref: "e999" }, FAST)).toMatchObject({
+      status: "stale",
+    });
+    expect(click).not.toHaveBeenCalled();
+  });
+
+  it("does not touch a confirm control until the engine's policy allowed it", async () => {
+    const { root, refs, ref } = mount(`<button data-cs-confirm="req-7">Approve</button>`);
+    const click = vi.fn();
+    root.querySelector("button")!.addEventListener("click", click);
+    const approve = ref("Approve");
+    expect(await act(root, refs, { action: "click", ref: approve }, FAST)).toEqual({
+      status: "confirm",
+      target: { ref: approve, role: "button", name: "Approve", confirm: true, request: "req-7" },
+    });
+    expect(click).not.toHaveBeenCalled();
+    // Hovering or scrolling it is not acting on it.
+    expect((await act(root, refs, { action: "hover", ref: approve }, FAST)).status).toBe("ok");
+    const allowed = await act(
+      root,
+      refs,
+      { action: "click", ref: approve, confirmAllowed: true },
+      FAST,
+    );
+    expect(allowed.status).toBe("ok");
+    expect(click).toHaveBeenCalledTimes(1);
+  });
+
+  it("selects an option by label or value, and names the options it lacks", async () => {
+    const { root, refs, ref } = mount(
+      `<select aria-label="Sort"><option value="new">Newest</option><option value="old">Oldest</option></select>`,
+    );
+    const select = root.querySelector("select")!;
+    const changed = vi.fn();
+    select.addEventListener("change", changed);
+    expect(
+      (await act(root, refs, { action: "select", ref: ref("Sort"), option: "Oldest" }, FAST))
+        .status,
+    ).toBe("ok");
+    expect(select.value).toBe("old");
+    await act(root, refs, { action: "select", ref: ref("Sort"), option: "new" }, FAST);
+    expect(select.value).toBe("new");
+    expect(changed).toHaveBeenCalledTimes(2);
+    expect(
+      await act(root, refs, { action: "select", ref: ref("Sort"), option: "Top" }, FAST),
+    ).toMatchObject({
+      status: "invalid",
+      message: "no option Top; options: Newest, Oldest",
+    });
+  });
+
+  it("presses keys on the focused element, Enter activating a button and Tab moving focus", async () => {
+    const { root, refs, ref } = mount(`<button>First</button><button>Second</button>`);
+    const [first, second] = Array.from(root.querySelectorAll("button"));
+    const click = vi.fn();
+    first.addEventListener("click", click);
+    await act(root, refs, { action: "press", ref: ref("First"), key: "Enter" }, FAST);
+    expect(click).toHaveBeenCalledTimes(1);
+    first.focus();
+    const keys: string[] = [];
+    first.addEventListener("keydown", (e) => keys.push(e.key));
+    await act(root, refs, { action: "press", key: "Tab" }, FAST);
+    expect(keys).toEqual(["Tab"]);
+    expect(document.activeElement).toBe(second);
+  });
+
+  it("hovers and scrolls by ref", async () => {
+    const { root, refs, ref } = mount(`<button>Menu</button>`);
+    const button = root.querySelector("button")!;
+    const over = vi.fn();
+    button.addEventListener("mouseover", over);
+    expect((await act(root, refs, { action: "hover", ref: ref("Menu") }, FAST)).status).toBe("ok");
+    expect(over).toHaveBeenCalled();
+    button.scrollIntoView = vi.fn();
+    expect((await act(root, refs, { action: "scroll", ref: ref("Menu") }, FAST)).status).toBe("ok");
+    expect(button.scrollIntoView).toHaveBeenCalledWith({ block: "center" });
+    expect((await act(root, refs, { action: "scroll", direction: "down" }, FAST)).status).toBe(
+      "ok",
+    );
+  });
+
+  it("outlines the target for the action and removes the outline after", async () => {
+    const { root, refs, ref } = mount(`<button>Go</button>`);
+    const removed = vi.fn();
+    const highlight = vi.fn(() => removed);
+    await act(root, refs, { action: "click", ref: ref("Go") }, { ...FAST, highlight });
+    expect(highlight).toHaveBeenCalledWith(root.querySelector("button"));
+    expect(removed).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses what it cannot do", async () => {
+    const { root, refs, ref } = mount(`<button>Plain</button>`);
+    expect(
+      await act(root, refs, { action: "type", ref: ref("Plain"), text: "x" }, FAST),
+    ).toMatchObject({
+      status: "invalid",
+      message: "that element takes no text",
+    });
+    expect(await act(root, refs, { action: "click" }, FAST)).toMatchObject({ status: "invalid" });
+  });
+
+  it("parses keys with modifiers", () => {
+    expect(parseKey("Shift+Tab")).toMatchObject({ key: "Tab", modifiers: { shift: true } });
+    expect(parseKey("Control++")).toMatchObject({ key: "+", modifiers: { ctrl: true } });
+    expect(parseKey("a").modifiers).toEqual({ shift: false, ctrl: false, alt: false, meta: false });
+  });
+});

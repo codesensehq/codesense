@@ -2,6 +2,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { activeTeamKey } from "./fixtures/app-layout";
+import { openRightPane } from "./fixtures/right-pane";
 
 /**
  * The right bar in a window too narrow to dock it, in the app itself with tiles on: the bar folds
@@ -33,6 +34,7 @@ test("a narrow window folds the bar, opens it over the tiles, and docks it again
   await page.goto("/?agents=team&tiles=on");
   await expect.poll(() => activeTeamKey(page)).toBe(TEAM_KEY);
   await expect.poll(() => viewerLoaded(page)).toBe(true);
+  await openRightPane(page);
 
   const toggle = page.getByRole("button", { name: /^Right bar/ });
   await expect(toggle).toHaveAccessibleName(
@@ -56,7 +58,7 @@ test("a narrow window folds the bar, opens it over the tiles, and docks it again
 
   await page.setViewportSize({ width: 1600, height: 950 });
   await expect(toggle).toHaveAccessibleName("Right bar");
-  await toggle.click();
+  // The pane stayed open, so the bar docks on its own once the window is wide.
   const bar = page.getByTestId("right-bar");
   await expect(bar).toBeVisible();
   await expect(page.getByTestId("right-bar-handle")).toBeVisible();

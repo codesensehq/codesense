@@ -96,7 +96,7 @@ const navRow = (page: Page, name: string) =>
 const mainSlot = (page: Page) => page.locator("[data-workspace-slot='main']");
 /** The area's tabs, in the title bar's cell over it. */
 const areaTabs = (page: Page) =>
-  page.getByTestId("title-bar").getByRole("tablist", { name: "Open files" });
+  page.getByTestId("file-area-tabs").getByRole("tablist", { name: "Open files" });
 const areaTab = (page: Page, name: string) =>
   areaTabs(page).getByRole("tab", { name: new RegExp(`^${name}`) });
 
@@ -420,7 +420,8 @@ test("with the file area closed, a file tile dragged shows a dim band in the top
   const before = await layout(page);
   const from = (await tile.boundingBox())!;
   const row = (await page.getByTestId("main-file-area-row").boundingBox())!;
-  const title = (await page.getByTestId("title-bar").boundingBox())!;
+  // With no top bar the closed area's band is the top of the row's right half.
+  const title = { y: row.y, height: 40 };
 
   await page.mouse.move(from.x + 20, from.y + from.height / 2);
   await page.mouse.down();

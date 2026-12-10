@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { expect, test } from "./fixtures/terminal-renderer";
 
 import { activeTeamKey } from "./fixtures/app-layout";
+import { openRightPane } from "./fixtures/right-pane";
 
 /**
  * The Inbox pinned in the right bar, on a role's thread. A conversation with the session that
@@ -37,6 +38,7 @@ async function openInbox(page: import("@playwright/test").Page, search: string) 
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.goto(`/?agents=team&tiles=on${search}`);
   await expect.poll(() => activeTeamKey(page)).toBe(TEAM_KEY);
+  await openRightPane(page);
   await page
     .getByRole("complementary", { name: "Pinned" })
     .locator(`[data-pin="${INBOX}"]`)

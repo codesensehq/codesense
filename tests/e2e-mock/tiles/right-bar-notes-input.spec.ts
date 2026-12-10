@@ -2,6 +2,7 @@
 import { expect, test, type Page } from "./fixtures/terminal-renderer";
 
 import { activeTeamKey } from "./fixtures/app-layout";
+import { openRightPane } from "./fixtures/right-pane";
 
 /**
  * The right bar with tiles on (`?tiles=on`): its rail shows on the right with Inbox and Notes,
@@ -26,6 +27,7 @@ async function open(page: Page) {
       page.evaluate(() => Boolean(window.__stores?.useViewerStore.getState().stateLoaded)),
     )
     .toBe(true);
+  await openRightPane(page);
 }
 
 /** The rail, holding Inbox then Notes. */
@@ -115,5 +117,6 @@ test("a window whose pins read empty gets its rail and defaults back @p1", async
   );
   await page.reload();
   await expect.poll(() => activeTeamKey(page)).toBe(TEAM_KEY);
+  await openRightPane(page);
   await expectRail(page);
 });

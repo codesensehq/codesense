@@ -90,7 +90,7 @@ const navRow = (page: Page, name: string) =>
     .locator(`[data-filepath="${docPath(`${name}.md`)}"]`)
     .getByRole("button", { name, exact: true });
 const areaTabs = (page: Page) =>
-  page.getByTestId("title-bar").getByRole("tablist", { name: "Open files" });
+  page.getByTestId("file-area-tabs").getByRole("tablist", { name: "Open files" });
 const areaTab = (page: Page, name: string) =>
   areaTabs(page).getByRole("tab", { name: new RegExp(`^${name}`) });
 const fileArea = (page: Page) =>
@@ -187,7 +187,8 @@ test("with the file area closed, a file tab of a workspace tile's bar dragged to
   await expect(page.getByTestId("file-area")).toHaveCount(0);
   const before = await layout(page);
   const row = (await page.getByTestId("main-file-area-row").boundingBox())!;
-  const title = (await page.getByTestId("title-bar").boundingBox())!;
+  // With no top bar the closed area's band is the top of the row's right half.
+  const title = { y: row.y, height: 40 };
 
   await dragTabTo(
     page,

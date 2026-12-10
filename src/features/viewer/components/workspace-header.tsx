@@ -4,9 +4,9 @@
  * while tiles are on, so it spans that tile alone: the group's first chrome level (SV-TW-331).
  * A story's is one line of the workspace's name, its status (a seam that shows nothing yet), ⋯
  * (Open Party, Copy link), – and the one expand / restore (`controls`), and × (closes and saves
- * the layout). Any other workspace's is the plain group header with its label and the same
- * controls. Party is the workspace's, not the group's: its button is the title bar's
- * (`ActiveWorkspacePartyButton`), and ⌥⌘G opens it.
+ * the layout), with the "◉ Party" chip (`StoryWorkspacePartyButton`) before ⋯: there is no
+ * app-wide bar to hold it. Any other workspace's is the plain group header with its label and the
+ * same controls, and ⌥⌘G opens its room.
  *
  * It is the `workspace-header` F6 stop, between the nav and the tiles: with several workspace
  * tiles, the focused one's header, else the active workspace's. As it narrows the name truncates
@@ -32,6 +32,7 @@ import { InfoTip } from "@/components/ui/tooltip";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { DimmedMenuItem } from "@/shared/components/dimmed-menu-item";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
+import { hasOverlayTitleBar, startDragging } from "@/shared/lib/titlebar";
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { useLandmark } from "@/shared/tiling/landmarks";
@@ -53,6 +54,7 @@ import {
 } from "./tile-group-header";
 import { UndoLayoutItem } from "./tile-move-menu";
 import { useBreadcrumb, WorkspaceBreadcrumb, type Breadcrumb } from "./workspace-breadcrumb";
+import { StoryWorkspacePartyButton } from "./workspace-party-button";
 
 /** The header's row. */
 const HEADER_ROW = "h-8 min-w-0 shrink-0 border-b border-border";
@@ -219,6 +221,21 @@ function WorkspaceStatus(_props: { teamKey: string; workspace: Workspace }): nul
 
 const CONTROL = "shrink-0 rounded p-1 hover:bg-muted";
 
+/** The header's empty middle. On macOS, where there is no app-wide bar to drag, it drags the
+ *  window (frame 9), never the workspace's tile; elsewhere the OS's own title bar does. */
+function WindowDragSpace() {
+  const drags = hasOverlayTitleBar();
+  return (
+    <span
+      data-testid="workspace-header-drag-space"
+      data-window-drag={drags ? "" : undefined}
+      className="ml-auto min-w-2 flex-1 self-stretch"
+      onPointerDown={drags ? (e) => e.stopPropagation() : undefined}
+      onMouseDown={drags ? startDragging : undefined}
+    />
+  );
+}
+
 export function WorkspaceHeader({
   teamKey,
   workspace,
@@ -266,7 +283,8 @@ export function WorkspaceHeader({
         {name}
       </span>
       <WorkspaceStatus teamKey={teamKey} workspace={workspace} />
-      <span className="ml-auto" />
+      <WindowDragSpace />
+      <StoryWorkspacePartyButton teamKey={teamKey} workspace={workspace} />
       <HeaderMenu teamKey={teamKey} workspace={workspace} />
       <GroupControlButtons {...controls} />
       <HeaderClose teamKey={teamKey} workspaceId={workspace.id} storyId={storyId} merged={merged} />

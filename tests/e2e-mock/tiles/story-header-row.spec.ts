@@ -77,9 +77,15 @@ test("a story's header spans only its tile and a neighbour starts at the top @p0
     split("row", [leaf(STORY_WS), split("column", [leaf(TILES[1]), leaf(TILES[2])])]),
   );
   for (const key of TILES) await expect(page.locator(`[data-tile-body="${key}"]`)).toHaveCount(1);
-  await expect(page.getByTestId("workspace-header-name")).toHaveText("431");
+  // Every workspace tile draws a header; the story's is the one in its own tile.
+  await expect(
+    page.locator(`[data-tile-frame="${STORY_WS}"]`).getByTestId("workspace-header-name"),
+  ).toHaveText("431");
   await page.evaluate(() => new Promise(requestAnimationFrame));
-  const header = await rectOf(page, '[data-testid="workspace-header"]');
+  const header = await rectOf(
+    page,
+    `[data-tile-frame="${STORY_WS}"] [data-testid="workspace-header"]`,
+  );
   const story = await rectOf(page, `[data-tile-body="${STORY_WS}"] [data-tile-frame]`);
   const notes = await rectOf(page, `[data-tile-body="${TILES[1]}"] [data-tile-frame]`);
   // The header is the workspace tile's width, at the tile's top.
@@ -124,7 +130,10 @@ test("the first click into a story's tile moves no tile @p0", async ({ page }) =
   // top left), which opens the New tab menu; its Terminal row starts a shell in the story.
   await page.locator(`[data-tile-body="${STORY_WS}"]`).click({ position: { x: 20, y: 48 } });
   await page.locator('[data-new-tab-row="Terminal"]').click();
-  await expect(page.getByTestId("workspace-header-name")).toHaveText("431");
+  // Every workspace tile draws a header; the story's is the one in its own tile.
+  await expect(
+    page.locator(`[data-tile-frame="${STORY_WS}"]`).getByTestId("workspace-header-name"),
+  ).toHaveText("431");
   await page.evaluate(() => new Promise(requestAnimationFrame));
   const after = await tileRects(page);
   for (const key of TILES)
@@ -167,7 +176,8 @@ test("two story tiles each draw their own header, and F6 reaches the active one'
       })),
     [TEAM_KEY, SECOND] as const,
   );
-  const headers = page.getByTestId("workspace-header");
+  // A story's header is the "Workspace header" toolbar; the Foreman's below is a plain group header.
+  const headers = page.getByRole("toolbar", { name: "Workspace header" });
   await expect(headers).toHaveCount(2);
   for (const key of [STORY_WS, SECOND]) {
     const header = await rectOf(
@@ -178,7 +188,9 @@ test("two story tiles each draw their own header, and F6 reaches the active one'
     expect(Math.abs(header.x - tile.x)).toBeLessThanOrEqual(1);
     expect(Math.abs(header.width - tile.width)).toBeLessThanOrEqual(1);
   }
-  // F6 enters the active workspace's header, the one stop.
+  // F6 enters the header of the workspace tile holding focus (else the active one's), the one
+  // stop: focus moves into the second story's tile, as a click there would.
+  await page.locator(`[data-tile-frame="${SECOND}"] button`).first().focus();
   const entered = await page.evaluate(async () => {
     const landmarks = "/src/shared/tiling/landmarks.ts";
     const { focusLandmarkStop } = await import(/* @vite-ignore */ landmarks);

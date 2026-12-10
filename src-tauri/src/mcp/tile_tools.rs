@@ -66,10 +66,10 @@ pub struct TileListParams {
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TileReadParams {
-    /// An open app tile, by the `tile` id `tile_read {app}` lists.
+    /// An open app or HTML tile, by the `tile` id this tool lists.
     #[serde(default)]
     pub tile: Option<String>,
-    /// An app id: list its open tiles. With neither, every open app tile is listed.
+    /// An app id: list its open tiles. With neither, every open app tile and HTML page is listed.
     #[serde(default)]
     pub app: Option<String>,
 }
@@ -831,6 +831,51 @@ fn workspaces_of<R: tauri::Runtime>(
     (own, current)
 }
 
+/// Whether `session`'s own workspace (its chat room) is the one the person is viewing now.
+pub(crate) fn own_workspace_shown<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    session: &str,
+) -> bool {
+    if str::is_empty(session) {
+        return false;
+    }
+    match workspaces_of(app, session) {
+        (Some(own), Some(current)) => own.leaf == current.leaf && own.team_key == current.team_key,
+        _ => false,
+    }
+}
+
+/// Whether the agent tile of `handle` (`agent:<org>:<team>/<name>`, its terminal and chat) is in
+/// the workspace or group a window of the person's shows: a pane or tile they look at.
+pub(crate) fn agent_tile_shown<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    tiles: bool,
+    handle: &str,
+) -> bool {
+    let Some(key) = crate::groups::landing::agent_key_of_handle(handle) else {
+        return false;
+    };
+    let Some(registry) = app.try_state::<WindowRegistry>() else {
+        return false;
+    };
+    let labels =
+        crate::windows::registry::Locked::window_labels(&WindowRegistry::locked(&registry));
+    Iterator::any(&mut labels.iter(), |label| {
+        let Some(shown) = shown_in_window(&registry, label) else {
+            return false;
+        };
+        let Ok(store) = store_for(app, tiles, &shown.org) else {
+            return false;
+        };
+        let head = Result::ok(crate::groups::store::GroupStore::group_head(
+            &store, &shown.id,
+        ));
+        Option::flatten(head)
+            .and_then(|(_, root, _)| root)
+            .is_some_and(|root| crate::groups::landing::leaf_holding(&root, &key).is_some())
+    })
+}
+
 /// `tile_open` of `tile` for `session`, whose verified handle is `handle`. Publishes the group
 /// change, and tells the landing window what landed or that the person must pin first.
 pub fn tile_open<R: tauri::Runtime>(
@@ -1207,15 +1252,19 @@ mod file_tool_tests {
     }
 }
 
-/// `tile_act` inputs: one open app tile, one of its declared view actions, and its arguments.
+/// `tile_act` inputs: one open tile, a generic action (by ref) or one of its app's declared view
+/// actions, and its arguments.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TileActParams {
-    /// An open app tile, by the `tile` id `tile_read` lists.
+    /// An open app or HTML tile, by the `tile` id `tile_read` lists.
     pub tile: String,
-    /// A view action the app declares for that tile, like `gmail.filter`.
+    /// A generic action (`click`, `type`, `press`, `select`, `scroll`, `hover`), or a view action
+    /// the app declares for that tile, like `gmail.filter`.
     pub action: String,
-    /// The action's arguments, as app_describe declares them.
+    /// The action's arguments: for a generic action `{ref, text?, submit?, append?, pace?, key?,
+    /// option?, direction?}` as the action takes them; for a declared one, as app_describe
+    /// declares them.
     #[serde(default)]
     #[schemars(with = "Option<super::AnyJson>")]
     pub args: Option<serde_json::Value>,

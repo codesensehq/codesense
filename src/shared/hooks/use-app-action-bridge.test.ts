@@ -70,3 +70,24 @@ it("a settings change reaches every listed open frame of the instance and no oth
   runAppSettingsChange({ frameIds: ["frame-a"], settings: { sort: "newest" } });
   expect(a).toHaveBeenCalledTimes(1);
 });
+
+it("a drive request reaches the frame's tile driver and answers with what it returned", async () => {
+  const { registerDriveTarget } = await import("./use-app-action-bridge");
+  const drive = vi.fn().mockResolvedValue({ elements: [{ ref: "e1", role: "button" }] });
+  const off = registerDriveTarget("frame-d", drive);
+  const resolve = vi.fn().mockResolvedValue(undefined);
+  const op = { kind: "snapshot" };
+  await runAppActionRequest({ requestId: "r9", frameId: "frame-d", kind: "drive", op }, resolve);
+  expect(drive).toHaveBeenCalledWith(op);
+  expect(resolve).toHaveBeenCalledWith("r9", true, null, {
+    elements: [{ ref: "e1", role: "button" }],
+  });
+  off();
+  await runAppActionRequest({ requestId: "r9", frameId: "frame-d", kind: "drive", op }, resolve);
+  expect(resolve).toHaveBeenLastCalledWith(
+    "r9",
+    false,
+    "the tile is not open; it closed or reloaded",
+    null,
+  );
+});
