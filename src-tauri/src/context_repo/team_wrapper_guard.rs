@@ -41,17 +41,22 @@ fn src_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
 }
 
-fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+/// Every `.rs` file under `dir`, read once. Symlinks and other non-regular entries are skipped
+/// (`file_type` does not follow a link), so a link left in the tree can neither loop the walk
+/// nor block it on a pipe.
+fn rs_files(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
     let mut entries: Vec<_> = std::fs::read_dir(dir)
         .unwrap()
-        .map(|e| e.unwrap().path())
+        .map(|e| e.unwrap())
+        .map(|e| (e.path(), e.file_type().unwrap()))
         .collect();
-    entries.sort();
-    for path in entries {
-        if path.is_dir() {
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    for (path, kind) in entries {
+        if kind.is_dir() {
             rs_files(&path, out);
-        } else if path.extension().is_some_and(|e| e == "rs") {
-            out.push(path);
+        } else if kind.is_file() && path.extension().is_some_and(|e| e == "rs") {
+            let raw = std::fs::read_to_string(&path).unwrap();
+            out.push((path, raw));
         }
     }
 }
@@ -163,12 +168,16 @@ fn blank_cfg_test_items(clean: &str) -> String {
 /// The files that test-only code pulls in: `#[cfg(test)] mod name;` (or its
 /// `#[path = "..."]`) and an `include!("...")` that sits inside test-only code.
 fn test_module_files(file: &Path, raw: &str, without_tests: &str) -> Vec<PathBuf> {
-    let decl = regex::Regex::new(
-        r"#\[cfg\(test\)\]\s*((?:#\[[^\]]*\]\s*)*)(?:pub(?:\([a-z]+\))?\s+)?mod\s+(\w+)\s*;",
-    )
-    .unwrap();
-    let path_attr = regex::Regex::new(r#"#\[path\s*=\s*"([^"]+)"\]"#).unwrap();
-    let include = regex::Regex::new(r#"include!\(\s*"([^"]+)"\s*\)"#).unwrap();
+    // Compiled once: this runs for every file on every pass.
+    static PATTERNS: std::sync::LazyLock<[regex::Regex; 3]> = std::sync::LazyLock::new(|| {
+        [
+            r"#\[cfg\(test\)\]\s*((?:#\[[^\]]*\]\s*)*)(?:pub(?:\([a-z]+\))?\s+)?mod\s+(\w+)\s*;",
+            r#"#\[path\s*=\s*"([^"]+)"\]"#,
+            r#"include!\(\s*"([^"]+)"\s*\)"#,
+        ]
+        .map(|p| regex::Regex::new(p).unwrap())
+    });
+    let [decl, path_attr, include] = &*PATTERNS;
     let here = file.parent().unwrap();
     let stem = file.file_stem().unwrap().to_string_lossy().into_owned();
     let dir = match stem.as_str() {
@@ -204,14 +213,13 @@ fn hits() -> Vec<(String, String, String)> {
     // A test-only file's own `include!`s are test-only too: repeat until nothing new.
     loop {
         let before = skipped.len();
-        for file in &files {
-            let raw = std::fs::read_to_string(file).unwrap();
+        for (file, raw) in &files {
             let without_tests = if skipped.contains(file) {
                 " ".repeat(raw.len())
             } else {
-                blank_cfg_test_items(&blank_comments_and_strings(&raw))
+                blank_cfg_test_items(&blank_comments_and_strings(raw))
             };
-            skipped.extend(test_module_files(file, &raw, &without_tests));
+            skipped.extend(test_module_files(file, raw, &without_tests));
         }
         if skipped.len() == before {
             break;
@@ -220,9 +228,8 @@ fn hits() -> Vec<(String, String, String)> {
     let wrapper = regex::Regex::new(WRAPPERS).unwrap();
     let func = regex::Regex::new(r"\bfn\s+(\w+)").unwrap();
     let mut out = Vec::new();
-    for file in files.iter().filter(|f| !skipped.contains(*f)) {
-        let raw = std::fs::read_to_string(file).unwrap();
-        let clean = blank_cfg_test_items(&blank_comments_and_strings(&raw));
+    for (file, raw) in files.iter().filter(|(f, _)| !skipped.contains(f)) {
+        let clean = blank_cfg_test_items(&blank_comments_and_strings(raw));
         let rel = file
             .strip_prefix(&src)
             .unwrap()
