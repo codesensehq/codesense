@@ -1029,6 +1029,9 @@ export interface AgentSessionRow {
   story?: string | null;
   /** The managed dir the session runs in, when the launch recorded one. */
   workspace?: string | null;
+  /** The work group the agent set itself (`work_group_set`), kept for the session's life;
+   *  absent when it set none. */
+  workGroup?: string | null;
   /** The role the launch named for this session ("manager", "worker", or a free label such as
    *  "reviewer"). Display only. */
   role?: string | null;
