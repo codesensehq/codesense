@@ -30,13 +30,15 @@
   --cs-tab-ring: inset 0 0 0 1px var(--foreground);
 }
 /* The one focus mark: the focused tile's selected tab gets a 2 px line in the focus colour along
-   its lower edge, over its usual fill and ring. */
+   its lower edge, over its usual fill and ring. A tab bar in the window's top row (the file
+   area's) sits outside its tile's frame, so there the column holding focus marks it. */
 .cs-tile-frame[data-tile-focused]
   [data-tile-bar]:not([data-column-bar])
   [role="tab"][aria-selected="true"],
 .cs-terminal-tabbar[data-focused] [data-terminal-tabs] [role="tab"][aria-selected="true"],
 .cs-tile-frame[data-tile-focused] [data-editor-tabs] [role="tab"][aria-selected="true"],
-.cs-tile-frame[data-tile-focused] [data-column-bar] [role="tab"][aria-selected="true"] {
+.cs-tile-frame[data-tile-focused] [data-column-bar] [role="tab"][aria-selected="true"],
+[data-column-focused] [data-column-bar] [role="tab"][aria-selected="true"] {
   box-shadow:
     var(--cs-tab-ring, 0 0 #0000),
     inset 0 -2px 0 var(--ring);

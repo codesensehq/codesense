@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "./fixtures/terminal-renderer";
 
-import { activeTeamKey, mainSlotOn, skipForemanLanding } from "./fixtures/app-layout";
+import { activeTeamKey, mainSlotOn, navOnContext, skipForemanLanding } from "./fixtures/app-layout";
 import { CONTENT_ROOT, TEAM_KEY, docKey, docPath, longMarkdown } from "./fixtures/file-tiles";
 
 /**
@@ -24,6 +24,7 @@ const APP = "/src/features/viewer/lib/named-workspaces-app.ts";
  *  page from its first load on. */
 async function installWorld(page: Page) {
   await skipForemanLanding(page);
+  await navOnContext(page);
   await page.addInitScript(
     ([root, files]) => {
       localStorage.setItem("mock.tilesBottomSlot", "on");
@@ -90,9 +91,8 @@ const navRow = (page: Page, name: string) =>
     .locator(`[data-filepath="${docPath(`${name}.md`)}"]`)
     .getByRole("button", { name, exact: true });
 
-const titleBar = (page: Page) => page.getByTestId("title-bar");
 const cell = (page: Page) => page.getByTestId("file-area-tabs");
-const files = (page: Page) => titleBar(page).getByRole("tablist", { name: "Open files" });
+const files = (page: Page) => cell(page).getByRole("tablist", { name: "Open files" });
 const pill = (page: Page, name: string) => files(page).getByRole("tab", { name: `${name}.md` });
 const fold = (page: Page) => cell(page).locator("[data-tile-tab-more]");
 const more = (page: Page) => cell(page).getByRole("button", { name: /^More for / });
@@ -165,11 +165,13 @@ test("the file area's tabs sit in the top row over the area, ⋯ at the cell's e
   await expect(files(page)).toBeVisible();
   await expect(files(page).getByRole("tab")).toHaveCount(2);
   await expect(pill(page, "notes")).toHaveAttribute("aria-selected", "true");
-  // In the title bar's row, over the area, from its left edge; the area draws no bar.
-  const bar = await box(titleBar(page));
+  // In the cell at the top of the area's own column, over the area, from its left edge; the area
+  // draws no bar.
+  const bar = await box(cell(page));
   const list = await box(files(page));
   expect(list.y).toBeGreaterThanOrEqual(bar.y);
   expect(list.y + list.height).toBeLessThanOrEqual(bar.y + bar.height);
+  expect(bar.y + bar.height).toBeLessThanOrEqual((await box(area(page))).y + 1);
   await expectOverArea(page);
   await expect(area(page).locator("[data-tile-bar]")).toHaveCount(0);
   await expect(area(page).getByRole("tab")).toHaveCount(0);
@@ -181,7 +183,10 @@ test("the file area's tabs sit in the top row over the area, ⋯ at the cell's e
   expect(cellBox.x + cellBox.width - (hideBox.x + hideBox.width)).toBeLessThan(10);
   // Tabs, as main's viewer tabs: the shown one 32 px, joined to the file below, with no ring.
   expect((await box(pill(page, "notes"))).height).toBe(32);
-  expect(await pill(page, "notes").evaluate((el) => getComputedStyle(el).boxShadow)).toBe("none");
+  // No 1 px ring; the area holding focus gives it the one focus mark, a 2 px line below.
+  expect(await pill(page, "notes").evaluate((el) => getComputedStyle(el).boxShadow)).not.toMatch(
+    /0px 0px 0px 1px/,
+  );
 
   // Select and close act on the area's tabs, as in any tile.
   await pill(page, "guide").click();
