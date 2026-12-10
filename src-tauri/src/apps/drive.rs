@@ -367,6 +367,21 @@ pub(crate) fn may_drive(chat_agent: bool, present: bool) -> bool {
     }
 }
 
+/// What `tile_act` answers an agent that may not drive the person's tiles: nothing was done, and
+/// the app's verbs are the way to work.
+pub(crate) fn not_present_reply(tile: &str, action: &str) -> Value {
+    json!({
+        "status": "refused",
+        "reason": "not-present",
+        "tile": tile,
+        "action": action,
+        "message": "you are not present: the person has not let you use their apps, and they \
+                    are not talking to you, so nothing was done. Use the app's verbs (app_call) \
+                    or files instead; ask the person to let you in (ask_user) only when nothing \
+                    else works",
+    })
+}
+
 /// What the host itself knows about whether the person is chatting with an agent session.
 /// Every signal comes from the host's own state, never from the agent's arguments.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
