@@ -80,7 +80,7 @@ import {
   reopenLastClosed,
   shiftFocusedTab,
   stepFocusedTab,
-  swapFocusedTileToward,
+  moveFocusedGroupToward,
   tileKeysOn,
   toggleFocusedGroupExpand,
   toggleTileExpand,
@@ -245,7 +245,8 @@ const focusPaneActionId = (dir: string): string => `viewer.focus-pane-${dir}`;
 
 /** The id of a move of the focused tile's tab toward a side. */
 const moveTileTabActionId = (dir: string): string => `viewer.move-tab-${dir}`;
-const swapTileActionId = (dir: string): string => `viewer.swap-tile-${dir}`;
+/** The id of a move of the focused tile group toward a side. */
+const moveTileGroupActionId = (dir: string): string => `viewer.move-tile-group-${dir}`;
 
 /** Full width for ←/→, full height for ↑/↓: either arrow of an axis toggles the same view. */
 const FULL_TILE_VIEWS = FOCUS_PANE_DIRECTIONS.map(({ dir, arrow, label }) => {
@@ -1259,20 +1260,21 @@ const shortcutActions: readonly ShortcutAction[] = [
       },
     }),
   ),
-  // ⌃⌥⌘+arrow: the focused tile swaps places with the tile that way. Tiles on and macOS only,
-  // where ⌃ held with ⌘ is a chord.
+  // ⌃⌥⌘+arrow: the focused tile group moves that way: up and down in its column, into the
+  // next column, or off into a new one at the window's edge. Tiles on and macOS only, where ⌃
+  // held with ⌘ is a chord.
   ...FOCUS_PANE_DIRECTIONS.map(
     ({ dir, arrow, label }): ShortcutAction => ({
-      id: swapTileActionId(dir),
-      label: `Swap Tile ${label}`,
-      menuPath: ["Go", `Swap Tile ${label}`],
+      id: moveTileGroupActionId(dir),
+      label: `Move Tile Group ${label}`,
+      menuPath: ["Go", `Move Tile Group ${label}`],
       defaultKeystroke: `Ctrl+CmdOrCtrl+Alt+${arrow}`,
       scope: "team",
       windowScope: "focused",
       satellite: shellRunsHere,
       available: tileKeysOn,
       run: () => {
-        swapFocusedTileToward(dir);
+        moveFocusedGroupToward(dir);
       },
     }),
   ),
@@ -2025,7 +2027,7 @@ export const NAV_AXES: readonly NavAxis[] = [
   {
     label: "Tile Layout",
     actionIds: [
-      ...FOCUS_PANE_DIRECTIONS.map((d) => swapTileActionId(d.dir)),
+      ...FOCUS_PANE_DIRECTIONS.map((d) => moveTileGroupActionId(d.dir)),
       "viewer.even-out-tiles",
       ...FULL_TILE_VIEWS.map((v) => v.id),
       "viewer.close-tile",

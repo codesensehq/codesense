@@ -112,13 +112,6 @@
     "pending": true
   },
   {
-    "id": "tile.dragSwap",
-    "gesture": "Drag to swap two tiles",
-    "verb": "tile_move",
-    "owner": "tile-verbs",
-    "pending": true
-  },
-  {
     "id": "agentTile.view",
     "gesture": "Switch an agent tile between Chat and CLI",
     "verb": "tile_set_view",
@@ -599,8 +592,8 @@
     "gestureWork": "group-strip"
   },
   {
-    "id": "sizes.swap",
-    "gesture": "Swap two tiles",
+    "id": "tile.moveKey",
+    "gesture": "Move a tile group that way by key or its menu",
     "verb": "tile_move",
     "owner": "tile-verbs",
     "pending": true

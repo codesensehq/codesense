@@ -110,14 +110,6 @@ describe("TileDragLayer", () => {
       expect(el.textContent).toBe("Join as tab");
     });
 
-    it("outlines the whole tile for a tile swapping with it", () => {
-      const { container } = render(<TileDragLayer />);
-      act(() => setTileDragView(on("center", "swap")));
-      const el = landing(container);
-      expect(box(el)).toEqual({ left: "0px", top: "0px", width: "400px", height: "400px" });
-      expect(el.textContent).toBe("Swap");
-    });
-
     it("is one element across zones, so it slides, and cuts with Reduce Motion on", () => {
       const { container } = render(<TileDragLayer />);
       act(() => setTileDragView(on("left")));

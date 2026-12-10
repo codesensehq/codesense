@@ -119,7 +119,9 @@ import {
   holdsTileTab,
   layoutUndoKeyOf,
   letTileTabGo,
+  moveFocusedGroupToward,
   moveFocusedTabToward,
+  moveGroup,
   openChangeInTiles,
   forgetFileTileState,
   openFileInTiles,
@@ -137,8 +139,6 @@ import {
   setUntitledOpener,
   shiftFocusedTab,
   stepFocusedTab,
-  swapFocusedTileToward,
-  swapTiles,
   takeTileTabBack,
   tileLayoutOf,
   toggleFocusedGroupExpand,
@@ -553,37 +553,54 @@ describe("tabs move", () => {
   });
 });
 
-describe("tiles swap", () => {
-  it("with the tile beside, bodies and sizes kept, focus following, and records once", () => {
+describe("tile groups move", () => {
+  // BOARD joins PLAN's column, below it, and PLAN takes BOARD's width.
+  const JOINED: MosaicNode = {
+    kind: "split",
+    axis: "row",
+    sizes: [40, 60],
+    children: [
+      leaf("w1"),
+      { kind: "split", axis: "column", sizes: [50, 50], children: [leaf(PLAN), leaf(BOARD)] },
+    ],
+  };
+
+  it("into the next column, tabs kept, focus following, and records once", () => {
     seed();
-    expect(swapFocusedTileToward("right")).toBe(true);
-    expect(tree()).toEqual({ ...TREE, children: [leaf("w1"), leaf(PLAN), leaf(BOARD)] });
+    expect(moveFocusedGroupToward("right")).toBe(true);
+    expect(tree()).toEqual(JOINED);
     expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, NOTES], active: NOTES });
     expect(focused()).toBe(BOARD);
-    expect(client.saveLayout.mock.calls.at(-1)?.slice(2, 4)).toEqual([
-      { gesture: "sizes.swap" },
-      { op: "swap", a: BOARD, b: PLAN },
-    ]);
+    expect(client.saveLayout.mock.calls.at(-1)?.[2]).toEqual({ gesture: "tile.moveKey" });
     expect(undo.record).toHaveBeenCalledOnce();
   });
 
-  it("with a workspace too, and nowhere at an edge", () => {
+  it("off into a column of its own at the window's edge, and nowhere at a column's end", () => {
     seed();
-    expect(swapFocusedTileToward("left")).toBe(true);
-    expect(leafWorkspaceIds(tree())).toEqual([BOARD, "w1", PLAN]);
+    expect(moveFocusedGroupToward("right")).toBe(true);
+    expect(moveFocusedGroupToward("right")).toBe(true);
+    expect(tree()).toEqual({ ...TREE, children: [leaf("w1"), leaf(PLAN), leaf(BOARD)] });
     seed(TREE, PLAN);
-    expect(swapFocusedTileToward("right")).toBe(true);
-    expect(swapFocusedTileToward("up")).toBe(true);
+    expect(moveFocusedGroupToward("right")).toBe(true);
+    expect(moveFocusedGroupToward("up")).toBe(true);
     expect(tree()).toEqual(TREE);
     expect(client.saveLayout).not.toHaveBeenCalled();
   });
 
-  it("with a tile that is no neighbour, from the menu", () => {
+  it("from the menu, any group; an agent's move is its own step and never takes the focus", () => {
     seed();
-    expect(swapTiles(TEAM, "w1", PLAN)).toBe(true);
-    expect(leafWorkspaceIds(tree())).toEqual([PLAN, BOARD, "w1"]);
-    expect(swapTiles(TEAM, "w1", "gone")).toBe(false);
-    expect(undo.record).toHaveBeenCalledOnce();
+    expect(moveGroup(TEAM, PLAN, "left")).toBe(true);
+    expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN]);
+    expect(tree()).toMatchObject({ sizes: [40, 60], children: [{}, { axis: "column" }] });
+    expect(focused()).toBe(PLAN);
+    expect(moveGroup(TEAM, "gone", "right")).toBe(false);
+    const agent = { kind: "agent", id: "dev" } as const;
+    // BOARD, at the top of its column, joins w1's above it.
+    expect(moveGroup(TEAM, BOARD, "left", agent)).toBe(true);
+    expect(leafWorkspaceIds(tree())).toEqual([BOARD, "w1", PLAN]);
+    expect(focused()).toBe(PLAN);
+    expect(undo.record).toHaveBeenCalledTimes(2);
+    expect(undo.record.mock.calls.at(-1)?.[2]).toEqual(agent);
   });
 });
 
@@ -924,24 +941,25 @@ describe("layout undo and redo", () => {
   const ROW = (...ids: string[]) => leafWorkspaceIds(tree()).join() === ids.join();
   const said = () => status.post.mock.calls.map(([line]) => line.text);
 
-  it("undoes and redoes a swap, an even out and a resize, each as one step", () => {
+  it("undoes and redoes a move, an even out and a resize, each as one step", () => {
     seed();
-    expect(swapFocusedTileToward("right")).toBe(true);
+    expect(moveFocusedGroupToward("right")).toBe(true);
+    const moved = tree();
     expect(evenOutTiles(TEAM)).toBe(true);
-    expect(resizeTileSplit(TEAM, [], [60, 20, 20])).toBe(true);
-    expect(tree()).toMatchObject({ sizes: [60, 20, 20] });
+    expect(resizeTileSplit(TEAM, [], [60, 40])).toBe(true);
+    expect(tree()).toMatchObject({ sizes: [60, 40] });
     expect(undoTileLayout(TEAM)).toBe(true);
-    expect(tree()).toMatchObject({ sizes: [100 / 3, 100 / 3, 100 / 3] });
+    expect(tree()).toMatchObject({ sizes: [50, 50] });
     expect(undoTileLayout(TEAM)).toBe(true);
-    expect(tree()).toEqual({ ...TREE, children: [leaf("w1"), leaf(PLAN), leaf(BOARD)] });
+    expect(tree()).toEqual(moved);
     expect(undoTileLayout(TEAM)).toBe(true);
     expect(tree()).toEqual(TREE);
     expect(client.saveLayout.mock.calls.at(-1)?.[2]).toEqual({ gesture: "layout.undo" });
     expect(redoTileLayout(TEAM)).toBe(true);
-    expect(ROW("w1", PLAN, BOARD)).toBe(true);
+    expect(tree()).toEqual(moved);
     expect(client.saveLayout.mock.calls.at(-1)?.[2]).toEqual({ gesture: "layout.redo" });
     expect(redoTileLayout(TEAM)).toBe(true);
-    expect(tree()).toMatchObject({ sizes: [100 / 3, 100 / 3, 100 / 3] });
+    expect(tree()).toMatchObject({ sizes: [50, 50] });
   });
 
   it("undoes a tab move and a closed tile, tabs and all", async () => {
@@ -972,9 +990,9 @@ describe("layout undo and redo", () => {
 
   it("applies nothing on a layout that changed since, and says so", () => {
     seed();
-    expect(swapFocusedTileToward("right")).toBe(true);
+    expect(moveFocusedGroupToward("right")).toBe(true);
     // A change nothing recorded: the step no longer matches what is on screen.
-    s().setForegroundNodeSizes(TEAM, [], [50, 25, 25]);
+    s().setForegroundNodeSizes(TEAM, [], [50, 50]);
     status.post.mockClear();
     client.saveLayout.mockClear();
     expect(undoTileLayout(TEAM)).toBe(false);
@@ -995,7 +1013,7 @@ describe("layout undo and redo", () => {
 
   it("posts no Layout changed line after a layout change: ⌥⌘Z and the ⋯ menu undo it (SV-TW-331)", async () => {
     seed();
-    expect(swapFocusedTileToward("right")).toBe(true);
+    expect(moveFocusedGroupToward("right")).toBe(true);
     await settle();
     expect(status.post).not.toHaveBeenCalled();
     expect(undoTileLayout(TEAM)).toBe(true);
@@ -1026,7 +1044,7 @@ describe("layout undo and redo", () => {
       expect(shown()).toBe("Nothing to undo");
       await vi.advanceTimersByTimeAsync(real.STATUS_LINE_MS);
       expect(shown()).toBeNull();
-      expect(swapFocusedTileToward("right")).toBe(true);
+      expect(moveFocusedGroupToward("right")).toBe(true);
       await vi.advanceTimersByTimeAsync(0);
       expect(shown()).toBeNull();
       expect(real.getStatusLineState().waiting).toEqual([]);
@@ -1034,10 +1052,10 @@ describe("layout undo and redo", () => {
 
     it("answers a later attempt, and goes blank after it", async () => {
       seed();
-      expect(swapFocusedTileToward("right")).toBe(true);
+      expect(moveFocusedGroupToward("right")).toBe(true);
       await vi.advanceTimersByTimeAsync(0);
       expect(shown()).toBeNull();
-      s().setForegroundNodeSizes(TEAM, [], [50, 25, 25]);
+      s().setForegroundNodeSizes(TEAM, [], [50, 50]);
       expect(undoTileLayout(TEAM)).toBe(false);
       expect(shown()).toBe("Nothing to undo: the layout changed since");
       expect(undoTileLayout(TEAM)).toBe(false);
@@ -2502,8 +2520,8 @@ describe("the keys act on the focused slot area's tree", () => {
       },
     ],
     [
-      "swapFocusedTileToward (⌃⌥⌘+arrow)",
-      () => expect(swapFocusedTileToward("right")).toBe(true),
+      "moveFocusedGroupToward (⌃⌥⌘+arrow)",
+      () => expect(moveFocusedGroupToward("right")).toBe(true),
       () => expect(shownLeaves()).toEqual(["w2", AGENT, SPEC]),
     ],
     [

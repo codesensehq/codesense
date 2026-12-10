@@ -3,14 +3,15 @@
  * The drag's ops over a layout: what a drop on a zone does. A tab dropped on a tile's centre
  * joins that tile, shown there; on an edge it splits off into a tile of its own on that side,
  * its own tile's edge included when that tile has another tab. A tile dragged by its tab bar
- * swaps places with the tile whose centre it is dropped on, and re-docks on an edge. A terminal
+ * joins the tile whose centre it is dropped on, every tab it holds, as a drop on that tile's bar
+ * does, and re-docks on an edge. A terminal
  * pressed in a workspace tile's panes joins or splits off as a tab does. The keys'
  * ops (`tile-keys.ts`) take and place the tab, so a drag and its keyboard twin are one change.
  *
  * Every op is pure and returns null when it refuses or changes nothing, so the zones offered
  * (`dragZoneTiles`) are only the drops that move something and keep the 250 px floor.
  */
-import { findLeafPath, leafWorkspaceIds, moveLeaf, splitAt, swapLeaves } from "./mosaic-tree";
+import { findLeafPath, leafWorkspaceIds, moveLeaf, splitAt } from "./mosaic-tree";
 import { joinTaken, splitTaken, takeTab, type TileLayout, type TileRename } from "./tile-keys";
 import { openTab, tabsOf, withCell } from "./tile-tabs";
 import { narrowsUnderFloor } from "./width-solver";
@@ -69,10 +70,8 @@ export function dropAt(
   if (source.kind === "terminal") return dropTerminal(layout, source.key, source.cell, zone);
   if (source.kind === "tile") {
     if (tileId === source.cell) return null;
-    const next =
-      side === "center"
-        ? swapLeaves(tree, source.cell, tileId)
-        : moveLeaf(tree, source.cell, { targetWorkspaceId: tileId, ...EDGE_SPLIT[side] });
+    if (side === "center") return dropOnBar(layout, source, tileId, Number.MAX_SAFE_INTEGER);
+    const next = moveLeaf(tree, source.cell, { targetWorkspaceId: tileId, ...EDGE_SPLIT[side] });
     if (next === tree) return null;
     return {
       layout: { tree: next, cells: layout.cells },
@@ -211,7 +210,7 @@ export interface DragZoneTilesOptions {
  * disabled sides the drops `dropAt` refuses, the drops that would narrow a tile under the 250 px
  * floor (`narrowsUnderFloor`, at the tiles' width and the stored shares before and after the
  * drop), and the sides `blocked` names. A tile already under the floor refuses only the drops
- * that narrow it further, so one narrow tile never refuses a swap elsewhere. A join narrows no
+ * that narrow it further, so one narrow tile never refuses a move elsewhere. A join narrows no
  * tile: a tile it closes gives its width to the one beside, and a tile its namesake tab leaves
  * keeps its width under the next tab's name, measured as the tile it was. A leaf with no rect
  * is left out.
