@@ -661,3 +661,90 @@ it("focus-in focuses the first control only when it is in view, with preventScro
   first.remove();
   later.remove();
 });
+
+/** Controls the shim counts as tabbable: jsdom lays nothing out, so each gets a client rect. */
+function tabbable(html: string) {
+  vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+  const page = document.createElement("div");
+  page.innerHTML = html;
+  document.body.append(page);
+  return page;
+}
+function tab(target: Element, shiftKey = false) {
+  const e = new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true });
+  target.dispatchEvent(e);
+  return e;
+}
+const active = () => document.activeElement?.id;
+
+it("Tab cycles the page's controls and wraps at both ends, never leaving it", () => {
+  install();
+  const page = tabbable(
+    `<button id="one">One</button><input id="two" aria-label="Two"><button id="three">Three</button>`,
+  );
+  page.querySelector<HTMLElement>("#one")!.focus();
+  const seen: (string | undefined)[] = [];
+  for (let i = 0; i < 4; i++) {
+    expect(tab(document.activeElement!).defaultPrevented).toBe(true);
+    seen.push(active());
+  }
+  expect(seen).toEqual(["two", "three", "one", "two"]);
+  const back: (string | undefined)[] = [];
+  for (let i = 0; i < 3; i++) {
+    tab(document.activeElement!, true);
+    back.push(active());
+  }
+  expect(back).toEqual(["one", "three", "two"]);
+  page.remove();
+});
+
+it("follows tabindex order, tabs into a radio group once, and skips what cannot take focus", () => {
+  install();
+  const page = tabbable(
+    `<button id="a">A</button><button id="first" tabindex="1">First</button>` +
+      `<input type="radio" name="g" id="r1"><input type="radio" name="g" id="r2" checked>` +
+      `<button id="off" disabled>Off</button><button id="skip" tabindex="-1">Skip</button>`,
+  );
+  (document.activeElement as HTMLElement | null)?.blur();
+  const order: (string | undefined)[] = [];
+  for (let i = 0; i < 4; i++) {
+    tab(document.activeElement ?? document.body);
+    order.push(active());
+  }
+  expect(order).toEqual(["first", "a", "r2", "first"]);
+  page.remove();
+});
+
+it("with no control, Tab keeps focus in the page", () => {
+  install();
+  const empty = tabbable(`<p>Nothing to focus</p>`);
+  expect(tab(document.body).defaultPrevented).toBe(true);
+  empty.remove();
+});
+
+it("leaves Tab to a page or editor that handles it, and to modified Tabs", () => {
+  install();
+  const page = tabbable(
+    `<button id="one">One</button><div id="notes" contenteditable="true"></div><button id="own">Own</button>`,
+  );
+  const own = page.querySelector<HTMLElement>("#own")!;
+  own.addEventListener("keydown", (e) => e.preventDefault());
+  own.focus();
+  tab(own);
+  expect(active()).toBe("own");
+  // An editor that indents with Tab prevents it; the shim then moves nothing.
+  const notes = page.querySelector<HTMLElement>("#notes")!;
+  notes.addEventListener("keydown", (e) => e.preventDefault());
+  notes.focus();
+  tab(notes);
+  expect(active()).toBe("notes");
+  const ctrl = new KeyboardEvent("keydown", {
+    key: "Tab",
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  page.querySelector("#one")!.dispatchEvent(ctrl);
+  expect(ctrl.defaultPrevented).toBe(false);
+  page.remove();
+});
