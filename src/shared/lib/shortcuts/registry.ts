@@ -69,8 +69,6 @@ import { focusAdjacentPane, type FocusDirection } from "@/features/viewer/lib/di
 import {
   actingTabTileOf,
   closeFocusedTile,
-  minimizeFocusedTile,
-  restoreMinimizedGroup,
   cycleTileArrangement,
   evenOutTiles,
   focusTileToward,
@@ -1345,34 +1343,6 @@ const shortcutActions: readonly ShortcutAction[] = [
       closeFocusedTile();
     },
   },
-  // ⌥⇧⌘M: the focused tile's group parks in the bottom bar, tabs and sessions kept. ⌥⌘U brings
-  // the newest back. Tiles on only.
-  {
-    id: "viewer.minimize-tile-group",
-    label: "Minimize Group",
-    menuPath: ["Go", "Minimize Group"],
-    defaultKeystroke: "CmdOrCtrl+Alt+Shift+M",
-    scope: "team",
-    windowScope: "focused",
-    satellite: shellRunsHere,
-    available: tileKeysOn,
-    run: () => {
-      minimizeFocusedTile();
-    },
-  },
-  {
-    id: "viewer.restore-minimized-tile",
-    label: "Restore Minimized Group",
-    menuPath: ["Go", "Restore Minimized Group"],
-    defaultKeystroke: "CmdOrCtrl+Alt+U",
-    scope: "team",
-    windowScope: "focused",
-    satellite: shellRunsHere,
-    available: tileKeysOn,
-    run: () => {
-      restoreMinimizedGroup();
-    },
-  },
   // ⌥⌘Z and ⌥⇧⌘Z: the team's last layout step undoes or redoes, by whoever made it. ⌘Z stays
   // the editor's and the terminal's. Tiles on only.
   {
@@ -2053,8 +2023,6 @@ export const NAV_AXES: readonly NavAxis[] = [
       "viewer.even-out-tiles",
       ...FULL_TILE_VIEWS.map((v) => v.id),
       "viewer.close-tile",
-      "viewer.minimize-tile-group",
-      "viewer.restore-minimized-tile",
       "viewer.send-to-workspace",
       "viewer.undo-tile-layout",
       "viewer.redo-tile-layout",

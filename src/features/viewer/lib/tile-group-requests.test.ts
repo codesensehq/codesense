@@ -67,9 +67,10 @@ import { createNamedWorkspace, namedWorkspaceById } from "@/shared/stores/named-
 import { workspaceKey } from "@/shared/lib/workspace-key";
 import { TABS_MAX } from "@/shared/tiling/tile-tabs";
 import { resetTileFileChangeForTests } from "./tile-file-change";
-import { readTileKeysFlag, resetTileKeysForTests } from "./tile-key-actions";
+import { readTileKeysFlag, resetTileKeysForTests, spanGroup } from "./tile-key-actions";
 import { resetTilePreviewsForTests } from "./tile-preview";
 import { handleTileGroupRequest } from "./tile-group-requests";
+import { resetTileSpanStackForTests } from "./tile-span-stack";
 
 installTerminalLayoutHarness();
 
@@ -128,6 +129,7 @@ beforeEach(async () => {
   resetTilesEnabledForTests();
   resetTileKeysForTests();
   resetLayoutUndoForTests();
+  resetTileSpanStackForTests();
   resetTilePreviewsForTests();
   s().applyLayout({ kind: "tiles", on: true });
   await readTileKeysFlag();
@@ -332,27 +334,26 @@ describe("tile.openIn", () => {
   });
 });
 
-describe("minimize and restore take a workspace", () => {
-  it("act on the focused tiles without one, and refuse a workspace they do not know", async () => {
-    expect(call("tile.minimize", { tileId: PLAN })).toMatchObject({
-      minimized: true,
-      changed: true,
-    });
-    expect(await failure("tile.restore", { tileId: PLAN, workspace: "ghost" })).toBe(
-      "No workspace ghost",
+describe("a covered group", () => {
+  it("is listed with the group covering it and its tabs, with no rect, and can't be closed", async () => {
+    call("tile.move", { tab: NOTES, to: { group: PLAN } });
+    // The board spans over the plan, whole.
+    expect(spanGroup(TEAM, BOARD, "right")).toBe(true);
+    const { groups } = call("tile.list", {}) as {
+      groups: { tileId: string; coveredBy?: string; rect?: unknown; tabs: { key: string }[] }[];
+    };
+    const covered = groups.find((g) => g.tileId === PLAN);
+    expect(covered?.coveredBy).toBeTruthy();
+    expect(covered?.rect).toBeUndefined();
+    expect(covered?.tabs.map((t) => t.key)).toEqual([PLAN, NOTES]);
+    expect(await failure("tile.close", { group: PLAN })).toMatch(
+      /is covered by .*uncovers it first/,
     );
-    expect(call("tile.restore", { tileId: PLAN })).toMatchObject({ minimized: false });
   });
 
-  it("lists a minimized group with the tabs it keeps", () => {
-    call("tile.move", { tab: NOTES, to: { group: PLAN } });
-    call("tile.minimize", { tileId: PLAN });
-    const { groups } = call("tile.list", {}) as {
-      groups: { tileId: string; minimized: boolean; tabs: { key: string }[] }[];
-    };
-    const parked = groups.find((g) => g.tileId === PLAN);
-    expect(parked?.minimized).toBe(true);
-    expect(parked?.tabs.map((t) => t.key)).toEqual([PLAN, NOTES]);
+  it("minimize and restore are gone", async () => {
+    expect(await failure("tile.minimize", { tileId: PLAN })).toMatch(/Unknown tile request/);
+    expect(await failure("tile.restore", { tileId: PLAN })).toMatch(/Unknown tile request/);
   });
 });
 

@@ -10,7 +10,7 @@ import { useMemo } from "react";
 
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 import { agentRowLabel } from "@/features/viewer/lib/agent-row-presentation";
-import { minimizedGroupsOf, tileGroupsOf } from "@/features/viewer/lib/tile-key-actions";
+import { tileGroupsOf } from "@/features/viewer/lib/tile-key-actions";
 import {
   defaultGroupName,
   groupNamesOf,
@@ -157,15 +157,13 @@ export function useWorkspaceTrees(
         );
       };
       if (live && live.length > 0) {
-        const parked = new Map(minimizedGroupsOf(scope!).map((g) => [g.tileKey, g.tabs]));
+        // A covered group keeps its tabs in its cell while it is covered, as an open one does.
         const groups = live.map((g) => ({
           id: g.tileId,
           name: g.name,
-          minimized: g.minimized,
-          active: g.minimized ? undefined : tabsOf(cells, g.tileId).active,
-          tiles: (g.minimized ? (parked.get(g.tileId) ?? []) : tabsOf(cells, g.tileId).keys).map(
-            tileOf,
-          ),
+          minimized: false,
+          active: tabsOf(cells, g.tileId).active,
+          tiles: tabsOf(cells, g.tileId).keys.map(tileOf),
         }));
         out.set(row.id, { groups: [...groups, ...own()], layout: "ready" });
         continue;

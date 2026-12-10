@@ -37,7 +37,6 @@ import {
   closeTileIn,
   evenOutTiles,
   groupNameOfTile,
-  minimizeTileGroup,
   moveGroup,
   spanGroup,
   toggleTileExpand,
@@ -468,16 +467,6 @@ export function UndoLayoutItem({ teamKey }: { teamKey: string }) {
   );
 }
 
-/** Minimize group, with its key (⌥⇧⌘M): the tile parks in the bottom bar, its tabs kept. */
-export function MinimizeGroupItem({ teamKey, cell }: MoveMenuProps) {
-  const key = useEffectiveShortcut("viewer.minimize-tile-group");
-  return (
-    <KeyedItem keystroke={key} onSelect={() => void minimizeTileGroup(teamKey, cell)}>
-      Minimize group
-    </KeyedItem>
-  );
-}
-
 /** Rename group…: the group's name edits in place in its tab bar. Not on a workspace's tile,
  *  which has no group name. */
 function RenameGroupItem({ teamKey, cell }: MoveMenuProps) {
@@ -490,7 +479,7 @@ function RenameGroupItem({ teamKey, cell }: MoveMenuProps) {
 }
 
 /** A tile's ⋯ move rows: Rename group…, first, then Move to ▸ for the whole tile, Move group ▸ and its note, Span ▸, Even out
- *  sizes, Undo layout change, Minimize group, Close tile, then the Pinned edge row, last, while a pin slot is registered and the
+ *  sizes, Undo layout change, Close tile, then the Pinned edge row, last, while a pin slot is registered and the
  *  tile has one tab. */
 export function TileMoveItems({ teamKey: team, cell }: MoveMenuProps) {
   const teamKey = useScopeHolding(team, cell);
@@ -503,7 +492,6 @@ export function TileMoveItems({ teamKey: team, cell }: MoveMenuProps) {
       <SpanGroupSub teamKey={teamKey} cell={cell} />
       <EvenOutItem teamKey={teamKey} />
       <UndoLayoutItem teamKey={teamKey} />
-      <MinimizeGroupItem teamKey={teamKey} cell={cell} />
       <CloseTileItem teamKey={teamKey} cell={cell} />
       {pins && (
         <>

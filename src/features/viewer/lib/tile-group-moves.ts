@@ -18,14 +18,12 @@ import type { TileDirection } from "@/shared/tiling/tile-keys";
 import type { TileDropSide } from "@/shared/tiling/zones";
 
 import {
-  closeMinimizedGroup,
   closeTabInTiles,
   closeTileIn,
   commitTileLayout,
   focusTileCell,
   forgetFileTileState,
   groupNameOfTile,
-  minimizedGroupsOf,
   moveGroup,
   moveTabToScope,
   tileGroupsOf,
@@ -115,7 +113,9 @@ function openGroupOf(scopeId: TileScopeId, ref: unknown, what = "group"): TileGr
   if (hits.length === 0) throw new Error(`no group ${name}`);
   if (hits.length > 1) throw new Error(`more than one group is named ${name}; use its tileId`);
   const [group] = hits;
-  if (group.minimized) throw new Error(`${group.name} is minimized; restore it first`);
+  if (group.coveredBy) {
+    throw new Error(`${group.name} is covered by ${group.coveredBy}; the person uncovers it first`);
+  }
   return group;
 }
 
@@ -354,7 +354,7 @@ function reorder(
 /**
  * `tile.close`: closes a tab (`tab`, in `group` when it names one), or with no `tab` the group
  * `group` with all its tabs, as the tab and tile closes do: the same checks, so a shell asks the person
- * and unsaved edits refuse. A minimized group closes from the bottom bar the same way.
+ * and unsaved edits refuse. A covered group is refused: the person uncovers it first.
  */
 export async function closeRequest(args: Record<string, unknown>): Promise<unknown> {
   const scopeId = scopeForWorkspace(args.workspace);
@@ -369,18 +369,16 @@ export async function closeRequest(args: Record<string, unknown>): Promise<unkno
   }
   if (!ref) throw new Error("give a tab, or the group to close");
   const group = groupToClose(scopeId, ref);
-  if (group.minimized) {
-    const entry = minimizedGroupsOf(scopeId).find((g) => g.tileKey === group.tileId);
-    if (!entry || !(await closeMinimizedGroup(scopeId, entry, { keepFocus: true }))) {
-      throw new Error(`${group.name} was not closed: it was declined or has unsaved edits`);
-    }
-  } else if (!(await closeTileIn(scopeId, group.tileId, { keepFocus: true }))) {
+  if (group.coveredBy) {
+    throw new Error(`${group.name} is covered by ${group.coveredBy}; the person uncovers it first`);
+  }
+  if (!(await closeTileIn(scopeId, group.tileId, { keepFocus: true }))) {
     throw new Error(`${group.name} was not closed: it was declined or has unsaved edits`);
   }
   return { closed: "group", tileId: group.tileId, name: group.name };
 }
 
-/** The group `ref` names, minimized or not. */
+/** The group `ref` names, covered or not. */
 function groupToClose(scopeId: TileScopeId, ref: string): TileGroupRow {
   const groups = tileGroupsOf(scopeId);
   if (!groups) throw new Error("tiles are off or no tile is on screen");

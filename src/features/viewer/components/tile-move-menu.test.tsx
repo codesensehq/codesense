@@ -249,11 +249,9 @@ describe("the tile menu's Move group and Even out sizes", () => {
     const undo = screen.getByRole("menuitem", { name: "Undo layout change" });
     expect(even.nextElementSibling).toBe(undo);
     expect(undo.textContent).toMatch(/⌘⌥Z$/);
-    const minimize = screen.getByRole("menuitem", { name: "Minimize group" });
-    expect(undo.nextElementSibling).toBe(minimize);
-    expect(minimize.textContent).toMatch(/⌘⇧⌥M$/);
     const close = screen.getByRole("menuitem", { name: "Close tile" });
-    expect(minimize.nextElementSibling).toBe(close);
+    expect(undo.nextElementSibling).toBe(close);
+    expect(screen.queryByRole("menuitem", { name: "Minimize group" })).toBeNull();
     expect(close.textContent).toMatch(/⌘⇧⌥W$/);
     expect(screen.queryByRole("menuitem", { name: /Swap/ })).toBeNull();
   });
