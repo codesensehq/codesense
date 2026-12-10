@@ -126,6 +126,40 @@ fn a_verb_called_while_an_agent_drives_the_page_is_the_agents() {
     assert_eq!(attributed(event.clone(), None), event);
 }
 
+/// Every action event an agent causes names it: a declared view action and an agent's own verb
+/// call carry the same `by` as a generic action, so presence reads one actor for all three.
+#[test]
+fn declared_view_actions_and_agent_verbs_name_their_agent() {
+    let driver = Driver {
+        session: "tab-1".into(),
+        agent: "Helper".into(),
+    };
+    let args = serde_json::Map::new();
+    let view = super::actions::action_event(
+        "frame-1",
+        "mail",
+        "tiles/inbox.html",
+        "open",
+        &args,
+        Some("opening Dana's thread"),
+        "started",
+        None,
+        7,
+    );
+    let by = attributed(view.clone(), Some(&driver));
+    assert_eq!(by["by"], json!({"agent": "Helper", "session": "tab-1"}));
+    for key in [
+        "kind", "phase", "tile", "app", "target", "what", "why", "at",
+    ] {
+        assert_eq!(by[key], view[key], "{key} is kept");
+    }
+
+    let verb = super::verbs::verb_event("mail", "draft", &args, Some("replying"), "sent", 9);
+    let by = attributed(verb, Some(&driver));
+    assert_eq!(by["by"]["session"], "tab-1");
+    assert_eq!(by["kind"], "app-verb");
+}
+
 fn ctx<'a>(control: &'a Value, chat_agent: bool) -> ConfirmCtx<'a> {
     ConfirmCtx {
         session: if chat_agent {

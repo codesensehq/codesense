@@ -263,6 +263,18 @@ impl CodesenseHandler {
         own_session(claimed, connection)
     }
 
+    /// Who acts through this connection, as action events name it (`by`): its session and the
+    /// agent name the person sees. Every action event an agent causes carries it, so presence
+    /// reads one actor for view actions, generic actions and verbs alike.
+    fn acting_driver(&self) -> crate::apps::drive::Driver {
+        let session = self.connection_session().unwrap_or_default();
+        let handle = self.verified_handle(&session);
+        crate::apps::drive::Driver {
+            agent: super::tile_tools::agent_name(handle.as_deref()),
+            session,
+        }
+    }
+
     fn verified_handle(&self, session: &str) -> Option<String> {
         if let Some(authority) = &self.remote_authority {
             return authority
@@ -4047,17 +4059,21 @@ impl CodesenseHandler {
             ));
         };
         let why = crate::apps::actions::why_line(params.why.as_deref());
+        let driver = self.acting_driver();
         let event = |phase: &str, outcome: Option<&Result<(), String>>| {
-            crate::apps::actions::action_event(
-                &frame.frame_id,
-                &tile.app,
-                &tile.tile,
-                &params.action,
-                &args,
-                why.as_deref(),
-                phase,
-                outcome,
-                crate::records::notes::now_millis(),
+            crate::apps::drive::attributed(
+                crate::apps::actions::action_event(
+                    &frame.frame_id,
+                    &tile.app,
+                    &tile.tile,
+                    &params.action,
+                    &args,
+                    why.as_deref(),
+                    phase,
+                    outcome,
+                    crate::records::notes::now_millis(),
+                ),
+                Some(&driver),
             )
         };
         crate::apps::actions::emit_action_event(&self.app_handle, event("started", None));
@@ -4383,13 +4399,16 @@ impl CodesenseHandler {
         .await;
         crate::apps::actions::emit_action_event(
             &self.app_handle,
-            crate::apps::verbs::verb_event(
-                &app,
-                &verb,
-                &names,
-                why.as_deref(),
-                if result.is_ok() { "sent" } else { "failed" },
-                crate::records::notes::now_millis(),
+            crate::apps::drive::attributed(
+                crate::apps::verbs::verb_event(
+                    &app,
+                    &verb,
+                    &names,
+                    why.as_deref(),
+                    if result.is_ok() { "sent" } else { "failed" },
+                    crate::records::notes::now_millis(),
+                ),
+                Some(&self.acting_driver()),
             ),
         );
         match result {

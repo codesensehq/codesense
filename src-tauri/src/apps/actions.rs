@@ -10,8 +10,9 @@
 //!
 //! Every admitted action emits a platform **action event** `(tile, target, what, why)`
 //! (`design/SV-ARCH` AD-14) as `app:action-event`, once when it starts and once with its
-//! outcome. `why` is the agent's own short line from the call. Apps emit nothing themselves;
-//! the Explainer's follow mode renders these events.
+//! outcome. `why` is the agent's own short line from the call, and `by` names the agent that
+//! acted (its session and name), as on generic actions and verbs. Apps emit nothing
+//! themselves; the Explainer's follow mode and agent presence render these events.
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
