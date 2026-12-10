@@ -117,8 +117,7 @@ describe("WorkspaceHeader", () => {
     expect(screen.getByTestId("workspace-header").textContent).not.toMatch(/\$|Diff|Team|threads/);
   });
 
-  it("draws the group's – and the one box expand between ⋯ and close, the box the same icon in both states", async () => {
-    const onMinimize = vi.fn();
+  it("draws the group's one box expand between ⋯ and close, the same icon in both states", async () => {
     const onMaximize = vi.fn();
     render(
       <TooltipProvider>
@@ -126,7 +125,7 @@ describe("WorkspaceHeader", () => {
           teamKey={TEAM}
           workspace={WS}
           storyId="431"
-          controls={{ onMinimize, onMaximize, maximized: false, canMaximize: true }}
+          controls={{ onMaximize, maximized: false, canMaximize: true }}
         />
       </TooltipProvider>,
     );
@@ -139,17 +138,14 @@ describe("WorkspaceHeader", () => {
       "workspace-header-drag-space",
       "workspace-header-party",
       "workspace-header-more",
-      "Minimize tile group",
       "Maximize tile group",
       "workspace-header-close",
     ]);
     const expand = screen.getByRole("button", { name: "Maximize tile group" });
     expect(expand.querySelector("svg.lucide-maximize")).toBeTruthy();
-    expect(screen.getAllByRole("button", { name: /tile group$/ })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: /tile group$/ })).toHaveLength(1);
     fireEvent.click(expand);
-    fireEvent.click(screen.getByRole("button", { name: "Minimize tile group" }));
     expect(onMaximize).toHaveBeenCalledOnce();
-    expect(onMinimize).toHaveBeenCalledOnce();
   });
 
   it("the Party chip is a story workspace's, with its unread, and none for a folder workspace", async () => {
@@ -401,12 +397,11 @@ describe("StoryWorkspaceHeader on a workspace with no story of its own", () => {
         <StoryWorkspaceHeader
           teamKey={TEAM}
           workspaceId={ws.id}
-          controls={{ onMinimize: vi.fn(), onMaximize: vi.fn() }}
+          controls={{ onMaximize: vi.fn() }}
         />,
       );
       const header = screen.getByTestId("workspace-header");
       expect(within(header).getByTestId("workspace-header-name").textContent).not.toMatch(/^cw_/);
-      expect(within(header).getByRole("button", { name: "Minimize tile group" })).toBeTruthy();
       expect(within(header).getByRole("button", { name: "Maximize tile group" })).toBeTruthy();
       expect(within(header).getByRole("button", { name: "Close" })).toBeTruthy();
       expect(screen.queryByTestId("workspace-header-party")).toBeNull();

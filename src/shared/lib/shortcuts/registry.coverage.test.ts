@@ -60,7 +60,7 @@ describe("SHORTCUT_ACTIONS", () => {
     expect(action.scope).toBe("global");
   });
 
-  it("contains exactly 90 configurable actions", () => {
+  it("contains exactly 92 configurable actions", () => {
     // SW-EW-33: 17 − 1 (viewer.toggle-workspace-panel) + 9 (viewer.jump-workspace-1..9)
     // + 1 (viewer.flip-last-workspace) + 1 (viewer.hard-close-workspace)
     // − 1 (nav.switch-workspace retired) + 1 (nav.open-workspace)
@@ -119,10 +119,12 @@ describe("SHORTCUT_ACTIONS", () => {
     // Named groups: + 9, then − 9 (viewer.switch-group-1..9 — ⌃⌘1…9 — went with the layouts).
     // Tile layout: + 5 (viewer.move-tile-group-left/right/up/down — ⌃⌥⌘+arrow — and
     // viewer.even-out-tiles — ⌥⌘=).
+    // + 4 (viewer.span-tile-group-left/right/up/down — ⌃⌘+arrow).
     // + 5 (viewer.full-width-tile-left/right and viewer.full-height-tile-up/down — ⌃⇧⌘+arrow —
     // and viewer.close-tile — ⌥⇧⌘W).
     // + 2 (viewer.undo-tile-layout / viewer.redo-tile-layout — ⌥⌘Z and ⌥⇧⌘Z).
-    // + 2 (viewer.minimize-tile-group / viewer.restore-minimized-tile — ⌥⇧⌘M and ⌥⌘U).
+    // + 2 (viewer.minimize-tile-group / viewer.restore-minimized-tile — ⌥⇧⌘M and ⌥⌘U), then
+    // − 2 when minimize went for span's cover.
     // The bottom area's ▾: + 1 (viewer.change-bottom-workspace — unbound, its picker).
     // The bottom panel's mode: + 1 (viewer.panel-mode-bottom — unbound, over main or push).
     // The right area's ▾: + 1 (viewer.change-right-workspace — unbound, its picker).
@@ -133,7 +135,7 @@ describe("SHORTCUT_ACTIONS", () => {
     // Nav tabs: + 3 (nav.show-context / nav.show-agents / nav.show-workspaces — ⌥⌘X, ⌥⌘I, ⌥⌘S).
     // The right area's full screen: + 1 (viewer.toggle-right-full-screen — ⌥⌘J).
     // − 1 (viewer.toggle-story-hud — ⌘⇧H, Toggle Story in Chat, went with the chat's story pin).
-    expect(SHORTCUT_ACTIONS).toHaveLength(117);
+    expect(SHORTCUT_ACTIONS).toHaveLength(119);
   });
 
   it("keeps ⌘0 as Jump to Root Workspace beside the group keys", () => {
@@ -209,8 +211,6 @@ describe("SHORTCUT_ACTIONS", () => {
       "viewer.full-height-tile-up": "Ctrl+CmdOrCtrl+Shift+ArrowUp",
       "viewer.full-height-tile-down": "Ctrl+CmdOrCtrl+Shift+ArrowDown",
       "viewer.close-tile": "CmdOrCtrl+Alt+Shift+W",
-      "viewer.minimize-tile-group": "CmdOrCtrl+Alt+Shift+M",
-      "viewer.restore-minimized-tile": "CmdOrCtrl+Alt+U",
     };
     for (const [id, keystroke] of Object.entries(keys)) {
       const action = SHORTCUT_ACTIONS.find((a) => a.id === id);
@@ -245,6 +245,10 @@ describe("SHORTCUT_ACTIONS", () => {
       "viewer.move-tile-group-right": "Ctrl+CmdOrCtrl+Alt+ArrowRight",
       "viewer.move-tile-group-up": "Ctrl+CmdOrCtrl+Alt+ArrowUp",
       "viewer.move-tile-group-down": "Ctrl+CmdOrCtrl+Alt+ArrowDown",
+      "viewer.span-tile-group-left": "Ctrl+CmdOrCtrl+ArrowLeft",
+      "viewer.span-tile-group-right": "Ctrl+CmdOrCtrl+ArrowRight",
+      "viewer.span-tile-group-up": "Ctrl+CmdOrCtrl+ArrowUp",
+      "viewer.span-tile-group-down": "Ctrl+CmdOrCtrl+ArrowDown",
       "viewer.even-out-tiles": "CmdOrCtrl+Alt+=",
     };
     for (const [id, keystroke] of Object.entries(keys)) {

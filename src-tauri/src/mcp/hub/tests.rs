@@ -1123,7 +1123,8 @@ async fn a_token_refused_on_a_call_is_refreshed_once_and_the_call_tried_again() 
 /// A tiny MCP server on stdio: writes its pid to `argv[1]`, says something secret-looking and
 /// something plain on stderr, lists three tools (none marked read-only), notes each list in
 /// `argv[1].lists`, says its tools changed when `change` is called and exits with code 3 when
-/// `crash` is called.
+/// `crash` is called. With `broken-once`, the first child to be called fails every `lookup` as a
+/// Python server whose install vanished under it does; the next child answers.
 #[cfg(unix)]
 const STDIO_FIXTURE: &str = r#"
 import json, os, pathlib, sys
@@ -1153,6 +1154,13 @@ for line in sys.stdin.buffer.raw:
             sys.stderr.write('fatal: the fixture fell over\n')
             sys.stderr.flush()
             os._exit(3)
+        if name == 'lookup' and 'broken-once' in sys.argv[2:]:
+            broken = pathlib.Path(sys.argv[1] + '.broken')
+            if not broken.exists():
+                broken.write_text(str(os.getpid()))
+            if broken.read_text() == str(os.getpid()):
+                print(json.dumps({'jsonrpc': '2.0', 'id': message['id'], 'error': {'code': -32603, 'message': "No module named 'rich.traceback'"}}), flush=True)
+                continue
         if name == 'change':
             print(json.dumps({'jsonrpc': '2.0', 'method': 'notifications/tools/list_changed'}), flush=True)
         result = {'content': [{'type': 'text', 'text': 'called ' + name}]}
@@ -1538,6 +1546,44 @@ async fn a_closed_command_server_opens_again_and_lists_again() {
     }
     assert_ne!(fx.pid(), Some(first));
     assert_eq!(fx.lists(), 2);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_child_that_cannot_load_its_code_is_restarted_and_a_read_tried_once_more() {
+    let fx = StdioHub::new(stdio::IDLE);
+    fx.write(&["broken-once"]);
+    fx.pre_approve();
+    let reader = app_caller("files", &["lookup"]);
+    let result = fx
+        .hub
+        .call(&reader, "files", "lookup", serde_json::Map::new())
+        .await
+        .unwrap();
+    assert!(text_of(&result).contains("called lookup"));
+    let broken: u32 = std::fs::read_to_string(fx.dir.path().join("child-pid.broken"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_ne!(fx.pid(), Some(broken), "a new child answered");
+    eventually("the broken child to stop", || !alive(broken)).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_agent_sees_the_import_error_once_and_the_next_call_reaches_a_new_child() {
+    let fx = StdioHub::new(stdio::IDLE);
+    fx.write(&["broken-once"]);
+    fx.pre_approve();
+    let err = fx
+        .hub
+        .call(&agent(), "files", "lookup", serde_json::Map::new())
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("No module named"), "{err}");
+    let broken = fx.pid().unwrap();
+    assert!(fx.call("lookup").await.contains("called lookup"));
+    assert_ne!(fx.pid(), Some(broken));
 }
 
 #[cfg(unix)]

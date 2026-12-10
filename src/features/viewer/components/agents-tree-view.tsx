@@ -4,6 +4,7 @@ export { questionFor } from "@/shared/lib/managed-session";
 import { appPopoverBounds } from "@/shared/lib/popover-bounds";
 import { queryShown } from "@/shared/lib/warm-scopes";
 import { activityLine } from "../lib/agent-list-search";
+import { ringWithRollUp, tabRingOf } from "../lib/tab-status-ring";
 export { searchTextOf, activityLine, type SearchIdentity } from "../lib/agent-list-search";
 import { RowMenu } from "./agent-row-menu";
 import { Identity, teamNameOf, type IdentityContext } from "./agent-row-identity-context";
@@ -2864,37 +2865,6 @@ function avatarStatusGroup(mark: StatusMarkKind): AvatarStatusGroup {
   }
 }
 
-/** The ring on a row's face (D52): working pulses green, needs-you is steady yellow, ready is
- *  steady green, and anything else has no ring (its status mark stays). */
-type AvatarRing = "working" | "needs" | "ready" | "failed" | "stopped";
-function avatarRing(mark: StatusMarkKind): AvatarRing | undefined {
-  switch (mark) {
-    case "thinking":
-    case "tool":
-      return "working";
-    case "question":
-    case "permission":
-    case "blocked":
-      return "needs";
-    case "error":
-    case "crashed":
-      return "failed";
-    case "ready":
-      return "ready";
-    case "ended":
-      return "stopped";
-    case "stalled":
-    case "unknown":
-    case "offline":
-      return undefined;
-  }
-}
-/** A lead whose launched agent waits on the person wears yellow too, unless its own ring says
- *  more (it waits itself, or it failed). */
-function ringWithRollUp(own: AvatarRing | undefined, needsBelow: boolean): AvatarRing | undefined {
-  return needsBelow && own !== "needs" && own !== "failed" ? "needs" : own;
-}
-
 /** The colour family of a mark that waits on the person; read from the mapping above so a row
  *  that asks "does the dot call for you" follows it instead of restating the predicate. */
 const CALLING_GROUP = avatarStatusGroup("question");
@@ -3542,7 +3512,7 @@ const AgentListRow = memo(function AgentListRow({
                 <span
                   className="ag-avatar-wrap mt-px"
                   data-tone={avatarStatusGroup(rowMark)}
-                  data-ring={ringWithRollUp(avatarRing(rowMark), needsBelow)}
+                  data-ring={ringWithRollUp(tabRingOf(rowMark), needsBelow) ?? undefined}
                   data-present={presenceControl.present || undefined}
                   data-testid="agent-face-menu"
                   style={

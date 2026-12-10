@@ -27,7 +27,6 @@ import {
   closeTabInTiles,
   closeTileIn,
   groupNameOfTile,
-  minimizeTileGroup,
   renameTileGroup,
   tileKeysOn,
   toggleTileExpand,
@@ -212,7 +211,6 @@ export function useCellTabs(
           );
         } else setCells((c) => closeTab(c, cell, key).cells);
       },
-      onMinimize: scopeId ? (cell) => void minimizeTileGroup(scopeId, cell) : undefined,
       ...(scopeId
         ? {
             onMaximize: (cell: string) => void toggleTileExpand(scopeId, cell, "fill"),
@@ -245,6 +243,7 @@ export function useCellTabs(
       },
       ...(scopeId
         ? {
+            scopeId,
             groupNameOf: (cell: string) => groupNameOfTile(scopeId, cell),
             onRenameGroup: (cell: string, name: string) => {
               const done = renameTileGroup(scopeId, cell, name);

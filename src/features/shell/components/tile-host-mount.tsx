@@ -41,6 +41,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 
@@ -79,7 +80,8 @@ import {
   WorkspaceLeafBody,
 } from "@/features/viewer/components/workspace-terminal-panels";
 import { StoryWorkspaceHeader } from "@/features/viewer/components/workspace-header";
-import { minimizeTileGroup, workspaceTileClosable } from "@/features/viewer/lib/tile-key-actions";
+import { restoreMinimizedGroups } from "@/features/viewer/lib/tile-key-actions";
+import { closedVersionOf, subscribeClosed } from "@/shared/stores/layout-store-client";
 import { WorkspaceTileTabBar } from "@/features/viewer/components/workspace-tile-tab-bar";
 import { switcherTileOf } from "@/features/viewer/lib/switcher-tile";
 import { useEmptyWorkspaceTileClose } from "@/features/viewer/hooks/use-empty-workspace-tile-close";
@@ -177,7 +179,6 @@ import { tileBodyKinds, type TileBodyKind, type TilePlace } from "./tile-body-ki
 import { isExpandEscapeTarget } from "@/features/viewer/lib/tile-expand-escape";
 import { TileDragLayer } from "./tile-drag-layer";
 import { cancelTileDrag, startTileDrag } from "./tile-drop-handler";
-import { MinimizedTileBar, useMinimizedGroups } from "./minimized-tile-bar";
 import { DocBadgeContext, useCellTabs } from "./use-cell-tabs";
 
 /** No pins: the window's own until the org root is known. */
@@ -684,8 +685,6 @@ function WorkspaceLeafHeader({
 }) {
   const { workspaceIds } = useContext(LeavesContext);
   const view = useContext(TileTabsContext);
-  // Not on the only tile: the active workspace stays drawn, its – disabled.
-  const canMinimize = useViewerStore((s) => workspaceTileClosable(s, teamKey, workspaceId));
   if (!view || tabsOf(view.cells, cellOf(view.cells, frameKey)).active !== frameKey) return null;
   const focused = view.focused && workspaceIds.has(view.focused) ? view.focused : null;
   return (
@@ -694,8 +693,6 @@ function WorkspaceLeafHeader({
       workspaceId={workspaceId}
       focusedWorkspace={focused}
       controls={{
-        onMinimize: () => void minimizeTileGroup(teamKey, workspaceId),
-        canMinimize,
         onMaximize: view.onMaximize && (() => view.onMaximize?.(workspaceId)),
         maximized: view.maximizedOf?.(workspaceId),
         canMaximize: view.canMaximize?.(workspaceId),
@@ -842,6 +839,7 @@ export function TileHostMount({
   edge = true,
   workspaceLeaves = HOST_DRAWS_WORKSPACE_LEAVES,
   leading,
+  corner,
 }: {
   scope?: TileScopeId | null;
   teamKey?: string | null;
@@ -852,6 +850,9 @@ export function TileHostMount({
   workspaceLeaves?: boolean;
   /** Starts the tab row of the tree's top-left tile (`switcherTileOf`): an area's workspace ▾. */
   leading?: ReactNode;
+  /** The window's corner (`WindowCorner`) sits over the tree's top-left tile: its first row
+   *  starts this far in (a CSS length). */
+  corner?: string;
 }) {
   const on = useTilesFlag();
   if (!on) return null;
@@ -864,6 +865,7 @@ export function TileHostMount({
       edge={edge}
       workspaceLeaves={workspaceLeaves}
       leading={leading}
+      corner={corner}
     />
   );
 }
@@ -896,6 +898,7 @@ function ScopeHost({
   edge,
   workspaceLeaves,
   leading,
+  corner,
 }: {
   scopeId: TileScopeId | null;
   landmark: LandmarkStop;
@@ -904,6 +907,7 @@ function ScopeHost({
   edge: boolean;
   workspaceLeaves: boolean;
   leading: ReactNode;
+  corner: string | undefined;
 }) {
   const teamKey = scopeId ? teamOfScope(scopeId) || null : null;
   // Hosting workspace leaves, the host draws a team's whole tree, a preset's included.
@@ -960,13 +964,17 @@ function ScopeHost({
   }, [focusedKey]);
   // The tree's top-left tile carries `leading`; with none, no row has a leading.
   const leadCell = leading ? switcherTileOf(root) : null;
+  // The window's corner sits over the same tile.
+  const cornerCell = corner ? switcherTileOf(root) : null;
   const tabs = useMemo(
     () => ({
       ...cellTabs,
       focused,
       leadingOf: leadCell ? (cell: string) => (cell === leadCell ? leading : undefined) : undefined,
+      cornerCell,
+      cornerInset: corner,
     }),
-    [cellTabs, focused, leadCell, leading],
+    [cellTabs, focused, leadCell, leading, cornerCell, corner],
   );
   // The tiles are the window's `main` (or a named region) and an F6 stop, inert under an open
   // sheet.
@@ -1034,12 +1042,11 @@ function ScopeHost({
   useEffect(() => {
     if (scopeId && view && root && !zoom) useTileExpand.getState().restore(scopeId);
   }, [scopeId, view, root, zoom]);
-  // The groups minimized here wait in a bar under the tiles, which give it its 32px.
-  const openKeys = useMemo(
-    () => new Set([...tabs.cells.values()].flatMap((t) => t.keys)),
-    [tabs.cells],
-  );
-  const minimized = useMinimizedGroups(scopeId, openKeys);
+  // Minimize is gone: a group the file still holds minimized comes back to its place.
+  const closedVersion = useSyncExternalStore(subscribeClosed, closedVersionOf);
+  useEffect(() => {
+    if (scopeId && root) restoreMinimizedGroups(scopeId);
+  }, [scopeId, root, closedVersion]);
   return (
     <>
       {/* Over the content area; only a shown tile-ref body and a rail the host draws take pointer
@@ -1055,7 +1062,7 @@ function ScopeHost({
             if (expandedCell) focusTileCell(scopeId, expandedCell);
           }
         }}
-        className={`pointer-events-none absolute inset-x-0 top-0 ${minimized.length > 0 ? "bottom-8" : "bottom-0"} [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none`}
+        className={`pointer-events-none absolute inset-x-0 top-0 bottom-0 [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none`}
       >
         {/* No chip over the tiles: the group header's box alone shows the state (SV-TW-331).
             The polite region still says what expanded. */}
@@ -1085,7 +1092,6 @@ function ScopeHost({
           handleRef={tileHostRef}
         />
       </div>
-      {scopeId && minimized.length > 0 && <MinimizedTileBar scopeId={scopeId} groups={minimized} />}
     </>
   );
 }

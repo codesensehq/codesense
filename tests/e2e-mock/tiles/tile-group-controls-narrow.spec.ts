@@ -7,9 +7,9 @@ import { leaf, split } from "./fixtures/tile-host";
 test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
- * Every tile group in a workspace always shows – Minimize, □ Maximize (⧉ Restore while it fills)
- * and × Close, at any width. The agent group under a workspace's header (its terminals and agents)
- * drops its Chat | CLI switch first when it is narrow; the three never fold into ⋯. □ fills the
+ * Every tile group in a workspace always shows □ Maximize (⧉ Restore while it fills) and × Close,
+ * at any width. The agent group under a workspace's header (its terminals and agents)
+ * drops its Chat | CLI switch first when it is narrow; the two never fold into ⋯. □ fills the
  * area with the group, and ⧉ restores the layout.
  */
 
@@ -60,11 +60,10 @@ const chatCli = (page: Page) => controls(page).locator('[data-testid^="chat-cli-
 const chip = (page: Page) => page.locator('[data-tile-group-expand][aria-pressed="true"]');
 const width = async (page: Page) => (await frame(page).boundingBox())?.width ?? 0;
 
-/** –, the box (Restore while `maximized`) and × all show, in that order, in the group's header. */
-async function expectThree(page: Page, maximized = false) {
+/** The box (Restore while `maximized`) and × both show, in that order, in the group's header. */
+async function expectControls(page: Page, maximized = false) {
   const cluster = header(page);
   const buttons = [
-    cluster.getByRole("button", { name: "Minimize tile group" }),
     cluster.getByRole("button", { name: maximized ? "Restore tile group" : "Maximize tile group" }),
     cluster.getByRole("button", { name: /^(Close|Unsaved)/ }).last(),
   ];
@@ -75,7 +74,7 @@ async function expectThree(page: Page, maximized = false) {
   }
   expect(xs).toEqual([...xs].sort((a, b) => a - b));
   const box = (await frame(page).boundingBox())!;
-  const last = (await buttons[2]!.boundingBox())!;
+  const last = (await buttons[1]!.boundingBox())!;
   expect(last.x + last.width).toBeLessThanOrEqual(box.x + box.width + 1);
 }
 
@@ -87,13 +86,13 @@ test("a narrow agent group in a workspace keeps –, □ and × and drops Chat |
 
   // Wide: the switch and the three buttons.
   await expect.poll(() => width(page)).toBeGreaterThanOrEqual(420);
-  await expectThree(page);
+  await expectControls(page);
   await expect(chatCli(page)).toBeVisible();
 
   // Narrow: the switch goes, the three stay.
   await share(page, 20);
   await expect.poll(() => width(page)).toBeLessThan(420);
-  await expectThree(page);
+  await expectControls(page);
   await expect(chatCli(page)).toHaveCount(0);
 });
 
@@ -110,7 +109,7 @@ test("□ on a workspace's agent group fills the area, and ⧉ restores it @p0",
   await expect(chip(page)).toBeVisible();
   await expect(scratch).toBeHidden();
   await expect.poll(() => width(page)).toBeGreaterThan(before * 1.5);
-  await expectThree(page, true);
+  await expectControls(page, true);
   await expect(header(page).getByRole("button", { name: "Restore tile group" })).toHaveAttribute(
     "aria-pressed",
     "true",
@@ -120,5 +119,5 @@ test("□ on a workspace's agent group fills the area, and ⧉ restores it @p0",
   await expect(chip(page)).toHaveCount(0);
   await expect(scratch).toBeVisible();
   await expect.poll(() => width(page)).toBeLessThan(before + 2);
-  await expectThree(page);
+  await expectControls(page);
 });

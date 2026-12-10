@@ -29,6 +29,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { TileHostMount } from "@/features/shell/components/tile-host-mount";
+import { WindowCorner, windowCornerWidth } from "@/features/shell/components/window-corner";
+import { useWindowCorner } from "@/features/shell/lib/no-top-bar";
 import { TileTabBar } from "@/features/viewer/components/tile-tab-bar";
 import { WorkspaceSwitcher } from "@/features/viewer/components/workspace-switcher";
 import { openSavedInArea } from "@/features/viewer/lib/named-workspaces-app";
@@ -88,6 +90,8 @@ export function WorkspaceSlot({
   // With main's slot off, the bottom is the one area and draws as it always has: no area tag and
   // no column of its own.
   const areas = useMainIsSlot();
+  // With the nav collapsed and no top bar, the window's corner sits over main's top-left tile.
+  const corner = useWindowCorner() && primary;
   if (!primary && !shown) return null;
   // Every other area's workspace ▾: it starts its top-left tile's tab row, or heads its empty
   // state in a row of its own.
@@ -112,12 +116,15 @@ export function WorkspaceSlot({
     <TileHostMount
       scope={scope}
       landmark={landmark}
-      {...(primary ? {} : { role: "region" as const, bodyLayer, edge: false, leading: switcher })}
+      {...(primary
+        ? { corner: corner ? windowCornerWidth() : undefined }
+        : { role: "region" as const, bodyLayer, edge: false, leading: switcher })}
     />
   );
   if (primary) {
     return (
       <ForegroundChrome teamKey={teamKey} shown={shown} column={areas}>
+        {corner && <WindowCorner />}
         {areas ? (
           <div data-tile-area={area} className="contents">
             {host}

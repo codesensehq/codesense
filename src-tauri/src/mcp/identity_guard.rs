@@ -243,6 +243,7 @@ const CONNECTION_ONLY_IDENTITY_TOOLS: &[(&str, &[&str])] = &[
             "mode",
             "at",
             "focus",
+            "activate",
             "target",
             "target.window",
             "target.group",

@@ -51,6 +51,9 @@ const keys = vi.hoisted(() => ({
   /** The ways the group can move, as `canMoveGroup` reads them. */
   ways: [] as string[],
   moveGroup: vi.fn(),
+  /** The ways the group can span, as `canSpanGroup` reads them. */
+  spans: [] as string[],
+  spanGroup: vi.fn(),
   even: vi.fn(),
   view: vi.fn(),
   close: vi.fn(async () => true),
@@ -59,6 +62,8 @@ vi.mock("@/features/viewer/lib/tile-key-actions", async (actual) => ({
   ...(await actual<typeof import("@/features/viewer/lib/tile-key-actions")>()),
   canMoveGroup: (_team: string, _cell: string, way: string) => keys.ways.includes(way),
   moveGroup: keys.moveGroup,
+  canSpanGroup: (_team: string, _cell: string, way: string) => keys.spans.includes(way),
+  spanGroup: keys.spanGroup,
   evenOutTiles: keys.even,
   toggleTileExpand: keys.view,
   closeTileIn: keys.close,
@@ -75,6 +80,7 @@ import {
   MoveToRows,
   groupKeysNote,
   MoveGroupRows,
+  SpanGroupRows,
   TabMoveItems,
   TileMoveItems,
 } from "./tile-move-menu";
@@ -103,6 +109,7 @@ function menu(items: ReactNode) {
 afterEach(() => {
   resetPinEdgeForTests();
   keys.ways = [];
+  keys.spans = [];
   moves.pinKey = (cell) => cell;
   moves.windowRows = [];
   vi.clearAllMocks();
@@ -233,18 +240,18 @@ describe("the tile menu's Move group and Even out sizes", () => {
     const note = screen.getByText(text);
     expect(move.nextElementSibling).toBe(note);
     expect(move.getAttribute("aria-describedby")).toBe(note.id);
+    const span = screen.getByRole("menuitem", { name: "Span" });
+    expect(note.nextElementSibling).toBe(span);
     const even = screen.getByRole("menuitem", { name: "Even out sizes" });
-    expect(note.nextElementSibling).toBe(even);
+    expect(span.nextElementSibling).toBe(even);
     expect(even.textContent).toMatch(/⌘⌥=$/);
     // Undo layout change follows, with its key: no status line offers it any more (SV-TW-331).
     const undo = screen.getByRole("menuitem", { name: "Undo layout change" });
     expect(even.nextElementSibling).toBe(undo);
     expect(undo.textContent).toMatch(/⌘⌥Z$/);
-    const minimize = screen.getByRole("menuitem", { name: "Minimize group" });
-    expect(undo.nextElementSibling).toBe(minimize);
-    expect(minimize.textContent).toMatch(/⌘⇧⌥M$/);
     const close = screen.getByRole("menuitem", { name: "Close tile" });
-    expect(minimize.nextElementSibling).toBe(close);
+    expect(undo.nextElementSibling).toBe(close);
+    expect(screen.queryByRole("menuitem", { name: "Minimize group" })).toBeNull();
     expect(close.textContent).toMatch(/⌘⇧⌥W$/);
     expect(screen.queryByRole("menuitem", { name: /Swap/ })).toBeNull();
   });
@@ -276,6 +283,27 @@ describe("the tile menu's Move group and Even out sizes", () => {
     expect(screen.getByRole("menuitem", { name: "Up" }).getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(screen.getByRole("menuitem", { name: "Down" }));
     expect(keys.moveGroup).toHaveBeenCalledWith(TEAM, PLAN, "down");
+  });
+
+  it("draws each span way with its ⌃⌘+arrow, disables a way with nothing to span, and spans", () => {
+    keys.spans = ["right"];
+    menu(<SpanGroupRows teamKey={TEAM} cell={PLAN} />);
+    const right = screen.getByRole("menuitem", { name: "Right" });
+    expect(right.getAttribute("aria-keyshortcuts")).toMatch(
+      /Control\+Meta\+ArrowRight|Meta\+Control\+ArrowRight/,
+    );
+    expect(screen.getByRole("menuitem", { name: "Left" }).getAttribute("aria-disabled")).toBe(
+      "true",
+    );
+    fireEvent.click(right);
+    expect(keys.spanGroup).toHaveBeenCalledWith(TEAM, PLAN, "right");
+  });
+
+  it("disables Span on a group with nothing to span into", () => {
+    menu(<TileMoveItems teamKey={TEAM} cell={PLAN} />);
+    expect(screen.getByRole("menuitem", { name: "Span" }).getAttribute("aria-disabled")).toBe(
+      "true",
+    );
   });
 
   it("Even out sizes runs the key's handler", () => {

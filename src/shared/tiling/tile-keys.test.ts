@@ -7,7 +7,6 @@ import {
   closeKey,
   closeTile,
   isMinimizedEntry,
-  minimizeTile,
   leafRects,
   moveGroupToward,
   moveTabToward,
@@ -238,24 +237,10 @@ describe("close a tile or a tab", () => {
     expect(closed?.focus).toBe("b");
   });
 
-  it("minimizes a tile as a close takes it out, flagged and named, its tabs kept", () => {
-    const closed = minimizeTile(layout, "c", "calm-otter");
-    expect(closed?.layout.tree).toEqual(row([leaf("a"), leaf("b")], [40, 60]));
-    expect(closed?.entry).toMatchObject({
-      kind: "tile",
-      tileKey: "c",
-      tabs: ["c", "k"],
-      minimized: true,
-      name: "calm-otter",
-    });
-    expect(closed && isMinimizedEntry(closed.entry)).toBe(true);
+  it("reads a minimized entry, which only an older file still holds", () => {
+    const entry = { ...closeTile(layout, "c")!.entry, minimized: true, name: "calm-otter" };
+    expect(isMinimizedEntry(entry as ClosedEntry)).toBe(true);
     expect(isMinimizedEntry(closeTile(layout, "c")!.entry)).toBe(false);
-    expect(minimizeTile(layout, "nope", "x")).toBeNull();
-  });
-
-  it("minimizes the last tile, leaving no tree", () => {
-    const closed = minimizeTile({ tree: leaf("a"), cells: cells() }, "a", "calm-otter");
-    expect(closed?.layout.tree).toBeNull();
   });
 
   it("passes focus to the tile after a first tile, which takes its space", () => {

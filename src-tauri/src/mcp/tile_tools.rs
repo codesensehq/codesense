@@ -211,6 +211,10 @@ pub struct TileCloseParams {
     pub workspace: Option<String>,
 }
 
+/// Why `tile_minimize` and `tile_restore` refuse: minimize is gone, and a group is hidden only
+/// under another's span now, which the person undoes.
+pub const RETIRED_MINIMIZE: &str = "minimize is gone: a tile group is hidden only when another group's span covers it, and only the person uncovers it; tile_list lists covered groups with coveredBy";
+
 /// The viewer's request op and arguments for a tile-group tool, or why the call is invalid.
 pub fn group_request(
     tool: &str,
@@ -231,20 +235,7 @@ pub fn group_request(
                 json!({ "tileId": tile_id, "name": name.unwrap_or(""), "session": session }),
             ))
         }
-        "tile_minimize" | "tile_restore" => {
-            if !has(tile_id) && !has(name) {
-                return Err("give a tileId or a name".into());
-            }
-            let op = if tool == "tile_minimize" {
-                "tile.minimize"
-            } else {
-                "tile.restore"
-            };
-            Ok((
-                op,
-                json!({ "tileId": tile_id, "name": name, "workspace": workspace }),
-            ))
-        }
+        "tile_minimize" | "tile_restore" => Err(RETIRED_MINIMIZE.into()),
         other => Err(format!("{other} is not a tile group tool")),
     }
 }
@@ -328,7 +319,7 @@ pub fn close_request(params: &TileCloseParams) -> Result<(&'static str, Value), 
 pub fn open_in_request(
     tile: &str,
     target: &TileOpenTarget,
-    focus: bool,
+    view: crate::apps::drive::ViewGrant,
 ) -> Result<(&'static str, Value), String> {
     let Some(group) = target.group.as_deref().filter(|g| !g.trim().is_empty()) else {
         return Err("target.side and target.workspace need target.group".into());
@@ -353,7 +344,9 @@ pub fn open_in_request(
             "group": group,
             "side": target.side,
             "workspace": target.workspace,
-            "focus": focus,
+            "focus": view.focus,
+            "activate": view.activate,
+            "refused": view.refused,
         }),
     ))
 }
@@ -380,13 +373,11 @@ mod group_tool_tests {
     }
 
     #[test]
-    fn minimize_and_restore_take_an_id_or_a_name() {
-        assert!(group_request("tile_minimize", None, None, None, "s").is_err());
-        assert!(group_request("tile_restore", Some(" "), None, None, "s").is_err());
-        let by_name = group_request("tile_minimize", None, Some("calm-fox"), None, "s").unwrap();
-        assert_eq!(by_name.0, "tile.minimize");
-        let by_id = group_request("tile_restore", Some("t2"), None, None, "s").unwrap();
-        assert_eq!(by_id.0, "tile.restore");
+    fn minimize_and_restore_are_retired() {
+        for tool in ["tile_minimize", "tile_restore"] {
+            let refused = group_request(tool, Some("t2"), Some("calm-fox"), None, "s");
+            assert_eq!(refused.unwrap_err(), RETIRED_MINIMIZE);
+        }
         assert_eq!(
             group_request("tile_list", None, None, None, "s").unwrap().0,
             "tile.list"
@@ -397,9 +388,6 @@ mod group_tool_tests {
     fn the_workspace_rides_along_when_given() {
         let list = group_request("tile_list", None, None, Some("docs"), "s").unwrap();
         assert_eq!(list.1["workspace"], "docs");
-        let min = group_request("tile_minimize", None, Some("fox"), Some("docs"), "s").unwrap();
-        assert_eq!(min.1["workspace"], "docs");
-        assert_eq!(min.1["name"], "fox");
     }
 
     fn move_params(json: Value) -> TileMoveParams {
@@ -491,30 +479,40 @@ mod group_tool_tests {
 
     #[test]
     fn an_open_in_a_group_checks_the_ref_and_the_target() {
+        use crate::apps::drive::ViewGrant;
         let target = TileOpenTarget {
             group: Some("agent".into()),
             side: Some("left".into()),
             ..Default::default()
         };
-        let (op, args) = open_in_request("inbox:acme", &target, false).unwrap();
+        let behind = ViewGrant::default();
+        let (op, args) = open_in_request("inbox:acme", &target, behind).unwrap();
         assert_eq!(op, "tile.openIn");
         assert_eq!(args["key"], "inbox:acme");
         assert_eq!(args["group"], "agent");
         assert_eq!(args["focus"], false);
-        let (_, asked) = open_in_request("inbox:acme", &target, true).unwrap();
+        assert_eq!(args["activate"], false);
+        assert_eq!(args["refused"], false);
+        let shown = ViewGrant {
+            focus: true,
+            activate: true,
+            refused: false,
+        };
+        let (_, asked) = open_in_request("inbox:acme", &target, shown).unwrap();
         assert_eq!(asked["focus"], true);
-        assert!(open_in_request("doc:acme", &target, false).is_err());
-        assert!(open_in_request("page:x", &target, false).is_err());
+        assert_eq!(asked["activate"], true);
+        assert!(open_in_request("doc:acme", &target, behind).is_err());
+        assert!(open_in_request("page:x", &target, behind).is_err());
         let with_window = TileOpenTarget {
             window: Some(2),
             ..target
         };
-        assert!(open_in_request("inbox:acme", &with_window, false).is_err());
+        assert!(open_in_request("inbox:acme", &with_window, behind).is_err());
         let no_group = TileOpenTarget {
             side: Some("left".into()),
             ..Default::default()
         };
-        assert!(open_in_request("inbox:acme", &no_group, false).is_err());
+        assert!(open_in_request("inbox:acme", &no_group, behind).is_err());
     }
 
     #[test]
@@ -575,9 +573,17 @@ pub struct TileOpenParams {
     #[serde(default)]
     pub at: Option<String>,
     /// `true` moves the person's keyboard focus to the opened tile. Default `false`: an open
-    /// never takes their focus unless they asked to be taken there.
+    /// never takes their focus unless they asked to be taken there. Only for the agent the
+    /// person is talking to; anyone else's is refused (`activated: false`,
+    /// `reason: "not-talking-to"`).
     #[serde(default)]
     pub focus: Option<bool>,
+    /// `true` makes the opened tab its group's shown tab; `false` adds it behind the shown one.
+    /// Default: shown in a `target.group`, behind by the landing rule. Only the agent the person
+    /// is talking to shows a tab; anyone else's tab is added behind, and `activate: true` is
+    /// refused (`activated: false`, `reason: "not-talking-to"`).
+    #[serde(default)]
+    pub activate: Option<bool>,
 }
 
 /// `file_rename` inputs.
@@ -735,6 +741,8 @@ struct AgentOpened<'a> {
     team_key: Option<&'a str>,
     /// The person asked to be taken to it: the window focuses the opened tile.
     focus: bool,
+    /// A joined tab becomes its tile's shown tab; otherwise it is added behind.
+    activate: bool,
 }
 
 /// What the landing window is told of a pin-first refusal.
@@ -975,7 +983,7 @@ pub fn tile_open<R: tauri::Runtime>(
     handle: Option<&str>,
     tile: &str,
     window: Option<u32>,
-    focus: bool,
+    view: crate::apps::drive::ViewGrant,
 ) -> Result<Reply, String> {
     let registry = app
         .try_state::<WindowRegistry>()
@@ -1022,7 +1030,8 @@ pub fn tile_open<R: tauri::Runtime>(
                 _ => None,
             }
             .map(|ws| String::as_str(&ws.team_key)),
-            focus,
+            focus: view.focus,
+            activate: view.activate,
         };
         let target = EventTarget::labeled(opened.shown.window.as_str());
         if let Err(e) = app.emit_to(target, AGENT_OPENED_EVENT, told) {

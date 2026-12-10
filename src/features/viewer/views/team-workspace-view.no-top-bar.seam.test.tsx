@@ -33,7 +33,8 @@ const inNavFoot = (testId: string) =>
 const FRAME_9: readonly [item: string, home: () => boolean][] = [
   ["the app-wide row itself is gone", () => screen.queryByTestId("title-bar") === null],
   ["the org switcher is in the nav header", () => inNavBar("identity-menu-trigger")],
-  ['"Inbox N" is in the nav header', () => inNavBar("window-bar-inbox")],
+  // The Inbox is an app, opened as a tile from a + menu: the nav has no Inbox entry.
+  ["the nav header has no Inbox entry", () => !inNavBar("window-bar-inbox")],
   [
     "the nav header leads the nav",
     () => screen.getByTestId("nav-window-bar").previousElementSibling === null,
@@ -93,11 +94,14 @@ describe("TeamWorkspaceView with no app-wide top bar (frame 9)", () => {
     expect(missing).toEqual([]);
   });
 
-  it("brings the row back, and draws no nav header or foot, while the nav is collapsed", async () => {
+  it("draws no row while the nav is collapsed either: the nav's header and foot fold with it", async () => {
     useViewerStore.setState({ navCollapsed: { [TEAM]: true } });
     mount();
-    await waitFor(() => expect(screen.getByTestId("title-bar")).toBeTruthy());
-    expect(screen.queryByTestId("nav-window-bar")).toBeNull();
-    expect(screen.queryByTestId("nav-foot")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("nav-window-bar")).toBeTruthy());
+    expect(screen.queryByTestId("title-bar")).toBeNull();
+    // Folded with the nav: no width, out of the tab order.
+    const nav = screen.getByRole("navigation", { name: "Team", hidden: true });
+    expect(nav.hasAttribute("inert")).toBe(true);
+    expect(nav.style.width).toBe("0px");
   });
 });
