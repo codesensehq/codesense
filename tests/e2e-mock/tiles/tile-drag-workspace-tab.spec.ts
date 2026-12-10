@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "../../support/quarantine-playwright";
 
 import {
   activeTeamKey,

@@ -8,7 +8,7 @@ import { leaf, split } from "./fixtures/tile-host";
 test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
- * Naming a tile group, with tiles on: a double-click on the empty part of a tile's tab bar, or its
+ * Naming a tile group, with tiles on: a double-click on the group's name in its header, or its
  * ⋯ › Rename group…, edits the group's name in place; Return saves, Esc cancels, an empty name puts
  * the default back. The name shows in Move to ▸, and a minimized group's chip wears it.
  */
@@ -32,17 +32,15 @@ async function openTiles(page: Page) {
 
 const field = (page: Page) => page.getByRole("textbox", { name: "Group name" });
 
-/** The empty part of a tile's bar: right of its tab, left of its controls. */
-const emptyBar = (page: Page, key: string) =>
-  shownFrame(page, key).getByTestId("tile-tab-bar").first();
+/** The group's name in its header, above the tab bar. */
+const groupName = (page: Page, key: string) =>
+  shownFrame(page, key).locator("[data-tile-group-header] [data-tile-group-name]").first();
 
 async function openRename(page: Page, key: string) {
-  const bar = emptyBar(page, key);
-  const box = (await bar.boundingBox())!;
-  await bar.dblclick({ position: { x: box.width * 0.55, y: box.height / 2 } });
+  await groupName(page, key).dblclick();
 }
 
-test("a double-click on the empty bar renames the group, and Return saves it @p0", async ({
+test("a double-click on the group's name in its header renames the group, and Return saves it @p0", async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -57,7 +55,7 @@ test("a double-click on the empty bar renames the group, and Return saves it @p0
   await shownFrame(page, B)
     .getByRole("button", { name: /^More for/ })
     .click();
-  await page.getByRole("menuitem", { name: "Move to" }).hover();
+  await page.getByRole("menuitem", { name: "Move to", exact: true }).hover();
   await expect(page.getByRole("menuitem", { name: "Plans" })).toBeVisible();
 });
 

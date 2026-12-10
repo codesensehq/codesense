@@ -747,7 +747,8 @@ test("a terminal opens into the slot, echoes, moves with its session and asks be
       ).__mockTerminalRun(session, "sleep 100"),
     SHELL,
   );
-  const close = tile.getByRole("button", { name: /^Close / });
+  // The tab's own close, not the group header's "Close tile group".
+  const close = tile.getByRole("button", { name: /^Close (?!tile group$)/ });
   const dialog = page.getByTestId("end-confirm-dialog");
   await close.click();
   await expect(dialog.getByTestId("end-confirm-running")).toContainText("sleep 100");

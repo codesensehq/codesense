@@ -1698,13 +1698,15 @@ function dragIntoTile({ teamKey, workspaceId, tab }: PaneView, e: ReactPointerEv
 }
 
 /** Starts dragging terminal `tab` of workspace `workspaceId` out to a tile, from its caption or
- *  its tab in the workspace tile's bar. */
+ *  its tab in the workspace tile's bar. From the bar, `onReorder` moves it along that bar when it
+ *  is dropped back there, instead of splitting it off as a tile. */
 export function dragTerminalIntoTile(
   teamKey: string,
   workspaceId: string,
   tab: { id: string; name: string },
   e: ReactPointerEvent,
   refusal?: string,
+  onReorder?: (tabs: readonly string[], gap: number) => void,
 ) {
   void startTileDrag({
     teamKey,
@@ -1716,9 +1718,10 @@ export function dragTerminalIntoTile(
     pointerId: e.pointerId,
     x: e.clientX,
     y: e.clientY,
-    bar: null,
+    bar: onReorder ? e.currentTarget.closest<HTMLElement>("[data-testid='tile-tab-bar']") : null,
     name: tab.name,
     refusal,
+    onReorder,
   });
 }
 

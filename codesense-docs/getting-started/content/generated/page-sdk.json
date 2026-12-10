@@ -20,10 +20,10 @@
     "localMachinePhrase"
   ],
   "counts": {
-    "bridgeMethods": 127,
+    "bridgeMethods": 135,
     "actionVerbs": 69,
-    "readVerbs": 58,
-    "surfaceMembers": 59
+    "readVerbs": 66,
+    "surfaceMembers": 71
   },
   "sdk": [
     {
@@ -351,6 +351,102 @@
       "owner": "Surface",
       "signature": "readonly files: {\n      [V in keyof VerbMethods as V extends `files.${infer Operation}`\n        ? Operation\n        : never]: VerbMethods[V];\n    };",
       "description": "The `records.<operation>` verbs by operation: `records.list(args)` invokes `records.list`.",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "feature": null
+    },
+    {
+      "name": "mcp",
+      "owner": "Surface",
+      "signature": "readonly mcp: {\n      tools(server: string): ReturnType<VerbMethods[\"mcp.tools\"]>;\n      call(\n        server: string,\n        tool: string,\n        args?: Record<string, unknown>,\n      ): ReturnType<VerbMethods[\"mcp.call\"]>;\n    };",
+      "description": "MCP tools under the `mcp:call:<server>` grant; `\"codesense\"` is the app's own MCP.",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "feature": null
+    },
+    {
+      "name": "mcp.tools",
+      "owner": "Surface",
+      "signature": "tools(server: string): ReturnType<VerbMethods[\"mcp.tools\"]>;",
+      "description": "",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "feature": null
+    },
+    {
+      "name": "mcp.call",
+      "owner": "Surface",
+      "signature": "call(\n        server: string,\n        tool: string,\n        args?: Record<string, unknown>,\n      ): ReturnType<VerbMethods[\"mcp.call\"]>;",
+      "description": "",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "feature": null
+    },
+    {
+      "name": "app",
+      "owner": "Surface",
+      "signature": "readonly app: {\n      read(tool: string, args?: Record<string, unknown>): ReturnType<VerbMethods[\"app.read\"]>;\n      view(view: {\n        collection: string;\n        rows: Record<string, unknown>[];\n        query?: unknown;\n        selected?: string | null;\n        /**\n         * The view's state, so `tile_read` shows it. For app tiles use these keys where they\n         * fit: `view` (which view is showing), `filter`, `query`, `selection` (the selected\n         * row ids) and `scrollAnchor` (the row id at the top). Republish after a view action.\n         */\n        state?: Record<string, unknown>;\n      }): ReturnType<VerbMethods[\"app.view\"]>;\n      /** Runs one data verb the app's manifest declares; a confirm: always verb asks the person first. */\n      call(\n        verb: string,\n        args?: Record<string, unknown>,\n        why?: string,\n      ): ReturnType<VerbMethods[\"app.call\"]>;\n      /** Ends this tile's held call of `verb`. */\n      cancel(verb: string): ReturnType<VerbMethods[\"app.cancel\"]>;\n      /**\n       * Handles a view action an agent asks for with `tile_act`. The engine has already checked\n       * that the manifest declares `name` for this tile and that `args` fit its types. Resolve\n       * when done (the agent gets `{ok: true}`); throw or reject to refuse with the message. A\n       * handler gets 5 s. It may call `app.read`, never anything that writes. After it runs,\n       * call `app.view` again so `tile_read` shows the result. Returns the unregister.\n       */\n      onAction(\n        name: string,\n        handler: (args: Record<string, unknown>, context: { action: string }) => unknown,\n      ): () => void;\n      /**\n       * This tile instance's settings (AD-23), as declared in the tile's `settings` schema:\n       * the defaults merged with what was saved. Each open instance of an app keeps its own.\n       */\n      settings(): ReturnType<VerbMethods[\"app.settings\"]>;\n      /**\n       * Changes this instance's settings. Each key must be a declared setting and each value\n       * must fit its type; `null` clears a value back to its default. Every open frame of the\n       * instance, this one included, hears the change through `onSettings`.\n       */\n      setSettings(patch: Record<string, unknown>): ReturnType<VerbMethods[\"app.setSettings\"]>;\n      /** Runs with the full effective settings each time they change. Returns the unregister. */\n      onSettings(callback: (settings: Record<string, unknown>) => void): () => void;\n    };",
+      "description": "An app tile's live reads of its own app's server, and what it shows, for `tile_read`.",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "feature": null
+    },
+    {
+      "name": "app.read",
+      "owner": "Surface",
+      "signature": "read(tool: string, args?: Record<string, unknown>): ReturnType<VerbMethods[\"app.read\"]>;",
+      "description": "",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "feature": null
+    },
+    {
+      "name": "app.view",
+      "owner": "Surface",
+      "signature": "view(view: {\n        collection: string;\n        rows: Record<string, unknown>[];\n        query?: unknown;\n        selected?: string | null;\n        /**\n         * The view's state, so `tile_read` shows it. For app tiles use these keys where they\n         * fit: `view` (which view is showing), `filter`, `query`, `selection` (the selected\n         * row ids) and `scrollAnchor` (the row id at the top). Republish after a view action.\n         */\n        state?: Record<string, unknown>;\n      }): ReturnType<VerbMethods[\"app.view\"]>;",
+      "description": "",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "feature": null
+    },
+    {
+      "name": "app.call",
+      "owner": "Surface",
+      "signature": "call(\n        verb: string,\n        args?: Record<string, unknown>,\n        why?: string,\n      ): ReturnType<VerbMethods[\"app.call\"]>;",
+      "description": "Runs one data verb the app's manifest declares; a confirm: always verb asks the person first.",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "feature": null
+    },
+    {
+      "name": "app.cancel",
+      "owner": "Surface",
+      "signature": "cancel(verb: string): ReturnType<VerbMethods[\"app.cancel\"]>;",
+      "description": "Ends this tile's held call of `verb`.",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "feature": null
+    },
+    {
+      "name": "app.onAction",
+      "owner": "Surface",
+      "signature": "onAction(\n        name: string,\n        handler: (args: Record<string, unknown>, context: { action: string }) => unknown,\n      ): () => void;",
+      "description": "Handles a view action an agent asks for with `tile_act`. The engine has already checked\nthat the manifest declares `name` for this tile and that `args` fit its types. Resolve\nwhen done (the agent gets `{ok: true}`); throw or reject to refuse with the message. A\nhandler gets 5 s. It may call `app.read`, never anything that writes. After it runs,\ncall `app.view` again so `tile_read` shows the result. Returns the unregister.",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "feature": null
+    },
+    {
+      "name": "app.settings",
+      "owner": "Surface",
+      "signature": "settings(): ReturnType<VerbMethods[\"app.settings\"]>;",
+      "description": "This tile instance's settings (AD-23), as declared in the tile's `settings` schema:\nthe defaults merged with what was saved. Each open instance of an app keeps its own.",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "feature": null
+    },
+    {
+      "name": "app.setSettings",
+      "owner": "Surface",
+      "signature": "setSettings(patch: Record<string, unknown>): ReturnType<VerbMethods[\"app.setSettings\"]>;",
+      "description": "Changes this instance's settings. Each key must be a declared setting and each value\nmust fit its type; `null` clears a value back to its default. Every open frame of the\ninstance, this one included, hears the change through `onSettings`.",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "feature": null
+    },
+    {
+      "name": "app.onSettings",
+      "owner": "Surface",
+      "signature": "onSettings(callback: (settings: Record<string, unknown>) => void): () => void;",
+      "description": "Runs with the full effective settings each time they change. Returns the unregister.",
       "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
       "feature": null
     },
@@ -997,6 +1093,102 @@
       "feature": null
     },
     {
+      "name": "mcp",
+      "owner": "Surface",
+      "signature": "readonly mcp: {\n      tools(server: string): ReturnType<VerbMethods[\"mcp.tools\"]>;\n      call(\n        server: string,\n        tool: string,\n        args?: Record<string, unknown>,\n      ): ReturnType<VerbMethods[\"mcp.call\"]>;\n    };",
+      "description": "MCP tools under the `mcp:call:<server>` grant; `\"codesense\"` is the app's own MCP.",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "feature": null
+    },
+    {
+      "name": "mcp.tools",
+      "owner": "Surface",
+      "signature": "tools(server: string): ReturnType<VerbMethods[\"mcp.tools\"]>;",
+      "description": "",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "feature": null
+    },
+    {
+      "name": "mcp.call",
+      "owner": "Surface",
+      "signature": "call(\n        server: string,\n        tool: string,\n        args?: Record<string, unknown>,\n      ): ReturnType<VerbMethods[\"mcp.call\"]>;",
+      "description": "",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "feature": null
+    },
+    {
+      "name": "app",
+      "owner": "Surface",
+      "signature": "readonly app: {\n      read(tool: string, args?: Record<string, unknown>): ReturnType<VerbMethods[\"app.read\"]>;\n      view(view: {\n        collection: string;\n        rows: Record<string, unknown>[];\n        query?: unknown;\n        selected?: string | null;\n        /**\n         * The view's state, so `tile_read` shows it. For app tiles use these keys where they\n         * fit: `view` (which view is showing), `filter`, `query`, `selection` (the selected\n         * row ids) and `scrollAnchor` (the row id at the top). Republish after a view action.\n         */\n        state?: Record<string, unknown>;\n      }): ReturnType<VerbMethods[\"app.view\"]>;\n      /** Runs one data verb the app's manifest declares; a confirm: always verb asks the person first. */\n      call(\n        verb: string,\n        args?: Record<string, unknown>,\n        why?: string,\n      ): ReturnType<VerbMethods[\"app.call\"]>;\n      /** Ends this tile's held call of `verb`. */\n      cancel(verb: string): ReturnType<VerbMethods[\"app.cancel\"]>;\n      /**\n       * Handles a view action an agent asks for with `tile_act`. The engine has already checked\n       * that the manifest declares `name` for this tile and that `args` fit its types. Resolve\n       * when done (the agent gets `{ok: true}`); throw or reject to refuse with the message. A\n       * handler gets 5 s. It may call `app.read`, never anything that writes. After it runs,\n       * call `app.view` again so `tile_read` shows the result. Returns the unregister.\n       */\n      onAction(\n        name: string,\n        handler: (args: Record<string, unknown>, context: { action: string }) => unknown,\n      ): () => void;\n      /**\n       * This tile instance's settings (AD-23), as declared in the tile's `settings` schema:\n       * the defaults merged with what was saved. Each open instance of an app keeps its own.\n       */\n      settings(): ReturnType<VerbMethods[\"app.settings\"]>;\n      /**\n       * Changes this instance's settings. Each key must be a declared setting and each value\n       * must fit its type; `null` clears a value back to its default. Every open frame of the\n       * instance, this one included, hears the change through `onSettings`.\n       */\n      setSettings(patch: Record<string, unknown>): ReturnType<VerbMethods[\"app.setSettings\"]>;\n      /** Runs with the full effective settings each time they change. Returns the unregister. */\n      onSettings(callback: (settings: Record<string, unknown>) => void): () => void;\n    };",
+      "description": "An app tile's live reads of its own app's server, and what it shows, for `tile_read`.",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "feature": null
+    },
+    {
+      "name": "app.read",
+      "owner": "Surface",
+      "signature": "read(tool: string, args?: Record<string, unknown>): ReturnType<VerbMethods[\"app.read\"]>;",
+      "description": "",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "feature": null
+    },
+    {
+      "name": "app.view",
+      "owner": "Surface",
+      "signature": "view(view: {\n        collection: string;\n        rows: Record<string, unknown>[];\n        query?: unknown;\n        selected?: string | null;\n        /**\n         * The view's state, so `tile_read` shows it. For app tiles use these keys where they\n         * fit: `view` (which view is showing), `filter`, `query`, `selection` (the selected\n         * row ids) and `scrollAnchor` (the row id at the top). Republish after a view action.\n         */\n        state?: Record<string, unknown>;\n      }): ReturnType<VerbMethods[\"app.view\"]>;",
+      "description": "",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "feature": null
+    },
+    {
+      "name": "app.call",
+      "owner": "Surface",
+      "signature": "call(\n        verb: string,\n        args?: Record<string, unknown>,\n        why?: string,\n      ): ReturnType<VerbMethods[\"app.call\"]>;",
+      "description": "Runs one data verb the app's manifest declares; a confirm: always verb asks the person first.",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "feature": null
+    },
+    {
+      "name": "app.cancel",
+      "owner": "Surface",
+      "signature": "cancel(verb: string): ReturnType<VerbMethods[\"app.cancel\"]>;",
+      "description": "Ends this tile's held call of `verb`.",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "feature": null
+    },
+    {
+      "name": "app.onAction",
+      "owner": "Surface",
+      "signature": "onAction(\n        name: string,\n        handler: (args: Record<string, unknown>, context: { action: string }) => unknown,\n      ): () => void;",
+      "description": "Handles a view action an agent asks for with `tile_act`. The engine has already checked\nthat the manifest declares `name` for this tile and that `args` fit its types. Resolve\nwhen done (the agent gets `{ok: true}`); throw or reject to refuse with the message. A\nhandler gets 5 s. It may call `app.read`, never anything that writes. After it runs,\ncall `app.view` again so `tile_read` shows the result. Returns the unregister.",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "feature": null
+    },
+    {
+      "name": "app.settings",
+      "owner": "Surface",
+      "signature": "settings(): ReturnType<VerbMethods[\"app.settings\"]>;",
+      "description": "This tile instance's settings (AD-23), as declared in the tile's `settings` schema:\nthe defaults merged with what was saved. Each open instance of an app keeps its own.",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "feature": null
+    },
+    {
+      "name": "app.setSettings",
+      "owner": "Surface",
+      "signature": "setSettings(patch: Record<string, unknown>): ReturnType<VerbMethods[\"app.setSettings\"]>;",
+      "description": "Changes this instance's settings. Each key must be a declared setting and each value\nmust fit its type; `null` clears a value back to its default. Every open frame of the\ninstance, this one included, hears the change through `onSettings`.",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "feature": null
+    },
+    {
+      "name": "app.onSettings",
+      "owner": "Surface",
+      "signature": "onSettings(callback: (settings: Record<string, unknown>) => void): () => void;",
+      "description": "Runs with the full effective settings each time they change. Returns the unregister.",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "feature": null
+    },
+    {
       "name": "records",
       "owner": "Surface",
       "signature": "readonly records: {\n      [V in keyof VerbMethods as V extends `records.${infer Operation}`\n        ? Operation\n        : never]: VerbMethods[V];\n    };",
@@ -1207,6 +1399,438 @@
       },
       "resultSchema": {
         "description": "JSON result of the existing host handler; see get_live_data_contract for its fields."
+      },
+      "action": false,
+      "confirmable": false,
+      "feature": null
+    },
+    {
+      "name": "app.call",
+      "owner": "VerbMethods",
+      "signature": "\"app.call\"(args: {\n      args?: Record<string, unknown>;\n      verb: string;\n      why?: string;\n      [key: string]: unknown;\n    }): Promise<{\n      result: Record<string, unknown>;\n      status: \"ok\";\n      [key: string]: unknown;\n    } | {\n      status: \"cancelled\";\n      [key: string]: unknown;\n    } | {\n      error: \"not-granted\" | \"unknown-verb\" | \"invalid-args\" | \"unknown-server\" | \"needs-login\" | \"tool-refused\" | \"upstream\" | \"timeout\";\n      message: string;\n      server?: string;\n      status: \"error\";\n      [key: string]: unknown;\n    }>;",
+      "description": "send · apps:tile · MCP twin app_call",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "class": "send",
+      "grant": "apps:tile",
+      "mcpTwin": "app_call",
+      "presentationOnlyReason": null,
+      "argsSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "args": {
+            "type": "object"
+          },
+          "verb": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "verb"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "oneOf": [
+          {
+            "properties": {
+              "result": {
+                "type": "object"
+              },
+              "status": {
+                "const": "ok"
+              }
+            },
+            "required": [
+              "status",
+              "result"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "status": {
+                "const": "cancelled"
+              }
+            },
+            "required": [
+              "status"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "error": {
+                "enum": [
+                  "not-granted",
+                  "unknown-verb",
+                  "invalid-args",
+                  "unknown-server",
+                  "needs-login",
+                  "tool-refused",
+                  "upstream",
+                  "timeout"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "server": {
+                "type": "string"
+              },
+              "status": {
+                "const": "error"
+              }
+            },
+            "required": [
+              "status",
+              "error",
+              "message"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "action": false,
+      "confirmable": false,
+      "feature": null
+    },
+    {
+      "name": "app.cancel",
+      "owner": "VerbMethods",
+      "signature": "\"app.cancel\"(args: {\n      verb: string;\n      [key: string]: unknown;\n    }): Promise<{\n      cancelled: boolean;\n      status: \"ok\";\n      [key: string]: unknown;\n    }>;",
+      "description": "read · apps:tile",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "class": "read",
+      "grant": "apps:tile",
+      "mcpTwin": null,
+      "presentationOnlyReason": "ends a held call of the page's own app.call; an agent has no held call",
+      "argsSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "verb": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "verb"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "properties": {
+          "cancelled": {
+            "type": "boolean"
+          },
+          "status": {
+            "const": "ok"
+          }
+        },
+        "required": [
+          "status",
+          "cancelled"
+        ],
+        "type": "object"
+      },
+      "action": false,
+      "confirmable": false,
+      "feature": null
+    },
+    {
+      "name": "app.read",
+      "owner": "VerbMethods",
+      "signature": "\"app.read\"(args: {\n      args?: Record<string, unknown>;\n      tool: string;\n      [key: string]: unknown;\n    }): Promise<{\n      content: unknown[];\n      isError: boolean;\n      structuredContent?: Record<string, unknown>;\n      [key: string]: unknown;\n    } | {\n      error: \"not-granted\" | \"unknown-server\" | \"needs-login\" | \"tool-refused\" | \"upstream\" | \"timeout\";\n      message: string;\n      server?: string;\n      status: \"error\";\n      [key: string]: unknown;\n    }>;",
+      "description": "read · apps:tile · MCP twin tile_read",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "class": "read",
+      "grant": "apps:tile",
+      "mcpTwin": "tile_read",
+      "presentationOnlyReason": null,
+      "argsSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "args": {
+            "type": "object"
+          },
+          "tool": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "oneOf": [
+          {
+            "properties": {
+              "content": {
+                "type": "array"
+              },
+              "isError": {
+                "type": "boolean"
+              },
+              "structuredContent": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "content",
+              "isError"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "error": {
+                "enum": [
+                  "not-granted",
+                  "unknown-server",
+                  "needs-login",
+                  "tool-refused",
+                  "upstream",
+                  "timeout"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "server": {
+                "type": "string"
+              },
+              "status": {
+                "const": "error"
+              }
+            },
+            "required": [
+              "status",
+              "error",
+              "message"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "action": false,
+      "confirmable": false,
+      "feature": null
+    },
+    {
+      "name": "app.setSettings",
+      "owner": "VerbMethods",
+      "signature": "\"app.setSettings\"(args: {\n      patch: Record<string, unknown>;\n      [key: string]: unknown;\n    }): Promise<{\n      settings: Record<string, unknown>;\n      status: \"ok\";\n      [key: string]: unknown;\n    } | {\n      error: \"not-granted\" | \"unavailable\" | \"invalid-settings\";\n      message: string;\n      status: \"error\";\n      [key: string]: unknown;\n    }>;",
+      "description": "read · apps:tile · MCP twin tile_settings",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "class": "read",
+      "grant": "apps:tile",
+      "mcpTwin": "tile_settings",
+      "presentationOnlyReason": null,
+      "argsSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "patch": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "patch"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "oneOf": [
+          {
+            "properties": {
+              "settings": {
+                "type": "object"
+              },
+              "status": {
+                "const": "ok"
+              }
+            },
+            "required": [
+              "status",
+              "settings"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "error": {
+                "enum": [
+                  "not-granted",
+                  "unavailable",
+                  "invalid-settings"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "status": {
+                "const": "error"
+              }
+            },
+            "required": [
+              "status",
+              "error",
+              "message"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "action": false,
+      "confirmable": false,
+      "feature": null
+    },
+    {
+      "name": "app.settings",
+      "owner": "VerbMethods",
+      "signature": "\"app.settings\"(args?: Record<string, unknown>): Promise<{\n      settings: Record<string, unknown>;\n      status: \"ok\";\n      [key: string]: unknown;\n    } | {\n      error: \"not-granted\" | \"unavailable\" | \"invalid-settings\";\n      message: string;\n      status: \"error\";\n      [key: string]: unknown;\n    }>;",
+      "description": "read · apps:tile · MCP twin tile_settings",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "class": "read",
+      "grant": "apps:tile",
+      "mcpTwin": "tile_settings",
+      "presentationOnlyReason": null,
+      "argsSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "resultSchema": {
+        "oneOf": [
+          {
+            "properties": {
+              "settings": {
+                "type": "object"
+              },
+              "status": {
+                "const": "ok"
+              }
+            },
+            "required": [
+              "status",
+              "settings"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "error": {
+                "enum": [
+                  "not-granted",
+                  "unavailable",
+                  "invalid-settings"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "status": {
+                "const": "error"
+              }
+            },
+            "required": [
+              "status",
+              "error",
+              "message"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "action": false,
+      "confirmable": false,
+      "feature": null
+    },
+    {
+      "name": "app.view",
+      "owner": "VerbMethods",
+      "signature": "\"app.view\"(args: {\n      collection: string;\n      query?: unknown;\n      rows: Array<Record<string, unknown>>;\n      selected?: string | null;\n      state?: Record<string, unknown>;\n      [key: string]: unknown;\n    }): Promise<{\n      cached: number;\n      rows: number;\n      status: \"ok\";\n      [key: string]: unknown;\n    } | {\n      error: \"not-granted\" | \"invalid-view\";\n      message: string;\n      status: \"error\";\n      [key: string]: unknown;\n    }>;",
+      "description": "read · apps:tile · MCP twin tile_read",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "class": "read",
+      "grant": "apps:tile",
+      "mcpTwin": "tile_read",
+      "presentationOnlyReason": null,
+      "argsSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "collection": {
+            "type": "string"
+          },
+          "query": {},
+          "rows": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "selected": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "collection",
+          "rows"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "oneOf": [
+          {
+            "properties": {
+              "cached": {
+                "type": "integer"
+              },
+              "rows": {
+                "type": "integer"
+              },
+              "status": {
+                "const": "ok"
+              }
+            },
+            "required": [
+              "status",
+              "rows",
+              "cached"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "error": {
+                "enum": [
+                  "not-granted",
+                  "invalid-view"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "status": {
+                "const": "error"
+              }
+            },
+            "required": [
+              "status",
+              "error",
+              "message"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "action": false,
       "confirmable": false,
@@ -4467,6 +5091,183 @@
         "type": "object"
       },
       "action": true,
+      "confirmable": false,
+      "feature": null
+    },
+    {
+      "name": "mcp.call",
+      "owner": "VerbMethods",
+      "signature": "\"mcp.call\"(args: {\n      args?: Record<string, unknown>;\n      server: string;\n      tool: string;\n      [key: string]: unknown;\n    }): Promise<{\n      content: unknown[];\n      isError: boolean;\n      structuredContent?: Record<string, unknown>;\n      [key: string]: unknown;\n    } | {\n      error: \"not-granted\" | \"unknown-server\" | \"needs-login\" | \"tool-refused\" | \"upstream\" | \"timeout\";\n      message: string;\n      server?: string;\n      status: \"error\";\n      [key: string]: unknown;\n    }>;",
+      "description": "read · mcp:call:<server> · MCP twin codesense_call_tool",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "class": "read",
+      "grant": "mcp:call:<server>",
+      "mcpTwin": "codesense_call_tool",
+      "presentationOnlyReason": null,
+      "argsSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "args": {
+            "type": "object"
+          },
+          "server": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "server",
+          "tool"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "oneOf": [
+          {
+            "properties": {
+              "content": {
+                "type": "array"
+              },
+              "isError": {
+                "type": "boolean"
+              },
+              "structuredContent": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "content",
+              "isError"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "error": {
+                "enum": [
+                  "not-granted",
+                  "unknown-server",
+                  "needs-login",
+                  "tool-refused",
+                  "upstream",
+                  "timeout"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "server": {
+                "type": "string"
+              },
+              "status": {
+                "const": "error"
+              }
+            },
+            "required": [
+              "status",
+              "error",
+              "message"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "action": false,
+      "confirmable": false,
+      "feature": null
+    },
+    {
+      "name": "mcp.tools",
+      "owner": "VerbMethods",
+      "signature": "\"mcp.tools\"(args: {\n      server: string;\n      [key: string]: unknown;\n    }): Promise<{\n      tools: Array<{\n        description: string;\n        inputSchema: Record<string, unknown>;\n        name: string;\n        readOnly: boolean;\n        [key: string]: unknown;\n      }>;\n      [key: string]: unknown;\n    } | {\n      error: \"not-granted\" | \"unknown-server\" | \"needs-login\" | \"tool-refused\" | \"upstream\" | \"timeout\";\n      message: string;\n      server?: string;\n      status: \"error\";\n      [key: string]: unknown;\n    }>;",
+      "description": "read · mcp:call:<server> · MCP twin codesense_search_tools",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "class": "read",
+      "grant": "mcp:call:<server>",
+      "mcpTwin": "codesense_search_tools",
+      "presentationOnlyReason": null,
+      "argsSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "server": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "server"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "oneOf": [
+          {
+            "properties": {
+              "tools": {
+                "items": {
+                  "properties": {
+                    "description": {
+                      "type": "string"
+                    },
+                    "inputSchema": {
+                      "type": "object"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "readOnly": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "description",
+                    "inputSchema",
+                    "readOnly"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "tools"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "error": {
+                "enum": [
+                  "not-granted",
+                  "unknown-server",
+                  "needs-login",
+                  "tool-refused",
+                  "upstream",
+                  "timeout"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "server": {
+                "type": "string"
+              },
+              "status": {
+                "const": "error"
+              }
+            },
+            "required": [
+              "status",
+              "error",
+              "message"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "action": false,
       "confirmable": false,
       "feature": null
     },
@@ -10534,6 +11335,426 @@
       "module": "records"
     },
     {
+      "name": "app.call",
+      "class": "send",
+      "argsSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "args": {
+            "type": "object"
+          },
+          "verb": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "verb"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "oneOf": [
+          {
+            "properties": {
+              "result": {
+                "type": "object"
+              },
+              "status": {
+                "const": "ok"
+              }
+            },
+            "required": [
+              "status",
+              "result"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "status": {
+                "const": "cancelled"
+              }
+            },
+            "required": [
+              "status"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "error": {
+                "enum": [
+                  "not-granted",
+                  "unknown-verb",
+                  "invalid-args",
+                  "unknown-server",
+                  "needs-login",
+                  "tool-refused",
+                  "upstream",
+                  "timeout"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "server": {
+                "type": "string"
+              },
+              "status": {
+                "const": "error"
+              }
+            },
+            "required": [
+              "status",
+              "error",
+              "message"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "grant": "apps:tile",
+      "inboxTarget": false,
+      "confirmable": false,
+      "mcpTwin": "app_call",
+      "presentationOnlyReason": null,
+      "audited": false,
+      "action": false,
+      "module": "app"
+    },
+    {
+      "name": "app.cancel",
+      "class": "read",
+      "argsSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "verb": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "verb"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "properties": {
+          "cancelled": {
+            "type": "boolean"
+          },
+          "status": {
+            "const": "ok"
+          }
+        },
+        "required": [
+          "status",
+          "cancelled"
+        ],
+        "type": "object"
+      },
+      "grant": "apps:tile",
+      "inboxTarget": false,
+      "confirmable": false,
+      "mcpTwin": null,
+      "presentationOnlyReason": "ends a held call of the page's own app.call; an agent has no held call",
+      "audited": false,
+      "action": false,
+      "module": "app"
+    },
+    {
+      "name": "app.read",
+      "class": "read",
+      "argsSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "args": {
+            "type": "object"
+          },
+          "tool": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "oneOf": [
+          {
+            "properties": {
+              "content": {
+                "type": "array"
+              },
+              "isError": {
+                "type": "boolean"
+              },
+              "structuredContent": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "content",
+              "isError"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "error": {
+                "enum": [
+                  "not-granted",
+                  "unknown-server",
+                  "needs-login",
+                  "tool-refused",
+                  "upstream",
+                  "timeout"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "server": {
+                "type": "string"
+              },
+              "status": {
+                "const": "error"
+              }
+            },
+            "required": [
+              "status",
+              "error",
+              "message"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "grant": "apps:tile",
+      "inboxTarget": false,
+      "confirmable": false,
+      "mcpTwin": "tile_read",
+      "presentationOnlyReason": null,
+      "audited": false,
+      "action": false,
+      "module": "app"
+    },
+    {
+      "name": "app.setSettings",
+      "class": "read",
+      "argsSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "patch": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "patch"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "oneOf": [
+          {
+            "properties": {
+              "settings": {
+                "type": "object"
+              },
+              "status": {
+                "const": "ok"
+              }
+            },
+            "required": [
+              "status",
+              "settings"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "error": {
+                "enum": [
+                  "not-granted",
+                  "unavailable",
+                  "invalid-settings"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "status": {
+                "const": "error"
+              }
+            },
+            "required": [
+              "status",
+              "error",
+              "message"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "grant": "apps:tile",
+      "inboxTarget": false,
+      "confirmable": false,
+      "mcpTwin": "tile_settings",
+      "presentationOnlyReason": null,
+      "audited": false,
+      "action": false,
+      "module": "app"
+    },
+    {
+      "name": "app.settings",
+      "class": "read",
+      "argsSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "resultSchema": {
+        "oneOf": [
+          {
+            "properties": {
+              "settings": {
+                "type": "object"
+              },
+              "status": {
+                "const": "ok"
+              }
+            },
+            "required": [
+              "status",
+              "settings"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "error": {
+                "enum": [
+                  "not-granted",
+                  "unavailable",
+                  "invalid-settings"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "status": {
+                "const": "error"
+              }
+            },
+            "required": [
+              "status",
+              "error",
+              "message"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "grant": "apps:tile",
+      "inboxTarget": false,
+      "confirmable": false,
+      "mcpTwin": "tile_settings",
+      "presentationOnlyReason": null,
+      "audited": false,
+      "action": false,
+      "module": "app"
+    },
+    {
+      "name": "app.view",
+      "class": "read",
+      "argsSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "collection": {
+            "type": "string"
+          },
+          "query": {},
+          "rows": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "selected": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "collection",
+          "rows"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "oneOf": [
+          {
+            "properties": {
+              "cached": {
+                "type": "integer"
+              },
+              "rows": {
+                "type": "integer"
+              },
+              "status": {
+                "const": "ok"
+              }
+            },
+            "required": [
+              "status",
+              "rows",
+              "cached"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "error": {
+                "enum": [
+                  "not-granted",
+                  "invalid-view"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "status": {
+                "const": "error"
+              }
+            },
+            "required": [
+              "status",
+              "error",
+              "message"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "grant": "apps:tile",
+      "inboxTarget": false,
+      "confirmable": false,
+      "mcpTwin": "tile_read",
+      "presentationOnlyReason": null,
+      "audited": false,
+      "action": false,
+      "module": "app"
+    },
+    {
       "name": "archive",
       "class": "metadata",
       "argsSchema": {
@@ -13710,6 +14931,179 @@
       "audited": true,
       "action": true,
       "module": "inbox"
+    },
+    {
+      "name": "mcp.call",
+      "class": "read",
+      "argsSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "args": {
+            "type": "object"
+          },
+          "server": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "server",
+          "tool"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "oneOf": [
+          {
+            "properties": {
+              "content": {
+                "type": "array"
+              },
+              "isError": {
+                "type": "boolean"
+              },
+              "structuredContent": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "content",
+              "isError"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "error": {
+                "enum": [
+                  "not-granted",
+                  "unknown-server",
+                  "needs-login",
+                  "tool-refused",
+                  "upstream",
+                  "timeout"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "server": {
+                "type": "string"
+              },
+              "status": {
+                "const": "error"
+              }
+            },
+            "required": [
+              "status",
+              "error",
+              "message"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "grant": "mcp:call:<server>",
+      "inboxTarget": false,
+      "confirmable": false,
+      "mcpTwin": "codesense_call_tool",
+      "presentationOnlyReason": null,
+      "audited": false,
+      "action": false,
+      "module": "mcp"
+    },
+    {
+      "name": "mcp.tools",
+      "class": "read",
+      "argsSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "server": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "server"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "oneOf": [
+          {
+            "properties": {
+              "tools": {
+                "items": {
+                  "properties": {
+                    "description": {
+                      "type": "string"
+                    },
+                    "inputSchema": {
+                      "type": "object"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "readOnly": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "description",
+                    "inputSchema",
+                    "readOnly"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "tools"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "error": {
+                "enum": [
+                  "not-granted",
+                  "unknown-server",
+                  "needs-login",
+                  "tool-refused",
+                  "upstream",
+                  "timeout"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "server": {
+                "type": "string"
+              },
+              "status": {
+                "const": "error"
+              }
+            },
+            "required": [
+              "status",
+              "error",
+              "message"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "grant": "mcp:call:<server>",
+      "inboxTarget": false,
+      "confirmable": false,
+      "mcpTwin": "codesense_search_tools",
+      "presentationOnlyReason": null,
+      "audited": false,
+      "action": false,
+      "module": "mcp"
     },
     {
       "name": "modelRates",
@@ -19424,6 +20818,396 @@
       "mcpTwin": null
     },
     {
+      "verb": "app.call",
+      "tier": "send",
+      "description": "send · apps:tile · MCP twin app_call",
+      "args": {
+        "additionalProperties": true,
+        "properties": {
+          "args": {
+            "type": "object"
+          },
+          "verb": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "verb"
+        ],
+        "type": "object"
+      },
+      "result": {
+        "oneOf": [
+          {
+            "properties": {
+              "result": {
+                "type": "object"
+              },
+              "status": {
+                "const": "ok"
+              }
+            },
+            "required": [
+              "status",
+              "result"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "status": {
+                "const": "cancelled"
+              }
+            },
+            "required": [
+              "status"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "error": {
+                "enum": [
+                  "not-granted",
+                  "unknown-verb",
+                  "invalid-args",
+                  "unknown-server",
+                  "needs-login",
+                  "tool-refused",
+                  "upstream",
+                  "timeout"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "server": {
+                "type": "string"
+              },
+              "status": {
+                "const": "error"
+              }
+            },
+            "required": [
+              "status",
+              "error",
+              "message"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "grant": "apps:tile",
+      "mcpTwin": "app_call"
+    },
+    {
+      "verb": "app.cancel",
+      "tier": "read",
+      "description": "read · apps:tile",
+      "args": {
+        "additionalProperties": true,
+        "properties": {
+          "verb": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "verb"
+        ],
+        "type": "object"
+      },
+      "result": {
+        "properties": {
+          "cancelled": {
+            "type": "boolean"
+          },
+          "status": {
+            "const": "ok"
+          }
+        },
+        "required": [
+          "status",
+          "cancelled"
+        ],
+        "type": "object"
+      },
+      "grant": "apps:tile",
+      "mcpTwin": null
+    },
+    {
+      "verb": "app.read",
+      "tier": "read",
+      "description": "read · apps:tile · MCP twin tile_read",
+      "args": {
+        "additionalProperties": true,
+        "properties": {
+          "args": {
+            "type": "object"
+          },
+          "tool": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool"
+        ],
+        "type": "object"
+      },
+      "result": {
+        "oneOf": [
+          {
+            "properties": {
+              "content": {
+                "type": "array"
+              },
+              "isError": {
+                "type": "boolean"
+              },
+              "structuredContent": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "content",
+              "isError"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "error": {
+                "enum": [
+                  "not-granted",
+                  "unknown-server",
+                  "needs-login",
+                  "tool-refused",
+                  "upstream",
+                  "timeout"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "server": {
+                "type": "string"
+              },
+              "status": {
+                "const": "error"
+              }
+            },
+            "required": [
+              "status",
+              "error",
+              "message"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "grant": "apps:tile",
+      "mcpTwin": "tile_read"
+    },
+    {
+      "verb": "app.setSettings",
+      "tier": "read",
+      "description": "read · apps:tile · MCP twin tile_settings",
+      "args": {
+        "additionalProperties": true,
+        "properties": {
+          "patch": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "patch"
+        ],
+        "type": "object"
+      },
+      "result": {
+        "oneOf": [
+          {
+            "properties": {
+              "settings": {
+                "type": "object"
+              },
+              "status": {
+                "const": "ok"
+              }
+            },
+            "required": [
+              "status",
+              "settings"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "error": {
+                "enum": [
+                  "not-granted",
+                  "unavailable",
+                  "invalid-settings"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "status": {
+                "const": "error"
+              }
+            },
+            "required": [
+              "status",
+              "error",
+              "message"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "grant": "apps:tile",
+      "mcpTwin": "tile_settings"
+    },
+    {
+      "verb": "app.settings",
+      "tier": "read",
+      "description": "read · apps:tile · MCP twin tile_settings",
+      "args": {
+        "additionalProperties": true,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "result": {
+        "oneOf": [
+          {
+            "properties": {
+              "settings": {
+                "type": "object"
+              },
+              "status": {
+                "const": "ok"
+              }
+            },
+            "required": [
+              "status",
+              "settings"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "error": {
+                "enum": [
+                  "not-granted",
+                  "unavailable",
+                  "invalid-settings"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "status": {
+                "const": "error"
+              }
+            },
+            "required": [
+              "status",
+              "error",
+              "message"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "grant": "apps:tile",
+      "mcpTwin": "tile_settings"
+    },
+    {
+      "verb": "app.view",
+      "tier": "read",
+      "description": "read · apps:tile · MCP twin tile_read",
+      "args": {
+        "additionalProperties": true,
+        "properties": {
+          "collection": {
+            "type": "string"
+          },
+          "query": {},
+          "rows": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "selected": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "collection",
+          "rows"
+        ],
+        "type": "object"
+      },
+      "result": {
+        "oneOf": [
+          {
+            "properties": {
+              "cached": {
+                "type": "integer"
+              },
+              "rows": {
+                "type": "integer"
+              },
+              "status": {
+                "const": "ok"
+              }
+            },
+            "required": [
+              "status",
+              "rows",
+              "cached"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "error": {
+                "enum": [
+                  "not-granted",
+                  "invalid-view"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "status": {
+                "const": "error"
+              }
+            },
+            "required": [
+              "status",
+              "error",
+              "message"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "grant": "apps:tile",
+      "mcpTwin": "tile_read"
+    },
+    {
       "verb": "canPasteToTerminal",
       "tier": "read",
       "description": "read · sessions:read",
@@ -20017,6 +21801,169 @@
       },
       "grant": "machines:read",
       "mcpTwin": "list_machines"
+    },
+    {
+      "verb": "mcp.call",
+      "tier": "read",
+      "description": "read · mcp:call:<server> · MCP twin codesense_call_tool",
+      "args": {
+        "additionalProperties": true,
+        "properties": {
+          "args": {
+            "type": "object"
+          },
+          "server": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "server",
+          "tool"
+        ],
+        "type": "object"
+      },
+      "result": {
+        "oneOf": [
+          {
+            "properties": {
+              "content": {
+                "type": "array"
+              },
+              "isError": {
+                "type": "boolean"
+              },
+              "structuredContent": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "content",
+              "isError"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "error": {
+                "enum": [
+                  "not-granted",
+                  "unknown-server",
+                  "needs-login",
+                  "tool-refused",
+                  "upstream",
+                  "timeout"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "server": {
+                "type": "string"
+              },
+              "status": {
+                "const": "error"
+              }
+            },
+            "required": [
+              "status",
+              "error",
+              "message"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "grant": "mcp:call:<server>",
+      "mcpTwin": "codesense_call_tool"
+    },
+    {
+      "verb": "mcp.tools",
+      "tier": "read",
+      "description": "read · mcp:call:<server> · MCP twin codesense_search_tools",
+      "args": {
+        "additionalProperties": true,
+        "properties": {
+          "server": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "server"
+        ],
+        "type": "object"
+      },
+      "result": {
+        "oneOf": [
+          {
+            "properties": {
+              "tools": {
+                "items": {
+                  "properties": {
+                    "description": {
+                      "type": "string"
+                    },
+                    "inputSchema": {
+                      "type": "object"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "readOnly": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "description",
+                    "inputSchema",
+                    "readOnly"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "tools"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "error": {
+                "enum": [
+                  "not-granted",
+                  "unknown-server",
+                  "needs-login",
+                  "tool-refused",
+                  "upstream",
+                  "timeout"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "server": {
+                "type": "string"
+              },
+              "status": {
+                "const": "error"
+              }
+            },
+            "required": [
+              "status",
+              "error",
+              "message"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "grant": "mcp:call:<server>",
+      "mcpTwin": "codesense_search_tools"
     },
     {
       "verb": "modelRates",
@@ -25903,12 +27850,12 @@
     }
   ],
   "sources": {
-    "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts": "46a47e560862327bfcf4f2d76e2af082aaba53018c4fc302c908c4debdd61e9e",
-    "src-tauri/src/verbs/registry.generated.json": "335b3ac60024f850d76e83c0d3241644d3e7403752b5323b2177fef6216742f4",
-    "src-tauri/src/verbs/registry.rs": "ced05d80c2f82e3cbfab8967f1bb26960fa46655b6afcf11de3ce4284e25933a",
-    "src-tauri/src/records/binding.rs": "f6bb288c03608c270bce422c59582ec59b4eb6132d759b6f2760db242217ddd5",
-    "src-tauri/src/records/schema.rs": "36ed3b3ae3547e1e622f007c2480d3fad19c463e3b3636242fb94edcb4286a29",
-    "src-tauri/src/http/routes/viewer.rs": "be6fb99823b29ce95765367f6b90954e1392007f93cec847b8a354303ae794a0",
+    "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts": "7c938ab6ac9f431cbdbdd947e803393ad31beee804db7a746211e0471f7d6a31",
+    "src-tauri/src/verbs/registry.generated.json": "e4a69a82386aa08bcdf8b272d1e63f2f12254838d1e956da4c6427253320af30",
+    "src-tauri/src/verbs/registry.rs": "4dbfa542c13cc56f2d503ebcf74223e69b896cc15fe520e9284e1430a848f827",
+    "src-tauri/src/records/binding.rs": "35ae79f6dcba7a9f58835f2ee553a54a1eeb774e6716dfcc184adf459a14788f",
+    "src-tauri/src/records/schema.rs": "231373530f57ada8b1872a8778c0c9ce07ef0bda387d956e86da72213eae545b",
+    "src-tauri/src/http/routes/viewer.rs": "0cec88232bb66a44c118d9bf87aae63b1ce71582b8c5522c1c9bba7ae3bd5481",
     "src-tauri/src/context_query/model.rs": "4e81c3eaa7ed4ea0dc93fe5017c7defe77655b124f0d5bc447557b646f42d345"
   }
 }

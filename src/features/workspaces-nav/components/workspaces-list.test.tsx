@@ -60,7 +60,11 @@ vi.mock("@/features/shell/slots/slot-areas", async (original) => ({
   workspaceScopeOf: (_teamKey: string, id: string) => `scope:${id}`,
 }));
 
-import { WorkspacesList } from "@/features/workspaces-nav/components/workspaces-list";
+import { renderHook } from "@testing-library/react";
+import { useReveal, WorkspacesList } from "@/features/workspaces-nav/components/workspaces-list";
+import { requestWorkspaceReveal } from "@/features/workspaces-nav/lib/workspace-reveal-request";
+import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { useTileFocus } from "@/shared/stores/tile-focus";
 import {
   TEAM,
   seedStrip,
@@ -769,5 +773,66 @@ describe("tile groups and search keys", () => {
     fireEvent.keyDown(groupButton("tile-b"), { key: "p" });
     expect(document.activeElement).toBe(search);
     expect(search).toHaveValue("p");
+  });
+});
+
+describe("the nav scrolls only when the main area's workspace changes", () => {
+  const focusIn = (workspaceId: string, cell: string) =>
+    act(() => useTileFocus.getState().focusTile(`scope:${workspaceId}`, cell));
+  beforeEach(() => {
+    useTileFocus.setState({ byTeam: {} });
+    useTileCellTabs.getState().update(
+      TEAM,
+      () =>
+        new Map([
+          ["c1", { keys: ["k1"], active: "k1" }],
+          ["c2", { keys: ["k2"], active: "k2" }],
+        ]),
+    );
+  });
+
+  it("scrolls for a reveal in a new workspace, and not when a pane takes focus away and back", () => {
+    focusIn("w1", "c1");
+    const { result, rerender } = renderHook(({ id }) => useReveal(TEAM, id), {
+      initialProps: { id: "w1" },
+    });
+    expect(result.current).toMatchObject({ workspaceId: "w1", cell: "c1", scroll: true });
+
+    // The right or bottom pane opens: focus leaves the tiles, then comes back to the same tile.
+    act(() => useTileFocus.getState().blurTiles("scope:w1"));
+    expect(result.current).toBeNull();
+    focusIn("w1", "c1");
+    expect(result.current).toMatchObject({ cell: "c1", scroll: false });
+
+    // Another tile of the same workspace: shown, not scrolled to.
+    focusIn("w1", "c2");
+    expect(result.current).toMatchObject({ cell: "c2", scroll: false });
+
+    // Another workspace in the main area: scrolled to again.
+    focusIn("w2", "c1");
+    rerender({ id: "w2" });
+    expect(result.current).toMatchObject({ workspaceId: "w2", scroll: true });
+  });
+
+  it("an agent's open of a workspace brings its row into view, the main area unchanged", () => {
+    const scrolled: string[] = [];
+    const spy = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const id = this.getAttribute("data-workspace-row");
+      if (id) scrolled.push(id);
+    });
+    try {
+      const a = shellWs("checkout");
+      const b = shellWs("payments");
+      seedStrip([a, b]);
+      render(<WorkspacesList teamKey={TEAM} />);
+      scrolled.length = 0;
+      act(() => requestWorkspaceReveal(TEAM, b.id));
+      expect(scrolled).toEqual([b.id]);
+      expect(useViewerStore.getState().activeWorkspace[TEAM]).not.toBe(b.id);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

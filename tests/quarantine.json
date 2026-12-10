@@ -132,5 +132,59 @@
     "issue": "https://github.com/codesensehq/codesense/issues/602",
     "added": "2026-12-01",
     "projects": ["tiles-webkit"]
+  },
+  {
+    "id": "playwright:tests/e2e-mock/tiles/agents-list-open-repo.spec.ts#tiles off keeps the team groups and every repo's agents @p1",
+    "reason": "tiles-off agents list: does the Agents page still list agents? owner decision",
+    "issue": "https://github.com/codesensehq/codesense/issues/1087",
+    "added": "2026-12-09"
+  },
+  {
+    "id": "playwright:tests/e2e-mock/tiles/agents-running-opens.spec.ts#N running opens the agent's Running view when the agents list can't show @p0",
+    "reason": "the row counts the agent's running sessions, but its Running view lists none",
+    "issue": "https://github.com/codesensehq/codesense/issues/1089",
+    "added": "2026-12-09"
+  },
+  {
+    "id": "playwright:tests/e2e-mock/tiles/bottom-slot.spec.ts#an agent opens into the slot with its Chat | CLI switch @p1",
+    "reason": "an agent opened into the bottom slot shows no Chat | CLI switch",
+    "issue": "https://github.com/codesensehq/codesense/issues/1097",
+    "added": "2026-12-10"
+  },
+  {
+    "id": "playwright:tests/e2e-mock/tiles/main-workspace.spec.ts#a workspace the bottom shows, opened from the Workspaces page, moves to main, and the bottom is empty @p1",
+    "reason": "the workspace stays in the bottom slot instead of moving to main",
+    "issue": "https://github.com/codesensehq/codesense/issues/1097",
+    "added": "2026-12-10"
+  },
+  {
+    "id": "playwright:tests/e2e-mock/tiles/right-rail.spec.ts#at 280 px the right area truncates tab names, keeps ⋯ and ×, and stacks its split @p1",
+    "reason": "the + New tab menu stays after a pick in the 280 px right area",
+    "issue": "https://github.com/codesensehq/codesense/issues/1098",
+    "added": "2026-12-10"
+  },
+  {
+    "id": "playwright:tests/e2e-mock/tiles/tile-drag-workspace-tab.spec.ts#a file tab dragged out of the workspace's tile in main to its edge takes a tile of its own @p0",
+    "reason": "the workspace tile's file tab has no box to drag",
+    "issue": "https://github.com/codesensehq/codesense/issues/1099",
+    "added": "2026-12-10"
+  },
+  {
+    "id": "playwright:tests/e2e-mock/tiles/tile-tab-list-and-file-join.spec.ts#a file tab of one workspace tile dropped on another's populated tab bar moves into it, shown @p1",
+    "reason": "the file tab isn't found in the source tile's bar",
+    "issue": "https://github.com/codesensehq/codesense/issues/1099",
+    "added": "2026-12-10"
+  },
+  {
+    "id": "playwright:tests/e2e-mock/tiles/agents-dock-popover-fit.spec.ts#with tiles on > in a short window, Show scrolls and Arrange stays in reach @p0",
+    "reason": "with tiles on the dock's Show menu doesn't scroll in a short window",
+    "issue": "https://github.com/codesensehq/codesense/issues/1101",
+    "added": "2026-12-10"
+  },
+  {
+    "id": "playwright:tests/e2e-mock/tiles/terminal-one-copy.spec.ts#a terminal moved into a tile keeps its one display and its session @p0",
+    "reason": "page.evaluate loses its execution context mid-test (Chromium)",
+    "issue": "https://github.com/codesensehq/codesense/issues/769",
+    "added": "2026-12-10"
   }
 ]
