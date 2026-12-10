@@ -197,13 +197,7 @@ fn running() -> &'static Mutex<HashSet<u32>> {
 }
 
 fn kill_group(pid: u32) {
-    #[cfg(unix)]
-    // Safety: `killpg` only sends a signal; a group that is gone is a harmless ESRCH.
-    unsafe {
-        libc::killpg(pid as libc::pid_t, libc::SIGKILL);
-    }
-    #[cfg(not(unix))]
-    let _ = pid;
+    let _ = codesense_platform::process::kill_led_group(pid.into());
 }
 
 /// Kills every command server's process group: the app is quitting.
@@ -333,8 +327,7 @@ pub(crate) fn spawn(
     if let Some(cwd) = &command.cwd {
         cmd.current_dir(cwd);
     }
-    #[cfg(unix)]
-    cmd.process_group(0);
+    codesense_platform::process::lead_own_group(cmd.as_std_mut());
     let mut child = cmd.spawn().map_err(|e| failed(spawn_error(&e)))?;
     let pid = child.id();
     let stdin = child

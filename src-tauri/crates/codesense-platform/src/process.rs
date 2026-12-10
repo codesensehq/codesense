@@ -266,6 +266,21 @@ impl ExitWaiter {
     }
 }
 
+/// Start `command`'s child as the leader of a fresh process group (its pgid
+/// is its pid), so [`kill_led_group`] can end what it starts, for a child the
+/// caller owns and waits on itself (a tokio child, through
+/// `Command::as_std_mut`). Nothing on Windows, which has no such groups.
+pub fn lead_own_group(command: &mut Command) {
+    sys::lead_own_group(command);
+}
+
+/// Kill the process group `leader` led (see [`lead_own_group`]): SIGKILL to
+/// the group on unix, which outlives a leader that exited, so what it started
+/// goes too. A group that is gone is not an error. Nothing on Windows.
+pub fn kill_led_group(leader: Pid) -> io::Result<()> {
+    sys::kill_led_group(leader.0)
+}
+
 /// Ask the one process `pid` to stop, never its group or what it started:
 /// SIGTERM on unix, `TerminateProcess` on Windows. Pid 0 is refused.
 pub fn terminate_pid(pid: Pid) -> io::Result<()> {

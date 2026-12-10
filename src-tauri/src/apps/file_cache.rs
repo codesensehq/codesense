@@ -111,29 +111,13 @@ pub(crate) fn write_row(
     let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.kind().to_string())?;
     temp.write_all(bytes.as_bytes())
         .map_err(|e| e.kind().to_string())?;
-    set_mode(temp.path(), 0o600)?;
+    codesense_platform::fs::set_owner_only(temp.path()).map_err(|e| e.kind().to_string())?;
     temp.persist(&path)
         .map_err(|e| e.error.kind().to_string())?;
     Ok(true)
 }
 
-/// Creates `dir` and its missing parents with mode 0700.
+/// Creates `dir` and its missing parents, readable by this user only.
 fn create_private_dir(dir: &Path) -> Result<(), String> {
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(dir).map_err(|e| e.kind().to_string())
-}
-
-#[cfg(unix)]
-fn set_mode(path: &Path, mode: u32) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
-        .map_err(|e| e.kind().to_string())
-}
-
-#[cfg(not(unix))]
-fn set_mode(_: &Path, _: u32) -> Result<(), String> {
-    Ok(())
+    codesense_platform::fs::create_dir_owner_only(dir).map_err(|e| e.kind().to_string())
 }

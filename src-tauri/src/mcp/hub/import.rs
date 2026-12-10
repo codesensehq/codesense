@@ -163,18 +163,7 @@ pub(crate) fn resolve_command(command: &str, dirs: &[PathBuf]) -> Option<String>
 }
 
 fn executable(path: &Path) -> bool {
-    let Ok(meta) = std::fs::metadata(path) else {
-        return false;
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        meta.is_file() && meta.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        meta.is_file()
-    }
+    codesense_platform::fs::is_executable(path)
 }
 
 /// The directories a bare command is looked up in: the person's login-shell PATH first, then
