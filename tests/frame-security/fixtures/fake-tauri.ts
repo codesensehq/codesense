@@ -76,6 +76,9 @@ export type FakeTauriOptions = {
   appSettingsDefaults?: Record<string, unknown>;
   /** What `app.signIn` answers. Omitted: a server that runs its own sign-in has started it. */
   appSignIn?: unknown;
+  /** What `app.sources` answers: the tile's sources and their sign-in state. Omitted: one
+   *  `google-workspace` source whose state is unknown. */
+  appSources?: unknown;
 };
 
 export type FakeMcpServer = {
@@ -398,6 +401,13 @@ export function installFakeTauri(options: FakeTauriOptions = {}) {
       if (command === "app_set_settings") return { status: "ok", settings: setAppSettings(args.patch ?? {}) };
       if (command === "app_sign_in")
         return options.appSignIn ?? { status: "ok", started: true, signedIn: false };
+      if (command === "app_sources")
+        return (
+          options.appSources ?? {
+            status: "ok",
+            sources: [{ server: "google-workspace", signIn: { state: "unknown", checkedAt: null } }],
+          }
+        );
       if (command === "app_view")
         return { status: "ok", rows: args.view?.rows?.length ?? 0, cached: 0 };
       if (command === "run_read_list") return options.runs ?? [];

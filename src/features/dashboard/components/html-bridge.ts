@@ -17,6 +17,7 @@ import {
   appSetSettings,
   appSettings,
   appSignIn,
+  appSources,
   appView,
   mcpCall,
   mcpInProcessTools,
@@ -1468,14 +1469,29 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
       throw new Error("app.setSettings: patch must be an object");
     return appSetSettings(a.patch, ctx?.frame?.frameId);
   },
-  // [app.signIn] Signs the person in again to the tile's own server after needs-login: the
+  // [app.signIn] Signs the person in again to one of the tile's sources after needs-login: the
   // hub's OAuth login, or the server's own sign-in (its hub entry's sign_in).
   "app.signIn": async (args, ctx) => {
+    let server: string | undefined;
     if (args !== undefined && args !== null) {
       const a = argObject(args, "app.signIn");
-      if (Object.keys(a).length) throw new Error("app.signIn: takes no arguments");
+      if (Object.keys(a).some((key) => key !== "server"))
+        throw new Error("app.signIn: unknown field");
+      if (a.server !== undefined) {
+        if (typeof a.server !== "string" || !a.server.length)
+          throw new Error("app.signIn: server must be a server id");
+        server = a.server;
+      }
     }
-    return appSignIn(ctx?.frame?.frameId);
+    return appSignIn(server, ctx?.frame?.frameId);
+  },
+  // [app.sources] The tile's sources and the sign-in state its last call or login showed.
+  "app.sources": async (args, ctx) => {
+    if (args !== undefined && args !== null) {
+      const a = argObject(args, "app.sources");
+      if (Object.keys(a).length) throw new Error("app.sources: takes no arguments");
+    }
+    return appSources(ctx?.frame?.frameId);
   },
   whyLine: (args, ctx) => {
     const a = argObject(args, "whyLine");

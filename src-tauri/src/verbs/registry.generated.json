@@ -404,7 +404,11 @@
     "class": "read",
     "argsSchema": {
       "additionalProperties": true,
-      "properties": {},
+      "properties": {
+        "server": {
+          "type": "string"
+        }
+      },
       "required": [],
       "type": "object"
     },
@@ -436,6 +440,8 @@
                 "not-granted",
                 "unknown-server",
                 "upstream",
+                "unknown-source",
+                "which-source",
                 "sign-in-failed"
               ]
             },
@@ -460,6 +466,100 @@
     "confirmable": false,
     "mcpTwin": null,
     "presentationOnlyReason": "signs the person in to the tile's own server; an agent uses mcp_login",
+    "audited": false,
+    "action": false,
+    "module": "app"
+  },
+  {
+    "name": "app.sources",
+    "class": "read",
+    "argsSchema": {
+      "additionalProperties": true,
+      "properties": {},
+      "required": [],
+      "type": "object"
+    },
+    "resultSchema": {
+      "oneOf": [
+        {
+          "properties": {
+            "sources": {
+              "items": {
+                "properties": {
+                  "server": {
+                    "type": "string"
+                  },
+                  "signIn": {
+                    "properties": {
+                      "checkedAt": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "state": {
+                        "enum": [
+                          "signed-in",
+                          "needs-sign-in",
+                          "unknown"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "state",
+                      "checkedAt"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "server",
+                  "signIn"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "status": {
+              "const": "ok"
+            }
+          },
+          "required": [
+            "status",
+            "sources"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "error": {
+              "enum": [
+                "not-granted",
+                "unknown-server",
+                "upstream"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "status": {
+              "const": "error"
+            }
+          },
+          "required": [
+            "status",
+            "error",
+            "message"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "mcpTwin": null,
+    "presentationOnlyReason": "the tile's own sources and their sign-in state; an agent reads mcp_list",
     "audited": false,
     "action": false,
     "module": "app"

@@ -301,7 +301,7 @@ impl Hub {
         HashMap::insert(&mut self.sign_ins(), str::to_string(id), (state, now));
     }
 
-    fn sign_in_state(&self, id: &str) -> Option<(SignInState, u64)> {
+    pub(crate) fn sign_in_state(&self, id: &str) -> Option<(SignInState, u64)> {
         Option::copied(HashMap::get(&self.sign_ins(), id))
     }
 

@@ -417,13 +417,16 @@ declare namespace CodesenseSdk {
       /** Runs with the full effective settings each time they change. Returns the unregister. */
       onSettings(callback: (settings: Record<string, unknown>) => void): () => void;
       /**
-       * Signs the person in again to the app's own server, after a read or verb answered
-       * `needs-login`. Call it from the person's click. A server the hub logs in to opens its
-       * sign-in page and resolves `signedIn: true` once they finish; a server that runs its own
-       * sign-in (its hub entry's `sign_in`) opens the browser itself and resolves
-       * `started: true, signedIn: false`, so retry the read until it answers.
+       * Signs the person in again to one of the tile's sources, after a read or verb answered
+       * `needs-login` (which names its `server`). Call it from the person's click. With no
+       * server it is the tile's only source. A server the hub logs in to opens its sign-in page
+       * and resolves `signedIn: true` once they finish; a server that runs its own sign-in (its
+       * hub entry's `sign_in`) opens the browser itself and resolves `started: true,
+       * signedIn: false`, so retry the read until it answers.
        */
-      signIn(): ReturnType<VerbMethods["app.signIn"]>;
+      signIn(options?: { server?: string }): ReturnType<VerbMethods["app.signIn"]>;
+      /** The tile's sources, each with the sign-in state its last call or login showed. */
+      sources(): ReturnType<VerbMethods["app.sources"]>;
     };
     readonly records: {
       [V in keyof VerbMethods as V extends `records.${infer Operation}`
@@ -1511,13 +1514,35 @@ declare namespace CodesenseSdk {
       [key: string]: unknown;
     }>;
     /** read · apps:tile */
-    "app.signIn"(args?: Record<string, unknown>): Promise<{
+    "app.signIn"(args?: {
+      server?: string;
+      [key: string]: unknown;
+    }): Promise<{
       signedIn: boolean;
       started: boolean;
       status: "ok";
       [key: string]: unknown;
     } | {
-      error: "not-granted" | "unknown-server" | "upstream" | "sign-in-failed";
+      error: "not-granted" | "unknown-server" | "upstream" | "unknown-source" | "which-source" | "sign-in-failed";
+      message: string;
+      status: "error";
+      [key: string]: unknown;
+    }>;
+    /** read · apps:tile */
+    "app.sources"(args?: Record<string, unknown>): Promise<{
+      sources: Array<{
+        server: string;
+        signIn: {
+          checkedAt: number | null;
+          state: "signed-in" | "needs-sign-in" | "unknown";
+          [key: string]: unknown;
+        };
+        [key: string]: unknown;
+      }>;
+      status: "ok";
+      [key: string]: unknown;
+    } | {
+      error: "not-granted" | "unknown-server" | "upstream";
       message: string;
       status: "error";
       [key: string]: unknown;

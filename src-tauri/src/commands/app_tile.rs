@@ -380,21 +380,75 @@ pub async fn app_set_settings<R: tauri::Runtime>(
     })
 }
 
-/// `app.signIn()`: signs the person in again to the app's own server, after a read or verb
-/// answered `needs-login`. A server the hub logs in to (OAuth) opens the sign-in page and waits
+/// The servers an app tile reads: today the manifest's one `server`.
+fn sources(tile: &AppTile) -> Vec<String> {
+    Iterator::collect(Option::into_iter(Option::clone(&tile.manifest.server)))
+}
+
+/// `app.sources()`: each of the tile's sources with its sign-in state, as its last call or login
+/// showed it (`signed-in`, `needs-sign-in` or `unknown`), so a tile knows which one to offer
+/// Sign in again for. Reading it never connects a server.
+#[tauri::command]
+pub async fn app_sources<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    frame_id: Option<String>,
+) -> Result<Value, String> {
+    let (frame, tile) = match tile_frame(&app, frame_id.as_deref(), "app.sources") {
+        Ok(found) => found,
+        Err(refusal) => return Ok(refusal),
+    };
+    let hub: Arc<crate::mcp::hub::Hub> = match super::mcp_call::frame_hub(&app, &frame).await {
+        Ok(hub) => hub,
+        Err(error) => return Ok(McpCallError::to_value(&error)),
+    };
+    let mut rows: Vec<Value> = Vec::new();
+    for server in sources(&tile) {
+        let seen = crate::mcp::hub::Hub::sign_in_state(&hub, &server);
+        let state = Option::map_or(seen, "unknown", |(state, _)| {
+            crate::mcp::hub::SignInState::as_str(state)
+        });
+        let checked_at = Option::map(seen, |(_, at)| at);
+        Vec::push(
+            &mut rows,
+            json!({"server": server, "signIn": {"state": state, "checkedAt": checked_at}}),
+        );
+    }
+    Ok(json!({"status": "ok", "sources": rows}))
+}
+
+/// `app.signIn({server?})`: signs the person in again to one of the tile's sources, after a
+/// read or verb answered `needs-login` (which names its `server`). With no server it is the
+/// tile's only source; a tile with several must name one. A server the hub logs in to (OAuth) opens the sign-in page and waits
 /// for the person (`signedIn: true`); a server that runs its own sign-in (its hub entry's
 /// `sign_in`) has it started and opens the browser itself (`started: true`), and the tile tries
 /// its read again once the person finishes there.
 #[tauri::command]
 pub async fn app_sign_in<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
+    server: Option<String>,
     frame_id: Option<String>,
 ) -> Result<Value, String> {
     let (frame, tile) = match tile_frame(&app, frame_id.as_deref(), "app.signIn") {
         Ok(found) => found,
         Err(refusal) => return Ok(refusal),
     };
-    let server: String = Option::unwrap_or_default(Option::clone(&tile.manifest.server));
+    let own: Vec<String> = sources(&tile);
+    let server: String = match server {
+        Some(named) if <[String]>::contains(&own, &named) => named,
+        Some(named) => {
+            return Ok(refusal(
+                "unknown-source",
+                format!("{named} is not one of this tile's sources"),
+            ))
+        }
+        None if Vec::len(&own) == 1 => String::clone(&own[0]),
+        None => {
+            return Ok(refusal(
+                "which-source",
+                String::from("this tile reads several sources: name the server to sign in to"),
+            ))
+        }
+    };
     let hub: Arc<crate::mcp::hub::Hub> = match super::mcp_call::frame_hub(&app, &frame).await {
         Ok(hub) => hub,
         Err(error) => return Ok(McpCallError::to_value(&error)),
