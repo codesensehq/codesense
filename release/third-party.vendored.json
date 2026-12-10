@@ -34,6 +34,14 @@
       "licenceFile": "src-tauri/resources/emulator/NOTICE.md"
     },
     {
+      "name": "dom-accessibility-api",
+      "version": "0.5.16",
+      "licence": "MIT",
+      "source": "https://github.com/eps1lon/dom-accessibility-api",
+      "shippedAs": "src-tauri/src/http/routes/dashboard_kit/tile-driver.min.js (bundled by scripts/build-tile-driver.mjs)",
+      "licenceFile": "release/third-party/dom-accessibility-api.LICENSE"
+    },
+    {
       "name": "emojibase-data",
       "version": "18.0.0",
       "licence": "MIT",

@@ -12,6 +12,9 @@ pub(crate) mod actions;
 pub(crate) mod describe;
 #[cfg(test)]
 mod describe_tests;
+pub(crate) mod drive;
+#[cfg(test)]
+mod drive_tests;
 pub(crate) mod file_cache;
 pub(crate) mod manifest;
 pub(crate) mod runner;

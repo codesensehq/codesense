@@ -6,6 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { activeTeamKey, holdLayout, writeLayout } from "./fixtures/app-layout";
 import { leaf, split, type SavedNode } from "./fixtures/tile-host";
+import { openRightPane } from "./fixtures/right-pane";
 
 /**
  * The window's regions in the app itself, with tiles on (`?tiles=on`): the title bar is the
@@ -58,7 +59,8 @@ const focusedRegion = (page: Page) =>
     if (!active || active === document.body) return "none";
     if (active.closest('[role="complementary"][aria-label="Pinned"]')) return "pinned";
     if (active.closest('[data-testid="workspace-bar-chrome"]')) return "strip";
-    if (active.closest('[role="toolbar"][aria-label="Workspace header"]')) return "header";
+    // A story's header, or any other workspace's plain group header.
+    if (active.closest('[data-testid="workspace-header"]')) return "header";
     if (active.closest("[data-tile-divider]")) return "dividers";
     // The tile bodies are drawn in the main row's layer, counted with the tiles.
     if (active.closest('[role="main"], [data-tile-body-layer]')) return "main";
@@ -100,7 +102,8 @@ async function openTwoTiles(page: Page) {
   // The landing focused the Foreman's terminal, which keeps F6 for itself: the tiles' last focus
   // is the notes tile's tab instead, so F6 leaves the tiles.
   await page.locator(`[data-tile-frame="${NOTES}"]`).getByRole("tab").first().focus();
-  // The window's default pins are on screen.
+  // The window's default pins are on screen, in the open right pane's rail.
+  await openRightPane(page);
   await expect(
     page.getByRole("complementary", { name: "Pinned" }).getByRole("button", { name: /pinned/ }),
   ).toHaveCount(2);
@@ -124,12 +127,13 @@ test("the regions are named landmarks and F6 and ⇧F6 walk them in order @p1", 
     }
     return seen;
   };
-  // From outside every region, F6 starts at the first and wraps after the last; the tiles come
-  // after the nav (the active folder workspace draws no header), their dividers after them, then
-  // the pinned edge and the bar.
-  expect(await walk("F6", 8)).toEqual([
+  // From outside every region, F6 starts at the first and wraps after the last; the active
+  // workspace's header comes after the nav (a folder workspace's is its plain group header), the
+  // tiles after it, their dividers after them, then the pinned edge and the bar.
+  expect(await walk("F6", 9)).toEqual([
     "banner",
     "navigation",
+    "header",
     "main",
     "dividers",
     "pinned",
@@ -137,12 +141,13 @@ test("the regions are named landmarks and F6 and ⇧F6 walk them in order @p1", 
     "cli",
     "banner",
   ]);
-  expect(await walk("Shift+F6", 7)).toEqual([
+  expect(await walk("Shift+F6", 8)).toEqual([
     "cli",
     "strip",
     "pinned",
     "dividers",
     "main",
+    "header",
     "navigation",
     "banner",
   ]);
@@ -161,8 +166,8 @@ test("F6 lands on the divider, whose arrows move it in 5% steps, and goes on fro
       TEAM_KEY,
     );
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  // Banner, nav, the tiles, then their divider.
-  for (let i = 0; i < 4; i++) await page.keyboard.press("F6");
+  // Banner, nav, the workspace's header, the tiles, then their divider.
+  for (let i = 0; i < 5; i++) await page.keyboard.press("F6");
   expect(await focusedRegion(page)).toBe("dividers");
   // The first divider, between the content and notes tiles.
   const [a, b, c] = (await sizes())!;
@@ -215,8 +220,8 @@ test("a story workspace's header is the F6 stop after the nav and before the til
 test("another writer's change to the layout never moves focus @p1", async ({ page }) => {
   await openTwoTiles(page);
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  // Banner, nav, then the tiles.
-  for (let i = 0; i < 3; i++) await page.keyboard.press("F6");
+  // Banner, nav, the workspace's header, then the tiles.
+  for (let i = 0; i < 4; i++) await page.keyboard.press("F6");
   expect(await focusedRegion(page)).toBe("main");
   const before = await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 200));
 
