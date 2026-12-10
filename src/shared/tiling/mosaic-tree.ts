@@ -231,8 +231,10 @@ export function leafPlace(root: MosaicNode | null, workspaceId: string): LeafPla
   };
 }
 
-/** The sibling that takes a leaf's share when it leaves: the one before it, else the one after. */
-const takerOf = (index: number) => (index > 0 ? index - 1 : 1);
+/** The sibling that takes a leaf's share when it leaves: the one on `side` of it when there is
+ *  one, else the one on the other side. */
+const takerOf = (index: number, count: number, side: SplitSide = "before") =>
+  side === "after" ? (index + 1 < count ? index + 1 : index - 1) : index > 0 ? index - 1 : 1;
 
 /** Removes a leaf as `pruneLeaf` does, except that its share goes to the sibling beside it (the
  *  one before it, else the one after) and its other siblings keep theirs. */
@@ -240,10 +242,20 @@ export function pruneLeafToNeighbour(
   root: MosaicNode | null,
   workspaceId: string,
 ): MosaicNode | null {
+  return pruneLeafToward(root, workspaceId, "before");
+}
+
+/** Removes a leaf as `pruneLeafToNeighbour` does, its share going to the sibling on `side` of it
+ *  (else the one on the other side), and its other siblings keeping theirs. */
+export function pruneLeafToward(
+  root: MosaicNode | null,
+  workspaceId: string,
+  side: SplitSide,
+): MosaicNode | null {
   const place = leafPlace(root, workspaceId);
   if (!root || !place || place.sizes.length === 2) return pruneLeaf(root, workspaceId);
   const parent = nodeAt(root, place.parent) as Extract<MosaicNode, { kind: "split" }>;
-  const taker = takerOf(place.index);
+  const taker = takerOf(place.index, place.sizes.length, side);
   const sizes = place.sizes
     .map((s, i) => (i === taker ? s + place.sizes[place.index] : s))
     .filter((_, i) => i !== place.index);
@@ -286,7 +298,7 @@ export function restoreLeaf(
   const current = at.children.map((_, i) => at.sizes[i] ?? 100 / n);
   const taker = place.index > 0 ? index - 1 : 0;
   const left = place.sizes
-    .map((s, i) => (i === takerOf(place.index) ? s + size : s))
+    .map((s, i) => (i === takerOf(place.index, place.sizes.length) ? s + size : s))
     .filter((_, i) => i !== place.index);
   const exact = n === place.sizes.length - 1 && sameSizes(normalizeSizes(left), current);
   let sizes: number[];

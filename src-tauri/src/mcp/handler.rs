@@ -3801,7 +3801,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "List the tile groups of the focused window's tiles, or with `workspace` (a name or id from workspace_list) of that workspace's own tiles: `{status:\"ok\", result:{workspace?, groups:[{tileId, name, nameIsDefault, minimized, tabs:[{key, title, active?}]}]}}`, open groups in tree order, then minimized ones. `name` is what the person sees on the group (a memorable default until renamed); `tabs` are its tabs in order (`key` names a tab for tile_move and tile_close, `title` is what the tab bar shows, `active` marks the shown one). Not gated. Needs the tiles flag."
+        description = "List the tile groups of the focused window's tiles, or with `workspace` (a name or id from workspace_list) of that workspace's own tiles: `{status:\"ok\", result:{workspace?, groups:[{tileId, name, nameIsDefault, minimized, rect?, tabs:[{key, title, active?}]}]}}`, open groups in tree order, then minimized ones. `rect` is an open group's place as `{x, y, w, h}` in percent of the tiles' area (0,0 the top left): groups with the same `x` and `w` share a column. `name` is what the person sees on the group (a memorable default until renamed); `tabs` are its tabs in order (`key` names a tab for tile_move and tile_close, `title` is what the tab bar shows, `active` marks the shown one). Not gated. Needs the tiles flag."
     )]
     async fn tile_list(
         &self,
@@ -4218,15 +4218,24 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Move a tab, or a whole tile group, to another group, or split it out into a group of its own on a side; one call, one undo step for the person, and it never moves keyboard focus. Name the `tab` (its key or exact title from tile_list) and its `group` (a `tileId` or exact name), or omit `tab` to move the whole `group`. `to:{group, side}`: `group` is the group to move into or beside, `side` is `center` (join it as a tab, the default) or `left`, `right`, `top`, `bottom` (a new group on that side of it): \"left of the agent group\" is `to:{group:\"<the agent group>\", side:\"left\"}`. A tab with no `to.group` goes beside its own group on `to.side`, which splits it out. To reorder a tab in its group give `to:{before|after:<tab>}` or `to:{index:n}`. `workspace` (a name or id from workspace_list) acts on the groups of that workspace's own tiles; the focused tiles when omitted. `to.workspace` (a name or id, or `foreground` for the team's own tiles) moves ONE tab to another workspace of the same team: into `to.group` (with `to.side` for a new group beside it) while that workspace shows its own tiles, else as a tab of its workspace tile; a whole group does not move across workspaces, and the move is not one undo step, so the reply carries `undoable:false` and the tile_move call that moves it back. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tab?, tileId, group, side}}` (a reorder returns `{tab, tileId, group, index, tabs}`) or `{status:\"validation\", message}` (an unknown or ambiguous group or tab, a move the tiles refuse or that changes nothing). Read the groups with tile_list."
+        description = "Move a tab, or a whole tile group, to another group, or split it out into a group of its own on a side; one call, one undo step for the person, and it never moves keyboard focus. Name the `tab` (its key or exact title from tile_list) and its `group` (a `tileId` or exact name), or omit `tab` to move the whole `group`. `to:{group, side}`: `group` is the group to move into or beside, `side` is `center` (join it as a tab, the default) or `left`, `right`, `top`, `bottom` (a new group on that side of it): \"left of the agent group\" is `to:{group:\"<the agent group>\", side:\"left\"}`. A tab with no `to.group` goes beside its own group on `to.side`, which splits it out. To reorder a tab in its group give `to:{before|after:<tab>}` or `to:{index:n}`. `to:{direction}` (`left`, `right`, `up` or `down`, with the `group` and nothing else in `to`) moves the whole group one step that way, as the person's ⌃⌥⌘+arrow does: in a layout of columns, up and down trade places with the group beside it in its column, and left and right join the next column, or at the window's edge split it off into a new column there (a layout of rows mirrors this); a group with nowhere to go that way returns `{moved:false, reason:\"edge\"}`. `workspace` (a name or id from workspace_list) acts on the groups of that workspace's own tiles; the focused tiles when omitted. `to.workspace` (a name or id, or `foreground` for the team's own tiles) moves ONE tab to another workspace of the same team: into `to.group` (with `to.side` for a new group beside it) while that workspace shows its own tiles, else as a tab of its workspace tile; a whole group does not move across workspaces, and the move is not one undo step, so the reply carries `undoable:false` and the tile_move call that moves it back. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tab?, tileId, group, side}}` (a reorder returns `{tab, tileId, group, index, tabs}`) or `{status:\"validation\", message}` (an unknown or ambiguous group or tab, a move the tiles refuse or that changes nothing). Read the groups with tile_list."
     )]
     async fn tile_move(
         &self,
         Parameters(params): Parameters<super::tile_tools::TileMoveParams>,
     ) -> Result<CallToolResult, ErrorData> {
         crate::commands::interactive_gate::InteractiveGate::admit("tile_move").map_err(gate_err)?;
-        self.tile_bridge_call(super::tile_tools::move_request(&params))
-            .await
+        // The session names the agent whose undo step a move is.
+        let session = self.connection_session().unwrap_or_default();
+        self.tile_bridge_call(
+            super::tile_tools::move_request(&params).map(|(op, mut args)| {
+                if !session.is_empty() {
+                    args["session"] = serde_json::Value::String(session);
+                }
+                (op, args)
+            }),
+        )
+        .await
     }
 
     #[tool(

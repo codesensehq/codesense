@@ -58,10 +58,11 @@ import {
   serializeMosaicNode,
   setNodeSizes,
   splitAt,
-  swapLeaves,
+  moveGroupToward,
   type Axis,
   type MosaicNode,
   type SplitSide,
+  type TileDirection,
   type TileDragSource,
 } from "@/shared/tiling";
 import {
@@ -231,10 +232,10 @@ const api = {
     if (!moved) throw new Error(`the menu move out of ${cell} to ${to.tileId} moved nothing`);
     set({ root: moved.layout.tree, tabs: moved.layout.cells });
   },
-  /** Swap with ▸ and ⌃⌥⌘+arrow: tiles `a` and `b` trade places, through `swapLeaves`. */
-  swap: (a: string, b: string) => {
-    const root = swapLeaves(tree(), a, b);
-    if (root === state.root) throw new Error(`the swap of ${a} and ${b} moved nothing`);
+  /** Move group ▸ and ⌃⌥⌘+arrow: tile group `cell` moves that way, through `moveGroupToward`. */
+  moveGroup: (cell: string, way: TileDirection) => {
+    const root = moveGroupToward(tree(), cell, way);
+    if (!root) throw new Error(`the move of ${cell} ${way} moved nothing`);
     set({ root });
   },
   /** Even out sizes and ⌥⌘=: every split's sizes even, through `evenSizes`. */
