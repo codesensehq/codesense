@@ -31,6 +31,10 @@ async function openAgentsPage(page: Page) {
   await page.getByTestId("identity-menu-agents").click();
   await expect(page.getByTestId("agents-tab")).toBeVisible();
   await page.evaluate(() => window.__stores!.useViewerStore.setState({ terminalVisible: false }));
+  // The Agents list is the nav's Agents view, on its Agent management tab; the nav opens on
+  // Workspaces, and its Agents view on Live agents.
+  await page.getByRole("radio", { name: /^Agents/ }).click();
+  await page.getByRole("tab", { name: "Agent management" }).click();
   await expect(page.getByTestId("agent-row").first()).toBeVisible();
 }
 
