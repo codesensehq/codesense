@@ -1,11 +1,33 @@
 // SPDX-License-Identifier: MIT
-import { act, renderHook } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+
+// A fake engine: it keeps the set and answers each change with the whole snapshot.
+const engine = vi.hoisted(() => ({
+  byRole: {} as Record<string, { present: boolean; hidden: boolean }>,
+  refuse: false,
+}));
+vi.mock("@/tauri/commands", () => ({
+  presencePresentGet: vi.fn(async () => ({ byRole: { ...engine.byRole } })),
+  presenceControlSet: vi.fn(
+    async (role: string, patch: { present?: boolean; hidden?: boolean }) => {
+      if (engine.refuse) throw new Error("refused");
+      const now = engine.byRole[role] ?? { present: false, hidden: false };
+      engine.byRole[role] = { ...now, ...patch };
+      return { byRole: { ...engine.byRole } };
+    },
+  ),
+  presenceTakeBackAll: vi.fn(async () => {
+    for (const role of Object.keys(engine.byRole))
+      engine.byRole[role] = { ...engine.byRole[role]!, present: false };
+    return { byRole: { ...engine.byRole } };
+  }),
+}));
 
 import {
   type PresenceControl,
   type PresenceDraws,
-  forgetRole,
+  applyPresentSnapshot,
   letUse,
   presenceControlOf,
   presenceDraws,
@@ -19,7 +41,11 @@ import {
 const atlas = { role: "role:atlas" };
 const lark = { role: "_worker/acme/default/lark" };
 
-afterEach(() => resetPresenceControlsForTests());
+afterEach(() => {
+  resetPresenceControlsForTests();
+  engine.byRole = {};
+  engine.refuse = false;
+});
 
 it("no agent uses the person's apps until the person lets it, kept per role", () => {
   expect(presenceControlOf(atlas)).toEqual({ present: false, hidden: false });
@@ -41,10 +67,19 @@ it("Take back all ends every agent's use of the apps and keeps hidden faces hidd
   expect(presenceControlOf(lark)).toEqual({ present: false, hidden: true });
 });
 
-it("present ends when the agent ends", () => {
+it("the engine's snapshot is the set: an agent that ended drops out", () => {
   letUse(atlas);
-  forgetRole(atlas.role);
+  applyPresentSnapshot({ byRole: {} });
   expect(presenceControlOf(atlas).present).toBe(false);
+});
+
+it("a change shows at once, and a change the engine refuses reads its set again", async () => {
+  letUse(atlas);
+  await waitFor(() => expect(engine.byRole["role:atlas"]?.present).toBe(true));
+  engine.refuse = true;
+  takeBack(atlas);
+  expect(presenceControlOf(atlas).present).toBe(false);
+  await waitFor(() => expect(presenceControlOf(atlas).present).toBe(true));
 });
 
 it("a surface reading the setting redraws at once", () => {
