@@ -65,12 +65,12 @@
     "src-tauri/src/mcp/feedback_tool.rs": "3bfd3c954ae0eae4b7f2d01cddd0e0f8076f40489c4dc84638052fc8c73e5cf5",
     "src-tauri/src/mcp/flat_params.rs": "e117e4759f6dfaf98256eaa76472960ca4227ccd459ceb751540a82d27de8e96",
     "src-tauri/src/mcp/gif_tools.rs": "d091c3bac83026f20fcf33d9aebf9d99be991ff84f365367a8dbdd1d49245686",
-    "src-tauri/src/mcp/handler.rs": "e1912a7d49e846fa28c8a7aefa6ee416046f870cdddb4480213a44fb0075694c",
+    "src-tauri/src/mcp/handler.rs": "fc019039901f21c557f27c810b6a56f963a00faebba42a04f4c9d1acf5499d9a",
     "src-tauri/src/mcp/handler/caller_scope_tests.rs": "ce0f03a95842f39bcfe6822cc95aea654053c782d3769138b0e20a1b62708897",
     "src-tauri/src/mcp/handler/cp2_inventory_tests.rs": "5096bb1219c25791eca131efc53472ce7ce0f5a89ea2501ddcf8320daec835dc",
     "src-tauri/src/mcp/handler/cp2_mutation_tests.rs": "2a0cef8d12acabbdc81fc9aafd0294a35bc31a69cab9a848335187b560baf1e8",
     "src-tauri/src/mcp/hub/approvals.rs": "c39f08fd33b4380b25e597d821690af6ca37ef768663076f2ec6698c89be677f",
-    "src-tauri/src/mcp/hub/call.rs": "dfcec121964b6c3ba92616cd4335559ddaf55b76bf1647ddf04b640c348e1d5c",
+    "src-tauri/src/mcp/hub/call.rs": "041089ab07a5f4d0c09f9d597fd6c524b13b8c74a6c7bf099455c996d7ad202a",
     "src-tauri/src/mcp/hub/connection.rs": "7850d3aba35aa4771f4a0975522e0022052741f6a9a1861f42be30c3506a80a9",
     "src-tauri/src/mcp/hub/credentials.rs": "28b058b1bec3ff8fdb97a760399e398e04a429d7dcb8a43efb6fe83ce71de31f",
     "src-tauri/src/mcp/hub/import.rs": "60e96dd1d69499909a3145c5eef5a2786ec8c6788c9dadfa5341f83e8d677411",
@@ -81,10 +81,10 @@
     "src-tauri/src/mcp/hub/stdio.rs": "0685a1f49f0aec16467b6b1db84939d35656fed174e6c1adf0c4d73289897320",
     "src-tauri/src/mcp/hub/tests.rs": "3aa457428267cefd73b4ea1d89b77a9b393d07cc9db466cb0da89b63e4f29661",
     "src-tauri/src/mcp/hub/tools.rs": "8aad1d9516334b5ce66ae6cf8976bfbe2d72e10d05b2c84bbbf60c643fa3306c",
-    "src-tauri/src/mcp/identity_guard.rs": "82ba227d10b37705181e858c42da0fbc5318dc1892b00547b260a06defd089ee",
+    "src-tauri/src/mcp/identity_guard.rs": "969e0f121d5b7dc5e45bdf98ada6db3e01aef1d670da4f305daebf734a182dd2",
     "src-tauri/src/mcp/identity_tools.rs": "ded4a0f57a449542b01f1f09a2b00bb811dbb8c1b270457773b3b0552fc9f149",
     "src-tauri/src/mcp/identity_tools/tests/engine_identity_tests.rs": "5736863b82caaf69d8f08905c7cf1a26339275a6bd87482bfb2be43f65f4ccd0",
-    "src-tauri/src/mcp/live_data_authoring.rs": "33b21a3f068b2aa79d07150610bd4e69d25dd70b618b237b4f157fb402ba0d95",
+    "src-tauri/src/mcp/live_data_authoring.rs": "90f29cadf46eb777c245ca0a0301f326bb53106be43463f1cc042dc04280eb77",
     "src-tauri/src/mcp/local_identity.rs": "5ab023f847c4b3d3707288dea40ed3e780bdea73e65c341a3ef83fa5188f7e5f",
     "src-tauri/src/mcp/local_mcp_relay/config.rs": "345b3c98cdb456b4789e96c1395ffa18620c7fc01a0193bd5da6ece6476cc43f",
     "src-tauri/src/mcp/local_mcp_relay/http.rs": "e069e2244906a43bd62e4bb97de9a37b5843534d734c407260a3f102cc57fe24",
@@ -110,7 +110,7 @@
     "src-tauri/src/mcp/permission_answer.rs": "a0182c09e7885727d535b010c33d954c891fb055524e50f3213e1f842693e906",
     "src-tauri/src/mcp/permission_answer_tests.rs": "469d1e33a7838b4170de2fb8877ca96fc70e6a8e96cc08e46f9c3d2257ff0218",
     "src-tauri/src/mcp/probe_environment.rs": "cff3df21452fde2fbc3f553aca675682e4a898b3f9ded0394c89541cefe57429",
-    "src-tauri/src/mcp/records_tools.rs": "2c134fc3fe1eb1a7beb011fd450cc230b24dc10e058ab7d064e4a8f82b379f87",
+    "src-tauri/src/mcp/records_tools.rs": "e75b1af1b7534485b88f82e39c5b9bc7074ae0c3792b7ce0add67ead61468619",
     "src-tauri/src/mcp/reference.rs": "0989b19f452db2a1c3f125363dfa31b39705f0e53b97766c7182ae79f8871098",
     "src-tauri/src/mcp/remote_agent_task/account.rs": "25e4dc129c6ebe929eb8d997274d7a09d77b41ff5ec3b10d727bc33fcf5d0187",
     "src-tauri/src/mcp/remote_agent_task/claude.rs": "5a436933b048f9392f005b27b9c64fa72eecff63e3e2a651507e30b92f7bb70d",
@@ -181,13 +181,13 @@
     "src-tauri/src/session_usage/story_totals.rs": "403e9bdd07dc2219adfc489469c03870f0e20e98d547c68f5415bbdd8f4544a1",
     "src-tauri/src/team_registry.rs": "ebdc6952f24ee7e79414f66020114b861945780085472c696ff3c08e3719e0a1",
     "src-tauri/src/team_registry/tests.rs": "41a44e361256edf6286852c53fdb195d7c7231298550f7e62731128164521b9b",
-    "src-tauri/src/verbs/schema.rs": "f539722a7e28aeb14c0f618ee64eadbbb98e6e948b09e6d64a8f8d9d3731d53b",
+    "src-tauri/src/verbs/schema.rs": "8b1e947b964cfa53abd581a9d8ab9d5d5449a21af76eafe259929c143ca2a9fd",
     "src-tauri/src/weft/inbox.rs": "d33bdf488a6c313846ba3063998e1acd5d335a2b0a1727abd8751a564a3ec681",
     "src-tauri/src/weft/pins.rs": "35db9ef26328d2800ff18043f68df8762bca704019c26705d27ef8670c32763f",
     "src-tauri/src/weft/tier_picker.rs": "0ae5e6eb9cad474060a923a2b501b07f5aa286f3a9eb029640edbf1b28d656a3"
   },
   "payloads": {
-    "default": "aab6119ff4ddbc5a6a05f31a9309ca68b077fabdb1f269391cc8024f293b3b0b",
-    "dashboard-publish": "770a3fdae148bb32026a461c5f99d2a75279c66ce9cebb95c971fb20efc70e45"
+    "default": "47354688ddb7e3ea9f7b0f5043a30c6103e94c12f634c6150e76e6b28aea451a",
+    "dashboard-publish": "6ab9aed84a3ad75264fbf41dbbdee2b4afbc9b22573532ff4e0412543031193f"
   }
 }
