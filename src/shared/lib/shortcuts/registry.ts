@@ -689,11 +689,11 @@ const shortcutActions: readonly ShortcutAction[] = [
     },
   },
   {
-    // Help → CodeSense Documentation: the docs README as a tab of the docs team. No default key;
+    // Help → CodeSense Help: the docs README as a tile tab (the docs are an app). No default key;
     // the palette lists it too.
     id: "help.docs",
-    label: "CodeSense Documentation",
-    menuPath: ["Help", "CodeSense Documentation"],
+    label: "CodeSense Help",
+    menuPath: ["Help", "CodeSense Help"],
     defaultKeystroke: "",
     scope: "global",
     palette: "Help",

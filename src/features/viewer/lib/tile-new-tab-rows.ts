@@ -33,6 +33,7 @@ import { openPartyChat } from "./open-party-tab";
 import { partyReason, partyTarget } from "./party-member";
 import { openKeyAsNewTile, openKeyInTiles } from "./tile-key-actions";
 import { openNewAgentInTile, openNewShellInTile } from "./tile-new-shell";
+import { openCodesenseDocs } from "@/features/org/lib/codesense-docs-landing";
 
 /** The line under the rows: where a pick goes. */
 export const NEW_TAB_FOOTER = "Joins this tile as a tab";
@@ -59,7 +60,7 @@ export interface NewTabRow {
 }
 
 /** The built-in pages' rows, for any + menu that opens into the tree of `scopeId` at tile `cell`
- *  (SV-TW-331): Inbox, Notes, Agents, Settings and Machines, each a tab of the tile on a pick,
+ *  (SV-TW-331): Inbox, Notes, Agents, Settings, Machines and Docs, each a tab of the tile on a pick,
  *  or a new group beside it with ⌥ (when no room, a tab). One list, so a workspace-level + can
  *  offer the same. */
 function builtInTileRows(scopeId: string, cell: string, orgSlug: string): NewTabRow[] {
@@ -74,10 +75,19 @@ function builtInTileRows(scopeId: string, cell: string, orgSlug: string): NewTab
       if (!openKeyAsNewTile(scopeId, key)) openKeyInTiles(scopeId, key);
     },
   });
+  // The CodeSense docs are an app too: their README opens as a tab of the focused tile.
+  const docs: NewTabRow = {
+    label: "Docs",
+    pick: () => {
+      focusTile(scopeId, cell);
+      openCodesenseDocs();
+    },
+  };
   return [
     row("Inbox", tileKeyOf({ kind: "inbox", org: orgSlug })),
     row("Notes", tileKeyOf({ kind: "notes" })),
     ...BUILT_IN_PAGES.map((page) => row(page.label, pageTileKey(`virtual://${page.name}`) ?? "")),
+    docs,
   ];
 }
 

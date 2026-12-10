@@ -605,14 +605,14 @@ describe("an action that can't act where focus is", () => {
     try {
       render(<CommandPaletteMount />);
       const search = () =>
-        fireEvent.change(screen.getByRole("combobox"), { target: { value: "documentation" } });
+        fireEvent.change(screen.getByRole("combobox"), { target: { value: "codesense help" } });
       search();
-      expect(screen.queryByText("CodeSense Documentation")).toBeNull();
+      expect(screen.queryByText("CodeSense Help")).toBeNull();
       act(() => useUiStore.setState({ commandPaletteOpen: false }));
       reason = undefined;
       act(() => useUiStore.setState({ commandPaletteOpen: true }));
       search();
-      expect(screen.getByText("CodeSense Documentation")).toBeInTheDocument();
+      expect(screen.getByText("CodeSense Help")).toBeInTheDocument();
     } finally {
       delete listed.unavailableReason;
     }

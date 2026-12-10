@@ -16,6 +16,7 @@ import { TeamWorkspaceView } from "./team-workspace-view";
 // The notice reads the team's machines; here it stands for itself, so its place is what is read.
 vi.mock("@/features/machines/components/terminal-servers-notice", () => ({
   TerminalServersTitleBarNotice: () => <span data-testid="terminal-servers-notice" />,
+  TerminalServersBrokenNotice: () => <span data-testid="terminal-servers-notice" />,
 }));
 
 const TEAM = `${MOCK_ORG_SLUG}:default`;
@@ -40,7 +41,10 @@ const FRAME_9: readonly [item: string, home: () => boolean][] = [
     () => screen.getByTestId("nav-window-bar").previousElementSibling === null,
   ],
   ["the status line is at the nav's foot", () => inNavFoot("status-line")],
-  ["the terminal-servers notice is at the nav's foot", () => inNavFoot("terminal-servers-notice")],
+  [
+    "the broken-terminal-servers notice is at the nav's foot",
+    () => inNavFoot("terminal-servers-notice"),
+  ],
   ['the "1 tab" file-area button is gone', () => screen.queryByTestId("file-area-show") === null],
 ];
 

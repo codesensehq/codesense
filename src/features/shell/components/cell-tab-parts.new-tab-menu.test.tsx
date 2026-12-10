@@ -50,6 +50,7 @@ describe("newTabMenuOf", () => {
       "Agents",
       "Settings",
       "Machines",
+      "Docs",
     ]);
     const row = screen.getByRole("button", { name: /^Party/ });
     expect(row).toHaveAttribute("aria-disabled", "true");
