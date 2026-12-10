@@ -151,6 +151,23 @@ function Host() {
         });
         return answer.ok ? { ok: true } : { ok: false, error: answer.error };
       },
+      // A tile driver op, delivered the way the main window delivers the engine's generic
+      // `tile_read` / `tile_act`; resolves with the driver's answer.
+      drive: async (op: Record<string, unknown>) => {
+        const [frameId] = appActionTargets();
+        if (!frameId) return { ok: false, error: "no open tile takes actions" };
+        let answer: { ok: boolean; error: string | null; result?: unknown } = {
+          ok: false,
+          error: "no answer",
+        };
+        await runAppActionRequest(
+          { requestId: "harness-drive", frameId, kind: "drive", op },
+          async (_, ok, error, result) => {
+            answer = { ok, error, result };
+          },
+        );
+        return answer.ok ? { ok: true, result: answer.result } : { ok: false, error: answer.error };
+      },
       // An agent's tile_settings patch on the open tile, through the same store as the page's own.
       setSettings: async (patch: Record<string, unknown>) => {
         api.setAppSettings(patch);

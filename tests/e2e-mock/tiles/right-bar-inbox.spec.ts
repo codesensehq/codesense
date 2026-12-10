@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { expect, test } from "./fixtures/terminal-renderer";
 
 import { activeTeamKey } from "./fixtures/app-layout";
+import { openRightPane } from "./fixtures/right-pane";
 
 /**
  * The Inbox pinned in the right bar. Its page is mounted before the bar's body is placed, so its
@@ -42,6 +43,7 @@ test("the Inbox in the right bar answers its page's reads @p1", async ({ page })
       page.evaluate(() => Boolean(window.__stores?.useViewerStore.getState().stateLoaded)),
     )
     .toBe(true);
+  await openRightPane(page);
 
   await page
     .getByRole("complementary", { name: "Pinned" })

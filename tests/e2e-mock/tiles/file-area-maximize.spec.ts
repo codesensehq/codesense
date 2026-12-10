@@ -77,7 +77,7 @@ const newWorkspace = (page: Page, name: string) =>
 const expandButton = (page: Page) => page.getByRole("button", { name: "Expand file area" });
 const metadataBand = (page: Page) => page.getByRole("region", { name: "Document metadata editor" });
 const areaTab = (page: Page) =>
-  page.getByTestId("title-bar").getByRole("tablist", { name: "Open files" });
+  page.getByTestId("file-area-tabs").getByRole("tablist", { name: "Open files" });
 const mainSlot = (page: Page) => page.locator("[data-workspace-slot='main']");
 
 async function openAreaWithFile(page: Page) {

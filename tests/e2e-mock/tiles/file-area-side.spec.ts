@@ -100,7 +100,7 @@ async function pickMore(page: Page, name: string) {
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.mouse.move(0, 400);
   await page
-    .getByTestId("title-bar-file-tabs")
+    .getByTestId("file-area-tabs")
     .getByRole("button", { name: /^More for/ })
     .click();
   await page.getByRole("menuitem", { name }).click();

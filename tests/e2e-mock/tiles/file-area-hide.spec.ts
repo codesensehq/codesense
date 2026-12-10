@@ -90,7 +90,7 @@ const navRow = (page: Page, name: string) =>
     .getByRole("button", { name, exact: true });
 /** The area's tabs, in the title bar's cell over it. */
 const areaTabs = (page: Page) =>
-  page.getByTestId("title-bar").getByRole("tablist", { name: "Open files" });
+  page.getByTestId("file-area-tabs").getByRole("tablist", { name: "Open files" });
 
 const hideButton = (page: Page) => page.getByRole("button", { name: "Hide file area" });
 const showButton = (page: Page) => page.getByTestId("file-area-show");
@@ -104,7 +104,7 @@ const f6 = (page: Page, back = false) =>
 /** The top row's cells carrying the focus rule. */
 const ruled = (page: Page) =>
   page
-    .locator("[data-testid='title-bar'] [data-column-focused]")
+    .locator("[data-column-focused]")
     .evaluateAll((els) => els.map((el) => el.getAttribute("data-testid")));
 
 async function openAreaWithTwoFiles(page: Page) {
@@ -120,7 +120,7 @@ async function openAreaWithTwoFiles(page: Page) {
 
 test.beforeEach(({ page }) => installWorld(page));
 
-test('the hide button hides the area keeping its tabs; the "‹n› tabs" button, ⌥⌘B and a nav click show it again @p0', async ({
+test("the hide button hides the area keeping its tabs, with no button in its place; ⌥⌘B and a nav click show it again @p0", async ({
   page,
 }) => {
   test.setTimeout(150_000);
@@ -130,18 +130,11 @@ test('the hide button hides the area keeping its tabs; the "‹n› tabs" button
   await hideButton(page).click();
   await expect(page.getByTestId("file-area")).toHaveCount(0);
   await expect.poll(() => fileAreaState(page)).toEqual({ tabs: [GUIDE, NOTES], hidden: true });
-  await expect(showButton(page)).toHaveText("2 tabs");
-
-  // Its tooltip names the key and lists the hidden tabs.
-  await showButton(page).hover();
-  const tip = page.getByRole("tooltip");
-  await expect(tip).toContainText(/Show file area/);
-  await expect(tip).toContainText("guide");
-  await expect(tip).toContainText("notes");
-
-  await showButton(page).click();
-  await expect(page.getByTestId("file-area")).toBeVisible();
+  // No top bar, so no "‹n› tabs" button: ⌥⌘B and the palette are the way back.
   await expect(showButton(page)).toHaveCount(0);
+
+  await runShortcut(page, "viewer.toggle-file-area");
+  await expect(page.getByTestId("file-area")).toBeVisible();
 
   await runShortcut(page, "viewer.toggle-file-area");
   await expect(page.getByTestId("file-area")).toHaveCount(0);
@@ -149,7 +142,7 @@ test('the hide button hides the area keeping its tabs; the "‹n› tabs" button
   await expect(page.getByTestId("file-area")).toBeVisible();
 
   await runShortcut(page, "viewer.toggle-file-area");
-  await expect(showButton(page)).toBeVisible();
+  await expect(page.getByTestId("file-area")).toHaveCount(0);
   await navRow(page, "guide").click();
   await expect(page.getByTestId("file-area")).toBeVisible();
   await expect.poll(() => fileAreaState(page)).toEqual({ tabs: [GUIDE, NOTES], hidden: false });
@@ -171,7 +164,7 @@ test("with no workspace open there is no hide button and ⌥⌘B does nothing @p
   expect((await fileAreaState(page)).hidden).toBe(false);
 });
 
-test("a file cell too narrow for ⋯, hide, +N and the active pill takes hide into its ⋯ menu; the hidden area's button never folds @p0", async ({
+test("a file cell too narrow for ⋯, hide, +N and the active pill takes hide into its ⋯ menu @p0", async ({
   page,
 }) => {
   test.setTimeout(150_000);
@@ -191,8 +184,8 @@ test("a file cell too narrow for ⋯, hide, +N and the active pill takes hide in
   const row = page.getByRole("menuitem", { name: /^Hide file area/ });
   await expect(row).toBeVisible();
   await row.click();
-  await expect(showButton(page)).toBeVisible();
-  await expect(showButton(page)).toHaveText("2 tabs");
+  await expect(page.getByTestId("file-area")).toHaveCount(0);
+  expect((await fileAreaState(page)).hidden).toBe(true);
 });
 
 test("F6 and ⇧F6 walk nav → main → file area, skip the area while hidden, and one 2px rule follows focus @p0", async ({
@@ -215,21 +208,21 @@ test("F6 and ⇧F6 walk nav → main → file area, skip the area while hidden, 
   expect(stops.at(-1)).toBe("file-area-tab");
   // Landing on the shown tab, with the rule under the file cell alone, 2px thick.
   await expect(page.locator("[role=tab][aria-selected=true]:focus")).toContainText("notes");
-  await expect.poll(() => ruled(page)).toEqual(["title-bar-file-tabs"]);
+  await expect.poll(() => ruled(page)).toEqual(["file-area-tabs"]);
   const rule = await page
-    .getByTestId("title-bar-file-tabs")
+    .getByTestId("file-area-tabs")
     .evaluate((el) => getComputedStyle(el, "::after").height);
   expect(rule).toBe("2px");
 
   // The next stop is past the area, and the rule left it.
   await f6(page);
-  await expect.poll(() => ruled(page)).not.toContain("title-bar-file-tabs");
+  await expect.poll(() => ruled(page)).not.toContain("file-area-tabs");
   await f6(page, true);
-  await expect.poll(() => ruled(page)).toEqual(["title-bar-file-tabs"]);
+  await expect.poll(() => ruled(page)).toEqual(["file-area-tabs"]);
 
   // Hidden, the area is skipped both ways.
   await runShortcut(page, "viewer.toggle-file-area");
-  await expect(showButton(page)).toBeVisible();
+  await expect(page.getByTestId("file-area")).toHaveCount(0);
   for (let i = 0; i < 10; i++) {
     await f6(page);
     expect(await page.evaluate(() => !!document.activeElement?.closest("[data-column-bar]"))).toBe(
@@ -238,7 +231,7 @@ test("F6 and ⇧F6 walk nav → main → file area, skip the area while hidden, 
   }
 });
 
-test("a file tile's tab dragged onto the hidden area's \"‹n› tabs\" button shows the area with the file as its active tab @p0", async ({
+test("a file tile's tab dragged onto the hidden area's band shows the area with the file as its active tab @p0", async ({
   page,
 }) => {
   test.setTimeout(150_000);
@@ -250,7 +243,7 @@ test("a file tile's tab dragged onto the hidden area's \"‹n› tabs\" button s
   await navRow(page, "guide").click();
   await expect.poll(() => fileAreaState(page)).toEqual({ tabs: [GUIDE], hidden: false });
   await hideButton(page).click();
-  await expect(showButton(page)).toHaveText("1 tab");
+  await expect(page.getByTestId("file-area")).toHaveCount(0);
 
   // notes opens as a tile of its own, right of the focused one.
   await page.evaluate(
@@ -275,7 +268,9 @@ test("a file tile's tab dragged onto the hidden area's \"‹n› tabs\" button s
   const pill = page.getByRole("tab", { name: /^notes/ });
   await expect(pill).toBeVisible();
   const from = (await pill.boundingBox())!;
-  const to = (await showButton(page).boundingBox())!;
+  // The band over main's right half, at its top, where the area's tabs sit once it shows.
+  const mainRow = (await page.getByTestId("main-file-area-row").boundingBox())!;
+  const to = { x: mainRow.x + mainRow.width * 0.75 - 10, y: mainRow.y + 4, width: 20, height: 24 };
   await page.mouse.move(from.x + 20, from.y + from.height / 2);
   await page.mouse.down();
   await page.mouse.move(from.x + 20, from.y + 60, { steps: 6 });
@@ -284,7 +279,6 @@ test("a file tile's tab dragged onto the hidden area's \"‹n› tabs\" button s
   await page.mouse.up();
 
   await expect(page.getByTestId("file-area")).toBeVisible();
-  await expect(showButton(page)).toHaveCount(0);
   await expect
     .poll(() =>
       page.evaluate(() => {

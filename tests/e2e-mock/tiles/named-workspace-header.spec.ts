@@ -7,8 +7,8 @@ test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * A new named workspace is named by its Workspaces list row from the start (`?agents=team&tiles=on`), and
- * draws no header row above its tiles, with an agent in its room or not: Party chat opens from
- * ⌥⌘G. Creating it keeps the page: no reload, so a caller awaiting it in the page gets its id back.
+ * draws no story header (a plain group header at most) and no Party chip, with an agent in its
+ * room or not: Party chat opens from ⌥⌘G. Creating it keeps the page: no reload, so a caller awaiting it in the page gets its id back.
  */
 
 // The agents world's team.
@@ -36,7 +36,7 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test("a new named workspace is named by its row in the Workspaces list and draws no header row, even with an agent in its room @p0", async ({
+test("a new named workspace is named by its row in the Workspaces list and draws no story header or Party chip, even with an agent in its room @p0", async ({
   page,
 }) => {
   const id = await page.evaluate(async (team) => {
@@ -51,7 +51,9 @@ test("a new named workspace is named by its row in the Workspaces list and draws
     .getByRole("treeitem", { name: /^Release prep, / })
     .locator(`[data-workspace-row="${id}"]`);
   await expect(pill).toBeVisible();
-  await expect(page.getByTestId("workspace-header")).toHaveCount(0);
+  // Only a story draws the "Workspace header" toolbar; any other workspace a plain group header.
+  const storyHeader = page.getByRole("toolbar", { name: "Workspace header" });
+  await expect(storyHeader).toHaveCount(0);
 
   // An agent's room becomes the workspace, as the host binds it when its tab sits there.
   await page.evaluate(async (room) => {
@@ -65,6 +67,6 @@ test("a new named workspace is named by its row in the Workspaces list and draws
     });
   }, id!);
   await expect(pill).toBeVisible();
-  await expect(page.getByTestId("workspace-header")).toHaveCount(0);
+  await expect(storyHeader).toHaveCount(0);
   await expect(page.getByTestId("workspace-header-party")).toHaveCount(0);
 });

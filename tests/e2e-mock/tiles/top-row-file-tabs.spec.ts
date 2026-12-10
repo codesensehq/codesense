@@ -91,7 +91,7 @@ const navRow = (page: Page, name: string) =>
     .getByRole("button", { name, exact: true });
 
 const titleBar = (page: Page) => page.getByTestId("title-bar");
-const cell = (page: Page) => page.getByTestId("title-bar-file-tabs");
+const cell = (page: Page) => page.getByTestId("file-area-tabs");
 const files = (page: Page) => titleBar(page).getByRole("tablist", { name: "Open files" });
 const pill = (page: Page, name: string) => files(page).getByRole("tab", { name: `${name}.md` });
 const fold = (page: Page) => cell(page).locator("[data-tile-tab-more]");

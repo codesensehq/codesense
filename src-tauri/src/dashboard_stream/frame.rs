@@ -286,6 +286,13 @@ impl FrameStore {
             self.tokens.revoke(&record.token);
         }
     }
+    /// Every frame open now.
+    pub fn all(&self) -> Vec<FrameRecord> {
+        self.records
+            .lock()
+            .map(|records| records.values().cloned().collect())
+            .unwrap_or_default()
+    }
     pub fn by_id(&self, id: &str) -> Option<FrameRecord> {
         self.records.lock().ok()?.get(id).cloned()
     }

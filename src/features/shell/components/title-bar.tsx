@@ -3,8 +3,7 @@ import { useEffect, useState } from "react";
 
 import { CliBottomChrome } from "@/features/viewer/components/cli-bottom-chrome";
 import { ViewerTabs } from "@/features/viewer/components/viewer-tabs";
-import { startDragging } from "@/shared/lib/titlebar";
-import { isMac } from "@/shared/lib/shortcuts/keystroke";
+import { hasOverlayTitleBar, startDragging } from "@/shared/lib/titlebar";
 import { NO_TEAM_SENTINEL, useActiveTeamKey } from "@/shared/lib/team-key";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
@@ -20,11 +19,11 @@ import { TerminalServersTitleBarNotice } from "@/features/machines/components/te
 import { StatusLine } from "@/features/shell/components/status-line";
 import { TopRowColumnCell } from "@/features/shell/components/top-row-column-cell";
 import { InboxTitleCount } from "@/features/shell/components/pinned-edge";
-import { ActiveWorkspacePartyButton } from "@/features/viewer/components/workspace-party-button";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
+import { useNoTopBar } from "@/features/shell/lib/no-top-bar";
+import { TRAFFIC_LIGHT_WIDTH } from "@/features/shell/components/window-bar";
 
-/** Width (CSS px) of the macOS traffic-light zone (close/minimize/zoom). */
-export const TRAFFIC_LIGHT_WIDTH = 78;
+export { TRAFFIC_LIGHT_WIDTH };
 
 /**
  * App-wide title bar. Single 40px chrome row for the whole app.
@@ -60,8 +59,17 @@ export const TRAFFIC_LIGHT_WIDTH = 78;
  * Drag region: the outer container is `titlebar-drag` + `startDragging`;
  * interactive children are auto-excluded from drag via the
  * `-webkit-app-region: no-drag` CSS rule on `.titlebar-drag button`.
+ *
+ * With main a slot and the nav drawn there is no row at all (`useNoTopBar`): the traffic lights,
+ * the identity menu and the Inbox are the nav's window bar (`WindowBar`), the status line and the
+ * terminal-servers notice its foot, main's strip sits at main's foot, the file area's tabs its own
+ * bar, and main starts at the window's top edge.
  */
 export function TitleBar() {
+  return useNoTopBar() ? null : <TopBarRow />;
+}
+
+function TopBarRow() {
   // T.6: gate the `ViewerTabs` strip on "any workspace focused in the active
   // team's bar" instead of the retired `selectedRepoPath` + `viewMode` compound.
   const teamKey = useActiveTeamKey();
@@ -107,7 +115,7 @@ export function TitleBar() {
   // Callback-ref into ui-store so the terminal view can portal the tray here.
   const setConsoleSwitcherSlot = useUiStore((s) => s.setConsoleSwitcherSlot);
   // The traffic lights overlay the row only on macOS.
-  const trafficLights = isMac();
+  const trafficLights = hasOverlayTitleBar();
   // With main a slot, main's workspace pills sit in this row, in a cell over main's column, and
   // the nav cell (window controls and repo) spans the nav's column.
   const topRow = mainSlot && !isConsole;
@@ -295,9 +303,6 @@ export function TitleBar() {
             traffic lights get on the left, instead of hugging the window edge. */}
         <div className="flex flex-shrink-0 h-10 items-center self-start gap-1.5 pl-1.5 pr-3">
           <StatusLine />
-          {tiles && teamKey !== NO_TEAM_SENTINEL && (
-            <ActiveWorkspacePartyButton teamKey={teamKey} workspace={workspace} />
-          )}
           {tiles && <InboxTitleCount />}
           {/* SW-EW-34 v2: in console the CLI controls (layout · EXIT ·
               epic-repos) ride the right cluster behind a divider, so the

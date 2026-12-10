@@ -128,7 +128,7 @@ test("a double-click on a file's tab pill reveals its workspace in the nav, and 
   await expect(row(page, EARLY)).toBeVisible({ timeout: 30_000 });
   await row(page, EARLY).getByRole("button").first().click();
   const pill = page
-    .getByTestId("title-bar")
+    .getByTestId("file-area-tabs")
     .getByRole("tablist", { name: "Open files" })
     .getByRole("tab", { name: /^note-02/ });
   await expect(pill).toBeVisible({ timeout: 30_000 });

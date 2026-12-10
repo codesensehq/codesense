@@ -27,8 +27,8 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
  * The left nav's scope row: whose view of the team the tree shows on the left, the context
  * repo's status button on the right (`⎇ branch | ↑N ↓M`).
  *
- * The org/team identity and its switcher live only in the title bar, so this row never restates
- * them. A two-column grid and an `@container`: the scope label sheds its qualifiers below 18rem,
+ * The org/team identity and its switcher live only in the window bar above it (or the title bar,
+ * where there still is one), so this row never restates them. A two-column grid and an `@container`: the scope label sheds its qualifiers below 18rem,
  * the status button sheds its words, and an agent's context summary spans the line below both.
  * The row is one line at any nav width: the buttons' column shrinks too, and each label that
  * can't fit ends in an ellipsis with its full text in its tooltip.

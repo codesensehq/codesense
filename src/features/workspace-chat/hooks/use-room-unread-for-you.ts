@@ -57,6 +57,8 @@ function addReader() {
     listenScoped(UPDATED_EVENT, "every-window", () => void readRooms()),
     listenScoped(VIEWED_EVENT, "every-window", () => void readRooms()),
   ];
+  // A listen that fails (no app events, as in a test) leaves the counts as last read.
+  for (const off of offs) off.catch(() => {});
   stopListening = () => offs.forEach((off) => void off.then((u) => u()).catch(() => {}));
 }
 
