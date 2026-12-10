@@ -103,6 +103,8 @@ interface PaneCollapseDividerProps {
   offsetStart?: string;
   /** A double-click on the divider, typically a way back to the default size. */
   onDoubleClick?: () => void;
+  /** While collapsed, a drag still runs `resize` (a folded pane that opens to the dragged size). */
+  dragWhenCollapsed?: boolean;
   "data-testid"?: string;
 }
 
@@ -156,6 +158,7 @@ export function PaneCollapseDivider({
   slotEdge = false,
   offsetStart,
   onDoubleClick,
+  dragWhenCollapsed = false,
   "data-testid": testId,
 }: PaneCollapseDividerProps) {
   const collapsed = !slotEdge && collapsedProp;
@@ -345,7 +348,7 @@ export function PaneCollapseDivider({
           // expanded — a collapsed pane has nothing to size.
           onPointerEnter={onPointerEnter}
           onPointerLeave={onPointerLeave}
-          {...(collapsed ? {} : dragHandlers)}
+          {...(collapsed && !dragWhenCollapsed ? {} : dragHandlers)}
           // `select-none`: the divider is the press anchor; its hit zone overlaps
           // the neighbouring panes, so without this a drag started here anchors a
           // native text selection and highlights the adjacent content instead of
