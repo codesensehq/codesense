@@ -69,6 +69,16 @@ verbs:
     # send_gmail_message can also compose and send directly; passing only draft_id means nothing is
     # ever sent that was not first a draft.
     map: { draft_id: "$args.draftId" }
+  gmail.markRead:
+    description: "Mark threads read in Gmail. Removes the UNREAD label and nothing else."
+    args: { threadIds: list }
+    tool: batch_modify_gmail_message_labels
+    map: { thread_ids: "$args.threadIds", remove_label_ids: [UNREAD] }
+  gmail.markUnread:
+    description: "Mark threads unread in Gmail. Adds the UNREAD label and nothing else."
+    args: { threadIds: list }
+    tool: batch_modify_gmail_message_labels
+    map: { thread_ids: "$args.threadIds", add_label_ids: [UNREAD] }
 
 how_to: |
   Gmail, read only. The inbox tile shows the person's mail, important first.
@@ -94,15 +104,18 @@ how_to: |
   Change what the tile shows by default with tile_settings: focusSenders and focusLabels make mail
   important, filter picks inbox, unread or sent, and sort is important-first, newest or
   unread-first. tile_read shows the current settings.
-  Never edit the cache files: they mirror Gmail. Mail changes only through gmail.draft and
-  gmail.send.
+  Opening a thread in the tile marks it read, as in Gmail, when the person opens it. An agent's
+  tile_act gmail.open leaves it unread unless you pass markRead: true, which only do when the
+  person asked. app_call gmail.markRead {threadIds} and gmail.markUnread {threadIds} change only
+  the UNREAD label.
+  Never edit the cache files: they mirror Gmail. Mail changes only through the app's verbs.
 
 tiles:
   - file: tiles/inbox.html
     actions:
       gmail.open:
-        description: "Open the thread holding this message and highlight the message."
-        args: { messageId: text }
+        description: "Open the thread holding this message and highlight it. markRead: true also marks it read; only when the person asked."
+        args: { messageId: text, markRead: boolean }
       gmail.filter:
         description: "Search with a Gmail query and a label filter (inbox, unread or sent)."
         args: { query: text, label: text }

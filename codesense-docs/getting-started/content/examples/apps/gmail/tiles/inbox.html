@@ -154,7 +154,7 @@
       let settings = { ...DEFAULTS };
       const userEmail = () => String(settings.userEmail || USER_EMAIL || "").trim();
       // Which version of the tile is loaded, shown small in the header. Bump it with each change.
-      const BUILD = "gmail-tile 2026-12-09.7";
+      const BUILD = "gmail-tile 2026-12-09.8";
       // Parse statistics for support: counts and header names only, never mail content.
       const diag = { build: BUILD, thread: null };
       const PAGE_SIZE = 25;
@@ -503,6 +503,44 @@
         $("more").hidden = !nextToken;
       }
       const sizeOf = (bytes) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} B`);
+      // ---- Read state: the person's own reading, one Gmail call per thread ----
+      const readNotes = new Map(); // threadId → a short note when Gmail refused the change
+      /** Marks a thread read (every message) or unread (its newest message) in Gmail through the
+       *  app's verbs. The row, the flags and the published views change at once; the next refresh
+       *  re-reads the truth; a refused call puts the row back and says so. */
+      async function markThread(threadId, read) {
+        if (!threadId || typeof cs?.app?.call !== "function") return;
+        const ids = [...messages.values()].filter((m) => (m.threadId || m.id) === threadId).sort((a, b) => time(a.date) - time(b.date)).map((m) => m.id);
+        if (!ids.length) return;
+        const isUnread = ids.some((id) => messages.get(id).labels.includes("UNREAD"));
+        if (read === !isUnread) return;
+        const before = new Map(ids.map((id) => [id, messages.get(id).labels]));
+        const flagBefore = flags.UNREAD ? new Set(flags.UNREAD.ids) : null;
+        const changed = read ? ids : [ids[ids.length - 1]];
+        for (const id of changed) {
+          const m = messages.get(id);
+          m.labels = read ? m.labels.filter((l) => l !== "UNREAD") : [...new Set([...m.labels, "UNREAD"])].sort();
+          if (flags.UNREAD) read ? flags.UNREAD.ids.delete(id) : flags.UNREAD.ids.add(id);
+        }
+        readNotes.delete(threadId);
+        renderList();
+        if (view.thread === threadId) renderThread();
+        void publish();
+        let answer;
+        try {
+          answer = await cs.app.call(read ? "gmail.markRead" : "gmail.markUnread", { threadIds: [threadId] }, read ? "the person opened the thread" : "the person chose Mark unread");
+        } catch {
+          answer = null;
+        }
+        if (verbOk(answer)) return;
+        for (const [id, labels] of before) messages.get(id).labels = labels;
+        if (flagBefore) flags.UNREAD.ids = flagBefore;
+        readNotes.set(threadId, read ? "Couldn't mark it read in Gmail." : "Couldn't mark it unread in Gmail.");
+        renderList();
+        if (view.thread === threadId) renderThread();
+        void publish();
+      }
+
       // ---- HTML email: a sandboxed frame per message ----
       // No scripts ever run in it. allow-same-origin (without allow-scripts) lets the tile size
       // the frame to its content and send its links out through this page's link handling; the
@@ -603,9 +641,14 @@
           reply.type = "button";
           reply.style.marginLeft = "8px";
           reply.addEventListener("click", () => replyTo(msgs));
-          head.append(reply);
+          const unread = el("button", "", "Mark unread");
+          unread.type = "button";
+          unread.style.marginLeft = "6px";
+          unread.addEventListener("click", () => void markThread(view.thread, false));
+          head.append(reply, unread);
         }
         bar.append(head);
+        if (readNotes.has(view.thread)) pane.append(el("p", "empty", readNotes.get(view.thread)));
         if (partialThreads.has(view.thread))
           pane.append(el("p", "empty", "Couldn't load the full thread. Showing what the list has."));
         for (const m of msgs) {
@@ -806,13 +849,16 @@
       let retry;
       /** Opens a thread. `focus` moves the keyboard into it, only for the person's own click or
        *  key: an agent's gmail.open shows the thread without taking the person's focus. */
-      async function openThread(threadId, messageId = null, { focus = true } = {}) {
+      async function openThread(threadId, messageId = null, { focus = true, markRead = focus } = {}) {
         view.thread = threadId;
         view.message = messageId;
         view.view = "thread";
         document.body.dataset.view = "thread";
         renderList();
         renderThread();
+        // The person opening an unread thread reads it, as in Gmail. An agent showing them one
+        // changes nothing unless it asked to (gmail.open's markRead).
+        if (markRead) void markThread(threadId, true);
         // A thread is read once and kept; it is read again only when the list shows a newer
         // message in it (Gmail quota: a full thread read is the costliest call the tile makes).
         const newest = Math.max(0, ...[...messages.values()].filter((m) => m.threadId === threadId).map((m) => time(m.date)));
@@ -1124,7 +1170,7 @@
             if (!messages.has(id)) await fetchMessages([id]);
             const m = messages.get(id);
             if (!m) throw new Error("no such message");
-            await openThread(m.threadId || id, id, { focus: false });
+            await openThread(m.threadId || id, id, { focus: false, markRead: args?.markRead === true });
           }),
           // An agent drafts in the open: the draft fills the compose view for the person to read,
           // edit, save and send. A view action changes nothing in Gmail by itself.

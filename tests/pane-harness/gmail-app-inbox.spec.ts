@@ -343,10 +343,13 @@ test("the package: read-only tile, text only, actions and how_to an agent can le
 
 // ---- Draft first, then send ----
 /** The verb calls the tile made, in order, with their args. */
-const verbCalls = async (pane: MountedPane) =>
+const allVerbCalls = async (pane: MountedPane) =>
   (await calls(pane))
     .filter((c) => c[0] === "app_call")
     .map((c) => ({ verb: c[1].verb, args: c[1].args }));
+/** The draft and send calls, without the read-state calls an open makes. */
+const verbCalls = async (pane: MountedPane) =>
+  (await allVerbCalls(pane)).filter((c) => !/^gmail\.mark(Read|Unread)$/.test(c.verb));
 const compose = (pane: MountedPane) => pane.frame.locator("#compose");
 
 test("a reply is saved as a real draft, and Send sends that draft id and nothing else", async ({
@@ -795,4 +798,82 @@ test("an agent's gmail.open shows the thread without taking the person's focus",
   expect(await pane.act("gmail.open", { messageId: "m20" })).toEqual({ ok: true });
   await expect(frame.locator("#thread .msg.hl")).toHaveAttribute("data-id", "m20");
   await expect(frame.locator("#q")).toBeFocused();
+});
+
+// ---- Read state ----
+const readCalls = async (pane: MountedPane) =>
+  (await allVerbCalls(pane)).filter((c) => /^gmail\.mark(Read|Unread)$/.test(c.verb));
+
+test("the person opening an unread thread marks it read, once", async ({ mountPane }) => {
+  const pane = await mount(mountPane);
+  const { frame } = pane;
+  const row = frame.locator("#list li[data-id=t01]");
+  await expect(row).toHaveClass(/\bunread\b/);
+  await row.click();
+  await expect(frame.locator("#thread .msg")).toHaveCount(3);
+  await expect(row).not.toHaveClass(/\bunread\b/);
+  expect(await readCalls(pane)).toEqual([{ verb: "gmail.markRead", args: { threadIds: ["t01"] } }]);
+  // Read already: opening it again makes no call.
+  await frame.locator("#list li[data-id=t03]").click();
+  await row.click();
+  await expect(frame.locator("#thread .thead")).toHaveText(/Contract renewal/);
+  expect((await readCalls(pane)).filter((c) => c.args.threadIds[0] === "t01")).toHaveLength(1);
+  const view = await lastView(pane, "gmail-threads");
+  expect(view.rows.find((r: { id: string }) => r.id === "t01").unread).toBe(false);
+});
+
+test("an agent's gmail.open leaves mail unread unless it passes markRead", async ({
+  mountPane,
+}) => {
+  const pane = await mount(mountPane);
+  const { frame } = pane;
+  await expect(frame.locator("#list li[role=option]")).toHaveCount(15);
+  expect(await pane.act("gmail.open", { messageId: "m01" })).toEqual({ ok: true });
+  await expect(frame.locator("#thread .msg.hl")).toBeVisible();
+  expect(await readCalls(pane)).toEqual([]);
+  await expect(frame.locator("#list li[data-id=t01]")).toHaveClass(/\bunread\b/);
+  expect(await pane.act("gmail.open", { messageId: "m01", markRead: true })).toEqual({ ok: true });
+  await expect(frame.locator("#list li[data-id=t01]")).not.toHaveClass(/\bunread\b/);
+  expect(await readCalls(pane)).toEqual([{ verb: "gmail.markRead", args: { threadIds: ["t01"] } }]);
+});
+
+test("Mark unread puts the thread back to unread in Gmail and the list", async ({ mountPane }) => {
+  const pane = await mount(mountPane);
+  const { frame } = pane;
+  await frame.locator("#list li[data-id=t01]").click();
+  await expect(frame.locator("#list li[data-id=t01]")).not.toHaveClass(/\bunread\b/);
+  await frame.getByRole("button", { name: "Mark unread" }).click();
+  await expect(frame.locator("#list li[data-id=t01]")).toHaveClass(/\bunread\b/);
+  await expect
+    .poll(async () => (await readCalls(pane)).pop())
+    .toEqual({ verb: "gmail.markUnread", args: { threadIds: ["t01"] } });
+});
+
+test("a refused mark-read puts the row back and says so", async ({ mountPane }) => {
+  const pane = await mount(mountPane, FIXTURES, {
+    appCalls: {
+      ...CALLS,
+      "gmail.markRead": [{ results: [{ status: "error", error: "upstream", message: "x" }] }],
+    },
+  } as PaneFixtures);
+  const { frame } = pane;
+  await frame.locator("#list li[data-id=t01]").click();
+  await expect(frame.getByText("Couldn't mark it read in Gmail.")).toBeVisible();
+  await expect(frame.locator("#list li[data-id=t01]")).toHaveClass(/\bunread\b/);
+});
+
+test("the manifest's read-state verbs change only the UNREAD label", async () => {
+  expect(MANIFEST.verbs["gmail.markRead"]).toMatchObject({
+    tool: "batch_modify_gmail_message_labels",
+    args: { threadIds: "list" },
+    map: { thread_ids: "$args.threadIds", remove_label_ids: ["UNREAD"] },
+  });
+  expect(MANIFEST.verbs["gmail.markUnread"].map).toEqual({
+    thread_ids: "$args.threadIds",
+    add_label_ids: ["UNREAD"],
+  });
+  expect(MANIFEST.tiles[0].actions["gmail.open"].args).toEqual({
+    messageId: "text",
+    markRead: "boolean",
+  });
 });

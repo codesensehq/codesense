@@ -53,6 +53,16 @@ use. Unread, starred and important come from Gmail searches (`is:unread`, `is:st
 **Turn it off** by deleting the folder. The files it cached for agents stay in
 `~/.codesense/users/<user>/cache.noindex/gmail/` until you delete them; they are copies.
 
+## Read state
+
+Opening an unread thread marks it read in Gmail, as Gmail does: one call per thread, through the
+`gmail.markRead` verb, which only removes the `UNREAD` label. **Mark unread** in the thread puts
+it back. If Gmail refuses, the row goes back as it was and the thread says so. When an agent
+opens a thread to show you something, it stays unread unless the agent was asked to mark it read.
+These verbs call `batch_modify_gmail_message_labels`, a write tool: the app's verb gate admits it
+for these verbs only, so the hub entry's `read_tools` need not list it, but your `workspace-mcp`
+must run with Gmail write permission (`gmail:full`, or a scope that allows label changes).
+
 ## What agents can do
 
 - **Write mail, in the open:** an agent creates the draft with `app_call gmail.draft`, shows it
