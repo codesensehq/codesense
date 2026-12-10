@@ -194,12 +194,6 @@
     "added": "2026-12-10"
   },
   {
-    "id": "playwright:tests/e2e-mock/tiles/workspaces-list-tree.spec.ts#Recent puts the workspace you just used at the top, after the pointer leaves @p1",
-    "reason": "Recent keeps the previous workspace first after the pointer leaves",
-    "issue": "https://github.com/codesensehq/codesense/issues/1100",
-    "added": "2026-12-10"
-  },
-  {
     "id": "playwright:tests/e2e-mock/tiles/agents-dock-popover-fit.spec.ts#with tiles on > in a short window, Show scrolls and Arrange stays in reach @p0",
     "reason": "with tiles on the dock's Show menu doesn't scroll in a short window",
     "issue": "https://github.com/codesensehq/codesense/issues/1101",
