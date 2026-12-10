@@ -16,8 +16,8 @@ import { leaf, split, type SavedNode } from "./fixtures/tile-host";
 test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
- * Every tile group's header ends – Minimize tile group, the box Maximize tile group (Restore tile
- * group while it fills, the same box icon) and × Close tile group (SV-TW-331). The box expands the group over its workspace's tiles, the
+ * Every tile group's header ends with the box Maximize tile group (Restore tile group while it
+ * fills, the same box icon) and × Close tile group (SV-TW-331); minimize is gone. The box expands the group over its workspace's tiles, the
  * others hidden but mounted, and ⧉, Esc or the chip restores the layout; alone, □ is disabled.
  * The bar's × closes the whole group, not its active tab, and ⌘Z brings it back. ⇧⌘M expands the
  * focused group inside a workspace's own tile tree too.
@@ -76,13 +76,15 @@ const undo = (page: Page) =>
     [STORES.keys, TEAM_KEY] as const,
   );
 
-test("each group's bar ends –, □ and × in that order, with their titles @p0", async ({ page }) => {
+test("each group's bar ends □ and × in that order, with their titles, and no minimize @p0", async ({
+  page,
+}) => {
   test.setTimeout(120_000);
   await openTiles(page, split("row", [leaf(A), leaf(B)]));
   for (const cell of [A, B]) {
     const frame = shownFrame(page, cell);
+    await expect(frame.getByRole("button", { name: "Minimize tile group" })).toHaveCount(0);
     const buttons = [
-      frame.getByRole("button", { name: "Minimize tile group" }),
       frame.getByRole("button", { name: "Maximize tile group" }),
       frame.getByRole("button", { name: "Close tile group" }),
     ];
@@ -92,8 +94,8 @@ test("each group's bar ends –, □ and × in that order, with their titles @p0
       xs.push((await button.boundingBox())!.x);
     }
     expect(xs).toEqual([...xs].sort((a, b) => a - b));
-    await expect(buttons[1]).toHaveAttribute("title", "Maximize tile group");
-    await expect(buttons[2]).toHaveAttribute("title", "Close tile group");
+    await expect(buttons[0]).toHaveAttribute("title", "Maximize tile group");
+    await expect(buttons[1]).toHaveAttribute("title", "Close tile group");
   }
 });
 

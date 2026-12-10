@@ -430,16 +430,8 @@ export function closeTile(layout: TileLayout, cell: string): TileClose | null {
   };
 }
 
-/** Minimizes `cell`'s tile: it leaves the tree as a close does (the tile beside takes its space
- *  and the focus), and the entry it leaves is flagged to wait under `name` in the bottom bar. Its
- *  tabs stay open: the caller closes none of them. Null for a cell not in the tree. */
-export function minimizeTile(layout: TileLayout, cell: string, name: string): TileClose | null {
-  const closed = closeTile(layout, cell);
-  if (!closed || closed.entry.kind !== "tile") return null;
-  return { ...closed, entry: { ...closed.entry, minimized: true, name } };
-}
-
-/** Whether `entry` is a tile parked in the bottom bar. */
+/** Whether `entry` is a minimized tile. Minimize is gone; a file saved before then may still hold
+ *  one, which comes back to its place on load. */
 export function isMinimizedEntry(
   entry: ClosedEntry,
 ): entry is Extract<ClosedEntry, { kind: "tile" }> & { minimized: true } {

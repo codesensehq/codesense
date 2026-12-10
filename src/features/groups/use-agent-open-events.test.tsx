@@ -166,6 +166,29 @@ describe("an agent's tile_open events", () => {
     expect(hoisted.show).toHaveBeenCalledWith("acme:ops", KEY);
   });
 
+  it("a joined open the engine let move the view shows its tab, still without focus", async () => {
+    render(<Host />);
+    await vi.waitFor(() => expect(hoisted.handlers.size).toBe(2));
+    useTileCellTabs
+      .getState()
+      .update("acme:ops", (cells) =>
+        new Map(cells).set("ws:alpha", { keys: ["ws:alpha"], active: "ws:alpha" }),
+      );
+    hoisted.handlers.get("tiles:agent-opened")!({
+      payload: {
+        ...opened,
+        landing: "agentTile",
+        join: true,
+        cell: "ws:alpha",
+        teamKey: "acme:ops",
+        activate: true,
+      },
+    });
+    const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, "acme:ops");
+    expect(cells.get("ws:alpha")).toEqual({ keys: ["ws:alpha", KEY], active: KEY });
+    expect(hoisted.show).not.toHaveBeenCalled();
+  });
+
   it("a joined open with no cell goes to the focused tile, without focus", async () => {
     render(<Host />);
     await vi.waitFor(() => expect(hoisted.handlers.size).toBe(2));

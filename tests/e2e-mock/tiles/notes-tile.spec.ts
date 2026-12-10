@@ -105,12 +105,13 @@ test.describe("the right-edge Notes button, with the right area a slot", () => {
     await expect.poll(() => activeTeamKey(page)).toBe(TEAM_KEY);
     const column = page.getByTestId("right-slot-column");
     const button = page.getByRole("button", { name: "Notes, open in right area" });
-    // No bar: the right edge is the Notes button alone.
+    // No bar. Folded, the right area draws no rail; its edge opens it, with the Notes button.
     await expect(page.locator("[data-right-bar], [data-right-bar-toggle]")).toHaveCount(0);
+    await expect(button).toHaveCount(0);
+    await page.getByRole("button", { name: /^Expand right area/ }).click();
     await expect(button).toHaveAttribute("data-notes-state", "closed");
 
     // Show a workspace in the right area, then the button opens Notes there.
-    await page.getByRole("button", { name: /^Expand right area/ }).click();
     await column.getByRole("button", { name: /^Right pane: / }).click();
     await page
       .getByRole("listbox")

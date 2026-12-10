@@ -493,7 +493,7 @@ describe("naming a tile group", () => {
     seed();
     renameTileGroup(TEAM, PLAN, "Plans");
     const row = tileGroupsOf(TEAM)?.find((g) => g.tileId === PLAN);
-    expect(row).toEqual({ tileId: PLAN, name: "Plans", nameIsDefault: false, minimized: false });
+    expect(row).toEqual({ tileId: PLAN, name: "Plans", nameIsDefault: false });
     expect(tileGroupsOf(TEAM)?.find((g) => g.tileId === BOARD)?.nameIsDefault).toBe(true);
     expect(findTileGroup(TEAM, { name: "Plans" })).toMatchObject({ ok: true });
     expect(findTileGroup(TEAM, { name: "nope" })).toMatchObject({ ok: false });
@@ -522,10 +522,6 @@ describe("the MCP tile group requests", () => {
     expect(() => handleTileGroupRequest("tile.rename", { tileId: "nope", name: "x" })).toThrow(
       /no group with tileId nope/,
     );
-    expect(() => handleTileGroupRequest("tile.minimize", { name: "nope" })).toThrow(
-      /no group named nope/,
-    );
-    expect(() => handleTileGroupRequest("tile.restore", {})).toThrow(/tileId or a name/);
     handleTileGroupRequest("tile.rename", { tileId: PLAN, name: "Plans" });
     expect(() => handleTileGroupRequest("tile.rename", { tileId: BOARD, name: "Plans" })).toThrow(
       /already named/,

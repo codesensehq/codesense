@@ -181,7 +181,7 @@ function OpenAsTabRows({
     <div role="group" aria-label="Open as a tab" className="flex flex-col gap-0.5">
       {rows.map((row) => (
         <button
-          key={row.label}
+          key={row.id ?? row.label}
           ref={row.pick === "agents" ? agentsRef : undefined}
           type="button"
           data-new-tab-row={row.label}
@@ -191,6 +191,7 @@ function OpenAsTabRows({
           className={ROW}
           onClick={(e) => pick(row, e.altKey)}
         >
+          {row.icon && <img src={row.icon} alt="" aria-hidden className="size-3.5 flex-shrink-0" />}
           <span className="flex min-w-0 flex-1 flex-col">
             <span>{row.label}</span>
             {row.sub && <span className="text-[11px] text-muted-foreground">{row.sub}</span>}

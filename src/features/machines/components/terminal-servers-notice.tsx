@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { CircleArrowUp, X } from "lucide-react";
+import { CircleAlert, CircleArrowUp, X } from "lucide-react";
+import { useMemo } from "react";
 
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { CHROME_ICON, CHROME_ICON_BUTTON } from "@/shared/components/chrome-control";
@@ -81,5 +82,50 @@ export function TerminalServersTitleBarNotice({ teamKey }: { teamKey: string }) 
       </TooltipTrigger>
       <TooltipContent side="bottom">{label}</TooltipContent>
     </Tooltip>
+  );
+}
+
+/** A machine state that means its terminal server is actually broken: the connection failed, it
+ *  can't be reached, its sign-in or host key is wrong, or the server isn't installed. An older
+ *  build that still works is not broken; the Machines page offers its update. */
+const BROKEN_STATES: ReadonlySet<MachineSummary["status"]["state"]> = new Set([
+  "connectionFailed",
+  "unreachable",
+  "authFailed",
+  "hostKeyChanged",
+  "notInstalled",
+]);
+
+export function brokenTerminalServers(
+  machines: readonly MachineSummary[] | null,
+): MachineSummary[] {
+  return (machines ?? []).filter((m) => BROKEN_STATES.has(m.status.state));
+}
+
+export function brokenLabel(count: number): string {
+  return count === 1
+    ? "1 terminal server isn't working"
+    : `${count} terminal servers aren't working`;
+}
+
+/** The nav foot's notice: shown only while a terminal server is broken, and a click opens
+ *  Machines. Nothing is drawn otherwise. */
+export function TerminalServersBrokenNotice({ teamKey }: { teamKey: string }) {
+  const machines = useTeamMachines(teamKey);
+  const broken = useMemo(() => brokenTerminalServers(machines), [machines]);
+  if (broken.length === 0) return null;
+  const label = brokenLabel(broken.length);
+  return (
+    <button
+      type="button"
+      data-testid="nav-terminal-servers-broken"
+      aria-label={`${label}: open Machines`}
+      title={label}
+      onClick={() => openMachinesPanel(null)}
+      className={cn(CHROME_ICON_BUTTON, "w-auto min-w-7 gap-1 px-1.5", TONE_CLASS.warn)}
+    >
+      <CircleAlert {...CHROME_ICON} aria-hidden="true" />
+      <span className="truncate text-xs font-medium">{label}</span>
+    </button>
   );
 }

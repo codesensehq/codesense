@@ -17,7 +17,7 @@ export const LIVE_ACTIONS: readonly LiveAction[] = [
   { action: "Open story", menuItem: "Open story" },
   { action: "Launch under", menuItem: "Launch agent under Ann…" },
   { action: "Stop", menuItem: "Stop…" },
-  { action: "Show in Agent management", menuItem: "Show in Agent management" },
+  { action: "Show in Agents", menuItem: "Show in Agents" },
   { action: "Hide tab", dropped: "Live goes to tabs; it never hides one" },
   { action: "Pin", dropped: "Live has no Pinned group" },
 ];

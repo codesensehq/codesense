@@ -90,7 +90,7 @@ test("an agent that is a workspace's active tab in main flips Chat and CLI with 
   await expect.poll(() => mainSlotOn(page), { timeout: 30_000 }).toBe(true);
   // The team's layout lands a moment after boot, and a workspace activated on it opens beside the
   // tiles already there, which leaves it too narrow to show its later tabs. Wait for the layout,
-  // then minimize the group beside the workspace, so it has main to itself.
+  // then expand the workspace's own group, so it has main to itself.
   await expect
     .poll(() =>
       page.evaluate(
@@ -104,12 +104,11 @@ test("an agent that is a workspace's active tab in main flips Chat and CLI with 
       window.__stores!.useViewerStore.getState().activateTrayWorkspace(teamKey, id),
     [TEAM_KEY, HAND_WS] as const,
   );
-  // – is the group header's, in the frame that draws the zsh tab's bar (SV-TW-331).
+  // The box is the group header's: the workspace's own, whose bar folds the agent's tab (SV-TW-331).
   await page
-    .locator("[data-tile-frame]")
-    .filter({ has: page.getByRole("tab", { name: "zsh" }) })
-    .last()
-    .getByRole("button", { name: "Minimize tile group" })
+    .locator(`[data-tile-frame="${HAND_WS}"]`)
+    .getByTestId("workspace-header")
+    .getByRole("button", { name: "Maximize tile group" })
     .click();
   await page.getByRole("tab", { name: /^remote codese/ }).click();
   // The tab bar's flip: data-view is the view the tab shows.

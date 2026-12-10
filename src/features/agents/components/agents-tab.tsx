@@ -21,6 +21,7 @@ import { useAgentsStore, watchAgentList, type AgentsTabView } from "../stores/ag
 import { switchView } from "./agents-tab-nav";
 import { ScheduleView } from "./schedule-view";
 import { AgentDetailPane } from "./agent-detail";
+import { AgentListColumn } from "./agent-list-column";
 import { isConsoleLayout } from "@/features/viewer/lib/terminal-column";
 
 /** What a delete confirm says: a teammate's personal routine using the agent can't be seen
@@ -30,8 +31,8 @@ export const DELETE_WARNING =
 
 /**
  * The Agents tab (`virtual://agents`): your agents and your teams', each in a sentence,
- * with which of your accounts runs it, what uses it and what is running it. It shows only the
- * selected agent's definition; the list of agents is the left nav's Agents section.
+ * with which of your accounts runs it, what uses it and what is running it. Its Agents view lists
+ * the agents (find, New agent, launch, delete) beside the selected one's definition.
  */
 export function AgentsTab({
   teamContentPath,
@@ -158,6 +159,9 @@ export function AgentsTab({
         </div>
       ) : (
         <div id="agents-panel-agents" role="tabpanel" className="flex min-h-0 flex-1">
+          <div className="flex min-h-0 w-72 shrink-0 flex-col border-r border-border pt-2">
+            <AgentListColumn />
+          </div>
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
             <AgentDetailPane contentRoot={teamContentPath} />
           </div>

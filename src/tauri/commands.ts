@@ -3417,6 +3417,18 @@ export interface ResolvedAppTile {
 /** Resolves an app tile key (`app:private:<org>/<app>/<tile>` or `app:team:…`) to its page. */
 export const resolveAppTile = (key: string) => invoke<ResolvedAppTile>("resolve_app_tile", { key });
 
+/** One installed app's tile, as the + menus list it: its tile key, its tab name from the app's
+ *  manifest, and the package's icon as a data URI when it has one. */
+export interface InstalledAppTile {
+  key: string;
+  title: string;
+  icon: string | null;
+}
+
+/** Every installed app's tiles in `org`'s Private content and `team`'s, read fresh each call. */
+export const listAppTiles = (org: string, team: string | null) =>
+  invoke<InstalledAppTile[]>("list_app_tiles", { org, team });
+
 /** One raster image's bytes (base64) for a team edit's rendered diff, under the same
  *  roots `readFile` reads. `null` with `tooLarge` past the size cap; a missing file
  *  rejects with "not found". */
