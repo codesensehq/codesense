@@ -13,14 +13,14 @@ use std::collections::BTreeSet;
 /// The handles of the `members` (`(handle, name)`) that `text` @mentions.
 #[cfg(test)]
 pub(crate) fn mentioned<'a>(text: &str, members: &'a [(String, String)]) -> BTreeSet<&'a str> {
-    resolve(text, &[], members).sessions
+    resolve(text, &[], members).handles
 }
 
 /// What a post @mentions: roles, by their id, and sessions, by their handle.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Mentions<'a> {
     pub roles: BTreeSet<&'a str>,
-    pub sessions: BTreeSet<&'a str>,
+    pub handles: BTreeSet<&'a str>,
 }
 
 #[derive(Clone, Copy)]
@@ -83,7 +83,7 @@ pub(crate) fn resolve<'a>(
                             }
                             // A name a role answers to is the role's, not the session's.
                             Target::Session(handle) if !any_role => {
-                                found.sessions.insert(handle);
+                                found.handles.insert(handle);
                             }
                             Target::Session(_) => {}
                         }
@@ -259,7 +259,7 @@ mod tests {
             let m = resolve(text, &roles, &members);
             (
                 m.roles.into_iter().map(str::to_string).collect(),
-                m.sessions.into_iter().map(str::to_string).collect(),
+                m.handles.into_iter().map(str::to_string).collect(),
             )
         }
 

@@ -203,6 +203,22 @@ fn open_frame_admits_registered_verbs_except_inbox_media_and_team_safe_denies_te
             ));
             continue;
         }
+        // The `mcp.*` verbs ask for the grant of the server they name, which an open frame does not
+        // hold by default; with no server they ask for one no frame holds
+        // (`the_mcp_verbs_need_the_grant_of_the_server_they_name`).
+        if matches!(verb.name.as_str(), "mcp.tools" | "mcp.call") {
+            assert!(matches!(
+                Dispatcher::default().dispatch_frame(
+                    &record,
+                    &verb.name,
+                    json!({}),
+                    &Policy::default(),
+                    0
+                ),
+                Decision::Deny { .. }
+            ));
+            continue;
+        }
         // A topic verb needs a string topic; sessions asks only for sessions:read.
         let args = if matches!(
             verb.name.as_str(),

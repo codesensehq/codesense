@@ -157,7 +157,7 @@ pub(crate) fn notify_workspace_members_with_roles(
         return;
     }
     let members = launch.chat_members(workspace);
-    let named = (from != HUMAN).then(|| super::mention::resolve(text, roles, &members).sessions);
+    let named = (from != HUMAN).then(|| super::mention::resolve(text, roles, &members).handles);
     for (handle, _) in &members {
         let woken = named.as_ref().is_none_or(|named| named.contains(&handle[..]));
         if handle != from && woken {
