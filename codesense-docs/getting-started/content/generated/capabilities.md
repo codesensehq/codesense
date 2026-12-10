@@ -1,6 +1,6 @@
 # Capabilities
 
-30 grantable capabilities. Under team-safe, declarations are intersected with the slot and scope ceilings. The default open policy grants full reach. Registry grants are defaults. Conditional grants override them when the topic, caller scope or bound collection scope matches; all admitted verbs below include those conditional paths. Frame ceilings can further restrict reach.
+31 grantable capabilities. Under team-safe, declarations are intersected with the slot and scope ceilings. The default open policy grants full reach. Registry grants are defaults. Conditional grants override them when the topic, caller scope or bound collection scope matches; all admitted verbs below include those conditional paths. Frame ceilings can further restrict reach.
 
 | Capability | Team-safe team | Team-safe message | Admitted verbs | Conditional admission |
 | --- | --- | --- | --- | --- |
@@ -33,14 +33,15 @@
 | terminal:view | true | true | none in page registry |  |
 | terminal:control | false | false | none in page registry |  |
 | commands:run | true | true | commands.list, commands.run |  |
+| apps:tile | true | false | app.call, app.cancel, app.read, app.setSettings, app.settings, app.view |  |
 | admin | false | false | none in page registry |  |
 
 ## Slot ceilings
 
 | Slot | Capabilities |
 | --- | --- |
-| right-pane | sessions:read, sessions:send, sessions:stop, launch, inbox:read:own, inbox:read:team, inbox:read:all-teams, inbox:write, records:read:own, records:write:own, records:read:team, records:write:team, context:read, context:write, files:read, files:write, routines:read, routines:run, routines:manage, repo:read, repo:write, machines:read, machines:manage, accounts:manage, dashboards:install:private, dashboards:publish:team, terminal:view, terminal:control, commands:run, admin |
-| dock | sessions:read, sessions:send, sessions:stop, launch, inbox:read:own, inbox:read:team, inbox:write, records:read:team, records:write:team, context:read, context:write, files:read, files:write, routines:read, routines:run, routines:manage, repo:read, repo:write, machines:read, dashboards:publish:team, terminal:view, commands:run |
-| file-nav | sessions:read, sessions:send, sessions:stop, launch, inbox:read:own, inbox:read:team, inbox:read:all-teams, inbox:write, records:read:own, records:write:own, records:read:team, records:write:team, context:read, context:write, files:read, files:write, routines:read, routines:run, routines:manage, repo:read, repo:write, machines:read, machines:manage, accounts:manage, dashboards:install:private, dashboards:publish:team, terminal:view, terminal:control, commands:run, admin |
+| right-pane | sessions:read, sessions:send, sessions:stop, launch, inbox:read:own, inbox:read:team, inbox:read:all-teams, inbox:write, records:read:own, records:write:own, records:read:team, records:write:team, context:read, context:write, files:read, files:write, routines:read, routines:run, routines:manage, repo:read, repo:write, machines:read, machines:manage, accounts:manage, dashboards:install:private, dashboards:publish:team, terminal:view, terminal:control, commands:run, apps:tile, admin |
+| dock | sessions:read, sessions:send, sessions:stop, launch, inbox:read:own, inbox:read:team, inbox:write, records:read:team, records:write:team, context:read, context:write, files:read, files:write, routines:read, routines:run, routines:manage, repo:read, repo:write, machines:read, dashboards:publish:team, terminal:view, commands:run, apps:tile |
+| file-nav | sessions:read, sessions:send, sessions:stop, launch, inbox:read:own, inbox:read:team, inbox:read:all-teams, inbox:write, records:read:own, records:write:own, records:read:team, records:write:team, context:read, context:write, files:read, files:write, routines:read, routines:run, routines:manage, repo:read, repo:write, machines:read, machines:manage, accounts:manage, dashboards:install:private, dashboards:publish:team, terminal:view, terminal:control, commands:run, apps:tile, admin |
 
 Private-record capabilities records:read:own, records:write:own are excluded from slots centre, dock, message and scopes team, message under team-safe. Reads and subscriptions also resolve own/team reach from the bound collection.

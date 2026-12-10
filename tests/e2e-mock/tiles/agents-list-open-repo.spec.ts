@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { expect, test, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import { expect, test, type Page } from "../../support/quarantine-playwright";
 
 /**
  * With tiles on, the saved-agent list shows Mine and the open context repo's agents, and names no
@@ -13,6 +14,10 @@ import { expect, test, type Page } from "@playwright/test";
 const WIDGETS = ["acme/backend/triage", "acme/backend/scribe"];
 const AUDITOR = "other/repo/ops/auditor";
 const FOREMAN = "codesense/docs/getting-started/foreman-claude";
+/** The Foreman's workspace. */
+const FOREMAN_WS: string = JSON.parse(
+  readFileSync(new URL("../../../src/shared/lib/foreman-workspace.json", import.meta.url), "utf8"),
+).id;
 
 async function boot(page: Page, tiles: "on" | "off") {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -31,6 +36,10 @@ async function openAgentsPage(page: Page) {
   await page.getByTestId("identity-menu-agents").click();
   await expect(page.getByTestId("agents-tab")).toBeVisible();
   await page.evaluate(() => window.__stores!.useViewerStore.setState({ terminalVisible: false }));
+  // The Agents list is the nav's Agents view, on its Agent management tab; the nav opens on
+  // Workspaces, and its Agents view on Live agents.
+  await page.getByRole("radio", { name: /^Agents/ }).click();
+  await page.getByRole("tab", { name: "Agent management" }).click();
   await expect(page.getByTestId("agent-row").first()).toBeVisible();
 }
 
@@ -85,12 +94,11 @@ test("the list follows the open repo, with the Foreman in its own repo and no te
   expect(widgetsKeys).not.toContain(AUDITOR);
   await expect(page.getByTestId("agent-team-group")).toHaveCount(0);
 
-  // A shared agent reads "Shared", with no team or org.
-  await page
-    .getByTestId("agents-tab")
-    .locator(`[data-testid="agent-row"][data-agent-key="${WIDGETS[0]}"]`)
-    .click();
-  const header = page.getByTestId("agents-tab").locator("h2", { hasText: "Triage" });
+  // A shared agent, picked in the nav's list, reads "Shared" on the Agents page, with no team or
+  // org.
+  await page.locator(`[data-testid="agent-row"][data-agent-key="${WIDGETS[0]}"]:visible`).click();
+  // The header row: the agent's name, then its scope beside it.
+  const header = page.getByTestId("agents-tab").locator("h2", { hasText: "Triage" }).locator("..");
   await expect(header).toContainText("Shared");
   await expect(header).not.toContainText("backend");
   await expect(header).not.toContainText("acme");
@@ -98,7 +106,15 @@ test("the list follows the open repo, with the Foreman in its own repo and no te
   // The Foreman is not listed here, and its workspace still opens.
   await page.getByTestId("identity-menu-trigger").click();
   await page.getByTestId("identity-menu-foreman").click();
-  await expect(page.getByText("Workspace: Foreman")).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const { activeOrgSlug, activeTeamName } = window.__stores!.useOrgStore.getState();
+        const teamKey = `${activeOrgSlug}:${activeTeamName}`;
+        return window.__stores!.useViewerStore.getState().activeWorkspace?.[teamKey] ?? null;
+      }),
+    )
+    .toBe(FOREMAN_WS);
 });
 
 test("the launch menu lists the open repo's agents, flat, and a requested key still launches @p0", async ({

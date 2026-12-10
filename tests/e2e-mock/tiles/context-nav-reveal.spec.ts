@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "@playwright/test";
 
-import { activeTeamKey, mainSlotOn, skipForemanLanding } from "./fixtures/app-layout";
+import { activeTeamKey, mainSlotOn, navOnContext, skipForemanLanding } from "./fixtures/app-layout";
 import {
   CONTENT_ROOT,
   TEAM_KEY,
@@ -13,7 +13,10 @@ import {
 } from "./fixtures/file-tiles";
 import { leaf, split } from "./fixtures/tile-host";
 
-test.beforeEach(({ page }) => skipForemanLanding(page));
+test.beforeEach(async ({ page }) => {
+  await skipForemanLanding(page);
+  await navOnContext(page);
+});
 
 /**
  * The Context nav follows the person's focus. Focusing a file's tile selects its row and scrolls

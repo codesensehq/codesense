@@ -694,7 +694,7 @@
     }
   },
   "sources": {
-    "src-tauri/src/panes/mod.rs": "e1ef4c9a97a3f1ef84ba972b02b3612b04287c85609271f39bf9bc0f21f4e36b",
+    "src-tauri/src/panes/mod.rs": "5ca875344723a6e6de261ae498dcbfe8599757faa4630320d7ce6df48e234bbc",
     "src-tauri/src/panes/manifest.rs": "08c8869011a375d14d866f056d2d4d5ee2c729d5b08ba8c78123021717ef6f36"
   }
 }

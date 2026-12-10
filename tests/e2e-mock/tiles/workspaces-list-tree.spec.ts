@@ -4,8 +4,8 @@ import { expect, test, type Page } from "./fixtures/terminal-renderer";
 import { activeTeamKey, mainSlotOn, skipForemanLanding } from "./fixtures/app-layout";
 
 /**
- * The left nav's Workspaces list with tiles and the main workspace slot on: Recent puts a
- * workspace you just used at the top once the pointer leaves the list; a workspace expands to its
+ * The left nav's Workspaces list with tiles and the main workspace slot on: the open workspaces
+ * come first in their ⌘1…9 order, which using one doesn't change; a workspace expands to its
  * tile groups and their tiles; the search finds a tile inside a collapsed workspace.
  */
 
@@ -48,7 +48,7 @@ const rowIds = (page: Page) =>
     .locator("[data-workspace-row]")
     .evaluateAll((els) => els.map((el) => el.getAttribute("data-workspace-row")));
 
-test("Recent puts the workspace you just used at the top, after the pointer leaves @p1", async ({
+test("the list keeps the open workspaces in their ⌘1…9 order when one is used @p1", async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -59,10 +59,14 @@ test("Recent puts the workspace you just used at the top, after the pointer leav
   expect(last).not.toBe("none");
   const row = list.locator(`[data-workspace-row='${last}']`);
   await row.locator("button[aria-current], button:not([aria-label])").first().click();
-  // The pointer is still over the list, so the rows hold their place.
-  expect((await rowIds(page)).at(-1)).toBe(last);
+  // Using a workspace lands on it and moves no row, with the pointer over the list or gone.
+  await expect(
+    list.locator(`[data-workspace-row='${last}'] [data-tree-nav]`).first(),
+  ).toHaveAttribute("aria-current", "page");
+  expect(await rowIds(page)).toEqual(before);
   await page.mouse.move(900, 400);
-  await expect.poll(async () => (await rowIds(page))[0]).toBe(last);
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  expect(await rowIds(page)).toEqual(before);
 });
 
 test("a workspace expands to its tile groups and tiles, and the search finds a tile @p1", async ({
