@@ -27855,7 +27855,7 @@
     "src-tauri/src/verbs/registry.rs": "4dbfa542c13cc56f2d503ebcf74223e69b896cc15fe520e9284e1430a848f827",
     "src-tauri/src/records/binding.rs": "35ae79f6dcba7a9f58835f2ee553a54a1eeb774e6716dfcc184adf459a14788f",
     "src-tauri/src/records/schema.rs": "231373530f57ada8b1872a8778c0c9ce07ef0bda387d956e86da72213eae545b",
-    "src-tauri/src/http/routes/viewer.rs": "0cec88232bb66a44c118d9bf87aae63b1ce71582b8c5522c1c9bba7ae3bd5481",
+    "src-tauri/src/http/routes/viewer.rs": "bc0fbd55ad71804a86a77f88cb373ec82f9a0d753bc391464f4f4d986c2f2940",
     "src-tauri/src/context_query/model.rs": "4e81c3eaa7ed4ea0dc93fe5017c7defe77655b124f0d5bc447557b646f42d345"
   }
 }

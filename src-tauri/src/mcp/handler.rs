@@ -20304,6 +20304,8 @@ pub(crate) mod tests {
         "tile_list",
         "tile_settings",
         "tile_act",
+        "presence_pause",
+        "presence_resume",
         "tile_read",
         "app_call",
         "tile_rename",

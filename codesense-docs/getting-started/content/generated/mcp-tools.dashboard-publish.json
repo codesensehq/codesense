@@ -6599,6 +6599,42 @@
       "name": "prepare_remote_workspace"
     },
     {
+      "description": "Pause one agent's work in tiles, by its `session` id: its next `tile_act` waits until presence_resume, and an action of it in flight stops at its next character or step and answers `{status:\"paused\"}`, keeping what it typed. Other agents keep going. The person pauses an agent by asking it something in its bubble. Gated by the Interactive tier. Returns `{status:\"ok\", result:{session, paused:true, changed}}` (`changed` false when it was paused already) or `{status:\"validation\", message}`.\nDocs: arc-j-mcp/make-an-app.md",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "session": {
+            "description": "The agent's session id.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session"
+        ],
+        "type": "object"
+      },
+      "name": "presence_pause"
+    },
+    {
+      "description": "Resume an agent paused with presence_pause, by its `session` id: the `tile_act` it holds goes ahead. Gated by the Interactive tier. Returns `{status:\"ok\", result:{session, paused:false, changed}}` (`changed` false when it was not paused) or `{status:\"validation\", message}`.\nDocs: arc-j-mcp/make-an-app.md",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "session": {
+            "description": "The agent's session id.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session"
+        ],
+        "type": "object"
+      },
+      "name": "presence_resume"
+    },
+    {
       "description": "Preview a publish read-only: exactly what reverse_sync_worktree would write to team content, with the same inputs (target, optional paths, sets, to). On a machine it is one manifest call. Returns entries [{path, action: add|update|remove, targetLayer, targetPath, bytes}], conflicts (never written: the team changed since the copy, or a new file's team path is taken), skipped (tracked by the repo, excluded, symlinks, over 4 MiB), unchanged, and withheldRemovals (team files a publish would only remove with includeDeletes:true; pass includeDeletes:true here to preview them as removals). Writes nothing. Compatibility: kind:selected with items:[{op:update,path,ref}], and the scope-less {codeRepoPath, sessionId} form. All forms are one flat object: `kind` picks the selected form, a scope-less field the scope-less form, anything else the target form. Optional context:{kind:\"team\"} (default, your clone), {kind:\"worktree\",id} (a registered context checkout in the same org), or {kind:\"launcher\"} (the launching session’s captured launcherContext). A context choice never moves git refs. Worktrees are listed by list_worktrees {kind:\"context\"}.\nDocs: arc-k-sync/index.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -13727,7 +13763,7 @@
       "name": "tile_close"
     },
     {
-      "description": "List the tile groups of the focused window's tiles, or with `workspace` (a name or id from workspace_list) of that workspace's own tiles: `{status:\"ok\", result:{workspace?, groups:[{tileId, name, nameIsDefault, minimized, tabs:[{key, title, active?}]}]}}`, open groups in tree order, then minimized ones. `name` is what the person sees on the group (a memorable default until renamed); `tabs` are its tabs in order (`key` names a tab for tile_move and tile_close, `title` is what the tab bar shows, `active` marks the shown one). Not gated. Needs the tiles flag.\nDocs: arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
+      "description": "List the tile groups of the focused window's tiles, or with `workspace` (a name or id from workspace_list) of that workspace's own tiles: `{status:\"ok\", result:{workspace?, groups:[{tileId, name, nameIsDefault, minimized, rect?, tabs:[{key, title, active?}]}]}}`, open groups in tree order, then minimized ones. `rect` is an open group's place as `{x, y, w, h}` in percent of the tiles' area (0,0 the top left): groups with the same `x` and `w` share a column. `name` is what the person sees on the group (a memorable default until renamed); `tabs` are its tabs in order (`key` names a tab for tile_move and tile_close, `title` is what the tab bar shows, `active` marks the shown one). Not gated. Needs the tiles flag.\nDocs: arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -13781,7 +13817,7 @@
       "name": "tile_minimize"
     },
     {
-      "description": "Move a tab, or a whole tile group, to another group, or split it out into a group of its own on a side; one call, one undo step for the person, and it never moves keyboard focus. Name the `tab` (its key or exact title from tile_list) and its `group` (a `tileId` or exact name), or omit `tab` to move the whole `group`. `to:{group, side}`: `group` is the group to move into or beside, `side` is `center` (join it as a tab, the default) or `left`, `right`, `top`, `bottom` (a new group on that side of it): \"left of the agent group\" is `to:{group:\"<the agent group>\", side:\"left\"}`. A tab with no `to.group` goes beside its own group on `to.side`, which splits it out. To reorder a tab in its group give `to:{before|after:<tab>}` or `to:{index:n}`. `workspace` (a name or id from workspace_list) acts on the groups of that workspace's own tiles; the focused tiles when omitted. `to.workspace` (a name or id, or `foreground` for the team's own tiles) moves ONE tab to another workspace of the same team: into `to.group` (with `to.side` for a new group beside it) while that workspace shows its own tiles, else as a tab of its workspace tile; a whole group does not move across workspaces, and the move is not one undo step, so the reply carries `undoable:false` and the tile_move call that moves it back. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tab?, tileId, group, side}}` (a reorder returns `{tab, tileId, group, index, tabs}`) or `{status:\"validation\", message}` (an unknown or ambiguous group or tab, a move the tiles refuse or that changes nothing). Read the groups with tile_list.\nDocs: arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
+      "description": "Move a tab, or a whole tile group, to another group, or split it out into a group of its own on a side; one call, one undo step for the person, and it never moves keyboard focus. Name the `tab` (its key or exact title from tile_list) and its `group` (a `tileId` or exact name), or omit `tab` to move the whole `group`. `to:{group, side}`: `group` is the group to move into or beside, `side` is `center` (join it as a tab, the default) or `left`, `right`, `top`, `bottom` (a new group on that side of it): \"left of the agent group\" is `to:{group:\"<the agent group>\", side:\"left\"}`. A tab with no `to.group` goes beside its own group on `to.side`, which splits it out. To reorder a tab in its group give `to:{before|after:<tab>}` or `to:{index:n}`. `to:{direction}` (`left`, `right`, `up` or `down`, with the `group` and nothing else in `to`) moves the whole group one step that way, as the person's ⌃⌥⌘+arrow does: in a layout of columns, up and down trade places with the group beside it in its column, and left and right join the next column, or at the window's edge split it off into a new column there (a layout of rows mirrors this); a group with nowhere to go that way returns `{moved:false, reason:\"edge\"}`. `workspace` (a name or id from workspace_list) acts on the groups of that workspace's own tiles; the focused tiles when omitted. `to.workspace` (a name or id, or `foreground` for the team's own tiles) moves ONE tab to another workspace of the same team: into `to.group` (with `to.side` for a new group beside it) while that workspace shows its own tiles, else as a tab of its workspace tile; a whole group does not move across workspaces, and the move is not one undo step, so the reply carries `undoable:false` and the tile_move call that moves it back. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tab?, tileId, group, side}}` (a reorder returns `{tab, tileId, group, index, tabs}`) or `{status:\"validation\", message}` (an unknown or ambiguous group or tab, a move the tiles refuse or that changes nothing). Read the groups with tile_list.\nDocs: arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -13813,6 +13849,13 @@
               },
               "before": {
                 "description": "Reorder: put the tab just before this tab of its own group (a key or exact title).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "direction": {
+                "description": "Move the whole `group` one step `left`, `right`, `up` or `down`, as the person's\n⌃⌥⌘+arrow does. In a layout of columns, up and down trade places with the group beside it\nin its column; left and right join the next column, or at the window's edge split it off\ninto a new column there (a layout of rows mirrors this). Read the groups' `rect`s from\ntile_list to see the layout. A group only; not with `group`, `side`, `workspace`,\n`before`, `after` or `index`.",
                 "type": [
                   "string",
                   "null"
