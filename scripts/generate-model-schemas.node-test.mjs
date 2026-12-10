@@ -369,10 +369,15 @@ test("the browser rows retain all root fields and nested custom wire shapes", ()
   ])
     assert.ok(names("routine-yml").includes(field), field);
   assert.deepEqual(Object.keys(models["role-yaml"].schema.properties).sort(), [
+    "createdAt",
     "defaultHandler",
     "icon",
     "id",
     "name",
+    "note",
+    "persona",
+    "scope",
+    "takers",
   ]);
 });
 
