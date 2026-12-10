@@ -146,24 +146,6 @@
     "added": "2026-12-09"
   },
   {
-    "id": "playwright:tests/e2e-mock/tiles/foreman-workspace.spec.ts#a start lands on the Foreman workspace, focused and shown in the foreground @p0",
-    "reason": "a start leaves the terminal section hidden",
-    "issue": "https://github.com/codesensehq/codesense/issues/1096",
-    "added": "2026-12-10"
-  },
-  {
-    "id": "playwright:tests/e2e-mock/tiles/foreman-workspace.spec.ts#a Foreman that can't start says why on its setup line, with Retry and the setup guide @p0",
-    "reason": "the can't-start reason never shows on the Foreman's setup line",
-    "issue": "https://github.com/codesensehq/codesense/issues/1096",
-    "added": "2026-12-10"
-  },
-  {
-    "id": "playwright:tests/e2e-mock/tiles/foreman-workspace.spec.ts#its Foreman comes back when its tab has closed and the Foreman is opened again @p0",
-    "reason": "the Foreman's tab isn't found in its workspace's tile",
-    "issue": "https://github.com/codesensehq/codesense/issues/1096",
-    "added": "2026-12-10"
-  },
-  {
     "id": "playwright:tests/e2e-mock/tiles/bottom-slot.spec.ts#an agent opens into the slot with its Chat | CLI switch @p1",
     "reason": "an agent opened into the bottom slot shows no Chat | CLI switch",
     "issue": "https://github.com/codesensehq/codesense/issues/1097",
