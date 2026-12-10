@@ -73,7 +73,6 @@ import {
   closeTile,
   isMinimizedEntry,
   leafRects,
-  minimizeTile,
   moveGroupToward,
   moveTabToward,
   pickTab,
@@ -446,10 +445,7 @@ export function undoTileLayout(
   }
   const back = restoreLayout(to, scope.layout);
   const cause: LayoutCause = { gesture: redo ? "layout.redo" : "layout.undo" };
-  commit(scope, back, cause, undefined, {
-    record: false,
-    closes: minimizedSyncOps(scope, now, to),
-  });
+  commit(scope, back, cause, undefined, { record: false });
   reopenFoldedTabs(scope.teamKey, scope.layout, back);
   layoutRestored?.(scope.teamKey, tabKeysOf(scope.layout), tabKeysOf(back));
   // A step that moved the active workspace (a workspace tile's close) moves it back.
@@ -642,7 +638,7 @@ function workspaceTileClose(
 export function closeWorkspaceTile(
   scopeId: TileScopeId,
   leaf: string,
-  { focus = false, minimize = false }: { focus?: boolean; minimize?: boolean } = {},
+  { focus = false }: { focus?: boolean } = {},
 ): boolean {
   const plan = workspaceTileClose(scopeId, leaf);
   if (!plan) return false;
@@ -651,17 +647,10 @@ export function closeWorkspaceTile(
   if (wasActive) store.switchWorkspace(teamKey, next!);
   // The switch may have pinned the drawn tree: the close applies to the tiles as they are now.
   const now = scopeOf(scopeId, { workspacesOnly: true });
-  // Minimized, the leaf waits as a chip under its workspace's name, its tabs kept.
-  const closed =
-    now &&
-    (minimize ? minimizeTile(now.layout, leaf, nameOf(now, leaf)) : closeTile(now.layout, leaf));
+  const closed = now && closeTile(now.layout, leaf);
   if (!now || !closed) {
     if (wasActive) store.switchWorkspace(teamKey, leaf);
     return false;
-  }
-  if (minimize) {
-    const entry = closed.entry as MinimizedGroup;
-    everMinimized.set(now.id, [...(everMinimized.get(now.id) ?? []), entry].slice(-EVER_KEPT));
   }
   commit(
     now,
@@ -678,7 +667,6 @@ export function closeWorkspaceTile(
     PERSON,
   );
   if (focus && closed.focus) focusCell({ ...now, layout: closed.layout }, closed.focus);
-  if (minimize) postStatusLine({ kind: "announcement", text: `Minimized ${nameOf(now, leaf)}` });
   return true;
 }
 
@@ -1861,24 +1849,14 @@ function nameOf(scope: KeyScope, key: string): string {
   return workspace.storyId?.trim() || workspace.storyTitle?.trim() || key;
 }
 
-/** The minimized groups of scope `scopeId`, oldest first: what its file's closed list parks in
- *  the bottom bar. */
-export function minimizedGroupsOf(scopeId: TileScopeId): MinimizedGroup[] {
+/** The groups scope `scopeId`'s file still holds minimized, oldest first. Minimize is gone: a
+ *  group saved minimized comes back to its place when its file loads (`restoreMinimizedGroups`). */
+function minimizedGroupsOf(scopeId: TileScopeId): MinimizedGroup[] {
   const list = closedOf(targetOfScope(useViewerStore.getState(), scopeId));
   return list.filter(isMinimizedEntry);
 }
 
-export type MinimizedGroup = Extract<ClosedEntry, { kind: "tile" }> & { minimized: true };
-
-/** Every group minimized this session, by scope, so an undo of a restore can park it again. */
-const everMinimized = new Map<string, MinimizedGroup[]>();
-const EVER_KEPT = 50;
-
-const sameGroup = (a: ClosedEntry, b: ClosedEntry) =>
-  a.kind === "tile" &&
-  b.kind === "tile" &&
-  a.tileKey === b.tileKey &&
-  a.tabs.join() === b.tabs.join();
+type MinimizedGroup = Extract<ClosedEntry, { kind: "tile" }> & { minimized: true };
 
 /** The names of the groups on screen in `scope`: a rename, else a default no other group, open or
  *  minimized, has. A workspace's tile is no group and has none. */
@@ -1894,16 +1872,17 @@ function groupNamesIn(scope: KeyScope): Map<string, string> {
   );
 }
 
-/** One tile group as an agent reads it: `tile_list`'s row. */
+/** One tile group as an agent reads it: `tile_list`'s row. A covered group names the group whose
+ *  span covers it. */
 export interface TileGroupRow {
   tileId: string;
   name: string;
   nameIsDefault: boolean;
-  minimized: boolean;
+  coveredBy?: string;
 }
 
-/** The groups of scope `scopeId`, on screen in tree order and then the minimized ones, oldest
- *  first. Null with the tile keys off or no tile layout there. */
+/** The groups of scope `scopeId`, on screen in tree order and then the covered ones, each after
+ *  the group covering it. Null with the tile keys off or no tile layout there. */
 export function tileGroupsOf(scopeId: TileScopeId = focusedScopeId()): TileGroupRow[] | null {
   const scope = scopeOf(scopeId, { anyTree: true });
   if (!scope) return null;
@@ -1912,15 +1891,19 @@ export function tileGroupsOf(scopeId: TileScopeId = focusedScopeId()): TileGroup
     tileId,
     name,
     nameIsDefault: renamed[tileId] === undefined,
-    minimized: false,
   }));
-  const parked = minimizedGroupsOf(scope.id).map((g) => ({
-    tileId: g.tileKey,
-    name: g.name ?? "",
-    nameIsDefault: isDefaultGroupName(g.tileKey, g.name ?? "", g.tabs),
-    minimized: true,
-  }));
-  return [...open, ...parked];
+  const covered = spanStepsOf(scope.id, scope.layout.tree).flatMap((step) =>
+    (step.covered ?? []).map(({ cell, tabs }) => {
+      const name = renamesOf(scope.id, [cell])[cell] ?? tabFaceOfKey(tabs.active).name;
+      return {
+        tileId: cell,
+        name,
+        nameIsDefault: isDefaultGroupName(cell, name, tabs.keys),
+        coveredBy: groupNamesIn(scope).get(step.cell) ?? step.cell,
+      };
+    }),
+  );
+  return [...open, ...covered];
 }
 
 /** The name group `cell` of scope `scopeId` shows in menus and chips: its rename, else its
@@ -1988,113 +1971,32 @@ export function findTileGroup(
 }
 
 /**
- * Minimize group: `cell`'s tile leaves the layout as a close does (the tile beside takes its
- * space and the focus) but keeps its tabs, sessions and terminals; it waits as a chip in the
- * bottom bar until restored. One undo step. A workspace's tile minimizes as it closes (`closeWorkspaceTile`):
- * not the only tile, nor the Foreman's. False for a cell not in the tree.
+ * Puts every group scope `scopeId`'s file still holds minimized back in its place, else beside
+ * the first tile, with its tabs: minimize is gone, so a file saved with one opens with it on
+ * screen. Unrecorded and unfocused. One that can't come back is forgotten. False with none.
  */
-export function minimizeTileGroup(
-  scopeId: TileScopeId,
-  cell: string,
-  { keepFocus = false }: KeepFocus = {},
-): boolean {
-  const scope = scopeOf(scopeId, { anyTree: true });
-  const mayRefocus = !keepFocus || (scope ? holdsKeyboard(scope, cell) : false);
-  if (scope?.workspaces.has(cell) && !isForemanWorkspaceId(cell)) {
-    return closeWorkspaceTile(scopeId, cell, { focus: mayRefocus, minimize: true });
+export function restoreMinimizedGroups(scopeId: TileScopeId): boolean {
+  const waiting = minimizedGroupsOf(scopeId);
+  if (waiting.length === 0) return false;
+  for (const entry of waiting) {
+    const scope = scopeOf(scopeId, { anyTree: true });
+    if (!scope) return false;
+    if (reopenEntry(scope, entry, [], { record: false, focus: false }) !== null) continue;
+    commit(scope, scope.layout, { gesture: "tile.reopen" }, undefined, {
+      record: false,
+      closes: [{ op: "forget", entry }],
+    });
   }
-  if (!scope || scope.workspaces.has(cell)) return false;
-  const closed = minimizeTile(scope.layout, cell, groupNamesIn(scope).get(cell) ?? cell);
-  if (!closed) return false;
-  const entry = closed.entry as MinimizedGroup;
-  const kept = [...(everMinimized.get(scope.id) ?? []), entry].slice(-EVER_KEPT);
-  everMinimized.set(scope.id, kept);
-  commit(
-    scope,
-    closed.layout,
-    { gesture: "sizes.closeTile" },
-    { op: "closeToNeighbour", leafId: cell },
-    { closes: [{ op: "remember", entry }] },
-  );
-  if (closed.focus && mayRefocus) focusCell({ ...scope, layout: closed.layout }, closed.focus);
-  postStatusLine({ kind: "announcement", text: `Minimized ${entry.name}` });
   return true;
 }
 
-/** ⌥⇧⌘M: minimizes the focused tile's group. False with no tile of its own focused. */
-export function minimizeFocusedTile(): boolean {
-  const scope = scopeOf();
-  const cell = focusedTile(scope);
-  return scope && cell ? minimizeTileGroup(scope.id, cell) : false;
-}
-
 /**
- * Restores a minimized group to its old spot, else beside the first tile (what reopening a tile
- * does), keeping its tabs. `entry` defaults to the newest. One undo step. False when none waits,
- * or nothing of it can come back (it is forgotten then).
- */
-export function restoreMinimizedGroup(
-  scopeId: TileScopeId = focusedScopeId(),
-  entry: MinimizedGroup | undefined = minimizedGroupsOf(scopeId).at(-1),
-  { keepFocus = false }: KeepFocus = {},
-): boolean {
-  const scope = scopeOf(scopeId, { anyTree: true });
-  if (!scope || !entry) return false;
-  if (reopenEntry(scope, entry, [], { focus: !keepFocus }) !== null) return true;
-  commit(scope, scope.layout, { gesture: "tile.reopen" }, undefined, {
-    closes: [{ op: "forget", entry }],
-  });
-  return false;
-}
-
-/**
- * A tile pin's click: `key` shown and focused. A minimized group holding it comes back first;
- * else an open tile shows it where it is, and one not open opens as a tab of the focused tile
- * (the agent's own, when its chat was clicked). False with tiles off.
+ * A tile pin's click: `key` shown and focused: an open tile shows it where it is, and one not open
+ * opens as a tab of the focused tile (the agent's own, when its chat was clicked). False with
+ * tiles off.
  */
 export function openPinnedTile(scopeId: TileScopeId, key: string): boolean {
-  const parked = minimizedGroupsOf(scopeId).find((group) => group.tabs.includes(key));
-  if (parked) restoreMinimizedGroup(scopeId, parked);
   return openKeyInTiles(scopeId, key);
-}
-
-/**
- * The × of a minimized group's chip: closes its tabs as Close tile does, after the same ask for
- * them all (a cancel keeps the group parked). It comes back unrecorded for that, then closes.
- */
-export async function closeMinimizedGroup(
-  scopeId: TileScopeId,
-  entry: MinimizedGroup,
-  { keepFocus = false }: KeepFocus = {},
-): Promise<boolean> {
-  const asked = await beforeClose(entry.tabs, { ask: confirmEnd });
-  if (!asked.closed) return false;
-  const scope = scopeOf(scopeId, { anyTree: true });
-  if (!scope) return false;
-  const cell = reopenEntry(scope, entry, [], { record: false, focus: !keepFocus });
-  if (cell === null) return false;
-  everMinimized.set(
-    scope.id,
-    (everMinimized.get(scope.id) ?? []).filter((g) => !sameGroup(g, entry)),
-  );
-  return closeTileIn(scopeId, cell, { asked: true, keepFocus });
-}
-
-/**
- * The closed-list ops an undo or redo of a layout step owes the bottom bar: a group the step
- * brings back on screen stops waiting there, and one it takes off screen again waits there.
- */
-function minimizedSyncOps(scope: KeyScope, now: LayoutSnapshot, to: LayoutSnapshot): KitOp[] {
-  const onScreen = (s: LayoutSnapshot, g: ClosedEntry) =>
-    g.kind === "tile" && g.tabs.some((key) => Object.values(s.tabs).some((t) => t.includes(key)));
-  const waiting = minimizedGroupsOf(scope.id);
-  const ops: KitOp[] = [];
-  for (const entry of waiting) if (onScreen(to, entry)) ops.push({ op: "forget", entry });
-  for (const entry of everMinimized.get(scope.id) ?? []) {
-    if (waiting.some((g) => sameGroup(g, entry))) continue;
-    if (onScreen(now, entry) && !onScreen(to, entry)) ops.push({ op: "remember", entry });
-  }
-  return ops;
 }
 
 /**

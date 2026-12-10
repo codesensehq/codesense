@@ -47,8 +47,6 @@ const GENERATED_UNCHANGED: ReadonlyArray<[string, string]> = [
   ["viewer.full-height-tile-up", "Ctrl+CmdOrCtrl+Shift+ArrowUp"],
   ["viewer.full-height-tile-down", "Ctrl+CmdOrCtrl+Shift+ArrowDown"],
   ["viewer.close-tile", "CmdOrCtrl+Alt+Shift+W"],
-  ["viewer.minimize-tile-group", "CmdOrCtrl+Alt+Shift+M"],
-  ["viewer.restore-minimized-tile", "CmdOrCtrl+Alt+U"],
   ["viewer.undo-tile-layout", "CmdOrCtrl+Alt+Z"],
   ["viewer.redo-tile-layout", "CmdOrCtrl+Alt+Shift+Z"],
 ];

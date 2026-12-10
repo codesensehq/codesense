@@ -3834,7 +3834,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "List the tile groups of the focused window's tiles, or with `workspace` (a name or id from workspace_list) of that workspace's own tiles: `{status:\"ok\", result:{workspace?, groups:[{tileId, name, nameIsDefault, minimized, rect?, tabs:[{key, title, active?}]}]}}`, open groups in tree order, then minimized ones. `rect` is an open group's place as `{x, y, w, h}` in percent of the tiles' area (0,0 the top left): groups with the same `x` and `w` share a column. `name` is what the person sees on the group (a memorable default until renamed); `tabs` are its tabs in order (`key` names a tab for tile_move and tile_close, `title` is what the tab bar shows, `active` marks the shown one). Not gated. Needs the tiles flag."
+        description = "List the tile groups of the focused window's tiles, or with `workspace` (a name or id from workspace_list) of that workspace's own tiles: `{status:\"ok\", result:{workspace?, groups:[{tileId, name, nameIsDefault, coveredBy?, rect?, tabs:[{key, title, active?}]}]}}`, open groups in tree order, then covered ones. A covered group is hidden under another group's span, its tabs kept: `coveredBy` names the group covering it, and it has no `rect` until the person uncovers it. `rect` is an open group's place as `{x, y, w, h}` in percent of the tiles' area (0,0 the top left): groups with the same `x` and `w` share a column. `name` is what the person sees on the group (a memorable default until renamed); `tabs` are its tabs in order (`key` names a tab for tile_move and tile_close, `title` is what the tab bar shows, `active` marks the shown one). Not gated. Needs the tiles flag."
     )]
     async fn tile_list(
         &self,
@@ -4276,7 +4276,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Close a tab, or a whole tile group with all its tabs, as the person's own close does: the same checks, so a shell asks the person first, unsaved edits keep it open and the reply says why. Name the `tab` (key or exact title from tile_list) and optionally its `group`, or omit `tab` to close the `group` (a `tileId` or exact name, a minimized one too). `workspace` (a name or id from workspace_list) acts on that workspace's own tiles; the focused tiles when omitted. It never moves keyboard focus; a closed tab or group can be reopened by the person. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{closed:\"tab\"|\"group\", ...}}` or `{status:\"validation\", message}` (an unknown or ambiguous group or tab, or why the close was declined)."
+        description = "Close a tab, or a whole tile group with all its tabs, as the person's own close does: the same checks, so a shell asks the person first, unsaved edits keep it open and the reply says why. Name the `tab` (key or exact title from tile_list) and optionally its `group`, or omit `tab` to close the `group` (a `tileId` or exact name; a covered group is refused until the person uncovers it). `workspace` (a name or id from workspace_list) acts on that workspace's own tiles; the focused tiles when omitted. It never moves keyboard focus; a closed tab or group can be reopened by the person. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{closed:\"tab\"|\"group\", ...}}` or `{status:\"validation\", message}` (an unknown or ambiguous group or tab, or why the close was declined)."
     )]
     async fn tile_close(
         &self,
@@ -4306,7 +4306,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Minimize a tile group to the bottom bar, its tabs kept, by `tileId` or its exact `name` (from tile_list), in the focused tiles or those of `workspace` (a name or id from workspace_list). Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tileId, name, nameIsDefault, minimized, changed}}` or `{status:\"validation\", message}` (unknown or ambiguous id or name)."
+        description = "Retired: tile groups no longer minimize. A group is now hidden only when another group's span covers it, and only the person uncovers it; tile_list lists covered groups with `coveredBy`. Always returns `{status:\"validation\", message}` saying so."
     )]
     async fn tile_minimize(
         &self,
@@ -4324,7 +4324,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Restore a minimized tile group from the bottom bar, by `tileId` or its exact `name` (from tile_list), in the focused tiles or those of `workspace` (a name or id from workspace_list). Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tileId, name, nameIsDefault, minimized, changed}}` or `{status:\"validation\", message}` (unknown or ambiguous id or name)."
+        description = "Retired: tile groups no longer minimize, so there is nothing to restore. A covered group (tile_list's `coveredBy`) comes back only when the person uncovers it. Always returns `{status:\"validation\", message}` saying so."
     )]
     async fn tile_restore(
         &self,

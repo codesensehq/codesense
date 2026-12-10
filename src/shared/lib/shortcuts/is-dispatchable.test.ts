@@ -83,8 +83,6 @@ const TILE_GROUP_KEYS = [
   "viewer.full-height-tile-up",
   "viewer.full-height-tile-down",
   "viewer.close-tile",
-  "viewer.minimize-tile-group",
-  "viewer.restore-minimized-tile",
   "viewer.undo-tile-layout",
   "viewer.redo-tile-layout",
   "viewer.move-tab-earlier",

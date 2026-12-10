@@ -46,8 +46,6 @@ export interface TileTabsView {
   describe(key: string): TileTab;
   onSelect(cell: string, key: string): void;
   onClose(cell: string, key: string): void;
-  /** – on `cell`'s header: minimizes its tile to the bottom bar. Unset, no button. */
-  onMinimize?(cell: string): void;
   /** The box on `cell`'s header: expands its tile over the area, or restores it. Unset, no button. */
   onMaximize?(cell: string): void;
   /** Whether `cell`'s tile is the expanded one, so its box reads Restore. */
@@ -243,7 +241,6 @@ function CellFrame({
         onRename={renamesGroup ? (name) => view.onRenameGroup?.(cell, name) ?? null : undefined}
         editing={groupEditing}
         onEditingChange={setGroupEditing}
-        onMinimize={view.onMinimize && (() => view.onMinimize?.(cell))}
         onMaximize={view.onMaximize && (() => view.onMaximize?.(cell))}
         maximized={view.maximizedOf?.(cell)}
         canMaximize={view.canMaximize?.(cell)}

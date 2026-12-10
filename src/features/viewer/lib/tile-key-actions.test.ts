@@ -26,7 +26,7 @@ import { installTerminalLayoutHarness, refetchTestLayout } from "@/test/terminal
 import { applyClosed, CLOSED_KEPT, kitOpProblem } from "@/shared/tiling/apply-kit-op";
 import type { Placed } from "@/shared/stores/layout-store-client";
 import type { KitOp } from "@/shared/tiling/kit-op";
-import type { ClosedEntry } from "@/shared/tiling/tile-keys";
+import { closeTile, isMinimizedEntry, type ClosedEntry } from "@/shared/tiling/tile-keys";
 import { windowFocusOwner } from "@/tauri/commands";
 import { canonicalItemKey } from "@/shared/windows/item-key";
 import { applyOwnerMap } from "@/shared/windows/owner-map";
@@ -107,9 +107,6 @@ import {
   closeTabIn,
   closeTabInTiles,
   closeTileIn,
-  minimizeTileGroup,
-  minimizedGroupsOf,
-  restoreMinimizedGroup,
   arrangeTiles,
   cycleTileArrangement,
   commitTileLayout,
@@ -125,6 +122,7 @@ import {
   moveFocusedTabToward,
   moveGroup,
   NOTHING_TO_SPAN,
+  restoreMinimizedGroups,
   spanFocusedGroupToward,
   uncoverGroup,
   openChangeInTiles,
@@ -556,6 +554,19 @@ describe("tabs move", () => {
     expect(moveFocusedTabToward("left")).toBe(true);
     expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
     expect(nextLayoutUndo(KEY)).toBeNull();
+  });
+});
+
+describe("a group an older file holds minimized", () => {
+  it("comes back to its place when the file loads, unrecorded, and the file forgets it", () => {
+    const { entry, layout } = closeTile({ tree: TREE, cells: new Map() }, PLAN)!;
+    seed(layout.tree!, BOARD);
+    client.closed = [{ ...entry, minimized: true, name: "Plans" } as ClosedEntry];
+    expect(restoreMinimizedGroups(TEAM)).toBe(true);
+    expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN]);
+    expect(client.closed.filter(isMinimizedEntry)).toEqual([]);
+    expect(undo.record).not.toHaveBeenCalled();
+    expect(restoreMinimizedGroups(TEAM)).toBe(false);
   });
 });
 
@@ -1031,19 +1042,6 @@ describe("an agent's tile change keeps the person's keyboard focus", () => {
     expect(focused()).toBe(BOARD);
     const result = await closeTabInTiles(TEAM, BOARD, NOTES, { keepFocus: true });
     expect(result?.closed).toBe(true);
-    await frames();
-    expect(document.activeElement).toBe(chat);
-  });
-
-  it("minimizing and restoring a group leaves focus in the chat", async () => {
-    seed(TREE, BOARD);
-    draw(BOARD);
-    const chat = await typingInChat();
-    expect(minimizeTileGroup(TEAM, BOARD, { keepFocus: true })).toBe(true);
-    await frames();
-    expect(document.activeElement).toBe(chat);
-    const entry = minimizedGroupsOf(TEAM).at(-1);
-    expect(restoreMinimizedGroup(TEAM, entry, { keepFocus: true })).toBe(true);
     await frames();
     expect(document.activeElement).toBe(chat);
   });

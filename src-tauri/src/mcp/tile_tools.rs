@@ -211,6 +211,10 @@ pub struct TileCloseParams {
     pub workspace: Option<String>,
 }
 
+/// Why `tile_minimize` and `tile_restore` refuse: minimize is gone, and a group is hidden only
+/// under another's span now, which the person undoes.
+pub const RETIRED_MINIMIZE: &str = "minimize is gone: a tile group is hidden only when another group's span covers it, and only the person uncovers it; tile_list lists covered groups with coveredBy";
+
 /// The viewer's request op and arguments for a tile-group tool, or why the call is invalid.
 pub fn group_request(
     tool: &str,
@@ -231,20 +235,7 @@ pub fn group_request(
                 json!({ "tileId": tile_id, "name": name.unwrap_or(""), "session": session }),
             ))
         }
-        "tile_minimize" | "tile_restore" => {
-            if !has(tile_id) && !has(name) {
-                return Err("give a tileId or a name".into());
-            }
-            let op = if tool == "tile_minimize" {
-                "tile.minimize"
-            } else {
-                "tile.restore"
-            };
-            Ok((
-                op,
-                json!({ "tileId": tile_id, "name": name, "workspace": workspace }),
-            ))
-        }
+        "tile_minimize" | "tile_restore" => Err(RETIRED_MINIMIZE.into()),
         other => Err(format!("{other} is not a tile group tool")),
     }
 }
@@ -382,13 +373,11 @@ mod group_tool_tests {
     }
 
     #[test]
-    fn minimize_and_restore_take_an_id_or_a_name() {
-        assert!(group_request("tile_minimize", None, None, None, "s").is_err());
-        assert!(group_request("tile_restore", Some(" "), None, None, "s").is_err());
-        let by_name = group_request("tile_minimize", None, Some("calm-fox"), None, "s").unwrap();
-        assert_eq!(by_name.0, "tile.minimize");
-        let by_id = group_request("tile_restore", Some("t2"), None, None, "s").unwrap();
-        assert_eq!(by_id.0, "tile.restore");
+    fn minimize_and_restore_are_retired() {
+        for tool in ["tile_minimize", "tile_restore"] {
+            let refused = group_request(tool, Some("t2"), Some("calm-fox"), None, "s");
+            assert_eq!(refused.unwrap_err(), RETIRED_MINIMIZE);
+        }
         assert_eq!(
             group_request("tile_list", None, None, None, "s").unwrap().0,
             "tile.list"
@@ -399,9 +388,6 @@ mod group_tool_tests {
     fn the_workspace_rides_along_when_given() {
         let list = group_request("tile_list", None, None, Some("docs"), "s").unwrap();
         assert_eq!(list.1["workspace"], "docs");
-        let min = group_request("tile_minimize", None, Some("fox"), Some("docs"), "s").unwrap();
-        assert_eq!(min.1["workspace"], "docs");
-        assert_eq!(min.1["name"], "fox");
     }
 
     fn move_params(json: Value) -> TileMoveParams {
