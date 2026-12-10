@@ -1608,7 +1608,8 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
           color: "var(--cs-sidebar-text, var(--foreground))",
         }}
       >
-        {/* With no top bar: the traffic lights, the identity menu and "Inbox N" (frame 9). */}
+        {/* With no top bar: the traffic lights and the identity menu. The Inbox is an app, opened
+            from a + menu, so the nav has no Inbox entry. */}
         {noTopBar && <WindowBar testId="nav-window-bar" />}
         <LeftNavViews
           on={navViewsOn === true}
