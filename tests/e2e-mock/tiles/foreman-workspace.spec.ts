@@ -7,7 +7,9 @@ import { mainSlotOn } from "./fixtures/app-layout";
 
 /**
  * The Foreman workspace, with tiles on (`?tiles=on`): a start lands on it, focused in the
- * foreground (the bottom pane, or main when main is the slot) and running the Foreman; no menu
+ * foreground (the bottom pane, or main when main is the slot) and running the Foreman; landing
+ * leaves a hidden bottom pane hidden (no workspace open shows it), so with the bottom pane as the
+ * foreground the person shows it, as they would, before looking for the Foreman there; no menu
  * offers to close, end, delete or duplicate it; the identity menu's Foreman item shows it, from
  * another team too, and brings its Foreman back once its tab has closed; and a Foreman that can't
  * start (`?foreman=fails`) says why on the workspace's setup line, with Retry and the setup guide.
@@ -41,24 +43,40 @@ const viewer = (page: Page) =>
 const foremanTab = (page: Page) =>
   page.locator(`[data-tile-body="${FOREMAN}"]`).getByRole("tab", { name: /Foreman/ });
 
-async function start(page: Page, search = "") {
+/** Shows the bottom pane as the person would, by its Expand button, when it is hidden. */
+async function showBottomPane(page: Page) {
+  if ((await viewer(page)).terminalVisible) return;
+  await page.getByRole("button", { name: /^Expand terminal/ }).click();
+  await expect.poll(async () => (await viewer(page)).terminalVisible).toBe(true);
+}
+
+/** Starts the app and waits for it to land on the Foreman workspace; unless `landingOnly`, then
+ *  shows the foreground it landed in (a first run's bottom pane starts hidden). */
+async function start(page: Page, search = "", { landingOnly = false } = {}) {
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.goto(`/?tiles=on${search}`);
   await expect.poll(async () => (await viewer(page)).active, { timeout: 60_000 }).toBe(FOREMAN);
+  if (!landingOnly) await showBottomPane(page);
 }
 
 test("a start lands on the Foreman workspace, focused and shown in the foreground @p0", async ({
   page,
 }) => {
-  await start(page);
+  await start(page, "", { landingOnly: true });
   const v = await viewer(page);
   expect(v.open).toContain(FOREMAN);
-  // The foreground is shown, its tile drawn: the bottom pane, or main when main is the slot.
-  expect(v.terminalVisible).toBe(true);
   const tile = page.locator(`[data-tile-body="${FOREMAN}"][data-tile-shown="true"]`);
-  await expect(tile).toBeVisible();
-  if (await mainSlotOn(page))
+  if (await mainSlotOn(page)) {
+    // Main is the slot: its tile is drawn in main, nothing to show first.
     await expect(page.locator('[data-tile-area="main"]').locator(tile)).toBeVisible();
+  } else {
+    // The bottom pane is the foreground: the landing leaves the first run's hidden pane hidden
+    // (no workspace open shows it), and once the person shows it the Foreman's tile is there.
+    expect(v.terminalVisible).toBe(false);
+    await expect(tile).toBeHidden();
+    await showBottomPane(page);
+  }
+  await expect(tile).toBeVisible();
   // Its row in the Workspaces list is the current one.
   await expect(
     page
