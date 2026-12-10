@@ -242,6 +242,22 @@ describe("agents at work in the tiles", () => {
       act(() => useViewerStore.getState().updateSettings({ agentCursor: "glide" }));
     });
 
+    it("stays inside a narrow tile: no wider than the tile allows, never past its right edge", () => {
+      const { frame, send } = setup();
+      Object.defineProperty(frame, "clientWidth", { configurable: true, value: 200 });
+      Object.defineProperty(frame, "clientHeight", { configurable: true, value: 400 });
+      act(() => useViewerStore.getState().updateSettings({ agentCursor: "jump" }));
+      send(step({ rect: { x: 150, y: 50, w: 40, h: 20 } }));
+      say("A long note about the venue, the dates and who is coming along.");
+      act(() => vi.advanceTimersByTime(600));
+      const bubble = bubbleIn(frame)!;
+      const left = parseFloat(bubble.style.left);
+      const maxWidth = parseFloat(bubble.style.maxWidth);
+      expect(left).toBeGreaterThanOrEqual(4);
+      expect(left + maxWidth).toBeLessThanOrEqual(196);
+      act(() => useViewerStore.getState().updateSettings({ agentCursor: "glide" }));
+    });
+
     it("a message from before its last step, or to someone else, never shows", () => {
       const { frame, send } = setup();
       chats.messages = [

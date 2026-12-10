@@ -159,9 +159,11 @@ function AgentMark({ item, presence, now, glides }: Presenced & { now: number; g
   // Settled once its glide has run: only then does the bubble show, and it goes when it moves.
   const settled = !!move && move.x === tip.x && move.y === tip.y && now >= move.at + move.ms;
   const bubble = settled && talking && latest ? bubbleText(latest) : null;
+  // Inside the tile, however narrow: the bubble is no wider than the tile allows.
+  const bubbleW = Math.max(80, Math.min(BUBBLE_W, place.frame.clientWidth - 8));
   const bubbleAt = bubble
     ? {
-        left: Math.max(4, Math.min(tip.x + 14, place.frame.clientWidth - BUBBLE_W - 4)),
+        left: Math.max(4, Math.min(tip.x + 14, place.frame.clientWidth - bubbleW - 4)),
         top: Math.max(4, Math.min(tip.y + 36, place.frame.clientHeight - 72)),
       }
     : null;
@@ -189,7 +191,7 @@ function AgentMark({ item, presence, now, glides }: Presenced & { now: number; g
         <div
           className="cs-agent-bubble"
           data-agent-bubble={item.session}
-          style={{ ...color, left: bubbleAt.left, top: bubbleAt.top, maxWidth: BUBBLE_W }}
+          style={{ ...color, left: bubbleAt.left, top: bubbleAt.top, maxWidth: bubbleW }}
         >
           {bubble}
         </div>
