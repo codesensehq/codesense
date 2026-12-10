@@ -203,10 +203,7 @@ impl FrameStore {
     }
     /// Names the app tile instance frame `id` shows.
     pub fn set_instance(&self, id: &str, instance: &str) {
-        if let Some(record) = self
-            .records
-            .lock()
-            .ok()
+        if let Some(record) = Result::ok(self.records.lock())
             .as_mut()
             .and_then(|r| r.get_mut(id))
         {

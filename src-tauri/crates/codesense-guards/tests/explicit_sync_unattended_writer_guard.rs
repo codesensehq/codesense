@@ -2527,7 +2527,10 @@ fn the_retired_preview_has_no_writer_exception() {
 /// 312: drift from the tiles integration branch's merged work, the app runner and app reads included, measured by CI; the added sites
 /// are std and derived calls (`String::clone`, `Type::deserialize`, `Key::parse`, `Url::parse`)
 /// with no body here, and `no_unresolved_call_may_hide_a_writer` still passes.
-const MAX_UNRESOLVED_PATHS: usize = 312;
+/// 313: per-instance app settings add the derived `FrameSettings::default()` managed in `run`
+/// (lib.rs), the in-memory settings of frames that name no instance. It has no body here, so
+/// it reaches no write primitive, like `CanMoveChecks::default()`.
+const MAX_UNRESOLVED_PATHS: usize = 313;
 /// The most method calls that several crate types define and that resolve to
 /// none of them, because the caller names none of those types (`.name()`, `.id()`
 /// on a value whose type is inferred). This is the walk's main blind spot; the

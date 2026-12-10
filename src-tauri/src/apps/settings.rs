@@ -217,7 +217,7 @@ impl Instance<'_> {
         let schema = self.schema();
         let (place, memory) = self.place(app).await?;
         let next = patched(&schema, &place.load(&memory), patch)?;
-        place.save(&memory, instance_of(self.frame), &next)?;
+        Place::save(&place, &memory, instance_of(self.frame), &next)?;
         let settings = effective(&schema, &next);
         let frames = match instance_of(self.frame) {
             Some(instance) => tauri::Manager::try_state::<
