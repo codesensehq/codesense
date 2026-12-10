@@ -2722,6 +2722,9 @@ export function HtmlViewer({
         // The sandbox/origin are fixed at load time, so toggling the baseline view
         // remounts the frame rather than swapping `sandbox` on a live frame.
         key={live ? (frameRecord?.frameId ?? "live-pending") : "baseline"}
+        // The engine's frame id, so an agent naming the tile that holds this frame reaches the
+        // frame's own tile driver (`tile_read` / `tile_act`).
+        data-cs-frame-id={live ? frameRecord?.frameId : undefined}
         sandbox={live ? LIVE_SANDBOX : BASELINE_SANDBOX}
         allow={HTML_FRAME_ALLOW}
         src={initialFrameSrc}

@@ -618,6 +618,9 @@ export function Composer({
         )}
         <textarea
           ref={boxRef}
+          // The person's own composer: an agent may type here only when the person is chatting
+          // with it (the engine's confirm policy), never a background agent.
+          data-cs-confirm="composer"
           rows={1}
           value={text}
           aria-label="Message"

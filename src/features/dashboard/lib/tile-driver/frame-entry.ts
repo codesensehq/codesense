@@ -26,7 +26,7 @@ export type DriverWindow = Window &
   };
 
 /** Draws a host-owned outline over `element`, inside the frame; returns its removal. */
-function drawHighlight(element: Element): () => void {
+export function drawHighlight(element: Element): () => void {
   const doc = element.ownerDocument;
   const rect = element.getBoundingClientRect();
   const box = doc.createElement("div");

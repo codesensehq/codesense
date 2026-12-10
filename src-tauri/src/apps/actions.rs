@@ -222,6 +222,19 @@ pub(crate) async fn drive<R: tauri::Runtime>(
     request(app, requests, payload, timeout).await
 }
 
+/// Asks the main window to read or drive the host-rendered tile `key` (`kind` `host`, with its
+/// `op`: `describe`, `snapshot` or `act`) and waits up to `timeout` for what it returns.
+pub(crate) async fn host<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    requests: &ActionRequests,
+    key: &str,
+    op: Map<String, Value>,
+    timeout: Duration,
+) -> Result<Value, String> {
+    let payload = json!({ "tile": key, "kind": "host", "op": op });
+    request(app, requests, payload, timeout).await
+}
+
 /// One request to the main window, by a fresh request id; its reply or the engine's reason.
 async fn request<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,

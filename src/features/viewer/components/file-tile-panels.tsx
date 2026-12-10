@@ -78,9 +78,16 @@ export function FileTilePanels({ tileKey, file, children }: Props) {
       ref={panelsRef}
       tabIndex={-1}
       data-file-tile-panels=""
+      // The file the tile shows, for the engine's scope check when an agent reads or drives it;
+      // what it shows of the file is upstream content, the bars around it the host's own.
+      data-cs-file={file.filePath}
       className="flex h-full min-h-0 flex-col outline-none"
     >
-      {AppBar && <AppBar tileKey={tileKey} />}
+      {AppBar && (
+        <div data-cs-trusted="" className="contents">
+          <AppBar tileKey={tileKey} />
+        </div>
+      )}
       <FindBar
         visible={findOpen && !editing}
         onClose={() => {

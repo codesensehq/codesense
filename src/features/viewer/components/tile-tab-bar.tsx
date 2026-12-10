@@ -555,6 +555,8 @@ export function TileTabBar({
       ref={barRef}
       data-testid="tile-tab-bar"
       data-tile-bar=""
+      // The host's own chrome: an agent reading the tile takes its labels as trusted.
+      data-cs-trusted=""
       data-column-bar={column ? "" : undefined}
       className={
         column

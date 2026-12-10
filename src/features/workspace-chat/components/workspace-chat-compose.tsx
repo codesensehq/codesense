@@ -315,6 +315,9 @@ export function WorkspaceChatCompose({
         )}
         <textarea
           ref={textareaRef}
+          // The person's own composer: an agent may type here only when the person is chatting
+          // with it (the engine's confirm policy), never a background agent.
+          data-cs-confirm="composer"
           className="wc-compose__textarea"
           rows={2}
           value={text}

@@ -40,6 +40,35 @@ pub(crate) fn is_generic(action: &str) -> bool {
     GENERIC_ACTIONS.contains(&action)
 }
 
+/// What an agent drives: an app or HTML tile's frame, or a host-rendered tile (a docs, code or
+/// file viewer, a story page, Notes, a page like Settings) by its tile key, in the main window.
+#[derive(Debug, Clone)]
+pub(crate) enum Target {
+    Frame(FrameRecord),
+    Host {
+        key: String,
+        /// The file the tile shows, as the window reported it, for the scope check.
+        file: Option<String>,
+    },
+}
+
+/// Whether `tile` is a tile key (`doc:…`, `inbox:…`, `page:…`, `app:…`), not a frame id.
+pub(crate) fn is_tile_key(tile: &str) -> bool {
+    use crate::groups::leaf_id::{leaf_ref_problem, Layer};
+    leaf_ref_problem(tile, Layer::Private).is_none()
+        || leaf_ref_problem(tile, Layer::Shared).is_none()
+}
+
+/// The drivable frame an app tile key names: the frame minted for that tile's instance
+/// (`<key>@<workspace>`, `crate::apps::settings::instance_of`).
+pub(crate) fn frame_of_key(frames: Vec<FrameRecord>, key: &str) -> Option<FrameRecord> {
+    let prefix = format!("{key}@");
+    Iterator::find(&mut frames.into_iter(), |f| {
+        drivable(f).is_ok()
+            && crate::apps::settings::instance_of(f).is_some_and(|i| str::starts_with(i, &prefix))
+    })
+}
+
 /// Whether an agent may drive the frame at all: a top-level frame showing a page of the
 /// person's Private or team content. The page file's scope is checked by the caller.
 pub(crate) fn drivable(frame: &FrameRecord) -> Result<(), String> {
