@@ -58,6 +58,26 @@ export async function runAppActionRequest(
   }
 }
 
+/** Pushes changed settings into one open tile instance's frame. */
+export type PushAppSettings = (settings: Record<string, unknown>) => void;
+export type AppSettingsChange = { frameIds: string[]; settings: Record<string, unknown> };
+
+const settingsTargets = new Map<string, PushAppSettings>();
+
+/** Registers the open tile `frameId` for settings changes; returns its unregister. */
+export function registerAppSettingsTarget(frameId: string, push: PushAppSettings): () => void {
+  settingsTargets.set(frameId, push);
+  return () => {
+    if (settingsTargets.get(frameId) === push) settingsTargets.delete(frameId);
+  };
+}
+
+/** Hands a settings change to every open frame of the instance in this window. */
+export function runAppSettingsChange(change: AppSettingsChange): void {
+  for (const frameId of change.frameIds ?? [])
+    settingsTargets.get(frameId)?.(change.settings ?? {});
+}
+
 export function useAppActionBridge() {
   useEffect(() => {
     if (!isMainWindow()) return;
@@ -65,8 +85,14 @@ export function useAppActionBridge() {
     const unlisten = listenScoped<AppActionRequest>("app:action-request", "main-only", (event) => {
       void runAppActionRequest(event.payload);
     });
+    const unlistenSettings = listenScoped<AppSettingsChange>(
+      "app:settings-changed",
+      "main-only",
+      (event) => runAppSettingsChange(event.payload),
+    );
     return () => {
       unlisten.then(safeUnlisten).catch(() => {});
+      unlistenSettings.then(safeUnlisten).catch(() => {});
     };
   }, []);
 }

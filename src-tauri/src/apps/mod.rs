@@ -15,6 +15,7 @@ mod describe_tests;
 pub(crate) mod file_cache;
 pub(crate) mod manifest;
 pub(crate) mod runner;
+pub(crate) mod settings;
 #[cfg(test)]
 mod runner_tests;
 #[cfg(test)]

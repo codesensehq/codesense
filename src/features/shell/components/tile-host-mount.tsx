@@ -193,6 +193,8 @@ interface BodyKind {
 }
 
 const isHtml = (path: string) => /\.html?$/i.test(path);
+/** A page inside an app package's `tiles/` folder (`crate::apps::view::app_tile`). */
+const APP_TILE_PATH = /[\\/]content[\\/]apps[\\/][^\\/]+[\\/]tiles[\\/][^\\/]+\.html?$/i;
 const isFileAppDocument = (path: string) => {
   const type = getViewerFileType(path);
   return type === "pdf" || type === "doc" || type === "sheet";
@@ -237,6 +239,15 @@ function DocBody({ tileKey, context }: { tileKey: string; context: TileBodyConte
   useEffect(() => () => setTileFileEditing(tileKey, false, copy), [tileKey, copy]);
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
   useFrameFocusesTile(frame, onScreen);
+  // An app tile names its instance (AD-23) so its settings outlive the frame: the tile key and
+  // the workspace it was opened in, read once. Interim: the host keeps one body per tile key,
+  // so the same app tile shown in two workspaces shares the opening workspace's settings until
+  // the workspace saved-state story keys bodies per workspace.
+  const [openingWorkspace] = useState(
+    () => useViewerStore.getState().activeWorkspace?.[file?.teamKey ?? ""] ?? "none",
+  );
+  const instanceId =
+    file && APP_TILE_PATH.test(file.filePath) ? `${tileKey}@${openingWorkspace}` : undefined;
   const onBadge = useCallback(
     (badge: DocBadge | null) => report(tileKey, badge),
     [report, tileKey],
@@ -266,6 +277,7 @@ function DocBody({ tileKey, context }: { tileKey: string; context: TileBodyConte
           ) : (
             <DocFrame
               filePath={file.filePath}
+              instanceId={instanceId}
               teamContentPath={file.teamContentPath}
               refreshKey={refreshKey}
               changedPaths={changedPaths}
@@ -286,6 +298,7 @@ function DocBody({ tileKey, context }: { tileKey: string; context: TileBodyConte
  *  names `filePath`, and holds it for any other change. */
 const DocFrame = memo(function DocFrame({
   filePath,
+  instanceId,
   teamContentPath,
   refreshKey,
   changedPaths,
@@ -297,6 +310,7 @@ const DocFrame = memo(function DocFrame({
   onPendingHashConsumed,
 }: {
   filePath: string;
+  instanceId?: string;
   teamContentPath: string;
   refreshKey: number;
   changedPaths: Set<string> | null;
@@ -313,6 +327,7 @@ const DocFrame = memo(function DocFrame({
         <HtmlViewer
           key={view.attempt}
           filePath={filePath}
+          instanceId={instanceId}
           teamContentPath={teamContentPath}
           refreshKey={refreshKey}
           changedPaths={changedPaths}

@@ -249,6 +249,7 @@ export const META = {
   tile_list: { arc: "I", write: false },
   tile_read: { arc: "I", write: false },
   tile_act: { arc: "I", write: false },
+  tile_settings: { arc: "I", write: true },
   app_list: { arc: "I", write: false },
   app_validate: { arc: "I", write: false },
   app_describe: { arc: "I", write: false },

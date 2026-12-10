@@ -35,7 +35,10 @@ import {
   registerRenderedDocument,
   type RenderedDocumentFormat,
 } from "@/shared/hooks/use-rendered-document-bridge";
-import { registerAppActionTarget } from "@/shared/hooks/use-app-action-bridge";
+import {
+  registerAppActionTarget,
+  registerAppSettingsTarget,
+} from "@/shared/hooks/use-app-action-bridge";
 import { registerSnapshotTrigger } from "@/shared/lib/snapshot-request";
 import { releaseFrame, type FrameRecord, type RenderedDocumentCapture } from "@/tauri/commands";
 import {
@@ -159,6 +162,9 @@ const LIVE_SANDBOX =
 // when this file is in the changed set.
 type HtmlViewerProps = CommonViewerProps & {
   viewStateKey?: string;
+  /** The app tile instance this frame shows (AD-23), when the host names one: its settings
+   *  outlive the frame. */
+  instanceId?: string;
   pendingHash?: string | null;
   onPendingHashConsumed?: () => void;
   frameTitle?: string;
@@ -383,6 +389,7 @@ const heldReadKey = (command: unknown, args: unknown): string | null => {
 
 export function HtmlViewer({
   filePath,
+  instanceId,
   frameTitle,
   captureUnavailable,
   presented = true,
@@ -524,6 +531,7 @@ export function HtmlViewer({
           documentPath: frameDocumentPath,
           contentRoot: pane?.contentRoot ?? teamContentPath,
           slot: slotId,
+          ...(instanceId ? { instance: instanceId } : {}),
           ...(pane?.builtinTeam ? { builtinTeam: pane.builtinTeam } : {}),
           ...(message && !baselineSource
             ? { message: { org: message.org, team: message.team, messageId: message.messageId } }
@@ -863,16 +871,24 @@ export function HtmlViewer({
     const frameId = frameRecord?.frameId;
     if (!live || !frameId || !viewerUrl) return;
     const unregister = registerAppActionTarget(frameId, deliverAppAction);
+    // Settings changed by the tile, an agent or another frame of the instance (onSettings).
+    const unregisterSettings = registerAppSettingsTarget(frameId, (settings) => {
+      iframeRef.current?.contentWindow?.postMessage(
+        { type: "codesense:app-settings", settings },
+        frameOrigin ?? "*",
+      );
+    });
     const waiters = appActionWaitersRef.current;
     return () => {
       unregister();
+      unregisterSettings();
       waiters.forEach((w) => {
         clearTimeout(w.timer);
         w.reject(new Error("the tile closed before it answered"));
       });
       waiters.clear();
     };
-  }, [live, frameRecord?.frameId, viewerUrl, deliverAppAction]);
+  }, [live, frameRecord?.frameId, viewerUrl, deliverAppAction, frameOrigin]);
 
   useEffect(() => {
     if (!presented || !live || !filePath || !viewerUrl || fileDeleted) return;

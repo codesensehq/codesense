@@ -403,6 +403,19 @@ declare namespace CodesenseSdk {
         name: string,
         handler: (args: Record<string, unknown>, context: { action: string }) => unknown,
       ): () => void;
+      /**
+       * This tile instance's settings (AD-23), as declared in the tile's `settings` schema:
+       * the defaults merged with what was saved. Each open instance of an app keeps its own.
+       */
+      settings(): ReturnType<VerbMethods["app.settings"]>;
+      /**
+       * Changes this instance's settings. Each key must be a declared setting and each value
+       * must fit its type; `null` clears a value back to its default. Every open frame of the
+       * instance, this one included, hears the change through `onSettings`.
+       */
+      setSettings(patch: Record<string, unknown>): ReturnType<VerbMethods["app.setSettings"]>;
+      /** Runs with the full effective settings each time they change. Returns the unregister. */
+      onSettings(callback: (settings: Record<string, unknown>) => void): () => void;
     };
     readonly records: {
       [V in keyof VerbMethods as V extends `records.${infer Operation}`
@@ -1461,6 +1474,31 @@ declare namespace CodesenseSdk {
       error: "not-granted" | "unknown-server" | "needs-login" | "tool-refused" | "upstream" | "timeout";
       message: string;
       server?: string;
+      status: "error";
+      [key: string]: unknown;
+    }>;
+    /** read · apps:tile · MCP twin tile_settings */
+    "app.setSettings"(args: {
+      patch: Record<string, unknown>;
+      [key: string]: unknown;
+    }): Promise<{
+      settings: Record<string, unknown>;
+      status: "ok";
+      [key: string]: unknown;
+    } | {
+      error: "not-granted" | "unavailable" | "invalid-settings";
+      message: string;
+      status: "error";
+      [key: string]: unknown;
+    }>;
+    /** read · apps:tile · MCP twin tile_settings */
+    "app.settings"(args?: Record<string, unknown>): Promise<{
+      settings: Record<string, unknown>;
+      status: "ok";
+      [key: string]: unknown;
+    } | {
+      error: "not-granted" | "unavailable" | "invalid-settings";
+      message: string;
       status: "error";
       [key: string]: unknown;
     }>;

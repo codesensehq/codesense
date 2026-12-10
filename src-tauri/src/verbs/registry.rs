@@ -254,7 +254,7 @@ fn capability_for_verb(name: &str) -> &'static str {
         "getDependencyStatus" | "machines" | "setupState" => "machines:read",
         "setModelRate" => "accounts:manage",
         "mcp.tools" | "mcp.call" => super::capabilities::MCP_CALL_GRANT,
-        "app.read" | "app.view" | "app.call" | "app.cancel" => "apps:tile",
+        "app.read" | "app.view" | "app.call" | "app.cancel" | "app.settings" | "app.setSettings" => "apps:tile",
         _ => panic!("no capability for verb {name}"),
     }
 }
@@ -482,6 +482,22 @@ fn register_resources(registry: &mut Registry) {
             false,
         ),
     );
+    // An app tile instance's own settings (`crate::apps::settings`); agents read and change the
+    // same through `tile_settings`.
+    for name in ["app.settings", "app.setSettings"] {
+        registry.register(
+            "app",
+            spec(
+                name,
+                Class::Read,
+                false,
+                Some("tile_settings"),
+                None,
+                false,
+                false,
+            ),
+        );
+    }
     for name in ["showMenu", "showPopover", "focusOut", "focusTerminal"] {
         registry.register_existing(
             "records",

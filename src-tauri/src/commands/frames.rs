@@ -18,6 +18,10 @@ pub struct MintFrameArgs {
     pub builtin_team: Option<FrameTeam>,
     #[serde(default)]
     pub policy: FramePolicy,
+    /// The app tile instance the frame shows: the tile key and the stable id of the workspace
+    /// it was opened in (`crate::apps::settings::instance_of`). At most 512 characters.
+    #[serde(default)]
+    pub instance: Option<String>,
     /// The placed docs checkout, set natively (never from the caller) so a bundled page can
     /// earn `foreman.launch`.
     #[serde(skip)]
@@ -392,8 +396,15 @@ fn mint_record(
         kind,
     );
     frames.declare(&record.frame_id, declared);
+    let instance = args
+        .instance
+        .filter(|i| !str::is_empty(i) && str::len(i) <= 512);
+    if let Some(instance) = &instance {
+        frames.set_instance(&record.frame_id, instance);
+    }
     FrameRecord {
         declared: declared.to_vec(),
+        instance,
         ..record
     }
 }

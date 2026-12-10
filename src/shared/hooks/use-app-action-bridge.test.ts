@@ -49,3 +49,24 @@ it("an older registration's unregister leaves a reload's newer one in place", ()
   offNew();
   expect(appActionTargets()).not.toContain("frame-3");
 });
+
+it("a settings change reaches every listed open frame of the instance and no other", async () => {
+  const { registerAppSettingsTarget, runAppSettingsChange } =
+    await import("./use-app-action-bridge");
+  const a = vi.fn();
+  const b = vi.fn();
+  const other = vi.fn();
+  const offA = registerAppSettingsTarget("frame-a", a);
+  registerAppSettingsTarget("frame-b", b);
+  registerAppSettingsTarget("frame-c", other);
+  runAppSettingsChange({
+    frameIds: ["frame-a", "frame-b", "frame-gone"],
+    settings: { sort: "oldest" },
+  });
+  expect(a).toHaveBeenCalledWith({ sort: "oldest" });
+  expect(b).toHaveBeenCalledWith({ sort: "oldest" });
+  expect(other).not.toHaveBeenCalled();
+  offA();
+  runAppSettingsChange({ frameIds: ["frame-a"], settings: { sort: "newest" } });
+  expect(a).toHaveBeenCalledTimes(1);
+});

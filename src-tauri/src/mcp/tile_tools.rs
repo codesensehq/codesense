@@ -1175,3 +1175,16 @@ pub struct TileActParams {
     #[serde(default)]
     pub why: Option<String>,
 }
+
+/// `tile_settings` inputs: one open app tile, and optionally the settings to change.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TileSettingsParams {
+    /// An open app tile, by the `tile` id `tile_read` lists.
+    pub tile: String,
+    /// Setting values to change, as app_describe declares them; `null` clears one to its default.
+    /// Omit to read the settings.
+    #[serde(default)]
+    #[schemars(with = "Option<super::AnyJson>")]
+    pub patch: Option<serde_json::Value>,
+}

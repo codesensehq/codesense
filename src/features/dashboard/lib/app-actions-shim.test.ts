@@ -61,3 +61,26 @@ it("unregisters, and leaves a newer handler for the same name in place", async (
   expect(first).not.toHaveBeenCalled();
   expect(second).toHaveBeenCalled();
 });
+
+it("app.settings and setSettings call their verbs; onSettings hears each change until removed", async () => {
+  const settingsApi = shim.codesense.app as {
+    settings: () => Promise<unknown>;
+    setSettings: (patch: Record<string, unknown>) => Promise<unknown>;
+    onSettings: (cb: (settings: Record<string, unknown>) => void) => () => void;
+  };
+  const invoke = vi.fn().mockResolvedValue({ status: "ok", settings: {} });
+  shim.codesense.invoke = invoke;
+  void settingsApi.settings();
+  void settingsApi.setSettings({ label: "unread" });
+  expect(invoke.mock.calls).toEqual([
+    ["app.settings", {}],
+    ["app.setSettings", { patch: { label: "unread" } }],
+  ]);
+  const heard = vi.fn();
+  const off = settingsApi.onSettings(heard);
+  deliver({ type: "codesense:app-settings", settings: { label: "unread", refreshSeconds: 60 } });
+  expect(heard).toHaveBeenCalledWith({ label: "unread", refreshSeconds: 60 });
+  off();
+  deliver({ type: "codesense:app-settings", settings: { label: "sent" } });
+  expect(heard).toHaveBeenCalledTimes(1);
+});

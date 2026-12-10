@@ -61,6 +61,26 @@ export const VERB_REGISTRY = [
     "presentationOnlyReason": null
   },
   {
+    "name": "app.setSettings",
+    "class": "read",
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "action": false,
+    "mcpTwin": "tile_settings",
+    "presentationOnlyReason": null
+  },
+  {
+    "name": "app.settings",
+    "class": "read",
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "action": false,
+    "mcpTwin": "tile_settings",
+    "presentationOnlyReason": null
+  },
+  {
     "name": "app.view",
     "class": "read",
     "grant": "apps:tile",
