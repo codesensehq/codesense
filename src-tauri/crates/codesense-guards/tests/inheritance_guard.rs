@@ -173,71 +173,50 @@ fn exact_boundaries_reject_extra_reads_and_same_file_swaps() {
 const OWN_TEAM_BOUNDARIES: &[(&str, usize)] = &[
     ("src-tauri/src/agents/manifest.rs", 1),
     ("src-tauri/src/agents/manifest_resolve.rs", 3),
-    ("src-tauri/src/agents/manifest_resolve/context.rs", 2),
+    ("src-tauri/src/agents/manifest_resolve/context.rs", 1),
     ("src-tauri/src/agents/prepare/step3.rs", 1),
-    ("src-tauri/src/agents/roots.rs", 4),
+    ("src-tauri/src/agents/roots.rs", 3),
     ("src-tauri/src/avatars/store.rs", 2),
     ("src-tauri/src/commands/attachments.rs", 2),
-    ("src-tauri/src/commands/config_editor.rs", 3),
-    ("src-tauri/src/commands/dashboard_launch.rs", 1),
+    ("src-tauri/src/commands/config_editor.rs", 1),
     // `setup_state_value` reports a team's declared parent team NAME (the value
     // `describe_setup` returns), nothing read from the parent: no inherited
     // content or paths.
     ("src-tauri/src/commands/data_read_model.rs", 1),
-    ("src-tauri/src/commands/frontmatter_editor.rs", 1),
-    ("src-tauri/src/commands/paths.rs", 1),
     ("src-tauri/src/commands/pipeline_scanner/inherited.rs", 1),
     ("src-tauri/src/commands/registry_local.rs", 1),
     ("src-tauri/src/commands/roles.rs", 1),
-    ("src-tauri/src/commands/route_to_context.rs", 3),
-    ("src-tauri/src/commands/scratch_space_view.rs", 1),
-    ("src-tauri/src/commands/status_taxonomy.rs", 1),
-    ("src-tauri/src/commands/story_create.rs", 1),
+    ("src-tauri/src/commands/route_to_context.rs", 1),
     // The resolution cache's stamp stats what `resolve_local` reads: the org's
     // registry files and the team's own content folder. No parent is read, and
     // `team_view` would parse the registry the stamp exists to avoid.
-    ("src-tauri/src/commands/team_resolution_cache.rs", 2),
-    ("src-tauri/src/commands/watch.rs", 4),
-    ("src-tauri/src/commands/worktree.rs", 3),
+    ("src-tauri/src/commands/team_resolution_cache.rs", 1),
+    ("src-tauri/src/commands/watch.rs", 2),
+    ("src-tauri/src/commands/worktree.rs", 1),
     ("src-tauri/src/content_engine/layers.rs", 1),
     ("src-tauri/src/context_query/service.rs", 1),
     ("src-tauri/src/context_repo/content.rs", 2),
     ("src-tauri/src/context_repo/layout_resolver.rs", 3),
-    ("src-tauri/src/context_repo/mutate.rs", 21),
-    ("src-tauri/src/context_repo/path.rs", 17),
+    ("src-tauri/src/context_repo/mutate.rs", 20),
+    ("src-tauri/src/context_repo/path.rs", 18),
     ("src-tauri/src/context_repo/scaffold.rs", 2),
-    ("src-tauri/src/context_repo/scratch_space.rs", 2),
-    // A team's own pause records: a pause stops only the team that wrote it.
-    ("src-tauri/src/context_repo/team_pause.rs", 1),
     ("src-tauri/src/context_repo/team_rename.rs", 5),
     ("src-tauri/src/context_repo/workdir_write.rs", 1),
-    // A doc ref's own team's content folder: whether its file is there, and a match in that team.
-    ("src-tauri/src/groups/not_found.rs", 1),
-    // A doc ref's own team's content folder: a moved file's place in the team it is in.
-    ("src-tauri/src/groups/rewrite_refs.rs", 1),
     ("src-tauri/src/http/routes/viewer.rs", 1),
     ("src-tauri/src/install/attachment_resolver.rs", 1),
     ("src-tauri/src/mcp/avatar_tools.rs", 1),
-    ("src-tauri/src/mcp/handler.rs", 1),
     ("src-tauri/src/mcp/local_mcp_relay/mod.rs", 1),
-    ("src-tauri/src/mcp/setup_tools.rs", 4),
-    ("src-tauri/src/mcp/team_tools.rs", 3),
-    ("src-tauri/src/panes/mod.rs", 3),
+    ("src-tauri/src/mcp/setup_tools.rs", 3),
+    ("src-tauri/src/mcp/team_tools.rs", 2),
+    ("src-tauri/src/panes/mod.rs", 1),
     // The scale harness writes a team-shaped org's `teams.yml`, naming the listed team's parent;
     // it reads nothing through that name, and lists through `team_view`.
     ("src-tauri/src/perf_support/team_tree.rs", 1),
-    ("src-tauri/src/records/binding.rs", 2),
     ("src-tauri/src/routines/agent_seams.rs", 3),
     ("src-tauri/src/routines/agents.rs", 1),
     ("src-tauri/src/routines/run_seams.rs", 1),
-    ("src-tauri/src/routines/service.rs", 1),
     ("src-tauri/src/routines/target.rs", 2),
     ("src-tauri/src/routines/test_support.rs", 5),
-    // The story's own team's review-rounds markers (SV-CDE-83 I2).
-    (
-        "src-tauri/src/session_usage/story_changes/review_rounds.rs",
-        1,
-    ),
     // The webdriver-only seed writes its probe files into the team it just created.
     ("src-tauri/src/windows/e2e.rs", 1),
     ("src/features/home-base/components/team-identity.tsx", 1),
@@ -246,6 +225,12 @@ const OWN_TEAM_BOUNDARIES: &[(&str, usize)] = &[
     ("src/shared/stores/org-store.ts", 4),
     ("src/shared/types/domain.ts", 2),
     ("src/tauri/commands.ts", 1),
+    // A role's notes check reads its own team's content folder to match the note's team.
+    ("src-tauri/src/commands/role_handoff.rs", 1),
+    // The wrapper guard's own scan test names wrappers in fixture strings; it reads no team.
+    ("src-tauri/src/context_repo/team_wrapper_guard.rs", 2),
+    // The legacy in-clone store path, read only to adopt an old weft store from the team's folder.
+    ("src-tauri/src/weft/sqlite.rs", 1),
 ];
 
 /// Allowances count production matches only, exactly: slack would let a new
