@@ -301,11 +301,7 @@ impl Hub {
         HashMap::insert(&mut self.sign_ins(), str::to_string(id), (state, now));
     }
 
-<<<<<<< HEAD
     pub(crate) fn sign_in_state(&self, id: &str) -> Option<(SignInState, u64)> {
-=======
-    fn sign_in_state(&self, id: &str) -> Option<(SignInState, u64)> {
->>>>>>> feat/app-tile-sign-in-again
         let held = self.sign_ins();
         let seen: Option<&(SignInState, u64)> = HashMap::get(&held, id);
         seen.copied()
