@@ -550,7 +550,7 @@ fn the_window_holding_the_agents_workspace_is_the_one_it_lands_in() {
         "story",
         row(vec![
             leaf("ws:gamma"),
-            group_of("g-1", &["ws:alpha", "doc:acme:core/a.md"]),
+            group_of("doc:acme:core/a.md", &["ws:alpha", "doc:acme:core/a.md"]),
         ]),
     );
     let before = store(home).group_head("story").unwrap();
@@ -564,14 +564,15 @@ fn the_window_holding_the_agents_workspace_is_the_one_it_lands_in() {
     let opened = outcome.opened.unwrap();
     assert_eq!(opened.shown.window, "sat-1");
     assert_eq!(opened.landing, Landing::AgentTile);
-    // The window adds the tab to the group holding the workspace, the one the reply names.
-    assert_eq!(opened.cell.as_deref(), Some("g-1"));
+    // The window adds the tab to the group holding the workspace, the one the reply names. A
+    // group's id is one of its own tabs.
+    assert_eq!(opened.cell.as_deref(), Some("doc:acme:core/a.md"));
     assert_eq!(store(home).group_head("story").unwrap(), before);
     let Reply::Ok { result } = outcome.reply else {
         panic!("not ok")
     };
     assert_eq!(result["landing"], "agentTile");
-    assert_eq!(result["groupId"], "g-1");
+    assert_eq!(result["groupId"], "doc:acme:core/a.md");
     assert_eq!(result["fileId"], "story");
 }
 

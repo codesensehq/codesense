@@ -50,6 +50,14 @@ describe("feedTileFocus: a press or focus inside a tile's frame", () => {
     expect(focusOf("o/t")).toBe("dashboard:team:o:t/inbox");
   });
 
+  it("a press inside a frame focuses its tile too, on its own message type", () => {
+    const win = mountTiles();
+    window.dispatchEvent(
+      new MessageEvent("message", { data: { type: "codesense:frame-press" }, source: win("app") }),
+    );
+    expect(focusOf("o/t")).toBe("app:o/gmail/tiles/inbox.html");
+  });
+
   it("ignores other messages, and frames outside the tiles", () => {
     const win = mountTiles();
     window.dispatchEvent(
