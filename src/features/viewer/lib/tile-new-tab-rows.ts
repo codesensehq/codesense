@@ -27,6 +27,8 @@ import { useTileFocus } from "@/shared/stores/tile-focus";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { BUILT_IN_PAGES, pageTileKey, tileKeyOf } from "@/shared/tiling/tile-kinds";
+import type { InstalledAppTile } from "@/tauri/commands";
+import { useInstalledAppTiles } from "./installed-app-tiles";
 
 import { diffKeyOfWorkspace } from "./workspace-diff-key";
 import { openPartyChat } from "./open-party-tab";
@@ -48,6 +50,10 @@ interface NewTabKey {
 
 export interface NewTabRow {
   label: string;
+  /** Its identity in the list, when its label may repeat (two apps' tiles can share a name). */
+  id?: string;
+  /** An image beside the label: an installed app's icon, as a data URI. */
+  icon?: string;
   /** A second line under the label. */
   sub?: string;
   key?: NewTabKey;
@@ -60,10 +66,15 @@ export interface NewTabRow {
 }
 
 /** The built-in pages' rows, for any + menu that opens into the tree of `scopeId` at tile `cell`
- *  (SV-TW-331): Inbox, Notes, Agents, Settings, Machines and Docs, each a tab of the tile on a pick,
+ *  (SV-TW-331): Inbox, Notes, Agents, Settings, Machines, Docs and every installed app's tiles, each a tab of the tile on a pick,
  *  or a new group beside it with ⌥ (when no room, a tab). One list, so a workspace-level + can
  *  offer the same. */
-function builtInTileRows(scopeId: string, cell: string, orgSlug: string): NewTabRow[] {
+function builtInTileRows(
+  scopeId: string,
+  cell: string,
+  orgSlug: string,
+  apps: readonly InstalledAppTile[] = [],
+): NewTabRow[] {
   const row = (label: string, key: string): NewTabRow => ({
     label,
     pick: () => {
@@ -88,6 +99,12 @@ function builtInTileRows(scopeId: string, cell: string, orgSlug: string): NewTab
     row("Notes", tileKeyOf({ kind: "notes" })),
     ...BUILT_IN_PAGES.map((page) => row(page.label, pageTileKey(`virtual://${page.name}`) ?? "")),
     docs,
+    // Every installed app's tiles, after the built-ins: one row per tile.
+    ...apps.map((app) => ({
+      ...row(app.title, app.key),
+      id: app.key,
+      icon: app.icon ?? undefined,
+    })),
   ];
 }
 
@@ -135,7 +152,8 @@ export function useTileNewTabRows(
     (st) => st.workspaces[teamKey]?.find((w) => w.id === st.activeWorkspace?.[teamKey]) ?? null,
   );
   const diffKey = diffKeyOfWorkspace(own?.workspace ?? focused);
-  const intoTree = builtInTileRows(openScope, cell, orgSlug);
+  const apps = useInstalledAppTiles(teamKey);
+  const intoTree = builtInTileRows(openScope, cell, orgSlug, apps);
   const party: NewTabRow[] =
     own && partyKind
       ? [
