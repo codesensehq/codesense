@@ -129,6 +129,18 @@
   pointer-events: none;
   transition: width 140ms ease;
 }
+/* A lead whose launched agent waits on the person carries the same bar. */
+.ag-row[data-needs-below="true"]::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 7px;
+  bottom: 7px;
+  width: 2px;
+  background: var(--cs-status-needs);
+  border-radius: 2px;
+  pointer-events: none;
+}
 .ag-row[data-needs="true"]:hover::after,
 .ag-row[data-needs="true"]:focus-within::after {
   width: 3px;
@@ -974,6 +986,12 @@
 .ag-avatar-wrap[data-ring="ready"] {
   --ag-ring: var(--cs-status-added);
 }
+.ag-avatar-wrap[data-ring="failed"] {
+  --ag-ring: var(--cs-status-failed);
+}
+.ag-avatar-wrap[data-ring="stopped"] {
+  --ag-ring: var(--ag-faint);
+}
 .ag-avatar-wrap[data-ring="working"]::before {
   animation: ag-ring-pulse 1.6s ease-out infinite;
 }
@@ -991,6 +1009,29 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .ag-avatar-wrap[data-ring="working"]::before {
+    animation: none;
+  }
+}
+/* A role's new session (a handoff): a small mark above the name that fades. */
+.ag-fresh {
+  align-self: flex-start;
+  font-size: 10px;
+  line-height: 13px;
+  font-weight: 600;
+  color: var(--cs-accent, var(--accent));
+  animation: ag-fresh-fade 4s ease forwards;
+}
+@keyframes ag-fresh-fade {
+  0%,
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ag-fresh {
     animation: none;
   }
 }
@@ -2245,6 +2286,8 @@ html[data-ag-card-drag="refused"] * {
 .ag-tree-elbow,
 .ag-tree-stem {
   position: absolute;
+  /* Each piece wears the colour of the parent whose rail it is, at 40% on the panel. */
+  --ag-guide-line: color-mix(in oklab, var(--ag-rail-owner, var(--ag-guide)) 40%, var(--ag-bg));
   border-left: 1px solid var(--ag-guide-line);
 }
 .ag-tree-rail {

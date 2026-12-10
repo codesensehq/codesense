@@ -207,9 +207,11 @@ import { isRemoteMachineId } from "@/features/machines/lib/machine-offline";
 
 /** Left inset of a row. */
 const ROW_INSET_PX = 2;
-/** Horizontal step per launch level: half a face (13) plus 14, so a worker's face starts 14px
+/** Horizontal step per launch level: a worker sits under its launcher's chevron. */
+const TREE_INDENT_PX = 18;
+/** The step in a tree that draws rails: half a face (13) plus 14, so a worker's face starts 14px
  *  right of its launcher's centre and the rounded elbow into it stays visible. */
-const TREE_INDENT_PX = 27;
+const RAIL_INDENT_PX = 27;
 /** An agent in a workspace card sits this far in, so it reads as part of that card. */
 const WORKSPACE_INDENT_PX = 10;
 /** The avatar size of a row. */
@@ -1173,6 +1175,7 @@ export function AgentsTreeView({
     quickViewWhenTabless,
     nameOf: (rowTeam, handle) =>
       agentNames.get(`${rowTeam ?? ""}|${handle}`) ?? agentNames.get(`|${handle}`),
+    nodeOf: (teamKey, handle) => (handle ? teamNode(teams, teamKey, handle) : null),
     multiTeam: teams.length > 1 && !teamless,
   };
 
@@ -1512,6 +1515,22 @@ function agentNameOf(teams: readonly PaneTeam[], teamKey: string, handle: string
 
 /** The node of `teamKey`'s agent `handle` in the whole trees, whatever the filters leave in view
  *  (one handle can run in two teams). */
+/** How long a role's new session shows "fresh context" after it took over. */
+const FRESH_CONTEXT_MS = 15_000;
+/** A handoff: the row was launched by a session of the same kind and name that has since exited,
+ *  and started a moment ago. */
+function isFreshHandoff(
+  node: AgentTreeNode,
+  parent: AgentTreeNode | null | undefined,
+  nowMs: number,
+): boolean {
+  const row = node.row;
+  if (!parent || parent.row.alive || !row.startedAtMs) return false;
+  if (row.launchedBy !== parent.row.handle || row.kind !== parent.row.kind) return false;
+  if ((row.displayName ?? null) !== (parent.row.displayName ?? null)) return false;
+  return nowMs - row.startedAtMs < FRESH_CONTEXT_MS;
+}
+
 function teamNode(
   teams: readonly PaneTeam[],
   teamKey: string,
@@ -1782,6 +1801,24 @@ function PaneRowView({
           railCont={row.railCont}
           lastChild={row.lastChild}
           hasKids={row.hasKids}
+          railColours={
+            row.treeHandle
+              ? row.railOwners?.map((h) => getManagedTreeAccent(`${row.teamKey}|${h}`, isLight))
+              : undefined
+          }
+          ownColour={
+            row.treeHandle
+              ? getManagedTreeAccent(`${row.teamKey}|${row.node.row.handle}`, isLight)
+              : undefined
+          }
+          needsBelow={flattenRows(row.node.children).some((child) =>
+            needs.has(agentRowKey(row.teamKey, child.handle)),
+          )}
+          freshContext={isFreshHandoff(
+            row.node,
+            tree.nodeOf?.(row.teamKey, row.parentHandle),
+            nowMs,
+          )}
           managerFolded={row.managerFolded}
           foldedNeeds={
             flattenRows(row.node.children).filter((child) =>
@@ -2698,6 +2735,8 @@ interface TreeProps {
   quickViewWhenTabless: boolean;
   /** A listed agent's name by team and handle, for the via chip. */
   nameOf: (teamKey: string | null | undefined, handle: string) => string | undefined;
+  /** The node of a team's agent, for reading a row's launcher (a handoff). */
+  nodeOf?: (teamKey: string, handle: string | null) => AgentTreeNode | null;
   /** The list spans more than one team, so a Status row names its team. */
   multiTeam: boolean;
 }
@@ -2827,7 +2866,7 @@ function avatarStatusGroup(mark: StatusMarkKind): AvatarStatusGroup {
 
 /** The ring on a row's face (D52): working pulses green, needs-you is steady yellow, ready is
  *  steady green, and anything else has no ring (its status mark stays). */
-type AvatarRing = "working" | "needs" | "ready";
+type AvatarRing = "working" | "needs" | "ready" | "failed" | "stopped";
 function avatarRing(mark: StatusMarkKind): AvatarRing | undefined {
   switch (mark) {
     case "thinking":
@@ -2836,14 +2875,24 @@ function avatarRing(mark: StatusMarkKind): AvatarRing | undefined {
     case "question":
     case "permission":
     case "blocked":
+      return "needs";
     case "error":
     case "crashed":
-      return "needs";
+      return "failed";
     case "ready":
       return "ready";
-    default:
+    case "ended":
+      return "stopped";
+    case "stalled":
+    case "unknown":
+    case "offline":
       return undefined;
   }
+}
+/** A lead whose launched agent waits on the person wears yellow too, unless its own ring says
+ *  more (it waits itself, or it failed). */
+function ringWithRollUp(own: AvatarRing | undefined, needsBelow: boolean): AvatarRing | undefined {
+  return needsBelow && own !== "needs" && own !== "failed" ? "needs" : own;
 }
 
 /** The colour family of a mark that waits on the person; read from the mapping above so a row
@@ -2890,24 +2939,38 @@ function TreeRails({
   railCont,
   lastChild,
   hasKids,
+  colours,
+  ownColour,
 }: {
   base: number;
   depth: number;
   railCont: boolean[];
   lastChild: boolean;
   hasKids: boolean;
+  /** Each level's owner colour, root first: a parent's rail and elbows wear its own colour. */
+  colours: string[];
+  ownColour?: string;
 }): React.JSX.Element {
-  const centreAt = (d: number) => base + d * TREE_INDENT_PX + ROW_MAIN_PAD_PX + AVATAR_PX / 2;
-  const faceLeft = base + depth * TREE_INDENT_PX + ROW_MAIN_PAD_PX;
+  const centreAt = (d: number) => base + d * RAIL_INDENT_PX + ROW_MAIN_PAD_PX + AVATAR_PX / 2;
+  const faceLeft = base + depth * RAIL_INDENT_PX + ROW_MAIN_PAD_PX;
+  const ink = (c: string | undefined): CSSProperties =>
+    c ? ({ "--ag-rail-owner": c } as CSSProperties) : {};
   return (
     <span className="ag-tree-guide" data-testid="agent-tree-guide" aria-hidden>
       {railCont.map((on, j) =>
         on && j >= 1 && j < depth ? (
-          <span key={j} className="ag-tree-rail" style={{ left: centreAt(j - 1) - 0.5 }} />
+          <span
+            key={j}
+            className="ag-tree-rail"
+            style={{ left: centreAt(j - 1) - 0.5, ...ink(colours[j - 1]) }}
+          />
         ) : null,
       )}
       {depth > 0 && !lastChild && (
-        <span className="ag-tree-rail" style={{ left: centreAt(depth - 1) - 0.5 }} />
+        <span
+          className="ag-tree-rail"
+          style={{ left: centreAt(depth - 1) - 0.5, ...ink(colours[depth - 1]) }}
+        />
       )}
       {depth > 0 && (
         <span
@@ -2915,10 +2978,13 @@ function TreeRails({
           style={{
             left: centreAt(depth - 1) - 0.5,
             width: faceLeft - centreAt(depth - 1) - 1.5,
+            ...ink(colours[depth - 1]),
           }}
         />
       )}
-      {hasKids && <span className="ag-tree-stem" style={{ left: centreAt(depth) - 0.5 }} />}
+      {hasKids && (
+        <span className="ag-tree-stem" style={{ left: centreAt(depth) - 0.5, ...ink(ownColour) }} />
+      )}
     </span>
   );
 }
@@ -3091,6 +3157,13 @@ type AgentListRowProps = {
   railCont?: boolean[];
   lastChild?: boolean;
   hasKids?: boolean;
+  /** Each rail level's colour, root first, and the row's own (for the rail under its face). */
+  railColours?: string[];
+  ownColour?: string;
+  /** Something it launched waits on the person: its face rolls up to yellow. */
+  needsBelow?: boolean;
+  /** A new session took this role over from an exited one (a handoff) a moment ago. */
+  freshContext?: boolean;
   managerFolded?: boolean;
   foldedNeeds?: number;
   managerFoldsFrozen?: boolean;
@@ -3130,6 +3203,10 @@ const AgentListRow = memo(function AgentListRow({
   railCont,
   lastChild = true,
   hasKids = false,
+  railColours = [],
+  ownColour,
+  needsBelow = false,
+  freshContext = false,
   managerFolded,
   foldedNeeds = 0,
   managerFoldsFrozen,
@@ -3349,6 +3426,7 @@ const AgentListRow = memo(function AgentListRow({
           ref={rowEl}
           className={cn("ag-row", arrivedLate && "ag-enter")}
           data-needs={needsYou || undefined}
+          data-needs-below={(!needsYou && needsBelow) || undefined}
           data-current={current || undefined}
           data-offline={rowMark === "offline" || undefined}
           data-dead={rowMark === "ended" || rowMark === "crashed" || undefined}
@@ -3365,7 +3443,7 @@ const AgentListRow = memo(function AgentListRow({
                 ROW_INSET_PX +
                 (managerView ? 16 : 0) +
                 (inWorkspace ? WORKSPACE_INDENT_PX : 0) +
-                Math.min(depth, MAX_INDENT_LEVELS) * TREE_INDENT_PX,
+                Math.min(depth, MAX_INDENT_LEVELS) * (treeAccent ? RAIL_INDENT_PX : TREE_INDENT_PX),
               // Line one gives this much room to the hover actions, so its text truncates
               // before them instead of running underneath.
               ...(actionCount > 0 && { "--ag-row-actions-n": actionCount }),
@@ -3379,6 +3457,8 @@ const AgentListRow = memo(function AgentListRow({
               railCont={railCont ?? []}
               lastChild={lastChild}
               hasKids={hasKids}
+              colours={railColours}
+              ownColour={ownColour ?? treeAccent}
             />
           )}
           {onFoldManager && (
@@ -3395,7 +3475,7 @@ const AgentListRow = memo(function AgentListRow({
                   depth > 0
                     ? ROW_INSET_PX +
                       16 +
-                      (Math.min(depth, MAX_INDENT_LEVELS) - 1) * TREE_INDENT_PX +
+                      (Math.min(depth, MAX_INDENT_LEVELS) - 1) * RAIL_INDENT_PX +
                       ROW_MAIN_PAD_PX +
                       AVATAR_PX / 2 -
                       16
@@ -3462,7 +3542,7 @@ const AgentListRow = memo(function AgentListRow({
                 <span
                   className="ag-avatar-wrap mt-px"
                   data-tone={avatarStatusGroup(rowMark)}
-                  data-ring={avatarRing(rowMark)}
+                  data-ring={ringWithRollUp(avatarRing(rowMark), needsBelow)}
                   data-present={presenceControl.present || undefined}
                   data-testid="agent-face-menu"
                   style={
@@ -3500,6 +3580,14 @@ const AgentListRow = memo(function AgentListRow({
               <PresenceMenuContent item={presenceItem} control={presenceControl} />
             </DropdownMenu>
             <span className="ml-1 flex min-w-0 flex-1 flex-col">
+              {freshContext && (
+                <span
+                  className="ag-fresh"
+                  title="A new session took this role over; its face, place and chat are kept"
+                >
+                  fresh context
+                </span>
+              )}
               <span className="ag-line1 flex min-w-0 items-baseline">
                 {subsAfter ? (
                   // While subagents run, the title splits so the mark never truncates away: the
