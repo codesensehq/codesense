@@ -20,7 +20,6 @@ import { TerminalServersTitleBarNotice } from "@/features/machines/components/te
 import { StatusLine } from "@/features/shell/components/status-line";
 import { TopRowColumnCell } from "@/features/shell/components/top-row-column-cell";
 import { InboxTitleCount } from "@/features/shell/components/pinned-edge";
-import { ActiveWorkspacePartyButton } from "@/features/viewer/components/workspace-party-button";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 
 /** Width (CSS px) of the macOS traffic-light zone (close/minimize/zoom). */
@@ -295,9 +294,6 @@ export function TitleBar() {
             traffic lights get on the left, instead of hugging the window edge. */}
         <div className="flex flex-shrink-0 h-10 items-center self-start gap-1.5 pl-1.5 pr-3">
           <StatusLine />
-          {tiles && teamKey !== NO_TEAM_SENTINEL && (
-            <ActiveWorkspacePartyButton teamKey={teamKey} workspace={workspace} />
-          )}
           {tiles && <InboxTitleCount />}
           {/* SW-EW-34 v2: in console the CLI controls (layout · EXIT ·
               epic-repos) ride the right cluster behind a divider, so the

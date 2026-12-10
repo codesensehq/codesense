@@ -4,9 +4,9 @@
  * while tiles are on, so it spans that tile alone: the group's first chrome level (SV-TW-331).
  * A story's is one line of the workspace's name, its status (a seam that shows nothing yet), ⋯
  * (Open Party, Copy link), – and the one expand / restore (`controls`), and × (closes and saves
- * the layout). Any other workspace's is the plain group header with its label and the same
- * controls. Party is the workspace's, not the group's: its button is the title bar's
- * (`ActiveWorkspacePartyButton`), and ⌥⌘G opens it.
+ * the layout), with the "◉ Party" chip (`StoryWorkspacePartyButton`) before ⋯: there is no
+ * app-wide bar to hold it. Any other workspace's is the plain group header with its label and the
+ * same controls, and ⌥⌘G opens its room.
  *
  * It is the `workspace-header` F6 stop, between the nav and the tiles: with several workspace
  * tiles, the focused one's header, else the active workspace's. As it narrows the name truncates
@@ -53,6 +53,7 @@ import {
 } from "./tile-group-header";
 import { UndoLayoutItem } from "./tile-move-menu";
 import { useBreadcrumb, WorkspaceBreadcrumb, type Breadcrumb } from "./workspace-breadcrumb";
+import { StoryWorkspacePartyButton } from "./workspace-party-button";
 
 /** The header's row. */
 const HEADER_ROW = "h-8 min-w-0 shrink-0 border-b border-border";
@@ -267,6 +268,7 @@ export function WorkspaceHeader({
       </span>
       <WorkspaceStatus teamKey={teamKey} workspace={workspace} />
       <span className="ml-auto" />
+      <StoryWorkspacePartyButton teamKey={teamKey} workspace={workspace} />
       <HeaderMenu teamKey={teamKey} workspace={workspace} />
       <GroupControlButtons {...controls} />
       <HeaderClose teamKey={teamKey} workspaceId={workspace.id} storyId={storyId} merged={merged} />

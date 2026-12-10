@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
- * The title bar's Party button (`ActiveWorkspacePartyButton`): the active workspace's room (`chatIdForWorkspace`: `story:<id>`
- * for a story workspace), with the person's unread there as a violet square on the icon's corner.
+ * The workspace header's Party chip (`StoryWorkspacePartyButton`), "◉ Party 3": the workspace's room
+ * (`chatIdForWorkspace`: `story:<id>` for a story workspace), with the person's unread there as a
+ * violet count after the name. No emoji: the violet ◉ is Party's mark, as on the nav row.
  * It always shows with the room. Once an agent joins (a live member of the story holding a room,
  * the story lead first, or in any other workspace a live session whose room is the workspace's) it
  * opens the room; before that it is dimmed and its tooltip says why. The member only decides
@@ -14,7 +15,6 @@
  * (`openPartyTab`). Shown, the tab marks the room read everywhere. The button is pressed while the tab is
  * open, and the tab's × closes it.
  */
-import { PartyPopper } from "lucide-react";
 import { memo } from "react";
 
 import { countLabel } from "@/features/inbox/lib/count-label";
@@ -61,31 +61,22 @@ export const WorkspacePartyButton = memo(function WorkspacePartyButton({
         if (!reason) openPartyTab(teamKey, key);
       }}
     >
-      <span className="relative flex">
-        <PartyPopper
-          className="size-3.5"
-          style={{ color: "var(--theme-chat-party-bg)" }}
-          aria-hidden
-        />
-        {unread > 0 && (
-          <span
-            className="ibx-sw-party absolute -right-2.5 -top-2"
-            data-testid="workspace-header-party-badge"
-            aria-hidden
-          >
-            {countLabel(unread)}
-          </span>
-        )}
+      <span style={{ color: "var(--theme-chat-party-bg)" }} aria-hidden>
+        ◉
       </span>
       <span>Party</span>
+      {unread > 0 && (
+        <span className="ibx-sw-party" data-testid="workspace-header-party-badge" aria-hidden>
+          {countLabel(unread)}
+        </span>
+      )}
     </button>
   );
 });
 
-/** Party is the workspace's, not a tile group's (SV-TW-331): the title bar draws one button for
- *  the active workspace's room, a story workspace's, beside the status line. Any other workspace
- *  has none; ⌥⌘G opens its room. */
-export function ActiveWorkspacePartyButton({
+/** Party is the workspace's, not a tile group's: a story workspace's header draws its chip, before
+ *  ⋯. Any other workspace has none; ⌥⌘G opens its room. */
+export function StoryWorkspacePartyButton({
   teamKey,
   workspace,
 }: {
