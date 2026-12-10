@@ -146,6 +146,9 @@ pub const INTERACTIVE_VERBS: &[&str] = &[
     "tile_rename",
     "tile_minimize",
     "tile_restore",
+    // Pause or resume one agent's work in tiles (`presence_pause`, `presence_resume`).
+    "presence_pause",
+    "presence_resume",
     "tile_move",
     "tile_close",
     "file_rename",

@@ -4321,6 +4321,30 @@ impl CodesenseHandler {
     }
 
     #[tool(
+        description = "Pause one agent's work in tiles, by its `session` id: its next `tile_act` waits until presence_resume, and an action of it in flight stops at its next character or step and answers `{status:\"paused\"}`, keeping what it typed. Other agents keep going. The person pauses an agent by asking it something in its bubble. Gated by the Interactive tier. Returns `{status:\"ok\", result:{session, paused:true, changed}}` (`changed` false when it was paused already) or `{status:\"validation\", message}`."
+    )]
+    async fn presence_pause(
+        &self,
+        Parameters(params): Parameters<super::tile_tools::PresenceParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("presence_pause")
+            .map_err(gate_err)?;
+        self.presence_set(&params.session, true).await
+    }
+
+    #[tool(
+        description = "Resume an agent paused with presence_pause, by its `session` id: the `tile_act` it holds goes ahead. Gated by the Interactive tier. Returns `{status:\"ok\", result:{session, paused:false, changed}}` (`changed` false when it was not paused) or `{status:\"validation\", message}`."
+    )]
+    async fn presence_resume(
+        &self,
+        Parameters(params): Parameters<super::tile_tools::PresenceParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("presence_resume")
+            .map_err(gate_err)?;
+        self.presence_set(&params.session, false).await
+    }
+
+    #[tool(
         description = "App packages: list the apps in your Private content and the session's team content (`content/apps/<id>/app.yaml`). Returns `{status:\"ok\", result:{apps:[{app, scope, path, valid, enabled, findings?, state?, message?, lastSyncAt?, rowsWritten?}]}}`. `enabled` comes from the app's `<app>-sync/settings` row (`enabled: true`); `state` is its last run's status (`ok`, `needs-login`, `needs-approval`, `needs-setup` or `error`). Read-only. Org and team default to the session context."
     )]
     async fn app_list(
@@ -9552,6 +9576,33 @@ impl CodesenseHandler {
     }
 
     /// One tile driver op on `target`: in its frame, or on the host tile in the main window.
+    /// `presence_pause` / `presence_resume`: one agent's pause, by session.
+    async fn presence_set(&self, session: &str, pause: bool) -> Result<CallToolResult, ErrorData> {
+        let session = str::trim(session);
+        if str::is_empty(session) {
+            return envelope_json(&super::tool_envelope::ToolEnvelope::<()>::Validation {
+                message: "session is required: the agent's session id".into(),
+            });
+        }
+        let Some(paused) = self
+            .app_handle
+            .try_state::<Arc<crate::apps::drive::Paused>>()
+            .map(|s| s.inner().clone())
+        else {
+            return Err(ErrorData::internal_error(
+                "the pause registry is not running",
+                None,
+            ));
+        };
+        let agent = super::tile_tools::agent_name(self.verified_handle(session).as_deref());
+        let changed =
+            crate::apps::drive::set_paused(&self.app_handle, &paused, session, Some(&agent), pause);
+        ok_json(serde_json::json!({
+            "status": "ok",
+            "result": {"session": session, "paused": pause, "changed": changed},
+        }))
+    }
+
     async fn target_op(
         &self,
         target: &crate::apps::drive::Target,
@@ -9682,6 +9733,24 @@ impl CodesenseHandler {
                 crate::records::notes::now_millis(),
             )
         };
+        // A paused agent's action waits for the person to resume it; still paused after the hold,
+        // it answers `paused` and the agent tries again later.
+        if let Some(paused) = self
+            .app_handle
+            .try_state::<Arc<crate::apps::drive::Paused>>()
+            .map(|s| s.inner().clone())
+        {
+            if !paused
+                .wait_resumed(&session, crate::apps::drive::PAUSE_HOLD)
+                .await
+            {
+                return ok_json(serde_json::json!({
+                    "status": "paused",
+                    "message": "the person paused you; nothing was done. Wait until they resume \
+                                you, then read the tile again",
+                }));
+            }
+        }
         crate::apps::actions::emit_action_event(&self.app_handle, event("started", None, None));
         // The driver's steps (where the agent is in the tile, typing progress) are action events
         // built on this one, so they name the same agent and why; the host keeps it from the page.

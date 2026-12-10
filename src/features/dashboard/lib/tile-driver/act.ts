@@ -66,7 +66,10 @@ type ActResult =
   | { status: "invalid"; message: string; target?: ActTarget }
   | { status: "confirm"; target: ActTarget }
   | { status: "refused"; reason: "needs-focus"; target?: ActTarget }
-  | { status: "yielded"; reason: "person-editing"; target: ActTarget; typed: number };
+  | { status: "yielded"; reason: "person-editing"; target: ActTarget; typed: number }
+  /** The person paused this agent: it stopped at its next character or step, keeping what it
+   *  typed. */
+  | { status: "paused"; target?: ActTarget; typed: number };
 
 export type Timing = {
   /** How long the target is outlined before the action. */
@@ -95,6 +98,9 @@ export type ActEnv = {
   highlight?: (element: Element) => () => void;
   /** Hears each step: outlining the target, acting on it, typing progress, a yield, done. */
   onStep?: StepReport;
+  /** True once the person has paused the acting agent: the action stops at its next character
+   *  or step. */
+  paused?: () => boolean;
 };
 
 const STALE = { status: "stale", message: "stale: re-read" } as const;
@@ -403,6 +409,7 @@ export async function act(
       step("moving", at);
       await sleep(timing.highlightMs);
     }
+    if (env.paused?.()) return { status: "paused", target, typed: 0 };
     step("acting", at);
     switch (op.action) {
       case "hover":
@@ -449,7 +456,9 @@ export async function act(
           timing,
           sleep,
           (count) => step("acting", at, { typed: count, total }),
+          env.paused,
         );
+        if (typed.paused) return { status: "paused", target, typed: typed.count };
         if (typed.yielded) {
           step("yielded", at, { typed: typed.count, total });
           return {
@@ -612,7 +621,8 @@ async function typeInto(
   timing: Timing,
   sleep: (ms: number) => Promise<void>,
   onTyped: (count: number) => void = () => {},
-): Promise<{ count: number; yielded: boolean }> {
+  paused: () => boolean = () => false,
+): Promise<{ count: number; yielded: boolean; paused?: true }> {
   const watch = watchPerson(field, dispatcher);
   let count = 0;
   try {
@@ -637,6 +647,7 @@ async function typeInto(
     for (const step of steps) {
       if (watch.yielded) return { count, yielded: true };
       for (const ch of Array.from(step)) {
+        if (paused()) return { count, yielded: false, paused: true };
         const key = ch === "\n" ? "Enter" : ch;
         if (dispatcher.key(field, "keydown", key, NO_MODIFIERS)) {
           dispatcher.key(field, "keypress", key, NO_MODIFIERS);

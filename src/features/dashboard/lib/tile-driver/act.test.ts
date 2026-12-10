@@ -256,6 +256,41 @@ describe("act", () => {
     expect(steps).toEqual(["moving:", "acting:", "acting:1", "yielded:1"]);
   });
 
+  it("stops at the next character once its agent is paused, keeping the text so far", async () => {
+    const { root, refs, ref } = mount(`<input aria-label="Subject">`);
+    const input = root.querySelector("input")!;
+    let paused = false;
+    let n = 0;
+    const result = await act(
+      root,
+      refs,
+      { action: "type", ref: ref("Subject"), text: "Hello" },
+      {
+        timing: { highlightMs: 1, charMs: 1, settleMs: 0 },
+        sleep: async () => {
+          if (++n === 3) paused = true;
+        },
+        paused: () => paused,
+      },
+    );
+    expect(result).toMatchObject({ status: "paused", typed: 2 });
+    expect(input.value).toBe("He");
+  });
+
+  it("does nothing when its agent is paused before it acts", async () => {
+    const { root, refs, ref } = mount(`<button>Send</button>`);
+    const click = vi.fn();
+    root.querySelector("button")!.addEventListener("click", click);
+    const result = await act(
+      root,
+      refs,
+      { action: "click", ref: ref("Send") },
+      { ...FAST, paused: () => true },
+    );
+    expect(result).toMatchObject({ status: "paused", typed: 0 });
+    expect(click).not.toHaveBeenCalled();
+  });
+
   it("answers stale for an unknown or removed ref, and never guesses", async () => {
     const { root, refs, ref } = mount(`<button>Gone</button>`);
     const gone = ref("Gone");

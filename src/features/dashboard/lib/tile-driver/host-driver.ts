@@ -90,6 +90,8 @@ export async function driveHostTile(
   key: string,
   op: HostDriveOp,
   doc: Document = document,
+  /** Aborts when the person pauses the acting agent: the action stops at its next yield point. */
+  signal?: AbortSignal,
 ): Promise<unknown> {
   const body = tileBodyOf(key, doc);
   if (op.kind === "describe") return describe(body);
@@ -106,6 +108,7 @@ export async function driveHostTile(
     const result = await act(root, refs, action, {
       timing: hostTiming,
       highlight: drawHighlight,
+      paused: () => signal?.aborted === true,
       onStep:
         emit === null
           ? undefined
@@ -118,7 +121,7 @@ export async function driveHostTile(
                 ...(progress ? { progress } : {}),
               }),
     });
-    return result.status === "ok" || result.status === "yielded"
+    return result.status === "ok" || result.status === "yielded" || result.status === "paused"
       ? { ...result, elements: read().elements }
       : result;
   }

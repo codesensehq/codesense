@@ -6,7 +6,9 @@ vi.mock("@/tauri/commands", () => ({ resolveAppAction: vi.fn() }));
 import {
   appActionTargets,
   registerAppActionTarget,
+  registerDriveTarget,
   runAppActionRequest,
+  setSessionPaused,
 } from "./use-app-action-bridge";
 
 const request = (frameId: string) => ({
@@ -90,4 +92,47 @@ it("a drive request reaches the frame's tile driver and answers with what it ret
     "the tile is not open; it closed or reloaded",
     null,
   );
+});
+
+/** A drive op the engine sent for `session`'s agent. */
+const driveRequest = (frameId: string, session: string) => ({
+  requestId: `r-${session}`,
+  frameId,
+  kind: "drive" as const,
+  op: { kind: "act", action: "type", ref: "e1", text: "hi", event: { by: { session } } },
+});
+
+it("pausing one agent stops only its action in flight; resuming lets its next one run", async () => {
+  const signals = new Map<string, AbortSignal | undefined>();
+  const finish = new Map<string, () => void>();
+  const drive = (frame: string) => (_op: Record<string, unknown>, signal?: AbortSignal) => {
+    signals.set(frame, signal);
+    return new Promise<unknown>((resolve) => finish.set(frame, () => resolve({ status: "ok" })));
+  };
+  const offA = registerDriveTarget("frame-a", drive("frame-a"));
+  const offB = registerDriveTarget("frame-b", drive("frame-b"));
+  const resolve = vi.fn().mockResolvedValue(undefined);
+  const a = runAppActionRequest(driveRequest("frame-a", "sess-a"), resolve);
+  const b = runAppActionRequest(driveRequest("frame-b", "sess-b"), resolve);
+  await Promise.resolve();
+  setSessionPaused("sess-a", true);
+  expect(signals.get("frame-a")!.aborted).toBe(true);
+  expect(signals.get("frame-b")!.aborted).toBe(false);
+  finish.get("frame-a")!();
+  finish.get("frame-b")!();
+  await Promise.all([a, b]);
+  // Still paused: an op that starts now starts aborted.
+  const again = runAppActionRequest(driveRequest("frame-a", "sess-a"), resolve);
+  await Promise.resolve();
+  expect(signals.get("frame-a")!.aborted).toBe(true);
+  finish.get("frame-a")!();
+  await again;
+  setSessionPaused("sess-a", false);
+  const resumed = runAppActionRequest(driveRequest("frame-a", "sess-a"), resolve);
+  await Promise.resolve();
+  expect(signals.get("frame-a")!.aborted).toBe(false);
+  finish.get("frame-a")!();
+  await resumed;
+  offA();
+  offB();
 });
