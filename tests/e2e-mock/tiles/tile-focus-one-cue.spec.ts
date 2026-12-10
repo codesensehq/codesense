@@ -76,7 +76,7 @@ test("a press inside an HTML tile's frame focuses its tile, and focus shows as o
   expect(await barColor(focused)).toBe(await barColor(other));
 });
 
-test("a long tab title is cut, and the selected tab still leaves room for the others", async ({
+test("a long tab title is cut, and the selected tab still leaves room for the others @p1", async ({
   page,
 }) => {
   await open(page);
