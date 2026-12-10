@@ -17,7 +17,10 @@ vi.mock("@/features/shell/components/identity-menu", () => ({
   IdentityMenu: () => <button data-testid="identity-menu-trigger">labs</button>,
 }));
 const drag = vi.hoisted(() => ({ starts: 0 }));
-vi.mock("@/shared/lib/titlebar", () => ({ startDragging: () => void (drag.starts += 1) }));
+vi.mock("@/shared/lib/titlebar", async (original) => ({
+  ...(await original<typeof import("@/shared/lib/titlebar")>()),
+  startDragging: () => void (drag.starts += 1),
+}));
 
 import { useOrgStore } from "@/shared/stores/org-store";
 
