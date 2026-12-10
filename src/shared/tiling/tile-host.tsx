@@ -556,29 +556,34 @@ export function TileHost({
     return (key: string) => open.has(key) || pins.has(key);
   }, [view, pins]);
   useLayoutEffect(() => forgetClosedEvicted(isOpen), [isOpen]);
-  // Each mounted key's closes and reopens: a key that was closed (no cell or pin held it) and is
-  // held again counts one more open, which its body reads as `opens`. Derived while rendering
-  // (React's "adjust state when a prop changes"), so a reopen renders once.
+  // Each mounted key's closes and reopens: a key closed (no cell or pin holds it) and held again
+  // counts one more open, which its body reads as `opens`. Only a close counts: when every key
+  // open before changes at once, the tree was swapped (a team or org switch, a tree not loaded
+  // yet), not closed, and its keys coming back are not reopens. (So the one tile of a tree closed
+  // and opened again counts none.) Derived while rendering, so a reopen renders once.
   const [reopens, setReopens] = useState<{
-    open: ReadonlyMap<string, boolean>;
+    state: ReadonlyMap<string, "open" | "closed" | "away">;
     opens: ReadonlyMap<string, number>;
-  }>(() => ({ open: new Map(), opens: new Map() }));
+  }>(() => ({ state: new Map(), opens: new Map() }));
   {
-    let changed = mounted.length !== reopens.open.size;
-    const open = new Map<string, boolean>();
+    const before = reopens.state;
+    const survived = mounted.some((key) => before.get(key) === "open" && isOpen(key));
+    let changed = mounted.length !== before.size;
+    const state = new Map<string, "open" | "closed" | "away">();
     const opens = new Map(reopens.opens);
     for (const key of mounted) {
-      const now = isOpen(key);
-      const before = reopens.open.get(key);
-      if (now && before === false) {
-        opens.set(key, (opens.get(key) ?? 0) + 1);
-        changed = true;
-      }
-      if (before !== now) changed = true;
-      open.set(key, now);
+      const was = before.get(key);
+      let now: "open" | "closed" | "away";
+      if (isOpen(key)) {
+        now = "open";
+        if (was === "closed") opens.set(key, (opens.get(key) ?? 0) + 1);
+      } else if (was === "open") now = survived ? "closed" : "away";
+      else now = was ?? "away";
+      if (now !== was) changed = true;
+      state.set(key, now);
     }
-    for (const key of opens.keys()) if (!open.has(key)) opens.delete(key);
-    if (changed) setReopens({ open, opens });
+    for (const key of [...opens.keys()]) if (!state.has(key)) opens.delete(key);
+    if (changed) setReopens({ state, opens });
   }
   const opens = reopens.opens;
 
