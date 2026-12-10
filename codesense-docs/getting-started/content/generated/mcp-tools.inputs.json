@@ -6,7 +6,7 @@
   ],
   "inputs": {
     "Cargo.lock": "b1a610252a6a0c5f4601b593e9030f8bf3356ae3e7796aac3fcf117ce9dae52c",
-    "src-tauri/Cargo.toml": "6e96f6046c4c6c9a6bdd65a4e7a4afb240909dcd2b8d098d602090effd2a7833",
+    "src-tauri/Cargo.toml": "1ee93d393bb9fa44ea52520c6ceda9e440a4af1012d0962fe4082796bff25b84",
     "src-tauri/build.rs": "10046d6b19ab4035f9e1aa33e7dc8516db78d1cbf13ba2a9c5e166c1863ad5e6",
     "src-tauri/crates/codesense-bridge/Cargo.toml": "f0aff344243755c2ecea9a8291355cb419f58ee23ec0a63b81db7509c3b9d564",
     "src-tauri/crates/codesense-fs-core/Cargo.toml": "78a5dd75f824a8129c804ef6a420088a0bdb78327e7b8803414a63b338145c5b",

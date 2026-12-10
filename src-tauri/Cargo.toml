@@ -9,7 +9,10 @@ publish = false
 
 [lib]
 name = "codesense_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# The app binary links the lib as an rlib. Tauri's template also lists staticlib and cdylib, which
+# only its iOS and Android builds use; this repo has neither, and each one made every release build
+# link a dynamic library and archive every dependency it never shipped.
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
