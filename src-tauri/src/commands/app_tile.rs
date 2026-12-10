@@ -352,19 +352,21 @@ pub async fn app_sign_in<R: tauri::Runtime>(
         Ok(found) => found,
         Err(refusal) => return Ok(refusal),
     };
-    let server = tile.manifest.server.clone().unwrap_or_default();
-    let hub = match super::mcp_call::frame_hub(&app, &frame).await {
+    let server: String = Option::unwrap_or_default(Option::clone(&tile.manifest.server));
+    let hub: Arc<crate::mcp::hub::Hub> = match super::mcp_call::frame_hub(&app, &frame).await {
         Ok(hub) => hub,
-        Err(error) => return Ok(error.to_value()),
+        Err(error) => return Ok(McpCallError::to_value(&error)),
     };
-    if let Some(started) = hub.own_sign_in(&server).await {
+    let failed =
+        |error: crate::mcp::hub::LoginError| refusal("sign-in-failed", String::from(error.0));
+    if let Some(started) = crate::mcp::hub::Hub::own_sign_in(&hub, &server).await {
         return Ok(match started {
             Ok(_) => json!({"status": "ok", "started": true, "signedIn": false}),
-            Err(error) => refusal("sign-in-failed", error.0.to_string()),
+            Err(error) => failed(error),
         });
     }
-    Ok(match hub.login(&server).await {
+    Ok(match crate::mcp::hub::Hub::login(&hub, &server).await {
         Ok(_) => json!({"status": "ok", "started": true, "signedIn": true}),
-        Err(error) => refusal("sign-in-failed", error.0.to_string()),
+        Err(error) => failed(error),
     })
 }
