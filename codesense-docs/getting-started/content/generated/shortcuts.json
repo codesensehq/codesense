@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-12-10T18:56:47.326Z",
+  "generatedAt": "2026-12-10T20:24:41.733Z",
   "source": "arc-n-reference/shortcuts.manifest.json",
-  "totalCount": 102,
+  "totalCount": 104,
   "groups": [
     {
       "slug": "global",
@@ -404,6 +404,30 @@
           "menu": "(not in menu)"
         },
         {
+          "id": "viewer.span-tile-group-left",
+          "label": "Span Tile Group Left",
+          "mac": "⌃⌘←",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.span-tile-group-right",
+          "label": "Span Tile Group Right",
+          "mac": "⌃⌘→",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.span-tile-group-up",
+          "label": "Span Tile Group Up",
+          "mac": "⌃⌘↑",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.span-tile-group-down",
+          "label": "Span Tile Group Down",
+          "mac": "⌃⌘↓",
+          "menu": "(not in menu)"
+        },
+        {
           "id": "viewer.even-out-tiles",
           "label": "Even Out Tile Sizes",
           "mac": "⌘⌥=",
@@ -461,20 +485,6 @@
           "mac": "⌥⌘P",
           "winLinux": "Ctrl+Alt+P",
           "menu": "A file tab's ⋯ menu → Metadata"
-        },
-        {
-          "id": "viewer.minimize-tile-group",
-          "label": "Minimize Group",
-          "mac": "⌘⌥⇧M",
-          "winLinux": "Ctrl+Alt+Shift+M",
-          "menu": "Minimize group on the tile's ⋯ menu"
-        },
-        {
-          "id": "viewer.restore-minimized-tile",
-          "label": "Restore Minimized Group",
-          "mac": "⌘⌥U",
-          "winLinux": "Ctrl+Alt+U",
-          "menu": "A minimized group's chip in the bar under the tiles"
         },
         {
           "id": "viewer.undo-tile-layout",

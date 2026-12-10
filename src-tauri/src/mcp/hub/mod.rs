@@ -302,7 +302,8 @@ impl Hub {
     }
 
     fn sign_in_state(&self, id: &str) -> Option<(SignInState, u64)> {
-        Option::copied(HashMap::get(&self.sign_ins(), id))
+        let seen: Option<&(SignInState, u64)> = HashMap::get(&self.sign_ins(), id);
+        seen.copied()
     }
 
     fn sign_ins(&self) -> std::sync::MutexGuard<'_, HashMap<String, (SignInState, u64)>> {

@@ -3,7 +3,9 @@
  * The window's own strip where there is no app-wide top bar (`useNoTopBar`): the nav's header in
  * the main window, the whole top strip in a satellite. On macOS it starts with the clearance the
  * Overlay traffic lights sit in, then the identity menu (the org and context-repo switcher),
- * `children`, and "Inbox N" at its end. Its empty space drags the window. On Windows and Linux
+ * `children`, and, in a satellite, "Inbox N" at its end. The main window's nav has no Inbox entry:
+ * the Inbox is an app, opened as a tile from a + menu like any other. Its empty space drags the
+ * window. On Windows and Linux
  * the OS keeps its own title bar above, and the strip only holds the controls.
  */
 import type { ReactNode } from "react";
@@ -20,7 +22,16 @@ import { useOrgStore } from "@/shared/stores/org-store";
 /** Width (CSS px) of the macOS traffic-light zone (close/minimize/zoom). */
 export const TRAFFIC_LIGHT_WIDTH = 78;
 
-export function WindowBar({ children, testId }: { children?: ReactNode; testId: string }) {
+export function WindowBar({
+  children,
+  testId,
+  inbox = false,
+}: {
+  children?: ReactNode;
+  testId: string;
+  /** End with "Inbox N" (a satellite's top strip). The nav's header leaves it out. */
+  inbox?: boolean;
+}) {
   const trafficLights = hasOverlayTitleBar();
   return (
     <div
@@ -45,7 +56,7 @@ export function WindowBar({ children, testId }: { children?: ReactNode; testId: 
       </div>
       {children}
       <span className="ml-auto" />
-      <InboxCount />
+      {inbox && <InboxCount />}
     </div>
   );
 }

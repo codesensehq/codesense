@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT
 /**
- * The left nav's Agents view: the Agents tab's list of agent definitions, unchanged. A click on
- * any agent, running or not, opens its definition in the Agents tab in the main area; it never
- * shows the bottom pane. Launch is the row's button; a click never launches.
+ * The Agents app's list of agent definitions, beside the selected one's definition: find, New
+ * agent, launch and delete. A click on any agent, running or not, shows its definition here; it
+ * never shows the bottom pane. Launch is the row's button; a click never launches.
  */
 import { Plus, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { openAgentsTab } from "@/features/agents/agents-virtual-tab";
 import { AgentList } from "@/features/agents/components/agent-list";
-import { AgentDeleteConfirm } from "@/features/agents/components/agents-tab";
+import { AgentDeleteConfirm } from "./agents-tab";
 import { showAgent as showDefinition } from "@/features/agents/components/agents-tab-nav";
 import { NewAgentDialog } from "@/features/agents/components/new-agent-dialog";
 import { useAgentsStore, watchAgentList } from "@/features/agents/stores/agents-store";
@@ -18,10 +18,11 @@ import { watchRoutineList } from "@/features/routines/stores/routines-store";
 import { AppButton as Button } from "@/shared/components/app-button";
 import type { AgentRow } from "@/tauri/commands";
 
-import { agentFilter } from "../lib/agent-filter";
+import { agentFilter } from "@/features/workspaces-nav/lib/agent-filter";
 
-export function NavAgentsView() {
-  useEffect(() => watchAgentList(), []);
+export function AgentListColumn() {
+  // The list only: the tab keeps the selected detail live while it shows.
+  useEffect(() => watchAgentList(false), []);
   useEffect(() => watchRoutineList(), []);
   const creating = useAgentsStore((s) => s.creating);
   const [newAgentOpen, setNewAgentOpen] = useState(false);
@@ -35,7 +36,7 @@ export function NavAgentsView() {
     openAgentsTab();
   }, []);
   return (
-    <div data-testid="nav-agents-view" className="flex min-h-0 flex-1 flex-col">
+    <div data-testid="agent-list-column" className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-1 px-2 pb-1">
         <label className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-border px-2 text-xs">
           <Search size={12} aria-hidden className="shrink-0 text-muted-foreground" />

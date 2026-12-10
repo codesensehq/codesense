@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 /**
  * A tile group's header, the first of its three chrome levels (SV-TW-331): the group's readable
- * name, then – (minimize), the one expand / restore control and ×. The tab bar under it is the
+ * name, then the one expand / restore control and ×. The tab bar under it is the
  * second level (the tabs and the selected tab's own buttons) and the selected tile's body the
  * third; neither draws an expand of its own.
  *
  * The expand control is the box icon in both states: `aria-pressed` and its name ("Maximize tile
- * group" / "Restore tile group") tell them apart, not the glyph. –, the box and × never drop as the
+ * group" / "Restore tile group") tell them apart, not the glyph. The box and × never drop as the
  * group narrows: the name truncates first.
  *
  * With `onRename`, a double-click on the name edits it in place: Return keeps it, Esc leaves it;
@@ -18,7 +18,7 @@
  * field) starts the tiles' drag of the whole group. A press that never moves past the drag's
  * threshold is a click, so a double-click on the name still renames.
  */
-import { GripVertical, Maximize, Minus, MoreHorizontal, X } from "lucide-react";
+import { GripVertical, Maximize, MoreHorizontal, X } from "lucide-react";
 import { useState, type PointerEvent, type ReactNode } from "react";
 
 import {
@@ -33,12 +33,8 @@ const ICON_SIZE = 12;
 const GROUP_CONTROL =
   "flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted-foreground";
 
-/** – and the box: a group's minimize and its one expand / restore, as its header draws them. */
+/** The box: a group's one expand / restore, as its header draws it. */
 export interface GroupControls {
-  /** –: parks the group in the bottom bar. Unset, no button; with `canMinimize` false it is
-   *  disabled (the only group stays shown). */
-  onMinimize?: () => void;
-  canMinimize?: boolean;
   /** The box: expands the group over its area, or restores it when `maximized`. Unset, no
    *  button; with `canMaximize` false it is disabled (nothing else to hide). */
   onMaximize?: () => void;
@@ -46,11 +42,9 @@ export interface GroupControls {
   canMaximize?: boolean;
 }
 
-/** – then the box, for any group header. The box is the same icon expanded or not: its name
- *  and `aria-pressed` say which. */
+/** The box, for any group header: the same icon expanded or not, its name and `aria-pressed`
+ *  saying which. */
 export function GroupControlButtons({
-  onMinimize,
-  canMinimize = true,
   onMaximize,
   maximized = false,
   canMaximize = true,
@@ -58,18 +52,6 @@ export function GroupControlButtons({
   const maximizeLabel = maximized ? "Restore tile group" : "Maximize tile group";
   return (
     <>
-      {onMinimize && (
-        <button
-          type="button"
-          aria-label="Minimize tile group"
-          title={canMinimize ? "Minimize tile group" : "The only group stays shown"}
-          disabled={!canMinimize}
-          onClick={onMinimize}
-          className={GROUP_CONTROL}
-        >
-          <Minus size={ICON_SIZE} />
-        </button>
-      )}
       {onMaximize && (
         <button
           type="button"
@@ -159,8 +141,6 @@ export function TileGroupHeader({
   editing: editingProp,
   onEditingChange,
   menu,
-  onMinimize,
-  canMinimize,
   onMaximize,
   maximized,
   canMaximize,
@@ -243,8 +223,6 @@ export function TileGroupHeader({
         </DropdownMenu>
       )}
       <GroupControlButtons
-        onMinimize={onMinimize}
-        canMinimize={canMinimize}
         onMaximize={onMaximize}
         maximized={maximized}
         canMaximize={canMaximize}

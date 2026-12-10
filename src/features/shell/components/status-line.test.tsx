@@ -150,6 +150,14 @@ describe("the line", () => {
     expect(screen.getByRole("button", { name: "Before" })).toHaveFocus();
   });
 
+  it('in the left nav\'s foot shows the line without the "+N waiting" menu', () => {
+    render(<StatusLine waitingMenu={false} />);
+    post({ text: "Offer 1", kind: "offer", action: { label: "Show", run: vi.fn() } });
+    post({ text: "Offer 2", kind: "offer", action: { label: "Show", run: vi.fn() } });
+    expect(screen.getAllByText("Offer 1").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: /waiting/ })).toBeNull();
+  });
+
   it("returns focus to Before after the waiting menu is opened and closed", async () => {
     render(
       <>

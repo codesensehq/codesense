@@ -21,6 +21,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type CSSProperties,
   type PointerEvent,
   type ReactNode,
 } from "react";
@@ -35,6 +36,7 @@ import { useAgentOpenTabMark } from "./agent-tab-opened";
 import { useProblemTabMark } from "./agent-tab-problem";
 import { useWaitingTabMark } from "./agent-tab-waiting";
 import { groupRequestIdOf } from "@/features/viewer/lib/tile-group-names";
+import { TileCoverChip } from "./tile-cover-chip";
 import { TileGroupHeader } from "./tile-group-header";
 import { railNameOf, TileRailFace, TileTabBar, type TileTab } from "./tile-tab-bar";
 
@@ -45,8 +47,6 @@ export interface TileTabsView {
   describe(key: string): TileTab;
   onSelect(cell: string, key: string): void;
   onClose(cell: string, key: string): void;
-  /** – on `cell`'s header: minimizes its tile to the bottom bar. Unset, no button. */
-  onMinimize?(cell: string): void;
   /** The box on `cell`'s header: expands its tile over the area, or restores it. Unset, no button. */
   onMaximize?(cell: string): void;
   /** Whether `cell`'s tile is the expanded one, so its box reads Restore. */
@@ -66,6 +66,11 @@ export interface TileTabsView {
   /** Before `cell`'s tabs in its bar (`TileTabBar`'s `leading`), drawn by its shown tab's frame
    *  only: an area's workspace ▾, the file area's + Workspace. */
   leadingOf?(cell: string): ReactNode;
+  /** The cell whose first row starts in for the window's corner (`WindowCorner`, the nav
+   *  collapsed with no top bar): main's top-left tile, under the traffic lights. */
+  cornerCell?: string | null;
+  /** How far that row starts in: a CSS length. */
+  cornerInset?: string;
   /** A one-line bar at the top of `key`'s tab, under the tab bar and above the body's own panels
    *  (find): where else the file is open, for the file area's tabs. */
   bannerOf?(key: string): ReactNode;
@@ -83,6 +88,8 @@ export interface TileTabsView {
   onRevealTab?(key: string): void;
   /** `cell`'s group name now, read when its edit opens. */
   groupNameOf?(cell: string): string | null;
+  /** The scope whose tree the cells are, for what a group's spans cover. Unset, no cover chip. */
+  scopeId?: string;
   /** Renames `cell`'s group (an empty name puts the default back); why it can't, else null. */
   onRenameGroup?(cell: string, name: string): string | null;
   /** The focused tile's cell: its frames draw the focus edge (`styles/tile-focus.css`). */
@@ -142,6 +149,20 @@ const panelIdOf = (key: string) => `tile-panel:${encodeURIComponent(key)}`;
 const tabIdOf = (frame: string, key: string) =>
   `tile-tab:${encodeURIComponent(frame)}:${encodeURIComponent(key)}`;
 
+/** A tile frame. Under the window's corner its first row, the group's header, starts past it. */
+const FRAME =
+  "cs-tile-frame flex h-full w-full flex-col data-[window-corner]:[&>:first-child]:pl-[var(--window-corner-w)]";
+
+/** The frame attributes that put `cell`'s first row past the window's corner, when it is the
+ *  corner's cell. */
+function cornerOf(view: TileTabsView, cell: string) {
+  if (!view.cornerCell || view.cornerCell !== cell) return {};
+  return {
+    "data-window-corner": "",
+    style: { "--window-corner-w": view.cornerInset } as CSSProperties,
+  };
+}
+
 /** A workspace tile in the frame that draws its focus edge while it is the focused tile, with
  *  its own tab bar (`bar`, its terminals' tabs) above the body. */
 export function TileFocusFrame({
@@ -160,7 +181,8 @@ export function TileFocusFrame({
     <div
       data-tile-frame={cell}
       data-tile-focused={view.focused === cell ? "" : undefined}
-      className="cs-tile-frame flex h-full w-full flex-col"
+      {...cornerOf(view, cell)}
+      className={FRAME}
     >
       {bar}
       {/* The body keeps its place whether or not the bar draws, so it never remounts. */}
@@ -240,14 +262,15 @@ function CellFrame({
         onRename={renamesGroup ? (name) => view.onRenameGroup?.(cell, name) ?? null : undefined}
         editing={groupEditing}
         onEditingChange={setGroupEditing}
-        onMinimize={view.onMinimize && (() => view.onMinimize?.(cell))}
         onMaximize={view.onMaximize && (() => view.onMaximize?.(cell))}
         maximized={view.maximizedOf?.(cell)}
         canMaximize={view.canMaximize?.(cell)}
         onClose={view.onCloseGroup && (() => view.onCloseGroup?.(cell))}
         // The header drags the whole group, as the bar's empty part does: the same zones.
         onDragPress={onDragPress && ((e) => onDragPress(cell, null, e))}
-      />
+      >
+        {view.scopeId && <TileCoverChip scopeId={view.scopeId} cell={cell} />}
+      </TileGroupHeader>
     ) : null;
   const tabBar = (
     <TileTabBar
@@ -296,7 +319,8 @@ function CellFrame({
       ref={frameRef}
       data-tile-frame={cell}
       data-tile-focused={view.focused === cell ? "" : undefined}
-      className="cs-tile-frame flex h-full w-full flex-col"
+      {...cornerOf(view, cell)}
+      className={FRAME}
       onFocusCapture={() => clearAgentOpen(tileKey)}
       onPointerDownCapture={() => clearAgentOpen(tileKey)}
     >

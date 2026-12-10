@@ -65,6 +65,7 @@ const SHIPPED: Record<string, { verb: string; owner: string }> = {
   "docTile.openSide": { verb: "tile_open", owner: "read-and-open" },
   "group.saveAs": { verb: "group_create", owner: "group-verbs" },
   "tile.moveKey": { verb: "tile_move", owner: "tile-verbs" },
+  "tile.spanKey": { verb: "tile_span", owner: "tile-verbs" },
   "sizes.evenOut": { verb: "group_arrange", owner: "tile-verbs" },
   "sizes.divider": { verb: "group_arrange", owner: "tile-verbs" },
   "sizes.closeTile": { verb: "tile_close", owner: "tile-verbs" },

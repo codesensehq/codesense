@@ -1743,6 +1743,9 @@ export interface ViewerSettings {
   contentWidth: ContentWidth;
   sidebarWidth: number;
   appTheme: AppTheme;
+  /** How an agent's pointer moves between targets in the tiles: `glide` (the default) or `jump`.
+   *  Reduced motion always jumps. */
+  agentCursor?: "glide" | "jump";
   viewerFontSize: FontSize;
   // Optional custom pixel override for the viewer/scratch font size.
   // 0 or undefined means "use the preset from viewerFontSize".

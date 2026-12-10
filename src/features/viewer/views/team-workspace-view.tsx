@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { WindowBar } from "@/features/shell/components/window-bar";
 import { StatusLine } from "@/features/shell/components/status-line";
-import { TerminalServersTitleBarNotice } from "@/features/machines/components/terminal-servers-notice";
+import { TerminalServersBrokenNotice } from "@/features/machines/components/terminal-servers-notice";
 import { useNoTopBar } from "@/features/shell/lib/no-top-bar";
 import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
 import { FileNavSlotMount } from "@/features/shell/slots/file-nav-slot-host";
@@ -1608,7 +1608,8 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
           color: "var(--cs-sidebar-text, var(--foreground))",
         }}
       >
-        {/* With no top bar: the traffic lights, the identity menu and "Inbox N" (frame 9). */}
+        {/* With no top bar: the traffic lights and the identity menu. The Inbox is an app, opened
+            from a + menu, so the nav has no Inbox entry. */}
         {noTopBar && <WindowBar testId="nav-window-bar" />}
         <LeftNavViews
           on={navViewsOn === true}
@@ -1733,15 +1734,16 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
             }
           </FileNavSlotMount>
         </LeftNavViews>
-        {/* With no top bar, the nav's foot: the status line and its "+N waiting", and the
-            terminal-servers notice. Nothing is drawn while neither has anything to say. */}
+        {/* With no top bar, the nav's foot: the status line (without "+N waiting") and, only while
+            a terminal server is broken, its notice. Nothing is drawn while neither has anything to
+            say. */}
         {noTopBar && (
           <div
             data-testid="nav-foot"
             className="flex min-w-0 shrink-0 items-center gap-1.5 overflow-hidden border-t border-border px-2 py-1 text-xs empty:hidden"
           >
-            <StatusLine />
-            {teamKey !== NO_TEAM_SENTINEL && <TerminalServersTitleBarNotice teamKey={teamKey} />}
+            <StatusLine waitingMenu={false} />
+            {teamKey !== NO_TEAM_SENTINEL && <TerminalServersBrokenNotice teamKey={teamKey} />}
           </div>
         )}
       </div>

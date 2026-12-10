@@ -380,3 +380,90 @@ fn the_example_apps_in_the_docs_validate() {
         );
     }
 }
+
+/// A package with two tiles (one titled, one not) and a third whose page is missing.
+const TILED: &str = "\
+app: notes-board
+title: Board
+server: fixture-server
+read_tools: [list_items]
+how_to: Lists fixture items on a board.
+tiles:
+  - file: tiles/main.html
+    title: Main
+    actions: {}
+  - file: tiles/side.html
+    actions: {}
+  - file: tiles/missing.html
+    actions: {}
+";
+
+fn install_tiles(root: &Path, folder: &str, manifest: &str, pages: &[&str]) -> PathBuf {
+    install(root, folder, manifest);
+    let dir = root.join(APPS_DIR).join(folder);
+    std::fs::create_dir_all(dir.join("tiles")).unwrap();
+    for page in pages {
+        std::fs::write(dir.join("tiles").join(page), "<!doctype html>").unwrap();
+    }
+    dir
+}
+
+#[test]
+fn installed_tiles_lists_each_app_tile_with_its_title_and_icon_private_first() {
+    let tmp = tempdir().unwrap();
+    let b = binding(&tmp);
+    let private = install_tiles(
+        &b.private_root,
+        "notes-board",
+        TILED,
+        &["main.html", "side.html"],
+    );
+    std::fs::write(private.join("icon.svg"), "<svg/>").unwrap();
+    install_tiles(
+        b.team_root.as_ref().unwrap(),
+        "team-feed",
+        &TILED
+            .replace("app: notes-board", "app: team-feed")
+            .replace("title: Board", "title: Feed"),
+        &["main.html"],
+    );
+    // An invalid package (its folder does not match its app id) lists nothing.
+    install_tiles(&b.private_root, "broken", TILED, &["main.html"]);
+
+    let rows = tile_key::installed_tiles(&b, "acme/ctx", Some("family"));
+    let listed: Vec<(&str, &str, bool)> = rows
+        .iter()
+        .map(|r| (r.key.as_str(), r.title.as_str(), r.icon.is_some()))
+        .collect();
+    assert_eq!(
+        listed,
+        vec![
+            ("app:private:acme/ctx/notes-board/main", "Board Main", true),
+            ("app:private:acme/ctx/notes-board/side", "Board", true),
+            (
+                "app:team:acme/ctx:family/team-feed/main",
+                "Feed Main",
+                false
+            ),
+        ]
+    );
+    assert!(rows[0]
+        .icon
+        .as_deref()
+        .unwrap()
+        .starts_with("data:image/svg+xml;base64,"));
+}
+
+#[test]
+fn installed_tiles_follows_an_install_and_a_removal() {
+    let tmp = tempdir().unwrap();
+    let b = binding(&tmp);
+    assert!(tile_key::installed_tiles(&b, "acme/ctx", Some("family")).is_empty());
+    let dir = install_tiles(&b.private_root, "notes-board", TILED, &["main.html"]);
+    assert_eq!(
+        tile_key::installed_tiles(&b, "acme/ctx", Some("family")).len(),
+        1
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(tile_key::installed_tiles(&b, "acme/ctx", Some("family")).is_empty());
+}

@@ -15,7 +15,6 @@ import { OwningScopeProvider, warmScopes } from "@/shared/lib/warm-scopes";
 
 import { openAgentAccount } from "../agents-virtual-tab";
 import { resetAgentsStoreForTests, useAgentsStore } from "../stores/agents-store";
-import { SidebarAgentsListFixture } from "./sidebar-agents-list-fixture";
 import { AgentsTab } from "./agents-tab";
 
 /**
@@ -65,7 +64,6 @@ async function renderRetained(shown: string) {
   useOrgStore.setState({ activeTeamName: shown.split(":")[1] });
   render(
     <TooltipProvider>
-      <SidebarAgentsListFixture />
       {[A, B].map((team) => (
         <OwningScopeProvider key={team} scope={team}>
           <AgentsTab filePath="virtual://agents" teamContentPath="" hostTeamKey={team} />

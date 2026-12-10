@@ -33,11 +33,12 @@ import { groupRequestIdOf } from "@/features/viewer/lib/tile-group-names";
 import { requestTabRename } from "@/features/viewer/lib/terminal-tab-keys";
 import {
   canMoveGroup,
+  canSpanGroup,
   closeTileIn,
   evenOutTiles,
   groupNameOfTile,
-  minimizeTileGroup,
   moveGroup,
+  spanGroup,
   toggleTileExpand,
   undoTileLayout,
   workspaceLeavesOf,
@@ -135,6 +136,16 @@ function KeyedItem({
   );
 }
 
+/** The ⌃⌘+arrow keys as bound now, by direction. */
+function useGroupSpanKeys(): Record<TileDirection, string> {
+  return {
+    left: useEffectiveShortcut("viewer.span-tile-group-left"),
+    right: useEffectiveShortcut("viewer.span-tile-group-right"),
+    up: useEffectiveShortcut("viewer.span-tile-group-up"),
+    down: useEffectiveShortcut("viewer.span-tile-group-down"),
+  };
+}
+
 /** Why a ⌃⌥⌘ key may not reach the app, shown directly under Move group ▸ where the keys fire
  *  (macOS). */
 export function groupKeysNote(): string | null {
@@ -168,6 +179,40 @@ export function MoveGroupRows({ teamKey, cell }: MoveMenuProps) {
         ),
       )}
     </>
+  );
+}
+
+/** The rows of Span ▸ for `cell`: each way, with its ⌃⌘+arrow, disabled where the group has
+ *  nothing to span into or give back. */
+export function SpanGroupRows({ teamKey, cell }: MoveMenuProps) {
+  const keys = useGroupSpanKeys();
+  return (
+    <>
+      {GROUP_MOVES.map(({ way, label }) =>
+        canSpanGroup(teamKey, cell, way) ? (
+          <KeyedItem key={way} keystroke={keys[way]} onSelect={() => spanGroup(teamKey, cell, way)}>
+            {label}
+          </KeyedItem>
+        ) : (
+          <DropdownMenuItem key={way} disabled>
+            {label}
+          </DropdownMenuItem>
+        ),
+      )}
+    </>
+  );
+}
+
+/** Span ▸ for `cell`. Disabled with nothing to span into. */
+function SpanGroupSub({ teamKey, cell }: MoveMenuProps) {
+  const stuck = GROUP_MOVES.every(({ way }) => !canSpanGroup(teamKey, cell, way));
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger disabled={stuck}>Span</DropdownMenuSubTrigger>
+      <DropdownMenuSubContent data-tile-group-span-menu="">
+        <SpanGroupRows teamKey={teamKey} cell={cell} />
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
   );
 }
 
@@ -422,16 +467,6 @@ export function UndoLayoutItem({ teamKey }: { teamKey: string }) {
   );
 }
 
-/** Minimize group, with its key (⌥⇧⌘M): the tile parks in the bottom bar, its tabs kept. */
-export function MinimizeGroupItem({ teamKey, cell }: MoveMenuProps) {
-  const key = useEffectiveShortcut("viewer.minimize-tile-group");
-  return (
-    <KeyedItem keystroke={key} onSelect={() => void minimizeTileGroup(teamKey, cell)}>
-      Minimize group
-    </KeyedItem>
-  );
-}
-
 /** Rename group…: the group's name edits in place in its tab bar. Not on a workspace's tile,
  *  which has no group name. */
 function RenameGroupItem({ teamKey, cell }: MoveMenuProps) {
@@ -443,8 +478,8 @@ function RenameGroupItem({ teamKey, cell }: MoveMenuProps) {
   );
 }
 
-/** A tile's ⋯ move rows: Rename group…, first, then Move to ▸ for the whole tile, Move group ▸ and its note, Even out
- *  sizes, Undo layout change, Minimize group, Close tile, then the Pinned edge row, last, while a pin slot is registered and the
+/** A tile's ⋯ move rows: Rename group…, first, then Move to ▸ for the whole tile, Move group ▸ and its note, Span ▸, Even out
+ *  sizes, Undo layout change, Close tile, then the Pinned edge row, last, while a pin slot is registered and the
  *  tile has one tab. */
 export function TileMoveItems({ teamKey: team, cell }: MoveMenuProps) {
   const teamKey = useScopeHolding(team, cell);
@@ -454,9 +489,9 @@ export function TileMoveItems({ teamKey: team, cell }: MoveMenuProps) {
       <RenameGroupItem teamKey={teamKey} cell={cell} />
       <MoveToSub teamKey={teamKey} cell={cell} what={{ kind: "tile" }} />
       <MoveGroupSub teamKey={teamKey} cell={cell} />
+      <SpanGroupSub teamKey={teamKey} cell={cell} />
       <EvenOutItem teamKey={teamKey} />
       <UndoLayoutItem teamKey={teamKey} />
-      <MinimizeGroupItem teamKey={teamKey} cell={cell} />
       <CloseTileItem teamKey={teamKey} cell={cell} />
       {pins && (
         <>

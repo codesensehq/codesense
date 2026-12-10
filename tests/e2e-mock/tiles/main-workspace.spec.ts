@@ -338,6 +338,10 @@ test("on a narrow window, main's slot keeps the right rail and never folds a bar
   await openMain(page);
   const tooNarrow = page.getByRole("button", { name: /window too narrow/ });
   const rail = page.getByRole("complementary", { name: "Pinned" });
+  // Folded, the right area draws no rail: its edge is the way back, and it opens the rail.
+  await expect(rail).toHaveCount(0);
+  await page.getByRole("button", { name: /^Expand right area/ }).click();
+  await expect(rail).toBeVisible();
   await page.setViewportSize({ width: 820, height: 900 });
   await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(820);
   await expect(rail).toBeVisible();

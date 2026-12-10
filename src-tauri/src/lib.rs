@@ -1927,6 +1927,7 @@ pub fn run() {
             commands::system::get_http_api_port,
             commands::frames::mint_frame,
             apps::tile_key::resolve_app_tile,
+            apps::tile_key::list_app_tiles,
             commands::frames::release_frame,
             commands::app_tile::presence_pause,
             commands::app_tile::presence_resume,
