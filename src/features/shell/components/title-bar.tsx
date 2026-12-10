@@ -3,8 +3,7 @@ import { useEffect, useState } from "react";
 
 import { CliBottomChrome } from "@/features/viewer/components/cli-bottom-chrome";
 import { ViewerTabs } from "@/features/viewer/components/viewer-tabs";
-import { startDragging } from "@/shared/lib/titlebar";
-import { isMac } from "@/shared/lib/shortcuts/keystroke";
+import { hasOverlayTitleBar, startDragging } from "@/shared/lib/titlebar";
 import { NO_TEAM_SENTINEL, useActiveTeamKey } from "@/shared/lib/team-key";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
@@ -116,7 +115,7 @@ function TopBarRow() {
   // Callback-ref into ui-store so the terminal view can portal the tray here.
   const setConsoleSwitcherSlot = useUiStore((s) => s.setConsoleSwitcherSlot);
   // The traffic lights overlay the row only on macOS.
-  const trafficLights = isMac();
+  const trafficLights = hasOverlayTitleBar();
   // With main a slot, main's workspace pills sit in this row, in a cell over main's column, and
   // the nav cell (window controls and repo) spans the nav's column.
   const topRow = mainSlot && !isConsole;

@@ -308,11 +308,11 @@ interface AreaBand {
   label: string;
 }
 
-function closedAreaBand(teamKey: string, pinned: boolean): AreaBand | null {
+function closedAreaBand(teamKey: string, pinned: boolean, hasShowButton: boolean): AreaBand | null {
   const state = useViewerStore.getState();
   // A hidden area takes the band too where its "‹n› tabs" button is gone (no top bar): a drop
   // shows it again with the file as its active tab.
-  const hiddenHere = state.fileArea.hidden && !document.querySelector(`[${FILE_AREA_SHOW_ATTR}]`);
+  const hiddenHere = state.fileArea.hidden && !hasShowButton;
   if (isFileAreaOpen(state.fileArea) && !hiddenHere) return null;
   const row = document.querySelector<HTMLElement>("[data-testid='main-file-area-row']");
   const title = document.querySelector<HTMLElement>("[data-testid='title-bar']");
@@ -541,10 +541,13 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
         bars = refusal || remoteRefusal ? [] : joinBars(teamKey, starts, source);
         const shownBar = intoArea ? fileAreaBar() : null;
         areaBar = shownBar ? barTabs(shownBar) : null;
-        closedBand = intoArea && !shownBar ? closedAreaBand(teamKey, pinEdgeSlot() !== null) : null;
         showButton = intoArea
           ? (document.querySelector(`[${FILE_AREA_SHOW_ATTR}]`)?.getBoundingClientRect() ?? null)
           : null;
+        closedBand =
+          intoArea && !shownBar
+            ? closedAreaBand(teamKey, pinEdgeSlot() !== null, showButton !== null)
+            : null;
         // Any change to the layout under the drag ends it: what it shows is no longer there. A
         // save that rebuilds the same tree is no change. So does a dragged terminal ending,
         // exiting or hidden.
