@@ -140,6 +140,7 @@ import {
   useViewerStore,
 } from "@/shared/stores/viewer-store";
 import { hasMod } from "@/shared/lib/shortcuts/keystroke";
+import { useScopeActive } from "@/shared/lib/warm-scopes";
 import { resizeTileSplit } from "@/features/viewer/lib/tile-key-actions";
 import { feedTileFocus } from "@/features/viewer/lib/tile-focus-feed";
 import {
@@ -281,15 +282,7 @@ function DocBody({ tileKey, context }: { tileKey: string; context: TileBodyConte
   if (!file) return null;
   return (
     <FileTilePanels tileKey={tileKey} file={file}>
-      <div
-        className="flex h-full min-h-0 flex-col"
-        // ⌘R with focus in an app's tile, outside its page, reloads it too.
-        onKeyDown={(event) => {
-          if (!app || !isReloadChord(event)) return;
-          event.preventDefault();
-          reloadAppTile(tileKey);
-        }}
-      >
+      <div className="flex h-full min-h-0 flex-col">
         <HtmlSourceLine tileKey={tileKey} />
         <div className="relative min-h-0 flex-1">
           {editing ? (
@@ -937,6 +930,20 @@ function ScopeHost({
   // Keyboard focus in a tile focuses it; its frames draw the focus edge.
   useEffect(() => (scopeId ? feedTileFocus(scopeId) : undefined), [scopeId]);
   const focused = useTileFocus((s) => (scopeId ? focusOfTeam(s.byTeam, scopeId).focused : null));
+  // ⌘R with an app's tile focused reloads it: only in the scope on screen, so a warm hidden
+  // team's tiles never take it.
+  const ownsKeys = useScopeActive(scopeId);
+  const focusedKey = focused && ownsKeys ? tabsOf(cellTabs.cells, focused).active : null;
+  useEffect(() => {
+    if (!focusedKey || tileKindOf(focusedKey) !== "app") return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!isReloadChord(event)) return;
+      event.preventDefault();
+      reloadAppTile(focusedKey);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [focusedKey]);
   // The tree's top-left tile carries `leading`; with none, no row has a leading.
   const leadCell = leading ? switcherTileOf(root) : null;
   const tabs = useMemo(

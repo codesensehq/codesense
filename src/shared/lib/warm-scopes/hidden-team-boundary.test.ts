@@ -97,6 +97,11 @@ const SITES: Record<string, { count: number; reason: string }> = {
     reason:
       "two lookups of the open doc's body by path and a capture pointerdown and keydown that record the person's own input, all for about a second after a new doc opens; the window shows one body per path, outside every team, so no hidden team can answer.",
   },
+  "src/features/shell/components/tile-host-mount.tsx": {
+    count: 1,
+    reason:
+      "window keydown for ⌘R on the focused app tile; installed only while the host's scope is active (useScopeActive), so a warm hidden team never takes it.",
+  },
   "src/features/shell/components/tile-drop-handler.ts": {
     count: 3,
     reason:
