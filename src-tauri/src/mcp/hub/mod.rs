@@ -302,7 +302,8 @@ impl Hub {
     }
 
     pub(crate) fn sign_in_state(&self, id: &str) -> Option<(SignInState, u64)> {
-        let seen: Option<&(SignInState, u64)> = HashMap::get(&self.sign_ins(), id);
+        let held = self.sign_ins();
+        let seen: Option<&(SignInState, u64)> = HashMap::get(&held, id);
         seen.copied()
     }
 
