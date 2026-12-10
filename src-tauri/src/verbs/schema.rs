@@ -69,6 +69,7 @@ pub fn args_schema(name: &str) -> Value {
         "app.call" => json!({"verb":string(),"args":{"type":"object"},"why":string()}),
         "app.cancel" => json!({"verb":string()}),
         "app.settings" => json!({}),
+        "app.signIn" => json!({}),
         "app.setSettings" => json!({"patch":{"type":"object"}}),
         "app.view" => {
             json!({"collection":string(),"rows":{"type":"array","items":{"type":"object"}},"query":{},"selected":{"type":["string","null"]},"state":{"type":"object"}})
@@ -285,6 +286,10 @@ pub fn result_schema(name: &str) -> Value {
         "app.settings" | "app.setSettings" => json!({"oneOf":[
             {"type":"object","properties":{"status":{"const":"ok"},"settings":{"type":"object"}},"required":["status","settings"]},
             {"type":"object","properties":{"status":{"const":"error"},"error":{"enum":["not-granted","unavailable","invalid-settings"]},"message":{"type":"string"}},"required":["status","error","message"]}
+        ]}),
+        "app.signIn" => json!({"oneOf":[
+            {"type":"object","properties":{"status":{"const":"ok"},"started":{"type":"boolean"},"signedIn":{"type":"boolean"}},"required":["status","started","signedIn"]},
+            {"type":"object","properties":{"status":{"const":"error"},"error":{"enum":["not-granted","unknown-server","upstream","sign-in-failed"]},"message":{"type":"string"}},"required":["status","error","message"]}
         ]}),
         "app.view" => json!({"oneOf":[
             {"type":"object","properties":{"status":{"const":"ok"},"rows":{"type":"integer"},"cached":{"type":"integer"}},"required":["status","rows","cached"]},

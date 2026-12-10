@@ -269,7 +269,7 @@ test("an agent drives the search box generically, by ref, and sees the filtered 
 });
 
 for (const [kind, words] of [
-  ["needs-login", "mcp_login google-workspace"],
+  ["needs-login", "sign in again"],
   ["tool-refused", "read_tools"],
   ["timeout", "did not answer in time"],
 ] as const) {
@@ -305,6 +305,70 @@ test("state line: a server error shows the server's own reason", async ({ mountP
   await expect(state).toHaveText(
     "Gmail answered with an error: the server failed: No module named 'rich'. Press Refresh to try again.",
   );
+});
+
+/** The fixtures, but the first inbox search answers needs-login. */
+const NEEDS_LOGIN_FIRST: AppReads = {
+  ...FIXTURES,
+  search_gmail_messages: FIXTURES.search_gmail_messages.map((rule) =>
+    JSON.stringify(rule.when) === JSON.stringify({ query: "in:inbox" })
+      ? {
+          ...rule,
+          results: [
+            {
+              status: "error",
+              error: "needs-login",
+              message: "engine text",
+              server: "google-workspace",
+            },
+            ...rule.results,
+          ],
+        }
+      : rule,
+  ),
+};
+
+test("needs-login offers Sign in again; a server's own sign-in is waited for, then the inbox loads", async ({
+  mountPane,
+}) => {
+  const pane = await mount(mountPane, NEEDS_LOGIN_FIRST);
+  const { frame } = pane;
+  const state = frame.locator("#state");
+  await expect(state).toHaveAttribute("data-state", "needs-login");
+  const button = frame.locator("#signIn");
+  await expect(button).toBeVisible();
+  await button.click();
+  await expect(state).toHaveAttribute("data-state", "signing-in");
+  await expect(button).toBeHidden();
+  // The tile reads again every few seconds; the next inbox search answers.
+  await expect(state).toHaveAttribute("data-state", "ok", { timeout: 15_000 });
+  await expect(frame.locator("#list li[role=option]").first()).toBeVisible();
+  expect((await calls(pane)).filter((c) => c[0] === "app_sign_in")).toHaveLength(1);
+});
+
+test("a hub login that finishes reads again at once", async ({ mountPane }) => {
+  const pane = await mount(mountPane, NEEDS_LOGIN_FIRST, {
+    appSignIn: { status: "ok", started: true, signedIn: true },
+  } as PaneFixtures);
+  const { frame } = pane;
+  await frame.locator("#signIn").click();
+  await expect(frame.locator("#state")).toHaveAttribute("data-state", "ok", { timeout: 4_000 });
+});
+
+test("a sign-in that does not start says why and keeps the button", async ({ mountPane }) => {
+  const pane = await mount(mountPane, NEEDS_LOGIN_FIRST, {
+    appSignIn: {
+      status: "error",
+      error: "sign-in-failed",
+      message: "the server's sign-in tool failed",
+    },
+  } as PaneFixtures);
+  const { frame } = pane;
+  await frame.locator("#signIn").click();
+  const state = frame.locator("#state");
+  await expect(state).toHaveAttribute("data-state", "sign-in-failed");
+  await expect(state).toContainText("the server's sign-in tool failed");
+  await expect(frame.locator("#signIn")).toBeVisible();
 });
 
 test("state line: a server that needs the address asks for userEmail", async ({ mountPane }) => {

@@ -295,6 +295,7 @@ describe("HTML_BRIDGE_ALLOWLIST", () => {
       "app.read",
       "app.setSettings",
       "app.settings",
+      "app.signIn",
       "app.view",
       "archive",
       "canPasteToTerminal",

@@ -337,3 +337,34 @@ pub async fn app_set_settings<R: tauri::Runtime>(
         Err(message) => json!({"status": "error", "error": "invalid-settings", "message": message}),
     })
 }
+
+/// `app.signIn()`: signs the person in again to the app's own server, after a read or verb
+/// answered `needs-login`. A server the hub logs in to (OAuth) opens the sign-in page and waits
+/// for the person (`signedIn: true`); a server that runs its own sign-in (its hub entry's
+/// `sign_in`) has it started and opens the browser itself (`started: true`), and the tile tries
+/// its read again once the person finishes there.
+#[tauri::command]
+pub async fn app_sign_in<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    frame_id: Option<String>,
+) -> Result<Value, String> {
+    let (frame, tile) = match tile_frame(&app, frame_id.as_deref(), "app.signIn") {
+        Ok(found) => found,
+        Err(refusal) => return Ok(refusal),
+    };
+    let server = tile.manifest.server.clone().unwrap_or_default();
+    let hub = match super::mcp_call::frame_hub(&app, &frame).await {
+        Ok(hub) => hub,
+        Err(error) => return Ok(error.to_value()),
+    };
+    if let Some(started) = hub.own_sign_in(&server).await {
+        return Ok(match started {
+            Ok(_) => json!({"status": "ok", "started": true, "signedIn": false}),
+            Err(error) => refusal("sign-in-failed", error.0.to_string()),
+        });
+    }
+    Ok(match hub.login(&server).await {
+        Ok(_) => json!({"status": "ok", "started": true, "signedIn": true}),
+        Err(error) => refusal("sign-in-failed", error.0.to_string()),
+    })
+}

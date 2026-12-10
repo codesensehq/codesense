@@ -87,6 +87,8 @@
     <header>
       <h1>Gmail</h1>
       <span class="state" id="state" role="status" aria-live="polite"></span>
+      <!-- Opens a sign-in page: an agent's click waits for the person (data-cs-confirm). -->
+      <button type="button" id="signIn" hidden data-cs-confirm="sign in again">Sign in again</button>
       <span class="spacer"></span>
       <button type="button" id="new" hidden>Compose</button>
       <button type="button" id="refresh">Refresh</button>
@@ -548,7 +550,11 @@
       const TOOLS = "search_gmail_messages, get_gmail_messages_content_batch, get_gmail_thread_content and list_gmail_labels";
       /** The state line. An error the tile has no words for shows the server's reason. */
       function say(kind, reason = "") {
+        // While the person finishes signing in, a read that still needs it is expected.
+        if (kind === "needs-login" && Date.now() < signInUntil) kind = "signing-in";
         const line = $("state");
+        const canSignIn = typeof cs?.app?.signIn === "function";
+        $("signIn").hidden = !(canSignIn && ["needs-login", "sign-in-failed"].includes(kind));
         const words = {
           loading: "Loading…",
           ok: "",
@@ -557,14 +563,16 @@
           "needs-email": "The Gmail server asks for your address: set userEmail in this tile's settings.",
           "not-granted": "This tile reads Gmail only from apps/gmail/ in your Private content. See the app's README.",
           "unknown-server": `No hub entry named ${SERVER}. Add your workspace-mcp server, or change server in app.yaml.`,
-          "needs-login": `Log in to Gmail: ask an agent to run mcp_login ${SERVER}, then press Refresh.`,
+          "needs-login": canSignIn ? "Gmail needs you to sign in again." : `Log in to Gmail: ask an agent to run mcp_login ${SERVER}, then press Refresh.`,
+          "signing-in": "Finish signing in to Google in your browser. The tile loads your mail when you're done.",
+          "sign-in-failed": `Signing in didn't start${reason ? `: ${reason}` : ""}. Press Sign in again to retry.`,
           "tool-refused": `The hub refused a Gmail read tool. List ${TOOLS} in the ${SERVER} entry's read_tools, then press Refresh.`,
           timeout: "Gmail did not answer in time. The tile tries again in a minute, or press Refresh.",
           busy: "Gmail is busy, retrying shortly.",
           upstream: reason ? `Gmail answered with an error: ${reason.replace(/[.!]?$/, ".")} Press Refresh to try again.` : "Gmail answered with an error. Press Refresh to try again.",
         };
         line.dataset.state = kind;
-        line.dataset.tone = ["loading", "ok", "empty", "busy"].includes(kind) ? "info" : "problem";
+        line.dataset.tone = ["loading", "ok", "empty", "busy", "signing-in"].includes(kind) ? "info" : "problem";
         line.textContent = words[kind] ?? words.upstream;
         line.title = reason;
       }
@@ -607,6 +615,46 @@
         return publishing;
       }
 
+      // ---- Sign in again: after needs-login, the person's click ----
+      const SIGN_IN_WAIT_MS = 300_000;
+      const SIGN_IN_RETRY_MS = 5_000;
+      let signInUntil = 0;
+      let signInRetry;
+      /** Signs the person in again to the app's server, then reads again. A server the hub logs in
+       *  to answers once they finish; one that runs its own sign-in opens the browser itself, so
+       *  the tile reads again every few seconds until a read answers or five minutes pass. */
+      async function signInAgain() {
+        $("signIn").disabled = true;
+        let answer;
+        try {
+          answer = await cs.app.signIn();
+        } catch (error) {
+          answer = { status: "error", message: String(error?.message || error) };
+        }
+        $("signIn").disabled = false;
+        if (answer?.status !== "ok") {
+          say("sign-in-failed", reasonOf(answer?.message));
+          return;
+        }
+        if (answer.signedIn) {
+          await search();
+          return;
+        }
+        signInUntil = Date.now() + SIGN_IN_WAIT_MS;
+        say("signing-in");
+        clearInterval(signInRetry);
+        signInRetry = setInterval(() => {
+          if (!signInUntil || Date.now() >= signInUntil) {
+            clearInterval(signInRetry);
+            if (signInUntil) {
+              signInUntil = 0;
+              say("needs-login");
+            }
+            return;
+          }
+          void search();
+        }, SIGN_IN_RETRY_MS);
+      }
       // ---- Actions ----
       let generation = 0;
       const searchQuery = () => [LABEL_QUERY[view.label] || LABEL_QUERY.inbox, view.query.trim()].filter(Boolean).join(" ");
@@ -691,6 +739,7 @@
           if (view.thread) renderThread();
           say(found.length ? "ok" : "empty");
           backoffMs = 0;
+          signInUntil = 0;
         } catch (error) {
           if (mine !== generation) return;
           say(error.kind || "upstream", error.reason || "");
@@ -836,6 +885,7 @@
         if (read && labelChanged) void search();
       }
       $("refresh").addEventListener("click", () => void search());
+      $("signIn").addEventListener("click", () => void signInAgain());
       $("more").addEventListener("click", () => void search({ more: true }));
 
       // Keyboard: j/k or arrows move, Enter opens, Esc goes back, / focuses search.
@@ -896,12 +946,21 @@
         "no-draft": "There is no saved draft to send.",
         failed: "Gmail did not take it. The draft is kept; try again.",
       };
-      function setStatus(status) {
+      function setStatus(status, reason = "") {
         draft.status = status;
         const line = $("cStatus");
-        line.textContent = STATUS[status] ?? STATUS.failed;
+        line.textContent = status === "failed" && reason ? `${STATUS.failed} ${reason}` : (STATUS[status] ?? STATUS.failed);
+        line.title = reason;
         line.dataset.state = status;
         line.dataset.tone = status === "failed" ? "problem" : "info";
+      }
+      /** Why a verb failed, in the hub's or the server's words; needs-login offers Sign in again. */
+      function verbFailure(answer) {
+        if (answer?.status === "error") {
+          if (answer.error === "needs-login") say("needs-login");
+          return reasonOf(`${answer.error}: ${answer.message || ""}`);
+        }
+        return reasonOf(textOf(verbResult(answer)));
       }
       function fillCompose() {
         $("compose").hidden = !draft.open;
@@ -962,7 +1021,7 @@
           answer = null;
         }
         if (!verbOk(answer)) {
-          setStatus("failed");
+          setStatus("failed", answer ? verbFailure(answer) : "");
           void publish();
           return false;
         }
@@ -991,7 +1050,8 @@
         draft.sending = false;
         if (verbOk(answer)) markSent();
         else {
-          setStatus(answer?.status === "cancelled" ? "cancelled" : "failed");
+          if (answer?.status === "cancelled") setStatus("cancelled");
+          else setStatus("failed", answer ? verbFailure(answer) : "");
           fillCompose();
         }
         void publish();
@@ -1067,6 +1127,7 @@
       }, REFRESH_MS);
       cs?.onTeardown?.(() => {
         clearInterval(tick);
+        clearInterval(signInRetry);
         clearTimeout(debounce);
         clearTimeout(retry);
         for (const off of offs) if (typeof off === "function") off();
