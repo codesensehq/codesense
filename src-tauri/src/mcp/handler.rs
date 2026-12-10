@@ -9422,6 +9422,7 @@ impl CodesenseHandler {
             Ok(path) => {
                 let wanted = handle.clone();
                 commands::await_blocking("tile_act.chat_agent", move || {
+                    // RI-2-ALLOW: store open runs inside the await_blocking offload — off the async reactor.
                     let store = crate::weft::WeftStore::open(path).map_err(|e| e.to_string())?;
                     crate::weft::inbox::last_human_recipient(&store)
                         .map(|last| Option::as_deref(&last) == Some(&*wanted))
