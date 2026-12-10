@@ -47,4 +47,13 @@ describe("TileBodyContext.opens", () => {
     act(() => view.rerender(<Host node={row("b", "a", "c")} />));
     expect(opens("c")).toBe("0");
   });
+
+  it("does not count a swap of the whole tree (a team or org switch) as a reopen", () => {
+    const view = render(<Host node={row("a", "b")} />);
+    const opens = (key: string) => view.getByTestId(`opens-${key}`).textContent;
+    // Every open key goes at once: another tree is on screen, its keys kept mounted, hidden.
+    act(() => view.rerender(<Host node={row("x", "y")} />));
+    act(() => view.rerender(<Host node={row("a", "b")} />));
+    expect([opens("a"), opens("b")]).toEqual(["0", "0"]);
+  });
 });
