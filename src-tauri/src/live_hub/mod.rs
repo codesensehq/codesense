@@ -1684,7 +1684,7 @@ async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<(), String> {
         }
     }
     let mut launch_deadline = None;
-    // The group each agent set itself (`work_group_set`), by tab session.
+    // The group each role set (`work_group_set`), by role key: a later session of the role keeps it.
     let work_groups = app
         .try_state::<crate::dashboard_stream::DashboardStreamHub>()
         .map(|stream| stream.work_groups())
@@ -1699,7 +1699,7 @@ async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<(), String> {
                 value["failed"] = row.failed.into();
                 value["model"] =
                     viewer["agentSessionModels"][row.session.as_deref().unwrap_or(&row.id)].clone();
-                if let Some(group) = row.session.as_deref().and_then(|s| work_groups.get(s)) {
+                if let Some(group) = work_groups.get(&session_list::role_key_of(row)) {
                     value["workGroup"] = group.as_str().into();
                 }
                 if let Some(session) = row.session.as_deref() {

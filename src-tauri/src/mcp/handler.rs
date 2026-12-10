@@ -5236,7 +5236,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Join or start a work group for the work you are on, so the person's roster groups you with the agents doing the same work. The agents you launch are in your group unless they set their own. Call it when you start a piece of work, and again when you move to another; an empty `name` leaves your group. Kept for your session's life. Inputs: `sessionId` ($CODESENSE_TAB_SESSION_ID), `name` (at most 60 characters). Returns `{workGroup}`, null when you left it."
+        description = "Join or start a work group for the work you are on, so the person's roster groups you with the agents doing the same work. The agents you launch are in your group unless they set their own. Call it when you start a piece of work, and again when you move to another; an empty `name` leaves your group. The group is your role's (the role you claimed, else your tab), so a later session in the same role keeps it. Inputs: `sessionId` ($CODESENSE_TAB_SESSION_ID), `name` (at most 60 characters). Returns `{workGroup}`, null when you left it."
     )]
     async fn work_group_set(
         &self,
@@ -5244,17 +5244,24 @@ impl CodesenseHandler {
     ) -> Result<CallToolResult, ErrorData> {
         require_live_session(&self.app_handle, &params.session_id).await?;
         let group = work_group_name(&params.name)?;
+        // The group belongs to the caller's role, so a later session of the same role keeps it.
+        let rows = super::session_list::read_session_list(&self.app_handle, None)
+            .await
+            .map_err(|e| ErrorData::internal_error(e, None))?;
+        let row = super::identity_tools::running_in(&rows, &params.session_id)
+            .map_err(|e| ErrorData::invalid_params(e, None))?;
+        let role = super::session_list::role_key_of(row);
         if let Some(hub) = self
             .app_handle
             .try_state::<crate::dashboard_stream::DashboardStreamHub>()
         {
-            hub.set_work_group(&params.session_id, group.clone());
+            hub.set_work_group(&role, group.clone());
         }
         // The sessions topic rebuilds on this event, so the roster sees the group.
         self.app_handle
             .emit(
                 "mcp:agent-work-group",
-                serde_json::json!({ "sessionId": params.session_id, "workGroup": group }),
+                serde_json::json!({ "sessionId": params.session_id, "role": role, "workGroup": group }),
             )
             .map_err(|e| ErrorData::internal_error(format!("emit failed: {e}"), None))?;
         ok_json(serde_json::json!({ "workGroup": group }))

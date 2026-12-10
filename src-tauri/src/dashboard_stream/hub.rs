@@ -36,8 +36,8 @@ struct HubInner {
     latest_done: Mutex<HashMap<String, (String, Option<String>, i64, u64)>>,
     /// The write order of the latest entry stored in either map.
     written: AtomicU64,
-    /// Each session's work group (`work_group_set`), by session id, with the write order it
-    /// was set in: kept for the session's life, at most [`LATEST_SESSIONS`].
+    /// Each role's work group (`work_group_set`), by role key, with the write order it was set
+    /// in: kept while the app runs, at most [`LATEST_SESSIONS`].
     work_groups: Mutex<HashMap<String, (String, u64)>>,
 }
 
@@ -240,18 +240,18 @@ impl DashboardStreamHub {
     }
 
     /// The latest `signal_progress` of `session_id`, if it reported any.
-    /// Sets `session_id`'s work group, or clears it with `None`. Past [`LATEST_SESSIONS`]
-    /// sessions, the one set least recently is forgotten.
-    pub fn set_work_group(&self, session_id: &str, group: Option<String>) {
+    /// Sets `role`'s work group, or clears it with `None`. Past [`LATEST_SESSIONS`] roles, the
+    /// one set least recently is forgotten.
+    pub fn set_work_group(&self, role: &str, group: Option<String>) {
         let Ok(mut groups) = self.inner.work_groups.lock() else {
             return;
         };
         match group {
             None => {
-                groups.remove(session_id);
+                groups.remove(role);
             }
             Some(group) => {
-                groups.insert(session_id.to_string(), (group, self.next_seq()));
+                groups.insert(role.to_string(), (group, self.next_seq()));
                 if groups.len() > LATEST_SESSIONS {
                     let oldest = groups
                         .iter()
@@ -265,7 +265,7 @@ impl DashboardStreamHub {
         }
     }
 
-    /// Every session's work group, by session id.
+    /// Every role's work group, by role key.
     pub fn work_groups(&self) -> HashMap<String, String> {
         self.inner
             .work_groups
@@ -333,7 +333,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_work_group_is_kept_per_session_until_cleared() {
+    fn a_work_group_is_kept_per_role_until_cleared() {
         let hub = DashboardStreamHub::new();
         assert!(hub.work_groups().is_empty());
         hub.set_work_group("s1", Some("venue".into()));
