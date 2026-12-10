@@ -261,6 +261,7 @@ const CONNECTION_ONLY_IDENTITY_TOOLS: &[(&str, &[&str])] = &[
     ("tile_list", &["workspace"]),
     ("tile_read", &["tile", "app"]),
     ("tile_act", &["tile", "action", "args", "why"]),
+    ("tile_settings", &["tile", "patch"]),
     ("app_list", &["app", "org", "team"]),
     ("app_validate", &["app", "org", "team"]),
     ("app_describe", &["app", "org", "team"]),

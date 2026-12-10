@@ -16,6 +16,21 @@
   };
   // View actions (tile_act): the engine checked the action and its args against the manifest;
   // the tile's handler runs it, then republishes with app.view so tile_read shows the result.
+  // Instance settings (AD-23): this tile instance's own values, defaults included. A change from
+  // the tile, an agent or another frame of the instance arrives as codesense:app-settings.
+  c.app.settings = function () { return c.invoke('app.settings', {}); };
+  c.app.setSettings = function (patch) { return c.invoke('app.setSettings', {patch: patch || {}}); };
+  var settingsListeners = [];
+  c.app.onSettings = function (cb) {
+    if (typeof cb !== 'function') throw new TypeError('app.onSettings(callback)');
+    settingsListeners.push(cb);
+    return function () { var i = settingsListeners.indexOf(cb); if (i >= 0) settingsListeners.splice(i, 1); };
+  };
+  window.addEventListener('message', function (event) {
+    var d = event.data;
+    if (event.source !== window.parent || !d || d.type !== 'codesense:app-settings') return;
+    settingsListeners.slice().forEach(function (cb) { try { cb(d.settings || {}); } catch (e) { console.error(e); } });
+  });
   var appActions = new Map();
   c.app.onAction = function (name, handler) {
     if (typeof name !== 'string' || typeof handler !== 'function') throw new TypeError('app.onAction(name, handler)');

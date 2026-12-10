@@ -89,6 +89,11 @@ pub(crate) struct TileDecl {
     /// snapshot, the frame and the page itself, so an app with none still works.
     #[serde(default)]
     pub(crate) anchors: Option<Vec<String>>,
+    /// Instance settings (`design/SV-ARCH` AD-23): what one open instance of the tile shows,
+    /// like a filter or a focus, typed like action arguments, with optional defaults. Each
+    /// instance keeps its own values (`super::settings`).
+    #[serde(default)]
+    pub(crate) settings: BTreeMap<String, FieldDecl>,
 }
 
 impl TileEntry {
@@ -99,6 +104,7 @@ impl TileEntry {
                 file: file.clone(),
                 actions: Some(BTreeMap::new()),
                 anchors: Some(vec![]),
+                settings: BTreeMap::new(),
             },
             Self::Tile(decl) => decl.clone(),
         }
@@ -244,10 +250,21 @@ pub(crate) enum FieldDecl {
         allowed_values: Vec<String>,
         #[serde(default)]
         required: bool,
+        /// The value a tile setting has until one is saved. Settings only.
+        #[serde(default)]
+        default: Option<serde_json::Value>,
     },
 }
 
 impl FieldDecl {
+    /// The declared default, for a tile setting.
+    pub(crate) fn default_value(&self) -> Option<&serde_json::Value> {
+        match self {
+            Self::Full { default, .. } => default.as_ref(),
+            Self::Type(_) => None,
+        }
+    }
+
     pub(crate) fn kind(&self) -> &str {
         match self {
             Self::Type(kind) | Self::Full { kind, .. } => kind,
@@ -390,6 +407,25 @@ impl Manifest {
                     format!("{at}.file"),
                     "name a file inside the package",
                 ));
+            }
+            for (name, setting) in &decl.settings {
+                let at = format!("{at}.settings.{name}");
+                if let Err(reason) = validate_field_name(name) {
+                    out.push(finding(&at, reason));
+                }
+                if field_type(FieldDecl::kind(setting)).is_none() {
+                    out.push(finding(
+                        &at,
+                        "use text, number, boolean, yes-no, choice, date or list",
+                    ));
+                } else if let Some(default) = setting.default_value() {
+                    if !super::settings::fits(setting, default) {
+                        out.push(finding(
+                            format!("{at}.default"),
+                            format!("the default must be a {}", FieldDecl::kind(setting)),
+                        ));
+                    }
+                }
             }
             match &decl.actions {
                 None => out.push(finding(

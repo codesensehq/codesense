@@ -14,28 +14,37 @@ use super::Package;
 /// an agent never calls a verb the engine cannot run.
 const BUILTIN_VERBS: &[&str] = &[];
 
+/// One typed argument or setting: its type, and its allowed values, whether it is required and
+/// its default when declared.
+fn arg(decl: &FieldDecl) -> Value {
+    let mut arg = json!({ "type": FieldDecl::kind(decl) });
+    if let FieldDecl::Full {
+        allowed_values,
+        required,
+        default,
+        ..
+    } = decl
+    {
+        if !<[String]>::is_empty(allowed_values) {
+            arg["allowedValues"] = json!(allowed_values);
+        }
+        if *required {
+            arg["required"] = json!(true);
+        }
+        if let Some(default) = default {
+            arg["default"] = default.clone();
+        }
+    }
+    arg
+}
+
 fn args(decls: &std::collections::BTreeMap<String, FieldDecl>) -> Value {
-    let map: Map<String, Value> = decls
-        .iter()
-        .map(|(name, decl)| {
-            let mut arg = json!({ "type": FieldDecl::kind(decl) });
-            if let FieldDecl::Full {
-                allowed_values,
-                required,
-                ..
-            } = decl
-            {
-                if !<[String]>::is_empty(allowed_values) {
-                    arg["allowedValues"] = json!(allowed_values);
-                }
-                if *required {
-                    arg["required"] = json!(true);
-                }
-            }
-            (name.clone(), arg)
-        })
-        .collect();
-    Value::Object(map)
+    Value::Object(
+        decls
+            .iter()
+            .map(|(name, decl)| (name.clone(), arg(decl)))
+            .collect(),
+    )
 }
 
 /// The description of a valid package. `scope` is `private` or `team`; `cache_dir` gives a
@@ -89,6 +98,7 @@ pub(crate) fn describe(
                 "file": tile.file,
                 "actions": actions,
                 "anchors": tile.anchors.unwrap_or_default(),
+                "settings": args(&tile.settings),
             })
         })
         .collect();

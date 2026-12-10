@@ -327,6 +327,52 @@ tiles:
         </p>
       </section>
 
+      <section
+        data-search="App instance settings: settings schema, defaults, setSettings, onSettings, tile_settings, per workspace"
+        id="app-instance-settings"
+      >
+        <h2>Settings for each open tile</h2>
+        <p>
+          One app can be open in several places, each showing something different: one inbox
+          focused on a few senders, another on unread mail. Each open instance keeps its own
+          settings, declared per tile in <code>app.yaml</code> and typed like action arguments:
+        </p>
+        <pre><code>tiles:
+  - file: tiles/inbox.html
+    actions: {}
+    settings:
+      label: { type: choice, allowedValues: [inbox, unread, sent], default: inbox }
+      focusSenders: list
+      refreshSeconds: { type: number, default: 60 }</code></pre>
+        <p>The tile reads and changes its own settings, and renders from every change:</p>
+        <pre><code>codesense.app.onSettings(render);
+render((await codesense.app.settings()).settings);
+codesense.app.setSettings({label: 'unread'});</code></pre>
+        <ul>
+          <li>
+            Reads give the defaults merged with what was saved. <code>null</code> in a change
+            clears a value back to its default. A key the schema doesn't declare, or a value of
+            the wrong type, is refused.
+          </li>
+          <li>
+            An agent reads or changes them with <code>tile_settings</code>, and
+            <code>tile_read</code> shows them beside what the tile shows. Every open frame of the
+            instance hears each change, whoever made it.
+          </li>
+          <li>
+            Settings are kept on this Mac in your own CodeSense folder, never in a context
+            repository, so a personal setting in a team workspace's tile stays with you. A
+            setting an older version of the app saved is kept and ignored, so editing
+            <code>app.yaml</code> never breaks what was saved.
+          </li>
+          <li>
+            For now an instance is the tile together with the workspace it was opened in. The
+            same app tile shown in two workspaces shares the settings of the workspace that
+            opened it first.
+          </li>
+        </ul>
+      </section>
+
       <p style="margin-top: 24px">
         <a href="./index.html">← Arc J index</a> · Previous:
         <a href="./adding-the-mcp-to-your-agent.html">Adding the MCP to your agent</a>

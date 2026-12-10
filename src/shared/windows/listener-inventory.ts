@@ -40,6 +40,7 @@ export interface ListenerRow {
 // prettier-ignore
 export const LISTENER_INVENTORY: readonly ListenerRow[] = [
   { file: "shared/hooks/use-app-action-bridge.ts", event: "app:action-request", scope: "main-only", why: "runs an agent's app view action in the tile showing it; Rust sends it to main" },
+  { file: "shared/hooks/use-app-action-bridge.ts", event: "app:settings-changed", scope: "main-only", why: "an instance's settings change reaches its open frames through main, which holds their registry; Rust sends it to main" },
   { file: "shared/lib/tauri-listeners.ts", event: "renderer-memory-pressure", scope: "every-window", why: "the watchdog samples every window's web content, and each window's tile host halves its cap" },
   { file: "app/App.tsx", event: "dep-status-changed", scope: "every-window", why: "re-reads dependency status for this window's gate" },
   { file: "app/App.tsx", event: "worktree-file-change", scope: "main-only", why: "path event, broadcast by Rust until it is routed to one window" },

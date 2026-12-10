@@ -274,6 +274,132 @@
     "module": "app"
   },
   {
+    "name": "app.setSettings",
+    "class": "read",
+    "argsSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "patch": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "patch"
+      ],
+      "type": "object"
+    },
+    "resultSchema": {
+      "oneOf": [
+        {
+          "properties": {
+            "settings": {
+              "type": "object"
+            },
+            "status": {
+              "const": "ok"
+            }
+          },
+          "required": [
+            "status",
+            "settings"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "error": {
+              "enum": [
+                "not-granted",
+                "unavailable",
+                "invalid-settings"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "status": {
+              "const": "error"
+            }
+          },
+          "required": [
+            "status",
+            "error",
+            "message"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "mcpTwin": "tile_settings",
+    "presentationOnlyReason": null,
+    "audited": false,
+    "action": false,
+    "module": "app"
+  },
+  {
+    "name": "app.settings",
+    "class": "read",
+    "argsSchema": {
+      "additionalProperties": true,
+      "properties": {},
+      "required": [],
+      "type": "object"
+    },
+    "resultSchema": {
+      "oneOf": [
+        {
+          "properties": {
+            "settings": {
+              "type": "object"
+            },
+            "status": {
+              "const": "ok"
+            }
+          },
+          "required": [
+            "status",
+            "settings"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "error": {
+              "enum": [
+                "not-granted",
+                "unavailable",
+                "invalid-settings"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "status": {
+              "const": "error"
+            }
+          },
+          "required": [
+            "status",
+            "error",
+            "message"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "mcpTwin": "tile_settings",
+    "presentationOnlyReason": null,
+    "audited": false,
+    "action": false,
+    "module": "app"
+  },
+  {
     "name": "app.view",
     "class": "read",
     "argsSchema": {

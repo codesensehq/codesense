@@ -4488,6 +4488,14 @@ export const appRead = (tool: string, args: unknown, frameId?: string) =>
 export const appView = (view: unknown, frameId?: string) =>
   invoke<unknown>("app_view", { view, ...(frameId !== undefined ? { frameId } : {}) });
 
+/** `app.settings()` for an app tile: this instance's effective settings. */
+export const appSettings = (frameId?: string) =>
+  invoke<unknown>("app_settings", { ...(frameId !== undefined ? { frameId } : {}) });
+
+/** `app.setSettings(patch)` for an app tile: change this instance's settings. */
+export const appSetSettings = (patch: unknown, frameId?: string) =>
+  invoke<unknown>("app_set_settings", { patch, ...(frameId !== undefined ? { frameId } : {}) });
+
 /** `mcp.tools("codesense")`: the tools a page may call in-process, with their descriptions. */
 export const mcpInProcessTools = (frameId?: string) =>
   invoke<unknown>("mcp_in_process_tools", { ...(frameId !== undefined ? { frameId } : {}) });
@@ -10909,6 +10917,8 @@ export interface MintFrameArgs {
   slot: string;
   message?: { org: string; team: string; messageId: number };
   policy?: FramePolicy;
+  /** The app tile instance the frame shows: the tile key and the opening workspace's id. */
+  instance?: string;
 }
 export const mintFrame = (args: MintFrameArgs) => invoke<FrameRecord>("mint_frame", { args });
 export const releaseFrame = (frameId: string) => invoke<void>("release_frame", { frameId });

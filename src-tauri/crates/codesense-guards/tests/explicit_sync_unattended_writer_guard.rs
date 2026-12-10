@@ -2527,7 +2527,12 @@ fn the_retired_preview_has_no_writer_exception() {
 /// 312: drift from the tiles integration branch's merged work, the app runner and app reads included, measured by CI; the added sites
 /// are std and derived calls (`String::clone`, `Type::deserialize`, `Key::parse`, `Url::parse`)
 /// with no body here, and `no_unresolved_call_may_hide_a_writer` still passes.
-const MAX_UNRESOLVED_PATHS: usize = 312;
+/// 313: per-instance app settings add the derived `FrameSettings::default()` managed in `run`
+/// (lib.rs), the in-memory settings of frames that name no instance. It has no body here, so
+/// it reaches no write primitive, like `CanMoveChecks::default()`.
+/// 314: the app data verbs (#1051) add one more derived constructor with no body here, which
+/// left the integration branch at 313 before the 313 above; CI measured 314 with both.
+const MAX_UNRESOLVED_PATHS: usize = 314;
 /// The most method calls that several crate types define and that resolve to
 /// none of them, because the caller names none of those types (`.name()`, `.id()`
 /// on a value whose type is inferred). This is the walk's main blind spot; the
@@ -2660,7 +2665,11 @@ const MAX_UNRESOLVED_PATHS: usize = 312;
 /// `.trim()` or `.is_some_and(..)` of its `has` closure. It calls no write primitive.
 /// 7_042: drift from the tiles integration branch's merged work, the app runner and app reads included, measured by CI; the hidden-writer
 /// check (`no_unresolved_call_may_hide_a_writer`) still passes over every counted call.
-const MAX_UNRESOLVED_METHODS: usize = 7_042;
+/// 7_056: the app data verbs (#1051) add 14, as CI measured on the integration branch
+/// (`85281657e`); the per-instance settings add none. Among them `.hold()` and two
+/// `.to_value()` in `app_call` (commands/app_tile.rs), the verb declaration's own reads and
+/// the call result's conversion. The hidden-writer check still passes over every counted call.
+const MAX_UNRESOLVED_METHODS: usize = 7_056;
 
 /// The most lines each census list prints on failure; the env vars print them all.
 const LISTING_CAP: usize = 100;

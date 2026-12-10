@@ -238,3 +238,45 @@ pub async fn app_cancel<R: tauri::Runtime>(
     let cancelled = holds(&app).is_some_and(|h| h.cancel(&frame.frame_id, &verb));
     Ok(json!({"status": "ok", "cancelled": cancelled}))
 }
+
+/// `app.settings()`: this tile instance's effective settings (`crate::apps::settings`).
+#[tauri::command]
+pub async fn app_settings<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    frame_id: Option<String>,
+) -> Result<Value, String> {
+    let (frame, tile) = match tile_frame(&app, frame_id.as_deref(), "app.settings") {
+        Ok(found) => found,
+        Err(refusal) => return Ok(refusal),
+    };
+    let instance = crate::apps::settings::Instance {
+        frame: &frame,
+        tile: &tile,
+    };
+    Ok(match instance.read(&app).await {
+        Ok(settings) => json!({"status": "ok", "settings": settings}),
+        Err(message) => json!({"status": "error", "error": "unavailable", "message": message}),
+    })
+}
+
+/// `app.setSettings(patch)`: changes this instance's settings; every open frame of it hears
+/// the change through `onSettings`.
+#[tauri::command]
+pub async fn app_set_settings<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    patch: Value,
+    frame_id: Option<String>,
+) -> Result<Value, String> {
+    let (frame, tile) = match tile_frame(&app, frame_id.as_deref(), "app.setSettings") {
+        Ok(found) => found,
+        Err(refusal) => return Ok(refusal),
+    };
+    let instance = crate::apps::settings::Instance {
+        frame: &frame,
+        tile: &tile,
+    };
+    Ok(match instance.change(&app, &patch).await {
+        Ok(settings) => json!({"status": "ok", "settings": settings}),
+        Err(message) => json!({"status": "error", "error": "invalid-settings", "message": message}),
+    })
+}

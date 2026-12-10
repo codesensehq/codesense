@@ -3845,7 +3845,25 @@ impl CodesenseHandler {
         let may_read = crate::apps::view::may_read(&scope, &user);
         let result = match params.tile.as_deref().filter(|t| !t.trim().is_empty()) {
             Some(tile) => match views.read(tile, may_read) {
-                Ok(Some(snapshot)) => snapshot,
+                Ok(Some(mut snapshot)) => {
+                    // The instance's settings beside what it shows (AD-23).
+                    let frame = self
+                        .app_handle
+                        .try_state::<Arc<crate::dashboard_stream::frame::FrameStore>>()
+                        .and_then(|frames| frames.by_id(tile));
+                    if let Some(frame) = frame {
+                        if let Ok(app_tile) = crate::apps::view::app_tile(&frame) {
+                            let instance = crate::apps::settings::Instance {
+                                frame: &frame,
+                                tile: &app_tile,
+                            };
+                            if let Ok(settings) = instance.read(&self.app_handle).await {
+                                snapshot["settings"] = serde_json::Value::Object(settings);
+                            }
+                        }
+                    }
+                    snapshot
+                }
                 Ok(None) => serde_json::json!({
                     "status": "no-snapshot",
                     "reason": "no open app tile has that id; it closed or reloaded. tile_read {app} lists the open ones",
@@ -3946,6 +3964,67 @@ impl CodesenseHandler {
                 "tile": frame.frame_id,
                 "action": params.action,
             }))),
+            Err(message) => refuse(message),
+        }
+    }
+
+    #[tool(
+        description = "Read or change one open app tile's instance settings: what this instance shows, like a filter, a focus or a sort, kept per instance so other instances of the same app are untouched. `tile` is the id tile_read lists. Without `patch`, returns them; with `patch` (an object of setting values, `null` clears one back to its default), validates it against the tile's settings schema (app_describe lists it), saves it, and the open tile applies it at once. Returns `{status:\"ok\", result:{tile, app, settings}}` with the effective values (defaults merged with what is saved). Refused with a reason for an unknown setting or a value of the wrong type. You may read or change a tile only when your scope may read its page's file. Gated by the Interactive tier."
+    )]
+    async fn tile_settings(
+        &self,
+        Parameters(params): Parameters<super::tile_tools::TileSettingsParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("tile_settings")
+            .map_err(gate_err)?;
+        if self.remote_authority.is_some() {
+            return Err(ErrorData::invalid_params(
+                "tile_settings works on the tiles open on this Mac; call it from an agent on this Mac",
+                None,
+            ));
+        }
+        let refuse = |message: String| {
+            envelope_json(&super::tool_envelope::ToolEnvelope::<()>::Validation { message })
+        };
+        let frame = self
+            .app_handle
+            .try_state::<Arc<crate::dashboard_stream::frame::FrameStore>>()
+            .and_then(|frames| frames.by_id(&params.tile));
+        let Some(frame) = frame else {
+            return refuse(
+                "no open app tile has that id; it closed or reloaded. tile_read {app} lists the \
+                 open ones"
+                    .into(),
+            );
+        };
+        let tile = match crate::apps::view::app_tile(&frame) {
+            Ok(tile) => tile,
+            Err(message) => return refuse(message),
+        };
+        let scope = self.caller_scope().await;
+        let (_, user_id) = commands::route_to_context::resolve_ambient(&self.app_handle)
+            .await
+            .map_err(|message| ErrorData::invalid_params(message, None))?;
+        let user = user_id.to_string();
+        if !crate::apps::view::may_read(&scope, &user)(&frame.grant.principal, &tile.document) {
+            return refuse("denied: this tile's app data is not readable by this caller".into());
+        }
+        let instance = crate::apps::settings::Instance {
+            frame: &frame,
+            tile: &tile,
+        };
+        let settings = match &params.patch {
+            Some(patch) => instance.change(&self.app_handle, patch).await,
+            None => instance.read(&self.app_handle).await,
+        };
+        match settings {
+            Ok(settings) => {
+                envelope_json(&super::tool_envelope::ToolEnvelope::Ok(serde_json::json!({
+                    "tile": frame.frame_id,
+                    "app": tile.app,
+                    "settings": settings,
+                })))
+            }
             Err(message) => refuse(message),
         }
     }
@@ -19567,6 +19646,7 @@ pub(crate) mod tests {
         "mcp_import",
         "tile_open",
         "tile_list",
+        "tile_settings",
         "tile_act",
         "tile_read",
         "app_call",

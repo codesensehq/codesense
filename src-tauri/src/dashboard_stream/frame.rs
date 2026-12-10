@@ -85,6 +85,10 @@ pub struct FrameRecord {
     /// What the page declared at mint, so a rebind recomputes the same grant for a new team.
     #[serde(skip)]
     pub declared: Vec<String>,
+    /// The app tile instance this frame shows, when the host named one at mint
+    /// (`crate::apps::settings::instance_of`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<String>,
 }
 
 pub struct FrameStore {
@@ -166,6 +170,7 @@ impl FrameStore {
             policy,
             message,
             declared: Vec::new(),
+            instance: None,
         };
         self.records
             .lock()
@@ -182,6 +187,28 @@ impl FrameStore {
         let frame = records.get_mut(id).ok_or("denied: frame released")?;
         frame.records_binding = Some(binding);
         Ok(frame.clone())
+    }
+    /// The ids of the open frames that show app tile instance `instance`.
+    pub fn showing_instance(&self, instance: &str) -> Vec<String> {
+        self.records
+            .lock()
+            .map(|records| {
+                records
+                    .values()
+                    .filter(|r| r.instance.as_deref() == Some(instance))
+                    .map(|r| r.frame_id.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+    /// Names the app tile instance frame `id` shows.
+    pub fn set_instance(&self, id: &str, instance: &str) {
+        if let Some(record) = Result::ok(self.records.lock())
+            .as_mut()
+            .and_then(|r| r.get_mut(id))
+        {
+            record.instance = Some(instance.to_string());
+        }
     }
     pub fn declare(&self, id: &str, declared: &[String]) {
         if let Some(record) = self

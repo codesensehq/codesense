@@ -68,6 +68,8 @@ pub fn args_schema(name: &str) -> Value {
         "app.read" => json!({"tool":string(),"args":{"type":"object"}}),
         "app.call" => json!({"verb":string(),"args":{"type":"object"},"why":string()}),
         "app.cancel" => json!({"verb":string()}),
+        "app.settings" => json!({}),
+        "app.setSettings" => json!({"patch":{"type":"object"}}),
         "app.view" => {
             json!({"collection":string(),"rows":{"type":"array","items":{"type":"object"}},"query":{},"selected":{"type":["string","null"]},"state":{"type":"object"}})
         }
@@ -205,6 +207,7 @@ pub fn args_schema(name: &str) -> Value {
         "app.read" => &["tool"],
         "app.call" | "app.cancel" => &["verb"],
         "app.view" => &["collection", "rows"],
+        "app.setSettings" => &["patch"],
         "files.move" => &["from", "to"],
         "files.create" => &["path", "onCollision"],
         "markUnread" | "unarchive" => &["messageIds"],
@@ -279,6 +282,10 @@ pub fn result_schema(name: &str) -> Value {
         "app.cancel" => {
             json!({"type":"object","properties":{"status":{"const":"ok"},"cancelled":{"type":"boolean"}},"required":["status","cancelled"]})
         }
+        "app.settings" | "app.setSettings" => json!({"oneOf":[
+            {"type":"object","properties":{"status":{"const":"ok"},"settings":{"type":"object"}},"required":["status","settings"]},
+            {"type":"object","properties":{"status":{"const":"error"},"error":{"enum":["not-granted","unavailable","invalid-settings"]},"message":{"type":"string"}},"required":["status","error","message"]}
+        ]}),
         "app.view" => json!({"oneOf":[
             {"type":"object","properties":{"status":{"const":"ok"},"rows":{"type":"integer"},"cached":{"type":"integer"}},"required":["status","rows","cached"]},
             {"type":"object","properties":{"status":{"const":"error"},"error":{"enum":["not-granted","invalid-view"]},"message":{"type":"string"}},"required":["status","error","message"]}

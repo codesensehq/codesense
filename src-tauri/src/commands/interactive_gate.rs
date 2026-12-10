@@ -141,6 +141,8 @@ pub const INTERACTIVE_VERBS: &[&str] = &[
     "tile_read",
     // An agent asks an open app tile to take a declared view action (`tile_act`).
     "tile_act",
+    // An agent reads or changes an open app tile instance's settings (`tile_settings`).
+    "tile_settings",
     "tile_rename",
     "tile_minimize",
     "tile_restore",

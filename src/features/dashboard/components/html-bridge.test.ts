@@ -293,6 +293,8 @@ describe("HTML_BRIDGE_ALLOWLIST", () => {
       "app.call",
       "app.cancel",
       "app.read",
+      "app.setSettings",
+      "app.settings",
       "app.view",
       "archive",
       "canPasteToTerminal",

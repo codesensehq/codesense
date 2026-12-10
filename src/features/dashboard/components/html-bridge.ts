@@ -14,6 +14,8 @@ import {
   appCall,
   appCancel,
   appRead,
+  appSetSettings,
+  appSettings,
   appView,
   mcpCall,
   mcpInProcessTools,
@@ -1445,6 +1447,25 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
     requiredId(a, ["collection"], "app.view: collection is required");
     if (!Array.isArray(a.rows)) throw new Error("app.view: rows must be a list");
     return appView(a, ctx?.frame?.frameId);
+  },
+  // [app.settings] This app tile instance's settings (AD-23): the defaults merged with what was
+  // saved, kept per instance so other instances of the app are untouched.
+  "app.settings": async (args, ctx) => {
+    if (args !== undefined && args !== null) {
+      const a = argObject(args, "app.settings");
+      if (Object.keys(a).length) throw new Error("app.settings: takes no arguments");
+    }
+    return appSettings(ctx?.frame?.frameId);
+  },
+  // [app.setSettings] Changes this instance's settings; the host validates them against the
+  // tile's schema and every open frame of the instance hears the change (onSettings).
+  "app.setSettings": async (args, ctx) => {
+    const a = argObject(args, "app.setSettings");
+    if (Object.keys(a).some((key) => key !== "patch"))
+      throw new Error("app.setSettings: unknown field");
+    if (a.patch === null || typeof a.patch !== "object" || Array.isArray(a.patch))
+      throw new Error("app.setSettings: patch must be an object");
+    return appSetSettings(a.patch, ctx?.frame?.frameId);
   },
   whyLine: (args, ctx) => {
     const a = argObject(args, "whyLine");
