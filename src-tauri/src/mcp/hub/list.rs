@@ -183,7 +183,12 @@ pub(crate) struct SignIn {
 impl SignIn {
     /// Whether a server's error text asks the person to sign in again.
     pub(crate) fn asked_by(&self, said: &str) -> bool {
-        self.when.iter().any(|w| said.contains(w.as_str()))
+        for want in &self.when {
+            if str::contains(said, String::as_str(want)) {
+                return true;
+            }
+        }
+        false
     }
 }
 
@@ -233,17 +238,24 @@ struct RawSignIn {
 }
 
 fn sign_in_of(raw: RawSignIn) -> Result<SignIn, String> {
-    let tool = raw.tool.trim().to_string();
-    if tool.is_empty() {
-        return Err("sign_in needs the tool that starts the server's sign-in".into());
+    let tool: String = str::to_string(str::trim(&raw.tool));
+    if str::is_empty(&tool) {
+        return Err(String::from(
+            "sign_in needs the tool that starts the server's sign-in",
+        ));
     }
-    let when = raw.when.unwrap_or_else(|| vec![tool.clone()]);
-    if when.is_empty() || when.iter().any(|w| w.trim().is_empty()) {
-        return Err("sign_in.when lists the texts of the server's sign-in errors".into());
+    let when: Vec<String> = Option::unwrap_or_else(raw.when, || vec![String::clone(&tool)]);
+    let blank = Iterator::any(&mut <[String]>::iter(&when), |w| {
+        str::is_empty(str::trim(w))
+    });
+    if Vec::is_empty(&when) || blank {
+        return Err(String::from(
+            "sign_in.when lists the texts of the server's sign-in errors",
+        ));
     }
     Ok(SignIn {
         tool,
-        args: raw.args.unwrap_or_default(),
+        args: Option::unwrap_or_default(raw.args),
         when,
     })
 }
@@ -360,7 +372,7 @@ fn entry(index: usize, value: serde_yaml::Value, seen: &mut Vec<String>) -> Entr
         },
         (None, None) => Source::Invalid("entry has no url or command".into()),
     };
-    let sign_in = match raw.sign_in.map(sign_in_of).transpose() {
+    let sign_in = match Option::transpose(Option::map(raw.sign_in, sign_in_of)) {
         Ok(Some(_)) if auth == AuthKind::Oauth => {
             return bad(
                 id,

@@ -116,18 +116,19 @@ fn connect_error(server: &str, error: ConnectError) -> CallError {
 
 /// A tool result's text parts, joined.
 pub(crate) fn text_of(result: &CallToolResult) -> String {
-    result
-        .content
-        .iter()
-        .filter_map(|c| c.as_text().map(|t| t.text.clone()))
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut parts: Vec<&str> = Vec::new();
+    for content in &result.content {
+        if let rmcp::model::ContentBlock::Text(text) = content {
+            parts.push(String::as_str(&text.text));
+        }
+    }
+    <[&str]>::join(&parts, "\n")
 }
 
 /// A server's own sign-in error: logged as the server said it (the person's log), passed on as
 /// needs-login.
 fn signs_in_again(server: &str, said: &str) -> CallError {
-    let said: String = said.chars().take(300).collect();
+    let said: String = Iterator::collect(Iterator::take(str::chars(said), 300));
     log::info!("mcp hub: {server} asks to sign in again: {said}");
     CallError::NeedsLogin {
         server: server.to_string(),
@@ -273,7 +274,9 @@ impl Hub {
         let Ok(Some(entry)) = self.entry(server) else {
             return result;
         };
-        let asks = |said: &str| entry.sign_in.as_ref().is_some_and(|s| s.asked_by(said));
+        let sign_in: Option<&super::list::SignIn> = Option::as_ref(&entry.sign_in);
+        let asks =
+            |said: &str| Option::is_some_and(sign_in, |s| super::list::SignIn::asked_by(s, said));
         let result = match result {
             Ok(answer) if answer.is_error == Some(true) && asks(&text_of(&answer)) => {
                 Err(signs_in_again(server, &text_of(&answer)))
@@ -283,7 +286,7 @@ impl Hub {
             }
             other => other,
         };
-        let own_sign_in = entry.sign_in.as_ref().is_some_and(|s| s.tool == tool);
+        let own_sign_in = Option::is_some_and(sign_in, |s| s.tool == tool);
         match &result {
             Err(CallError::NeedsLogin { .. }) => {
                 self.note_sign_in(server, SignInState::NeedsSignIn)

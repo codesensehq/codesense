@@ -81,8 +81,8 @@ fn row(info: &ServerInfo) -> Value {
         "status": info.status.to_string(),
         // Signed in, needs sign-in, or unknown before any call; and when that was last seen.
         "sign_in": {
-            "state": info.sign_in.map_or("unknown", |(state, _)| state.as_str()),
-            "checked_at": info.sign_in.map(|(_, at)| at),
+            "state": Option::map_or(info.sign_in, "unknown", |(state, _)| super::SignInState::as_str(state)),
+            "checked_at": Option::map(info.sign_in, |(_, at)| at),
         },
     });
     // A command server shows everything its approval covers, so the person knows what they

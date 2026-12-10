@@ -298,18 +298,18 @@ impl Hub {
     /// Records what a call or a login showed about server `id`'s sign-in.
     pub(crate) fn note_sign_in(&self, id: &str, state: SignInState) {
         let now = crate::records::notes::now_millis();
-        self.sign_ins
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id.to_string(), (state, now));
+        HashMap::insert(&mut self.sign_ins(), str::to_string(id), (state, now));
     }
 
     fn sign_in_state(&self, id: &str) -> Option<(SignInState, u64)> {
-        self.sign_ins
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(id)
-            .copied()
+        Option::copied(HashMap::get(&self.sign_ins(), id))
+    }
+
+    fn sign_ins(&self) -> std::sync::MutexGuard<'_, HashMap<String, (SignInState, u64)>> {
+        Result::unwrap_or_else(
+            Mutex::lock(&self.sign_ins),
+            std::sync::PoisonError::into_inner,
+        )
     }
 
     /// A command server's status, told without starting it or keeping it awake: not approved,
@@ -633,10 +633,10 @@ impl Hub {
         &self,
         id: &str,
     ) -> Option<Result<(ServerInfo, String), LoginError>> {
-        let entry = self.entry(id).ok()??;
-        let sign_in = entry.sign_in.clone()?;
+        let entry: Entry = Option::flatten(Result::ok(self.entry(id)))?;
+        let sign_in: list::SignIn = Option::clone(&entry.sign_in)?;
         let caller = Caller::Agent {
-            session: "mcp_login".into(),
+            session: String::from("mcp_login"),
         };
         let answer = self.call(&caller, id, &sign_in.tool, sign_in.args).await;
         Some(match answer {
