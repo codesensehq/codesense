@@ -125,9 +125,7 @@ export function RowMenu({
       )}
       {onOpenStory && <ContextMenuItem onSelect={onOpenStory}>Open story</ContextMenuItem>}
       {onShowInManagement && definition && (
-        <ContextMenuItem onSelect={() => onShowInManagement(row)}>
-          Show in Agent management
-        </ContextMenuItem>
+        <ContextMenuItem onSelect={() => onShowInManagement(row)}>Show in Agents</ContextMenuItem>
       )}
       {onLaunchUnder && (
         <ContextMenuItem onSelect={() => onLaunchUnder(row, rowTeam)}>

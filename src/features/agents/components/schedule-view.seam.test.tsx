@@ -25,7 +25,6 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { MachineSummary } from "@/tauri/commands";
 
 import { resetAgentsStoreForTests, useAgentsStore } from "../stores/agents-store";
-import { SidebarAgentsListFixture } from "./sidebar-agents-list-fixture";
 import { AgentsTab } from "./agents-tab";
 
 /**
@@ -132,7 +131,6 @@ afterEach(() => {
 function renderTab() {
   return render(
     <TooltipProvider>
-      <SidebarAgentsListFixture />
       <AgentsTab filePath="virtual://agents" teamContentPath="" />
     </TooltipProvider>,
   );
@@ -310,9 +308,9 @@ describe("Agents | Schedule", () => {
     const tabs = screen.getByRole("tablist", { name: "Agents tab views" });
     const agents = within(tabs).getByRole("tab", { name: "Agents" });
     expect(agents.getAttribute("aria-selected")).toBe("true");
-    // New agent lives in the sidebar list, not in the tab, in either view.
+    // New agent heads the Agents view's list; the Schedule view has none.
     const inTab = within(screen.getByTestId("agents-tab"));
-    expect(inTab.queryByRole("button", { name: /New agent/ })).toBeNull();
+    expect(inTab.getByRole("button", { name: /New agent/ })).toBeInTheDocument();
     // Unassigned + the unknown and undelivered latest runs: 3.
     const schedule = await within(tabs).findByRole("tab", { name: "Schedule, 3 need attention" });
     fireEvent.keyDown(agents, { key: "ArrowRight" });
