@@ -291,7 +291,10 @@ function DocBody({ tileKey, context }: { tileKey: string; context: TileBodyConte
             </ViewerPath>
           ) : (
             <DocFrame
-              key={reloads}
+              // A new frame on Reload, and on a reopen: the keep-alive keeps a closed tile's
+              // frame, and a file outside team content (an app in Private) has no change event,
+              // so a reopen is when an edit made while it was closed is read.
+              key={`${reloads}:${context.opens ?? 0}`}
               filePath={file.filePath}
               instanceId={instanceId}
               teamContentPath={file.teamContentPath}

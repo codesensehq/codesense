@@ -92,6 +92,11 @@ export interface TileBodyContext {
   /** The body is loading (true) or ready (false). While it loads the host shows the body's
    *  last frame greyed, or its skeleton when it was never ready. */
   reportLoading(loading: boolean): void;
+  /** How many times the tile was closed and opened again while its body stayed mounted (the
+   *  keep-alive keeps a closed body for an Undo). A body that shows a file reads this to load it
+   *  fresh on a reopen, so an edit made while it was closed shows; a hide and show does not count.
+   *  Absent means none. */
+  opens?: number;
 }
 
 /** The host's reads, the same object for the host's whole life. */
@@ -551,6 +556,31 @@ export function TileHost({
     return (key: string) => open.has(key) || pins.has(key);
   }, [view, pins]);
   useLayoutEffect(() => forgetClosedEvicted(isOpen), [isOpen]);
+  // Each mounted key's closes and reopens: a key that was closed (no cell or pin held it) and is
+  // held again counts one more open, which its body reads as `opens`. Derived while rendering
+  // (React's "adjust state when a prop changes"), so a reopen renders once.
+  const [reopens, setReopens] = useState<{
+    open: ReadonlyMap<string, boolean>;
+    opens: ReadonlyMap<string, number>;
+  }>(() => ({ open: new Map(), opens: new Map() }));
+  {
+    let changed = mounted.length !== reopens.open.size;
+    const open = new Map<string, boolean>();
+    const opens = new Map(reopens.opens);
+    for (const key of mounted) {
+      const now = isOpen(key);
+      const before = reopens.open.get(key);
+      if (now && before === false) {
+        opens.set(key, (opens.get(key) ?? 0) + 1);
+        changed = true;
+      }
+      if (before !== now) changed = true;
+      open.set(key, now);
+    }
+    for (const key of opens.keys()) if (!open.has(key)) opens.delete(key);
+    if (changed) setReopens({ open, opens });
+  }
+  const opens = reopens.opens;
 
   useLayoutEffect(() => {
     const hidden = mounted
@@ -612,6 +642,7 @@ export function TileHost({
           inPane={key === open}
           paneOver={key === open && paneOver}
           pinned={pins.has(key)}
+          opens={opens.get(key) ?? 0}
           store={store}
           ownerGate={ownerGate}
           renderBody={renderBody}
@@ -715,6 +746,8 @@ interface TileBodyProps {
   inPane: boolean;
   /** Shown in the pane while it is open over the tiles. */
   paneOver: boolean;
+  /** Times the tile was closed and opened again while this body stayed mounted. */
+  opens: number;
   pinned: boolean;
   store: TileHostStore;
   ownerGate: TileOwnerGate;
@@ -732,6 +765,7 @@ const TileBody = memo(function TileBody({
   inPane,
   paneOver,
   pinned,
+  opens,
   store,
   ownerGate,
   renderBody,
@@ -793,8 +827,8 @@ const TileBody = memo(function TileBody({
     if (!next) setWasReady(true);
   }, []);
   const context = useMemo<TileBodyContext>(
-    () => ({ visible: shown, reportLoading }),
-    [shown, reportLoading],
+    () => ({ visible: shown, reportLoading, opens }),
+    [shown, reportLoading, opens],
   );
 
   const skeleton = renderSkeleton?.(tileKey) ?? <PlainSkeleton />;
