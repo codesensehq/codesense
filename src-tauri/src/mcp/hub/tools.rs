@@ -79,6 +79,11 @@ fn row(info: &ServerInfo) -> Value {
         "url": info.url,
         "auth": info.auth.as_str(),
         "status": info.status.to_string(),
+        // Signed in, needs sign-in, or unknown before any call; and when that was last seen.
+        "sign_in": {
+            "state": info.sign_in.map_or("unknown", |(state, _)| state.as_str()),
+            "checked_at": info.sign_in.map(|(_, at)| at),
+        },
     });
     // A command server shows everything its approval covers, so the person knows what they
     // approve: the command line, the folder it runs in, and its variables as the list writes
@@ -114,6 +119,19 @@ pub(crate) async fn status(hub: &Hub, id: &str) -> Value {
 }
 
 pub(crate) async fn login(hub: &Hub, id: &str) -> Value {
+    // A server that runs its own sign-in starts it and opens the browser itself.
+    if let Some(started) = hub.own_sign_in(id).await {
+        return match started {
+            Ok((info, said)) => json!({"status": "ok", "result": row(&info), "sign_in": {
+                "started": true,
+                "next": "Finish signing in in the browser the server opened, then retry the call.",
+                "server_said": said,
+            }}),
+            Err(reason) => {
+                json!({"status": "error", "message": format!("sign-in failed: {}", reason.0)})
+            }
+        };
+    }
     match hub.login(id).await {
         Ok(info) => json!({"status": "ok", "result": row(&info)}),
         Err(reason) => json!({"status": "error", "message": format!("login failed: {}", reason.0)}),

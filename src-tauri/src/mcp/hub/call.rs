@@ -2,7 +2,7 @@
 //! The one way into a hub server's tools: [`Hub::tools`] lists them and [`Hub::call`] calls one,
 //! for an agent (through `codesense_call_tool`), a dashboard tile, or an app's headless sync.
 //! Every call passes [`Hub::admit`] first.
-use super::{connection::Failed, ConnectError, Hub};
+use super::{connection::Failed, ConnectError, Hub, SignInState};
 use rmcp::model::{CallToolResult, Tool};
 use serde_json::Value;
 use std::time::Duration;
@@ -111,6 +111,26 @@ fn connect_error(server: &str, error: ConnectError) -> CallError {
             server: server.to_string(),
         },
         ConnectError::Error(reason) => CallError::Upstream(reason),
+    }
+}
+
+/// A tool result's text parts, joined.
+pub(crate) fn text_of(result: &CallToolResult) -> String {
+    result
+        .content
+        .iter()
+        .filter_map(|c| c.as_text().map(|t| t.text.clone()))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A server's own sign-in error: logged as the server said it (the person's log), passed on as
+/// needs-login.
+fn signs_in_again(server: &str, said: &str) -> CallError {
+    let said: String = said.chars().take(300).collect();
+    log::info!("mcp hub: {server} asks to sign in again: {said}");
+    CallError::NeedsLogin {
+        server: server.to_string(),
     }
 }
 
@@ -239,8 +259,44 @@ impl Hub {
 
     /// Calls `tool` on server `server` with `args`. A token near its end is refreshed first; a
     /// server that answers 401 gets one refresh and one more try. One call may take
-    /// [`CALL_TIMEOUT`].
+    /// [`CALL_TIMEOUT`]. A server that runs its own login (its entry's `sign_in`) and answers
+    /// with one of its sign-in errors is [`CallError::NeedsLogin`]. Each answer is noted as the
+    /// server's sign-in state.
     pub(crate) async fn call(
+        &self,
+        caller: &Caller,
+        server: &str,
+        tool: &str,
+        args: serde_json::Map<String, Value>,
+    ) -> Result<CallToolResult, CallError> {
+        let result = self.call_once(caller, server, tool, args).await;
+        let Ok(Some(entry)) = self.entry(server) else {
+            return result;
+        };
+        let asks = |said: &str| entry.sign_in.as_ref().is_some_and(|s| s.asked_by(said));
+        let result = match result {
+            Ok(answer) if answer.is_error == Some(true) && asks(&text_of(&answer)) => {
+                Err(signs_in_again(server, &text_of(&answer)))
+            }
+            Err(CallError::Upstream(reason)) if asks(&reason) => {
+                Err(signs_in_again(server, &reason))
+            }
+            other => other,
+        };
+        let own_sign_in = entry.sign_in.as_ref().is_some_and(|s| s.tool == tool);
+        match &result {
+            Err(CallError::NeedsLogin { .. }) => {
+                self.note_sign_in(server, SignInState::NeedsSignIn)
+            }
+            Ok(answer) if answer.is_error != Some(true) && !own_sign_in => {
+                self.note_sign_in(server, SignInState::SignedIn)
+            }
+            _ => {}
+        }
+        result
+    }
+
+    async fn call_once(
         &self,
         caller: &Caller,
         server: &str,
