@@ -181,6 +181,14 @@ pub(crate) struct Paused {
 }
 
 impl Paused {
+    /// Nobody paused.
+    pub(crate) fn new() -> Self {
+        Self {
+            sessions: Mutex::new(HashSet::new()),
+            resumed: tokio::sync::Notify::new(),
+        }
+    }
+
     fn with<T>(&self, f: impl FnOnce(&mut HashSet<String>) -> T) -> T {
         f(&mut self.sessions.lock().unwrap_or_else(|p| p.into_inner()))
     }

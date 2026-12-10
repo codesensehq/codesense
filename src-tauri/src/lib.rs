@@ -688,7 +688,7 @@ pub fn run() {
         .manage(std::sync::Arc::new(apps::verbs::Holds::default()))
         .manage(std::sync::Arc::new(apps::actions::ActionRequests::default()))
         .manage(std::sync::Arc::new(apps::drive::Driving::new()))
-        .manage(std::sync::Arc::new(apps::drive::Paused::default()))
+        .manage(std::sync::Arc::new(apps::drive::Paused::new()))
         .manage(std::sync::Arc::new(apps::settings::FrameSettings::default()))
         // SW-DX-7: the dashboard execution-loop registry (SpawnCap + storyId↔sessionId).
         .manage(commands::dashboard_launch::DashboardLaunchState::default())
