@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { sessionListRow } from "./session-list-row";
 import { hermesGolden, hermesGenerated, hermesAdmission } from "./hermes-golden";
 import { AGENT_PROVIDERS } from "@/tauri/commands";
 import { AGENT_RUNTIMES, isAgentRuntime } from "@/shared/lib/agent-runtimes";
@@ -624,6 +625,18 @@ export function createMockAgents(
 
   const running = (key: string) =>
     sessions.filter((s) => s.alive && s.agentRevision?.startsWith(`${key}@`)).length;
+  // The live hub's `sessions` view moves with the registry, as the backend's does: a changed
+  // session reaches the roster as one upsert. Its first revision follows the mock's snapshot (0);
+  // a view read again since then takes it as a gap and reads the whole roster again.
+  let rosterRev = 0;
+  const rosterChanged = (row: AgentSessionRow) =>
+    events.emit("codesense:delta", {
+      topic: "sessions",
+      viewKey: "all",
+      rev: ++rosterRev,
+      upserts: [{ id: row.handle, ...sessionListRow(row) }],
+      removes: [],
+    });
 
   const row = (key: string, entry: MockAgentEntry): AgentRow => {
     const [org, team] =
@@ -1371,6 +1384,10 @@ export function createMockAgents(
     // The launch registry, as far as an agent launch and the running counts need it.
     // A fresh array per call, as IPC delivers it, so a roster reload sees the change.
     dashboard_list_sessions: () => sessions.map((row) => ({ ...row })),
+    // The shared session roster, as the backend lists it: every session with the agent it runs, the
+    // same sessions an agent row's `running_now` counts. A world with an inbox read model of its
+    // own (`?agents=team`) answers it there instead.
+    agent_read_sessions: () => sessions.map((row) => sessionListRow(row)),
     // No durable roster: the live registry is the whole picture, and a read of both answers, so
     // the pane reads the roster as whole (a failed read would keep it from pruning looks and pins).
     wv_list_roster: () => [],
@@ -1473,12 +1490,14 @@ export function createMockAgents(
     addSession: (row) => {
       sessions.push(row);
       events.emit(SESSION_STATE_CHANGED_EVENT, null);
+      rosterChanged(row);
     },
     setSession: (sessionId, patch) => {
       const row = sessions.find((r) => r.sessionId === sessionId);
       if (!row) throw new Error(`no session ${sessionId}`);
       Object.assign(row, patch);
       events.emit(SESSION_STATE_CHANGED_EVENT, null);
+      rosterChanged(row);
     },
     ask: (req) => events.emit("mcp:ask-user", req),
   };

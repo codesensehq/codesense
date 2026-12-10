@@ -572,8 +572,9 @@ test("on a window too short for both floors, main keeps its 80px and the slot th
 }) => {
   await savedBottomMode(page, "push");
   await openSlot(page);
-  // A column a little under the two floors.
-  await page.setViewportSize({ width: 1600, height: 270 });
+  // A column under the two floors, whether or not the window draws a top bar above it (main as a
+  // slot draws none, so the column is the window's whole height).
+  await page.setViewportSize({ width: 1600, height: 230 });
   const boxes = () =>
     page.evaluate(() => {
       const main = document.querySelector('[data-testid="workbench-viewer-region"]')!;
@@ -761,7 +762,7 @@ test("a terminal opens into the slot, echoes, moves with its session and asks be
   await expect(section(page)).toBeVisible();
 });
 
-test("an agent opens into the slot with its Chat | CLI switch @p1", async ({ page }) => {
+test("an agent opens into the slot with its Chat and CLI rows @p1", async ({ page }) => {
   await openSlot(page, "&worker=1");
   await holdLayout(page, TEAM_KEY);
   await expect
@@ -777,11 +778,22 @@ test("an agent opens into the slot with its Chat | CLI switch @p1", async ({ pag
   const tile = page.locator(`[data-tile-body="${AGENT_KEY}"]`);
   await expect(tile).toHaveCount(1);
   expect(await inSlot(page, tile)).toBe(true);
-  const chat = page.getByTestId(`chat-cli-switch-sess-team-${WORKER}-chat`);
-  const cli = page.getByTestId(`chat-cli-switch-sess-team-${WORKER}-cli`);
-  await expect(chat).toBeVisible();
-  await cli.click();
-  await expect(cli).toHaveAttribute("aria-checked", "true");
+  // An agent tile's Chat and CLI are the first rows of its tab's ⋯, not a switch in the bar.
+  const more = page
+    .getByTestId("tile-tab-bar")
+    .filter({ has: page.locator(`[data-tile-tab="${AGENT_KEY}"]`) })
+    .getByRole("button", { name: /^More for/ });
+  const row = (view: "Chat" | "CLI") =>
+    page.getByRole("menuitemcheckbox", { name: new RegExp(`^${view}`) });
+  await more.click();
+  await expect(row("Chat")).toHaveAttribute("aria-checked", "true");
+  await row("CLI").click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await more.click();
+  await expect(row("CLI")).toHaveAttribute("aria-checked", "true");
+  await expect(row("Chat")).toHaveAttribute("aria-checked", "false");
+  await page.keyboard.press("Escape");
+  await expect(tile.getByPlaceholder("Message Scout")).toBeHidden();
 });
 
 test("a file opens into the slot and scrolls there @p1", async ({ page }) => {

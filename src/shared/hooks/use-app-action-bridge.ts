@@ -16,6 +16,7 @@ import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 import { listenScoped } from "@/shared/windows/listen-scoped";
 import { resolveAppAction } from "@/tauri/commands";
 import { logger } from "@/shared/lib/logger";
+import { driveHostTile, type HostDriveOp } from "@/features/dashboard/lib/tile-driver/host-driver";
 
 export type DeliverAppAction = (action: string, args: Record<string, unknown>) => Promise<void>;
 /** Hands one tile driver op (`snapshot`, or `act` by ref) to the frame; resolves with its answer. */
@@ -29,7 +30,9 @@ export type AppActionRequest =
       args?: Record<string, unknown>;
     }
   /** Generic agent control (`tile_read` elements, `tile_act` by ref): the tile driver's op. */
-  | { requestId: string; frameId: string; kind: "drive"; op: Record<string, unknown> };
+  | { requestId: string; frameId: string; kind: "drive"; op: Record<string, unknown> }
+  /** The same on a host-rendered tile in this window, by its tile key. */
+  | { requestId: string; tile: string; kind: "host"; op: HostDriveOp };
 
 const targets = new Map<string, DeliverAppAction>();
 const driveTargets = new Map<string, DriveTile>();
@@ -68,6 +71,8 @@ export async function runAppActionRequest(
       const drive = driveTargets.get(request.frameId);
       if (!drive) throw new Error("the tile is not open; it closed or reloaded");
       result = await drive(request.op ?? {});
+    } else if (request.kind === "host") {
+      result = await driveHostTile(request.tile, request.op);
     } else {
       const deliver = targets.get(request.frameId);
       if (!deliver) throw new Error("the tile is not open; it closed or reloaded");
@@ -78,7 +83,8 @@ export async function runAppActionRequest(
     error = e instanceof Error ? e.message : String(e);
   }
   try {
-    if (request.kind === "drive") await resolve(request.requestId, ok, error, result);
+    if (request.kind === "drive" || request.kind === "host")
+      await resolve(request.requestId, ok, error, result);
     else await resolve(request.requestId, ok, error);
   } catch (e) {
     logger.error("mcp", `app action reply failed: ${String(e)}`);

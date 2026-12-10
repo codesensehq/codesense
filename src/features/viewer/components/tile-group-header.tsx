@@ -185,6 +185,8 @@ export function TileGroupHeader({
       role="toolbar"
       aria-label={`${name} group`}
       data-tile-group-header=""
+      // The host's own chrome: an agent reading the tile takes its labels as trusted.
+      data-cs-trusted=""
       data-testid={testId}
       className="flex h-7 min-w-0 shrink-0 items-center gap-1 overflow-hidden border-b border-border px-2 text-xs"
       // A press on the header belongs to the group, never the drag of a tile around it.

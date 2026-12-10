@@ -286,7 +286,7 @@ test("the empty bottom's picker shows a workspace main isn't showing there @p1",
   await expect.poll(areaOf).toBe("bottom");
 });
 
-test("a workspace the bottom shows, opened from the Workspaces page, moves to main, and the bottom is empty @p1", async ({
+test("a workspace the bottom shows, opened from the Workspaces page, stays in the bottom, which takes focus @p1", async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -306,24 +306,28 @@ test("a workspace the bottom shows, opened from the Workspaces page, moves to ma
   await expect(bottom.locator("[data-tile-host-mount]")).toBeVisible();
   await expect(page.getByTestId("bottom-slot-no-workspace")).toHaveCount(0);
 
-  // The Workspaces page's open shows it in main: it leaves the bottom, which is empty again.
+  // The Workspaces page's open keeps it in the bottom with its own tiles, never folded into one
+  // tile in main, and the bottom takes focus; main keeps the workspace it showed.
+  const mainShown = await page.evaluate(
+    (teamKey) => window.__stores!.useViewerStore.getState().activeWorkspace[teamKey],
+    RIVERSIDE,
+  );
   await page.getByRole("radio", { name: "Workspaces" }).click();
   const row = page.locator(`[data-nav-pane='workspaces'] [data-workspace-row='${w}']`);
   await row.locator("button[aria-current], button:not([aria-label])").first().click();
-  await expect.poll(areaOf).toBeNull();
   await expect
-    .poll(() =>
-      page.evaluate(
-        (teamKey) => window.__stores!.useViewerStore.getState().activeWorkspace[teamKey],
-        RIVERSIDE,
-      ),
-    )
-    .toBe(w);
-  await expect(
-    page.getByRole("button", { name: "Bottom pane: no workspace. Pick a workspace" }),
-  ).toBeVisible();
-  await expect(page.locator("[data-tile-host-mount]")).toHaveCount(1);
+    .poll(() => page.evaluate(() => window.__slotAreas!.useSlotAreas.getState().focused))
+    .toBe("bottom");
+  expect(await areaOf()).toBe("bottom");
+  await expect(bottom.locator("[data-tile-host-mount]")).toBeVisible();
+  await expect(page.getByTestId("bottom-slot-no-workspace")).toHaveCount(0);
   await expect(mainFrame(page).locator("[data-tile-host-mount]")).toBeVisible();
+  expect(
+    await page.evaluate(
+      (teamKey) => window.__stores!.useViewerStore.getState().activeWorkspace[teamKey],
+      RIVERSIDE,
+    ),
+  ).toBe(mainShown);
 });
 
 test("on a narrow window, main's slot keeps the right rail and never folds a bar @p1", async ({

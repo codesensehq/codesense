@@ -140,24 +140,6 @@
     "added": "2026-12-09"
   },
   {
-    "id": "playwright:tests/e2e-mock/tiles/agents-running-opens.spec.ts#N running opens the agent's Running view when the agents list can't show @p0",
-    "reason": "the row counts the agent's running sessions, but its Running view lists none",
-    "issue": "https://github.com/codesensehq/codesense/issues/1089",
-    "added": "2026-12-09"
-  },
-  {
-    "id": "playwright:tests/e2e-mock/tiles/bottom-slot.spec.ts#an agent opens into the slot with its Chat | CLI switch @p1",
-    "reason": "an agent opened into the bottom slot shows no Chat | CLI switch",
-    "issue": "https://github.com/codesensehq/codesense/issues/1097",
-    "added": "2026-12-10"
-  },
-  {
-    "id": "playwright:tests/e2e-mock/tiles/main-workspace.spec.ts#a workspace the bottom shows, opened from the Workspaces page, moves to main, and the bottom is empty @p1",
-    "reason": "the workspace stays in the bottom slot instead of moving to main",
-    "issue": "https://github.com/codesensehq/codesense/issues/1097",
-    "added": "2026-12-10"
-  },
-  {
     "id": "playwright:tests/e2e-mock/tiles/right-rail.spec.ts#at 280 px the right area truncates tab names, keeps ⋯ and ×, and stacks its split @p1",
     "reason": "the + New tab menu stays after a pick in the 280 px right area",
     "issue": "https://github.com/codesensehq/codesense/issues/1098",

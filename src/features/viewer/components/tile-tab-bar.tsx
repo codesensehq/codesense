@@ -189,8 +189,8 @@ export interface TileTabBarProps {
   onRename?: (key: string, name: string) => void;
   /** Whether the tab `key` renames. Default every tab, with `onRename`. */
   canRename?: (key: string) => boolean;
-  /** A double-click on the pill of a tab that doesn't rename: reveals what it shows (a file in
-   *  the nav). Unset, it does nothing. */
+  /** A double-click on a tab's pill: reveals the workspace holding it in the nav. Unset, it does
+   *  nothing. A tab renames from F2 or its menu's Rename…, never on a double-click. */
   onRevealTab?: (key: string) => void;
   /** A column tab bar, in the window's top row over its column; `label` names its tab list.
    *  Tab from its last control calls `onTabOut`, which moves focus into the column (the bar's
@@ -555,6 +555,8 @@ export function TileTabBar({
       ref={barRef}
       data-testid="tile-tab-bar"
       data-tile-bar=""
+      // The host's own chrome: an agent reading the tile takes its labels as trusted.
+      data-cs-trusted=""
       data-column-bar={column ? "" : undefined}
       className={
         column
@@ -700,9 +702,7 @@ export function TileTabBar({
                         }`
                   }`}
                   onClick={() => onSelect(tab.key)}
-                  onDoubleClick={() => {
-                    if (!renames(tab.key)) onRevealTab?.(tab.key);
-                  }}
+                  onDoubleClick={() => onRevealTab?.(tab.key)}
                   onFocus={() => setFocusedKey(tab.key)}
                   onBlur={() => setFocusedKey(null)}
                   onKeyDown={(e) => onPillKeyDown(e, tab, idx)}
@@ -736,14 +736,6 @@ export function TileTabBar({
                       !fit.agentNames && tab.kind === "agent" && !isActive
                         ? "sr-only"
                         : `min-w-0${tab.preview ? " italic" : ""}${tab.waiting ? " text-needs-ink" : ""}`
-                    }
-                    onDoubleClick={
-                      renames(tab.key)
-                        ? (e) => {
-                            e.stopPropagation();
-                            startRename(tab.key);
-                          }
-                        : undefined
                     }
                   />
                   {tab.folder && fit.folders && (

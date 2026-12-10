@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "@playwright/test";
 
-import { activeTeamKey, mainSlotOn, skipForemanLanding } from "./fixtures/app-layout";
+import { activeTeamKey, mainSlotOn, navOnContext, skipForemanLanding } from "./fixtures/app-layout";
 import {
   CONTENT_ROOT,
   TEAM_KEY,
@@ -13,12 +13,15 @@ import {
 } from "./fixtures/file-tiles";
 import { leaf, split } from "./fixtures/tile-host";
 
-test.beforeEach(({ page }) => skipForemanLanding(page));
+test.beforeEach(async ({ page }) => {
+  await skipForemanLanding(page);
+  await navOnContext(page);
+});
 
 /**
  * The Context nav follows the person's focus. Focusing a file's tile selects its row and scrolls
- * the tree to it at once, and a double-click on a file's tab pill reveals the file in the tree
- * after it was scrolled away. The tree here is longer than its column, so a row off screen is
+ * the tree to it at once. A double-click on a file's tab pill reveals its workspace in the
+ * Workspaces nav instead, and F2 renames the tab. The tree here is longer than its column, so a row off screen is
  * not drawn.
  */
 
@@ -108,7 +111,7 @@ test("focusing a file's tile selects its row and scrolls the tree to it @p0", as
   await expect.poll(() => selectedRows(page)).toEqual([EARLY]);
 });
 
-test("a double-click on a file's tab pill in the file area renames it instead of revealing its row @p0", async ({
+test("a double-click on a file's tab pill reveals its workspace in the nav, and F2 renames it @p0", async ({
   page,
 }) => {
   test.setTimeout(150_000);
@@ -133,8 +136,22 @@ test("a double-click on a file's tab pill in the file area renames it instead of
     .getByRole("tab", { name: /^note-02/ });
   await expect(pill).toBeVisible({ timeout: 30_000 });
 
-  // A file's tab renames on a double-click now; the tree's reveal is the focus-driven one above.
+  // A double-click shows the tab's workspace in the Workspaces nav, and renames nothing.
   await pill.dblclick();
+  const workspace = await page.evaluate(
+    (team) => window.__stores!.useViewerStore.getState().activeWorkspace[team],
+    TEAM_KEY,
+  );
+  expect(workspace).toBeTruthy();
+  const tree = page.getByRole("tree", { name: "Workspaces" });
+  await expect(tree.locator(`[data-workspace-row="${workspace}"]`)).toBeInViewport({
+    timeout: 30_000,
+  });
+  await expect(page.getByRole("textbox", { name: "Tab name" })).toHaveCount(0);
+
+  // F2 on the tab renames it in place.
+  await pill.focus();
+  await page.keyboard.press("F2");
   await expect(page.getByRole("textbox", { name: "Tab name" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("textbox", { name: "Tab name" })).toHaveCount(0);

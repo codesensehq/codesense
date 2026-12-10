@@ -39,7 +39,6 @@ import {
   useTileNewTabRequest,
 } from "@/features/viewer/lib/tile-new-tab-request";
 import { renameFileTile } from "@/features/viewer/lib/file-ops";
-import { revealTabInNav } from "@/features/viewer/lib/reveal-tab-in-nav";
 import { closeTileTab, isTerminalTileKey } from "@/features/viewer/lib/tile-terminal-close";
 import { TERMINAL_FALLBACK_NAME } from "@/features/viewer/lib/tab-names-by-session";
 import {
@@ -52,7 +51,11 @@ import {
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import type { TileTabsView } from "@/features/viewer/components/tile-tab-frame";
 import { parseTeamKey } from "@/shared/lib/team-key";
-import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import {
+  revealWorkspaceInNav,
+  workspaceOfTab,
+} from "@/features/workspaces-nav/lib/workspace-reveal-request";
+import { cellHoldingTab, cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { tileViewOf, useTileExpand } from "@/shared/stores/tile-expand";
 import { selectScopeTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
 import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
@@ -237,7 +240,8 @@ export function useCellTabs(
       tileMenuOf: (cell) => tileMenuOf(teamKey, cell, tabsOf(cells, cell).active),
       canRename: (key) => canRenameTileTab(key) || canRenameFileTab(key),
       onRevealTab: (key: string) => {
-        if (teamKey) revealTabInNav(teamKey, key);
+        const workspace = teamKey && workspaceOfTab(teamKey, scopeId, cellHoldingTab(cells, key));
+        if (workspace) revealWorkspaceInNav(teamKey, workspace);
       },
       ...(scopeId
         ? {

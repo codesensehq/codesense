@@ -13,7 +13,9 @@
  * - A control marked `data-cs-confirm` (approve, send, allow) is flagged `confirm: true`; the
  *   engine's policy decides whether an agent may act on it.
  * - `untrusted: true` marks a node whose text came from the page's content rather than the host:
- *   for a frame tile, every node, unless the app marks static UI labels with `data-cs-trusted`.
+ *   for a frame tile, every node, unless the app marks static UI labels with `data-cs-trusted`;
+ *   for a host tile, its content (`data-cs-untrusted`, or the whole tile for a content kind) but
+ *   not the host's chrome (`data-cs-trusted`). The nearest marker wins.
  */
 import { computeAccessibleName, getRole } from "dom-accessibility-api";
 
@@ -57,6 +59,7 @@ export const REDACTED = "[redacted]";
 export const OVERLAY_ATTR = "data-cs-agent-overlay";
 export const CONFIRM_ATTR = "data-cs-confirm";
 const TRUSTED_ATTR = "data-cs-trusted";
+const UNTRUSTED_ATTR = "data-cs-untrusted";
 
 const INTERACTIVE = new Set([
   "button",
@@ -249,8 +252,11 @@ function describe(
   }
   if (element.closest(`[${CONFIRM_ATTR}]`)) node.confirm = true;
   const hasText = node.name || node.text || node.value;
-  if (hasText && options.untrustedByDefault && !element.closest(`[${TRUSTED_ATTR}]`))
-    node.untrusted = true;
+  // The nearest marker wins: content the host renders from upstream is marked untrusted, the
+  // host's own chrome inside it trusted; unmarked text follows the root's default.
+  const marked = element.closest(`[${TRUSTED_ATTR}],[${UNTRUSTED_ATTR}]`);
+  const untrusted = marked ? marked.hasAttribute(UNTRUSTED_ATTR) : options.untrustedByDefault;
+  if (hasText && untrusted) node.untrusted = true;
   return node;
 }
 
@@ -277,9 +283,14 @@ export function snapshot(
     if (SKIPPED_TAGS.has(element.tagName.toUpperCase())) return;
     if (isHidden(element)) return;
     const role = roleOf(element);
+    // A region or a form without a name is no landmark (ARIA), only a wrapper.
+    const unnamed =
+      (role === "region" || role === "form") &&
+      !element.hasAttribute("aria-label") &&
+      !element.hasAttribute("aria-labelledby");
     const included =
       INTERACTIVE.has(role) ||
-      STRUCTURE.has(role) ||
+      (STRUCTURE.has(role) && !unnamed) ||
       (role !== "presentation" && clickable(element));
     let into = out;
     if (included) {

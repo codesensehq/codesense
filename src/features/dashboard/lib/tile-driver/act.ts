@@ -314,29 +314,34 @@ function editableOf(
 }
 
 /**
- * Watches for the person during a fill: trusted input or focus on the field, or trusted focus
- * moving elsewhere that this module did not cause.
+ * Watches for the person during a fill, on the field itself (no document-wide listener): trusted
+ * input, a press or focus on the field, or trusted focus leaving it that this module did not
+ * cause (the person moved elsewhere).
  */
-function watchPerson(doc: Document, field: Element, dispatcher: Dispatcher) {
+function watchPerson(field: Element, dispatcher: Dispatcher) {
   let person = false;
-  const onField = (target: EventTarget | null) =>
-    target instanceof doc.defaultView!.Node && (target === field || field.contains(target));
   const mark = (event: Event) => {
     if (!event.isTrusted) return;
-    if (event.type === "focusin") {
-      if (!dispatcher.busy) person = true;
-      return;
-    }
-    if (onField(event.target)) person = true;
+    if ((event.type === "focusin" || event.type === "focusout") && dispatcher.busy) return;
+    person = true;
   };
-  const types = ["keydown", "beforeinput", "input", "paste", "pointerdown", "mousedown", "focusin"];
-  for (const type of types) doc.addEventListener(type, mark, true);
+  const types = [
+    "keydown",
+    "beforeinput",
+    "input",
+    "paste",
+    "pointerdown",
+    "mousedown",
+    "focusin",
+    "focusout",
+  ];
+  for (const type of types) field.addEventListener(type, mark, true);
   return {
     get yielded() {
       return person;
     },
     dispose() {
-      for (const type of types) doc.removeEventListener(type, mark, true);
+      for (const type of types) field.removeEventListener(type, mark, true);
     },
   };
 }
@@ -585,7 +590,7 @@ async function typeInto(
   timing: Timing,
   sleep: (ms: number) => Promise<void>,
 ): Promise<{ count: number; yielded: boolean }> {
-  const watch = watchPerson(doc, field, dispatcher);
+  const watch = watchPerson(field, dispatcher);
   let count = 0;
   try {
     if (doc.activeElement !== field) dispatcher.focus(field);
