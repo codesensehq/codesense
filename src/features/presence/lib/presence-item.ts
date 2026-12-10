@@ -19,7 +19,7 @@ import type { NeedsYouKind } from "@/shared/lib/terminal-ai-status";
 import type { AgentSessionRow, SessionProgress } from "@/tauri/commands";
 import { presenceStateOf, type AgentPresence, type PresenceState } from "./presence-model";
 
-export interface PresenceAskedBy {
+interface PresenceAskedBy {
   kind: "person" | "agent";
   /** The lead agent's handle; null for the person. */
   handle: string | null;
@@ -27,14 +27,14 @@ export interface PresenceAskedBy {
   messageId: number | null;
 }
 
-export interface PresenceContext {
+interface PresenceContext {
   task: string | null;
   askedBy: PresenceAskedBy;
   step: { n: number; of: number } | null;
   why: string | null;
 }
 
-export interface PresenceWaiting {
+interface PresenceWaiting {
   reason: NeedsYouKind;
   /** The agent's question or note, as it wrote it (untrusted text). */
   text: string | null;
@@ -43,19 +43,21 @@ export interface PresenceWaiting {
 }
 
 /** Who the agent appears as. */
-export interface PresencePersona {
+interface PresencePersona {
   id: string | null;
   name: string;
   face: AgentFace;
 }
 
 /** What runs: the session's handle and its agent definition (capabilities), when known. */
-export interface PresenceAgent {
+interface PresenceAgent {
   handle: string;
   definition: string | null;
 }
 
 export interface PresenceItem {
+  /** The role it fills ({@link roleKeyOf}): what the tree keys on. `session` is the current one. */
+  role: string;
   session: string;
   persona: PresencePersona;
   agent: PresenceAgent;
@@ -78,7 +80,18 @@ export type PresenceRow = Pick<
   | "needsYouKind"
   | "launcher"
   | "startedWith"
+  | "queueRole"
 > & { storyId?: string | null };
+
+/**
+ * The role an agent session fills: the key presence's tree, roster and briefings are built on, so a
+ * new session that takes over the role (a handoff or a refresh) keeps its place, face and thread.
+ * It is the claimed role (`register_role`/`role_take`), which survives a move to another tab, else
+ * the tab's handle, which never changes across a refresh in that tab.
+ */
+export function roleKeyOf(row: Pick<PresenceRow, "queueRole" | "handle">): string {
+  return row.queueRole?.trim() || row.handle;
+}
 
 const BLOCKING_PHASES = new Set(["held", "started"]);
 
@@ -111,6 +124,7 @@ export function presenceItemOf(input: {
   const last = presence?.log[presence.log.length - 1];
   const held = last && BLOCKING_PHASES.has(last.phase) ? last : undefined;
   return {
+    role: roleKeyOf(row),
     session: row.sessionId ?? presence?.session ?? row.handle,
     persona: { id: null, name, face: resolveAgentFace(row, { name, faces: input.faces }) },
     agent: { handle: row.handle, definition: row.agentRevision?.trim() || null },

@@ -168,10 +168,9 @@ export const T1_ACTIONS: TileAction[] = [
         .then(() => {}),
   },
   {
-    name: "drag a tile onto a centre to swap",
+    name: "move a tile group into the next column",
     adds: [],
-    run: (host) =>
-      host.call("drop", { kind: "tile", cell: "ws-a2" }, "ws-d", "center").then(() => {}),
+    run: (host) => host.call("moveGroup", "ws-a2", "left").then(() => {}),
   },
   {
     name: "drag a tile onto an edge",
@@ -221,12 +220,12 @@ export const T1_ACTIONS: TileAction[] = [
         .call("menuMove", "ws-a", { kind: "tile" }, { tileId: "ws-d", side: "left" })
         .then(() => {}),
   },
-  // A tile's Swap with ▸ and ⌃⌥⌘+arrow, then Even out sizes and ⌥⌘=: each the kit op the
-  // menu row and its key commit.
+  // A tile's Move group ▸ and ⌃⌥⌘+arrow, then Even out sizes and ⌥⌘=: each the op the menu row
+  // and its key commit.
   {
-    name: "a tile's Swap with another",
+    name: "a tile group's Move group right",
     adds: [],
-    run: (host) => host.call("swap", "ws-a", "ws-b").then(() => {}),
+    run: (host) => host.call("moveGroup", "ws-a", "right").then(() => {}),
   },
   {
     name: "even out sizes",

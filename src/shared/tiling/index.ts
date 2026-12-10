@@ -56,6 +56,7 @@ export {
   closeKey,
   closeTile,
   leafRects,
+  moveGroupToward,
   moveTabToward,
   pickTab,
   placeKey,

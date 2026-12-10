@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 // ---------------------------------------------------------------------------
 // The one drop-zone rule. Each tile has four edge bands; a drop on a band splits that tile toward
-// that side. A tile drag or a tab drag also has the centre: a tab joins the tile there, a tile
-// swaps with it. The DOM draws the zones from `EDGE_BANDS` and `CENTRE_BAND` and the drag asks
+// that side. A tile drag or a tab drag also has the centre: a tab joins the tile there, and a
+// tile joins it with every tab it holds. The DOM draws the zones from `EDGE_BANDS` and `CENTRE_BAND` and the drag asks
 // `resolveZoneAt`, so what a user sees highlighted and where a drop lands never disagree.
 // ---------------------------------------------------------------------------
 
 import type { Axis, SplitSide } from "./mosaic-tree";
 
-/** A drop side on a tile. `center` never splits: a tab joins the tile there, a tile swaps. */
+/** A drop side on a tile. `center` never splits: a tab, or a tile's tabs, join the tile there. */
 export type TileDropSide = "left" | "right" | "top" | "bottom" | "center";
 
 /** The four edge sides, the only sides that produce a split. */
@@ -47,7 +47,7 @@ export const EDGE_SPLIT: Readonly<Record<TileEdgeSide, { axis: Axis; side: Split
 export const CENTRE_BAND: Readonly<Omit<EdgeBand, "side">> = { x: 0.25, y: 0.25, w: 0.5, h: 0.5 };
 
 /** Where a drop lands, as fractions of its tile's box: the half of the tile toward an edge for a
- *  split, the whole tile for the centre (a tab joins it, a tile swaps with it). The drag's overlay
+ *  split, the whole tile for the centre (a tab, or a tile's tabs, join it). The drag's overlay
  *  outlines this for the live zone, so what lights is the space the dropped tile will take, while
  *  the bands above stay the hit areas. */
 export const LANDING_BANDS: Readonly<Record<TileDropSide, Omit<EdgeBand, "side">>> = {
@@ -61,8 +61,8 @@ export const LANDING_BANDS: Readonly<Record<TileDropSide, Omit<EdgeBand, "side">
 /** What a drag holds: one tab, or a whole tile, grabbed by the empty part of its tab bar. */
 export type TileDragKind = "tab" | "tile";
 
-/** What a drop on a zone does: split toward an edge, join the tile as a tab, or swap with it. */
-export type ZoneAction = "split" | "join" | "swap";
+/** What a drop on a zone does: split toward an edge, or join the tile as its tabs. */
+export type ZoneAction = "split" | "join";
 
 export interface ZoneRect {
   left: number;
@@ -83,8 +83,8 @@ export interface ZoneHit {
   side: TileEdgeSide;
 }
 
-/** A drag's zone: the edge bands split for a tab drag and a tile drag alike; the centre joins
- *  for a tab and swaps for a tile. */
+/** A drag's zone: the edge bands split and the centre joins, for a tab drag and a tile drag
+ *  alike. */
 export interface DragZoneHit {
   tileId: string;
   side: TileDropSide;
@@ -137,7 +137,7 @@ export function resolveZoneAt(
   const side: TileDropSide | undefined = band?.side ?? (options ? "center" : undefined);
   if (!side || tile.disabledSides?.includes(side)) return null;
   if (!options) return { tileId: tile.id, side: side as TileEdgeSide };
-  const action: ZoneAction = side !== "center" ? "split" : options.drag === "tab" ? "join" : "swap";
+  const action: ZoneAction = side !== "center" ? "split" : "join";
   return { tileId: tile.id, side, action };
 }
 
@@ -150,7 +150,6 @@ const SPLIT_LABEL: Record<TileEdgeSide, string> = {
 
 /** A zone's label, as the drag's overlay draws it and the hint names it. */
 export function zoneLabel(zone: Pick<DragZoneHit, "side" | "action">): string {
-  if (zone.action === "join") return "Join as tab";
-  if (zone.action === "swap" || zone.side === "center") return "Swap";
+  if (zone.action === "join" || zone.side === "center") return "Join as tab";
   return SPLIT_LABEL[zone.side];
 }

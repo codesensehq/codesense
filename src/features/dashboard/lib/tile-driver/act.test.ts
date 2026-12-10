@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { act, parseKey, type ActEnv } from "./act";
+import { FieldOwners } from "./field-owners";
 import { RefRegistry } from "./refs";
 import { snapshot, type SnapshotNode } from "./snapshot";
 
@@ -254,6 +255,100 @@ describe("act", () => {
     );
     expect(result.status).toBe("yielded");
     expect(steps).toEqual(["moving:", "acting:", "acting:1", "yielded:1"]);
+  });
+
+  it("stops at the next character once its agent is paused, keeping the text so far", async () => {
+    const { root, refs, ref } = mount(`<input aria-label="Subject">`);
+    const input = root.querySelector("input")!;
+    let paused = false;
+    let n = 0;
+    const result = await act(
+      root,
+      refs,
+      { action: "type", ref: ref("Subject"), text: "Hello" },
+      {
+        timing: { highlightMs: 1, charMs: 1, settleMs: 0 },
+        sleep: async () => {
+          if (++n === 3) paused = true;
+        },
+        paused: () => paused,
+      },
+    );
+    expect(result).toMatchObject({ status: "paused", typed: 2 });
+    expect(input.value).toBe("He");
+  });
+
+  it("does nothing when its agent is paused before it acts", async () => {
+    const { root, refs, ref } = mount(`<button>Send</button>`);
+    const click = vi.fn();
+    root.querySelector("button")!.addEventListener("click", click);
+    const result = await act(
+      root,
+      refs,
+      { action: "click", ref: ref("Send") },
+      { ...FAST, paused: () => true },
+    );
+    expect(result).toMatchObject({ status: "paused", typed: 0 });
+    expect(click).not.toHaveBeenCalled();
+  });
+
+  it("a field the person typed into while the agent filled it stays theirs", async () => {
+    const { root, refs, ref } = mount(`<input aria-label="Subject">`);
+    const input = root.querySelector("input")!;
+    const owners = new FieldOwners();
+    let n = 0;
+    const first = await act(
+      root,
+      refs,
+      { action: "type", ref: ref("Subject"), text: "Hello" },
+      {
+        timing: { highlightMs: 1, charMs: 1, settleMs: 0 },
+        sleep: async () => {
+          if (++n === 3) {
+            input.value += "!";
+            input.dispatchEvent(trusted(new Event("input", { bubbles: true })));
+          }
+        },
+        owners,
+      },
+    );
+    expect(first.status).toBe("yielded");
+    const kept = input.value;
+    const steps: string[] = [];
+    const again = await act(
+      root,
+      refs,
+      { action: "type", ref: ref("Subject"), text: "Overwrite" },
+      { ...FAST, owners, onStep: (step) => steps.push(step) },
+    );
+    expect(again).toMatchObject({ status: "yielded", reason: "person-editing", typed: 0 });
+    expect(input.value).toBe(kept);
+    expect(steps).toEqual(["yielded"]);
+    const node = snapshot(root, refs, { owners }).elements.find((e) => e.name === "Subject");
+    expect(node?.owner).toBe("person");
+  });
+
+  it("a field the agent filled becomes the person's when they type in it, until they empty it", async () => {
+    const { root, refs, ref } = mount(`<textarea aria-label="Body"></textarea>`);
+    const body = root.querySelector("textarea")!;
+    const owners = new FieldOwners();
+    const fill = (text: string) =>
+      act(root, refs, { action: "type", ref: ref("Body"), text }, { ...FAST, owners });
+    expect((await fill("Draft")).status).toBe("ok");
+    // The agent's own typing never takes it.
+    expect(owners.owns(body)).toBe(false);
+    body.dispatchEvent(trusted(new KeyboardEvent("keydown", { key: "x" })));
+    body.value = "Draft, edited";
+    body.dispatchEvent(trusted(new Event("input", { bubbles: true })));
+    expect(owners.owns(body)).toBe(true);
+    expect((await fill("Mine")).status).toBe("yielded");
+    expect(body.value).toBe("Draft, edited");
+    // Emptied by the person: handed back.
+    body.value = "";
+    body.dispatchEvent(trusted(new Event("input", { bubbles: true })));
+    expect(owners.owns(body)).toBe(false);
+    expect((await fill("Again")).status).toBe("ok");
+    expect(body.value).toBe("Again");
   });
 
   it("answers stale for an unknown or removed ref, and never guesses", async () => {

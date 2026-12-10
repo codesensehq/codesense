@@ -264,6 +264,8 @@ export const META = {
   tile_move: { arc: "I", write: true },
   tile_rename: { arc: "I", write: true },
   tile_restore: { arc: "I", write: true },
+  presence_pause: { arc: "I", write: true },
+  presence_resume: { arc: "I", write: true },
   pane_write: { arc: "I", write: true },
   read_rendered_document: { arc: "I", write: false },
   render_canvas: { arc: "I", write: true },
