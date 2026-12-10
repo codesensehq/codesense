@@ -3128,11 +3128,11 @@ test("export regeneration: each option runs its script's own queued export, read
   assert.ok(collect.includes('"$list" "$manifest/exports-manifest.json"'), "manifest written");
   // No strict mode anywhere in the refresh run: the build script's write mode would inherit it.
   assert.ok(!regenerateExports().includes("CS_STRICT_EXPORTS"));
-  // rust-cache keys on the env, so it restores the Linux app job's cache only with the same env.
-  const linuxApp = parse(fs.readFileSync(path.join(directory, "rust.yml"), "utf8")).jobs[
-    "rust-linux-app"
-  ];
-  assert.deepEqual(workflow.jobs.regenerate.env, linuxApp.env);
+  // rust-cache keys on the env, so it restores the Linux app job's cache only with the same env:
+  // rust.yml's workflow-level env included.
+  const rust = parse(fs.readFileSync(path.join(directory, "rust.yml"), "utf8"));
+  const linuxApp = rust.jobs["rust-linux-app"];
+  assert.deepEqual(workflow.jobs.regenerate.env, { ...rust.env, ...linuxApp.env });
   const cacheKey = (job) =>
     job.steps.find((step) => step.uses?.startsWith("Swatinem/rust-cache@")).with["shared-key"];
   assert.equal(cacheKey(workflow.jobs.regenerate), cacheKey(linuxApp));

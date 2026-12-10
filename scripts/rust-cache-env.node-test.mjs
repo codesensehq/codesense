@@ -25,3 +25,10 @@ function cacheOf(file, id) {
 test("frame-security restores rust-linux-app's cache with that job's exact env", () => {
   assert.deepEqual(cacheOf("tests.yml", "frame-security"), cacheOf("rust.yml", "rust-linux-app"));
 });
+
+test("regenerate-exports restores rust-linux-app's cache with that job's exact env", () => {
+  assert.deepEqual(
+    cacheOf("regenerate-exports.yml", "regenerate"),
+    cacheOf("rust.yml", "rust-linux-app"),
+  );
+});
