@@ -65,7 +65,7 @@ pub struct AskEvidence {
 /// One line: whitespace runs folded, at most [`LINE_MAX`] characters; None when empty.
 fn line(text: Option<&str>) -> Option<String> {
     let folded = text?.split_whitespace().collect::<Vec<_>>().join(" ");
-    if folded.is_empty() {
+    if str::is_empty(&folded) {
         return None;
     }
     Some(match folded.char_indices().nth(LINE_MAX) {
@@ -85,13 +85,13 @@ pub(crate) fn add_structured(
 ) -> Result<(), String> {
     let options = options.unwrap_or_default();
     let labels: Vec<&str> = options.iter().map(AskOption::label).collect();
-    if labels.iter().any(|l| l.trim().is_empty()) {
+    if labels.iter().any(|l| str::is_empty(str::trim(l))) {
         return Err("every option needs a label".into());
     }
     let obj: &mut Map<String, Value> = payload
         .as_object_mut()
         .ok_or_else(|| "the ask payload is not an object".to_string())?;
-    if !labels.is_empty() {
+    if !<[&str]>::is_empty(&labels) {
         obj.insert("options".into(), json!(labels));
     }
     if options
@@ -119,7 +119,7 @@ pub(crate) fn add_structured(
         obj.insert("summary".into(), json!(summary));
     }
     if let Some(rec) = recommendation {
-        if !labels.contains(&rec.option.as_str()) {
+        if !labels.contains(&String::as_str(&rec.option)) {
             return Err(format!(
                 "recommendation.option \"{}\" is not one of the options",
                 rec.option
@@ -131,13 +131,13 @@ pub(crate) fn add_structured(
             json!({ "option": rec.option, "why": why }),
         );
     }
-    if let Some(evidence) = evidence.filter(|e| !e.is_empty()) {
+    if let Some(evidence) = evidence.filter(|e| !<[AskEvidence]>::is_empty(e)) {
         if evidence.len() > EVIDENCE_MAX {
             return Err(format!("at most {EVIDENCE_MAX} evidence refs"));
         }
         let mut refs = Vec::with_capacity(evidence.len());
         for e in evidence {
-            if !EVIDENCE_KINDS.contains(&e.kind.as_str()) {
+            if !EVIDENCE_KINDS.contains(&String::as_str(&e.kind)) {
                 return Err(format!(
                     "evidence kind \"{}\" is not one of {}",
                     e.kind,
@@ -145,7 +145,7 @@ pub(crate) fn add_structured(
                 ));
             }
             let reference = e.reference.trim();
-            if reference.is_empty() {
+            if str::is_empty(reference) {
                 return Err("every evidence ref needs a ref".into());
             }
             refs.push(json!({
