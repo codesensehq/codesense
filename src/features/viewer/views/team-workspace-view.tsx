@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: MIT
+import { WindowBar } from "@/features/shell/components/window-bar";
+import { StatusLine } from "@/features/shell/components/status-line";
+import { TerminalServersTitleBarNotice } from "@/features/machines/components/terminal-servers-notice";
+import { useNoTopBar } from "@/features/shell/lib/no-top-bar";
 import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
 import { FileNavSlotMount } from "@/features/shell/slots/file-nav-slot-host";
 import { selectNavClick, useNavFollow } from "@/features/viewer/lib/nav-follow";
@@ -27,7 +31,7 @@ import { useTeamPipelineRepoPath } from "@/shared/hooks/use-team-pipeline-repo-p
 import { useInstanceCount } from "@/shared/hooks/use-instance-count";
 import { openEpicWorkspaceFor } from "../lib/epic-workspace-opener";
 import { buildSyntheticRepoPathFromPrompt } from "@/shared/lib/build-synthetic-repo";
-import { useActiveTeamKey, parseTeamKey } from "@/shared/lib/team-key";
+import { NO_TEAM_SENTINEL, useActiveTeamKey, parseTeamKey } from "@/shared/lib/team-key";
 import { OwningScopeProvider, isScopeActive } from "@/shared/lib/warm-scopes";
 import { useOrgStore } from "@/shared/stores/org-store";
 // SW-VE-5 / SW-XS-20: resolve the active tab's scope from the loaded scans and
@@ -289,6 +293,8 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
   const navRefreshKey = useFileRefreshStore((s) => s.fileRefreshKeys[navRefreshPath]) ?? 0;
 
   const isActiveView = useActiveTeamKey() === teamKey;
+  // With no app-wide top bar the nav holds its items, in the active team's view only.
+  const noTopBar = useNoTopBar() && isActiveView;
   // With tiles on, the nav switches between Context, Agents and Workspaces.
   const navViewsOn = useNavViewsOn();
   const [navView, setNavView] = useLeftNavView();
@@ -1602,6 +1608,8 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
           color: "var(--cs-sidebar-text, var(--foreground))",
         }}
       >
+        {/* With no top bar: the traffic lights, the identity menu and "Inbox N" (frame 9). */}
+        {noTopBar && <WindowBar testId="nav-window-bar" />}
         <LeftNavViews
           on={navViewsOn === true}
           teamKey={teamKey}
@@ -1609,7 +1617,7 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
           onChange={setNavView}
         >
           {/* The scope row (context pivot + the context repo's status button). The
-                    org/team identity lives only in the title bar. Mounted for the active
+                    org/team identity lives only in the window bar or the title bar. Mounted for the active
                     team only, so backgrounded teams don't each read their context repo. */}
           {isActiveView ? (
             <LeftNavHeader
@@ -1725,6 +1733,17 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
             }
           </FileNavSlotMount>
         </LeftNavViews>
+        {/* With no top bar, the nav's foot: the status line and its "+N waiting", and the
+            terminal-servers notice. Nothing is drawn while neither has anything to say. */}
+        {noTopBar && (
+          <div
+            data-testid="nav-foot"
+            className="flex min-w-0 shrink-0 items-center gap-1.5 overflow-hidden border-t border-border px-2 py-1 text-xs empty:hidden"
+          >
+            <StatusLine />
+            {teamKey !== NO_TEAM_SENTINEL && <TerminalServersTitleBarNotice teamKey={teamKey} />}
+          </div>
+        )}
       </div>
 
       {/* SW-FX-8: nav resize + collapse affordance — the border IS the

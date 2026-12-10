@@ -294,10 +294,13 @@ function fileAreaBar(): HTMLElement | null {
  *  drop. */
 const AREA_BAND_LABEL_PX = 96;
 const AREA_BAND_INSET = 4;
+/** The band's height with no top bar: the row it took its height from. */
+const NO_TOP_BAR_BAND_PX = 40;
 
 /** The closed file area as a drop target: the band in the top row over main's right half, where
  *  the area's tabs sit once it opens, its hit box (the whole row over that half) and the outline of
- *  the space the area takes. Null while the area is open, or the row or title bar isn't drawn. */
+ *  the space the area takes. With no top bar (`useNoTopBar`) the band is the top of that half
+ *  itself, as tall as the row was. Null while the area shows, or the row isn't drawn. */
 interface AreaBand {
   rect: ZoneRect;
   hit: DOMRect;
@@ -307,11 +310,14 @@ interface AreaBand {
 
 function closedAreaBand(teamKey: string, pinned: boolean): AreaBand | null {
   const state = useViewerStore.getState();
-  if (isFileAreaOpen(state.fileArea)) return null;
+  // A hidden area takes the band too where its "‹n› tabs" button is gone (no top bar): a drop
+  // shows it again with the file as its active tab.
+  const hiddenHere = state.fileArea.hidden && !document.querySelector(`[${FILE_AREA_SHOW_ATTR}]`);
+  if (isFileAreaOpen(state.fileArea) && !hiddenHere) return null;
   const row = document.querySelector<HTMLElement>("[data-testid='main-file-area-row']");
   const title = document.querySelector<HTMLElement>("[data-testid='title-bar']");
   const r = row?.getBoundingClientRect();
-  const t = title?.getBoundingClientRect();
+  const t = title ? title.getBoundingClientRect() : r && { top: r.top, height: NO_TOP_BAR_BAND_PX };
   if (!r || !t || r.width <= 0 || t.height <= 0) return null;
   // The area fills main with no workspace open, else it takes main's right share of the row.
   const noWorkspace = (state.workspaces[teamKey]?.length ?? 0) === 0;
@@ -434,9 +440,21 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
         pin: null,
         area: true,
       };
-    // Checked before the zones: it holds the top row only, where no tile has any.
-    if (closedBand && inside(closedBand.hit, point))
-      return { gap: 0, join: null, zone: null, tiles: [], pin: null, area: true, band: true };
+    // Checked before the zones: it holds the top row, where no tile has any, or with no top bar
+    // the top of main's right half, over the tiles' top zones there. A hidden area's tabs keep
+    // their order: the file joins at the end, as on its "‹n› tabs" button.
+    if (closedBand && inside(closedBand.hit, point)) {
+      const { tabs, hidden } = useViewerStore.getState().fileArea;
+      return {
+        gap: hidden ? tabs.length : 0,
+        join: null,
+        zone: null,
+        tiles: [],
+        pin: null,
+        area: true,
+        band: true,
+      };
+    }
     if (showButton && inside(showButton, point))
       return {
         gap: useViewerStore.getState().fileArea.tabs.length,

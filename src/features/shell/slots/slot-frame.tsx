@@ -69,6 +69,7 @@ export function SlotFrame({
   teamKey,
   asSlot,
   strip,
+  stripAtFoot = false,
   children,
 }: {
   /** The area's id, as it registers (`slot-areas.ts`). */
@@ -79,6 +80,9 @@ export function SlotFrame({
   asSlot: boolean;
   /** The slot's top row: the strip of its workspaces' places, or none. */
   strip?: ReactNode;
+  /** The strip sits at the slot's foot instead, so what it hosts starts at the slot's top (main
+   *  with no top bar, `useNoTopBar`). */
+  stripAtFoot?: boolean;
   children: ReactNode;
 }) {
   const shows = useSlotAreas((s) => areaShows(s, area, teamKey));
@@ -94,7 +98,7 @@ export function SlotFrame({
       data-slot-at-rest={asSlot && !shows ? "" : undefined}
       className={asSlot ? "flex min-w-0 flex-1 flex-col overflow-hidden" : "contents"}
     >
-      {asSlot && top}
+      {asSlot && !stripAtFoot && top}
       <div
         className={asSlot ? "flex min-h-0 flex-1 overflow-hidden" : "contents"}
         style={asSlot && teamKey === null ? { display: "none" } : undefined}
@@ -103,6 +107,7 @@ export function SlotFrame({
           <HostBoundary>{children}</HostBoundary>
         </FrameArea.Provider>
       </div>
+      {asSlot && stripAtFoot && top}
     </div>
   );
 }

@@ -209,11 +209,17 @@ describe("Workbench: main's slot", () => {
     // The foreground's grids are main's, once each; the bottom draws none.
     expect([...all("[data-cli-team]")].map((grid) => grid.dataset.cliTeam)).toEqual([A]);
     expect(main.contains(q(`[data-cli-team='${A}']`))).toBe(true);
-    // With tiles on the row's controls (no workspace pills: the left nav lists the workspaces)
-    // fill the title bar's cell over main, never a row of main's own.
+    // With tiles on and the nav drawn there is no top bar: the row's controls (no workspace pills:
+    // the left nav lists the workspaces) are main's own strip, at its foot, so main starts at
+    // the window's top edge.
     expect(all("[data-testid='workspace-bar-chrome']")).toHaveLength(1);
+    expect(topRowCell.contains(q("[data-testid='workspace-bar-chrome']"))).toBe(false);
+    expect(main.lastElementChild).toBe(q("[data-testid='workspace-bar-chrome']"));
+    // With the nav collapsed the top bar is back, and the strip fills its cell over main.
+    act(() => useViewerStore.setState({ navCollapsed: { [A]: true } }));
     expect(topRowCell.contains(q("[data-testid='workspace-bar-chrome']"))).toBe(true);
     expect(main.contains(q("[data-testid='workspace-bar-chrome']"))).toBe(false);
+    act(() => useViewerStore.setState({ navCollapsed: {} }));
     // The one CLI host stays in the bottom, for the window's terminal keys, holding its empty state.
     expect(all("[data-xterm-host]")).toHaveLength(1);
     expect(liveInstanceCount("cli")).toBe(1);
@@ -358,7 +364,7 @@ describe("Workbench: main's slot", () => {
     expect(q("[data-testid='terminal-section']")!.style.flex).toBe("0 0 0px");
     const kept = q("[data-testid='terminal-drag-handle']")!;
     expect(kept).toHaveAttribute("aria-expanded", "false");
-    expect(topRowCell.contains(q("[data-testid='workspace-bar-chrome']"))).toBe(true);
+    expect(mainFrame()!.contains(q("[data-testid='workspace-bar-chrome']"))).toBe(true);
     fireEvent.click(kept);
     expect(useViewerStore.getState().layoutMode).not.toBe("viewer");
     expect(q("[data-testid='terminal-drag-handle']")).toHaveAttribute("role", "separator");

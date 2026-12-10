@@ -126,7 +126,7 @@ test("Source on one copy of a file edits only that copy, the file area's or main
   await expect(main.getByText("lanterns").first()).toBeVisible({ timeout: 30_000 });
 
   // Edit in the area: it edits there, and main's copy still previews.
-  await editIn(page, page.getByTestId("title-bar-file-tabs"));
+  await editIn(page, page.getByTestId("file-area-tabs"));
   await expect(areaEditor(page)).toBeVisible();
   await expect(main.locator(".cm-content")).toHaveCount(0);
   await expect(main.getByText("lanterns").first()).toBeVisible();

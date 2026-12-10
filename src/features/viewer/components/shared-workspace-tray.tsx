@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { useNoTopBar } from "@/features/shell/lib/no-top-bar";
 import { useMemo } from "react";
 import { createPortal } from "react-dom";
 
@@ -56,9 +57,11 @@ export function SharedWorkspaceTray({ teamKey }: { teamKey: string }) {
   const mainSlot = useViewerStore(isMainSlot);
   const tiles = useTilesFlag();
   const bottomSlot = useViewerStore((s) => isBottomSlot(s));
+  // With no top bar the strip is main's own, at its foot (`SlotFrame`'s `stripAtFoot`).
+  const noTopBar = useNoTopBar();
 
   if (tiles) {
-    const topRow = mainSlot && !isConsole;
+    const topRow = mainSlot && !isConsole && !noTopBar;
     const strip = (
       <WorkspaceBarChrome
         teamKey={teamKey}
