@@ -23,16 +23,16 @@ vi.mock("@/tauri/commands", async (importOriginal) => ({
 vi.mock("./session-chat-cli-switch", () => ({
   SessionChatCliSwitch: ({
     tabId,
-    iconOnly,
+    single,
     agent,
   }: {
     tabId: string;
-    iconOnly?: boolean;
+    single?: boolean;
     agent?: boolean;
   }) => (
     <span
       data-testid={`switch-${tabId}`}
-      data-icon-only={String(!!iconOnly)}
+      data-single={String(!!single)}
       data-agent={String(!!agent)}
     />
   ),
@@ -135,9 +135,9 @@ describe("WorkspaceTileTabBar", () => {
     );
   });
 
-  it("draws the shown terminal's Chat | CLI switch, icon only, among the tile's controls", async () => {
+  it("draws the shown terminal's Chat | CLI flip, one icon, among the tile's controls", async () => {
     renderBar();
-    expect(screen.getByTestId("switch-sid-b")).toHaveAttribute("data-icon-only", "true");
+    expect(screen.getByTestId("switch-sid-b")).toHaveAttribute("data-single", "true");
     expect(screen.queryByTestId("switch-sid-a")).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "Gamma" }));
     await waitFor(() => expect(screen.getByTestId("switch-sid-c")).toBeInTheDocument());
