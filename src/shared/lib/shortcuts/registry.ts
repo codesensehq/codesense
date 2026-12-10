@@ -1854,7 +1854,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     windowScope: "focused",
     satellite: shellRunsHere,
     run: () => {
-      // With tiles on, a shell's or an agent's tile tab edits its name in place.
+      // With tiles on, a shell's, an agent's or a file's tile tab edits its name in place.
       if (renameFocusedTileTab()) return;
       renameFocusedTab();
     },

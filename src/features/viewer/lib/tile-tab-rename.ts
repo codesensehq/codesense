@@ -96,14 +96,14 @@ export function renameTileTab(
 }
 
 /**
- * F2 with tiles on: the shell or agent tab whose tab holds keyboard focus edits its name in place.
- * False with the flag off, or focus on no such tab, so today's rename runs.
+ * F2 with tiles on: the shell, agent or file tab whose tab holds keyboard focus edits its name in
+ * place. False with the flag off, or focus on no such tab, so today's rename runs.
  */
 export function renameFocusedTileTab(): boolean {
   if (!tileKeysOn() || typeof document === "undefined") return false;
   const pill = document.activeElement?.closest<HTMLElement>("[data-tile-tab]");
   const key = pill?.dataset.tileTab;
-  if (!key || !canRenameTileTab(key)) return false;
+  if (!key || !(canRenameTileTab(key) || canRenameFileTab(key))) return false;
   requestTabRename(key);
   return true;
 }

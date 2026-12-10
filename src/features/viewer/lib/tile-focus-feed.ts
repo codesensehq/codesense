@@ -81,7 +81,7 @@ function focusFrom(target: Element | null) {
 }
 
 /** The scope among `ids` whose tile tree holds `cell`, or null when none does. */
-export function scopeHoldingCell(
+function scopeHoldingCell(
   state: ViewerState,
   ids: readonly TileScopeId[],
   cell: string,

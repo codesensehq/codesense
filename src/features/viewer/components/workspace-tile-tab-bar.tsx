@@ -85,6 +85,7 @@ import { RemindPopover } from "./remind-popover";
 import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 import { workspaceTileClosable, closeWorkspaceTile } from "@/features/viewer/lib/tile-key-actions";
 import { startTileDrag } from "@/features/shell/components/tile-drop-handler";
+import { revealWorkspaceInNav } from "@/features/workspaces-nav/lib/workspace-reveal-request";
 import { dragTerminalIntoTile, useWorkspaceTileTabs } from "./workspace-terminal-panels";
 import { WorkspaceTabMenu } from "./workspace-tile-tab-menu";
 
@@ -429,9 +430,7 @@ export function WorkspaceTileTabBar({
         onNewTabOpenChange={setNewTabOpen}
         onRename={actions.onRenameTab}
         canRename={(key) => !isJoined(key)}
-        onRevealTab={(key) => {
-          if (isJoined(key)) view?.onRevealTab?.(key);
-        }}
+        onRevealTab={() => revealWorkspaceInNav(teamKey, workspaceId)}
         onDragPress={(e, key) => {
           if (key && isJoined(key)) return view?.onDragPress?.(workspaceId, key, e);
           // Only this Mac's terminals move into its tiles; another machine's says so.
