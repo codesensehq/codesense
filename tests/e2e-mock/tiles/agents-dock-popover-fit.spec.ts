@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "../../support/quarantine-playwright";
 
 /**
  * The Agents dock's Filter and arrange menu fits the window wherever the bottom slot's edge leaves
