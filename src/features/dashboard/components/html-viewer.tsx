@@ -117,6 +117,12 @@ import { hasMod, keydownEvent, modifiersFrom } from "@/shared/lib/shortcuts/keys
 import { pageNamesKeysAsMac } from "@/shared/lib/local-machine";
 import { focusTileTab } from "@/shared/tiling/hosted-frame";
 import { closePinOverlay } from "@/features/shell/lib/pinned-edge-store";
+import type { DriveStep } from "@/features/dashboard/lib/tile-driver/step-events";
+import {
+  frameStep,
+  placeFrameStep,
+  stepEmitter,
+} from "@/features/dashboard/lib/tile-driver/step-emitter";
 
 // SW-SD-1: cap the wait for a doc to answer a `codesense:snapshot-request` so a
 // wedged/never-responding doc can't strand a pending correlation entry or leave
@@ -626,7 +632,16 @@ export function HtmlViewer({
   const appActionIdRef = useRef(0);
   // Generic agent control: the tile driver's answers, by the parent's own id.
   const driveWaitersRef = useRef(
-    new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: number }>(),
+    new Map<
+      number,
+      {
+        resolve: (v: unknown) => void;
+        reject: (e: Error) => void;
+        timer: number;
+        /** The op's step emitter, when the engine sent its event: steps become action events. */
+        onStep?: ((step: DriveStep) => void) | null;
+      }
+    >(),
   );
   const rejectCaptures = useCallback(() => {
     snapshotWaitersRef.current.forEach((w) => {
@@ -875,17 +890,21 @@ export function HtmlViewer({
   );
 
   const driveTile = useCallback(
-    (op: Record<string, unknown>): Promise<unknown> => {
+    (request: Record<string, unknown>): Promise<unknown> => {
       const cw = iframeRef.current?.contentWindow;
       if (!cw || typeof port !== "number")
         return Promise.reject(new Error("the tile is not ready"));
       const id = ++appActionIdRef.current;
+      // The op's event (its agent, why) stays in the host: the page gets the op alone.
+      const { event, ...op } = request;
+      const emit = stepEmitter(event);
+      const onStep = emit && ((step: DriveStep) => emit(placeFrameStep(step, iframeRef.current)));
       return new Promise<unknown>((resolve, reject) => {
         const timer = window.setTimeout(() => {
           if (driveWaitersRef.current.delete(id))
             reject(new Error("the tile did not answer; it may not take agent control"));
         }, DRIVE_TIMEOUT_MS);
-        driveWaitersRef.current.set(id, { resolve, reject, timer });
+        driveWaitersRef.current.set(id, { resolve, reject, timer, onStep });
         cw.postMessage({ type: "codesense:drive", id, op }, frameOrigin ?? "*");
       });
     },
@@ -2271,6 +2290,16 @@ export function HtmlViewer({
           waiter.reject(
             new Error(typeof data.error === "string" ? data.error : "the tile refused the action"),
           );
+        return;
+      }
+
+      // A step of an agent's generic action in progress: where it is, for presence.
+      if (type === "codesense:drive-step") {
+        const id = data.id;
+        if (typeof id !== "number") return;
+        if (!live || typeof port !== "number" || event.origin !== frameOrigin) return;
+        const step = frameStep(data);
+        if (step) driveWaitersRef.current.get(id)?.onStep?.(step);
         return;
       }
 

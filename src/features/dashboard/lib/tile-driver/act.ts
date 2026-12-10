@@ -27,6 +27,8 @@ import type { RefRegistry } from "./refs";
 import { CONFIRM_ATTR, cap, isHidden, roleOf } from "./snapshot";
 import { computeAccessibleName } from "dom-accessibility-api";
 
+import type { StepReport } from "./step-events";
+
 const ACTIONS = ["click", "type", "press", "select", "scroll", "hover"] as const;
 type ActionName = (typeof ACTIONS)[number];
 
@@ -91,6 +93,8 @@ export type ActEnv = {
   sleep?: (ms: number) => Promise<void>;
   /** Draws the outline on `element`; returns its removal. */
   highlight?: (element: Element) => () => void;
+  /** Hears each step: outlining the target, acting on it, typing progress, a yield, done. */
+  onStep?: StepReport;
 };
 
 const STALE = { status: "stale", message: "stale: re-read" } as const;
@@ -392,8 +396,14 @@ export async function act(
   if (outlined && outlined !== root && op.action !== "scroll" && "scrollIntoView" in outlined)
     (outlined as HTMLElement).scrollIntoView?.({ block: "nearest", inline: "nearest" });
   const unhighlight = outlined && outlined !== root ? env.highlight?.(outlined) : undefined;
+  const at = outlined && outlined !== root ? outlined : null;
+  const step: StepReport = (name, on, progress) => env.onStep?.(name, on, progress);
   try {
-    if (outlined && outlined !== root) await sleep(timing.highlightMs);
+    if (at) {
+      step("moving", at);
+      await sleep(timing.highlightMs);
+    }
+    step("acting", at);
     switch (op.action) {
       case "hover":
         dispatcher.hover(element!);
@@ -428,6 +438,7 @@ export async function act(
           field instanceof win.HTMLInputElement || field instanceof win.HTMLTextAreaElement;
         if (!control && !personInTile(root))
           return { status: "refused", reason: "needs-focus", target };
+        const total = Array.from(String(op.text ?? "")).length;
         const typed = await typeInto(
           field,
           String(op.text ?? ""),
@@ -437,19 +448,24 @@ export async function act(
           win,
           timing,
           sleep,
+          (count) => step("acting", at, { typed: count, total }),
         );
-        if (typed.yielded)
+        if (typed.yielded) {
+          step("yielded", at, { typed: typed.count, total });
           return {
             status: "yielded",
             reason: "person-editing",
             target: target!,
             typed: typed.count,
           };
+        }
         await sleep(timing.settleMs);
+        step("done", at, { typed: typed.count, total });
         return { status: "ok", target, typed: typed.count };
       }
     }
     await sleep(timing.settleMs);
+    step("done", at);
     return target ? { status: "ok", target } : { status: "ok" };
   } finally {
     unhighlight?.();
@@ -595,6 +611,7 @@ async function typeInto(
   win: Window & typeof globalThis,
   timing: Timing,
   sleep: (ms: number) => Promise<void>,
+  onTyped: (count: number) => void = () => {},
 ): Promise<{ count: number; yielded: boolean }> {
   const watch = watchPerson(field, dispatcher);
   let count = 0;
@@ -628,6 +645,7 @@ async function typeInto(
         dispatcher.key(field, "keyup", key, NO_MODIFIERS);
         count++;
       }
+      onTyped(count);
       if (!instant) await sleep(delay);
     }
     if (watch.yielded) return { count, yielded: true };

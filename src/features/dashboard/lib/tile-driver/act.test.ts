@@ -216,6 +216,46 @@ describe("act", () => {
     ).toBe("ok");
   });
 
+  it("reports its steps: outlining the target, acting, typing progress and done", async () => {
+    const { root, refs, ref } = mount(`<input aria-label="Subject">`);
+    const input = root.querySelector("input")!;
+    const steps: [string, Element | null, unknown][] = [];
+    await act(
+      root,
+      refs,
+      { action: "type", ref: ref("Subject"), text: "Hi" },
+      { ...FAST, onStep: (step, element, progress) => steps.push([step, element, progress]) },
+    );
+    expect(steps).toEqual([
+      ["moving", input, undefined],
+      ["acting", input, undefined],
+      ["acting", input, { typed: 1, total: 2 }],
+      ["acting", input, { typed: 2, total: 2 }],
+      ["done", input, { typed: 2, total: 2 }],
+    ]);
+  });
+
+  it("reports a yield as its own step, with how far typing got", async () => {
+    const { root, refs, ref } = mount(`<input aria-label="To">`);
+    const to = root.querySelector("input")!;
+    const steps: string[] = [];
+    let n = 0;
+    const result = await act(
+      root,
+      refs,
+      { action: "type", ref: ref("To"), text: "abc" },
+      {
+        timing: { highlightMs: 1, charMs: 1 },
+        sleep: async () => {
+          if (++n === 2) to.dispatchEvent(trusted(new KeyboardEvent("keydown", { key: "x" })));
+        },
+        onStep: (step, _el, progress) => steps.push(`${step}:${progress?.typed ?? ""}`),
+      },
+    );
+    expect(result.status).toBe("yielded");
+    expect(steps).toEqual(["moving:", "acting:", "acting:1", "yielded:1"]);
+  });
+
   it("answers stale for an unknown or removed ref, and never guesses", async () => {
     const { root, refs, ref } = mount(`<button>Gone</button>`);
     const gone = ref("Gone");

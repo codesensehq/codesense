@@ -21,6 +21,8 @@ import { act, type ActEnv, type ActOp } from "./act";
 import { drawHighlight } from "./frame-entry";
 import { RefRegistry } from "./refs";
 import { snapshot } from "./snapshot";
+import { placeHostRect, stepEmitter } from "./step-emitter";
+import { describeTarget } from "./step-events";
 
 /** Each tile's refs, by tile key: a ref of one tile never names another's element. */
 const registries = new Map<string, RefRegistry>();
@@ -55,7 +57,11 @@ function hostUi(key: string): boolean {
   return tileKindOf(key) === "page";
 }
 
-export type HostDriveOp = { kind: "describe" } | { kind: "snapshot" } | ({ kind: "act" } & ActOp);
+/** `event` on an act: the op's action event from the engine, which its steps are built on. */
+export type HostDriveOp =
+  | { kind: "describe" }
+  | { kind: "snapshot" }
+  | ({ kind: "act"; event?: unknown } & ActOp);
 
 /** What the engine learns about a tile before it reads or acts. */
 type HostTileFacts = {
@@ -94,7 +100,24 @@ export async function driveHostTile(
   const read = () => snapshot(root, refs, { untrustedByDefault: !hostUi(key) });
   if (op.kind === "snapshot") return read();
   if (op.kind === "act") {
-    const result = await act(root, refs, op, { timing: hostTiming, highlight: drawHighlight });
+    const { event, ...action } = op;
+    const emit = stepEmitter(event);
+    const ref = action.ref ?? "";
+    const result = await act(root, refs, action, {
+      timing: hostTiming,
+      highlight: drawHighlight,
+      onStep:
+        emit === null
+          ? undefined
+          : (step, element, progress) =>
+              emit({
+                step,
+                ...(element
+                  ? { target: describeTarget(element, ref), rect: placeHostRect(element, root) }
+                  : {}),
+                ...(progress ? { progress } : {}),
+              }),
+    });
     return result.status === "ok" || result.status === "yielded"
       ? { ...result, elements: read().elements }
       : result;

@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: MIT
+/**
+ * The host's side of the driver's steps (`step-events.ts`): each becomes an `app:action-event`
+ * with `phase: "step"` over the op's own event from the engine. Steps are position, not a log:
+ * one per animation frame per op, the newest winning, while `yielded` and `done` go out at once.
+ */
+import { emit } from "@tauri-apps/api/event";
+
+import type { DriveStep, Rect } from "./step-events";
+
+/** `rect` moved from a viewport whose origin sits at `origin` to one at `tile` (both measured in
+ *  the same outer viewport): a frame's box made relative to its tile. */
+export function relativeTo(
+  rect: Rect,
+  origin: { x: number; y: number },
+  tile: { x: number; y: number },
+): Rect {
+  return {
+    x: Math.round(rect.x + origin.x - tile.x),
+    y: Math.round(rect.y + origin.y - tile.y),
+    w: rect.w,
+    h: rect.h,
+  };
+}
+
+const sendActionEvent = (event: Record<string, unknown>) =>
+  void emit("app:action-event", event).catch(() => {});
+
+/**
+ * The emitter of one op's steps over `base`, the op's event from the engine. Null with no base:
+ * an op the engine sent without one (an older engine, a test) reports nothing.
+ */
+export function stepEmitter(
+  base: unknown,
+  send: (event: Record<string, unknown>) => void = sendActionEvent,
+  schedule: (flush: () => void) => void = (flush) => requestAnimationFrame(flush),
+): ((step: DriveStep) => void) | null {
+  if (!base || typeof base !== "object") return null;
+  const op = base as Record<string, unknown>;
+  let pending: DriveStep | null = null;
+  let queued = false;
+  const flush = () => {
+    queued = false;
+    if (!pending) return;
+    const step = pending;
+    pending = null;
+    const target =
+      step.target && typeof op.target === "object" && op.target
+        ? { ...(op.target as Record<string, unknown>), ...step.target }
+        : op.target;
+    send({
+      ...op,
+      phase: "step",
+      op: op.what,
+      step: step.step,
+      target,
+      ...(step.rect ? { rect: step.rect } : {}),
+      ...(step.progress ? { progress: step.progress } : {}),
+      at: Date.now(),
+    });
+  };
+  return (step) => {
+    pending = step;
+    if (step.step === "yielded" || step.step === "done") {
+      flush();
+      return;
+    }
+    if (!queued) {
+      queued = true;
+      schedule(flush);
+    }
+  };
+}
+
+const STEPS: readonly string[] = ["moving", "acting", "yielded", "done"];
+const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const text = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
+
+/** A frame's step message, checked: the page is untrusted, so only a known step, short strings and
+ *  finite numbers pass. Null for anything else. */
+export function frameStep(data: Record<string, unknown>): DriveStep | null {
+  if (typeof data.step !== "string" || !STEPS.includes(data.step)) return null;
+  const step: DriveStep = { step: data.step as DriveStep["step"] };
+  const t = data.target as Record<string, unknown> | undefined;
+  if (t && typeof t === "object")
+    step.target = { ref: text(t.ref, 32), role: text(t.role, 40), name: text(t.name, 100) };
+  const r = data.rect as Record<string, unknown> | undefined;
+  if (r && typeof r === "object" && num(r.x) && num(r.y) && num(r.w) && num(r.h))
+    step.rect = { x: r.x, y: r.y, w: r.w, h: r.h };
+  const p = data.progress as Record<string, unknown> | undefined;
+  if (p && typeof p === "object" && num(p.typed) && num(p.total))
+    step.progress = { typed: p.typed, total: p.total };
+  return step;
+}
+
+/** The tile an element is drawn in: its tile frame, else `fallback`. */
+function tileOf(el: Element, fallback: Element): Element {
+  return el.closest("[data-tile-frame]") ?? fallback;
+}
+
+/** A frame's step with its rect moved from the frame's viewport into its tile's box. */
+export function placeFrameStep(step: DriveStep, frame: HTMLIFrameElement | null): DriveStep {
+  if (!step.rect || !frame) return step;
+  const at = frame.getBoundingClientRect();
+  const tile = tileOf(frame, frame).getBoundingClientRect();
+  return {
+    ...step,
+    rect: relativeTo(step.rect, { x: at.left, y: at.top }, { x: tile.left, y: tile.top }),
+  };
+}
+
+/** A host tile's step: `element`'s box relative to the tile that holds `root`. */
+export function placeHostRect(element: Element, root: Element): Rect {
+  const r = element.getBoundingClientRect();
+  const tile = tileOf(root, root).getBoundingClientRect();
+  return relativeTo(
+    { x: r.left, y: r.top, w: Math.round(r.width), h: Math.round(r.height) },
+    { x: 0, y: 0 },
+    { x: tile.left, y: tile.top },
+  );
+}
