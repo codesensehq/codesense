@@ -43,11 +43,14 @@
     function reply(ok, error) {
       window.parent.postMessage({token: window.__codesenseProxy && window.__codesenseProxy.token, type: 'codesense:app-action-result', id: d.id, ok: ok, error: error}, '*');
     }
-    var handler = appActions.get(d.action);
-    if (!handler) { reply(false, 'this tile does not handle ' + d.action); return; }
+    // The name comes from a message: only a string the tile registered with onAction selects a
+    // handler, and only a function is called.
+    var name = typeof d.action === 'string' ? d.action : '';
+    var handler = name && appActions.has(name) ? appActions.get(name) : undefined;
+    if (typeof handler !== 'function') { reply(false, 'this tile does not handle ' + String(d.action)); return; }
     var timer;
     var limit = new Promise(function (_, reject) { timer = setTimeout(function () { reject(new Error('timeout')); }, 5000); });
-    Promise.race([Promise.resolve().then(function () { return handler(d.args || {}, {action: d.action}); }), limit]).then(
+    Promise.race([Promise.resolve().then(function () { return handler(d.args || {}, {action: name}); }), limit]).then(
       function () { clearTimeout(timer); reply(true); },
       function (err) { clearTimeout(timer); reply(false, String((err && err.message) || err || 'the tile refused the action')); }
     );
