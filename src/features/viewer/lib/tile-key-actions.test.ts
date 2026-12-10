@@ -14,7 +14,8 @@ import { workspaceKey } from "@/shared/lib/workspace-key";
 import { setFocusedAreaScopeReader } from "./tile-scope";
 
 import { leafWorkspaceIds, presetOfTree, type MosaicNode } from "@/shared/tiling/mosaic-tree";
-import { resetTileSpanStackForTests } from "./tile-span-stack";
+import { isKeptByPredicate } from "@/shared/tiling/tile-keep-alive";
+import { coveredBy, coveredTileKeys, resetTileSpanStackForTests } from "./tile-span-stack";
 import { nextLayoutUndo, resetLayoutUndoForTests } from "@/shared/tiling/layout-undo";
 import { TABS_MAX, tabsOf } from "@/shared/tiling/tile-tabs";
 import { dropAt } from "@/shared/tiling/tile-drops";
@@ -125,6 +126,7 @@ import {
   moveGroup,
   NOTHING_TO_SPAN,
   spanFocusedGroupToward,
+  uncoverGroup,
   openChangeInTiles,
   forgetFileTileState,
   openFileInTiles,
@@ -594,24 +596,80 @@ describe("tile groups span", () => {
     expect(focused()).toBe(PLAN);
   });
 
-  it("says there is nothing to span into where it would cover a group", () => {
+  it("never covers a workspace's own tile: the tree would take it back", () => {
     seed(COLS, SPEC);
-    // Right takes the workspace's column whole; left takes the board and the plan whole.
     expect(spanFocusedGroupToward("right")).toBe(true);
-    expect(spanFocusedGroupToward("left")).toBe(true);
     expect(tree()).toEqual(COLS);
-    expect(said()).toEqual([NOTHING_TO_SPAN, NOTHING_TO_SPAN]);
+    expect(said()).toEqual([NOTHING_TO_SPAN]);
     expect(undo.record).not.toHaveBeenCalled();
   });
 
-  it("gives back nothing once the layout changed since: the arrow spans instead", () => {
+  describe("covering", () => {
+    // The workspace, col 1 of the board over the plan, the spec, then the notes alone.
+    const WIDE: MosaicNode = {
+      kind: "split",
+      axis: "row",
+      sizes: [25, 25, 25, 25],
+      children: [
+        leaf("w1"),
+        { kind: "split", axis: "column", sizes: [50, 50], children: [leaf(BOARD), leaf(PLAN)] },
+        leaf(SPEC),
+        leaf(NOTES),
+      ],
+    };
+    const covering = () => {
+      seed(WIDE, SPEC);
+      useTileCellTabs
+        .getState()
+        .update(TEAM, (all) => new Map(all).set(NOTES, { keys: [NOTES, SHELL], active: SHELL }));
+      expect(spanFocusedGroupToward("right")).toBe(true);
+    };
+
+    it("covers a group the band holds whole: it leaves the tree with its tabs kept and held", () => {
+      covering();
+      expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN, SPEC]);
+      expect(coveredBy(TEAM, tree(), SPEC).map((c) => c.group)).toEqual([
+        { cell: NOTES, tabs: { keys: [NOTES, SHELL], active: SHELL } },
+      ]);
+      expect([...coveredTileKeys()].sort()).toEqual([NOTES, SHELL].sort());
+      expect(isKeptByPredicate(SHELL)).toBe(true);
+    });
+
+    it("the opposite arrow, or the chip, uncovers it where it was, tabs and all", () => {
+      covering();
+      expect(spanFocusedGroupToward("left")).toBe(true);
+      expect(tree()).toEqual(WIDE);
+      expect(tabsOf(cells(), NOTES)).toEqual({ keys: [NOTES, SHELL], active: SHELL });
+      expect(coveredTileKeys().size).toBe(0);
+      covering();
+      expect(uncoverGroup(TEAM, SPEC, NOTES)).toBe(true);
+      expect(tree()).toEqual(WIDE);
+      expect(uncoverGroup(TEAM, SPEC, NOTES)).toBe(false);
+    });
+
+    it("a change around it gives the covered group back to the tree, never losing it", () => {
+      covering();
+      // The board moves into the spec's column: the tree is no longer the span's.
+      expect(moveGroup(TEAM, BOARD, "right")).toBe(true);
+      expect(leafWorkspaceIds(tree())).toContain(NOTES);
+      expect(tabsOf(cells(), NOTES)).toEqual({ keys: [NOTES, SHELL], active: SHELL });
+      expect(coveredTileKeys().size).toBe(0);
+    });
+  });
+
+  it("still gives back after a divider moves, but not after the tree changes", () => {
     seed(COLS, PLAN);
     expect(spanFocusedGroupToward("right")).toBe(true);
     s().setForegroundNodeSizes(TEAM, [], [60, 40]);
-    // The plan reaches the left edge, so with no span to give back, left has nowhere to go.
+    expect(spanFocusedGroupToward("left")).toBe(true);
+    expect(tree()).toEqual(COLS);
+    expect(spanFocusedGroupToward("right")).toBe(true);
+    // An agent moves the board, so the span's tree is gone and the plan keeps the focus: left
+    // has nowhere to go.
+    expect(moveGroup(TEAM, BOARD, "right", { kind: "agent", id: "dev" })).toBe(true);
+    status.post.mockClear();
     expect(spanFocusedGroupToward("left")).toBe(true);
     expect(said()).toEqual([NOTHING_TO_SPAN]);
-    expect(tree()).toMatchObject({ axis: "row", sizes: [60, 40] });
   });
 });
 

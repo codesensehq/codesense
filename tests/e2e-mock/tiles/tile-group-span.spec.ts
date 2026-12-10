@@ -85,3 +85,26 @@ test("⌃⌘+arrow spans and gives back; with nothing to span into, the status l
   await expect(page.getByTestId("status-line")).toContainText("Nothing to span into here");
   await expect.poll(() => shape(page)).toEqual(BEFORE);
 });
+
+test("a span over a whole group covers it, its body kept; the chip names it and uncovers it @p1", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await openFileTiles(page, START, FILES);
+  await expect(shownFrame(page, D)).toBeVisible({ timeout: 30_000 });
+  // D's body, to check it is the same node when it comes back.
+  await page
+    .locator(`[data-tile-body="${D}"]`)
+    .first()
+    .evaluate((el) => el.setAttribute("data-probe", "kept"));
+  await spanByMenu(page, C, "Right");
+  await expect.poll(() => shape(page)).toEqual({ row: [{ column: ["a.md", "b.md"] }, "c.md"] });
+  const chip = shownFrame(page, C).locator("[data-tile-cover-chip]");
+  await expect(chip).toHaveText(/covering d\.md/);
+  // Covered, D's body stays mounted, hidden.
+  await expect(page.locator(`[data-tile-body="${D}"][data-probe="kept"]`)).toHaveCount(1);
+  await chip.click();
+  await expect.poll(() => shape(page)).toEqual(BEFORE);
+  await expect(page.locator(`[data-tile-body="${D}"][data-probe="kept"]`)).toHaveCount(1);
+  await expect(shownFrame(page, C).locator("[data-tile-cover-chip]")).toHaveCount(0);
+});

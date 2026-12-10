@@ -56,9 +56,11 @@ import {
   type LayoutSnapshot,
 } from "@/shared/tiling/layout-undo";
 import {
+  appendLeaf,
   arrangementsFor,
   buildPresetTree,
   evenSizes,
+  findLeafPath,
   isArrangedAs,
   leafWorkspaceIds,
   presetOfTree,
@@ -89,7 +91,14 @@ import { parseTileRef, tileKeyOf, tileKindOf } from "@/shared/tiling/tile-kinds"
 import { dropAt } from "@/shared/tiling/tile-drops";
 import { spanToward } from "@/shared/tiling/span";
 import { narrowsUnderFloor } from "@/shared/tiling/width-solver";
-import { activateTab, openTab, replaceTab, tabsOf } from "@/shared/tiling/tile-tabs";
+import {
+  activateTab,
+  openTab,
+  replaceTab,
+  tabsOf,
+  withCell,
+  type CellTabsMap,
+} from "@/shared/tiling/tile-tabs";
 import type { TileEdgeSide } from "@/shared/tiling/zones";
 import { itemKeyOfTileTab } from "@/shared/windows/tile-tab-item";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
@@ -113,7 +122,16 @@ import {
   undoKeyOf,
   type TileScopeId,
 } from "./tile-scope";
-import { giveBackOf, popSpanStep, pushSpanStep } from "./tile-span-stack";
+import {
+  coveredBy,
+  giveBackOf,
+  popSpanStep,
+  pushSpanStep,
+  releaseStaleSpans,
+  spanStepsOf,
+  type CoveredGroup,
+  type SpanStep,
+} from "./tile-span-stack";
 import { isTileFileEditingInAnyCopy, setTileFileEditing, type FileCopy } from "./tile-file-edit";
 import { closeTileFilePanels } from "./tile-file-panels";
 import { sideDropOf } from "./tile-menu-drop";
@@ -321,9 +339,12 @@ function commit(
     record = true,
     closes = [],
     by = PERSON,
-  }: { record?: boolean; closes?: readonly KitOp[]; by?: LayoutActor } = {},
+    spans = false,
+  }: { record?: boolean; closes?: readonly KitOp[]; by?: LayoutActor; spans?: boolean } = {},
 ): boolean {
   const { layout, teamKey } = scope;
+  // A change that isn't a span's gives a stale stack's covered groups back to the tree.
+  if (!spans) next = withCovered(next, releaseStaleSpans(scope.id, next.tree));
   const store = useViewerStore.getState();
   const target = targetOfScope(store, scope.id);
   if (next.tree !== layout.tree) {
@@ -1252,10 +1273,12 @@ export const NOTHING_TO_SPAN = "Nothing to span into here. Drag the divider to r
 
 /**
  * ⌃⌘+arrow: the focused tile group spans one band that way (`spanToward`), like a table cell's
- * colspan, as one undo step. The opposite arrow first gives back the group's last span, exactly
+ * colspan, as one undo step. A group the band holds whole is covered: out of the tree, its tabs
+ * and bodies kept, and named by a chip on the spanning group (`tile-cover-chip.tsx`). The
+ * opposite arrow first gives back the group's last span, exactly, covered groups and all
  * (`tile-span-stack.ts`); with none to give back it spans that way. Where it has nowhere to go,
- * or the span would cover a group, cut one into an L or leave one under the floor, nothing
- * changes and the status line says so.
+ * or the span would cover a workspace's tile, cut a group into an L or leave one under the floor,
+ * nothing changes and the status line says so.
  */
 export function spanFocusedGroupToward(direction: TileDirection): boolean {
   const scope = scopeOf(focusedScopeId(), { workspacesOnly: true });
@@ -1280,24 +1303,76 @@ export function canSpanGroup(
   const { tree } = tileLayoutOf(scopeId);
   if (giveBackOf(scopeId, tree, cell, direction)) return true;
   const spanned = tree && spanToward(tree, cell, direction);
-  return !!spanned && spanned.covered.length === 0;
+  const workspaces = workspaceLeavesOf(scopeId);
+  return !!spanned && !spanned.covered.some((id) => workspaces.has(id));
+}
+
+/** The cover chip: gives back the spans that covered `covered`, newest first, as one undo step, so
+ *  it is back where it was with its tabs. False when it is covered by none of `cell`'s spans. */
+export function uncoverGroup(scopeId: TileScopeId, cell: string, covered: string): boolean {
+  const scope = scopeOf(scopeId, { workspacesOnly: true });
+  if (!scope) return false;
+  const hit = coveredBy(scope.id, scope.layout.tree, cell).find((c) => c.group.cell === covered);
+  if (!hit) return false;
+  giveBack(scope, spanStepsOf(scope.id, scope.layout.tree).slice(hit.step));
+  popSpanStep(scope.id, hit.step);
+  return true;
+}
+
+/** Gives back `steps`, the newest last: the tree before the first, and every group they covered
+ *  with its tabs. */
+function giveBack(scope: KeyScope, steps: readonly SpanStep[]): void {
+  let cells = scope.layout.cells;
+  for (const step of steps) for (const group of step.covered ?? []) cells = withTabs(cells, group);
+  commit(scope, { tree: steps[0].before, cells }, { gesture: "tile.spanKey" }, undefined, {
+    spans: true,
+  });
+}
+
+/** `cells` with `group`'s cell holding its tabs again. A cell holding only its own key keeps no
+ *  entry. */
+function withTabs(cells: CellTabsMap, { cell, tabs }: CoveredGroup): CellTabsMap {
+  return withCell(cells, cell, tabs.keys.length === 1 && tabs.keys[0] === cell ? null : tabs);
+}
+
+/** `layout` with `covered` back in it, each at the end of the tree with the tabs it held. */
+function withCovered(layout: TileLayout, covered: readonly CoveredGroup[]): TileLayout {
+  let { tree, cells } = layout;
+  for (const group of covered) {
+    if (tree && findLeafPath(tree, group.cell)) continue;
+    tree = appendLeaf(tree, group.cell);
+    cells = withTabs(cells, group);
+  }
+  return tree === layout.tree ? layout : { tree, cells };
 }
 
 function spanIn(scope: KeyScope, cell: string, direction: TileDirection): boolean {
   const { tree } = scope.layout;
   const back = giveBackOf(scope.id, tree, cell, direction);
   if (back) {
-    commit(scope, { ...scope.layout, tree: back.before }, { gesture: "tile.spanKey" });
+    giveBack(scope, [back]);
     popSpanStep(scope.id);
     return true;
   }
   const spanned = tree && spanToward(tree, cell, direction);
-  if (!tree || !spanned || spanned.covered.length > 0 || underFloor(tree, spanned.tree, cell)) {
+  // A workspace's own tile is never covered: the tree takes every open workspace back.
+  const coversWorkspace = spanned?.covered.some((id) => scope.workspaces.has(id));
+  if (!tree || !spanned || coversWorkspace || underFloor(tree, spanned.tree, cell)) {
     postStatusLine({ kind: "info", text: NOTHING_TO_SPAN });
     return false;
   }
-  commit(scope, { ...scope.layout, tree: spanned.tree }, { gesture: "tile.spanKey" });
-  pushSpanStep(scope.id, { cell, way: direction, before: tree, after: spanned.tree });
+  // A covered group leaves the tree; its tabs ride on the step, and its cell keeps them meanwhile.
+  const covered = spanned.covered.map((id) => ({ cell: id, tabs: tabsOf(scope.layout.cells, id) }));
+  commit(scope, { ...scope.layout, tree: spanned.tree }, { gesture: "tile.spanKey" }, undefined, {
+    spans: true,
+  });
+  pushSpanStep(scope.id, {
+    cell,
+    way: direction,
+    before: tree,
+    after: spanned.tree,
+    ...(covered.length > 0 ? { covered } : {}),
+  });
   return true;
 }
 
