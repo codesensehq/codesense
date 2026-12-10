@@ -282,6 +282,31 @@ for (const [kind, words] of [
   });
 }
 
+test("state line: a server error shows the server's own reason", async ({ mountPane }) => {
+  const reads = Object.fromEntries(
+    READ_TOOLS.map((tool) => [
+      tool,
+      [
+        {
+          results: [
+            {
+              status: "error",
+              error: "upstream",
+              message: "the server failed: No module named 'rich'",
+            },
+          ],
+        },
+      ],
+    ]),
+  );
+  const pane = await mount(mountPane, reads);
+  const state = pane.frame.locator("#state");
+  await expect(state).toHaveAttribute("data-state", "upstream");
+  await expect(state).toHaveText(
+    "Gmail answered with an error: the server failed: No module named 'rich'. Press Refresh to try again.",
+  );
+});
+
 test("state line: a server that needs the address asks for userEmail", async ({ mountPane }) => {
   const reads = Object.fromEntries(
     READ_TOOLS.map((tool) => [
