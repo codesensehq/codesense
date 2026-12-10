@@ -105,6 +105,14 @@ pub async fn mint_frame<R: tauri::Runtime>(
         } else {
             crate::commands::files::validate_context_path(&target, &app)?;
             crate::commands::files::validate_context_path(&content_root, &app)?;
+            // An app's page is served from its own package's content, however it was opened (a
+            // Private package from a team's window too), so `apps::view::app_tile` finds it.
+            if let Some(own) = crate::apps::tile_key::content_root_of(&path)
+                .filter(|_| !path.starts_with(&content_root))
+            {
+                crate::commands::files::validate_context_path(&own, &app)?;
+                args.content_root = own.to_string_lossy().into_owned();
+            }
         }
         let roots = crate::context_query::known_roots(&app);
         let active = super::pane_bridge::doc_context(&roots, &args.content_root);

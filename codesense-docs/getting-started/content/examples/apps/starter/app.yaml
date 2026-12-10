@@ -43,6 +43,7 @@ how_to: |
 
 tiles:
   - file: tiles/items.html
+    title: Items
     actions:
       starter.open:
         description: "Select an item and show its details."

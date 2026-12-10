@@ -3403,6 +3403,17 @@ export const checkPathExists = (path: string) => invoke<boolean>("check_path_exi
 
 export const readFile = (path: string) => invoke<string>("read_file", { path });
 
+/** Where an app tile (`app:` key) is: its page, the content folder it is served from, and its tab
+ *  name from its app's manifest. */
+export interface ResolvedAppTile {
+  path: string;
+  contentRoot: string;
+  title: string;
+}
+
+/** Resolves an app tile key (`app:private:<org>/<app>/<tile>` or `app:team:…`) to its page. */
+export const resolveAppTile = (key: string) => invoke<ResolvedAppTile>("resolve_app_tile", { key });
+
 /** One raster image's bytes (base64) for a team edit's rendered diff, under the same
  *  roots `readFile` reads. `null` with `tooLarge` past the size cap; a missing file
  *  rejects with "not found". */

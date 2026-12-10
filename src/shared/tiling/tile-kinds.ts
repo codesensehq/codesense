@@ -32,6 +32,7 @@ export type TileKind =
   | "dashboard"
   | "file"
   | "path"
+  | "app"
   | "story"
   | "diff"
   | "notes"
@@ -49,8 +50,20 @@ interface DashboardTileRef {
   id: string;
 }
 
+/** An app's tile: `apps/<app>/tiles/<tile>.html` in the person's Private content of `org`, or in
+ *  a team's content. The one identity of that tile, however its file was opened. */
+export interface AppTileRef {
+  kind: "app";
+  scope: "private" | "team";
+  org: string;
+  team?: string;
+  app: string;
+  tile: string;
+}
+
 export type TileRef =
   | { kind: "dashboard"; ref: DashboardTileRef }
+  | AppTileRef
   | { kind: "file"; org: string; team: string; path: string }
   /** A file outside its team's content (a source repo's or a worktree's), by its absolute path,
    *  opened from `team`: machine-local, so it stays in the private layer. */
@@ -71,6 +84,7 @@ export const TILE_KINDS: readonly TileKind[] = [
   "dashboard",
   "file",
   "path",
+  "app",
   "story",
   "diff",
   "notes",
@@ -104,6 +118,8 @@ export function tileKeyOf(ref: TileRef): string {
       return `doc:${ref.org}:${ref.team}/${ref.path}`;
     case "path":
       return `docpath:${ref.org}:${ref.team}/${ref.path}`;
+    case "app":
+      return `app:${ref.scope}:${ref.org}${ref.scope === "team" ? `:${ref.team}` : ""}/${ref.app}/${ref.tile}`;
     case "story":
       return `story-page:${ref.storyId}`;
     case "diff":
@@ -194,6 +210,9 @@ function pagePathOf(rest: string): string | null {
 
 /** A dashboard key's rest, `<scope>:<owner>/<id>`: an org may hold `/`, a pane id never. */
 const DASHBOARD_REST = /^(built-in|team|private):(.+)\/([^/]+)$/;
+/** An app tile key's rest, `<scope>:<owner>/<app>/<tile>`: an org may hold `/`, an app or a tile
+ *  never. */
+const APP_REST = /^(private|team):(.+)\/([^/]+)\/([^/]+)$/;
 /** An agent or doc key's rest, `<org>:<team>/<rest>`: an org may hold `/` but never `:`. */
 const ORG_TEAM_REST = /^([^:]+):([^/]+)\/(.+)$/;
 
@@ -226,6 +245,21 @@ function refOfKey(key: string): TileRef | null {
     case "docpath:": {
       const [, org, team, path] = ORG_TEAM_REST.exec(rest) ?? [];
       return path === undefined ? null : { kind: "path", org, team, path };
+    }
+    case "app:": {
+      const [, scope, owner, app, tile] = APP_REST.exec(rest) ?? [];
+      if (tile === undefined) return null;
+      if (scope === "private") return { kind: "app", scope, org: owner, app, tile };
+      const at = owner.lastIndexOf(":");
+      if (at < 0) return null;
+      return {
+        kind: "app",
+        scope: "team",
+        org: owner.slice(0, at),
+        team: owner.slice(at + 1),
+        app,
+        tile,
+      };
     }
     case "agent:": {
       const [, org, team, name] = ORG_TEAM_REST.exec(rest) ?? [];
@@ -322,6 +356,24 @@ export function parseTileRef(value: unknown): TileRefParse {
       if (!isAbsoluteFilePath(v.path))
         return refused("A path ref's path is an absolute, local path with no . or .. segment.");
       return { ok: true, ref: { kind: "path", org: v.org, team: v.team, path: v.path } };
+    case "app": {
+      const scope = v.scope;
+      if (scope !== "private" && scope !== "team")
+        return refused("An app tile ref needs a scope: private or team.");
+      if (!isText(v.org) || !isText(v.app) || !isText(v.tile))
+        return refused("An app tile ref needs an org, an app and a tile.");
+      if (scope === "team" && !isText(v.team))
+        return refused("A team app's tile ref needs its team.");
+      if (!isRepoSlug(v.org) || (scope === "team" && !isSegment(v.team as string)))
+        return refused("An app tile ref's org or team is not valid.");
+      if (!isSegment(v.app) || !isLocalId(v.tile))
+        return refused("An app tile ref's app or tile is not valid.");
+      const team = scope === "team" ? { team: v.team as string } : {};
+      return {
+        ok: true,
+        ref: { kind: "app", scope, org: v.org, ...team, app: v.app, tile: v.tile },
+      };
+    }
     case "story":
       if (!isText(v.storyId) || !isLocalId(v.storyId))
         return refused("A story ref needs a valid storyId.");

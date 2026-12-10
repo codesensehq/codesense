@@ -40,6 +40,7 @@ import { resolveVirtualTabTitle } from "@/shared/lib/virtual-viewer-registry";
 import { pageNameOfKey, tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { revealPath, type FrameTeam } from "@/tauri/commands";
 
+import { appTileNameOfKey } from "../lib/app-tile-title";
 import { terminalTabNameOf } from "../lib/tab-names-by-session";
 import { MiddleTruncate } from "./middle-truncate";
 import type { TileTab } from "./tile-tab-bar";
@@ -156,6 +157,9 @@ export function tabFaceOfKey(
 ): TileTab {
   // A key no tab kind reads (a workspace leaf's own id) faces as a terminal does.
   const kind = tileKindOf(key) ?? "shell";
+  // An app's tile is named by its app, never by its file, its extension or its folder.
+  const app = kind === "file" || kind === "path" || kind === "app" ? appTileNameOfKey(key) : null;
+  if (app) return { key, kind, name: app, fullName: app, badge: unreadBadge(seen.badge) };
   switch (kind) {
     case "dashboard": {
       const ref = dashboardRefOfKey(key);
@@ -182,6 +186,8 @@ export function tabFaceOfKey(
       const ref = tileRefOfKey(key);
       return fileTabFace({ key, path: ref?.kind === "path" ? ref.path : key });
     }
+    case "app":
+      return { key, kind, name: appTileNameOfKey(key) ?? key };
     case "story":
       return storyTabFace({ key, storyId: key.slice("story-page:".length) });
     case "diff":
@@ -231,6 +237,10 @@ const SEVERITY_CLASS: Record<DocBadgeSeverity, string> = {
   warning: "bg-warning-wash text-warning-ink",
   error: "bg-destructive/20 text-destructive",
 };
+
+function unreadBadge(badge?: DocBadge | null): ReactNode {
+  return badge && badge.count > 0 ? <UnreadBadge badge={badge} /> : undefined;
+}
 
 function unreadLabel(badge: DocBadge): string {
   return badge.severity === "info"

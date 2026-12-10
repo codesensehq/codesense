@@ -31,7 +31,9 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
 } from "@/components/ui/dropdown-menu";
+import { reloadAppTile } from "@/features/viewer/lib/app-tile-title";
 import {
   refreshDiffTile,
   setDiffTilePrefs,
@@ -139,6 +141,13 @@ export function menuOfTab(key: string, teamKey: string, copy: FileCopy = "tiles"
     case "file":
     case "path":
       return <FileTabMenu tileKey={key} copy={copy} />;
+    case "app":
+      return (
+        <DropdownMenuItem data-app-tile-reload="" onSelect={() => reloadAppTile(key)}>
+          Reload
+          <DropdownMenuShortcut>⌘R</DropdownMenuShortcut>
+        </DropdownMenuItem>
+      );
     default:
       return undefined;
   }

@@ -1923,6 +1923,7 @@ pub fn run() {
             // HTTP API
             commands::system::get_http_api_port,
             commands::frames::mint_frame,
+            apps::tile_key::resolve_app_tile,
             commands::frames::release_frame,
             commands::app_tile::app_read,
             commands::app_tile::app_view,

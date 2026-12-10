@@ -82,6 +82,7 @@ pub(crate) fn describe(
         .iter()
         .map(TileEntry::decl)
         .map(|tile| {
+            let title = manifest.tile_title(&tile);
             let actions: Vec<Value> = tile
                 .actions
                 .unwrap_or_default()
@@ -96,6 +97,7 @@ pub(crate) fn describe(
                 .collect();
             json!({
                 "file": tile.file,
+                "title": title,
                 "actions": actions,
                 "anchors": tile.anchors.unwrap_or_default(),
                 "settings": args(&tile.settings),
@@ -116,6 +118,7 @@ pub(crate) fn describe(
         .collect();
     json!({
         "app": manifest.app,
+        "title": manifest.display_title(),
         "scope": scope,
         "path": package.declarer(),
         "server": manifest.server,

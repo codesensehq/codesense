@@ -97,6 +97,7 @@ how_to: |
 
 tiles:
   - file: tiles/inbox.html
+    title: Inbox
     actions:
       gmail.open:
         description: "Open the thread holding this message and highlight the message."

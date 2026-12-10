@@ -605,7 +605,8 @@ pub fn file_tile_ref(path: &str, teams: &[(String, std::path::PathBuf)]) -> Resu
         .ok_or_else(|| "no team is active to open the file from".to_string())?;
     match crate::groups::leaf_id::leaf_ref_problem(&tile, crate::groups::leaf_id::Layer::Private) {
         Some(why) => Err(why),
-        None => Ok(tile),
+        // An app's page opens as its app's tile, never as a file's.
+        None => Ok(crate::apps::tile_key::canonical_key(&tile).unwrap_or(tile)),
     }
 }
 
@@ -1119,6 +1120,30 @@ mod file_tool_tests {
         assert!(doc.starts_with("doc:acme:docs/"), "{doc}");
         let outside = file_tile_ref("/work/repo/src/lib.rs", &teams).unwrap();
         assert_eq!(outside, "docpath:acme:docs//work/repo/src/lib.rs");
+    }
+
+    #[test]
+    fn a_file_of_an_apps_tiles_opens_as_its_app_tile_however_it_is_named() {
+        let org = tempfile::tempdir().unwrap();
+        let teams = vec![("acme:docs".to_string(), org.path().to_path_buf())];
+        let team_page = org
+            .path()
+            .join("docs/content/apps/starter/tiles/items.html");
+        assert_eq!(
+            file_tile_ref(team_page.to_str().unwrap(), &teams).unwrap(),
+            "app:team:acme:docs/starter/items"
+        );
+        let private = "/h/users/42/scratch/orgs/acme/content/apps/gmail/tiles/inbox.html";
+        assert_eq!(
+            file_tile_ref(private, &teams).unwrap(),
+            "app:private:acme/gmail/inbox"
+        );
+        // A `file:` open and an `app:` open name one tile.
+        assert_eq!(
+            crate::apps::tile_key::canonical_key(&format!("docpath:acme:docs/{private}"))
+                .as_deref(),
+            Some("app:private:acme/gmail/inbox")
+        );
     }
 
     #[test]

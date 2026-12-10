@@ -47,6 +47,9 @@ fn warning(path: impl Into<String>, reason: impl Into<String>) -> Finding {
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct Manifest {
     pub(crate) app: String,
+    /// The app's name, as its tiles' tabs show it ("Gmail"). Optional: the app's id stands in.
+    #[serde(default)]
+    pub(crate) title: Option<String>,
     #[serde(default)]
     pub(crate) scope: Option<String>,
     #[serde(default)]
@@ -81,6 +84,10 @@ pub(crate) enum TileEntry {
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct TileDecl {
     pub(crate) file: String,
+    /// The tile's name after its app's, on its tab ("Inbox" reads "Gmail Inbox"). Optional: a
+    /// tile with none shows its app's title alone. A tab never shows the tile's file.
+    #[serde(default)]
+    pub(crate) title: Option<String>,
     /// View actions an agent may ask the open tile to take, by namespaced name. Required, even
     /// when empty.
     #[serde(default)]
@@ -96,12 +103,44 @@ pub(crate) struct TileDecl {
     pub(crate) settings: BTreeMap<String, FieldDecl>,
 }
 
+impl Manifest {
+    /// The app's name: its `title`, else its id in title case (`github-prs` reads "Github Prs").
+    pub(crate) fn display_title(&self) -> String {
+        match self.title.as_deref().map(str::trim) {
+            Some(title) if !title.is_empty() => title.to_owned(),
+            _ => self
+                .app
+                .split(['-', '_'])
+                .filter(|word| !word.is_empty())
+                .map(|word| {
+                    let mut chars = word.chars();
+                    chars.next().map_or_else(String::new, |first| {
+                        first.to_uppercase().chain(chars).collect()
+                    })
+                })
+                .collect::<Vec<_>>()
+                .join(" "),
+        }
+    }
+
+    /// A tile's tab name: its app's name, then the tile's `title` when it has one ("Gmail
+    /// Inbox"). Never the tile's file.
+    pub(crate) fn tile_title(&self, tile: &TileDecl) -> String {
+        let app = self.display_title();
+        match tile.title.as_deref().map(str::trim) {
+            Some(title) if !title.is_empty() => format!("{app} {title}"),
+            _ => app,
+        }
+    }
+}
+
 impl TileEntry {
     /// The tile as a declaration; a bare file name has no actions and no anchors.
     pub(crate) fn decl(&self) -> TileDecl {
         match self {
             Self::File(file) => TileDecl {
                 file: file.clone(),
+                title: None,
                 actions: Some(BTreeMap::new()),
                 anchors: Some(vec![]),
                 settings: BTreeMap::new(),
@@ -389,6 +428,13 @@ impl Manifest {
                 "write a note for agents: what the app is for and how to use it",
             ));
         }
+        if self
+            .title
+            .as_deref()
+            .is_some_and(|t| str::is_empty(t.trim()))
+        {
+            out.push(finding("title", "name the app, or leave title out"));
+        }
         for (i, tile) in self.tiles.iter().enumerate() {
             let at = format!("tiles.{i}");
             let decl = match tile {
@@ -406,6 +452,16 @@ impl Manifest {
                 out.push(finding(
                     format!("{at}.file"),
                     "name a file inside the package",
+                ));
+            }
+            if decl
+                .title
+                .as_deref()
+                .is_some_and(|t| str::is_empty(t.trim()))
+            {
+                out.push(finding(
+                    format!("{at}.title"),
+                    "name the tile, or leave title out",
                 ));
             }
             for (name, setting) in &decl.settings {
