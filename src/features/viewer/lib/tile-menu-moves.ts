@@ -9,9 +9,6 @@
  * where it went as the status line's hint in the drag's words ("Moved notes.md to board.html,
  * right").
  *
- * A tile's Swap with ▸ lists the other tiles by name (`swapRowsOf`); choosing one swaps the two
- * through `swapTiles`, as ⌃⌥⌘+arrow does with a neighbour.
- *
  * The tile menu's Pinned edge row pins the tile through the registered slot (`pin-edge-slot.ts`)
  * and, once it is pinned, closes it out of the tree as one recorded `close` and says so.
  *
@@ -56,15 +53,6 @@ export interface MoveRow {
   key: TileDirection | null;
   /** True when the move would change nothing. */
   disabled: boolean;
-}
-
-/** One row of a Swap with ▸ menu. */
-export interface SwapRow {
-  label: string;
-  /** The tile the row swaps with. */
-  tileId: string;
-  /** The ⌃⌥⌘+arrow that does the same swap, when the tile is a neighbour. */
-  key: TileDirection | null;
 }
 
 /** The new-tile sides, in the menu's order. */
@@ -307,21 +295,4 @@ export function moveRowsOf(teamKey: string, cell: string, what: MoveWhat): MoveR
     rows.push({ label: `New tile, ${SIDE_WORD[side]}`, to, key, disabled });
   }
   return rows;
-}
-
-/**
- * The Swap with ▸ rows for `cell`: every other tile by name (a group's, a workspace's own), workspaces too, in the tree's order.
- * A row shows the ⌃⌥⌘+arrow that does the same swap when its tile is the one beside `cell` that
- * way; a tile further off is reached only here.
- */
-export function swapRowsOf(teamKey: string, cell: string): SwapRow[] {
-  const layout = tileLayoutOf(teamKey);
-  if (!layout.tree) return [];
-  return leafWorkspaceIds(layout.tree)
-    .filter((tile) => tile !== cell)
-    .map((tile) => {
-      const toward = SIDES.find((side) => besideOf(layout, cell, side) === tile);
-      const label = tileRowLabel(teamKey, layout, tile);
-      return { label, tileId: tile, key: toward ? DIRECTION_OF[toward] : null };
-    });
 }

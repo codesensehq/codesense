@@ -135,18 +135,18 @@ describe("dropAt: a tab on an edge splits off into its own tile", () => {
 });
 
 describe("dropAt: a tile by its tab bar", () => {
-  it("swaps on a centre, keeping every size and every tab", () => {
+  it("joins on a centre with every tab it holds, its shown tab shown there, and closes", () => {
     const drop = dropAt(LAYOUT, tile("a"), { tileId: "c", side: "center" })!;
-    expect(drop.cell).toBe("a");
-    expect(drop.layout.cells).toBe(LAYOUT.cells);
-    const root = drop.layout.tree as Extract<MosaicNode, { kind: "split" }>;
-    expect(root.sizes).toEqual([60, 40]);
-    expect(leafWorkspaceIds(root)).toEqual(["c", "b", "a"]);
+    expect(drop.cell).toBe("c");
+    expect(drop.closed).toBe("a");
+    expect(leafWorkspaceIds(drop.layout.tree)).toEqual(["b", "c"]);
+    expect(tabsOf(drop.layout.cells, "c")).toEqual({ keys: ["c", "a", "doc"], active: "doc" });
   });
 
-  it("swaps a one-tab tile as any tile", () => {
+  it("joins a one-tab tile as any tile", () => {
     const drop = dropAt(LAYOUT, tile("b"), { tileId: "a", side: "center" })!;
-    expect(leafWorkspaceIds(drop.layout.tree)).toEqual(["b", "a", "c"]);
+    expect(leafWorkspaceIds(drop.layout.tree)).toEqual(["a", "c"]);
+    expect(tabsOf(drop.layout.cells, "a").keys).toEqual(["a", "doc", "b"]);
   });
 
   it("re-docks on an edge, and refuses the edge it already holds", () => {
@@ -321,10 +321,11 @@ describe("dragZoneTiles", () => {
       ]);
       const sidesOf = (source: TileDragSource, id: string) =>
         dragZoneTiles(NARROW, source, rects).find((t) => t.id === id)?.disabledSides;
-      // b and c swap at 675 px each; a stays 150.
+      // b joins c, or a, and gives its width to the tile beside it: a join narrows nothing.
       expect(sidesOf(tile("b"), "c")).not.toContain("center");
-      // Swapping b into a's place narrows b to 150 px.
-      expect(sidesOf(tile("b"), "a")).toContain("center");
+      expect(sidesOf(tile("b"), "a")).not.toContain("center");
+      // Docking b left of a halves a's 150 px.
+      expect(sidesOf(tile("b"), "a")).toContain("left");
       // Stacking b over c leaves a as it is and widens c.
       expect(sidesOf(tile("b"), "c")).not.toContain("top");
     });

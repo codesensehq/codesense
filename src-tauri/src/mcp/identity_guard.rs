@@ -271,6 +271,9 @@ const CONNECTION_ONLY_IDENTITY_TOOLS: &[(&str, &[&str])] = &[
     ("tile_rename", &["tileId", "name"]),
     ("tile_minimize", &["tileId", "name", "workspace"]),
     ("tile_restore", &["tileId", "name", "workspace"]),
+    // `session` names the agent paused or resumed; the caller is the verified connection.
+    ("presence_pause", &["session"]),
+    ("presence_resume", &["session"]),
     (
         "tile_move",
         &[

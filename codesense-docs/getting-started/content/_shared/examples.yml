@@ -124,7 +124,7 @@
     {
       "id": "agent",
       "title": "Talking to the user",
-      "tools": ["ask_user", "signal_progress", "signal_done", "post_agent_message"],
+      "tools": ["ask_user", "signal_progress", "signal_done", "post_agent_message", "work_group_set"],
       "docs": "arc-e-agents/mcp-only-agents.html",
       "searchTerms": ["talking", "user"],
       "calls": [{"tool": "signal_progress", "arguments": {"sessionId": "your-session-id", "phase": "dev"}}]
@@ -188,7 +188,7 @@
     {
       "id": "apps",
       "title": "App packages",
-      "tools": ["app_list", "app_validate", "app_describe", "app_call", "tile_act", "tile_settings"],
+      "tools": ["app_list", "app_validate", "app_describe", "app_call", "tile_act", "tile_settings", "presence_pause", "presence_resume"],
       "docs": "arc-j-mcp/make-an-app.md",
       "searchTerms": ["app", "apps", "package", "manifest", "view action", "how_to"],
       "calls": [{"tool": "app_list", "arguments": {}}, {"tool": "app_describe", "arguments": {"app": "mail"}}]

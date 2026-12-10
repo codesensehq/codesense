@@ -19,6 +19,7 @@ import { tileKindOf } from "@/shared/tiling/tile-kinds";
 
 import { act, type ActEnv, type ActOp } from "./act";
 import { drawHighlight } from "./frame-entry";
+import { FieldOwners } from "./field-owners";
 import { watchPersonInput } from "./person-input";
 import { RefRegistry } from "./refs";
 import { snapshot } from "./snapshot";
@@ -27,6 +28,17 @@ import { describeTarget } from "./step-events";
 
 /** Each tile's refs, by tile key: a ref of one tile never names another's element. */
 const registries = new Map<string, RefRegistry>();
+/** Each tile's fields the person took from the agents, by tile key. */
+const owned = new Map<string, FieldOwners>();
+
+function ownersOf(key: string): FieldOwners {
+  let owners = owned.get(key);
+  if (!owners) {
+    owners = new FieldOwners();
+    owned.set(key, owners);
+  }
+  return owners;
+}
 
 /** Pacing for host tiles; a spec shortens it. */
 let hostTiming: ActEnv["timing"];
@@ -91,6 +103,8 @@ export async function driveHostTile(
   key: string,
   op: HostDriveOp,
   doc: Document = document,
+  /** Aborts when the person pauses the acting agent: the action stops at its next yield point. */
+  signal?: AbortSignal,
 ): Promise<unknown> {
   watchPersonInput(doc);
   const body = tileBodyOf(key, doc);
@@ -99,7 +113,8 @@ export async function driveHostTile(
     throw new Error("that tile is not on screen in this window; open it, then read it again");
   const root = hostTileRoot(body);
   const refs = refsOf(key);
-  const read = () => snapshot(root, refs, { untrustedByDefault: !hostUi(key) });
+  const owners = ownersOf(key);
+  const read = () => snapshot(root, refs, { untrustedByDefault: !hostUi(key), owners });
   if (op.kind === "snapshot") return read();
   if (op.kind === "act") {
     const { event, ...action } = op;
@@ -108,6 +123,8 @@ export async function driveHostTile(
     const result = await act(root, refs, action, {
       timing: hostTiming,
       highlight: drawHighlight,
+      paused: () => signal?.aborted === true,
+      owners,
       onStep:
         emit === null
           ? undefined
@@ -120,7 +137,7 @@ export async function driveHostTile(
                 ...(progress ? { progress } : {}),
               }),
     });
-    return result.status === "ok" || result.status === "yielded"
+    return result.status === "ok" || result.status === "yielded" || result.status === "paused"
       ? { ...result, elements: read().elements }
       : result;
   }

@@ -47,6 +47,46 @@ fn views<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<Arc<ViewStore>>
 }
 
 /// `app.read(tool, args)`: one of the app's read tools, answered as `mcp.call` answers.
+/// The person pauses one agent from its bubble: its next `tile_act` waits until
+/// [`presence_resume`], and an action in flight stops at its next character or step. True when
+/// that changed anything.
+#[tauri::command]
+pub async fn presence_pause<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    session: String,
+    agent: Option<String>,
+) -> Result<bool, String> {
+    presence_set(&app, &session, agent.as_deref(), true)
+}
+
+/// The person resumes an agent they paused (▶ Continue). True when it was paused.
+#[tauri::command]
+pub async fn presence_resume<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    session: String,
+    agent: Option<String>,
+) -> Result<bool, String> {
+    presence_set(&app, &session, agent.as_deref(), false)
+}
+
+fn presence_set<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    session: &str,
+    agent: Option<&str>,
+    pause: bool,
+) -> Result<bool, String> {
+    let session = str::trim(session);
+    if str::is_empty(session) {
+        return Err("session is required".into());
+    }
+    let paused = app
+        .try_state::<Arc<crate::apps::drive::Paused>>()
+        .ok_or("the pause registry is not running")?;
+    Ok(crate::apps::drive::set_paused(
+        app, &paused, session, agent, pause,
+    ))
+}
+
 #[tauri::command]
 pub async fn app_read<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,

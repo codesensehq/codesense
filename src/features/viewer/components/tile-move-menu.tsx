@@ -3,9 +3,9 @@
  * The move rows of a tile tab's menu and of a tile's ⋯ menu. A tab's are Split Right, Split Down
  * and Move to ▸; a tile's are Move to ▸ for the whole tile, then the Pinned edge row while a pin
  * slot is registered (never on a tab's menu: a tab is not a tile). Move to ▸ lists every other
- * tile by name and a new tile on each side (`moveRowsOf`). A tile's Swap with ▸ lists the other
- * tiles by name (`swapRowsOf`), with the window-manager note directly under it, then Even out
- * sizes, which the workspace's menu also has (`EvenOutItem`), then Close tile. A tab's menu also
+ * tile by name and a new tile on each side (`moveRowsOf`). A tile's Move group ▸ moves it left,
+ * right, up or down with its ⌃⌥⌘+arrow (`moveGroup`), with the window-manager note directly under
+ * it, then Even out sizes, which the workspace's menu also has (`EvenOutItem`), then Close tile. A tab's menu also
  * has Expand, Full width and Full height for its tile. A row the ⌥⇧⌘+arrow keys also do
  * shows that key, drawn after its label and announced with `aria-keyshortcuts`. Each row runs its
  * move through `tile-menu-moves.ts`. A file's tab menu ends its moves with Move to New Window
@@ -32,11 +32,12 @@ import { pinEdgeSlot } from "@/features/viewer/lib/pin-edge-slot";
 import { groupRequestIdOf } from "@/features/viewer/lib/tile-group-names";
 import { requestTabRename } from "@/features/viewer/lib/terminal-tab-keys";
 import {
+  canMoveGroup,
   closeTileIn,
   evenOutTiles,
   groupNameOfTile,
   minimizeTileGroup,
-  swapTiles,
+  moveGroup,
   toggleTileExpand,
   undoTileLayout,
   workspaceLeavesOf,
@@ -51,7 +52,6 @@ import {
   pinKeyOf,
   pinTileToEdge,
   splitTileTab,
-  swapRowsOf,
   windowMoveRowsOf,
   type MoveWhat,
   type WindowMoveRow,
@@ -103,12 +103,12 @@ function useMoveKeys(): Record<TileDirection, string> {
 }
 
 /** The ⌃⌥⌘+arrow keys as bound now, by direction. */
-function useSwapKeys(): Record<TileDirection, string> {
+function useGroupMoveKeys(): Record<TileDirection, string> {
   return {
-    left: useEffectiveShortcut("viewer.swap-tile-left"),
-    right: useEffectiveShortcut("viewer.swap-tile-right"),
-    up: useEffectiveShortcut("viewer.swap-tile-up"),
-    down: useEffectiveShortcut("viewer.swap-tile-down"),
+    left: useEffectiveShortcut("viewer.move-tile-group-left"),
+    right: useEffectiveShortcut("viewer.move-tile-group-right"),
+    up: useEffectiveShortcut("viewer.move-tile-group-up"),
+    down: useEffectiveShortcut("viewer.move-tile-group-down"),
   };
 }
 
@@ -135,46 +135,55 @@ function KeyedItem({
   );
 }
 
-/** Why a ⌃⌥⌘ key may not reach the app, shown directly under Swap with ▸ where the keys fire
+/** Why a ⌃⌥⌘ key may not reach the app, shown directly under Move group ▸ where the keys fire
  *  (macOS). */
-export function swapKeysNote(): string | null {
+export function groupKeysNote(): string | null {
   if (!ctrlCmdChordsFire()) return null;
   const chord = formatModifiersDisplay({ ctrl: true, cmdOrCtrl: true, alt: true, shift: false });
   return `${chord} chords may be taken by window-manager apps (e.g. Rectangle); rebindable in Settings › Shortcuts`;
 }
 
-/** The rows of Swap with ▸ for `cell`: each other tile, with its ⌃⌥⌘+arrow when it is a
- *  neighbour. */
-export function SwapWithRows({ teamKey, cell }: MoveMenuProps) {
-  const keys = useSwapKeys();
+const GROUP_MOVES: ReadonlyArray<{ way: TileDirection; label: string }> = [
+  { way: "left", label: "Left" },
+  { way: "right", label: "Right" },
+  { way: "up", label: "Up" },
+  { way: "down", label: "Down" },
+];
+
+/** The rows of Move group ▸ for `cell`: each way, with its ⌃⌥⌘+arrow, disabled where the group
+ *  can't move. */
+export function MoveGroupRows({ teamKey, cell }: MoveMenuProps) {
+  const keys = useGroupMoveKeys();
   return (
     <>
-      {swapRowsOf(teamKey, cell).map((row) => (
-        <KeyedItem
-          key={row.tileId}
-          keystroke={row.key ? keys[row.key] : ""}
-          onSelect={() => swapTiles(teamKey, cell, row.tileId)}
-        >
-          {row.label}
-        </KeyedItem>
-      ))}
+      {GROUP_MOVES.map(({ way, label }) =>
+        canMoveGroup(teamKey, cell, way) ? (
+          <KeyedItem key={way} keystroke={keys[way]} onSelect={() => moveGroup(teamKey, cell, way)}>
+            {label}
+          </KeyedItem>
+        ) : (
+          <DropdownMenuItem key={way} disabled>
+            {label}
+          </DropdownMenuItem>
+        ),
+      )}
     </>
   );
 }
 
-/** Swap with ▸ for `cell` and the note under it. Disabled with no other tile. */
-function SwapWithSub({ teamKey, cell }: MoveMenuProps) {
+/** Move group ▸ for `cell` and the note under it. Disabled with nowhere to move. */
+function MoveGroupSub({ teamKey, cell }: MoveMenuProps) {
   const id = useId();
-  const alone = swapRowsOf(teamKey, cell).length === 0;
-  const note = swapKeysNote();
+  const stuck = GROUP_MOVES.every(({ way }) => !canMoveGroup(teamKey, cell, way));
+  const note = groupKeysNote();
   return (
     <>
       <DropdownMenuSub>
-        <DropdownMenuSubTrigger disabled={alone} aria-describedby={note ? id : undefined}>
-          Swap with
+        <DropdownMenuSubTrigger disabled={stuck} aria-describedby={note ? id : undefined}>
+          Move group
         </DropdownMenuSubTrigger>
-        <DropdownMenuSubContent data-tile-swap-menu="">
-          <SwapWithRows teamKey={teamKey} cell={cell} />
+        <DropdownMenuSubContent data-tile-group-move-menu="">
+          <MoveGroupRows teamKey={teamKey} cell={cell} />
         </DropdownMenuSubContent>
       </DropdownMenuSub>
       {note && (
@@ -434,7 +443,7 @@ function RenameGroupItem({ teamKey, cell }: MoveMenuProps) {
   );
 }
 
-/** A tile's ⋯ move rows: Rename group…, first, then Move to ▸ for the whole tile, Swap with ▸ and its note, Even out
+/** A tile's ⋯ move rows: Rename group…, first, then Move to ▸ for the whole tile, Move group ▸ and its note, Even out
  *  sizes, Undo layout change, Minimize group, Close tile, then the Pinned edge row, last, while a pin slot is registered and the
  *  tile has one tab. */
 export function TileMoveItems({ teamKey: team, cell }: MoveMenuProps) {
@@ -444,7 +453,7 @@ export function TileMoveItems({ teamKey: team, cell }: MoveMenuProps) {
     <>
       <RenameGroupItem teamKey={teamKey} cell={cell} />
       <MoveToSub teamKey={teamKey} cell={cell} what={{ kind: "tile" }} />
-      <SwapWithSub teamKey={teamKey} cell={cell} />
+      <MoveGroupSub teamKey={teamKey} cell={cell} />
       <EvenOutItem teamKey={teamKey} />
       <UndoLayoutItem teamKey={teamKey} />
       <MinimizeGroupItem teamKey={teamKey} cell={cell} />

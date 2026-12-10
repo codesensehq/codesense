@@ -4,8 +4,8 @@
  * and never the Pinned edge row; a tile's Move to rows show their keys only on a one-tab tile,
  * and its Pinned edge row is drawn only while a pin slot is registered and the tile has one tab,
  * with the slot's text for that tab. A file's tab ends its moves with Move to New Window, which
- * a shell's and an agent's show disabled, with why. A tile's Swap with ▸ has the window-manager
- * note directly under it and its rows swap with any other tile; Even out sizes runs the ⌥⌘= key's
+ * a shell's and an agent's show disabled, with why. A tile's Move group ▸ has the window-manager
+ * note directly under it and moves the group each way it can go; Even out sizes runs the ⌥⌘= key's
  * own handler, and Close tile closes the whole tile. A tab's Expand, Full width and Full height
  * toggle its tile that way, the one shown now reading Restore the layout.
  */
@@ -19,11 +19,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { registerPinEdge, resetPinEdgeForTests } from "@/features/viewer/lib/pin-edge-slot";
-import type { MoveRow, SwapRow } from "@/features/viewer/lib/tile-menu-moves";
+import type { MoveRow } from "@/features/viewer/lib/tile-menu-moves";
 
 const moves = vi.hoisted(() => ({
   rows: [] as MoveRow[],
-  swapRows: [] as SwapRow[],
   pin: vi.fn(),
   move: vi.fn(),
   split: vi.fn(),
@@ -40,7 +39,6 @@ vi.mock("@/shared/windows/move-commands", async (actual) => ({
 vi.mock("@/features/viewer/lib/tile-menu-moves", async (actual) => ({
   ...(await actual<typeof import("@/features/viewer/lib/tile-menu-moves")>()),
   moveRowsOf: () => moves.rows,
-  swapRowsOf: () => moves.swapRows,
   pinKeyOf: (_team: string, cell: string) => moves.pinKey(cell),
   pinTileToEdge: moves.pin,
   moveTileTab: moves.move,
@@ -50,14 +48,17 @@ vi.mock("@/features/viewer/lib/tile-menu-moves", async (actual) => ({
 }));
 
 const keys = vi.hoisted(() => ({
-  swap: vi.fn(),
+  /** The ways the group can move, as `canMoveGroup` reads them. */
+  ways: [] as string[],
+  moveGroup: vi.fn(),
   even: vi.fn(),
   view: vi.fn(),
   close: vi.fn(async () => true),
 }));
 vi.mock("@/features/viewer/lib/tile-key-actions", async (actual) => ({
   ...(await actual<typeof import("@/features/viewer/lib/tile-key-actions")>()),
-  swapTiles: keys.swap,
+  canMoveGroup: (_team: string, _cell: string, way: string) => keys.ways.includes(way),
+  moveGroup: keys.moveGroup,
   evenOutTiles: keys.even,
   toggleTileExpand: keys.view,
   closeTileIn: keys.close,
@@ -72,8 +73,8 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
 import {
   EvenOutItem,
   MoveToRows,
-  swapKeysNote,
-  SwapWithRows,
+  groupKeysNote,
+  MoveGroupRows,
   TabMoveItems,
   TileMoveItems,
 } from "./tile-move-menu";
@@ -101,7 +102,7 @@ function menu(items: ReactNode) {
 
 afterEach(() => {
   resetPinEdgeForTests();
-  moves.swapRows = [];
+  keys.ways = [];
   moves.pinKey = (cell) => cell;
   moves.windowRows = [];
   vi.clearAllMocks();
@@ -218,26 +219,20 @@ describe("the Move to rows", () => {
   });
 });
 
-describe("the tile menu's Swap with and Even out sizes", () => {
-  const swapRow = (tileId: string, key: SwapRow["key"]): SwapRow => ({
-    label: `${tileId}'s tile`,
-    tileId,
-    key,
-  });
-
+describe("the tile menu's Move group and Even out sizes", () => {
   afterEach(restorePlatform);
 
-  it("lists Swap with, the note directly under it, then Even out sizes with ⌥⌘= and Undo layout change", () => {
+  it("lists Move group, the note directly under it, then Even out sizes with ⌥⌘= and Undo layout change", () => {
     setPlatform("MacIntel");
-    moves.swapRows = [swapRow("notes.md", "left")];
+    keys.ways = ["left"];
     menu(<TileMoveItems teamKey={TEAM} cell={PLAN} />);
-    const swap = screen.getByRole("menuitem", { name: "Swap with" });
+    const move = screen.getByRole("menuitem", { name: "Move group" });
     const text =
       "⌃⌘⌥ chords may be taken by window-manager apps (e.g. Rectangle); rebindable in Settings › Shortcuts";
-    expect(swapKeysNote()).toBe(text);
+    expect(groupKeysNote()).toBe(text);
     const note = screen.getByText(text);
-    expect(swap.nextElementSibling).toBe(note);
-    expect(swap.getAttribute("aria-describedby")).toBe(note.id);
+    expect(move.nextElementSibling).toBe(note);
+    expect(move.getAttribute("aria-describedby")).toBe(note.id);
     const even = screen.getByRole("menuitem", { name: "Even out sizes" });
     expect(note.nextElementSibling).toBe(even);
     expect(even.textContent).toMatch(/⌘⌥=$/);
@@ -251,33 +246,36 @@ describe("the tile menu's Swap with and Even out sizes", () => {
     const close = screen.getByRole("menuitem", { name: "Close tile" });
     expect(minimize.nextElementSibling).toBe(close);
     expect(close.textContent).toMatch(/⌘⇧⌥W$/);
+    expect(screen.queryByRole("menuitem", { name: /Swap/ })).toBeNull();
   });
 
   it("has no note off macOS, where the ⌃⌘ chords never fire", () => {
     setPlatform("Win32");
-    moves.swapRows = [swapRow("notes.md", "left")];
+    keys.ways = ["left"];
     menu(<TileMoveItems teamKey={TEAM} cell={PLAN} />);
-    expect(swapKeysNote()).toBeNull();
+    expect(groupKeysNote()).toBeNull();
     expect(screen.queryByText(/window-manager/)).toBeNull();
-    const swap = screen.getByRole("menuitem", { name: "Swap with" });
-    expect(swap.getAttribute("aria-describedby")).toBeNull();
+    const move = screen.getByRole("menuitem", { name: "Move group" });
+    expect(move.getAttribute("aria-describedby")).toBeNull();
   });
 
-  it("disables Swap with on a tile that is alone", () => {
+  it("disables Move group on a group with nowhere to go", () => {
     menu(<TileMoveItems teamKey={TEAM} cell={PLAN} />);
-    const swap = screen.getByRole("menuitem", { name: "Swap with" });
-    expect(swap.getAttribute("aria-disabled")).toBe("true");
+    const move = screen.getByRole("menuitem", { name: "Move group" });
+    expect(move.getAttribute("aria-disabled")).toBe("true");
   });
 
-  it("draws ⌃⌥⌘+arrow on a neighbour's row, and swaps with a tile that is no neighbour", () => {
-    moves.swapRows = [swapRow("notes.md", "left"), swapRow("board.html", null)];
-    menu(<SwapWithRows teamKey={TEAM} cell={PLAN} />);
-    const near = screen.getByRole("menuitem", { name: "notes.md's tile" });
-    expect(near.getAttribute("aria-keyshortcuts")).toMatch(/Control\+.*Alt\+.*ArrowLeft/);
-    const far = screen.getByRole("menuitem", { name: "board.html's tile" });
-    expect(far.getAttribute("aria-keyshortcuts")).toBeNull();
-    fireEvent.click(far);
-    expect(keys.swap).toHaveBeenCalledWith(TEAM, PLAN, "board.html");
+  it("draws each way with its ⌃⌥⌘+arrow, disables a way it can't go, and moves the group", () => {
+    keys.ways = ["left", "down"];
+    menu(<MoveGroupRows teamKey={TEAM} cell={PLAN} />);
+    const left = screen.getByRole("menuitem", { name: "Left" });
+    expect(left.getAttribute("aria-keyshortcuts")).toMatch(/Control\+.*Alt\+.*ArrowLeft/);
+    expect(screen.getByRole("menuitem", { name: "Right" }).getAttribute("aria-disabled")).toBe(
+      "true",
+    );
+    expect(screen.getByRole("menuitem", { name: "Up" }).getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Down" }));
+    expect(keys.moveGroup).toHaveBeenCalledWith(TEAM, PLAN, "down");
   });
 
   it("Even out sizes runs the key's handler", () => {

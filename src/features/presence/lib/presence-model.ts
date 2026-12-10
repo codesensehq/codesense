@@ -8,13 +8,21 @@
  * and a short log of its steps, which the strip and Recap replay. An event with no `by` is the
  * person's own (a tile calling its verb) and is never presence.
  */
-import { isNeedsYouStatus, type AgentStatus } from "@/shared/lib/agent-status-config";
+import type { AgentStatus } from "@/shared/lib/agent-status-config";
 
-/** The states presence draws, one mark each: working, thinking, needs you, done, paused, stuck. */
-export type PresenceState = "working" | "thinking" | "needs" | "done" | "paused" | "stuck" | "idle";
+/** The states presence draws, one mark each: working, thinking, waiting for you, done, paused,
+ *  stuck. */
+export type PresenceState =
+  | "working"
+  | "thinking"
+  | "waiting"
+  | "done"
+  | "paused"
+  | "stuck"
+  | "idle";
 
 /** Who acted, as the event names it. */
-export interface ActionActor {
+interface ActionActor {
   agent: string;
   session: string;
 }
@@ -42,7 +50,7 @@ export interface ActionEvent {
 }
 
 /** One step in an agent's log. A started step takes its outcome when its `finished` arrives. */
-export interface PresenceStep {
+interface PresenceStep {
   kind: ActionEvent["kind"];
   tile: string | null;
   app: string | null;
@@ -140,11 +148,12 @@ export function applyActionEvent(
   };
 }
 
-/** The presence state for a session's status, as the agents list reports it. A failed, crashed,
- *  errored, dropped or stalled session is stuck (its own mark), though the needs-you count still
- *  holds the ones it lists; a session paused at a prompt waits on the person. `paused` here is
- *  presence's own: an agent paused while the person talks to it. */
-export function presenceStateOf(status: AgentStatus | undefined): PresenceState {
+/** The presence state for a session's status, as the agents list reports it. `waiting` is whether
+ *  the session is in the needs-you set (the host derives it once; presence only reads it). A
+ *  failed, crashed, errored, dropped or stalled session is stuck (its own mark), though the
+ *  needs-you count still holds it. `paused` is presence's own: an agent paused while the person
+ *  talks to it. */
+export function presenceStateOf(status: AgentStatus | undefined, waiting: boolean): PresenceState {
   switch (status) {
     case "failed":
     case "crashed":
@@ -152,6 +161,11 @@ export function presenceStateOf(status: AgentStatus | undefined): PresenceState 
     case "dropped":
     case "stalled":
       return "stuck";
+    default:
+      break;
+  }
+  if (waiting) return "waiting";
+  switch (status) {
     case "running":
     case "tool-running":
       return "working";
@@ -160,10 +174,8 @@ export function presenceStateOf(status: AgentStatus | undefined): PresenceState 
     case "completed":
     case "done":
       return "done";
-    case undefined:
-      return "idle";
     default:
-      return isNeedsYouStatus(status) ? "needs" : "idle";
+      return "idle";
   }
 }
 
