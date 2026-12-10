@@ -224,6 +224,12 @@ test("an owner decision covers one package and the exact licence it was made for
     1,
   );
   assert.deepEqual(needsDecision([{ ...p, licence: "MIT" }], ALLOWED), []);
+  const both = { "npm:x": { licence: ["CC-BY-4.0", "CC-BY-3.0"] } };
+  assert.deepEqual(
+    needsDecision([p, { ...p, version: "2", licence: "CC-BY-3.0" }], ALLOWED, both),
+    [],
+  );
+  assert.equal(needsDecision([{ ...p, licence: "GPL-3.0" }], ALLOWED, both).length, 1);
   const v = { ecosystem: "vendored", name: "Geist", version: "5", licence: "OFL-1.1" };
   assert.deepEqual(needsDecision([v], ALLOWED, { "npm:Geist": { licence: "OFL-1.1" } }), [v]);
   assert.deepEqual(needsDecision([v], ALLOWED, { "vendored:Geist": { licence: "OFL-1.1" } }), []);
