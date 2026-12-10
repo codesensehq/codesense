@@ -4,8 +4,9 @@ Your Gmail inbox in a tile, important mail first, that any agent can read and dr
 app package written to the app spec: a manifest, one tile and fake fixtures. CodeSense has no
 Gmail code; the engine runs this folder like any other app.
 
-**Read only.** Nothing in this app changes your mail. Archive, labels and replies arrive as verbs
-in later versions.
+**Draft first.** The app changes Gmail only through two verbs. `gmail.draft` creates or updates
+a real Gmail draft, and `gmail.send` sends an existing draft as it stands, by its id alone. So
+nothing is ever sent that was not first a draft you could see. Archive and labels come later.
 
 ## What it shows
 
@@ -41,6 +42,11 @@ use. Unread, starred and important come from Gmail searches (`is:unread`, `is:st
 `~/.codesense/users/<user>/cache.noindex/gmail/` until you delete them; they are copies.
 
 ## What agents can do
+
+- **Write mail, in the open:** an agent creates the draft with `app_call gmail.draft`, shows it
+  in the tile with `tile_act gmail.showDraft`, asks you in chat, and only then sends it with
+  `app_call gmail.send {draftId}`. If you already told it to send, it does not ask again. You can
+  also reply, edit and send from the tile yourself; Send saves your edits to the draft first.
 
 - **See:** `tile_read` on the tile returns the rows on screen, the selected thread and message,
   and the search and filter.

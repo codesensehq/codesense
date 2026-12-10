@@ -18,9 +18,18 @@ type Rule = { when?: Record<string, unknown>; results: unknown[] };
 type AppReads = Record<string, Rule[]>;
 /** The package's fixtures as the harness's appReads: one file per tool. */
 const FIXTURES: AppReads = Object.fromEntries(
-  readdirSync(join(PACKAGE, "fixtures")).map((file) => [
+  readdirSync(join(PACKAGE, "fixtures"))
+    .filter((file) => file.endsWith(".json"))
+    .map((file) => [
+      file.replace(/\.json$/, ""),
+      JSON.parse(readFileSync(join(PACKAGE, "fixtures", file), "utf8")),
+    ]),
+);
+/** The package's verb answers as the harness's appCalls: one file per verb. */
+const CALLS: AppReads = Object.fromEntries(
+  readdirSync(join(PACKAGE, "fixtures", "verbs")).map((file) => [
     file.replace(/\.json$/, ""),
-    JSON.parse(readFileSync(join(PACKAGE, "fixtures", file), "utf8")),
+    JSON.parse(readFileSync(join(PACKAGE, "fixtures", "verbs", file), "utf8")),
   ]),
 );
 /** Every read answers with the engine's typed error `error`. */
@@ -56,6 +65,7 @@ const mount = (
 ) =>
   mountPane(PANE, {
     theme: { scheme: "light" },
+    appCalls: CALLS,
     width: 1100,
     height: 720,
     appReads,
@@ -314,7 +324,11 @@ test("the package: read-only tile, text only, actions and how_to an agent can le
   }
   const [tile] = MANIFEST.tiles;
   expect(tile.file).toBe("tiles/inbox.html");
-  expect(Object.keys(tile.actions).sort()).toEqual(["gmail.filter", "gmail.open"]);
+  expect(Object.keys(tile.actions).sort()).toEqual([
+    "gmail.filter",
+    "gmail.open",
+    "gmail.showDraft",
+  ]);
   for (const action of Object.values(tile.actions) as { description: string }[])
     expect(action.description).toBeTruthy();
   expect(MANIFEST.how_to).toContain("cache.noindex/gmail/gmail-messages/");
@@ -324,4 +338,125 @@ test("the package: read-only tile, text only, actions and how_to an agent can le
   const fixtures = JSON.stringify(FIXTURES);
   for (const address of fixtures.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/g) ?? [])
     expect(address).toMatch(/@([a-z]+\.)*example\.com$/);
+});
+
+// ---- Draft first, then send ----
+/** The verb calls the tile made, in order, with their args. */
+const verbCalls = async (pane: MountedPane) =>
+  (await calls(pane))
+    .filter((c) => c[0] === "app_call")
+    .map((c) => ({ verb: c[1].verb, args: c[1].args }));
+const compose = (pane: MountedPane) => pane.frame.locator("#compose");
+
+test("a reply is saved as a real draft, and Send sends that draft id and nothing else", async ({
+  mountPane,
+}) => {
+  const pane = await mount(mountPane);
+  const { frame } = pane;
+  await frame.locator("#list li[data-id=t01]").click();
+  await frame.getByRole("button", { name: "Reply" }).click();
+  await expect(compose(pane)).toBeVisible();
+  await expect(frame.locator("#cTo")).toHaveValue("Ada Example <ada@example.com>");
+  await expect(frame.locator("#cSubject")).toHaveValue(/^Re: /);
+  await frame.locator("#cBody").fill("Thanks, signed copy attached tomorrow.");
+  await frame.getByRole("button", { name: "Save draft" }).click();
+  await expect(frame.locator("#cStatus")).toHaveAttribute("data-state", "saved");
+  expect((await verbCalls(pane))[0]).toEqual({
+    verb: "gmail.draft",
+    args: {
+      action: "create",
+      to: "Ada Example <ada@example.com>",
+      subject: await frame.locator("#cSubject").inputValue(),
+      body: "Thanks, signed copy attached tomorrow.",
+      thread_id: "t01",
+    },
+  });
+
+  // The person edits the saved draft, then sends: the edit is saved first, then the draft is sent.
+  await frame.locator("#cBody").fill("Thanks, signed copy attached tonight.");
+  await frame.getByRole("button", { name: "Send" }).click();
+  await expect(frame.locator("#cStatus")).toHaveAttribute("data-state", "sent");
+  const [, update, send] = await verbCalls(pane);
+  expect(update.verb).toBe("gmail.draft");
+  expect(update.args).toMatchObject({
+    action: "update",
+    draft_id: "r-101",
+    body: "Thanks, signed copy attached tonight.",
+  });
+  expect(send).toEqual({ verb: "gmail.send", args: { draftId: "r-101" } });
+  await expect(frame.locator("#cBody")).toBeDisabled();
+  const view = await lastView(pane, "gmail-threads");
+  expect(view.state.compose).toMatchObject({
+    draftId: "r-101",
+    status: "sent",
+    body: "Thanks, signed copy attached tonight.",
+  });
+});
+
+test("an agent's draft shows in the tile, each version as it arrives, before it is marked sent", async ({
+  mountPane,
+}) => {
+  const pane = await mount(mountPane);
+  const { frame } = pane;
+  await expect(frame.locator("#list li[role=option]")).toHaveCount(15);
+  const draft = {
+    draftId: "r-201",
+    threadId: "t05",
+    to: "Alan Fixture <alan@example.com>",
+    subject: "Re: Quick question about the export",
+  };
+  expect(await pane.act("gmail.showDraft", { ...draft, body: "Yes." })).toEqual({ ok: true });
+  await expect(frame.locator("#cBody")).toHaveValue("Yes.");
+  await expect(frame.locator("#cStatus")).toHaveAttribute("data-state", "agent");
+  expect((await lastView(pane, "gmail-threads")).state.compose).toMatchObject({
+    draftId: "r-201",
+    body: "Yes.",
+    by: "agent",
+  });
+
+  expect(
+    await pane.act("gmail.showDraft", { ...draft, body: "Yes, the export runs at noon." }),
+  ).toEqual({ ok: true });
+  await expect(frame.locator("#cBody")).toHaveValue("Yes, the export runs at noon.");
+  expect((await lastView(pane, "gmail-threads")).state.compose.body).toBe(
+    "Yes, the export runs at noon.",
+  );
+
+  // Only the draft on screen can be marked sent; the tile itself sent nothing.
+  const other = await pane.act("gmail.showDraft", { draftId: "r-999", sent: true });
+  expect(other.ok).toBe(false);
+  expect(await pane.act("gmail.showDraft", { draftId: "r-201", sent: true })).toEqual({ ok: true });
+  await expect(frame.locator("#cStatus")).toHaveAttribute("data-state", "sent");
+  expect(await verbCalls(pane)).toEqual([]);
+});
+
+test("a send Gmail refuses keeps the draft and says so", async ({ mountPane }) => {
+  const pane = await mount(mountPane, FIXTURES, {
+    appCalls: {
+      ...CALLS,
+      "gmail.send": [{ results: [{ status: "error", error: "upstream", message: "x" }] }],
+    },
+  } as PaneFixtures);
+  const { frame } = pane;
+  await frame.locator("#list li[data-id=t01]").click();
+  await frame.getByRole("button", { name: "Reply" }).click();
+  await frame.locator("#cBody").fill("Draft body.");
+  await frame.getByRole("button", { name: "Send" }).click();
+  await expect(frame.locator("#cStatus")).toHaveAttribute("data-state", "failed");
+  await expect(frame.locator("#cBody")).toBeEnabled();
+  await expect(frame.locator("#cBody")).toHaveValue("Draft body.");
+});
+
+test("the manifest: gmail.send maps only the draft id, with no confirm or hold", async () => {
+  const send = MANIFEST.verbs["gmail.send"];
+  expect(send.tool).toBe("send_gmail_message");
+  expect(send.args).toEqual({ draftId: "text" });
+  expect(send.map).toEqual({ draft_id: "$args.draftId" });
+  expect(send.confirm).toBeUndefined();
+  expect(send.hold).toBeUndefined();
+  expect(MANIFEST.verbs["gmail.draft"].tool).toBe("draft_gmail_message");
+  expect(Object.keys(MANIFEST.tiles[0].actions)).toContain("gmail.showDraft");
+  expect(MANIFEST.how_to).toContain(
+    "Draft first, show it, ask the user in chat before gmail.send unless they already told you to send.",
+  );
 });

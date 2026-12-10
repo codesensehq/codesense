@@ -1,0 +1,30 @@
+[
+  {
+    "when": {
+      "draftId": "r-101"
+    },
+    "results": [
+      {
+        "status": "ok",
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "Draft r-101 sent! Message ID: m90"
+            }
+          ],
+          "isError": false
+        }
+      }
+    ]
+  },
+  {
+    "results": [
+      {
+        "status": "error",
+        "error": "upstream",
+        "message": "No such draft."
+      }
+    ]
+  }
+]
