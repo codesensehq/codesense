@@ -3915,7 +3915,7 @@ impl CodesenseHandler {
                             ));
                         }
                         let mut result = published.unwrap_or_else(|| {
-                            let app = crate::apps::view::app_tile(&frame).ok();
+                            let app = Result::ok(crate::apps::view::app_tile(&frame));
                             serde_json::json!({
                                 "tile": frame.frame_id,
                                 "app": app.as_ref().map(|t| t.app.clone()),
@@ -3960,7 +3960,7 @@ impl CodesenseHandler {
                             may_read(&f.grant.principal, std::path::Path::new(&f.document_path))
                         })
                         .map(|f| {
-                            let app = crate::apps::view::app_tile(&f).ok();
+                            let app = Result::ok(crate::apps::view::app_tile(&f));
                             serde_json::json!({
                                 "tile": f.frame_id,
                                 "app": app.as_ref().map(|t| t.app.clone()),
@@ -9624,7 +9624,7 @@ impl CodesenseHandler {
         let why = crate::apps::actions::why_line(params.why.as_deref());
         let (tile_id, app, file) = match &target {
             Target::Frame(frame) => {
-                let app_tile = crate::apps::view::app_tile(frame).ok();
+                let app_tile = Result::ok(crate::apps::view::app_tile(frame));
                 let app = app_tile.as_ref().map(|t| t.app.clone());
                 let file = app_tile.map(|t| t.tile).unwrap_or_else(|| page_file(frame));
                 (frame.frame_id.clone(), app, file)
@@ -9706,7 +9706,7 @@ impl CodesenseHandler {
                 .to_string()),
             Err(message) => Err(message.clone()),
         };
-        let shown = answer.as_ref().ok().map(|a| a["target"].clone());
+        let shown = Result::ok(answer.as_ref()).map(|a| a["target"].clone());
         crate::apps::actions::emit_action_event(
             &self.app_handle,
             event("finished", shown.as_ref(), Some(&outcome)),
