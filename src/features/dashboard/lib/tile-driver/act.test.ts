@@ -348,12 +348,14 @@ describe("act", () => {
     button.addEventListener("mouseover", over);
     expect((await act(root, refs, { action: "hover", ref: ref("Menu") }, FAST)).status).toBe("ok");
     expect(over).toHaveBeenCalled();
-    button.scrollIntoView = vi.fn();
-    expect((await act(root, refs, { action: "scroll", ref: ref("Menu") }, FAST)).status).toBe("ok");
-    expect(button.scrollIntoView).toHaveBeenCalledWith({ block: "center" });
-    expect((await act(root, refs, { action: "scroll", direction: "down" }, FAST)).status).toBe(
-      "ok",
-    );
+    expect(
+      (await act(root, refs, { action: "scroll", ref: ref("Menu"), mayMoveView: true }, FAST))
+        .status,
+    ).toBe("ok");
+    expect(
+      (await act(root, refs, { action: "scroll", direction: "down", mayMoveView: true }, FAST))
+        .status,
+    ).toBe("ok");
   });
 
   it("outlines the target for the action and removes the outline after", async () => {
@@ -380,5 +382,138 @@ describe("act", () => {
     expect(parseKey("Shift+Tab")).toMatchObject({ key: "Tab", modifiers: { shift: true } });
     expect(parseKey("Control++")).toMatchObject({ key: "+", modifiers: { ctrl: true } });
     expect(parseKey("a").modifiers).toEqual({ shift: false, ctrl: false, alt: false, meta: false });
+  });
+});
+
+describe("the person's view never moves", () => {
+  /** A scrollable box: its overflow, its content height and its box, as jsdom cannot lay out. */
+  function scroller(el: HTMLElement, box: { top: number; height: number }) {
+    el.style.overflowY = "auto";
+    Object.defineProperty(el, "clientHeight", { configurable: true, value: box.height });
+    Object.defineProperty(el, "scrollHeight", { configurable: true, value: box.height * 4 });
+    el.getBoundingClientRect = () =>
+      ({ top: box.top, bottom: box.top + box.height, height: box.height }) as DOMRect;
+    const scrollBy = vi.fn();
+    (el as HTMLElement & { scrollBy: unknown }).scrollBy = scrollBy;
+    return scrollBy;
+  }
+  /** `el` drawn at `top`, `height` tall. */
+  const at = (el: Element, top: number, height = 20) => {
+    el.getBoundingClientRect = () => ({ top, bottom: top + height, height }) as DOMRect;
+  };
+  const quiet = { ...FAST, personActive: () => false };
+
+  /** A host tile: the app's own scroll area around a tile whose list scrolls. */
+  function hostTile() {
+    const app = document.createElement("div");
+    document.body.appendChild(app);
+    const { root, refs, ref } = mount(
+      `<div id="list"><button>First</button><button>Far below</button></div>`,
+    );
+    app.appendChild(root);
+    const list = root.querySelector<HTMLElement>("#list")!;
+    const far = root.querySelectorAll("button")[1];
+    const appScroll = scroller(app, { top: 0, height: 800 });
+    const listScroll = scroller(list, { top: 100, height: 200 });
+    at(far, 900);
+    return { root, refs, ref, far, appScroll, listScroll };
+  }
+
+  it("a click, a hover or typing on an off-view target scrolls nothing", async () => {
+    const { root, refs, ref, far, appScroll, listScroll } = hostTile();
+    far.scrollIntoView = vi.fn();
+    const clicked = vi.fn();
+    far.addEventListener("click", clicked);
+    expect((await act(root, refs, { action: "click", ref: ref("Far below") }, quiet)).status).toBe(
+      "ok",
+    );
+    expect((await act(root, refs, { action: "hover", ref: ref("Far below") }, quiet)).status).toBe(
+      "ok",
+    );
+    // The off-view button still took the click; nothing moved to show it.
+    expect(clicked).toHaveBeenCalledOnce();
+    expect(far.scrollIntoView).not.toHaveBeenCalled();
+    expect(listScroll).not.toHaveBeenCalled();
+    expect(appScroll).not.toHaveBeenCalled();
+  });
+
+  it("following the agent scrolls the target into the tile's own view, never the app's", async () => {
+    const { root, refs, ref, appScroll, listScroll } = hostTile();
+    await act(root, refs, { action: "click", ref: ref("Far below") }, { ...quiet, follow: true });
+    // Just enough to bring it in: its bottom (920) to the list's bottom (300).
+    expect(listScroll).toHaveBeenCalledWith({ top: 620 });
+    expect(appScroll).not.toHaveBeenCalled();
+  });
+
+  it("the agent the person is talking to brings its target into the tile's view, never the app's", async () => {
+    const { root, refs, ref, appScroll, listScroll } = hostTile();
+    await act(root, refs, { action: "click", ref: ref("Far below"), mayMoveView: true }, quiet);
+    expect(listScroll).toHaveBeenCalledWith({ top: 620 });
+    expect(appScroll).not.toHaveBeenCalled();
+  });
+
+  it("any other agent's scroll is refused and moves nothing", async () => {
+    const { root, refs, ref, appScroll, listScroll } = hostTile();
+    expect(await act(root, refs, { action: "scroll", ref: ref("Far below") }, quiet)).toMatchObject(
+      { status: "refused", reason: "not-talking-to", target: { name: "Far below" } },
+    );
+    expect(await act(root, refs, { action: "scroll", direction: "down" }, quiet)).toEqual({
+      status: "refused",
+      reason: "not-talking-to",
+    });
+    expect(listScroll).not.toHaveBeenCalled();
+    expect(appScroll).not.toHaveBeenCalled();
+  });
+
+  it("an explicit scroll moves the tile's own scroller, and never the app around a host tile", async () => {
+    const { root, refs, ref, appScroll, listScroll } = hostTile();
+    expect(
+      (await act(root, refs, { action: "scroll", ref: ref("Far below"), mayMoveView: true }, quiet))
+        .status,
+    ).toBe("ok");
+    // Centred: its middle (910) to the list's middle (200).
+    expect(listScroll).toHaveBeenCalledWith({ top: 710 });
+    expect(
+      (await act(root, refs, { action: "scroll", direction: "down", mayMoveView: true }, quiet))
+        .status,
+    ).toBe("ok");
+    expect(appScroll).not.toHaveBeenCalled();
+  });
+
+  it("a host tile with nothing of its own to scroll scrolls nothing at all", async () => {
+    const app = document.createElement("div");
+    document.body.appendChild(app);
+    const appScroll = scroller(app, { top: 0, height: 800 });
+    const { root, refs, ref } = mount(`<button>Alone</button>`);
+    app.appendChild(root);
+    expect(
+      (await act(root, refs, { action: "scroll", direction: "down", mayMoveView: true }, quiet))
+        .status,
+    ).toBe("ok");
+    expect(
+      (await act(root, refs, { action: "scroll", ref: ref("Alone"), mayMoveView: true }, quiet))
+        .status,
+    ).toBe("ok");
+    expect(appScroll).not.toHaveBeenCalled();
+  });
+
+  it("an agent's scroll waits while the person works in the tile, and moves nothing", async () => {
+    const { root, refs, ref, appScroll, listScroll } = hostTile();
+    const busy = { ...FAST, personActive: (r: Element) => r === root };
+    expect(
+      await act(root, refs, { action: "scroll", ref: ref("Far below"), mayMoveView: true }, busy),
+    ).toMatchObject({
+      status: "yielded",
+      reason: "person-active",
+      target: { name: "Far below" },
+    });
+    expect(
+      await act(root, refs, { action: "scroll", direction: "up", mayMoveView: true }, busy),
+    ).toEqual({
+      status: "yielded",
+      reason: "person-active",
+    });
+    expect(listScroll).not.toHaveBeenCalled();
+    expect(appScroll).not.toHaveBeenCalled();
   });
 });

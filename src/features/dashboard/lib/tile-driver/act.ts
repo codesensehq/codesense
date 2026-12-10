@@ -11,6 +11,13 @@
  *   focus is done only when their focus is already in the tile; otherwise the answer is
  *   `refused` (`needs-focus`).
  *
+ * - Only the agent the person is talking to moves their view (`mayMoveView`, which the engine
+ *   decides), and only inside the tile, never the app around a host tile. Any other agent's
+ *   target is never scrolled into view (an off-view target still takes the events; presence marks
+ *   it at the tile's edge) unless the person follows that agent (`follow`), and its explicit
+ *   `scroll` is refused (`not-talking-to`). A permitted scroll waits (`yielded`,
+ *   `person-active`) while the person has scrolled, typed or clicked in the tile within the last
+ *   2 s (`PERSON_ACTIVE_MS`).
  * - A ref that names nothing live under the root answers `stale`: the agent re-reads, nothing is
  *   guessed.
  * - A control marked `data-cs-confirm` is not touched unless the engine's confirm policy cleared
@@ -23,6 +30,7 @@
  *
  * Works on any root element: a frame's body, or a host tile's own root.
  */
+import { personActiveIn, watchPersonInput } from "./person-input";
 import type { RefRegistry } from "./refs";
 import { CONFIRM_ATTR, cap, isHidden, roleOf } from "./snapshot";
 import { computeAccessibleName } from "dom-accessibility-api";
@@ -50,6 +58,8 @@ export type ActOp = {
   pace?: "human" | "instant";
   /** Set by the engine once its confirm policy allowed this action on a `data-cs-confirm` control. */
   confirmAllowed?: boolean;
+  /** Set by the engine for the agent the person is talking to: it may move their view. */
+  mayMoveView?: boolean;
 };
 
 type ActTarget = {
@@ -66,7 +76,9 @@ type ActResult =
   | { status: "invalid"; message: string; target?: ActTarget }
   | { status: "confirm"; target: ActTarget }
   | { status: "refused"; reason: "needs-focus"; target?: ActTarget }
-  | { status: "yielded"; reason: "person-editing"; target: ActTarget; typed: number };
+  | { status: "refused"; reason: "not-talking-to"; target?: ActTarget }
+  | { status: "yielded"; reason: "person-editing"; target: ActTarget; typed: number }
+  | { status: "yielded"; reason: "person-active"; target?: ActTarget };
 
 export type Timing = {
   /** How long the target is outlined before the action. */
@@ -95,6 +107,10 @@ export type ActEnv = {
   highlight?: (element: Element) => () => void;
   /** Hears each step: outlining the target, acting on it, typing progress, a yield, done. */
   onStep?: StepReport;
+  /** The person follows this agent: its target scrolls into view, within the tile. */
+  follow?: boolean;
+  /** Whether the person is at work under `root` now; the person-input watcher by default. */
+  personActive?: (root: Element) => boolean;
 };
 
 const STALE = { status: "stale", message: "stale: re-read" } as const;
@@ -352,12 +368,44 @@ function chunks(text: string, timing: Timing): { steps: string[]; delay: number 
   return { steps, delay: Math.min(timing.charMs * 3, timing.longTextMs / steps.length) };
 }
 
-function scrollContainer(element: Element | null, doc: Document): Element {
-  for (let e = element; e; e = e.parentElement) {
+/**
+ * The tile's own scroll container for `from`: its nearest scrollable ancestor (itself included)
+ * under `root`, else the frame's document when `root` is that document's body. Null when only
+ * something outside the tile could scroll: a host tile never scrolls the app around it.
+ */
+function tileScroller(from: Element | null, root: Element): Element | null {
+  const doc = root.ownerDocument;
+  for (
+    let e: Element | null = from ?? root;
+    e && (e === root || root.contains(e));
+    e = e.parentElement
+  ) {
     const style = doc.defaultView!.getComputedStyle(e);
     if (/(auto|scroll)/.test(style.overflowY) && e.scrollHeight > e.clientHeight) return e;
   }
-  return doc.scrollingElement ?? doc.documentElement;
+  return root === doc.body ? (doc.scrollingElement ?? doc.documentElement) : null;
+}
+
+/** Scrolls `element` into its tile scroller's view (`center`, or just enough for `nearest`),
+ *  moving nothing outside the tile. */
+function scrollWithin(element: Element, root: Element, block: "center" | "nearest") {
+  const scroller = tileScroller(element.parentElement, root);
+  if (!scroller) return;
+  const doc = root.ownerDocument;
+  const page = scroller === doc.scrollingElement || scroller === doc.documentElement;
+  const view = page
+    ? { top: 0, bottom: doc.defaultView!.innerHeight }
+    : scroller.getBoundingClientRect();
+  const at = element.getBoundingClientRect();
+  const by =
+    block === "center"
+      ? at.top + at.height / 2 - (view.top + view.bottom) / 2
+      : at.top < view.top
+        ? at.top - view.top
+        : at.bottom > view.bottom
+          ? at.bottom - view.bottom
+          : 0;
+  if (Math.round(by) !== 0) scroller.scrollBy?.({ top: Math.round(by) });
 }
 
 /** Runs one action under `root`. Never throws for a page's misbehaviour. */
@@ -369,6 +417,7 @@ export async function act(
 ): Promise<ActResult> {
   const doc = root.ownerDocument;
   const win = doc.defaultView as Window & typeof globalThis;
+  watchPersonInput(doc);
   const timing: Timing = { ...HUMAN_TIMING, ...env.timing };
   const sleep = env.sleep ?? realSleep;
   if (!ACTIONS.includes(op.action))
@@ -391,10 +440,17 @@ export async function act(
   );
   if (acts && confirmControl && !op.confirmAllowed)
     return { status: "confirm", target: target ?? targetOf(keyTarget, ref) };
+  if (op.action === "scroll") {
+    // Only the agent the person is talking to scrolls their view, and their hand wins even then.
+    if (!op.mayMoveView)
+      return { status: "refused", reason: "not-talking-to", ...(target ? { target } : {}) };
+    if ((env.personActive ?? personActiveIn)(root))
+      return { status: "yielded", reason: "person-active", ...(target ? { target } : {}) };
+  }
 
   const outlined = element ?? (op.action === "press" ? keyTarget : null);
-  if (outlined && outlined !== root && op.action !== "scroll" && "scrollIntoView" in outlined)
-    (outlined as HTMLElement).scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  if ((op.mayMoveView || env.follow) && outlined && outlined !== root && op.action !== "scroll")
+    scrollWithin(outlined, root, "nearest");
   const unhighlight = outlined && outlined !== root ? env.highlight?.(outlined) : undefined;
   const at = outlined && outlined !== root ? outlined : null;
   const step: StepReport = (name, on, progress) => env.onStep?.(name, on, progress);
@@ -413,11 +469,11 @@ export async function act(
         break;
       case "scroll": {
         if (element && !op.direction) {
-          (element as HTMLElement).scrollIntoView?.({ block: "center" });
+          scrollWithin(element, root, "center");
         } else {
-          const container = scrollContainer(element, doc);
-          const by = Math.round((container.clientHeight || win.innerHeight || 600) * 0.8);
-          container.scrollBy?.({ top: op.direction === "up" ? -by : by });
+          const container = tileScroller(element, root);
+          const by = Math.round((container?.clientHeight || win.innerHeight || 600) * 0.8);
+          container?.scrollBy?.({ top: op.direction === "up" ? -by : by });
         }
         break;
       }

@@ -9687,6 +9687,13 @@ impl CodesenseHandler {
             crate::apps::drive::Driving::begin(&driving, frame_id, driver.clone());
         }
         let timeout = std::time::Duration::from_millis(crate::apps::drive::DRIVE_TIMEOUT_MS);
+        // Only the agent the person is talking to may move their view; the host decides it.
+        let signals = self.chat_signals(&session, handle.as_deref()).await;
+        serde_json::Map::insert(
+            &mut op,
+            "mayMoveView".into(),
+            serde_json::json!(crate::apps::drive::may_move_view(signals.chat_agent())),
+        );
         let mut answer = self.target_op(&target, op.clone(), timeout).await;
         // A confirm control (approve, send, allow, the person's composer, a sensitive setting):
         // the policy decides, and every attempt is audited. Only an allowed one goes back to the
@@ -9696,7 +9703,6 @@ impl CodesenseHandler {
             _ => None,
         };
         if let Some(control) = confirm {
-            let signals = self.chat_signals(&session, handle.as_deref()).await;
             let ctx = crate::apps::drive::ConfirmCtx {
                 session: &session,
                 agent: &driver.agent,

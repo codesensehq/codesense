@@ -14,6 +14,7 @@
  * rect in this frame's own viewport; the host places it in the tile.
  */
 import { act, type ActOp, type Timing } from "./act";
+import { watchPersonInput } from "./person-input";
 import { RefRegistry } from "./refs";
 import { OVERLAY_ATTR, snapshot } from "./snapshot";
 import { describeTarget, viewportRect, type DriveStep } from "./step-events";
@@ -57,6 +58,8 @@ export function installDriver(win: Window & typeof globalThis) {
   const w = win as DriverWindow;
   if (w.__codesenseDriver) return;
   w.__codesenseDriver = true;
+  // The person's input from the start, so an agent's first scroll already knows their hand.
+  watchPersonInput(w.document);
   const refs = new RefRegistry();
   const root = () => w.document.body ?? w.document.documentElement;
   const read = () => snapshot(root(), refs, { untrustedByDefault: true });

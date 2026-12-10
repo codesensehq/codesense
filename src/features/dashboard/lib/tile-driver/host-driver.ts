@@ -19,6 +19,7 @@ import { tileKindOf } from "@/shared/tiling/tile-kinds";
 
 import { act, type ActEnv, type ActOp } from "./act";
 import { drawHighlight } from "./frame-entry";
+import { watchPersonInput } from "./person-input";
 import { RefRegistry } from "./refs";
 import { snapshot } from "./snapshot";
 import { placeHostRect, stepEmitter } from "./step-emitter";
@@ -91,6 +92,7 @@ export async function driveHostTile(
   op: HostDriveOp,
   doc: Document = document,
 ): Promise<unknown> {
+  watchPersonInput(doc);
   const body = tileBodyOf(key, doc);
   if (op.kind === "describe") return describe(body);
   if (!body || body.dataset.tileShown !== "true")

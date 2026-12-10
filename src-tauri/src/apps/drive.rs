@@ -244,6 +244,19 @@ pub(crate) enum ConfirmPolicy {
 /// The one switch for the confirm policy.
 pub(crate) const CONFIRM_POLICY: ConfirmPolicy = ConfirmPolicy::ChatAgentOnly;
 
+/// Who may move the person's view (scroll a target into view, scroll a tile): today the agent the
+/// person is talking to, as for confirm controls. Every other agent works in the background.
+pub(crate) const VIEW_POLICY: ConfirmPolicy = ConfirmPolicy::ChatAgentOnly;
+
+/// Whether an agent may move the person's view, under [`VIEW_POLICY`]; `chat_agent` is the host's
+/// own answer to "is the person talking to this agent", never the agent's.
+pub(crate) fn may_move_view(chat_agent: bool) -> bool {
+    match VIEW_POLICY {
+        ConfirmPolicy::Anyone => true,
+        ConfirmPolicy::ChatAgentOnly => chat_agent,
+    }
+}
+
 /// What the host itself knows about whether the person is chatting with an agent session.
 /// Every signal comes from the host's own state, never from the agent's arguments.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -384,10 +397,12 @@ pub(crate) fn generic_event(
 
 /// What `tile_act` answers for a generic action, from the frame's answer (or the engine's
 /// refusal): `{status:"ok", data:{ok, tile, action, target, typed?, elements}}` once done;
-/// `{status:"yielded", reason:"person-editing", …}` when the person took over the field;
+/// `{status:"yielded", reason:"person-editing", …}` when the person took over the field, or
+/// `reason:"person-active"` when a scroll waited for the person's hand in the tile;
 /// `{status:"stale", message:"stale: re-read"}` for a ref that names nothing now;
-/// `{status:"refused", reason, message, target}` when the confirm policy refused, or with
-/// `needs-focus` when the control takes text only with the person's focus;
+/// `{status:"refused", reason, message, target}` when the confirm policy refused, with
+/// `needs-focus` when the control takes text only with the person's focus, or with
+/// `not-talking-to` when an agent the person is not talking to asked to scroll;
 /// `{status:"validation", data:{message}}` otherwise.
 pub(crate) fn generic_reply(tile: &str, action: &str, answer: Result<Value, String>) -> Value {
     let validation =
@@ -408,6 +423,16 @@ pub(crate) fn generic_reply(tile: &str, action: &str, answer: Result<Value, Stri
             done["ok"] = json!(true);
             json!({"status": "ok", "data": done})
         }
+        Some("yielded") if answer["reason"] == "person-active" => {
+            done["status"] = json!("yielded");
+            done["reason"] = json!("person-active");
+            done["message"] = json!(
+                "the person is scrolling, typing or clicking in this tile, so it was not \
+                 scrolled; their view stays theirs. Try again once they stop, or work without \
+                 scrolling"
+            );
+            done
+        }
         Some("yielded") => {
             done["status"] = json!("yielded");
             done["reason"] = json!("person-editing");
@@ -418,6 +443,14 @@ pub(crate) fn generic_reply(tile: &str, action: &str, answer: Result<Value, Stri
             done
         }
         Some("stale") => json!({"status": "stale", "message": "stale: re-read"}),
+        Some("refused") if answer["reason"] == "not-talking-to" => json!({
+            "status": "refused",
+            "reason": "not-talking-to",
+            "message": "only the agent the person is talking to may scroll their view; you work \
+                        in the background. Read the whole tile instead (tile_read lists every \
+                        element, in view or not), or act on the element by its ref",
+            "target": field("target"),
+        }),
         Some("refused") if answer["reason"] == "needs-focus" => json!({
             "status": "refused",
             "reason": "needs-focus",

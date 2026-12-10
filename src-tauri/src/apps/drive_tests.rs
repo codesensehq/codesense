@@ -319,6 +319,31 @@ fn a_generic_reply_routes_each_outcome_to_its_shape() {
     assert_eq!(yielded["status"], "yielded");
     assert_eq!(yielded["reason"], "person-editing");
     assert_eq!(yielded["typed"], 3);
+    // A scroll from an agent the person is not talking to is refused as such, not as a confirm.
+    let background = generic_reply(
+        "frame-1",
+        "scroll",
+        Ok(json!({"status": "refused", "reason": "not-talking-to", "target": target})),
+    );
+    assert_eq!(background["status"], "refused");
+    assert_eq!(background["reason"], "not-talking-to");
+    assert!(Option::is_some_and(
+        serde_json::Value::as_str(&background["message"]),
+        |m| str::contains(m, "background")
+    ));
+    // A scroll that waited for the person's hand in the tile says so, and scrolled nothing.
+    let waited = generic_reply(
+        "frame-1",
+        "scroll",
+        Ok(json!({"status": "yielded", "reason": "person-active", "target": target})),
+    );
+    assert_eq!(waited["status"], "yielded");
+    assert_eq!(waited["reason"], "person-active");
+    assert_eq!(waited["action"], "scroll");
+    assert!(Option::is_some_and(
+        serde_json::Value::as_str(&waited["message"]),
+        |m| str::contains(m, "not scrolled")
+    ));
     assert_eq!(
         generic_reply(
             "frame-1",
@@ -483,4 +508,11 @@ fn a_tile_key_names_a_host_tile_or_an_app_tiles_frame_and_a_frame_id_does_not() 
     let found = frame_of_key(store.all(), "app:private:acme/gmail/inbox").unwrap();
     assert_eq!(found.frame_id, gmail.frame_id);
     assert!(frame_of_key(store.all(), "app:private:acme/gmail/sent").is_none());
+}
+
+#[test]
+fn only_the_agent_the_person_is_talking_to_may_move_their_view() {
+    use super::drive::may_move_view;
+    assert!(may_move_view(true));
+    assert!(!may_move_view(false));
 }
