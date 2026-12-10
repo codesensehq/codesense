@@ -56,6 +56,8 @@ interface PresenceAgent {
 }
 
 export interface PresenceItem {
+  /** The role it fills ({@link roleKeyOf}): what the tree keys on. `session` is the current one. */
+  role: string;
   session: string;
   persona: PresencePersona;
   agent: PresenceAgent;
@@ -78,7 +80,18 @@ export type PresenceRow = Pick<
   | "needsYouKind"
   | "launcher"
   | "startedWith"
+  | "queueRole"
 > & { storyId?: string | null };
+
+/**
+ * The role an agent session fills: the key presence's tree, roster and briefings are built on, so a
+ * new session that takes over the role (a handoff or a refresh) keeps its place, face and thread.
+ * It is the claimed role (`register_role`/`role_take`), which survives a move to another tab, else
+ * the tab's handle, which never changes across a refresh in that tab.
+ */
+export function roleKeyOf(row: Pick<PresenceRow, "queueRole" | "handle">): string {
+  return row.queueRole?.trim() || row.handle;
+}
 
 const BLOCKING_PHASES = new Set(["held", "started"]);
 
@@ -111,6 +124,7 @@ export function presenceItemOf(input: {
   const last = presence?.log[presence.log.length - 1];
   const held = last && BLOCKING_PHASES.has(last.phase) ? last : undefined;
   return {
+    role: roleKeyOf(row),
     session: row.sessionId ?? presence?.session ?? row.handle,
     persona: { id: null, name, face: resolveAgentFace(row, { name, faces: input.faces }) },
     agent: { handle: row.handle, definition: row.agentRevision?.trim() || null },
