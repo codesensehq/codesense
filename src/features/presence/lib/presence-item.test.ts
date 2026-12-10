@@ -31,10 +31,28 @@ const acted = applyActionEvent(
 )["tab-1"];
 
 describe("presenceItemOf", () => {
-  it("always has a name and a face, never bare initials", () => {
+  it("always has a persona with a name and a face, never bare initials", () => {
     const item = presenceItemOf({ row: row(), presence: null });
-    expect(item.name).toBe("Mira");
-    expect(item.face.kind).toBe("image");
+    expect(item.persona.name).toBe("Mira");
+    expect(item.persona.face.kind).toBe("image");
+  });
+
+  it("keeps the persona apart from the agent that runs it", () => {
+    const a = presenceItemOf({
+      row: row({ agentRevision: "writer@3", displayName: "Mira" }),
+      presence: null,
+    });
+    const b = presenceItemOf({
+      row: row({
+        agentRevision: "writer@3",
+        displayName: "Bo",
+        handle: "team/bo",
+        sessionId: "tab-2",
+      }),
+      presence: null,
+    });
+    expect(a.agent.definition).toBe(b.agent.definition);
+    expect(a.persona.name).not.toBe(b.persona.name);
   });
 
   it("carries the task, who asked, step N of M and why", () => {

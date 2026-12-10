@@ -3,9 +3,11 @@
  * One presence item: everything a presence surface draws for an agent, joined from what CodeSense
  * already has, so no surface falls back to initials or a bare "needs you".
  *
- * - **identity**: the agent's name and its face from the avatar system (`resolveAgentFace`), which
- *   always resolves to a face: a picked or launch-named avatar, the agent's own, or one dealt
- *   stably from the team's pack.
+ * - **persona** (who it appears as: name and face) apart from **agent** (what runs: its handle and
+ *   definition), so one agent definition can wear different personas. The face comes from the
+ *   avatar system (`resolveAgentFace`), which always resolves to one: a picked or launch-named
+ *   avatar, the agent's own, or one dealt stably from the team's pack. `persona.id` is null until
+ *   personas exist as their own records; today a persona is the session's name and avatar.
  * - **context**: the task it serves (its latest progress note, else its story, else how it was
  *   started), who asked (its lead agent, else the person; with the message when one is known),
  *   step N of M from `signal_progress`, and the current action's `why`.
@@ -40,10 +42,23 @@ export interface PresenceWaiting {
   blockedOn: { app: string | null; what: string; why: string | null } | null;
 }
 
-export interface PresenceItem {
-  session: string;
+/** Who the agent appears as. */
+export interface PresencePersona {
+  id: string | null;
   name: string;
   face: AgentFace;
+}
+
+/** What runs: the session's handle and its agent definition (capabilities), when known. */
+export interface PresenceAgent {
+  handle: string;
+  definition: string | null;
+}
+
+export interface PresenceItem {
+  session: string;
+  persona: PresencePersona;
+  agent: PresenceAgent;
   state: PresenceState;
   tile: string | null;
   rect: AgentPresence["rect"];
@@ -94,8 +109,8 @@ export function presenceItemOf(input: {
   const held = last && BLOCKING_PHASES.has(last.phase) ? last : undefined;
   return {
     session: row.sessionId ?? presence?.session ?? row.handle,
-    name,
-    face: resolveAgentFace(row, { name, faces: input.faces }),
+    persona: { id: null, name, face: resolveAgentFace(row, { name, faces: input.faces }) },
+    agent: { handle: row.handle, definition: row.agentRevision?.trim() || null },
     state,
     tile: presence?.tile ?? null,
     rect: presence?.rect ?? null,
