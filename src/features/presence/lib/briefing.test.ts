@@ -13,7 +13,6 @@ const row = (over: Partial<PresenceRow> = {}): PresenceRow => ({
   displayName: "Mira",
   rowNames: undefined,
   effectiveStatus: "awaiting-answer",
-  needsYouKind: "question",
   launcher: "team/atlas",
   startedWith: "Draft the venue email to Dana",
   ...over,
@@ -49,7 +48,13 @@ const ask: AskUserRequest = {
 
 describe("buildBriefing", () => {
   const progress = { phase: "dev" as const, step: 3, total: 4, note: "Venue email", atMs: 1 };
-  const item = presenceItemOf({ row: row(), presence: presence["tab-1"], progress, askedIn: 42 });
+  const item = presenceItemOf({
+    row: row(),
+    presence: presence["tab-1"],
+    progress,
+    askedIn: 42,
+    waiting: { kind: "question", question: ask.question },
+  });
   const helper = presenceItemOf({
     row: row({
       handle: "team/bo",

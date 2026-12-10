@@ -50,7 +50,7 @@ export interface ActionEvent {
 }
 
 /** One step in an agent's log. A started step takes its outcome when its `finished` arrives. */
-interface PresenceStep {
+export interface PresenceStep {
   kind: ActionEvent["kind"];
   tile: string | null;
   app: string | null;
