@@ -16,6 +16,7 @@
  * its next character or step, and it answers `paused`.
  */
 import { act, type ActOp, type Timing } from "./act";
+import { FieldOwners } from "./field-owners";
 import { RefRegistry } from "./refs";
 import { OVERLAY_ATTR, snapshot } from "./snapshot";
 import { describeTarget, viewportRect, type DriveStep } from "./step-events";
@@ -60,8 +61,9 @@ export function installDriver(win: Window & typeof globalThis) {
   if (w.__codesenseDriver) return;
   w.__codesenseDriver = true;
   const refs = new RefRegistry();
+  const owners = new FieldOwners();
   const root = () => w.document.body ?? w.document.documentElement;
-  const read = () => snapshot(root(), refs, { untrustedByDefault: true });
+  const read = () => snapshot(root(), refs, { untrustedByDefault: true, owners });
   /** The drive ids whose agent the person paused. */
   const paused = new Set<number>();
   const run = async (
@@ -76,6 +78,7 @@ export function installDriver(win: Window & typeof globalThis) {
         timing: w.__codesenseDriverTiming,
         highlight: drawHighlight,
         paused: () => paused.has(id),
+        owners,
         onStep: (step, element, progress) =>
           onStep({
             step,
