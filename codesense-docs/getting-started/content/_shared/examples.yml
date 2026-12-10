@@ -189,7 +189,7 @@
       "id": "apps",
       "title": "App packages",
       "tools": ["app_list", "app_validate", "app_describe", "app_call", "tile_act", "tile_settings"],
-      "docs": "arc-j-mcp/mcp-servers-in-a-tile.html",
+      "docs": "arc-j-mcp/make-an-app.md",
       "searchTerms": ["app", "apps", "package", "manifest", "view action", "how_to"],
       "calls": [{"tool": "app_list", "arguments": {}}, {"tool": "app_describe", "arguments": {"app": "mail"}}]
     },
