@@ -86,7 +86,22 @@ import {
   X,
 } from "lucide-react";
 
-import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import { DropdownMenu, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import {
+  PresenceMenuContent,
+  presenceMenuActions,
+} from "@/features/presence/components/presence-face-menu";
+import { usePresenceControl } from "@/features/presence/lib/presence-control";
+import { roleKeyOf } from "@/features/presence/lib/presence-item";
+import { usePresenceStore } from "@/features/presence/lib/presence-store";
+import { appIdTitle } from "@/features/viewer/lib/app-tile-title";
 import {
   flattenNodes,
   NO_WORKSPACE_ID,
@@ -3154,6 +3169,14 @@ const AgentListRow = memo(function AgentListRow({
   const label = names.primary;
   const role = resolveAgentRole(row, { launched: facts.launched, choice: facts.choice });
   const face = resolveAgentFace(row, { name: label, choice: facts.choice, faces: facts.faces });
+  // Whether the person let this agent use their apps (its role's setting), and the app it last
+  // acted in while it does: the present ring and the "using" line.
+  const presenceRole = roleKeyOf(row);
+  const presenceControl = usePresenceControl({ role: presenceRole });
+  const presenceItem = { role: presenceRole, persona: { id: null, name: label, face } };
+  const usingApp = usePresenceStore((s) =>
+    presenceControl.present && row.sessionId ? (s.bySession[row.sessionId]?.app ?? null) : null,
+  );
   const quickViewHint = `Quick view: ${label}'s terminal in a popup (Q)`;
   const chatHint = `Messages with ${label}: its inbox, without leaving your tab (M)`;
   const rowEl = useRef<HTMLDivElement>(null);
@@ -3431,35 +3454,51 @@ const AgentListRow = memo(function AgentListRow({
           >
             {/* The status dot sits on the avatar's bottom-right, inside its box, so its ring
                 reads against the face rather than the row. The trailing markers say the rest. */}
-            <span
-              className="ag-avatar-wrap mt-px"
-              data-tone={avatarStatusGroup(rowMark)}
-              data-ring={avatarRing(rowMark)}
-            >
-              <AgentAvatar
-                face={face}
-                role={null}
-                pieceTone={NEUTRAL_PIECE}
-                size={AVATAR_PX}
-                tag={facts.faceTag}
-              />
-              {mood && <AgentMoodBadge mood={mood} topRight={dotIsNeeds} />}
-              {/* A mood takes the dot's place; the amber ? keeps the bottom right. */}
-              {(!mood || dotIsNeeds) && (
-                <AvatarStatusDot
-                  mark={rowMark}
-                  sizePx={STATUS_DOT_PX}
-                  label={withActivityQualifiers(
-                    rowMark === "offline"
-                      ? MARK_WORDS.offline
-                      : limited
-                        ? LIMITED_WORD
-                        : agentStatusWords(status, subagents),
-                    [qualifier],
+            {/* The face is the presence menu: Let it use my apps, Take it back, Hide. Inside the
+                row's own <button>, so not a control of its own: a click opens the menu instead of
+                showing the agent, and the row's menu offers the same for keys. */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <span
+                  className="ag-avatar-wrap mt-px"
+                  data-tone={avatarStatusGroup(rowMark)}
+                  data-ring={avatarRing(rowMark)}
+                  data-present={presenceControl.present || undefined}
+                  data-testid="agent-face-menu"
+                  style={
+                    face.kind === "mark" && face.color
+                      ? ({ "--ag-present": face.color } as CSSProperties)
+                      : undefined
+                  }
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <AgentAvatar
+                    face={face}
+                    role={null}
+                    pieceTone={NEUTRAL_PIECE}
+                    size={AVATAR_PX}
+                    tag={facts.faceTag}
+                  />
+                  {mood && <AgentMoodBadge mood={mood} topRight={dotIsNeeds} />}
+                  {/* A mood takes the dot's place; the amber ? keeps the bottom right. */}
+                  {(!mood || dotIsNeeds) && (
+                    <AvatarStatusDot
+                      mark={rowMark}
+                      sizePx={STATUS_DOT_PX}
+                      label={withActivityQualifiers(
+                        rowMark === "offline"
+                          ? MARK_WORDS.offline
+                          : limited
+                            ? LIMITED_WORD
+                            : agentStatusWords(status, subagents),
+                        [qualifier],
+                      )}
+                    />
                   )}
-                />
-              )}
-            </span>
+                </span>
+              </DropdownMenuTrigger>
+              <PresenceMenuContent item={presenceItem} control={presenceControl} />
+            </DropdownMenu>
             <span className="ml-1 flex min-w-0 flex-1 flex-col">
               <span className="ag-line1 flex min-w-0 items-baseline">
                 {subsAfter ? (
@@ -3562,6 +3601,11 @@ const AgentListRow = memo(function AgentListRow({
               {chosenManagerName && (
                 <span className="ag-chosen-manager" title={`Chosen manager: ${chosenManagerName}`}>
                   Chosen manager: {chosenManagerName}
+                </span>
+              )}
+              {usingApp && (
+                <span className="ag-using truncate" data-testid="agent-using">
+                  using {appIdTitle(usingApp)}
                 </span>
               )}
               <span className="ag-sub flex min-w-0" data-testid="agent-detail">
@@ -3734,6 +3778,14 @@ const AgentListRow = memo(function AgentListRow({
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent>
+        {/* The face menu's actions, for keys: the same as clicking the face. */}
+        {presenceMenuActions(presenceItem, presenceControl).map((action) => [
+          action.separated && <ContextMenuSeparator key={`${action.label}-sep`} />,
+          <ContextMenuItem key={action.label} onSelect={action.run}>
+            {action.label}
+          </ContextMenuItem>,
+        ])}
+        <ContextMenuSeparator />
         {/* Mounted only while the menu is open, so only an open menu reads the pane's identity. */}
         <RowMenu
           node={node}

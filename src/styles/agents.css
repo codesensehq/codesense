@@ -156,6 +156,12 @@
   color: var(--ag-muted);
 }
 /* Line two: role, place, machine, model and time, in the faint ink. */
+/* What a present agent is using: the app it last acted in. */
+.ag-using {
+  font-size: 11px;
+  line-height: var(--ag-line2-lh, 15px);
+  color: var(--ag-present, var(--ag-guide, var(--accent)));
+}
 .ag-sub {
   font-size: 11px;
   line-height: var(--ag-line2-lh, 15px);
@@ -937,6 +943,20 @@
 }
 /* The status ring on the face (D52): working pulses slightly, needs-you and ready hold steady.
    Where a ring shows, it replaces the corner status mark, which stays for screen readers. */
+/* The present ring (D51): an agent the person let use their apps wears a bright ring in its own
+   colour, outside the status ring and its pulse, so both read at once. */
+.ag-avatar-wrap[data-present]::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border-radius: 999px;
+  pointer-events: none;
+  box-shadow: 0 0 0 2px var(--ag-present, var(--ag-guide, var(--accent)));
+}
+/* The face opens the presence menu. */
+.ag-avatar-wrap[data-testid="agent-face-menu"] {
+  cursor: pointer;
+}
 .ag-avatar-wrap[data-ring]::before {
   content: "";
   position: absolute;

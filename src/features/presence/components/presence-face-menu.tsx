@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
  * An agent's face, wherever presence draws it (its cursor, a tile's header, a tab's pill, the
- * Agents tab), as the person's control over it: "Let <agent> use my apps" or Take back, Hide,
- * and Take back all. A waiting agent's face carries its ✋.
+ * agent list), as the person's control over it: "Let <agent> use my apps" or Take it back, Hide,
+ * and Take back all. A waiting agent's face carries its ✋. `presenceMenuActions` is the one list
+ * of those actions, for any menu that offers them (the agent list's row menu, for keys).
  */
 import {
   DropdownMenu,
@@ -20,11 +21,36 @@ import {
   takeBack,
   takeBackAll,
   usePresenceControl,
+  type PresenceControl,
 } from "../lib/presence-control";
 import type { PresenceItem } from "../lib/presence-item";
 
 /** The face's size in a cursor or a tile's header. */
 const MID_FACE_PX = 28;
+
+/** One action on an agent's presence, for a menu. `separated` starts a new group. */
+interface PresenceMenuAction {
+  label: string;
+  run: () => void;
+  separated?: true;
+}
+
+/** The person's actions on `item`'s presence, given its setting now. */
+export function presenceMenuActions(
+  item: Pick<PresenceItem, "role" | "persona">,
+  control: PresenceControl,
+): PresenceMenuAction[] {
+  const name = item.persona.name;
+  return [
+    control.present
+      ? { label: "Take it back", run: () => takeBack(item) }
+      : { label: `Let ${name} use my apps`, run: () => letUse(item) },
+    control.hidden
+      ? { label: `Show ${name}`, run: () => setHidden(item, false) }
+      : { label: `Hide ${name}`, run: () => setHidden(item, true) },
+    { label: "Take back all", run: () => takeBackAll(), separated: true },
+  ];
+}
 
 export function PresenceFaceMenu({
   item,
@@ -54,18 +80,27 @@ export function PresenceFaceMenu({
           )}
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start">
-        {control.present ? (
-          <DropdownMenuItem onSelect={() => takeBack(item)}>Take back</DropdownMenuItem>
-        ) : (
-          <DropdownMenuItem onSelect={() => letUse(item)}>Let {name} use my apps</DropdownMenuItem>
-        )}
-        <DropdownMenuItem onSelect={() => setHidden(item, !control.hidden)}>
-          {control.hidden ? `Show ${name}` : `Hide ${name}`}
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => takeBackAll()}>Take back all</DropdownMenuItem>
-      </DropdownMenuContent>
+      <PresenceMenuContent item={item} control={control} />
     </DropdownMenu>
+  );
+}
+
+/** The face menu's items, for a trigger of the caller's own (the agent list's face). */
+export function PresenceMenuContent({
+  item,
+  control,
+}: {
+  item: Pick<PresenceItem, "role" | "persona">;
+  control: PresenceControl;
+}) {
+  return (
+    <DropdownMenuContent align="start">
+      {presenceMenuActions(item, control).map((action) => [
+        action.separated && <DropdownMenuSeparator key={`${action.label}-sep`} />,
+        <DropdownMenuItem key={action.label} onSelect={action.run}>
+          {action.label}
+        </DropdownMenuItem>,
+      ])}
+    </DropdownMenuContent>
   );
 }
