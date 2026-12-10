@@ -66,11 +66,17 @@ async function listFiles(page: Page) {
   );
 }
 
+/** With tiles on, the workspace's tiles are in the terminal section, which starts hidden: show it,
+ *  so a file opened in a workspace's tile is on screen. */
+const showTiles = (page: Page) =>
+  page.evaluate(() => window.__stores!.useViewerStore.getState().setTerminalVisible(true));
+
 async function openApp(page: Page, tiles: boolean) {
   await page.setViewportSize({ width: 1600, height: 950 });
   await listFiles(page);
   await page.goto(tiles ? "/?tiles=on" : "/");
   await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
+  if (tiles) await showTiles(page);
   await serveFiles(page, FILES);
 }
 
@@ -241,6 +247,7 @@ test("a folder with a manifest is one dashboard file: it opens its page, and exp
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.goto("/?tiles=on");
   await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
+  await showTiles(page);
 
   // One file row with the dashboard icon and no chevron, among the files; the plain folder stays one.
   const board = rowOf(page, BOARD);
@@ -298,6 +305,7 @@ test("a dashboard folder nested in a scanned folder is one dashboard file too @p
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.goto("/?tiles=on");
   await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
+  await showTiles(page);
 
   await page.getByRole("button", { name: "dashboards", exact: true }).click();
 
@@ -334,6 +342,7 @@ test("a dashboard's tab and its nav row read its manifest title, else the folder
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.goto("/?tiles=on");
   await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
+  await showTiles(page);
 
   // The nav row and the tab read the title, never the page's file name; the tab's hover title
   // still names the file.
