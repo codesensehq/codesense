@@ -84,3 +84,14 @@ it("app.settings and setSettings call their verbs; onSettings hears each change 
   deliver({ type: "codesense:app-settings", settings: { label: "sent" } });
   expect(heard).toHaveBeenCalledTimes(1);
 });
+
+it("calls only a handler registered under a string name: a non-string or prototype name is refused", async () => {
+  deliver({ type: "codesense:app-action", id: 40, action: { toString: () => "x" }, args: {} });
+  deliver({ type: "codesense:app-action", id: 41, action: "constructor", args: {} });
+  deliver({ type: "codesense:app-action", id: 42, action: "__proto__", args: {} });
+  await vi.waitFor(() => expect(results(40, 41, 42)).toHaveLength(3));
+  for (const result of results(40, 41, 42)) {
+    expect(result).toMatchObject({ ok: false });
+    expect(String(result.error)).toMatch(/^this tile does not handle /);
+  }
+});
