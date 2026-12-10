@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "./fixtures/terminal-renderer";
 
-import { activeTeamKey, mainSlotOn, skipForemanLanding } from "./fixtures/app-layout";
+import { activeTeamKey, mainSlotOn, navOnContext, skipForemanLanding } from "./fixtures/app-layout";
 import {
   CONTENT_ROOT,
   TEAM_KEY,
@@ -31,6 +31,7 @@ const URL = "/?tiles=on&persist=session";
  *  page from its first load on, so a restored tab reads its file as it mounts. */
 async function installWorld(page: Page) {
   await skipForemanLanding(page);
+  await navOnContext(page);
   await page.addInitScript(
     ([root, files]) => {
       localStorage.setItem("mock.tilesBottomSlot", "on");

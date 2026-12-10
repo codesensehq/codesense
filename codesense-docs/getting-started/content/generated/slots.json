@@ -39,6 +39,7 @@
         "terminal:view",
         "terminal:control",
         "commands:run",
+        "apps:tile",
         "admin"
       ],
       "nativeDefault": {
@@ -96,6 +97,7 @@
         "terminal:view",
         "terminal:control",
         "commands:run",
+        "apps:tile",
         "admin"
       ],
       "nativeDefault": {
@@ -142,7 +144,8 @@
         "machines:read",
         "dashboards:publish:team",
         "terminal:view",
-        "commands:run"
+        "commands:run",
+        "apps:tile"
       ],
       "nativeDefault": {
         "agent-list": {
@@ -166,11 +169,11 @@
   ],
   "sources": {
     "src/features/shell/right-pane/right-pane-layout.ts": "9abfb5c7ff615ef7a28ff2e775180ba164532e169f9bce6107370edd694c37ed",
-    "src-tauri/src/verbs/capabilities.rs": "ca4e62d053beef566662fe42095839cd4768b44b716aef8d6e4e9a1a5b054c04",
-    "src-tauri/src/verbs/registry.generated.json": "65fea72cbaea6c0bbeb94b03039a69c009fd2a8a032d559b16f4165d302aa15d",
-    "src-tauri/src/verbs/registry.rs": "ced05d80c2f82e3cbfab8967f1bb26960fa46655b6afcf11de3ce4284e25933a",
-    "src-tauri/src/records/binding.rs": "f6bb288c03608c270bce422c59582ec59b4eb6132d759b6f2760db242217ddd5",
-    "src-tauri/src/records/schema.rs": "36ed3b3ae3547e1e622f007c2480d3fad19c463e3b3636242fb94edcb4286a29",
+    "src-tauri/src/verbs/capabilities.rs": "10c0c384d62bdb80e7b74b6355b1ea35baa01fdd2319ef408462afc6508c386c",
+    "src-tauri/src/verbs/registry.generated.json": "e4a69a82386aa08bcdf8b272d1e63f2f12254838d1e956da4c6427253320af30",
+    "src-tauri/src/verbs/registry.rs": "4dbfa542c13cc56f2d503ebcf74223e69b896cc15fe520e9284e1430a848f827",
+    "src-tauri/src/records/binding.rs": "35ae79f6dcba7a9f58835f2ee553a54a1eeb774e6716dfcc184adf459a14788f",
+    "src-tauri/src/records/schema.rs": "231373530f57ada8b1872a8778c0c9ce07ef0bda387d956e86da72213eae545b",
     "src/features/shell/slots/slot-registry.ts": "04d43882738717691cbdf28c9365b84f0abb07cb72383c36f2babac21807378d"
   }
 }

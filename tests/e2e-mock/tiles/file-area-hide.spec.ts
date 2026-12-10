@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "./fixtures/terminal-renderer";
 
-import { activeTeamKey, mainSlotOn, skipForemanLanding } from "./fixtures/app-layout";
+import { activeTeamKey, mainSlotOn, navOnContext, skipForemanLanding } from "./fixtures/app-layout";
 import { runShortcut } from "./fixtures/run-shortcut";
 import { CONTENT_ROOT, TEAM_KEY, docKey, docPath, longMarkdown } from "./fixtures/file-tiles";
 
@@ -25,6 +25,7 @@ const URL = "/?tiles=on&persist=session";
 /** Main's slot on, the nav listing `FILES` at the team's content root, each served from the page. */
 async function installWorld(page: Page) {
   await skipForemanLanding(page);
+  await navOnContext(page);
   await page.addInitScript(
     ([root, files]) => {
       localStorage.setItem("mock.tilesBottomSlot", "on");
@@ -102,6 +103,14 @@ const fileAreaState = (page: Page) =>
 const f6 = (page: Page, back = false) =>
   runShortcut(page, back ? "viewer.focus-landmark-prev" : "viewer.focus-landmark-next");
 /** The top row's cells carrying the focus rule. */
+/** Whether the file area's shown tab carries the focus line: an inset 2px shadow on its lower
+ *  edge. */
+const focusLine = (page: Page) =>
+  page
+    .getByTestId("file-area-tabs")
+    .locator("[role=tab][aria-selected=true]")
+    .evaluate((el) => getComputedStyle(el).boxShadow.includes("0px -2px 0px"));
+
 const ruled = (page: Page) =>
   page
     .locator("[data-column-focused]")
@@ -188,7 +197,7 @@ test("a file cell too narrow for ⋯, hide, +N and the active pill takes hide in
   expect((await fileAreaState(page)).hidden).toBe(true);
 });
 
-test("F6 and ⇧F6 walk nav → main → file area, skip the area while hidden, and one 2px rule follows focus @p0", async ({
+test("F6 and ⇧F6 walk nav → main → file area, skip the area while hidden, and the focus line follows focus @p0", async ({
   page,
 }) => {
   test.setTimeout(150_000);
@@ -206,17 +215,17 @@ test("F6 and ⇧F6 walk nav → main → file area, skip the area while hidden, 
     if (stops.at(-1) === "file-area-tab") break;
   }
   expect(stops.at(-1)).toBe("file-area-tab");
-  // Landing on the shown tab, with the rule under the file cell alone, 2px thick.
-  await expect(page.locator("[role=tab][aria-selected=true]:focus")).toContainText("notes");
+  // Landing on the shown tab: the file cell holds focus, and its shown tab carries the one focus
+  // mark, a 2px line along its lower edge.
+  const shown = page.locator("[role=tab][aria-selected=true]:focus");
+  await expect(shown).toContainText("notes");
   await expect.poll(() => ruled(page)).toEqual(["file-area-tabs"]);
-  const rule = await page
-    .getByTestId("file-area-tabs")
-    .evaluate((el) => getComputedStyle(el, "::after").height);
-  expect(rule).toBe("2px");
+  await expect.poll(() => focusLine(page)).toBe(true);
 
-  // The next stop is past the area, and the rule left it.
+  // The next stop is past the area, and the mark left it.
   await f6(page);
   await expect.poll(() => ruled(page)).not.toContain("file-area-tabs");
+  await expect.poll(() => focusLine(page)).toBe(false);
   await f6(page, true);
   await expect.poll(() => ruled(page)).toEqual(["file-area-tabs"]);
 

@@ -360,6 +360,63 @@ declare namespace CodesenseSdk {
         ? Operation
         : never]: VerbMethods[V];
     };
+    /** MCP tools under the `mcp:call:<server>` grant; `"codesense"` is the app's own MCP. */
+    readonly mcp: {
+      tools(server: string): ReturnType<VerbMethods["mcp.tools"]>;
+      call(
+        server: string,
+        tool: string,
+        args?: Record<string, unknown>,
+      ): ReturnType<VerbMethods["mcp.call"]>;
+    };
+    /** An app tile's live reads of its own app's server, and what it shows, for `tile_read`. */
+    readonly app: {
+      read(tool: string, args?: Record<string, unknown>): ReturnType<VerbMethods["app.read"]>;
+      view(view: {
+        collection: string;
+        rows: Record<string, unknown>[];
+        query?: unknown;
+        selected?: string | null;
+        /**
+         * The view's state, so `tile_read` shows it. For app tiles use these keys where they
+         * fit: `view` (which view is showing), `filter`, `query`, `selection` (the selected
+         * row ids) and `scrollAnchor` (the row id at the top). Republish after a view action.
+         */
+        state?: Record<string, unknown>;
+      }): ReturnType<VerbMethods["app.view"]>;
+      /** Runs one data verb the app's manifest declares; a confirm: always verb asks the person first. */
+      call(
+        verb: string,
+        args?: Record<string, unknown>,
+        why?: string,
+      ): ReturnType<VerbMethods["app.call"]>;
+      /** Ends this tile's held call of `verb`. */
+      cancel(verb: string): ReturnType<VerbMethods["app.cancel"]>;
+      /**
+       * Handles a view action an agent asks for with `tile_act`. The engine has already checked
+       * that the manifest declares `name` for this tile and that `args` fit its types. Resolve
+       * when done (the agent gets `{ok: true}`); throw or reject to refuse with the message. A
+       * handler gets 5 s. It may call `app.read`, never anything that writes. After it runs,
+       * call `app.view` again so `tile_read` shows the result. Returns the unregister.
+       */
+      onAction(
+        name: string,
+        handler: (args: Record<string, unknown>, context: { action: string }) => unknown,
+      ): () => void;
+      /**
+       * This tile instance's settings (AD-23), as declared in the tile's `settings` schema:
+       * the defaults merged with what was saved. Each open instance of an app keeps its own.
+       */
+      settings(): ReturnType<VerbMethods["app.settings"]>;
+      /**
+       * Changes this instance's settings. Each key must be a declared setting and each value
+       * must fit its type; `null` clears a value back to its default. Every open frame of the
+       * instance, this one included, hears the change through `onSettings`.
+       */
+      setSettings(patch: Record<string, unknown>): ReturnType<VerbMethods["app.setSettings"]>;
+      /** Runs with the full effective settings each time they change. Returns the unregister. */
+      onSettings(callback: (settings: Record<string, unknown>) => void): () => void;
+    };
     readonly records: {
       [V in keyof VerbMethods as V extends `records.${infer Operation}`
         ? Operation
@@ -1374,6 +1431,96 @@ declare namespace CodesenseSdk {
     agents(args?: Record<string, unknown>): Promise<Array<Record<string, unknown>>>;
     /** read · context:read */
     analyze(args?: Record<string, unknown>): Promise<unknown>;
+    /** send · apps:tile · MCP twin app_call */
+    "app.call"(args: {
+      args?: Record<string, unknown>;
+      verb: string;
+      why?: string;
+      [key: string]: unknown;
+    }): Promise<{
+      result: Record<string, unknown>;
+      status: "ok";
+      [key: string]: unknown;
+    } | {
+      status: "cancelled";
+      [key: string]: unknown;
+    } | {
+      error: "not-granted" | "unknown-verb" | "invalid-args" | "unknown-server" | "needs-login" | "tool-refused" | "upstream" | "timeout";
+      message: string;
+      server?: string;
+      status: "error";
+      [key: string]: unknown;
+    }>;
+    /** read · apps:tile */
+    "app.cancel"(args: {
+      verb: string;
+      [key: string]: unknown;
+    }): Promise<{
+      cancelled: boolean;
+      status: "ok";
+      [key: string]: unknown;
+    }>;
+    /** read · apps:tile · MCP twin tile_read */
+    "app.read"(args: {
+      args?: Record<string, unknown>;
+      tool: string;
+      [key: string]: unknown;
+    }): Promise<{
+      content: unknown[];
+      isError: boolean;
+      structuredContent?: Record<string, unknown>;
+      [key: string]: unknown;
+    } | {
+      error: "not-granted" | "unknown-server" | "needs-login" | "tool-refused" | "upstream" | "timeout";
+      message: string;
+      server?: string;
+      status: "error";
+      [key: string]: unknown;
+    }>;
+    /** read · apps:tile · MCP twin tile_settings */
+    "app.setSettings"(args: {
+      patch: Record<string, unknown>;
+      [key: string]: unknown;
+    }): Promise<{
+      settings: Record<string, unknown>;
+      status: "ok";
+      [key: string]: unknown;
+    } | {
+      error: "not-granted" | "unavailable" | "invalid-settings";
+      message: string;
+      status: "error";
+      [key: string]: unknown;
+    }>;
+    /** read · apps:tile · MCP twin tile_settings */
+    "app.settings"(args?: Record<string, unknown>): Promise<{
+      settings: Record<string, unknown>;
+      status: "ok";
+      [key: string]: unknown;
+    } | {
+      error: "not-granted" | "unavailable" | "invalid-settings";
+      message: string;
+      status: "error";
+      [key: string]: unknown;
+    }>;
+    /** read · apps:tile · MCP twin tile_read */
+    "app.view"(args: {
+      collection: string;
+      query?: unknown;
+      rows: Array<Record<string, unknown>>;
+      selected?: string | null;
+      state?: Record<string, unknown>;
+      [key: string]: unknown;
+    }): Promise<{
+      cached: number;
+      rows: number;
+      status: "ok";
+      [key: string]: unknown;
+    } | {
+      error: "not-granted" | "invalid-view";
+      message: string;
+      status: "error";
+      [key: string]: unknown;
+    }>;
     /** metadata · inbox:write */
     archive(args?: Record<string, unknown>): Promise<unknown>;
     /** read · sessions:read */
@@ -2043,6 +2190,44 @@ declare namespace CodesenseSdk {
       [key: string]: unknown;
     }): Promise<{
       marked: number;
+      [key: string]: unknown;
+    }>;
+    /** read · mcp:call:<server> · MCP twin codesense_call_tool */
+    "mcp.call"(args: {
+      args?: Record<string, unknown>;
+      server: string;
+      tool: string;
+      [key: string]: unknown;
+    }): Promise<{
+      content: unknown[];
+      isError: boolean;
+      structuredContent?: Record<string, unknown>;
+      [key: string]: unknown;
+    } | {
+      error: "not-granted" | "unknown-server" | "needs-login" | "tool-refused" | "upstream" | "timeout";
+      message: string;
+      server?: string;
+      status: "error";
+      [key: string]: unknown;
+    }>;
+    /** read · mcp:call:<server> · MCP twin codesense_search_tools */
+    "mcp.tools"(args: {
+      server: string;
+      [key: string]: unknown;
+    }): Promise<{
+      tools: Array<{
+        description: string;
+        inputSchema: Record<string, unknown>;
+        name: string;
+        readOnly: boolean;
+        [key: string]: unknown;
+      }>;
+      [key: string]: unknown;
+    } | {
+      error: "not-granted" | "unknown-server" | "needs-login" | "tool-refused" | "upstream" | "timeout";
+      message: string;
+      server?: string;
+      status: "error";
       [key: string]: unknown;
     }>;
     /** read · sessions:read · MCP twin model_rates */

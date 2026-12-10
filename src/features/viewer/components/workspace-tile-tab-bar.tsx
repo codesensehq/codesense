@@ -44,6 +44,7 @@ import { isAgentSession } from "@/features/viewer/lib/hand-agents";
 import { isTypedByHand } from "@/features/viewer/lib/session-states";
 import type { TerminalTab } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
 import { useTileDropGap } from "@/features/viewer/lib/tile-drag-state";
+import { reorderIndex } from "@/shared/tiling/tile-drag";
 import {
   takeNewTabMenuRequest,
   useTileNewTabRequest,
@@ -455,6 +456,14 @@ export function WorkspaceTileTabBar({
               tab,
               e,
               tab.origin ? REMOTE_TAB_REFUSAL : undefined,
+              // Dropped back on this bar, it moves among the workspace's terminals: its place is
+              // the number of them the bar draws before the gap.
+              (keys, gap) => {
+                const ids = tabs.map((t) => t.id);
+                const before = keys.slice(0, gap).filter((k) => ids.includes(k)).length;
+                const to = reorderIndex(ids.indexOf(tab.id), before);
+                if (to !== null) actions.onReorderTab(ids.indexOf(tab.id), to);
+              },
             );
         }}
         dropGap={dropGap}
