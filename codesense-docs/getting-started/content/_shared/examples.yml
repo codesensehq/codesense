@@ -124,7 +124,7 @@
     {
       "id": "agent",
       "title": "Talking to the user",
-      "tools": ["ask_user", "signal_progress", "signal_done", "post_agent_message"],
+      "tools": ["ask_user", "signal_progress", "signal_done", "post_agent_message", "work_group_set"],
       "docs": "arc-e-agents/mcp-only-agents.html",
       "searchTerms": ["talking", "user"],
       "calls": [{"tool": "signal_progress", "arguments": {"sessionId": "your-session-id", "phase": "dev"}}]
