@@ -1307,7 +1307,7 @@
       "name": "agent_update"
     },
     {
-      "description": "App packages: run one data verb an app's manifest declares (`verbs:` in `content/apps/<app>/app.yaml`; app_describe lists them with their args). It calls the verb's one tool on the app's own MCP server with your `args`, mapped as the manifest says; nothing else on that server is reachable this way. Returns `{status:\"ok\", result:{app, verb, result}}` with the tool's answer as `result`, or `{status:\"validation\", message}` for an unknown app or verb, args that do not fit (an undeclared one, a wrong type, a missing required one) or a hub refusal (needs-login, tool-refused, upstream, timeout). A verb declared `confirm: always` is not run for an agent: the message starts `confirm-required`. Pass `why`, one short line, so the person can see why you called it. Org and team default to the session context.\nDocs: arc-j-mcp/mcp-servers-in-a-tile.html",
+      "description": "App packages: run one data verb an app's manifest declares (`verbs:` in `content/apps/<app>/app.yaml`; app_describe lists them with their args). It calls the verb's one tool on the app's own MCP server with your `args`, mapped as the manifest says; nothing else on that server is reachable this way. Returns `{status:\"ok\", result:{app, verb, result}}` with the tool's answer as `result`, or `{status:\"validation\", message}` for an unknown app or verb, args that do not fit (an undeclared one, a wrong type, a missing required one) or a hub refusal (needs-login, tool-refused, upstream, timeout). A verb declared `confirm: always` is not run for an agent: the message starts `confirm-required`. Pass `why`, one short line, so the person can see why you called it. Org and team default to the session context.\nDocs: arc-j-mcp/make-an-app.md",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -1354,7 +1354,7 @@
       "name": "app_call"
     },
     {
-      "description": "App packages: everything an agent needs to use the app in folder `app`, in one call. Returns `{status:\"ok\", result:{app, scope, path, server, readTools, howTo, syncCollection, collections:[{name, mode, title, order, fields:{<field>:<type>}, cachePath}], tiles:[{file, actions:[{name, description, args:{<arg>:{type, allowedValues?, required?}}}], anchors:[...]}], verbs:[{name, description, args, confirm}], builtinVerbs:[...]}}`. `mode` is live, cached or owned; `cachePath` is the absolute folder a file-cached collection's rows are written to, or null. Ask an open tile to take one of its actions with tile_act; see what it shows with tile_read. Read-only. Org and team default to the session context.\nDocs: arc-j-mcp/mcp-servers-in-a-tile.html",
+      "description": "App packages: everything an agent needs to use the app in folder `app`, in one call. Returns `{status:\"ok\", result:{app, scope, path, server, readTools, howTo, syncCollection, collections:[{name, mode, title, order, fields:{<field>:<type>}, cachePath}], tiles:[{file, actions:[{name, description, args:{<arg>:{type, allowedValues?, required?}}}], anchors:[...]}], verbs:[{name, description, args, confirm}], builtinVerbs:[...]}}`. `mode` is live, cached or owned; `cachePath` is the absolute folder a file-cached collection's rows are written to, or null. Ask an open tile to take one of its actions with tile_act; see what it shows with tile_read. Read-only. Org and team default to the session context.\nDocs: arc-j-mcp/make-an-app.md",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -1386,7 +1386,7 @@
       "name": "app_describe"
     },
     {
-      "description": "App packages: list the apps in your Private content and the session's team content (`content/apps/<id>/app.yaml`). Returns `{status:\"ok\", result:{apps:[{app, scope, path, valid, enabled, findings?, state?, message?, lastSyncAt?, rowsWritten?}]}}`. `enabled` comes from the app's `<app>-sync/settings` row (`enabled: true`); `state` is its last run's status (`ok`, `needs-login`, `needs-approval`, `needs-setup` or `error`). Read-only. Org and team default to the session context.\nDocs: arc-j-mcp/mcp-servers-in-a-tile.html",
+      "description": "App packages: list the apps in your Private content and the session's team content (`content/apps/<id>/app.yaml`). Returns `{status:\"ok\", result:{apps:[{app, scope, path, valid, enabled, findings?, state?, message?, lastSyncAt?, rowsWritten?}]}}`. `enabled` comes from the app's `<app>-sync/settings` row (`enabled: true`); `state` is its last run's status (`ok`, `needs-login`, `needs-approval`, `needs-setup` or `error`). Read-only. Org and team default to the session context.\nDocs: arc-j-mcp/make-an-app.md",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -1418,7 +1418,7 @@
       "name": "app_list"
     },
     {
-      "description": "App packages: validate the package in folder `app` (`content/apps/<app>/app.yaml`, Private first, then team). Returns `{status:\"ok\", result:{app, scope, path, valid, findings:[{path, reason}]}}`; each finding names a dotted path in the manifest. A package with any finding declares no collections and never runs. Read-only. Org and team default to the session context.\nDocs: arc-j-mcp/mcp-servers-in-a-tile.html",
+      "description": "App packages: validate the package in folder `app` (`content/apps/<app>/app.yaml`, Private first, then team). Returns `{status:\"ok\", result:{app, scope, path, valid, findings:[{path, reason}]}}`; each finding names a dotted path in the manifest. A package with any finding declares no collections and never runs. Read-only. Org and team default to the session context.\nDocs: arc-j-mcp/make-an-app.md",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -13536,7 +13536,7 @@
       "name": "test_machine_connection"
     },
     {
-      "description": "Ask an open app tile to take one of its view actions: open a row, set a filter, switch a view. `tile` is the id tile_read lists; `action` is one the app declares for that tile (app_describe lists them with their arguments); `args` must fit the declared types. Returns `{status:\"ok\", result:{ok:true, tile, action}}` once the tile's handler finished; then tile_read shows the new view. Refused with a reason when the action is not declared for the tile, the args do not fit, the tile has no handler for it, or the handler takes more than 5 s. Pass `why`, one short line on why you take the action: the person following along sees it with the action. A view action changes only what the person sees, never anything upstream. You may drive a tile only when your scope may read its page's file. Gated by the Interactive tier.\nDocs: arc-j-mcp/mcp-servers-in-a-tile.html",
+      "description": "Ask an open app tile to take one of its view actions: open a row, set a filter, switch a view. `tile` is the id tile_read lists; `action` is one the app declares for that tile (app_describe lists them with their arguments); `args` must fit the declared types. Returns `{status:\"ok\", result:{ok:true, tile, action}}` once the tile's handler finished; then tile_read shows the new view. Refused with a reason when the action is not declared for the tile, the args do not fit, the tile has no handler for it, or the handler takes more than 5 s. Pass `why`, one short line on why you take the action: the person following along sees it with the action. A view action changes only what the person sees, never anything upstream. You may drive a tile only when your scope may read its page's file. Gated by the Interactive tier.\nDocs: arc-j-mcp/make-an-app.md",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -13909,6 +13909,28 @@
         "type": "object"
       },
       "name": "tile_restore"
+    },
+    {
+      "description": "Read or change one open app tile's instance settings: what this instance shows, like a filter, a focus or a sort, kept per instance so other instances of the same app are untouched. `tile` is the id tile_read lists. Without `patch`, returns them; with `patch` (an object of setting values, `null` clears one back to its default), validates it against the tile's settings schema (app_describe lists it), saves it, and the open tile applies it at once. Returns `{status:\"ok\", result:{tile, app, settings}}` with the effective values (defaults merged with what is saved). Refused with a reason for an unknown setting or a value of the wrong type. You may read or change a tile only when your scope may read its page's file. Gated by the Interactive tier.\nDocs: arc-j-mcp/make-an-app.md",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "patch": {
+            "default": null,
+            "description": "Setting values to change, as app_describe declares them; `null` clears one to its default.\nOmit to read the settings."
+          },
+          "tile": {
+            "description": "An open app tile, by the `tile` id `tile_read` lists.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tile"
+        ],
+        "type": "object"
+      },
+      "name": "tile_settings"
     },
     {
       "description": "Un-route file from context — the inverse of route_file_to_context. Stops managing the file and un-hides it from git (strip-exclude LAST). The team content copy is deleted only when route_file_to_context created it (and it still holds what was routed); a file that was hydrated, launched or adopted is only unmanaged, its team file kept. Each step is idempotent, so re-running after an interruption completes cleanly.\nDocs: arc-k-sync/moving-between-contexts.html",
