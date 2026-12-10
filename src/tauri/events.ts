@@ -484,6 +484,8 @@ export interface TilesAgentOpenedPayload {
   join?: boolean;
   cell?: string | null;
   teamKey?: string | null;
+  /** The person asked to be taken to it (`tile_open`'s `focus`): focus the opened tile. */
+  focus?: boolean;
 }
 
 /** An agent tried to open a ref from another context repo that the window has not pinned, and

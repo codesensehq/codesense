@@ -256,6 +256,7 @@ pub fn close_request(params: &TileCloseParams) -> Result<(&'static str, Value), 
 pub fn open_in_request(
     tile: &str,
     target: &TileOpenTarget,
+    focus: bool,
 ) -> Result<(&'static str, Value), String> {
     let Some(group) = target.group.as_deref().filter(|g| !g.trim().is_empty()) else {
         return Err("target.side and target.workspace need target.group".into());
@@ -280,6 +281,7 @@ pub fn open_in_request(
             "group": group,
             "side": target.side,
             "workspace": target.workspace,
+            "focus": focus,
         }),
     ))
 }
@@ -404,22 +406,35 @@ mod group_tool_tests {
             side: Some("left".into()),
             ..Default::default()
         };
-        let (op, args) = open_in_request("inbox:acme", &target).unwrap();
+        let (op, args) = open_in_request("inbox:acme", &target, false).unwrap();
         assert_eq!(op, "tile.openIn");
         assert_eq!(args["key"], "inbox:acme");
         assert_eq!(args["group"], "agent");
-        assert!(open_in_request("doc:acme", &target).is_err());
-        assert!(open_in_request("page:x", &target).is_err());
+        assert_eq!(args["focus"], false);
+        let (_, asked) = open_in_request("inbox:acme", &target, true).unwrap();
+        assert_eq!(asked["focus"], true);
+        assert!(open_in_request("doc:acme", &target, false).is_err());
+        assert!(open_in_request("page:x", &target, false).is_err());
         let with_window = TileOpenTarget {
             window: Some(2),
             ..target
         };
-        assert!(open_in_request("inbox:acme", &with_window).is_err());
+        assert!(open_in_request("inbox:acme", &with_window, false).is_err());
         let no_group = TileOpenTarget {
             side: Some("left".into()),
             ..Default::default()
         };
-        assert!(open_in_request("inbox:acme", &no_group).is_err());
+        assert!(open_in_request("inbox:acme", &no_group, false).is_err());
+    }
+
+    #[test]
+    fn an_open_takes_the_persons_focus_only_when_asked() {
+        let params: TileOpenParams =
+            serde_json::from_value(json!({ "ref": "inbox:acme" })).unwrap();
+        assert_eq!(params.focus, None);
+        let params: TileOpenParams =
+            serde_json::from_value(json!({ "ref": "inbox:acme", "focus": true })).unwrap();
+        assert_eq!(params.focus, Some(true));
     }
 
     #[test]
@@ -469,6 +484,10 @@ pub struct TileOpenParams {
     /// With a `file:` ref: where to scroll to, a line number or, for Markdown, a heading.
     #[serde(default)]
     pub at: Option<String>,
+    /// `true` moves the person's keyboard focus to the opened tile. Default `false`: an open
+    /// never takes their focus unless they asked to be taken there.
+    #[serde(default)]
+    pub focus: Option<bool>,
 }
 
 /// `file_rename` inputs.
@@ -624,6 +643,8 @@ struct AgentOpened<'a> {
     join: bool,
     cell: Option<&'a str>,
     team_key: Option<&'a str>,
+    /// The person asked to be taken to it: the window focuses the opened tile.
+    focus: bool,
 }
 
 /// What the landing window is told of a pin-first refusal.
@@ -819,6 +840,7 @@ pub fn tile_open<R: tauri::Runtime>(
     handle: Option<&str>,
     tile: &str,
     window: Option<u32>,
+    focus: bool,
 ) -> Result<Reply, String> {
     let registry = app
         .try_state::<WindowRegistry>()
@@ -865,6 +887,7 @@ pub fn tile_open<R: tauri::Runtime>(
                 _ => None,
             }
             .map(|ws| String::as_str(&ws.team_key)),
+            focus,
         };
         let target = EventTarget::labeled(opened.shown.window.as_str());
         if let Err(e) = app.emit_to(target, AGENT_OPENED_EVENT, told) {

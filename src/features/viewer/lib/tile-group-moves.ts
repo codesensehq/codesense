@@ -20,6 +20,7 @@ import {
   closeTabInTiles,
   closeTileIn,
   commitTileLayout,
+  focusTileCell,
   forgetFileTileState,
   groupNameOfTile,
   minimizedGroupsOf,
@@ -390,6 +391,8 @@ export function openInRequest(args: Record<string, unknown>): unknown {
     if (!drop) throw new Error(`${group.name} cannot take a new group to its ${side}`);
     forgetFileTileState(key);
     commitTileLayout(scopeId, drop.layout, { gesture: "docTile.openSide" });
+    // Only when the person asked to be taken there (`tile_open`'s `focus`).
+    if (args.focus === true) focusTileCell(scopeId, drop.cell);
     return {
       key,
       tileId: drop.cell,
@@ -409,5 +412,6 @@ export function openInRequest(args: Record<string, unknown>): unknown {
       gesture: "tile.open",
     },
   );
+  if (args.focus === true) focusTileCell(scopeId, group.tileId);
   return { key, tileId: group.tileId, group: group.name, side: "center" };
 }

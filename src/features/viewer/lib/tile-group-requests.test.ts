@@ -275,6 +275,11 @@ describe("tile.openIn", () => {
     expect(focused()).toBe(BOARD);
   });
 
+  it("with focus, takes the person to the group it opened in", () => {
+    call("tile.openIn", { key: SPEC, group: PLAN, focus: true });
+    expect(focused()).toBe(PLAN);
+  });
+
   it("opens it as a new group on a side of the named group", () => {
     call("tile.openIn", { key: SPEC, group: PLAN, side: "bottom" });
     expect(leafWorkspaceIds(tree())).toHaveLength(4);
