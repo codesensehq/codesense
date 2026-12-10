@@ -26,6 +26,7 @@ import { useAgentSessions } from "@/features/viewer/hooks/use-agent-sessions";
 import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { usePresenceControl } from "../lib/presence-control";
+import { useFollowAgent, usePresenceFollow } from "../lib/presence-follow";
 import { presenceItemOf, type PresenceItem, type PresenceRow } from "../lib/presence-item";
 import type { AgentPresence } from "../lib/presence-model";
 import { placeOf } from "../lib/presence-places";
@@ -126,7 +127,13 @@ function bubbleText(message: { summary: string | null; text: string }): string {
 }
 
 /** One agent: its pointer in the tile it drives, or its face on a background tab's pill. */
-function AgentMark({ item, presence, now, glides }: Presenced & { now: number; glides: boolean }) {
+function AgentMark({
+  item,
+  presence,
+  now,
+  glides,
+  followed,
+}: Presenced & { now: number; glides: boolean; followed: boolean }) {
   const { hidden } = usePresenceControl(item);
   const place = hidden ? null : placeOf(item.tile);
   const latest = useLatestToPerson(item);
@@ -172,6 +179,7 @@ function AgentMark({ item, presence, now, glides }: Presenced & { now: number; g
       <div
         className="cs-agent-cursor"
         data-agent-cursor={item.session}
+        data-agent-followed={followed ? "" : undefined}
         data-agent-move-ms={moveMs}
         style={{
           ...color,
@@ -217,13 +225,22 @@ export function AgentCursors() {
   const { sessions } = useAgentSessions();
   const presenced = useMemo(() => presencedOf(bySession, sessions ?? []), [bySession, sessions]);
   const glides = useGlides();
+  // The person's follow, if they asked for one: it shows the followed agent's tile as it moves.
+  useFollowAgent();
+  const following = usePresenceFollow((s) => s.session);
   // Re-read the page and the clock as tiles move and drivers stop, between presence events. A
   // step newer than the clock's last tick is still driving.
   const now = useClock(presenced.length > 0);
   return (
     <>
       {presenced.map((p) => (
-        <AgentMark key={p.item.session} {...p} now={now} glides={glides} />
+        <AgentMark
+          key={p.item.session}
+          {...p}
+          now={now}
+          glides={glides}
+          followed={following === p.item.session}
+        />
       ))}
     </>
   );
