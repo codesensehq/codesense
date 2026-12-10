@@ -447,7 +447,9 @@ pub(crate) fn plans(
                 return Err(OpenError::WouldRun(file.into()));
             }
             Ok(match os {
-                "macos" => vec![Launch::new("/usr/bin/open", [file.as_os_str()]).waited(LAUNCH_LIMIT)],
+                "macos" => {
+                    vec![Launch::new("/usr/bin/open", [file.as_os_str()]).waited(LAUNCH_LIMIT)]
+                }
                 _ => vec![Launch::new("xdg-open", [file.as_os_str()])],
             })
         }
@@ -511,14 +513,7 @@ fn runs_when_opened(file: &Path) -> bool {
         .extension()
         .and_then(OsStr::to_str)
         .is_some_and(|ext| RUNS_WHEN_OPENED.contains(&ext.to_ascii_lowercase().as_str()));
-    #[cfg(unix)]
-    let by_mode = {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(file).is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0)
-    };
-    #[cfg(not(unix))]
-    let by_mode = false;
-    by_name || by_mode
+    by_name || codesense_platform::fs::is_executable(file)
 }
 
 /// A desktop-file ID: `^[A-Za-z0-9][A-Za-z0-9._-]*\.desktop$` with no `..`, so it names a file

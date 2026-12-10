@@ -107,6 +107,22 @@ pub(super) fn is_alive(pid: u32) -> bool {
     io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
+/// As [`prepare`]: the caller owns the child.
+pub(super) fn lead_own_group(command: &mut Command) {
+    prepare(command);
+}
+
+/// SIGKILL to the group `leader` leads, which outlives an exited leader.
+pub(super) fn kill_led_group(leader: u32) -> io::Result<()> {
+    if leader == 0 || leader > i32::MAX as u32 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "pid out of range for a process group",
+        ));
+    }
+    signal_group(leader as libc::pid_t, libc::SIGKILL)
+}
+
 /// SIGTERM to the one process `pid`.
 pub(super) fn terminate_pid(pid: u32) -> io::Result<()> {
     if pid > i32::MAX as u32 {
