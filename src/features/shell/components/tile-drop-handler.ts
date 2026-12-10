@@ -117,6 +117,10 @@ export interface TileDragPress {
   y: number;
   /** The tab bar pressed in: a tab moved along it reorders. */
   bar: HTMLElement | null;
+  /** A terminal's own reorder, for a terminal pressed in its workspace tile's bar: dropped back on
+   *  that bar, before the bar's tab `gap` (of `tabs`, the bar's keys in order), it moves there
+   *  rather than splitting off as a tile. */
+  onReorder?(tabs: readonly string[], gap: number): void;
   /** What the drag holds, by name, when its key alone doesn't say (a terminal's tab name). */
   name?: string;
   /** Why this drag can drop nowhere, when the press itself says so: the drag still follows the
@@ -400,7 +404,10 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
   // The hidden area's "‹n› tabs" button, while it draws: a tile dropped on it joins the area, which
   // shows again.
   let showButton: DOMRect | null = null;
-  const bar = (source.kind === "tab" || outside) && press.bar ? barTabs(press.bar) : null;
+  // A terminal reorders along its own bar only when its press says how.
+  const ownBar =
+    source.kind === "tab" || outside || (source.kind === "terminal" && !!press.onReorder);
+  const bar = ownBar && press.bar ? barTabs(press.bar) : null;
   const name = press.name ?? nameOfSource(scope, start, source);
   // A terminal's zones are a tab's: it joins a centre and splits off on an edge.
   const drag = source.kind === "tile" ? "tile" : "tab";
@@ -429,7 +436,7 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
   /** Where `point` drops: a gap in the source's own bar or in a bar it joins, the pinned edge,
    *  else a zone. A tab at the edge over no zone is refused there. */
   const targetAt = (point: DragPoint): DragTarget => {
-    if (bar && (source.kind === "tab" || outside) && inside(bar.rect, point))
+    if (bar && inside(bar.rect, point))
       return { gap: reorderGap(point.x, bar.tabs), join: null, zone: null, tiles: [], pin: null };
     if (areaBar && inside(areaBar.rect, point))
       return {
@@ -593,6 +600,11 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
           reorderInFileArea(source.key, bar.tabs, gap);
         } else if (gap !== null && source.kind === "tab" && bar)
           reorder(scope, source, bar.tabs, gap, name);
+        else if (gap !== null && source.kind === "terminal" && bar)
+          press.onReorder?.(
+            bar.tabs.map((t) => t.key),
+            gap,
+          );
         else if (source.kind === "outside") {
           // A tab no workspace can hold snaps back and says why; any other lands in its zone.
           if (refusal) sayWhySendRefused(source.key);

@@ -132,6 +132,15 @@ async function expectOthersKept(
   await expect(tabIn(barOf(page, tiles.c), LEAD)).toHaveAttribute("aria-selected", "true");
 }
 
+/** The tabs a bar holds: those it draws, and those folded into its "+N". */
+const tabsInBar = (bar: Locator) =>
+  bar.evaluate((el) => {
+    const folded = [...el.querySelectorAll("button")]
+      .map((b) => /^(\d+) more tabs$/.exec(b.getAttribute("aria-label") ?? "")?.[1])
+      .find(Boolean);
+    return el.querySelectorAll('[role="tab"]').length + Number(folded ?? 0);
+  });
+
 const leftKeys = (bar: Locator) =>
   bar
     .locator("[data-tile-tab]")
@@ -149,7 +158,8 @@ test("+ New tab in one tile keeps the other tiles and their bodies @p0", async (
   const shown = await open(page);
   await shown.bar.getByRole("button", { name: "New tab" }).click();
   await page.locator('[data-new-tab-row="Terminal"]').click();
-  await expect(shown.bar.getByRole("tab")).toHaveCount(3);
+  // Three tabs, those the bar's width can't draw folded into its "+N".
+  await expect.poll(() => tabsInBar(shown.bar)).toBe(3);
   await expectOthersKept(page, shown);
 });
 
@@ -173,5 +183,7 @@ test("dragging a tab along its tile's bar keeps the other tiles and their bodies
   await page.mouse.down();
   await page.mouse.move(to.x + 4, to.y + to.height / 2, { steps: 10 });
   await page.mouse.up();
+  // The tab moved along its own bar, before the first, and split nothing off.
+  await expect.poll(() => leftKeys(shown.bar)).toEqual([second, first]);
   await expectOthersKept(page, shown);
 });
