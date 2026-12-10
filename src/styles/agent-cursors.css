@@ -108,3 +108,10 @@
     animation: none;
   }
 }
+
+/* The agent the person follows: its tag carries a ring, so they can tell follow is on. */
+.cs-agent-cursor[data-agent-followed] .cs-agent-tag {
+  box-shadow:
+    0 0 0 2px var(--background),
+    0 0 0 4px var(--cs-agent-c, var(--ring));
+}
