@@ -901,6 +901,10 @@ jobs:
         # (tauri.beta-prod.conf.json) and a release time.
         if: (success() || failure()) && steps.compile.outcome == 'success'
         env:
+          # Two build jobs: this step compiles the whole app's tests again, with dashboard-publish,
+          # and at four the build has starved the runner until the job's limit cancelled it, the
+          # step's own timeout never firing.
+          CARGO_BUILD_JOBS: "2"
           CODESENSE_CHANNEL: beta
           # The production share host a beta build names, which its share-host test checks.
           CODESENSE_DASH_HOST: https://share.codesense.ai

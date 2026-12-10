@@ -899,6 +899,8 @@ test("rust.yml's Linux app job runs the shared suites and the Secret Service tes
   const beta = job.steps.find((step) => step.name === "Test the updater on the beta channel");
   assert.ok(names.indexOf(beta.name) > suites);
   assert.equal(beta.env.CODESENSE_CHANNEL, "beta");
+  // Its build of the whole app on two jobs: at four it starved the runner.
+  assert.equal(beta.env.CARGO_BUILD_JOBS, "2");
   assert.equal(
     beta.env.BETA_TESTS,
     "test(/^license::/)" +
