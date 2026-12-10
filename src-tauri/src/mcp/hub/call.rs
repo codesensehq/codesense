@@ -273,7 +273,7 @@ impl Hub {
             .ready(&entry)
             .await
             .map_err(|e| connect_error(server, e))?;
-        match tools.iter().find(|t| t.name == tool) {
+        match Iterator::find(&mut tools.iter(), |t| t.name == tool) {
             Some(listed) => self.admit(caller, server, Some(listed))?,
             // An agent may still try a tool the server does not list; the server decides.
             None if matches!(
@@ -310,7 +310,9 @@ impl Hub {
             self.forget(&entry.id).await;
         }
         let result = match result {
-            Err(Failed::Upstream(reason)) if entry.command().is_some() && cannot_load(&reason) => {
+            Err(Failed::Upstream(reason))
+                if super::list::Entry::command(&entry).is_some() && cannot_load(&reason) =>
+            {
                 // The child runs but can no longer load its own code: its install changed under
                 // it (a package cache cleared). It would look connected and fail every call, so
                 // it is stopped and a new one started; a read is tried once more on it.
