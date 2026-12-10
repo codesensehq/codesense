@@ -31,6 +31,9 @@
 # build). The configs keep updater artifacts off and no key is involved: the
 # repaired AppImage is signed later, so its signature covers the final bytes. Unset, the build
 # is the test build, unchanged.
+#
+# CODESENSE_CARGO_TIMINGS=1 passes --timings to the app's cargo build, which writes
+# target/cargo-timings/cargo-timing.html: how long each crate took to compile.
 set -euo pipefail
 
 usage() {
@@ -113,7 +116,9 @@ esac
 # emulator worker beside it.
 bash scripts/build-bridge.sh --release
 bash scripts/build-session-server.sh --release
-pnpm exec tauri build "${tauri_args[@]}"
+runner_args=()
+[[ -z "${CODESENSE_CARGO_TIMINGS:-}" ]] || runner_args=(-- --timings)
+pnpm exec tauri build "${tauri_args[@]}" ${runner_args[@]+"${runner_args[@]}"}
 
 # Collect what the job uploads.
 case "$PLATFORM" in

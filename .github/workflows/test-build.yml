@@ -59,9 +59,31 @@ jobs:
       - name: Set up Rust
         # Matches ci.yml; rustup's proxies read the channel in rust-toolchain.toml.
         run: rustup toolchain install stable --profile minimal
+      - name: Watch memory
+        # A diagnostic for the slow macOS build: the codesense crate takes about 4 times as long
+        # here as on the Linux runners, and this runner has 7 GB. Every 30 s while the job runs,
+        # one line of swap use, memory pressure and swapouts goes to memory.log.
+        run: nohup bash scripts/ci/memory-watch.sh watch "$RUNNER_TEMP/memory.log" >/dev/null 2>&1 &
       - name: Build app
-        # Sidecars, git-ai, the ad-hoc signed bundle and its zip: see the script.
+        # Sidecars, git-ai, the ad-hoc signed bundle and its zip: see the script. --timings
+        # writes how long each crate took to target/cargo-timings.
+        env:
+          CODESENSE_CARGO_TIMINGS: "1"
         run: bash scripts/ci/unsigned-bundle.sh macos
+      - name: Report memory
+        # The most swap the build used, and the last samples.
+        if: always()
+        run: bash scripts/ci/memory-watch.sh report "$RUNNER_TEMP/memory.log"
+      - name: Upload build diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-build-diagnostics
+          path: |
+            ${{ runner.temp }}/memory.log
+            target/cargo-timings/cargo-timing.html
+          retention-days: 7
+          if-no-files-found: warn
       - name: Write manifest
         run: bash scripts/ci/bundle-manifest.sh target/release/bundle/macos/CodeSense.app > "$RUNNER_TEMP/bundle-manifest.txt"
       - name: Upload app

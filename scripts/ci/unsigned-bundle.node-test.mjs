@@ -3,8 +3,8 @@
 //
 // Runs unsigned-bundle.sh linux in a fixture tree with pnpm and the build scripts stubbed, and checks
 // the tauri commands it runs: unchanged with no channel, the channel's configs, feature and
-// CODESENSE_CHANNEL with CODESENSE_BUNDLE_CHANNEL, and a refusal before any build when a channel
-// bundle lacks what it needs.
+// CODESENSE_CHANNEL with CODESENSE_BUNDLE_CHANNEL, cargo's --timings with CODESENSE_CARGO_TIMINGS,
+// and a refusal before any build when a channel bundle lacks what it needs.
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -113,6 +113,21 @@ test("with no channel the test build is unchanged", () => {
     {
       channel: "",
       args: "build --config src-tauri/tauri.unsigned.conf.json --verbose --bundles deb,rpm",
+    },
+    {
+      channel: "",
+      args: `bundle --verbose --bundles appimage --config src-tauri/tauri.unsigned.conf.json --config ${APPIMAGE_CONFIG}`,
+    },
+  ]);
+});
+
+test("CODESENSE_CARGO_TIMINGS=1 passes --timings to the app's cargo build, and only to it", () => {
+  const r = bundle(tree(), { CODESENSE_CARGO_TIMINGS: "1" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.calls, [
+    {
+      channel: "",
+      args: "build --config src-tauri/tauri.unsigned.conf.json --verbose --bundles deb,rpm -- --timings",
     },
     {
       channel: "",
