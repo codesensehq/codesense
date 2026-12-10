@@ -557,25 +557,30 @@ export function TileHost({
   }, [view, pins]);
   useLayoutEffect(() => forgetClosedEvicted(isOpen), [isOpen]);
   // Each mounted key's closes and reopens: a key that was closed (no cell or pin held it) and is
-  // held again counts one more open, which its body reads as `opens`.
-  const wasOpen = useRef(new Map<string, boolean>());
-  const [opens, setOpens] = useState<ReadonlyMap<string, number>>(() => new Map());
-  useLayoutEffect(() => {
-    const reopened: string[] = [];
-    const seen = wasOpen.current;
+  // held again counts one more open, which its body reads as `opens`. Derived while rendering
+  // (React's "adjust state when a prop changes"), so a reopen renders once.
+  const [reopens, setReopens] = useState<{
+    open: ReadonlyMap<string, boolean>;
+    opens: ReadonlyMap<string, number>;
+  }>(() => ({ open: new Map(), opens: new Map() }));
+  {
+    let changed = mounted.length !== reopens.open.size;
+    const open = new Map<string, boolean>();
+    const opens = new Map(reopens.opens);
     for (const key of mounted) {
-      const open = isOpen(key);
-      if (open && seen.get(key) === false) reopened.push(key);
-      seen.set(key, open);
+      const now = isOpen(key);
+      const before = reopens.open.get(key);
+      if (now && before === false) {
+        opens.set(key, (opens.get(key) ?? 0) + 1);
+        changed = true;
+      }
+      if (before !== now) changed = true;
+      open.set(key, now);
     }
-    for (const key of [...seen.keys()]) if (!mounted.includes(key)) seen.delete(key);
-    if (reopened.length)
-      setOpens((prev) => {
-        const next = new Map(prev);
-        for (const key of reopened) next.set(key, (next.get(key) ?? 0) + 1);
-        return next;
-      });
-  }, [mounted, isOpen]);
+    for (const key of opens.keys()) if (!open.has(key)) opens.delete(key);
+    if (changed) setReopens({ open, opens });
+  }
+  const opens = reopens.opens;
 
   useLayoutEffect(() => {
     const hidden = mounted
