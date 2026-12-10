@@ -84,6 +84,17 @@ describe("applyActionEvent", () => {
     expect(s["tab-1"].rect).toBeNull();
   });
 
+  it("marks a paused agent without moving it or logging", () => {
+    let s = applyActionEvent({}, view());
+    s = applyActionEvent(s, { kind: "view-action", phase: "paused", by, at: 130 });
+    expect(s["tab-1"]).toMatchObject({ paused: true, tile: "frame-1", what: "click" });
+    expect(s["tab-1"].log).toHaveLength(1);
+    s = applyActionEvent(s, { kind: "view-action", phase: "resumed", by, at: 140 });
+    expect(s["tab-1"].paused).toBe(false);
+    const none = {};
+    expect(applyActionEvent(none, { kind: "view-action", phase: "paused", by, at: 1 })).toBe(none);
+  });
+
   it("keeps agents apart and caps each log", () => {
     let s: PresenceBySession = {};
     for (let i = 0; i < PRESENCE_LOG_MAX + 5; i++)

@@ -94,6 +94,14 @@ describe("presenceItemOf", () => {
     });
   });
 
+  it("shows a paused agent as paused, but never hides that it needs you", () => {
+    const paused = { ...acted, paused: true };
+    expect(presenceItemOf({ row: row(), presence: paused }).state).toBe("paused");
+    expect(
+      presenceItemOf({ row: row({ effectiveStatus: "awaiting-answer" }), presence: paused }).state,
+    ).toBe("needs");
+  });
+
   it("has no waiting block while working", () => {
     expect(presenceItemOf({ row: row(), presence: acted }).waiting).toBeNull();
   });

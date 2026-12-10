@@ -23,6 +23,7 @@ export interface ActionActor {
 export interface ActionEvent {
   kind: "view-action" | "app-verb";
   /** `started`, `step` (a paced op's progress, with `rect`) or `finished` for a view action;
+   *  `paused`/`resumed` when the person pauses or resumes the agent;
    *  `held`, `cancelled`, `sent` or `failed` for a verb. */
   phase: string;
   /** The frame id or host tile key; a verb event has none. */
@@ -63,6 +64,8 @@ export interface AgentPresence {
   what: string;
   why: string | null;
   at: number;
+  /** Paused by the person (talking to it at its cursor); its next action waits. */
+  paused: boolean;
   /** The target's box in its tile, from the latest driver step; null until a step names one. */
   rect: { x: number; y: number; w: number; h: number } | null;
   /** Newest last, at most {@link PRESENCE_LOG_MAX}. */
@@ -87,6 +90,11 @@ export function applyActionEvent(
   const by = event.by;
   if (!by?.session) return bySession;
   const prev = bySession[by.session];
+  if (event.phase === "paused" || event.phase === "resumed") {
+    // A pause names no target: it changes the state, not where the agent is or its log.
+    if (!prev) return bySession;
+    return { ...bySession, [by.session]: { ...prev, paused: event.phase === "paused" } };
+  }
   const tile = event.tile ?? prev?.tile ?? null;
   const step: PresenceStep = {
     kind: event.kind,
@@ -124,6 +132,7 @@ export function applyActionEvent(
       what: step.what,
       why: step.why ?? prev?.why ?? null,
       at: event.at,
+      paused: prev?.paused ?? false,
       rect:
         event.rect ?? (event.phase === "step" || tile === prev?.tile ? (prev?.rect ?? null) : null),
       log: log.slice(-PRESENCE_LOG_MAX),

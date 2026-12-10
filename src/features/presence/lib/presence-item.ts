@@ -93,7 +93,10 @@ export function presenceItemOf(input: {
 }): PresenceItem {
   const { row, presence, progress } = input;
   const name = row.rowNames?.primary || row.displayName || presence?.agent || row.handle;
-  const state = presenceStateOf(row.effectiveStatus);
+  const status = presenceStateOf(row.effectiveStatus);
+  // Paused by the person overrides working; it never hides needs-you or stuck.
+  const state =
+    presence?.paused && (status === "working" || status === "thinking") ? "paused" : status;
   const note = progress?.note?.trim() || null;
   const task =
     note ??
