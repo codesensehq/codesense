@@ -47,7 +47,7 @@ interface TileSpanStackState {
   set(scopeId: string, steps: readonly SpanStep[]): void;
 }
 
-export const useTileSpanStack = create<TileSpanStackState>((set) => ({
+const useTileSpanStack = create<TileSpanStackState>((set) => ({
   byScope: load(),
   set: (scopeId, steps) =>
     set((s) => {
@@ -81,7 +81,7 @@ function sameTree(a: MosaicNode | null, b: MosaicNode): boolean {
 
 /** `scopeId`'s steps while its tree is still the last one's after; none, dropping them, once it
  *  isn't. */
-export function spanStepsOf(scopeId: string, tree: MosaicNode | null): readonly SpanStep[] {
+function spanStepsOf(scopeId: string, tree: MosaicNode | null): readonly SpanStep[] {
   const steps = useTileSpanStack.getState().byScope[scopeId] ?? [];
   const last = steps.at(-1);
   if (!last) return [];
