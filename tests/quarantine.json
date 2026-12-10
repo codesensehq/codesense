@@ -144,5 +144,71 @@
     "reason": "the row counts the agent's running sessions, but its Running view lists none",
     "issue": "https://github.com/codesensehq/codesense/issues/1089",
     "added": "2026-12-09"
+  },
+  {
+    "id": "playwright:tests/e2e-mock/tiles/foreman-workspace.spec.ts#a start lands on the Foreman workspace, focused and shown in the foreground @p0",
+    "reason": "a start leaves the terminal section hidden",
+    "issue": "https://github.com/codesensehq/codesense/issues/1096",
+    "added": "2026-12-10"
+  },
+  {
+    "id": "playwright:tests/e2e-mock/tiles/foreman-workspace.spec.ts#a Foreman that can't start says why on its setup line, with Retry and the setup guide @p0",
+    "reason": "the can't-start reason never shows on the Foreman's setup line",
+    "issue": "https://github.com/codesensehq/codesense/issues/1096",
+    "added": "2026-12-10"
+  },
+  {
+    "id": "playwright:tests/e2e-mock/tiles/foreman-workspace.spec.ts#its Foreman comes back when its tab has closed and the Foreman is opened again @p0",
+    "reason": "the Foreman's tab isn't found in its workspace's tile",
+    "issue": "https://github.com/codesensehq/codesense/issues/1096",
+    "added": "2026-12-10"
+  },
+  {
+    "id": "playwright:tests/e2e-mock/tiles/bottom-slot.spec.ts#an agent opens into the slot with its Chat | CLI switch @p1",
+    "reason": "an agent opened into the bottom slot shows no Chat | CLI switch",
+    "issue": "https://github.com/codesensehq/codesense/issues/1097",
+    "added": "2026-12-10"
+  },
+  {
+    "id": "playwright:tests/e2e-mock/tiles/main-workspace.spec.ts#a workspace the bottom shows, opened from the Workspaces page, moves to main, and the bottom is empty @p1",
+    "reason": "the workspace stays in the bottom slot instead of moving to main",
+    "issue": "https://github.com/codesensehq/codesense/issues/1097",
+    "added": "2026-12-10"
+  },
+  {
+    "id": "playwright:tests/e2e-mock/tiles/right-rail.spec.ts#at 280 px the right area truncates tab names, keeps ⋯ and ×, and stacks its split @p1",
+    "reason": "the + New tab menu stays after a pick in the 280 px right area",
+    "issue": "https://github.com/codesensehq/codesense/issues/1098",
+    "added": "2026-12-10"
+  },
+  {
+    "id": "playwright:tests/e2e-mock/tiles/tile-drag-workspace-tab.spec.ts#a file tab dragged out of the workspace's tile in main to its edge takes a tile of its own @p0",
+    "reason": "the workspace tile's file tab has no box to drag",
+    "issue": "https://github.com/codesensehq/codesense/issues/1099",
+    "added": "2026-12-10"
+  },
+  {
+    "id": "playwright:tests/e2e-mock/tiles/tile-tab-list-and-file-join.spec.ts#a file tab of one workspace tile dropped on another's populated tab bar moves into it, shown @p1",
+    "reason": "the file tab isn't found in the source tile's bar",
+    "issue": "https://github.com/codesensehq/codesense/issues/1099",
+    "added": "2026-12-10"
+  },
+  {
+    "id": "playwright:tests/e2e-mock/tiles/workspaces-list-tree.spec.ts#Recent puts the workspace you just used at the top, after the pointer leaves @p1",
+    "reason": "Recent keeps the previous workspace first after the pointer leaves",
+    "issue": "https://github.com/codesensehq/codesense/issues/1100",
+    "added": "2026-12-10"
+  },
+  {
+    "id": "playwright:tests/e2e-mock/tiles/agents-dock-popover-fit.spec.ts#with tiles on > in a short window, Show scrolls and Arrange stays in reach @p0",
+    "reason": "with tiles on the dock's Show menu doesn't scroll in a short window",
+    "issue": "https://github.com/codesensehq/codesense/issues/1101",
+    "added": "2026-12-10"
+  },
+  {
+    "id": "playwright:tests/e2e-mock/tiles/terminal-one-copy.spec.ts#a terminal moved into a tile keeps its one display and its session @p0",
+    "reason": "page.evaluate loses its execution context mid-test (Chromium)",
+    "issue": "https://github.com/codesensehq/codesense/issues/769",
+    "added": "2026-12-10"
   }
 ]

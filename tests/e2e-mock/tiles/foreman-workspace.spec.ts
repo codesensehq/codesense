@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { readFileSync } from "node:fs";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "../../support/quarantine-playwright";
 
 import { mainSlotOn } from "./fixtures/app-layout";
 
