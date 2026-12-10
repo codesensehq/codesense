@@ -250,9 +250,8 @@ function DocBody({ tileKey, context }: { tileKey: string; context: TileBodyConte
   // the workspace it was opened in, read once. Interim: the host keeps one body per tile key,
   // so the same app tile shown in two workspaces shares the opening workspace's settings until
   // the workspace saved-state story keys bodies per workspace.
-  const [openingWorkspace] = useState(
-    () => useViewerStore.getState().activeWorkspace?.[file?.teamKey ?? ""] ?? "none",
-  );
+  const activeWorkspace = useViewerStore((s) => s.activeWorkspace?.[file?.teamKey ?? ""] ?? "none");
+  const [openingWorkspace] = useState(activeWorkspace);
   const instanceId =
     file && APP_TILE_PATH.test(file.filePath) ? `${tileKey}@${openingWorkspace}` : undefined;
   // An app's tile reloads its page from the package on ⋯ → Reload or ⌘R: a new frame.

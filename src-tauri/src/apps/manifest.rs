@@ -107,19 +107,8 @@ impl Manifest {
     /// The app's name: its `title`, else its id in title case (`github-prs` reads "Github Prs").
     pub(crate) fn display_title(&self) -> String {
         match self.title.as_deref().map(str::trim) {
-            Some(title) if !title.is_empty() => title.to_owned(),
-            _ => self
-                .app
-                .split(['-', '_'])
-                .filter(|word| !word.is_empty())
-                .map(|word| {
-                    let mut chars = word.chars();
-                    chars.next().map_or_else(String::new, |first| {
-                        first.to_uppercase().chain(chars).collect()
-                    })
-                })
-                .collect::<Vec<_>>()
-                .join(" "),
+            Some(title) if !str::is_empty(title) => title.to_owned(),
+            _ => super::tile_key::title_case(&self.app),
         }
     }
 
@@ -128,7 +117,7 @@ impl Manifest {
     pub(crate) fn tile_title(&self, tile: &TileDecl) -> String {
         let app = self.display_title();
         match tile.title.as_deref().map(str::trim) {
-            Some(title) if !title.is_empty() => format!("{app} {title}"),
+            Some(title) if !str::is_empty(title) => format!("{app} {title}"),
             _ => app,
         }
     }

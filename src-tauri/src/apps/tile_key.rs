@@ -134,11 +134,10 @@ pub(crate) fn resolve(binding: &Binding, key: &AppTileKey) -> Result<ResolvedApp
     }
     let title = match super::read_package(&package, key.scope).manifest {
         Ok(manifest) => {
-            let tile = manifest
-                .tiles
-                .iter()
-                .map(super::manifest::TileEntry::decl)
-                .find(|t| t.file == file);
+            let tile = Iterator::find(
+                &mut manifest.tiles.iter().map(super::manifest::TileEntry::decl),
+                |t| t.file == file,
+            );
             match tile {
                 Some(tile) => manifest.tile_title(&tile),
                 None => manifest.display_title(),
@@ -156,7 +155,7 @@ pub(crate) fn resolve(binding: &Binding, key: &AppTileKey) -> Result<ResolvedApp
 /// An app's id as a name: `github-prs` reads "Github Prs".
 pub(crate) fn title_case(app: &str) -> String {
     app.split(['-', '_'])
-        .filter(|word| !word.is_empty())
+        .filter(|word| !str::is_empty(word))
         .map(|word| {
             let mut chars = word.chars();
             chars.next().map_or_else(String::new, |first| {
