@@ -57,6 +57,10 @@ import { useJumpKeyText } from "@/features/viewer/hooks/use-shortcut-text";
 import { useAgentStatusOf } from "@/features/viewer/hooks/use-agent-status-of";
 import { teamPlace, useWaitingSessions } from "@/features/viewer/hooks/use-waiting-set";
 import { useAgentListNodes } from "@/features/viewer/lib/agent-list-projection";
+import { openPartyChat } from "@/features/viewer/lib/open-party-tab";
+import { countLabel } from "@/features/inbox/lib/count-label";
+import { useRoomUnreadForYou } from "@/features/workspace-chat/hooks/use-room-unread-for-you";
+import { chatIdForWorkspace } from "@/features/workspace-chat/lib/workspace-chat-id";
 import { activityLine } from "@/features/viewer/lib/agent-list-search";
 import { agentRowLabel, formatElapsed } from "@/features/viewer/lib/agent-row-presentation";
 import { useSessionProgress } from "@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors";
@@ -970,6 +974,31 @@ function StoryBadge({ teamKey, storyId }: { teamKey: string; storyId: string }) 
 /** Custom stage names longer than this truncate, with the whole name in the tooltip. */
 const STAGE_MAX = 10;
 
+/** "◉3": the person's unread in an open workspace's Party room, violet. A click opens the room,
+ *  as the workspace header's ◉ Party chip and ⌥⌘G do. Nothing at 0. */
+function PartyCount({ teamKey, workspaceId }: { teamKey: string; workspaceId: string }) {
+  const workspace = useViewerStore((s) => s.workspaces[teamKey]?.find((w) => w.id === workspaceId));
+  const unread = useRoomUnreadForYou(workspace ? chatIdForWorkspace(workspace) : null);
+  if (!workspace || unread <= 0) return null;
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      data-party-count={unread}
+      aria-label={`Party chat, ${unread} unread`}
+      title="Party chat"
+      className="shrink-0 rounded px-0.5 text-[11px] font-semibold tabular-nums hover:bg-muted"
+      style={{ color: "var(--theme-chat-party-bg)" }}
+      onClick={(e) => {
+        e.stopPropagation();
+        openPartyChat(teamKey, workspace);
+      }}
+    >
+      ◉{countLabel(unread)}
+    </button>
+  );
+}
+
 interface WorkspaceRowProps {
   teamKey: string;
   row: WorkspaceListRow;
@@ -1324,6 +1353,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
         )}
         <span className="ml-auto flex shrink-0 items-center gap-1 text-xs">
           {row.storyId && <StoryBadge teamKey={teamKey} storyId={row.storyId} />}
+          {row.open && <PartyCount teamKey={teamKey} workspaceId={row.id} />}
           {inside > 0 && !expanded ? (
             <RollUpChip roll={roll!} mark={mark} />
           ) : (

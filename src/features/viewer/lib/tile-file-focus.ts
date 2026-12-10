@@ -7,6 +7,7 @@
  * (`codesense:frame-focus`), and the host focuses the tile holding that frame. Window-local: no
  * kit op and no group-file change.
  */
+import { isFrameFocusMessage } from "./tile-focus-feed";
 import { useEffect } from "react";
 
 import { isInHiddenTeam } from "@/shared/lib/warm-scopes/hidden-team";
@@ -96,9 +97,7 @@ export function useFrameFocusesTile(frame: HTMLIFrameElement | null, teamKey: st
     if (!frame || !teamKey) return;
     const onMessage = (event: MessageEvent) => {
       if (event.source === null || event.source !== frame.contentWindow) return;
-      const data: unknown = event.data;
-      if (typeof data !== "object" || data === null) return;
-      if ((data as { type?: unknown }).type !== "codesense:frame-focus") return;
+      if (!isFrameFocusMessage(event.data)) return;
       if (isInHiddenTeam(frame)) return;
       const cell = cellOfElement(frame);
       if (cell) useTileFocus.getState().focusTile(teamKey, cell);

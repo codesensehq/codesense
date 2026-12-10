@@ -33,6 +33,7 @@ import { isRightSlot } from "@/features/viewer/lib/terminal-column";
 import { registerPinEdge } from "@/features/viewer/lib/pin-edge-slot";
 import { fileTileKeyOf, openKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { useInboxWaiting } from "@/features/shell/lib/inbox-waiting";
+import { useNoTopBar } from "@/features/shell/lib/no-top-bar";
 import {
   type NotesState,
   type RailState,
@@ -500,7 +501,7 @@ function RailButton({
 }
 
 /** Under the right slot, the slim rail on the right of the window: the Notes, Inbox and Foreman
- *  buttons. The right area is a workspace, so each is a tile in it, and its button opens it there
+ *  buttons. With no top bar the Inbox is the nav header's "Inbox N" alone, so the rail draws none. The right area is a workspace, so each is a tile in it, and its button opens it there
  *  (or focuses it where it is open). Notes closes while it is the focused tile; the Inbox and the
  *  Foreman only come to the front. */
 function SlotRail() {
@@ -510,7 +511,8 @@ function SlotRail() {
   const inbox = useKeyState(teamKey, `inbox:${org}`);
   const foreman = useForemanState();
   const mail = useForemanMailWaiting(true);
-  const waiting = useInboxWaiting(true);
+  const noTopBar = useNoTopBar();
+  const waiting = useInboxWaiting(!noTopBar);
   const landmarkRef = useLandmark("pinned-edge");
   // A press moves focus onto the button before its click lands, which would read a focused Notes
   // as one open elsewhere: the press acts on what the button showed when the pointer went down.
@@ -534,13 +536,15 @@ function SlotRail() {
           downState.current = null;
         }}
       />
-      <RailButton
-        tile="inbox"
-        state={inbox}
-        Icon={KIND_ICONS.inbox}
-        description={waiting ? `${waiting} wait on you` : undefined}
-        onPress={() => openInboxWherever(teamKey)}
-      />
+      {!noTopBar && (
+        <RailButton
+          tile="inbox"
+          state={inbox}
+          Icon={KIND_ICONS.inbox}
+          description={waiting ? `${waiting} wait on you` : undefined}
+          onPress={() => openInboxWherever(teamKey)}
+        />
+      )}
       <RailButton
         tile="foreman"
         state={foreman}

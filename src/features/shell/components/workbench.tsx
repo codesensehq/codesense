@@ -80,6 +80,8 @@ import { dropWorkspace, takeTrayReorderIntent } from "@/features/viewer/lib/tray
 import { WorkspaceDragGhost } from "@/features/viewer/components/workspace-drag-ghost";
 import { TeamWorkspaceView } from "@/features/viewer/views/team-workspace-view";
 import { ErrorBoundary } from "@/shared/components/error-boundary";
+import { useNoTopBar } from "@/features/shell/lib/no-top-bar";
+import { useFocusedColumn } from "@/features/shell/lib/use-focused-column";
 import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
 import { panelLayout } from "@/shared/lib/panel-behaviour";
 import { boundSplitRatio } from "@/shared/stores/cli-chrome";
@@ -407,6 +409,11 @@ export function Workbench() {
     endDrag();
   }, [staleDrag, endDrag]);
 
+  // With no top bar, main's strip sits at main's foot, and the file area's tabs over its column.
+  const noTopBar = useNoTopBar();
+  const setFileTabsCell = useUiStore((s) => s.setTopRowFileTabsSlot);
+  // The column holding focus: the area's cell is marked while focus is in the area.
+  const focusedColumn = useFocusedColumn();
   // Main's column, for the title bar's cells over it.
   const mainColumnRef = useReportColumn(useUiStore((s) => s.setMainColumn));
   // The file area's column, for the title bar's cell over it that holds the area's tabs.
@@ -434,6 +441,9 @@ export function Workbench() {
         // over the rest.
         { ...bottomLayout.main, minHeight: MAIN_FLOOR }
       : { flex: cliTeam && terminalSplitShown ? `var(${TERM_SPLIT_VAR}, ${splitRatio})` : 1 };
+  const fileAreaFlex = fileAreaFills
+    ? "1 1 0%"
+    : `calc(1 - var(${FILE_AREA_SPLIT_VAR}, ${fileAreaSplit})) 1 0%`;
   // The row main and the file area share: the area on the side it was moved to (left until then),
   // beside the divider that sizes it. The order is the visual one, which F6 follows.
   const fileAreaParts = {
@@ -448,7 +458,14 @@ export function Workbench() {
           ...(fileAreaFills ? { display: "none" } : {}),
         }}
       >
-        <SlotFrame area="main" label="Main" teamKey={cliTeam} asSlot strip={workspaceTray}>
+        <SlotFrame
+          area="main"
+          label="Main"
+          teamKey={cliTeam}
+          asSlot
+          strip={workspaceTray}
+          stripAtFoot={noTopBar}
+        >
           <WorkspaceSlot primary teamKey={cliTeam} />
         </SlotFrame>
       </div>
@@ -467,18 +484,33 @@ export function Workbench() {
         data-testid="file-area-edge"
       />
     ),
-    area: fileAreaShown && (
-      <FileAreaRegion
-        key="area"
-        ref={fileAreaColumnRef}
-        teamKey={cliTeam}
-        style={{
-          flex: fileAreaFills
-            ? "1 1 0%"
-            : `calc(1 - var(${FILE_AREA_SPLIT_VAR}, ${fileAreaSplit})) 1 0%`,
-        }}
-      />
-    ),
+    area:
+      fileAreaShown &&
+      (noTopBar ? (
+        // With no top bar the area's column tab bar ("Open files", with its hide, expand and
+        // menu) draws in a cell at the top of its own column instead of the row's.
+        <div
+          key="area"
+          ref={fileAreaColumnRef}
+          className="flex min-w-0 flex-col overflow-hidden"
+          style={{ flex: fileAreaFlex }}
+        >
+          <div
+            ref={setFileTabsCell}
+            data-testid="file-area-tabs"
+            data-column-focused={focusedColumn === "files" ? "" : undefined}
+            className="flex h-10 min-w-0 shrink-0 items-center overflow-hidden border-b border-border"
+          />
+          <FileAreaRegion teamKey={cliTeam} style={{ flex: "1 1 0%", minHeight: 0 }} />
+        </div>
+      ) : (
+        <FileAreaRegion
+          key="area"
+          ref={fileAreaColumnRef}
+          teamKey={cliTeam}
+          style={{ flex: fileAreaFlex }}
+        />
+      )),
   };
   const fileAreaOrder = fileAreaOnLeft
     ? (["area", "edge", "main"] as const)

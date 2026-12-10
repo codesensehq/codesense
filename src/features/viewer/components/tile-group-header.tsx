@@ -89,7 +89,7 @@ export function GroupControlButtons({
 }
 
 /** What the group's drag handle reads as. */
-export const GROUP_DRAG_LABEL = "Drag to move this group";
+const GROUP_DRAG_LABEL = "Drag to move this group";
 
 /** The grip that marks a group header as the group's drag handle; the press itself is the
  *  header's (`groupDragDown`). */
