@@ -17,7 +17,7 @@ import {
   type ShortcutAction,
 } from "./registry";
 
-// Help → CodeSense Documentation runs the docs opener; its own behaviour is tested beside it.
+// Help → CodeSense Help runs the docs opener; its own behaviour is tested beside it.
 const { openCodesenseDocs } = vi.hoisted(() => ({ openCodesenseDocs: vi.fn(() => true) }));
 vi.mock("@/features/org/lib/codesense-docs-landing", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/features/org/lib/codesense-docs-landing")>()),
@@ -523,10 +523,10 @@ describe("SHORTCUT_ACTIONS", () => {
     expect(SHORTCUT_ACTIONS.some((a) => a.id === "nav.switch-team")).toBe(false);
   });
 
-  it("opens the CodeSense docs from Help → CodeSense Documentation, with no default key", () => {
+  it("opens the CodeSense docs from Help → CodeSense Help, with no default key", () => {
     const docs = SHORTCUT_ACTIONS.find((a) => a.id === "help.docs");
-    expect(docs?.menuPath).toEqual(["Help", "CodeSense Documentation"]);
-    expect(docs?.label).toBe("CodeSense Documentation");
+    expect(docs?.menuPath).toEqual(["Help", "CodeSense Help"]);
+    expect(docs?.label).toBe("CodeSense Help");
     expect(docs?.defaultKeystroke).toBe("");
     expect(docs?.palette).toBe("Help");
     openCodesenseDocs.mockClear();

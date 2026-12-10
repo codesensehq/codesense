@@ -110,7 +110,7 @@ export function openCodesenseSetup(options: { resume?: boolean; landing?: boolea
 }
 
 /**
- * Help ▸ CodeSense Documentation, the identity menu's App row, the nav's Docs row and the
+ * Help ▸ CodeSense Help, the identity menu's App row, the + menus' Docs row and the
  * `help.docs` action: the docs README as a file tab of the tiles on screen (`openDocsTab`), the
  * one already open focused where it is, and no team switches. With no tiles it is a tab of the
  * docs team, and the window switches to the docs repo to show it, unless main's slot shows it
