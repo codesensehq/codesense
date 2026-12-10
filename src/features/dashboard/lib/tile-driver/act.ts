@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
- * What an agent does to a tile, by ref: click, type, press, select, scroll, hover. Each action
+ * What an agent does to a tile, by ref: click, type, press, select, scroll, hover, and show (point
+ * the person at something: no event, no edit). Each action
  * dispatches the event sequence a person's input makes (pointer and mouse events for a click;
  * keydown, keypress, beforeinput, input and keyup per character for typing; change at the end)
  * and sets values through the element's native setter, so React and plain listeners both see the
@@ -11,13 +12,15 @@
  *   focus is done only when their focus is already in the tile; otherwise the answer is
  *   `refused` (`needs-focus`).
  *
- * - Only the agent the person is talking to, or one they made present, moves their view
- *   (`mayDrive`, which the engine decides), and only inside the tile, never the app around a host
- *   tile. Any other agent's target is never scrolled into view (an off-view target still takes the
- *   events; presence marks it at the tile's edge) unless the person follows that agent (`follow`),
- *   and its explicit `scroll` is refused (`not-talking-to`). A permitted scroll waits (`yielded`,
- *   `person-active`) while the person has scrolled, typed or clicked in the tile within the last
- *   2 s (`PERSON_ACTIVE_MS`).
+ * - In a tile the person can see, the agent's target comes into view: the tile's own scroll
+ *   container scrolls smoothly to centre it (at once under reduced motion), never the app around a
+ *   host tile, and never while the person has scrolled, typed or clicked in the tile within the
+ *   last 2 s (`PERSON_ACTIVE_MS`). Nothing moves the person to another tile. The outline fades
+ *   about 1.5 s after the agent moves on.
+ * - An explicit `scroll` is the view's own move: only the agent the person is talking to, or one
+ *   they made present, may make it (`mayDrive`, which the engine decides); anyone else's is
+ *   refused (`not-talking-to`). It waits (`yielded`, `person-active`) while the person's hand is in
+ *   the tile.
  * - A ref that names nothing live under the root answers `stale`: the agent re-reads, nothing is
  *   guessed.
  * - A control marked `data-cs-confirm` is not touched unless the engine's confirm policy cleared
@@ -38,7 +41,7 @@ import { computeAccessibleName } from "dom-accessibility-api";
 import type { FieldOwners } from "./field-owners";
 import type { StepReport } from "./step-events";
 
-const ACTIONS = ["click", "type", "press", "select", "scroll", "hover"] as const;
+const ACTIONS = ["click", "type", "press", "select", "scroll", "hover", "show"] as const;
 type ActionName = (typeof ACTIONS)[number];
 
 export type ActOp = {
@@ -112,8 +115,6 @@ export type ActEnv = {
   highlight?: (element: Element) => () => void;
   /** Hears each step: outlining the target, acting on it, typing progress, a yield, done. */
   onStep?: StepReport;
-  /** The person follows this agent: its target scrolls into view, within the tile. */
-  follow?: boolean;
   /** Whether the person is at work under `root` now; the person-input watcher by default. */
   personActive?: (root: Element) => boolean;
   /** True once the person has paused the acting agent: the action stops at its next character
@@ -399,7 +400,12 @@ function tileScroller(from: Element | null, root: Element): Element | null {
 
 /** Scrolls `element` into its tile scroller's view (`center`, or just enough for `nearest`),
  *  moving nothing outside the tile. */
-function scrollWithin(element: Element, root: Element, block: "center" | "nearest") {
+function scrollWithin(
+  element: Element,
+  root: Element,
+  block: "center" | "nearest",
+  smooth = false,
+) {
   const scroller = tileScroller(element.parentElement, root);
   if (!scroller) return;
   const doc = root.ownerDocument;
@@ -416,7 +422,14 @@ function scrollWithin(element: Element, root: Element, block: "center" | "neares
         : at.bottom > view.bottom
           ? at.bottom - view.bottom
           : 0;
-  if (Math.round(by) !== 0) scroller.scrollBy?.({ top: Math.round(by) });
+  if (Math.round(by) !== 0)
+    scroller.scrollBy?.({ top: Math.round(by), behavior: smooth ? "smooth" : "auto" });
+}
+
+/** Whether `element` is drawn where the person can see its tile: laid out (not in a background
+ *  tab's hidden body or a hidden frame) in a visible document. */
+function onScreen(element: Element): boolean {
+  return element.ownerDocument.visibilityState !== "hidden" && element.getClientRects().length > 0;
 }
 
 /** Runs one action under `root`. Never throws for a page's misbehaviour. */
@@ -445,7 +458,7 @@ export async function act(
   const dispatcher = new Dispatcher(win);
   const keyTarget = element ?? (root.contains(doc.activeElement) ? doc.activeElement! : root);
   const target = element ? targetOf(element, ref) : undefined;
-  const acts = op.action !== "hover" && op.action !== "scroll";
+  const acts = op.action !== "hover" && op.action !== "scroll" && op.action !== "show";
   const confirmControl = (element ?? (op.action === "press" ? keyTarget : null))?.closest(
     `[${CONFIRM_ATTR}]`,
   );
@@ -467,8 +480,17 @@ export async function act(
   }
 
   const outlined = element ?? (op.action === "press" ? keyTarget : null);
-  if ((op.mayDrive || env.follow) && outlined && outlined !== root && op.action !== "scroll")
-    scrollWithin(outlined, root, "nearest");
+  // In a tile the person sees, the target comes into view, inside the tile only; their hand wins.
+  if (
+    outlined &&
+    outlined !== root &&
+    op.action !== "scroll" &&
+    onScreen(outlined) &&
+    !(env.personActive ?? personActiveIn)(root)
+  ) {
+    const reduced = !!win.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    scrollWithin(outlined, root, "center", !reduced);
+  }
   const unhighlight = outlined && outlined !== root ? env.highlight?.(outlined) : undefined;
   const at = outlined && outlined !== root ? outlined : null;
   const step: StepReport = (name, on, progress) => env.onStep?.(name, on, progress);
@@ -482,6 +504,9 @@ export async function act(
     switch (op.action) {
       case "hover":
         dispatcher.hover(element!);
+        break;
+      case "show":
+        // Pointing only: the target came into view and is outlined; nothing is dispatched.
         break;
       case "click":
         dispatcher.click(element!);

@@ -67,12 +67,12 @@
     "src-tauri/src/mcp/feedback_tool.rs": "3bfd3c954ae0eae4b7f2d01cddd0e0f8076f40489c4dc84638052fc8c73e5cf5",
     "src-tauri/src/mcp/flat_params.rs": "e117e4759f6dfaf98256eaa76472960ca4227ccd459ceb751540a82d27de8e96",
     "src-tauri/src/mcp/gif_tools.rs": "d091c3bac83026f20fcf33d9aebf9d99be991ff84f365367a8dbdd1d49245686",
-    "src-tauri/src/mcp/handler.rs": "29f2c317e725a4192a25555c5a7586adf17b3f58fd003fa5bb5bf8b7c37a844a",
+    "src-tauri/src/mcp/handler.rs": "e644af32126111b02a38ebb59f30146afa246860660ac1d1be1209095990af6b",
     "src-tauri/src/mcp/handler/caller_scope_tests.rs": "ce0f03a95842f39bcfe6822cc95aea654053c782d3769138b0e20a1b62708897",
     "src-tauri/src/mcp/handler/cp2_inventory_tests.rs": "82c5a3bf5e6f3a4f4cb79ce449ce5b98550982fb06a53114819632825869451a",
     "src-tauri/src/mcp/handler/cp2_mutation_tests.rs": "2a0cef8d12acabbdc81fc9aafd0294a35bc31a69cab9a848335187b560baf1e8",
     "src-tauri/src/mcp/hub/approvals.rs": "c39f08fd33b4380b25e597d821690af6ca37ef768663076f2ec6698c89be677f",
-    "src-tauri/src/mcp/hub/call.rs": "041089ab07a5f4d0c09f9d597fd6c524b13b8c74a6c7bf099455c996d7ad202a",
+    "src-tauri/src/mcp/hub/call.rs": "8cb718cd9d44377f85e49f9ddcb8f8ffb6a61f411a9b39741b7cf565bb52ffca",
     "src-tauri/src/mcp/hub/connection.rs": "7850d3aba35aa4771f4a0975522e0022052741f6a9a1861f42be30c3506a80a9",
     "src-tauri/src/mcp/hub/credentials.rs": "28b058b1bec3ff8fdb97a760399e398e04a429d7dcb8a43efb6fe83ce71de31f",
     "src-tauri/src/mcp/hub/import.rs": "ac47a8a2312b03fd47806e3194160550583a7615feef266e787adf16b4d8908c",
@@ -81,7 +81,7 @@
     "src-tauri/src/mcp/hub/mod.rs": "e9701e6801dd48599c12d84c21db3df094dfa6fe07484942886980a98950bda8",
     "src-tauri/src/mcp/hub/refresh.rs": "209a5a75f36faa851e4c333edb1ba719a3eefba04d758bc2f1b19bb5f7cacdb3",
     "src-tauri/src/mcp/hub/stdio.rs": "c5a886aeb0c0f3bebb335f36534cedf01e0c05110853bf8fb8668eb6a5dd256d",
-    "src-tauri/src/mcp/hub/tests.rs": "3aa457428267cefd73b4ea1d89b77a9b393d07cc9db466cb0da89b63e4f29661",
+    "src-tauri/src/mcp/hub/tests.rs": "a46ac5cdf863f117f962be55585299208f95fb6cec69baa8a1446d9398fe08b0",
     "src-tauri/src/mcp/hub/tools.rs": "8aad1d9516334b5ce66ae6cf8976bfbe2d72e10d05b2c84bbbf60c643fa3306c",
     "src-tauri/src/mcp/identity_guard.rs": "239a1774381aca9d12f07339992ff3ce236a3c8ac6faebdfd16bca5381e1e60b",
     "src-tauri/src/mcp/identity_tools.rs": "df97d355222b0ad347ba8ec3e157a650e1194407d4dfa376a1425c2f3d14bdde",
@@ -159,7 +159,7 @@
     "src-tauri/src/mcp/terminal_server_tools.rs": "0b2511273beeb57c7920b14826e0a2943cac56dd87faa22579b2dd89e4efbbe8",
     "src-tauri/src/mcp/terminal_tabs.rs": "c34c17edfcb11615841c0244448eff950af2ed5b83a3e0787703a4cec34dcacc",
     "src-tauri/src/mcp/terminal_tile.rs": "51c7d5a411fbe867d63fcb9f44959d525fa780748b79ef76840825db7b220371",
-    "src-tauri/src/mcp/tile_tools.rs": "5f7045e68a863bb51792ca9938d74a742f94012634fef81aa3d137e5ad8b5e8d",
+    "src-tauri/src/mcp/tile_tools.rs": "d84bc06cada77e4dbe5a1a8125db0d40cc9a43e9f3991fcb6198b42e8cef23e2",
     "src-tauri/src/mcp/tool_envelope.rs": "d4ec1777733ea04b33937d84f1de069f6b9d7575c32874a05743249649c294e6",
     "src-tauri/src/mcp/viewer_tabs.rs": "8f42a653fad1cad4418d1a68d3ffd4197924f61df0ed2e97aa572407c3f50962",
     "src-tauri/src/mcp/workspace_base.rs": "9aad14b45070637e6b2ecfeb9e6614148e8a40bd2637eaeb729389fd06d8531e",
@@ -189,7 +189,7 @@
     "src-tauri/src/weft/tier_picker.rs": "0ae5e6eb9cad474060a923a2b501b07f5aa286f3a9eb029640edbf1b28d656a3"
   },
   "payloads": {
-    "default": "caf76e00eeb79436387c95644e983aedbad81d8fa51b29df3b3a1b30a2a27c89",
-    "dashboard-publish": "5682df27c313b44ec19c27f89917e648bd04bcfd69992697db7f307d7317d1a4"
+    "default": "ba268bb36d69cfa9ac3be783a4ec84abf8e261eb14996c6ef927e6ebba10112f",
+    "dashboard-publish": "d60ae2fcebaaf700f77f5d934a114e1c0f09001adfceeb769638aebf6a129d57"
   }
 }

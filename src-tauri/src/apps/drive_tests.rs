@@ -29,7 +29,9 @@ fn op(action: &str, args: Value) -> Result<serde_json::Map<String, Value>, Strin
 
 #[test]
 fn generic_names_never_collide_with_declared_actions() {
-    for action in ["click", "type", "press", "select", "scroll", "hover"] {
+    for action in [
+        "click", "type", "press", "select", "scroll", "hover", "show",
+    ] {
         assert!(is_generic(action));
     }
     assert!(!is_generic("gmail.filter"));
@@ -48,6 +50,12 @@ fn each_action_takes_its_own_arguments() {
     assert_eq!(typed["text"], "invoice");
     assert!(op("click", json!({"ref": "e3"})).is_ok());
     assert!(op("hover", json!({"ref": "e3"})).is_ok());
+    // Pointing the person at something: a ref, nothing else.
+    assert!(op("show", json!({"ref": "e3"})).is_ok());
+    assert!(op("show", json!({})).unwrap_err().contains("needs a ref"));
+    assert!(op("show", json!({"ref": "e3", "text": "x"}))
+        .unwrap_err()
+        .contains("takes no argument text"));
     assert!(op("press", json!({"key": "Enter"})).is_ok());
     assert!(op("press", json!({"ref": "e1", "key": "Shift+Tab"})).is_ok());
     assert!(op("select", json!({"ref": "e4", "option": "Oldest"})).is_ok());

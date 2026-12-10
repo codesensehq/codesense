@@ -30,8 +30,9 @@ use crate::dashboard_stream::frame::{FrameCallerKind, FrameRecord};
 
 /// The generic actions, by name. Declared view actions are namespaced (`<app>.<name>`), so the
 /// two never collide.
-pub(crate) const GENERIC_ACTIONS: [&str; 6] =
-    ["click", "type", "press", "select", "scroll", "hover"];
+pub(crate) const GENERIC_ACTIONS: [&str; 7] = [
+    "click", "type", "press", "select", "scroll", "hover", "show",
+];
 /// How long after a generic action a verb the page calls is still the agent's.
 pub(crate) const SETTLE_MS: u64 = 2_000;
 /// The longest text one `type` enters.
@@ -100,7 +101,7 @@ pub(crate) fn generic_op(action: &str, args: &Value) -> Result<Map<String, Value
         _ => return Err(format!("{action}: args must be an object")),
     };
     let allowed: &[&str] = match action {
-        "click" | "hover" => &["ref"],
+        "click" | "hover" | "show" => &["ref"],
         "type" => &["ref", "text", "submit", "append", "pace"],
         "press" => &["ref", "key"],
         "select" => &["ref", "option"],
