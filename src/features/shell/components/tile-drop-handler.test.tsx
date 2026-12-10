@@ -405,16 +405,15 @@ describe("a drop", () => {
     expect(lines().line?.text).toBe(`Moved ${name(NOTES)} to ${name(PLAN)}, right`);
   });
 
-  it("swaps a tile dragged by its bar onto a centre, as the swap op", async () => {
+  it("joins a tile dragged by its bar onto a centre, every tab it holds, as one step", async () => {
     await dragTo({ cell: BOARD, key: null }, BOARD_BAR_EMPTY, PLAN_CENTRE);
-    expect(lines().line?.text).toBe(`Swap: ${name(PLAN)}`);
+    expect(lines().line?.text).toBe(`Join as tab: ${name(PLAN)}`);
     drop(...PLAN_CENTRE);
-    expect(leafWorkspaceIds(tree())).toEqual(["w1", PLAN, BOARD]);
-    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
+    expect(leafWorkspaceIds(tree())).toEqual(["w1", PLAN]);
+    expect(tabsOf(cells(), PLAN)).toEqual({ keys: [PLAN, BOARD, NOTES], active: NOTES });
     expect(undo.record).toHaveBeenCalledTimes(1);
-    expect(saves()).toEqual([[{ gesture: "tile.dragSwap" }, { op: "swap", a: BOARD, b: PLAN }]]);
+    expect(saves()).toEqual([[{ gesture: "tile.dragJoin" }, undefined]]);
     expect(undoPosts()).toHaveLength(1);
-    expect(lines().line?.text).toBe(`Swapped ${name(NOTES)} with ${name(PLAN)}`);
   });
 
   it("reorders a tab dragged along its own bar, with the gap drawn on that bar only", async () => {
@@ -875,7 +874,8 @@ describe("the pinned edge", () => {
   });
 
   it("is offered, unlit, until the pointer reaches the edge", async () => {
-    await dragTo({ cell: PLAN, key: null }, PLAN_BAR_EMPTY, W1_CENTRE);
+    // Over the workspace's left edge band, a split zone, not the bar.
+    await dragTo({ cell: PLAN, key: null }, PLAN_BAR_EMPTY, [40, 300]);
     expect(getTileDragView()?.pinEdge).toMatchObject({ live: false });
     expect(getTileDragView()?.zone).not.toBeNull();
   });

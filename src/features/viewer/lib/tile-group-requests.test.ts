@@ -150,9 +150,45 @@ describe("tile.list", () => {
     expect(board?.tabs[1].title).toBe("notes.md");
   });
 
+  it("gives each open group its rect in percent of the tiles' area", () => {
+    const { groups } = call("tile.list", {}) as {
+      groups: { tileId: string; rect?: { x: number; y: number; w: number; h: number } }[];
+    };
+    const rectOf = (id: string) => groups.find((g) => g.tileId === id)?.rect;
+    expect(rectOf(BOARD)).toEqual({ x: 40, y: 0, w: 30, h: 100 });
+    expect(rectOf(PLAN)).toEqual({ x: 70, y: 0, w: 30, h: 100 });
+  });
+
   it("names no workspace in the focused tiles, and refuses one it does not know", async () => {
     expect(call("tile.list", {})).not.toHaveProperty("workspace");
     expect(await failure("tile.list", { workspace: "nope" })).toBe("No workspace nope");
+  });
+});
+
+describe("tile.move by direction", () => {
+  it("moves a whole group a step that way, as the agent's undo step, keeping the focus", () => {
+    const reply = call("tile.move", { group: PLAN, to: { direction: "left" }, session: "dev" });
+    expect(reply).toMatchObject({ moved: true, tileId: PLAN, direction: "left" });
+    // The plan joins the board's column, below it.
+    expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN]);
+    expect(tree()).toMatchObject({ sizes: [40, 60], children: [{}, { axis: "column" }] });
+    expect(focused()).toBe(BOARD);
+    expect(undo.record).toHaveBeenCalledOnce();
+    expect(undo.record.mock.calls[0]?.[2]).toEqual({ kind: "agent", id: "dev" });
+  });
+
+  it("says edge where the group can't go, and refuses a tab or a bad way", async () => {
+    expect(call("tile.move", { group: PLAN, to: { direction: "up" } })).toMatchObject({
+      moved: false,
+      reason: "edge",
+    });
+    expect(undo.record).not.toHaveBeenCalled();
+    expect(await failure("tile.move", { tab: NOTES, to: { direction: "left" } })).toMatch(
+      /whole group/,
+    );
+    expect(await failure("tile.move", { group: PLAN, to: { direction: "north" } })).toMatch(
+      /left, right, up or down/,
+    );
   });
 });
 

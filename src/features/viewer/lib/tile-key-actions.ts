@@ -62,7 +62,6 @@ import {
   isArrangedAs,
   leafWorkspaceIds,
   presetOfTree,
-  swapLeaves,
   type LayoutPreset,
 } from "@/shared/tiling/mosaic-tree";
 import { beforeClose, CLOSED, type CloseResult } from "@/shared/tiling/tile-before-close";
@@ -71,6 +70,7 @@ import {
   closeTile,
   isMinimizedEntry,
   minimizeTile,
+  moveGroupToward,
   moveTabToward,
   pickTab,
   placeKey,
@@ -1200,30 +1200,45 @@ export function focusTileToward(direction: TileDirection): boolean {
   return true;
 }
 
-/** ⌃⌥⌘+arrow: the focused tile swaps places with the tile beside, both bodies kept, as one undo
- *  step; at an edge nothing happens. A tree of workspaces alone takes it too. */
-export function swapFocusedTileToward(direction: TileDirection): boolean {
+/** ⌃⌥⌘+arrow: the focused tile group moves that way (`moveGroupToward`), as one undo step,
+ *  keeping the focus; where it can't move nothing happens. A tree of workspaces alone takes it
+ *  too. */
+export function moveFocusedGroupToward(direction: TileDirection): boolean {
   const scope = scopeOf(focusedScopeId(), { workspacesOnly: true });
   if (!scope?.focused) return false;
-  const neighbour = tileNeighbour(scope.layout.tree, scope.focused, direction);
-  if (neighbour) swapIn(scope, scope.focused, neighbour);
+  moveIn(scope, scope.focused, direction);
   return true;
 }
 
-/** Swap with ▸: tiles `a` and `b` of `scopeId` swap places, both bodies kept, as one undo step,
- *  and `a` keeps the focus. False with the flag off, no tile on screen, or nothing swapped. */
-export function swapTiles(scopeId: TileScopeId, a: string, b: string): boolean {
+/** Move group ▸ and an agent's `tile_move` by direction: group `cell` of `scopeId` moves that
+ *  way as one undo step by `by` (the person by default). The person's move keeps the focus on
+ *  it; an agent's never moves the focus. False with the flag off, no tile on screen, or nothing
+ *  moved. */
+export function moveGroup(
+  scopeId: TileScopeId,
+  cell: string,
+  direction: TileDirection,
+  by: LayoutActor = PERSON,
+): boolean {
   const scope = scopeOf(scopeId, { workspacesOnly: true });
-  return !!scope && swapIn(scope, a, b);
+  return !!scope && moveIn(scope, cell, direction, by);
 }
 
-function swapIn(scope: KeyScope, a: string, b: string): boolean {
-  const { tree } = scope.layout;
-  const next = tree && swapLeaves(tree, a, b);
-  if (!next || next === tree) return false;
-  const layout = { ...scope.layout, tree: next };
-  commit(scope, layout, { gesture: "sizes.swap" }, { op: "swap", a, b });
-  focusCell({ ...scope, layout }, a);
+/** Whether group `cell` of `scopeId` would move that way, for the menu's rows. */
+export function canMoveGroup(
+  scopeId: TileScopeId,
+  cell: string,
+  direction: TileDirection,
+): boolean {
+  return moveGroupToward(tileLayoutOf(scopeId).tree, cell, direction) !== null;
+}
+
+function moveIn(scope: KeyScope, cell: string, direction: TileDirection, by = PERSON): boolean {
+  const tree = moveGroupToward(scope.layout.tree, cell, direction);
+  if (!tree) return false;
+  const layout = { ...scope.layout, tree };
+  commit(scope, layout, { gesture: "tile.moveKey" }, undefined, { by });
+  if (by.kind === "person") focusCell({ ...scope, layout }, cell);
   return true;
 }
 

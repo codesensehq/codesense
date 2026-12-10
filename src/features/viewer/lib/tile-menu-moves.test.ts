@@ -86,7 +86,6 @@ import {
   pinKeyOf,
   pinTileToEdge,
   splitTileTab,
-  swapRowsOf,
 } from "./tile-menu-moves";
 
 installTerminalLayoutHarness();
@@ -325,21 +324,6 @@ describe("the Move to ▸ rows", () => {
   });
 });
 
-describe("the Swap with ▸ rows", () => {
-  it("lists every other tile by name, workspaces too, with ⌃⌥⌘+arrow on a neighbour only", () => {
-    seed();
-    expect(swapRowsOf(TEAM, PLAN)).toEqual([
-      { label: `${tileNameOf(TEAM, "w1")}'s tile`, tileId: "w1", key: null },
-      { label: groupNameOfTile(TEAM, BOARD), tileId: BOARD, key: "left" },
-    ]);
-  });
-
-  it("is empty for a tile alone", () => {
-    seed(leaf("w1"));
-    expect(swapRowsOf(TEAM, "w1")).toEqual([]);
-  });
-});
-
 describe("the Pinned edge row", () => {
   it("on pinned, closes the tile out of the tree once and says where it went", async () => {
     seed();
@@ -476,12 +460,11 @@ describe("opening a file already open", () => {
 });
 
 describe("naming a tile group", () => {
-  it("a name shows in the Move to ▸ and Swap with ▸ rows, and an empty name puts the default back", () => {
+  it("a name shows in the Move to ▸ rows, and an empty name puts the default back", () => {
     seed();
     const dflt = groupNameOfTile(TEAM, PLAN);
     expect(renameTileGroup(TEAM, PLAN, "  Plans ")).toMatchObject({ ok: true, name: "Plans" });
     expect(moveRowsOf(TEAM, BOARD, { kind: "tile" })[0]?.label).toBe("Plans");
-    expect(swapRowsOf(TEAM, BOARD).map((r) => r.label)).toContain("Plans");
     expect(renameTileGroup(TEAM, PLAN, "")).toMatchObject({ ok: true, nameIsDefault: true });
     expect(groupNameOfTile(TEAM, PLAN)).toBe(dflt);
   });

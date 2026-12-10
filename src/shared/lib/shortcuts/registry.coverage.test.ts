@@ -117,7 +117,7 @@ describe("SHORTCUT_ACTIONS", () => {
     // Window items: + 3 (window.move-item-to-new-window / window.move-item-to-main /
     // window.close-item — the focused item, unbound).
     // Named groups: + 9, then − 9 (viewer.switch-group-1..9 — ⌃⌘1…9 — went with the layouts).
-    // Tile layout: + 5 (viewer.swap-tile-left/right/up/down — ⌃⌥⌘+arrow — and
+    // Tile layout: + 5 (viewer.move-tile-group-left/right/up/down — ⌃⌥⌘+arrow — and
     // viewer.even-out-tiles — ⌥⌘=).
     // + 5 (viewer.full-width-tile-left/right and viewer.full-height-tile-up/down — ⌃⇧⌘+arrow —
     // and viewer.close-tile — ⌥⇧⌘W).
@@ -239,12 +239,12 @@ describe("SHORTCUT_ACTIONS", () => {
       expect(SHORTCUT_ACTIONS.filter((a) => a.defaultKeystroke === keystroke)).toEqual([]);
   });
 
-  it("binds the tile layout keys: ⌃⌥⌘+arrow swaps and ⌥⌘= evens out, each free and focused", () => {
+  it("binds the tile layout keys: ⌃⌥⌘+arrow moves a group and ⌥⌘= evens out, each free and focused", () => {
     const keys: Record<string, string> = {
-      "viewer.swap-tile-left": "Ctrl+CmdOrCtrl+Alt+ArrowLeft",
-      "viewer.swap-tile-right": "Ctrl+CmdOrCtrl+Alt+ArrowRight",
-      "viewer.swap-tile-up": "Ctrl+CmdOrCtrl+Alt+ArrowUp",
-      "viewer.swap-tile-down": "Ctrl+CmdOrCtrl+Alt+ArrowDown",
+      "viewer.move-tile-group-left": "Ctrl+CmdOrCtrl+Alt+ArrowLeft",
+      "viewer.move-tile-group-right": "Ctrl+CmdOrCtrl+Alt+ArrowRight",
+      "viewer.move-tile-group-up": "Ctrl+CmdOrCtrl+Alt+ArrowUp",
+      "viewer.move-tile-group-down": "Ctrl+CmdOrCtrl+Alt+ArrowDown",
       "viewer.even-out-tiles": "CmdOrCtrl+Alt+=",
     };
     for (const [id, keystroke] of Object.entries(keys)) {
@@ -719,7 +719,7 @@ describe("NAV_AXES", () => {
       "Pane Focus",
       // Tiles on: the focused tile's shown tab into the tile beside, or along its bar.
       "Tile Tab",
-      // Tiles on: ⌃⌥⌘+arrow swaps the focused tile, ⌥⌘= evens every tile out.
+      // Tiles on: ⌃⌥⌘+arrow moves the focused tile group, ⌥⌘= evens every tile out.
       "Tile Layout",
       // Tiles on: F6 and ⇧F6 between the window's regions.
       "Region",

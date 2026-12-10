@@ -17,9 +17,9 @@ import { computeAccessibleName } from "dom-accessibility-api";
 
 import { cap, roleOf } from "./snapshot";
 
-export type StepName = "moving" | "acting" | "yielded" | "done";
+type StepName = "moving" | "acting" | "yielded" | "done";
 export type Rect = { x: number; y: number; w: number; h: number };
-export type Progress = { typed: number; total: number };
+type Progress = { typed: number; total: number };
 
 /** One step as a driver reports it: what it is doing, on which element, how far into typing. */
 export type StepReport = (step: StepName, element: Element | null, progress?: Progress) => void;

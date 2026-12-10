@@ -7,6 +7,7 @@
  * exact `name`; an unknown or ambiguous one throws a message the tool returns. A rename takes
  * no focus and is one undo step, by the agent that asked.
  */
+import { leafRects, type UnitRect } from "@/shared/tiling/tile-keys";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
 
 import {
@@ -38,10 +39,17 @@ function groupOf(scope: string, args: Record<string, unknown>) {
   return found.group;
 }
 
-/** `tile_list`'s group rows with each group's tabs, in tab order. A minimized group's tabs are
- *  the ones it keeps. */
+/** A unit rect in percent of the tiles' area, to a tenth. */
+const percentOf = (rect: UnitRect) => {
+  const pct = (v: number) => Math.round(v * 1000) / 10;
+  return { x: pct(rect.x), y: pct(rect.y), w: pct(rect.w), h: pct(rect.h) };
+};
+
+/** `tile_list`'s group rows with each group's tabs, in tab order, and an open group's `rect`. A
+ *  minimized group's tabs are the ones it keeps. */
 function listOf(scope: string) {
   const layout = tileLayoutOf(scope);
+  const rects = leafRects(layout.tree);
   const parked = new Map(minimizedGroupsOf(scope).map((g) => [g.tileKey, g.tabs]));
   const groups = (tileGroupsOf(scope) ?? []).map((group) => {
     const open = tabsOf(layout.cells, group.tileId);
@@ -51,7 +59,8 @@ function listOf(scope: string) {
       title: tileNameOf(scope, key),
       ...(group.minimized ? {} : { active: key === open.active }),
     }));
-    return { ...group, tabs };
+    const rect = group.minimized ? undefined : rects.get(group.tileId);
+    return { ...group, ...(rect ? { rect: percentOf(rect) } : {}), tabs };
   });
   const workspace = workspaceNameOf(scope);
   return { ...(workspace ? { workspace } : {}), groups };

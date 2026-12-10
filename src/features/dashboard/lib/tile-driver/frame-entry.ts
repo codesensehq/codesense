@@ -11,9 +11,12 @@
  * The answer is `{type:"codesense:drive-result", id, ok, result | error, token}`, with the page's
  * frame token as every bridge message carries it. While an action runs, each of its steps goes to
  * the host as `{type:"codesense:drive-step", id, step, target?, rect?, progress?, token}`, the
- * rect in this frame's own viewport; the host places it in the tile.
+ * rect in this frame's own viewport; the host places it in the tile. The host's
+ * `{type:"codesense:drive-pause", id}` (the person paused the acting agent) stops that action at
+ * its next character or step, and it answers `paused`.
  */
 import { act, type ActOp, type Timing } from "./act";
+import { FieldOwners } from "./field-owners";
 import { RefRegistry } from "./refs";
 import { OVERLAY_ATTR, snapshot } from "./snapshot";
 import { describeTarget, viewportRect, type DriveStep } from "./step-events";
@@ -58,15 +61,24 @@ export function installDriver(win: Window & typeof globalThis) {
   if (w.__codesenseDriver) return;
   w.__codesenseDriver = true;
   const refs = new RefRegistry();
+  const owners = new FieldOwners();
   const root = () => w.document.body ?? w.document.documentElement;
-  const read = () => snapshot(root(), refs, { untrustedByDefault: true });
-  const run = async (op: NonNullable<DriveMessage["op"]>, onStep: (step: DriveStep) => void) => {
+  const read = () => snapshot(root(), refs, { untrustedByDefault: true, owners });
+  /** The drive ids whose agent the person paused. */
+  const paused = new Set<number>();
+  const run = async (
+    op: NonNullable<DriveMessage["op"]>,
+    onStep: (step: DriveStep) => void,
+    id: number,
+  ) => {
     if (op.kind === "snapshot") return read();
     if (op.kind === "act") {
       const ref = typeof op.ref === "string" ? op.ref : "";
       const result = await act(root(), refs, op as ActOp, {
         timing: w.__codesenseDriverTiming,
         highlight: drawHighlight,
+        paused: () => paused.has(id),
+        owners,
         onStep: (step, element, progress) =>
           onStep({
             step,
@@ -76,7 +88,7 @@ export function installDriver(win: Window & typeof globalThis) {
             ...(progress ? { progress } : {}),
           }),
       });
-      return result.status === "ok" || result.status === "yielded"
+      return result.status === "ok" || result.status === "yielded" || result.status === "paused"
         ? { ...result, elements: read().elements }
         : result;
     }
@@ -84,7 +96,12 @@ export function installDriver(win: Window & typeof globalThis) {
   };
   w.addEventListener("message", (event: MessageEvent<DriveMessage>) => {
     const d = event.data;
-    if (event.source !== w.parent || !d || d.type !== "codesense:drive") return;
+    if (event.source !== w.parent || !d) return;
+    if (d.type === "codesense:drive-pause" && typeof d.id === "number") {
+      paused.add(d.id);
+      return;
+    }
+    if (d.type !== "codesense:drive") return;
     if (typeof d.id !== "number" || !d.op || typeof d.op !== "object") return;
     const reply = (body: Record<string, unknown>) =>
       w.parent.postMessage(
@@ -96,10 +113,13 @@ export function installDriver(win: Window & typeof globalThis) {
         { token: w.__codesenseProxy?.token, type: "codesense:drive-step", id: d.id, ...step },
         "*",
       );
-    run(d.op, onStep).then(
-      (result) => reply({ ok: true, result }),
-      (error: unknown) =>
-        reply({ ok: false, error: error instanceof Error ? error.message : String(error) }),
-    );
+    const id = d.id;
+    run(d.op, onStep, id)
+      .finally(() => paused.delete(id))
+      .then(
+        (result) => reply({ ok: true, result }),
+        (error: unknown) =>
+          reply({ ok: false, error: error instanceof Error ? error.message : String(error) }),
+      );
   });
 }

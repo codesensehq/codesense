@@ -147,11 +147,11 @@ function tileRects(layout: TileLayout): Map<string, ZoneRect> {
   return rects;
 }
 
-/** A workspace leaf's tabs are the workspace's own: a tab or a terminal joins no workspace. */
-function blockedOf(teamKey: string, source: TileDragSource) {
+/** A workspace leaf's tabs are the workspace's own: a tab, a tile's tabs or a terminal join no
+ *  workspace, as Move to ▸ offers none. */
+function blockedOf(teamKey: string) {
   const workspaces = workspaceLeavesOf(teamKey);
-  return (tileId: string): readonly TileDropSide[] =>
-    source.kind !== "tile" && workspaces.has(tileId) ? ["center"] : [];
+  return (tileId: string): readonly TileDropSide[] => (workspaces.has(tileId) ? ["center"] : []);
 }
 
 /** The session a terminal key names: a shell's own, an agent's running one. */
@@ -387,7 +387,7 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
   const scope = press.scopeId ?? press.teamKey;
   const teamKey = press.teamKey;
   const start = layoutOf(scope);
-  const blocked = blockedOf(teamKey, source);
+  const blocked = blockedOf(teamKey);
   const outside = source.kind === "outside";
   // A tab from the file area drops in every tree on screen; any other drag, in the team's own.
   const scopes = outside ? dropScopesOf(teamKey) : [scope];
@@ -682,19 +682,14 @@ function drop(teamKey: string, source: TileDragSource, zone: DragZoneHit, name: 
   const layout = layoutOf(teamKey);
   const at: TileDropZone = { tileId: zone.tileId, side: zone.side };
   const dropped = dropAt(layout, source, at);
-  if (!dropped || blockedOf(teamKey, source)(at.tileId).includes(at.side)) return;
+  if (!dropped || blockedOf(teamKey)(at.tileId).includes(at.side)) return;
   // A tile (or a one-tab tile's only tab) moves its leaf and keeps every tab.
   const asTile = dropped.layout.cells === layout.cells;
   const { cause, gesture } = opOf(source, at, asTile);
   if (!commitTileLayout(teamKey, dropped.layout, cause, gesture)) return;
   focusTileCell(teamKey, dropped.cell);
   const target = tileNameOf(teamKey, droppedBeside(dropped, at.tileId));
-  announce(
-    teamKey,
-    at.side === "center" && source.kind !== "tab"
-      ? `Swapped ${name} with ${target}`
-      : movedText(name, target, at.side),
-  );
+  announce(teamKey, movedText(name, target, at.side));
 }
 
 /** A terminal from a workspace's panes, dropped on a zone: it moves through the one open of a
@@ -717,7 +712,7 @@ function dropTerminal(
   if (
     !ref ||
     !dropAt(before, source, at) ||
-    (!onBar && blockedOf(teamKey, source)(at.tileId).includes(at.side))
+    (!onBar && blockedOf(teamKey)(at.tileId).includes(at.side))
   )
     return;
   const target: TileTarget =
@@ -768,7 +763,7 @@ function outOfFileArea(
   const layout = layoutOf(owner);
   const at: TileDropZone = { tileId: zone.tileId, side: zone.side };
   const dropped = dropAt(layout, source, at);
-  if (!dropped || blockedOf(teamKey, source)(at.tileId).includes(at.side)) return;
+  if (!dropped || blockedOf(teamKey)(at.tileId).includes(at.side)) return;
   const cause: LayoutCause = {
     gesture: at.side === "center" ? "tile.dragJoin" : "tile.dragSplit",
   };
@@ -815,10 +810,7 @@ function opOf(
   { tileId, side }: TileDropZone,
   asTile: boolean,
 ): { cause: LayoutCause; gesture?: KitOp } {
-  if (side === "center")
-    return source.kind === "tab"
-      ? { cause: { gesture: "tile.dragJoin" } }
-      : { cause: { gesture: "tile.dragSwap" }, gesture: { op: "swap", a: source.cell, b: tileId } };
+  if (side === "center") return { cause: { gesture: "tile.dragJoin" } };
   if (!asTile) return { cause: { gesture: "tile.dragSplit" } };
   return {
     cause: { gesture: "tile.dragReorder" },

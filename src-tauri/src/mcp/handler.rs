@@ -3813,7 +3813,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "List the tile groups of the focused window's tiles, or with `workspace` (a name or id from workspace_list) of that workspace's own tiles: `{status:\"ok\", result:{workspace?, groups:[{tileId, name, nameIsDefault, minimized, tabs:[{key, title, active?}]}]}}`, open groups in tree order, then minimized ones. `name` is what the person sees on the group (a memorable default until renamed); `tabs` are its tabs in order (`key` names a tab for tile_move and tile_close, `title` is what the tab bar shows, `active` marks the shown one). Not gated. Needs the tiles flag."
+        description = "List the tile groups of the focused window's tiles, or with `workspace` (a name or id from workspace_list) of that workspace's own tiles: `{status:\"ok\", result:{workspace?, groups:[{tileId, name, nameIsDefault, minimized, rect?, tabs:[{key, title, active?}]}]}}`, open groups in tree order, then minimized ones. `rect` is an open group's place as `{x, y, w, h}` in percent of the tiles' area (0,0 the top left): groups with the same `x` and `w` share a column. `name` is what the person sees on the group (a memorable default until renamed); `tabs` are its tabs in order (`key` names a tab for tile_move and tile_close, `title` is what the tab bar shows, `active` marks the shown one). Not gated. Needs the tiles flag."
     )]
     async fn tile_list(
         &self,
@@ -4234,15 +4234,24 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Move a tab, or a whole tile group, to another group, or split it out into a group of its own on a side; one call, one undo step for the person, and it never moves keyboard focus. Name the `tab` (its key or exact title from tile_list) and its `group` (a `tileId` or exact name), or omit `tab` to move the whole `group`. `to:{group, side}`: `group` is the group to move into or beside, `side` is `center` (join it as a tab, the default) or `left`, `right`, `top`, `bottom` (a new group on that side of it): \"left of the agent group\" is `to:{group:\"<the agent group>\", side:\"left\"}`. A tab with no `to.group` goes beside its own group on `to.side`, which splits it out. To reorder a tab in its group give `to:{before|after:<tab>}` or `to:{index:n}`. `workspace` (a name or id from workspace_list) acts on the groups of that workspace's own tiles; the focused tiles when omitted. `to.workspace` (a name or id, or `foreground` for the team's own tiles) moves ONE tab to another workspace of the same team: into `to.group` (with `to.side` for a new group beside it) while that workspace shows its own tiles, else as a tab of its workspace tile; a whole group does not move across workspaces, and the move is not one undo step, so the reply carries `undoable:false` and the tile_move call that moves it back. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tab?, tileId, group, side}}` (a reorder returns `{tab, tileId, group, index, tabs}`) or `{status:\"validation\", message}` (an unknown or ambiguous group or tab, a move the tiles refuse or that changes nothing). Read the groups with tile_list."
+        description = "Move a tab, or a whole tile group, to another group, or split it out into a group of its own on a side; one call, one undo step for the person, and it never moves keyboard focus. Name the `tab` (its key or exact title from tile_list) and its `group` (a `tileId` or exact name), or omit `tab` to move the whole `group`. `to:{group, side}`: `group` is the group to move into or beside, `side` is `center` (join it as a tab, the default) or `left`, `right`, `top`, `bottom` (a new group on that side of it): \"left of the agent group\" is `to:{group:\"<the agent group>\", side:\"left\"}`. A tab with no `to.group` goes beside its own group on `to.side`, which splits it out. To reorder a tab in its group give `to:{before|after:<tab>}` or `to:{index:n}`. `to:{direction}` (`left`, `right`, `up` or `down`, with the `group` and nothing else in `to`) moves the whole group one step that way, as the person's ⌃⌥⌘+arrow does: in a layout of columns, up and down trade places with the group beside it in its column, and left and right join the next column, or at the window's edge split it off into a new column there (a layout of rows mirrors this); a group with nowhere to go that way returns `{moved:false, reason:\"edge\"}`. `workspace` (a name or id from workspace_list) acts on the groups of that workspace's own tiles; the focused tiles when omitted. `to.workspace` (a name or id, or `foreground` for the team's own tiles) moves ONE tab to another workspace of the same team: into `to.group` (with `to.side` for a new group beside it) while that workspace shows its own tiles, else as a tab of its workspace tile; a whole group does not move across workspaces, and the move is not one undo step, so the reply carries `undoable:false` and the tile_move call that moves it back. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tab?, tileId, group, side}}` (a reorder returns `{tab, tileId, group, index, tabs}`) or `{status:\"validation\", message}` (an unknown or ambiguous group or tab, a move the tiles refuse or that changes nothing). Read the groups with tile_list."
     )]
     async fn tile_move(
         &self,
         Parameters(params): Parameters<super::tile_tools::TileMoveParams>,
     ) -> Result<CallToolResult, ErrorData> {
         crate::commands::interactive_gate::InteractiveGate::admit("tile_move").map_err(gate_err)?;
-        self.tile_bridge_call(super::tile_tools::move_request(&params))
-            .await
+        // The session names the agent whose undo step a move is.
+        let session = self.connection_session().unwrap_or_default();
+        self.tile_bridge_call(
+            super::tile_tools::move_request(&params).map(|(op, mut args)| {
+                if !session.is_empty() {
+                    args["session"] = serde_json::Value::String(session);
+                }
+                (op, args)
+            }),
+        )
+        .await
     }
 
     #[tool(
@@ -4309,6 +4318,30 @@ impl CodesenseHandler {
             params.workspace.as_deref(),
         )
         .await
+    }
+
+    #[tool(
+        description = "Pause one agent's work in tiles, by its `session` id: its next `tile_act` waits until presence_resume, and an action of it in flight stops at its next character or step and answers `{status:\"paused\"}`, keeping what it typed. Other agents keep going. The person pauses an agent by asking it something in its bubble. Gated by the Interactive tier. Returns `{status:\"ok\", result:{session, paused:true, changed}}` (`changed` false when it was paused already) or `{status:\"validation\", message}`."
+    )]
+    async fn presence_pause(
+        &self,
+        Parameters(params): Parameters<super::tile_tools::PresenceParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("presence_pause")
+            .map_err(gate_err)?;
+        self.presence_set(&params.session, true).await
+    }
+
+    #[tool(
+        description = "Resume an agent paused with presence_pause, by its `session` id: the `tile_act` it holds goes ahead. Gated by the Interactive tier. Returns `{status:\"ok\", result:{session, paused:false, changed}}` (`changed` false when it was not paused) or `{status:\"validation\", message}`."
+    )]
+    async fn presence_resume(
+        &self,
+        Parameters(params): Parameters<super::tile_tools::PresenceParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("presence_resume")
+            .map_err(gate_err)?;
+        self.presence_set(&params.session, false).await
     }
 
     #[tool(
@@ -5200,6 +5233,38 @@ impl CodesenseHandler {
                 .map_err(|e| ErrorData::internal_error(e, None))?;
         }
         ok_json(result)
+    }
+
+    #[tool(
+        description = "Join or start a work group for the work you are on, so the person's roster groups you with the agents doing the same work. The agents you launch are in your group unless they set their own. Call it when you start a piece of work, and again when you move to another; an empty `name` leaves your group. The group is your role's (the role you claimed, else your tab), so a later session in the same role keeps it. Inputs: `sessionId` ($CODESENSE_TAB_SESSION_ID), `name` (at most 60 characters). Returns `{workGroup}`, null when you left it."
+    )]
+    async fn work_group_set(
+        &self,
+        Parameters(params): Parameters<WorkGroupSetParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        require_live_session(&self.app_handle, &params.session_id).await?;
+        let group = work_group_name(&params.name)?;
+        // The group belongs to the caller's role, so a later session of the same role keeps it.
+        let rows = super::session_list::read_session_list(&self.app_handle, None)
+            .await
+            .map_err(|e| ErrorData::internal_error(e, None))?;
+        let row = super::identity_tools::running_in(&rows, &params.session_id)
+            .map_err(|e| ErrorData::invalid_params(e, None))?;
+        let role = super::session_list::role_key_of(row);
+        if let Some(hub) = self
+            .app_handle
+            .try_state::<crate::dashboard_stream::DashboardStreamHub>()
+        {
+            hub.set_work_group(&role, group.clone());
+        }
+        // The sessions topic rebuilds on this event, so the roster sees the group.
+        self.app_handle
+            .emit(
+                "mcp:agent-work-group",
+                serde_json::json!({ "sessionId": params.session_id, "role": role, "workGroup": group }),
+            )
+            .map_err(|e| ErrorData::internal_error(format!("emit failed: {e}"), None))?;
+        ok_json(serde_json::json!({ "workGroup": group }))
     }
 
     #[tool(
@@ -9548,6 +9613,33 @@ impl CodesenseHandler {
     }
 
     /// One tile driver op on `target`: in its frame, or on the host tile in the main window.
+    /// `presence_pause` / `presence_resume`: one agent's pause, by session.
+    async fn presence_set(&self, session: &str, pause: bool) -> Result<CallToolResult, ErrorData> {
+        let session = str::trim(session);
+        if str::is_empty(session) {
+            return envelope_json(&super::tool_envelope::ToolEnvelope::<()>::Validation {
+                message: "session is required: the agent's session id".into(),
+            });
+        }
+        let Some(paused) = self
+            .app_handle
+            .try_state::<Arc<crate::apps::drive::Paused>>()
+            .map(|s| s.inner().clone())
+        else {
+            return Err(ErrorData::internal_error(
+                "the pause registry is not running",
+                None,
+            ));
+        };
+        let agent = super::tile_tools::agent_name(self.verified_handle(session).as_deref());
+        let changed =
+            crate::apps::drive::set_paused(&self.app_handle, &paused, session, Some(&agent), pause);
+        ok_json(serde_json::json!({
+            "status": "ok",
+            "result": {"session": session, "paused": pause, "changed": changed},
+        }))
+    }
+
     async fn target_op(
         &self,
         target: &crate::apps::drive::Target,
@@ -9678,6 +9770,24 @@ impl CodesenseHandler {
                 crate::records::notes::now_millis(),
             )
         };
+        // A paused agent's action waits for the person to resume it; still paused after the hold,
+        // it answers `paused` and the agent tries again later.
+        if let Some(paused) = self
+            .app_handle
+            .try_state::<Arc<crate::apps::drive::Paused>>()
+            .map(|s| s.inner().clone())
+        {
+            if !paused
+                .wait_resumed(&session, crate::apps::drive::PAUSE_HOLD)
+                .await
+            {
+                return ok_json(serde_json::json!({
+                    "status": "paused",
+                    "message": "the person paused you; nothing was done. Wait until they resume \
+                                you, then read the tile again",
+                }));
+            }
+        }
         crate::apps::actions::emit_action_event(&self.app_handle, event("started", None, None));
         // The driver's steps (where the agent is in the tile, typing progress) are action events
         // built on this one, so they name the same agent and why; the host keeps it from the page.
@@ -17557,6 +17667,49 @@ pub struct WvWatchListParams {
     pub include_closed: Option<bool>,
 }
 
+/// `work_group_set`: the work group the calling agent joins or starts.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkGroupSetParams {
+    /// The calling session's tab id — pass your `$CODESENSE_TAB_SESSION_ID`.
+    pub session_id: String,
+    /// The group's name, at most 60 characters; an empty name leaves your group.
+    pub name: String,
+}
+
+/// The work group `name` names: trimmed, at most [`WORK_GROUP_MAX_CHARS`] characters and no
+/// control characters; `None` when it is empty (the agent leaves its group).
+fn work_group_name(name: &str) -> Result<Option<String>, ErrorData> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Ok(None);
+    }
+    if name.chars().count() > WORK_GROUP_MAX_CHARS || name.chars().any(char::is_control) {
+        return Err(ErrorData::invalid_params(
+            format!("name must be at most {WORK_GROUP_MAX_CHARS} characters, with no control characters"),
+            None,
+        ));
+    }
+    Ok(Some(name.to_string()))
+}
+
+/// The longest work group name `work_group_set` takes.
+const WORK_GROUP_MAX_CHARS: usize = 60;
+
+#[cfg(test)]
+mod work_group_name_tests {
+    use super::*;
+
+    #[test]
+    fn a_name_is_trimmed_an_empty_one_leaves_and_a_long_or_control_one_is_refused() {
+        assert_eq!(work_group_name("  venue  ").unwrap(), Some("venue".into()));
+        assert_eq!(work_group_name("   ").unwrap(), None);
+        assert!(work_group_name(&"x".repeat(WORK_GROUP_MAX_CHARS)).is_ok());
+        assert!(work_group_name(&"x".repeat(WORK_GROUP_MAX_CHARS + 1)).is_err());
+        assert!(work_group_name("venue\nlist").is_err());
+    }
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SignalProgressParams {
@@ -20202,6 +20355,8 @@ pub(crate) mod tests {
         "dismiss_agent_mark",
         // Mid-run progress (emit-only, sibling of signal_done).
         "signal_progress",
+        // The work group an agent joins (in memory, on its sessions row).
+        "work_group_set",
         // Per-step result reporting: what a step produced/touched (summary/outputs/footprint)
         // and one produced artifact, folded onto the run evidence.
         "report_step_result",

@@ -2,7 +2,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Maximize2, X } from "lucide-react";
 
-import { isForemanAgent, openForeman } from "@/features/foreman/open-foreman";
+import { openForeman } from "@/features/foreman/open-foreman";
 import { FOREMAN_TEAM, useForemanThread } from "@/features/foreman/use-foreman-thread";
 import { RemoteServerUpdateAction } from "@/features/viewer/components/remote-server-update";
 import { KIND_ICONS } from "@/features/viewer/components/tile-tab-bar";
@@ -13,7 +13,6 @@ import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-pr
 import { useCliNeedsYou } from "@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors";
 import { formatElapsed } from "@/features/viewer/lib/agent-row-presentation";
 import { cliLabel } from "@/features/viewer/lib/hand-agents";
-import { useHandStartedCli } from "@/features/viewer/hooks/use-hand-started-cli";
 import {
   showAgentCli,
   markAgentInboxRailComposeHandled,
@@ -21,9 +20,7 @@ import {
   useAgentInboxRailStore,
 } from "@/features/viewer/stores/agent-inbox-rail-store";
 import { StatusMark } from "@/shared/components/status-mark";
-import { useEqualSelector } from "@/shared/hooks/use-equal-selector";
 import { useNow } from "@/shared/hooks/use-now";
-import { structurallyEqual } from "@/shared/lib/structural-equal";
 import { markOfAgentStatus } from "@/shared/lib/status-mark";
 import { agentStatusWords } from "@/shared/lib/terminal-dot-words";
 import { useCarriesAsk, useSubagentsOpen } from "@/shared/stores/agent-state-store";
@@ -33,16 +30,13 @@ import { markInboxMessageRead, type AgentPin, type AgentSessionRow } from "@/tau
 
 import type { ConversationMessage } from "../api";
 import { goToSession, openStory } from "../actions";
-import { threadOf } from "../lib/chat-core";
-import { useAgentConversation } from "../hooks/use-agent-conversation";
+import { useAgentChat } from "../hooks/use-agent-chat";
 import { useAgentPins } from "../hooks/use-agent-pins";
 import { usePersonPins } from "../hooks/use-person-pins";
 import { capLabel, pinSaidOf, pinTitleOf, quoteOf, whoPinned } from "../lib/person-pins";
 import { useDocumentVisible } from "../hooks/use-document-visible";
 import { useInboxSessionOf, useInboxSessionsStore } from "../hooks/use-inbox-sessions";
 import { useDeliveryMarks } from "../hooks/use-delivery-marks";
-import { useAgentInbox } from "../hooks/use-session-inbox";
-import type { RoleSession } from "../lib/role-chat";
 import { formatCost, modelLabel, useSessionRecord } from "../hooks/use-session-record";
 import { openAgentFullView, teamAgentPage } from "../lib/agent-full-view";
 import { mayCoverTakeFocus } from "../lib/overlay-focus";
@@ -57,7 +51,6 @@ import { PinPreview, type OwnPinCard } from "./pin-preview";
 import { Conversation } from "./threads-lens";
 
 const NO_ROWS: readonly AgentSessionRow[] = [];
-const NO_ROLE_SESSIONS: readonly RoleSession[] = [];
 
 /** What the CLI is waiting on, as the chat's chrome line says it. */
 const CLI_NEEDS_WORDS = {
@@ -104,37 +97,31 @@ export function ChatOverlay({
   activity?: React.ReactNode;
   composerClosed?: React.ReactNode;
 }) {
-  // This session's own row only: in a tile, another agent's roster change redraws no chat.
-  const row = useAgentListProjectionStore(
-    useEqualSelector(
-      (s) => s.sessions?.find((r) => r.sessionId === sessionId) ?? null,
-      structurallyEqual,
-    ),
-  );
-  // The thread is the saved agent and story the session was launched with, keyed by the one
-  // thread rule the engine keys it by (its pins and its mail): the launch's agent, else the one
-  // its tab says it runs. It is known before any mail is read, so a successor opens on its
-  // predecessor's mail.
-  const launched = useInboxSessionOf(row?.handle);
-  const pinThread = threadOf(launched?.agent ?? row?.agentRevision, row?.story ?? launched?.story);
-  const pinAgent = pinThread.agentId || null;
-  const pinStory = pinThread.storyId || null;
-  // A CLI started by hand in the tab: no saved agent, so no earlier thread, only its session's.
-  const startedByHand = useHandStartedCli(sessionId);
-  const handCli = pinAgent ? null : startedByHand;
-  // The Foreman's chat is its page's: the same thread (its earlier sessions' mail too, merged by
-  // useForemanThread), the same pins (the page's team) and its one tab as the full view.
-  const foreman = isForemanAgent(pinAgent);
-  const agentThread = useMemo(
-    () => (pinAgent && !foreman ? { agentId: pinAgent, storyId: pinStory } : null),
-    [pinAgent, pinStory, foreman],
-  );
-  const { data, source, error, reload } = useAgentInbox(sessionId, agentThread);
-  const handle = data?.handle ?? row?.handle ?? "";
-  // A send goes to the handle the roster lists the running session under now. The thread read
-  // may name a launch handle the app no longer knows (a restart whose launch restore has not
-  // run), which no send can reach.
-  const sendTo = row?.handle || handle;
+  const {
+    row,
+    pinAgent,
+    pinStory,
+    handCli,
+    foreman,
+    data,
+    source,
+    error,
+    reload,
+    handle,
+    sendTo,
+    roleSessions,
+    anchor,
+    chatKey,
+    threadKey,
+    messages,
+    home,
+    team,
+    teamMessages,
+    conversation,
+    dir: rosterDir,
+    roles,
+    peers,
+  } = useAgentChat(sessionId, teamKey);
   // A CLI started by hand is named as its CLI ("Claude"), never by its session id.
   const name = row?.displayName || (handCli ? cliLabel(handCli) : handle || sessionId);
   const statusRows = useMemo(() => (row ? [row] : NO_ROWS), [row]);
@@ -148,31 +135,6 @@ export function ChatOverlay({
   const layout = overlayLayout(size.width, size.height);
   const tall = layout.height === "tall";
 
-  // The chat is the role's: its key is the role's first session, kept across each handoff (the
-  // tile's session changes; its draft, scroll and team stay). With no role chain, the session's.
-  const roleSessions = data?.roleSessions ?? NO_ROLE_SESSIONS;
-  const [roleAnchor, setRoleAnchor] = useState(sessionId);
-  const anchor = roleSessions.some((s) => s.sessionId === roleAnchor)
-    ? roleAnchor
-    : (roleSessions[0]?.sessionId ?? sessionId);
-  if (anchor !== roleAnchor) setRoleAnchor(anchor);
-  const chatKey = JSON.stringify([teamKey, anchor]);
-  const {
-    messages,
-    home,
-    team,
-    teamMessages,
-    conversation,
-    dir: rosterDir,
-    roles,
-    peers,
-  } = useAgentConversation({
-    data,
-    source,
-    handle,
-    teamKey,
-    chatKey,
-  });
   const lead = useInboxSessionOf(handle);
   // A CLI started by hand has no roster name: its CLI's label stands in for its handle.
   const dir = useMemo(() => {
@@ -673,7 +635,7 @@ export function ChatOverlay({
               />
             ) : (
               <Conversation
-                thread={{ key: roleSessions.length > 0 ? anchor : handle, messages: thread }}
+                thread={{ key: threadKey, messages: thread }}
                 who={handle}
                 sessions={foreman ? foremanSessions : roleSessions}
                 request={null}

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-09T21:03:52.699Z",
+  "generatedAt": "2026-12-10T18:56:47.326Z",
   "source": "arc-n-reference/shortcuts.manifest.json",
   "totalCount": 102,
   "groups": [
@@ -380,26 +380,26 @@
           "menu": "(not in menu)"
         },
         {
-          "id": "viewer.swap-tile-left",
-          "label": "Swap Tile Left",
+          "id": "viewer.move-tile-group-left",
+          "label": "Move Tile Group Left",
           "mac": "⌃⌘⌥←",
           "menu": "(not in menu)"
         },
         {
-          "id": "viewer.swap-tile-right",
-          "label": "Swap Tile Right",
+          "id": "viewer.move-tile-group-right",
+          "label": "Move Tile Group Right",
           "mac": "⌃⌘⌥→",
           "menu": "(not in menu)"
         },
         {
-          "id": "viewer.swap-tile-up",
-          "label": "Swap Tile Up",
+          "id": "viewer.move-tile-group-up",
+          "label": "Move Tile Group Up",
           "mac": "⌃⌘⌥↑",
           "menu": "(not in menu)"
         },
         {
-          "id": "viewer.swap-tile-down",
-          "label": "Swap Tile Down",
+          "id": "viewer.move-tile-group-down",
+          "label": "Move Tile Group Down",
           "mac": "⌃⌘⌥↓",
           "menu": "(not in menu)"
         },
