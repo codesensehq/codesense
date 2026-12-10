@@ -170,14 +170,23 @@ pub async fn app_call<R: tauri::Runtime>(
             Err(message) => return Ok(refusal("invalid-args", message)),
         };
     let names = tool_args.clone();
+    // A verb the page calls while an agent drives it (tile_act's generic actions) is that
+    // agent's: its events say so. The gate it passed is the page's own, so a `confirm: always`
+    // verb asked the person first.
+    let driver = app
+        .try_state::<Arc<crate::apps::drive::Driving>>()
+        .and_then(|d| d.driver_of(&frame.frame_id, crate::records::notes::now_millis()));
     let event = |phase: &str| {
-        crate::apps::verbs::verb_event(
-            &tile.app,
-            &verb,
-            &names,
-            why.as_deref(),
-            phase,
-            crate::records::notes::now_millis(),
+        crate::apps::drive::attributed(
+            crate::apps::verbs::verb_event(
+                &tile.app,
+                &verb,
+                &names,
+                why.as_deref(),
+                phase,
+                crate::records::notes::now_millis(),
+            ),
+            driver.as_ref(),
         )
     };
     if let (Some(hold), Some(holds)) = (decl.hold().filter(|_| decl.confirms()), holds(&app)) {
@@ -214,10 +223,11 @@ pub async fn app_call<R: tauri::Runtime>(
         }
         Err(error) => Err(error),
     };
-    crate::apps::actions::emit_action_event(
-        &app,
-        event(if result.is_ok() { "sent" } else { "failed" }),
-    );
+    let ended = event(if result.is_ok() { "sent" } else { "failed" });
+    if driver.is_some() {
+        log::info!(target: "dashboard-action", "{}", ended);
+    }
+    crate::apps::actions::emit_action_event(&app, ended);
     Ok(match result {
         Ok(answer) => json!({"status": "ok", "result": answer}),
         Err(error) => error.to_value(),

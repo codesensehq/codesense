@@ -97,6 +97,7 @@
     "test:conformance": "node scripts/run-conformance.mjs",
     "check:format:files": "prettier --check",
     "build:kit-editor": "node scripts/build-kit-editor.mjs",
+    "build:tile-driver": "node scripts/build-tile-driver.mjs",
     "gen:nav-kit": "tsx scripts/generate-nav-kit.tsx",
     "gen:nav-kit:check": "tsx scripts/generate-nav-kit.tsx --check"
   },
@@ -206,6 +207,7 @@
     "@xterm/headless": "6.0.0",
     "ajv": "8.18.0",
     "axe-core": "^4.14.0",
+    "dom-accessibility-api": "0.5.16",
     "emojibase-data": "^18.0.0",
     "esbuild": "0.28.2",
     "eslint": "^9.39.4",
