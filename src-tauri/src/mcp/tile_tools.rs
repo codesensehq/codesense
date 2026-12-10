@@ -84,6 +84,14 @@ pub struct TileRenameParams {
     pub name: String,
 }
 
+/// `presence_pause` and `presence_resume` inputs: the agent, by its session id.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PresenceParams {
+    /// The agent's session id.
+    pub session: String,
+}
+
 /// `tile_minimize` and `tile_restore` inputs: a group by `tileId` or by its exact `name`.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

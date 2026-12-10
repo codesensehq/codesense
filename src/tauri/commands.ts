@@ -3599,6 +3599,15 @@ export const resolveRenderedDocument = (
 
 /** The main window's answer to an agent's `tile_act` or `tile_read`: the tile's handler
  *  finished (with what the tile driver returned, for a generic action or a read), or why not. */
+/** The person pauses one agent from its bubble: its next `tile_act` waits, and an action in
+ *  flight stops at its next character or step. True when that changed anything. */
+export const presencePause = (session: string, agent?: string) =>
+  invoke<boolean>("presence_pause", { session, agent: agent ?? null });
+
+/** The person resumes an agent they paused. True when it was paused. */
+export const presenceResume = (session: string, agent?: string) =>
+  invoke<boolean>("presence_resume", { session, agent: agent ?? null });
+
 export const resolveAppAction = (
   requestId: string,
   ok: boolean,
