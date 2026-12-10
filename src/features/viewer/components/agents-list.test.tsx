@@ -8647,7 +8647,7 @@ describe("Manager view receiving fleet", () => {
     );
     expect(handles.indexOf("lead")).toBeLessThan(handles.indexOf("mid"));
     expect(handles.indexOf("mid")).toBeLessThan(handles.indexOf("leaf"));
-    expect(rowOf("leaf").closest(".ag-row")!.getAttribute("style")).toContain("padding-left: 54px");
+    expect(rowOf("leaf").closest(".ag-row")!.getAttribute("style")).toContain("padding-left: 72px");
     expect(rowOf("chosen")).toHaveTextContent("Chosen manager: lead");
     expect(rowOf("chosen").getAttribute("title")).toContain("Launched by other");
     expect(rowOf("leaf").closest(".ag-row")).toHaveAttribute("data-parent-source", "launcher");
