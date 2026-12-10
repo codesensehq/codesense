@@ -6,7 +6,9 @@ use std::path::Path;
 use serde_json::json;
 use tempfile::{tempdir, TempDir};
 
-use super::verbs::{agent_call, declared, needs_confirm, tool_call, Holds};
+use super::verbs::{
+    agent_call, call_result, declared, needs_confirm, tool_call, verb_event, with_result, Holds,
+};
 use super::{Manifest, APPS_DIR};
 use crate::dashboard_stream::frame::{FrameGrant, FramePolicy, FrameStore};
 use crate::records::binding::Binding;
@@ -193,4 +195,36 @@ async fn a_cancelled_hold_fires_once_and_a_finished_one_cannot_be_cancelled() {
     let held = holds.start("closing", "mail.send");
     holds.drop_frame("closing");
     assert!(held.await.is_ok(), "closing the tile cancels its hold");
+}
+
+#[test]
+fn a_calls_result_is_the_tools_own_answer_not_only_that_it_completed() {
+    let ok: Result<serde_json::Value, ()> = Ok(json!({"content": [{"type": "text", "text": "x"}]}));
+    assert_eq!(call_result(&ok), "ok");
+    let refused: Result<serde_json::Value, ()> = Ok(json!({"content": [], "isError": true}));
+    assert_eq!(call_result(&refused), "failed");
+    let not_error: Result<serde_json::Value, ()> = Ok(json!({"content": [], "isError": false}));
+    assert_eq!(call_result(&not_error), "ok");
+    let broke: Result<serde_json::Value, &str> = Err("timeout");
+    assert_eq!(call_result(&broke), "failed");
+}
+
+#[test]
+fn the_event_that_ends_a_call_carries_its_result_beside_the_phase() {
+    let args = serde_json::Map::from_iter([("draftId".to_string(), json!("r-1"))]);
+    let ended = with_result(
+        verb_event("mail", "mail.send", &args, None, "sent", 7),
+        "failed",
+    );
+    assert_eq!(ended["phase"], "sent");
+    assert_eq!(ended["result"], "failed");
+    assert_eq!(ended["what"], "mail.send");
+    // Argument names only, never their values.
+    assert_eq!(ended["target"]["args"], json!(["draftId"]));
+    assert!(!ended.to_string().contains("r-1"));
+    let cancelled = with_result(
+        verb_event("mail", "mail.send", &args, None, "cancelled", 7),
+        "cancelled",
+    );
+    assert_eq!(cancelled["result"], "cancelled");
 }

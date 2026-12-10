@@ -195,7 +195,11 @@ pub async fn app_call<R: tauri::Runtime>(
         tokio::select! {
             _ = tokio::time::sleep(hold) => holds.finish(&frame.frame_id, &verb),
             _ = cancelled => {
-                crate::apps::actions::emit_action_event(&app, event("cancelled"));
+                let ended = crate::apps::verbs::with_result(event("cancelled"), "cancelled");
+                if driver.is_some() {
+                    log::info!(target: "dashboard-action", "{}", ended);
+                }
+                crate::apps::actions::emit_action_event(&app, ended);
                 return Ok(json!({"status": "cancelled"}));
             }
         }
@@ -223,7 +227,10 @@ pub async fn app_call<R: tauri::Runtime>(
         }
         Err(error) => Err(error),
     };
-    let ended = event(if result.is_ok() { "sent" } else { "failed" });
+    let ended = crate::apps::verbs::with_result(
+        event(if result.is_ok() { "sent" } else { "failed" }),
+        crate::apps::verbs::call_result(&result),
+    );
     if driver.is_some() {
         log::info!(target: "dashboard-action", "{}", ended);
     }
