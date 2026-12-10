@@ -624,9 +624,15 @@
       // The label filter and the sort are this instance's settings: a change is saved, and every
       // open frame of the instance (and an agent's tile_settings) applies it through onSettings.
       const canSettle = typeof cs?.app?.setSettings === "function";
+      // Values this tile saved whose own change event has not come back yet. An earlier event can
+      // still carry the old value; until ours arrives, the tile keeps what the person just chose.
+      const pendingLocal = {};
       function saveSetting(patch) {
         if (!canSettle) return;
-        cs.app.setSettings(patch).catch(() => {});
+        Object.assign(pendingLocal, patch);
+        cs.app.setSettings(patch).catch(() => {
+          for (const key of Object.keys(patch)) delete pendingLocal[key];
+        });
       }
       $("label").addEventListener("change", () => {
         view.label = $("label").value;
@@ -648,6 +654,10 @@
       function applySettings(next, { read = true } = {}) {
         const prev = settings;
         settings = { ...DEFAULTS, ...(next || {}) };
+        for (const [key, value] of Object.entries(pendingLocal)) {
+          if (JSON.stringify(settings[key]) === JSON.stringify(value)) delete pendingLocal[key];
+          else settings[key] = value;
+        }
         settings.focusLabels = Array.isArray(settings.focusLabels) ? settings.focusLabels : [];
         settings.focusSenders = Array.isArray(settings.focusSenders) ? settings.focusSenders : [];
         if (userEmail() !== String(prev.userEmail || USER_EMAIL || "").trim()) me = userEmail().toLowerCase();
