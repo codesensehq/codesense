@@ -268,7 +268,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Its latest `signal_progress` ({phase, step?, total?, note?, atMs}), when it reported any: where in its task it says it is."
+              "description": "Its latest `signal_progress` ({phase, step?, total?, note?, mood?, atMs}), when it reported any: where in its task it says it is."
             },
             "launchTelemetry": {
               "anyOf": [
@@ -1163,7 +1163,7 @@
     "src-tauri/src/live_hub/view_key.rs": "8e76214d7c961f122717219e2893d06ccd504dc042fe96790243089ea0a2ae37",
     "src-tauri/src/live_hub/mod.rs": "e42111b2ed1f968e89bc953e50f0ffc2467b43bcb3ad688726bf77c5a3774ff8",
     "src-tauri/src/live_hub/agent_list/sessions.rs": "a9726ec640a283d333235a25f81e21791f49f9231fc786e52e0f11dc60cd851d",
-    "src-tauri/src/mcp/session_list.rs": "8e3713c878646c7310cc0e4fd6aaa9d1bbfa2d5510e552f0ef4ec80e8823d97a",
+    "src-tauri/src/mcp/session_list.rs": "21a24396b416aab7c785728ebf5597699f38ad0a9aefc52950253a190c3b0468",
     "src-tauri/src/agents/session_fields.rs": "9ec6c8ab4833c6b6d6242524dac58c6203df507271a4bfa13233838553c50416",
     "src-tauri/src/live_hub/agent_list/fields.rs": "0e6d5d02a04c2e620fc4e754c5ab140cfe687eae3f3494fabdd1f44ad07416a8",
     "src-tauri/src/live_hub/effective_status.rs": "4c975cc197d37d6f0890ec4905b3db0a3b56b2deae669797bf28c284787aa2ca",
@@ -1171,8 +1171,8 @@
     "src-tauri/src/live_hub/agent_list/rows.rs": "86be0bbd951d279e47bd938be31f1f5a4f8c70e24c0fc9e2db4fd9d07fa6dce2",
     "src-tauri/src/live_hub/agent_list/views.rs": "0fbc27242d28517476f53c8395fab13ba460850539003dd7d5bea97b685c5ebf",
     "src-tauri/src/records/projection.rs": "cb55ec6eb89f2f604c3be1bce7438b5bf4e3cc80818954665640adc5794843fd",
-    "src/features/dashboard/lib/live-hub.ts": "c71b1504a3c19bc9aa409df2987f46ca6a9df325c467c6226e877da759478916",
-    "src-tauri/src/records/binding.rs": "f6bb288c03608c270bce422c59582ec59b4eb6132d759b6f2760db242217ddd5"
+    "src/features/dashboard/lib/live-hub.ts": "b3ec8f0513c410979df97cc610473a16e4e6f5e2fb8a062c7daa5cfab60621c2",
+    "src-tauri/src/records/binding.rs": "35ae79f6dcba7a9f58835f2ee553a54a1eeb774e6716dfcc184adf459a14788f"
   },
   "untypedTopics": [
     "sessions",
