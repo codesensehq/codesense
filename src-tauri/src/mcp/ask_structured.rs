@@ -119,7 +119,7 @@ pub(crate) fn add_structured(
         obj.insert("summary".into(), json!(summary));
     }
     if let Some(rec) = recommendation {
-        if !labels.contains(&String::as_str(&rec.option)) {
+        if !labels.contains(&&*rec.option) {
             return Err(format!(
                 "recommendation.option \"{}\" is not one of the options",
                 rec.option
@@ -137,7 +137,7 @@ pub(crate) fn add_structured(
         }
         let mut refs = Vec::with_capacity(evidence.len());
         for e in evidence {
-            if !EVIDENCE_KINDS.contains(&String::as_str(&e.kind)) {
+            if !EVIDENCE_KINDS.contains(&&*e.kind) {
                 return Err(format!(
                     "evidence kind \"{}\" is not one of {}",
                     e.kind,
