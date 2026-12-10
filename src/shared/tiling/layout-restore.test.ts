@@ -59,11 +59,13 @@ describe("restoreLayout", () => {
     expect(back.cells.has("doc")).toBe(false);
   });
 
-  it("undoes a swap without touching the tabs", () => {
-    const swapped = dropAt(LAYOUT, { kind: "tile", cell: "a" }, { tileId: "c", side: "center" })!;
-    const back = restoreLayout(snap(LAYOUT), swapped.layout);
+  it("undoes a tile joined to another's centre: the tile and its tabs are back", () => {
+    const joined = dropAt(LAYOUT, { kind: "tile", cell: "a" }, { tileId: "c", side: "center" })!;
+    expect(tabsOf(joined.layout.cells, "c").keys).toEqual(["c", "a", "doc"]);
+    const back = restoreLayout(snap(LAYOUT), joined.layout);
     expect(back.tree).toEqual(TREE);
-    expect(back.cells).toBe(swapped.layout.cells);
+    expect(tabsOf(back.cells, "a")).toEqual({ keys: ["a", "doc"], active: "doc" });
+    expect(back.cells.has("c")).toBe(false);
   });
 
   it("keeps the tab a tile shows when its tabs only change order", () => {

@@ -138,7 +138,7 @@ describe("resolveZoneAt for a drag", () => {
     }
   });
 
-  it("makes the centre Join as tab for a tab drag and Swap for a tile drag", () => {
+  it("makes the centre Join as tab for a tab drag and a tile drag alike", () => {
     expect(resolveZoneAt(at(300, 150), DRAG_TILES, { drag: "tab" })).toEqual({
       tileId: "w",
       side: "center",
@@ -147,7 +147,7 @@ describe("resolveZoneAt for a drag", () => {
     expect(resolveZoneAt(at(300, 150), DRAG_TILES, { drag: "tile" })).toEqual({
       tileId: "w",
       side: "center",
-      action: "swap",
+      action: "join",
     });
   });
 
@@ -190,7 +190,6 @@ describe("resolveZoneAt for a drag", () => {
     expect(zoneLabel({ side: "top", action: "split" })).toBe("Split up");
     expect(zoneLabel({ side: "bottom", action: "split" })).toBe("Split down");
     expect(zoneLabel({ side: "center", action: "join" })).toBe("Join as tab");
-    expect(zoneLabel({ side: "center", action: "swap" })).toBe("Swap");
   });
 });
 

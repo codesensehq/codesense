@@ -10,14 +10,18 @@
  * holding only its own key keeps no entry in the cells, so one layout has one form.
  */
 import {
+  evenSizes,
   findLeafPath,
   leafId,
   leafPlace,
   leafWorkspaceIds,
+  pruneLeaf,
   pruneLeafToNeighbour,
+  pruneLeafToward,
   replaceLeafWorkspaceId,
   restoreLeaf,
   splitAt,
+  swapLeaves,
   type Axis,
   type LeafPlace,
   type MosaicNode,
@@ -124,6 +128,98 @@ export function tileNeighbour(
       best = { id, gap, edge };
   }
   return best?.id ?? null;
+}
+
+/** The axis a direction runs along: a split of that axis lays its children out that way. */
+const axisOf = (direction: TileDirection): Axis =>
+  direction === "left" || direction === "right" ? "row" : "column";
+
+/** The side of a split a direction points to. */
+const sideOf = (direction: TileDirection): SplitSide =>
+  direction === "left" || direction === "up" ? "before" : "after";
+
+/** A rect's centre along `axis`. */
+const centreOf = (rect: UnitRect, axis: Axis) =>
+  axis === "row" ? rect.x + rect.w / 2 : rect.y + rect.h / 2;
+
+/**
+ * Tile group `cell` moved that way (⌃⌥⌘+arrow). The root split's children are the layout's
+ * lines: its columns when the root lays them side by side, its rows when it stacks them.
+ *
+ * - The tile beside it in the same line: the two trade places, sizes kept (up and down in a
+ *   column).
+ * - The tile beside it in the next line: it leaves its line and joins that one, before or after
+ *   that tile by where its own centre is, and the line it joins evens out. Its share of the line
+ *   it leaves goes to the tile it moves toward, so moving back undoes it.
+ * - Nothing that way, across the lines: it splits off into a new line on that edge, taking half
+ *   of its line's share; already a line of its own there, it stays.
+ * - Nothing that way, along its line: it stays.
+ *
+ * Null when nothing moves.
+ */
+export function moveGroupToward(
+  tree: MosaicNode | null,
+  cell: string,
+  direction: TileDirection,
+): MosaicNode | null {
+  if (tree?.kind !== "split") return null;
+  const path = findLeafPath(tree, cell);
+  if (!path) return null;
+  const neighbour = tileNeighbour(tree, cell, direction);
+  if (neighbour) {
+    const next =
+      findLeafPath(tree, neighbour)?.[0] === path[0]
+        ? swapLeaves(tree, cell, neighbour)
+        : joinLine(tree, cell, neighbour, direction);
+    return next && next !== tree ? next : null;
+  }
+  if (axisOf(direction) !== tree.axis) return null;
+  return splitOffLine(tree, cell, direction);
+}
+
+/** `cell` leaves its line and joins `neighbour`'s, before or after it by where its centre is. */
+function joinLine(
+  tree: MosaicNode,
+  cell: string,
+  neighbour: string,
+  direction: TileDirection,
+): MosaicNode | null {
+  const along = axisOf(direction);
+  const across: Axis = along === "row" ? "column" : "row";
+  const rects = leafRects(tree);
+  const mine = centreOf(rects.get(cell)!, across);
+  const theirs = centreOf(rects.get(neighbour)!, across);
+  const landing: SplitSide = mine < theirs - EPSILON ? "before" : "after";
+  // Its share goes the way it moves, so the move back gives it back.
+  const giveTo = leafPlace(tree, cell)?.axis === along ? sideOf(direction) : "before";
+  const pruned = pruneLeafToward(tree, cell, giveTo);
+  if (!pruned || !findLeafPath(pruned, neighbour)) return null;
+  const joined = splitAt(pruned, neighbour, across, landing, cell);
+  const at = findLeafPath(joined, cell);
+  return at ? evenSizes(joined, at.slice(0, -1)) : joined;
+}
+
+/** `cell` split off from its line at the root's edge that way, into a new line there. */
+function splitOffLine(
+  root: Extract<MosaicNode, { kind: "split" }>,
+  cell: string,
+  direction: TileDirection,
+): MosaicNode | null {
+  const first = sideOf(direction) === "before";
+  const index = first ? 0 : root.children.length - 1;
+  const line = root.children[index];
+  if (line.kind === "leaf" || !findLeafPath(line, cell)) return null;
+  const rest = pruneLeaf(line, cell);
+  if (!rest) return null;
+  const half = (root.sizes[index] ?? 100 / root.children.length) / 2;
+  const children = [...root.children];
+  const sizes = root.children.map((_, i) => root.sizes[i] ?? 100 / root.children.length);
+  children[index] = rest;
+  sizes[index] = half;
+  const at = first ? 0 : index + 1;
+  children.splice(at, 0, { kind: "leaf", id: cell });
+  sizes.splice(at, 0, half);
+  return { kind: "split", axis: root.axis, children, sizes };
 }
 
 /** The edge a direction splits toward. */

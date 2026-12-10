@@ -9,6 +9,9 @@
  * Generic agent control rides the same request: `kind: "drive"` hands a tile driver op to the
  * frame's injected driver (`registerDriveTarget`), and its answer (elements, or an action's
  * outcome) goes back as the result.
+ *
+ * Pausing an agent (`app:drive-pause`, by session) stops its action in flight at the next
+ * character or step: each op runs under an abort signal, aborted when its agent is paused.
  */
 import { useEffect } from "react";
 import { isMainWindow } from "@/shared/lib/current-window";
@@ -19,8 +22,9 @@ import { logger } from "@/shared/lib/logger";
 import { driveHostTile, type HostDriveOp } from "@/features/dashboard/lib/tile-driver/host-driver";
 
 export type DeliverAppAction = (action: string, args: Record<string, unknown>) => Promise<void>;
-/** Hands one tile driver op (`snapshot`, or `act` by ref) to the frame; resolves with its answer. */
-export type DriveTile = (op: Record<string, unknown>) => Promise<unknown>;
+/** Hands one tile driver op (`snapshot`, or `act` by ref) to the frame; resolves with its answer.
+ *  `signal` aborts when the acting agent is paused: the frame stops at its next yield point. */
+export type DriveTile = (op: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
 export type AppActionRequest =
   | {
       requestId: string;
@@ -36,6 +40,43 @@ export type AppActionRequest =
 
 const targets = new Map<string, DeliverAppAction>();
 const driveTargets = new Map<string, DriveTile>();
+
+/** The agents paused now, by session, and each one's actions in flight. */
+const pausedSessions = new Set<string>();
+const inFlight = new Map<string, Set<AbortController>>();
+
+/** The session acting in a drive op: the one its engine event names. */
+function sessionOf(op: unknown): string | null {
+  const by = (op as { event?: { by?: { session?: unknown } } } | null)?.event?.by;
+  return typeof by?.session === "string" ? by.session : null;
+}
+
+/** An abort signal for one op of `session`, aborted if that agent is or becomes paused. */
+function watchPause(session: string | null): { signal?: AbortSignal; done: () => void } {
+  if (!session) return { done: () => {} };
+  const controller = new AbortController();
+  if (pausedSessions.has(session)) controller.abort();
+  const running = inFlight.get(session) ?? new Set<AbortController>();
+  running.add(controller);
+  inFlight.set(session, running);
+  return {
+    signal: controller.signal,
+    done: () => {
+      running.delete(controller);
+      if (running.size === 0) inFlight.delete(session);
+    },
+  };
+}
+
+/** The engine paused (`true`) or resumed `session`: its actions in flight stop when paused. */
+export function setSessionPaused(session: string, paused: boolean): void {
+  if (!paused) {
+    pausedSessions.delete(session);
+    return;
+  }
+  pausedSessions.add(session);
+  for (const controller of inFlight.get(session) ?? []) controller.abort();
+}
 
 /** Registers the open tile `frameId`'s tile driver; returns its unregister. */
 export function registerDriveTarget(frameId: string, drive: DriveTile): () => void {
@@ -70,9 +111,22 @@ export async function runAppActionRequest(
     if (request.kind === "drive") {
       const drive = driveTargets.get(request.frameId);
       if (!drive) throw new Error("the tile is not open; it closed or reloaded");
-      result = await drive(request.op ?? {});
+      const pause = watchPause(sessionOf(request.op));
+      try {
+        const op = request.op ?? {};
+        result = await (pause.signal ? drive(op, pause.signal) : drive(op));
+      } finally {
+        pause.done();
+      }
     } else if (request.kind === "host") {
-      result = await driveHostTile(request.tile, request.op);
+      const pause = watchPause(sessionOf(request.op));
+      try {
+        result = await (pause.signal
+          ? driveHostTile(request.tile, request.op, document, pause.signal)
+          : driveHostTile(request.tile, request.op));
+      } finally {
+        pause.done();
+      }
     } else {
       const deliver = targets.get(request.frameId);
       if (!deliver) throw new Error("the tile is not open; it closed or reloaded");
@@ -118,6 +172,12 @@ export function useAppActionBridge() {
     const unlisten = listenScoped<AppActionRequest>("app:action-request", "main-only", (event) => {
       void runAppActionRequest(event.payload);
     });
+    const unlistenPause = listenScoped<{ session: string }>("app:drive-pause", "main-only", (e) =>
+      setSessionPaused(e.payload.session, true),
+    );
+    const unlistenResume = listenScoped<{ session: string }>("app:drive-resume", "main-only", (e) =>
+      setSessionPaused(e.payload.session, false),
+    );
     const unlistenSettings = listenScoped<AppSettingsChange>(
       "app:settings-changed",
       "main-only",
@@ -126,6 +186,8 @@ export function useAppActionBridge() {
     return () => {
       unlisten.then(safeUnlisten).catch(() => {});
       unlistenSettings.then(safeUnlisten).catch(() => {});
+      unlistenPause.then(safeUnlisten).catch(() => {});
+      unlistenResume.then(safeUnlisten).catch(() => {});
     };
   }, []);
 }

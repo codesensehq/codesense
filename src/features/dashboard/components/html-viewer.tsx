@@ -890,7 +890,7 @@ export function HtmlViewer({
   );
 
   const driveTile = useCallback(
-    (request: Record<string, unknown>): Promise<unknown> => {
+    (request: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> => {
       const cw = iframeRef.current?.contentWindow;
       if (!cw || typeof port !== "number")
         return Promise.reject(new Error("the tile is not ready"));
@@ -906,6 +906,11 @@ export function HtmlViewer({
         }, DRIVE_TIMEOUT_MS);
         driveWaitersRef.current.set(id, { resolve, reject, timer, onStep });
         cw.postMessage({ type: "codesense:drive", id, op }, frameOrigin ?? "*");
+        // The person paused the acting agent: the frame stops at its next yield point.
+        const pause = () =>
+          cw.postMessage({ type: "codesense:drive-pause", id }, frameOrigin ?? "*");
+        if (signal?.aborted) pause();
+        else signal?.addEventListener("abort", pause, { once: true });
       });
     },
     [port, frameOrigin],

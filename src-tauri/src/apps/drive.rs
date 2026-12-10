@@ -17,8 +17,12 @@
 //! - **Confirm controls**: a control marked `data-cs-confirm` (approve, send, allow) is acted on
 //!   only when [`may_click_confirm`] allows it: the acting agent is the one the person is
 //!   chatting with. Every attempt is audited ([`audit_confirm`]), allowed or refused.
-use std::collections::HashMap;
+//! - **Pause**: the person can pause one agent ([`Paused`]). Its next `tile_act` waits until
+//!   it is resumed, and an action in flight ends at its next character or step with `paused`,
+//!   keeping what it typed. Other agents keep going.
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
@@ -163,6 +167,110 @@ pub(crate) fn generic_op(action: &str, args: &Value) -> Result<Map<String, Value
     op.insert("kind".into(), json!("act"));
     op.insert("action".into(), json!(action));
     Ok(op)
+}
+
+/// How long a paused agent's `tile_act` waits to be resumed before it answers `paused`, so the
+/// agent can try again later rather than hold its call open indefinitely.
+pub(crate) const PAUSE_HOLD: Duration = Duration::from_secs(5 * 60);
+
+/// The agents the person has paused, by session id. Tauri-managed; in memory only.
+#[derive(Default)]
+pub(crate) struct Paused {
+    sessions: Mutex<HashSet<String>>,
+    resumed: tokio::sync::Notify,
+}
+
+impl Paused {
+    /// Nobody paused.
+    pub(crate) fn new() -> Self {
+        Self {
+            sessions: Mutex::new(HashSet::new()),
+            resumed: tokio::sync::Notify::new(),
+        }
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&mut HashSet<String>) -> T) -> T {
+        f(&mut self.sessions.lock().unwrap_or_else(|p| p.into_inner()))
+    }
+
+    /// Pauses `session`; true when it was not paused already.
+    pub(crate) fn pause(&self, session: &str) -> bool {
+        self.with(|sessions| sessions.insert(session.to_string()))
+    }
+
+    /// Resumes `session`, releasing a `tile_act` it holds; true when it was paused.
+    pub(crate) fn resume(&self, session: &str) -> bool {
+        let was = self.with(|sessions| sessions.remove(session));
+        if was {
+            self.resumed.notify_waiters();
+        }
+        was
+    }
+
+    pub(crate) fn is_paused(&self, session: &str) -> bool {
+        self.with(|sessions| sessions.contains(session))
+    }
+
+    /// Waits while `session` is paused, up to `hold`. True once it is not paused; false when it
+    /// is still paused after `hold`.
+    pub(crate) async fn wait_resumed(&self, session: &str, hold: Duration) -> bool {
+        let deadline = tokio::time::Instant::now() + hold;
+        loop {
+            let notified = self.resumed.notified();
+            tokio::pin!(notified);
+            // Registered before the check, so a resume between the check and the wait is heard.
+            notified.as_mut().enable();
+            if !self.is_paused(session) {
+                return true;
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return !self.is_paused(session);
+            }
+        }
+    }
+}
+
+/// The action event for a pause or a resume (`phase` `paused` or `resumed`): which agent, so
+/// presence shows its state.
+pub(crate) fn pause_event(session: &str, agent: Option<&str>, phase: &str, at: u64) -> Value {
+    json!({
+        "kind": "view-action",
+        "generic": true,
+        "phase": phase,
+        "by": {"agent": agent, "session": session},
+        "at": at,
+    })
+}
+
+/// Pauses (`paused`) or resumes `session` for the person or an agent: the registry, the action
+/// event, and the main window, which stops an action in flight at its next yield point. Returns
+/// whether that changed anything.
+pub(crate) fn set_paused<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    paused: &Paused,
+    session: &str,
+    agent: Option<&str>,
+    pause: bool,
+) -> bool {
+    let changed = if pause {
+        paused.pause(session)
+    } else {
+        paused.resume(session)
+    };
+    if changed {
+        let at = crate::records::notes::now_millis();
+        let phase = if pause { "paused" } else { "resumed" };
+        super::actions::emit_action_event(app, pause_event(session, agent, phase, at));
+        let notice = if pause {
+            "app:drive-pause"
+        } else {
+            "app:drive-resume"
+        };
+        if crate::windows::emit_to_owner(app, notice, json!({ "session": session })).is_err() {
+            log::debug!(target: "apps", "{notice} not emitted: no main window");
+        }
+    }
+    changed
 }
 
 /// The agent driving a frame.
@@ -414,6 +522,14 @@ pub(crate) fn generic_reply(tile: &str, action: &str, answer: Result<Value, Stri
             done["message"] = json!(
                 "the person is editing this field; what was typed stays, and nothing of theirs \
                  was overwritten. Read the tile again before you continue"
+            );
+            done
+        }
+        Some("paused") => {
+            done["status"] = json!("paused");
+            done["message"] = json!(
+                "the person paused you; what was typed stays. Wait until they resume you, then \
+                 read the tile again before you continue"
             );
             done
         }

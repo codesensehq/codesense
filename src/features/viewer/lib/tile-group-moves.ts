@@ -13,6 +13,8 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
 import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
 import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { activateTab, moveTab, openTab, tabsOf, TABS_MAX } from "@/shared/tiling/tile-tabs";
+import type { LayoutActor } from "@/shared/tiling/layout-undo";
+import type { TileDirection } from "@/shared/tiling/tile-keys";
 import type { TileDropSide } from "@/shared/tiling/zones";
 
 import {
@@ -24,6 +26,7 @@ import {
   forgetFileTileState,
   groupNameOfTile,
   minimizedGroupsOf,
+  moveGroup,
   moveTabToScope,
   tileGroupsOf,
   tileLayoutOf,
@@ -59,6 +62,16 @@ function sideOf(value: unknown): TileDropSide | undefined {
   if (!side)
     throw new Error(`side is one of center, left, right, top or bottom, not ${String(value)}`);
   return side;
+}
+
+const DIRECTIONS: readonly TileDirection[] = ["left", "right", "up", "down"];
+
+/** The way an agent named a whole group's move, or none. */
+function directionOf(value: unknown): TileDirection | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const way = DIRECTIONS.find((d) => typeof value === "string" && value.trim().toLowerCase() === d);
+  if (!way) throw new Error(`direction is one of left, right, up or down, not ${String(value)}`);
+  return way;
 }
 
 /**
@@ -143,7 +156,9 @@ function movedReply(scopeId: TileScopeId, key: string | null, cell: string, side
  * `tile.move`: a tab, or with no `tab` the whole group `group`, to `to`: into another group
  * (`center`), or a new group on a side of one (`left`, `right`, `top`, `bottom`). With no
  * `to.group` a tab goes beside its own group, which splits it out. `to.before` or `to.after` (a
- * tab of the same group), or `to.index`, reorders a tab inside its group.
+ * tab of the same group), or `to.index`, reorders a tab inside its group. `to.direction` moves the
+ * whole group one step that way (`moveGroup`), as the agent's undo step when it names its
+ * `session`, never taking the focus.
  */
 export function moveRequest(args: Record<string, unknown>): unknown {
   const scopeId = scopeForWorkspace(args.workspace);
@@ -162,6 +177,16 @@ export function moveRequest(args: Record<string, unknown>): unknown {
   const tab = tabRef ? tabOf(scopeId, tabRef, from?.tileId) : null;
   const source = tab?.cell ?? from?.tileId;
   if (!source) throw new Error("give a tab, or the group to move");
+  const way = directionOf(to.direction);
+  if (way) {
+    if (tab || !from) throw new Error("to.direction moves a whole group: give the group");
+    const session = text(args.session);
+    const by: LayoutActor = session ? { kind: "agent", id: session } : { kind: "person" };
+    if (!moveGroup(scopeId, from.tileId, way, by)) {
+      return { moved: false, reason: "edge", tileId: from.tileId, group: from.name };
+    }
+    return { moved: true, tileId: from.tileId, group: from.name, direction: way };
+  }
   const order = text(to.before) ?? text(to.after);
   if (order !== undefined || typeof to.index === "number") {
     if (!tab) throw new Error("only a tab is reordered; give the tab");

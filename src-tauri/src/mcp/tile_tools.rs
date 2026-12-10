@@ -84,6 +84,14 @@ pub struct TileRenameParams {
     pub name: String,
 }
 
+/// `presence_pause` and `presence_resume` inputs: the agent, by its session id.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PresenceParams {
+    /// The agent's session id.
+    pub session: String,
+}
+
 /// `tile_minimize` and `tile_restore` inputs: a group by `tileId` or by its exact `name`.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -126,6 +134,14 @@ pub struct TileMoveTo {
     /// Reorder: put the tab at this place (0 is first) in its own group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub index: Option<u32>,
+    /// Move the whole `group` one step `left`, `right`, `up` or `down`, as the person's
+    /// ⌃⌥⌘+arrow does. In a layout of columns, up and down trade places with the group beside it
+    /// in its column; left and right join the next column, or at the window's edge split it off
+    /// into a new column there (a layout of rows mirrors this). Read the groups' `rect`s from
+    /// tile_list to see the layout. A group only; not with `group`, `side`, `workspace`,
+    /// `before`, `after` or `index`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<String>,
 }
 
 /// `tile_move` inputs.
@@ -207,6 +223,29 @@ pub fn move_request(params: &TileMoveParams) -> Result<(&'static str, Value), St
         return Err("give the tab to move, or the group".into());
     }
     let to = &params.to;
+    if has(&to.direction) {
+        if has(&params.tab) || !has(&params.group) {
+            return Err("to.direction moves a whole group: give the group, not a tab".into());
+        }
+        if has(&to.group)
+            || has(&to.side)
+            || has(&to.workspace)
+            || has(&to.before)
+            || has(&to.after)
+            || to.index.is_some()
+        {
+            return Err(
+                "to.direction does not combine with to.group, side, workspace, before, after or index"
+                    .into(),
+            );
+        }
+        let way = to.direction.as_deref().unwrap_or("").trim();
+        if !matches!(way, "left" | "right" | "up" | "down") {
+            return Err("to.direction is left, right, up or down".into());
+        }
+        let args = serde_json::to_value(params).map_err(|e| e.to_string())?;
+        return Ok(("tile.move", args));
+    }
     let reorders = has(&to.before) || has(&to.after) || to.index.is_some();
     if reorders && !has(&params.tab) {
         return Err("before, after and index reorder a tab: give the tab".into());
@@ -382,6 +421,24 @@ mod group_tool_tests {
         assert!(move_request(&group).unwrap_err().contains("whole group"));
         let order = move_params(json!({"tab": "a", "to": {"workspace": "docs", "index": 0}}));
         assert!(move_request(&order).is_err());
+    }
+
+    #[test]
+    fn a_group_moves_by_direction_alone() {
+        let right = move_params(json!({"group": "g", "to": {"direction": "right"}}));
+        let (op, args) = move_request(&right).unwrap();
+        assert_eq!(op, "tile.move");
+        assert_eq!(args["to"]["direction"], "right");
+        let tab = move_params(json!({"tab": "a.md", "to": {"direction": "up"}}));
+        assert!(move_request(&tab).unwrap_err().contains("whole group"));
+        let mixed = move_params(json!({"group": "g", "to": {"direction": "up", "side": "left"}}));
+        assert!(move_request(&mixed)
+            .unwrap_err()
+            .contains("does not combine"));
+        let odd = move_params(json!({"group": "g", "to": {"direction": "north"}}));
+        assert!(move_request(&odd)
+            .unwrap_err()
+            .contains("left, right, up or down"));
     }
 
     #[test]
