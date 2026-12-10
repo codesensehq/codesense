@@ -82,7 +82,7 @@ fn present_state(app: &tauri::AppHandle) -> Result<Arc<crate::apps::present::Pre
 pub async fn presence_present_get(app: tauri::AppHandle) -> Result<Value, String> {
     let set = present_state(&app)?;
     crate::apps::present::read_live(&app, &set).await;
-    Ok(set.snapshot())
+    Ok(crate::apps::present::PresentSet::snapshot(&set))
 }
 
 /// The person lets an agent's role use their apps or takes it back (`present`), or hides or shows
@@ -98,7 +98,7 @@ pub async fn presence_control_set(
     if set.set(&role, present, hidden) {
         crate::apps::present::emit_changed(&app, &set);
     }
-    Ok(set.snapshot())
+    Ok(crate::apps::present::PresentSet::snapshot(&set))
 }
 
 /// Take back all: no agent may use the person's apps; hidden faces stay hidden.
@@ -108,7 +108,7 @@ pub async fn presence_take_back_all(app: tauri::AppHandle) -> Result<Value, Stri
     if set.take_back_all() {
         crate::apps::present::emit_changed(&app, &set);
     }
-    Ok(set.snapshot())
+    Ok(crate::apps::present::PresentSet::snapshot(&set))
 }
 
 fn presence_set<R: tauri::Runtime>(

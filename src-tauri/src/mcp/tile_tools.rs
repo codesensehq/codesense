@@ -115,11 +115,9 @@ pub(crate) fn present_role_of(
     let given = given.trim();
     let running =
         |row: &&super::session_list::SessionListRow| super::identity_tools::is_running(row.state);
-    if let Some(row) = rows
-        .iter()
-        .filter(running)
-        .find(|row| role_key_of(row) == given)
-    {
+    if let Some(row) = Iterator::find(&mut rows.iter().filter(running), |row| {
+        role_key_of(row) == given
+    }) {
         return Ok(role_key_of(row));
     }
     super::identity_tools::running_in(rows, given)

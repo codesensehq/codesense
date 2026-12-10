@@ -65,7 +65,7 @@ impl PresentSet {
         let mut map = self.by_role.lock().unwrap_or_else(|p| p.into_inner());
         let before = map.clone();
         f(&mut map);
-        map.retain(|_, c| c.present || c.hidden);
+        BTreeMap::retain(&mut *map, |_, c| c.present || c.hidden);
         *map != before
     }
 
@@ -98,8 +98,8 @@ impl PresentSet {
 
     /// Sets `role`'s `present` and `hidden`, each only when given; true when that changed it.
     pub(crate) fn set(&self, role: &str, present: Option<bool>, hidden: Option<bool>) -> bool {
-        let role = role.trim();
-        if role.is_empty() {
+        let role = str::trim(role);
+        if str::is_empty(role) {
             return false;
         }
         self.change(|map| {
@@ -119,7 +119,7 @@ impl PresentSet {
         let given: Vec<String> = given
             .iter()
             .map(|r| r.trim().to_string())
-            .filter(|r| !r.is_empty())
+            .filter(|r| !str::is_empty(r))
             .collect();
         self.change(|map| {
             if mode == PresentMode::Replace {
@@ -163,7 +163,7 @@ pub(crate) async fn read_live(
     set: &PresentSet,
 ) -> Option<Vec<crate::mcp::session_list::SessionListRow>> {
     use crate::mcp::session_list::{read_session_list, role_key_of};
-    let rows = read_session_list(app, None).await.ok()?;
+    let rows = Result::ok(read_session_list(app, None).await)?;
     let live: std::collections::HashSet<String> = rows
         .iter()
         .filter(|row| crate::mcp::identity_tools::is_running(row.state))
