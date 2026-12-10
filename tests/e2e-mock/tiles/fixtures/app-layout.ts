@@ -150,3 +150,18 @@ export async function tilesFillWindow(page: Page) {
  *  workspace is still made; the Foreman's own specs never set this, so its landing stays tested. */
 export const skipForemanLanding = (page: Page) =>
   page.addInitScript(() => window.localStorage.setItem("mock.foremanLanding", "off"));
+
+/** The mock's profile principal: its user id (`MOCK_USER` in src/app/mock/fixtures.ts). */
+const MOCK_PRINCIPAL = "4242";
+
+/**
+ * The left nav opens on Context, whose tree draws the `[data-filepath]` file rows, for a spec
+ * that reads them. The nav's own default is Workspaces. This seeds the saved view, before the
+ * profile loads and for the mock's profile, unless the page already chose one.
+ */
+export const navOnContext = (page: Page) =>
+  page.addInitScript((principal) => {
+    const key = "codesense.left-nav-view";
+    if (window.localStorage.getItem(key) === null)
+      window.localStorage.setItem(key, JSON.stringify({ "": "context", [principal]: "context" }));
+  }, MOCK_PRINCIPAL);

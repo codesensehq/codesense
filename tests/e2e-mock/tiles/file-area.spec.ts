@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "./fixtures/terminal-renderer";
 
-import { activeTeamKey, mainSlotOn, skipForemanLanding } from "./fixtures/app-layout";
+import { activeTeamKey, mainSlotOn, navOnContext, skipForemanLanding } from "./fixtures/app-layout";
 import { runShortcut } from "./fixtures/run-shortcut";
 import {
   CONTENT_ROOT,
@@ -40,6 +40,7 @@ const URL = "/?tiles=on&persist=session";
  *  page from its first load on, so a restored tab reads its file as it mounts. */
 async function installWorld(page: Page) {
   await skipForemanLanding(page);
+  await navOnContext(page);
   await page.addInitScript(
     ([root, files]) => {
       localStorage.setItem("mock.tilesBottomSlot", "on");
@@ -282,9 +283,10 @@ test("after a restart the file area comes back with its tabs, shown tab and drag
   await expect(area(page).getByText("Paragraph 1 about lanterns.")).toBeVisible({
     timeout: 30_000,
   });
-  // The mock keeps no workspace through a reload, and with none the area fills main; one opened
-  // again takes the right of the area, and the area has its dragged width beside it.
-  expect(await newWorkspace(page, "Sprint")).toBe("ws:sprint");
+  // A workspace opened after the reload takes the right of the area, and the area has its dragged
+  // width beside it. The saved Sprint may come back with the reload, so the new one may be its
+  // second.
+  expect(await newWorkspace(page, "Sprint")).toMatch(/^ws:sprint(-\d+)?$/);
   await expect.poll(() => width(page, area(page))).toBeCloseTo(areaWidth, -1);
 
   // Closed and opened again, it opens at the dragged width.

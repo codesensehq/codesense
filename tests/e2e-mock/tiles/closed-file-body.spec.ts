@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "./fixtures/terminal-renderer";
 
-import { activeTeamKey, mainSlotOn, skipForemanLanding } from "./fixtures/app-layout";
+import { activeTeamKey, mainSlotOn, navOnContext, skipForemanLanding } from "./fixtures/app-layout";
 import { CONTENT_ROOT, TEAM_KEY, docKey, serveFiles } from "./fixtures/file-tiles";
 
 /**
@@ -17,6 +17,7 @@ const SCRIPT_KEY = docKey("dashboards/demo-board/app.js");
 
 async function installWorld(page: Page) {
   await skipForemanLanding(page);
+  await navOnContext(page);
   await page.addInitScript(
     ([root, board]) => {
       localStorage.setItem("mock.tilesBottomSlot", "on");

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Locator, type Page } from "./fixtures/terminal-renderer";
 
-import { activeTeamKey, mainSlotOn, skipForemanLanding } from "./fixtures/app-layout";
+import { activeTeamKey, mainSlotOn, navOnContext, skipForemanLanding } from "./fixtures/app-layout";
 import { runShortcut } from "./fixtures/run-shortcut";
 import { CONTENT_ROOT, TEAM_KEY, docKey, docPath, longMarkdown } from "./fixtures/file-tiles";
 
@@ -26,6 +26,7 @@ const URL = "/?tiles=on&persist=session";
 /** Main's slot on, the nav listing `FILES` at the team's content root, each served from the page. */
 async function installWorld(page: Page) {
   await skipForemanLanding(page);
+  await navOnContext(page);
   await page.addInitScript(
     ([root, files]) => {
       localStorage.setItem("mock.tilesBottomSlot", "on");

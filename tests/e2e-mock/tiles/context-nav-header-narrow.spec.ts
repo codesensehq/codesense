@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { skipForemanLanding } from "./fixtures/app-layout";
+import { navOnContext, skipForemanLanding } from "./fixtures/app-layout";
 
-test.beforeEach(({ page }) => skipForemanLanding(page));
+test.beforeEach(async ({ page }) => {
+  await skipForemanLanding(page);
+  await navOnContext(page);
+});
 // Sharp enough to read in the PR's screenshot.
 test.use({ deviceScaleFactor: 2 });
 
