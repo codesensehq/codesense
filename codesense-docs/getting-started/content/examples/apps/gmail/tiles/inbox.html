@@ -154,7 +154,7 @@
       let settings = { ...DEFAULTS };
       const userEmail = () => String(settings.userEmail || USER_EMAIL || "").trim();
       // Which version of the tile is loaded, shown small in the header. Bump it with each change.
-      const BUILD = "gmail-tile 2026-12-09.6";
+      const BUILD = "gmail-tile 2026-12-09.7";
       // Parse statistics for support: counts and header names only, never mail content.
       const diag = { build: BUILD, thread: null };
       const PAGE_SIZE = 25;
@@ -804,7 +804,9 @@
       }
       let backoffMs = 0;
       let retry;
-      async function openThread(threadId, messageId = null) {
+      /** Opens a thread. `focus` moves the keyboard into it, only for the person's own click or
+       *  key: an agent's gmail.open shows the thread without taking the person's focus. */
+      async function openThread(threadId, messageId = null, { focus = true } = {}) {
         view.thread = threadId;
         view.message = messageId;
         view.view = "thread";
@@ -819,7 +821,7 @@
           else if (!view.message) view.message = threadMessages.get(threadId).at(-1) || null;
           renderThread();
           await publish();
-          $("thread").querySelector(".msg.hl, article.msg:last-of-type")?.focus({ preventScroll: false });
+          if (focus) $("thread").querySelector(".msg.hl, article.msg:last-of-type")?.focus({ preventScroll: false });
           return;
         }
         try {
@@ -883,7 +885,7 @@
           say(error.kind || "upstream");
         }
         await publish();
-        $("thread").querySelector(".msg.hl, article.msg:last-of-type")?.focus({ preventScroll: false });
+        if (focus) $("thread").querySelector(".msg.hl, article.msg:last-of-type")?.focus({ preventScroll: false });
       }
       function closeThread() {
         view.view = "list";
@@ -1122,7 +1124,7 @@
             if (!messages.has(id)) await fetchMessages([id]);
             const m = messages.get(id);
             if (!m) throw new Error("no such message");
-            await openThread(m.threadId || id, id);
+            await openThread(m.threadId || id, id, { focus: false });
           }),
           // An agent drafts in the open: the draft fills the compose view for the person to read,
           // edit, save and send. A view action changes nothing in Gmail by itself.

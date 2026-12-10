@@ -784,3 +784,15 @@ test("an email's links open outside, never in its frame, and it cannot move itse
     )
     .toBe(before);
 });
+
+test("an agent's gmail.open shows the thread without taking the person's focus", async ({
+  mountPane,
+}) => {
+  const pane = await mount(mountPane);
+  const { frame } = pane;
+  await expect(frame.locator("#list li[role=option]")).toHaveCount(15);
+  await frame.locator("#q").focus();
+  expect(await pane.act("gmail.open", { messageId: "m20" })).toEqual({ ok: true });
+  await expect(frame.locator("#thread .msg.hl")).toHaveAttribute("data-id", "m20");
+  await expect(frame.locator("#q")).toBeFocused();
+});
