@@ -36,17 +36,13 @@ beforeEach(() => {
 afterEach(() => useOrgStore.setState({ activeOrgSlug: null, activeTeamName: null }));
 
 describe("WindowBar", () => {
-  it("on macOS leads with the traffic lights' clearance, then the org switcher, and ends with the Inbox", () => {
+  it("on macOS leads with the traffic lights' clearance, then the org switcher, and has no Inbox in the nav", () => {
     render(<WindowBar testId="nav-window-bar" />);
     const bar = screen.getByTestId("nav-window-bar");
     const parts = [...bar.querySelectorAll("[data-testid]")].map((el) =>
       el.getAttribute("data-testid"),
     );
-    expect(parts).toEqual([
-      "window-bar-traffic-lights",
-      "identity-menu-trigger",
-      "window-bar-inbox",
-    ]);
+    expect(parts).toEqual(["window-bar-traffic-lights", "identity-menu-trigger"]);
     expect(screen.getByTestId("window-bar-traffic-lights").style.width).toBe(
       `${TRAFFIC_LIGHT_WIDTH}px`,
     );
@@ -68,12 +64,12 @@ describe("WindowBar", () => {
     expect(screen.getByTestId("identity-menu-trigger")).toBeTruthy();
   });
 
-  it('reads "Inbox" with nothing waiting and "Inbox N" in amber when items wait, and opens it', () => {
-    const { rerender } = render(<WindowBar testId="nav-window-bar" />);
+  it('a satellite reads "Inbox" with nothing waiting and "Inbox N" in amber when items wait, and opens it', () => {
+    const { rerender } = render(<WindowBar testId="satellite-bar" inbox />);
     expect(screen.getByTestId("window-bar-inbox").textContent).toBe("Inbox");
     expect(screen.queryByTestId("window-bar-inbox-count")).toBeNull();
     env.waiting = 3;
-    rerender(<WindowBar testId="nav-window-bar" />);
+    rerender(<WindowBar testId="satellite-bar" inbox />);
     expect(screen.getByTestId("window-bar-inbox").textContent).toBe("Inbox3");
     expect(screen.getByTestId("window-bar-inbox-count").dataset.tone).toBe("needs");
     expect(screen.getByTestId("window-bar-inbox").getAttribute("aria-label")).toBe(
@@ -85,7 +81,7 @@ describe("WindowBar", () => {
 
   it("holds what it is given between the org switcher and the Inbox", () => {
     render(
-      <WindowBar testId="satellite-bar">
+      <WindowBar testId="satellite-bar" inbox>
         <span data-testid="window-chip">window 2</span>
       </WindowBar>,
     );

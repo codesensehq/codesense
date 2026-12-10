@@ -18,11 +18,7 @@ import { useAgentsPane } from "@/features/viewer/hooks/use-agents-pane";
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
 import { agentKeyOfRevision } from "@/features/viewer/lib/agent-rows";
 import { setRunHistoryOpener } from "@/features/viewer/lib/show-agent";
-import {
-  openAgentManagement,
-  openLiveAgents,
-  useAgentsNavTabStore,
-} from "@/features/workspaces-nav/lib/agents-nav-tab";
+import { openLiveAgents, useAgentsNavTabStore } from "@/features/workspaces-nav/lib/agents-nav-tab";
 import { StatusMark } from "@/shared/components/status-mark";
 import type { AgentSessionRow } from "@/tauri/commands";
 import { History, Plus } from "lucide-react";
@@ -68,11 +64,10 @@ function LiveAgentsTree({
     scope: "live",
     onReveal: goToRow,
   });
-  // The menu's "Show in Agent management": the agent's saved definition, in the main area.
+  // The menu's "Show in Agents": the agent's saved definition, in the Agents app.
   const showInManagement = useCallback((row: AgentSessionRow) => {
     const key = agentKeyOfRevision(row.agentRevision);
     if (!key) return;
-    openAgentManagement();
     showDefinition(key, false);
     openAgentsTab();
   }, []);

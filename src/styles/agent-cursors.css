@@ -1,0 +1,117 @@
+/* SPDX-License-Identifier: MIT */
+/* Agents at work in tiles (`agent-cursors.tsx`, D53): a small pointer with the agent's face and
+   name where it acts, and its face on a background tab's pill. They take no pointer input and no
+   focus: the person's clicks go through to the tile. The pointer glides between targets (or jumps,
+   by the person's "Agent cursor" setting, and always under reduced motion). */
+
+.cs-agent-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.cs-agent-cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  /* The duration is the move's own (250 to 400 ms by distance, 0 to jump), set inline. */
+  transition-property: transform;
+  transition-timing-function: cubic-bezier(0.25, 0.1, 0.25, 1);
+  transition-duration: 0ms;
+  will-change: transform;
+}
+.cs-agent-pointer {
+  display: block;
+  fill: var(--cs-agent-c, var(--ring));
+  stroke: var(--background);
+  stroke-width: 1;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.35));
+}
+.cs-agent-tag {
+  position: absolute;
+  left: 12px;
+  top: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 160px;
+  padding: 1px 6px 1px 1px;
+  border-radius: 999px;
+  background: var(--cs-agent-c, var(--ring));
+  color: var(--background);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.3);
+}
+.cs-agent-tag .ag-face {
+  border-radius: 999px;
+}
+.cs-agent-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A background tab's pill: the agent's face at its corner while it works in that tile. */
+[data-tile-tab]:has(> .cs-agent-faces) {
+  position: relative;
+}
+.cs-agent-faces {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  z-index: 1;
+  display: inline-flex;
+  gap: 1px;
+  pointer-events: none;
+}
+.cs-agent-pill-face {
+  display: inline-flex;
+  border-radius: 999px;
+  box-shadow: 0 0 0 1.5px var(--cs-agent-c, var(--ring));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cs-agent-cursor {
+    transition: none !important;
+  }
+}
+
+/* The bubble at a settled pointer: the agent's latest message to the person, fading in once the
+   pointer stops and gone the moment it moves. Plain text, three lines at most, inside the tile. */
+.cs-agent-bubble {
+  position: absolute;
+  padding: 6px 9px;
+  border: 1px solid var(--cs-agent-c, var(--ring));
+  border-radius: 10px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  font-size: 12px;
+  line-height: 1.35;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.25);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  animation: cs-agent-bubble-in 0.2s ease-out;
+}
+@keyframes cs-agent-bubble-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cs-agent-bubble {
+    animation: none;
+  }
+}
+
+/* The agent the person follows: its tag carries a ring, so they can tell follow is on. */
+.cs-agent-cursor[data-agent-followed] .cs-agent-tag {
+  box-shadow:
+    0 0 0 2px var(--background),
+    0 0 0 4px var(--cs-agent-c, var(--ring));
+}

@@ -16,6 +16,8 @@ vi.mock("@/features/dashboard/lib/live-hub", async (importOriginal) => ({
 }));
 
 import { useAgentOpenTabMark } from "./agent-tab-opened";
+import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
+import type { AgentSessionRow } from "@/features/viewer/lib/cli-workspace/transport/terminal-launch-source";
 import { TileTabFrame, TileTabsContext, type TileTabsView } from "./tile-tab-frame";
 import { tabFaceOfKey } from "./tile-tab-faces";
 
@@ -67,6 +69,35 @@ describe("an agent-added tab's mark", () => {
     const beside = screen.getByRole("tab", { name: /board.*added by dev/ });
     expect(beside.hasAttribute("data-tile-tab-added")).toBe(true);
     expect(beside.querySelector("[data-tile-tab-added-dot]")).toBeNull();
+  });
+
+  it("carries the adding agent's face, from the roster, in place of the dot", () => {
+    useAgentListProjectionStore.setState({
+      sessions: [
+        {
+          handle: "acme/dev",
+          sessionId: "tab-dev",
+          displayName: "Dev",
+          avatar: null,
+          agentRevision: null,
+          rowNames: undefined,
+        } as unknown as AgentSessionRow,
+      ],
+    });
+    render(
+      <TileTabsContext.Provider value={view}>
+        <TileTabFrame tileKey={BOARD}>
+          <div />
+        </TileTabFrame>
+      </TileTabsContext.Provider>,
+    );
+    open(NOTES, "backgroundTab");
+    const tab = screen.getByRole("tab", { name: /notes.*added by dev/ });
+    expect(tab.querySelector("[data-tile-tab-added-face]")).not.toBeNull();
+    expect(tab.querySelector("[data-tile-tab-added-dot]")).toBeNull();
+    // Added behind: the shown tab is still the board.
+    expect(screen.getByRole("tab", { name: /board/ }).getAttribute("aria-selected")).toBe("true");
+    useAgentListProjectionStore.setState({ sessions: null });
   });
 
   it("a touch on the tile clears its mark, and a tab pick clears that tab's", () => {

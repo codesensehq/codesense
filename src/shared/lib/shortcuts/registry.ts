@@ -69,8 +69,6 @@ import { focusAdjacentPane, type FocusDirection } from "@/features/viewer/lib/di
 import {
   actingTabTileOf,
   closeFocusedTile,
-  minimizeFocusedTile,
-  restoreMinimizedGroup,
   cycleTileArrangement,
   evenOutTiles,
   focusTileToward,
@@ -81,6 +79,7 @@ import {
   shiftFocusedTab,
   stepFocusedTab,
   moveFocusedGroupToward,
+  spanFocusedGroupToward,
   tileKeysOn,
   toggleFocusedGroupExpand,
   toggleTileExpand,
@@ -247,6 +246,8 @@ const focusPaneActionId = (dir: string): string => `viewer.focus-pane-${dir}`;
 const moveTileTabActionId = (dir: string): string => `viewer.move-tab-${dir}`;
 /** The id of a move of the focused tile group toward a side. */
 const moveTileGroupActionId = (dir: string): string => `viewer.move-tile-group-${dir}`;
+/** The id of a span of the focused tile group toward a side. */
+const spanTileGroupActionId = (dir: string): string => `viewer.span-tile-group-${dir}`;
 
 /** Full width for ←/→, full height for ↑/↓: either arrow of an axis toggles the same view. */
 const FULL_TILE_VIEWS = FOCUS_PANE_DIRECTIONS.map(({ dir, arrow, label }) => {
@@ -689,11 +690,11 @@ const shortcutActions: readonly ShortcutAction[] = [
     },
   },
   {
-    // Help → CodeSense Documentation: the docs README as a tab of the docs team. No default key;
+    // Help → CodeSense Help: the docs README as a tile tab (the docs are an app). No default key;
     // the palette lists it too.
     id: "help.docs",
-    label: "CodeSense Documentation",
-    menuPath: ["Help", "CodeSense Documentation"],
+    label: "CodeSense Help",
+    menuPath: ["Help", "CodeSense Help"],
     defaultKeystroke: "",
     scope: "global",
     palette: "Help",
@@ -1278,6 +1279,24 @@ const shortcutActions: readonly ShortcutAction[] = [
       },
     }),
   ),
+  // ⌃⌘+arrow: the focused tile group spans one band that way, like a table cell's colspan, or
+  // gives back its last span the other way. Tiles on and macOS only, where ⌃ held with ⌘ is a
+  // chord.
+  ...FOCUS_PANE_DIRECTIONS.map(
+    ({ dir, arrow, label }): ShortcutAction => ({
+      id: spanTileGroupActionId(dir),
+      label: `Span Tile Group ${label}`,
+      menuPath: ["Go", `Span Tile Group ${label}`],
+      defaultKeystroke: `Ctrl+CmdOrCtrl+${arrow}`,
+      scope: "team",
+      windowScope: "focused",
+      satellite: shellRunsHere,
+      available: tileKeysOn,
+      run: () => {
+        spanFocusedGroupToward(dir);
+      },
+    }),
+  ),
   // ⌥⌘=: every tile evens out. Tiles on only.
   {
     id: "viewer.even-out-tiles",
@@ -1322,34 +1341,6 @@ const shortcutActions: readonly ShortcutAction[] = [
     available: tileKeysOn,
     run: () => {
       closeFocusedTile();
-    },
-  },
-  // ⌥⇧⌘M: the focused tile's group parks in the bottom bar, tabs and sessions kept. ⌥⌘U brings
-  // the newest back. Tiles on only.
-  {
-    id: "viewer.minimize-tile-group",
-    label: "Minimize Group",
-    menuPath: ["Go", "Minimize Group"],
-    defaultKeystroke: "CmdOrCtrl+Alt+Shift+M",
-    scope: "team",
-    windowScope: "focused",
-    satellite: shellRunsHere,
-    available: tileKeysOn,
-    run: () => {
-      minimizeFocusedTile();
-    },
-  },
-  {
-    id: "viewer.restore-minimized-tile",
-    label: "Restore Minimized Group",
-    menuPath: ["Go", "Restore Minimized Group"],
-    defaultKeystroke: "CmdOrCtrl+Alt+U",
-    scope: "team",
-    windowScope: "focused",
-    satellite: shellRunsHere,
-    available: tileKeysOn,
-    run: () => {
-      restoreMinimizedGroup();
     },
   },
   // ⌥⌘Z and ⌥⇧⌘Z: the team's last layout step undoes or redoes, by whoever made it. ⌘Z stays
@@ -2028,11 +2019,10 @@ export const NAV_AXES: readonly NavAxis[] = [
     label: "Tile Layout",
     actionIds: [
       ...FOCUS_PANE_DIRECTIONS.map((d) => moveTileGroupActionId(d.dir)),
+      ...FOCUS_PANE_DIRECTIONS.map((d) => spanTileGroupActionId(d.dir)),
       "viewer.even-out-tiles",
       ...FULL_TILE_VIEWS.map((v) => v.id),
       "viewer.close-tile",
-      "viewer.minimize-tile-group",
-      "viewer.restore-minimized-tile",
       "viewer.send-to-workspace",
       "viewer.undo-tile-layout",
       "viewer.redo-tile-layout",

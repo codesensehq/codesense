@@ -113,8 +113,8 @@ pub const MENU_ITEMS: &[(&str, &str, &str)] = &[
     ("nav.switch-org", "Switch Context Repo", "CmdOrCtrl+Shift+O"),
     // View → Show Main Window: the way back to a `main` hidden while a satellite is open.
     ("window.show-main", "Show Main Window", ""),
-    // Help → CodeSense Documentation: opens the CodeSense docs. No default key.
-    ("help.docs", "CodeSense Documentation", ""),
+    // Help → CodeSense Help: opens the CodeSense docs as a tile. No default key.
+    ("help.docs", "CodeSense Help", ""),
 ];
 
 /// One item of the `Window` menu. Each is a predefined macOS item: the OS runs it, so no
@@ -731,7 +731,7 @@ mod items {
 
     #[test]
     fn help_docs_has_a_row_with_no_accelerator() {
-        assert!(MENU_ITEMS.contains(&("help.docs", "CodeSense Documentation", "")));
+        assert!(MENU_ITEMS.contains(&("help.docs", "CodeSense Help", "")));
     }
 }
 

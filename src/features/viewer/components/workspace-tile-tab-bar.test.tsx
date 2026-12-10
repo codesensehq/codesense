@@ -38,10 +38,8 @@ vi.mock("./session-chat-cli-switch", () => ({
   ),
 }));
 
-const minimize = vi.hoisted(() => ({ run: vi.fn() }));
 vi.mock("@/features/viewer/lib/tile-key-actions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/features/viewer/lib/tile-key-actions")>()),
-  minimizeTileGroup: minimize.run,
   workspaceTileClosable: () => true,
 }));
 

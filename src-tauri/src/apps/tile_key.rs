@@ -184,6 +184,95 @@ pub(crate) fn content_root_of(document: &Path) -> Option<PathBuf> {
     .then(|| content.to_path_buf())
 }
 
+/// One installed app's tile, as the + menus list it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledAppTile {
+    /// Its tile key: `app:private:<org>/<app>/<tile>` or `app:team:<org>:<team>/<app>/<tile>`.
+    pub key: String,
+    /// Its tab name: the app's title, then the tile's (`Manifest::tile_title`).
+    pub title: String,
+    /// The package's `icon.svg` or `icon.png` as a data URI, when it has one.
+    pub icon: Option<String>,
+}
+
+/// The icon files a package may hold, in the order they are looked for, with their media type.
+const ICON_FILES: [(&str, &str); 2] = [("icon.svg", "image/svg+xml"), ("icon.png", "image/png")];
+/// An icon larger than this is left out, so a menu row never carries a large image.
+const MAX_ICON_BYTES: u64 = 64 * 1024;
+
+fn icon_of(package: &Path) -> Option<String> {
+    use base64::Engine as _;
+    ICON_FILES.iter().find_map(|(name, mime)| {
+        let path = package.join(name);
+        let meta = std::fs::symlink_metadata(&path).ok()?;
+        if !meta.is_file() || meta.len() > MAX_ICON_BYTES {
+            return None;
+        }
+        let bytes = std::fs::read(&path).ok()?;
+        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+        Some(format!("data:{mime};base64,{data}"))
+    })
+}
+
+/// Every installed app's tiles `binding` can see, Private first, then the team's, each package's
+/// tiles in manifest order. A tile is listed only when its page `tiles/<tile>.html` is there; a
+/// package that fails validation lists nothing. Read each time, so an install or a removal shows
+/// at the next call.
+pub(crate) fn installed_tiles(
+    binding: &Binding,
+    org: &str,
+    team: Option<&str>,
+) -> Vec<InstalledAppTile> {
+    let mut rows = vec![];
+    for (scope, package) in super::packages(binding) {
+        let Ok(manifest) = &package.manifest else {
+            continue;
+        };
+        let icon = icon_of(&package.dir);
+        for entry in &manifest.tiles {
+            let tile = entry.decl();
+            let Some(stem) = tile
+                .file
+                .strip_prefix("tiles/")
+                .and_then(|file| file.strip_suffix(TILE_EXT))
+            else {
+                continue;
+            };
+            if stem.contains('/') || !package.dir.join(&tile.file).is_file() {
+                continue;
+            }
+            let key = match (scope, team) {
+                (Scope::Private, _) => format!("app:private:{org}/{}/{stem}", package.folder),
+                (_, Some(team)) => format!("app:team:{org}:{team}/{}/{stem}", package.folder),
+                (_, None) => continue,
+            };
+            if leaf_ref_problem(&key, Layer::Private).is_some() {
+                continue;
+            }
+            rows.push(InstalledAppTile {
+                key,
+                title: manifest.tile_title(&tile),
+                icon: icon.clone(),
+            });
+        }
+    }
+    rows
+}
+
+/// `list_app_tiles`: every installed app's tiles in `org`'s Private content and `team`'s, for
+/// the + menus.
+#[tauri::command]
+pub async fn list_app_tiles<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    org: String,
+    team: Option<String>,
+) -> Result<Vec<InstalledAppTile>, String> {
+    let (home, user_id) = crate::commands::route_to_context::resolve_ambient(&app).await?;
+    let binding = Binding::from_context(&home, &user_id.into(), &org, team.as_deref())?;
+    Ok(installed_tiles(&binding, &org, team.as_deref()))
+}
+
 /// `resolve_app_tile`: the page, content folder and tab name of an app tile key.
 #[tauri::command]
 pub async fn resolve_app_tile<R: tauri::Runtime>(

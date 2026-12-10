@@ -56,20 +56,23 @@ import {
   type LayoutSnapshot,
 } from "@/shared/tiling/layout-undo";
 import {
+  appendLeaf,
   arrangementsFor,
   buildPresetTree,
   evenSizes,
+  findLeafPath,
   isArrangedAs,
   leafWorkspaceIds,
   presetOfTree,
   type LayoutPreset,
+  type MosaicNode,
 } from "@/shared/tiling/mosaic-tree";
 import { beforeClose, CLOSED, type CloseResult } from "@/shared/tiling/tile-before-close";
 import {
   closeKey,
   closeTile,
   isMinimizedEntry,
-  minimizeTile,
+  leafRects,
   moveGroupToward,
   moveTabToward,
   pickTab,
@@ -85,7 +88,16 @@ import {
 } from "@/shared/tiling/tile-keys";
 import { parseTileRef, tileKeyOf, tileKindOf } from "@/shared/tiling/tile-kinds";
 import { dropAt } from "@/shared/tiling/tile-drops";
-import { activateTab, openTab, replaceTab, tabsOf } from "@/shared/tiling/tile-tabs";
+import { spanToward } from "@/shared/tiling/span";
+import { narrowsUnderFloor } from "@/shared/tiling/width-solver";
+import {
+  activateTab,
+  openTab,
+  replaceTab,
+  tabsOf,
+  withCell,
+  type CellTabsMap,
+} from "@/shared/tiling/tile-tabs";
 import type { TileEdgeSide } from "@/shared/tiling/zones";
 import { itemKeyOfTileTab } from "@/shared/windows/tile-tab-item";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
@@ -109,6 +121,16 @@ import {
   undoKeyOf,
   type TileScopeId,
 } from "./tile-scope";
+import {
+  coveredBy,
+  giveBackOf,
+  popSpanStep,
+  pushSpanStep,
+  releaseStaleSpans,
+  spanStepsOf,
+  type CoveredGroup,
+  type SpanStep,
+} from "./tile-span-stack";
 import { isTileFileEditingInAnyCopy, setTileFileEditing, type FileCopy } from "./tile-file-edit";
 import { closeTileFilePanels } from "./tile-file-panels";
 import { sideDropOf } from "./tile-menu-drop";
@@ -316,9 +338,12 @@ function commit(
     record = true,
     closes = [],
     by = PERSON,
-  }: { record?: boolean; closes?: readonly KitOp[]; by?: LayoutActor } = {},
+    spans = false,
+  }: { record?: boolean; closes?: readonly KitOp[]; by?: LayoutActor; spans?: boolean } = {},
 ): boolean {
   const { layout, teamKey } = scope;
+  // A change that isn't a span's gives a stale stack's covered groups back to the tree.
+  if (!spans) next = withCovered(next, releaseStaleSpans(scope.id, next.tree));
   const store = useViewerStore.getState();
   const target = targetOfScope(store, scope.id);
   if (next.tree !== layout.tree) {
@@ -420,10 +445,7 @@ export function undoTileLayout(
   }
   const back = restoreLayout(to, scope.layout);
   const cause: LayoutCause = { gesture: redo ? "layout.redo" : "layout.undo" };
-  commit(scope, back, cause, undefined, {
-    record: false,
-    closes: minimizedSyncOps(scope, now, to),
-  });
+  commit(scope, back, cause, undefined, { record: false });
   reopenFoldedTabs(scope.teamKey, scope.layout, back);
   layoutRestored?.(scope.teamKey, tabKeysOf(scope.layout), tabKeysOf(back));
   // A step that moved the active workspace (a workspace tile's close) moves it back.
@@ -616,7 +638,7 @@ function workspaceTileClose(
 export function closeWorkspaceTile(
   scopeId: TileScopeId,
   leaf: string,
-  { focus = false, minimize = false }: { focus?: boolean; minimize?: boolean } = {},
+  { focus = false }: { focus?: boolean } = {},
 ): boolean {
   const plan = workspaceTileClose(scopeId, leaf);
   if (!plan) return false;
@@ -625,17 +647,10 @@ export function closeWorkspaceTile(
   if (wasActive) store.switchWorkspace(teamKey, next!);
   // The switch may have pinned the drawn tree: the close applies to the tiles as they are now.
   const now = scopeOf(scopeId, { workspacesOnly: true });
-  // Minimized, the leaf waits as a chip under its workspace's name, its tabs kept.
-  const closed =
-    now &&
-    (minimize ? minimizeTile(now.layout, leaf, nameOf(now, leaf)) : closeTile(now.layout, leaf));
+  const closed = now && closeTile(now.layout, leaf);
   if (!now || !closed) {
     if (wasActive) store.switchWorkspace(teamKey, leaf);
     return false;
-  }
-  if (minimize) {
-    const entry = closed.entry as MinimizedGroup;
-    everMinimized.set(now.id, [...(everMinimized.get(now.id) ?? []), entry].slice(-EVER_KEPT));
   }
   commit(
     now,
@@ -652,7 +667,6 @@ export function closeWorkspaceTile(
     PERSON,
   );
   if (focus && closed.focus) focusCell({ ...now, layout: closed.layout }, closed.focus);
-  if (minimize) postStatusLine({ kind: "announcement", text: `Minimized ${nameOf(now, leaf)}` });
   return true;
 }
 
@@ -1242,6 +1256,125 @@ function moveIn(scope: KeyScope, cell: string, direction: TileDirection, by = PE
   return true;
 }
 
+/** The hint where a span has nowhere to go. */
+export const NOTHING_TO_SPAN = "Nothing to span into here. Drag the divider to resize.";
+
+/**
+ * ⌃⌘+arrow: the focused tile group spans one band that way (`spanToward`), like a table cell's
+ * colspan, as one undo step. A group the band holds whole is covered: out of the tree, its tabs
+ * and bodies kept, and named by a chip on the spanning group (`tile-cover-chip.tsx`). The
+ * opposite arrow first gives back the group's last span, exactly, covered groups and all
+ * (`tile-span-stack.ts`); with none to give back it spans that way. Where it has nowhere to go,
+ * or the span would cover a workspace's tile, cut a group into an L or leave one under the floor,
+ * nothing changes and the status line says so.
+ */
+export function spanFocusedGroupToward(direction: TileDirection): boolean {
+  const scope = scopeOf(focusedScopeId(), { workspacesOnly: true });
+  if (!scope?.focused) return false;
+  spanIn(scope, scope.focused, direction);
+  return true;
+}
+
+/** Span ▸: group `cell` of `scopeId` spans or gives back that way, as the key does. False with
+ *  the flag off, no tile on screen, or nothing changed. */
+export function spanGroup(scopeId: TileScopeId, cell: string, direction: TileDirection): boolean {
+  const scope = scopeOf(scopeId, { workspacesOnly: true });
+  return !!scope && spanIn(scope, cell, direction);
+}
+
+/** Whether group `cell` of `scopeId` would span or give back that way, for the menu's rows. */
+export function canSpanGroup(
+  scopeId: TileScopeId,
+  cell: string,
+  direction: TileDirection,
+): boolean {
+  const { tree } = tileLayoutOf(scopeId);
+  if (giveBackOf(scopeId, tree, cell, direction)) return true;
+  const spanned = tree && spanToward(tree, cell, direction);
+  const workspaces = workspaceLeavesOf(scopeId);
+  return !!spanned && !spanned.covered.some((id) => workspaces.has(id));
+}
+
+/** The cover chip: gives back the spans that covered `covered`, newest first, as one undo step, so
+ *  it is back where it was with its tabs. False when it is covered by none of `cell`'s spans. */
+export function uncoverGroup(scopeId: TileScopeId, cell: string, covered: string): boolean {
+  const scope = scopeOf(scopeId, { workspacesOnly: true });
+  if (!scope) return false;
+  const hit = coveredBy(scope.id, scope.layout.tree, cell).find((c) => c.group.cell === covered);
+  if (!hit) return false;
+  giveBack(scope, spanStepsOf(scope.id, scope.layout.tree).slice(hit.step));
+  popSpanStep(scope.id, hit.step);
+  return true;
+}
+
+/** Gives back `steps`, the newest last: the tree before the first, and every group they covered
+ *  with its tabs. */
+function giveBack(scope: KeyScope, steps: readonly SpanStep[]): void {
+  let cells = scope.layout.cells;
+  for (const step of steps) for (const group of step.covered ?? []) cells = withTabs(cells, group);
+  commit(scope, { tree: steps[0].before, cells }, { gesture: "tile.spanKey" }, undefined, {
+    spans: true,
+  });
+}
+
+/** `cells` with `group`'s cell holding its tabs again. A cell holding only its own key keeps no
+ *  entry. */
+function withTabs(cells: CellTabsMap, { cell, tabs }: CoveredGroup): CellTabsMap {
+  return withCell(cells, cell, tabs.keys.length === 1 && tabs.keys[0] === cell ? null : tabs);
+}
+
+/** `layout` with `covered` back in it, each at the end of the tree with the tabs it held. */
+function withCovered(layout: TileLayout, covered: readonly CoveredGroup[]): TileLayout {
+  let { tree, cells } = layout;
+  for (const group of covered) {
+    if (tree && findLeafPath(tree, group.cell)) continue;
+    tree = appendLeaf(tree, group.cell);
+    cells = withTabs(cells, group);
+  }
+  return tree === layout.tree ? layout : { tree, cells };
+}
+
+function spanIn(scope: KeyScope, cell: string, direction: TileDirection): boolean {
+  const { tree } = scope.layout;
+  const back = giveBackOf(scope.id, tree, cell, direction);
+  if (back) {
+    giveBack(scope, [back]);
+    popSpanStep(scope.id);
+    return true;
+  }
+  const spanned = tree && spanToward(tree, cell, direction);
+  // A workspace's own tile is never covered: the tree takes every open workspace back.
+  const coversWorkspace = spanned?.covered.some((id) => scope.workspaces.has(id));
+  if (!tree || !spanned || coversWorkspace || underFloor(tree, spanned.tree, cell)) {
+    postStatusLine({ kind: "info", text: NOTHING_TO_SPAN });
+    return false;
+  }
+  // A covered group leaves the tree; its tabs ride on the step, and its cell keeps them meanwhile.
+  const covered = spanned.covered.map((id) => ({ cell: id, tabs: tabsOf(scope.layout.cells, id) }));
+  commit(scope, { ...scope.layout, tree: spanned.tree }, { gesture: "tile.spanKey" }, undefined, {
+    spans: true,
+  });
+  pushSpanStep(scope.id, {
+    cell,
+    way: direction,
+    before: tree,
+    after: spanned.tree,
+    ...(covered.length > 0 ? { covered } : {}),
+  });
+  return true;
+}
+
+/** Whether `after` leaves a tile narrower than the floor that `before` didn't, measured by
+ *  `cell`'s frame on screen. The floor is a width's: a tile left short only draws its short form.
+ *  Nothing to measure (no frame), nothing under it. */
+function underFloor(before: MosaicNode, after: MosaicNode, cell: string): boolean {
+  const frame = queryShown(`[data-tile-frame="${CSS.escape(cell)}"]`);
+  const rect = leafRects(before).get(cell);
+  const width = frame?.getBoundingClientRect().width ?? 0;
+  if (!rect || width === 0) return false;
+  return narrowsUnderFloor(before, after, width / rect.w, null, "row");
+}
+
 /** ⌥⌘= and Even out sizes: every split of scope `scopeId`'s tiles (the active team's by default)
  *  evens out, as one undo step; already even, nothing changes. False with the flag off or no
  *  tile on screen. */
@@ -1716,24 +1849,14 @@ function nameOf(scope: KeyScope, key: string): string {
   return workspace.storyId?.trim() || workspace.storyTitle?.trim() || key;
 }
 
-/** The minimized groups of scope `scopeId`, oldest first: what its file's closed list parks in
- *  the bottom bar. */
-export function minimizedGroupsOf(scopeId: TileScopeId): MinimizedGroup[] {
+/** The groups scope `scopeId`'s file still holds minimized, oldest first. Minimize is gone: a
+ *  group saved minimized comes back to its place when its file loads (`restoreMinimizedGroups`). */
+function minimizedGroupsOf(scopeId: TileScopeId): MinimizedGroup[] {
   const list = closedOf(targetOfScope(useViewerStore.getState(), scopeId));
   return list.filter(isMinimizedEntry);
 }
 
-export type MinimizedGroup = Extract<ClosedEntry, { kind: "tile" }> & { minimized: true };
-
-/** Every group minimized this session, by scope, so an undo of a restore can park it again. */
-const everMinimized = new Map<string, MinimizedGroup[]>();
-const EVER_KEPT = 50;
-
-const sameGroup = (a: ClosedEntry, b: ClosedEntry) =>
-  a.kind === "tile" &&
-  b.kind === "tile" &&
-  a.tileKey === b.tileKey &&
-  a.tabs.join() === b.tabs.join();
+type MinimizedGroup = Extract<ClosedEntry, { kind: "tile" }> & { minimized: true };
 
 /** The names of the groups on screen in `scope`: a rename, else a default no other group, open or
  *  minimized, has. A workspace's tile is no group and has none. */
@@ -1749,16 +1872,17 @@ function groupNamesIn(scope: KeyScope): Map<string, string> {
   );
 }
 
-/** One tile group as an agent reads it: `tile_list`'s row. */
+/** One tile group as an agent reads it: `tile_list`'s row. A covered group names the group whose
+ *  span covers it. */
 export interface TileGroupRow {
   tileId: string;
   name: string;
   nameIsDefault: boolean;
-  minimized: boolean;
+  coveredBy?: string;
 }
 
-/** The groups of scope `scopeId`, on screen in tree order and then the minimized ones, oldest
- *  first. Null with the tile keys off or no tile layout there. */
+/** The groups of scope `scopeId`, on screen in tree order and then the covered ones, each after
+ *  the group covering it. Null with the tile keys off or no tile layout there. */
 export function tileGroupsOf(scopeId: TileScopeId = focusedScopeId()): TileGroupRow[] | null {
   const scope = scopeOf(scopeId, { anyTree: true });
   if (!scope) return null;
@@ -1767,15 +1891,48 @@ export function tileGroupsOf(scopeId: TileScopeId = focusedScopeId()): TileGroup
     tileId,
     name,
     nameIsDefault: renamed[tileId] === undefined,
-    minimized: false,
   }));
-  const parked = minimizedGroupsOf(scope.id).map((g) => ({
-    tileId: g.tileKey,
-    name: g.name ?? "",
-    nameIsDefault: isDefaultGroupName(g.tileKey, g.name ?? "", g.tabs),
-    minimized: true,
+  const names = coveredNamesIn(scope);
+  const renamedCovered = renamesOf(scope.id, [...names.keys()]);
+  const covered = spanStepsOf(scope.id, scope.layout.tree).flatMap((step) =>
+    (step.covered ?? []).map(({ cell }) => ({
+      tileId: cell,
+      name: names.get(cell) ?? cell,
+      nameIsDefault: renamedCovered[cell] === undefined,
+      coveredBy: groupNamesIn(scope).get(step.cell) ?? step.cell,
+    })),
+  );
+  return [...open, ...covered];
+}
+
+/** The names of the groups `scope`'s spans cover, as a group is named: its rename, else a default
+ *  no group on screen has. */
+function coveredNamesIn(scope: KeyScope): Map<string, string> {
+  const covered = spanStepsOf(scope.id, scope.layout.tree).flatMap((step) =>
+    (step.covered ?? []).map((group) => group.cell),
+  );
+  return groupNamesOf(
+    scope.id,
+    covered,
+    groupNamesIn(scope).values(),
+    undefined,
+    (cell) => tabsOf(scope.layout.cells, cell).keys,
+  );
+}
+
+/** The groups `cell` of `scopeId` covers now, newest first, by their group names, for its cover
+ *  chip. Empty with nothing covered. */
+export function coveredGroupsOf(
+  scopeId: TileScopeId,
+  cell: string,
+): { cell: string; name: string }[] {
+  const scope = scopeOf(scopeId, { anyTree: true });
+  if (!scope) return [];
+  const names = coveredNamesIn(scope);
+  return coveredBy(scope.id, scope.layout.tree, cell).map(({ group }) => ({
+    cell: group.cell,
+    name: names.get(group.cell) ?? group.cell,
   }));
-  return [...open, ...parked];
 }
 
 /** The name group `cell` of scope `scopeId` shows in menus and chips: its rename, else its
@@ -1843,113 +2000,32 @@ export function findTileGroup(
 }
 
 /**
- * Minimize group: `cell`'s tile leaves the layout as a close does (the tile beside takes its
- * space and the focus) but keeps its tabs, sessions and terminals; it waits as a chip in the
- * bottom bar until restored. One undo step. A workspace's tile minimizes as it closes (`closeWorkspaceTile`):
- * not the only tile, nor the Foreman's. False for a cell not in the tree.
+ * Puts every group scope `scopeId`'s file still holds minimized back in its place, else beside
+ * the first tile, with its tabs: minimize is gone, so a file saved with one opens with it on
+ * screen. Unrecorded and unfocused. One that can't come back is forgotten. False with none.
  */
-export function minimizeTileGroup(
-  scopeId: TileScopeId,
-  cell: string,
-  { keepFocus = false }: KeepFocus = {},
-): boolean {
-  const scope = scopeOf(scopeId, { anyTree: true });
-  const mayRefocus = !keepFocus || (scope ? holdsKeyboard(scope, cell) : false);
-  if (scope?.workspaces.has(cell) && !isForemanWorkspaceId(cell)) {
-    return closeWorkspaceTile(scopeId, cell, { focus: mayRefocus, minimize: true });
+export function restoreMinimizedGroups(scopeId: TileScopeId): boolean {
+  const waiting = minimizedGroupsOf(scopeId);
+  if (waiting.length === 0) return false;
+  for (const entry of waiting) {
+    const scope = scopeOf(scopeId, { anyTree: true });
+    if (!scope) return false;
+    if (reopenEntry(scope, entry, [], { record: false, focus: false }) !== null) continue;
+    commit(scope, scope.layout, { gesture: "tile.reopen" }, undefined, {
+      record: false,
+      closes: [{ op: "forget", entry }],
+    });
   }
-  if (!scope || scope.workspaces.has(cell)) return false;
-  const closed = minimizeTile(scope.layout, cell, groupNamesIn(scope).get(cell) ?? cell);
-  if (!closed) return false;
-  const entry = closed.entry as MinimizedGroup;
-  const kept = [...(everMinimized.get(scope.id) ?? []), entry].slice(-EVER_KEPT);
-  everMinimized.set(scope.id, kept);
-  commit(
-    scope,
-    closed.layout,
-    { gesture: "sizes.closeTile" },
-    { op: "closeToNeighbour", leafId: cell },
-    { closes: [{ op: "remember", entry }] },
-  );
-  if (closed.focus && mayRefocus) focusCell({ ...scope, layout: closed.layout }, closed.focus);
-  postStatusLine({ kind: "announcement", text: `Minimized ${entry.name}` });
   return true;
 }
 
-/** ⌥⇧⌘M: minimizes the focused tile's group. False with no tile of its own focused. */
-export function minimizeFocusedTile(): boolean {
-  const scope = scopeOf();
-  const cell = focusedTile(scope);
-  return scope && cell ? minimizeTileGroup(scope.id, cell) : false;
-}
-
 /**
- * Restores a minimized group to its old spot, else beside the first tile (what reopening a tile
- * does), keeping its tabs. `entry` defaults to the newest. One undo step. False when none waits,
- * or nothing of it can come back (it is forgotten then).
- */
-export function restoreMinimizedGroup(
-  scopeId: TileScopeId = focusedScopeId(),
-  entry: MinimizedGroup | undefined = minimizedGroupsOf(scopeId).at(-1),
-  { keepFocus = false }: KeepFocus = {},
-): boolean {
-  const scope = scopeOf(scopeId, { anyTree: true });
-  if (!scope || !entry) return false;
-  if (reopenEntry(scope, entry, [], { focus: !keepFocus }) !== null) return true;
-  commit(scope, scope.layout, { gesture: "tile.reopen" }, undefined, {
-    closes: [{ op: "forget", entry }],
-  });
-  return false;
-}
-
-/**
- * A tile pin's click: `key` shown and focused. A minimized group holding it comes back first;
- * else an open tile shows it where it is, and one not open opens as a tab of the focused tile
- * (the agent's own, when its chat was clicked). False with tiles off.
+ * A tile pin's click: `key` shown and focused: an open tile shows it where it is, and one not open
+ * opens as a tab of the focused tile (the agent's own, when its chat was clicked). False with
+ * tiles off.
  */
 export function openPinnedTile(scopeId: TileScopeId, key: string): boolean {
-  const parked = minimizedGroupsOf(scopeId).find((group) => group.tabs.includes(key));
-  if (parked) restoreMinimizedGroup(scopeId, parked);
   return openKeyInTiles(scopeId, key);
-}
-
-/**
- * The × of a minimized group's chip: closes its tabs as Close tile does, after the same ask for
- * them all (a cancel keeps the group parked). It comes back unrecorded for that, then closes.
- */
-export async function closeMinimizedGroup(
-  scopeId: TileScopeId,
-  entry: MinimizedGroup,
-  { keepFocus = false }: KeepFocus = {},
-): Promise<boolean> {
-  const asked = await beforeClose(entry.tabs, { ask: confirmEnd });
-  if (!asked.closed) return false;
-  const scope = scopeOf(scopeId, { anyTree: true });
-  if (!scope) return false;
-  const cell = reopenEntry(scope, entry, [], { record: false, focus: !keepFocus });
-  if (cell === null) return false;
-  everMinimized.set(
-    scope.id,
-    (everMinimized.get(scope.id) ?? []).filter((g) => !sameGroup(g, entry)),
-  );
-  return closeTileIn(scopeId, cell, { asked: true, keepFocus });
-}
-
-/**
- * The closed-list ops an undo or redo of a layout step owes the bottom bar: a group the step
- * brings back on screen stops waiting there, and one it takes off screen again waits there.
- */
-function minimizedSyncOps(scope: KeyScope, now: LayoutSnapshot, to: LayoutSnapshot): KitOp[] {
-  const onScreen = (s: LayoutSnapshot, g: ClosedEntry) =>
-    g.kind === "tile" && g.tabs.some((key) => Object.values(s.tabs).some((t) => t.includes(key)));
-  const waiting = minimizedGroupsOf(scope.id);
-  const ops: KitOp[] = [];
-  for (const entry of waiting) if (onScreen(to, entry)) ops.push({ op: "forget", entry });
-  for (const entry of everMinimized.get(scope.id) ?? []) {
-    if (waiting.some((g) => sameGroup(g, entry))) continue;
-    if (onScreen(now, entry) && !onScreen(to, entry)) ops.push({ op: "remember", entry });
-  }
-  return ops;
 }
 
 /**

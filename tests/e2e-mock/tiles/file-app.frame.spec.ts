@@ -10,7 +10,7 @@ test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * A file tile's frame: its save state sits in the tab bar's right cluster, and under 420 px the
- * cluster keeps the save state, ⋯ and ✕ while minimize folds into ⋯. A Markdown file saves itself:
+ * cluster keeps the save state, ⋯ and ✕. A Markdown file saves itself:
  * no Edit, Save or Done, a Saved state after the edit lands.
  */
 
@@ -87,10 +87,9 @@ test("under 420 px the bar keeps the save state, ⋯ and the group's –, □ an
   await expect(cluster.getByTestId("file-save-state")).toBeVisible();
   await expect(cluster.getByRole("radio")).toHaveCount(0);
   await expect(cluster.getByRole("button", { name: "More for note.md" })).toBeVisible();
-  // –, the box and × are the group header's, above the bar (SV-TW-331).
+  // The box and × are the group header's, above the bar (SV-TW-331).
   const header = frame.locator("[data-tile-group-header]");
   await expect(header.getByRole("button", { name: "Close tile group" })).toBeVisible();
-  await expect(header.getByRole("button", { name: "Minimize tile group" })).toBeVisible();
   await expect(header.getByRole("button", { name: "Maximize tile group" })).toBeVisible();
 });
 

@@ -2532,7 +2532,11 @@ fn the_retired_preview_has_no_writer_exception() {
 /// it reaches no write primitive, like `CanMoveChecks::default()`.
 /// 314: the app data verbs (#1051) add one more derived constructor with no body here, which
 /// left the integration branch at 313 before the 313 above; CI measured 314 with both.
-const MAX_UNRESOLVED_PATHS: usize = 314;
+/// 316: drift measured by CI on the tiles integration branch: the derived
+/// `ViewGrant::default()` in `apply_canvas` and in `pane_open` (mcp/handler.rs, #1140), and
+/// `String::new()` in the git spawn of `commands/workspace_open/context.rs`. None has a body
+/// here, so none reaches a write primitive; a later cleanup pass resolves them.
+const MAX_UNRESOLVED_PATHS: usize = 316;
 /// The most method calls that several crate types define and that resolve to
 /// none of them, because the caller names none of those types (`.name()`, `.id()`
 /// on a value whose type is inferred). This is the walk's main blind spot; the

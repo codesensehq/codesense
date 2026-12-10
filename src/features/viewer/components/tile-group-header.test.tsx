@@ -16,29 +16,21 @@ import { TileTabBar, type TileTab } from "./tile-tab-bar";
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 
 describe("TileGroupHeader", () => {
-  it("draws the name, then –, the box and ×, in that order", () => {
-    const onMinimize = vi.fn();
+  it("draws the name, then the box and ×, in that order, and no minimize", () => {
     const onMaximize = vi.fn();
     const onClose = vi.fn();
-    render(
-      <TileGroupHeader
-        name="Calm Fox"
-        onMinimize={onMinimize}
-        onMaximize={onMaximize}
-        onClose={onClose}
-      />,
-    );
+    render(<TileGroupHeader name="Calm Fox" onMaximize={onMaximize} onClose={onClose} />);
     expect(screen.getByRole("toolbar", { name: "Calm Fox group" })).toBeTruthy();
     expect(screen.getByTestId("tile-group-header-name").textContent).toBe("Calm Fox");
-    const buttons = ["Minimize tile group", "Maximize tile group", "Close tile group"].map(button);
-    const order = buttons.map((b) => b.compareDocumentPosition(buttons[0]!));
-    expect(order.slice(1).every((o) => o & Node.DOCUMENT_POSITION_PRECEDING)).toBe(true);
+    const buttons = ["Maximize tile group", "Close tile group"].map(button);
+    expect(
+      buttons[1]!.compareDocumentPosition(buttons[0]!) & Node.DOCUMENT_POSITION_PRECEDING,
+    ).toBe(Node.DOCUMENT_POSITION_PRECEDING);
     fireEvent.click(buttons[0]!);
     fireEvent.click(buttons[1]!);
-    fireEvent.click(buttons[2]!);
-    expect(onMinimize).toHaveBeenCalledOnce();
     expect(onMaximize).toHaveBeenCalledOnce();
     expect(onClose).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: "Minimize tile group" })).toBeNull();
   });
 
   it("has exactly one expand control, the box icon whether expanded or not", () => {
@@ -56,31 +48,17 @@ describe("TileGroupHeader", () => {
     expect(screen.queryByRole("button", { name: "Maximize tile group" })).toBeNull();
   });
 
-  it("disables – for the only group and the box with nothing else to hide, never dropping them", () => {
-    const onMinimize = vi.fn();
+  it("disables the box with nothing else to hide, never dropping it", () => {
     const onMaximize = vi.fn();
-    render(
-      <TileGroupHeader
-        name="Plans"
-        onMinimize={onMinimize}
-        canMinimize={false}
-        onMaximize={onMaximize}
-        canMaximize={false}
-      />,
-    );
-    const minimize = button("Minimize tile group");
+    render(<TileGroupHeader name="Plans" onMaximize={onMaximize} canMaximize={false} />);
     const expand = button("Maximize tile group");
-    expect(minimize).toBeDisabled();
-    expect(minimize.getAttribute("title")).toBe("The only group stays shown");
     expect(expand).toBeDisabled();
     expect(expand.getAttribute("title")).toBe("Nothing else to hide");
-    fireEvent.click(minimize);
     fireEvent.click(expand);
-    expect(onMinimize).not.toHaveBeenCalled();
     expect(onMaximize).not.toHaveBeenCalled();
   });
 
-  it("draws no –, box or × without their handlers, and a custom close in ×'s place", () => {
+  it("draws no box or × without their handlers, and a custom close in ×'s place", () => {
     render(<TileGroupHeader name="Plans" close={<button type="button">Own close</button>} />);
     expect(screen.queryByRole("button", { name: /tile group$/ })).toBeNull();
     expect(button("Own close")).toBeTruthy();
@@ -228,18 +206,12 @@ describe("TileGroupHeader as the group's drag handle", () => {
       <TileGroupHeader
         name="Calm Fox"
         onDragPress={onDragPress}
-        onMinimize={vi.fn()}
         onMaximize={vi.fn()}
         onClose={vi.fn()}
         menu={<div>Row</div>}
       />,
     );
-    for (const name of [
-      "Minimize tile group",
-      "Maximize tile group",
-      "Close tile group",
-      "More for Calm Fox",
-    ])
+    for (const name of ["Maximize tile group", "Close tile group", "More for Calm Fox"])
       fireEvent.pointerDown(button(name), { button: 0 });
     expect(onDragPress).not.toHaveBeenCalled();
   });

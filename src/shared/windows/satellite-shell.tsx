@@ -202,7 +202,7 @@ export function SatelliteShell({ slice }: { slice: SliceView }): ReactNode {
   return (
     <div data-window-role={windowRole()} className="flex h-full w-full flex-col">
       <div className="border-b border-border bg-muted/30 text-xs">
-        <WindowBar testId="satellite-bar">
+        <WindowBar testId="satellite-bar" inbox>
           {chip}
           <StatusLine />
         </WindowBar>

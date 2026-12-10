@@ -14,6 +14,9 @@ import { workspaceKey } from "@/shared/lib/workspace-key";
 import { setFocusedAreaScopeReader } from "./tile-scope";
 
 import { leafWorkspaceIds, presetOfTree, type MosaicNode } from "@/shared/tiling/mosaic-tree";
+import { isKeptByPredicate } from "@/shared/tiling/tile-keep-alive";
+import { defaultGroupName, groupSeedOf } from "./tile-group-names";
+import { coveredBy, coveredTileKeys, resetTileSpanStackForTests } from "./tile-span-stack";
 import { nextLayoutUndo, resetLayoutUndoForTests } from "@/shared/tiling/layout-undo";
 import { TABS_MAX, tabsOf } from "@/shared/tiling/tile-tabs";
 import { dropAt } from "@/shared/tiling/tile-drops";
@@ -24,7 +27,7 @@ import { installTerminalLayoutHarness, refetchTestLayout } from "@/test/terminal
 import { applyClosed, CLOSED_KEPT, kitOpProblem } from "@/shared/tiling/apply-kit-op";
 import type { Placed } from "@/shared/stores/layout-store-client";
 import type { KitOp } from "@/shared/tiling/kit-op";
-import type { ClosedEntry } from "@/shared/tiling/tile-keys";
+import { closeTile, isMinimizedEntry, type ClosedEntry } from "@/shared/tiling/tile-keys";
 import { windowFocusOwner } from "@/tauri/commands";
 import { canonicalItemKey } from "@/shared/windows/item-key";
 import { applyOwnerMap } from "@/shared/windows/owner-map";
@@ -105,9 +108,6 @@ import {
   closeTabIn,
   closeTabInTiles,
   closeTileIn,
-  minimizeTileGroup,
-  minimizedGroupsOf,
-  restoreMinimizedGroup,
   arrangeTiles,
   cycleTileArrangement,
   commitTileLayout,
@@ -122,6 +122,13 @@ import {
   moveFocusedGroupToward,
   moveFocusedTabToward,
   moveGroup,
+  NOTHING_TO_SPAN,
+  restoreMinimizedGroups,
+  spanFocusedGroupToward,
+  coveredGroupsOf,
+  tileGroupsOf,
+  tileNameOf,
+  uncoverGroup,
   openChangeInTiles,
   forgetFileTileState,
   openFileInTiles,
@@ -275,6 +282,7 @@ beforeEach(async () => {
   resetTilesEnabledForTests();
   resetTileKeysForTests();
   resetLayoutUndoForTests();
+  resetTileSpanStackForTests();
   resetTilePreviewsForTests();
   s().applyLayout({ kind: "tiles", on: true });
   await readTileKeysFlag();
@@ -550,6 +558,146 @@ describe("tabs move", () => {
     expect(moveFocusedTabToward("left")).toBe(true);
     expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
     expect(nextLayoutUndo(KEY)).toBeNull();
+  });
+});
+
+describe("a group an older file holds minimized", () => {
+  it("comes back to its place when the file loads, unrecorded, and the file forgets it", () => {
+    const { entry, layout } = closeTile({ tree: TREE, cells: new Map() }, PLAN)!;
+    seed(layout.tree!, BOARD);
+    client.closed = [{ ...entry, minimized: true, name: "Plans" } as ClosedEntry];
+    expect(restoreMinimizedGroups(TEAM)).toBe(true);
+    expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN]);
+    expect(client.closed.filter(isMinimizedEntry)).toEqual([]);
+    expect(undo.record).not.toHaveBeenCalled();
+    expect(restoreMinimizedGroups(TEAM)).toBe(false);
+  });
+});
+
+describe("tile groups span", () => {
+  // The board over the plan in col 1; the spec alone in col 2; the workspace in col 3.
+  const COLS: MosaicNode = {
+    kind: "split",
+    axis: "row",
+    sizes: [40, 30, 30],
+    children: [
+      { kind: "split", axis: "column", sizes: [50, 50], children: [leaf(BOARD), leaf(PLAN)] },
+      leaf(SPEC),
+      leaf("w1"),
+    ],
+  };
+  const said = () => status.post.mock.calls.map(([line]) => line.text);
+
+  it("spans the next column in its band, and the opposite arrow gives it back exactly", () => {
+    seed(COLS, PLAN);
+    expect(spanFocusedGroupToward("right")).toBe(true);
+    // The plan spans cols 1 and 2 at the bottom; the spec keeps the top of col 2.
+    expect(tree()).toMatchObject({
+      axis: "row",
+      children: [
+        {
+          axis: "column",
+          sizes: [50, 50],
+          children: [{ axis: "row", children: [leaf(BOARD), leaf(SPEC)] }, leaf(PLAN)],
+        },
+        leaf("w1"),
+      ],
+    });
+    expect((tree() as { sizes: number[] }).sizes[0]).toBeCloseTo(70);
+    expect(client.saveLayout.mock.calls.at(-1)?.[2]).toEqual({ gesture: "tile.spanKey" });
+    expect(spanFocusedGroupToward("left")).toBe(true);
+    expect(tree()).toEqual(COLS);
+    expect(undo.record).toHaveBeenCalledTimes(2);
+    expect(focused()).toBe(PLAN);
+  });
+
+  it("never covers a workspace's own tile: the tree would take it back", () => {
+    seed(COLS, SPEC);
+    expect(spanFocusedGroupToward("right")).toBe(true);
+    expect(tree()).toEqual(COLS);
+    expect(said()).toEqual([NOTHING_TO_SPAN]);
+    expect(undo.record).not.toHaveBeenCalled();
+  });
+
+  describe("covering", () => {
+    // The workspace, col 1 of the board over the plan, the spec, then the notes alone.
+    const WIDE: MosaicNode = {
+      kind: "split",
+      axis: "row",
+      sizes: [25, 25, 25, 25],
+      children: [
+        leaf("w1"),
+        { kind: "split", axis: "column", sizes: [50, 50], children: [leaf(BOARD), leaf(PLAN)] },
+        leaf(SPEC),
+        leaf(NOTES),
+      ],
+    };
+    const covering = () => {
+      seed(WIDE, SPEC);
+      useTileCellTabs
+        .getState()
+        .update(TEAM, (all) => new Map(all).set(NOTES, { keys: [NOTES, SHELL], active: SHELL }));
+      expect(spanFocusedGroupToward("right")).toBe(true);
+    };
+
+    it("covers a group the band holds whole: it leaves the tree with its tabs kept and held", () => {
+      covering();
+      expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN, SPEC]);
+      expect(coveredBy(TEAM, tree(), SPEC).map((c) => c.group)).toEqual([
+        { cell: NOTES, tabs: { keys: [NOTES, SHELL], active: SHELL } },
+      ]);
+      expect([...coveredTileKeys()].sort()).toEqual([NOTES, SHELL].sort());
+      expect(isKeptByPredicate(SHELL)).toBe(true);
+    });
+
+    it("names a covered group as a group, never by its shown tab, in its chip and tile_list", () => {
+      covering();
+      const [group] = coveredGroupsOf(TEAM, SPEC);
+      expect(group?.cell).toBe(NOTES);
+      // Its shell tab is shown, but the name is the group's memorable default, as on screen.
+      expect(group?.name).not.toBe(tileNameOf(TEAM, SHELL));
+      expect(group?.name).toBe(defaultGroupName(groupSeedOf(NOTES, [NOTES, SHELL]), new Set()));
+      expect(tileGroupsOf(TEAM)?.find((g) => g.tileId === NOTES)).toMatchObject({
+        name: group?.name,
+        nameIsDefault: true,
+      });
+    });
+
+    it("the opposite arrow, or the chip, uncovers it where it was, tabs and all", () => {
+      covering();
+      expect(spanFocusedGroupToward("left")).toBe(true);
+      expect(tree()).toEqual(WIDE);
+      expect(tabsOf(cells(), NOTES)).toEqual({ keys: [NOTES, SHELL], active: SHELL });
+      expect(coveredTileKeys().size).toBe(0);
+      covering();
+      expect(uncoverGroup(TEAM, SPEC, NOTES)).toBe(true);
+      expect(tree()).toEqual(WIDE);
+      expect(uncoverGroup(TEAM, SPEC, NOTES)).toBe(false);
+    });
+
+    it("a change around it gives the covered group back to the tree, never losing it", () => {
+      covering();
+      // The board moves into the spec's column: the tree is no longer the span's.
+      expect(moveGroup(TEAM, BOARD, "right")).toBe(true);
+      expect(leafWorkspaceIds(tree())).toContain(NOTES);
+      expect(tabsOf(cells(), NOTES)).toEqual({ keys: [NOTES, SHELL], active: SHELL });
+      expect(coveredTileKeys().size).toBe(0);
+    });
+  });
+
+  it("still gives back after a divider moves, but not after the tree changes", () => {
+    seed(COLS, PLAN);
+    expect(spanFocusedGroupToward("right")).toBe(true);
+    s().setForegroundNodeSizes(TEAM, [], [60, 40]);
+    expect(spanFocusedGroupToward("left")).toBe(true);
+    expect(tree()).toEqual(COLS);
+    expect(spanFocusedGroupToward("right")).toBe(true);
+    // An agent moves the board, so the span's tree is gone and the plan keeps the focus: left
+    // has nowhere to go.
+    expect(moveGroup(TEAM, BOARD, "right", { kind: "agent", id: "dev" })).toBe(true);
+    status.post.mockClear();
+    expect(spanFocusedGroupToward("left")).toBe(true);
+    expect(said()).toEqual([NOTHING_TO_SPAN]);
   });
 });
 
@@ -911,19 +1059,6 @@ describe("an agent's tile change keeps the person's keyboard focus", () => {
     expect(focused()).toBe(BOARD);
     const result = await closeTabInTiles(TEAM, BOARD, NOTES, { keepFocus: true });
     expect(result?.closed).toBe(true);
-    await frames();
-    expect(document.activeElement).toBe(chat);
-  });
-
-  it("minimizing and restoring a group leaves focus in the chat", async () => {
-    seed(TREE, BOARD);
-    draw(BOARD);
-    const chat = await typingInChat();
-    expect(minimizeTileGroup(TEAM, BOARD, { keepFocus: true })).toBe(true);
-    await frames();
-    expect(document.activeElement).toBe(chat);
-    const entry = minimizedGroupsOf(TEAM).at(-1);
-    expect(restoreMinimizedGroup(TEAM, entry, { keepFocus: true })).toBe(true);
     await frames();
     expect(document.activeElement).toBe(chat);
   });

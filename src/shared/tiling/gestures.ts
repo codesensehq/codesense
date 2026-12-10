@@ -38,6 +38,7 @@ export const GESTURE_IDS = [
   "docTile.openSide",
   "group.saveAs",
   "tile.moveKey",
+  "tile.spanKey",
   "sizes.evenOut",
   "sizes.divider",
   "sizes.closeTile",

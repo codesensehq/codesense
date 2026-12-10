@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -52,7 +52,7 @@ describe("LeftNavViews", () => {
     expect(mounts).toEqual({ agents: 1, workspaces: 1, context: 1 });
   });
 
-  it("ends with a Docs row that opens the docs, and none with the tiles off", () => {
+  it("has no Docs row: the docs are an app, opened from a + menu or Help", () => {
     const at = (on: boolean) => (
       <LeftNavViews on={on} teamKey="org:team" view="context" onChange={() => {}}>
         <Context />
@@ -61,9 +61,7 @@ describe("LeftNavViews", () => {
     const { rerender } = render(at(false));
     expect(screen.queryByRole("button", { name: "Docs" })).toBeNull();
     rerender(at(true));
-    const row = screen.getByRole("button", { name: "Docs" });
-    expect(row.closest("[data-nav-pane]")).toBeNull();
-    fireEvent.click(row);
-    expect(docs.open).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Docs" })).toBeNull();
+    expect(docs.open).not.toHaveBeenCalled();
   });
 });
