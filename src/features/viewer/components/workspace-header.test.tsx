@@ -38,6 +38,8 @@ import { useTileExpand } from "@/shared/stores/tile-expand";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 
 import { sampleDayRows } from "../lib/story-workspace.test-util";
+import { isMac } from "@/shared/lib/shortcuts/keystroke";
+
 import { StoryWorkspacePartyButton } from "./workspace-party-button";
 import { StoryWorkspaceHeader, WorkspaceHeader } from "./workspace-header";
 
@@ -98,11 +100,15 @@ describe("WorkspaceHeader", () => {
     );
     expect(row).toEqual([
       "workspace-header-name",
-      null,
+      "workspace-header-drag-space",
       "workspace-header-party",
       "workspace-header-more",
       "workspace-header-close",
     ]);
+    // On macOS the header's empty space drags the window; elsewhere the OS's title bar does.
+    expect(screen.getByTestId("workspace-header-drag-space").dataset.windowDrag).toBe(
+      isMac() ? "" : undefined,
+    );
     fireEvent.click(screen.getByTestId("workspace-header-party"));
     expect(party.tab).toHaveBeenCalled();
     for (const gone of ["diff", "stage", "team", "threads", "merged", "needs", "chain", "id"]) {
@@ -130,7 +136,7 @@ describe("WorkspaceHeader", () => {
     );
     expect(row).toEqual([
       "workspace-header-name",
-      null,
+      "workspace-header-drag-space",
       "workspace-header-party",
       "workspace-header-more",
       "Minimize tile group",

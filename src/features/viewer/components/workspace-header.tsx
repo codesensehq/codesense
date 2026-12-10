@@ -31,7 +31,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { InfoTip } from "@/components/ui/tooltip";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { DimmedMenuItem } from "@/shared/components/dimmed-menu-item";
-import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
+import { formatKeystrokeDisplay, isMac } from "@/shared/lib/shortcuts/keystroke";
+import { startDragging } from "@/shared/lib/titlebar";
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { useLandmark } from "@/shared/tiling/landmarks";
@@ -220,6 +221,21 @@ function WorkspaceStatus(_props: { teamKey: string; workspace: Workspace }): nul
 
 const CONTROL = "shrink-0 rounded p-1 hover:bg-muted";
 
+/** The header's empty middle. On macOS, where there is no app-wide bar to drag, it drags the
+ *  window (frame 9), never the workspace's tile; elsewhere the OS's own title bar does. */
+function WindowDragSpace() {
+  const drags = isMac();
+  return (
+    <span
+      data-testid="workspace-header-drag-space"
+      data-window-drag={drags ? "" : undefined}
+      className="ml-auto min-w-2 flex-1 self-stretch"
+      onPointerDown={drags ? (e) => e.stopPropagation() : undefined}
+      onMouseDown={drags ? startDragging : undefined}
+    />
+  );
+}
+
 export function WorkspaceHeader({
   teamKey,
   workspace,
@@ -267,7 +283,7 @@ export function WorkspaceHeader({
         {name}
       </span>
       <WorkspaceStatus teamKey={teamKey} workspace={workspace} />
-      <span className="ml-auto" />
+      <WindowDragSpace />
       <StoryWorkspacePartyButton teamKey={teamKey} workspace={workspace} />
       <HeaderMenu teamKey={teamKey} workspace={workspace} />
       <GroupControlButtons {...controls} />

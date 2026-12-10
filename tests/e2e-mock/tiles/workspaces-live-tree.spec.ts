@@ -81,8 +81,10 @@ test("no open-work strip draws, and the nav opens on the Workspaces view @p0", a
   await expect(page.locator('[data-testid="open-work-strip"]')).toHaveCount(0);
   await expect(page.getByRole("navigation", { name: "Open work" })).toHaveCount(0);
   await expect(page.locator("[data-strip-chip]")).toHaveCount(0);
-  // The bar keeps only its controls, in the title row over main.
-  await expect(page.getByTestId("title-bar").getByTestId("workspace-bar-chrome")).toBeVisible();
+  // The bar keeps only its controls, at main's foot (there is no app-wide top bar).
+  await expect(
+    page.locator("[data-workspace-slot='main']").getByTestId("workspace-bar-chrome"),
+  ).toBeVisible();
   // Workspaces is the nav's view with no choice saved.
   await expect(page.getByRole("radio", { name: "Workspaces" })).toHaveAttribute(
     "aria-checked",

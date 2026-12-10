@@ -65,7 +65,9 @@ vi.mock("@/features/viewer/hooks/use-workspace-cycle-intercept", () => ({
   useWorkspaceCycleIntercept: () => {},
 }));
 vi.mock("@/features/viewer/hooks/use-cli-repo-path", () => ({ useCliRepoPath: () => "/repo" }));
-vi.mock("@/features/shell/components/title-bar", () => ({ TitleBar: () => null }));
+vi.mock("@/features/shell/components/window-bar", () => ({
+  WindowBar: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+}));
 vi.mock("@/features/viewer/components/open-work-strip", () => ({ OpenWorkStrip: () => null }));
 vi.mock("@/features/shell/components/tile-host-mount", async (actual) => ({
   ...(await actual<typeof import("@/features/shell/components/tile-host-mount")>()),

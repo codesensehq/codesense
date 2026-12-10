@@ -21,9 +21,10 @@ import { StatusLine } from "@/features/shell/components/status-line";
 import { TopRowColumnCell } from "@/features/shell/components/top-row-column-cell";
 import { InboxTitleCount } from "@/features/shell/components/pinned-edge";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
+import { useNoTopBar } from "@/features/shell/lib/no-top-bar";
+import { TRAFFIC_LIGHT_WIDTH } from "@/features/shell/components/window-bar";
 
-/** Width (CSS px) of the macOS traffic-light zone (close/minimize/zoom). */
-export const TRAFFIC_LIGHT_WIDTH = 78;
+export { TRAFFIC_LIGHT_WIDTH };
 
 /**
  * App-wide title bar. Single 40px chrome row for the whole app.
@@ -59,8 +60,17 @@ export const TRAFFIC_LIGHT_WIDTH = 78;
  * Drag region: the outer container is `titlebar-drag` + `startDragging`;
  * interactive children are auto-excluded from drag via the
  * `-webkit-app-region: no-drag` CSS rule on `.titlebar-drag button`.
+ *
+ * With main a slot and the nav drawn there is no row at all (`useNoTopBar`): the traffic lights,
+ * the identity menu and the Inbox are the nav's window bar (`WindowBar`), the status line and the
+ * terminal-servers notice its foot, main's strip sits at main's foot, the file area's tabs its own
+ * bar, and main starts at the window's top edge.
  */
 export function TitleBar() {
+  return useNoTopBar() ? null : <TopBarRow />;
+}
+
+function TopBarRow() {
   // T.6: gate the `ViewerTabs` strip on "any workspace focused in the active
   // team's bar" instead of the retired `selectedRepoPath` + `viewMode` compound.
   const teamKey = useActiveTeamKey();
