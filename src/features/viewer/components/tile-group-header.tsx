@@ -12,9 +12,14 @@
  * With `onRename`, a double-click on the name edits it in place: Return keeps it, Esc leaves it;
  * an empty name asks for the default back. `editing` opens the edit from outside (the tab bar's ⋯
  * Rename group…, once its menu has closed), with `onEditingChange` told when it ends.
+ *
+ * With `onDragPress`, the header is the group's drag handle: a grip starts it, and a primary press
+ * on the grip, the name or the header's empty part (never a button, the ⋯ menu or the rename
+ * field) starts the tiles' drag of the whole group. A press that never moves past the drag's
+ * threshold is a click, so a double-click on the name still renames.
  */
-import { Maximize, Minus, MoreHorizontal, X } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { GripVertical, Maximize, Minus, MoreHorizontal, X } from "lucide-react";
+import { useState, type PointerEvent, type ReactNode } from "react";
 
 import {
   DropdownMenu,
@@ -83,6 +88,39 @@ export function GroupControlButtons({
   );
 }
 
+/** What the group's drag handle reads as. */
+export const GROUP_DRAG_LABEL = "Drag to move this group";
+
+/** The grip that marks a group header as the group's drag handle; the press itself is the
+ *  header's (`groupDragDown`). */
+export function GroupDragGrip() {
+  return (
+    <span
+      role="img"
+      aria-label={GROUP_DRAG_LABEL}
+      title={GROUP_DRAG_LABEL}
+      data-tile-group-grip=""
+      className="flex h-6 w-3 flex-shrink-0 cursor-grab items-center justify-center text-muted-foreground"
+    >
+      <GripVertical size={ICON_SIZE} />
+    </span>
+  );
+}
+
+/** A group header's pointerdown, as its drag handle: a primary press on the header itself, its
+ *  grip or its name starts `onDragPress`; one on a control (a button, a link, a field, a menu
+ *  row), or in a menu drawn from it into a portal, is the control's. */
+export function groupDragDown(onDragPress: (e: PointerEvent<HTMLElement>) => void) {
+  return (e: PointerEvent<HTMLElement>) => {
+    if (e.button !== 0) return;
+    if (!e.currentTarget.contains(e.target as Node)) return;
+    const onControl = (e.target as Element).closest(
+      "button, a, input, textarea, [contenteditable='true'], [role='menuitem']",
+    );
+    if (!onControl) onDragPress(e);
+  };
+}
+
 export interface TileGroupHeaderProps extends GroupControls {
   /** The group's readable name, never a raw key. */
   name: string;
@@ -105,6 +143,9 @@ export interface TileGroupHeaderProps extends GroupControls {
   /** The header's own attributes and ref (a landmark's). */
   headerRef?: (el: HTMLDivElement | null) => void;
   testId?: string;
+  /** Starts the tiles' drag of the whole group, pressed on the header. Unset, no grip and the
+   *  header does not drag. */
+  onDragPress?: (e: PointerEvent<HTMLElement>) => void;
 }
 
 export function TileGroupHeader({
@@ -125,6 +166,7 @@ export function TileGroupHeader({
   close,
   headerRef,
   testId = "tile-group-header",
+  onDragPress,
 }: TileGroupHeaderProps) {
   const [editingOwn, setEditingOwn] = useState(false);
   const editing = editingProp ?? editingOwn;
@@ -134,6 +176,9 @@ export function TileGroupHeader({
   };
   const [menuOpen, setMenuOpen] = useState(false);
   const renames = !!onRename;
+  // The header drags the group, except while its name is being edited.
+  const drags = !!onDragPress && !editing;
+  const dragDown = onDragPress && drags ? groupDragDown(onDragPress) : null;
   return (
     <div
       ref={headerRef}
@@ -143,8 +188,12 @@ export function TileGroupHeader({
       data-testid={testId}
       className="flex h-7 min-w-0 shrink-0 items-center gap-1 overflow-hidden border-b border-border px-2 text-xs"
       // A press on the header belongs to the group, never the drag of a tile around it.
-      onPointerDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        dragDown?.(e);
+      }}
     >
+      {drags && <GroupDragGrip />}
       {leading}
       {editing && onRename ? (
         <span
@@ -169,7 +218,7 @@ export function TileGroupHeader({
         <span
           data-tile-group-name=""
           data-testid={`${testId}-name`}
-          className="min-w-0 shrink truncate font-medium"
+          className={`min-w-0 shrink truncate font-medium${drags ? " cursor-grab" : ""}`}
           title={name}
           onDoubleClick={renames ? () => setEditing(true) : undefined}
         >

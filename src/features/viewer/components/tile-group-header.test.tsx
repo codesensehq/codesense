@@ -178,3 +178,67 @@ describe("TileTabBar under a group header", () => {
     expect(onRenameGroupRequest).toHaveBeenCalledOnce();
   });
 });
+
+describe("TileGroupHeader as the group's drag handle", () => {
+  const grip = () => screen.queryByRole("img", { name: "Drag to move this group" });
+
+  it("draws no grip and drags nothing without onDragPress", () => {
+    render(<TileGroupHeader name="Calm Fox" onClose={vi.fn()} />);
+    expect(grip()).toBeNull();
+  });
+
+  it("draws the grip first, named and titled, with the grab cursor", () => {
+    render(<TileGroupHeader name="Calm Fox" onDragPress={vi.fn()} />);
+    const shown = grip()!;
+    expect(shown.getAttribute("title")).toBe("Drag to move this group");
+    expect(shown.className).toContain("cursor-grab");
+    expect(screen.getByTestId("tile-group-header-name").className).toContain("cursor-grab");
+    const header = screen.getByTestId("tile-group-header");
+    expect(header.firstElementChild).toBe(shown);
+  });
+
+  it("a primary press on the grip, the name or the header's empty part starts the drag", () => {
+    const onDragPress = vi.fn();
+    render(<TileGroupHeader name="Calm Fox" onDragPress={onDragPress} />);
+    fireEvent.pointerDown(grip()!, { button: 0 });
+    fireEvent.pointerDown(screen.getByTestId("tile-group-header-name"), { button: 0 });
+    fireEvent.pointerDown(screen.getByTestId("tile-group-header"), { button: 0 });
+    expect(onDragPress).toHaveBeenCalledTimes(3);
+    // A secondary press is the context menu's.
+    fireEvent.pointerDown(grip()!, { button: 2 });
+    expect(onDragPress).toHaveBeenCalledTimes(3);
+  });
+
+  it("a press on a header button or the ⋯ menu does not start it", () => {
+    const onDragPress = vi.fn();
+    render(
+      <TileGroupHeader
+        name="Calm Fox"
+        onDragPress={onDragPress}
+        onMinimize={vi.fn()}
+        onMaximize={vi.fn()}
+        onClose={vi.fn()}
+        menu={<div>Row</div>}
+      />,
+    );
+    for (const name of [
+      "Minimize tile group",
+      "Maximize tile group",
+      "Close tile group",
+      "More for Calm Fox",
+    ])
+      fireEvent.pointerDown(button(name), { button: 0 });
+    expect(onDragPress).not.toHaveBeenCalled();
+  });
+
+  it("while the name is being edited, no grip and no drag; a double-click still renames", () => {
+    const onDragPress = vi.fn();
+    render(<TileGroupHeader name="Calm Fox" onRename={() => null} onDragPress={onDragPress} />);
+    fireEvent.doubleClick(screen.getByTestId("tile-group-header-name"));
+    const field = screen.getByRole("textbox", { name: "Group name" });
+    expect(grip()).toBeNull();
+    fireEvent.pointerDown(field, { button: 0 });
+    fireEvent.pointerDown(screen.getByTestId("tile-group-header"), { button: 0 });
+    expect(onDragPress).not.toHaveBeenCalled();
+  });
+});
