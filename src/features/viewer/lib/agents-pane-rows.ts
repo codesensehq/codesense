@@ -77,6 +77,8 @@ export type PaneRow =
       lastChild?: boolean;
       /** Its children are drawn below it, so its own rail starts under its face. */
       hasKids?: boolean;
+      /** The handles of its ancestors, root first: whose colour each rail level takes. */
+      railOwners?: string[];
     }
   | { kind: "status-head"; key: string; id: string; label: string; count: number }
   | {
@@ -203,6 +205,7 @@ export function buildPaneRows(input: PaneRowsInput): PaneRow[] {
       treeHandle?: string,
       railCont: boolean[] = [],
       lastChild = true,
+      railOwners: string[] = [],
     ) => {
       const teamKey = team.teamKey;
       const managerFolded =
@@ -222,10 +225,12 @@ export function buildPaneRows(input: PaneRowsInput): PaneRow[] {
         railCont,
         lastChild,
         hasKids,
+        railOwners,
       });
       if (!hasKids) return;
       const childCont = railCont.slice();
       childCont[depth] = !lastChild;
+      const childOwners = [...railOwners, node.row.handle];
       node.children.forEach((child, i) =>
         walk(
           child,
@@ -234,6 +239,7 @@ export function buildPaneRows(input: PaneRowsInput): PaneRow[] {
           treeHandle,
           childCont,
           i === node.children.length - 1,
+          childOwners,
         ),
       );
     };
