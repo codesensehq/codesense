@@ -87,6 +87,7 @@ const DOMAIN_EVENTS: &[&str] = &[
     "machines-changed",
     "pty-exit",
     "mcp:agent-progress",
+    "mcp:agent-work-group",
     "mcp:agent-heartbeat",
     "mcp:agent-message",
     "mcp:agent-done",
@@ -1683,6 +1684,11 @@ async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<(), String> {
         }
     }
     let mut launch_deadline = None;
+    // The group each agent set itself (`work_group_set`), by tab session.
+    let work_groups = app
+        .try_state::<crate::dashboard_stream::DashboardStreamHub>()
+        .map(|stream| stream.work_groups())
+        .unwrap_or_default();
     let runtime: Vec<_> = {
         let model = hub.model.lock().unwrap();
         rows.iter()
@@ -1693,6 +1699,9 @@ async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<(), String> {
                 value["failed"] = row.failed.into();
                 value["model"] =
                     viewer["agentSessionModels"][row.session.as_deref().unwrap_or(&row.id)].clone();
+                if let Some(group) = row.session.as_deref().and_then(|s| work_groups.get(s)) {
+                    value["workGroup"] = group.as_str().into();
+                }
                 if let Some(session) = row.session.as_deref() {
                     let observation = launch.turns().observation(session);
                     let mut legacy = effective_status::LegacySignals {

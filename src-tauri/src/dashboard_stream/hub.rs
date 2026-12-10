@@ -36,6 +36,9 @@ struct HubInner {
     latest_done: Mutex<HashMap<String, (String, Option<String>, i64, u64)>>,
     /// The write order of the latest entry stored in either map.
     written: AtomicU64,
+    /// Each session's work group (`work_group_set`), by session id, with the write order it
+    /// was set in: kept for the session's life, at most [`LATEST_SESSIONS`].
+    work_groups: Mutex<HashMap<String, (String, u64)>>,
 }
 
 /// A session's latest `signal_progress`: `phase` is `planning` | `dev` | `review` |
@@ -74,6 +77,7 @@ impl DashboardStreamHub {
                 latest_progress: Mutex::new(HashMap::new()),
                 latest_done: Mutex::new(HashMap::new()),
                 written: AtomicU64::new(0),
+                work_groups: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -236,6 +240,45 @@ impl DashboardStreamHub {
     }
 
     /// The latest `signal_progress` of `session_id`, if it reported any.
+    /// Sets `session_id`'s work group, or clears it with `None`. Past [`LATEST_SESSIONS`]
+    /// sessions, the one set least recently is forgotten.
+    pub fn set_work_group(&self, session_id: &str, group: Option<String>) {
+        let Ok(mut groups) = self.inner.work_groups.lock() else {
+            return;
+        };
+        match group {
+            None => {
+                groups.remove(session_id);
+            }
+            Some(group) => {
+                groups.insert(session_id.to_string(), (group, self.next_seq()));
+                if groups.len() > LATEST_SESSIONS {
+                    let oldest = groups
+                        .iter()
+                        .min_by_key(|(_, (_, at))| *at)
+                        .map(|(session, _)| session.clone());
+                    if let Some(oldest) = oldest {
+                        groups.remove(&oldest);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Every session's work group, by session id.
+    pub fn work_groups(&self) -> HashMap<String, String> {
+        self.inner
+            .work_groups
+            .lock()
+            .map(|groups| {
+                groups
+                    .iter()
+                    .map(|(session, (group, _))| (session.clone(), group.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub fn latest_progress(&self, session_id: &str) -> Option<SessionProgress> {
         self.inner
             .latest_progress
@@ -288,6 +331,35 @@ impl Default for DashboardStreamHub {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_work_group_is_kept_per_session_until_cleared() {
+        let hub = DashboardStreamHub::new();
+        assert!(hub.work_groups().is_empty());
+        hub.set_work_group("s1", Some("venue".into()));
+        hub.set_work_group("s2", Some("venue".into()));
+        hub.set_work_group("s1", Some("catering".into()));
+        let groups = hub.work_groups();
+        assert_eq!(groups.get("s1").map(String::as_str), Some("catering"));
+        assert_eq!(groups.get("s2").map(String::as_str), Some("venue"));
+        hub.set_work_group("s2", None);
+        assert!(!hub.work_groups().contains_key("s2"));
+    }
+
+    #[test]
+    fn work_groups_forget_the_least_recently_set_past_the_bound() {
+        let hub = DashboardStreamHub::new();
+        for i in 0..=LATEST_SESSIONS {
+            hub.set_work_group(&format!("s{i}"), Some("g".into()));
+        }
+        let groups = hub.work_groups();
+        assert_eq!(groups.len(), LATEST_SESSIONS);
+        assert!(
+            !groups.contains_key("s0"),
+            "the first set is the one forgotten"
+        );
+        assert!(groups.contains_key(&format!("s{LATEST_SESSIONS}")));
+    }
 
     #[test]
     fn agr19_the_latest_done_is_kept_per_session() {
