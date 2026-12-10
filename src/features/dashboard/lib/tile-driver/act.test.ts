@@ -478,7 +478,7 @@ describe("act", () => {
   });
 });
 
-describe("the person's view never moves", () => {
+describe("an agent's target comes into view only inside a tile the person sees", () => {
   /** A scrollable box: its overflow, its content height and its box, as jsdom cannot lay out. */
   function scroller(el: HTMLElement, box: { top: number; height: number }) {
     el.style.overflowY = "auto";
@@ -509,10 +509,12 @@ describe("the person's view never moves", () => {
     const appScroll = scroller(app, { top: 0, height: 800 });
     const listScroll = scroller(list, { top: 100, height: 200 });
     at(far, 900);
+    // Laid out: the tile is on screen (jsdom draws nothing, so it says so).
+    far.getClientRects = () => [{}] as unknown as DOMRectList;
     return { root, refs, ref, far, appScroll, listScroll };
   }
 
-  it("a click, a hover or typing on an off-view target scrolls nothing", async () => {
+  it("in a tile the person sees, the target glides into the tile's own view, never the app's", async () => {
     const { root, refs, ref, far, appScroll, listScroll } = hostTile();
     far.scrollIntoView = vi.fn();
     const clicked = vi.fn();
@@ -520,29 +522,59 @@ describe("the person's view never moves", () => {
     expect((await act(root, refs, { action: "click", ref: ref("Far below") }, quiet)).status).toBe(
       "ok",
     );
-    expect((await act(root, refs, { action: "hover", ref: ref("Far below") }, quiet)).status).toBe(
-      "ok",
-    );
-    // The off-view button still took the click; nothing moved to show it.
+    // Centred, smoothly: its middle (910) to the list's middle (200). Any agent, on a visible tile.
+    expect(listScroll).toHaveBeenCalledWith({ top: 710, behavior: "smooth" });
     expect(clicked).toHaveBeenCalledOnce();
     expect(far.scrollIntoView).not.toHaveBeenCalled();
-    expect(listScroll).not.toHaveBeenCalled();
     expect(appScroll).not.toHaveBeenCalled();
   });
 
-  it("following the agent scrolls the target into the tile's own view, never the app's", async () => {
-    const { root, refs, ref, appScroll, listScroll } = hostTile();
-    await act(root, refs, { action: "click", ref: ref("Far below") }, { ...quiet, follow: true });
-    // Just enough to bring it in: its bottom (920) to the list's bottom (300).
-    expect(listScroll).toHaveBeenCalledWith({ top: 620 });
-    expect(appScroll).not.toHaveBeenCalled();
+  it("under reduced motion the target comes into view at once", async () => {
+    const { root, refs, ref, listScroll } = hostTile();
+    const media = vi
+      .spyOn(window, "matchMedia")
+      .mockReturnValue({ matches: true } as unknown as MediaQueryList);
+    await act(root, refs, { action: "hover", ref: ref("Far below") }, quiet);
+    expect(listScroll).toHaveBeenCalledWith({ top: 710, behavior: "auto" });
+    media.mockRestore();
   });
 
-  it("the agent the person is talking to brings its target into the tile's view, never the app's", async () => {
-    const { root, refs, ref, appScroll, listScroll } = hostTile();
-    await act(root, refs, { action: "click", ref: ref("Far below"), mayDrive: true }, quiet);
-    expect(listScroll).toHaveBeenCalledWith({ top: 620 });
-    expect(appScroll).not.toHaveBeenCalled();
+  it("a tile not on screen, or the person's hand in the tile, scrolls nothing; the action still runs", async () => {
+    const hidden = hostTile();
+    hidden.far.getClientRects = () => [] as unknown as DOMRectList;
+    const clicked = vi.fn();
+    hidden.far.addEventListener("click", clicked);
+    await act(hidden.root, hidden.refs, { action: "click", ref: hidden.ref("Far below") }, quiet);
+    expect(hidden.listScroll).not.toHaveBeenCalled();
+    expect(clicked).toHaveBeenCalledOnce();
+
+    const busy = hostTile();
+    await act(
+      busy.root,
+      busy.refs,
+      { action: "click", ref: busy.ref("Far below") },
+      { ...FAST, personActive: () => true },
+    );
+    expect(busy.listScroll).not.toHaveBeenCalled();
+    expect(busy.appScroll).not.toHaveBeenCalled();
+  });
+
+  it("show points at a target: into view and outlined, with nothing dispatched", async () => {
+    const { root, refs, ref, far, listScroll } = hostTile();
+    const events = vi.fn();
+    for (const type of ["pointerdown", "mousedown", "click", "mouseover", "focus", "keydown"])
+      far.addEventListener(type, events);
+    const outlined = vi.fn(() => () => {});
+    const result = await act(
+      root,
+      refs,
+      { action: "show", ref: ref("Far below") },
+      { ...quiet, highlight: outlined },
+    );
+    expect(result).toMatchObject({ status: "ok", target: { name: "Far below" } });
+    expect(listScroll).toHaveBeenCalledWith({ top: 710, behavior: "smooth" });
+    expect(outlined).toHaveBeenCalledWith(far);
+    expect(events).not.toHaveBeenCalled();
   });
 
   it("any other agent's scroll is refused and moves nothing", async () => {
@@ -565,7 +597,7 @@ describe("the person's view never moves", () => {
         .status,
     ).toBe("ok");
     // Centred: its middle (910) to the list's middle (200).
-    expect(listScroll).toHaveBeenCalledWith({ top: 710 });
+    expect(listScroll).toHaveBeenCalledWith({ top: 710, behavior: "auto" });
     expect(
       (await act(root, refs, { action: "scroll", direction: "down", mayDrive: true }, quiet))
         .status,

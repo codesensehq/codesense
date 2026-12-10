@@ -32,7 +32,11 @@ type DriverWindow = Window &
     __codesenseDriver?: true;
   };
 
-/** Draws a host-owned outline over `element`, inside the frame; returns its removal. */
+/** How long the outline takes to fade once the agent moves on. */
+const OUTLINE_FADE_MS = 1_500;
+
+/** Draws a host-owned outline over `element`, inside the frame; returns its removal, which fades
+ *  it out over about 1.5 s (at once under reduced motion). */
 export function drawHighlight(element: Element): () => void {
   const doc = element.ownerDocument;
   const rect = element.getBoundingClientRect();
@@ -53,7 +57,16 @@ export function drawHighlight(element: Element): () => void {
     boxSizing: "border-box",
   } satisfies Partial<CSSStyleDeclaration>);
   (doc.body ?? doc.documentElement).appendChild(box);
-  return () => box.remove();
+  return () => {
+    const win = doc.defaultView;
+    if (!win || win.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      box.remove();
+      return;
+    }
+    box.style.transition = `opacity ${OUTLINE_FADE_MS}ms ease-out`;
+    box.style.opacity = "0";
+    win.setTimeout(() => box.remove(), OUTLINE_FADE_MS);
+  };
 }
 
 /** Installs the driver in `win`. Idempotent. */

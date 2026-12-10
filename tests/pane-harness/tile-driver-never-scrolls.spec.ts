@@ -31,7 +31,16 @@ async function fast(pane: MountedPane) {
   });
 }
 
-test("an agent's click on a row out of view takes the click and scrolls nothing", async ({
+/** Whether row `name` sits inside the list's visible box. */
+const rowInView = (pane: MountedPane, name: string) =>
+  pane.frame.locator("#rows").evaluate((list, name) => {
+    const b = [...list.querySelectorAll("button")].find((x) => x.textContent === name)!;
+    const l = list.getBoundingClientRect();
+    const r = b.getBoundingClientRect();
+    return r.top >= l.top && r.bottom <= l.bottom;
+  }, name);
+
+test("an agent's click on a row out of view brings it into the list's view, never the page", async ({
   mountPane,
 }) => {
   const pane = await mountPane(PANE);
@@ -41,7 +50,22 @@ test("an agent's click on a row out of view takes the click and scrolls nothing"
     status: "ok",
   });
   await expect(pane.frame.locator("#clicked")).toHaveText("Row 50");
-  expect(await listTop(pane)).toBe(0);
+  // The tile is on screen: the list glides to the row, inside the tile; the page never moves.
+  await expect.poll(() => rowInView(pane, "Row 50")).toBe(true);
+  expect(await pageTop(pane)).toBe(0);
+});
+
+test("show points the person at a row: into view and outlined, with no click", async ({
+  mountPane,
+}) => {
+  const pane = await mountPane(PANE);
+  await fast(pane);
+  expect(await act(pane, { action: "show", ref: await refOf(pane, "Row 40") })).toMatchObject({
+    status: "ok",
+    target: { name: "Row 40" },
+  });
+  await expect.poll(() => rowInView(pane, "Row 40")).toBe(true);
+  await expect(pane.frame.locator("#clicked")).toHaveText("");
   expect(await pageTop(pane)).toBe(0);
 });
 
