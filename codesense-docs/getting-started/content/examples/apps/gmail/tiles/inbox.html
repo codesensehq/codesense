@@ -57,6 +57,9 @@
       .msg.hl { box-shadow: inset 3px 0 0 var(--cs-accent); }
       /* The way back and the subject stay at the top while the thread scrolls. */
       .tbar { position: sticky; top: 0; z-index: 2; background: var(--cs-bg); }
+      /* An HTML email, as its sender made it, on white like a mail client shows it. */
+      .mail { display: block; width: 100%; height: 160px; margin-top: 6px; border: 1px solid var(--cs-border); border-radius: 6px; background: #fff; }
+      .imgs { margin-top: 4px; font-size: 12px; }
       .msg .h { display: flex; gap: 8px; font-size: 12px; color: var(--cs-muted-fg); flex-wrap: wrap; }
       .msg .h b { color: var(--cs-fg); }
       .body { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
@@ -145,13 +148,13 @@
       // workspace-mcp tools that ask for it.
       const USER_EMAIL = "";
       // This tile instance's settings (app.yaml declares them), with the declared defaults.
-      const DEFAULTS = { focusLabels: [], focusSenders: [], filter: "inbox", sort: "important-first", userEmail: "" };
+      const DEFAULTS = { focusLabels: [], focusSenders: [], filter: "inbox", sort: "important-first", userEmail: "", remoteImages: "show" };
       const SORT_TAB = { "important-first": "important", newest: "everything", "unread-first": "unread" };
       const TAB_SORT = Object.fromEntries(Object.entries(SORT_TAB).map(([sort, tab]) => [tab, sort]));
       let settings = { ...DEFAULTS };
       const userEmail = () => String(settings.userEmail || USER_EMAIL || "").trim();
       // Which version of the tile is loaded, shown small in the header. Bump it with each change.
-      const BUILD = "gmail-tile 2026-12-09.5";
+      const BUILD = "gmail-tile 2026-12-09.6";
       // Parse statistics for support: counts and header names only, never mail content.
       const diag = { build: BUILD, thread: null };
       const PAGE_SIZE = 25;
@@ -306,7 +309,13 @@
         let part = "head";
         const finish = () => {
           if (!cur) return;
-          cur.body = bodyText(cur.bodyLines.join("\n").trim());
+          const raw = cur.bodyLines.join("\n").trim();
+          // The thread is read with HTML bodies: keep the HTML to show as the sender made it, and
+          // its text for search, the cache and agents. A message with no HTML part comes as text.
+          if (looksLikeHtml(raw)) {
+            cur.html = raw;
+            cur.body = htmlText(raw);
+          } else cur.body = bodyText(raw);
           delete cur.bodyLines;
           out.push(cur);
           cur = null;
@@ -356,8 +365,14 @@
       }
       /** An HTML-only body as plain text, read in an inert document; scripts never run there and
        *  their text is dropped. Any other body is kept as written, tags and all. */
+      /** Whether a body is an HTML part: it opens with a tag and closes one. A text body that only
+       *  mentions a tag ("<script>" in a sentence) stays text. */
+      const looksLikeHtml = (body) => /^\s*</.test(body) && /<\/(html|body|div|p|table|td|span|a|font|center)>/i.test(body);
       function bodyText(body) {
         if (!/^\s*<(!doctype|html|head|body|div|table|p|span)\b/i.test(body)) return body;
+        return htmlText(body);
+      }
+      function htmlText(body) {
         const doc = new DOMParser().parseFromString(body, "text/html");
         doc.querySelectorAll("script, style, noscript, template").forEach((n) => n.remove());
         doc.querySelectorAll("p, div, br, tr, li, h1, h2, h3").forEach((n) => n.append("\n"));
@@ -488,6 +503,78 @@
         $("more").hidden = !nextToken;
       }
       const sizeOf = (bytes) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} B`);
+      // ---- HTML email: a sandboxed frame per message ----
+      // No scripts ever run in it. allow-same-origin (without allow-scripts) lets the tile size
+      // the frame to its content and send its links out through this page's link handling; the
+      // email itself can do neither. Its own policy blocks scripts, frames, forms and, when images
+      // are not allowed, remote images (tracking pixels).
+      const imagesShown = new Set(); // message ids whose images the person allowed, in ask mode
+      const imagesAllowed = (m) => settings.remoteImages !== "ask" || imagesShown.has(m.id);
+      function mailDoc(m) {
+        const img = imagesAllowed(m) ? "data: cid: https: http:" : "data: cid:";
+        const policy = `default-src 'none'; img-src ${img}; style-src 'unsafe-inline' https:; font-src data: https:; media-src 'none'; frame-src 'none'; form-action 'none'`;
+        // The policy and the base go first, so nothing in the email comes before them.
+        return (
+          `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}">` +
+          `<meta name="referrer" content="no-referrer"><base target="_blank">` +
+          `<style>html,body{margin:0;background:#fff;color:#111;font:14px/1.45 system-ui,sans-serif}body{padding:12px;overflow-wrap:anywhere}img{max-width:100%;height:auto}</style>` +
+          // The email may not move its own frame or retarget its links.
+          m.html.replace(/<meta\b[^>]*http-equiv\s*=\s*["']?refresh[^>]*>/gi, "").replace(/<base\b[^>]*>/gi, "")
+        );
+      }
+      function htmlBody(m) {
+        const frame = document.createElement("iframe");
+        frame.className = "mail";
+        frame.title = `Email from ${nameOf(m.from)}`;
+        frame.setAttribute("sandbox", "allow-same-origin allow-popups allow-popups-to-escape-sandbox");
+        frame.setAttribute("referrerpolicy", "no-referrer");
+        frame.srcdoc = mailDoc(m);
+        frame.addEventListener("load", () => fitMail(frame));
+        const out = [frame];
+        if (!imagesAllowed(m) && /<img\b[^>]*\bsrc\s*=\s*["']?https?:/i.test(m.html)) {
+          const show = el("button", "imgs", "Show images");
+          show.type = "button";
+          show.title = "Load this email's remote images";
+          show.addEventListener("click", () => {
+            imagesShown.add(m.id);
+            frame.srcdoc = mailDoc(m);
+            show.remove();
+          });
+          out.push(show);
+        }
+        return out;
+      }
+      /** Sizes the frame to its email and sends link clicks out through this page. */
+      function fitMail(frame) {
+        let doc;
+        try {
+          doc = frame.contentDocument;
+        } catch {
+          return;
+        }
+        if (!doc?.documentElement) return;
+        const fit = () => {
+          frame.style.height = `${Math.min(Math.max(doc.documentElement.scrollHeight, 40), 20000)}px`;
+        };
+        fit();
+        if (typeof ResizeObserver === "function") new ResizeObserver(fit).observe(doc.documentElement);
+        doc.addEventListener("click", (event) => {
+          const a = event.target?.closest?.("a[href]");
+          if (!a) return;
+          event.preventDefault();
+          const href = a.getAttribute("href") || "";
+          if (!/^(https?:|mailto:)/i.test(href)) return;
+          // This page's own link handling opens it outside CodeSense.
+          const link = document.createElement("a");
+          link.href = href;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.hidden = true;
+          document.body.append(link);
+          link.click();
+          link.remove();
+        });
+      }
       function renderThread() {
         const pane = $("thread");
         pane.replaceChildren();
@@ -528,7 +615,9 @@
           const h = el("div", "h");
           h.append(el("b", "", nameOf(m.from)), el("span", "", addressOf(m.from)), el("span", "", shortDate(m.date)));
           if (m.to.length) h.append(el("span", "", `to ${m.to.map(nameOf).join(", ")}`));
-          box.append(h, el("pre", "body", m.body));
+          box.append(h);
+          if (m.html) box.append(...htmlBody(m));
+          else box.append(el("pre", "body", m.body));
           if (m.attachments.length) {
             const att = el("ul", "att");
             for (const a of m.attachments) {
@@ -734,7 +823,7 @@
           return;
         }
         try {
-          const text = await read("get_gmail_thread_content", { thread_id: threadId });
+          const text = await read("get_gmail_thread_content", { thread_id: threadId, body_format: "html" });
           if (view.thread !== threadId) return;
           const parsed = parseThread(text);
           diag.thread = {
@@ -771,6 +860,7 @@
                 labels: prev?.labels || [],
                 attachments: p.attachments.length ? p.attachments : prev?.attachments || [],
                 body: p.body || prev?.body || "",
+                html: p.html || prev?.html || "",
               });
               ids.push(id);
             }
@@ -857,6 +947,7 @@
         view.label = label;
         $("label").value = label;
         setTab(SORT_TAB[settings.sort] || SORT_TAB[DEFAULTS.sort]);
+        if (prev.remoteImages !== settings.remoteImages) renderThread();
         if (read && labelChanged) void search();
       }
       $("refresh").addEventListener("click", () => void search());

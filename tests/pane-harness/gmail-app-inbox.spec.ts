@@ -131,13 +131,14 @@ test("a thread shows its messages oldest first, bodies as text, attachments by n
   ]);
   await expect(frame.locator("#detail")).toContainText("t12");
 
-  // An HTML-only body shows as text; its markup and script never reach the page.
+  // An HTML email shows as its sender made it, in a sandboxed frame where its script never runs.
   await frame.locator("#list li[data-id=t04]").click();
-  await expect(frame.locator("#thread .body").first()).toHaveText(
-    /Your invoice for December is ready\.\s+Total due: 42\.00/,
-  );
-  await expect(frame.locator("#thread .body").first()).not.toContainText("<b>");
-  await expect(frame.locator("#thread .body").first()).not.toContainText("track()");
+  const mail = frame.locator("#thread iframe.mail").first();
+  await expect(mail).toBeVisible();
+  expect(await mail.getAttribute("sandbox")).not.toContain("allow-scripts");
+  const inside = frame.frameLocator("#thread iframe.mail").first();
+  await expect(inside.locator("b")).toHaveText("invoice");
+  await expect(inside.locator("body")).toContainText("Total due: 42.00");
 
   // A plain body that holds a script tag renders it as literal text.
   await frame.locator("#list li[data-id=t06]").click();
@@ -698,4 +699,88 @@ test("the thread keeps its way back at the top, and the opened message is an edg
   await hl.focus();
   await hl.press("Escape");
   await expect(frame.locator("#listPane")).toBeVisible();
+});
+
+// ---- HTML email ----
+test("an HTML email renders in a sandboxed frame: no script runs, its text is kept for agents", async ({
+  mountPane,
+}) => {
+  const pane = await mount(mountPane);
+  const { frame } = pane;
+  await frame.locator("#list li[data-id=t04]").click();
+  const inside = frame.frameLocator("#thread iframe.mail").first();
+  await expect(inside.locator("p").first()).toContainText("Your invoice for December is ready.");
+  // The email's script tag is present but never ran: it would have defined track's caller.
+  expect(
+    await frame
+      .locator("#thread iframe.mail")
+      .first()
+      .evaluate((f: HTMLIFrameElement) => (f.contentWindow as any)?.track),
+  ).toBeUndefined();
+  // The frame sizes to its content.
+  const height = await frame
+    .locator("#thread iframe.mail")
+    .first()
+    .evaluate((f) => f.getBoundingClientRect().height);
+  expect(height).toBeGreaterThan(60);
+  // Agents still get the text: the published message body is the email's text, not its markup.
+  const view = await lastView(pane, "gmail-messages");
+  const invoice = view.rows.find((r: { body: string }) => /invoice for December/.test(r.body));
+  expect(invoice.body).not.toContain("<p>");
+  expect(invoice.body).toContain("Total due: 42.00");
+});
+
+test("remote images show by default", async ({ mountPane }) => {
+  const pane = await mount(mountPane);
+  await pane.frame.locator("#list li[data-id=t04]").click();
+  await expect(pane.frame.locator("#thread iframe.mail")).toHaveCount(2);
+  expect(await pane.frame.locator("#thread iframe.mail").first().getAttribute("srcdoc")).toContain(
+    "img-src data: cid: https: http:",
+  );
+  await expect(pane.frame.getByRole("button", { name: "Show images" })).toHaveCount(0);
+});
+
+test("in ask mode each email has its own Show images, and allowing one leaves the others", async ({
+  mountPane,
+}) => {
+  const pane = await mount(mountPane, FIXTURES, withSettings({ remoteImages: "ask" }));
+  const { frame } = pane;
+  await frame.locator("#list li[data-id=t04]").click();
+  const mails = frame.locator("#thread iframe.mail");
+  await expect(mails).toHaveCount(2);
+  for (const doc of await mails.evaluateAll((fs) => fs.map((f) => f.getAttribute("srcdoc") ?? "")))
+    expect(doc).toMatch(/img-src data: cid:;/);
+  const buttons = frame.getByRole("button", { name: "Show images" });
+  await expect(buttons).toHaveCount(2);
+  await buttons.first().click();
+  await expect(buttons).toHaveCount(1);
+  const docs = await mails.evaluateAll((fs) => fs.map((f) => f.getAttribute("srcdoc") ?? ""));
+  expect(docs.filter((d) => d.includes("img-src data: cid: https: http:"))).toHaveLength(1);
+});
+
+test("an email's links open outside, never in its frame, and it cannot move itself", async ({
+  mountPane,
+}) => {
+  const pane = await mount(mountPane);
+  const { frame } = pane;
+  await frame.locator("#list li[data-id=t04]").click();
+  const srcdoc = (await frame.locator("#thread iframe.mail").first().getAttribute("srcdoc")) ?? "";
+  // The page's own base and policy come before the email; the email cannot add its own base.
+  expect(srcdoc.indexOf('<base target="_blank">')).toBeLessThan(srcdoc.indexOf("<html>"));
+  expect(srcdoc.match(/<base\b/g)?.length).toBe(1);
+  expect(srcdoc).toContain("frame-src 'none'");
+  const inside = frame.frameLocator("#thread iframe.mail").first();
+  const before = await frame
+    .locator("#thread iframe.mail")
+    .first()
+    .evaluate((f: HTMLIFrameElement) => f.contentWindow?.location.href);
+  await inside.getByRole("link", { name: "View invoice" }).click();
+  await expect
+    .poll(() =>
+      frame
+        .locator("#thread iframe.mail")
+        .first()
+        .evaluate((f: HTMLIFrameElement) => f.contentWindow?.location.href),
+    )
+    .toBe(before);
 });

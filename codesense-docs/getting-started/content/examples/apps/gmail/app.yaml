@@ -89,6 +89,8 @@ how_to: |
     4. app_call gmail.send {draftId} sends that draft as it stands, then
        tile_act gmail.showDraft {draftId, sent: true} marks it sent in the tile.
   Draft first, show it, ask the user in chat before gmail.send unless they already told you to send.
+  HTML email shows as its sender made it, in a sandboxed frame where no script runs; set
+  remoteImages to ask to hold back remote images until the person allows them per email.
   Change what the tile shows by default with tile_settings: focusSenders and focusLabels make mail
   important, filter picks inbox, unread or sent, and sort is important-first, newest or
   unread-first. tile_read shows the current settings.
@@ -115,3 +117,4 @@ tiles:
       filter: { type: choice, allowedValues: [inbox, unread, sent], default: inbox }
       sort: { type: choice, allowedValues: [important-first, newest, unread-first], default: important-first }
       userEmail: { type: text, default: "" } # for a server that asks for the address
+      remoteImages: { type: choice, allowedValues: [show, ask], default: show } # ask: a Show images button per email
