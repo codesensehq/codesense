@@ -69,13 +69,13 @@ describe("WorkspacePartyButton", () => {
     expect(acts.open).not.toHaveBeenCalled();
   });
 
-  it("reads Party with no badge at 0", async () => {
+  it("reads ◉ Party, with no emoji and no count at 0", async () => {
     await renderButton();
     expect(button().getAttribute("aria-label")).toBe("Party chat");
     expect(button().getAttribute("title")).toBe("Party chat");
-    expect(button().textContent).toBe("Party");
+    expect(button().textContent).toBe("◉Party");
     expect(button().getAttribute("aria-disabled")).toBeNull();
-    expect(button().querySelector("svg.lucide-party-popper")).toBeTruthy();
+    expect(button().querySelector("svg")).toBeNull();
     expect(screen.queryByTestId("workspace-header-party-badge")).toBeNull();
     expect(unread.rooms).toContain(ROOM);
   });
@@ -85,6 +85,7 @@ describe("WorkspacePartyButton", () => {
     await renderButton();
     expect(button().getAttribute("aria-label")).toBe("Party chat, 3 unread");
     expect(screen.getByTestId("workspace-header-party-badge").textContent).toBe("3");
+    expect(button().textContent).toBe("◉Party3");
   });
 
   it("caps the badge at 99+", async () => {

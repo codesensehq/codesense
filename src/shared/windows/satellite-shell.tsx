@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
- * A satellite that renders a workspace or group (`shell: true` with the tiles flag on): today's
- * `TitleBar`, the open-work strip with this window's "window ‹n›" chip in its one slot, and
- * the tile host, which mounts only the bodies this window owns. The window role is
+ * A satellite that renders a workspace or group (`shell: true` with the tiles flag on): one
+ * window bar (`WindowBar`: on macOS the traffic lights' clearance, the identity menu, this
+ * window's "window ‹n›" chip and the status line, then "Inbox N"; there is no app-wide top bar),
+ * and the tile host, which mounts only the bodies this window owns. The window role is
  * `satellite` (`windowRole()`), so the pinned edge draws no pins and no pane host mounts.
  *
  * What it shows comes from the slice: its `layoutRef` names the team foreground it switches its
@@ -17,7 +18,8 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { TileHostMount, WorkspaceTileCloseRule } from "@/features/shell/components/tile-host-mount";
-import { TitleBar } from "@/features/shell/components/title-bar";
+import { StatusLine } from "@/features/shell/components/status-line";
+import { WindowBar } from "@/features/shell/components/window-bar";
 import { useCliRepoPath } from "@/features/viewer/hooks/use-cli-repo-path";
 import {
   useWorkspaceCycleIntercept,
@@ -199,12 +201,11 @@ export function SatelliteShell({ slice }: { slice: SliceView }): ReactNode {
 
   return (
     <div data-window-role={windowRole()} className="flex h-full w-full flex-col">
-      <TitleBar />
-      <div
-        data-testid="satellite-bar"
-        className="flex h-8 min-w-0 shrink-0 items-center gap-1 border-t border-border bg-muted/30 px-1 text-xs"
-      >
-        {chip}
+      <div className="border-b border-border bg-muted/30 text-xs">
+        <WindowBar testId="satellite-bar">
+          {chip}
+          <StatusLine />
+        </WindowBar>
       </div>
       <div data-xterm-host data-repo-path={repoPath} className="relative min-h-0 flex-1">
         {body}

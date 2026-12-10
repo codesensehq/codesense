@@ -88,7 +88,7 @@ const navRow = (page: Page, name: string) =>
     .locator(`[data-filepath="${docPath(`${name}.md`)}"]`)
     .getByRole("button", { name, exact: true });
 const areaTabs = (page: Page) =>
-  page.getByTestId("title-bar").getByRole("tablist", { name: "Open files" });
+  page.getByTestId("file-area-tabs").getByRole("tablist", { name: "Open files" });
 const areaTab = (page: Page, name: string) =>
   areaTabs(page).getByRole("tab", { name: new RegExp(`^${name}`) });
 const fileArea = (page: Page) =>

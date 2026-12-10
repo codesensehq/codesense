@@ -60,10 +60,10 @@ test("main holds the tiles beside the nav, its bar in the title row, and the emp
   await expect(page.locator("[data-tile-host-mount]")).toHaveCount(1);
   await expect(mainFrame(page).locator("[data-tile-host-mount]")).toBeVisible();
   await expect(mainFrame(page).getByRole("main")).toBeVisible();
-  // Main's bar is in the title row, not a row of main's; with no workspace open, the
+  // No app-wide top bar: main's bar is its own, at its foot; with no workspace open, the
   // foreground's empty state fills main.
-  await expect(mainFrame(page).getByTestId("workspace-bar-chrome")).toHaveCount(0);
-  await expect(page.getByTestId("title-bar").getByTestId("workspace-bar-chrome")).toBeVisible();
+  await expect(page.getByTestId("title-bar")).toHaveCount(0);
+  await expect(mainFrame(page).getByTestId("workspace-bar-chrome")).toBeVisible();
   await expect(mainFrame(page).getByText("No workspace open").locator("visible=true")).toHaveCount(
     1,
   );

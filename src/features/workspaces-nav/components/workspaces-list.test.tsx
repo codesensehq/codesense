@@ -36,6 +36,17 @@ vi.mock("@/shared/stores/layout-store-client", async (original) => ({
   peekWorkspaceLayout: vi.fn(async () => ({ tree: null, tabs: new Map(), minimized: [] })),
 }));
 
+const party = vi.hoisted(() => ({
+  unread: {} as Record<string, number>,
+  opened: [] as unknown[][],
+}));
+vi.mock("@/features/workspace-chat/hooks/use-room-unread-for-you", () => ({
+  useRoomUnreadForYou: (room: string | null) => (room ? (party.unread[room] ?? 0) : 0),
+}));
+vi.mock("@/features/viewer/lib/open-party-tab", async (original) => ({
+  ...(await original<typeof import("@/features/viewer/lib/open-party-tab")>()),
+  openPartyChat: (...args: unknown[]) => party.opened.push(args),
+}));
 const renamed = vi.hoisted(() => ({ calls: [] as unknown[][] }));
 vi.mock("@/features/viewer/lib/tile-key-actions", async (original) => ({
   ...(await original<typeof import("@/features/viewer/lib/tile-key-actions")>()),
@@ -523,6 +534,21 @@ describe("the one list: open first, then closed", () => {
     open("checkout");
     expect(rowEl(a.id).querySelector("[data-needs-you]")).toBeNull();
     expect(rowEl(b.id).querySelector("[data-needs-you]")?.textContent).toBe("2");
+  });
+
+  it("shows ◉ and the Party unread on an open row, which opens that workspace's room, and nothing at 0", () => {
+    seedStrip([a, b]);
+    party.unread = { [`generic:${a.cwd}`]: 3 };
+    party.opened = [];
+    render(<WorkspacesList teamKey={TEAM} />);
+    const count = rowEl(a.id).querySelector<HTMLElement>("[data-party-count]");
+    expect(count?.textContent).toBe("◉3");
+    expect(rowEl(b.id).querySelector("[data-party-count]")).toBeNull();
+    fireEvent.click(count!);
+    expect(party.opened).toHaveLength(1);
+    expect(party.opened[0]![0]).toBe(TEAM);
+    expect((party.opened[0]![1] as { id: string }).id).toBe(a.id);
+    party.unread = {};
   });
 
   it("selects on click without opening the row; the chevron or Space opens it", () => {
