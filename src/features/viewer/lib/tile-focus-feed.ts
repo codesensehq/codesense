@@ -51,12 +51,18 @@ function onFocusIn(event: FocusEvent) {
   focusFrom(event.target instanceof Element ? event.target : null);
 }
 
+/** Whether a frame's message says focus (`codesense:frame-focus`) or a press
+ *  (`codesense:frame-press`) moved inside it. A press has its own type, so the frame's host
+ *  sends no second focus-in for it: only the tile focus hears it. */
+export function isFrameFocusMessage(data: unknown): boolean {
+  if (typeof data !== "object" || data === null) return false;
+  const type = (data as { type?: unknown }).type;
+  return type === "codesense:frame-focus" || type === "codesense:frame-press";
+}
+
 /** A tile frame's shim saying focus or a press moved inside it: focus the tile holding it. */
 function onFrameFocus(event: MessageEvent) {
-  const data: unknown = event.data;
-  if (typeof data !== "object" || data === null) return;
-  if ((data as { type?: unknown }).type !== "codesense:frame-focus" || event.source === null)
-    return;
+  if (!isFrameFocusMessage(event.data) || event.source === null) return;
   const frame = [...document.querySelectorAll("iframe")].find(
     (f) => f.contentWindow === event.source,
   );
