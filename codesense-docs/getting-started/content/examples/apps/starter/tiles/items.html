@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="cs:type" content="dashboard" />
+    <!-- An app tile: it reads only through its app (codesense.app.read), publishes what it shows
+         (codesense.app.view) and writes only through the app's verbs (codesense.app.call). -->
+    <meta name="codesense:capabilities" content="apps:tile" />
+    <!-- Starter app · items. Copy the package, then change the four marked places: READ, ROWS,
+         DRAW and VERB. What the source returns is untrusted: it is inserted as text only. -->
+    <title>Starter</title>
+    <style>
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; background: var(--cs-bg); color: var(--cs-fg); }
+      body { font: 13px/1.45 var(--cs-font-sans); display: flex; flex-direction: column; }
+      header { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--cs-border); }
+      h1 { font-size: 14px; margin: 0; }
+      .spacer { flex: 1; }
+      .state { font-size: 12px; color: var(--cs-muted-fg); }
+      .state[data-tone="problem"] { color: var(--cs-danger); }
+      button {
+        font: 12px var(--cs-font-sans); color: var(--cs-fg); background: var(--cs-surface);
+        border: 1px solid var(--cs-border); border-radius: 6px; padding: 3px 8px; cursor: pointer;
+      }
+      button:disabled { opacity: 0.5; cursor: default; }
+      :focus-visible { outline: 2px solid var(--cs-focus-ring, var(--cs-accent)); outline-offset: 1px; }
+      .panes { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(200px, 320px) minmax(0, 1fr); }
+      #list { list-style: none; margin: 0; padding: 0; overflow: auto; border-right: 1px solid var(--cs-border); }
+      #list li { padding: 7px 12px; border-bottom: 1px solid var(--cs-border); cursor: pointer; }
+      #list li[aria-selected="true"] { background: var(--cs-selected); }
+      #list li .meta { color: var(--cs-muted-fg); font-size: 11px; }
+      #list li.done .title { text-decoration: line-through; color: var(--cs-muted-fg); }
+      #detail { padding: 12px 14px; overflow: auto; }
+      #detail h2 { font-size: 14px; margin: 0 0 8px; }
+      #detail dl { margin: 0 0 12px; display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; font-size: 12px; }
+      #detail dt { color: var(--cs-muted-fg); }
+      #detail dd { margin: 0; overflow-wrap: anywhere; }
+      .empty { padding: 16px; color: var(--cs-muted-fg); }
+      @media (max-width: 559px) { .panes { grid-template-columns: 1fr; } #detail { border-top: 1px solid var(--cs-border); } }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Starter</h1>
+      <span class="state" id="state" role="status" aria-live="polite"></span>
+      <span class="spacer"></span>
+      <button type="button" id="refresh">Refresh</button>
+    </header>
+    <div class="panes">
+      <ul id="list" role="listbox" aria-label="Items" tabindex="0"></ul>
+      <section id="detail" aria-label="Item"></section>
+    </div>
+    <script>
+      window.codesense?.ready?.();
+      const cs = window.codesense;
+      const $ = (id) => document.getElementById(id);
+      const el = (tag, cls, text) => {
+        const node = document.createElement(tag);
+        if (cls) node.className = cls;
+        if (text != null) node.textContent = String(text);
+        return node;
+      };
+      const COLLECTION = "starter-items";
+      // Words for the engine's typed read errors; the raw message is never shown.
+      const PROBLEMS = {
+        "needs-login": "Log in to my-server first (ask your agent, or run mcp_login my-server).",
+        "tool-refused": "my-server refused the read. Add list_items to the hub entry's read_tools.",
+        "not-granted": "Open this tile from an app package (apps/<id>/tiles/).",
+        timeout: "my-server took too long. Press Refresh to try again.",
+        "no-bridge": "Open this tile in CodeSense.",
+      };
+      let rows = [];
+      let selected = null;
+
+      function setState(text, problem = false) {
+        $("state").textContent = text;
+        $("state").dataset.tone = problem ? "problem" : "";
+      }
+
+      // READ: one read tool, through the app. Answers like an MCP call, or a typed error.
+      async function readItems() {
+        if (!cs?.app?.read) throw new Error("no-bridge");
+        const answer = await cs.app.read("list_items", {});
+        if (answer?.status === "error") throw new Error(String(answer.error || "upstream"));
+        if (answer?.isError) throw new Error("upstream");
+        return (answer?.content || []).filter((c) => c?.type === "text").map((c) => c.text).join("\n");
+      }
+
+      // ROWS: the source's answer as the collection's rows: a string id plus declared fields only.
+      function toRows(text) {
+        const items = JSON.parse(text).items || [];
+        return items.map((it) => ({
+          id: String(it.id),
+          title: String(it.title || ""),
+          status: String(it.status || ""),
+          owner: String(it.owner || ""),
+          updated: String(it.updated || ""),
+        }));
+      }
+
+      // What the tile shows, for agents (tile_read). Same rows, same order, same selection.
+      function publish() {
+        cs?.app?.view?.({ collection: COLLECTION, rows, selected, state: {} })?.catch?.(() => {});
+      }
+
+      // DRAW: one row in the list.
+      function drawRow(row) {
+        const li = el("li", row.status === "done" ? "done" : "");
+        li.setAttribute("role", "option");
+        li.dataset.id = row.id;
+        li.setAttribute("aria-selected", String(row.id === selected));
+        li.append(el("div", "title", row.title), el("div", "meta", `${row.owner} · ${row.status}`));
+        li.addEventListener("click", () => select(row.id));
+        return li;
+      }
+
+      function drawDetail() {
+        const detail = $("detail");
+        detail.replaceChildren();
+        const row = rows.find((r) => r.id === selected);
+        if (!row) return detail.append(el("p", "empty", "Select an item."));
+        const dl = el("dl");
+        for (const [k, v] of [["Status", row.status], ["Owner", row.owner], ["Updated", row.updated]])
+          dl.append(el("dt", "", k), el("dd", "", v));
+        detail.append(el("h2", "", row.title), dl);
+        // VERB: shown only where the verb gate exists; without it the tile stays read-only.
+        if (cs?.app?.call && row.status !== "done") {
+          const done = el("button", "", "Mark done");
+          done.type = "button";
+          done.addEventListener("click", () => markDone(row.id, done));
+          detail.append(done);
+        }
+      }
+
+      function draw() {
+        const list = $("list");
+        list.replaceChildren(...rows.map(drawRow));
+        if (!rows.length) list.append(el("li", "empty", "Nothing here yet."));
+        drawDetail();
+        publish();
+      }
+
+      function select(id) {
+        selected = rows.some((r) => r.id === id) ? id : null;
+        draw();
+        $("list").querySelector(`[data-id="${CSS.escape(selected || "")}"]`)?.scrollIntoView({ block: "nearest" });
+      }
+
+      async function load() {
+        setState("Reading…");
+        try {
+          rows = toRows(await readItems());
+          if (selected && !rows.some((r) => r.id === selected)) selected = null;
+          setState(`${rows.length} item${rows.length === 1 ? "" : "s"}`);
+        } catch (error) {
+          const code = String(error?.message || "upstream");
+          setState(PROBLEMS[code] || "Couldn't read my-server. Press Refresh to try again.", true);
+        }
+        draw();
+      }
+
+      async function markDone(id, button) {
+        button.disabled = true;
+        const answer = await cs.app.call("starter.done", { id }, "the person marked it done");
+        if (answer?.status === "ok") {
+          const row = rows.find((r) => r.id === id);
+          if (row) row.status = "done";
+          setState("Marked done.");
+          draw();
+        } else {
+          button.disabled = false;
+          setState(answer?.status === "cancelled" ? "Cancelled." : "Couldn't mark it done.", answer?.status !== "cancelled");
+        }
+      }
+
+      // Keys: ↑/↓ or j/k move the selection.
+      $("list").addEventListener("keydown", (e) => {
+        const step = e.key === "ArrowDown" || e.key === "j" ? 1 : e.key === "ArrowUp" || e.key === "k" ? -1 : 0;
+        if (!step || !rows.length) return;
+        e.preventDefault();
+        const at = rows.findIndex((r) => r.id === selected);
+        select(rows[Math.max(0, Math.min(rows.length - 1, at + step))].id);
+      });
+      $("refresh").addEventListener("click", load);
+
+      // View actions an agent may ask for (declared under the tile's `actions` in app.yaml).
+      cs?.app?.onAction?.("starter.open", async ({ id }) => {
+        if (!rows.some((r) => r.id === String(id))) throw new Error("no such item");
+        select(String(id));
+      });
+
+      load();
+    </script>
+  </body>
+</html>

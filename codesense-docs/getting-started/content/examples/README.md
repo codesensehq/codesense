@@ -100,7 +100,13 @@ the [`routine`](skills/routine/SKILL.md) skill.
   needs a login, approval or setup, or is paused.
 
 Example apps, packages a person or agent installs by copying the folder to `apps/<id>/` in
-their Private content (see the app spec):
+their Private content. [Make a CodeSense app in 5 minutes](../arc-j-mcp/make-an-app.md) walks
+through building one:
+
+- [`apps/starter/`](apps/starter/README.md): the template to copy. It has one live collection,
+  one tile with a list and a detail pane, one view action and one verb, on invented fixtures.
+- [`apps/github-prs/`](apps/github-prs/README.md): a repository's open pull requests with a
+  comment verb, built from the starter by following the guide.
 
 - [`apps/gmail/`](apps/gmail/README.md): your inbox, important mail first, in a read-only tile
   that agents read with `tile_read`, search by grepping its cache files, and drive with

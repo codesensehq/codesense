@@ -352,3 +352,31 @@ fn intervals_read_as_a_number_and_a_unit() {
     assert_eq!(manifest::parse_interval("5"), None);
     assert_eq!(manifest::parse_interval("5d"), None);
 }
+
+/// Every example app shipped in the docs passes the manifest rules, with no warning: an agent that
+/// copies one (the starter template above all) starts from a package `app_validate` accepts.
+#[test]
+fn the_example_apps_in_the_docs_validate() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../codesense-docs/getting-started/content/examples/apps");
+    let mut checked = vec![];
+    for entry in std::fs::read_dir(&root).unwrap() {
+        let dir = entry.unwrap().path();
+        if !dir.join("app.yaml").is_file() {
+            continue;
+        }
+        let package = read_package(&dir, Scope::Private);
+        if let Err(findings) = &package.manifest {
+            panic!("{}: {findings:?}", package.declarer());
+        }
+        assert_eq!(package.warnings, vec![], "{}", package.declarer());
+        checked.push(package.folder);
+    }
+    checked.sort();
+    for app in ["github-prs", "gmail", "starter"] {
+        assert!(
+            checked.iter().any(|c| c == app),
+            "{app} not found in {checked:?}"
+        );
+    }
+}
