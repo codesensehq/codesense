@@ -221,9 +221,9 @@ const SITES: Record<string, { count: number; reason: string }> = {
     reason: "singleton window focus/blur tracker for OS attention.",
   },
   "src/features/viewer/lib/tile-focus-feed.ts": {
-    count: 1,
+    count: 3,
     reason:
-      "Gated: the focusin listener returns when its target is in a hidden team (isInHiddenTeam); it only records which tile of the team on screen has focus.",
+      "Gated: the focusin listener and the frames' focus messages both go through one check that returns when the target (or the frame that posted) is in a hidden team (isInHiddenTeam); the iframe lookup only finds which frame posted. It only records which tile of the team on screen has focus.",
   },
   "src/features/viewer/lib/tile-file-focus.ts": {
     count: 1,
