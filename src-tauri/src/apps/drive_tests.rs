@@ -490,7 +490,7 @@ async fn a_paused_agent_waits_until_resumed_and_another_agent_never_waits() {
     use super::drive::Paused;
     use std::sync::Arc;
     use std::time::Duration;
-    let paused = Arc::new(Paused::default());
+    let paused = Arc::new(Paused::new());
     assert!(paused.pause("sess-a"));
     assert!(!paused.pause("sess-a"), "pausing twice changes nothing");
     // The other agent's action runs at once.
