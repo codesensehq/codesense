@@ -21,6 +21,8 @@ import { REGISTERED_AGENT_CLIS } from "@/shared/lib/agent-runtimes";
 import { agentCliLabel } from "@/shared/lib/agent-clis";
 import { LiveAgents } from "@/features/agents-live/components/live-agents";
 import { NEW_WORKSPACE_TERMINAL_EVENT } from "../lib/new-workspace-terminal";
+import { resetPresenceControlsForTests } from "@/features/presence/lib/presence-control";
+import { usePresenceStore } from "@/features/presence/lib/presence-store";
 
 let listResult: AgentSessionRow[] = [];
 let lateRoster: Promise<AgentSessionRow[]> | null = null;
@@ -42,6 +44,10 @@ afterEach(restorePlatform);
 
 vi.mock("@/tauri/commands", () => ({
   LOCAL_MACHINE_ID: "local",
+  // The present set's engine calls: left pending, so the face menu's change stays as it shows it.
+  presenceControlSet: () => new Promise(() => {}),
+  presencePresentGet: () => new Promise(() => {}),
+  presenceTakeBackAll: () => new Promise(() => {}),
   listBuiltinPanes: async () => ({ contentRoot: "/ctx", chain: [], panes: [] }),
   dashboardListSessions: () => lateRoster ?? Promise.resolve(listResult),
   agentListRefresh: async () => {
@@ -8647,7 +8653,7 @@ describe("Manager view receiving fleet", () => {
     );
     expect(handles.indexOf("lead")).toBeLessThan(handles.indexOf("mid"));
     expect(handles.indexOf("mid")).toBeLessThan(handles.indexOf("leaf"));
-    expect(rowOf("leaf").closest(".ag-row")!.getAttribute("style")).toContain("padding-left: 54px");
+    expect(rowOf("leaf").closest(".ag-row")!.getAttribute("style")).toContain("padding-left: 72px");
     expect(rowOf("chosen")).toHaveTextContent("Chosen manager: lead");
     expect(rowOf("chosen").getAttribute("title")).toContain("Launched by other");
     expect(rowOf("leaf").closest(".ag-row")).toHaveAttribute("data-parent-source", "launcher");
@@ -9500,5 +9506,52 @@ describe("with tiles on, the list names no team", () => {
         (rowOf("elsewhere").textContent ?? "") + (rowOf("elsewhere").getAttribute("title") ?? ""),
       ).toMatch(teamWord),
     );
+  });
+});
+
+describe("the person's control over an agent, on its face (D51)", () => {
+  afterEach(() => {
+    resetPresenceControlsForTests();
+    usePresenceStore.setState({ bySession: {} });
+  });
+
+  const face = (handle: string) =>
+    rowOf(handle).querySelector<HTMLElement>('[data-testid="agent-face-menu"]')!;
+  const openFaceMenu = (handle: string) =>
+    fireEvent.pointerDown(face(handle), { button: 0, ctrlKey: false, pointerType: "mouse" });
+
+  it("lets the agent use the apps from its face, rings it, and says what it is using", async () => {
+    listResult = [row({ handle: "atlas" })];
+    renderList();
+    await waitFor(() =>
+      expect(document.querySelector('[data-agent-handle="atlas"]')).not.toBeNull(),
+    );
+    expect(face("atlas")).not.toHaveAttribute("data-present");
+    // The agent last acted in the Gmail tile.
+    act(() =>
+      usePresenceStore.setState({
+        bySession: { "sid-atlas": { session: "sid-atlas", app: "gmail" } as never },
+      }),
+    );
+    expect(within(rowOf("atlas")).queryByTestId("agent-using")).toBeNull();
+    openFaceMenu("atlas");
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Let .* use my apps$/ }));
+    expect(face("atlas")).toHaveAttribute("data-present", "true");
+    expect(within(rowOf("atlas")).getByTestId("agent-using")).toHaveTextContent("using Gmail");
+    openFaceMenu("atlas");
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Take it back" }));
+    expect(face("atlas")).not.toHaveAttribute("data-present");
+    expect(within(rowOf("atlas")).queryByTestId("agent-using")).toBeNull();
+  });
+
+  it("the row menu offers the face menu's actions, for keys", async () => {
+    listResult = [row({ handle: "atlas" })];
+    renderList();
+    await waitFor(() =>
+      expect(document.querySelector('[data-agent-handle="atlas"]')).not.toBeNull(),
+    );
+    fireEvent.contextMenu(rowOf("atlas"));
+    expect(await screen.findByRole("menuitem", { name: "Take back all" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Let .* use my apps$/ })).toBeInTheDocument();
   });
 });

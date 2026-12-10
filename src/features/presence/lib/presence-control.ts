@@ -7,10 +7,18 @@
  * person can **hide** an agent's face; a waiting agent's ✋ badge shows whatever its setting.
  *
  * The setting is kept per role (`PresenceItem.role`), so a session that takes over the role keeps
- * it. Present ends when the agent ends (`forgetRole`); it has no expiry. Kept in memory until the
- * role's presence setting is stored.
+ * it. The engine owns it (the gate on `tile_act` reads it there) and ends present when the agent
+ * ends; this store mirrors the engine's snapshot (`presence:present-changed`), and every change
+ * goes to the engine, which answers with the new snapshot.
  */
 import { create } from "zustand";
+
+import {
+  presenceControlSet,
+  presencePresentGet,
+  presenceTakeBackAll,
+  type PresentSnapshot,
+} from "@/tauri/commands";
 
 import type { PresenceItem } from "./presence-item";
 
@@ -38,35 +46,27 @@ type Role = Pick<PresenceItem, "role">;
 
 interface PresenceControlStore {
   byRole: Readonly<Record<string, PresenceControl>>;
-  update: (role: string, patch: Partial<PresenceControl>) => void;
-  takeBackAll: () => void;
-  forget: (role: string) => void;
 }
 
-const usePresenceControls = create<PresenceControlStore>((set) => ({
-  byRole: {},
-  update: (role, patch) =>
-    set((s) => {
-      const now = s.byRole[role] ?? NOT_PRESENT;
-      const next = { ...now, ...patch };
-      if (next.present === now.present && next.hidden === now.hidden) return s;
-      return { byRole: { ...s.byRole, [role]: next } };
-    }),
-  takeBackAll: () =>
-    set((s) => {
-      const present = Object.entries(s.byRole).filter(([, c]) => c.present);
-      if (present.length === 0) return s;
-      const byRole = { ...s.byRole };
-      for (const [role, control] of present) byRole[role] = { ...control, present: false };
-      return { byRole };
-    }),
-  forget: (role) =>
-    set((s) => {
-      if (!(role in s.byRole)) return s;
-      const { [role]: _gone, ...rest } = s.byRole;
-      return { byRole: rest };
-    }),
-}));
+const usePresenceControls = create<PresenceControlStore>(() => ({ byRole: {} }));
+
+/** The engine's snapshot replaces the mirror. */
+export function applyPresentSnapshot(snapshot: PresentSnapshot): void {
+  usePresenceControls.setState({ byRole: snapshot.byRole ?? {} });
+}
+
+/** Reads the engine's set again: after a change it refused, or on first use. */
+export function refreshPresentSet(): Promise<void> {
+  return presencePresentGet().then(applyPresentSnapshot, () => {});
+}
+
+/** Shows `patch` at once, then takes the engine's answer; a refused change reads the set again. */
+function change(role: string, patch: Partial<PresenceControl>): void {
+  usePresenceControls.setState((s) => ({
+    byRole: { ...s.byRole, [role]: { ...(s.byRole[role] ?? NOT_PRESENT), ...patch } },
+  }));
+  presenceControlSet(role, patch).then(applyPresentSnapshot, () => void refreshPresentSet());
+}
 
 /** `item`'s setting now. */
 export function presenceControlOf(item: Role): PresenceControl {
@@ -80,27 +80,27 @@ export function usePresenceControl(item: Role): PresenceControl {
 
 /** "Let `<agent>` use my apps": it becomes present. */
 export function letUse(item: Role): void {
-  usePresenceControls.getState().update(item.role, { present: true });
+  change(item.role, { present: true });
 }
 
-/** "Take back": it is no longer present. */
+/** "Take it back": it is no longer present. */
 export function takeBack(item: Role): void {
-  usePresenceControls.getState().update(item.role, { present: false });
+  change(item.role, { present: false });
 }
 
 /** Hides (or shows again) `item`'s face. */
 export function setHidden(item: Role, hidden: boolean): void {
-  usePresenceControls.getState().update(item.role, { hidden });
+  change(item.role, { hidden });
 }
 
 /** "Take back all": no agent is present. Hidden faces stay hidden. */
 export function takeBackAll(): void {
-  usePresenceControls.getState().takeBackAll();
-}
-
-/** The agent filling `role` ended: its presence ends with it. */
-export function forgetRole(role: string): void {
-  usePresenceControls.getState().forget(role);
+  usePresenceControls.setState((s) => ({
+    byRole: Object.fromEntries(
+      Object.entries(s.byRole).map(([role, c]) => [role, { ...c, present: false }]),
+    ),
+  }));
+  presenceTakeBackAll().then(applyPresentSnapshot, () => void refreshPresentSet());
 }
 
 /** What may be drawn for an agent with `control`, `waiting` on the person or not. */

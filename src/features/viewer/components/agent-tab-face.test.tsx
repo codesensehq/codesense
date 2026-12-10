@@ -204,11 +204,15 @@ beforeEach(() => {
 });
 
 describe("an agent's tab", () => {
-  it("wears its face from its own team, with its status mark on it", async () => {
+  it("wears its face from its own team, ringed by its status in place of a corner dot", async () => {
     await settle([DEV, REVIEWER]);
     expect(faceOf(DEV)).toBe("alpha:face");
     expect(faceOf(REVIEWER)).toBe("beta:face");
-    expect(tabEl(DEV).querySelector("[data-agent-tab-mark]")).not.toBeNull();
+    const ring = tabEl(DEV).querySelector<HTMLElement>("[data-agent-tab-mark]");
+    expect(ring?.classList.contains("ag-tab-face-ring")).toBe(true);
+    expect(ring?.dataset.ring).toMatch(/^(working|needs|ready|failed|stopped)$/);
+    expect(ring?.getAttribute("role")).toBe("img");
+    expect(tabEl(DEV).querySelector(".ag-tab-face-status")).toBeNull();
   });
 
   it("shows another team's chip after its name, and none for its own team", async () => {
