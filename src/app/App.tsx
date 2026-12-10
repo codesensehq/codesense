@@ -28,6 +28,7 @@ import { useDashboardCommandsSync } from "@/features/dashboard/lib/dashboard-com
 import { useAgentMessageListener } from "@/shared/hooks/use-agent-message-listener";
 import { useRenderedDocumentBridge } from "@/shared/hooks/use-rendered-document-bridge";
 import { useAppActionBridge } from "@/shared/hooks/use-app-action-bridge";
+import { AgentCursors } from "@/features/presence/components/agent-cursors";
 import { usePresenceStream } from "@/features/presence/hooks/use-presence-stream";
 import { useMainWindowRegistry } from "@/shared/windows/use-main-window-registry";
 import { useMainWindowMoves } from "@/shared/windows/use-main-window-moves";
@@ -942,6 +943,8 @@ function App() {
       {/* Custom right panes (`<space>/panes/<id>.html`): one app-wide owner. */}
       <PanePanelsMount />
       <WorkspaceWhereDialog />
+      {/* Agents at work in the tiles (main only: their stream is main's). */}
+      <AgentCursors />
     </>
   );
 }
