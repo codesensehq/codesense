@@ -517,3 +517,61 @@ fn only_the_agent_the_person_is_talking_to_or_made_present_may_drive() {
     assert!(may_drive(false, true));
     assert!(!may_drive(false, false));
 }
+
+#[test]
+fn an_open_moves_the_view_only_for_an_agent_that_may_drive() {
+    use super::drive::{grant_view, ViewGrant};
+    // The talking-to agent gets what it asked, else the open's own default.
+    assert_eq!(
+        grant_view(true, true, None, true),
+        ViewGrant {
+            focus: true,
+            activate: true,
+            refused: false
+        }
+    );
+    assert!(!grant_view(true, false, None, false).activate);
+    assert!(!grant_view(true, false, Some(false), true).activate);
+    // Anyone else's is added behind: never focused or shown, refused only when it asked.
+    assert_eq!(grant_view(false, false, None, true), ViewGrant::default());
+    assert_eq!(
+        grant_view(false, false, Some(true), false),
+        ViewGrant {
+            focus: false,
+            activate: false,
+            refused: true
+        }
+    );
+    assert!(grant_view(false, true, None, false).refused);
+}
+
+#[test]
+fn an_opens_reply_says_whether_it_was_shown_and_why_not() {
+    use super::drive::{tell_view, ViewGrant};
+    let mut shown = json!({"tileKey": "doc:a"});
+    tell_view(
+        &mut shown,
+        ViewGrant {
+            focus: false,
+            activate: true,
+            refused: false,
+        },
+    );
+    assert_eq!(shown, json!({"tileKey": "doc:a", "activated": true}));
+    let mut behind = json!({"tileKey": "doc:a"});
+    tell_view(
+        &mut behind,
+        ViewGrant {
+            focus: false,
+            activate: false,
+            refused: true,
+        },
+    );
+    assert_eq!(
+        behind,
+        json!({"tileKey": "doc:a", "activated": false, "reason": "not-talking-to"})
+    );
+    let mut not_an_object = json!(null);
+    tell_view(&mut not_an_object, ViewGrant::default());
+    assert_eq!(not_an_object, json!(null));
+}

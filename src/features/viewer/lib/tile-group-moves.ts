@@ -12,7 +12,7 @@ import { namedWorkspaceById, namedWorkspaceByName } from "@/shared/stores/named-
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
 import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
-import { activateTab, moveTab, openTab, tabsOf, TABS_MAX } from "@/shared/tiling/tile-tabs";
+import { moveTab, openTab, tabsOf, TABS_MAX } from "@/shared/tiling/tile-tabs";
 import type { TileDropSide } from "@/shared/tiling/zones";
 
 import {
@@ -368,8 +368,10 @@ function groupToClose(scopeId: TileScopeId, ref: string): TileGroupRow {
 
 /**
  * `tile.openIn`: opens `key` (already checked as a tile key by the tool) in the group `group`,
- * as its shown tab, or with a `side` as a new group on that side of it. A key already open
- * somewhere in the scope is not copied: the reply says where it is.
+ * as its shown tab (behind the shown one with `activate: false`, as the engine decides for an
+ * agent the person is not talking to), or with a `side` as a new group on that side of it. A key
+ * already open somewhere in the scope is not copied: the reply says where it is. The reply says
+ * whether the tab was shown, and why not when the engine refused it (`refused`).
  */
 export function openInRequest(args: Record<string, unknown>): unknown {
   const scopeId = scopeForWorkspace(args.workspace);
@@ -398,20 +400,30 @@ export function openInRequest(args: Record<string, unknown>): unknown {
       tileId: drop.cell,
       group: groupNameOfTile(scopeId, drop.cell) ?? drop.cell,
       side,
+      ...shownOf(args),
     };
   }
   if (tabsOf(layout.cells, group.tileId).keys.length >= TABS_MAX) {
     throw new Error(`${group.name} is full`);
   }
-  const cells = openTab(layout.cells, group.tileId, key);
+  // An older engine sends no `activate`: the tab shows, as it always did.
+  const cells = openTab(layout.cells, group.tileId, key, { activate: args.activate !== false });
   forgetFileTileState(key);
   commitTileLayout(
     scopeId,
-    { ...layout, cells: activateTab(cells, group.tileId, key) },
+    { ...layout, cells },
     {
       gesture: "tile.open",
     },
   );
   if (args.focus === true) focusTileCell(scopeId, group.tileId);
-  return { key, tileId: group.tileId, group: group.name, side: "center" };
+  return { key, tileId: group.tileId, group: group.name, side: "center", ...shownOf(args) };
+}
+
+/** Whether an open showed its tab, and why not when the engine refused to (`refused`). */
+function shownOf(args: Record<string, unknown>) {
+  return {
+    activated: args.activate !== false,
+    ...(args.refused === true ? { reason: "not-talking-to" } : {}),
+  };
 }

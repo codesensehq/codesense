@@ -3502,7 +3502,10 @@ impl CodesenseHandler {
             None => None,
         };
         if let Some(tile) = tile {
-            if let Err(error) = self.open_tile(&tile, None, false).await {
+            if let Err(error) = self
+                .open_tile(&tile, None, crate::apps::drive::ViewGrant::default())
+                .await
+            {
                 log::warn!("apply_canvas: the canvas did not land: {error:?}");
             }
             return ok_json(
@@ -3632,7 +3635,9 @@ impl CodesenseHandler {
                 // The alias: the pane lands as a dashboard tile, whatever team is active.
                 let tile = super::tile_tools::dashboard_ref_of_panel(&opened.panel_id)
                     .ok_or_else(|| ErrorData::internal_error("not a pane panel id", None))?;
-                let reply = self.open_tile(&tile, None, false).await?;
+                let reply = self
+                    .open_tile(&tile, None, crate::apps::drive::ViewGrant::default())
+                    .await?;
                 return ok_json(super::tile_tools::pane_alias_reply(
                     &opened.panel_id,
                     &opened.path,
@@ -3684,16 +3689,30 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Open a tile for the person, without taking their focus (unless `focus:true`). Pass `ref`, a tile ref: `doc:<org>:<team>/<path>`, `dashboard:team:<org>:<team>/<pane id>` or `dashboard:private:<org>/<pane id>`, `agent:<org>:<team>/<name>`, `story-page:<story id>`, `inbox:<org>`, `notes:<note id>`, `diff:<context|source>:<worktree id>`, `app:private:<org>/<app>/<tile>` or `app:team:<org>:<team>/<app>/<tile>` (an app's tile, `apps/<app>/tiles/<tile>.html`) or `file:<absolute path>`. A file of an app's `tiles/` folder, by `file:`, `doc:` or `docpath:`, opens as its app's tile (`app:`), the one tile it is: open, it is `existing`. `file:` opens any file by its absolute path as the app for its type (Markdown, HTML, code, Excalidraw): a file of the active team's content as that team's `doc:` tile, any other as a file of a source repo or worktree. With `file:`, optional `mode` (`rendered` or `source`, for Markdown and HTML) and `at` (a line number, e.g. \"42\", which scrolls a code tile to that line; for Markdown a line number or a heading's text; for a PDF `page=3`; for an Excel file `Sheet2!C5`, a sheet and a cell) set the view, also when the tile is already open. `mode` and `at` without a `file:` ref are refused. With no `target` it lands in the window showing your own tile or your workspace, else the main window, by the landing rule: a ref already open is left as it is (`existing`); a ref from another context repo the window hasn't pinned is refused `pinFirst` and the person is asked to pin it; a pinned ref is placed (`pinned`); else it opens as a split beside your tile (`besideAgent`); else, when your workspace is a tab of a tile group, as a tab in that group (`agentTile`); when your workspace is a tile of its own (as for an agent in a pane) or the only tile, as a new group to its right (`besideAgent`); else, outside any workspace, as a tab in the current workspace's focused tile (`focusedTile`); else at the end of the arrangement in the background (`backgroundTab`), and the window posts \"<you> opened <title> · Show · Undo\". `target:{window}` (a window number) lands in the file that window shows. `target:{group, side?, workspace?}` opens the ref in that tile group of the focused tiles (or of `workspace`'s own), by `tileId` or exact name from tile_list: as its shown tab, or with `side` (left, right, top, bottom) as a new group beside it; a ref already open is refused, naming its group; it does not combine with `window`. It never moves keyboard focus or raises a window, unless `focus:true`, which focuses the opened tile: pass it only when the person asked to be taken there. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tileKey, org, groupId, fileId, rev, landing}}`: `groupId` is the `tileId` of the tile group the tile is in, which tile_list lists and tile_move, tile_close and `target.group` take (null for `focusedTile`, whose group the window picks: find it with tile_list); `fileId` is the saved arrangement it was written to, for group_get. Or `{status:\"refused\", reason, message}` (pinFirst, flagOff, noSuchWindow) or `{status:\"validation\", message}`."
+        description = "Open a tile for the person, without taking their focus (unless `focus:true`). Pass `ref`, a tile ref: `doc:<org>:<team>/<path>`, `dashboard:team:<org>:<team>/<pane id>` or `dashboard:private:<org>/<pane id>`, `agent:<org>:<team>/<name>`, `story-page:<story id>`, `inbox:<org>`, `notes:<note id>`, `diff:<context|source>:<worktree id>`, `app:private:<org>/<app>/<tile>` or `app:team:<org>:<team>/<app>/<tile>` (an app's tile, `apps/<app>/tiles/<tile>.html`) or `file:<absolute path>`. A file of an app's `tiles/` folder, by `file:`, `doc:` or `docpath:`, opens as its app's tile (`app:`), the one tile it is: open, it is `existing`. `file:` opens any file by its absolute path as the app for its type (Markdown, HTML, code, Excalidraw): a file of the active team's content as that team's `doc:` tile, any other as a file of a source repo or worktree. With `file:`, optional `mode` (`rendered` or `source`, for Markdown and HTML) and `at` (a line number, e.g. \"42\", which scrolls a code tile to that line; for Markdown a line number or a heading's text; for a PDF `page=3`; for an Excel file `Sheet2!C5`, a sheet and a cell) set the view, also when the tile is already open. `mode` and `at` without a `file:` ref are refused. With no `target` it lands in the window showing your own tile or your workspace, else the main window, by the landing rule: a ref already open is left as it is (`existing`); a ref from another context repo the window hasn't pinned is refused `pinFirst` and the person is asked to pin it; a pinned ref is placed (`pinned`); else it opens as a split beside your tile (`besideAgent`); else, when your workspace is a tab of a tile group, as a tab in that group (`agentTile`); when your workspace is a tile of its own (as for an agent in a pane) or the only tile, as a new group to its right (`besideAgent`); else, outside any workspace, as a tab in the current workspace's focused tile (`focusedTile`); else at the end of the arrangement in the background (`backgroundTab`), and the window posts \"<you> opened <title> · Show · Undo\". `target:{window}` (a window number) lands in the file that window shows. `target:{group, side?, workspace?}` opens the ref in that tile group of the focused tiles (or of `workspace`'s own), by `tileId` or exact name from tile_list: as its shown tab, or with `side` (left, right, top, bottom) as a new group beside it; a ref already open is refused, naming its group; it does not combine with `window`. It never moves keyboard focus or raises a window, unless `focus:true`, which focuses the opened tile: pass it only when the person asked to be taken there. `activate` (true: the opened tab becomes its group's shown tab; false: added behind) defaults to shown in a `target.group` and behind by the landing rule. Only the agent the person is talking to may move their view: anyone else's tab is added behind and never focused, and an asked `focus` or `activate` is refused with `activated:false, reason:\"not-talking-to\"`. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tileKey, org, groupId, fileId, rev, landing, activated, reason?}}`: `groupId` is the `tileId` of the tile group the tile is in, which tile_list lists and tile_move, tile_close and `target.group` take (null for `focusedTile`, whose group the window picks: find it with tile_list); `fileId` is the saved arrangement it was written to, for group_get. Or `{status:\"refused\", reason, message}` (pinFirst, flagOff, noSuchWindow) or `{status:\"validation\", message}`."
     )]
     async fn tile_open(
         &self,
         Parameters(params): Parameters<super::tile_tools::TileOpenParams>,
     ) -> Result<CallToolResult, ErrorData> {
         crate::commands::interactive_gate::InteractiveGate::admit("tile_open").map_err(gate_err)?;
-        // Focus moves only when the person asked for it, by name in the call.
-        let focus = params.focus.unwrap_or(false);
-        let view = match super::tile_tools::file_view(&params) {
+        // Focus moves, and a tab shows, only for the agent the person is talking to (or made
+        // present); anyone else's open is added behind them. Focus only when asked for by name.
+        let session = self.connection_session().unwrap_or_default();
+        let handle = self.verified_handle(&session);
+        let signals = self.chat_signals(&session, handle.as_deref()).await;
+        let may = crate::apps::drive::may_drive(signals.chat_agent(), false);
+        let in_group = params
+            .target
+            .as_ref()
+            .is_some_and(|t| t.group.is_some() || t.side.is_some() || t.workspace.is_some());
+        let view = crate::apps::drive::grant_view(
+            may,
+            params.focus == Some(true),
+            params.activate,
+            in_group,
+        );
+        let file_view = match super::tile_tools::file_view(&params) {
             Ok(view) => view,
             Err(message) => return ok_json(super::tile_tools::group_reply(Err(message))),
         };
@@ -3706,26 +3725,27 @@ impl CodesenseHandler {
             None => crate::apps::tile_key::canonical_key(&params.tile)
                 .unwrap_or_else(|| params.tile.clone()),
         };
-        if params
-            .target
-            .as_ref()
-            .is_some_and(|t| t.group.is_some() || t.side.is_some() || t.workspace.is_some())
-        {
+        if in_group {
             let target = params.target.unwrap_or_default();
             let reply = self
-                .tile_bridge_call(super::tile_tools::open_in_request(&tile, &target, focus))
+                .tile_bridge_call(super::tile_tools::open_in_request(&tile, &target, view))
                 .await?;
-            if view.is_some() && tool_reply_is_ok(&reply) {
-                self.show_file_tile(&tile, view.as_ref()).await;
+            if file_view.is_some() && tool_reply_is_ok(&reply) {
+                self.show_file_tile(&tile, file_view.as_ref()).await;
             }
             return Ok(reply);
         }
         let window = params.target.and_then(|target| target.window);
-        let reply = self.open_tile(&tile, window, focus).await?;
-        if matches!(reply, crate::groups::verb::Reply::Ok { .. }) {
-            self.show_file_tile(&tile, view.as_ref()).await;
+        let reply = self.open_tile(&tile, window, view).await?;
+        let opened = matches!(reply, crate::groups::verb::Reply::Ok { .. });
+        if opened {
+            self.show_file_tile(&tile, file_view.as_ref()).await;
         }
-        ok_json(serde_json::to_value(reply).map_err(|e| invalid_err("tile_open", e))?)
+        let mut reply = serde_json::to_value(reply).map_err(|e| invalid_err("tile_open", e))?;
+        if opened {
+            crate::apps::drive::tell_view(&mut reply["result"], view);
+        }
+        ok_json(reply)
     }
 
     #[tool(
@@ -7853,6 +7873,29 @@ impl CodesenseHandler {
             }
         }
         let mut params = params;
+        // Only the agent the person is talking to (or made present) may switch them to what it
+        // opens: anyone else's open is visible but unfocused, behind them.
+        let mut view = None;
+        if !matches!(scope, crate::context_repo::caller_scope::CallerScope::Human) {
+            let session = self.connection_session().unwrap_or_default();
+            let handle = self.verified_handle(&session);
+            let signals = self.chat_signals(&session, handle.as_deref()).await;
+            let may = crate::apps::drive::may_drive(signals.chat_agent(), false);
+            let asked = commands::workspace_open::resolve_open_mode(
+                params.mode.as_deref(),
+                params.headed,
+                params.target.is_some(),
+            );
+            if let Ok(mode) = asked {
+                let grant =
+                    crate::apps::drive::grant_view(may, false, Some(mode.is_focused()), false);
+                if grant.refused {
+                    params.mode = Some("visible-unfocused".into());
+                    params.headed = None;
+                }
+                view = Some(grant);
+            }
+        }
         let named = if params.target.as_deref().map(str::trim) == Some("workspace") {
             Some(self.ensure_named_workspace(&mut params).await?)
         } else {
@@ -7888,6 +7931,9 @@ impl CodesenseHandler {
         }
         if let Some(parent) = parent {
             result["parent"] = parent;
+        }
+        if let Some(view) = view {
+            crate::apps::drive::tell_view(&mut result, view);
         }
         ok_json(serde_json::json!(result))
     }
@@ -9775,7 +9821,7 @@ impl CodesenseHandler {
         &self,
         tile: &str,
         window: Option<u32>,
-        focus: bool,
+        view: crate::apps::drive::ViewGrant,
     ) -> Result<crate::groups::verb::Reply, ErrorData> {
         let session = self.connection_session().unwrap_or_default();
         let handle = self.verified_handle(&session);
@@ -9790,7 +9836,7 @@ impl CodesenseHandler {
                 handle.as_deref(),
                 &tile,
                 window,
-                focus,
+                view,
             )
         })
         .await
