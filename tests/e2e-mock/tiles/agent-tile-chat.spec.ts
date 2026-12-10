@@ -64,15 +64,15 @@ const viewerLoaded = (page: Page) =>
 /** The worker's tile body, and every `.xterm` showing its session. */
 const tile = (page: Page) => page.locator(`[data-tile-body="${KEY}"]`);
 const agentDisplays = (page: Page) => page.locator(`[data-focus-pane="${SESSION}"] .xterm`);
-/** The tile's ⋯, where its Chat and CLI rows are the first two. */
+/** The tile's ⋯. */
 const moreOf = (page: Page) =>
   page
     .getByTestId("tile-tab-bar")
     .filter({ has: page.locator(`[data-tile-tab="${KEY}"]`) })
     .getByRole("button", { name: /^More for/ });
-const viewRow = (page: Page, view: "chat" | "cli") =>
-  page.getByRole("menuitemcheckbox", { name: view === "chat" ? /^Chat/ : /^CLI/ });
-/** Opens ⋯ to read or pick a view row; `pick` clicks it, else the menu is closed again. */
+/** The tile bar's flip: one icon, the view the tile is not showing; `data-view` is the one it is. */
+const flipOf = (page: Page) => page.getByTestId(`chat-cli-flip-${SESSION}`);
+/** Opens ⋯ to read it, then closes it again. */
 async function withMenu(page: Page, run: () => Promise<void>) {
   await moreOf(page).click();
   await expect(page.getByRole("menu")).toBeVisible();
@@ -80,8 +80,9 @@ async function withMenu(page: Page, run: () => Promise<void>) {
   if (await page.getByRole("menu").isVisible()) await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
 }
+/** Picks `view` with the bar's flip, whose button names the view it goes to. */
 const pickView = (page: Page, view: "chat" | "cli") =>
-  withMenu(page, () => viewRow(page, view).click());
+  flipOf(page).getByTestId(`chat-cli-switch-${SESSION}-${view}`).click();
 
 /** Marks the element `selector` matches as `name`, to tell later whether it is the same one. */
 const mark = (page: Page, selector: string, name: string) =>
@@ -229,15 +230,9 @@ const setNeeds = (page: Page, kind: "permission" | null) =>
     [SESSION, ORG, kind] as const,
   );
 
-/** The tile shows `view`: its switch says so, and its chat covers the terminal or not. */
+/** The tile shows `view`: its flip says so, and its chat covers the terminal or not. */
 async function expectView(page: Page, view: "chat" | "cli") {
-  await withMenu(page, async () => {
-    await expect(viewRow(page, view)).toHaveAttribute("aria-checked", "true");
-    await expect(viewRow(page, view === "chat" ? "cli" : "chat")).toHaveAttribute(
-      "aria-checked",
-      "false",
-    );
-  });
+  await expect(flipOf(page)).toHaveAttribute("data-view", view);
   const composer = tile(page).getByPlaceholder("Message Scout");
   if (view === "chat") await expect(composer).toBeVisible();
   else await expect(composer).toBeHidden();
@@ -269,14 +264,12 @@ test("an agent in a tile flips Chat and CLI over one display, through the tile g
   await mark(page, XTERM, "xterm");
   await mark(page, SIBLING, "sibling");
 
-  // No switch in the tab bar: Chat and CLI are the first two rows of ⋯, and the chat holds the
-  // whole thread.
-  await expect(page.getByTestId(`chat-cli-switch-${SESSION}`)).toHaveCount(0);
+  // The tab bar holds one icon, the view the tile is not showing; with room for it, the ⋯ has no
+  // view row. The chat holds the whole thread.
+  await expect(flipOf(page).getByRole("button")).toHaveCount(1);
+  await expect(flipOf(page).getByTestId(`chat-cli-switch-${SESSION}-cli`)).toBeVisible();
   await withMenu(page, async () => {
-    const rows = page.getByRole("menu").getByRole("menuitemcheckbox");
-    await expect(rows).toHaveCount(2);
-    await expect(rows.first()).toContainText("Chat");
-    await expect(rows.last()).toContainText("CLI");
+    await expect(page.getByRole("menu").locator("[data-agent-view-row]")).toHaveCount(0);
   });
   await expect(page.locator(`[data-testid="terminal-grid-caption-${SESSION}"]`)).toHaveCount(0);
   await expectView(page, "chat");

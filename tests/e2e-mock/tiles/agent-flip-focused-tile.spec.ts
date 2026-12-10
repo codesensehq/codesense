@@ -24,19 +24,22 @@ type Agent = typeof SCOUT;
 
 const keyOf = (a: Agent) => `agent:${ORG}:default/${a.name}`;
 const tile = (page: Page, a: Agent) => page.locator(`[data-tile-body="${keyOf(a)}"]`);
-/** Whether the tile's ⋯ rows say Chat is its view (its Chat and CLI rows are the first two). */
+/** Whether the tile shows its chat: its bar's flip says so, or, in a bar too narrow for the flip,
+ *  its ⋯ row names the CLI. */
 async function chatChecked(page: Page, a: Agent) {
-  await page
+  const bar = page
     .getByTestId("tile-tab-bar")
-    .filter({ has: page.locator(`[data-tile-tab="${keyOf(a)}"]`) })
-    .getByRole("button", { name: /^More for/ })
-    .click();
-  const checked = await page
-    .getByRole("menuitemcheckbox", { name: /^Chat/ })
-    .getAttribute("aria-checked");
+    .filter({ has: page.locator(`[data-tile-tab="${keyOf(a)}"]`) });
+  const flip = page.getByTestId(`chat-cli-flip-${a.session}`);
+  if ((await flip.count()) > 0) return (await flip.getAttribute("data-view")) === "chat";
+  await bar.getByRole("button", { name: /^More for/ }).click();
+  const other = await page
+    .getByRole("menu")
+    .locator("[data-agent-view-row]")
+    .getAttribute("data-agent-view-row");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
-  return checked === "true";
+  return other === "cli";
 }
 
 const openAgent = (page: Page, a: Agent, target: Record<string, unknown>) =>

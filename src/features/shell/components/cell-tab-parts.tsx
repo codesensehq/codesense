@@ -8,7 +8,7 @@
  */
 import { useId, type ReactNode } from "react";
 
-import { AgentTileMenu } from "@/features/viewer/components/agent-tile-parts";
+import { AgentTileMenu, AgentTileSwitch } from "@/features/viewer/components/agent-tile-parts";
 import { diffNavigatorOf } from "@/features/viewer/components/diff-tile-body";
 import { FileAppControls } from "@/features/viewer/components/file-app-controls";
 import type { FileCopy } from "@/features/viewer/lib/tile-file-edit";
@@ -123,6 +123,8 @@ export function controlsOfTab(key: string, replace: (to: string) => void): React
   switch (tileRefOfKey(key)?.kind) {
     case "diff":
       return <DiffTabControls tileKey={key} onPick={replace} />;
+    case "agent":
+      return <AgentTileSwitch tileKey={key} />;
     case "file":
     case "path":
       return <FileAppControls tileKey={key} />;

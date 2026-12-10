@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT
-import { ChatCliSwitch, type ChatCliMode } from "@/features/inbox/components/chat-cli-switch";
+import {
+  ChatCliFlip,
+  ChatCliSwitch,
+  type ChatCliMode,
+} from "@/features/inbox/components/chat-cli-switch";
 import { useTabInboxCounts } from "@/features/inbox/hooks/use-tab-inbox-unread";
 import { useCliNeedsYou } from "@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors";
 import { cliLabel } from "@/features/viewer/lib/hand-agents";
@@ -12,8 +16,8 @@ import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
  * A terminal tab's Chat | CLI switch over its session: unread mail on Chat, the lines its CLI
  * held and what the CLI needs on CLI, and ⌘I as the key. Nothing renders while no agent CLI runs
  * in the session, unless the tab is an agent's (`agent`). A strip tab's caption labels it by its
- * width; a tile's tab bar shows icons only and takes the CLI's asks from the needs-you set
- * (`inputNeeded`).
+ * width; a tile's tab bar shows one icon, the view the tab is not showing (`single`), and takes
+ * the CLI's asks from the needs-you set (`inputNeeded`).
  */
 export function SessionChatCliSwitch({
   tabId,
@@ -26,6 +30,7 @@ export function SessionChatCliSwitch({
   inputNeeded,
   agent = false,
   directOnly = false,
+  single = false,
 }: {
   tabId: string;
   sessionId: string;
@@ -41,6 +46,8 @@ export function SessionChatCliSwitch({
   /** A tile's: Chat counts the mail to the agent alone; its workspace's room is counted on the
    *  workspace header's Party button. */
   directOnly?: boolean;
+  /** A tile bar's: one icon, the other view's, in the same place in both views. */
+  single?: boolean;
 }) {
   const viewerNeeds = useCliNeedsYou(sessionId);
   // The set leaves a startup screen out on purpose: that one is still the host's session row's,
@@ -58,6 +65,25 @@ export function SessionChatCliSwitch({
   const heldLines = useHeldLines(sessionId);
   const shortcut = formatKeystrokeDisplay(useEffectiveShortcut("viewer.toggle-agent-inbox"));
   if (!running && !agent) return null;
+  const unread = directOnly ? counts.direct : counts.direct + counts.group;
+  const unreadDetail = directOnly
+    ? `${counts.direct} messages`
+    : `${counts.direct} messages · ${counts.group} in group chat`;
+  if (single)
+    return (
+      <ChatCliFlip
+        tabId={tabId}
+        mode={mode}
+        onChange={onChange}
+        disabledReason={disabledReason}
+        unread={unread}
+        unreadDetail={unreadDetail}
+        heldLines={heldLines}
+        needs={needs}
+        shortcut={shortcut}
+        pendingCover={pendingCover && cliLabel(pendingCover)}
+      />
+    );
   return (
     <ChatCliSwitch
       tabId={tabId}
@@ -66,12 +92,8 @@ export function SessionChatCliSwitch({
       width={width}
       iconOnly={iconOnly}
       disabledReason={disabledReason}
-      unread={directOnly ? counts.direct : counts.direct + counts.group}
-      unreadDetail={
-        directOnly
-          ? `${counts.direct} messages`
-          : `${counts.direct} messages · ${counts.group} in group chat`
-      }
+      unread={unread}
+      unreadDetail={unreadDetail}
       heldLines={heldLines}
       needs={needs}
       shortcut={shortcut}

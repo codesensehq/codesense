@@ -143,8 +143,9 @@ function tabAnchor(tabId: string, tabs: readonly TerminalTab[]): HTMLElement | n
   return null;
 }
 
-/** The shown terminal's Chat | CLI switch, icon only, as an agent tile's and the strip caption's:
- *  the same view and the same ⌘I. An agent's tab keeps it once the agent ended, its Chat showing
+/** The shown terminal's Chat | CLI flip, as an agent tile's: one icon, the view it is not showing,
+ *  in the same place in both views, with the strip caption's view and ⌘I. The tile's ⋯ names the
+ *  other view while the bar has no room for it. An agent's tab keeps it once the agent ended, its Chat showing
  *  the history; a shell has none. In a narrow bar it drops first, so the group's –, □ and × keep
  *  their room; ⌘I still switches. */
 function TerminalTabSwitch({ tab }: { tab: TerminalTab }) {
@@ -161,7 +162,7 @@ function TerminalTabSwitch({ tab }: { tab: TerminalTab }) {
       tabId={tab.id}
       sessionId={tab.sessionId}
       mode={chatShown ? "chat" : "cli"}
-      iconOnly
+      single
       directOnly
       inputNeeded={inputNeeded}
       agent={agent}

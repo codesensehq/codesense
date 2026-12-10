@@ -55,7 +55,7 @@ const frame = (page: Page) => page.locator(`[data-tile-frame="${CONTENT}"]`).fir
 const controls = (page: Page) => frame(page).locator("[data-tile-controls]");
 /** The group's header: –, the box and × live there, not in the tab row (SV-TW-331). */
 const header = (page: Page) => frame(page).locator("[data-tile-group-header]");
-const chatCli = (page: Page) => controls(page).getByRole("radiogroup", { name: "Chat or CLI" });
+const chatCli = (page: Page) => controls(page).locator('[data-testid^="chat-cli-flip-"]');
 /** The expanded group's box, pressed: no chip says what is hidden. */
 const chip = (page: Page) => page.locator('[data-tile-group-expand][aria-pressed="true"]');
 const width = async (page: Page) => (await frame(page).boundingBox())?.width ?? 0;

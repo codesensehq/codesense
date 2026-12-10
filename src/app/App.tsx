@@ -28,6 +28,7 @@ import { useDashboardCommandsSync } from "@/features/dashboard/lib/dashboard-com
 import { useAgentMessageListener } from "@/shared/hooks/use-agent-message-listener";
 import { useRenderedDocumentBridge } from "@/shared/hooks/use-rendered-document-bridge";
 import { useAppActionBridge } from "@/shared/hooks/use-app-action-bridge";
+import { usePresenceStream } from "@/features/presence/hooks/use-presence-stream";
 import { useMainWindowRegistry } from "@/shared/windows/use-main-window-registry";
 import { useMainWindowMoves } from "@/shared/windows/use-main-window-moves";
 import { reportMainStateApplied } from "@/shared/windows/boot-return";
@@ -227,6 +228,7 @@ function App() {
   useCanvasRenderBridge();
   useRenderedDocumentBridge();
   useAppActionBridge();
+  usePresenceStream();
 
   // A display change that moved this window says so once; mounted before the registry
   // client reports ready, so a notice held for `ready` is heard.

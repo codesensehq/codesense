@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
- * A workspace tile's terminal tab menu: Restart once the tab's process ended, and once its agent
+ * A workspace tile's terminal tab menu: the other view first (Chat or CLI) for an agent's tab
+ * in a bar too narrow for its flip, so the way between them is always there; Restart once the tab's process ended, and once its agent
  * ended in a shell that still runs (the agent launched again there); Edit agent for a saved
  * agent, running or ended, never a builtin one.
  */
@@ -36,7 +37,8 @@ vi.mock("@/features/viewer/lib/cli-workspace/store/terminal-selectors", async (o
   useSourceDiffShown: () => false,
   toggleSourceDiffShownAction: () => diff.calls.push("diff"),
 }));
-vi.mock("../lib/tile-key-actions", () => ({
+vi.mock("../lib/tile-key-actions", async (orig) => ({
+  ...(await orig<typeof import("../lib/tile-key-actions")>()),
   focusTileCell: (_team: string, cell: string) => diff.calls.push(`focus:${cell}`),
 }));
 const tileActions = vi.hoisted(() => ({ restart: vi.fn() }));
@@ -51,7 +53,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
 import type { TerminalTab } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
+import { useAgentInboxRailStore } from "@/features/viewer/stores/agent-inbox-rail-store";
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
+import { FULL_BAR, TAB_FOLDERS_BELOW_PX, tabBarFit } from "@/shared/tiling/size-class";
+import { TabBarFitContext } from "@/shared/tiling/use-tile-size-class";
 
 import { WorkspaceTabMenu } from "./workspace-tile-tab-menu";
 
@@ -70,16 +75,18 @@ function agent(fields: Partial<AgentSessionRow>) {
   useAgentListProjectionStore.setState({ sessions: [row] } as never);
 }
 
-function menu() {
+function menu(width?: number) {
   render(
-    <DropdownMenu open modal={false}>
-      <DropdownMenuTrigger asChild>
-        <button type="button">More</button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent>
-        <WorkspaceTabMenu tab={TAB} teamKey="acme:backend" actions={actions} onRemind={vi.fn()} />
-      </DropdownMenuContent>
-    </DropdownMenu>,
+    <TabBarFitContext.Provider value={width === undefined ? FULL_BAR : tabBarFit(width)}>
+      <DropdownMenu open modal={false}>
+        <DropdownMenuTrigger asChild>
+          <button type="button">More</button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <WorkspaceTabMenu tab={TAB} teamKey="acme:backend" actions={actions} onRemind={vi.fn()} />
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </TabBarFitContext.Provider>,
   );
   return screen.getAllByRole("menuitem").map((item) => item.textContent);
 }
@@ -89,6 +96,43 @@ beforeEach(() => {
   diff.calls = [];
   end.value = null;
   useAgentStateStore.setState({ launchBySession: {}, exitBySession: {} });
+  useAgentInboxRailStore.setState({ bySession: {}, pending: {} });
+  useAgentListProjectionStore.setState({ sessions: [] } as never);
+});
+
+describe("a workspace tile's row for the other view", () => {
+  const NARROW = TAB_FOLDERS_BELOW_PX - 1;
+  const viewRows = () =>
+    Array.from(document.querySelectorAll<HTMLElement>("[data-agent-view-row]"));
+
+  it("in a narrow bar leads an agent's menu, naming the other view with ⌘I; Chat shows the chat", () => {
+    agent({});
+    menu(NARROW);
+    const rows = viewRows();
+    expect(rows).toHaveLength(1);
+    expect(screen.getAllByRole("menuitem")[0]).toBe(rows[0]);
+    expect(rows[0]!.dataset.agentViewRow).toBe("chat");
+    expect(rows[0]!.textContent).toMatch(/^Chat.*I$/);
+    fireEvent.click(rows[0]!);
+    expect(useAgentInboxRailStore.getState().bySession[TAB.sessionId]?.shown).toBe(true);
+  });
+
+  it("is not drawn while the bar has room for the flip", () => {
+    agent({});
+    menu(TAB_FOLDERS_BELOW_PX);
+    expect(viewRows()).toEqual([]);
+  });
+
+  it("stays for an agent that ended, its Chat showing the history", () => {
+    agent({ alive: false });
+    menu(NARROW);
+    expect(viewRows().map((row) => row.dataset.agentViewRow)).toEqual(["chat"]);
+  });
+
+  it("is not drawn for a plain shell", () => {
+    menu(NARROW);
+    expect(viewRows()).toEqual([]);
+  });
 });
 
 describe("a workspace tile's tab menu", () => {
