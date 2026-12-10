@@ -53,7 +53,10 @@
       .back { display: none; }
       .thead { padding: 10px 14px; border-bottom: 1px solid var(--cs-border); font-size: 14px; font-weight: 600; }
       .msg { padding: 10px 14px; border-bottom: 1px solid var(--cs-border); }
-      .msg.hl { background: var(--cs-highlight, var(--cs-selected)); }
+      /* The message an agent or a link opened: a thin accent edge, the body on the normal background. */
+      .msg.hl { box-shadow: inset 3px 0 0 var(--cs-accent); }
+      /* The way back and the subject stay at the top while the thread scrolls. */
+      .tbar { position: sticky; top: 0; z-index: 2; background: var(--cs-bg); }
       .msg .h { display: flex; gap: 8px; font-size: 12px; color: var(--cs-muted-fg); flex-wrap: wrap; }
       .msg .h b { color: var(--cs-fg); }
       .body { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
@@ -148,7 +151,7 @@
       let settings = { ...DEFAULTS };
       const userEmail = () => String(settings.userEmail || USER_EMAIL || "").trim();
       // Which version of the tile is loaded, shown small in the header. Bump it with each change.
-      const BUILD = "gmail-tile 2026-12-09.4";
+      const BUILD = "gmail-tile 2026-12-09.5";
       // Parse statistics for support: counts and header names only, never mail content.
       const diag = { build: BUILD, thread: null };
       const PAGE_SIZE = 25;
@@ -490,8 +493,11 @@
         pane.replaceChildren();
         const back = el("button", "back", "← Back to the list");
         back.type = "button";
+        back.title = "Back to the list (Esc)";
         back.addEventListener("click", closeThread);
-        pane.append(back);
+        const bar = el("div", "tbar");
+        bar.append(back);
+        pane.append(bar);
         const ids = view.thread ? threadMessages.get(view.thread) : null;
         if (!view.thread) {
           pane.append(el("p", "empty", "Select a thread to read it."));
@@ -512,7 +518,7 @@
           reply.addEventListener("click", () => replyTo(msgs));
           head.append(reply);
         }
-        pane.append(head);
+        bar.append(head);
         if (partialThreads.has(view.thread))
           pane.append(el("p", "empty", "Couldn't load the full thread. Showing what the list has."));
         for (const m of msgs) {

@@ -608,7 +608,9 @@ for (const [name, answer] of [
     await expect(frame.locator("#thread .thead")).not.toHaveText(/no subject/);
     await expect(frame.locator("#thread .msg").first()).toBeVisible();
     // The list holds headers only (bodies come with the thread), so the sender and date stay.
-    await expect(frame.locator("#thread .msg .h b", { hasText: "Ada Example" }).first()).toBeVisible();
+    await expect(
+      frame.locator("#thread .msg .h b", { hasText: "Ada Example" }).first(),
+    ).toBeVisible();
   });
 }
 
@@ -666,4 +668,34 @@ test("quota: a rate-limit answer says Gmail is busy, keeps the rows and retries"
   await expect(state).toHaveAttribute("data-state", "busy");
   await expect(state).toHaveText("Gmail is busy, retrying shortly.");
   await expect(frame.locator("#list li[role=option]")).toHaveCount(15);
+});
+
+test("the thread keeps its way back at the top, and the opened message is an edge, not a fill", async ({
+  mountPane,
+}) => {
+  const pane = await mount(mountPane, FIXTURES, { width: 360, height: 420 });
+  const { frame } = pane;
+  await expect(frame.locator("#list li[role=option]")).toHaveCount(15);
+  await frame.locator("h1").click();
+  await frame.locator("#list li[data-id=t05]").click();
+  await expect(frame.locator("#thread .msg")).toHaveCount(4);
+  // Scrolled to the end of a long thread, the back control is still on screen.
+  await frame.locator("#thread").evaluate((pane) => pane.scrollTo(0, pane.scrollHeight));
+  await expect(frame.locator("#thread .back")).toBeInViewport();
+  expect(
+    await frame.locator("#thread .tbar").evaluate((bar) => getComputedStyle(bar).position),
+  ).toBe("sticky");
+  // The highlighted message keeps the normal background.
+  expect(await pane.act("gmail.open", { messageId: "m05" })).toEqual({ ok: true });
+  const hl = frame.locator("#thread .msg.hl");
+  await expect(hl).toHaveCount(1);
+  const [fill, page] = await hl.evaluate((m) => [
+    getComputedStyle(m).backgroundColor,
+    getComputedStyle(document.body).backgroundColor,
+  ]);
+  expect(["rgba(0, 0, 0, 0)", "transparent", page]).toContain(fill);
+  // Esc goes back to the list.
+  await hl.focus();
+  await hl.press("Escape");
+  await expect(frame.locator("#listPane")).toBeVisible();
 });
