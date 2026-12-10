@@ -287,6 +287,7 @@ const CONNECTION_ONLY_IDENTITY_TOOLS: &[(&str, &[&str])] = &[
             "to.before",
             "to.after",
             "to.index",
+            "to.direction",
             "workspace",
         ],
     ),

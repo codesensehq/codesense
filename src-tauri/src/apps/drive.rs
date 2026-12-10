@@ -176,7 +176,7 @@ pub(crate) const PAUSE_HOLD: Duration = Duration::from_secs(5 * 60);
 /// The agents the person has paused, by session id. Tauri-managed; in memory only.
 #[derive(Default)]
 pub(crate) struct Paused {
-    sessions: Mutex<HashSet<String>>,
+    by_session: Mutex<HashSet<String>>,
     resumed: tokio::sync::Notify,
 }
 
@@ -184,13 +184,13 @@ impl Paused {
     /// Nobody paused.
     pub(crate) fn new() -> Self {
         Self {
-            sessions: Mutex::new(HashSet::new()),
+            by_session: Mutex::new(HashSet::new()),
             resumed: tokio::sync::Notify::new(),
         }
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut HashSet<String>) -> T) -> T {
-        f(&mut self.sessions.lock().unwrap_or_else(|p| p.into_inner()))
+        f(&mut self.by_session.lock().unwrap_or_else(|p| p.into_inner()))
     }
 
     /// Pauses `session`; true when it was not paused already.
