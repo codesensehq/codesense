@@ -232,6 +232,53 @@ test("Refresh shows new mail; search runs one Gmail query after typing stops; cl
   await expect(rows).toHaveCount(16);
 });
 
+test("rows that arrive above keep the person's scroll position, selection and focus", async ({
+  mountPane,
+}) => {
+  const pane = await mount(mountPane);
+  const { frame } = pane;
+  const rows = frame.locator("#list li[role=option]");
+  await expect(rows).toHaveCount(15);
+  // Newest first, so new mail lands above what the person reads.
+  await frame.getByRole("tab", { name: "Everything" }).click();
+  const listPane = frame.locator("#listPane");
+  await listPane.evaluate((el) => (el.scrollTop = 300));
+  // The first row in view, and how far down the pane it sits.
+  const place = () =>
+    listPane.evaluate((el) => {
+      const top = el.getBoundingClientRect().top;
+      const row = [...el.querySelectorAll<HTMLElement>("li[role=option]")].find(
+        (li) => li.getBoundingClientRect().bottom > top,
+      )!;
+      return { id: row.dataset.id, offset: Math.round(row.getBoundingClientRect().top - top) };
+    });
+  const before = await place();
+  // The person opens a row in view, keeping the scroll.
+  const picked = frame.locator(`#list li[data-id=${before.id}]`);
+  await picked.focus();
+  await picked.press("Enter");
+  await expect(picked).toHaveAttribute("aria-selected", "true");
+  const kept = await place();
+  // Where the person's focus is, by element.
+  const focus = () =>
+    frame.locator("body").evaluate(() => {
+      const el = document.activeElement as HTMLElement | null;
+      return el ? `${el.tagName}#${el.id}[${el.dataset.id ?? ""}]` : null;
+    });
+  const focused = await focus();
+
+  // New mail arrives above.
+  await frame.locator("#refresh").dispatchEvent("click");
+  await expect(rows).toHaveCount(16);
+  expect(await place()).toEqual(kept);
+  expect(await listPane.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await expect(frame.locator(`#list li[data-id=${before.id}]`)).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  expect(await focus()).toBe(focused);
+});
+
 test("an agent drives the search box generically, by ref, and sees the filtered list", async ({
   mountPane,
 }) => {
