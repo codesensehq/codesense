@@ -17,7 +17,7 @@
     "src-tauri/src/dashboard_publish/inbox/media.rs": "1b04d92a9f353278c87b2973e8e5f915d708c944c63af79ba04eb411fe8b7fc7",
     "src-tauri/src/dashboard_publish/inbox/tests.rs": "50dc2ee4ac26e0ed33e15e1202ee7f8d311cfe2bcf337710fdfbeabdde114ce3",
     "src-tauri/src/dashboard_publish/toolkit/cs-live.js": "b1664342106f236a92f44cfc25cd3ce376c93e0e3d82e3197ec95852299fee28",
-    "src-tauri/src/http/routes/viewer.rs": "0cec88232bb66a44c118d9bf87aae63b1ce71582b8c5522c1c9bba7ae3bd5481",
+    "src-tauri/src/http/routes/viewer.rs": "bc0fbd55ad71804a86a77f88cb373ec82f9a0d753bc391464f4f4d986c2f2940",
     "src-tauri/src/mcp/live-data-starter.html": "5de6771ae5c84d74caf264f97a3038b3c826375147f1cf66eb12e87e868a8c61",
     "src-tauri/src/mcp/live_data_authoring.rs": "8b95c33b42a137cd63cca3bade6f4987950de3044c3b7394d417a26d547794e1",
     "src-tauri/src/records/binding.rs": "35ae79f6dcba7a9f58835f2ee553a54a1eeb774e6716dfcc184adf459a14788f",

@@ -19,6 +19,7 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 import {
   BAR_OVERLAY_LINE,
+  openLastPinOverlay,
   pressPin,
   setBarFolded,
   setBarOpen,
@@ -109,6 +110,41 @@ function useBarRow(): number {
   return useRightBarDock((s) => barRowOf(s.mainRow, s.navPx));
 }
 
+/** The folded right bar's way back: a 1 px edge at the window's right with a grip on hover, the
+ *  collapsed form the bottom pane uses. A click reopens the bar at its last width; a drag out opens
+ *  it at the dragged width. ⌘J still toggles. */
+export function RightBarEdgeHandle() {
+  const row = useBarRow();
+  const reopen = () => openLastPinOverlay();
+  const resize: Omit<DragResizeOptions, "onTap"> = {
+    getContainerSize: () => row,
+    getStartRatio: () => 0,
+    getPos: (e) => e.clientX,
+    computeRatio: ({ startPos, currentPos, containerSize }) =>
+      dragBarRatio(0, startPos, currentPos, containerSize),
+    onVisualUpdate: () => {},
+    onCommit: (r) => {
+      useViewerStore.getState().setRightPaneRatio(barWidth(r, row).ratio);
+      reopen();
+    },
+    tapThresholdPx: 3,
+  };
+  return (
+    <PaneCollapseDivider
+      edge="right"
+      collapsed
+      dragWhenCollapsed
+      onToggle={reopen}
+      hotkeyActionId="viewer.toggle-right-pane"
+      paneLabel="the right bar"
+      resize={resize}
+      size={{ now: 0, min: 0, max: 100, step: 2, largeStep: 10, onChange: () => {} }}
+      coarseHitPx={24}
+      data-testid="right-edge-handle"
+    />
+  );
+}
+
 /** Registers `el` as the bar body's place while it is drawn. */
 function useSlotRef() {
   return useCallback((el: HTMLDivElement | null) => {
@@ -153,6 +189,9 @@ export function RightBarColumn() {
   const row = useBarRow();
   const slotRef = useSlotRef();
   const [dragRatio, setDragRatio] = useState<number | null>(null);
+  // A drag that ends below half the bar's floor folds it ("Release to collapse").
+  const [snapping, setSnapping] = useState(false);
+  const snapRef = useRef(false);
   if (!docked || row <= 0) return null;
 
   // Drawn at its stored width (or the drag's), never narrowed for the tiles beside it.
@@ -175,14 +214,33 @@ export function RightBarColumn() {
     getContainerSize: () => row,
     getStartRatio: () => drawn.ratio,
     getPos: (e) => e.clientX,
-    computeRatio: ({ startRatio, startPos, currentPos, containerSize }) =>
-      dragBarRatio(startRatio, startPos, currentPos, containerSize),
+    computeRatio: ({ startRatio, startPos, currentPos, containerSize }) => {
+      const rawPx = startRatio * containerSize + (startPos - currentPos);
+      const snap = rawPx < barWidth(0, containerSize).px / 2;
+      if (snap !== snapRef.current) {
+        snapRef.current = snap;
+        setSnapping(snap);
+      }
+      return dragBarRatio(startRatio, startPos, currentPos, containerSize);
+    },
     onVisualUpdate: setDragRatio,
-    onCommit: (r) => useViewerStore.getState().setRightPaneRatio(r),
-    onCleanup: () => setDragRatio(null),
+    onCommit: (r) => {
+      if (snapRef.current) setBarOpen(false);
+      else useViewerStore.getState().setRightPaneRatio(r);
+    },
+    onCleanup: () => {
+      setDragRatio(null);
+      snapRef.current = false;
+      setSnapping(false);
+    },
     tapThresholdPx: 3,
   };
-  const pill = dragRatio === null ? undefined : barDragPill(drawn.px, drawn.atMin, drawn.atMax);
+  const pill =
+    dragRatio === null
+      ? undefined
+      : snapping
+        ? "Release to collapse"
+        : barDragPill(drawn.px, drawn.atMin, drawn.atMax);
   return (
     <>
       <PaneCollapseDivider

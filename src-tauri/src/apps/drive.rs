@@ -176,7 +176,7 @@ pub(crate) const PAUSE_HOLD: Duration = Duration::from_secs(5 * 60);
 /// The agents the person has paused, by session id. Tauri-managed; in memory only.
 #[derive(Default)]
 pub(crate) struct Paused {
-    sessions: Mutex<HashSet<String>>,
+    by_session: Mutex<HashSet<String>>,
     resumed: tokio::sync::Notify,
 }
 
@@ -184,13 +184,13 @@ impl Paused {
     /// Nobody paused.
     pub(crate) fn new() -> Self {
         Self {
-            sessions: Mutex::new(HashSet::new()),
+            by_session: Mutex::new(HashSet::new()),
             resumed: tokio::sync::Notify::new(),
         }
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut HashSet<String>) -> T) -> T {
-        f(&mut self.sessions.lock().unwrap_or_else(|p| p.into_inner()))
+        f(&mut self.by_session.lock().unwrap_or_else(|p| p.into_inner()))
     }
 
     /// Pauses `session`; true when it was not paused already.
@@ -352,6 +352,36 @@ pub(crate) enum ConfirmPolicy {
 /// The one switch for the confirm policy.
 pub(crate) const CONFIRM_POLICY: ConfirmPolicy = ConfirmPolicy::ChatAgentOnly;
 
+/// Who may drive the person's tiles and move their view (scroll a target into view, scroll a
+/// tile): the agent they are talking to (its chat in front of them, else the last one that was)
+/// and the agents they made present. Every other agent works in the background, through app verbs.
+pub(crate) const DRIVE_POLICY: ConfirmPolicy = ConfirmPolicy::ChatAgentOnly;
+
+/// Whether an agent may drive the person's tiles and move their view, under [`DRIVE_POLICY`].
+/// `chat_agent` and `present` are the host's own answers ("is the person talking to this agent",
+/// "did they make it present"), never the agent's.
+pub(crate) fn may_drive(chat_agent: bool, present: bool) -> bool {
+    match DRIVE_POLICY {
+        ConfirmPolicy::Anyone => true,
+        ConfirmPolicy::ChatAgentOnly => chat_agent || present,
+    }
+}
+
+/// What `tile_act` answers an agent that may not drive the person's tiles: nothing was done, and
+/// the app's verbs are the way to work.
+pub(crate) fn not_present_reply(tile: &str, action: &str) -> Value {
+    json!({
+        "status": "refused",
+        "reason": "not-present",
+        "tile": tile,
+        "action": action,
+        "message": "you are not present: the person has not let you use their apps, and they \
+                    are not talking to you, so nothing was done. Use the app's verbs (app_call) \
+                    or files instead; ask the person to let you in (ask_user) only when nothing \
+                    else works",
+    })
+}
+
 /// What the host itself knows about whether the person is chatting with an agent session.
 /// Every signal comes from the host's own state, never from the agent's arguments.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -492,10 +522,12 @@ pub(crate) fn generic_event(
 
 /// What `tile_act` answers for a generic action, from the frame's answer (or the engine's
 /// refusal): `{status:"ok", data:{ok, tile, action, target, typed?, elements}}` once done;
-/// `{status:"yielded", reason:"person-editing", …}` when the person took over the field;
+/// `{status:"yielded", reason:"person-editing", …}` when the person took over the field, or
+/// `reason:"person-active"` when a scroll waited for the person's hand in the tile;
 /// `{status:"stale", message:"stale: re-read"}` for a ref that names nothing now;
-/// `{status:"refused", reason, message, target}` when the confirm policy refused, or with
-/// `needs-focus` when the control takes text only with the person's focus;
+/// `{status:"refused", reason, message, target}` when the confirm policy refused, with
+/// `needs-focus` when the control takes text only with the person's focus, or with
+/// `not-talking-to` when an agent the person is not talking to asked to scroll;
 /// `{status:"validation", data:{message}}` otherwise.
 pub(crate) fn generic_reply(tile: &str, action: &str, answer: Result<Value, String>) -> Value {
     let validation =
@@ -516,6 +548,16 @@ pub(crate) fn generic_reply(tile: &str, action: &str, answer: Result<Value, Stri
             done["ok"] = json!(true);
             json!({"status": "ok", "data": done})
         }
+        Some("yielded") if answer["reason"] == "person-active" => {
+            done["status"] = json!("yielded");
+            done["reason"] = json!("person-active");
+            done["message"] = json!(
+                "the person is scrolling, typing or clicking in this tile, so it was not \
+                 scrolled; their view stays theirs. Try again once they stop, or work without \
+                 scrolling"
+            );
+            done
+        }
         Some("yielded") => {
             done["status"] = json!("yielded");
             done["reason"] = json!("person-editing");
@@ -534,6 +576,14 @@ pub(crate) fn generic_reply(tile: &str, action: &str, answer: Result<Value, Stri
             done
         }
         Some("stale") => json!({"status": "stale", "message": "stale: re-read"}),
+        Some("refused") if answer["reason"] == "not-talking-to" => json!({
+            "status": "refused",
+            "reason": "not-talking-to",
+            "message": "only the agent the person is talking to may scroll their view; you work \
+                        in the background. Read the whole tile instead (tile_read lists every \
+                        element, in view or not), or act on the element by its ref",
+            "target": field("target"),
+        }),
         Some("refused") if answer["reason"] == "needs-focus" => json!({
             "status": "refused",
             "reason": "needs-focus",

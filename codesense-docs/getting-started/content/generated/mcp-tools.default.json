@@ -1606,7 +1606,7 @@
       "name": "archive_team"
     },
     {
-      "description": "Ask the human a BLOCKING question via the CodeSense UI and wait for the answer (MCP elicitation). Pauses you until the user answers — no need to watch the terminal. Use when you hit real ambiguity you cannot resolve. While it waits, your session shows its waiting state in agent workspaces. Contrast with post_agent_message (fire-and-forget chat). Returns `{action, content}`: `accept` (`content` is the answer), `decline` (refused), `cancel` (dismissed / timed out / session died — no answer), `handled` (the human settled it themselves outside this question, e.g. did the action in the pane: check the current state before acting, and don't redo it). ALWAYS branch on `action`; never assume. Inputs: `sessionId` (your $CODESENSE_TAB_SESSION_ID), `question`. Optional: `options` (discrete choices), `category`/`stakes` (triage hints — never used to auto-answer).\nDocs: arc-e-agents/mcp-only-agents.html",
+      "description": "Ask the human a BLOCKING question via the CodeSense UI and wait for the answer (MCP elicitation). Pauses you until the user answers — no need to watch the terminal. Use when you hit real ambiguity you cannot resolve. While it waits, your session shows its waiting state in agent workspaces. Contrast with post_agent_message (fire-and-forget chat). Returns `{action, content}`: `accept` (`content` is the answer), `decline` (refused), `cancel` (dismissed / timed out / session died — no answer), `handled` (the human settled it themselves outside this question, e.g. did the action in the pane: check the current state before acting, and don't redo it). ALWAYS branch on `action`; never assume. Inputs: `sessionId` (your $CODESENSE_TAB_SESSION_ID), `question`. Optional: `options` (discrete choices: a label, or `{label, consequence, next}`), `category`/`stakes` (triage hints — never used to auto-answer). When the person must decide, ask with structure so they catch up fast: `summary` (one line on where things stand), options with `consequence` (what it changes) and `next` (what you do after), `recommendation {option, why}`, and `evidence` (up to 8 `{kind: file|tile|pr|message|record, ref, label?}` they can open).\nDocs: arc-e-agents/mcp-only-agents.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
@@ -1618,11 +1618,74 @@
               "null"
             ]
           },
-          "options": {
-            "default": null,
-            "description": "Optional discrete choices; a free-text answer is expected when absent.",
+          "evidence": {
+            "description": "Optional: up to 8 things the person can open to check, each `{kind, ref, label?}` with\n`kind` one of `file`, `tile`, `pr`, `message`, `record`.",
             "items": {
-              "type": "string"
+              "description": "Something the person can open to check: a file, a tile, a PR, a message or a record.",
+              "properties": {
+                "kind": {
+                  "description": "`file` | `tile` | `pr` | `message` | `record`.",
+                  "type": "string"
+                },
+                "label": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "ref": {
+                  "description": "The stable ref: a content path, a tile id, a PR URL, a message id or `<app>/<id>`.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "ref"
+              ],
+              "type": "object"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "options": {
+            "description": "Optional discrete choices; a free-text answer is expected when absent. Each is a label,\nor `{label, consequence?, next?}`: what choosing it changes and what you do next.",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "properties": {
+                    "consequence": {
+                      "default": null,
+                      "description": "What choosing it changes.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "next": {
+                      "default": null,
+                      "description": "What you do next if it is chosen.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "label"
+                  ],
+                  "type": "object"
+                }
+              ],
+              "description": "One choice: a plain label, or a label with what choosing it changes and what happens next."
             },
             "type": [
               "array",
@@ -1633,6 +1696,31 @@
             "description": "The question to ask the human.",
             "type": "string"
           },
+          "recommendation": {
+            "anyOf": [
+              {
+                "description": "Which option you recommend, and why.",
+                "properties": {
+                  "option": {
+                    "description": "One of the option labels.",
+                    "type": "string"
+                  },
+                  "why": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "option",
+                  "why"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional: the option you recommend (one of the labels) and why."
+          },
           "sessionId": {
             "description": "The calling session's tab id — pass your `$CODESENSE_TAB_SESSION_ID`.\nThe UI routes the question to the surface bound to this session, and the\nsession-death sweep keys off it.",
             "type": "string"
@@ -1640,6 +1728,14 @@
           "stakes": {
             "default": null,
             "description": "Urgency/impact hint for presentation only — NEVER used to auto-answer.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "summary": {
+            "default": null,
+            "description": "Optional one line the person reads first: where things stand.",
             "type": [
               "string",
               "null"
@@ -6530,6 +6626,83 @@
         "type": "object"
       },
       "name": "prepare_remote_workspace"
+    },
+    {
+      "description": "Pause one agent's work in tiles, by its `session` id: its next `tile_act` waits until presence_resume, and an action of it in flight stops at its next character or step and answers `{status:\"paused\"}`, keeping what it typed. Other agents keep going. The person pauses an agent by asking it something in its bubble. Gated by the Interactive tier. Returns `{status:\"ok\", result:{session, paused:true, changed}}` (`changed` false when it was paused already) or `{status:\"validation\", message}`.\nDocs: arc-j-mcp/make-an-app.md",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "session": {
+            "description": "The agent's session id.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session"
+        ],
+        "type": "object"
+      },
+      "name": "presence_pause"
+    },
+    {
+      "description": "Resume an agent paused with presence_pause, by its `session` id: the `tile_act` it holds goes ahead. Gated by the Interactive tier. Returns `{status:\"ok\", result:{session, paused:false, changed}}` (`changed` false when it was not paused) or `{status:\"validation\", message}`.\nDocs: arc-j-mcp/make-an-app.md",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "session": {
+            "description": "The agent's session id.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session"
+        ],
+        "type": "object"
+      },
+      "name": "presence_resume"
+    },
+    {
+      "description": "Set who may use the person's apps, at the person's word: \"you drive\" (your own role), \"only Kit\" (`mode: replace`), \"also Kit\" (`add`), \"hands off\" (`remove`). A present agent drives the person's tiles with tile_act; every other agent gets `{status:\"refused\", reason:\"not-present\"}` from tile_act and works through app verbs and files. Only the agent the person is talking to may call it (its workspace or agent tile is on their screen, or they last wrote to it); any other agent is refused `not-talking-to`. Never call it on your own initiative: if you are not present, use the app's verbs, and ask to be let in (ask_user) only when nothing else works. `roles`: each agent by its role key (its claimed role, else its handle), handle or session id, from list_sessions. The person also sets it from an agent's face (Let use my apps, Take back, Take back all). Present ends when the agent ends; a handoff in the same role keeps it. Gated by the Interactive tier. Returns `{status:\"ok\", result:{present:[role]}}`, `{status:\"refused\", reason, message}` or `{status:\"validation\", message}` (an agent that is not running).\nDocs: arc-j-mcp/make-an-app.md",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "description": "`replace` (only these are present), `add` (these join) or `remove` (these are no longer\npresent). Default `replace`.",
+            "oneOf": [
+              {
+                "const": "replace",
+                "description": "Only these roles are present (\"only Kit\", \"you drive\").",
+                "type": "string"
+              },
+              {
+                "const": "add",
+                "description": "These roles join (\"also Kit\").",
+                "type": "string"
+              },
+              {
+                "const": "remove",
+                "description": "These roles are no longer present (\"hands off\").",
+                "type": "string"
+              }
+            ]
+          },
+          "roles": {
+            "description": "The agents, each by its role key (its claimed role, else its handle), handle or session\nid, from list_sessions.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "roles"
+        ],
+        "type": "object"
+      },
+      "name": "present_set"
     },
     {
       "description": "Preview a publish read-only: exactly what reverse_sync_worktree would write to team content, with the same inputs (target, optional paths, sets, to). On a machine it is one manifest call. Returns entries [{path, action: add|update|remove, targetLayer, targetPath, bytes}], conflicts (never written: the team changed since the copy, or a new file's team path is taken), skipped (tracked by the repo, excluded, symlinks, over 4 MiB), unchanged, and withheldRemovals (team files a publish would only remove with includeDeletes:true; pass includeDeletes:true here to preview them as removals). Writes nothing. Compatibility: kind:selected with items:[{op:update,path,ref}], and the scope-less {codeRepoPath, sessionId} form. All forms are one flat object: `kind` picks the selected form, a scope-less field the scope-less form, anything else the target form. Optional context:{kind:\"team\"} (default, your clone), {kind:\"worktree\",id} (a registered context checkout in the same org), or {kind:\"launcher\"} (the launching session’s captured launcherContext). A context choice never moves git refs. Worktrees are listed by list_worktrees {kind:\"context\"}.\nDocs: arc-k-sync/index.html",
@@ -13603,7 +13776,7 @@
       "name": "tile_close"
     },
     {
-      "description": "List the tile groups of the focused window's tiles, or with `workspace` (a name or id from workspace_list) of that workspace's own tiles: `{status:\"ok\", result:{workspace?, groups:[{tileId, name, nameIsDefault, minimized, tabs:[{key, title, active?}]}]}}`, open groups in tree order, then minimized ones. `name` is what the person sees on the group (a memorable default until renamed); `tabs` are its tabs in order (`key` names a tab for tile_move and tile_close, `title` is what the tab bar shows, `active` marks the shown one). Not gated. Needs the tiles flag.\nDocs: arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
+      "description": "List the tile groups of the focused window's tiles, or with `workspace` (a name or id from workspace_list) of that workspace's own tiles: `{status:\"ok\", result:{workspace?, groups:[{tileId, name, nameIsDefault, minimized, rect?, tabs:[{key, title, active?}]}]}}`, open groups in tree order, then minimized ones. `rect` is an open group's place as `{x, y, w, h}` in percent of the tiles' area (0,0 the top left): groups with the same `x` and `w` share a column. `name` is what the person sees on the group (a memorable default until renamed); `tabs` are its tabs in order (`key` names a tab for tile_move and tile_close, `title` is what the tab bar shows, `active` marks the shown one). Not gated. Needs the tiles flag.\nDocs: arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -13657,7 +13830,7 @@
       "name": "tile_minimize"
     },
     {
-      "description": "Move a tab, or a whole tile group, to another group, or split it out into a group of its own on a side; one call, one undo step for the person, and it never moves keyboard focus. Name the `tab` (its key or exact title from tile_list) and its `group` (a `tileId` or exact name), or omit `tab` to move the whole `group`. `to:{group, side}`: `group` is the group to move into or beside, `side` is `center` (join it as a tab, the default) or `left`, `right`, `top`, `bottom` (a new group on that side of it): \"left of the agent group\" is `to:{group:\"<the agent group>\", side:\"left\"}`. A tab with no `to.group` goes beside its own group on `to.side`, which splits it out. To reorder a tab in its group give `to:{before|after:<tab>}` or `to:{index:n}`. `workspace` (a name or id from workspace_list) acts on the groups of that workspace's own tiles; the focused tiles when omitted. `to.workspace` (a name or id, or `foreground` for the team's own tiles) moves ONE tab to another workspace of the same team: into `to.group` (with `to.side` for a new group beside it) while that workspace shows its own tiles, else as a tab of its workspace tile; a whole group does not move across workspaces, and the move is not one undo step, so the reply carries `undoable:false` and the tile_move call that moves it back. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tab?, tileId, group, side}}` (a reorder returns `{tab, tileId, group, index, tabs}`) or `{status:\"validation\", message}` (an unknown or ambiguous group or tab, a move the tiles refuse or that changes nothing). Read the groups with tile_list.\nDocs: arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
+      "description": "Move a tab, or a whole tile group, to another group, or split it out into a group of its own on a side; one call, one undo step for the person, and it never moves keyboard focus. Name the `tab` (its key or exact title from tile_list) and its `group` (a `tileId` or exact name), or omit `tab` to move the whole `group`. `to:{group, side}`: `group` is the group to move into or beside, `side` is `center` (join it as a tab, the default) or `left`, `right`, `top`, `bottom` (a new group on that side of it): \"left of the agent group\" is `to:{group:\"<the agent group>\", side:\"left\"}`. A tab with no `to.group` goes beside its own group on `to.side`, which splits it out. To reorder a tab in its group give `to:{before|after:<tab>}` or `to:{index:n}`. `to:{direction}` (`left`, `right`, `up` or `down`, with the `group` and nothing else in `to`) moves the whole group one step that way, as the person's ⌃⌥⌘+arrow does: in a layout of columns, up and down trade places with the group beside it in its column, and left and right join the next column, or at the window's edge split it off into a new column there (a layout of rows mirrors this); a group with nowhere to go that way returns `{moved:false, reason:\"edge\"}`. `workspace` (a name or id from workspace_list) acts on the groups of that workspace's own tiles; the focused tiles when omitted. `to.workspace` (a name or id, or `foreground` for the team's own tiles) moves ONE tab to another workspace of the same team: into `to.group` (with `to.side` for a new group beside it) while that workspace shows its own tiles, else as a tab of its workspace tile; a whole group does not move across workspaces, and the move is not one undo step, so the reply carries `undoable:false` and the tile_move call that moves it back. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tab?, tileId, group, side}}` (a reorder returns `{tab, tileId, group, index, tabs}`) or `{status:\"validation\", message}` (an unknown or ambiguous group or tab, a move the tiles refuse or that changes nothing). Read the groups with tile_list.\nDocs: arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -13689,6 +13862,13 @@
               },
               "before": {
                 "description": "Reorder: put the tab just before this tab of its own group (a key or exact title).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "direction": {
+                "description": "Move the whole `group` one step `left`, `right`, `up` or `down`, as the person's\n⌃⌥⌘+arrow does. In a layout of columns, up and down trade places with the group beside it\nin its column; left and right join the next column, or at the window's edge split it off\ninto a new column there (a layout of rows mirrors this). Read the groups' `rect`s from\ntile_list to see the layout. A group only; not with `group`, `side`, `workspace`,\n`before`, `after` or `index`.",
                 "type": [
                   "string",
                   "null"
@@ -14287,6 +14467,28 @@
         "type": "object"
       },
       "name": "why_line"
+    },
+    {
+      "description": "Join or start a work group for the work you are on, so the person's roster groups you with the agents doing the same work. The agents you launch are in your group unless they set their own. Call it when you start a piece of work, and again when you move to another; an empty `name` leaves your group. The group is your role's (the role you claimed, else your tab), so a later session in the same role keeps it. Inputs: `sessionId` ($CODESENSE_TAB_SESSION_ID), `name` (at most 60 characters). Returns `{workGroup}`, null when you left it.\nDocs: arc-e-agents/mcp-only-agents.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "name": {
+            "description": "The group's name, at most 60 characters; an empty name leaves your group.",
+            "type": "string"
+          },
+          "sessionId": {
+            "description": "The calling session's tab id — pass your `$CODESENSE_TAB_SESSION_ID`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sessionId",
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "work_group_set"
     },
     {
       "description": "Read messages from the chat of the workspace this session is bound to. Args: {sessionId} optional, matching the verified caller when supplied. Optional: {since} when SET, return messages with id > since; when OMITTED, return from this session's first unread page. To inspect the whole history explicitly, pass `since: 0`; {limit} max messages (default 50, cap 500). `limit: 0` is a cheap head-id/archive-flag probe — it reads no messages and does NOT advance this session's read watermark; {workspace} must equal your session's bound workspace if present. Returns `{workspaceId, messages:[{messageId, from, fromName, createdAtMs, inReplyTo, text, primaryFile, onClick, contentType, workspaceId, kind, media}], headId, archived, unreadRemaining}` — messages are OLDEST-FIRST regardless of `since`. `kind` is `chat` for a user/agent post or `system` for a lifecycle row. `media` is set only on a post with a GIF/image: `{alt, provider, state}`, where `provider` (`giphy`|`klipy`) is omitted for other media and `state` is where the image stands on this Mac: `pending` (loading on its own, not fetched yet), `tapToLoad` (held until someone loads it), `cached` (fetched, or a local file), `failed`, or `blocked` (from a URL while this Mac's team config has media off; never stored). Each viewer's Mac can show a different state. Reading an archived workspace is permitted (archive is read-only, not invisible). Only contiguous returned history advances this session's persisted read position. An explicit cursor that skips older unread posts does not acknowledge that gap. `unreadRemaining` counts other people's posts still unread for this session; omit `since` on the next call to continue. Human inspection never acknowledges an agent's posts. Identity comes from the verified MCP connection; an unbound caller is refused. A supplied sessionId must name the caller itself. A picture the person posted that is new to you follows the JSON as a caption text block and then an image block (its still when it is too large), or a note naming why it can't be shown.\nDocs: arc-f-inboxes-and-triage/messages.html",
