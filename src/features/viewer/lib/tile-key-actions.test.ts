@@ -15,6 +15,7 @@ import { setFocusedAreaScopeReader } from "./tile-scope";
 
 import { leafWorkspaceIds, presetOfTree, type MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { isKeptByPredicate } from "@/shared/tiling/tile-keep-alive";
+import { defaultGroupName, groupSeedOf } from "./tile-group-names";
 import { coveredBy, coveredTileKeys, resetTileSpanStackForTests } from "./tile-span-stack";
 import { nextLayoutUndo, resetLayoutUndoForTests } from "@/shared/tiling/layout-undo";
 import { TABS_MAX, tabsOf } from "@/shared/tiling/tile-tabs";
@@ -124,6 +125,9 @@ import {
   NOTHING_TO_SPAN,
   restoreMinimizedGroups,
   spanFocusedGroupToward,
+  coveredGroupsOf,
+  tileGroupsOf,
+  tileNameOf,
   uncoverGroup,
   openChangeInTiles,
   forgetFileTileState,
@@ -644,6 +648,19 @@ describe("tile groups span", () => {
       ]);
       expect([...coveredTileKeys()].sort()).toEqual([NOTES, SHELL].sort());
       expect(isKeptByPredicate(SHELL)).toBe(true);
+    });
+
+    it("names a covered group as a group, never by its shown tab, in its chip and tile_list", () => {
+      covering();
+      const [group] = coveredGroupsOf(TEAM, SPEC);
+      expect(group?.cell).toBe(NOTES);
+      // Its shell tab is shown, but the name is the group's memorable default, as on screen.
+      expect(group?.name).not.toBe(tileNameOf(TEAM, SHELL));
+      expect(group?.name).toBe(defaultGroupName(groupSeedOf(NOTES, [NOTES, SHELL]), new Set()));
+      expect(tileGroupsOf(TEAM)?.find((g) => g.tileId === NOTES)).toMatchObject({
+        name: group?.name,
+        nameIsDefault: true,
+      });
     });
 
     it("the opposite arrow, or the chip, uncovers it where it was, tabs and all", () => {
