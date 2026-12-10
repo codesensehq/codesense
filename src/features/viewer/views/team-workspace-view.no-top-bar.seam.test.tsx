@@ -33,7 +33,8 @@ const inNavFoot = (testId: string) =>
 const FRAME_9: readonly [item: string, home: () => boolean][] = [
   ["the app-wide row itself is gone", () => screen.queryByTestId("title-bar") === null],
   ["the org switcher is in the nav header", () => inNavBar("identity-menu-trigger")],
-  ['"Inbox N" is in the nav header', () => inNavBar("window-bar-inbox")],
+  // The Inbox is an app, opened as a tile from a + menu: the nav has no Inbox entry.
+  ["the nav header has no Inbox entry", () => !inNavBar("window-bar-inbox")],
   [
     "the nav header leads the nav",
     () => screen.getByTestId("nav-window-bar").previousElementSibling === null,
