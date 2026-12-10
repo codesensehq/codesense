@@ -273,6 +273,8 @@ const CONNECTION_ONLY_IDENTITY_TOOLS: &[(&str, &[&str])] = &[
     // `session` names the agent paused or resumed; the caller is the verified connection.
     ("presence_pause", &["session"]),
     ("presence_resume", &["session"]),
+    // `roles` names the agents made present; the caller is the verified connection.
+    ("present_set", &["roles", "mode"]),
     (
         "tile_move",
         &[
