@@ -1,6 +1,55 @@
 {
+  "$defs": {
+    "AnyTaker": {
+      "enum": [
+        "any"
+      ],
+      "type": "string"
+    },
+    "RolePersona": {
+      "description": "A persona: the name and face a role chats under, beside its own name.",
+      "properties": {
+        "avatar": {
+          "description": "A face as launches name one: `pack:id`, `#rrggbb` or an emoji.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "Takers": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AnyTaker"
+        },
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      ],
+      "description": "Who may take a role: any session, or only the listed saved-agent keys."
+    }
+  },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "properties": {
+    "createdAt": {
+      "description": "When the record was first made, epoch milliseconds.",
+      "format": "int64",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
     "defaultHandler": {
       "default": null,
       "type": [
@@ -20,6 +69,42 @@
     },
     "name": {
       "type": "string"
+    },
+    "note": {
+      "description": "The role's state note; the handoff packet lives here.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "persona": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RolePersona"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "How the role shows in chat when it has a face of its own."
+    },
+    "scope": {
+      "description": "`global`, `story:<id>` or `workspace:<id>`; absent reads as `global`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "takers": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Takers"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Who may take the role: saved-agent keys, or `any`."
     }
   },
   "required": [

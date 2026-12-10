@@ -2,10 +2,12 @@
 import { expect, test, type Page } from "./fixtures/terminal-renderer";
 
 import { activeTeamKey } from "./fixtures/app-layout";
+import { openRightPane } from "./fixtures/right-pane";
 
 /**
  * The right bar's rail ends in a Foreman button that shows the Foreman's page in the bar. The bar
- * has a header with an ✕ that closes it, and pressing the shown pin again closes it too.
+ * has a header with an ✕ that closes it, and pressing the shown pin again closes it too. A closed
+ * bar is the right pane hidden, so the rail goes with it until ⌘J.
  */
 
 const TEAM_KEY = "acme/widgets:default";
@@ -20,6 +22,7 @@ async function open(page: Page) {
       page.evaluate(() => Boolean(window.__stores?.useViewerStore.getState().stateLoaded)),
     )
     .toBe(true);
+  await openRightPane(page);
 }
 
 test("the Foreman button shows the Foreman in the bar @p1", async ({ page }) => {
@@ -41,9 +44,12 @@ test("the header's ✕ closes the bar, and so does pressing the shown pin again 
   await expect(page.getByTestId("right-bar")).toBeVisible();
   await page.getByRole("button", { name: "Close right bar" }).click();
   await expect(page.getByTestId("right-bar")).toHaveCount(0);
+  // The bar closed is the right pane hidden, which shows no rail; ⌘J brings both back.
+  await expect(rail).toHaveCount(0);
 
-  await rail.locator(`[data-pin="${NOTES}"]`).click();
+  await openRightPane(page);
   await expect(page.getByTestId("right-bar")).toBeVisible();
   await rail.locator(`[data-pin="${NOTES}"]`).click();
   await expect(page.getByTestId("right-bar")).toHaveCount(0);
+  await expect(rail).toHaveCount(0);
 });
