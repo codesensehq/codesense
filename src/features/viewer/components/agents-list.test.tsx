@@ -44,6 +44,10 @@ afterEach(restorePlatform);
 
 vi.mock("@/tauri/commands", () => ({
   LOCAL_MACHINE_ID: "local",
+  // The present set's engine calls: left pending, so the face menu's change stays as it shows it.
+  presenceControlSet: () => new Promise(() => {}),
+  presencePresentGet: () => new Promise(() => {}),
+  presenceTakeBackAll: () => new Promise(() => {}),
   listBuiltinPanes: async () => ({ contentRoot: "/ctx", chain: [], panes: [] }),
   dashboardListSessions: () => lateRoster ?? Promise.resolve(listResult),
   agentListRefresh: async () => {
