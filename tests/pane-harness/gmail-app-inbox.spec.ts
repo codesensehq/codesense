@@ -561,3 +561,109 @@ test("the manifest declares the inbox tile's settings with defaults", async () =
   expect(SETTINGS.userEmail).toMatchObject({ type: "text", default: "" });
   expect(MANIFEST.how_to).toContain("tile_settings");
 });
+
+// ---- The real server's thread answer ----
+test("a thread in the real server's format shows every message with its body and attachments", async ({
+  mountPane,
+}) => {
+  const pane = await mount(mountPane);
+  const { frame } = pane;
+  await frame.locator("#list li[data-id=t12]").click();
+  const msgs = frame.locator("#thread .msg");
+  await expect(msgs).toHaveCount(3);
+  await expect(frame.locator("#thread .thead")).toHaveText(/Photos from the trip/);
+  for (const body of await frame.locator("#thread .msg .body").allTextContents())
+    expect(body.trim().length).toBeGreaterThan(0);
+  await expect(frame.locator("#thread .att li")).toHaveText([
+    /beach\.jpg \(2\.2 MB\)/,
+    /hills\.jpg \(1\.8 MB\)/,
+  ]);
+  // Messages the list already had keep their Gmail ids; the view publishes every one.
+  const view = await lastView(pane, "gmail-messages");
+  const shown = await msgs.evaluateAll((nodes) => nodes.map((n) => (n as HTMLElement).dataset.id));
+  for (const id of shown) expect(view.rows.some((r: { id: string }) => r.id === id)).toBe(true);
+  await expect(frame.getByText("Couldn't load the full thread")).toHaveCount(0);
+});
+
+for (const [name, answer] of [
+  [
+    "an empty thread answer",
+    { content: [{ type: "text", text: "No messages found in thread 't01'." }], isError: false },
+  ],
+  ["a failed thread read", { status: "error", error: "upstream", message: "engine text" }],
+] as const) {
+  test(`${name} keeps what the list shows and says so, never a blank thread`, async ({
+    mountPane,
+  }) => {
+    const pane = await mount(mountPane, {
+      ...FIXTURES,
+      get_gmail_thread_content: [{ results: [answer] }],
+    });
+    const { frame } = pane;
+    await frame.locator("#list li[data-id=t01]").click();
+    await expect(
+      frame.getByText("Couldn't load the full thread. Showing what the list has."),
+    ).toBeVisible();
+    await expect(frame.locator("#thread .thead")).toHaveText(/Contract renewal/);
+    await expect(frame.locator("#thread .thead")).not.toHaveText(/no subject/);
+    await expect(frame.locator("#thread .msg").first()).toBeVisible();
+    // The list holds headers only (bodies come with the thread), so the sender and date stay.
+    await expect(frame.locator("#thread .msg .h b", { hasText: "Ada Example" }).first()).toBeVisible();
+  });
+}
+
+// ---- Gmail quota ----
+const batchReads = async (pane: MountedPane) =>
+  (await reads(pane)).filter((r) => r.tool === "get_gmail_messages_content_batch");
+const threadReads = async (pane: MountedPane) =>
+  (await reads(pane)).filter((r) => r.tool === "get_gmail_thread_content");
+
+test("quota: rows are read as metadata only, a thread once when opened, and Refresh reads only new rows", async ({
+  mountPane,
+}) => {
+  const pane = await mount(mountPane);
+  const { frame } = pane;
+  await expect(frame.locator("#list li[role=option]")).toHaveCount(15);
+  for (const read of await batchReads(pane)) expect(read.args.format).toBe("metadata");
+  expect(await threadReads(pane)).toEqual([]);
+
+  // Opening a thread reads it once; going back and opening it again costs nothing.
+  await frame.locator("#list li[data-id=t01]").click();
+  await expect(frame.locator("#thread .msg")).toHaveCount(3);
+  await frame.locator("#list li[data-id=t03]").click();
+  await expect(frame.locator("#thread .msg")).toHaveCount(3);
+  await frame.locator("#list li[data-id=t01]").click();
+  await expect(frame.locator("#thread .msg")).toHaveCount(3);
+  expect((await threadReads(pane)).map((r) => r.args.thread_id)).toEqual(["t01", "t03"]);
+
+  // Refresh brings one new message: only its headers are read.
+  const before = (await batchReads(pane)).length;
+  await frame.locator("#refresh").click();
+  await expect(frame.locator("#list li[data-id=t16]")).toBeVisible();
+  const after = (await batchReads(pane)).slice(before);
+  expect(after.map((r) => r.args.message_ids)).toEqual([["m41"]]);
+  expect(after[0].args.format).toBe("metadata");
+});
+
+test("quota: a rate-limit answer says Gmail is busy, keeps the rows and retries", async ({
+  mountPane,
+}) => {
+  const limited = {
+    status: "error",
+    error: "upstream",
+    message: "Rate limit exceeded: userRateLimitExceeded",
+  };
+  const pane = await mount(mountPane, {
+    ...FIXTURES,
+    search_gmail_messages: FIXTURES.search_gmail_messages.map((rule) =>
+      rule.when?.query === "in:inbox" ? { ...rule, results: [rule.results[0], limited] } : rule,
+    ),
+  });
+  const { frame } = pane;
+  await expect(frame.locator("#list li[role=option]")).toHaveCount(15);
+  await frame.locator("#refresh").click();
+  const state = frame.locator("#state");
+  await expect(state).toHaveAttribute("data-state", "busy");
+  await expect(state).toHaveText("Gmail is busy, retrying shortly.");
+  await expect(frame.locator("#list li[role=option]")).toHaveCount(15);
+});
