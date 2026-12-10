@@ -402,6 +402,30 @@
           "menu": "(not in menu)"
         },
         {
+          "id": "viewer.span-tile-group-left",
+          "label": "Span Tile Group Left",
+          "mac": "⌃⌘←",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.span-tile-group-right",
+          "label": "Span Tile Group Right",
+          "mac": "⌃⌘→",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.span-tile-group-up",
+          "label": "Span Tile Group Up",
+          "mac": "⌃⌘↑",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.span-tile-group-down",
+          "label": "Span Tile Group Down",
+          "mac": "⌃⌘↓",
+          "menu": "(not in menu)"
+        },
+        {
           "id": "viewer.even-out-tiles",
           "label": "Even Out Tile Sizes",
           "mac": "⌘⌥=",

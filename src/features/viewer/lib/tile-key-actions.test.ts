@@ -14,6 +14,7 @@ import { workspaceKey } from "@/shared/lib/workspace-key";
 import { setFocusedAreaScopeReader } from "./tile-scope";
 
 import { leafWorkspaceIds, presetOfTree, type MosaicNode } from "@/shared/tiling/mosaic-tree";
+import { resetTileSpanStackForTests } from "./tile-span-stack";
 import { nextLayoutUndo, resetLayoutUndoForTests } from "@/shared/tiling/layout-undo";
 import { TABS_MAX, tabsOf } from "@/shared/tiling/tile-tabs";
 import { dropAt } from "@/shared/tiling/tile-drops";
@@ -122,6 +123,8 @@ import {
   moveFocusedGroupToward,
   moveFocusedTabToward,
   moveGroup,
+  NOTHING_TO_SPAN,
+  spanFocusedGroupToward,
   openChangeInTiles,
   forgetFileTileState,
   openFileInTiles,
@@ -275,6 +278,7 @@ beforeEach(async () => {
   resetTilesEnabledForTests();
   resetTileKeysForTests();
   resetLayoutUndoForTests();
+  resetTileSpanStackForTests();
   resetTilePreviewsForTests();
   s().applyLayout({ kind: "tiles", on: true });
   await readTileKeysFlag();
@@ -550,6 +554,64 @@ describe("tabs move", () => {
     expect(moveFocusedTabToward("left")).toBe(true);
     expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
     expect(nextLayoutUndo(KEY)).toBeNull();
+  });
+});
+
+describe("tile groups span", () => {
+  // The board over the plan in col 1; the spec alone in col 2; the workspace in col 3.
+  const COLS: MosaicNode = {
+    kind: "split",
+    axis: "row",
+    sizes: [40, 30, 30],
+    children: [
+      { kind: "split", axis: "column", sizes: [50, 50], children: [leaf(BOARD), leaf(PLAN)] },
+      leaf(SPEC),
+      leaf("w1"),
+    ],
+  };
+  const said = () => status.post.mock.calls.map(([line]) => line.text);
+
+  it("spans the next column in its band, and the opposite arrow gives it back exactly", () => {
+    seed(COLS, PLAN);
+    expect(spanFocusedGroupToward("right")).toBe(true);
+    // The plan spans cols 1 and 2 at the bottom; the spec keeps the top of col 2.
+    expect(tree()).toMatchObject({
+      axis: "row",
+      children: [
+        {
+          axis: "column",
+          sizes: [50, 50],
+          children: [{ axis: "row", children: [leaf(BOARD), leaf(SPEC)] }, leaf(PLAN)],
+        },
+        leaf("w1"),
+      ],
+    });
+    expect((tree() as { sizes: number[] }).sizes[0]).toBeCloseTo(70);
+    expect(client.saveLayout.mock.calls.at(-1)?.[2]).toEqual({ gesture: "tile.spanKey" });
+    expect(spanFocusedGroupToward("left")).toBe(true);
+    expect(tree()).toEqual(COLS);
+    expect(undo.record).toHaveBeenCalledTimes(2);
+    expect(focused()).toBe(PLAN);
+  });
+
+  it("says there is nothing to span into where it would cover a group", () => {
+    seed(COLS, SPEC);
+    // Right takes the workspace's column whole; left takes the board and the plan whole.
+    expect(spanFocusedGroupToward("right")).toBe(true);
+    expect(spanFocusedGroupToward("left")).toBe(true);
+    expect(tree()).toEqual(COLS);
+    expect(said()).toEqual([NOTHING_TO_SPAN, NOTHING_TO_SPAN]);
+    expect(undo.record).not.toHaveBeenCalled();
+  });
+
+  it("gives back nothing once the layout changed since: the arrow spans instead", () => {
+    seed(COLS, PLAN);
+    expect(spanFocusedGroupToward("right")).toBe(true);
+    s().setForegroundNodeSizes(TEAM, [], [60, 40]);
+    // The plan reaches the left edge, so with no span to give back, left has nowhere to go.
+    expect(spanFocusedGroupToward("left")).toBe(true);
+    expect(said()).toEqual([NOTHING_TO_SPAN]);
+    expect(tree()).toMatchObject({ axis: "row", sizes: [60, 40] });
   });
 });
 

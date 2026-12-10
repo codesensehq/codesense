@@ -63,12 +63,14 @@ import {
   leafWorkspaceIds,
   presetOfTree,
   type LayoutPreset,
+  type MosaicNode,
 } from "@/shared/tiling/mosaic-tree";
 import { beforeClose, CLOSED, type CloseResult } from "@/shared/tiling/tile-before-close";
 import {
   closeKey,
   closeTile,
   isMinimizedEntry,
+  leafRects,
   minimizeTile,
   moveGroupToward,
   moveTabToward,
@@ -85,6 +87,8 @@ import {
 } from "@/shared/tiling/tile-keys";
 import { parseTileRef, tileKeyOf, tileKindOf } from "@/shared/tiling/tile-kinds";
 import { dropAt } from "@/shared/tiling/tile-drops";
+import { spanToward } from "@/shared/tiling/span";
+import { narrowsUnderFloor } from "@/shared/tiling/width-solver";
 import { activateTab, openTab, replaceTab, tabsOf } from "@/shared/tiling/tile-tabs";
 import type { TileEdgeSide } from "@/shared/tiling/zones";
 import { itemKeyOfTileTab } from "@/shared/windows/tile-tab-item";
@@ -109,6 +113,7 @@ import {
   undoKeyOf,
   type TileScopeId,
 } from "./tile-scope";
+import { giveBackOf, popSpanStep, pushSpanStep } from "./tile-span-stack";
 import { isTileFileEditingInAnyCopy, setTileFileEditing, type FileCopy } from "./tile-file-edit";
 import { closeTileFilePanels } from "./tile-file-panels";
 import { sideDropOf } from "./tile-menu-drop";
@@ -1240,6 +1245,71 @@ function moveIn(scope: KeyScope, cell: string, direction: TileDirection, by = PE
   commit(scope, layout, { gesture: "tile.moveKey" }, undefined, { by });
   if (by.kind === "person") focusCell({ ...scope, layout }, cell);
   return true;
+}
+
+/** The hint where a span has nowhere to go. */
+export const NOTHING_TO_SPAN = "Nothing to span into here. Drag the divider to resize.";
+
+/**
+ * ⌃⌘+arrow: the focused tile group spans one band that way (`spanToward`), like a table cell's
+ * colspan, as one undo step. The opposite arrow first gives back the group's last span, exactly
+ * (`tile-span-stack.ts`); with none to give back it spans that way. Where it has nowhere to go,
+ * or the span would cover a group, cut one into an L or leave one under the floor, nothing
+ * changes and the status line says so.
+ */
+export function spanFocusedGroupToward(direction: TileDirection): boolean {
+  const scope = scopeOf(focusedScopeId(), { workspacesOnly: true });
+  if (!scope?.focused) return false;
+  spanIn(scope, scope.focused, direction);
+  return true;
+}
+
+/** Span ▸: group `cell` of `scopeId` spans or gives back that way, as the key does. False with
+ *  the flag off, no tile on screen, or nothing changed. */
+export function spanGroup(scopeId: TileScopeId, cell: string, direction: TileDirection): boolean {
+  const scope = scopeOf(scopeId, { workspacesOnly: true });
+  return !!scope && spanIn(scope, cell, direction);
+}
+
+/** Whether group `cell` of `scopeId` would span or give back that way, for the menu's rows. */
+export function canSpanGroup(
+  scopeId: TileScopeId,
+  cell: string,
+  direction: TileDirection,
+): boolean {
+  const { tree } = tileLayoutOf(scopeId);
+  if (giveBackOf(scopeId, tree, cell, direction)) return true;
+  const spanned = tree && spanToward(tree, cell, direction);
+  return !!spanned && spanned.covered.length === 0;
+}
+
+function spanIn(scope: KeyScope, cell: string, direction: TileDirection): boolean {
+  const { tree } = scope.layout;
+  const back = giveBackOf(scope.id, tree, cell, direction);
+  if (back) {
+    commit(scope, { ...scope.layout, tree: back.before }, { gesture: "tile.spanKey" });
+    popSpanStep(scope.id);
+    return true;
+  }
+  const spanned = tree && spanToward(tree, cell, direction);
+  if (!tree || !spanned || spanned.covered.length > 0 || underFloor(tree, spanned.tree, cell)) {
+    postStatusLine({ kind: "info", text: NOTHING_TO_SPAN });
+    return false;
+  }
+  commit(scope, { ...scope.layout, tree: spanned.tree }, { gesture: "tile.spanKey" });
+  pushSpanStep(scope.id, { cell, way: direction, before: tree, after: spanned.tree });
+  return true;
+}
+
+/** Whether `after` leaves a tile narrower than the floor that `before` didn't, measured by
+ *  `cell`'s frame on screen. The floor is a width's: a tile left short only draws its short form.
+ *  Nothing to measure (no frame), nothing under it. */
+function underFloor(before: MosaicNode, after: MosaicNode, cell: string): boolean {
+  const frame = queryShown(`[data-tile-frame="${CSS.escape(cell)}"]`);
+  const rect = leafRects(before).get(cell);
+  const width = frame?.getBoundingClientRect().width ?? 0;
+  if (!rect || width === 0) return false;
+  return narrowsUnderFloor(before, after, width / rect.w, null, "row");
 }
 
 /** ⌥⌘= and Even out sizes: every split of scope `scopeId`'s tiles (the active team's by default)
