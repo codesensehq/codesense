@@ -17,7 +17,7 @@ import { OVERLAY_ATTR, snapshot } from "./snapshot";
 
 type DriveMessage = { type?: unknown; id?: unknown; op?: { kind?: unknown } & Partial<ActOp> };
 
-export type DriverWindow = Window &
+type DriverWindow = Window &
   typeof globalThis & {
     __codesenseProxy?: { token?: string };
     /** Test seam: a spec shortens the pacing so it stays fast. */
@@ -38,9 +38,9 @@ function drawHighlight(element: Element): () => void {
     top: `${rect.top - 3}px`,
     width: `${rect.width + 6}px`,
     height: `${rect.height + 6}px`,
-    border: "2px solid var(--cs-highlight, #3b82f6)",
+    border: "2px solid var(--cs-highlight, Highlight)",
     borderRadius: "6px",
-    boxShadow: "0 0 0 4px color-mix(in srgb, var(--cs-highlight, #3b82f6) 25%, transparent)",
+    boxShadow: "0 0 0 4px color-mix(in srgb, var(--cs-highlight, Highlight) 25%, transparent)",
     pointerEvents: "none",
     zIndex: "2147483647",
     boxSizing: "border-box",
@@ -50,17 +50,18 @@ function drawHighlight(element: Element): () => void {
 }
 
 /** Installs the driver in `win`. Idempotent. */
-export function installDriver(win: DriverWindow) {
-  if (win.__codesenseDriver) return;
-  win.__codesenseDriver = true;
+export function installDriver(win: Window & typeof globalThis) {
+  const w = win as DriverWindow;
+  if (w.__codesenseDriver) return;
+  w.__codesenseDriver = true;
   const refs = new RefRegistry();
-  const root = () => win.document.body ?? win.document.documentElement;
+  const root = () => w.document.body ?? w.document.documentElement;
   const read = () => snapshot(root(), refs, { untrustedByDefault: true });
   const run = async (op: NonNullable<DriveMessage["op"]>) => {
     if (op.kind === "snapshot") return read();
     if (op.kind === "act") {
       const result = await act(root(), refs, op as ActOp, {
-        timing: win.__codesenseDriverTiming,
+        timing: w.__codesenseDriverTiming,
         highlight: drawHighlight,
       });
       return result.status === "ok" || result.status === "yielded"
@@ -69,13 +70,13 @@ export function installDriver(win: DriverWindow) {
     }
     throw new Error(`unknown drive op ${String(op.kind)}`);
   };
-  win.addEventListener("message", (event: MessageEvent<DriveMessage>) => {
+  w.addEventListener("message", (event: MessageEvent<DriveMessage>) => {
     const d = event.data;
-    if (event.source !== win.parent || !d || d.type !== "codesense:drive") return;
+    if (event.source !== w.parent || !d || d.type !== "codesense:drive") return;
     if (typeof d.id !== "number" || !d.op || typeof d.op !== "object") return;
     const reply = (body: Record<string, unknown>) =>
-      win.parent.postMessage(
-        { token: win.__codesenseProxy?.token, type: "codesense:drive-result", id: d.id, ...body },
+      w.parent.postMessage(
+        { token: w.__codesenseProxy?.token, type: "codesense:drive-result", id: d.id, ...body },
         "*",
       );
     run(d.op).then(

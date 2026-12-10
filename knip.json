@@ -3,7 +3,6 @@
   "project": ["src/**"],
   "entry": [
     "src/main.tsx",
-    "src/features/dashboard/lib/tile-driver/bundle.ts",
     "src-emulator/**",
     "scripts/**/*.mjs",
     "playwright*.config.ts",

@@ -11,7 +11,7 @@ import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const entry = resolve(root, "src/features/dashboard/lib/tile-driver/bundle.ts");
+const entry = resolve(root, "scripts/tile-driver-entry.mjs");
 const out = resolve(root, "src-tauri/src/http/routes/dashboard_kit/tile-driver.min.js");
 const version = JSON.parse(
   readFileSync(resolve(root, "node_modules/dom-accessibility-api/package.json"), "utf8"),

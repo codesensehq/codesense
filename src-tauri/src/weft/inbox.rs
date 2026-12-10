@@ -1135,7 +1135,7 @@ pub fn inbox_take_unread(store: &WeftStore, recipient: &str) -> WvWriteResult<Ve
 
 /// Whom the person's newest message in this store went to: the agent they last wrote to.
 pub fn last_human_recipient(store: &WeftStore) -> WvWriteResult<Option<String>> {
-    let conn = store.conn()?;
+    let conn = WeftStore::conn(store)?;
     Ok(conn
         .query_row(
             "SELECT recipient FROM wv_inbox WHERE sender = ?1 ORDER BY id DESC LIMIT 1",

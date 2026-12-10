@@ -9372,7 +9372,11 @@ impl CodesenseHandler {
         handle: Option<&str>,
     ) -> crate::apps::drive::ChatSignals {
         if self.remote_authority.is_some() || str::is_empty(session) {
-            return crate::apps::drive::ChatSignals::default();
+            return crate::apps::drive::ChatSignals {
+                workspace_shown: false,
+                tile_shown: false,
+                last_messaged: false,
+            };
         }
         let handle = handle.unwrap_or(session).to_owned();
         let tiles = self.tiles_on();
@@ -9382,7 +9386,7 @@ impl CodesenseHandler {
                 commands::await_blocking("tile_act.chat_agent", move || {
                     let store = crate::weft::WeftStore::open(path).map_err(|e| e.to_string())?;
                     crate::weft::inbox::last_human_recipient(&store)
-                        .map(|last| Option::as_deref(&last) == Some(String::as_str(&wanted)))
+                        .map(|last| Option::as_deref(&last) == Some(&*wanted))
                         .map_err(|e| e.to_string())
                 })
                 .await
