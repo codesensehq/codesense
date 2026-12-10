@@ -129,6 +129,18 @@
   pointer-events: none;
   transition: width 140ms ease;
 }
+/* A lead whose launched agent waits on the person carries the same bar. */
+.ag-row[data-needs-below="true"]::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 7px;
+  bottom: 7px;
+  width: 2px;
+  background: var(--cs-status-needs);
+  border-radius: 2px;
+  pointer-events: none;
+}
 .ag-row[data-needs="true"]:hover::after,
 .ag-row[data-needs="true"]:focus-within::after {
   width: 3px;
@@ -156,6 +168,12 @@
   color: var(--ag-muted);
 }
 /* Line two: role, place, machine, model and time, in the faint ink. */
+/* What a present agent is using: the app it last acted in. */
+.ag-using {
+  font-size: 11px;
+  line-height: var(--ag-line2-lh, 15px);
+  color: var(--ag-present, var(--ag-guide, var(--accent)));
+}
 .ag-sub {
   font-size: 11px;
   line-height: var(--ag-line2-lh, 15px);
@@ -480,6 +498,46 @@
     inset 0 0 0 1px var(--ag-face-ring),
     0 0 0 1px var(--ag-tab-cut, var(--ag-bg)),
     0 0 0 2.5px var(--ag-tab-ring, var(--ag-muted));
+}
+/* An agent chat tab's status ring, outside the active tab's own ring: green with a slight pulse
+   while it works (the only one that moves), steady yellow when it needs you, steady green when
+   ready, red when it failed, grey when it stopped. Reduced motion stops the pulse. */
+.ag-tab-face-ring {
+  position: absolute;
+  inset: -3px;
+  border-radius: 999px;
+  border: 1.5px solid var(--ag-tab-status-ring);
+  pointer-events: none;
+}
+.ag-tab-face-ring[data-ring="working"],
+.ag-tab-face-ring[data-ring="ready"] {
+  --ag-tab-status-ring: var(--cs-status-done);
+}
+.ag-tab-face-ring[data-ring="needs"] {
+  --ag-tab-status-ring: var(--cs-status-needs);
+}
+.ag-tab-face-ring[data-ring="failed"] {
+  --ag-tab-status-ring: var(--cs-status-failed);
+}
+.ag-tab-face-ring[data-ring="stopped"] {
+  --ag-tab-status-ring: var(--cs-status-idle);
+}
+.ag-tab-face-ring[data-ring="working"] {
+  animation: ag-tab-ring-pulse 1.8s ease-in-out infinite;
+}
+@keyframes ag-tab-ring-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ag-tab-face-ring[data-ring="working"] {
+    animation: none;
+  }
 }
 /* The live status, on the face's lower-right corner, cut out by the tab's own background (a
    hollow dot's hole shows that background, not the face). Nothing shows while there is no
@@ -934,6 +992,92 @@
   position: relative;
   display: inline-flex;
   flex: none;
+}
+/* The status ring on the face (D52): working pulses slightly, needs-you and ready hold steady.
+   Where a ring shows, it replaces the corner status mark, which stays for screen readers. */
+/* The present ring (D51): an agent the person let use their apps wears a bright ring in its own
+   colour, outside the status ring and its pulse, so both read at once. */
+.ag-avatar-wrap[data-present]::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border-radius: 999px;
+  pointer-events: none;
+  box-shadow: 0 0 0 2px var(--ag-present, var(--ag-guide, var(--accent)));
+}
+/* The face opens the presence menu. */
+.ag-avatar-wrap[data-testid="agent-face-menu"] {
+  cursor: pointer;
+}
+.ag-avatar-wrap[data-ring]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  pointer-events: none;
+  box-shadow: 0 0 0 2px var(--ag-ring);
+}
+.ag-avatar-wrap[data-ring="working"] {
+  --ag-ring: var(--cs-status-added);
+}
+.ag-avatar-wrap[data-ring="needs"] {
+  --ag-ring: var(--cs-status-needs);
+}
+.ag-avatar-wrap[data-ring="ready"] {
+  --ag-ring: var(--cs-status-added);
+}
+.ag-avatar-wrap[data-ring="failed"] {
+  --ag-ring: var(--cs-status-failed);
+}
+.ag-avatar-wrap[data-ring="stopped"] {
+  --ag-ring: var(--ag-faint);
+}
+.ag-avatar-wrap[data-ring="working"]::before {
+  animation: ag-ring-pulse 1.6s ease-out infinite;
+}
+@keyframes ag-ring-pulse {
+  0% {
+    box-shadow:
+      0 0 0 2px var(--ag-ring),
+      0 0 0 2px color-mix(in oklab, var(--ag-ring) 40%, transparent);
+  }
+  100% {
+    box-shadow:
+      0 0 0 2px var(--ag-ring),
+      0 0 0 6px color-mix(in oklab, var(--ag-ring) 0%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ag-avatar-wrap[data-ring="working"]::before {
+    animation: none;
+  }
+}
+/* A role's new session (a handoff): a small mark above the name that fades. */
+.ag-fresh {
+  align-self: flex-start;
+  font-size: 10px;
+  line-height: 13px;
+  font-weight: 600;
+  color: var(--cs-accent, var(--accent));
+  animation: ag-fresh-fade 4s ease forwards;
+}
+@keyframes ag-fresh-fade {
+  0%,
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ag-fresh {
+    animation: none;
+  }
+}
+.ag-avatar-wrap[data-ring] > .ag-avatar-dot {
+  opacity: 0;
+  clip-path: inset(50%);
 }
 .ag-avatar-dot {
   position: absolute;
@@ -2169,21 +2313,36 @@ html[data-ag-card-drag="refused"] * {
 .ag-row[data-manager-view] .ag-main {
   flex-basis: calc(100% - 8px);
 }
+/* A tree's lines, per parent: each parent's rail drops from under its face at its centre; at each
+   child's centre a 6px curve turns right into a stub that stops short of the child's face. The
+   face centre sits 20px down a row (6px padding, 1px nudge, half a 26px face); the elbow is 19.5px tall plus its 1px border, so its line lands on that centre. */
 .ag-tree-guide {
   position: absolute;
+  inset: 0;
+  pointer-events: none;
+  --ag-guide-line: color-mix(in oklab, var(--ag-guide) 40%, var(--ag-bg));
+}
+.ag-tree-rail,
+.ag-tree-elbow,
+.ag-tree-stem {
+  position: absolute;
+  /* Each piece wears the colour of the parent whose rail it is, at 40% on the panel. */
+  --ag-guide-line: color-mix(in oklab, var(--ag-rail-owner, var(--ag-guide)) 40%, var(--ag-bg));
+  border-left: 1px solid var(--ag-guide-line);
+}
+.ag-tree-rail {
   top: 0;
   bottom: 0;
-  width: 1px;
-  background: var(--ag-guide);
-  pointer-events: none;
 }
-.ag-tree-guide::after {
-  content: "";
-  position: absolute;
-  top: 20px;
-  height: 1px;
-  width: var(--ag-elbow-width);
-  background: var(--ag-guide);
+.ag-tree-elbow {
+  top: 0;
+  height: 19.5px;
+  border-bottom: 1px solid var(--ag-guide-line);
+  border-bottom-left-radius: 6px;
+}
+.ag-tree-stem {
+  top: 36px;
+  bottom: 0;
 }
 .ag-manager-fold {
   position: absolute;

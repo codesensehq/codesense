@@ -92,6 +92,39 @@ pub struct PresenceParams {
     pub session: String,
 }
 
+/// `present_set` inputs: who may use the person's apps, by role.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PresentSetParams {
+    /// The agents, each by its role key (its claimed role, else its handle), handle or session
+    /// id, from list_sessions.
+    pub roles: Vec<String>,
+    /// `replace` (only these are present), `add` (these join) or `remove` (these are no longer
+    /// present). Default `replace`.
+    #[serde(default)]
+    pub mode: crate::apps::present::PresentMode,
+}
+
+/// The role key `given` names among the running sessions in `rows`: a role key one of them holds,
+/// else a running session's handle or id. An agent that is not running can't be made present.
+pub(crate) fn present_role_of(
+    rows: &[super::session_list::SessionListRow],
+    given: &str,
+) -> Result<String, String> {
+    use super::session_list::role_key_of;
+    let given = given.trim();
+    let running =
+        |row: &&super::session_list::SessionListRow| super::identity_tools::is_running(row.state);
+    if let Some(row) = Iterator::find(&mut rows.iter().filter(running), |row| {
+        role_key_of(row) == given
+    }) {
+        return Ok(role_key_of(row));
+    }
+    super::identity_tools::running_in(rows, given)
+        .map(role_key_of)
+        .map_err(|why| format!("{why}; present_set names running agents (list_sessions)"))
+}
+
 /// `tile_minimize` and `tile_restore` inputs: a group by `tileId` or by its exact `name`.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -218,7 +251,7 @@ pub fn group_request(
 
 /// The viewer's request for `tile_move`: a tab or a group, and where it goes.
 pub fn move_request(params: &TileMoveParams) -> Result<(&'static str, Value), String> {
-    let has = |v: &Option<String>| v.as_deref().is_some_and(|v| !v.trim().is_empty());
+    let has = |v: &Option<String>| v.as_deref().is_some_and(|v| !str::is_empty(str::trim(v)));
     if !has(&params.tab) && !has(&params.group) {
         return Err("give the tab to move, or the group".into());
     }
@@ -282,7 +315,7 @@ pub fn move_request(params: &TileMoveParams) -> Result<(&'static str, Value), St
 
 /// The viewer's request for `tile_close`: a tab or a group.
 pub fn close_request(params: &TileCloseParams) -> Result<(&'static str, Value), String> {
-    let has = |v: &Option<String>| v.as_deref().is_some_and(|v| !v.trim().is_empty());
+    let has = |v: &Option<String>| v.as_deref().is_some_and(|v| !str::is_empty(str::trim(v)));
     if !has(&params.tab) && !has(&params.group) {
         return Err("give the tab to close, or the group".into());
     }
@@ -857,7 +890,7 @@ pub fn viewer_group<R: tauri::Runtime>(app: &tauri::AppHandle<R>, tiles: bool) -
 pub(crate) fn agent_name(handle: Option<&str>) -> String {
     handle
         .and_then(|h| h.rsplit('/').next())
-        .filter(|name| !name.is_empty())
+        .filter(|name| !str::is_empty(name))
         .unwrap_or("An agent")
         .to_owned()
 }
