@@ -6,6 +6,11 @@
  * window has one listener for them all: focus in one scope's tile leaves every other scope with
  * none focused, so one tile in the window holds the focus. Focus inside a warm team hidden behind
  * the one on screen changes nothing.
+ *
+ * A click inside a tile's frame (an HTML file, a dashboard, an app) never reaches this document,
+ * and WebKit does not always move focus to the frame for it either. The frame's shim posts
+ * `codesense:frame-focus` on its focus and on each press; the feed treats it as focus moving into
+ * the tile that holds that frame, for every frame-bodied tile alike.
  */
 import { findLeafPath } from "@/shared/tiling/mosaic-tree";
 import { isInHiddenTeam } from "@/shared/lib/warm-scopes/hidden-team";
@@ -23,7 +28,10 @@ const fed = new Map<TileScopeId, number>();
 
 /** Feeds `scopeId`'s tile focus until the returned stop is called. */
 export function feedTileFocus(scopeId: TileScopeId): () => void {
-  if (fed.size === 0) document.addEventListener("focusin", onFocusIn);
+  if (fed.size === 0) {
+    document.addEventListener("focusin", onFocusIn);
+    window.addEventListener("message", onFrameFocus);
+  }
   fed.set(scopeId, (fed.get(scopeId) ?? 0) + 1);
   let stopped = false;
   return () => {
@@ -32,13 +40,32 @@ export function feedTileFocus(scopeId: TileScopeId): () => void {
     const left = (fed.get(scopeId) ?? 1) - 1;
     if (left > 0) fed.set(scopeId, left);
     else fed.delete(scopeId);
-    if (fed.size === 0) document.removeEventListener("focusin", onFocusIn);
+    if (fed.size === 0) {
+      document.removeEventListener("focusin", onFocusIn);
+      window.removeEventListener("message", onFrameFocus);
+    }
   };
 }
 
 function onFocusIn(event: FocusEvent) {
-  if (event.target instanceof Element && isInHiddenTeam(event.target)) return;
-  const cell = event.target instanceof Element ? cellOf(event.target) : null;
+  focusFrom(event.target instanceof Element ? event.target : null);
+}
+
+/** A tile frame's shim saying focus or a press moved inside it: focus the tile holding it. */
+function onFrameFocus(event: MessageEvent) {
+  const data: unknown = event.data;
+  if (typeof data !== "object" || data === null) return;
+  if ((data as { type?: unknown }).type !== "codesense:frame-focus" || event.source === null)
+    return;
+  const frame = [...document.querySelectorAll("iframe")].find(
+    (f) => f.contentWindow === event.source,
+  );
+  if (frame && cellOf(frame) !== null) focusFrom(frame);
+}
+
+function focusFrom(target: Element | null) {
+  if (target && isInHiddenTeam(target)) return;
+  const cell = target ? cellOf(target) : null;
   const ids = [...fed.keys()];
   const owner =
     cell === null

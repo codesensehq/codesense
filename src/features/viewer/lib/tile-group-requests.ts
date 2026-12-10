@@ -91,7 +91,7 @@ export function handleTileGroupRequest(
     case "tile.minimize": {
       const group = groupOf(scope, args);
       if (group.minimized) return { ...group, changed: false };
-      if (!minimizeTileGroup(scope, group.tileId)) {
+      if (!minimizeTileGroup(scope, group.tileId, { keepFocus: true })) {
         throw new Error(`${group.name} cannot be minimized`);
       }
       return { ...group, minimized: true, changed: true };
@@ -100,7 +100,7 @@ export function handleTileGroupRequest(
       const group = groupOf(scope, args);
       if (!group.minimized) return { ...group, changed: false };
       const entry = minimizedGroupsOf(scope).find((g) => g.tileKey === group.tileId);
-      if (!entry || !restoreMinimizedGroup(scope, entry)) {
+      if (!entry || !restoreMinimizedGroup(scope, entry, { keepFocus: true })) {
         throw new Error(`${group.name} cannot be restored`);
       }
       return { ...group, minimized: false, changed: true };
