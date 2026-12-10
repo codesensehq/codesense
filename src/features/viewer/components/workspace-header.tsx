@@ -31,8 +31,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { InfoTip } from "@/components/ui/tooltip";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { DimmedMenuItem } from "@/shared/components/dimmed-menu-item";
-import { formatKeystrokeDisplay, isMac } from "@/shared/lib/shortcuts/keystroke";
-import { startDragging } from "@/shared/lib/titlebar";
+import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
+import { hasOverlayTitleBar, startDragging } from "@/shared/lib/titlebar";
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { useLandmark } from "@/shared/tiling/landmarks";
@@ -224,7 +224,7 @@ const CONTROL = "shrink-0 rounded p-1 hover:bg-muted";
 /** The header's empty middle. On macOS, where there is no app-wide bar to drag, it drags the
  *  window (frame 9), never the workspace's tile; elsewhere the OS's own title bar does. */
 function WindowDragSpace() {
-  const drags = isMac();
+  const drags = hasOverlayTitleBar();
   return (
     <span
       data-testid="workspace-header-drag-space"

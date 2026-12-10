@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { currentWindow } from "@/shared/lib/current-window";
+import { isMac } from "@/shared/lib/shortcuts/keystroke";
 import type { MouseEvent } from "react";
 
 const INTERACTIVE = "button, a, input, select, textarea, [role='button']";
@@ -17,4 +18,11 @@ export function startDragging(e: MouseEvent) {
   // area still falls through to startDragging so the window stays draggable.
   if (target.closest(INTERACTIVE) || target.closest("[data-tray-chip]")) return;
   currentWindow().startDragging();
+}
+
+/** Whether the window's title bar is the app's own, drawn under the OS's window controls (macOS's
+ *  traffic lights): the app then keeps their inset clear and its own empty chrome drags the window.
+ *  Elsewhere the OS draws its native title bar above the app. */
+export function hasOverlayTitleBar(): boolean {
+  return isMac();
 }

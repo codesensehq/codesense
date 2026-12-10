@@ -239,7 +239,8 @@ vi.mock("@tauri-apps/plugin-process", () => ({
 }));
 
 // Titlebar helper
-vi.mock("@/shared/lib/titlebar", () => ({
+vi.mock("@/shared/lib/titlebar", async (original) => ({
+  ...(await original<typeof import("@/shared/lib/titlebar")>()),
   startDragging: vi.fn(),
 }));
 

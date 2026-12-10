@@ -13,16 +13,15 @@ import { IdentityMenu } from "@/features/shell/components/identity-menu";
 import { useInboxWaiting } from "@/features/shell/lib/inbox-waiting";
 import { openInboxWherever } from "@/features/shell/lib/pinned-edge-store";
 import { KIND_ICONS } from "@/features/viewer/components/tile-tab-bar";
-import { isMac } from "@/shared/lib/shortcuts/keystroke";
 import { useActiveTeamKey } from "@/shared/lib/team-key";
-import { startDragging } from "@/shared/lib/titlebar";
+import { hasOverlayTitleBar, startDragging } from "@/shared/lib/titlebar";
 import { useOrgStore } from "@/shared/stores/org-store";
 
 /** Width (CSS px) of the macOS traffic-light zone (close/minimize/zoom). */
 export const TRAFFIC_LIGHT_WIDTH = 78;
 
 export function WindowBar({ children, testId }: { children?: ReactNode; testId: string }) {
-  const trafficLights = isMac();
+  const trafficLights = hasOverlayTitleBar();
   return (
     <div
       data-testid={testId}
