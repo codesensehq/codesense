@@ -102,8 +102,21 @@ export interface AskUserRequest {
   sessionId: string;
   /** The question text to show the human. */
   question: string;
-  /** Optional discrete choices; free-text answer when absent. */
+  /** Optional discrete choices (their labels); free-text answer when absent. */
   options?: string[];
+  /** Each option's label with what choosing it changes and what the agent does next, when the
+   *  agent gave them; same order as `options`. */
+  optionDetails?: { label: string; consequence?: string | null; next?: string | null }[];
+  /** One line on where things stand, for the "catch me up" briefing. */
+  summary?: string;
+  /** The option the agent recommends (one of `options`) and why. */
+  recommendation?: { option: string; why: string };
+  /** Things the person can open to check (untrusted text; each opens as a tile). */
+  evidence?: {
+    kind: "file" | "tile" | "pr" | "message" | "record";
+    ref: string;
+    label?: string | null;
+  }[];
   /** v1: sorts/presents questions to the human — NEVER auto-answers (AC-4). */
   category?: string;
   /** v1: urgency/impact hint for presentation — NEVER auto-answers (AC-4). */

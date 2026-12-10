@@ -4918,7 +4918,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Ask the human a BLOCKING question via the CodeSense UI and wait for the answer (MCP elicitation). Pauses you until the user answers — no need to watch the terminal. Use when you hit real ambiguity you cannot resolve. While it waits, your session shows its waiting state in agent workspaces. Contrast with post_agent_message (fire-and-forget chat). Returns `{action, content}`: `accept` (`content` is the answer), `decline` (refused), `cancel` (dismissed / timed out / session died — no answer), `handled` (the human settled it themselves outside this question, e.g. did the action in the pane: check the current state before acting, and don't redo it). ALWAYS branch on `action`; never assume. Inputs: `sessionId` (your $CODESENSE_TAB_SESSION_ID), `question`. Optional: `options` (discrete choices), `category`/`stakes` (triage hints — never used to auto-answer)."
+        description = "Ask the human a BLOCKING question via the CodeSense UI and wait for the answer (MCP elicitation). Pauses you until the user answers — no need to watch the terminal. Use when you hit real ambiguity you cannot resolve. While it waits, your session shows its waiting state in agent workspaces. Contrast with post_agent_message (fire-and-forget chat). Returns `{action, content}`: `accept` (`content` is the answer), `decline` (refused), `cancel` (dismissed / timed out / session died — no answer), `handled` (the human settled it themselves outside this question, e.g. did the action in the pane: check the current state before acting, and don't redo it). ALWAYS branch on `action`; never assume. Inputs: `sessionId` (your $CODESENSE_TAB_SESSION_ID), `question`. Optional: `options` (discrete choices: a label, or `{label, consequence, next}`), `category`/`stakes` (triage hints — never used to auto-answer). When the person must decide, ask with structure so they catch up fast: `summary` (one line on where things stand), options with `consequence` (what it changes) and `next` (what you do after), `recommendation {option, why}`, and `evidence` (up to 8 `{kind: file|tile|pr|message|record, ref, label?}` they can open)."
     )]
     async fn ask_user(
         &self,
@@ -4956,9 +4956,14 @@ impl CodesenseHandler {
             "sessionId": params.session_id,
             "question": params.question,
         });
-        if let Some(options) = &params.options {
-            payload["options"] = serde_json::json!(options);
-        }
+        super::ask_structured::add_structured(
+            &mut payload,
+            params.summary.as_deref(),
+            params.options.as_deref(),
+            params.recommendation.as_ref(),
+            params.evidence.as_deref(),
+        )
+        .map_err(|message| ErrorData::invalid_params(message, None))?;
         if let Some(category) = &params.category {
             payload["category"] = serde_json::json!(category);
         }
@@ -16906,9 +16911,20 @@ pub struct AskUserParams {
     pub session_id: String,
     /// The question to ask the human.
     pub question: String,
-    /// Optional discrete choices; a free-text answer is expected when absent.
+    /// Optional discrete choices; a free-text answer is expected when absent. Each is a label,
+    /// or `{label, consequence?, next?}`: what choosing it changes and what you do next.
     #[serde(default)]
-    pub options: Option<Vec<String>>,
+    pub options: Option<Vec<super::ask_structured::AskOption>>,
+    /// Optional one line the person reads first: where things stand.
+    #[serde(default)]
+    pub summary: Option<String>,
+    /// Optional: the option you recommend (one of the labels) and why.
+    #[serde(default)]
+    pub recommendation: Option<super::ask_structured::AskRecommendation>,
+    /// Optional: up to 8 things the person can open to check, each `{kind, ref, label?}` with
+    /// `kind` one of `file`, `tile`, `pr`, `message`, `record`.
+    #[serde(default)]
+    pub evidence: Option<Vec<super::ask_structured::AskEvidence>>,
     /// Triage hint for presentation only — NEVER used to auto-answer.
     #[serde(default)]
     pub category: Option<String>,
