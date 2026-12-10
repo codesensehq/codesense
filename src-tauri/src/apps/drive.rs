@@ -152,6 +152,13 @@ pub(crate) struct Driving {
 }
 
 impl Driving {
+    /// An empty record: no frame is driven.
+    pub(crate) fn new() -> Self {
+        Self {
+            frames: Mutex::new(HashMap::new()),
+        }
+    }
+
     fn with<T>(&self, f: impl FnOnce(&mut HashMap<String, (Driver, Option<u64>)>) -> T) -> T {
         f(&mut self.frames.lock().unwrap_or_else(|p| p.into_inner()))
     }

@@ -2532,10 +2532,7 @@ fn the_retired_preview_has_no_writer_exception() {
 /// it reaches no write primitive, like `CanMoveChecks::default()`.
 /// 314: the app data verbs (#1051) add one more derived constructor with no body here, which
 /// left the integration branch at 313 before the 313 above; CI measured 314 with both.
-/// 315: generic agent control of tiles adds the derived `Driving::default()` managed in `run`
-/// (lib.rs), the in-memory record of which agent drives which frame. It has no body here, so it
-/// reaches no write primitive, like `FrameSettings::default()`.
-const MAX_UNRESOLVED_PATHS: usize = 315;
+const MAX_UNRESOLVED_PATHS: usize = 314;
 /// The most method calls that several crate types define and that resolve to
 /// none of them, because the caller names none of those types (`.name()`, `.id()`
 /// on a value whose type is inferred). This is the walk's main blind spot; the
