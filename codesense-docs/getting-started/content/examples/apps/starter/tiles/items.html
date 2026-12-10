@@ -161,6 +161,7 @@
       }
 
       async function markDone(id, button) {
+        if (!cs?.app?.call) return;
         button.disabled = true;
         const answer = await cs.app.call("starter.done", { id }, "the person marked it done");
         if (answer?.status === "ok") {

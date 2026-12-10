@@ -175,6 +175,7 @@
       }
 
       async function comment(row, box, button) {
+        if (!cs?.app?.call) return;
         const body = box.value.trim();
         if (!body) return box.focus();
         button.disabled = true;
