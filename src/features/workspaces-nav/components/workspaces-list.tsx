@@ -5,6 +5,7 @@
  * muted while it is closed. A workspace opens to its tile groups, and its running agents are tiles in them; below them, after
  * a separator, come its child workspaces, which open the same way.
  */
+import { useWorkspaceRevealRequest } from "../lib/workspace-reveal-request";
 import {
   ArrowRight,
   ChevronLeft,
@@ -276,20 +277,36 @@ interface Reveal {
   workspaceId: string;
   cell: string;
   key: string;
+  /** The list scrolls to the tile's row: only when the workspace changed, never when focus
+   *  leaves the tiles and comes back (a pane opening or closing) or moves to another tile of the
+   *  same workspace. */
+  scroll: boolean;
 }
 
-function useReveal(teamKey: string, activeId: string | undefined): Reveal | null {
+export function useReveal(teamKey: string, activeId: string | undefined): Reveal | null {
   const scope = activeId ? workspaceScopeOf(teamKey, activeId) : null;
   const cell = useTileFocus((s) => (scope ? (s.byTeam[scope]?.focused ?? null) : null));
   const key = useTileCellTabs((s) =>
     cell ? tabsOf(cellsOfTeam(s.byTeam, teamKey), cell).active : null,
   );
-  return useMemo(
+  const found = useMemo(
     () =>
       activeId && cell && key
         ? { id: `${activeId}|${cell}|${key}`, workspaceId: activeId, cell, key }
         : null,
     [activeId, cell, key],
+  );
+  // The workspace the last reveal was in, and the one reveal the list scrolls for: set as a
+  // reveal of a new workspace first appears, and spent once that reveal ends (React's
+  // adjust-state-while-rendering). The right or bottom pane taking focus away and giving it back
+  // finds the same workspace, so it scrolls nothing.
+  const [last, setLast] = useState<{ workspaceId: string; scrollId: string | null } | null>(null);
+  if (found && found.workspaceId !== last?.workspaceId)
+    setLast({ workspaceId: found.workspaceId, scrollId: found.id });
+  else if (last?.scrollId && found?.id !== last.scrollId) setLast({ ...last, scrollId: null });
+  return useMemo(
+    () => (found ? { ...found, scroll: found.id === last?.scrollId } : null),
+    [found, last],
   );
 }
 
@@ -546,6 +563,11 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
   useEffect(() => {
     if (activeId) show(activeId, true);
   }, [activeId, show]);
+  // An agent's open of a workspace shows its row too, even when the main area stays as it is.
+  const revealAsk = useWorkspaceRevealRequest((s) => s.request);
+  useEffect(() => {
+    if (revealAsk && revealAsk.teamKey === teamKey) show(revealAsk.workspaceId, true);
+  }, [revealAsk, teamKey, show]);
   useEffect(() => {
     if (!showing) return;
     const timer = setTimeout(() => setShowing(null), 1500);
@@ -1650,6 +1672,7 @@ function GroupTreeRow({
               find={find}
               focused={focused}
               revealed={revealId !== undefined && reveal?.key === tile.key ? revealId : null}
+              scrolls={reveal?.scroll === true}
               onOpen={() => onOpenTile(tile)}
             />
           );
@@ -1665,6 +1688,7 @@ function TileButton({
   find,
   focused,
   revealed,
+  scrolls,
   onOpen,
 }: {
   tile: TileNode;
@@ -1672,17 +1696,23 @@ function TileButton({
   focused: boolean;
   /** The id of the focus that revealed this tile, while it is the one revealed. */
   revealed: string | null;
+  /** The reveal came with a workspace change, so the list scrolls to this row, once. */
+  scrolls: boolean;
   onOpen: () => void;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
   const [flashed, setFlashed] = useState<string | null>(null);
+  const scrolled = useRef<string | null>(null);
   const flash = revealed !== null && flashed !== revealed;
   useEffect(() => {
     if (!revealed) return;
-    ref.current?.scrollIntoView?.({ block: "center" });
+    if (scrolls && scrolled.current !== revealed) {
+      scrolled.current = revealed;
+      ref.current?.scrollIntoView?.({ block: "center" });
+    }
     const timer = setTimeout(() => setFlashed(revealed), 900);
     return () => clearTimeout(timer);
-  }, [revealed]);
+  }, [revealed, scrolls]);
   return (
     <button
       ref={ref}
