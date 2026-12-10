@@ -72,6 +72,18 @@ describe("applyActionEvent", () => {
     expect(s["tab-1"].log.map((step) => step.kind)).toEqual(["view-action", "app-verb"]);
   });
 
+  it("moves the agent on a driver step without logging it", () => {
+    let s = applyActionEvent({}, view());
+    s = applyActionEvent(s, view({ phase: "step", rect: { x: 4, y: 8, w: 60, h: 20 }, at: 120 }));
+    expect(s["tab-1"].rect).toEqual({ x: 4, y: 8, w: 60, h: 20 });
+    expect(s["tab-1"].log).toHaveLength(1);
+    s = applyActionEvent(s, view({ phase: "finished", ok: true, at: 140 }));
+    expect(s["tab-1"].log).toEqual([expect.objectContaining({ phase: "finished", ok: true })]);
+    expect(s["tab-1"].rect).toEqual({ x: 4, y: 8, w: 60, h: 20 });
+    s = applyActionEvent(s, view({ tile: "frame-2", at: 150 }));
+    expect(s["tab-1"].rect).toBeNull();
+  });
+
   it("keeps agents apart and caps each log", () => {
     let s: PresenceBySession = {};
     for (let i = 0; i < PRESENCE_LOG_MAX + 5; i++)

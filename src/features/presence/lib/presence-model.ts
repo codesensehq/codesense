@@ -22,7 +22,8 @@ export interface ActionActor {
 /** One `app:action-event` payload: a view action (declared or generic) or an app verb. */
 export interface ActionEvent {
   kind: "view-action" | "app-verb";
-  /** `started`/`finished` for a view action; `held`, `cancelled`, `sent` or `failed` for a verb. */
+  /** `started`, `step` (a paced op's progress, with `rect`) or `finished` for a view action;
+   *  `held`, `cancelled`, `sent` or `failed` for a verb. */
   phase: string;
   /** The frame id or host tile key; a verb event has none. */
   tile?: string;
@@ -35,6 +36,8 @@ export interface ActionEvent {
   ok?: boolean;
   status?: string;
   reason?: string;
+  /** On a `step`: the target's box, relative to the tile. */
+  rect?: { x: number; y: number; w: number; h: number };
 }
 
 /** One step in an agent's log. A started step takes its outcome when its `finished` arrives. */
@@ -60,6 +63,8 @@ export interface AgentPresence {
   what: string;
   why: string | null;
   at: number;
+  /** The target's box in its tile, from the latest driver step; null until a step names one. */
+  rect: { x: number; y: number; w: number; h: number } | null;
   /** Newest last, at most {@link PRESENCE_LOG_MAX}. */
   log: PresenceStep[];
 }
@@ -96,7 +101,9 @@ export function applyActionEvent(
   };
   const log = [...(prev?.log ?? [])];
   const last = log[log.length - 1];
-  if (
+  if (event.phase === "step") {
+    // A driver step moves the agent within its op: its position, never a log entry.
+  } else if (
     event.phase === "finished" &&
     last?.phase === "started" &&
     last.tile === step.tile &&
@@ -117,6 +124,8 @@ export function applyActionEvent(
       what: step.what,
       why: step.why ?? prev?.why ?? null,
       at: event.at,
+      rect:
+        event.rect ?? (event.phase === "step" || tile === prev?.tile ? (prev?.rect ?? null) : null),
       log: log.slice(-PRESENCE_LOG_MAX),
     },
   };
