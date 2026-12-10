@@ -149,6 +149,8 @@ pub const INTERACTIVE_VERBS: &[&str] = &[
     // Pause or resume one agent's work in tiles (`presence_pause`, `presence_resume`).
     "presence_pause",
     "presence_resume",
+    // Who may use the person's apps, set by the agent they talk to (`present_set`).
+    "present_set",
     "tile_move",
     "tile_close",
     "file_rename",

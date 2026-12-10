@@ -450,7 +450,33 @@
           : d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
       };
       const SHOWN_LABELS = (l) => l !== "UNREAD" && !CATEGORY.test(l) && l !== "IMPORTANT" && l !== "STARRED";
+      // The person's place in the list: the first row in view, how far down the pane it sits,
+      // and the row that holds focus. Rows an agent or a refresh adds above it never move what
+      // the person reads: the render puts that row back where it was. At the top, the list
+      // stays at the top, so new mail shows.
+      function listPlace() {
+        const pane = $("listPane");
+        const top = pane.getBoundingClientRect().top;
+        const rows = [...$("list").querySelectorAll("li[role=option]")];
+        const first = pane.scrollTop > 0 ? rows.find((li) => li.getBoundingClientRect().bottom > top) : null;
+        const active = document.activeElement;
+        return {
+          scroll: pane.scrollTop,
+          id: first?.dataset.id ?? null,
+          offset: first ? first.getBoundingClientRect().top - top : 0,
+          focused: active instanceof HTMLElement && $("list").contains(active) ? active.dataset.id : null,
+        };
+      }
+      function keepPlace(place) {
+        const pane = $("listPane");
+        const row = (id) => (id ? [...$("list").querySelectorAll("li[role=option]")].find((li) => li.dataset.id === id) : null);
+        const anchor = row(place.id);
+        if (anchor) pane.scrollTop += anchor.getBoundingClientRect().top - pane.getBoundingClientRect().top - place.offset;
+        else pane.scrollTop = place.scroll;
+        row(place.focused)?.focus({ preventScroll: true });
+      }
       function renderList() {
+        const place = listPlace();
         shown = threads();
         const ul = $("list");
         ul.replaceChildren();
@@ -482,10 +508,18 @@
         const current = [...ul.querySelectorAll("li[role=option]")].find((li) => li.dataset.id === focusId);
         if (current) current.tabIndex = 0;
         $("more").hidden = !nextToken;
+        keepPlace(place);
       }
       const sizeOf = (bytes) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} B`);
       function renderThread() {
         const pane = $("thread");
+        // Drawn again on the same thread (new mail, an agent's change): the person's scroll and
+        // the message they focused stay as they were.
+        const again = view.thread !== null && pane.dataset.thread === view.thread;
+        const scroll = pane.scrollTop;
+        const active = document.activeElement;
+        const focused = active instanceof HTMLElement && pane.contains(active) ? active.dataset.id : null;
+        pane.dataset.thread = view.thread ?? "";
         pane.replaceChildren();
         const back = el("button", "back", "← Back to the list");
         back.type = "button";
@@ -531,7 +565,9 @@
           pane.append(box);
         }
         renderDetail(msgs);
-        pane.querySelector(".msg.hl")?.scrollIntoView({ block: "nearest" });
+        if (!again) return void pane.querySelector(".msg.hl")?.scrollIntoView({ block: "nearest" });
+        pane.scrollTop = scroll;
+        if (focused) [...pane.querySelectorAll("article.msg")].find((a) => a.dataset.id === focused)?.focus({ preventScroll: true });
       }
       function renderDetail(msgs) {
         const aside = $("detail");

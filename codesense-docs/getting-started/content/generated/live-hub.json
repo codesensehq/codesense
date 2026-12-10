@@ -1161,9 +1161,9 @@
   "sources": {
     "src-tauri/src/live_hub/projection.rs": "ced0147a5042f9881bad2fa7281644d6c97a71fda89a8be36952e56ffa5f462c",
     "src-tauri/src/live_hub/view_key.rs": "8e76214d7c961f122717219e2893d06ccd504dc042fe96790243089ea0a2ae37",
-    "src-tauri/src/live_hub/mod.rs": "e42111b2ed1f968e89bc953e50f0ffc2467b43bcb3ad688726bf77c5a3774ff8",
+    "src-tauri/src/live_hub/mod.rs": "a223e4fe13e6e4b272cce558a4c5f6b5eb39aa39c24b8d5bb7b97ffde3c185e4",
     "src-tauri/src/live_hub/agent_list/sessions.rs": "a9726ec640a283d333235a25f81e21791f49f9231fc786e52e0f11dc60cd851d",
-    "src-tauri/src/mcp/session_list.rs": "21a24396b416aab7c785728ebf5597699f38ad0a9aefc52950253a190c3b0468",
+    "src-tauri/src/mcp/session_list.rs": "d862765eb61c6102935b4486d10c4ba586abbdc9d31a22c31310f01d98f16f11",
     "src-tauri/src/agents/session_fields.rs": "9ec6c8ab4833c6b6d6242524dac58c6203df507271a4bfa13233838553c50416",
     "src-tauri/src/live_hub/agent_list/fields.rs": "0e6d5d02a04c2e620fc4e754c5ab140cfe687eae3f3494fabdd1f44ad07416a8",
     "src-tauri/src/live_hub/effective_status.rs": "4c975cc197d37d6f0890ec4905b3db0a3b56b2deae669797bf28c284787aa2ca",

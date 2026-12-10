@@ -7,8 +7,27 @@ const unknownServer = {
   error: "unknown-server",
   message: "Mock mode has no MCP servers.",
 };
+/** Mock mode's present set: who may use the person's apps, per role, as the engine keeps it. */
+const mockPresent: Record<string, { present: boolean; hidden: boolean }> = {};
+const presentSnapshot = () => ({
+  byRole: Object.fromEntries(Object.entries(mockPresent).filter(([, c]) => c.present || c.hidden)),
+});
 /** Mock mode has no native dispatcher. Its default open policy never prompts. */
 export const verbHandlers: HandlerRegistry = {
+  presence_present_get: () => presentSnapshot(),
+  presence_control_set: ({ role, present, hidden }) => {
+    const key = String(role);
+    const now = mockPresent[key] ?? { present: false, hidden: false };
+    mockPresent[key] = {
+      present: typeof present === "boolean" ? present : now.present,
+      hidden: typeof hidden === "boolean" ? hidden : now.hidden,
+    };
+    return presentSnapshot();
+  },
+  presence_take_back_all: () => {
+    for (const control of Object.values(mockPresent)) control.present = false;
+    return presentSnapshot();
+  },
   verb_dispatch: ({ verb }) =>
     VERB_REGISTRY.some((v) => v.name === verb)
       ? { status: "admit", callId: crypto.randomUUID() }

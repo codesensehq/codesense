@@ -45,6 +45,7 @@ import { pinEdgeSlot, resetPinEdgeForTests } from "@/features/viewer/lib/pin-edg
 import { getStatusLineState, resetStatusLineForTests } from "@/shared/stores/status-line-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { setPanelVisible } from "@/shared/stores/panel-behaviour";
 import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
 
 const TEAM = "acme:delivery";
@@ -59,6 +60,8 @@ beforeEach(() => {
   useOrgStore.setState({ activeTeamName: "delivery" });
   useViewerStore.setState({ foregroundLayout: {} as never, foregroundLayoutByRail: {} });
   useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+  // The rail draws while the right area shows; folded, only its edge handle does.
+  setPanelVisible("right", true);
 });
 afterEach(() => {
   useViewerStore.getState().applyLayout({ kind: "rightSlot", on: false });
@@ -177,5 +180,16 @@ describe("with the right slot turned off again", () => {
     fireEvent.click(placed);
     expect(openKeyInTiles).toHaveBeenCalledWith(TEAM, DOC);
     expect(usePinnedEdge.getState().overlay).toBe(false);
+  });
+});
+
+describe("the right area folded", () => {
+  it("draws no rail icons: the right slot's own edge is the way back", async () => {
+    useOrgStore.setState({ activeOrgSlug: "acme" });
+    act(() => setPanelVisible("right", false));
+    render(<PinnedEdge />);
+    await waitFor(() => expect(screen.queryByTestId("pinned-edge")).toBeNull());
+    act(() => setPanelVisible("right", true));
+    expect(await screen.findByTestId("pinned-edge")).toBeTruthy();
   });
 });

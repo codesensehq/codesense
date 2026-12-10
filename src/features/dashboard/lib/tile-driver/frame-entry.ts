@@ -17,6 +17,7 @@
  */
 import { act, type ActOp, type Timing } from "./act";
 import { FieldOwners } from "./field-owners";
+import { watchPersonInput } from "./person-input";
 import { RefRegistry } from "./refs";
 import { OVERLAY_ATTR, snapshot } from "./snapshot";
 import { describeTarget, viewportRect, type DriveStep } from "./step-events";
@@ -60,6 +61,8 @@ export function installDriver(win: Window & typeof globalThis) {
   const w = win as DriverWindow;
   if (w.__codesenseDriver) return;
   w.__codesenseDriver = true;
+  // The person's input from the start, so an agent's first scroll already knows their hand.
+  watchPersonInput(w.document);
   const refs = new RefRegistry();
   const owners = new FieldOwners();
   const root = () => w.document.body ?? w.document.documentElement;

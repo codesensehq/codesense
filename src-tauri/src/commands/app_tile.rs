@@ -69,6 +69,48 @@ pub async fn presence_resume<R: tauri::Runtime>(
     presence_set(&app, &session, agent.as_deref(), false)
 }
 
+fn present_state(app: &tauri::AppHandle) -> Result<Arc<crate::apps::present::PresentSet>, String> {
+    app.try_state::<Arc<crate::apps::present::PresentSet>>()
+        .map(|s| s.inner().clone())
+        .ok_or_else(|| "the present set is not running".into())
+}
+
+/// Who may use the person's apps and whose face is hidden, per role: `{byRole: {<role>:
+/// {present, hidden}}}`. Read against the session list, so an agent that ended is no longer
+/// present.
+#[tauri::command]
+pub async fn presence_present_get(app: tauri::AppHandle) -> Result<Value, String> {
+    let set = present_state(&app)?;
+    crate::apps::present::read_live(&app, &set).await;
+    Ok(crate::apps::present::PresentSet::snapshot(&set))
+}
+
+/// The person lets an agent's role use their apps or takes it back (`present`), or hides or shows
+/// its face (`hidden`); each only when given. Answers the whole setting, as the event does.
+#[tauri::command]
+pub async fn presence_control_set(
+    app: tauri::AppHandle,
+    role: String,
+    present: Option<bool>,
+    hidden: Option<bool>,
+) -> Result<Value, String> {
+    let set = present_state(&app)?;
+    if set.set(&role, present, hidden) {
+        crate::apps::present::emit_changed(&app, &set);
+    }
+    Ok(crate::apps::present::PresentSet::snapshot(&set))
+}
+
+/// Take back all: no agent may use the person's apps; hidden faces stay hidden.
+#[tauri::command]
+pub async fn presence_take_back_all(app: tauri::AppHandle) -> Result<Value, String> {
+    let set = present_state(&app)?;
+    if set.take_back_all() {
+        crate::apps::present::emit_changed(&app, &set);
+    }
+    Ok(crate::apps::present::PresentSet::snapshot(&set))
+}
+
 fn presence_set<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     session: &str,
