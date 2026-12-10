@@ -105,6 +105,9 @@ import {
   closeTabIn,
   closeTabInTiles,
   closeTileIn,
+  minimizeTileGroup,
+  minimizedGroupsOf,
+  restoreMinimizedGroup,
   arrangeTiles,
   cycleTileArrangement,
   commitTileLayout,
@@ -860,6 +863,60 @@ describe("a tile closes", () => {
     expect(await closeTileIn(TEAM, "w1")).toBe(false);
     seed(TREE, "w1");
     expect(closeFocusedTile()).toBe(false);
+  });
+});
+
+describe("an agent's tile change keeps the person's keyboard focus", () => {
+  /** The right pane's chat, outside every tile, where the person is typing. Focus moves an earlier
+   *  test queued land first, so only this test's change can move it. */
+  async function typingInChat() {
+    await frames();
+    const chat = document.body.appendChild(document.createElement("textarea"));
+    chat.setAttribute("aria-label", "chat");
+    chat.focus();
+    return chat;
+  }
+
+  it("closing a whole tile leaves focus in the chat", async () => {
+    seed(TREE, BOARD);
+    draw(BOARD);
+    const chat = await typingInChat();
+    expect(await closeTileIn(TEAM, BOARD, { keepFocus: true })).toBe(true);
+    await frames();
+    expect(leafWorkspaceIds(tree())).toEqual(["w1", PLAN]);
+    expect(document.activeElement).toBe(chat);
+  });
+
+  it("closing a tab leaves focus in the chat, though the store still holds the tile focused", async () => {
+    seed(TREE, BOARD);
+    draw(BOARD);
+    const chat = await typingInChat();
+    expect(focused()).toBe(BOARD);
+    const result = await closeTabInTiles(TEAM, BOARD, NOTES, { keepFocus: true });
+    expect(result?.closed).toBe(true);
+    await frames();
+    expect(document.activeElement).toBe(chat);
+  });
+
+  it("minimizing and restoring a group leaves focus in the chat", async () => {
+    seed(TREE, BOARD);
+    draw(BOARD);
+    const chat = await typingInChat();
+    expect(minimizeTileGroup(TEAM, BOARD, { keepFocus: true })).toBe(true);
+    await frames();
+    expect(document.activeElement).toBe(chat);
+    const entry = minimizedGroupsOf(TEAM).at(-1);
+    expect(restoreMinimizedGroup(TEAM, entry, { keepFocus: true })).toBe(true);
+    await frames();
+    expect(document.activeElement).toBe(chat);
+  });
+
+  it("still moves focus beside when the person was in the tile it closes", async () => {
+    seed(TREE, BOARD);
+    draw(BOARD);
+    expect(domFocus()[0]).toBe(BOARD);
+    expect(await closeTileIn(TEAM, BOARD, { keepFocus: true })).toBe(true);
+    expect(s().activeWorkspace[TEAM]).toBe("w1");
   });
 });
 

@@ -1,37 +1,21 @@
 /* SPDX-License-Identifier: MIT */
-/* The focused tile (`data-tile-focused` on its frames, from the tile-focus store): a 1 px edge in
-   the focus colour and a bar tinted with it. Drawn over the body, so a terminal or a page in the
-   tile never covers the edge.
+/* Focus has one mark: a thin line in the focus colour along the lower edge of the focused
+   tile's selected tab. Nothing else shows focus: no edge around the tile, no tint on its bar, no
+   rule under the column or the workspace, and the selected tab of a tile without focus looks
+   selected (its raised fill and even 1 px ring) but carries no focus colour. So the eye has one
+   place to look.
 
    A selected tab, in a tile's bar, a terminal tile's strip or the editor's strip, is a raised
-   fill with an even 1 px ring that follows its radius; in the focused tile the fill and ring take
-   the focus colour. Never a line along one edge, which a rounded tab would clip. The fill and ring
-   are custom properties on the tab, so a pulse on it (`tile-agent-open.css`) keeps the ring.
-   Light themes' surfaces sit within a few percent of each other, so there the ring carries the
-   tab: foreground at 70%, and in the focused tile the focus colour drawn 20% toward the
-   foreground. Against its bar in the shipped light themes (worst: catppuccin), that is at least
-   3.35:1 unfocused and 3.24:1 focused in a tile's bar and the editor's strip. A terminal tile's
-   strip is darker than the terminal behind it, so its ring is the solid foreground: at least
-   3.38:1 unfocused and 3.12:1 focused. */
+   fill with an even 1 px ring that follows its radius. The fill and ring are custom properties on
+   the tab, so a pulse on it (`tile-agent-open.css`) keeps the ring; the focus line is a second
+   inset shadow drawn with them. Light themes' surfaces sit within a few percent of each other, so
+   there the ring carries the tab: foreground at 70%. Against its bar in the shipped light themes
+   (worst: catppuccin), that is at least 3.35:1. A terminal tile's strip is darker than the
+   terminal behind it, so its ring is the solid foreground: at least 3.38:1. The focus line is the
+   theme's focus colour, which each theme sets for keyboard focus. */
 
 .cs-tile-frame {
   position: relative;
-}
-.cs-tile-frame[data-tile-focused]::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border: 1px solid var(--ring);
-  pointer-events: none;
-  z-index: 20;
-}
-/* The file area's tabs are over it in the top row: its focus ring has no top edge, so the shown tab
-   joins the file below. */
-[data-file-area] .cs-tile-frame[data-tile-focused]::after {
-  border-top-width: 0;
-}
-.cs-tile-frame[data-tile-focused] > [data-tile-bar] {
-  background-color: color-mix(in srgb, var(--ring) 18%, var(--background));
 }
 
 [data-tile-bar]:not([data-column-bar]) [role="tab"][aria-selected="true"],
@@ -45,13 +29,17 @@
 .cs-terminal-tabbar [data-terminal-tabs] [role="tab"][aria-selected="true"] {
   --cs-tab-ring: inset 0 0 0 1px var(--foreground);
 }
+/* The one focus mark: the focused tile's selected tab gets a 2 px line in the focus colour along
+   its lower edge, over its usual fill and ring. */
 .cs-tile-frame[data-tile-focused]
   [data-tile-bar]:not([data-column-bar])
   [role="tab"][aria-selected="true"],
 .cs-terminal-tabbar[data-focused] [data-terminal-tabs] [role="tab"][aria-selected="true"],
-.cs-tile-frame[data-tile-focused] [data-editor-tabs] [role="tab"][aria-selected="true"] {
-  --cs-tab-fill: color-mix(in srgb, var(--ring) 14%, var(--background));
-  --cs-tab-ring: inset 0 0 0 1px color-mix(in srgb, var(--ring) 80%, var(--foreground));
+.cs-tile-frame[data-tile-focused] [data-editor-tabs] [role="tab"][aria-selected="true"],
+.cs-tile-frame[data-tile-focused] [data-column-bar] [role="tab"][aria-selected="true"] {
+  box-shadow:
+    var(--cs-tab-ring, 0 0 #0000),
+    inset 0 -2px 0 var(--ring);
 }
 .dark [data-tile-bar]:not([data-column-bar]) [role="tab"][aria-selected="true"],
 .dark [data-terminal-tabs] [role="tab"][aria-selected="true"],
@@ -59,27 +47,10 @@
   --cs-tab-fill: var(--theme-surface-viewer-raised);
   --cs-tab-ring: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 15%, transparent);
 }
-.dark
-  .cs-tile-frame[data-tile-focused]
-  [data-tile-bar]:not([data-column-bar])
-  [role="tab"][aria-selected="true"],
-.dark .cs-terminal-tabbar[data-focused] [data-terminal-tabs] [role="tab"][aria-selected="true"],
-.dark .cs-tile-frame[data-tile-focused] [data-editor-tabs] [role="tab"][aria-selected="true"] {
-  --cs-tab-fill: color-mix(in srgb, var(--ring) 14%, var(--theme-surface-viewer-raised));
-  --cs-tab-ring: inset 0 0 0 1px color-mix(in srgb, var(--ring) 55%, transparent);
-}
 
-/* The window's top row marks the column holding focus (`data-column-focused` on its cell, from
-   `use-focused-column.ts`): one 2 px rule in the focus colour along the cell's lower edge, under
-   its part of the row, following focus from the nav to main to the file area. */
-[data-column-focused] {
-  position: relative;
-}
-[data-column-focused]::after {
-  content: "";
-  position: absolute;
-  inset: auto 0 0 0;
-  height: 2px;
-  background-color: var(--ring);
-  pointer-events: none;
+/* In the tile host the focused tile's tab line is the one focus mark, so a terminal's caption line
+   (`focus-indicator.css`) stays its neutral tone there. Outside the tiles it marks focus as before;
+   the pane outline that tells split panes apart is kept everywhere. */
+[data-tile-host-mount] .cs-focus-line[data-focus-indicator] {
+  border-bottom-color: #30363d;
 }

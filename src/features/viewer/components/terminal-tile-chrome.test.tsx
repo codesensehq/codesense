@@ -548,25 +548,23 @@ describe("TerminalTileChrome — the selected tab pill", () => {
     );
   });
 
-  it("tints the focused tile's selected tab through the tab bar's focus marker", () => {
+  it("marks the focused tile's selected tab with the focus line, its fill and ring unchanged", () => {
     renderChrome({ isFocused: true });
-    expect(focusCss(selected(), "--cs-tab-fill")).toBe(
-      "color-mix(in srgb, var(--ring) 14%, var(--background))",
+    expect(focusCss(selected(), "box-shadow")?.replace(/\s+/g, " ")).toBe(
+      "var(--cs-tab-ring, 0 0 #0000), inset 0 -2px 0 var(--ring)",
     );
-    expect(focusCss(selected(), "--cs-tab-ring")).toBe(
-      "inset 0 0 0 1px color-mix(in srgb, var(--ring) 80%, var(--foreground))",
-    );
+    expect(focusCss(selected(), "--cs-tab-fill")).toBe("var(--background)");
+    expect(focusCss(selected(), "--cs-tab-ring")).toBe("inset 0 0 0 1px var(--foreground)");
   });
 
-  it("tints it in a dark theme too", () => {
+  it("marks it the same way in a dark theme", () => {
     document.documentElement.classList.add("dark");
     renderChrome({ isFocused: true });
-    expect(focusCss(selected(), "--cs-tab-fill")).toBe(
-      "color-mix(in srgb, var(--ring) 14%, var(--theme-surface-viewer-raised))",
+    expect(focusCss(selected(), "box-shadow")?.replace(/\s+/g, " ")).toBe(
+      "var(--cs-tab-ring, 0 0 #0000), inset 0 -2px 0 var(--ring)",
     );
-    expect(focusCss(selected(), "--cs-tab-ring")).toBe(
-      "inset 0 0 0 1px color-mix(in srgb, var(--ring) 55%, transparent)",
-    );
+    expect(focusCss(selected(), "--cs-tab-fill")).toBe("var(--theme-surface-viewer-raised)");
+    expect(focusCss(selected(), "--cs-tab-ring")).not.toContain("--ring");
   });
 });
 

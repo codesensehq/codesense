@@ -49,7 +49,21 @@ describe("revealOpenedWorkspace — show the story an MCP open_workspace opened"
     });
     expect(showAgent).toHaveBeenCalledWith(
       expect.objectContaining({ handle: "SW-9", sessionId: "shell-7", alive: true }),
-      { teamKey: "acme/app:core", stayInTeam: true },
+      { teamKey: "acme/app:core", stayInTeam: true, preserveFocus: false },
+    );
+  });
+
+  it("a session revealed without focus is shown where it is, leaving keyboard focus alone", async () => {
+    await revealOpenedWorkspace({
+      target: "session",
+      handle: "SW-9",
+      teamKey: "acme/app:core",
+      sessionId: "shell-7",
+      focus: false,
+    });
+    expect(showAgent).toHaveBeenLastCalledWith(
+      expect.objectContaining({ handle: "SW-9", sessionId: "shell-7" }),
+      { teamKey: "acme/app:core", stayInTeam: true, preserveFocus: true },
     );
   });
 
@@ -64,7 +78,7 @@ describe("revealOpenedWorkspace — show the story an MCP open_workspace opened"
     });
     expect(showAgent).toHaveBeenLastCalledWith(
       expect.objectContaining({ kind: "headless", provenance: { runId: "run-1", storyId: "" } }),
-      { teamKey: "acme/app:core", stayInTeam: true },
+      { teamKey: "acme/app:core", stayInTeam: true, preserveFocus: false },
     );
   });
 

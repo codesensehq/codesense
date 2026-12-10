@@ -50,16 +50,15 @@ describe("EditorTabStrip", () => {
     expect(active.className).not.toMatch(/shadow-|border-[trbl]\b/);
   });
 
-  it("takes the focus colour on its active tab inside the focused tile", () => {
+  it("marks its active tab with the focus line inside the focused tile, and no other tab", () => {
     document.documentElement.classList.add("dark");
     const { active, other } = renderStrip(true);
-    expect(focusCss(active, "--cs-tab-fill")).toBe(
-      "color-mix(in srgb, var(--ring) 14%, var(--theme-surface-viewer-raised))",
+    expect(focusCss(active, "box-shadow")?.replace(/\s+/g, " ")).toBe(
+      "var(--cs-tab-ring, 0 0 #0000), inset 0 -2px 0 var(--ring)",
     );
-    expect(focusCss(active, "--cs-tab-ring")).toBe(
-      "inset 0 0 0 1px color-mix(in srgb, var(--ring) 55%, transparent)",
-    );
+    expect(focusCss(active, "--cs-tab-fill")).toBe("var(--theme-surface-viewer-raised)");
     expect(focusCss(other, "--cs-tab-ring")).toBeUndefined();
+    expect(focusCss(other, "box-shadow")).toBeUndefined();
   });
 
   it("rings the active tab at full contrast in a light theme", () => {

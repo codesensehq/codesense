@@ -413,3 +413,45 @@ describe("StoryWorkspaceHeader on a workspace with no story of its own", () => {
     expect(screen.queryByTestId("workspace-header")).toBeNull();
   });
 });
+
+describe("a workspace header as its tile's drag handle", () => {
+  const FOLDER = { id: "generic:/scratch", kind: "generic", cwd: "/scratch" } as Workspace;
+  const grip = (header: HTMLElement) =>
+    within(header).queryByRole("img", { name: "Drag to move this group" });
+
+  it("a story's header draws the grip; a press on it or the name drags, one on ⋯ does not", async () => {
+    const onDragPress = vi.fn();
+    render(
+      <TooltipProvider>
+        <WorkspaceHeader teamKey={TEAM} workspace={WS} storyId="431" onDragPress={onDragPress} />
+      </TooltipProvider>,
+    );
+    await act(async () => {});
+    const header = screen.getByTestId("workspace-header");
+    fireEvent.pointerDown(grip(header)!, { button: 0 });
+    fireEvent.pointerDown(within(header).getByTestId("workspace-header-name"), { button: 0 });
+    expect(onDragPress).toHaveBeenCalledTimes(2);
+    fireEvent.pointerDown(screen.getByTestId("workspace-header-more"), { button: 0 });
+    expect(onDragPress).toHaveBeenCalledTimes(2);
+  });
+
+  it("a story's header without onDragPress draws no grip", async () => {
+    await renderHeader();
+    expect(grip(screen.getByTestId("workspace-header"))).toBeNull();
+  });
+
+  it("the plain group header drags from its grip, never from Close", () => {
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [FOLDER] },
+      activeWorkspace: { [TEAM]: FOLDER.id },
+    });
+    const onDragPress = vi.fn();
+    render(
+      <StoryWorkspaceHeader teamKey={TEAM} workspaceId={FOLDER.id} onDragPress={onDragPress} />,
+    );
+    const header = screen.getByTestId("workspace-header");
+    fireEvent.pointerDown(grip(header)!, { button: 0 });
+    fireEvent.pointerDown(within(header).getByRole("button", { name: "Close" }), { button: 0 });
+    expect(onDragPress).toHaveBeenCalledOnce();
+  });
+});

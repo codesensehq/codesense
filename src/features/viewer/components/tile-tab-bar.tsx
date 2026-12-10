@@ -641,10 +641,12 @@ export function TileTabBar({
                 className={`group relative flex transition-transform duration-150 ${
                   // In a column bar the active tab gives way last, truncating to its 72 px floor;
                   // the others fold instead of shrinking. A tile's tabs clip at 56 px, which keeps
-                  // the ✕ (right-1, 20 px) off the pill's centre, where a click lands.
+                  // the ✕ (right-1, 20 px) off the pill's centre, where a click lands. Every tab
+                  // also stops at a width (240 px, the active one 280 px), so one long title is
+                  // cut in its middle, whole in its tooltip, and never takes the strip.
                   column
-                    ? `items-end ${isActive ? "min-w-[72px] shrink" : "shrink-0"}${hideRightDivider ? "" : " border-r"}`
-                    : "items-center min-w-14"
+                    ? `items-end ${isActive ? "min-w-[72px] max-w-[280px] shrink" : "max-w-[240px] shrink-0"}${hideRightDivider ? "" : " border-r"}`
+                    : `items-center min-w-14 ${isActive ? "max-w-[280px]" : "max-w-[240px]"}`
                 } ${lifted ? "opacity-40" : ""} ${
                   placeholder
                     ? "rounded-[6px] outline-1 -outline-offset-1 outline-dashed outline-border"
