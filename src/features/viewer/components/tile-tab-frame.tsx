@@ -21,6 +21,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type CSSProperties,
   type PointerEvent,
   type ReactNode,
 } from "react";
@@ -65,6 +66,11 @@ export interface TileTabsView {
   /** Before `cell`'s tabs in its bar (`TileTabBar`'s `leading`), drawn by its shown tab's frame
    *  only: an area's workspace ▾, the file area's + Workspace. */
   leadingOf?(cell: string): ReactNode;
+  /** The cell whose first row starts in for the window's corner (`WindowCorner`, the nav
+   *  collapsed with no top bar): main's top-left tile, under the traffic lights. */
+  cornerCell?: string | null;
+  /** How far that row starts in: a CSS length. */
+  cornerInset?: string;
   /** A one-line bar at the top of `key`'s tab, under the tab bar and above the body's own panels
    *  (find): where else the file is open, for the file area's tabs. */
   bannerOf?(key: string): ReactNode;
@@ -143,6 +149,20 @@ const panelIdOf = (key: string) => `tile-panel:${encodeURIComponent(key)}`;
 const tabIdOf = (frame: string, key: string) =>
   `tile-tab:${encodeURIComponent(frame)}:${encodeURIComponent(key)}`;
 
+/** A tile frame. Under the window's corner its first row, the group's header, starts past it. */
+const FRAME =
+  "cs-tile-frame flex h-full w-full flex-col data-[window-corner]:[&>:first-child]:pl-[var(--window-corner-w)]";
+
+/** The frame attributes that put `cell`'s first row past the window's corner, when it is the
+ *  corner's cell. */
+function cornerOf(view: TileTabsView, cell: string) {
+  if (!view.cornerCell || view.cornerCell !== cell) return {};
+  return {
+    "data-window-corner": "",
+    style: { "--window-corner-w": view.cornerInset } as CSSProperties,
+  };
+}
+
 /** A workspace tile in the frame that draws its focus edge while it is the focused tile, with
  *  its own tab bar (`bar`, its terminals' tabs) above the body. */
 export function TileFocusFrame({
@@ -161,7 +181,8 @@ export function TileFocusFrame({
     <div
       data-tile-frame={cell}
       data-tile-focused={view.focused === cell ? "" : undefined}
-      className="cs-tile-frame flex h-full w-full flex-col"
+      {...cornerOf(view, cell)}
+      className={FRAME}
     >
       {bar}
       {/* The body keeps its place whether or not the bar draws, so it never remounts. */}
@@ -298,7 +319,8 @@ function CellFrame({
       ref={frameRef}
       data-tile-frame={cell}
       data-tile-focused={view.focused === cell ? "" : undefined}
-      className="cs-tile-frame flex h-full w-full flex-col"
+      {...cornerOf(view, cell)}
+      className={FRAME}
       onFocusCapture={() => clearAgentOpen(tileKey)}
       onPointerDownCapture={() => clearAgentOpen(tileKey)}
     >
