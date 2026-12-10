@@ -1892,18 +1892,47 @@ export function tileGroupsOf(scopeId: TileScopeId = focusedScopeId()): TileGroup
     name,
     nameIsDefault: renamed[tileId] === undefined,
   }));
+  const names = coveredNamesIn(scope);
+  const renamedCovered = renamesOf(scope.id, [...names.keys()]);
   const covered = spanStepsOf(scope.id, scope.layout.tree).flatMap((step) =>
-    (step.covered ?? []).map(({ cell, tabs }) => {
-      const name = renamesOf(scope.id, [cell])[cell] ?? tabFaceOfKey(tabs.active).name;
-      return {
-        tileId: cell,
-        name,
-        nameIsDefault: isDefaultGroupName(cell, name, tabs.keys),
-        coveredBy: groupNamesIn(scope).get(step.cell) ?? step.cell,
-      };
-    }),
+    (step.covered ?? []).map(({ cell }) => ({
+      tileId: cell,
+      name: names.get(cell) ?? cell,
+      nameIsDefault: renamedCovered[cell] === undefined,
+      coveredBy: groupNamesIn(scope).get(step.cell) ?? step.cell,
+    })),
   );
   return [...open, ...covered];
+}
+
+/** The names of the groups `scope`'s spans cover, as a group is named: its rename, else a default
+ *  no group on screen has. */
+function coveredNamesIn(scope: KeyScope): Map<string, string> {
+  const covered = spanStepsOf(scope.id, scope.layout.tree).flatMap((step) =>
+    (step.covered ?? []).map((group) => group.cell),
+  );
+  return groupNamesOf(
+    scope.id,
+    covered,
+    groupNamesIn(scope).values(),
+    undefined,
+    (cell) => tabsOf(scope.layout.cells, cell).keys,
+  );
+}
+
+/** The groups `cell` of `scopeId` covers now, newest first, by their group names, for its cover
+ *  chip. Empty with nothing covered. */
+export function coveredGroupsOf(
+  scopeId: TileScopeId,
+  cell: string,
+): { cell: string; name: string }[] {
+  const scope = scopeOf(scopeId, { anyTree: true });
+  if (!scope) return [];
+  const names = coveredNamesIn(scope);
+  return coveredBy(scope.id, scope.layout.tree, cell).map(({ group }) => ({
+    cell: group.cell,
+    name: names.get(group.cell) ?? group.cell,
+  }));
 }
 
 /** The name group `cell` of scope `scopeId` shows in menus and chips: its rename, else its

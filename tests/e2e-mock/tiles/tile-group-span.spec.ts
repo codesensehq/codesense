@@ -97,10 +97,12 @@ test("a span over a whole group covers it, its body kept; the chip names it and 
     .locator(`[data-tile-body="${D}"]`)
     .first()
     .evaluate((el) => el.setAttribute("data-probe", "kept"));
+  // The chip names D's group, as its header does, never its tab.
+  const dGroup = (await shownFrame(page, D).getByTestId("tile-group-header-name").textContent())!;
   await spanByMenu(page, C, "Right");
   await expect.poll(() => shape(page)).toEqual({ row: [{ column: ["a.md", "b.md"] }, "c.md"] });
   const chip = shownFrame(page, C).locator("[data-tile-cover-chip]");
-  await expect(chip).toHaveText(/covering d\.md/);
+  await expect(chip).toHaveText(`covering ${dGroup}`);
   // Covered, D's body stays mounted, hidden.
   await expect(page.locator(`[data-tile-body="${D}"][data-probe="kept"]`)).toHaveCount(1);
   await chip.click();
