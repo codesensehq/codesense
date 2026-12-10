@@ -98,6 +98,13 @@ export function showLeftNavView(view: LeftNavView): void {
   useLeftNavViewStore.getState().setView(principal, view);
 }
 
+/** Opens `teamKey`'s nav if it was collapsed and shows `view` in it. */
+export function openNavOn(teamKey: string, view: LeftNavView): void {
+  const viewer = useViewerStore.getState();
+  if (navDrawnCollapsed(viewer, teamKey)) viewer.setNavCollapsed(teamKey, false);
+  showLeftNavView(view);
+}
+
 /**
  * The nav hotkeys' one move: `view` is already showing in an open nav, so collapse it (the ⌘B
  * path); otherwise open the nav if it was collapsed and show `view`.
@@ -111,6 +118,5 @@ export function showNavViewOrCollapse(teamKey: string, view: LeftNavView): void 
     viewer.setNavCollapsed(teamKey, true);
     return;
   }
-  if (collapsed) viewer.setNavCollapsed(teamKey, false);
-  showLeftNavView(view);
+  openNavOn(teamKey, view);
 }

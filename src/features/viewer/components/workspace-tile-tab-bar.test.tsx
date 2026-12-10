@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 /**
  * A workspace tile's tab bar: a tab per terminal of its workspace, the active one selected; a
- * press shows another, ✕ closes one (hiding it while its agent runs), a double-click renames
- * one, and + New tab opens the tile menu: Terminal starts one in the workspace, Party opens its chat.
+ * press shows another, ✕ closes one (hiding it while its agent runs), a double-click reveals the
+ * workspace in the nav, F2 renames one, and + New tab opens the tile menu: Terminal starts one in the workspace, Party opens its chat.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@/test-utils";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@/test-utils";
+import { requestTabRename } from "@/features/viewer/lib/terminal-tab-keys";
 
 vi.mock("@/tauri/commands", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/tauri/commands")>()),
@@ -45,6 +46,10 @@ vi.mock("@/features/viewer/lib/tile-key-actions", async (importOriginal) => ({
 }));
 
 const party = vi.hoisted(() => ({ open: vi.fn() }));
+const revealed = vi.hoisted(() => ({ calls: [] as unknown[][] }));
+vi.mock("@/features/workspaces-nav/lib/workspace-reveal-request", () => ({
+  revealWorkspaceInNav: (...args: unknown[]) => revealed.calls.push(args),
+}));
 vi.mock("@/features/viewer/lib/open-party-tab", () => ({ openPartyChat: party.open }));
 
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -202,9 +207,18 @@ describe("WorkspaceTileTabBar", () => {
     expect(selectHiddenTerminalTabs(s(), TEAM, W).map((t) => t.id)).toEqual(["sid-b"]);
   });
 
-  it("renames a terminal from a double-click on its tab", async () => {
+  it("a double-click on a tab reveals the workspace in the nav, and renames nothing", () => {
+    revealed.calls = [];
     renderBar();
     fireEvent.doubleClick(within(screen.getByRole("tab", { name: "Beta" })).getByText("Beta"));
+    expect(revealed.calls).toEqual([[TEAM, W]]);
+    expect(screen.queryByRole("textbox", { name: "Tab name" })).toBeNull();
+  });
+
+  it("renames a terminal from F2 on its tab", async () => {
+    renderBar();
+    const beta = screen.getByRole("tab", { name: "Beta" });
+    act(() => requestTabRename(beta.closest<HTMLElement>("[data-tile-tab]")!.dataset.tileTab!));
     const edit = await screen.findByRole("textbox", { name: "Tab name" });
     fireEvent.change(edit, { target: { value: "Build" } });
     fireEvent.keyDown(edit, { key: "Enter" });

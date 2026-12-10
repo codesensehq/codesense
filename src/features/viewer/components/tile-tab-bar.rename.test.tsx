@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
- * Rename in place on a tile's tab bar: a double-click on a shell's or an agent's tab name, F2 on
- * its focused tab, or its menu's Rename… row edits the name with the text selected; Return keeps
- * the new name and Esc restores the old one, focus back on the tab either way. Only the label
- * changes, through the bar's `onRename`. A file tab has no rename.
+ * Rename in place on a tile's tab bar: F2 on a focused tab, or a shell's or an agent's menu row
+ * Rename…, edits the name with the text selected; Return keeps the new name and Esc restores the
+ * old one, focus back on the tab either way. Only the label changes, through the bar's
+ * `onRename`. A double-click never renames: it reveals the tab's workspace (`onRevealTab`).
  */
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -28,7 +28,11 @@ const AGENT: TileTab = {
 };
 const DOC: TileTab = { key: "doc:acme:default/plan.md", kind: "file", name: "plan.md" };
 
-function bar(onRename = vi.fn(), onRevealTab = vi.fn()) {
+function bar(
+  onRename = vi.fn(),
+  onRevealTab = vi.fn(),
+  canRename = (key: string) => key !== DOC.key,
+) {
   render(
     <TooltipProvider>
       <TileTabBar
@@ -37,7 +41,7 @@ function bar(onRename = vi.fn(), onRevealTab = vi.fn()) {
         onSelect={vi.fn()}
         onClose={vi.fn()}
         onRename={onRename}
-        canRename={(key) => key !== DOC.key}
+        canRename={canRename}
         onRevealTab={onRevealTab}
         menuOf={(key) => canRenameTileTab(key) && <TileTabRenameItem tabKey={key} />}
       />
@@ -58,9 +62,14 @@ afterEach(() => {
 });
 
 describe("rename in place on a tile tab", () => {
-  it("a double-click on a shell's name edits it with the text selected; Return keeps it", () => {
+  const f2 = (name: string) => {
+    act(() => screen.getByRole("tab", { name }).focus());
+    act(() => void expect(renameFocusedTileTab()).toBe(true));
+  };
+
+  it("F2 on a focused shell tab edits its name with the text selected; Return keeps it", () => {
     const onRename = bar();
-    fireEvent.doubleClick(nameOf(SHELL));
+    f2("Terminal 2");
     expect(field().value).toBe("Terminal 2");
     expect(selected(field())).toBe("Terminal 2");
     expect(document.activeElement).toBe(field());
@@ -73,7 +82,7 @@ describe("rename in place on a tile tab", () => {
 
   it("Esc restores the old name and renames nothing", () => {
     const onRename = bar();
-    fireEvent.doubleClick(nameOf(AGENT));
+    f2("default/dev · acme");
     expect(field().value).toBe("dev");
     fireEvent.change(field(), { target: { value: "reviewer" } });
     fireEvent.keyDown(field(), { key: "Escape" });
@@ -83,50 +92,33 @@ describe("rename in place on a tile tab", () => {
     expect(document.activeElement).toBe(screen.getByRole("tab", { name: "default/dev · acme" }));
   });
 
-  it("F2 on a focused agent tab edits its name", () => {
-    const onRename = bar();
-    act(() => screen.getByRole("tab", { name: "default/dev · acme" }).focus());
-    act(() => void expect(renameFocusedTileTab()).toBe(true));
-    expect(field().value).toBe("dev");
-    fireEvent.change(field(), { target: { value: "reviewer" } });
+  it("F2 on a focused file tab edits its name too", () => {
+    const onRename = bar(vi.fn(), vi.fn(), () => true);
+    f2("plan.md");
+    expect(field().value).toBe("plan.md");
+    fireEvent.change(field(), { target: { value: "roadmap.md" } });
     fireEvent.keyDown(field(), { key: "Enter" });
-    expect(onRename).toHaveBeenCalledExactlyOnceWith(AGENT.key, "reviewer");
+    expect(onRename).toHaveBeenCalledExactlyOnceWith(DOC.key, "roadmap.md");
   });
 
-  it("F2 is no tile rename on a file tab, nor with the flag off", () => {
+  it("F2 is no tile rename with the flag off", () => {
     bar();
-    act(() => screen.getByRole("tab", { name: "plan.md" }).focus());
-    expect(renameFocusedTileTab()).toBe(false);
     tiles.on = false;
     act(() => screen.getByRole("tab", { name: "Terminal 2" }).focus());
     expect(renameFocusedTileTab()).toBe(false);
     expect(screen.queryByRole("textbox", { name: "Tab name" })).toBeNull();
   });
 
-  it("a file tab's name does not edit on a double-click", () => {
-    const onRename = bar();
-    fireEvent.doubleClick(nameOf(DOC));
-    expect(screen.queryByRole("textbox", { name: "Tab name" })).toBeNull();
-    expect(onRename).not.toHaveBeenCalled();
-  });
-
-  it("a double-click on a file tab's pill reveals it, whether on its name or off it", () => {
+  it("a double-click on any tab, on its name or off it, reveals it and renames nothing", () => {
     const onReveal = vi.fn();
-    bar(vi.fn(), onReveal);
+    const onRename = bar(vi.fn(), onReveal);
+    fireEvent.doubleClick(nameOf(SHELL));
+    fireEvent.doubleClick(screen.getByRole("tab", { name: "default/dev · acme" }));
     fireEvent.doubleClick(nameOf(DOC));
     fireEvent.doubleClick(screen.getByRole("tab", { name: "plan.md" }));
-    expect(onReveal).toHaveBeenCalledTimes(2);
-    expect(onReveal).toHaveBeenCalledWith(DOC.key);
-  });
-
-  it("a double-click on a shell's or an agent's pill renames it and reveals nothing", () => {
-    const onReveal = vi.fn();
-    bar(vi.fn(), onReveal);
-    fireEvent.doubleClick(nameOf(SHELL));
-    expect(field().value).toBe("Terminal 2");
-    fireEvent.keyDown(field(), { key: "Escape" });
-    fireEvent.doubleClick(screen.getByRole("tab", { name: "default/dev · acme" }));
-    expect(onReveal).not.toHaveBeenCalled();
+    expect(screen.queryByRole("textbox", { name: "Tab name" })).toBeNull();
+    expect(onRename).not.toHaveBeenCalled();
+    expect(onReveal.mock.calls).toEqual([[SHELL.key], [AGENT.key], [DOC.key], [DOC.key]]);
   });
 
   it("a shell's or an agent's menu has Rename…, which edits in place; a file's has none", async () => {
