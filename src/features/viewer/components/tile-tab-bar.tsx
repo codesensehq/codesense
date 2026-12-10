@@ -85,7 +85,9 @@ import {
   takeTileTabMenuRequest,
   useTileTabMenuRequest,
 } from "@/features/viewer/lib/tile-tab-menu-request";
+import { AgentFaceView } from "./agent-identity";
 import { AgentTabIcon } from "./agent-tab-face";
+import type { AgentFace } from "@/features/viewer/lib/agent-list-view";
 import { FoldedTabsMark } from "./tile-tab-folded-mark";
 import { useTileTabDetails, useTrackTabArrivals } from "@/features/viewer/lib/tile-tab-live";
 import { useColumnFold, useHideInMenu } from "@/features/viewer/lib/use-column-fold";
@@ -130,9 +132,10 @@ export interface TileTab {
   unloaded?: boolean;
   /** A preview tab, replaced by the next preview open: its name is in italics. */
   preview?: boolean;
-  /** An agent added this tab and the person has not touched it yet: the tab pulses once and says
-   *  so in its accessible name. `background` adds an accent dot, for a tab opened out of view. */
-  addedBy?: { agent: string; background: boolean };
+  /** An agent added this tab and the person has not touched it yet: the tab pulses once, says
+   *  so in its accessible name and carries the agent's `face`. Without a face, `background` adds
+   *  an accent dot, for a tab opened out of view. */
+  addedBy?: { agent: string; background: boolean; face?: AgentFace };
 }
 
 /** A column bar's unsaved dot: the editor strip's, which ✕ replaces on hover. */
@@ -748,12 +751,18 @@ export function TileTabBar({
                   {tab.badge && (
                     <span className="flex flex-shrink-0 items-center">{tab.badge}</span>
                   )}
-                  {tab.addedBy?.background && (
-                    <span
-                      data-tile-tab-added-dot=""
-                      aria-hidden
-                      className="h-1.5 w-1.5 flex-shrink-0 rounded-full bg-accent"
-                    />
+                  {tab.addedBy?.face ? (
+                    <span data-tile-tab-added-face="" aria-hidden className="flex flex-shrink-0">
+                      <AgentFaceView face={tab.addedBy.face} size={14} />
+                    </span>
+                  ) : (
+                    tab.addedBy?.background && (
+                      <span
+                        data-tile-tab-added-dot=""
+                        aria-hidden
+                        className="h-1.5 w-1.5 flex-shrink-0 rounded-full bg-accent"
+                      />
+                    )
                   )}
                   {tab.chip && (
                     <span data-tile-tab-chip="" className="flex flex-shrink-0 items-center">
