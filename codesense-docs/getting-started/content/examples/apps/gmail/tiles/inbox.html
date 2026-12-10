@@ -127,7 +127,8 @@
       <textarea id="cBody" aria-label="Message"></textarea>
       <div class="cacts">
         <button type="button" id="cSave">Save draft</button>
-        <button type="button" id="cSend" class="primary">Send</button>
+        <!-- Sends mail: an agent's click waits for the person (data-cs-confirm). -->
+        <button type="button" id="cSend" class="primary" data-cs-confirm="gmail.send">Send</button>
       </div>
     </section>
     <script>

@@ -483,6 +483,42 @@ test("a send Gmail refuses keeps the draft and says so", async ({ mountPane }) =
   await expect(frame.locator("#cBody")).toHaveValue("Draft body.");
 });
 
+// What an agent reads of the tile (tile_read's snapshot), flattened.
+type TileNode = { ref: string; name?: string; text?: string; confirm?: true; children?: TileNode[] };
+const flatNodes = (nodes: TileNode[]): TileNode[] =>
+  nodes.flatMap((n) => [n, ...flatNodes(n.children ?? [])]);
+async function tileNodes(pane: MountedPane): Promise<TileNode[]> {
+  const read = await pane.drive({ kind: "snapshot" });
+  if (!read.ok) throw new Error(read.error ?? "no answer");
+  return flatNodes(read.result.elements);
+}
+const tileNode = (nodes: TileNode[], name: string) => {
+  const node = nodes.find((n) => n.name === name || n.text === name);
+  if (!node) throw new Error(`no element ${name}`);
+  return node;
+};
+
+test("Send is a confirm control to an agent, and an agent's click on it sends nothing", async ({
+  mountPane,
+}) => {
+  const pane = await mount(mountPane, FIXTURES);
+  const { frame } = pane;
+  await frame.locator("#list li[data-id=t01]").click();
+  await frame.getByRole("button", { name: "Reply" }).click();
+  await frame.locator("#cBody").fill("Draft body.");
+
+  const nodes = await tileNodes(pane);
+  const send = tileNode(nodes, "Send");
+  expect(send.confirm).toBe(true);
+  expect(tileNode(nodes, "Save draft").confirm).toBeUndefined();
+
+  const click = await pane.drive({ kind: "act", action: "click", ref: send.ref });
+  expect(click.ok).toBe(true);
+  expect(click.result).toMatchObject({ status: "confirm", target: { name: "Send" } });
+  expect(await verbCalls(pane)).toEqual([]);
+  await expect(frame.locator("#cBody")).toHaveValue("Draft body.");
+});
+
 test("the manifest: gmail.send maps only the draft id, with no confirm or hold", async () => {
   const send = MANIFEST.verbs["gmail.send"];
   expect(send.tool).toBe("send_gmail_message");
