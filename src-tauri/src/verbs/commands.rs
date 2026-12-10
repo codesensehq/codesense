@@ -45,10 +45,70 @@ pub async fn verb_dispatch(
         .by_id(&caller.frame_id);
     let mut dispatcher = state.0.lock().map_err(|e| e.to_string())?;
     dispatcher.set_flushing(&caller.frame_id, flushing.unwrap_or(false));
+    let held = HeldCall::of(&app, frame.as_ref(), &verb, &args);
     let decision =
         dispatch_registered_frame(&mut dispatcher, frame.as_ref(), &verb, args, &policy, now());
     dispatcher.set_flushing(&caller.frame_id, false);
+    drop(dispatcher);
+    // An app verb held for the person while an agent drives the page: the agent waits on the
+    // person, so the person's needs-you and briefing show it as that agent's question.
+    if let (Decision::Pending { confirm_id, .. }, Some(held)) = (&decision, held) {
+        held.open(&app, confirm_id);
+    }
     Ok(decision)
+}
+
+/// An `app.call` on a frame an agent is driving: what its held verb's ask says.
+struct HeldCall {
+    session: String,
+    agent: String,
+    app: String,
+    verb: String,
+    arg_names: Vec<String>,
+    why: Option<String>,
+    tile: String,
+}
+
+impl HeldCall {
+    fn of<R: tauri::Runtime>(
+        app: &tauri::AppHandle<R>,
+        frame: Option<&crate::dashboard_stream::frame::FrameRecord>,
+        verb: &str,
+        args: &serde_json::Value,
+    ) -> Option<Self> {
+        use tauri::Manager;
+        if verb != "app.call" {
+            return None;
+        }
+        let frame = frame?;
+        let driver = app
+            .try_state::<std::sync::Arc<crate::apps::drive::Driving>>()?
+            .driver_of(&frame.frame_id, now())?;
+        let tile = Result::ok(crate::apps::view::app_tile(frame))?;
+        Some(Self {
+            session: driver.session,
+            agent: driver.agent,
+            app: tile.manifest.display_title(),
+            verb: serde_json::Value::as_str(&args["verb"])
+                .unwrap_or_default()
+                .to_string(),
+            arg_names: crate::apps::held_ask::arg_names(args),
+            why: serde_json::Value::as_str(&args["why"]).map(str::to_string),
+            tile: frame.frame_id.clone(),
+        })
+    }
+
+    fn open<R: tauri::Runtime>(&self, app: &tauri::AppHandle<R>, confirm_id: &str) {
+        let held = crate::apps::held_ask::HeldVerb {
+            agent: &self.agent,
+            app: &self.app,
+            verb: &self.verb,
+            arg_names: &self.arg_names,
+            why: self.why.as_deref(),
+            tile: &self.tile,
+        };
+        crate::apps::held_ask::open(app, confirm_id, &self.session, &held);
+    }
 }
 
 fn dispatch_registered_frame(
@@ -212,15 +272,19 @@ mod tests {
 
 #[tauri::command]
 pub fn verb_answer(
+    app: tauri::AppHandle,
     state: State<'_, VerbState>,
     confirm_id: String,
     allow: bool,
 ) -> Result<Call, String> {
-    state
+    let call = state
         .0
         .lock()
         .map_err(|e| e.to_string())?
-        .answer(&confirm_id, allow)
+        .answer(&confirm_id, allow);
+    // Settled on the sheet: an agent's open question for it is handled.
+    crate::apps::held_ask::settled_on_sheet(&app, &confirm_id);
+    call
 }
 #[tauri::command]
 pub fn verb_settle(

@@ -16,6 +16,9 @@ pub(crate) mod drive;
 #[cfg(test)]
 mod drive_tests;
 pub(crate) mod file_cache;
+pub(crate) mod held_ask;
+#[cfg(test)]
+mod held_ask_tests;
 pub(crate) mod manifest;
 pub(crate) mod runner;
 pub(crate) mod settings;
