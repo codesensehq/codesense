@@ -48,6 +48,8 @@ export type PaneFixtures = Pick<
   | "mcp"
   | "appReads"
   | "appCalls"
+  | "appSettings"
+  | "appSettingsDefaults"
 > & {
   slotId?: "right-pane" | "dock" | "file-nav";
   /** The app's active team before the pane mounts, as `setTeam` sets it. Default: fixture/dev.
@@ -122,6 +124,8 @@ export type MountedPane = {
   upsert: (topic: string, row: Row) => Promise<void>;
   /** Create or update a record of a `recordCollections` collection, pushing its records delta. */
   setRecord: (collection: string, id: string, fields: Record<string, unknown>) => Promise<void>;
+  /** An agent's `tile_settings` patch on the open app tile: saved, then pushed to the tile. */
+  setSettings: (patch: Record<string, unknown>) => Promise<void>;
   /** Delete a record of a `recordCollections` collection, pushing its records delta. */
   removeRecord: (collection: string, id: string) => Promise<void>;
   /** The windows the pane has requested for a topic, in order. */
@@ -312,6 +316,7 @@ export const test = base.extend<
         flush: (deadlineMs = 500) => control("flushAll", deadlineMs),
         setTheme: (theme) => control("setTheme", theme),
         sendIntent: (intent) => control("sendIntent", intent),
+        setSettings: (patch) => control("setSettings", patch) as Promise<void>,
         act: (action, args = {}) =>
           control("act", action, args) as Promise<
             { ok: true } | { ok: false; error: string | null }

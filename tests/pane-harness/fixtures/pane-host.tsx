@@ -31,11 +31,17 @@ import { installFakeTauri } from "../../frame-security/fixtures/fake-tauri";
 import {
   appActionTargets,
   runAppActionRequest,
+  runAppSettingsChange,
 } from "../../../src/shared/hooks/use-app-action-bridge";
 import type { PaneHostFixtures, PaneTheme } from "../harness";
 
 const fixtures: PaneHostFixtures | undefined = (window as any).paneFixtures;
 const api = installFakeTauri(fixtures ?? {});
+// A settings change reaches the one open tile the way the main window relays the engine's event.
+api.appSettingsChanged = (settings: Record<string, unknown>) => {
+  const [frameId] = appActionTargets();
+  if (frameId) runAppSettingsChange({ frameIds: [frameId], settings });
+};
 if (fixtures?.activeTeam !== undefined) {
   useOrgStore.setState({
     activeOrgSlug: fixtures.activeTeam?.org ?? null,
@@ -144,6 +150,10 @@ function Host() {
           answer = { ok, error };
         });
         return answer.ok ? { ok: true } : { ok: false, error: answer.error };
+      },
+      // An agent's tile_settings patch on the open tile, through the same store as the page's own.
+      setSettings: async (patch: Record<string, unknown>) => {
+        api.setAppSettings(patch);
       },
       // The pane's own prefs entry, and a pick in a React chat composer written to it the way
       // the app's composers write theirs (the harness entry has no dashboard ref: a `pane:` key).

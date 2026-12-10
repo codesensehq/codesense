@@ -89,6 +89,9 @@ how_to: |
     4. app_call gmail.send {draftId} sends that draft as it stands, then
        tile_act gmail.showDraft {draftId, sent: true} marks it sent in the tile.
   Draft first, show it, ask the user in chat before gmail.send unless they already told you to send.
+  Change what the tile shows by default with tile_settings: focusSenders and focusLabels make mail
+  important, filter picks inbox, unread or sent, and sort is important-first, newest or
+  unread-first. tile_read shows the current settings.
   Never edit the cache files: they mirror Gmail. Mail changes only through gmail.draft and
   gmail.send.
 
@@ -105,3 +108,10 @@ tiles:
         description: "Show a draft in the compose view so the person can read it before it is sent; sent marks it sent."
         args: { draftId: text, threadId: text, to: text, cc: text, subject: text, body: text, sent: boolean }
     anchors: [thread, message]
+    # Per tile instance; agents read them in tile_read and change them with tile_settings.
+    settings:
+      focusLabels: { type: list, default: [] } # threads with any of these labels count as important
+      focusSenders: { type: list, default: [] } # addresses or domains whose mail is always important
+      filter: { type: choice, allowedValues: [inbox, unread, sent], default: inbox }
+      sort: { type: choice, allowedValues: [important-first, newest, unread-first], default: important-first }
+      userEmail: { type: text, default: "" } # for a server that asks for the address
