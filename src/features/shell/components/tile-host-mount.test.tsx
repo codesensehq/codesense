@@ -154,6 +154,7 @@ vi.mock("@/features/viewer/components/workspace-tile-tab-bar", () => ({
 }));
 // An agent tab's bar parts are their own file's to test; here the bar draws none.
 vi.mock("@/features/viewer/components/agent-tile-parts", () => ({
+  AgentTileSwitch: () => null,
   AgentTileMenu: () => null,
   AgentTileStopHost: () => null,
 }));

@@ -41,17 +41,13 @@ const openAgent = (page: Page, target: Record<string, unknown>) =>
 const tile = (page: Page) => page.locator(`[data-tile-body="${KEY}"]`);
 
 async function expectView(page: Page, view: "chat" | "cli") {
-  // The tile's ⋯ rows, Chat and CLI first, check the view it shows.
-  await page
-    .getByTestId("tile-tab-bar")
-    .filter({ has: page.locator(`[data-tile-tab="${KEY}"]`) })
-    .getByRole("button", { name: /^More for/ })
-    .click();
+  // The tile bar's flip shows the other view's icon and says which view the tile shows.
   await expect(
-    page.getByRole("menuitemcheckbox", { name: view === "chat" ? /^Chat/ : /^CLI/ }),
-  ).toHaveAttribute("aria-checked", "true");
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("menu")).toHaveCount(0);
+    page
+      .getByTestId("tile-tab-bar")
+      .filter({ has: page.locator(`[data-tile-tab="${KEY}"]`) })
+      .locator('[data-testid^="chat-cli-flip-"]'),
+  ).toHaveAttribute("data-view", view);
   const composer = tile(page).getByPlaceholder("Message Scout");
   if (view === "chat") await expect(composer).toBeVisible();
   else await expect(composer).toBeHidden();
@@ -116,17 +112,17 @@ test("an agent that is a workspace's active tab in main flips Chat and CLI with 
     .getByRole("button", { name: "Minimize tile group" })
     .click();
   await page.getByRole("tab", { name: /^remote codese/ }).click();
-  const chat = page.getByTestId(`chat-cli-switch-${HAND_TAB}-chat`);
-  const cli = page.getByTestId(`chat-cli-switch-${HAND_TAB}-cli`);
+  // The tab bar's flip: data-view is the view the tab shows.
+  const flip = page.getByTestId(`chat-cli-flip-${HAND_TAB}`);
   // A hand-started agent the app hasn't seen working opens on its CLI.
-  await expect(cli).toHaveAttribute("aria-checked", "true");
+  await expect(flip).toHaveAttribute("data-view", "cli");
   // From inside the agent's terminal, where a person types.
   await page.locator(`[data-terminal-session-id="${HAND_TAB}"] .xterm`).first().click();
 
   await flipKey(page);
-  await expect(chat).toHaveAttribute("aria-checked", "true");
+  await expect(flip).toHaveAttribute("data-view", "chat");
   await flipKey(page);
-  await expect(cli).toHaveAttribute("aria-checked", "true");
+  await expect(flip).toHaveAttribute("data-view", "cli");
 });
 
 test("an agent that is the active tab of the workspace the bottom shows flips Chat and CLI with ⌘I @p0", async ({
@@ -148,15 +144,15 @@ test("an agent that is the active tab of the workspace the bottom shows flips Ch
   ).toBe(true);
   const bottom = page.locator("[data-tile-area='bottom']");
   await bottom.getByRole("tab", { name: /^remote codese/ }).click();
-  const chat = page.getByTestId(`chat-cli-switch-${HAND_TAB}-chat`);
-  const cli = page.getByTestId(`chat-cli-switch-${HAND_TAB}-cli`);
-  await expect(cli).toHaveAttribute("aria-checked", "true");
+  // The tab bar's flip: data-view is the view the tab shows.
+  const flip = page.getByTestId(`chat-cli-flip-${HAND_TAB}`);
+  await expect(flip).toHaveAttribute("data-view", "cli");
   await bottom.locator(`[data-terminal-session-id="${HAND_TAB}"] .xterm`).first().click();
 
   await flipKey(page);
-  await expect(chat).toHaveAttribute("aria-checked", "true");
+  await expect(flip).toHaveAttribute("data-view", "chat");
   // The chat's composer takes the keyboard, in the workspace's tile there.
   await expect(bottom.getByPlaceholder("Message Claude")).toBeFocused();
   await flipKey(page);
-  await expect(cli).toHaveAttribute("aria-checked", "true");
+  await expect(flip).toHaveAttribute("data-view", "cli");
 });
