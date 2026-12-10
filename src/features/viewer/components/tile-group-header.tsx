@@ -108,8 +108,9 @@ export function GroupDragGrip() {
 }
 
 /** A group header's pointerdown, as its drag handle: a primary press on the header itself, its
- *  grip or its name starts `onDragPress`; one on a control (a button, a link, a field, a menu
- *  row), or in a menu drawn from it into a portal, is the control's. */
+ *  grip or its name starts `onDragPress` and selects no text (a native selection begun here would
+ *  run on into the tile's own text as the drag crosses it); one on a control (a button, a link, a
+ *  field, a menu row), or in a menu drawn from it into a portal, is the control's. */
 export function groupDragDown(onDragPress: (e: PointerEvent<HTMLElement>) => void) {
   return (e: PointerEvent<HTMLElement>) => {
     if (e.button !== 0) return;
@@ -117,7 +118,9 @@ export function groupDragDown(onDragPress: (e: PointerEvent<HTMLElement>) => voi
     const onControl = (e.target as Element).closest(
       "button, a, input, textarea, [contenteditable='true'], [role='menuitem']",
     );
-    if (!onControl) onDragPress(e);
+    if (onControl) return;
+    e.preventDefault();
+    onDragPress(e);
   };
 }
 
@@ -188,7 +191,7 @@ export function TileGroupHeader({
       // The host's own chrome: an agent reading the tile takes its labels as trusted.
       data-cs-trusted=""
       data-testid={testId}
-      className="flex h-7 min-w-0 shrink-0 items-center gap-1 overflow-hidden border-b border-border px-2 text-xs"
+      className="flex h-7 min-w-0 shrink-0 items-center gap-1 overflow-hidden border-b border-border px-2 text-xs select-none"
       // A press on the header belongs to the group, never the drag of a tile around it.
       onPointerDown={(e) => {
         e.stopPropagation();

@@ -74,6 +74,9 @@ export function beginTileDrag(
     if (!live) {
       if (Math.hypot(point.x - start.x, point.y - start.y) < DRAG_START_PX) return;
       live = true;
+      // A selection already running (begun by a press the chrome didn't stop) ends here, or it
+      // would follow the pointer into each tile's text it crosses.
+      target.getSelection()?.removeAllRanges();
       callbacks.onStart(point);
       return;
     }

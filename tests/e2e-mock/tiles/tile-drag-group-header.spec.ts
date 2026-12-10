@@ -71,3 +71,36 @@ test("a press on the header's name that never moves is a click: a double-click s
   await field.press("Escape");
   await expect.poll(() => order(page)).toEqual([A, B, C]);
 });
+
+/** The page's selected text, empty when nothing is selected. */
+const selectedText = (page: Page) => page.evaluate(() => window.getSelection()?.toString() ?? "");
+
+// Notes is an editor in the page itself, where a selection begun on the header ran on.
+const NOTES = "notes:scratch";
+
+test("a group dragged by its header's name across a note's text selects none of it @p1", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await openFileTiles(page, split("row", [leaf(A), leaf(NOTES), leaf(C)]), FILES);
+  await expect(shownFrame(page, A)).toBeVisible({ timeout: 30_000 });
+  const notes = page.locator(`[data-tile-body="${NOTES}"]`).first();
+  await notes.getByRole("button", { name: /New note/ }).click();
+  const note = notes.locator('[contenteditable="true"]').first();
+  await expect(note).toBeVisible({ timeout: 30_000 });
+  await note.click();
+  await page.keyboard.type("Lanterns over the harbour, kettles on the stove, teapots in a row.");
+  await page.evaluate(() => window.getSelection()?.removeAllRanges());
+
+  const name = (await headerOf(page, A).getByTestId("tile-group-header-name").boundingBox())!;
+  const text = (await note.boundingBox())!;
+  await page.mouse.move(name.x + 4, name.y + name.height / 2);
+  await page.mouse.down();
+  // Down into A's own text, then across into the note's.
+  await page.mouse.move(name.x + 4, name.y + 120, { steps: 8 });
+  await page.mouse.move(text.x + text.width / 2, text.y + 12, { steps: 12 });
+  expect(await selectedText(page)).toBe("");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  expect(await selectedText(page)).toBe("");
+});
