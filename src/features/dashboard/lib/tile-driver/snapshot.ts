@@ -59,7 +59,7 @@ export const REDACTED = "[redacted]";
 export const OVERLAY_ATTR = "data-cs-agent-overlay";
 export const CONFIRM_ATTR = "data-cs-confirm";
 const TRUSTED_ATTR = "data-cs-trusted";
-export const UNTRUSTED_ATTR = "data-cs-untrusted";
+const UNTRUSTED_ATTR = "data-cs-untrusted";
 
 const INTERACTIVE = new Set([
   "button",
