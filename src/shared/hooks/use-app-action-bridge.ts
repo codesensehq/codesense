@@ -113,14 +113,17 @@ export async function runAppActionRequest(
       if (!drive) throw new Error("the tile is not open; it closed or reloaded");
       const pause = watchPause(sessionOf(request.op));
       try {
-        result = await drive(request.op ?? {}, pause.signal);
+        const op = request.op ?? {};
+        result = await (pause.signal ? drive(op, pause.signal) : drive(op));
       } finally {
         pause.done();
       }
     } else if (request.kind === "host") {
       const pause = watchPause(sessionOf(request.op));
       try {
-        result = await driveHostTile(request.tile, request.op, document, pause.signal);
+        result = await (pause.signal
+          ? driveHostTile(request.tile, request.op, document, pause.signal)
+          : driveHostTile(request.tile, request.op));
       } finally {
         pause.done();
       }

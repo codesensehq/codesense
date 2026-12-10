@@ -484,3 +484,54 @@ fn a_tile_key_names_a_host_tile_or_an_app_tiles_frame_and_a_frame_id_does_not() 
     assert_eq!(found.frame_id, gmail.frame_id);
     assert!(frame_of_key(store.all(), "app:private:acme/gmail/sent").is_none());
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_paused_agent_waits_until_resumed_and_another_agent_never_waits() {
+    use super::drive::Paused;
+    use std::sync::Arc;
+    use std::time::Duration;
+    let paused = Arc::new(Paused::default());
+    assert!(paused.pause("sess-a"));
+    assert!(!paused.pause("sess-a"), "pausing twice changes nothing");
+    // The other agent's action runs at once.
+    assert!(paused.wait_resumed("sess-b", Duration::from_secs(60)).await);
+    // The paused one's waits, and resume releases it.
+    let held = tokio::spawn({
+        let paused = paused.clone();
+        async move {
+            paused
+                .wait_resumed("sess-a", Duration::from_secs(300))
+                .await
+        }
+    });
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    assert!(!held.is_finished());
+    assert!(paused.resume("sess-a"));
+    assert!(held.await.unwrap());
+    assert!(
+        !paused.resume("sess-a"),
+        "resuming an agent not paused changes nothing"
+    );
+    // Still paused when the hold runs out: the action answers paused.
+    paused.pause("sess-a");
+    assert!(!paused.wait_resumed("sess-a", Duration::from_secs(5)).await);
+}
+
+#[test]
+fn a_pause_is_an_action_event_naming_its_agent_and_a_paused_action_says_so() {
+    use super::drive::{generic_reply, pause_event};
+    assert_eq!(
+        pause_event("sess-a", Some("Helper"), "paused", 9),
+        json!({"kind": "view-action", "generic": true, "phase": "paused",
+               "by": {"agent": "Helper", "session": "sess-a"}, "at": 9})
+    );
+    let target = json!({"ref": "e4", "role": "textbox", "name": "Message"});
+    let reply = generic_reply(
+        "frame-1",
+        "type",
+        Ok(json!({"status": "paused", "target": target, "typed": 2, "elements": []})),
+    );
+    assert_eq!(reply["status"], "paused");
+    assert_eq!(reply["typed"], 2);
+    assert!(matches!(Value::as_str(&reply["message"]), Some(m) if str::contains(m, "paused you")));
+}
