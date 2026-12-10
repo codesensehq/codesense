@@ -1,0 +1,329 @@
+// SPDX-License-Identifier: MIT
+//! Generic agent control: the params each action takes, which frames may be driven, who drove
+//! a page when it called a verb, the confirm policy and its audit row, and the action event.
+use serde_json::{json, Value};
+
+use super::drive::{
+    attributed, confirm_audit_line, drivable, generic_event, generic_op, is_generic,
+    may_click_confirm_under, ConfirmCtx, ConfirmPolicy, Driver, Driving, CONFIRM_POLICY, SETTLE_MS,
+};
+use crate::dashboard_stream::frame::{FrameGrant, FrameMessage, FramePolicy, FrameStore};
+
+fn grant(team: bool) -> FrameGrant {
+    FrameGrant {
+        frame_id: String::new(),
+        principal: "42".into(),
+        dashboard: "/ctx/content/page.html".into(),
+        slot: "centre".into(),
+        team: team.then(|| crate::dashboard_stream::frame::FrameTeam {
+            org: "acme".into(),
+            team: "dev".into(),
+        }),
+        scope: "open".into(),
+    }
+}
+
+fn op(action: &str, args: Value) -> Result<serde_json::Map<String, Value>, String> {
+    generic_op(action, &args)
+}
+
+#[test]
+fn generic_names_never_collide_with_declared_actions() {
+    for action in ["click", "type", "press", "select", "scroll", "hover"] {
+        assert!(is_generic(action));
+    }
+    assert!(!is_generic("gmail.filter"));
+    assert!(!is_generic("Click"));
+}
+
+#[test]
+fn each_action_takes_its_own_arguments() {
+    let typed = op(
+        "type",
+        json!({"ref": "e12", "text": "invoice", "submit": true, "pace": "instant"}),
+    )
+    .unwrap();
+    assert_eq!(typed["kind"], "act");
+    assert_eq!(typed["action"], "type");
+    assert_eq!(typed["text"], "invoice");
+    assert!(op("click", json!({"ref": "e3"})).is_ok());
+    assert!(op("hover", json!({"ref": "e3"})).is_ok());
+    assert!(op("press", json!({"key": "Enter"})).is_ok());
+    assert!(op("press", json!({"ref": "e1", "key": "Shift+Tab"})).is_ok());
+    assert!(op("select", json!({"ref": "e4", "option": "Oldest"})).is_ok());
+    assert!(op("scroll", json!({"direction": "down"})).is_ok());
+    assert!(op("scroll", json!({"ref": "e9"})).is_ok());
+
+    let refused = |action: &str, args: Value| op(action, args).unwrap_err();
+    assert!(refused("click", json!({})).contains("needs a ref"));
+    assert!(refused("click", json!({"ref": "#send"})).contains("like e12"));
+    assert!(refused("click", json!({"ref": "e1", "text": "x"})).contains("takes no argument text"));
+    assert!(refused("type", json!({"ref": "e1"})).contains("needs text"));
+    assert!(refused("type", json!({"ref": "e1", "text": "x", "pace": "slow"})).contains("pace"));
+    assert!(refused("type", json!({"ref": "e1", "text": "x", "submit": "yes"})).contains("submit"));
+    let long = "x".repeat(super::drive::MAX_TEXT + 1);
+    assert!(refused("type", json!({"ref": "e1", "text": long})).contains("at most"));
+    assert!(refused("press", json!({})).contains("needs a key"));
+    assert!(refused("select", json!({"ref": "e1", "option": " "})).contains("needs an option"));
+    assert!(refused("scroll", json!({"direction": "left"})).contains("up or down"));
+    assert!(refused("scroll", json!({})).contains("needs a ref"));
+    assert!(refused("click", json!(["e1"])).contains("must be an object"));
+    assert!(refused("gmail.filter", json!({})).contains("not a generic action"));
+}
+
+#[test]
+fn only_top_level_private_or_team_frames_are_drivable() {
+    let store = FrameStore::default();
+    let mint = |document: &str, team: bool, message: Option<FrameMessage>| {
+        store.mint(
+            9321,
+            grant(team),
+            "/ctx".into(),
+            document.into(),
+            "/ctx".into(),
+            FramePolicy::default(),
+            message,
+        )
+    };
+    assert!(drivable(&mint("/ctx/content/page.html", false, None)).is_ok());
+    let team = mint("/ctx/content/apps/mail/tiles/inbox.html", true, None);
+    assert!(drivable(&team).is_ok());
+    assert!(drivable(&mint("builtin:inbox", false, None)).is_err());
+    let message = FrameMessage {
+        org: "acme".into(),
+        team: "dev".into(),
+        message_id: 7,
+    };
+    assert!(drivable(&mint("/ctx/content/page.html", false, Some(message))).is_err());
+}
+
+#[test]
+fn a_verb_called_while_an_agent_drives_the_page_is_the_agents() {
+    let driving = Driving::default();
+    let driver = Driver {
+        session: "tab-1".into(),
+        agent: "Helper".into(),
+    };
+    assert_eq!(driving.driver_of("frame-1", 0), None);
+    driving.begin("frame-1", driver.clone());
+    // While the action runs, however long it takes.
+    assert_eq!(
+        driving.driver_of("frame-1", 1_000_000),
+        Some(driver.clone())
+    );
+    driving.settle("frame-1", 100);
+    assert_eq!(
+        driving.driver_of("frame-1", 100 + SETTLE_MS),
+        Some(driver.clone())
+    );
+    assert_eq!(driving.driver_of("frame-1", 101 + SETTLE_MS), None);
+    // Another frame was never driven.
+    assert_eq!(driving.driver_of("frame-2", 0), None);
+
+    let event = json!({"kind": "app-verb", "phase": "sent", "what": "mail.draft"});
+    let by = attributed(event.clone(), Some(&driver));
+    assert_eq!(by["by"], json!({"agent": "Helper", "session": "tab-1"}));
+    assert_eq!(attributed(event.clone(), None), event);
+}
+
+fn ctx<'a>(control: &'a Value, chat_agent: bool) -> ConfirmCtx<'a> {
+    ConfirmCtx {
+        session: if chat_agent {
+            "tab-chat"
+        } else {
+            "tab-routine"
+        },
+        agent: if chat_agent { "Helper" } else { "Nightly" },
+        chat_agent,
+        control,
+        tile: "frame-1",
+    }
+}
+
+#[test]
+fn the_confirm_policy_lets_only_the_chat_agent_act_on_a_confirm_control() {
+    assert_eq!(CONFIRM_POLICY, ConfirmPolicy::ChatAgentOnly);
+    let approve = json!({"ref": "e7", "role": "button", "name": "Approve", "request": "req-9"});
+    // The agent the person is chatting with: allowed, with no timing condition.
+    assert_eq!(
+        may_click_confirm_under(ConfirmPolicy::ChatAgentOnly, &ctx(&approve, true)),
+        Ok(())
+    );
+    // A background agent (a routine, a seat, a remote task) clicking Approve: refused.
+    assert_eq!(
+        may_click_confirm_under(ConfirmPolicy::ChatAgentOnly, &ctx(&approve, false)),
+        Err("needs-person")
+    );
+    // The open switch lets anyone that may drive the tile.
+    assert_eq!(
+        may_click_confirm_under(ConfirmPolicy::Anyone, &ctx(&approve, false)),
+        Ok(())
+    );
+}
+
+#[test]
+fn an_agent_click_on_a_confirm_is_attributed_and_audited_either_way() {
+    let approve = json!({"ref": "e7", "role": "button", "name": "Approve", "request": "req-9"});
+    let allowed = confirm_audit_line(
+        &ctx(&approve, true),
+        Some("the person asked me to approve it"),
+        Ok(()),
+        "2026-01-01T00:00:00Z",
+    );
+    assert_eq!(
+        allowed,
+        json!({
+            "ts": "2026-01-01T00:00:00Z",
+            "verb": "tile_act.confirm",
+            "tile": "frame-1",
+            "session": "tab-chat",
+            "agent": "Helper",
+            "chatAgent": true,
+            "target": {"ref": "e7", "role": "button", "name": "Approve"},
+            "request": "req-9",
+            "why": "the person asked me to approve it",
+            "decision": "allow",
+            "reason": "chat-agent",
+        })
+    );
+    let refused = confirm_audit_line(
+        &ctx(&approve, false),
+        None,
+        Err("needs-person"),
+        "2026-01-01T00:00:00Z",
+    );
+    assert_eq!(refused["decision"], "deny");
+    assert_eq!(refused["reason"], "needs-person");
+    assert_eq!(refused["session"], "tab-routine");
+    let unnamed = json!({"ref": "e8", "role": "button", "name": "Allow"});
+    assert_eq!(
+        confirm_audit_line(&ctx(&unnamed, true), None, Ok(()), "t")["request"],
+        Value::Null
+    );
+}
+
+#[test]
+fn a_generic_action_event_names_the_target_and_never_the_typed_text() {
+    let driver = Driver {
+        session: "tab-1".into(),
+        agent: "Helper".into(),
+    };
+    let typed = generic_op("type", &json!({"ref": "e4", "text": "private words"})).unwrap();
+    let started = generic_event(
+        "frame-1",
+        "tiles/inbox.html",
+        Some("gmail"),
+        &typed,
+        None,
+        &driver,
+        Some("search for the invoice"),
+        "started",
+        None,
+        5,
+    );
+    assert_eq!(
+        started,
+        json!({"kind": "view-action", "generic": true, "phase": "started", "tile": "frame-1",
+               "app": "gmail", "target": {"file": "tiles/inbox.html", "ref": "e4"},
+               "what": "type", "why": "search for the invoice",
+               "by": {"agent": "Helper", "session": "tab-1"}, "at": 5, "chars": 13})
+    );
+    assert!(!started.to_string().contains("private words"));
+    let target = json!({"ref": "e4", "role": "searchbox", "name": "Search mail"});
+    let done = generic_event(
+        "frame-1",
+        "tiles/inbox.html",
+        Some("gmail"),
+        &typed,
+        Some(&target),
+        &driver,
+        None,
+        "finished",
+        Some(&Ok("yielded".into())),
+        9,
+    );
+    assert_eq!(done["target"]["name"], "Search mail");
+    assert_eq!(done["target"]["role"], "searchbox");
+    assert_eq!(done["ok"], true);
+    assert_eq!(done["status"], "yielded");
+    let failed = generic_event(
+        "frame-1",
+        "page.html",
+        None,
+        &generic_op("click", &json!({"ref": "e1"})).unwrap(),
+        None,
+        &driver,
+        None,
+        "finished",
+        Some(&Err("timeout".into())),
+        9,
+    );
+    assert_eq!(failed["ok"], false);
+    assert_eq!(failed["reason"], "timeout");
+    assert_eq!(failed["app"], Value::Null);
+}
+
+#[test]
+fn a_generic_reply_routes_each_outcome_to_its_shape() {
+    use super::drive::generic_reply;
+    let target = json!({"ref": "e4", "role": "searchbox", "name": "Search mail"});
+    let done = generic_reply(
+        "frame-1",
+        "type",
+        Ok(json!({"status": "ok", "target": target, "typed": 7, "elements": [{"ref": "e1"}]})),
+    );
+    assert_eq!(
+        done,
+        json!({"status": "ok", "data": {"ok": true, "tile": "frame-1", "action": "type",
+               "target": target, "typed": 7, "elements": [{"ref": "e1"}]}})
+    );
+    let yielded = generic_reply(
+        "frame-1",
+        "type",
+        Ok(json!({"status": "yielded", "reason": "person-editing", "target": target, "typed": 3})),
+    );
+    assert_eq!(yielded["status"], "yielded");
+    assert_eq!(yielded["reason"], "person-editing");
+    assert_eq!(yielded["typed"], 3);
+    assert_eq!(
+        generic_reply(
+            "frame-1",
+            "click",
+            Ok(json!({"status": "stale", "message": "x"}))
+        ),
+        json!({"status": "stale", "message": "stale: re-read"})
+    );
+    let refused = generic_reply(
+        "frame-1",
+        "click",
+        Ok(json!({"status": "refused", "reason": "needs-person", "target": target})),
+    );
+    assert_eq!(refused["status"], "refused");
+    assert_eq!(refused["reason"], "needs-person");
+    assert_eq!(refused["target"], target);
+    // A confirm the engine never cleared is a refusal too, never a click.
+    assert_eq!(
+        generic_reply(
+            "frame-1",
+            "click",
+            Ok(json!({"status": "confirm", "target": target}))
+        )["status"],
+        "refused"
+    );
+    assert_eq!(
+        generic_reply(
+            "frame-1",
+            "select",
+            Ok(json!({"status": "invalid", "message": "no option Top"}))
+        ),
+        json!({"status": "validation", "data": {"message": "no option Top"}})
+    );
+    assert_eq!(
+        generic_reply("frame-1", "click", Err("timeout".into())),
+        json!({"status": "validation", "data": {"message": "timeout"}})
+    );
+    assert_eq!(
+        generic_reply("frame-1", "click", Ok(json!({"status": "weird"})))["status"],
+        "validation"
+    );
+}

@@ -685,6 +685,10 @@ fn frame_html_body(frame: &FrameRecord, contents: &[u8], extra_js: &str) -> Vec<
     if frame.policy.blocks_service_workers() {
         proxy.push_str("<script>if(navigator.serviceWorker){Object.defineProperty(navigator.serviceWorker,'register',{value:function(){return Promise.reject(new Error('denied: service workers'))}})}</script>");
     }
+    // The tile driver, in the frames an agent may drive (`tile_read` elements, `tile_act`).
+    if crate::apps::drive::drivable(frame).is_ok() {
+        proxy.push_str(&super::dashboard_kit::tile_driver_tag());
+    }
     live_doc_body_for_host(proxy, contents, extra_js, frame.parent_frame.is_some())
 }
 
@@ -1110,6 +1114,38 @@ mod tests {
                 "../../../../tests/pane-harness/fixtures/startup-paint/message-dark.html"
             )
         );
+    }
+
+    #[test]
+    fn only_a_frame_an_agent_may_drive_gets_the_tile_driver() {
+        let frames = crate::dashboard_stream::frame::FrameStore::default();
+        let mint = |document: &str, slot: &str| {
+            frames.mint(
+                9321,
+                FrameGrant {
+                    frame_id: String::new(),
+                    principal: "human".into(),
+                    dashboard: "page".into(),
+                    slot: slot.into(),
+                    team: None,
+                    scope: "private".into(),
+                },
+                "/ctx".into(),
+                document.into(),
+                "/ctx".into(),
+                crate::dashboard_stream::frame::FramePolicy::default(),
+                None,
+            )
+        };
+        let tag = super::super::dashboard_kit::tile_driver_tag();
+        let body = |frame: &FrameRecord| {
+            String::from_utf8(frame_html_body(frame, b"<p>x</p>", "")).unwrap()
+        };
+        let page = body(&mint("/ctx/content/page.html", "centre"));
+        assert!(page.contains(&tag));
+        assert!(page.find(&tag).unwrap() < page.find("<p>x</p>").unwrap());
+        assert!(!body(&mint("/ctx/content/m.html", "message")).contains(&tag));
+        assert!(!body(&mint("builtin:inbox", "centre")).contains(&tag));
     }
 
     #[tokio::test]

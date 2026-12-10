@@ -3597,9 +3597,14 @@ export const resolveRenderedDocument = (
   error: string | null,
 ) => invoke<void>("resolve_rendered_document", { requestId, capture, error });
 
-/** The main window's answer to an agent's `tile_act`: the tile's handler finished, or why not. */
-export const resolveAppAction = (requestId: string, ok: boolean, error: string | null) =>
-  invoke<void>("resolve_app_action", { requestId, ok, error });
+/** The main window's answer to an agent's `tile_act` or `tile_read`: the tile's handler
+ *  finished (with what the tile driver returned, for a generic action or a read), or why not. */
+export const resolveAppAction = (
+  requestId: string,
+  ok: boolean,
+  error: string | null,
+  result: unknown = null,
+) => invoke<void>("resolve_app_action", { requestId, ok, error, result });
 
 /** Answers an agent's `open_terminal_tab` with tiles on: where its new terminal landed in the
  *  tiles (`placeOpenedTerminalInTile`). */

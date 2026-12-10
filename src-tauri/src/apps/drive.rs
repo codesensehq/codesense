@@ -1,0 +1,376 @@
+// SPDX-License-Identifier: MIT
+//! Generic agent control of a tile: an agent sees any app or HTML tile's UI with `tile_read`
+//! (`elements`, an accessibility snapshot with refs) and uses it with `tile_act` by ref: `click`,
+//! `type`, `press`, `select`, `scroll`, `hover`. No app code is needed; an app's declared view
+//! actions (`super::actions`) stay as shortcuts. The tile driver the host injects into the frame
+//! (`/kit/v1/tile-driver.js`, built from `src/features/dashboard/lib/tile-driver/`) does the
+//! reading and the acting; this module checks a request before it reaches the frame, keeps who
+//! is driving which frame, and holds the confirm policy.
+//!
+//! - **Who may drive a tile**: the same rule as declared actions. The caller's scope must admit
+//!   the tile's page file, and the tile is a top-level frame of the person's Private or team
+//!   content ([`drivable`]); a message frame or a built-in never is.
+//! - **Attribution**: while an agent's generic action runs on a frame, and for [`SETTLE_MS`]
+//!   after it, a verb the page calls (`codesense.app.call`) is attributed to that agent
+//!   ([`Driving`]). The verb still passes the page's verb gate as any tile call does: a
+//!   `confirm: always` verb (send) always asks the person.
+//! - **Confirm controls**: a control marked `data-cs-confirm` (approve, send, allow) is acted on
+//!   only when [`may_click_confirm`] allows it: the acting agent is the one the person is
+//!   chatting with. Every attempt is audited ([`audit_confirm`]), allowed or refused.
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+use serde_json::{json, Map, Value};
+
+use crate::dashboard_stream::frame::{FrameCallerKind, FrameRecord};
+
+/// The generic actions, by name. Declared view actions are namespaced (`<app>.<name>`), so the
+/// two never collide.
+pub(crate) const GENERIC_ACTIONS: [&str; 6] =
+    ["click", "type", "press", "select", "scroll", "hover"];
+/// How long after a generic action a verb the page calls is still the agent's.
+pub(crate) const SETTLE_MS: u64 = 2_000;
+/// The longest text one `type` enters.
+pub(crate) const MAX_TEXT: usize = 10_000;
+/// How long the engine waits for the frame: paced typing of a long text takes a few seconds.
+pub(crate) const DRIVE_TIMEOUT_MS: u64 = 20_000;
+
+/// Whether `action` is a generic action rather than an app's declared one.
+pub(crate) fn is_generic(action: &str) -> bool {
+    GENERIC_ACTIONS.contains(&action)
+}
+
+/// Whether an agent may drive the frame at all: a top-level frame showing a page of the
+/// person's Private or team content. The page file's scope is checked by the caller.
+pub(crate) fn drivable(frame: &FrameRecord) -> Result<(), String> {
+    match frame.kind {
+        FrameCallerKind::Private | FrameCallerKind::Team if frame.parent_frame.is_none() => Ok(()),
+        _ => Err("only an app or HTML tile of your Private or team content can be driven".into()),
+    }
+}
+
+fn is_ref(value: &str) -> bool {
+    value.len() > 1
+        && value.len() <= 12
+        && value.starts_with('e')
+        && Iterator::all(&mut str::bytes(&value[1..]), |b| b.is_ascii_digit())
+}
+
+/// The op the frame runs for a generic `action` with `args`, or why the args do not fit.
+pub(crate) fn generic_op(action: &str, args: &Value) -> Result<Map<String, Value>, String> {
+    if !is_generic(action) {
+        return Err(format!("{action} is not a generic action"));
+    }
+    let args = match args {
+        Value::Null => Map::new(),
+        Value::Object(map) => map.clone(),
+        _ => return Err(format!("{action}: args must be an object")),
+    };
+    let allowed: &[&str] = match action {
+        "click" | "hover" => &["ref"],
+        "type" => &["ref", "text", "submit", "append", "pace"],
+        "press" => &["ref", "key"],
+        "select" => &["ref", "option"],
+        "scroll" => &["ref", "direction"],
+        _ => &[],
+    };
+    if let Some(extra) = Iterator::find(&mut Map::keys(&args), |k| {
+        !allowed.contains(&String::as_str(k))
+    }) {
+        return Err(format!(
+            "{action} takes no argument {extra}; it takes {}",
+            allowed.join(", ")
+        ));
+    }
+    let text = |key: &str| args.get(key).and_then(Value::as_str);
+    let has = |key: &str| args.get(key).is_some_and(|v| !v.is_null());
+    if has("ref") && !text("ref").is_some_and(is_ref) {
+        return Err(format!(
+            "{action}: ref must be a ref from tile_read's elements, like e12"
+        ));
+    }
+    let needs_ref = match action {
+        "press" => false,
+        "scroll" => !has("direction"),
+        _ => true,
+    };
+    if needs_ref && !has("ref") {
+        return Err(format!("{action} needs a ref from tile_read's elements"));
+    }
+    for flag in ["submit", "append"] {
+        if has(flag) && !args[flag].is_boolean() {
+            return Err(format!("{action}: {flag} must be true or false"));
+        }
+    }
+    match action {
+        "type" => {
+            let value = text("text").ok_or("type needs text")?;
+            if Iterator::count(value.chars()) > MAX_TEXT {
+                return Err(format!("type enters at most {MAX_TEXT} characters at once"));
+            }
+            if has("pace") && !matches!(text("pace"), Some("human" | "instant")) {
+                return Err("type: pace is human or instant".into());
+            }
+        }
+        "press" => {
+            let key = text("key").ok_or("press needs a key, like Enter or ArrowDown")?;
+            if str::is_empty(key.trim()) || Iterator::count(key.chars()) > 40 {
+                return Err("press: key is one key, like Enter, ArrowDown or Shift+Tab".into());
+            }
+        }
+        "select" => {
+            if !text("option").is_some_and(|o| !str::is_empty(o.trim())) {
+                return Err("select needs an option, by its label or value".into());
+            }
+        }
+        "scroll" => {
+            if has("direction") && !matches!(text("direction"), Some("up" | "down")) {
+                return Err("scroll: direction is up or down".into());
+            }
+        }
+        _ => {}
+    }
+    let mut op = args;
+    op.insert("kind".into(), json!("act"));
+    op.insert("action".into(), json!(action));
+    Ok(op)
+}
+
+/// The agent driving a frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Driver {
+    /// The agent's session id.
+    pub(crate) session: String,
+    /// What the person sees it called.
+    pub(crate) agent: String,
+}
+
+/// Who is driving which frame now. Tauri-managed; in memory only.
+#[derive(Default)]
+pub(crate) struct Driving {
+    frames: Mutex<HashMap<String, (Driver, Option<u64>)>>,
+}
+
+impl Driving {
+    fn with<T>(&self, f: impl FnOnce(&mut HashMap<String, (Driver, Option<u64>)>) -> T) -> T {
+        f(&mut self.frames.lock().unwrap_or_else(|p| p.into_inner()))
+    }
+
+    /// `driver` starts an action on `frame_id`.
+    pub(crate) fn begin(&self, frame_id: &str, driver: Driver) {
+        self.with(|frames| frames.insert(frame_id.into(), (driver, None)));
+    }
+
+    /// The action on `frame_id` ended at `now`: its driver keeps the frame for [`SETTLE_MS`].
+    pub(crate) fn settle(&self, frame_id: &str, now: u64) {
+        self.with(|frames| {
+            if let Some((_, until)) = frames.get_mut(frame_id) {
+                *until = Some(now + SETTLE_MS);
+            }
+        });
+    }
+
+    /// The agent driving `frame_id` at `now`, if any.
+    pub(crate) fn driver_of(&self, frame_id: &str, now: u64) -> Option<Driver> {
+        self.with(|frames| {
+            let (driver, until) = frames.get(frame_id)?;
+            if until.is_some_and(|until| now > until) {
+                frames.remove(frame_id);
+                return None;
+            }
+            Some(driver.clone())
+        })
+    }
+
+    pub(crate) fn drop_frame(&self, frame_id: &str) {
+        self.with(|frames| frames.remove(frame_id));
+    }
+}
+
+/// Adds who drove the page to a verb event, when an agent did.
+pub(crate) fn attributed(mut event: Value, driver: Option<&Driver>) -> Value {
+    if let Some(driver) = driver {
+        event["by"] = json!({"agent": driver.agent, "session": driver.session});
+    }
+    event
+}
+
+/// Which agents may act on a confirm control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConfirmPolicy {
+    /// Only the agent the person is chatting with; background agents (routines, seats,
+    /// workers, remote tasks) never.
+    ChatAgentOnly,
+    /// Any agent that may drive the tile.
+    Anyone,
+}
+
+/// The one switch for the confirm policy.
+pub(crate) const CONFIRM_POLICY: ConfirmPolicy = ConfirmPolicy::ChatAgentOnly;
+
+/// What the confirm policy is asked about.
+#[derive(Debug, Clone)]
+pub(crate) struct ConfirmCtx<'a> {
+    pub(crate) session: &'a str,
+    pub(crate) agent: &'a str,
+    /// Whether this agent is the one the person is chatting with: its own workspace is the
+    /// one the person is viewing. The host decides it, never the agent's arguments.
+    pub(crate) chat_agent: bool,
+    /// The control, as the frame named it: `{ref, role, name, request?}`.
+    pub(crate) control: &'a Value,
+    pub(crate) tile: &'a str,
+}
+
+/// Whether the agent may act on the confirm control, under [`CONFIRM_POLICY`]. The refusal
+/// reason is `needs-person`.
+pub(crate) fn may_click_confirm(ctx: &ConfirmCtx<'_>) -> Result<(), &'static str> {
+    may_click_confirm_under(CONFIRM_POLICY, ctx)
+}
+
+pub(crate) fn may_click_confirm_under(
+    policy: ConfirmPolicy,
+    ctx: &ConfirmCtx<'_>,
+) -> Result<(), &'static str> {
+    match policy {
+        ConfirmPolicy::Anyone => Ok(()),
+        ConfirmPolicy::ChatAgentOnly if ctx.chat_agent => Ok(()),
+        ConfirmPolicy::ChatAgentOnly => Err("needs-person"),
+    }
+}
+
+/// The audit row for an agent's attempt on a confirm control: who, which control, the request
+/// it answers when the page named one, why, and the outcome with its reason.
+pub(crate) fn confirm_audit_line(
+    ctx: &ConfirmCtx<'_>,
+    why: Option<&str>,
+    outcome: Result<(), &str>,
+    ts: &str,
+) -> Value {
+    json!({
+        "ts": ts,
+        "verb": "tile_act.confirm",
+        "tile": ctx.tile,
+        "session": ctx.session,
+        "agent": ctx.agent,
+        "chatAgent": ctx.chat_agent,
+        "target": {
+            "ref": ctx.control["ref"],
+            "role": ctx.control["role"],
+            "name": ctx.control["name"],
+        },
+        "request": ctx.control.get("request").cloned().unwrap_or(Value::Null),
+        "why": why,
+        "decision": if outcome.is_ok() { "allow" } else { "deny" },
+        "reason": match outcome {
+            Ok(()) => "chat-agent".to_string(),
+            Err(reason) => reason.to_string(),
+        },
+    })
+}
+
+/// Writes the row to the dashboard action audit, where the verb gate writes its decisions.
+pub(crate) fn audit_confirm(ctx: &ConfirmCtx<'_>, why: Option<&str>, outcome: Result<(), &str>) {
+    let line = confirm_audit_line(ctx, why, outcome, &chrono::Utc::now().to_rfc3339());
+    log::info!(target: "dashboard-action", "{}", line);
+}
+
+/// One action event for a generic action, for follow mode: the tile, the target by ref and
+/// name, what was done and why, the agent, and once it ended its outcome. A typed text is never
+/// in the event, only its length.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn generic_event(
+    tile: &str,
+    file: &str,
+    app: Option<&str>,
+    op: &Map<String, Value>,
+    target: Option<&Value>,
+    driver: &Driver,
+    why: Option<&str>,
+    phase: &str,
+    outcome: Option<&Result<String, String>>,
+    at: u64,
+) -> Value {
+    let mut target_json =
+        json!({ "file": file, "ref": op.get("ref").cloned().unwrap_or(Value::Null) });
+    if let Some(target) = target {
+        for key in ["role", "name"] {
+            if let Some(value) = target.get(key) {
+                target_json[key] = value.clone();
+            }
+        }
+    }
+    let mut event = json!({
+        "kind": "view-action",
+        "generic": true,
+        "phase": phase,
+        "tile": tile,
+        "app": app,
+        "target": target_json,
+        "what": op["action"],
+        "why": why,
+        "by": {"agent": driver.agent, "session": driver.session},
+        "at": at,
+    });
+    if let Some(text) = op.get("text").and_then(Value::as_str) {
+        event["chars"] = json!(Iterator::count(text.chars()));
+    }
+    if let Some(outcome) = outcome {
+        event["ok"] = json!(outcome.is_ok());
+        match outcome {
+            Ok(status) => event["status"] = json!(status),
+            Err(reason) => event["reason"] = json!(reason),
+        }
+    }
+    event
+}
+
+/// What `tile_act` answers for a generic action, from the frame's answer (or the engine's
+/// refusal): `{status:"ok", data:{ok, tile, action, target, typed?, elements}}` once done;
+/// `{status:"yielded", reason:"person-editing", …}` when the person took over the field;
+/// `{status:"stale", message:"stale: re-read"}` for a ref that names nothing now;
+/// `{status:"refused", reason, message, target}` when the confirm policy refused;
+/// `{status:"validation", data:{message}}` otherwise.
+pub(crate) fn generic_reply(tile: &str, action: &str, answer: Result<Value, String>) -> Value {
+    let validation =
+        |message: String| json!({"status": "validation", "data": {"message": message}});
+    let answer = match answer {
+        Ok(answer) => answer,
+        Err(message) => return validation(message),
+    };
+    let field = |key: &str| answer.get(key).cloned().unwrap_or(Value::Null);
+    let mut done = json!({"tile": tile, "action": action, "target": field("target")});
+    for key in ["typed", "elements"] {
+        if let Some(value) = answer.get(key) {
+            done[key] = value.clone();
+        }
+    }
+    match Value::as_str(&answer["status"]) {
+        Some("ok") => {
+            done["ok"] = json!(true);
+            json!({"status": "ok", "data": done})
+        }
+        Some("yielded") => {
+            done["status"] = json!("yielded");
+            done["reason"] = json!("person-editing");
+            done["message"] = json!(
+                "the person is editing this field; what was typed stays, and nothing of theirs \
+                 was overwritten. Read the tile again before you continue"
+            );
+            done
+        }
+        Some("stale") => json!({"status": "stale", "message": "stale: re-read"}),
+        Some("refused") | Some("confirm") => json!({
+            "status": "refused",
+            "reason": answer.get("reason").cloned().unwrap_or(json!("needs-person")),
+            "message": "this is an approve or send control; only the agent the person is chatting \
+                        with may use it. Ask the person to use it",
+            "target": field("target"),
+        }),
+        Some("invalid") => validation(
+            Value::as_str(&answer["message"])
+                .unwrap_or("the tile could not take that action")
+                .to_string(),
+        ),
+        _ => validation("the tile answered something unexpected; read it again".into()),
+    }
+}

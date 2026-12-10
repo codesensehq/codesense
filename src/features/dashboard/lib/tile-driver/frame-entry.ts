@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: MIT
+/**
+ * The tile driver as the host injects it into an app or HTML tile's frame (bundled to
+ * `dashboard_kit/tile-driver.min.js` by `scripts/build-tile-driver.mjs`, served at
+ * `/kit/v1/tile-driver.js`). It answers only its parent window, the host:
+ *
+ * - `{type:"codesense:drive", id, op:{kind:"snapshot"}}` → the tile's elements;
+ * - `{type:"codesense:drive", id, op:{kind:"act", …}}` → the action's outcome, with the elements
+ *   after it.
+ *
+ * The answer is `{type:"codesense:drive-result", id, ok, result | error, token}`, with the page's
+ * frame token as every bridge message carries it.
+ */
+import { act, type ActOp, type Timing } from "./act";
+import { RefRegistry } from "./refs";
+import { OVERLAY_ATTR, snapshot } from "./snapshot";
+
+type DriveMessage = { type?: unknown; id?: unknown; op?: { kind?: unknown } & Partial<ActOp> };
+
+export type DriverWindow = Window &
+  typeof globalThis & {
+    __codesenseProxy?: { token?: string };
+    /** Test seam: a spec shortens the pacing so it stays fast. */
+    __codesenseDriverTiming?: Partial<Timing>;
+    __codesenseDriver?: true;
+  };
+
+/** Draws a host-owned outline over `element`, inside the frame; returns its removal. */
+function drawHighlight(element: Element): () => void {
+  const doc = element.ownerDocument;
+  const rect = element.getBoundingClientRect();
+  const box = doc.createElement("div");
+  box.setAttribute(OVERLAY_ATTR, "");
+  box.setAttribute("aria-hidden", "true");
+  Object.assign(box.style, {
+    position: "fixed",
+    left: `${rect.left - 3}px`,
+    top: `${rect.top - 3}px`,
+    width: `${rect.width + 6}px`,
+    height: `${rect.height + 6}px`,
+    border: "2px solid var(--cs-highlight, #3b82f6)",
+    borderRadius: "6px",
+    boxShadow: "0 0 0 4px color-mix(in srgb, var(--cs-highlight, #3b82f6) 25%, transparent)",
+    pointerEvents: "none",
+    zIndex: "2147483647",
+    boxSizing: "border-box",
+  } satisfies Partial<CSSStyleDeclaration>);
+  (doc.body ?? doc.documentElement).appendChild(box);
+  return () => box.remove();
+}
+
+/** Installs the driver in `win`. Idempotent. */
+export function installDriver(win: DriverWindow) {
+  if (win.__codesenseDriver) return;
+  win.__codesenseDriver = true;
+  const refs = new RefRegistry();
+  const root = () => win.document.body ?? win.document.documentElement;
+  const read = () => snapshot(root(), refs, { untrustedByDefault: true });
+  const run = async (op: NonNullable<DriveMessage["op"]>) => {
+    if (op.kind === "snapshot") return read();
+    if (op.kind === "act") {
+      const result = await act(root(), refs, op as ActOp, {
+        timing: win.__codesenseDriverTiming,
+        highlight: drawHighlight,
+      });
+      return result.status === "ok" || result.status === "yielded"
+        ? { ...result, elements: read().elements }
+        : result;
+    }
+    throw new Error(`unknown drive op ${String(op.kind)}`);
+  };
+  win.addEventListener("message", (event: MessageEvent<DriveMessage>) => {
+    const d = event.data;
+    if (event.source !== win.parent || !d || d.type !== "codesense:drive") return;
+    if (typeof d.id !== "number" || !d.op || typeof d.op !== "object") return;
+    const reply = (body: Record<string, unknown>) =>
+      win.parent.postMessage(
+        { token: win.__codesenseProxy?.token, type: "codesense:drive-result", id: d.id, ...body },
+        "*",
+      );
+    run(d.op).then(
+      (result) => reply({ ok: true, result }),
+      (error: unknown) =>
+        reply({ ok: false, error: error instanceof Error ? error.message : String(error) }),
+    );
+  });
+}

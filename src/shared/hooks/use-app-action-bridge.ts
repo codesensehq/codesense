@@ -5,6 +5,10 @@
  * its engine frame id; delivery posts the action into that tile's frame and waits for its
  * `codesense.app.onAction` handler. The answer goes back to the engine with `resolveAppAction`.
  * A reloaded or closed tile is gone from the registry, so a pending action is never replayed.
+ *
+ * Generic agent control rides the same request: `kind: "drive"` hands a tile driver op to the
+ * frame's injected driver (`registerDriveTarget`), and its answer (elements, or an action's
+ * outcome) goes back as the result.
  */
 import { useEffect } from "react";
 import { isMainWindow } from "@/shared/lib/current-window";
@@ -14,14 +18,29 @@ import { resolveAppAction } from "@/tauri/commands";
 import { logger } from "@/shared/lib/logger";
 
 export type DeliverAppAction = (action: string, args: Record<string, unknown>) => Promise<void>;
-export type AppActionRequest = {
-  requestId: string;
-  frameId: string;
-  action: string;
-  args?: Record<string, unknown>;
-};
+/** Hands one tile driver op (`snapshot`, or `act` by ref) to the frame; resolves with its answer. */
+export type DriveTile = (op: Record<string, unknown>) => Promise<unknown>;
+export type AppActionRequest =
+  | {
+      requestId: string;
+      frameId: string;
+      kind?: undefined;
+      action: string;
+      args?: Record<string, unknown>;
+    }
+  /** Generic agent control (`tile_read` elements, `tile_act` by ref): the tile driver's op. */
+  | { requestId: string; frameId: string; kind: "drive"; op: Record<string, unknown> };
 
 const targets = new Map<string, DeliverAppAction>();
+const driveTargets = new Map<string, DriveTile>();
+
+/** Registers the open tile `frameId`'s tile driver; returns its unregister. */
+export function registerDriveTarget(frameId: string, drive: DriveTile): () => void {
+  driveTargets.set(frameId, drive);
+  return () => {
+    if (driveTargets.get(frameId) === drive) driveTargets.delete(frameId);
+  };
+}
 
 /** Registers the open tile `frameId`; returns its unregister. */
 export function registerAppActionTarget(frameId: string, deliver: DeliverAppAction): () => void {
@@ -43,16 +62,24 @@ export async function runAppActionRequest(
 ): Promise<void> {
   let ok = false;
   let error: string | null = null;
+  let result: unknown = null;
   try {
-    const deliver = targets.get(request.frameId);
-    if (!deliver) throw new Error("the tile is not open; it closed or reloaded");
-    await deliver(request.action, request.args ?? {});
+    if (request.kind === "drive") {
+      const drive = driveTargets.get(request.frameId);
+      if (!drive) throw new Error("the tile is not open; it closed or reloaded");
+      result = await drive(request.op ?? {});
+    } else {
+      const deliver = targets.get(request.frameId);
+      if (!deliver) throw new Error("the tile is not open; it closed or reloaded");
+      await deliver(request.action, request.args ?? {});
+    }
     ok = true;
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   }
   try {
-    await resolve(request.requestId, ok, error);
+    if (request.kind === "drive") await resolve(request.requestId, ok, error, result);
+    else await resolve(request.requestId, ok, error);
   } catch (e) {
     logger.error("mcp", `app action reply failed: ${String(e)}`);
   }

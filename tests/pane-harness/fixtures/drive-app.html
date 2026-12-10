@@ -1,0 +1,76 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- A synthetic app tile with ZERO declared view actions, for generic agent control: a search
+     box that filters a list, rows that open a detail and archive through a verb, a small form
+     for paced typing, a password field, and an approve control marked data-cs-confirm. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Drive fixture</title>
+    <style>
+      body { font: 14px system-ui; margin: 8px; }
+      li[role="option"] { cursor: pointer; padding: 2px 4px; }
+      li[aria-selected="true"] { background: #def; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1 data-cs-trusted>Tasks</h1>
+      <label>Search tasks <input id="search" type="search" /></label>
+      <ul id="rows" role="listbox" aria-label="Tasks"></ul>
+      <p id="detail">Nothing open</p>
+      <p id="archived"></p>
+      <form id="compose" aria-label="Compose" onsubmit="return false">
+        <label>To <input id="to" /></label>
+        <label>Subject <input id="subject" /></label>
+        <label>Password <input id="password" type="password" value="not-for-agents" /></label>
+      </form>
+      <button id="approve" data-cs-confirm="request-1">Approve</button>
+      <p id="approved"></p>
+    </main>
+    <script>
+      const cs = window.codesense;
+      const TASKS = [
+        { id: "t1", title: "Water the office plants" },
+        { id: "t2", title: "Order invoice paper" },
+        { id: "t3", title: "Book the meeting room" },
+        { id: "t4", title: "Send the invoice to Example Co" },
+      ];
+      const search = document.getElementById("search");
+      const list = document.getElementById("rows");
+      function render() {
+        const q = search.value.trim().toLowerCase();
+        list.replaceChildren(
+          ...TASKS.filter((t) => t.title.toLowerCase().includes(q)).map((t) => {
+            const li = document.createElement("li");
+            li.setAttribute("role", "option");
+            li.dataset.id = t.id;
+            li.textContent = t.title;
+            li.addEventListener("click", () => {
+              for (const other of list.children) other.setAttribute("aria-selected", "false");
+              li.setAttribute("aria-selected", "true");
+              document.getElementById("detail").textContent = `Open: ${t.title}`;
+              // The page archives what it opens: a data verb, through the verb gate.
+              cs.app.call("tasks.archive", { id: t.id }, "opened").then(
+                (answer) => {
+                  document.getElementById("archived").textContent =
+                    answer && answer.status === "ok" ? `Archived ${t.id}` : "Not archived";
+                },
+                () => {
+                  document.getElementById("archived").textContent = "Not archived";
+                },
+              );
+            });
+            return li;
+          }),
+        );
+      }
+      search.addEventListener("input", render);
+      document.getElementById("approve").addEventListener("click", () => {
+        document.getElementById("approved").textContent = "Approved";
+      });
+      render();
+      cs.ready();
+    </script>
+  </body>
+</html>

@@ -232,6 +232,42 @@ test("Refresh shows new mail; search runs one Gmail query after typing stops; cl
   await expect(rows).toHaveCount(16);
 });
 
+test("an agent drives the search box generically, by ref, and sees the filtered list", async ({
+  mountPane,
+}) => {
+  const pane = await mount(mountPane);
+  const { frame } = pane;
+  await frame.evaluate(() => {
+    (window as any).__codesenseDriverTiming = { highlightMs: 0, charMs: 5, settleMs: 0 };
+  });
+  const rows = frame.locator("#list li[role=option]");
+  await expect(rows).toHaveCount(15);
+  type Node = { ref: string; role: string; name?: string; children?: Node[] };
+  const flat = (nodes: Node[]): Node[] => nodes.flatMap((n) => [n, ...flat(n.children ?? [])]);
+  const read = await pane.drive({ kind: "snapshot" });
+  if (!read.ok) throw new Error(read.error ?? "no answer");
+  const search = flat(read.result.elements).find((n) => n.name === "Search mail")!;
+  expect(search.role).toBe("searchbox");
+  const typed = await pane.drive({
+    kind: "act",
+    action: "type",
+    ref: search.ref,
+    text: "from:grace@example.com",
+  });
+  expect(typed).toMatchObject({ ok: true, result: { status: "ok", typed: 22 } });
+  const searches = async () =>
+    (await reads(pane)).filter((r) => r.tool === "search_gmail_messages");
+  await expect
+    .poll(async () => (await searches()).pop()?.args.query)
+    .toBe("in:inbox from:grace@example.com");
+  await expect(rows).toHaveCount(1);
+  await expect(frame.locator("#list li[data-id=t03]")).toBeVisible();
+  const after = await pane.drive({ kind: "snapshot" });
+  if (!after.ok) throw new Error(after.error ?? "no answer");
+  const options = flat(after.result.elements).filter((n) => n.role === "option");
+  expect(options).toHaveLength(1);
+});
+
 for (const [kind, words] of [
   ["needs-login", "mcp_login google-workspace"],
   ["tool-refused", "read_tools"],

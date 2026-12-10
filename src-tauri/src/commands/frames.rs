@@ -590,6 +590,9 @@ pub fn release_frame(app: tauri::AppHandle, frame_id: String) {
     if let Some(holds) = app.try_state::<std::sync::Arc<crate::apps::verbs::Holds>>() {
         holds.drop_frame(&frame_id);
     }
+    if let Some(driving) = app.try_state::<std::sync::Arc<crate::apps::drive::Driving>>() {
+        crate::apps::drive::Driving::drop_frame(&driving, &frame_id);
+    }
     FrameStore::release(&app.state::<std::sync::Arc<FrameStore>>(), &frame_id);
 }
 

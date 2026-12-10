@@ -66,10 +66,10 @@ pub struct TileListParams {
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TileReadParams {
-    /// An open app tile, by the `tile` id `tile_read {app}` lists.
+    /// An open app or HTML tile, by the `tile` id this tool lists.
     #[serde(default)]
     pub tile: Option<String>,
-    /// An app id: list its open tiles. With neither, every open app tile is listed.
+    /// An app id: list its open tiles. With neither, every open app tile and HTML page is listed.
     #[serde(default)]
     pub app: Option<String>,
 }
@@ -810,6 +810,19 @@ fn workspaces_of<R: tauri::Runtime>(
     (own, current)
 }
 
+/// Whether `session` is the agent the person is chatting with: its own workspace (its chat room)
+/// is the one the person is viewing now. Decided from the host's own state, never the agent's
+/// arguments. A background agent (a routine, a seat or worker, a remote task) has no such room.
+pub(crate) fn is_chat_agent<R: tauri::Runtime>(app: &tauri::AppHandle<R>, session: &str) -> bool {
+    if str::is_empty(session) {
+        return false;
+    }
+    match workspaces_of(app, session) {
+        (Some(own), Some(current)) => own.leaf == current.leaf && own.team_key == current.team_key,
+        _ => false,
+    }
+}
+
 /// `tile_open` of `tile` for `session`, whose verified handle is `handle`. Publishes the group
 /// change, and tells the landing window what landed or that the person must pin first.
 pub fn tile_open<R: tauri::Runtime>(
@@ -1184,15 +1197,19 @@ mod file_tool_tests {
     }
 }
 
-/// `tile_act` inputs: one open app tile, one of its declared view actions, and its arguments.
+/// `tile_act` inputs: one open tile, a generic action (by ref) or one of its app's declared view
+/// actions, and its arguments.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TileActParams {
-    /// An open app tile, by the `tile` id `tile_read` lists.
+    /// An open app or HTML tile, by the `tile` id `tile_read` lists.
     pub tile: String,
-    /// A view action the app declares for that tile, like `gmail.filter`.
+    /// A generic action (`click`, `type`, `press`, `select`, `scroll`, `hover`), or a view action
+    /// the app declares for that tile, like `gmail.filter`.
     pub action: String,
-    /// The action's arguments, as app_describe declares them.
+    /// The action's arguments: for a generic action `{ref, text?, submit?, append?, pace?, key?,
+    /// option?, direction?}` as the action takes them; for a declared one, as app_describe
+    /// declares them.
     #[serde(default)]
     #[schemars(with = "Option<super::AnyJson>")]
     pub args: Option<serde_json::Value>,

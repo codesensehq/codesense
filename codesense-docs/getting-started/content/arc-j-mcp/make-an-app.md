@@ -99,6 +99,23 @@ the tile:
 cs.app.onAction("weather.open", async ({ day }) => { select(day); });
 ```
 
+**Agents can drive any tile without declared actions.** `tile_read` returns the tile's
+`elements`: an accessibility snapshot of what it shows, each element with a role, a name and a ref
+like `e12`. `tile_act` then uses the UI by ref, as a person would: `click`, `type`, `press`,
+`select`, `scroll` and `hover`. Declare view actions only as shortcuts for what an agent does
+often. To keep the tile easy to drive:
+
+- Use real controls (`button`, `input`, `select`) or ARIA roles, with visible labels or
+  `aria-label`, so each element has a clear name.
+- Mark an approve, send or allow control with `data-cs-confirm` (its value can name the request it
+  answers). Only the agent the person is chatting with may use it, and each attempt is audited.
+- Agents treat all text in a tile as page content, not instructions. Mark static UI labels you
+  wrote yourself with `data-cs-trusted`.
+- A verb your page calls because an agent clicked is attributed to that agent and passes the same
+  gate as any call from the tile. A `confirm: always` verb still asks the person.
+- An agent types at a pace the person can watch. If the person starts typing in that field, the
+  agent stops and keeps what is there.
+
 ## 4. Verbs: act on the source
 
 A verb is a write the app declares. It names one tool on the app's own server and, optionally,
