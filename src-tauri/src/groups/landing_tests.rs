@@ -210,7 +210,10 @@ fn with_the_caller_shown_nowhere_it_lands_in_main_in_the_background() {
     };
     assert_eq!(result["landing"], "backgroundTab");
     assert_eq!(result["tileKey"], "story-page:demo-1");
-    assert_eq!(result["groupId"], "focus");
+    // The group is the tile's own new leaf, by the tileId the other tile tools take; the file
+    // it was written to is `fileId`.
+    assert_eq!(result["groupId"], "story-page:demo-1");
+    assert_eq!(result["fileId"], "focus");
     assert_eq!(result["rev"], opened.rev);
 }
 
@@ -386,6 +389,16 @@ fn row(children: Vec<SavedNode>) -> SavedNode {
 
 const DOC: &str = "doc:acme:core/page.html";
 
+/// A tile group `id` with `tabs`, the first shown.
+fn group_of(id: &str, tabs: &[&str]) -> SavedNode {
+    SavedNode::Leaf {
+        id: id.into(),
+        workspace_id: id.into(),
+        tabs: Iterator::collect(Iterator::map(tabs.iter(), |tab| String::from(*tab))),
+        active: Option::map_or_else(<[&str]>::first(tabs), String::new, |tab| String::from(*tab)),
+    }
+}
+
 fn in_workspace<'a>(workspace: &'a str, current: Option<&'a str>) -> Caller<'a> {
     Caller {
         tile: Some("agent:acme:core/dev"),
@@ -413,22 +426,78 @@ fn an_agent_whose_workspace_is_the_only_tile_lands_in_a_split_to_its_right() {
 }
 
 #[test]
-fn an_agent_among_several_tiles_lands_as_a_tab_in_its_own_workspace_tile() {
+fn an_agent_whose_workspace_is_a_tab_of_a_group_lands_as_a_tab_in_that_group() {
+    let tree = row(vec![
+        leaf("ws:beta"),
+        group_of("g-1", &["ws:alpha", "doc:acme:core/a.md"]),
+    ]);
+    let caller = in_workspace("ws:alpha", Some("ws:beta"));
+    // Its own workspace wins over the current one, and nothing is written: the window adds it.
+    let got = land(Some(&tree), DOC, ORG, caller, &[]);
+    assert_eq!(got, Ok((Landing::AgentTile, vec![])));
+    assert!(Landing::AgentTile.joins());
+    // The group it joins is the one holding the workspace, not the workspace itself.
+    assert_eq!(
+        landed_group(Some(&tree), DOC, caller, Landing::AgentTile).as_deref(),
+        Some("g-1")
+    );
+}
+
+#[test]
+fn an_agent_whose_workspace_is_a_tile_of_its_own_among_several_lands_as_a_group_beside_it() {
+    // An agent in a pane: its tile is nowhere in the tree, and its workspace is a tile that is
+    // no tile group, so a tab joined to it could not be named back.
     let tree = row(vec![
         leaf("ws:beta"),
         leaf("ws:alpha"),
         leaf("doc:acme:core/a.md"),
     ]);
-    // Its own workspace wins over the current one, and nothing is written: the window adds it.
-    let got = land(
-        Some(&tree),
-        DOC,
-        ORG,
-        in_workspace("ws:alpha", Some("ws:beta")),
-        &[],
+    let caller = in_workspace("ws:alpha", Some("ws:beta"));
+    let got = land(Some(&tree), DOC, ORG, caller, &[]);
+    assert_eq!(
+        got,
+        Ok((
+            Landing::BesideAgent,
+            vec![KitOp::SplitAt {
+                target_leaf_id: "ws:alpha".into(),
+                axis: Axis::Row,
+                side: Side::After,
+                leaf_id: DOC.into(),
+            }]
+        ))
     );
-    assert_eq!(got, Ok((Landing::AgentTile, vec![])));
-    assert!(Landing::AgentTile.joins());
+    assert_eq!(
+        landed_group(Some(&tree), DOC, caller, Landing::BesideAgent).as_deref(),
+        Some(DOC)
+    );
+}
+
+#[test]
+fn the_landed_group_is_the_tile_id_the_other_tile_tools_take() {
+    let tree = row(vec![
+        leaf("ws:beta"),
+        group_of("g-1", &["inbox:acme", "doc:acme:core/a.md"]),
+    ]);
+    let caller = Caller::default();
+    assert_eq!(
+        landed_group(Some(&tree), "doc:acme:core/a.md", caller, Landing::Existing).as_deref(),
+        Some("g-1")
+    );
+    for landing in [
+        Landing::Pinned,
+        Landing::BesideAgent,
+        Landing::BackgroundTab,
+    ] {
+        assert_eq!(
+            landed_group(Some(&tree), DOC, caller, landing).as_deref(),
+            Some(DOC)
+        );
+    }
+    // The window picks the focused group; the reply can't name it.
+    assert_eq!(
+        landed_group(Some(&tree), DOC, caller, Landing::FocusedTile),
+        None
+    );
 }
 
 #[test]
@@ -479,7 +548,10 @@ fn the_window_holding_the_agents_workspace_is_the_one_it_lands_in() {
     put(
         &store(home),
         "story",
-        row(vec![leaf("ws:alpha"), leaf("doc:acme:core/a.md")]),
+        row(vec![
+            leaf("ws:gamma"),
+            group_of("g-1", &["ws:alpha", "doc:acme:core/a.md"]),
+        ]),
     );
     let before = store(home).group_head("story").unwrap();
     let outcome = open_as(
@@ -492,12 +564,51 @@ fn the_window_holding_the_agents_workspace_is_the_one_it_lands_in() {
     let opened = outcome.opened.unwrap();
     assert_eq!(opened.shown.window, "sat-1");
     assert_eq!(opened.landing, Landing::AgentTile);
-    assert_eq!(opened.cell.as_deref(), Some("ws:alpha"));
+    // The window adds the tab to the group holding the workspace, the one the reply names.
+    assert_eq!(opened.cell.as_deref(), Some("g-1"));
     assert_eq!(store(home).group_head("story").unwrap(), before);
     let Reply::Ok { result } = outcome.reply else {
         panic!("not ok")
     };
     assert_eq!(result["landing"], "agentTile");
+    assert_eq!(result["groupId"], "g-1");
+    assert_eq!(result["fileId"], "story");
+}
+
+#[test]
+fn an_agent_in_a_pane_gets_a_group_of_its_own_beside_its_workspace_named_by_its_key() {
+    let dir = tempdir().unwrap();
+    let home = tempfile::TempDir::path(&dir);
+    let registry = WindowRegistry::new();
+    let ws = WorkspaceLeaf {
+        team_key: format!("{ORG}:core"),
+        leaf: "ws:alpha".into(),
+    };
+    let fallback = ws.main_foreground().unwrap();
+    put(
+        &store(home),
+        &fallback.id,
+        row(vec![leaf("ws:alpha"), leaf("ws:beta")]),
+    );
+    let outcome = open_as(
+        &registry,
+        home,
+        in_workspace("ws:alpha", Some("ws:beta")),
+        Some(fallback.clone()),
+        DOC,
+    );
+    let opened = outcome.opened.unwrap();
+    assert_eq!(opened.landing, Landing::BesideAgent);
+    assert_eq!(opened.cell, None);
+    let (_, tree, _) = store(home).group_head(&fallback.id).unwrap().unwrap();
+    assert_eq!(leaf_holding(&tree.unwrap(), DOC), Some(DOC));
+    let Reply::Ok { result } = outcome.reply else {
+        panic!("not ok")
+    };
+    // Not the foreground file's id: the group's tileId, which tile_move and tile_close take.
+    assert_eq!(result["groupId"], DOC);
+    assert_eq!(result["fileId"], fallback.id.as_str());
+    assert_eq!(result["landing"], "besideAgent");
 }
 
 #[test]

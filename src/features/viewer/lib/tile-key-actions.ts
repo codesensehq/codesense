@@ -1379,10 +1379,25 @@ export function closeTabInTiles(
   scopeId: TileScopeId,
   cell: string,
   key: string,
+  { keepFocus = false }: KeepFocus = {},
 ): Promise<CloseResult> | null {
   const scope = scopeOf(scopeId);
   if (!scope || !leafWorkspaceIds(scope.layout.tree).includes(cell)) return null;
-  return closeTabOf(scope, cell, key, { refocus: scope.focused === cell });
+  const refocus = keepFocus ? holdsKeyboard(scope, cell) : scope.focused === cell;
+  return closeTabOf(scope, cell, key, { refocus });
+}
+
+/**
+ * `keepFocus`: the change is an agent's (a tile tool), not the person's own key or click, so it
+ * never moves keyboard focus. Focus moves only when it was inside the tile the change takes away,
+ * and then only to the tile beside it, as the person's own close would.
+ */
+type KeepFocus = { keepFocus?: boolean };
+
+/** Whether keyboard focus is inside `cell` itself, in the DOM: not the tile-focus store, which
+ *  keeps the last focused tile while the person types elsewhere (the right pane, a chat). */
+function holdsKeyboard(scope: KeyScope, cell: string): boolean {
+  return focusedCellInDom(scope.layout.cells) === cell;
 }
 
 /** ⌥⇧⌘W: closes the focused tile, as Close tile does. False with no tile of its own focused. */
@@ -1403,11 +1418,13 @@ export function closeFocusedTile(): boolean {
 export async function closeTileIn(
   scopeId: TileScopeId,
   cell: string,
-  { asked: alreadyAsked = false } = {},
+  { asked: alreadyAsked = false, keepFocus = false }: { asked?: boolean } & KeepFocus = {},
 ): Promise<boolean> {
   const scope = scopeOf(scopeId);
   if (!scope || scope.workspaces.has(cell)) return false;
   if (!leafWorkspaceIds(scope.layout.tree).includes(cell)) return false;
+  // An agent's close moves focus only when the person was in this tile.
+  const mayRefocus = !keepFocus || holdsKeyboard(scope, cell);
   const keys = tabsOf(scope.layout.cells, cell).keys;
   // A minimized group asked for its tabs before it came back to close.
   if (!alreadyAsked && !(await beforeClose(keys, { ask: confirmEnd })).closed) return false;
@@ -1419,7 +1436,7 @@ export async function closeTileIn(
     const now = scopeOf(scopeId);
     const at = now && cellHoldingKey(now.layout, key);
     if (!now || !at) continue;
-    const refocus = i === keys.length - 1;
+    const refocus = mayRefocus && i === keys.length - 1;
     const one = await closeTabOf(now, at, key, { cause, confirm: true, record: false, refocus });
     closed ||= one.closed;
   }
@@ -1816,10 +1833,15 @@ export function findTileGroup(
  * bottom bar until restored. One undo step. A workspace's tile minimizes as it closes (`closeWorkspaceTile`):
  * not the only tile, nor the Foreman's. False for a cell not in the tree.
  */
-export function minimizeTileGroup(scopeId: TileScopeId, cell: string): boolean {
+export function minimizeTileGroup(
+  scopeId: TileScopeId,
+  cell: string,
+  { keepFocus = false }: KeepFocus = {},
+): boolean {
   const scope = scopeOf(scopeId, { anyTree: true });
+  const mayRefocus = !keepFocus || (scope ? holdsKeyboard(scope, cell) : false);
   if (scope?.workspaces.has(cell) && !isForemanWorkspaceId(cell)) {
-    return closeWorkspaceTile(scopeId, cell, { focus: true, minimize: true });
+    return closeWorkspaceTile(scopeId, cell, { focus: mayRefocus, minimize: true });
   }
   if (!scope || scope.workspaces.has(cell)) return false;
   const closed = minimizeTile(scope.layout, cell, groupNamesIn(scope).get(cell) ?? cell);
@@ -1834,7 +1856,7 @@ export function minimizeTileGroup(scopeId: TileScopeId, cell: string): boolean {
     { op: "closeToNeighbour", leafId: cell },
     { closes: [{ op: "remember", entry }] },
   );
-  if (closed.focus) focusCell({ ...scope, layout: closed.layout }, closed.focus);
+  if (closed.focus && mayRefocus) focusCell({ ...scope, layout: closed.layout }, closed.focus);
   postStatusLine({ kind: "announcement", text: `Minimized ${entry.name}` });
   return true;
 }
@@ -1854,10 +1876,11 @@ export function minimizeFocusedTile(): boolean {
 export function restoreMinimizedGroup(
   scopeId: TileScopeId = focusedScopeId(),
   entry: MinimizedGroup | undefined = minimizedGroupsOf(scopeId).at(-1),
+  { keepFocus = false }: KeepFocus = {},
 ): boolean {
   const scope = scopeOf(scopeId, { anyTree: true });
   if (!scope || !entry) return false;
-  if (reopenEntry(scope, entry, []) !== null) return true;
+  if (reopenEntry(scope, entry, [], { focus: !keepFocus }) !== null) return true;
   commit(scope, scope.layout, { gesture: "tile.reopen" }, undefined, {
     closes: [{ op: "forget", entry }],
   });
@@ -1882,18 +1905,19 @@ export function openPinnedTile(scopeId: TileScopeId, key: string): boolean {
 export async function closeMinimizedGroup(
   scopeId: TileScopeId,
   entry: MinimizedGroup,
+  { keepFocus = false }: KeepFocus = {},
 ): Promise<boolean> {
   const asked = await beforeClose(entry.tabs, { ask: confirmEnd });
   if (!asked.closed) return false;
   const scope = scopeOf(scopeId, { anyTree: true });
   if (!scope) return false;
-  const cell = reopenEntry(scope, entry, [], { record: false });
+  const cell = reopenEntry(scope, entry, [], { record: false, focus: !keepFocus });
   if (cell === null) return false;
   everMinimized.set(
     scope.id,
     (everMinimized.get(scope.id) ?? []).filter((g) => !sameGroup(g, entry)),
   );
-  return closeTileIn(scopeId, cell, { asked: true });
+  return closeTileIn(scopeId, cell, { asked: true, keepFocus });
 }
 
 /**
@@ -1944,7 +1968,7 @@ function reopenEntry(
   scope: KeyScope,
   entry: ClosedEntry,
   skipped: readonly KitOp[],
-  { record = true } = {},
+  { record = true, focus = true } = {},
 ): string | null {
   const cause: LayoutCause = { gesture: "tile.reopen" };
   const reopened = reopenClosed(scope.layout, entry, focusedTile(scope), scope.workspaces);
@@ -1969,7 +1993,7 @@ function reopenEntry(
     closes: moves ? skipped : [...skipped, op],
   });
   reopenFoldedTabs(scope.teamKey, scope.layout, reopened.layout);
-  focusCell({ ...scope, layout: reopened.layout }, reopened.cell);
+  if (focus) focusCell({ ...scope, layout: reopened.layout }, reopened.cell);
   announceReopen(op, scope, entry, reopened);
   return reopened.cell;
 }

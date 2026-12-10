@@ -104,7 +104,7 @@ pub(crate) fn generic_op(action: &str, args: &Value) -> Result<Map<String, Value
         _ => &[],
     };
     if let Some(extra) = Iterator::find(&mut Map::keys(&args), |k| {
-        !allowed.contains(&String::as_str(k))
+        !Iterator::any(&mut allowed.iter(), |a| *a == **k)
     }) {
         return Err(format!(
             "{action} takes no argument {extra}; it takes {}",

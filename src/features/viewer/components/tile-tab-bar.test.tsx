@@ -722,7 +722,7 @@ describe("TileTabFrame in the tile host", () => {
     expect(ids.size).toBe(2);
   });
 
-  it("marks the focused tile's frames only, and its selected tab alone takes the accent", () => {
+  it("marks the focused tile's frames only, and its selected tab alone carries the focus line", () => {
     const NOTES = "doc:acme:core/notes.md";
     const cells = openTab(new Map(), DOC.key, SHELL);
     const view = render(<Window cells={cells} node={row(DOC.key, NOTES)} focused={NOTES} />);
@@ -739,18 +739,19 @@ describe("TileTabFrame in the tile host", () => {
     act(() => view.rerender(<Window cells={cells} node={row(DOC.key, NOTES)} focused={null} />));
     expect(document.querySelectorAll("[data-tile-focused]")).toHaveLength(0);
 
-    // The stylesheet: every selected tab is a raised fill in an even 1 px ring, never a line along
-    // one edge; the focused tile's takes the focus colour, and its bar is tinted with it.
+    // The stylesheet: every selected tab is a raised fill in an even 1 px ring; the focused tile's
+    // adds one 2 px line in the focus colour along its lower edge, and nothing else marks focus.
     act(() => view.rerender(<Window cells={cells} node={row(DOC.key, NOTES)} focused={NOTES} />));
     const tab = (key: string) => within(frameOf(key)).getByRole("tab", { selected: true });
     const bar = (key: string) => within(frameOf(key)).getByTestId("tile-tab-bar");
-    for (const key of [NOTES, SHELL]) {
+    const shadow = (key: string) => focusCss(tab(key), "box-shadow")?.replace(/\s+/g, " ");
+    for (const key of [NOTES, SHELL])
       expect(focusCss(tab(key), "background-color")).toBe("var(--cs-tab-fill)");
-      expect(focusCss(tab(key), "box-shadow")).toBe("var(--cs-tab-ring)");
-    }
-    // Light: the surfaces sit close together, so the ring carries the tab.
+    expect(shadow(NOTES)).toBe("var(--cs-tab-ring, 0 0 #0000), inset 0 -2px 0 var(--ring)");
+    expect(shadow(SHELL)).toBe("var(--cs-tab-ring)");
+    // Light: the surfaces sit close together, so the ring carries the tab, focused or not.
     expect(focusCss(tab(NOTES), "--cs-tab-ring")).toBe(
-      "inset 0 0 0 1px color-mix(in srgb, var(--ring) 80%, var(--foreground))",
+      "inset 0 0 0 1px color-mix(in srgb, var(--foreground) 70%, transparent)",
     );
     expect(focusCss(tab(SHELL), "--cs-tab-ring")).toBe(
       "inset 0 0 0 1px color-mix(in srgb, var(--foreground) 70%, transparent)",
@@ -761,11 +762,12 @@ describe("TileTabFrame in the tile host", () => {
       expect(tab(key).className).toMatch(/(^|\s)rounded-\[6px\](\s|$)/);
       expect(tab(key).className).not.toMatch(/rounded-t-|border-t|-mb-px/);
     }
-    expect(focusCss(bar(NOTES), "background-color")).toContain("var(--ring)");
+    // No tint on the focused tile's bar: the tab line is the one mark.
+    expect(focusCss(bar(NOTES), "background-color")).toBeUndefined();
     expect(focusCss(bar(SHELL), "background-color")).toBeUndefined();
   });
 
-  it("raises a dark theme's selected tabs and tints the focused tile's with the accent", () => {
+  it("raises a dark theme's selected tabs, and the focused tile's carries only the focus line", () => {
     // Set before the render: jsdom's selector cache does not see a later theme change.
     document.documentElement.classList.add("dark");
     try {
@@ -777,10 +779,11 @@ describe("TileTabFrame in the tile host", () => {
           screen.getByTestId(`body-${key}`).closest("[data-tile-frame]") as HTMLElement,
         ).getByRole("tab", { selected: true });
       expect(focusCss(tab(NOTES), "--cs-tab-ring")).toBe(
-        "inset 0 0 0 1px color-mix(in srgb, var(--ring) 55%, transparent)",
+        "inset 0 0 0 1px color-mix(in srgb, var(--foreground) 15%, transparent)",
       );
-      expect(focusCss(tab(NOTES), "--cs-tab-fill")).toBe(
-        "color-mix(in srgb, var(--ring) 14%, var(--theme-surface-viewer-raised))",
+      expect(focusCss(tab(NOTES), "--cs-tab-fill")).toBe("var(--theme-surface-viewer-raised)");
+      expect(focusCss(tab(NOTES), "box-shadow")?.replace(/\s+/g, " ")).toBe(
+        "var(--cs-tab-ring, 0 0 #0000), inset 0 -2px 0 var(--ring)",
       );
       expect(focusCss(tab(SHELL), "--cs-tab-ring")).toBe(
         "inset 0 0 0 1px color-mix(in srgb, var(--foreground) 15%, transparent)",

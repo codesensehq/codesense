@@ -8,9 +8,11 @@
 //! 1. a ref already in the tree, as a tile or a tab, is `existing` and nothing is written;
 //! 2. a ref the window has pinned is placed (`pinned`);
 //! 3. beside the calling agent's own tile, as a split after it (`besideAgent`);
-//! 4. with the agent's workspace in the tree, the tile holding the agent's tab: a tab in it
-//!    (`agentTile`, nothing written: the window adds the tab), or, when it is the only tile, a
-//!    split after it (`besideAgent`);
+//! 4. with the agent's workspace in the tree as a tab of a tile group, a tab in that group
+//!    (`agentTile`, nothing written: the window adds the tab); with the workspace a tile of its
+//!    own (not a tile group: an agent in a pane, or its workspace's own tile), or the only tile,
+//!    a split after it (`besideAgent`), so the tile is a group of its own that the other tile
+//!    tools can name;
 //! 5. with the current workspace in the tree, a tab in the window's focused tile (`focusedTile`,
 //!    nothing written);
 //! 6. else at the end of the arrangement, in the background (`backgroundTab`).
@@ -18,6 +20,10 @@
 //! [`landing_window`] picks the window: the one whose shown file holds the agent's workspace or
 //! its tile, else `main`. It never focuses or raises a window. [`workspace_leaf`] finds the
 //! agent's workspace from its session's chat room, by the rule a click on the agent follows.
+//!
+//! [`landed_group`] names the tile group the ref is in after the open, by the `tileId` that
+//! `tile_list`, `tile_move`, `tile_close` and `tile_open`'s `target.group` take: `tile_open`
+//! returns it as `groupId`, and the group file it wrote as `fileId`.
 //!
 //! An agent's opens are remembered per file in memory ([`placed_by`]), so a read can say which
 //! tiles an agent placed; the group file itself doesn't hold it.
@@ -45,7 +51,8 @@ pub enum Landing {
     Existing,
     Pinned,
     BesideAgent,
-    /// A tab in the tile of the agent's workspace; the window adds it, the file is unchanged.
+    /// A tab in the tile group holding the agent's workspace as a tab; the window adds it, the
+    /// file is unchanged.
     AgentTile,
     /// A tab in the window's focused tile; the window adds it, the file is unchanged.
     FocusedTile,
@@ -142,7 +149,10 @@ pub fn land(
         return Ok((Landing::BesideAgent, split_after(beside)));
     }
     if let Some(home) = caller.workspace.and_then(holding) {
-        if tree.is_some_and(|root| leaf_count(root) == 1) {
+        // A workspace that is a tile of its own is not a tile group: a tab joined to it could
+        // not be named back by the other tile tools, so the ref opens as a group beside it.
+        let own_tile = caller.workspace == Some(home);
+        if own_tile || tree.is_some_and(|root| leaf_count(root) == 1) {
             return Ok((Landing::BesideAgent, split_after(home)));
         }
         return Ok((Landing::AgentTile, vec![]));
@@ -151,6 +161,26 @@ pub fn land(
         return Ok((Landing::FocusedTile, vec![]));
     }
     Ok((Landing::BackgroundTab, vec![place()]))
+}
+
+/// The `tileId` of the tile group `tile` is in once it has landed as `landing` in `tree` (the
+/// file's head before the open), as `tile_list` names a group: the ref's own leaf for a placed
+/// or split tile, the leaf holding it for an `existing` one, the group holding the agent's
+/// workspace for `agentTile`. `None` for `focusedTile`, whose group the window picks.
+pub fn landed_group(
+    tree: Option<&SavedNode>,
+    tile: &str,
+    caller: Caller<'_>,
+    landing: Landing,
+) -> Option<String> {
+    let holding = |key: &str| tree.and_then(|root| leaf_holding(root, key));
+    match landing {
+        Landing::Pinned | Landing::BesideAgent | Landing::BackgroundTab => Some(tile),
+        Landing::Existing => holding(tile),
+        Landing::AgentTile => caller.workspace.and_then(holding),
+        Landing::FocusedTile => None,
+    }
+    .map(str::to_owned)
 }
 
 /// The agent tile key a session handle names (`_worker/<org>/<team>/<name>` is
@@ -464,11 +494,13 @@ pub fn open_tile(
         id: shown.id.clone(),
     };
     let mut landed = Landing::Existing;
+    let mut group: Option<String> = None;
     let written = agent_write(&store, session, &file, |head| {
         match land(head, tile, &shown.org, caller, &pins) {
             Err(PinFirst) => Err(Reply::refused(RefusalReason::PinFirst, None)),
             Ok((landing, ops)) => {
                 landed = landing;
+                group = landed_group(head, tile, caller, landing);
                 if ops.is_empty() {
                     Err(Reply::Ok {
                         result: Value::Null,
@@ -483,13 +515,14 @@ pub fn open_tile(
         json!({
             "tileKey": tile,
             "org": shown.org,
-            "groupId": shown.id,
+            "groupId": group,
+            "fileId": shown.id,
             "rev": rev,
             "landing": landed,
         })
     };
     let cell = match landed {
-        Landing::AgentTile => caller.workspace.map(str::to_owned),
+        Landing::AgentTile => Option::clone(&group),
         _ => None,
     };
     Ok(match written {

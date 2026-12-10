@@ -16,7 +16,7 @@
  * middle crumbs before it takes more than 40% of the row.
  */
 import { MoreHorizontal, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type PointerEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { Button } from "@/components/ui/button";
@@ -44,28 +44,50 @@ import { agentsClosingEnds, isMergedStage, type CloseAndKeepResult } from "../li
 import { partyReason, partyTarget } from "../lib/party-member";
 import { openPartyChat } from "../lib/open-party-tab";
 import { closeWorkspace } from "../lib/terminal-close";
-import { GroupControlButtons, TileGroupHeader, type GroupControls } from "./tile-group-header";
+import {
+  GroupControlButtons,
+  GroupDragGrip,
+  groupDragDown,
+  TileGroupHeader,
+  type GroupControls,
+} from "./tile-group-header";
 import { UndoLayoutItem } from "./tile-move-menu";
 import { useBreadcrumb, WorkspaceBreadcrumb, type Breadcrumb } from "./workspace-breadcrumb";
 
 /** The header's row. */
 const HEADER_ROW = "h-8 min-w-0 shrink-0 border-b border-border";
 
+/** Starts the tiles' drag of the workspace's whole tile, pressed on its header. */
+type DragPress = (e: PointerEvent<HTMLElement>) => void;
+
+/** A header row's pointerdown while it drags its tile: a press that starts the drag is the
+ *  header's own, never the drag of a tile around it. */
+const dragDownOf = (onDragPress: DragPress | undefined) =>
+  onDragPress
+    ? groupDragDown((e) => {
+        e.stopPropagation();
+        onDragPress(e);
+      })
+    : undefined;
+
 /** The header of the workspace `workspaceId`, for its tile's frame: a story's, or, for one that is
  *  nested or has child workspaces, the breadcrumb with the group's controls, else the plain group
  *  header with the workspace's label. Only one header is the `workspace-header` F6 stop: the
  *  focused workspace tile's (`focusedWorkspace`, null while no workspace tile holds focus), else
- *  the active workspace's. `controls` are the group's – and expand / restore. */
+ *  the active workspace's. `controls` are the group's – and expand / restore; `onDragPress`, set,
+ *  makes the header the drag handle of the workspace's whole tile. */
 export function StoryWorkspaceHeader({
   teamKey,
   workspaceId,
   focusedWorkspace = null,
   controls = {},
+  onDragPress,
 }: {
   teamKey: string | null;
   workspaceId: string;
   focusedWorkspace?: string | null;
   controls?: GroupControls;
+  onDragPress?: DragPress;
 }) {
   const landmark = useIsHeaderStop(teamKey, workspaceId, focusedWorkspace);
   const workspace = useViewerStore((s) =>
@@ -82,6 +104,7 @@ export function StoryWorkspaceHeader({
         storyId={workspace.storyId}
         landmark={landmark}
         controls={controls}
+        onDragPress={onDragPress}
       />
     );
   }
@@ -93,6 +116,7 @@ export function StoryWorkspaceHeader({
         breadcrumb={breadcrumb}
         landmark={landmark}
         controls={controls}
+        onDragPress={onDragPress}
       />
     );
   }
@@ -102,6 +126,7 @@ export function StoryWorkspaceHeader({
       workspace={workspace}
       landmark={landmark}
       controls={controls}
+      onDragPress={onDragPress}
     />
   );
 }
@@ -113,11 +138,13 @@ function PlainWorkspaceHeader({
   workspace,
   landmark,
   controls,
+  onDragPress,
 }: {
   teamKey: string;
   workspace: Workspace;
   landmark: boolean;
   controls: GroupControls;
+  onDragPress?: DragPress;
 }) {
   const landmarkRef = useLandmark("workspace-header", landmark);
   const label = useWorkspaceLabel(workspace);
@@ -128,6 +155,7 @@ function PlainWorkspaceHeader({
       testId="workspace-header"
       onClose={() => void closeWorkspace(teamKey, workspace.id)}
       closeLabel="Close"
+      onDragPress={onDragPress}
       {...controls}
     />
   );
@@ -151,12 +179,14 @@ function BreadcrumbHeader({
   breadcrumb,
   landmark,
   controls,
+  onDragPress,
 }: {
   teamKey: string;
   workspaceId: string;
   breadcrumb: Breadcrumb;
   landmark: boolean;
   controls: GroupControls;
+  onDragPress?: DragPress;
 }) {
   const landmarkRef = useLandmark("workspace-header", landmark);
   return (
@@ -166,7 +196,9 @@ function BreadcrumbHeader({
       aria-label="Workspace header"
       data-testid="workspace-header"
       className={`${HEADER_ROW} flex items-center gap-2 overflow-hidden px-2 text-xs`}
+      onPointerDown={dragDownOf(onDragPress)}
     >
+      {onDragPress && <GroupDragGrip />}
       <WorkspaceBreadcrumb
         teamKey={teamKey}
         workspaceId={workspaceId}
@@ -193,12 +225,14 @@ export function WorkspaceHeader({
   storyId,
   landmark = true,
   controls = {},
+  onDragPress,
 }: {
   teamKey: string;
   workspace: Workspace;
   storyId: string;
   landmark?: boolean;
   controls?: GroupControls;
+  onDragPress?: DragPress;
 }) {
   const landmarkRef = useLandmark("workspace-header", landmark);
   const breadcrumb = useBreadcrumb(teamKey, workspace.id);
@@ -213,7 +247,9 @@ export function WorkspaceHeader({
       aria-label="Workspace header"
       data-testid="workspace-header"
       className={`${HEADER_ROW} flex items-center gap-1 overflow-hidden px-2 text-xs`}
+      onPointerDown={dragDownOf(onDragPress)}
     >
+      {onDragPress && <GroupDragGrip />}
       {breadcrumb && (
         <WorkspaceBreadcrumb
           teamKey={teamKey}
@@ -223,7 +259,7 @@ export function WorkspaceHeader({
         />
       )}
       <span
-        className="min-w-0 shrink truncate font-medium"
+        className={`min-w-0 shrink truncate font-medium${onDragPress ? " cursor-grab" : ""}`}
         data-testid="workspace-header-name"
         title={name}
       >
