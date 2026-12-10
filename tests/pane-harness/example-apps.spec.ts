@@ -19,6 +19,13 @@ interface Example {
   /** The view action that selects a row, and its args for the row with id `rowId`. */
   open: { action: string; args: Record<string, unknown>; rowId: string };
   rows: string[];
+  /** Runs the verb from the tile's own controls on the row `rowId`; `call` is what the verb gets. */
+  verb: {
+    rowId: string;
+    run: (pane: MountedPane) => Promise<void>;
+    call: { verb: string; args: Record<string, unknown> };
+    shown: RegExp;
+  };
 }
 
 const EXAMPLES: Example[] = [
@@ -28,6 +35,12 @@ const EXAMPLES: Example[] = [
     collection: "starter-items",
     open: { action: "starter.open", args: { id: "it-2" }, rowId: "it-2" },
     rows: ["it-1", "it-2", "it-3"],
+    verb: {
+      rowId: "it-1",
+      run: (pane) => pane.frame.getByRole("button", { name: "Mark done" }).click(),
+      call: { verb: "starter.done", args: { id: "it-1" } },
+      shown: /Marked done/,
+    },
   },
   {
     id: "github-prs",
@@ -35,6 +48,18 @@ const EXAMPLES: Example[] = [
     collection: "github-prs-pulls",
     open: { action: "github-prs.open", args: { number: 41 }, rowId: "41" },
     rows: ["42", "41", "38"],
+    verb: {
+      rowId: "42",
+      run: async (pane) => {
+        await pane.frame.getByRole("textbox", { name: "Comment on #42" }).fill("Looks good to me.");
+        await pane.frame.getByRole("button", { name: "Comment" }).click();
+      },
+      call: {
+        verb: "github-prs.comment",
+        args: { owner: "example-org", repo: "example-repo", number: 42, body: "Looks good to me." },
+      },
+      shown: /Commented on #42/,
+    },
   },
 ];
 
@@ -60,12 +85,20 @@ for (const ex of EXAMPLES) {
         JSON.parse(readFileSync(join(dir, "fixtures", f), "utf8")),
       ]),
   );
+  /** The package's verb answers as the harness's appCalls: one file per verb. */
+  const appCalls = Object.fromEntries(
+    readdirSync(join(dir, "fixtures", "verbs")).map((f) => [
+      f.replace(/\.json$/, ""),
+      JSON.parse(readFileSync(join(dir, "fixtures", "verbs", f), "utf8")),
+    ]),
+  );
   const mount = (mountPane: (path: string, f?: PaneFixtures) => Promise<MountedPane>) =>
     mountPane(join(dir, ex.tile), {
       theme: { scheme: "light" },
       width: 900,
       height: 600,
       appReads,
+      appCalls,
     } as PaneFixtures);
 
   test(`${ex.id}: lists the fixture rows and publishes exactly what it shows`, async ({
@@ -99,6 +132,19 @@ for (const ex of EXAMPLES) {
       "true",
     );
     expect((await lastView(pane, ex.collection)).selected).toBe(ex.open.rowId);
+  });
+
+  test(`${ex.id}: its verb runs from the tile, with the declared args only`, async ({
+    mountPane,
+  }) => {
+    const pane = await mount(mountPane);
+    await pane.frame.locator(`#list li[data-id="${ex.verb.rowId}"]`).click();
+    await ex.verb.run(pane);
+    await expect(pane.frame.locator("#state")).toHaveText(ex.verb.shown);
+    const made = (await calls(pane))
+      .filter((c) => c[0] === "app_call")
+      .map((c) => ({ verb: c[1].verb, args: c[1].args }));
+    expect(made).toEqual([ex.verb.call]);
   });
 
   test(`${ex.id}: a read error shows words to act on, never the engine's message`, async ({

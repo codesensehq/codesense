@@ -708,6 +708,7 @@
       }
       /** Creates or updates the real Gmail draft. Nothing leaves the account. */
       async function saveDraft() {
+        if (!cs?.app?.call) return false;
         readCompose();
         const args = { action: draft.id ? "update" : "create", to: draft.to, subject: draft.subject, body: draft.body };
         if (draft.cc) args.cc = draft.cc;
@@ -734,6 +735,7 @@
       /** Sends the saved draft as it stands: the verb passes only its id, so nothing is sent that
        *  was not first a draft shown here. */
       async function sendDraft() {
+        if (!cs?.app?.call) return;
         readCompose();
         if (!(await saveDraft())) return;
         draft.sending = true;
