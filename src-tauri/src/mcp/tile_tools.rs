@@ -115,11 +115,9 @@ pub(crate) fn present_role_of(
     let given = given.trim();
     let running =
         |row: &&super::session_list::SessionListRow| super::identity_tools::is_running(row.state);
-    if let Some(row) = rows
-        .iter()
-        .filter(running)
-        .find(|row| role_key_of(row) == given)
-    {
+    if let Some(row) = Iterator::find(&mut rows.iter().filter(running), |row| {
+        role_key_of(row) == given
+    }) {
         return Ok(role_key_of(row));
     }
     super::identity_tools::running_in(rows, given)
@@ -253,7 +251,7 @@ pub fn group_request(
 
 /// The viewer's request for `tile_move`: a tab or a group, and where it goes.
 pub fn move_request(params: &TileMoveParams) -> Result<(&'static str, Value), String> {
-    let has = |v: &Option<String>| v.as_deref().is_some_and(|v| !v.trim().is_empty());
+    let has = |v: &Option<String>| v.as_deref().is_some_and(|v| !str::is_empty(str::trim(v)));
     if !has(&params.tab) && !has(&params.group) {
         return Err("give the tab to move, or the group".into());
     }
@@ -317,7 +315,7 @@ pub fn move_request(params: &TileMoveParams) -> Result<(&'static str, Value), St
 
 /// The viewer's request for `tile_close`: a tab or a group.
 pub fn close_request(params: &TileCloseParams) -> Result<(&'static str, Value), String> {
-    let has = |v: &Option<String>| v.as_deref().is_some_and(|v| !v.trim().is_empty());
+    let has = |v: &Option<String>| v.as_deref().is_some_and(|v| !str::is_empty(str::trim(v)));
     if !has(&params.tab) && !has(&params.group) {
         return Err("give the tab to close, or the group".into());
     }
@@ -892,7 +890,7 @@ pub fn viewer_group<R: tauri::Runtime>(app: &tauri::AppHandle<R>, tiles: bool) -
 pub(crate) fn agent_name(handle: Option<&str>) -> String {
     handle
         .and_then(|h| h.rsplit('/').next())
-        .filter(|name| !name.is_empty())
+        .filter(|name| !str::is_empty(name))
         .unwrap_or("An agent")
         .to_owned()
 }
