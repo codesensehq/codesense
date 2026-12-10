@@ -441,7 +441,7 @@ pub async fn app_sign_in<R: tauri::Runtime>(
                 format!("{named} is not one of this tile's sources"),
             ))
         }
-        None if Vec::len(&own) == 1 => String::clone(&own[0]),
+        None if Vec::len(&own) == 1 => own[0].clone(),
         None => {
             return Ok(refusal(
                 "which-source",
