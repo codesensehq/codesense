@@ -127,6 +127,19 @@ sha256_hex() {
     fi
 }
 
+# Extract the zip $1 into $2: unzip, or 7-Zip where there is no unzip (Git
+# Bash on the Windows runners).
+unzip_into() {
+    if command -v unzip >/dev/null 2>&1; then
+        unzip -q "$1" -d "$2"
+    elif command -v 7z >/dev/null 2>&1; then
+        7z x -y -bd -o"$2" "$1" >/dev/null
+    else
+        echo "Error: extracting $1 needs unzip or 7z" >&2
+        return 1
+    fi
+}
+
 # Print the path of the pinned Bun for $1 (a release asset), downloading and
 # verifying it on first use.
 fetch_bun() {
@@ -153,7 +166,7 @@ fetch_bun() {
         exit 1
     fi
     rm -rf "${BUN_CACHE:?}/$asset"
-    unzip -q "$zip" -d "$BUN_CACHE"
+    unzip_into "$zip" "$BUN_CACHE" || { rm -f "$zip"; exit 1; }
     rm -f "$zip"
     chmod +x "$binary"
     echo "$binary"
