@@ -254,7 +254,8 @@ fn capability_for_verb(name: &str) -> &'static str {
         "getDependencyStatus" | "machines" | "setupState" => "machines:read",
         "setModelRate" => "accounts:manage",
         "mcp.tools" | "mcp.call" => super::capabilities::MCP_CALL_GRANT,
-        "app.read" | "app.view" | "app.call" | "app.cancel" | "app.settings" | "app.setSettings" => "apps:tile",
+        "app.read" | "app.view" | "app.call" | "app.cancel" | "app.settings"
+        | "app.setSettings" => "apps:tile",
         _ => panic!("no capability for verb {name}"),
     }
 }

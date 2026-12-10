@@ -30,7 +30,6 @@ pub(crate) type Schema = BTreeMap<String, FieldDecl>;
 
 pub(crate) use super::actions::fits;
 
-
 /// The settings schema of the tile at `file` (relative to the package, like
 /// `tiles/inbox.html`); empty when the tile declares none.
 pub(crate) fn schema(manifest: &Manifest, file: &str) -> Schema {

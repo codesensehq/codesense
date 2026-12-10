@@ -237,6 +237,8 @@ pub async fn app_cancel<R: tauri::Runtime>(
     };
     let cancelled = holds(&app).is_some_and(|h| h.cancel(&frame.frame_id, &verb));
     Ok(json!({"status": "ok", "cancelled": cancelled}))
+}
+
 /// `app.settings()`: this tile instance's effective settings (`crate::apps::settings`).
 #[tauri::command]
 pub async fn app_settings<R: tauri::Runtime>(
