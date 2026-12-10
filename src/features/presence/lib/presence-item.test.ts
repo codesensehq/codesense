@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { describe, expect, it } from "vitest";
-import { presenceItemOf, type PresenceRow } from "./presence-item";
+import { presenceItemOf, roleKeyOf, type PresenceRow } from "./presence-item";
 import { applyActionEvent } from "./presence-model";
 
 const row = (over: Partial<PresenceRow> = {}): PresenceRow => ({
@@ -14,6 +14,7 @@ const row = (over: Partial<PresenceRow> = {}): PresenceRow => ({
   needsYouKind: null,
   launcher: null,
   startedWith: "Draft the venue email",
+  queueRole: null,
   ...over,
 });
 
@@ -34,6 +35,7 @@ describe("presenceItemOf", () => {
   it("always has a persona with a name and a face, never bare initials", () => {
     const item = presenceItemOf({ row: row(), presence: null });
     expect(item.persona.name).toBe("Mira");
+    expect(item.role).toBe("team/mira");
     expect(item.persona.face.kind).toBe("image");
   });
 
@@ -104,5 +106,13 @@ describe("presenceItemOf", () => {
 
   it("has no waiting block while working", () => {
     expect(presenceItemOf({ row: row(), presence: acted }).waiting).toBeNull();
+  });
+});
+
+describe("roleKeyOf", () => {
+  it("keys on the claimed role, else the tab's handle, never the session", () => {
+    expect(roleKeyOf(row({ queueRole: "reviewer" }))).toBe("reviewer");
+    expect(roleKeyOf(row({ sessionId: "tab-9" }))).toBe("team/mira");
+    expect(roleKeyOf(row({ queueRole: "  " }))).toBe("team/mira");
   });
 });
