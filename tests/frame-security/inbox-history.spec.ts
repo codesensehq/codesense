@@ -2,7 +2,13 @@
 import { expect, test } from "../support/quarantine-playwright";
 import { readFileSync } from "node:fs";
 
-const fixture = readFileSync("src/features/shell/right-pane/__fixtures__/inbox-pane.html", "utf8");
+// The pane loads the chat kit from /kit/v1/chat.js; a page set from a string has no server, so
+// the committed kit is inlined in its place.
+const chatKit = readFileSync("src-tauri/src/http/routes/dashboard_kit/chat.js", "utf8");
+const fixture = readFileSync(
+  "src/features/shell/right-pane/__fixtures__/inbox-pane.html",
+  "utf8",
+).replace('<script src="/kit/v1/chat.js"></script>', () => `<script>${chatKit}</script>`);
 const tokens =
   readFileSync("src-tauri/src/http/routes/dashboard_kit/kit.css", "utf8") +
   `
@@ -38,6 +44,7 @@ test("scrolling to older history keeps the reader's place and waits until openin
     w.historyReads = [];
     w.historyRelease = null;
     w.codesense = {
+      kit: {},
       context: async () => ({ ...team, activeTeam: team, inboxTeams: [team] }),
       prefs: async () => ({}),
       setPrefs: async () => {},

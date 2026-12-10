@@ -10,6 +10,7 @@ CodeSense MCP tools. Each concept names the tools that show or change it._
 | Build a pane and choose its slot | `pane_write`, `pane_open`, `get_live_data_contract` | [Slots and pane shapes](../arc-i-dashboard-primitives/pane-shapes.html#slots) |
 | Build a file tree pane | `pane_write`, `pane_open` | [File tree panes](../arc-i-dashboard-primitives/linking.html#file-tree) |
 | Build a fast, light dashboard (cached list, visible-only totals, per-section loading) | `get_live_data_contract` | [Fast, light dashboards](../arc-i-dashboard-primitives/fast-light-dashboards.html) |
+| Build a tile over an MCP server ("a dashboard of my <server> items") | `mcp_list`, `mcp_status`, `codesense_get_tool_schema`, `get_live_data_contract` | [A tile over an MCP server](../handbook/guides/agent-builds-dashboard.md#a-tile-over-an-mcp-server) |
 | Customize the Inbox pane | `pane_write`, `pane_open` | [Customize built-in panes](../arc-i-dashboard-primitives/customize-built-in-panes.html) |
 | Fire a routine on a metadata status change | `routine_create`, `routine_update` | [Metadata trigger cookbook](../arc-g-routines/trigger-cookbook.html#metadata_change) |
 | Fire a routine on inbox mail or agent completion | `routine_create`, `routine_update` | [Event trigger cookbook](../arc-g-routines/trigger-cookbook.html#events) |

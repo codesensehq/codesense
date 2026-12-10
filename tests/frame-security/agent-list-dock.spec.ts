@@ -105,7 +105,7 @@ test("workspace card host menu returns focus to its head", async ({ page }) => {
   await expect(anchor).toHaveAttribute("id", "workspace:fixture:dev|terminal");
   await workspace.focus();
   await workspace.click({ button: "right" });
-  await expect(page.getByRole("menuitem", { name: "New group…", exact: true })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "End", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(workspace).toBeFocused();
