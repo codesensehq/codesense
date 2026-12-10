@@ -352,6 +352,7 @@ const SESSION_TOOLS: &[&str] = &[
     "handoff_reject",
     "post_agent_message",
     "signal_progress",
+    "work_group_set",
     "signal_done",
     "ask_user",
     "report_step_result",

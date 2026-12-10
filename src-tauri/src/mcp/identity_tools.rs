@@ -197,6 +197,16 @@ mod tests {
     }
 
     #[test]
+    fn a_role_key_is_the_claimed_role_else_the_tab_handle() {
+        let mut tab = row("team/dev", "tab-1", "Dev", SessionState::Running);
+        assert_eq!(super::super::session_list::role_key_of(&tab), "team/dev");
+        tab.queue_role = Some("reviewer".into());
+        assert_eq!(super::super::session_list::role_key_of(&tab), "reviewer");
+        tab.queue_role = Some("  ".into());
+        assert_eq!(super::super::session_list::role_key_of(&tab), "team/dev");
+    }
+
+    #[test]
     fn who_am_i_answers_for_a_hand_opened_local_tab_by_its_session() {
         let me = who_am_i_in(&rows(), " pty-hand ").unwrap();
         assert_eq!(me.handle, "pty-hand");

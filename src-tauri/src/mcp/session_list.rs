@@ -264,6 +264,16 @@ pub(crate) fn with_held(rows: &mut [SessionListRow], held: impl Fn(&str) -> Opti
     }
 }
 
+/// The role a row's session works as: the role it claimed (`register_role` or `role_take`),
+/// which a later session can take over, else its tab's handle, which a session refresh in that
+/// tab keeps. Presence keys its roster and work groups on it.
+pub(crate) fn role_key_of(row: &SessionListRow) -> String {
+    row.queue_role
+        .clone()
+        .filter(|role| !role.trim().is_empty())
+        .unwrap_or_else(|| row.handle.clone())
+}
+
 /// Fill each row's latest `signal_progress` from `latest` (keyed by the tab session
 /// the row runs in). A row with no session, or whose session reported none, has none.
 pub(crate) fn with_progress(

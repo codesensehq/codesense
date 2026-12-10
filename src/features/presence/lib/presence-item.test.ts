@@ -11,7 +11,6 @@ const row = (over: Partial<PresenceRow> = {}): PresenceRow => ({
   displayName: "Mira",
   rowNames: undefined,
   effectiveStatus: "running",
-  needsYouKind: null,
   launcher: null,
   startedWith: "Draft the venue email",
   queueRole: null,
@@ -84,11 +83,12 @@ describe("presenceItemOf", () => {
 
   it("says why it waits and what it is blocked on", () => {
     const item = presenceItemOf({
-      row: row({ effectiveStatus: "awaiting-answer", needsYouKind: "permission" }),
+      row: row({ effectiveStatus: "awaiting-answer" }),
       presence: acted,
+      waiting: { kind: "permission", question: "Send this to Dana?" },
       progress: { phase: "blocked", note: "Send this to Dana?", atMs: 1 },
     });
-    expect(item.state).toBe("needs");
+    expect(item.state).toBe("waiting");
     expect(item.waiting).toEqual({
       reason: "permission",
       text: "Send this to Dana?",
@@ -100,8 +100,12 @@ describe("presenceItemOf", () => {
     const paused = { ...acted, paused: true };
     expect(presenceItemOf({ row: row(), presence: paused }).state).toBe("paused");
     expect(
-      presenceItemOf({ row: row({ effectiveStatus: "awaiting-answer" }), presence: paused }).state,
-    ).toBe("needs");
+      presenceItemOf({
+        row: row({ effectiveStatus: "awaiting-answer" }),
+        presence: paused,
+        waiting: { kind: "question", question: null },
+      }).state,
+    ).toBe("waiting");
   });
 
   it("has no waiting block while working", () => {

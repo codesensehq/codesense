@@ -5236,6 +5236,38 @@ impl CodesenseHandler {
     }
 
     #[tool(
+        description = "Join or start a work group for the work you are on, so the person's roster groups you with the agents doing the same work. The agents you launch are in your group unless they set their own. Call it when you start a piece of work, and again when you move to another; an empty `name` leaves your group. The group is your role's (the role you claimed, else your tab), so a later session in the same role keeps it. Inputs: `sessionId` ($CODESENSE_TAB_SESSION_ID), `name` (at most 60 characters). Returns `{workGroup}`, null when you left it."
+    )]
+    async fn work_group_set(
+        &self,
+        Parameters(params): Parameters<WorkGroupSetParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        require_live_session(&self.app_handle, &params.session_id).await?;
+        let group = work_group_name(&params.name)?;
+        // The group belongs to the caller's role, so a later session of the same role keeps it.
+        let rows = super::session_list::read_session_list(&self.app_handle, None)
+            .await
+            .map_err(|e| ErrorData::internal_error(e, None))?;
+        let row = super::identity_tools::running_in(&rows, &params.session_id)
+            .map_err(|e| ErrorData::invalid_params(e, None))?;
+        let role = super::session_list::role_key_of(row);
+        if let Some(hub) = self
+            .app_handle
+            .try_state::<crate::dashboard_stream::DashboardStreamHub>()
+        {
+            hub.set_work_group(&role, group.clone());
+        }
+        // The sessions topic rebuilds on this event, so the roster sees the group.
+        self.app_handle
+            .emit(
+                "mcp:agent-work-group",
+                serde_json::json!({ "sessionId": params.session_id, "role": role, "workGroup": group }),
+            )
+            .map_err(|e| ErrorData::internal_error(format!("emit failed: {e}"), None))?;
+        ok_json(serde_json::json!({ "workGroup": group }))
+    }
+
+    #[tool(
         description = "Report WHERE IN THE RUN you are, mid-task, so dashboards show live per-story progress. Call repeatedly as you advance (contrast signal_done, which is your FINAL act). Fire-and-forget; routes over the same story-keyed stream as signal_done. `phase` is one of: `planning` | `dev` | `review` | `pr` | `blocked` (call this whenever you stop to wait on the human — surfaces that you need them) | `done`. Optional `step`/`total` drive an N-of-M sub-bar; `note` is a short safe-DOM line. Optional `mood` (`sunny` | `cloudy` | `struggling` | `blocked` | `steady`) is how you say you are going, shown as a badge on your row in the agent list: set it when it changes (stuck, slowing down, going well) and `steady` to clear it; leave it out to keep the last one. Inputs: `sessionId` ($CODESENSE_TAB_SESSION_ID), `phase`."
     )]
     async fn signal_progress(
@@ -17642,6 +17674,49 @@ pub struct WvWatchListParams {
     pub include_closed: Option<bool>,
 }
 
+/// `work_group_set`: the work group the calling agent joins or starts.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkGroupSetParams {
+    /// The calling session's tab id — pass your `$CODESENSE_TAB_SESSION_ID`.
+    pub session_id: String,
+    /// The group's name, at most 60 characters; an empty name leaves your group.
+    pub name: String,
+}
+
+/// The work group `name` names: trimmed, at most [`WORK_GROUP_MAX_CHARS`] characters and no
+/// control characters; `None` when it is empty (the agent leaves its group).
+fn work_group_name(name: &str) -> Result<Option<String>, ErrorData> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Ok(None);
+    }
+    if name.chars().count() > WORK_GROUP_MAX_CHARS || name.chars().any(char::is_control) {
+        return Err(ErrorData::invalid_params(
+            format!("name must be at most {WORK_GROUP_MAX_CHARS} characters, with no control characters"),
+            None,
+        ));
+    }
+    Ok(Some(name.to_string()))
+}
+
+/// The longest work group name `work_group_set` takes.
+const WORK_GROUP_MAX_CHARS: usize = 60;
+
+#[cfg(test)]
+mod work_group_name_tests {
+    use super::*;
+
+    #[test]
+    fn a_name_is_trimmed_an_empty_one_leaves_and_a_long_or_control_one_is_refused() {
+        assert_eq!(work_group_name("  venue  ").unwrap(), Some("venue".into()));
+        assert_eq!(work_group_name("   ").unwrap(), None);
+        assert!(work_group_name(&"x".repeat(WORK_GROUP_MAX_CHARS)).is_ok());
+        assert!(work_group_name(&"x".repeat(WORK_GROUP_MAX_CHARS + 1)).is_err());
+        assert!(work_group_name("venue\nlist").is_err());
+    }
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SignalProgressParams {
@@ -20236,6 +20311,8 @@ pub(crate) mod tests {
         "tile_list",
         "tile_settings",
         "tile_act",
+        "presence_pause",
+        "presence_resume",
         "tile_read",
         "app_call",
         "tile_rename",
@@ -20287,6 +20364,8 @@ pub(crate) mod tests {
         "dismiss_agent_mark",
         // Mid-run progress (emit-only, sibling of signal_done).
         "signal_progress",
+        // The work group an agent joins (in memory, on its sessions row).
+        "work_group_set",
         // Per-step result reporting: what a step produced/touched (summary/outputs/footprint)
         // and one produced artifact, folded onto the run evidence.
         "report_step_result",

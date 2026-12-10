@@ -20,6 +20,7 @@
  */
 import type { AgentSessionRow, SessionProgress } from "@/tauri/commands";
 
+import type { AgentWaiting } from "@/features/viewer/lib/agent-waiting";
 import { presenceItemOf, type PresenceItem } from "./presence-item";
 import type { PresenceLocation } from "./presence-location";
 import type { AgentPresence, PresenceBySession, PresenceState } from "./presence-model";
@@ -78,6 +79,8 @@ export interface RosterInput {
   progressOf?: (session: string) => SessionProgress | null;
   presenceOn: (roleKey: string) => boolean;
   locate: (row: AgentSessionRow, presence: AgentPresence | null) => PresenceLocation;
+  /** The host's needs-you set by session (`useAgentWaitingStore`): who waits on the person. */
+  waiting?: ReadonlyMap<string, AgentWaiting>;
   /** The first session the roster saw working `roleKey`, if it saw one before. */
   firstSessionOf?: (roleKey: string) => string | null;
 }
@@ -111,6 +114,7 @@ export function buildRoster(input: RosterInput): Roster {
       row: { ...current, storyId: current.story ?? null },
       presence,
       progress: input.progressOf?.(session) ?? null,
+      waiting: input.waiting?.get(session) ?? input.waiting?.get(current.handle) ?? null,
     });
     entries.set(key, {
       role: { key, parentKey: parent && parent !== key ? parent : null },
@@ -121,7 +125,7 @@ export function buildRoster(input: RosterInput): Roster {
       location: input.locate(current, presence),
       workGroup: current.workGroup?.trim() || null,
       presenceOn: input.presenceOn(key),
-      waiting: item.state === "needs",
+      waiting: item.waiting !== null,
       lead: key,
     });
   }
