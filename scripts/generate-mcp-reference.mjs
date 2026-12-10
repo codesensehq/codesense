@@ -139,6 +139,7 @@ export const META = {
   report_step_result: { arc: "E", write: true },
   signal_done: { arc: "E", write: true },
   signal_progress: { arc: "E", write: true },
+  work_group_set: { arc: "E", write: true },
   wv_report_cycle: { arc: "E", write: true },
   wv_report_handoff: { arc: "E", write: true },
   wv_spawn_worker: { arc: "E", write: true },

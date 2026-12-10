@@ -45,6 +45,12 @@ function roster(rows: AgentSessionRow[], over: Partial<RosterInput> = {}) {
     presence: {},
     presenceOn: () => false,
     locate: at,
+    // The host's needs-you set for these fixtures: the rows awaiting an answer, as questions.
+    waiting: new Map(
+      rows
+        .filter((r) => r.effectiveStatus === "awaiting-answer")
+        .map((r) => [r.sessionId ?? r.handle, { kind: "question" as const, question: null }]),
+    ),
     ...over,
   });
 }
@@ -84,7 +90,7 @@ describe("the presence roster", () => {
     const [dev] = lead!.children;
     expect(dev!.role).toEqual({ key: "team/dev", parentKey: "team/lead" });
     expect(dev!.children.map((c) => c.role.key)).toEqual(["team/helper"]);
-    expect(lead!.rollup).toEqual({ count: 2, states: { working: 1, needs: 1 }, waiting: true });
+    expect(lead!.rollup).toEqual({ count: 2, states: { working: 1, waiting: 1 }, waiting: true });
     expect(dev!.rollup.waiting).toBe(true);
     // The helper waits itself; the person's mark is the lead's rollup.
     expect(dev!.children[0]!.waiting).toBe(true);

@@ -107,18 +107,17 @@ describe("applyActionEvent", () => {
 });
 
 describe("presenceStateOf", () => {
-  it("maps session status to the presence marks", () => {
-    expect(presenceStateOf("running")).toBe("working");
-    expect(presenceStateOf("tool-running")).toBe("working");
-    expect(presenceStateOf("thinking")).toBe("thinking");
-    expect(presenceStateOf("awaiting-answer")).toBe("needs");
-    expect(presenceStateOf("paused")).toBe("needs");
-    expect(presenceStateOf("blocked")).toBe("needs");
-    expect(presenceStateOf("completed")).toBe("done");
-    expect(presenceStateOf("crashed")).toBe("stuck");
-    expect(presenceStateOf("stalled")).toBe("stuck");
-    expect(presenceStateOf("idle")).toBe("idle");
-    expect(presenceStateOf(undefined)).toBe("idle");
+  it("maps session status and the needs-you set to the presence marks", () => {
+    expect(presenceStateOf("running", false)).toBe("working");
+    expect(presenceStateOf("tool-running", false)).toBe("working");
+    expect(presenceStateOf("thinking", false)).toBe("thinking");
+    expect(presenceStateOf("awaiting-answer", true)).toBe("waiting");
+    expect(presenceStateOf("running", true)).toBe("waiting");
+    expect(presenceStateOf("completed", false)).toBe("done");
+    expect(presenceStateOf("crashed", true)).toBe("stuck");
+    expect(presenceStateOf("stalled", false)).toBe("stuck");
+    expect(presenceStateOf("idle", false)).toBe("idle");
+    expect(presenceStateOf(undefined, false)).toBe("idle");
   });
 });
 
