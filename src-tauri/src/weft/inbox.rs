@@ -1133,6 +1133,18 @@ pub fn inbox_take_unread(store: &WeftStore, recipient: &str) -> WvWriteResult<Ve
         .collect())
 }
 
+/// Whom the person's newest message in this store went to: the agent they last wrote to.
+pub fn last_human_recipient(store: &WeftStore) -> WvWriteResult<Option<String>> {
+    let conn = store.conn()?;
+    Ok(conn
+        .query_row(
+            "SELECT recipient FROM wv_inbox WHERE sender = ?1 ORDER BY id DESC LIMIT 1",
+            params![HUMAN],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
 /// How many messages `recipient` has not read, and the newest one's id.
 pub fn inbox_unread(store: &WeftStore, recipient: &str) -> WvWriteResult<InboxUnread> {
     let conn = store.conn()?;
@@ -1688,6 +1700,22 @@ mod tests {
 
     const T0: i64 = 1_000_000;
     const RUN: &str = "run-1";
+
+    #[test]
+    fn the_last_human_recipient_is_whom_the_person_wrote_to_last() {
+        let (_dir, store) = open_temp();
+        let send = |from: &str, to: &str| {
+            inbox_insert(&store, from, to, "hi", None, None, None, None, None).unwrap();
+        };
+        let last = || last_human_recipient(&store).unwrap();
+        assert_eq!(last(), None);
+        send(HUMAN, "_worker/acme/core/lead");
+        send("H9", "_worker/acme/core/other");
+        // Agent mail never moves it; only the person's own messages do.
+        assert_eq!(last().as_deref(), Some("_worker/acme/core/lead"));
+        send(HUMAN, "_worker/acme/core/other");
+        assert_eq!(last().as_deref(), Some("_worker/acme/core/other"));
+    }
 
     #[test]
     fn an_offer_of_another_app_run_or_a_clock_set_back_is_offered_again_soon() {

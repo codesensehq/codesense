@@ -215,6 +215,28 @@ pub(crate) enum ConfirmPolicy {
 /// The one switch for the confirm policy.
 pub(crate) const CONFIRM_POLICY: ConfirmPolicy = ConfirmPolicy::ChatAgentOnly;
 
+/// What the host itself knows about whether the person is chatting with an agent session.
+/// Every signal comes from the host's own state, never from the agent's arguments.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ChatSignals {
+    /// The session's own workspace (its chat room) is the one the person is viewing.
+    pub(crate) workspace_shown: bool,
+    /// The session's agent tile (its terminal and chat) is in what a window of the person's
+    /// shows: a pane or a tile of the workspace or group on screen.
+    pub(crate) tile_shown: bool,
+    /// The person's newest message went to this session's handle.
+    pub(crate) last_messaged: bool,
+}
+
+impl ChatSignals {
+    /// The agent the person is chatting with: its terminal or chat is shown in the person's
+    /// window, or it is the one they last wrote to. A routine, a seat or worker in the
+    /// background, or a remote task has none of these.
+    pub(crate) fn chat_agent(self) -> bool {
+        self.workspace_shown || self.tile_shown || self.last_messaged
+    }
+}
+
 /// What the confirm policy is asked about.
 #[derive(Debug, Clone)]
 pub(crate) struct ConfirmCtx<'a> {

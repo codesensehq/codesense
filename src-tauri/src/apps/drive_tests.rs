@@ -327,3 +327,76 @@ fn a_generic_reply_routes_each_outcome_to_its_shape() {
         "validation"
     );
 }
+
+#[test]
+fn the_chat_agent_is_one_on_screen_or_the_one_the_person_last_wrote_to() {
+    use super::drive::ChatSignals;
+    // A routine or a background seat: none of the host's signals.
+    assert!(!ChatSignals::default().chat_agent());
+    // The lead of the workspace the person views.
+    assert!(ChatSignals {
+        workspace_shown: true,
+        ..Default::default()
+    }
+    .chat_agent());
+    // A pane agent in no workspace: its agent tile is on screen, or the person last wrote to it.
+    assert!(ChatSignals {
+        tile_shown: true,
+        ..Default::default()
+    }
+    .chat_agent());
+    assert!(ChatSignals {
+        last_messaged: true,
+        ..Default::default()
+    }
+    .chat_agent());
+}
+
+#[test]
+fn a_pane_agent_is_the_chat_agent_for_a_confirm_and_a_background_routine_is_refused() {
+    use super::drive::{may_click_confirm, ChatSignals};
+    let approve = json!({"ref": "e7", "role": "button", "name": "Approve"});
+    let pane = ChatSignals {
+        last_messaged: true,
+        ..Default::default()
+    };
+    let pane_ctx = ConfirmCtx {
+        session: "tab-pane",
+        agent: "Coordinator",
+        chat_agent: pane.chat_agent(),
+        control: &approve,
+        tile: "frame-1",
+    };
+    assert_eq!(may_click_confirm(&pane_ctx), Ok(()));
+    let routine_ctx = ConfirmCtx {
+        session: "tab-routine",
+        agent: "Nightly",
+        chat_agent: ChatSignals::default().chat_agent(),
+        control: &approve,
+        tile: "frame-1",
+    };
+    assert_eq!(may_click_confirm(&routine_ctx), Err("needs-person"));
+}
+
+#[test]
+fn a_pane_agent_in_no_workspace_may_read_and_type_into_a_private_app_tile() {
+    use crate::context_repo::caller_scope::CallerScope;
+    // The person's Private content: a package outside any org checkout.
+    let home = tempfile::tempdir().unwrap();
+    let tile = home
+        .path()
+        .join("private/content/apps/gmail/tiles/inbox.html");
+    std::fs::create_dir_all(tile.parent().unwrap()).unwrap();
+    std::fs::write(&tile, "<p>inbox</p>").unwrap();
+    // A pane session is either unplaced (a known handle with no team or worktree) or, outside
+    // CodeSense's own launches, the person's own; both admit the person's Private page.
+    for scope in [CallerScope::Unknown, CallerScope::Human] {
+        let may_read = crate::apps::view::may_read(&scope, "42");
+        assert!(may_read("42", &tile), "{scope:?}");
+        // Never another principal's tile.
+        assert!(!may_read("7", &tile), "{scope:?}");
+    }
+    // And the generic type it then sends is a valid one.
+    let op = generic_op("type", &json!({"ref": "e3", "text": "invoice"})).unwrap();
+    assert_eq!(op["action"], "type");
+}

@@ -3945,7 +3945,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Use an open tile's UI, as a person would, or take one of an app's declared view actions. `tile` is the id tile_read lists. Generic actions work on every app or HTML tile with no app code, by a `ref` from tile_read's `elements`, with `args`: `click` {ref}; `type` {ref, text, submit? (press Enter after), append? (keep what the field holds), pace? (`instant` for bulk text; by default it types at a pace the person can watch)}; `press` {key, ref?} (like Enter, ArrowDown, Shift+Tab; on the focused element without a ref); `select` {ref, option} (an option's label or value); `scroll` {ref} into view, or {direction: up|down}; `hover` {ref}. The target is outlined briefly first. Done: `{status:\"ok\", data:{ok:true, tile, action, target:{ref, role, name}, typed?, elements}}` with the elements after the action. A ref that names nothing now: `{status:\"stale\", message:\"stale: re-read\"}`; read again, never guess. If the person types into or focuses the field you are filling, you stop at once and keep what is there: `{status:\"yielded\", reason:\"person-editing\", typed, elements}`; their edits are never overwritten. An approve, send or allow control (`confirm: true`) is used only when you are the agent the person is chatting with; any other agent gets `{status:\"refused\", reason:\"needs-person\"}` and the control stays; every attempt is audited. A verb the page calls because of your action (`codesense.app.call`) is attributed to you and passes the same gate as the page's own calls: a `confirm: always` verb (send) still asks the person. A declared view action (`action` like `gmail.filter`, args as app_describe declares them) is a shortcut: `{status:\"ok\", data:{ok:true, tile, action}}` once the tile's handler finished; refused with a reason when not declared, the args do not fit, the tile has no handler, or it takes more than 5 s. Pass `why`, one short line on why you act: the person following along sees it with the action. You may drive a tile when your scope may read its page's file: that covers the tiles in the workspace the person is viewing and your own. Gated by the Interactive tier."
+        description = "Use an open tile's UI, as a person would, or take one of an app's declared view actions. `tile` is the id tile_read lists. Generic actions work on every app or HTML tile with no app code, by a `ref` from tile_read's `elements`, with `args`: `click` {ref}; `type` {ref, text, submit? (press Enter after), append? (keep what the field holds), pace? (`instant` for bulk text; by default it types at a pace the person can watch)}; `press` {key, ref?} (like Enter, ArrowDown, Shift+Tab; on the focused element without a ref); `select` {ref, option} (an option's label or value); `scroll` {ref} into view, or {direction: up|down}; `hover` {ref}. The target is outlined briefly first. Done: `{status:\"ok\", data:{ok:true, tile, action, target:{ref, role, name}, typed?, elements}}` with the elements after the action. A ref that names nothing now: `{status:\"stale\", message:\"stale: re-read\"}`; read again, never guess. If the person types into or focuses the field you are filling, you stop at once and keep what is there: `{status:\"yielded\", reason:\"person-editing\", typed, elements}`; their edits are never overwritten. An approve, send or allow control (`confirm: true`) is used only when you are the agent the person is chatting with (your workspace or your agent tile is on their screen, or they last wrote to you); any other agent gets `{status:\"refused\", reason:\"needs-person\"}` and the control stays; every attempt is audited. A verb the page calls because of your action (`codesense.app.call`) is attributed to you and passes the same gate as the page's own calls: a `confirm: always` verb (send) still asks the person. A declared view action (`action` like `gmail.filter`, args as app_describe declares them) is a shortcut: `{status:\"ok\", data:{ok:true, tile, action}}` once the tile's handler finished; refused with a reason when not declared, the args do not fit, the tile has no handler, or it takes more than 5 s. Pass `why`, one short line on why you act: the person following along sees it with the action. You may drive a tile when your scope may read its page's file: that covers the tiles in the workspace the person is viewing and your own. Gated by the Interactive tier."
     )]
     async fn tile_act(
         &self,
@@ -9363,6 +9363,40 @@ impl CodesenseHandler {
 
     /// Tells the window that the calling session wrote the file at `path`, so its footer names
     /// the session.
+    /// What the host knows about whether the person is chatting with `session` (running as
+    /// `handle`): its workspace or agent tile is on screen, or the person last wrote to it.
+    /// Read from the host's own state, never from the call's arguments.
+    async fn chat_signals(
+        &self,
+        session: &str,
+        handle: Option<&str>,
+    ) -> crate::apps::drive::ChatSignals {
+        if self.remote_authority.is_some() || str::is_empty(session) {
+            return crate::apps::drive::ChatSignals::default();
+        }
+        let handle = handle.unwrap_or(session).to_owned();
+        let tiles = self.tiles_on();
+        let last_messaged = match self.weft_store_path().await {
+            Ok(path) => {
+                let wanted = handle.clone();
+                commands::await_blocking("tile_act.chat_agent", move || {
+                    let store = crate::weft::WeftStore::open(path).map_err(|e| e.to_string())?;
+                    crate::weft::inbox::last_human_recipient(&store)
+                        .map(|last| Option::as_deref(&last) == Some(String::as_str(&wanted)))
+                        .map_err(|e| e.to_string())
+                })
+                .await
+                .unwrap_or(false)
+            }
+            Err(_) => false,
+        };
+        crate::apps::drive::ChatSignals {
+            workspace_shown: super::tile_tools::own_workspace_shown(&self.app_handle, session),
+            tile_shown: super::tile_tools::agent_tile_shown(&self.app_handle, tiles, &handle),
+            last_messaged,
+        }
+    }
+
     /// The elements an open tile shows, read by the tile driver in its frame.
     async fn tile_elements(&self, frame_id: &str) -> Result<serde_json::Value, String> {
         let requests = self
@@ -9470,10 +9504,11 @@ impl CodesenseHandler {
             _ => None,
         };
         if let Some(control) = confirm {
+            let signals = self.chat_signals(&session, handle.as_deref()).await;
             let ctx = crate::apps::drive::ConfirmCtx {
                 session: &session,
                 agent: &driver.agent,
-                chat_agent: super::tile_tools::is_chat_agent(&self.app_handle, &session),
+                chat_agent: signals.chat_agent(),
                 control: &control,
                 tile: &frame.frame_id,
             };

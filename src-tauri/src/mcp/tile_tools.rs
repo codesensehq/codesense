@@ -810,10 +810,11 @@ fn workspaces_of<R: tauri::Runtime>(
     (own, current)
 }
 
-/// Whether `session` is the agent the person is chatting with: its own workspace (its chat room)
-/// is the one the person is viewing now. Decided from the host's own state, never the agent's
-/// arguments. A background agent (a routine, a seat or worker, a remote task) has no such room.
-pub(crate) fn is_chat_agent<R: tauri::Runtime>(app: &tauri::AppHandle<R>, session: &str) -> bool {
+/// Whether `session`'s own workspace (its chat room) is the one the person is viewing now.
+pub(crate) fn own_workspace_shown<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    session: &str,
+) -> bool {
     if str::is_empty(session) {
         return false;
     }
@@ -821,6 +822,37 @@ pub(crate) fn is_chat_agent<R: tauri::Runtime>(app: &tauri::AppHandle<R>, sessio
         (Some(own), Some(current)) => own.leaf == current.leaf && own.team_key == current.team_key,
         _ => false,
     }
+}
+
+/// Whether the agent tile of `handle` (`agent:<org>:<team>/<name>`, its terminal and chat) is in
+/// the workspace or group a window of the person's shows: a pane or tile they look at.
+pub(crate) fn agent_tile_shown<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    tiles: bool,
+    handle: &str,
+) -> bool {
+    let Some(key) = crate::groups::landing::agent_key_of_handle(handle) else {
+        return false;
+    };
+    let Some(registry) = app.try_state::<WindowRegistry>() else {
+        return false;
+    };
+    let labels =
+        crate::windows::registry::Locked::window_labels(&WindowRegistry::locked(&registry));
+    Iterator::any(&mut labels.iter(), |label| {
+        let Some(shown) = shown_in_window(&registry, label) else {
+            return false;
+        };
+        let Ok(store) = store_for(app, tiles, &shown.org) else {
+            return false;
+        };
+        let head = Result::ok(crate::groups::store::GroupStore::group_head(
+            &store, &shown.id,
+        ));
+        Option::flatten(head)
+            .and_then(|(_, root, _)| root)
+            .is_some_and(|root| crate::groups::landing::leaf_holding(&root, &key).is_some())
+    })
 }
 
 /// `tile_open` of `tile` for `session`, whose verified handle is `handle`. Publishes the group
