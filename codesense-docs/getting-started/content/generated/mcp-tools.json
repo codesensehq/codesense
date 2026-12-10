@@ -1971,7 +1971,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:11838"
+      "sourceRef": "handler.rs:11839"
     },
     {
       "name": "agent_create",
@@ -3734,7 +3734,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:11757"
+      "sourceRef": "handler.rs:11758"
     },
     {
       "name": "ask_user",
@@ -3885,7 +3885,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:11863"
+      "sourceRef": "handler.rs:11864"
     },
     {
       "name": "avatar_add",
@@ -4368,7 +4368,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:11893"
+      "sourceRef": "handler.rs:11894"
     },
     {
       "name": "close_terminal_tab",
@@ -4403,7 +4403,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:10392"
+      "sourceRef": "handler.rs:10393"
     },
     {
       "name": "close_workspace",
@@ -4479,7 +4479,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:10567"
+      "sourceRef": "handler.rs:10568"
     },
     {
       "name": "codesense_call_tool",
@@ -4524,7 +4524,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:12241"
+      "sourceRef": "handler.rs:12242"
     },
     {
       "name": "codesense_get_tool_schema",
@@ -4560,7 +4560,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:12212"
+      "sourceRef": "handler.rs:12213"
     },
     {
       "name": "codesense_overview",
@@ -4638,7 +4638,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:12157"
+      "sourceRef": "handler.rs:12158"
     },
     {
       "name": "command_list",
@@ -5463,7 +5463,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11597"
+      "sourceRef": "handler.rs:11598"
     },
     {
       "name": "create_content_file",
@@ -5597,7 +5597,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:14295"
+      "sourceRef": "handler.rs:14296"
     },
     {
       "name": "create_local_organization",
@@ -5689,7 +5689,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:11719"
+      "sourceRef": "handler.rs:11720"
     },
     {
       "name": "delete_content_file",
@@ -5768,7 +5768,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:11768"
+      "sourceRef": "handler.rs:11769"
     },
     {
       "name": "describe_setup",
@@ -5793,7 +5793,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:11711"
+      "sourceRef": "handler.rs:11712"
     },
     {
       "name": "detach_context_repository",
@@ -5907,7 +5907,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:12294"
+      "sourceRef": "handler.rs:12295"
     },
     {
       "name": "end_unowned_terminal_session",
@@ -6833,7 +6833,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:12142"
+      "sourceRef": "handler.rs:12143"
     },
     {
       "name": "group_get",
@@ -8133,7 +8133,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11536"
+      "sourceRef": "handler.rs:11537"
     },
     {
       "name": "list_hydrated",
@@ -8308,7 +8308,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:10944"
+      "sourceRef": "handler.rs:10945"
     },
     {
       "name": "list_out_of_date_terminal_servers",
@@ -8991,7 +8991,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11586"
+      "sourceRef": "handler.rs:11587"
     },
     {
       "name": "move_content_file",
@@ -9784,7 +9784,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:9975"
+      "sourceRef": "handler.rs:9976"
     },
     {
       "name": "open_workspace",
@@ -11118,7 +11118,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:14350"
+      "sourceRef": "handler.rs:14351"
     },
     {
       "name": "query_context",
@@ -11216,7 +11216,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:10928"
+      "sourceRef": "handler.rs:10929"
     },
     {
       "name": "react",
@@ -11664,7 +11664,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:10205"
+      "sourceRef": "handler.rs:10206"
     },
     {
       "name": "read_worktree_config",
@@ -13546,7 +13546,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11608"
+      "sourceRef": "handler.rs:11609"
     },
     {
       "name": "remove_machine",
@@ -13628,7 +13628,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:12085"
+      "sourceRef": "handler.rs:12086"
     },
     {
       "name": "rename_team",
@@ -13672,7 +13672,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:11746"
+      "sourceRef": "handler.rs:11747"
     },
     {
       "name": "rename_terminal_tab",
@@ -13739,7 +13739,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:10303"
+      "sourceRef": "handler.rs:10304"
     },
     {
       "name": "rename_workspace",
@@ -13778,7 +13778,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:11827"
+      "sourceRef": "handler.rs:11828"
     },
     {
       "name": "render_canvas",
@@ -16847,7 +16847,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:9831"
+      "sourceRef": "handler.rs:9832"
     },
     {
       "name": "save_machine",
@@ -18390,7 +18390,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:11663"
+      "sourceRef": "handler.rs:11664"
     },
     {
       "name": "set_epic_repos",
@@ -18702,7 +18702,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:11673"
+      "sourceRef": "handler.rs:11674"
     },
     {
       "name": "set_team_landing_page",
@@ -18753,7 +18753,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:11801"
+      "sourceRef": "handler.rs:11802"
     },
     {
       "name": "set_team_parent",
@@ -18800,7 +18800,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:11779"
+      "sourceRef": "handler.rs:11780"
     },
     {
       "name": "set_team_starter_page",
@@ -18851,7 +18851,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:11814"
+      "sourceRef": "handler.rs:11815"
     },
     {
       "name": "set_viewer_state",
@@ -18939,7 +18939,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:14391"
+      "sourceRef": "handler.rs:14392"
     },
     {
       "name": "signal_done",
@@ -20772,7 +20772,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:14373"
+      "sourceRef": "handler.rs:14374"
     },
     {
       "name": "unroute_file_from_context",
@@ -21356,7 +21356,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:12131"
+      "sourceRef": "handler.rs:12132"
     },
     {
       "name": "workspace_chat_send",
@@ -21550,7 +21550,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:12118"
+      "sourceRef": "handler.rs:12119"
     },
     {
       "name": "workspace_close",
@@ -21782,7 +21782,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11476"
+      "sourceRef": "handler.rs:11477"
     },
     {
       "name": "wv_audit_query",
@@ -21867,7 +21867,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11449"
+      "sourceRef": "handler.rs:11450"
     },
     {
       "name": "wv_check_t2_window",
@@ -22012,7 +22012,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:10995"
+      "sourceRef": "handler.rs:10996"
     },
     {
       "name": "wv_classify_action",
@@ -22179,7 +22179,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11202"
+      "sourceRef": "handler.rs:11203"
     },
     {
       "name": "wv_coord_read",
@@ -22223,7 +22223,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11329"
+      "sourceRef": "handler.rs:11330"
     },
     {
       "name": "wv_dispatch_state",
@@ -22333,7 +22333,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:10963"
+      "sourceRef": "handler.rs:10964"
     },
     {
       "name": "wv_escalate",
@@ -22385,7 +22385,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11397"
+      "sourceRef": "handler.rs:11398"
     },
     {
       "name": "wv_handoff_state",
@@ -22464,7 +22464,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11496"
+      "sourceRef": "handler.rs:11497"
     },
     {
       "name": "wv_mark_dispatched",
@@ -22522,7 +22522,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11138"
+      "sourceRef": "handler.rs:11139"
     },
     {
       "name": "wv_open_t2_window",
@@ -22652,7 +22652,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11364"
+      "sourceRef": "handler.rs:11365"
     },
     {
       "name": "wv_post_assertion",
@@ -22749,7 +22749,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11250"
+      "sourceRef": "handler.rs:11251"
     },
     {
       "name": "wv_read_posture",
@@ -22853,7 +22853,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:11281"
+      "sourceRef": "handler.rs:11282"
     },
     {
       "name": "wv_report_handoff",
@@ -22970,7 +22970,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11067"
+      "sourceRef": "handler.rs:11068"
     },
     {
       "name": "wv_resume_t2_windows",

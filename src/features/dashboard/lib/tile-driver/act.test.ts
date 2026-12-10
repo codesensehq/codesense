@@ -349,12 +349,10 @@ describe("act", () => {
     expect((await act(root, refs, { action: "hover", ref: ref("Menu") }, FAST)).status).toBe("ok");
     expect(over).toHaveBeenCalled();
     expect(
-      (await act(root, refs, { action: "scroll", ref: ref("Menu"), mayMoveView: true }, FAST))
-        .status,
+      (await act(root, refs, { action: "scroll", ref: ref("Menu"), mayDrive: true }, FAST)).status,
     ).toBe("ok");
     expect(
-      (await act(root, refs, { action: "scroll", direction: "down", mayMoveView: true }, FAST))
-        .status,
+      (await act(root, refs, { action: "scroll", direction: "down", mayDrive: true }, FAST)).status,
     ).toBe("ok");
   });
 
@@ -447,7 +445,7 @@ describe("the person's view never moves", () => {
 
   it("the agent the person is talking to brings its target into the tile's view, never the app's", async () => {
     const { root, refs, ref, appScroll, listScroll } = hostTile();
-    await act(root, refs, { action: "click", ref: ref("Far below"), mayMoveView: true }, quiet);
+    await act(root, refs, { action: "click", ref: ref("Far below"), mayDrive: true }, quiet);
     expect(listScroll).toHaveBeenCalledWith({ top: 620 });
     expect(appScroll).not.toHaveBeenCalled();
   });
@@ -468,13 +466,13 @@ describe("the person's view never moves", () => {
   it("an explicit scroll moves the tile's own scroller, and never the app around a host tile", async () => {
     const { root, refs, ref, appScroll, listScroll } = hostTile();
     expect(
-      (await act(root, refs, { action: "scroll", ref: ref("Far below"), mayMoveView: true }, quiet))
+      (await act(root, refs, { action: "scroll", ref: ref("Far below"), mayDrive: true }, quiet))
         .status,
     ).toBe("ok");
     // Centred: its middle (910) to the list's middle (200).
     expect(listScroll).toHaveBeenCalledWith({ top: 710 });
     expect(
-      (await act(root, refs, { action: "scroll", direction: "down", mayMoveView: true }, quiet))
+      (await act(root, refs, { action: "scroll", direction: "down", mayDrive: true }, quiet))
         .status,
     ).toBe("ok");
     expect(appScroll).not.toHaveBeenCalled();
@@ -487,11 +485,11 @@ describe("the person's view never moves", () => {
     const { root, refs, ref } = mount(`<button>Alone</button>`);
     app.appendChild(root);
     expect(
-      (await act(root, refs, { action: "scroll", direction: "down", mayMoveView: true }, quiet))
+      (await act(root, refs, { action: "scroll", direction: "down", mayDrive: true }, quiet))
         .status,
     ).toBe("ok");
     expect(
-      (await act(root, refs, { action: "scroll", ref: ref("Alone"), mayMoveView: true }, quiet))
+      (await act(root, refs, { action: "scroll", ref: ref("Alone"), mayDrive: true }, quiet))
         .status,
     ).toBe("ok");
     expect(appScroll).not.toHaveBeenCalled();
@@ -501,14 +499,14 @@ describe("the person's view never moves", () => {
     const { root, refs, ref, appScroll, listScroll } = hostTile();
     const busy = { ...FAST, personActive: (r: Element) => r === root };
     expect(
-      await act(root, refs, { action: "scroll", ref: ref("Far below"), mayMoveView: true }, busy),
+      await act(root, refs, { action: "scroll", ref: ref("Far below"), mayDrive: true }, busy),
     ).toMatchObject({
       status: "yielded",
       reason: "person-active",
       target: { name: "Far below" },
     });
     expect(
-      await act(root, refs, { action: "scroll", direction: "up", mayMoveView: true }, busy),
+      await act(root, refs, { action: "scroll", direction: "up", mayDrive: true }, busy),
     ).toEqual({
       status: "yielded",
       reason: "person-active",

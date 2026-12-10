@@ -511,8 +511,9 @@ fn a_tile_key_names_a_host_tile_or_an_app_tiles_frame_and_a_frame_id_does_not() 
 }
 
 #[test]
-fn only_the_agent_the_person_is_talking_to_may_move_their_view() {
-    use super::drive::may_move_view;
-    assert!(may_move_view(true));
-    assert!(!may_move_view(false));
+fn only_the_agent_the_person_is_talking_to_or_made_present_may_drive() {
+    use super::drive::may_drive;
+    assert!(may_drive(true, false));
+    assert!(may_drive(false, true));
+    assert!(!may_drive(false, false));
 }

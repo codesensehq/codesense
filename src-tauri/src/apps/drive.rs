@@ -244,16 +244,18 @@ pub(crate) enum ConfirmPolicy {
 /// The one switch for the confirm policy.
 pub(crate) const CONFIRM_POLICY: ConfirmPolicy = ConfirmPolicy::ChatAgentOnly;
 
-/// Who may move the person's view (scroll a target into view, scroll a tile): today the agent the
-/// person is talking to, as for confirm controls. Every other agent works in the background.
-pub(crate) const VIEW_POLICY: ConfirmPolicy = ConfirmPolicy::ChatAgentOnly;
+/// Who may drive the person's tiles and move their view (scroll a target into view, scroll a
+/// tile): the agent they are talking to (its chat in front of them, else the last one that was)
+/// and the agents they made present. Every other agent works in the background, through app verbs.
+pub(crate) const DRIVE_POLICY: ConfirmPolicy = ConfirmPolicy::ChatAgentOnly;
 
-/// Whether an agent may move the person's view, under [`VIEW_POLICY`]; `chat_agent` is the host's
-/// own answer to "is the person talking to this agent", never the agent's.
-pub(crate) fn may_move_view(chat_agent: bool) -> bool {
-    match VIEW_POLICY {
+/// Whether an agent may drive the person's tiles and move their view, under [`DRIVE_POLICY`].
+/// `chat_agent` and `present` are the host's own answers ("is the person talking to this agent",
+/// "did they make it present"), never the agent's.
+pub(crate) fn may_drive(chat_agent: bool, present: bool) -> bool {
+    match DRIVE_POLICY {
         ConfirmPolicy::Anyone => true,
-        ConfirmPolicy::ChatAgentOnly => chat_agent,
+        ConfirmPolicy::ChatAgentOnly => chat_agent || present,
     }
 }
 

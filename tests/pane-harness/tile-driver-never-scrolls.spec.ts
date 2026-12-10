@@ -59,7 +59,7 @@ test("an agent's scroll waits while the person works in the tile, then moves onl
   await expect.poll(() => listTop(pane)).toBeGreaterThan(0);
   const theirs = await listTop(pane);
 
-  expect(await act(pane, { action: "scroll", ref: row, mayMoveView: true })).toMatchObject({
+  expect(await act(pane, { action: "scroll", ref: row, mayDrive: true })).toMatchObject({
     status: "yielded",
     reason: "person-active",
   });
@@ -67,7 +67,7 @@ test("an agent's scroll waits while the person works in the tile, then moves onl
 
   // Once their hand has rested, the agent's scroll centres the row in the list alone.
   await pane.page.waitForTimeout(2_100);
-  expect(await act(pane, { action: "scroll", ref: row, mayMoveView: true })).toMatchObject({
+  expect(await act(pane, { action: "scroll", ref: row, mayDrive: true })).toMatchObject({
     status: "ok",
   });
   await expect.poll(() => listTop(pane)).toBeGreaterThan(theirs);

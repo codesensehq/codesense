@@ -11,11 +11,11 @@
  *   focus is done only when their focus is already in the tile; otherwise the answer is
  *   `refused` (`needs-focus`).
  *
- * - Only the agent the person is talking to moves their view (`mayMoveView`, which the engine
- *   decides), and only inside the tile, never the app around a host tile. Any other agent's
- *   target is never scrolled into view (an off-view target still takes the events; presence marks
- *   it at the tile's edge) unless the person follows that agent (`follow`), and its explicit
- *   `scroll` is refused (`not-talking-to`). A permitted scroll waits (`yielded`,
+ * - Only the agent the person is talking to, or one they made present, moves their view
+ *   (`mayDrive`, which the engine decides), and only inside the tile, never the app around a host
+ *   tile. Any other agent's target is never scrolled into view (an off-view target still takes the
+ *   events; presence marks it at the tile's edge) unless the person follows that agent (`follow`),
+ *   and its explicit `scroll` is refused (`not-talking-to`). A permitted scroll waits (`yielded`,
  *   `person-active`) while the person has scrolled, typed or clicked in the tile within the last
  *   2 s (`PERSON_ACTIVE_MS`).
  * - A ref that names nothing live under the root answers `stale`: the agent re-reads, nothing is
@@ -58,8 +58,9 @@ export type ActOp = {
   pace?: "human" | "instant";
   /** Set by the engine once its confirm policy allowed this action on a `data-cs-confirm` control. */
   confirmAllowed?: boolean;
-  /** Set by the engine for the agent the person is talking to: it may move their view. */
-  mayMoveView?: boolean;
+  /** Set by the engine for the agent the person is talking to, or made present: it may move their
+   *  view. */
+  mayDrive?: boolean;
 };
 
 type ActTarget = {
@@ -442,14 +443,14 @@ export async function act(
     return { status: "confirm", target: target ?? targetOf(keyTarget, ref) };
   if (op.action === "scroll") {
     // Only the agent the person is talking to scrolls their view, and their hand wins even then.
-    if (!op.mayMoveView)
+    if (!op.mayDrive)
       return { status: "refused", reason: "not-talking-to", ...(target ? { target } : {}) };
     if ((env.personActive ?? personActiveIn)(root))
       return { status: "yielded", reason: "person-active", ...(target ? { target } : {}) };
   }
 
   const outlined = element ?? (op.action === "press" ? keyTarget : null);
-  if ((op.mayMoveView || env.follow) && outlined && outlined !== root && op.action !== "scroll")
+  if ((op.mayDrive || env.follow) && outlined && outlined !== root && op.action !== "scroll")
     scrollWithin(outlined, root, "nearest");
   const unhighlight = outlined && outlined !== root ? env.highlight?.(outlined) : undefined;
   const at = outlined && outlined !== root ? outlined : null;
