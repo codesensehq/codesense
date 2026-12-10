@@ -19,7 +19,7 @@ import type { NeedsYouKind } from "@/shared/lib/terminal-ai-status";
 import type { AgentSessionRow, SessionProgress } from "@/tauri/commands";
 import { presenceStateOf, type AgentPresence, type PresenceState } from "./presence-model";
 
-export interface PresenceAskedBy {
+interface PresenceAskedBy {
   kind: "person" | "agent";
   /** The lead agent's handle; null for the person. */
   handle: string | null;
@@ -27,14 +27,14 @@ export interface PresenceAskedBy {
   messageId: number | null;
 }
 
-export interface PresenceContext {
+interface PresenceContext {
   task: string | null;
   askedBy: PresenceAskedBy;
   step: { n: number; of: number } | null;
   why: string | null;
 }
 
-export interface PresenceWaiting {
+interface PresenceWaiting {
   reason: NeedsYouKind;
   /** The agent's question or note, as it wrote it (untrusted text). */
   text: string | null;
@@ -43,14 +43,14 @@ export interface PresenceWaiting {
 }
 
 /** Who the agent appears as. */
-export interface PresencePersona {
+interface PresencePersona {
   id: string | null;
   name: string;
   face: AgentFace;
 }
 
 /** What runs: the session's handle and its agent definition (capabilities), when known. */
-export interface PresenceAgent {
+interface PresenceAgent {
   handle: string;
   definition: string | null;
 }
