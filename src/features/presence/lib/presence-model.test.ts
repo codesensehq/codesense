@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: MIT
+import { describe, expect, it } from "vitest";
+import {
+  applyActionEvent,
+  doneCardExpired,
+  DONE_ELSEWHERE_MS,
+  presenceStateOf,
+  PRESENCE_LOG_MAX,
+  type ActionEvent,
+  type PresenceBySession,
+} from "./presence-model";
+import { usePresenceStore } from "./presence-store";
+
+const by = { agent: "Mira", session: "tab-1" };
+const view = (over: Partial<ActionEvent> = {}): ActionEvent => ({
+  kind: "view-action",
+  phase: "started",
+  tile: "frame-1",
+  app: "mail",
+  target: { file: "tiles/inbox.html", ref: "e14", role: "button", name: "Compose" },
+  what: "click",
+  why: "Opening a reply to Dana",
+  by,
+  at: 100,
+  ...over,
+});
+
+describe("applyActionEvent", () => {
+  it("ignores an event with no agent: the person's own", () => {
+    const empty: PresenceBySession = {};
+    expect(applyActionEvent(empty, view({ by: undefined }))).toBe(empty);
+  });
+
+  it("keeps where the agent acts, what and why", () => {
+    const p = applyActionEvent({}, view())["tab-1"];
+    expect(p).toMatchObject({
+      agent: "Mira",
+      tile: "frame-1",
+      app: "mail",
+      what: "click",
+      why: "Opening a reply to Dana",
+      at: 100,
+    });
+    expect(p.target).toMatchObject({ ref: "e14", name: "Compose" });
+  });
+
+  it("folds a finished into its started step, with the outcome", () => {
+    let s = applyActionEvent({}, view());
+    s = applyActionEvent(s, view({ phase: "finished", ok: true, at: 140 }));
+    expect(s["tab-1"].log).toEqual([
+      expect.objectContaining({ phase: "finished", ok: true, at: 140, what: "click" }),
+    ]);
+  });
+
+  it("keeps the tile and why across a verb event that has none", () => {
+    let s = applyActionEvent({}, view());
+    s = applyActionEvent(s, {
+      kind: "app-verb",
+      phase: "sent",
+      app: "mail",
+      target: { args: ["to", "subject"] },
+      what: "draft",
+      why: null,
+      by,
+      at: 200,
+    });
+    expect(s["tab-1"]).toMatchObject({
+      tile: "frame-1",
+      what: "draft",
+      why: "Opening a reply to Dana",
+    });
+    expect(s["tab-1"].log.map((step) => step.kind)).toEqual(["view-action", "app-verb"]);
+  });
+
+  it("keeps agents apart and caps each log", () => {
+    let s: PresenceBySession = {};
+    for (let i = 0; i < PRESENCE_LOG_MAX + 5; i++)
+      s = applyActionEvent(s, view({ what: `op-${i}`, at: i }));
+    s = applyActionEvent(s, view({ by: { agent: "Bo", session: "tab-2" } }));
+    expect(s["tab-1"].log).toHaveLength(PRESENCE_LOG_MAX);
+    expect(s["tab-1"].log[0].what).toBe("op-5");
+    expect(s["tab-2"].agent).toBe("Bo");
+  });
+});
+
+describe("presenceStateOf", () => {
+  it("maps session status to the presence marks", () => {
+    expect(presenceStateOf("running")).toBe("working");
+    expect(presenceStateOf("tool-running")).toBe("working");
+    expect(presenceStateOf("thinking")).toBe("thinking");
+    expect(presenceStateOf("awaiting-answer")).toBe("needs");
+    expect(presenceStateOf("paused")).toBe("needs");
+    expect(presenceStateOf("blocked")).toBe("needs");
+    expect(presenceStateOf("completed")).toBe("done");
+    expect(presenceStateOf("crashed")).toBe("stuck");
+    expect(presenceStateOf("stalled")).toBe("stuck");
+    expect(presenceStateOf("idle")).toBe("idle");
+    expect(presenceStateOf(undefined)).toBe("idle");
+  });
+});
+
+describe("doneCardExpired", () => {
+  it("stays while the person is in the agent's tile, and until 30 s elsewhere", () => {
+    expect(doneCardExpired({ acked: false, elsewhereSince: null, now: 1e9 })).toBe(false);
+    expect(doneCardExpired({ acked: false, elsewhereSince: 0, now: DONE_ELSEWHERE_MS - 1 })).toBe(
+      false,
+    );
+    expect(doneCardExpired({ acked: false, elsewhereSince: 0, now: DONE_ELSEWHERE_MS })).toBe(true);
+    expect(doneCardExpired({ acked: true, elsewhereSince: null, now: 0 })).toBe(true);
+  });
+});
+
+describe("usePresenceStore", () => {
+  it("applies events and forgets a session", () => {
+    const store = usePresenceStore.getState();
+    store.apply(view());
+    const before = usePresenceStore.getState().bySession;
+    store.apply(view({ by: undefined }));
+    expect(usePresenceStore.getState().bySession).toBe(before);
+    store.forget("tab-1");
+    expect(usePresenceStore.getState().bySession).toEqual({});
+  });
+});
