@@ -3,6 +3,7 @@ pub(crate) mod activity;
 pub(crate) mod agent_dot;
 pub(crate) mod agent_media;
 pub(crate) mod agent_tools;
+pub(crate) mod ask_structured;
 pub(crate) mod avatar_tools;
 mod canvas_scene;
 

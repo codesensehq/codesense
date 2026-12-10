@@ -14,7 +14,7 @@ import { isNeedsYouStatus, type AgentStatus } from "@/shared/lib/agent-status-co
 export type PresenceState = "working" | "thinking" | "needs" | "done" | "paused" | "stuck" | "idle";
 
 /** Who acted, as the event names it. */
-export interface ActionActor {
+interface ActionActor {
   agent: string;
   session: string;
 }
