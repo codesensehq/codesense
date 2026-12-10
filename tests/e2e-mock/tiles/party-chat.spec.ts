@@ -79,7 +79,9 @@ async function openStory(page: Page) {
     },
     [TEAM_KEY, STORY_WS, leaf(STORY_WS)] as const,
   );
-  await expect(page.getByTestId("workspace-header-name")).toHaveText("431");
+  await expect(
+    page.locator(`[data-tile-frame="${STORY_WS}"]`).getByTestId("workspace-header-name"),
+  ).toHaveText("431");
 }
 
 const partyTab = (page: Page) => page.locator(`[data-tile-tab="party:${ROOM}"]:visible`);

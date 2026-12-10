@@ -383,7 +383,7 @@ describe("the slot label in the workspace bar, in each flag state", () => {
     expect(label()).toBeNull();
   });
 
-  it("main's slot on: the bar is main's, in the title bar's cell, with no bottom label", async () => {
+  it("main's slot on: the bar is main's own with the nav drawn (no top bar), in the title bar's cell with it collapsed, with no bottom label", async () => {
     const cell = document.createElement("div");
     document.body.append(cell);
     act(() => {
@@ -393,13 +393,22 @@ describe("the slot label in the workspace bar, in each flag state", () => {
     });
     try {
       await mountTray();
-      const strip = screen.getByTestId("workspace-bar-chrome");
-      expect(cell.contains(strip)).toBe(true);
+      // No top bar: the strip is drawn where the tray is, main's foot, in its own row style.
+      let strip = screen.getByTestId("workspace-bar-chrome");
+      expect(cell.contains(strip)).toBe(false);
+      expect(strip.dataset.topRow).toBeUndefined();
       // No workspace pills: the left nav's Workspaces list is the one list.
       expect(within(strip).queryByRole("tablist")).toBeNull();
       expect(label()).toBeNull();
+      // With the nav collapsed the top bar is back, and the strip fills its cell over main.
+      act(() => useViewerStore.setState({ navCollapsed: { [TEAM]: true } }));
+      strip = screen.getByTestId("workspace-bar-chrome");
+      expect(cell.contains(strip)).toBe(true);
     } finally {
-      act(() => useUiStore.setState({ topRowWorkspaceSlot: null }));
+      act(() => {
+        useUiStore.setState({ topRowWorkspaceSlot: null });
+        useViewerStore.setState({ navCollapsed: {} });
+      });
       cell.remove();
     }
   });

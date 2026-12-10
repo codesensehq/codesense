@@ -34,7 +34,6 @@ const OS_CHECKS: readonly RegExp[] = [
  */
 const ALLOWED: Record<string, string> = {
   "src/features/machines/lib/passphrase-hint.ts": "names the OS dialog that asks for a passphrase",
-  "src/features/shell/components/title-bar.tsx": "reserves the traffic-light inset only on macOS",
   "src/features/viewer/components/agents-tree-view.tsx": "names the modifier key (Option or Alt)",
   "src/features/viewer/components/tab-context-menu.tsx":
     "names the close key (Backspace or Delete)",
@@ -47,7 +46,7 @@ const ALLOWED: Record<string, string> = {
   "src/features/viewer/lib/terminal-close.ts": "shows the close key's glyph (⌫ or Del)",
 };
 /** The ratchet: lower it with each file removed above, never raise it. */
-const MOST_ALLOWED = 9;
+const MOST_ALLOWED = 8;
 
 /** The source without its comments, so prose about a check isn't one. A block comment keeps its
  *  line breaks, so the lines after it keep their numbers. */

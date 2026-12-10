@@ -28,7 +28,8 @@ pub(crate) const HANDLER_TIMEOUT: Duration = Duration::from_secs(5);
 /// answers at all.
 const DELIVERY_TIMEOUT: Duration = Duration::from_secs(6);
 
-type Reply = Result<(), String>;
+/// A frame's answer: the value it returned (`null` for a declared action), or its refusal.
+type Reply = Result<Value, String>;
 
 /// Pending deliveries by request id. Tauri-managed.
 #[derive(Default)]
@@ -57,17 +58,19 @@ impl ActionRequests {
     }
 }
 
-/// The main window's answer for one delivery: `ok`, or the tile's refusal.
+/// The main window's answer for one delivery: `ok` with what the frame returned (a generic
+/// action's outcome or a tile's elements; nothing for a declared action), or the tile's refusal.
 #[tauri::command]
 pub fn resolve_app_action(
     requests: tauri::State<'_, std::sync::Arc<ActionRequests>>,
     request_id: String,
     ok: bool,
     error: Option<String>,
+    result: Option<Value>,
 ) {
     if let Some(tx) = requests.take(&request_id) {
         let reply = if ok {
-            Ok(())
+            Ok(result.unwrap_or(Value::Null))
         } else {
             Err(error.unwrap_or_else(|| "the tile refused the action".into()))
         };
@@ -199,18 +202,40 @@ pub(crate) async fn deliver<R: tauri::Runtime>(
     action: &str,
     args: Map<String, Value>,
 ) -> Result<(), String> {
+    let payload = json!({ "frameId": frame_id, "action": action, "args": args });
+    request(app, requests, payload, DELIVERY_TIMEOUT)
+        .await
+        .map(|_| ())
+}
+
+/// Asks the frame named in `payload` (`frameId`) to drive or read itself (`kind` `drive`, with
+/// its `op`), through the main window's tile driver bridge, and waits up to `timeout` for what
+/// it returns.
+pub(crate) async fn drive<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    requests: &ActionRequests,
+    frame_id: &str,
+    op: Map<String, Value>,
+    timeout: Duration,
+) -> Result<Value, String> {
+    let payload = json!({ "frameId": frame_id, "kind": "drive", "op": op });
+    request(app, requests, payload, timeout).await
+}
+
+/// One request to the main window, by a fresh request id; its reply or the engine's reason.
+async fn request<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    requests: &ActionRequests,
+    mut payload: Value,
+    timeout: Duration,
+) -> Result<Value, String> {
     let (request_id, reply) = requests.register();
-    let payload = json!({
-        "requestId": request_id,
-        "frameId": frame_id,
-        "action": action,
-        "args": args,
-    });
+    payload["requestId"] = json!(request_id);
     if crate::windows::emit_to_owner(app, "app:action-request", payload).is_err() {
         requests.take(&request_id);
         return Err("open the CodeSense main window, then retry".into());
     }
-    let answer = tokio::time::timeout(DELIVERY_TIMEOUT, reply).await;
+    let answer = tokio::time::timeout(timeout, reply).await;
     requests.take(&request_id);
     match answer {
         Ok(Ok(reply)) => reply,
@@ -293,5 +318,20 @@ mod tests {
         assert!(requests.take(&id).is_none());
         let (other, _) = requests.register();
         assert_ne!(id, other);
+    }
+
+    #[tokio::test]
+    async fn a_reply_carries_what_the_frame_returned() {
+        let requests = ActionRequests::default();
+        let (id, rx) = requests.register();
+        requests
+            .take(&id)
+            .unwrap()
+            .send(Ok(json!({"status": "ok", "elements": []})))
+            .unwrap();
+        assert_eq!(
+            rx.await.unwrap(),
+            Ok(json!({"status": "ok", "elements": []}))
+        );
     }
 }

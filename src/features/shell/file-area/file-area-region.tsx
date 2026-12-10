@@ -3,9 +3,10 @@
  * The file area's region, beside main's workspace (on its left until moved): one tile of the
  * existing file viewer (`FileTilePanels`, through the tile host's bodies) whose tabs are the
  * window's `fileArea`. Its
- * tab bar (`TileTabBar`) is a column tab bar, "Open files", in the title bar's cell over the area
- * (`topRowFileTabsSlot`), so the area has no tab row of its own; until that cell is drawn, the
- * bar sits above the file as in any tile. The workbench draws the area while it holds a tab,
+ * tab bar (`TileTabBar`) is a column tab bar, "Open files", in the cell over the area
+ * (`topRowFileTabsSlot`): the title bar's, or with no top bar (`useNoTopBar`) the one the workbench
+ * draws at the top of the area's column. Until that cell is drawn, the bar sits above the file as
+ * in any tile. The workbench draws the area while it holds a tab,
  * beside main's slot and its divider (`workbench.tsx`).
  *
  * Its tabs' faces, controls and menus are the ones every tile's bar shows (`useCellTabs`); a

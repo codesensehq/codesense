@@ -112,7 +112,7 @@ const mainSlot = (page: Page) => page.locator("[data-workspace-slot='main']");
 const row = (page: Page) => page.getByTestId("main-file-area-row");
 /** The area's tabs, in the title bar's cell over it. */
 const areaTabs = (page: Page) =>
-  page.getByTestId("title-bar").getByRole("tablist", { name: "Open files" });
+  page.getByTestId("file-area-tabs").getByRole("tablist", { name: "Open files" });
 const areaTab = (page: Page, name: string) =>
   areaTabs(page).getByRole("tab", { name: new RegExp(`^${name}`) });
 
@@ -147,8 +147,7 @@ const width = async (page: Page, locator: ReturnType<Page["locator"]>) =>
 const focusInArea = (page: Page) =>
   page.evaluate(
     () =>
-      document.activeElement?.closest("[data-file-area], [data-testid='title-bar-file-tabs']") !=
-      null,
+      document.activeElement?.closest("[data-file-area], [data-testid='file-area-tabs']") != null,
   );
 
 test.beforeEach(({ page }) => installWorld(page));
@@ -353,7 +352,7 @@ test("a file open only in a workspace not showing opens here too, under its Also
   // No close button: it goes only when the other copy does.
   await expect(alsoOpen(page).getByRole("button")).toHaveCount(1);
   // It is in the tab order right after the tab strip, in the top row over the area.
-  const barControls = page.getByTestId("title-bar-file-tabs").getByRole("button");
+  const barControls = page.getByTestId("file-area-tabs").getByRole("button");
   await barControls.last().focus();
   // WebKit moves through buttons on ⌥Tab, as Safari does.
   await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
@@ -512,7 +511,7 @@ test("with no workspace open, a nav click opens the file area filling main and m
   expect(await workspaces()).toEqual([]);
 
   // The bar leads with the new-workspace button, before the file tabs.
-  const plus = page.getByTestId("title-bar-file-tabs").getByTestId("strip-new-workspace");
+  const plus = page.getByTestId("file-area-tabs").getByTestId("strip-new-workspace");
   await expect(plus).toBeVisible();
   const plusBox = (await plus.boundingBox())!;
   expect(plusBox.x).toBeLessThan((await areaTab(page, "guide").boundingBox())!.x);

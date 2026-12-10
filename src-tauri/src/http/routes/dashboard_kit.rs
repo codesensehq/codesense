@@ -38,6 +38,12 @@ pub(crate) const CODESENSE_DTS: &str = include_str!("dashboard_kit/codesense.d.t
 
 pub(crate) const EDITOR_JS: &str = include_str!("dashboard_kit/editor.min.js");
 pub(crate) const EDITOR_CSS: &str = include_str!("dashboard_kit/editor.css");
+/// The tile driver: what lets an agent read and use an app or HTML tile's UI (`tile_read`
+/// elements, `tile_act` click/type/press/select/scroll/hover; `crate::apps::drive`). Bundled by
+/// `scripts/build-tile-driver.mjs` from `src/features/dashboard/lib/tile-driver/`. Linked only
+/// into frames an agent may drive ([`tile_driver_tag`]).
+pub(crate) const TILE_DRIVER_JS: &str = include_str!("dashboard_kit/tile-driver.min.js");
+const TILE_DRIVER_ROUTE: &str = "/kit/v1/tile-driver.js";
 const EDITOR_JS_ROUTE: &str = "/kit/v1/editor.js";
 const EDITOR_CSS_ROUTE: &str = "/kit/v1/editor.css";
 const KIT_CSS_ROUTE: &str = "/kit/v1/kit.css";
@@ -407,6 +413,18 @@ pub(crate) fn kit_tags_for(os: &str) -> String {
     )
 }
 
+/// The tag that loads the tile driver into a frame an agent may drive.
+pub(crate) fn tile_driver_tag() -> String {
+    static VERSION: OnceLock<String> = OnceLock::new();
+    let v = VERSION.get_or_init(|| {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        TILE_DRIVER_JS.hash(&mut hasher);
+        format!("{:x}", hasher.finish())
+    });
+    format!("<script src=\"{TILE_DRIVER_ROUTE}?v={v}\" data-codesense-kit></script>")
+}
+
 fn cached(content_type: &'static str, body: &'static [u8]) -> Response {
     (
         [
@@ -468,6 +486,10 @@ async fn serve_editor_js() -> Response {
     cached("text/javascript; charset=utf-8", EDITOR_JS.as_bytes())
 }
 
+async fn serve_tile_driver() -> Response {
+    cached("text/javascript; charset=utf-8", TILE_DRIVER_JS.as_bytes())
+}
+
 async fn serve_editor_css() -> Response {
     cached("text/css; charset=utf-8", EDITOR_CSS.as_bytes())
 }
@@ -517,6 +539,7 @@ pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route(FONT_ROUTE, get(serve_font))
         .route(EDITOR_JS_ROUTE, get(serve_editor_js))
         .route(EDITOR_CSS_ROUTE, get(serve_editor_css))
+        .route(TILE_DRIVER_ROUTE, get(serve_tile_driver))
         .route(AVATAR_ROUTE, get(serve_avatar))
 }
 
@@ -658,6 +681,7 @@ mod tests {
         for (path, content_type) in [
             (EDITOR_JS_ROUTE, "text/javascript"),
             (EDITOR_CSS_ROUTE, "text/css"),
+            (TILE_DRIVER_ROUTE, "text/javascript"),
             (FONT_ROUTE, "font/woff2"),
         ] {
             let (status, ct, body) = get_path(path).await;
@@ -666,6 +690,10 @@ mod tests {
             assert!(!body.is_empty());
         }
         assert!(!kit_tags().contains("editor.js"));
+        assert!(!kit_tags().contains("tile-driver.js"));
+        assert!(tile_driver_tag().starts_with("<script src=\"/kit/v1/tile-driver.js?v="));
+        assert!(TILE_DRIVER_JS.starts_with("/* CodeSense tile driver | dom-accessibility-api "));
+        assert!(!TILE_DRIVER_JS.contains("</script"));
         assert!(EDITOR_JS.starts_with("/* CodeSense kit editor | TipTap "));
         assert!(EDITOR_CSS.starts_with("/* CodeSense kit editor | TipTap "));
         assert!(

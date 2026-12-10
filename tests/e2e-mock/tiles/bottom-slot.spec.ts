@@ -220,13 +220,13 @@ test("the bottom is the slot: the bar on top, the tiles under it, and ⌘⇧\\ f
     await expect(edge(page)).toBeVisible();
     await expect.poll(() => height(page, "terminal-section")).toBeGreaterThan(SLOT_FLOOR + 40);
     await expect(section(page).getByTestId("workspace-bar-chrome")).toHaveCount(0);
-    // The bar sits in the window's title row now, above main's tiles.
-    const strip = page.getByTestId("title-bar").getByTestId("workspace-bar-chrome");
+    // With no top bar the bar is main's own, at its foot, under main's tiles and over the bottom.
+    await expect(page.getByTestId("title-bar")).toHaveCount(0);
+    const strip = mainFrame(page).getByTestId("workspace-bar-chrome");
     await expect(strip).toBeVisible();
-    await expect(mainFrame(page).getByTestId("workspace-bar-chrome")).toHaveCount(0);
     const stripBox = (await strip.boundingBox())!;
     const hostBox = (await page.locator("[data-tile-host-mount]").boundingBox())!;
-    expect(stripBox.y + stripBox.height).toBeLessThanOrEqual(hostBox.y + 1);
+    expect(stripBox.y).toBeGreaterThanOrEqual(hostBox.y + hostBox.height - 1);
     // ⌘⇧\ fills the window with the slot, hiding main; the same key gives main its height back.
     // From outside any terminal, since off macOS a terminal's ⌘\ answers to ⌘⇧\.
     const before = (await mainFrame(page).boundingBox())!.height;
