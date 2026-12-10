@@ -301,6 +301,17 @@ fn a_generic_reply_routes_each_outcome_to_its_shape() {
     assert_eq!(refused["status"], "refused");
     assert_eq!(refused["reason"], "needs-person");
     assert_eq!(refused["target"], target);
+    // A control that takes text only focused, while the person's focus is elsewhere: refused,
+    // saying why, and nothing about approve controls.
+    let unfocused = generic_reply(
+        "frame-1",
+        "type",
+        Ok(json!({"status": "refused", "reason": "needs-focus", "target": target})),
+    );
+    assert_eq!(unfocused["reason"], "needs-focus");
+    assert!(
+        matches!(Value::as_str(&unfocused["message"]), Some(m) if str::contains(m, "keyboard focus"))
+    );
     // A confirm the engine never cleared is a refusal too, never a click.
     assert_eq!(
         generic_reply(

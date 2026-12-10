@@ -29,8 +29,24 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
+/** The person's focus outside the tile: the host's chat composer. */
+function personTypingOutside(): HTMLTextAreaElement {
+  const composer = document.createElement("textarea");
+  composer.setAttribute("aria-label", "Chat");
+  document.body.appendChild(composer);
+  composer.focus();
+  return composer;
+}
+
+/** `event` as the browser marks a person's input. */
+function trusted<E extends Event>(event: E): E {
+  Object.defineProperty(event, "isTrusted", { value: true });
+  return event;
+}
+
 describe("act", () => {
-  it("clicks with the pointer and mouse sequence, focusing the target", async () => {
+  it("clicks with the pointer and mouse sequence, never taking the person's focus", async () => {
+    const composer = personTypingOutside();
     const { root, refs, ref } = mount(`<button>Open</button>`);
     const button = root.querySelector("button")!;
     const seen: string[] = [];
@@ -38,8 +54,8 @@ describe("act", () => {
       button.addEventListener(type, () => seen.push(type));
     const result = await act(root, refs, { action: "click", ref: ref("Open") }, FAST);
     expect(result).toMatchObject({ status: "ok", target: { role: "button", name: "Open" } });
-    expect(seen).toEqual(["pointerdown", "mousedown", "focus", "pointerup", "mouseup", "click"]);
-    expect(document.activeElement).toBe(button);
+    expect(seen).toEqual(["pointerdown", "mousedown", "pointerup", "mouseup", "click"]);
+    expect(document.activeElement).toBe(composer);
   });
 
   it("types through the native setter with key and input events per character", async () => {
@@ -126,16 +142,12 @@ describe("act", () => {
     expect(input.value).toBe("Hel!");
   });
 
-  it("yields when focus leaves the field without the driver", async () => {
-    const { root, refs, ref } = mount(`<input aria-label="To"><input aria-label="Cc">`);
-    const [to, cc] = Array.from(root.querySelectorAll("input"));
+  it("yields when the person presses a key in the same field", async () => {
+    const { root, refs, ref } = mount(`<input aria-label="To">`);
+    const to = root.querySelector("input")!;
     let steps = 0;
     const sleep = async () => {
-      if (++steps === 2) {
-        const event = new FocusEvent("focusout", { bubbles: true, relatedTarget: cc });
-        Object.defineProperty(event, "isTrusted", { value: true });
-        to.dispatchEvent(event);
-      }
+      if (++steps === 2) to.dispatchEvent(trusted(new KeyboardEvent("keydown", { key: "x" })));
     };
     const result = await act(
       root,
@@ -144,6 +156,64 @@ describe("act", () => {
       { sleep, timing: { highlightMs: 1, charMs: 1 } },
     );
     expect(result).toMatchObject({ status: "yielded", typed: 1 });
+  });
+
+  it("keeps the host composer's focus through a paced fill", async () => {
+    const composer = personTypingOutside();
+    const { root, refs, ref } = mount(`<textarea aria-label="Message"></textarea>`);
+    const focusMoves = vi.fn();
+    root.addEventListener("focusin", focusMoves);
+    const result = await act(
+      root,
+      refs,
+      { action: "type", ref: ref("Message"), text: "See you at 3" },
+      { sleep: () => Promise.resolve(), timing: { highlightMs: 1, charMs: 1, settleMs: 0 } },
+    );
+    expect(result).toMatchObject({ status: "ok", typed: 12 });
+    expect(root.querySelector("textarea")!.value).toBe("See you at 3");
+    expect(document.activeElement).toBe(composer);
+    expect(focusMoves).not.toHaveBeenCalled();
+  });
+
+  it("finishes the fill while the person types in another tile, and moving focus is no yield", async () => {
+    const composer = personTypingOutside();
+    const { root, refs, ref } = mount(`<input aria-label="Subject"><input aria-label="Cc">`);
+    const subject = root.querySelector("input")!;
+    let steps = 0;
+    const sleep = async () => {
+      steps++;
+      // The person types in the chat: trusted keys and input, on another element.
+      composer.dispatchEvent(trusted(new KeyboardEvent("keydown", { key: "h", bubbles: true })));
+      composer.dispatchEvent(trusted(new Event("input", { bubbles: true })));
+      // And focus leaving the field without the driver is not the person taking it over.
+      if (steps === 2)
+        subject.dispatchEvent(trusted(new FocusEvent("focusout", { bubbles: true })));
+    };
+    const result = await act(
+      root,
+      refs,
+      { action: "type", ref: ref("Subject"), text: "Lunch" },
+      { sleep, timing: { highlightMs: 1, charMs: 1, settleMs: 0 } },
+    );
+    expect(result).toMatchObject({ status: "ok", typed: 5 });
+    expect(subject.value).toBe("Lunch");
+    expect(document.activeElement).toBe(composer);
+  });
+
+  it("types into a contenteditable only when the person's focus is already in the tile", async () => {
+    const composer = personTypingOutside();
+    const { root, refs, ref } = mount(`<div contenteditable="true" aria-label="Body"></div>`);
+    const body = root.querySelector("div")!;
+    expect(
+      await act(root, refs, { action: "type", ref: ref("Body"), text: "hi" }, FAST),
+    ).toMatchObject({ status: "refused", reason: "needs-focus" });
+    expect(document.activeElement).toBe(composer);
+    expect(body.textContent).toBe("");
+    // With the person's focus in the tile, the driver may place the caret there.
+    body.focus();
+    expect(
+      (await act(root, refs, { action: "type", ref: ref("Body"), text: "hi" }, FAST)).status,
+    ).toBe("ok");
   });
 
   it("answers stale for an unknown or removed ref, and never guesses", async () => {
@@ -189,6 +259,7 @@ describe("act", () => {
       `<select aria-label="Sort"><option value="new">Newest</option><option value="old">Oldest</option></select>`,
     );
     const select = root.querySelector("select")!;
+    const composer = personTypingOutside();
     const changed = vi.fn();
     select.addEventListener("change", changed);
     expect(
@@ -199,6 +270,7 @@ describe("act", () => {
     await act(root, refs, { action: "select", ref: ref("Sort"), option: "new" }, FAST);
     expect(select.value).toBe("new");
     expect(changed).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(composer);
     expect(
       await act(root, refs, { action: "select", ref: ref("Sort"), option: "Top" }, FAST),
     ).toMatchObject({
@@ -220,6 +292,13 @@ describe("act", () => {
     await act(root, refs, { action: "press", key: "Tab" }, FAST);
     expect(keys).toEqual(["Tab"]);
     expect(document.activeElement).toBe(second);
+    // A Tab with the person's focus outside the tile would take it from them: refused, unsent.
+    const composer = personTypingOutside();
+    expect(
+      await act(root, refs, { action: "press", ref: ref("Second"), key: "Tab" }, FAST),
+    ).toMatchObject({ status: "refused", reason: "needs-focus" });
+    expect(keys).toEqual(["Tab"]);
+    expect(document.activeElement).toBe(composer);
   });
 
   it("hovers and scrolls by ref", async () => {

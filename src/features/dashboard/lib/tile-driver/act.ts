@@ -1,19 +1,25 @@
 // SPDX-License-Identifier: MIT
 /**
  * What an agent does to a tile, by ref: click, type, press, select, scroll, hover. Each action
- * dispatches the event sequence a person's input makes (pointer and mouse events with focus for a
- * click; keydown, keypress, beforeinput, input and keyup per character for typing; change at the
- * end) and sets values through the element's native setter, so React and plain listeners both
- * see the edit.
+ * dispatches the event sequence a person's input makes (pointer and mouse events for a click;
+ * keydown, keypress, beforeinput, input and keyup per character for typing; change at the end)
+ * and sets values through the element's native setter, so React and plain listeners both see the
+ * edit.
+ *
+ * - It never takes the person's focus: no action calls `.focus()` while their focus is outside
+ *   this tile. A control that can only take text focused (a contenteditable) or a Tab that moves
+ *   focus is done only when their focus is already in the tile; otherwise the answer is
+ *   `refused` (`needs-focus`).
  *
  * - A ref that names nothing live under the root answers `stale`: the agent re-reads, nothing is
  *   guessed.
  * - A control marked `data-cs-confirm` is not touched unless the engine's confirm policy cleared
  *   this action (`confirmAllowed`); otherwise the answer is `confirm`, naming the control.
- * - Typing is paced so a person can watch it, unless `pace: "instant"`. If the person types into
- *   or focuses the field being filled, or moves focus elsewhere, typing stops at once, keeps what
- *   is there, and answers `yielded` (`person-editing`). The person's input is told apart by
- *   `isTrusted`: every event this module dispatches is untrusted.
+ * - Typing is paced so a person can watch it, unless `pace: "instant"`. If the person types into,
+ *   presses on or focuses the field being filled, typing stops at once, keeps what is there, and
+ *   answers `yielded` (`person-editing`). Their focus moving elsewhere (typing in a chat, say) is
+ *   not a yield. The person's input is told apart by `isTrusted`: every event this module
+ *   dispatches is untrusted.
  *
  * Works on any root element: a frame's body, or a host tile's own root.
  */
@@ -57,6 +63,7 @@ type ActResult =
   | { status: "stale"; message: string }
   | { status: "invalid"; message: string; target?: ActTarget }
   | { status: "confirm"; target: ActTarget }
+  | { status: "refused"; reason: "needs-focus"; target?: ActTarget }
   | { status: "yielded"; reason: "person-editing"; target: ActTarget; typed: number };
 
 export type Timing = {
@@ -117,9 +124,11 @@ function visible(element: Element, root: Element): boolean {
 const FOCUSABLE =
   "a[href],button,input,select,textarea,summary,[tabindex],[contenteditable=''],[contenteditable=true]";
 
-function focusTarget(element: Element): HTMLElement | null {
-  const found = element.closest(FOCUSABLE) as HTMLElement | null;
-  return found && !(found as HTMLButtonElement).disabled ? found : null;
+/** Whether the person's keyboard focus is already in this tile: its document has focus and the
+ * focused element is under `root` (a frame's body, or a host tile's root). */
+function personInTile(root: Element): boolean {
+  const doc = root.ownerDocument;
+  return doc.hasFocus() && !!doc.activeElement && root.contains(doc.activeElement);
 }
 
 /** The modifiers a synthetic key event carries. Set by the driver, never read from a person's event. */
@@ -226,14 +235,10 @@ class Dispatcher {
     this.mouse(element, "mousemove", 0);
   }
 
+  /** The click sequence without focusing anything: the person's focus stays where it is. */
   click(element: Element) {
     this.hover(element);
-    const down = this.pointer(element, "pointerdown", 1);
-    const mousedown = down && this.mouse(element, "mousedown", 1);
-    if (mousedown) {
-      const focusable = focusTarget(element);
-      if (focusable) this.focus(focusable);
-    }
+    if (this.pointer(element, "pointerdown", 1)) this.mouse(element, "mousedown", 1);
     this.pointer(element, "pointerup", 0);
     this.mouse(element, "mouseup", 0);
     this.mouse(element, "click", 0);
@@ -315,26 +320,17 @@ function editableOf(
 
 /**
  * Watches for the person during a fill, on the field itself (no document-wide listener): trusted
- * input, a press or focus on the field, or trusted focus leaving it that this module did not
- * cause (the person moved elsewhere).
+ * input, a press or focus on that field. Focus leaving it is not the person taking over: they
+ * may be typing in a chat while the agent fills the tile.
  */
 function watchPerson(field: Element, dispatcher: Dispatcher) {
   let person = false;
   const mark = (event: Event) => {
     if (!event.isTrusted) return;
-    if ((event.type === "focusin" || event.type === "focusout") && dispatcher.busy) return;
+    if (event.type === "focusin" && dispatcher.busy) return;
     person = true;
   };
-  const types = [
-    "keydown",
-    "beforeinput",
-    "input",
-    "paste",
-    "pointerdown",
-    "mousedown",
-    "focusin",
-    "focusout",
-  ];
+  const types = ["keydown", "beforeinput", "input", "paste", "pointerdown", "mousedown", "focusin"];
   for (const type of types) field.addEventListener(type, mark, true);
   return {
     get yielded() {
@@ -421,11 +417,17 @@ export async function act(
         break;
       }
       case "press":
-        press(keyTarget, String(op.key ?? ""), dispatcher, doc, win);
+        if (!press(keyTarget, String(op.key ?? ""), dispatcher, doc, win, personInTile(root)))
+          return { status: "refused", reason: "needs-focus", target };
         break;
       case "type": {
         const field = editableOf(element!, win);
         if (!field) return { status: "invalid", message: "that element takes no text", target };
+        // A contenteditable takes text only focused: never focus it away from the person.
+        const control =
+          field instanceof win.HTMLInputElement || field instanceof win.HTMLTextAreaElement;
+        if (!control && !personInTile(root))
+          return { status: "refused", reason: "needs-focus", target };
         const typed = await typeInto(
           field,
           String(op.text ?? ""),
@@ -474,7 +476,6 @@ function selectOption(
     if (!option)
       return `no option ${wanted}; options: ${options.map((o) => (o.label || o.textContent || o.value).trim()).join(", ")}`;
     if (option.disabled) return `${wanted} is disabled`;
-    dispatcher.focus(select);
     dispatcher.setValue(select, option.value);
     dispatcher.input(select, "input", "insertReplacementText", null);
     dispatcher.change(select);
@@ -511,14 +512,18 @@ function tabbables(doc: Document): HTMLElement[] {
   );
 }
 
+/** Presses `spec` on `target`. False, with nothing sent, for a Tab while the person's focus is
+ * outside the tile: moving focus there would take it from them. */
 function press(
   target: Element,
   spec: string,
   dispatcher: Dispatcher,
   doc: Document,
   win: Window & typeof globalThis,
-) {
+  mayMoveFocus: boolean,
+): boolean {
   const { key, modifiers } = parseKey(spec || "Enter");
+  if (key === "Tab" && !mayMoveFocus) return false;
   const proceed = dispatcher.key(target, "keydown", key, modifiers);
   const printable = key.length === 1 && !modifiers.ctrl && !modifiers.meta;
   if (proceed && (printable || key === "Enter")) dispatcher.key(target, "keypress", key, modifiers);
@@ -553,6 +558,7 @@ function press(
     }
   }
   dispatcher.key(target, "keyup", key, modifiers);
+  return true;
 }
 
 function insertChar(
@@ -593,7 +599,11 @@ async function typeInto(
   const watch = watchPerson(field, dispatcher);
   let count = 0;
   try {
-    if (doc.activeElement !== field) dispatcher.focus(field);
+    // A form control takes its value and events unfocused. A contenteditable needs the caret;
+    // `act` reaches here for one only when the person's focus is already in this tile.
+    const control =
+      field instanceof win.HTMLInputElement || field instanceof win.HTMLTextAreaElement;
+    if (!control && doc.activeElement !== field) dispatcher.focus(field);
     if (watch.yielded) return { count, yielded: true };
     if (!op.append) {
       const isControl =
@@ -622,7 +632,7 @@ async function typeInto(
     }
     if (watch.yielded) return { count, yielded: true };
     dispatcher.change(field);
-    if (op.submit) press(field, "Enter", dispatcher, doc, win);
+    if (op.submit) press(field, "Enter", dispatcher, doc, win, false);
     return { count, yielded: false };
   } finally {
     watch.dispose();

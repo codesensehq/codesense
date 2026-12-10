@@ -386,7 +386,8 @@ pub(crate) fn generic_event(
 /// refusal): `{status:"ok", data:{ok, tile, action, target, typed?, elements}}` once done;
 /// `{status:"yielded", reason:"person-editing", …}` when the person took over the field;
 /// `{status:"stale", message:"stale: re-read"}` for a ref that names nothing now;
-/// `{status:"refused", reason, message, target}` when the confirm policy refused;
+/// `{status:"refused", reason, message, target}` when the confirm policy refused, or with
+/// `needs-focus` when the control takes text only with the person's focus;
 /// `{status:"validation", data:{message}}` otherwise.
 pub(crate) fn generic_reply(tile: &str, action: &str, answer: Result<Value, String>) -> Value {
     let validation =
@@ -417,6 +418,14 @@ pub(crate) fn generic_reply(tile: &str, action: &str, answer: Result<Value, Stri
             done
         }
         Some("stale") => json!({"status": "stale", "message": "stale: re-read"}),
+        Some("refused") if answer["reason"] == "needs-focus" => json!({
+            "status": "refused",
+            "reason": "needs-focus",
+            "message": "this control takes text only with the keyboard focus, which is the \
+                        person's and elsewhere; it is never taken from them. Ask the person to \
+                        click into the tile, or use a plain text field",
+            "target": field("target"),
+        }),
         Some("refused") | Some("confirm") => json!({
             "status": "refused",
             "reason": answer.get("reason").cloned().unwrap_or(json!("needs-person")),
