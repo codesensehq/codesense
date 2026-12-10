@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { requestWorkspaceReveal } from "@/features/workspaces-nav/lib/workspace-reveal-request";
 import { useEffect } from "react";
 import { listenScoped } from "@/shared/windows/listen-scoped";
 
@@ -64,6 +65,8 @@ export function revealOpenedWorkspace(payload: OpenWorkspaceRevealPayload): Prom
       restoreSoftClosed: true,
       spawn: false,
     });
+    // The nav shows what the agent opened, whether or not the main area moved to it.
+    requestWorkspaceReveal(payload.teamKey, payload.workspaceId);
     // A saved workspace an MCP open reopened gets back the tabs joined to it when it closed.
     if (payload.workspaceKind === "named") {
       restoreJoinedTabs(
@@ -112,6 +115,7 @@ export function revealOpenedWorkspace(payload: OpenWorkspaceRevealPayload): Prom
     .then(
       (workspaceId) => {
         if (workspaceId) {
+          requestWorkspaceReveal(payload.teamKey, workspaceId);
           reply(null);
           return;
         }
