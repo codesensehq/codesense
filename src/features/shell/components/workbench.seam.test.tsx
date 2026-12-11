@@ -235,13 +235,13 @@ describe("Workbench: one right column, one host per team", () => {
     expect(screen.queryByTestId("right-pane-column")).toBeNull();
     expect(screen.queryByTestId("scratch-note-width-divider")).toBeNull();
     expect(screen.queryByTestId(`pane-${A}`)).toBeNull();
-    // Every tile body is drawn in one layer, a region named Tiles, before the workspace tray.
+    // Every tile body is drawn in one layer, a region named Tiles. With tiles on there is no
+    // workspace strip.
     const layer = screen.getByRole("region", { name: "Tiles" });
     expect(layer).toHaveAttribute("data-tile-body-layer");
+    expect(screen.queryByTestId("workspace-bar-chrome")).toBeNull();
     // The terminal section is hidden: no tile host draws over the file viewer.
     expect(document.querySelector("[data-tile-host-mount]")).toBeNull();
-    const tray = await screen.findByTestId("workspace-bar-chrome");
-    expect(layer.compareDocumentPosition(tray) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(layer.parentElement?.closest('[role="main"], [role="region"], section')).toBeNull();
   });
 
