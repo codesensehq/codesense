@@ -251,8 +251,8 @@ pub(crate) fn renamed_request(moved: &FileMove) -> serde_json::Value {
 }
 
 /// The payload of the viewer's `file.writer` request: who wrote `path`, for its footer.
-pub(crate) fn writer_request(path: &str, name: &str) -> serde_json::Value {
-    serde_json::json!({ "path": path, "name": name })
+pub(crate) fn writer_request(paths: &[&str], name: &str) -> serde_json::Value {
+    serde_json::json!({ "path": paths, "name": name })
 }
 
 #[tauri::command]
@@ -451,6 +451,9 @@ mod tests {
             serde_json::from_str(include_str!("../../../tests/fixtures/file-requests.json"))
                 .unwrap();
         assert_eq!(renamed_request(&moved), wire["renamed"]["args"]);
-        assert_eq!(writer_request("/w/b.md", "Ada"), wire["writer"]["args"]);
+        assert_eq!(
+            writer_request(&["/w/a.md", "/w/b.md"], "Ada"),
+            wire["writer"]["args"]
+        );
     }
 }
