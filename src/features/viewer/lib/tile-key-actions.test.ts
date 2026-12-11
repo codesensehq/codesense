@@ -97,6 +97,7 @@ import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useTileExpand } from "@/shared/stores/tile-expand";
 import { activateAndFocus } from "./focus-cascade";
+import { feedTileFocus } from "./tile-focus-feed";
 import { resetTileFileChangeForTests, useTileFileChange } from "./tile-file-change";
 
 import { act, renderHook } from "@testing-library/react";
@@ -287,7 +288,19 @@ beforeEach(async () => {
   s().applyLayout({ kind: "tiles", on: true });
   await readTileKeysFlag();
 });
+/** The tiles' focus feed, as each host runs it: keyboard focus and presses in a tile reach the
+ *  tile-focus store, the one source of truth the keys read. The body stands for the host. */
+let stopFeeds: Array<() => void> = [];
+function feedFocus(...scopes: string[]) {
+  document.body.setAttribute("data-tile-host-mount", "");
+  stopFeeds.push(...scopes.map((scope) => feedTileFocus(scope)));
+}
+beforeEach(() => feedFocus(TEAM));
+
 afterEach(() => {
+  for (const stop of stopFeeds) stop();
+  stopFeeds = [];
+  document.body.removeAttribute("data-tile-host-mount");
   document.body.replaceChildren();
   resetTileFileChangeForTests();
   vi.restoreAllMocks();
@@ -956,6 +969,7 @@ describe("a tile's view", () => {
       } as never);
       // No slot area holds focus (a press in a tile body leaves none), so the scope reads as the team's.
       setFocusedAreaScopeReader(() => null);
+      feedFocus(W2);
     });
     afterEach(() => {
       setFocusedAreaScopeReader(() => null);
@@ -1056,6 +1070,9 @@ describe("an agent's tile change keeps the person's keyboard focus", () => {
     seed(TREE, BOARD);
     draw(BOARD);
     const chat = await typingInChat();
+    // Focus left the tiles, so the feed blurred them; the store holds the tile focused again, as
+    // it does when the close comes from a key the tile itself took.
+    useTileFocus.getState().focusTile(TEAM, BOARD);
     expect(focused()).toBe(BOARD);
     const result = await closeTabInTiles(TEAM, BOARD, NOTES, { keepFocus: true });
     expect(result?.closed).toBe(true);
@@ -1589,10 +1606,15 @@ describe("close and reopen", () => {
   it("leaves ⌘W to today's close when keyboard focus is not in the tile", () => {
     seed();
     expect(closeFocusedTab()).toBe(false);
+    // A press into BOARD that takes no keyboard focus leaves the keyboard in PLAN: the keys act
+    // on BOARD, the tile with the focus edge, and ⌘W closes no tile the keyboard isn't in.
     focusIn(PLAN);
     useTileFocus.getState().focusTile(TEAM, BOARD);
-    expect(closeFocusedTab()).toBe(true);
+    expect(closeFocusedTab()).toBe(false);
     expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
+    expect(leafWorkspaceIds(tree())).toContain(PLAN);
+    focusIn(BOARD);
+    expect(closeFocusedTab()).toBe(true);
   });
 
   it("changes nothing when a close check refuses", async () => {
@@ -2601,6 +2623,8 @@ describe("an open beside another tile's key", () => {
 
 describe("the keys act on the focused slot area's tree", () => {
   const W2 = workspaceKey(TEAM, ws("w2"));
+  // The slot area's own host feeds its tree's focus, as the foreground's does.
+  beforeEach(() => feedFocus(W2));
   /** w2's own tree, shown in a slot area: its workspace, then the spec and agent tiles. */
   function seedShown() {
     seed(TREE, PLAN);
@@ -2680,7 +2704,10 @@ describe("the keys act on the focused slot area's tree", () => {
     setFocusedAreaScopeReader(() => W2);
     await run();
     after();
-    expect(focused()).toBe(PLAN);
+    // Main keeps PLAN: as its focused tile, or as its last once the keyboard went into the area's
+    // tree (the feed keeps one tile focused across the trees).
+    const main = focusOfTeam(useTileFocus.getState().byTeam, TEAM);
+    expect(main.focused ?? main.last).toBe(PLAN);
     expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN]);
   });
 });

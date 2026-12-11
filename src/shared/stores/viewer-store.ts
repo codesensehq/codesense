@@ -293,7 +293,7 @@ import { closeTab, openTab, tabsOf } from "@/shared/tiling/tile-tabs";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { terminalTileRefusal } from "@/shared/tiling/terminal-tile-window";
-import { cellsOfTeam, keepsTab, useTileCellTabs } from "./tile-cell-tabs";
+import { cellsOfTeam, keepsTab, setTerminalSessionCheck, useTileCellTabs } from "./tile-cell-tabs";
 import { flattenedCells } from "@/features/viewer/lib/tile-scope";
 import {
   type MosaicNode,
@@ -14216,6 +14216,9 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
 });
 
 export const useViewerStore = create<ViewerState>()(guardSatelliteItems(viewerStore));
+
+// A cell saves a bare id as a tab only while a terminal session has it, never a workspace's id.
+setTerminalSessionCheck((id) => selectTerminalPlace(useViewerStore.getState(), id) !== null);
 
 /**
  * Resolve an open file's honest `lifecycle` from the store-published `openFileLifecycleByPath`

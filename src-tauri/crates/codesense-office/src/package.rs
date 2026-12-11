@@ -57,9 +57,11 @@ pub struct Guard {
 }
 
 impl Guard {
+    /// The same limits the viewers hold Office files to (`OFFICE_LIMITS` in
+    /// `src/features/viewer/lib/office-zip.ts`), so an agent and a viewer accept the same files.
     pub const DEFAULT: Guard = Guard {
-        max_entries: 10_000,
-        max_unpacked: 512 * 1024 * 1024,
+        max_entries: 5_000,
+        max_unpacked: 256 * 1024 * 1024,
         max_part: 128 * 1024 * 1024,
     };
 }

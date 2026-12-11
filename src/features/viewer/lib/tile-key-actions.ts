@@ -232,11 +232,13 @@ function scopeOf(
     return null;
   }
   const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey);
-  // Keyboard focus first: the tile-focus store is not yet fed by clicks or focusin, and it
-  // becomes the one source of truth once it is.
+  // The tile-focus store first: it is the one source of truth, fed by focus, by a press into any
+  // tile and by a frame's press (`tile-focus-feed.ts`), and it draws the focus edge. A press that
+  // takes no keyboard focus leaves the keyboard in the tile focused before, so the keyboard alone
+  // would act on that one. Keyboard focus answers only where the store names no tile here.
   const candidates = [
-    focusedCellInDom(cells),
     focusOfTeam(useTileFocus.getState().byTeam, scopeId).focused,
+    focusedCellInDom(cells),
     s.activeWorkspace?.[teamKey] ?? null,
   ];
   return {
@@ -296,13 +298,15 @@ function scopeOfFocusedCell(): TileScopeId {
   const scopeId = focusedScopeId();
   const teamKey = teamOfScope(scopeId);
   const state = useViewerStore.getState();
-  const cell = focusedCellInDom(cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey));
-  if (cell) return scopeHoldingCell(state, teamKey, cell);
+  // The tile-focus store first, as `scopeOf` reads it: the focus edge and the keys name one tile.
   if (focusOfTeam(useTileFocus.getState().byTeam, scopeId).focused) return scopeId;
   const scopes = scopesOfTeam(teamKey);
   const focused = scopes.find((id) => focusOfTeam(useTileFocus.getState().byTeam, id).focused);
+  if (focused) return focused;
+  const cell = focusedCellInDom(cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey));
+  if (cell) return scopeHoldingCell(state, teamKey, cell);
   const expanded = scopes.find((id) => useTileExpand.getState().byTeam[id]);
-  return focused ?? expanded ?? scopeId;
+  return expanded ?? scopeId;
 }
 
 /** The focused tile when it is a tile with tabs of its own (not a workspace). */
@@ -336,6 +340,9 @@ let paneBindings: PaneBindings | null = null;
 export function setPaneBindings(bindings: PaneBindings | null): void {
   paneBindings = bindings;
 }
+
+/** Who made a layout change, for the slot code that records a pane's opening through here. */
+export type { LayoutActor };
 
 /** Runs `change` (a pane opened or closed) as one layout undo step of `teamKey`'s foreground,
  *  by `by`. Returns what `change` returned. */
@@ -797,6 +804,7 @@ export function tryOpenKeyInTiles(
     replace,
     carry = false,
     into,
+    activate = true,
   }: {
     preview?: boolean;
     empty?: boolean;
@@ -809,6 +817,9 @@ export function tryOpenKeyInTiles(
     /** The workspace the key joins when no tile takes it, as a send names it: never the
      *  Foreman's redirect. */
     into?: string;
+    /** False: no tile changes the tab it shows, and no other window is raised (an agent's open
+     *  the person isn't watching). */
+    activate?: boolean;
   } = {},
 ): TileOpen {
   // A tree of workspaces alone takes the key too: it joins the current workspace.
@@ -818,6 +829,7 @@ export function tryOpenKeyInTiles(
   if (held && held.scope.id !== scopeId) {
     const shown = placeKey(held.scope.layout, key, { focused: null }, held.scope.workspaces, null, {
       showJoin: takeFocus || !onScreenOnly,
+      activate,
     });
     if (shown)
       commit(held.scope, shown.layout, { gesture: "tile.open" }, undefined, { record: false, by });
@@ -839,7 +851,7 @@ export function tryOpenKeyInTiles(
   if (!scope) return "off";
   // A file another window holds opens there, as a viewer tab's open does (`guardSatelliteItems`).
   const item = itemKeyOfTileTab(teamKey, key);
-  if (item && focusSatelliteHolding(teamKey, item.id)) return "held";
+  if (item && (activate ? focusSatelliteHolding : satelliteHolds)(teamKey, item.id)) return "held";
   const { recent } = focusOfTeam(useTileFocus.getState().byTeam, scopeId);
   const named = into && leafWorkspaceIds(scope.layout.tree).includes(into) ? into : null;
   let join = named ?? currentWorkspaceOf(scope, recent);
@@ -882,7 +894,10 @@ export function tryOpenKeyInTiles(
   const placed: { layout: TileLayout; cell: string; replaced?: string | null } | null =
     asPreview && leaves.length > 0
       ? previewPlacement(layout, key, focus, workspaces, join)
-      : placeKey(layout, key, focus, workspaces, join, { showJoin: takeFocus || !onScreenOnly });
+      : placeKey(layout, key, focus, workspaces, join, {
+          showJoin: takeFocus || !onScreenOnly,
+          activate,
+        });
   // With no other workspace on screen, it has nowhere to go: the caller opens it elsewhere.
   if (!placed) return quietlyAway && !join ? "off" : "full";
   if (!open && !carry) forgetFileTileState(key);
@@ -913,10 +928,8 @@ export function openKeyBesideKey(
   { focus = false, by = PERSON }: { focus?: boolean; by?: LayoutActor } = {},
 ): boolean {
   const held = scopeHoldingKey(scopeId, besideKey);
-  if (!held || held.scope.id !== scopeId || scopeHoldingKey(scopeId, key)) return false;
+  if (!held || held.scope.id !== scopeId || liveCopyOf(scopeId, key)) return false;
   const { scope, cell } = held;
-  const item = itemKeyOfTileTab(scope.teamKey, key);
-  if (item && satelliteHolds(scope.teamKey, item.id)) return false;
   const { layout, workspaces } = scope;
   const right = tileNeighbour(layout.tree, cell, "right");
   const drop =
@@ -1645,6 +1658,17 @@ function scopeHoldingKey(
     if (scope && cell) return { scope, cell };
   }
   return null;
+}
+
+/** Where `key` is live already, so an open makes no second copy (a tile is live in one place):
+ *  the scope of `scopeId`'s team whose tiles hold it, "window" when another window holds it, or
+ *  null. */
+export function liveCopyOf(scopeId: TileScopeId, key: string): TileScopeId | "window" | null {
+  const held = scopeHoldingKey(scopeId, key);
+  if (held) return held.scope.id;
+  const teamKey = teamOfScope(scopeId);
+  const item = itemKeyOfTileTab(teamKey, key);
+  return item && satelliteHolds(teamKey, item.id) ? "window" : null;
 }
 
 /** The scope of `scopeId`'s team whose tiles hold `key` as a tab, or null when none does. */

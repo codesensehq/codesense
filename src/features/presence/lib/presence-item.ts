@@ -102,7 +102,7 @@ const BLOCKING_PHASES = new Set(["held", "started"]);
 export function presenceItemOf(input: {
   row: PresenceRow;
   presence: AgentPresence | null;
-  /** The needs-you set's item for this session, when the set holds it (`useAgentWaitingStore`). */
+  /** The needs-you set's item for this session, when the set holds it (`useWaitingBySession`). */
   waiting?: AgentWaiting | null;
   progress?: SessionProgress | null;
   askedIn?: number | null;

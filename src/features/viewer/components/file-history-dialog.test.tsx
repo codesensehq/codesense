@@ -47,6 +47,40 @@ describe("Version history", () => {
     expect(ops.restoreFileRevision).toHaveBeenCalledWith("/c/notes/a.md", "aaaaaaa1");
   });
 
+  it("restores a Word file's version though it has no text preview", async () => {
+    cmd.fileHistory.mockResolvedValue([rev("ccccccc1", "agent edit"), rev("ddddddd1", "before")]);
+    cmd.fileRevisionText.mockRejectedValue(new Error("that revision of the file is binary"));
+    ops.restoreFileRevision.mockResolvedValue(true);
+    const onClose = vi.fn();
+    render(<FileHistoryDialog path="/c/report.docx" onClose={onClose} />);
+    await waitFor(() =>
+      expect(screen.getByTestId("file-history-preview").textContent).toMatch(
+        /^No preview for this version/,
+      ),
+    );
+    fireEvent.click(screen.getByText("before"));
+    const restore = screen.getByRole("button", { name: "Restore this version" });
+    await waitFor(() => expect(restore).toHaveProperty("disabled", false));
+    fireEvent.click(restore);
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(ops.restoreFileRevision).toHaveBeenCalledWith("/c/report.docx", "ddddddd1");
+  });
+
+  it("offers no Restore when the version can't be read at all", async () => {
+    cmd.fileHistory.mockResolvedValue([rev("eeeeeee1", "gone")]);
+    cmd.fileRevisionText.mockRejectedValue(new Error("the file is not in that revision"));
+    render(<FileHistoryDialog path="/c/a.md" onClose={() => {}} />);
+    await waitFor(() =>
+      expect(screen.getByTestId("file-history-preview").textContent).toBe(
+        "the file is not in that revision",
+      ),
+    );
+    expect(screen.getByRole("button", { name: "Restore this version" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+  });
+
   it("says so for a file with no commits, and offers no Restore", async () => {
     cmd.fileHistory.mockResolvedValue([]);
     render(<FileHistoryDialog path="/c/a.md" onClose={() => {}} />);

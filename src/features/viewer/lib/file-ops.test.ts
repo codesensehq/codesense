@@ -54,6 +54,7 @@ import {
   newFileLike,
   renamedFileName,
   renameFileTile,
+  restoreFileRevision,
 } from "./file-ops";
 
 vi.mock("@/shared/tiling/file-save-state", async (original) => ({
@@ -184,5 +185,22 @@ describe("handleFileRequest", () => {
   });
   it("rejects an unknown op", async () => {
     await expect(handleFileRequest("file.nope", {})).rejects.toThrow();
+  });
+});
+
+describe("restoreFileRevision", () => {
+  it("tells the file's tile to reload, since a Word or Excel file is redrawn, not watched", async () => {
+    cmd.fileRestoreRevision.mockResolvedValue(undefined);
+    const before = fileVersionOf("/c/report.docx");
+    await expect(restoreFileRevision("/c/report.docx", "a".repeat(40))).resolves.toBe(true);
+    expect(cmd.fileRestoreRevision).toHaveBeenCalledWith("/c/report.docx", "a".repeat(40));
+    expect(fileVersionOf("/c/report.docx")).toBe(before + 1);
+  });
+
+  it("reloads nothing when the restore fails", async () => {
+    cmd.fileRestoreRevision.mockRejectedValue(new Error("no revision"));
+    const before = fileVersionOf("/c/report.docx");
+    await expect(restoreFileRevision("/c/report.docx", "b".repeat(40))).resolves.toBe(false);
+    expect(fileVersionOf("/c/report.docx")).toBe(before);
   });
 });

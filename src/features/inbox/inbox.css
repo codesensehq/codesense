@@ -3434,9 +3434,9 @@ button.ibx-media-open {
 
 /* Reactions on a message (message-reactions.tsx), drawn over the message's bubble: each is a
    tapback, a small round bubble half over the bubble's top outer corner (top-left on yours,
-   top-right on everyone else's), cut out of it by a 2 px ring in the chat's colour. The kit's
-   strip and picker (chat/reactions.js, the Inbox pane's) open from the add button at the
-   bubble's outer side. The box fills the bubble (`.bub` here, `.wc-msg__content` in the
+   top-right on everyone else's), cut out of it by a 2 px ring in the chat's colour. The add
+   button sits in that same corner, just outside it, and the kit's strip and picker
+   (chat/reactions.js, the Inbox pane's) open in one popover attached to it (.ibx-rx-pop). The box fills the bubble (`.bub` here, `.wc-msg__content` in the
    workspace chat; both are positioned and neither clips) and takes no clicks but its own. */
 .ibx-m .ibx-rx {
   --tb-bg: var(--ibx-bubble-in);
@@ -3558,13 +3558,12 @@ button.ibx-media-open {
 /* The add button sits at the bubble's outer side, shown with the message's other actions. */
 .ibx-rx-add {
   position: absolute;
-  top: 50%;
-  left: calc(100% + 4px);
+  top: -12px;
+  left: calc(100% + 10px);
   display: inline-grid;
   place-items: center;
   width: 24px;
   height: 24px;
-  margin-top: -12px;
   padding: 0;
   border: 0;
   border-radius: 999px;
@@ -3583,13 +3582,6 @@ button.ibx-media-open {
 .ibx-rx-add[aria-expanded="true"] {
   opacity: 1;
 }
-/* The strip opens under the bubble, from its inner edge. */
-.ibx-rx-strip {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  z-index: 4;
-}
 /* Your message's action row and a tapback share the top corner: the row moves in. */
 .ibx-m.in:has(> .bub > .ibx-rx .ibx-tapbacks) .ibx-acts {
   right: 36px;
@@ -3597,17 +3589,15 @@ button.ibx-media-open {
 .ibx-m.out:has(> .bub > .ibx-rx .ibx-tapbacks) .ibx-acts {
   left: 36px;
 }
-.ibx-rx .ib-react {
+/* The reaction popover (message-reactions.tsx): the strip, then "All emoji" in the same surface.
+   It renders in a portal, outside the chat's own colours, so it uses the app's. */
+.ibx-rx-pop .ib-react {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--ibx-border);
-  border-radius: 999px;
-  background: var(--ibx-bg);
-  box-shadow: var(--ibx-shadow);
+  white-space: nowrap;
 }
-.ibx-rx .ib-react button {
+.ibx-rx-pop .ib-react button {
   display: inline-grid;
   place-items: center;
   width: 26px;
@@ -3620,19 +3610,19 @@ button.ibx-media-open {
   line-height: 1;
   cursor: pointer;
 }
-.ibx-rx .ib-react button:hover {
-  background: var(--ibx-hover, var(--ibx-border));
+.ibx-rx-pop .ib-react button:hover {
+  background: var(--accent);
 }
-.ibx-rx .ib-react button[aria-pressed="true"] {
-  box-shadow: inset 0 0 0 1.5px var(--ibx-accent-line);
+.ibx-rx-pop .ib-react button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1.5px var(--ring);
 }
-.ibx-rx .ib-react .sep {
+.ibx-rx-pop .ib-react .sep {
   width: 1px;
   height: 16px;
-  background: var(--ibx-border);
+  background: var(--border);
 }
-.ibx-rx .ib-react .more {
-  color: var(--ibx-mfg);
+.ibx-rx-pop .ib-react .more {
+  color: var(--muted-foreground);
   font-size: 14px;
 }
 .ibx-rx-err {
@@ -3647,13 +3637,10 @@ button.ibx-media-open {
   color: var(--ibx-mfg);
   white-space: nowrap;
 }
-/* The picker sits on this box's top edge, at its right (the kit's own placement), so the box
-   spans the row: at zero width, "right" is the row's left edge and the picker is off the list. */
 .ibx-rx-pick {
-  /* The reactions' "All emoji" picker sits among the messages, outside the composer boxes that
-     map the kit's --cs-* colours (.ibx-comp, .wc-compose). Without them its surface resolved to
-     nothing and drew over the chat text, so it maps the colours itself, with the app's popover
-     for its surface. */
+  /* The reactions' "All emoji" picker sits in the reaction popover, outside the composer boxes
+     that map the kit's --cs-* colours (.ibx-comp, .wc-compose), so it maps them itself, with the
+     app's popover for its surface. */
   --cs-bg: var(--background);
   --cs-fg: var(--foreground);
   --cs-muted-fg: var(--muted-foreground);
@@ -3664,10 +3651,13 @@ button.ibx-media-open {
   --cs-accent: var(--accent);
   --cs-link: var(--accent);
   --cs-focus-ring: var(--ring);
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
+}
+/* In the popover the picker flows under the strip, so opening it grows the popover in place. */
+.ibx-rx-pick .cs-emoji.ep {
+  position: static;
+  max-width: none;
+  height: 320px;
+  box-shadow: none;
 }
 
 /* Unpin from the Pinned bar: beside each pin, shown with the pin's hover or focus. */

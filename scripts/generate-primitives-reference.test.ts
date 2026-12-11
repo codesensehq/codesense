@@ -4,7 +4,7 @@ import { JSDOM } from "jsdom";
 import { readFileSync } from "node:fs";
 
 // @ts-expect-error -- a plain Node ESM build script without type declarations.
-import { buildManifest } from "./generate-primitives-reference.mjs";
+import { buildManifest, staleMetaWarnings } from "./generate-primitives-reference.mjs";
 
 type Manifest = {
   schema: number;
@@ -249,13 +249,18 @@ describe("generate-primitives-reference manifest shape", () => {
     expect(baseline?.bridgeFull).toBe(false);
   });
 
-  it("warns loudly when a bridge verb has no INVOKE_META entry (automation gate)", () => {
-    // The warnings array is a developer-facing stream; empty today means every
-    // allowlist verb carries a described entry. If this test fails after a new
-    // verb lands, add it to the INVOKE_META table (the warning string names
-    // which generator table to edit).
-    const unknownVerbWarnings = warnings.filter((w) => w.includes("INVOKE_META entry"));
-    expect(unknownVerbWarnings).toEqual([]);
+  it("has no INVOKE_META or KIT entry for a verb or member the page SDK no longer has", () => {
+    const stale = warnings.filter((w) => w.includes("names no page SDK"));
+    expect(stale).toEqual([]);
+  });
+
+  it("names a dead INVOKE_META or KIT entry", () => {
+    const verbs = doc.invoke.map((v) => v.name).filter((n) => n !== "moveWorkspace");
+    const members = doc.kit.map((k) => k.name).filter((n) => n !== "codesense.showMenu");
+    expect(staleMetaWarnings(verbs, members)).toEqual([
+      expect.stringContaining("INVOKE_META entry 'moveWorkspace' names no page SDK verb"),
+      expect.stringContaining("KIT entry 'codesense.showMenu' names no page SDK member"),
+    ]);
   });
 
   it("documents agent-list action arguments and focus preservation", () => {
@@ -272,11 +277,6 @@ describe("generate-primitives-reference manifest shape", () => {
     expect(verb("gotoAgent").args).toMatchObject({
       properties: { preserveFocus: { type: "boolean" } },
     });
-  });
-
-  it("warns loudly when a kit method is listed but missing from the viewer shim", () => {
-    const stale = warnings.filter((w) => w.includes("not found in viewer.rs shim"));
-    expect(stale).toEqual([]);
   });
 });
 

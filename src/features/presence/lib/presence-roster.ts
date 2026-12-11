@@ -79,7 +79,7 @@ export interface RosterInput {
   progressOf?: (session: string) => SessionProgress | null;
   presenceOn: (roleKey: string) => boolean;
   locate: (row: AgentSessionRow, presence: AgentPresence | null) => PresenceLocation;
-  /** The host's needs-you set by session (`useAgentWaitingStore`): who waits on the person. */
+  /** The host's needs-you set by session (`useWaitingBySession`): who waits on the person. */
   waiting?: ReadonlyMap<string, AgentWaiting>;
   /** The first session the roster saw working `roleKey`, if it saw one before. */
   firstSessionOf?: (roleKey: string) => string | null;

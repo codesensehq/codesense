@@ -12,7 +12,9 @@
  *
  * The cells live in memory; the layout's group file keeps each tile's tabs
  * (`layout-store-client.ts`), and `restoreCellTabs` puts them back at launch, as it puts back a
- * saved workspace's joined tabs.
+ * saved workspace's joined tabs. A terminal's or an agent's tab is kept with them (`savesTab`):
+ * its session outlives the app, and comes back in the tile it was placed in. Each one put back
+ * is noted (`restoredTerminalKeys`) until its session is reattached there or found gone.
  */
 import { create } from "zustand";
 
@@ -66,18 +68,51 @@ export function cellHoldingTab(
   return null;
 }
 
-/** Whether `key` is a tab a cell gets back after a restart or a reopen: one a tile kind names,
- *  not a terminal's, which its session brings back itself. */
+/** Whether `key` is a tab a closed group or workspace hands on to another tile: one a tile kind
+ *  names, not a terminal's, which its session brings back itself. */
 export function keepsTab(key: string): boolean {
   const kind = tileKindOf(key);
   return kind !== null && kind !== "agent" && kind !== "shell";
 }
 
+/** Whether `key` is a terminal's or an agent's tab. */
+function isTerminalTab(key: string): boolean {
+  const kind = tileKindOf(key);
+  return kind === "agent" || kind === "shell";
+}
+
+/** Whether a bare id is a terminal session's, not a workspace's: set by the viewer store, which
+ *  holds the terminal layout. A bare id is no session's until it is set. */
+let isTerminalSession: (id: string) => boolean = () => false;
+
+export function setTerminalSessionCheck(check: (id: string) => boolean): void {
+  isTerminalSession = check;
+}
+
+/** Whether `key` is a tab a cell saves to get back after a restart or a reopen: one a tile kind
+ *  names, an agent's included, and a bare id only while a terminal session has it (a workspace's
+ *  id is not a tab to keep). Terminals and agents come back where they were placed. */
+export function savesTab(key: string): boolean {
+  const kind = tileKindOf(key);
+  return kind === "shell" ? isTerminalSession(key) : kind !== null;
+}
+
+/** Whether `key`, saved as a tab, is put back: any key a tile kind names. A terminal's saved
+ *  while its session ran; one that ended is found gone once the sessions are read. */
+function restoresTab(key: string): boolean {
+  return tileKindOf(key) !== null;
+}
+
+/** The terminal and agent tabs `restoreCellTabs` put back whose sessions are not settled yet:
+ *  not reattached in their tile, nor found gone (`settleRestoredTerminals`). */
+export const restoredTerminalKeys = new Set<string>();
+
 /**
  * `cells` with `saved` put back in `cell`: after the tabs it holds, in their order, showing the
- * saved active one. A terminal's tab is left out, and so is a key another cell already holds or
- * a tile of its own shows (`shown`, the tree's leaves); each of those is in `shared`. The cell
- * keeps its own ref, first when `saved` doesn't list it.
+ * saved active one. A key another cell already holds or a tile of its own shows (`shown`, the
+ * tree's leaves) is left out; each of those is in `shared`. The cell keeps its own ref, first
+ * when `saved` doesn't list it. A terminal's or an agent's tab it puts back is noted in
+ * `restoredTerminalKeys`.
  */
 export function restoreCellTabs(
   cells: CellTabsMap,
@@ -91,7 +126,7 @@ export function restoreCellTabs(
   for (const key of saved.keys) {
     if (keys.includes(key)) continue;
     if (key !== cell) {
-      if (!keepsTab(key)) continue;
+      if (!restoresTab(key)) continue;
       if (shown.has(key) || cellHoldingTab(cells, key) !== null) {
         shared.push(key);
         continue;
@@ -99,6 +134,9 @@ export function restoreCellTabs(
     }
     keys.push(key);
   }
+  for (const key of keys.slice(0, TABS_MAX))
+    if (key !== cell && isTerminalTab(key) && !before.keys.includes(key))
+      restoredTerminalKeys.add(key);
   if (!keys.includes(cell)) keys.unshift(cell);
   keys.splice(TABS_MAX);
   const active = saved.active && keys.includes(saved.active) ? saved.active : before.active;

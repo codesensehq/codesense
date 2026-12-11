@@ -69,5 +69,10 @@ export const tileBodyKinds: readonly TileBodyKind[] = [
   // A page the viewer drew as a tab (Settings, Agents, …), by its virtual path.
   { kind: "page", matches: ofKind("page"), Body: PageTileBody, skeleton: skeleton("page") },
   // A web page, drawn by the browser engine over the body's stage.
-  { kind: "browser", matches: ofKind("browser"), Body: BrowserTileBody, skeleton: skeleton("browser") },
+  {
+    kind: "browser",
+    matches: ofKind("browser"),
+    Body: BrowserTileBody,
+    skeleton: skeleton("browser"),
+  },
 ];
