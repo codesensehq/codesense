@@ -3460,19 +3460,23 @@ mod tests {
     fn test_dependency_manager_re_resolve() {
         use std::os::unix::fs::PermissionsExt;
 
-        // SW-OB-12: resolve() seeds the default agent as resolving (background
+        // SW-OB-12: resolve() seeds the default agent and git as resolving (background
         // probe pending); re_resolve() runs the FULL resolution synchronously
         // (login-shell PATH probe, then known locations as the fallback). So resolve() and re_resolve() may
         // legitimately differ. The invariants that must hold:
-        //   - git resolution is unchanged across re_resolve (same logic),
-        //   - re_resolve clears the resolving flag,
+        //   - re_resolve resolves git and clears its resolving flag (resolve leaves git to the
+        //     background probe),
+        //   - re_resolve clears the agent's resolving flag,
         //   - re_resolve is idempotent with itself.
         let basename = crate::agents::builtin::preferred_binary();
         let dm = DependencyManager::resolve();
-        let git_before = dm.git();
+        assert!(
+            dm.git_resolving(),
+            "resolve leaves git to the background probe"
+        );
 
         dm.re_resolve();
-        assert_eq!(dm.git(), git_before, "git resolution must be stable");
+        assert!(!dm.git_resolving(), "re_resolve resolves git");
         assert!(
             !dm.agent_resolving(basename),
             "re_resolve must clear resolving"
