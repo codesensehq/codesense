@@ -32,7 +32,7 @@ function tileOf(tile: string, root: ParentNode): { body: HTMLElement; frame: HTM
 }
 
 /** `key`'s pill where the person sees it: in the shown tab's bar, never a hidden body's. */
-function pillOf(key: string, root: ParentNode): HTMLElement | null {
+export function pillOf(key: string, root: ParentNode = document): HTMLElement | null {
   const pills = queryAllShown<HTMLElement>(`[data-tile-tab="${CSS.escape(key)}"]`, root);
   return pills.find((p) => !p.closest('[data-tile-body][data-tile-shown="false"]')) ?? null;
 }
