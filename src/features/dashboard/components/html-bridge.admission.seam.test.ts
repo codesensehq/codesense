@@ -7,6 +7,7 @@ import { pasteToActiveTerminal } from "@/shared/lib/send-to-terminal";
 import { frameFixture } from "../../../../tests/support/fixtures/frame";
 import { useActionGate } from "./use-action-gate";
 import { runBridgeCommand } from "./html-bridge";
+import { liveHub } from "../lib/live-hub";
 import {
   agentReadInbox,
   bridgeDocContext,
@@ -110,6 +111,8 @@ it.each(["sessions", "subscribe"])(
     message.grant = { ...message.grant, team: source, scope: "team" };
     vi.mocked(resolveFrameGrant).mockResolvedValue(message.grant);
     const subscribe = vi.fn(async () => ({ snapshot: [] }));
+    // The Inbox counts `sessions` joins, as the window holds them.
+    liveHub.seed({ topic: "inbox", viewKey: "all", rev: 1, snapshot: [] });
     const { result } = renderHook(() =>
       useActionGate(message.documentPath, {
         frame: message,

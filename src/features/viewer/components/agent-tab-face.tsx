@@ -30,7 +30,7 @@ import { tabsOf } from "@/shared/tiling/tile-tabs";
 import { activityLine } from "../lib/agent-list-search";
 import { handleOfAgentKey, runningSessionOfAgentKey } from "../lib/session-of-agent-key";
 import { useReportTileTabDetail, useTabArrived } from "../lib/tile-tab-live";
-import { tabRingOf } from "../lib/tab-status-ring";
+import { tabRingWith } from "../lib/tab-status-ring";
 import { openCursorChat, underFace } from "@/features/presence/lib/cursor-chat-open";
 import { usePresenceStore } from "@/features/presence/lib/presence-store";
 import { TabFace, TabStatusRing } from "./agent-tab-label";
@@ -89,9 +89,10 @@ export function AgentTabIcon({ tileKey }: { tileKey: string }) {
   const needs = useOpenItemOf(sessionId).kind !== null;
   const arrived = useTabArrived(tileKey);
   useReportTileTabDetail(tileKey, useAgentTabDetail(sessionId, handleOfAgentKey(tileKey)));
-  // The ring around the face, from the mark the agents list reads, in place of a corner dot.
+  // The ring around the face, from the mark the agents list reads, in place of a corner dot; its
+  // yellow is the needs-you set's, as the needs flag is.
   const status = useScopeMark({ sessionIds: sessionId ? [sessionId] : [] });
-  const kind = sessionId ? tabRingOf(status.mark) : null;
+  const kind = sessionId ? tabRingWith(status.mark, needs) : null;
   const ring = kind && status.mark ? { ring: kind, mark: status.mark, label: status.label } : null;
   // An agent at work in the person's tiles: its face here opens its cursor chat, docked under it
   // (C9), rather than switching tabs.

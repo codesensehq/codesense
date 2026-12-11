@@ -194,9 +194,17 @@ describe("an agent's tile_open events", () => {
     await vi.waitFor(() => expect(hoisted.handlers.size).toBe(2));
     const payload = { ...opened, landing: "focusedTile", join: true, cell: null, teamKey: null };
     hoisted.handlers.get("tiles:agent-opened")!({ payload });
+    // Not asked to show: it joins behind the shown tab and raises no other window.
     expect(hoisted.tryOpen).toHaveBeenCalledWith("acme:core", KEY, {
       focus: false,
       by: { kind: "agent", id: "dev" },
+      activate: false,
+    });
+    hoisted.handlers.get("tiles:agent-opened")!({ payload: { ...payload, activate: true } });
+    expect(hoisted.tryOpen).toHaveBeenLastCalledWith("acme:core", KEY, {
+      focus: false,
+      by: { kind: "agent", id: "dev" },
+      activate: true,
     });
   });
 

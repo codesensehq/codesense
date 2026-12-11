@@ -24,15 +24,17 @@
  */
 import {
   checkTileOpen,
+  parseTileRef,
+  tileKeyOf,
   tileKindOf,
   tileRefOfKey,
   type TerminalPlace,
 } from "@/shared/tiling/tile-kinds";
 import { leafWorkspaceIds, type TilePlacementTarget } from "@/shared/tiling/mosaic-tree";
 import { terminalTileRefusal } from "@/shared/tiling/terminal-tile-window";
-import { openTab } from "@/shared/tiling/tile-tabs";
+import { closeTab, openTab } from "@/shared/tiling/tile-tabs";
 import { TILE_TAG, USER_HIDDEN_TAG } from "@/shared/lib/terminal-layout-projection";
-import { minimizedTileKeys } from "@/shared/stores/layout-store-client";
+import { layoutsHydrating, minimizedTileKeys } from "@/shared/stores/layout-store-client";
 import { isMainWindow } from "@/shared/lib/current-window";
 import { logger } from "@/shared/lib/logger";
 import { getErrorMessage } from "@/shared/lib/error-message";
@@ -43,6 +45,7 @@ import {
   cellHoldingTab,
   cellsOfTeam,
   heldCellTabKeys,
+  restoredTerminalKeys,
   useTileCellTabs,
   type TeamCellTabs,
 } from "@/shared/stores/tile-cell-tabs";
@@ -61,7 +64,11 @@ import {
 } from "./cli-workspace/transport/terminal-layout-source";
 import type { SessionListRow } from "./cli-workspace/transport/terminal-session-source";
 
-import { runningSessionOfAgentKey } from "./session-of-agent-key";
+import {
+  liveKeyOfAgentKey,
+  runningSessionOfAgentKey,
+  sessionOfAgentKey,
+} from "./session-of-agent-key";
 import { coveredTileKeys } from "./tile-span-stack";
 
 /** A terminal moved into a tile, by its team and session. */
@@ -238,16 +245,55 @@ export function feedTileKeysFromOwnerMap(): () => void {
   };
 }
 
+/**
+ * Settles each terminal or agent tab put back at launch (`restoredTerminalKeys`) in the cell that
+ * holds it: a session in its workspace's terminal strip moves into that tile, once the tile is on
+ * screen; one the tile shows already is settled. Only once the session list is read is a tab
+ * found gone: a shell whose session ended closes, and an agent's tab stays, saying it ended or
+ * isn't running, with Resume or Launch. `rows` is the session list, null while not read.
+ */
+function settleRestoredTerminals(s: ViewerState, rows: readonly SessionListRow[] | null): void {
+  if (restoredTerminalKeys.size === 0 || !rows) return;
+  const byTeam = useTileCellTabs.getState().byTeam;
+  for (const teamKey of Object.keys(byTeam)) {
+    for (const [cell, tabs] of cellsOfTeam(byTeam, teamKey)) {
+      for (const key of tabs.keys) {
+        if (!restoredTerminalKeys.has(key)) continue;
+        const agent = tileKindOf(key) === "agent";
+        const session = agent ? runningSessionOfAgentKey(key, rows) : key;
+        if (agent && (!session || sessionOfAgentKey(key, rows).state !== "running")) {
+          restoredTerminalKeys.delete(key);
+          continue;
+        }
+        const place = selectTerminalPlace(s, key, () => session);
+        if (place === null && !agent) {
+          restoredTerminalKeys.delete(key);
+          useTileCellTabs.getState().update(teamKey, (c) => closeTab(c, cell, key).cells);
+        } else if (
+          place === "tile" ||
+          (session && s.moveTerminalTabToTile(teamKey, session, cell, key))
+        ) {
+          restoredTerminalKeys.delete(key);
+        }
+      }
+    }
+  }
+}
+
 /** Returns every orphaned tiled terminal to its tray, once each. A no-op before the layout, the
- *  saved trees and the owner map are read, and in a satellite window; a team's terminals wait
- *  while its agent key waits on the session list. */
+ *  saved trees (and, with tiles on, the group files) and the owner map are read, and in a
+ *  satellite window; a team's terminals wait while its agent key waits on the session list. A terminal or agent tab put back at launch is
+ *  settled in its tile first (`settleRestoredTerminals`). */
 export function reconcileTiledTerminals(rows: readonly SessionListRow[] | null): void {
   if (!isMainWindow()) return;
   const s = getViewerState();
   // Before the saved trees load, every leaf would read as gone; before the owner map is read,
-  // every key a satellite holds would.
+  // every key a satellite holds would. So would a tile only the group files hold while a launch
+  // still reads them: the store shows `app-state.json`'s trees until then.
   if (!s.stateLoaded || !s.terminalLayout.hydrated || !s.terminalLayout.tiles) return;
+  if (layoutsHydrating()) return;
   if (!ownerMapRead()) return;
+  settleRestoredTerminals(s, rows);
   const held = heldTileKeys(s, useTileCellTabs.getState().byTeam, [
     ...keysHeldElsewhere(),
     ...movingTileKeys,
@@ -291,6 +337,15 @@ export type OpenInTileResult =
  * window's) is refused. A CLI-workspace terminal moves, the same PTY; a new tile is placed as a
  * leaf beside `target.beside`. Nothing moves while the team view covers the tiles.
  */
+/** `ref`, or for an agent key no session has had, the key of the live session it points at, so
+ *  the session opens under its own key and its one-live-copy check sees it. */
+function ownRefOf(ref: unknown, rows: readonly SessionListRow[] | null): unknown {
+  const parsed = parseTileRef(ref);
+  if (!parsed.ok || parsed.ref.kind !== "agent") return ref;
+  const own = liveKeyOfAgentKey(tileKeyOf(parsed.ref), rows);
+  return own ? (tileRefOfKey(own) ?? ref) : ref;
+}
+
 export function openTerminalInTile(
   teamKey: string,
   ref: unknown,
@@ -307,7 +362,7 @@ export function openTerminalInTile(
   const leaves = new Set(leafWorkspaceIds(activeForegroundLayout(s, teamKey)?.root ?? null));
   const cellHolding = (key: string) =>
     cellHoldingTab(cells, key, (c) => leaves.has(c)) ?? (leaves.has(key) ? key : null);
-  const check = checkTileOpen(ref, {
+  const check = checkTileOpen(ownRefOf(ref, rows), {
     cell,
     cellHolding,
     terminalPlace: (key) => terminalPlaceOf(s, key, rows, cellHolding),

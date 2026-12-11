@@ -262,10 +262,8 @@ describe("ChatOverlay contrast and focus (inbox.css)", () => {
     );
   });
 
-  it("spans the reaction picker's box across the row, so the kit's right-aligned picker has room", () => {
-    const pick = ruleOf(".ibx-rx-pick");
-    expect(pick).toContain("left: 0");
-    expect(pick).toContain("right: 0");
+  it("flows the reaction picker in its popover, under the strip, so opening it grows the popover in place", () => {
+    expect(ruleOf(".ibx-rx-pick .cs-emoji.ep")).toContain("position: static");
   });
 
   it("gives any sheet in the chat's place the thread's room: the chat under it keeps only the composer's height", () => {
@@ -1939,7 +1937,10 @@ describe("ChatOverlay: the person pins a message", () => {
     fireEvent.click(add);
     fireEvent.click(
       await waitFor(() => {
-        const b = row(4).querySelector<HTMLElement>('.ibx-rx-strip button[data-e="✅"]');
+        // The strip opens in the reaction popover, attached to the row's add button.
+        const b = document.querySelector<HTMLElement>(
+          '[data-testid="reaction-popover"] .ibx-rx-strip button[data-e="✅"]',
+        );
         expect(b).not.toBeNull();
         return b!;
       }),

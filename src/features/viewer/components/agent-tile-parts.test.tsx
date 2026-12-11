@@ -149,7 +149,6 @@ import {
   setAgentTileViewOverride,
   storedAgentTileView,
 } from "../stores/agent-tile-view";
-import { useAgentWaitingStore, waitingBySession } from "../lib/agent-waiting";
 import { AgentActivityRow } from "./agent-activity-row";
 import { AgentTileMenu, AgentTileStopHost, AgentTileSwitch } from "./agent-tile-parts";
 import { TileTabBar } from "./tile-tab-bar";
@@ -206,7 +205,6 @@ beforeEach(() => {
   tileProblem.value = null;
   turn.status = undefined;
   turn.interrupted.mockClear();
-  useAgentWaitingStore.setState({ bySession: new Map() });
   openItem.kind = null;
   stop.end.mockClear();
   closes.closeTileTab.mockReset().mockResolvedValue({ closed: true });
@@ -451,9 +449,7 @@ describe("an agent tile's ⋯", () => {
       sessions: [agentRow({ hasAgent: true, agentRevision: "builtin/claude@13" })],
     });
     turn.status = "running";
-    useAgentWaitingStore.setState({
-      bySession: waitingBySession([{ id: "p", kind: "permission", session: "sid-dev" }]),
-    });
+    openItem.kind = "permission";
     menu();
     const list = await openMenu();
     expect(within(list).queryByRole("menuitem", { name: "Interrupt" })).toBeNull();

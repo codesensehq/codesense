@@ -221,6 +221,78 @@ describe("rename, duplicate, delete", () => {
   });
 });
 
+/** A backend whose writes land only when the test lets them, in any order it picks: the Tauri
+ *  one runs each on its own thread, so a later write can finish first. */
+function heldBackend() {
+  const records = new Map<string, SavedNamedWorkspace>();
+  const held: Array<{ land: () => void; what: string }> = [];
+  let writing = 0;
+  let overlapped = false;
+  const hold = (what: string, land: () => void) =>
+    new Promise<void>((resolve) => {
+      if (++writing > 1) overlapped = true;
+      held.push({
+        what,
+        land: () => {
+          land();
+          writing -= 1;
+          resolve();
+        },
+      });
+    });
+  const backend: NamedWorkspacesPersistence = {
+    list: async () => [...records.values()],
+    put: (r) =>
+      hold(`put ${r.name} ${r.agents.length}`, () => records.set(r.id, structuredClone(r))),
+    delete: (id) => hold(`delete`, () => records.delete(id)),
+  };
+  /** Lands the oldest held write, once the store has queued what it will. */
+  const landNext = async () => {
+    await settle();
+    held.shift()?.land();
+    await settle();
+  };
+  return { backend, records, held, landNext, overlapped: () => overlapped };
+}
+
+describe("one writer per workspace", () => {
+  it("writes one save at a time, so an older copy never lands over a newer one", async () => {
+    const disk = heldBackend();
+    setNamedWorkspacesPersistence(disk.backend);
+    const id = createNamedWorkspace({ name: "Gamma", createdBy: "person" });
+    // An open_workspace saves the new workspace, then at once again with its agent.
+    setNamedWorkspaceAgents(id, [AGENT]);
+    while (disk.held.length > 0 || (await settle(), disk.held.length > 0)) await disk.landNext();
+    expect(disk.overlapped()).toBe(false);
+    expect(disk.records.get(id)?.agents).toEqual([AGENT]);
+  });
+
+  it("a delete waits for a save in flight, and nothing writes the workspace back after it", async () => {
+    const disk = heldBackend();
+    setNamedWorkspacesPersistence(disk.backend);
+    const id = createNamedWorkspace({ name: "Gamma", createdBy: "person" });
+    const gone = deleteNamedWorkspace(id);
+    // A tab or a landing stamps the record while the delete runs.
+    touchNamedWorkspace(id);
+    while (disk.held.length > 0 || (await settle(), disk.held.length > 0)) await disk.landNext();
+    await gone;
+    await settle();
+    expect(disk.overlapped()).toBe(false);
+    expect(disk.records.has(id)).toBe(false);
+  });
+
+  it("a save queued after a rename writes the new name", async () => {
+    const disk = heldBackend();
+    setNamedWorkspacesPersistence(disk.backend);
+    const id = createNamedWorkspace({ name: "Gamma", createdBy: "person" });
+    const renamed = renameNamedWorkspace(id, "Delta");
+    setNamedWorkspaceAgents(id, [AGENT]);
+    while (disk.held.length > 0 || (await settle(), disk.held.length > 0)) await disk.landNext();
+    await renamed;
+    expect(disk.records.get(id)).toMatchObject({ name: "Delta", agents: [AGENT] });
+  });
+});
+
 describe("loadNamedWorkspaces", () => {
   it("reads saved records closed from an installed backend", async () => {
     const record: SavedNamedWorkspace = {
@@ -414,9 +486,14 @@ describe("last use", () => {
     expect(touchNamedWorkspace(id)).toBe(true);
     const landed = namedWorkspaceById(id)!.lastUsedAtMs;
     expect(landed).toBeGreaterThan(before);
+    // Writes are queued per workspace: they land once the queue runs.
+    await settle();
     expect(puts.at(-1)).toMatchObject({ lastUsedAtMs: landed, lastOpenedAtMs: landed });
     closeNamedWorkspace(id);
-    expect(namedWorkspaceById(id)!.lastUsedAtMs).toBeGreaterThan(landed);
+    const closed = namedWorkspaceById(id)!.lastUsedAtMs;
+    expect(closed).toBeGreaterThan(landed);
+    await settle();
+    expect(puts.at(-1)).toMatchObject({ lastUsedAtMs: closed });
   });
 
   it("reads a record from before last use as last used when it was opened", async () => {
