@@ -260,14 +260,14 @@ impl LocalProfileState {
         std::fs::rename(&path, &kept).map_err(|e| {
             format!(
                 "{} can't be read ({why}) or set aside ({e})",
-                path.display()
+                Path::display(&path)
             )
         })?;
         let message = format!(
             "CodeSense couldn't read {} ({why}), so it started without a profile. The file is kept \
              as {}.",
-            path.display(),
-            kept.display()
+            Path::display(&path),
+            Path::display(&kept)
         );
         log::error!(target: "auth", "{message}");
         let state = Self::load(home)?;
