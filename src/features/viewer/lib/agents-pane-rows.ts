@@ -86,6 +86,8 @@ export type PaneRow =
       work?: string | null;
       /** Listed by work: drawn with By work's quiet row (no status word or cost). */
       byWork?: boolean;
+      /** By work's search, while one is on: the row shows its matches in bold. */
+      match?: string;
     }
   | { kind: "status-head"; key: string; id: string; label: string; count: number }
   | {
@@ -138,6 +140,16 @@ export interface PaneRowsInput {
   dragging?: { teamKey: string; workspaceId: string } | null;
   /** By work: the groups the person closed, by {@link closedWorkKey}. */
   closedWork?: ReadonlySet<string>;
+  /** By work: the header search. A group shows when its work or what one of its agents is doing
+   *  holds it (case-insensitive); agent names are not searched. */
+  workQuery?: string;
+  /** By work: what an agent is doing (its line two), for the search. */
+  doingOf?: (row: AgentSessionRow) => string;
+}
+
+/** Whether `text` holds the search `query`, case-insensitively. */
+export function workMatches(text: string | null | undefined, query: string): boolean {
+  return !!text && text.toLowerCase().includes(query.toLowerCase());
 }
 
 /** Hands out row keys that never repeat: a key already given out names its row's session too
@@ -407,6 +419,19 @@ function pushWorkTrees(
       workStartOf(a.node) - workStartOf(b.node) ||
       a.node.row.handle.localeCompare(b.node.row.handle),
   );
+  const query = input.workQuery?.trim() ?? "";
+  const doingMatches = (node: AgentTreeNode): boolean =>
+    workMatches(input.doingOf?.(node.row), query);
+  const matchBelow = (node: AgentTreeNode): boolean =>
+    node.children.some(
+      (child) => !isAutomationRun(child.row) && (doingMatches(child) || matchBelow(child)),
+    );
+  const shownLeads = query
+    ? leads.filter(
+        ({ node }) =>
+          workMatches(workOfLead(node), query) || doingMatches(node) || matchBelow(node),
+      )
+    : leads;
   const needsBelow = (node: AgentTreeNode, teamKey: string): boolean =>
     node.children.some(
       (child) =>
@@ -429,7 +454,8 @@ function pushWorkTrees(
       canFold &&
       !input.filtering &&
       input.collapsed?.[managerFoldKey(teamKey, node.row.handle)] === true &&
-      !needsBelow(node, teamKey);
+      !needsBelow(node, teamKey) &&
+      !(query && matchBelow(node));
     const hasKids = canFold && !managerFolded;
     rows.push({
       kind: "agent",
@@ -447,6 +473,7 @@ function pushWorkTrees(
       hasKids,
       railOwners,
       byWork: true,
+      ...(query ? { match: query } : {}),
       ...(depth === 0 ? { work: workOfLead(node) } : {}),
     });
     if (!hasKids) return;
@@ -466,7 +493,7 @@ function pushWorkTrees(
       ),
     );
   };
-  for (const { node, teamKey } of leads)
+  for (const { node, teamKey } of shownLeads)
     walk(node, teamKey, 0, null, node.row.handle, [], true, []);
 }
 

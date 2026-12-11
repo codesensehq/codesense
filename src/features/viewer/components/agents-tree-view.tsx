@@ -394,6 +394,27 @@ export interface AgentsTreeViewProps extends RowActions {
   /** A plain click on a row with no tab of its own opens its quick view, which offers to open
    *  the tab, rather than showing the agent. */
   quickViewWhenTabless?: boolean;
+  /** By work: the header search over the work and what the agents are doing. */
+  workQuery?: string;
+}
+
+/** No progress to search while the By work search is off. */
+const NO_PROGRESS: Readonly<Record<string, SessionProgress | undefined>> = {};
+
+/** `text` with each case-insensitive match of `query` in bold. */
+function Marked({ text, query }: { text: string; query?: string }): React.JSX.Element {
+  const q = query?.trim().toLowerCase();
+  if (!q) return <>{text}</>;
+  const out: React.ReactNode[] = [];
+  const lower = text.toLowerCase();
+  let at = 0;
+  for (let hit = lower.indexOf(q); hit >= 0; hit = lower.indexOf(q, at)) {
+    if (hit > at) out.push(text.slice(at, hit));
+    out.push(<b key={hit}>{text.slice(hit, hit + q.length)}</b>);
+    at = hit + q.length;
+  }
+  if (at < text.length) out.push(text.slice(at));
+  return <>{out}</>;
 }
 
 /** A session cost cell with no price to show. */
@@ -466,6 +487,7 @@ export function AgentsTreeView({
   onArrangeAnchorConsumed,
   onArrangeChange,
   arrangeChoices,
+  workQuery = "",
   statusOf,
   needs,
   collapsed,
@@ -655,10 +677,21 @@ export function AgentsTreeView({
     onToggleChildren(key, fold);
   };
   const closedWork = useClosedWorkGroups((s) => s.closed);
+  // What each agent is doing, read only while the By work search is on.
+  const searchedProgress = useViewerStore((s) =>
+    workQuery.trim() ? s.progressBySession : NO_PROGRESS,
+  );
+  const doingOf = useCallback(
+    (row: AgentSessionRow) =>
+      activityLine(searchedProgress[row.sessionId ?? ""]) ?? row.startedWith ?? "",
+    [searchedProgress],
+  );
   const paneRows = useMemo(
     () =>
       buildPaneRows({
         closedWork,
+        workQuery,
+        doingOf,
         pinned: shownPinned,
         pinnedExpanded,
         pinnedVisibleMax: PINNED_VISIBLE_MAX,
@@ -695,6 +728,8 @@ export function AgentsTreeView({
       draggingTeam,
       draggingId,
       closedWork,
+      workQuery,
+      doingOf,
     ],
   );
   // What each row says to a screen reader (its place in the list, its heading level, an agent's
@@ -1837,6 +1872,7 @@ function PaneRowView({
           managerFolded={row.managerFolded}
           work={row.work}
           quiet={row.byWork === true}
+          highlight={row.match}
           closeGroupKey={
             row.work === undefined ? undefined : closedWorkKey(row.teamKey, row.node.row, row.work)
           }
@@ -3168,6 +3204,8 @@ type AgentListRowProps = {
   /** By work's row anatomy (the nav): the name and work, one quiet line two, the ring for the
    *  state; no status word and no cost. */
   quiet?: boolean;
+  /** By work's search: its matches in the work and line two show in bold. */
+  highlight?: string;
   foldedNeeds?: number;
   managerFoldsFrozen?: boolean;
   onFoldManager?: () => void;
@@ -3214,6 +3252,7 @@ const AgentListRow = memo(function AgentListRow({
   work,
   closeGroupKey,
   quiet,
+  highlight,
   foldedNeeds = 0,
   managerFoldsFrozen,
   onFoldManager,
@@ -3606,7 +3645,8 @@ const AgentListRow = memo(function AgentListRow({
                       </span>
                       {work && (
                         <span className="ag-work" data-testid="agent-work">
-                          {` · ${work}`}
+                          {" · "}
+                          <Marked text={work} query={highlight} />
                         </span>
                       )}
                     </span>
@@ -3629,7 +3669,7 @@ const AgentListRow = memo(function AgentListRow({
                         using {appIdTitle(usingApp)}
                       </span>
                     ) : (
-                      doing
+                      <Marked text={doing} query={highlight} />
                     )}
                   </span>
                 </>

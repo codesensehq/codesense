@@ -8,7 +8,7 @@
  * and a click that goes to the session's tab where it is (never a dock, a pane or a new terminal).
  * A foot row swaps the list for the finished runs, grouped by day.
  */
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { openAgentsTab } from "@/features/agents/agents-virtual-tab";
 import { showAgent as showDefinition } from "@/features/agents/components/agents-tab-nav";
@@ -24,7 +24,7 @@ import { setRunHistoryOpener } from "@/features/viewer/lib/show-agent";
 import { openLiveAgents, useAgentsNavTabStore } from "@/features/workspaces-nav/lib/agents-nav-tab";
 import { StatusMark } from "@/shared/components/status-mark";
 import type { AgentSessionRow } from "@/tauri/commands";
-import { History, Plus } from "lucide-react";
+import { History, Plus, Search } from "lucide-react";
 
 import { goToSession } from "../lib/go-to-session";
 import { costTextOf } from "../lib/live-model";
@@ -75,6 +75,9 @@ function LiveAgentsTree({
     (row: AgentSessionRow) => costTextOf(sessionCost[rowCostKey(row)]),
     [sessionCost],
   );
+  // By work's search over the work and what the agents are doing (not their names).
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [workQuery, setWorkQuery] = useState("");
   const showRuns = useAgentsNavTabStore((s) => s.history);
   const setShowRuns = (on: boolean) => useAgentsNavTabStore.setState({ history: on });
   const runs = useRunHistory(active);
@@ -114,6 +117,22 @@ function LiveAgentsTree({
             </span>
           )}
           <span className="flex-1" />
+          {density === "nav" && !showRuns && (
+            <button
+              type="button"
+              aria-label="Search the work"
+              aria-pressed={searchOpen}
+              title="Search the work and what the agents are doing"
+              className="ag-icon-btn"
+              data-testid="nav-work-search-toggle"
+              onClick={() => {
+                if (searchOpen) setWorkQuery("");
+                setSearchOpen(!searchOpen);
+              }}
+            >
+              <Search className="size-3.5" />
+            </button>
+          )}
           {density === "nav" ? (
             // The view's one entry for agents: the Agents app, beside the current work, with
             // New agent ready (it also manages agents).
@@ -139,11 +158,34 @@ function LiveAgentsTree({
             </button>
           )}
         </div>
+        {density === "nav" && searchOpen && !showRuns && (
+          <div className="flex shrink-0 items-center px-2 pb-1">
+            <input
+              type="search"
+              autoFocus
+              value={workQuery}
+              onChange={(e) => setWorkQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== "Escape") return;
+                e.preventDefault();
+                e.stopPropagation();
+                // Esc clears the search, and a second Esc closes it.
+                if (workQuery) setWorkQuery("");
+                else setSearchOpen(false);
+              }}
+              placeholder="Search the work"
+              aria-label="Search the work"
+              data-testid="nav-work-search"
+              className="h-6 min-w-0 flex-1 rounded-md border border-border bg-transparent px-2 text-xs outline-none placeholder:text-muted-foreground"
+            />
+          </div>
+        )}
         {showRuns ? (
           <RunsView teamKey={teamKey} runs={runs} byDay />
         ) : (
           <AgentsTreeView
             {...treeProps}
+            workQuery={density === "nav" ? workQuery : undefined}
             costOf={costOf}
             quickViewWhenTabless
             onShowInManagement={showInManagement}
