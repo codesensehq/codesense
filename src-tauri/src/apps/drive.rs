@@ -45,8 +45,9 @@ pub(crate) fn is_generic(action: &str) -> bool {
     GENERIC_ACTIONS.contains(&action)
 }
 
-/// What an agent drives: an app or HTML tile's frame, or a host-rendered tile (a docs, code or
-/// file viewer, a story page, Notes, a page like Settings) by its tile key, in the main window.
+/// What an agent drives: an app or HTML tile's frame, a host-rendered tile (a docs, code or file
+/// viewer, a story page, Notes, a page like Settings) by its tile key, in the main window, or a
+/// Browser tab.
 #[derive(Debug, Clone)]
 pub(crate) enum Target {
     Frame(FrameRecord),
@@ -55,6 +56,9 @@ pub(crate) enum Target {
         /// The file the tile shows, as the window reported it, for the scope check.
         file: Option<String>,
     },
+    /// A Browser tab (`browser:<id>`), driven by the engine over the browser's in-process
+    /// DevTools protocol (`super::browser_drive`), never by a script in the page.
+    Browser { key: String },
 }
 
 /// Whether `tile` is a tile key (`doc:…`, `inbox:…`, `page:…`, `app:…`), not a frame id.
