@@ -19,9 +19,12 @@
 #   five helper apps: "CodeSense Helper", and " (GPU)", " (Renderer)", " (Plugin)", " (Alerts)".
 # - The framework is linked from $CEF_PATH, so the one shared engine download is never copied. Pass
 #   --copy for a bundle that runs anywhere (about 340 MB more).
-# - Nothing is signed here: the debug app and helpers keep their ad-hoc linker signatures and no
-#   hardened runtime, so the engine loads without library validation. The release bundle (signed,
-#   notarised, the engine copied in by Tauri's bundler) comes later.
+# - Nothing is signed here unless LOCAL_SIGN_IDENTITY is set: the debug app and helpers keep their
+#   ad-hoc linker signatures and no hardened runtime, so the engine loads without library
+#   validation. With LOCAL_SIGN_IDENTITY (and --copy), the finished app is signed with that stable
+#   identity by scripts/macos-local-sign.sh, so macOS privacy grants survive rebuilds; see
+#   docs/macos-local-signing.md. The release bundle (signed, notarised, the engine copied in by
+#   Tauri's bundler) comes later.
 set -euo pipefail
 
 copy=0
@@ -29,7 +32,7 @@ app=""
 for arg in "$@"; do
   case "$arg" in
     --copy) copy=1 ;;
-    -h|--help) sed -n '3,25p' "$0"; exit 0 ;;
+    -h|--help) sed -n '3,27p' "$0"; exit 0 ;;
     *) app="$arg" ;;
   esac
 done
@@ -47,6 +50,11 @@ if [ -z "$app" ]; then
   app="${found[0]}"
 fi
 [ -d "$app/Contents/MacOS" ] || { echo "$app is not an app bundle" >&2; exit 1; }
+# A linked framework points outside the bundle, so a signature can't seal it: fail before building.
+if [ -n "${LOCAL_SIGN_IDENTITY:-}" ] && [ "$copy" -eq 0 ]; then
+  echo "LOCAL_SIGN_IDENTITY needs --copy: a linked engine framework can't be signed into the app" >&2
+  exit 1
+fi
 
 echo "building the browser engine's helper"
 (cd "$root" && cargo build -p codesense-browser-helper --features engine)
@@ -99,3 +107,7 @@ helper_app " (Alerts)" ".alerts"
 
 echo "the browser engine is in $app"
 du -sh "$frameworks" 2>/dev/null | sed 's/^/Frameworks: /'
+
+if [ -n "${LOCAL_SIGN_IDENTITY:-}" ]; then
+  "$root/scripts/macos-local-sign.sh" "$app"
+fi
