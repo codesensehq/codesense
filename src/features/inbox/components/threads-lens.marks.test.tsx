@@ -13,6 +13,7 @@ import type { ConversationMessage } from "../api";
 import { HUMAN, buildDirectory, roleSummaries } from "../model";
 import { InboxViewProvider, type InboxView } from "./inbox-view-context";
 import { ThreadsLens } from "./threads-lens";
+import { markAtCursor, resetAtCursorForTests } from "@/features/presence/lib/at-cursor";
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 const lead = vi.hoisted(() => ({ row: null as unknown }));
@@ -98,5 +99,20 @@ describe("the Threads lens's Queued and Delivered marks", () => {
       "title",
       "Queued for worker-1. Delivered when build-box reconnects.",
     );
+  });
+});
+
+describe("the Threads lens's at-the-cursor mark", () => {
+  it("marks a message sent or read at an agent's cursor, and no other", () => {
+    resetAtCursorForTests();
+    markAtCursor({ org: "acme", team: "backend" }, 2);
+    // Another team's message 1 is not this one.
+    markAtCursor({ org: "acme", team: "other" }, 1);
+    render(lens([msg(1), mine(2)], session("idle")));
+    const marks = [...document.querySelectorAll('[data-mark="at-cursor"]')];
+    expect(marks).toHaveLength(1);
+    expect(marks[0]).toHaveTextContent("at the cursor");
+    expect(marks[0]!.closest("[data-mid]")?.textContent).toContain("m2");
+    resetAtCursorForTests();
   });
 });

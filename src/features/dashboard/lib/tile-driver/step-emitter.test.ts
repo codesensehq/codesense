@@ -113,4 +113,31 @@ describe("a frame's step, as the host takes it", () => {
     expect(placeHostRect(button, tile)).toEqual({ x: 30, y: 30, w: 40, h: 18 });
     document.body.innerHTML = "";
   });
+
+  it("counts the frame's border and the scale it is drawn at (a zoomed tile)", () => {
+    document.body.innerHTML = `<div data-tile-frame="t"><iframe></iframe></div>`;
+    const tile = document.querySelector("[data-tile-frame]")!;
+    const frame = document.querySelector("iframe")!;
+    tile.getBoundingClientRect = () =>
+      ({ left: 200, top: 100, width: 400, height: 400 }) as DOMRect;
+    // Laid out 200 wide with a 2 px border, drawn at 1.25: 250 wide on screen.
+    frame.getBoundingClientRect = () =>
+      ({ left: 210, top: 140, width: 250, height: 250 }) as DOMRect;
+    Object.defineProperty(frame, "offsetWidth", { value: 200 });
+    Object.defineProperty(frame, "offsetHeight", { value: 200 });
+    Object.defineProperty(frame, "clientLeft", { value: 2 });
+    Object.defineProperty(frame, "clientTop", { value: 2 });
+    const placed = placeFrameStep({ step: "acting", rect: { x: 8, y: 16, w: 16, h: 16 } }, frame);
+    expect(placed.rect).toEqual({ x: 10 + 2.5 + 10, y: 40 + 2.5 + 20, w: 20, h: 20 });
+    document.body.innerHTML = "";
+  });
+
+  it("passes a follow (the same step measured again) only with its rect", () => {
+    expect(frameStep({ step: "acting", follow: true, rect: { x: 1, y: 2, w: 3, h: 4 } })).toEqual({
+      step: "acting",
+      follow: true,
+      rect: { x: 1, y: 2, w: 3, h: 4 },
+    });
+    expect(frameStep({ step: "acting", follow: true })).toEqual({ step: "acting" });
+  });
 });

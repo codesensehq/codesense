@@ -36,7 +36,12 @@ pub enum Mode {
 }
 
 /// The actions a collection can reserve for people in `humanOnly`.
-pub(crate) const HUMAN_ONLY_ACTIONS: [&str; 3] = ["delete", "write", "setFields"];
+/// The built-in collection of the Browser tile's bookmarks.
+pub(crate) const BOOKMARKS: &str = "bookmarks";
+/// The built-in collection of the Browser tile's history (`records::browser`).
+pub(crate) const HISTORY: &str = "history";
+
+pub(crate) const HUMAN_ONLY_ACTIONS: [&str; 4] = ["create", "delete", "write", "setFields"];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -184,8 +189,8 @@ pub(crate) fn load_collections_with_conflicts(
     let apps = crate::apps::app_collections(root, scope, caller);
     let mut declarers: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for c in &out {
-        let by = if c.name == "notes" && scope == Scope::Private {
-            "the built-in notes".to_string()
+        let by = if Collection::is_built_in(&c.name) && scope == Scope::Private {
+            format!("the built-in {}", c.name)
         } else {
             format!("content/schema/{}.yaml", c.name)
         };
@@ -223,7 +228,7 @@ fn load_declared(
     caller: &crate::context_repo::caller_scope::CallerScope,
 ) -> Result<Vec<Collection>, String> {
     let mut out = if scope == Scope::Private {
-        vec![Collection::notes()]
+        Collection::built_in_private()
     } else {
         vec![]
     };
@@ -356,6 +361,83 @@ impl Collection {
             },
             mode: Mode::Owned,
         }
+    }
+
+    /// The Browser tile's bookmarks, the person's own: the tile writes them as the person, and an
+    /// agent may read them but never add, edit or delete one.
+    pub fn bookmarks() -> Self {
+        Self::person_only(
+            BOOKMARKS,
+            &[
+                ("title", "text"),
+                ("url", "text"),
+                ("folder", "text"),
+                ("created", "number"),
+            ],
+            "created desc",
+        )
+    }
+
+    /// The Browser tile's history, one record per page (`records::browser::record_visit`): the
+    /// engine records visits as the host, the person deletes, and an agent may only read it.
+    pub fn history() -> Self {
+        Self::person_only(
+            HISTORY,
+            &[
+                ("url", "text"),
+                ("title", "text"),
+                ("visitedAt", "number"),
+                ("visitCount", "number"),
+                ("lastVisitedAt", "number"),
+                ("by", "text"),
+            ],
+            "lastVisitedAt desc",
+        )
+    }
+
+    /// A built-in Private collection only the person and the host write: every action an agent
+    /// could take is `humanOnly`. `url` is its one required field.
+    fn person_only(name: &str, fields: &[(&str, &str)], order: &str) -> Self {
+        let fields = fields
+            .iter()
+            .map(|(name, kind)| {
+                (
+                    (*name).into(),
+                    FieldDef {
+                        name: (*name).into(),
+                        r#type: Some((*kind).into()),
+                        allowed_values: vec![],
+                        required: *name == "url",
+                        official: false,
+                    },
+                )
+            })
+            .collect();
+        Self {
+            name: name.into(),
+            scope: Scope::Private,
+            folder: name.into(),
+            id: IdRule::Generated,
+            title: Some("title".into()),
+            fields,
+            order: vec![order.into()],
+            options: Options {
+                human_only: HUMAN_ONLY_ACTIONS.iter().map(|a| a.to_string()).collect(),
+                ..Options::default()
+            },
+            mode: Mode::Owned,
+        }
+    }
+
+    /// The person's built-in Private collections, declared by no file: Notes and the Browser
+    /// tile's own. A new one is one line here.
+    pub(crate) fn built_in_private() -> Vec<Self> {
+        vec![Self::notes(), Self::bookmarks(), Self::history()]
+    }
+
+    /// Whether `name` is one of the person's built-in collections.
+    pub(crate) fn is_built_in(name: &str) -> bool {
+        Iterator::any(&mut Self::built_in_private().iter(), |c| c.name == name)
     }
 
     pub(crate) fn validate_fields(&self, fields: &[(String, Value)]) -> Result<(), String> {

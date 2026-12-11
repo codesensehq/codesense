@@ -4544,6 +4544,9 @@ export const appCall = (verb: string, args: unknown, why?: string, frameId?: str
 export const appCancel = (verb: string, frameId?: string) =>
   invoke<unknown>("app_cancel", { verb, ...(frameId !== undefined ? { frameId } : {}) });
 
+/** The person takes a Browser tab back from the agent driving it: its op in flight stops. */
+export const browserTakeOver = (tile: string) => invoke<void>("browser_take_over", { tile });
+
 /** `app.read` for an app tile: the tool's result, or an MCP call error value. */
 export const appRead = (tool: string, args: unknown, frameId?: string) =>
   invoke<unknown>("app_read", { tool, args, ...(frameId !== undefined ? { frameId } : {}) });
@@ -10400,6 +10403,29 @@ export const bridgeResolveOpenTarget = (
     frameId,
   });
 
+/** A file a page's open found missing on this Mac, as the team's remote has it: read from
+ *  origin's default branch after a fetch (the clone itself is never changed). */
+export interface BridgeUpstreamFile extends BridgeOpenTarget {
+  /** The remote branch it was read from, e.g. `origin/main`. */
+  branch: string;
+  text: string;
+}
+
+/** `bridgeResolveOpenTarget` for a path it found missing: fetch the team's remote and read the
+ *  file from there (rejects `refused:` / `not-found:`, the latter when it is missing there too). */
+export const bridgeOpenTargetUpstream = (
+  page: string,
+  path: string,
+  team?: string,
+  frameId?: string,
+) =>
+  invoke<BridgeUpstreamFile>("bridge_open_target_upstream", {
+    page,
+    path,
+    team: team ?? null,
+    frameId,
+  });
+
 /** A frontmatter value `updateFrontmatter` can write; `null` removes the key. */
 export type FrontmatterValue = string | number | boolean | null | Array<string | number | boolean>;
 
@@ -11111,6 +11137,14 @@ export const recordsPrepareView = (frameId: string, collection: string) =>
  *  `liveHub.watch("records", viewKey)` (the native Notes list). */
 export const recordsPrepareNativeView = (orgSlug: string, collection: string) =>
   invoke<string>("records_prepare_native_view", { orgSlug, collection });
+/** The person's own records call on a collection a native tile keeps (the Browser tile's
+ *  `bookmarks` and `history`), in `orgSlug`'s Private content: the records engine's operations
+ *  and args, with `args.collection` naming the collection. */
+export const recordsNativeCall = (
+  orgSlug: string,
+  operation: string,
+  args: Record<string, unknown> & { collection: string },
+) => invoke<unknown>("records_native_call", { orgSlug, operation, args });
 
 export interface BudgetUsd {
   perDay?: number | null;

@@ -3894,6 +3894,25 @@ impl CodesenseHandler {
                     Some(crate::apps::drive::Target::Frame(frame)) => Some(frame.clone()),
                     _ => None,
                 };
+                if let Some(browser @ crate::apps::drive::Target::Browser { key }) = &target {
+                    // A Browser tab: its page as elements, with its URL and title, read by the
+                    // engine over the browser's DevTools protocol.
+                    if let Err(message) = self.may_drive(browser).await {
+                        return Err(ErrorData::invalid_params(message, None));
+                    }
+                    let mut op = serde_json::Map::new();
+                    op.insert("kind".into(), serde_json::json!("snapshot"));
+                    let result = match self
+                        .browser_op(key, op, std::time::Duration::from_secs(10))
+                        .await
+                    {
+                        Ok(read) => read,
+                        Err(message) => serde_json::json!({
+                            "tile": key, "browser": true, "elementsError": message,
+                        }),
+                    };
+                    return envelope_json(&super::tool_envelope::ToolEnvelope::Ok(result));
+                }
                 if let Some(host @ crate::apps::drive::Target::Host { key, file }) = &target {
                     // A host-rendered tile: what it shows, as elements.
                     if let Err(message) = self.may_drive(host).await {
@@ -4038,8 +4057,17 @@ impl CodesenseHandler {
                 ),
                 Err(message) => return refuse(message),
             };
-        if crate::apps::drive::is_generic(&params.action) {
+        let browser = matches!(target, crate::apps::drive::Target::Browser { .. });
+        if crate::apps::drive::is_generic(&params.action) || (browser && params.action == "navigate")
+        {
             return self.tile_act_generic(params, target).await;
+        }
+        if browser {
+            return refuse(format!(
+                "{} is a Browser tab: it takes the generic actions (click, type, press, scroll, \
+                 hover, show) and navigate {{url}}",
+                params.tile
+            ));
         }
         let crate::apps::drive::Target::Frame(frame) = target else {
             return refuse(format!(
@@ -9639,6 +9667,11 @@ impl CodesenseHandler {
         if let Some(frame) = by_id(tile) {
             return Ok(Some(Target::Frame(frame)));
         }
+        if crate::apps::browser_drive::is_browser_tile(tile) {
+            return Ok(Some(Target::Browser {
+                key: tile.to_owned(),
+            }));
+        }
         if !crate::apps::drive::is_tile_key(tile) {
             return Ok(None);
         }
@@ -9764,7 +9797,52 @@ impl CodesenseHandler {
                 .await
             }
             crate::apps::drive::Target::Host { key, .. } => self.host_op(key, op, timeout).await,
+            crate::apps::drive::Target::Browser { key } => self.browser_op(key, op, timeout).await,
         }
+    }
+
+    /// One op on the Browser tab `key`, over its in-process DevTools protocol: each target's box
+    /// goes out as a step of the op's action event, so the agent's pointer glides there first.
+    async fn browser_op(
+        &self,
+        key: &str,
+        op: serde_json::Map<String, serde_json::Value>,
+        timeout: std::time::Duration,
+    ) -> Result<serde_json::Value, String> {
+        let cdp = crate::apps::browser_drive::engine_cdp(&self.app_handle, key)
+            .ok_or("this Browser tab is not open, or this build has no browser engine")?;
+        let drives = self
+            .app_handle
+            .try_state::<Arc<crate::apps::browser_drive::BrowserDrives>>()
+            .map(|s| s.inner().clone())
+            .ok_or("the browser driver is not running")?;
+        crate::apps::browser_drive::listen_for_person(&self.app_handle, &drives, key);
+        let step = op.get("event").cloned();
+        let app = self.app_handle.clone();
+        let on_step = move |rect: crate::apps::browser_drive::Rect| {
+            if let Some(mut event) = step.clone() {
+                event["rect"] = rect.json();
+                crate::apps::actions::emit_action_event(&app, event);
+            }
+        };
+        let run = async {
+            if op.get("kind").and_then(serde_json::Value::as_str) == Some("snapshot") {
+                crate::apps::browser_drive::read(&*cdp, &drives, key).await
+            } else {
+                crate::apps::browser_drive::act(
+                    &*cdp,
+                    &drives,
+                    key,
+                    &op,
+                    crate::apps::browser_drive::TYPE_PACE,
+                    &on_step,
+                )
+                .await
+            }
+        };
+        tokio::time::timeout(timeout, run)
+            .await
+            .map_err(|_| "the Browser tab did not answer in time".to_string())?
     }
 
     /// Whether this caller may read or drive `target`: a frame when its scope may read the
@@ -9801,6 +9879,9 @@ impl CodesenseHandler {
                 }
             }
             crate::apps::drive::Target::Host { file: None, .. } => Ok(()),
+            // A Browser tab is the person's own browsing: the Interactive gate and the present
+            // gate decide, as for a page like Settings.
+            crate::apps::drive::Target::Browser { .. } => Ok(()),
         }
     }
 
@@ -9818,10 +9899,13 @@ impl CodesenseHandler {
         if let Err(message) = self.may_drive(&target).await {
             return refuse(message);
         }
-        let mut op = match crate::apps::drive::generic_op(
-            &params.action,
-            params.args.as_ref().unwrap_or(&serde_json::Value::Null),
-        ) {
+        let args = params.args.as_ref().unwrap_or(&serde_json::Value::Null);
+        let op = if matches!(target, Target::Browser { .. }) && params.action == "navigate" {
+            crate::apps::browser_drive::navigate_op(args)
+        } else {
+            crate::apps::drive::generic_op(&params.action, args)
+        };
+        let mut op = match op {
             Ok(op) => op,
             Err(message) => return refuse(message),
         };
@@ -9865,6 +9949,7 @@ impl CodesenseHandler {
                 None,
                 Option::clone(file).unwrap_or_else(|| key.clone()),
             ),
+            Target::Browser { key } => (key.clone(), Some("browser".to_string()), key.clone()),
         };
         let event = |phase: &str,
                      target: Option<&serde_json::Value>,
@@ -9908,7 +9993,7 @@ impl CodesenseHandler {
         // tile's changes go through the host's own gates).
         let frame_id = match &target {
             Target::Frame(frame) => Some(frame.frame_id.clone()),
-            Target::Host { .. } => None,
+            Target::Host { .. } | Target::Browser { .. } => None,
         };
         if let Some(frame_id) = &frame_id {
             crate::apps::drive::Driving::begin(&driving, frame_id, driver.clone());

@@ -42,6 +42,7 @@ import { requestSnapshot, useCanSnapshot } from "@/shared/lib/snapshot-request";
 
 // Whether a live viewer of `path` offers Snapshot to its file tab's ⋯ menu.
 const snapshotOffered = (path: string) => renderHook(() => useCanSnapshot(path)).result.current;
+import { useRemoteFileView } from "@/features/viewer/lib/remote-file-view";
 import { HtmlViewer, NETWORK_PROBLEM_GRACE_MS } from "./html-viewer";
 import { restorePlatform, setPlatform } from "@/test/platform";
 
@@ -49,6 +50,8 @@ import { restorePlatform, setPlatform } from "@/test/platform";
 // so they're initialized before the (hoisted) factories run.
 const {
   mockGetHttpApiPort,
+  mockBridgeResolveOpenTarget,
+  mockBridgeOpenTargetUpstream,
   mockGetDependencyStatus,
   mockWriteContentFile,
   mockToastSuccess,
@@ -64,6 +67,8 @@ const {
   mockLoggerWarn,
 } = vi.hoisted(() => ({
   mockGetHttpApiPort: vi.fn(),
+  mockBridgeResolveOpenTarget: vi.fn(),
+  mockBridgeOpenTargetUpstream: vi.fn(),
   mockGetDependencyStatus: vi.fn(),
   // SW-SD-1: the snapshot archive sink (already-exposed context writer).
   mockWriteContentFile: vi.fn(),
@@ -159,6 +164,9 @@ let shortcutOverrides: Record<string, string> = {};
 vi.mock("@/tauri/commands", async () => ({
   ...(await import("../../../../tests/support/fixtures/frame")).frameCommands(),
   bridgeDocContext: async () => null,
+  // A link's file is on this Mac unless a test says otherwise.
+  bridgeResolveOpenTarget: (...args: unknown[]) => mockBridgeResolveOpenTarget(...args),
+  bridgeOpenTargetUpstream: (...args: unknown[]) => mockBridgeOpenTargetUpstream(...args),
   admitRenderedDocument: vi.fn().mockResolvedValue(undefined),
   getHttpApiPort: () => mockGetHttpApiPort(),
   // SW-LD-1: html-bridge maps `getDependencyStatus` — a real allowlist entry.
@@ -187,6 +195,8 @@ vi.mock("sonner", () => ({
   toast: {
     success: (...args: unknown[]) => mockToastSuccess(...args),
     error: (...args: unknown[]) => mockToastError(...args),
+    loading: () => "note",
+    dismiss: () => {},
   },
 }));
 
@@ -245,6 +255,8 @@ beforeEach(() => {
   mockWriteContentFile.mockResolvedValue(undefined);
   mockReadFile.mockResolvedValue("<html><head></head><body></body></html>");
   mockApplyMetadataEdit.mockResolvedValue(undefined);
+  mockBridgeResolveOpenTarget.mockResolvedValue({ path: "", org: "o", team: "t", contentRoot: "" });
+  mockBridgeOpenTargetUpstream.mockRejectedValue(new Error("not-found: nowhere"));
   localStorage.clear();
 });
 
@@ -485,6 +497,49 @@ describe("HtmlViewer postMessage listener", () => {
     return onNavigate;
   }
 
+  it("a link to a file on the team's remote but not on this Mac yet shows it from there", async () => {
+    const onNavigate = await renderWithNav();
+    mockBridgeResolveOpenTarget.mockRejectedValue(
+      new Error("not-found: /repo/_bmad-output/new.md"),
+    );
+    const remote = {
+      path: "/repo/_bmad-output/new.md",
+      org: "o",
+      team: "t",
+      contentRoot: "/repo",
+      branch: "origin/main",
+      text: "# new",
+    };
+    mockBridgeOpenTargetUpstream.mockResolvedValue(remote);
+    dispatchIframeMessage({
+      type: "codesense:navigate",
+      href: "../new.md",
+      metaKey: false,
+      ctrlKey: false,
+    });
+    await waitFor(() => expect(useRemoteFileView.getState().file).toEqual(remote));
+    expect(mockBridgeOpenTargetUpstream).toHaveBeenCalledWith(
+      filePath,
+      "/repo/_bmad-output/new.md",
+    );
+    expect(onNavigate).not.toHaveBeenCalled();
+    useRemoteFileView.setState({ file: null });
+  });
+
+  it("a link the remote lacks too opens as before, so the viewer says it is gone", async () => {
+    const onNavigate = await renderWithNav();
+    mockBridgeResolveOpenTarget.mockRejectedValue(
+      new Error("not-found: /repo/_bmad-output/gone.md"),
+    );
+    dispatchIframeMessage({
+      type: "codesense:navigate",
+      href: "../gone.md",
+      metaKey: false,
+      ctrlKey: false,
+    });
+    await waitFor(() => expect(onNavigate).toHaveBeenCalledWith("/repo/_bmad-output/gone.md", {}));
+  });
+
   it("codesense:navigate calls onNavigate with resolved path", async () => {
     const onNavigate = await renderWithNav();
     dispatchIframeMessage({
@@ -493,7 +548,9 @@ describe("HtmlViewer postMessage listener", () => {
       metaKey: false,
       ctrlKey: false,
     });
-    expect(onNavigate).toHaveBeenCalledWith("/repo/_bmad-output/readme.md", {});
+    await waitFor(() =>
+      expect(onNavigate).toHaveBeenCalledWith("/repo/_bmad-output/readme.md", {}),
+    );
   });
 
   it("with no host opener, a link opens through the tiles of the doc's team", async () => {
@@ -507,9 +564,11 @@ describe("HtmlViewer postMessage listener", () => {
       metaKey: true,
       ctrlKey: false,
     });
-    expect(tileLinks.open).toHaveBeenCalledWith("acme:core", "/repo/_bmad-output/readme.md", {
-      openInNewTab: true,
-    });
+    await waitFor(() =>
+      expect(tileLinks.open).toHaveBeenCalledWith("acme:core", "/repo/_bmad-output/readme.md", {
+        openInNewTab: true,
+      }),
+    );
   });
 
   it("a host's opener takes a link, not the tiles", async () => {
@@ -521,7 +580,9 @@ describe("HtmlViewer postMessage listener", () => {
       metaKey: false,
       ctrlKey: false,
     });
-    expect(onNavigate).toHaveBeenCalledWith("/repo/_bmad-output/readme.md", {});
+    await waitFor(() =>
+      expect(onNavigate).toHaveBeenCalledWith("/repo/_bmad-output/readme.md", {}),
+    );
     expect(tileLinks.open).not.toHaveBeenCalled();
   });
 
@@ -549,7 +610,9 @@ describe("HtmlViewer postMessage listener", () => {
       metaKey: false,
       ctrlKey: false,
     });
-    expect(onNavigate).toHaveBeenCalledWith("/org/backend/content/stories/x.md", {});
+    await waitFor(() =>
+      expect(onNavigate).toHaveBeenCalledWith("/org/backend/content/stories/x.md", {}),
+    );
   });
 
   it("Escape in a tile's pane returns focus to the tile's shown tab", async () => {
@@ -585,7 +648,7 @@ describe("HtmlViewer postMessage listener", () => {
       metaKey: false,
       ctrlKey: false,
     });
-    expect(onNavigate).toHaveBeenCalledWith("/repo/overview.md", {});
+    await waitFor(() => expect(onNavigate).toHaveBeenCalledWith("/repo/overview.md", {}));
   });
 
   it("forwards fragment as options.hash", async () => {
@@ -596,9 +659,11 @@ describe("HtmlViewer postMessage listener", () => {
       metaKey: false,
       ctrlKey: false,
     });
-    expect(onNavigate).toHaveBeenCalledWith("/repo/_bmad-output/docs/guide.md", {
-      hash: "#setup",
-    });
+    await waitFor(() =>
+      expect(onNavigate).toHaveBeenCalledWith("/repo/_bmad-output/docs/guide.md", {
+        hash: "#setup",
+      }),
+    );
   });
 
   it("metaKey=true sets openInNewTab", async () => {
@@ -609,9 +674,11 @@ describe("HtmlViewer postMessage listener", () => {
       metaKey: true,
       ctrlKey: false,
     });
-    expect(onNavigate).toHaveBeenCalledWith(
-      "/repo/_bmad-output/docs/other.html",
-      expect.objectContaining({ openInNewTab: true }),
+    await waitFor(() =>
+      expect(onNavigate).toHaveBeenCalledWith(
+        "/repo/_bmad-output/docs/other.html",
+        expect.objectContaining({ openInNewTab: true }),
+      ),
     );
   });
 
@@ -623,9 +690,11 @@ describe("HtmlViewer postMessage listener", () => {
       metaKey: false,
       ctrlKey: true,
     });
-    expect(onNavigate).toHaveBeenCalledWith(
-      "/repo/_bmad-output/docs/other.html",
-      expect.objectContaining({ openInNewTab: true }),
+    await waitFor(() =>
+      expect(onNavigate).toHaveBeenCalledWith(
+        "/repo/_bmad-output/docs/other.html",
+        expect.objectContaining({ openInNewTab: true }),
+      ),
     );
   });
 

@@ -38,6 +38,9 @@ use tokio::sync::oneshot;
 pub const ENGINE_MISSING: &str = "The browser engine isn't in this build.";
 /// The event the address row reads.
 pub const STATE_EVENT: &str = "browser:state";
+/// A command-key shortcut pressed in a page (`{key, action}`, action `history` or `address`).
+#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+pub const SHORTCUT_EVENT: &str = "browser:shortcut";
 /// How long a DevTools call may take.
 const CDP_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a closed browser waits before it is destroyed: a tab dragged to another window closes
@@ -247,6 +250,12 @@ fn set_tab(key: &str, change: impl FnOnce(&mut TabState)) {
     if let Some(tab) = shared().tabs.lock().unwrap().get_mut(key) {
         change(tab);
     }
+}
+
+/// The title the engine last gave the tab's page, empty when none.
+#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+fn page_title(key: &str) -> String {
+    shared().tabs.lock().unwrap().get(key).map(|t| t.state.title.clone()).unwrap_or_default()
 }
 
 /// A Browser tab's key: `browser:` and a local id.

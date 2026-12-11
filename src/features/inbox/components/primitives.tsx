@@ -21,11 +21,17 @@ import { InboxMessageContent } from "@/features/weft/components/inbox-message-co
 import type { InboxLens } from "@/features/viewer/stores/agent-inbox-rail-store";
 import { openTargetInTiles } from "@/features/viewer/lib/open-target-in-tiles";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
+import { isNotFound, openFromRemote } from "@/features/viewer/lib/remote-file-view";
 import { join } from "@/shared/lib/path";
 import { resolveOpenPath } from "@/shared/lib/resolve-open-path";
 import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
 import { useOrgStore } from "@/shared/stores/org-store";
-import { bridgeResolveOpenTarget, loadInboxMedia, readInboxMedia } from "@/tauri/commands";
+import {
+  bridgeOpenTargetUpstream,
+  bridgeResolveOpenTarget,
+  loadInboxMedia,
+  readInboxMedia,
+} from "@/tauri/commands";
 
 import type { ConversationMessage } from "../api";
 import {
@@ -419,6 +425,11 @@ export function OpenFileChip({ m }: { m: ConversationMessage }) {
         // With tiles on, the file opens in the tiles on screen, another team's too.
         if (openTargetInTiles(target, hash ? { hash } : {})) return;
         openFileInTeam(target, hash ? { hash } : {});
+      })
+      .catch(async (e: unknown) => {
+        // On the team's remote but not on this Mac yet: shown from there, read-only (D74).
+        if (!isNotFound(e)) throw e;
+        await openFromRemote(file, (path) => bridgeOpenTargetUpstream(page, path, team));
       })
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   };

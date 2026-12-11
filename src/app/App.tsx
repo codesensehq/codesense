@@ -29,6 +29,7 @@ import { useAgentMessageListener } from "@/shared/hooks/use-agent-message-listen
 import { useRenderedDocumentBridge } from "@/shared/hooks/use-rendered-document-bridge";
 import { useAppActionBridge } from "@/shared/hooks/use-app-action-bridge";
 import { AgentCursors } from "@/features/presence/components/agent-cursors";
+import { RemoteFileView } from "@/features/viewer/components/remote-file-view";
 import { usePresenceStream } from "@/features/presence/hooks/use-presence-stream";
 import { usePresentSetMirror } from "@/features/presence/hooks/use-present-set-mirror";
 import { useMainWindowRegistry } from "@/shared/windows/use-main-window-registry";
@@ -947,6 +948,7 @@ function App() {
       <WorkspaceWhereDialog />
       {/* Agents at work in the tiles (main only: their stream is main's). */}
       <AgentCursors />
+      <RemoteFileView />
     </>
   );
 }

@@ -14549,12 +14549,21 @@
       "name": "why_line"
     },
     {
-      "description": "Join or start a work group for the work you are on, so the person's roster groups you with the agents doing the same work. The agents you launch are in your group unless they set their own. Call it when you start a piece of work, and again when you move to another; an empty `name` leaves your group. The group is your role's (the role you claimed, else your tab), so a later session in the same role keeps it. Inputs: `sessionId` ($CODESENSE_TAB_SESSION_ID), `name` (at most 60 characters). Returns `{workGroup}`, null when you left it.\nDocs: arc-e-agents/mcp-only-agents.html",
+      "description": "Join or start a work group for the work you are on, so the person's roster groups you with the agents doing the same work. The agents you launch are in your group unless they set their own. Without one, an agent launched for a story is grouped under the story's title. Call it when you start a piece of work, and again when you move to another; an empty `name` leaves your group. When the work is done, call it with `closed: true` (and no `name`, to keep the group's name): the person's list drops the group, and its agents' tabs and chats stay as they are. Naming a group again opens it. The group is your role's (the role you claimed, else your tab), so a later session in the same role keeps it. Inputs: `sessionId` ($CODESENSE_TAB_SESSION_ID), `name` (at most 60 characters), optional `closed`. Returns `{workGroup, closed}`; `workGroup` is null when you left it.\nDocs: arc-e-agents/mcp-only-agents.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
+          "closed": {
+            "default": null,
+            "description": "True closes your group: its work is done, and the person's roster drops it. Naming a\ngroup again opens it.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "name": {
-            "description": "The group's name, at most 60 characters; an empty name leaves your group.",
+            "default": "",
+            "description": "The group's name, at most 60 characters; an empty name leaves your group. With `closed`,\nleave it empty to keep your group's name.",
             "type": "string"
           },
           "sessionId": {
@@ -14563,8 +14572,7 @@
           }
         },
         "required": [
-          "sessionId",
-          "name"
+          "sessionId"
         ],
         "type": "object"
       },

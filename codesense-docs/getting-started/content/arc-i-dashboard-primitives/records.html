@@ -46,7 +46,7 @@ order: [title]</code></pre>
           names for private and team collections to avoid ambiguous resolution.
         </p>
       </section>
-      <section id="human-only" data-search="humanOnly append-only records agent refused write setFields delete">
+      <section id="human-only" data-search="humanOnly append-only records agent refused create write setFields delete">
         <h2>Keep records append-only for agents</h2>
         <p>
           A collection reserves actions for the person with a top-level <code>humanOnly</code> key
@@ -57,12 +57,13 @@ order: [title]</code></pre>
         </p>
         <pre><code>humanOnly: [write, setFields, delete]</code></pre>
         <ul>
+          <li><code>create</code>: agents cannot add a record: <code>records_create</code> is refused (the built-in <code>bookmarks</code> collection lists this, with every other action, so agents only read it).</li>
           <li><code>delete</code>: agents cannot delete a record (the built-in <code>notes</code> collection lists this).</li>
           <li><code>write</code>: agents cannot edit a record: <code>records_write</code>, <code>records_set_fields</code> and <code>records_restore</code> are all refused.</li>
           <li><code>setFields</code>: agents cannot change frontmatter fields: <code>records_set_fields</code>, a <code>records_write</code> that sends <code>fields</code> (with an append, a replacement or the same body) and a full <code>records_restore</code> are refused. A body-only <code>records_write</code> stays allowed unless <code>write</code> is listed.</li>
         </ul>
         <p>
-          <code>records_create</code> is never refused. &ldquo;Append-only&rdquo; means
+          <code>records_create</code> is refused only when <code>create</code> is listed. &ldquo;Append-only&rdquo; means
           <code>humanOnly: [write, setFields, delete]</code>: agents add records, people correct
           them.
         </p>
