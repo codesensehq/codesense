@@ -864,20 +864,22 @@ async fn an_op_out_of_time_stops_between_keys_never_holding_one_down() {
         let drives = BrowserDrives::default();
         read(&fake, &drives, TILE).await.unwrap();
         let deadline = tokio::time::Instant::now() + Duration::from_millis(cut);
-        let op = act(
+        let typing = op(
+            "type",
+            json!({"ref": "e2", "text": "hello world", "pace": "instant"}),
+        );
+        let no_step = |_: Rect| {};
+        let run = act(
             &fake,
             &drives,
             TILE,
-            &op(
-                "type",
-                json!({"ref": "e2", "text": "hello world", "pace": "instant"}),
-            ),
+            &typing,
             Duration::ZERO,
             Duration::ZERO,
-            &|_| {},
+            &no_step,
         );
         assert!(
-            until(&drives, TILE, deadline, op).await.is_none(),
+            until(&drives, TILE, deadline, run).await.is_none(),
             "cut at {cut} ms"
         );
         let calls = fake.0.calls.lock().unwrap();
