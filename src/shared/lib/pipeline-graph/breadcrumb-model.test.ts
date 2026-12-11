@@ -103,14 +103,14 @@ describe("collapsePipelineBreadcrumbs @P1", () => {
       isCurrent: i === n - 1,
     }));
 
-  it("keeps all crumbs when the trail is three or fewer", () => {
-    const crumbs = mk(3);
+  it("keeps all crumbs when the trail is four or fewer", () => {
+    const crumbs = mk(4);
     const { displayCrumbs, hiddenAncestors } = collapsePipelineBreadcrumbs(crumbs, "/root");
     expect(displayCrumbs).toEqual(crumbs);
     expect(hiddenAncestors).toEqual([]);
   });
 
-  it("collapses the middle to an ellipsis when deeper than three", () => {
+  it("collapses the middle to an ellipsis when deeper than four", () => {
     const crumbs = mk(5); // root + 4
     const { displayCrumbs, hiddenAncestors } = collapsePipelineBreadcrumbs(crumbs, "/root");
     expect(displayCrumbs).toEqual([crumbs[0], "ellipsis", crumbs[3], crumbs[4]]);
