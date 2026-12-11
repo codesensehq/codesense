@@ -28,7 +28,7 @@
 //! An agent's opens are remembered per file in memory ([`placed_by`]), so a read can say which
 //! tiles an agent placed; the group file itself doesn't hold it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use serde::{Deserialize, Serialize};
@@ -345,14 +345,41 @@ pub fn note_placed_by(org: &str, id: &str, tile: &str, agent: &str) {
         .insert(tile.to_owned(), agent.to_owned());
 }
 
-/// The agents that placed tiles in the file `id` of `org`, by tile key.
-pub fn placed_by(org: &str, id: &str) -> BTreeMap<String, String> {
-    placed_by_book()
+/// The agents that placed the tiles the file `id` of `org` still holds, by tile key. A tile it no
+/// longer holds was closed since: it is forgotten, so the book keeps only what files show.
+pub fn placed_by(org: &str, id: &str, file: &GroupFile) -> BTreeMap<String, String> {
+    let mut held = BTreeSet::new();
+    if let Some(root) = &file.root {
+        tile_keys(root, &mut held);
+    }
+    let mut book = placed_by_book()
         .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(&format!("{org}:{id}"))
-        .cloned()
-        .unwrap_or_default()
+        .unwrap_or_else(PoisonError::into_inner);
+    let key = format!("{org}:{id}");
+    let Some(placed) = book.get_mut(&key) else {
+        return BTreeMap::new();
+    };
+    placed.retain(|tile, _| held.contains(tile.as_str()));
+    let placed = placed.clone();
+    if placed.is_empty() {
+        book.remove(&key);
+    }
+    placed
+}
+
+/// Every tile key `node` holds: its leaves and their tabs.
+fn tile_keys<'a>(node: &'a SavedNode, into: &mut BTreeSet<&'a str>) {
+    match node {
+        SavedNode::Leaf { id, tabs, .. } => {
+            into.insert(id.as_str());
+            into.extend(tabs.iter().map(String::as_str));
+        }
+        SavedNode::Split { children, .. } => {
+            for child in children {
+                tile_keys(child, into);
+            }
+        }
+    }
 }
 
 fn cells(node: &SavedNode, placed: &BTreeMap<String, String>, out: &mut Vec<Value>) {
@@ -384,7 +411,7 @@ fn cells(node: &SavedNode, placed: &BTreeMap<String, String>, out: &mut Vec<Valu
 /// order, each with its tiles, the front one, and which agent placed each tile (`null` for one no
 /// agent opened in this session of the app).
 pub fn arrangement(org: &str, id: &str, file: &GroupFile) -> Value {
-    let placed = placed_by(org, id);
+    let placed = placed_by(org, id, file);
     let mut out = Vec::new();
     if let Some(root) = &file.root {
         cells(root, &placed, &mut out);

@@ -341,6 +341,31 @@ fn a_racing_window_commit_and_an_open_both_land() {
 }
 
 #[test]
+fn a_tile_closed_since_an_agent_placed_it_is_forgotten_when_its_file_is_read() {
+    let home = tempdir().unwrap();
+    let store = store(home.path());
+    put(&store, "closed-since", leaf("notes:kept"));
+    note_placed_by(ORG, "closed-since", "notes:kept", "dev");
+    note_placed_by(ORG, "closed-since", "notes:closed", "dev");
+    let file = store.load("closed-since").unwrap().file;
+    assert_eq!(
+        placed_by(ORG, "closed-since", &file),
+        BTreeMap::from([("notes:kept".to_string(), "dev".to_string())])
+    );
+    let book = placed_by_book().lock().unwrap();
+    assert!(!book[&format!("{ORG}:closed-since")].contains_key("notes:closed"));
+    drop(book);
+    // A file that holds none of its agents' tiles any more leaves the book.
+    put(&store, "closed-since", leaf("notes:other"));
+    let file = store.load("closed-since").unwrap().file;
+    assert!(placed_by(ORG, "closed-since", &file).is_empty());
+    assert!(!placed_by_book()
+        .lock()
+        .unwrap()
+        .contains_key(&format!("{ORG}:closed-since")));
+}
+
+#[test]
 fn the_arrangement_lists_cells_in_reading_order_with_placed_by() {
     let home = tempdir().unwrap();
     let store = store(home.path());
