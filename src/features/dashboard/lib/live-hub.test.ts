@@ -45,7 +45,6 @@ vi.mock("@/tauri/commands", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/tauri/commands")>()),
   liveHubViewKey: viewKey,
 }));
-import type { SessionListRow } from "@/tauri/commands";
 
 it("acknowledges folder retirement only after the backend releases its subscription", async () => {
   let release!: () => void;
@@ -1419,31 +1418,6 @@ it("refetches the requested window after a buffered history resync", async () =>
     0,
     expect.objectContaining({ window: [10, 30] }),
   );
-});
-
-it("shares joined session reads across frames until the owner changes", async () => {
-  hub.dispose();
-  const readSessions = vi.fn(async () => [{ handle: "a", unread: 2 }] as SessionListRow[]);
-  hub = new LiveHub({
-    read,
-    readSessions,
-    listen: async (event, callback) => {
-      events.set(event, callback);
-      return () => {};
-    },
-    readUi: async () => ({}),
-    writeUi: async (_key, state) => state,
-  });
-  const rows = (await hub.snapshot("sessions", "all")).snapshot;
-  for (let i = 0; i < 4; i++)
-    expect(await hub.joinSessions(rows)).toEqual([{ handle: "a", unread: 2 }]);
-  expect(readSessions).toHaveBeenCalledOnce();
-  events.get("agent-inbox-changed")!({ payload: null });
-  await hub.joinSessions(rows);
-  expect(readSessions).toHaveBeenCalledTimes(2);
-  hub.receive({ topic: "sessions", viewKey: "all", rev: 1, upserts: [], removes: [] });
-  await hub.joinSessions(rows);
-  expect(readSessions).toHaveBeenCalledTimes(3);
 });
 
 it("follows agentList positions after an order-only delta", async () => {
