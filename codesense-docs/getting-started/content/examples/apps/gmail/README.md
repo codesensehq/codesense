@@ -39,9 +39,20 @@ with `tile_settings`, can change them:
 2. List the four read tools in that entry's own `read_tools`, because `workspace-mcp` marks no
    tool read-only: `search_gmail_messages`, `get_gmail_messages_content_batch`,
    `get_gmail_thread_content` and `list_gmail_labels`.
-3. Copy this folder to `apps/gmail/` in your **Private** content (or ask an agent to), then open
+3. Optional, so the tile can offer **Sign in again** when your Google login expires: give that
+   entry a `sign_in` naming workspace-mcp's own sign-in tool:
+
+   ```yaml
+   sign_in:
+     tool: start_google_auth
+     args: { service_name: Gmail }
+     when: [start_google_auth, "ACTION REQUIRED: Google Authentication"]
+   ```
+
+   The button opens Google's sign-in in your browser; the tile loads your mail once you finish.
+4. Copy this folder to `apps/gmail/` in your **Private** content (or ask an agent to), then open
    `apps/gmail/tiles/inbox.html` as a tile.
-4. Optional: set `userEmail` in the tile's settings when the tile says the server asks for your
+5. Optional: set `userEmail` in the tile's settings when the tile says the server asks for your
    address (a multi-user `workspace-mcp` setup). Without it, the tile takes the address
    most of your inbox mail is sent to.
 

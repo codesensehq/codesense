@@ -4557,6 +4557,10 @@ export const appSettings = (frameId?: string) =>
 export const appSetSettings = (patch: unknown, frameId?: string) =>
   invoke<unknown>("app_set_settings", { patch, ...(frameId !== undefined ? { frameId } : {}) });
 
+/** `app.signIn()` for an app tile: sign the person in again to the app's own server. */
+export const appSignIn = (frameId?: string) =>
+  invoke<unknown>("app_sign_in", { ...(frameId !== undefined ? { frameId } : {}) });
+
 /** `mcp.tools("codesense")`: the tools a page may call in-process, with their descriptions. */
 export const mcpInProcessTools = (frameId?: string) =>
   invoke<unknown>("mcp_in_process_tools", { ...(frameId !== undefined ? { frameId } : {}) });

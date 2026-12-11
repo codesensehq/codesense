@@ -81,6 +81,16 @@ export const VERB_REGISTRY = [
     "presentationOnlyReason": null
   },
   {
+    "name": "app.signIn",
+    "class": "read",
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "action": false,
+    "mcpTwin": null,
+    "presentationOnlyReason": "signs the person in to the tile's own server; an agent uses mcp_login"
+  },
+  {
     "name": "app.view",
     "class": "read",
     "grant": "apps:tile",

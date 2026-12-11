@@ -416,6 +416,14 @@ declare namespace CodesenseSdk {
       setSettings(patch: Record<string, unknown>): ReturnType<VerbMethods["app.setSettings"]>;
       /** Runs with the full effective settings each time they change. Returns the unregister. */
       onSettings(callback: (settings: Record<string, unknown>) => void): () => void;
+      /**
+       * Signs the person in again to the app's own server, after a read or verb answered
+       * `needs-login`. Call it from the person's click. A server the hub logs in to opens its
+       * sign-in page and resolves `signedIn: true` once they finish; a server that runs its own
+       * sign-in (its hub entry's `sign_in`) opens the browser itself and resolves
+       * `started: true, signedIn: false`, so retry the read until it answers.
+       */
+      signIn(): ReturnType<VerbMethods["app.signIn"]>;
     };
     readonly records: {
       [V in keyof VerbMethods as V extends `records.${infer Operation}`

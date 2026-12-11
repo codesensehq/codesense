@@ -20,6 +20,8 @@
   // the tile, an agent or another frame of the instance arrives as codesense:app-settings.
   c.app.settings = function () { return c.invoke('app.settings', {}); };
   c.app.setSettings = function (patch) { return c.invoke('app.setSettings', {patch: patch || {}}); };
+  // Sign in again to the app's own server, after a needs-login answer (the person's click).
+  c.app.signIn = function () { return c.invoke('app.signIn', {}); };
   var settingsListeners = [];
   c.app.onSettings = function (cb) {
     if (typeof cb !== 'function') throw new TypeError('app.onSettings(callback)');

@@ -16,6 +16,7 @@ import {
   appRead,
   appSetSettings,
   appSettings,
+  appSignIn,
   appView,
   mcpCall,
   mcpInProcessTools,
@@ -1466,6 +1467,15 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
     if (a.patch === null || typeof a.patch !== "object" || Array.isArray(a.patch))
       throw new Error("app.setSettings: patch must be an object");
     return appSetSettings(a.patch, ctx?.frame?.frameId);
+  },
+  // [app.signIn] Signs the person in again to the tile's own server after needs-login: the
+  // hub's OAuth login, or the server's own sign-in (its hub entry's sign_in).
+  "app.signIn": async (args, ctx) => {
+    if (args !== undefined && args !== null) {
+      const a = argObject(args, "app.signIn");
+      if (Object.keys(a).length) throw new Error("app.signIn: takes no arguments");
+    }
+    return appSignIn(ctx?.frame?.frameId);
   },
   whyLine: (args, ctx) => {
     const a = argObject(args, "whyLine");

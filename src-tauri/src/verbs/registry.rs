@@ -255,7 +255,7 @@ fn capability_for_verb(name: &str) -> &'static str {
         "setModelRate" => "accounts:manage",
         "mcp.tools" | "mcp.call" => super::capabilities::MCP_CALL_GRANT,
         "app.read" | "app.view" | "app.call" | "app.cancel" | "app.settings"
-        | "app.setSettings" => "apps:tile",
+        | "app.setSettings" | "app.signIn" => "apps:tile",
         _ => panic!("no capability for verb {name}"),
     }
 }
@@ -499,6 +499,19 @@ fn register_resources(registry: &mut Registry) {
             ),
         );
     }
+    // Signs the person in again to the app's own server; agents use `mcp_login`.
+    registry.register(
+        "app",
+        spec(
+            "app.signIn",
+            Class::Read,
+            false,
+            None,
+            Some("signs the person in to the tile's own server; an agent uses mcp_login"),
+            false,
+            false,
+        ),
+    );
     for name in ["showMenu", "showPopover", "focusOut", "focusTerminal"] {
         registry.register_existing(
             "records",

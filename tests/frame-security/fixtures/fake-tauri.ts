@@ -74,6 +74,8 @@ export type FakeTauriOptions = {
    *  hands the effective settings to `appSettingsChanged`, as the engine's change event does. */
   appSettings?: Record<string, unknown>;
   appSettingsDefaults?: Record<string, unknown>;
+  /** What `app.signIn` answers. Omitted: a server that runs its own sign-in has started it. */
+  appSignIn?: unknown;
 };
 
 export type FakeMcpServer = {
@@ -394,6 +396,8 @@ export function installFakeTauri(options: FakeTauriOptions = {}) {
       if (command === "app_cancel") return { status: "ok", cancelled: false };
       if (command === "app_settings") return { status: "ok", settings: effectiveSettings() };
       if (command === "app_set_settings") return { status: "ok", settings: setAppSettings(args.patch ?? {}) };
+      if (command === "app_sign_in")
+        return options.appSignIn ?? { status: "ok", started: true, signedIn: false };
       if (command === "app_view")
         return { status: "ok", rows: args.view?.rows?.length ?? 0, cached: 0 };
       if (command === "run_read_list") return options.runs ?? [];
