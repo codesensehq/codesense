@@ -39,6 +39,9 @@ struct HubInner {
     /// Each role's work group (`work_group_set`), by role key, with the write order it was set
     /// in: kept while the app runs, at most [`LATEST_SESSIONS`].
     work_groups: Mutex<HashMap<String, (String, u64)>>,
+    /// The roles whose lead closed its work group (`work_group_set` with `closed`), with the
+    /// write order: the roster drops their group. At most [`LATEST_SESSIONS`].
+    closed_work_groups: Mutex<HashMap<String, u64>>,
 }
 
 /// A session's latest `signal_progress`: `phase` is `planning` | `dev` | `review` |
@@ -78,6 +81,7 @@ impl DashboardStreamHub {
                 latest_done: Mutex::new(HashMap::new()),
                 written: AtomicU64::new(0),
                 work_groups: Mutex::new(HashMap::new()),
+                closed_work_groups: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -265,6 +269,39 @@ impl DashboardStreamHub {
         }
     }
 
+    /// Marks `role`'s work group closed (its work is done) or open again. Past
+    /// [`LATEST_SESSIONS`] closed roles, the one closed least recently is forgotten.
+    pub fn set_work_group_closed(&self, role: &str, closed: bool) {
+        let Ok(mut held) = self.inner.closed_work_groups.lock() else {
+            return;
+        };
+        if !closed {
+            HashMap::remove(&mut held, role);
+            return;
+        }
+        let seq = self.next_seq();
+        HashMap::insert(&mut held, str::to_string(role), seq);
+        if HashMap::len(&held) > LATEST_SESSIONS {
+            let mut oldest: Option<(String, u64)> = None;
+            for (key, at) in held.iter() {
+                if oldest.as_ref().is_none_or(|(_, first)| at < first) {
+                    oldest = Some((key.clone(), *at));
+                }
+            }
+            if let Some((key, _)) = oldest {
+                HashMap::remove(&mut held, &key);
+            }
+        }
+    }
+
+    /// The roles whose work group is closed.
+    pub fn closed_work_groups(&self) -> std::collections::HashSet<String> {
+        let Ok(held) = self.inner.closed_work_groups.lock() else {
+            return std::collections::HashSet::new();
+        };
+        held.keys().cloned().collect()
+    }
+
     /// Every role's work group, by role key.
     pub fn work_groups(&self) -> HashMap<String, String> {
         self.inner
@@ -344,6 +381,33 @@ mod tests {
         assert_eq!(groups.get("s2").map(String::as_str), Some("venue"));
         hub.set_work_group("s2", None);
         assert!(!hub.work_groups().contains_key("s2"));
+    }
+
+    #[test]
+    fn a_closed_work_group_stays_closed_until_opened_again() {
+        let hub = DashboardStreamHub::new();
+        assert!(hub.closed_work_groups().is_empty());
+        hub.set_work_group("lead", Some("Q4 invoices".into()));
+        hub.set_work_group_closed("lead", true);
+        assert!(hub.closed_work_groups().contains("lead"));
+        assert_eq!(
+            hub.work_groups().get("lead").map(String::as_str),
+            Some("Q4 invoices"),
+            "closing keeps the group's name"
+        );
+        hub.set_work_group_closed("lead", false);
+        assert!(hub.closed_work_groups().is_empty());
+    }
+
+    #[test]
+    fn closed_work_groups_forget_the_least_recently_closed_past_the_bound() {
+        let hub = DashboardStreamHub::new();
+        for i in 0..=LATEST_SESSIONS {
+            hub.set_work_group_closed(&format!("s{i}"), true);
+        }
+        let closed = hub.closed_work_groups();
+        assert_eq!(closed.len(), LATEST_SESSIONS);
+        assert!(!closed.contains("s0"));
     }
 
     #[test]

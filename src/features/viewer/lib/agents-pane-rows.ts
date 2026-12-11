@@ -15,6 +15,7 @@ import type { AgentTreeNode, PinnedEntry } from "@/features/viewer/lib/agent-lis
 import { railInfo } from "@/features/viewer/lib/group-workspaces-by-epic";
 import type { PlannedTeam } from "@/features/viewer/lib/agents-pane-plan";
 import { agentRowKey } from "@/shared/lib/agent-pins";
+import { closedWorkKey } from "@/features/viewer/lib/closed-work-groups";
 import {
   NO_WORKSPACE_ID,
   managerFoldKey,
@@ -132,6 +133,8 @@ export interface PaneRowsInput {
   workspaceOrder?: Readonly<Record<string, readonly string[]>>;
   /** The workspace card being dragged, if any: its agent rows are left out while it moves. */
   dragging?: { teamKey: string; workspaceId: string } | null;
+  /** By work: the groups the person closed, by {@link closedWorkKey}. */
+  closedWork?: ReadonlySet<string>;
 }
 
 /** Hands out row keys that never repeat: a key already given out names its row's session too
@@ -356,6 +359,12 @@ export function buildPaneRows(input: PaneRowsInput): PaneRow[] {
   return rows;
 }
 
+/** A lead's work: the group it set (`work_group_set`), else the title of the story it was launched
+ *  for, else none (it leads a group named by itself). */
+export function workOfLead(node: AgentTreeNode): string | null {
+  return node.row.workGroup?.trim() || node.story?.title?.trim() || null;
+}
+
 /** When a lead's work started: the earliest start in its tree. */
 function workStartOf(node: AgentTreeNode): number {
   let start = node.row.startedAtMs ?? Number.MAX_SAFE_INTEGER;
@@ -371,9 +380,16 @@ function pushWorkTrees(
   input: PaneRowsInput,
   keyOf: (base: string, node: AgentTreeNode) => string,
 ): void {
-  const leads = input.teams.flatMap((team) =>
-    groupByManager(team.rows, team.launchers).map((node) => ({ node, teamKey: team.teamKey })),
-  );
+  // A group its lead or the person closed leaves the list.
+  const leads = input.teams
+    .flatMap((team) =>
+      groupByManager(team.rows, team.launchers).map((node) => ({ node, teamKey: team.teamKey })),
+    )
+    .filter(
+      ({ node, teamKey }) =>
+        node.row.workGroupClosed !== true &&
+        !input.closedWork?.has(closedWorkKey(teamKey, node.row, workOfLead(node))),
+    );
   leads.sort(
     (a, b) =>
       workStartOf(a.node) - workStartOf(b.node) ||
@@ -417,7 +433,7 @@ function pushWorkTrees(
       lastChild,
       hasKids,
       railOwners,
-      ...(depth === 0 ? { work: node.row.workGroup?.trim() || null } : {}),
+      ...(depth === 0 ? { work: workOfLead(node) } : {}),
     });
     if (!hasKids) return;
     const childCont = railCont.slice();
