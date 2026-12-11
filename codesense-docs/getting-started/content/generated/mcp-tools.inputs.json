@@ -68,7 +68,7 @@
     "src-tauri/src/mcp/feedback_tool.rs": "3bfd3c954ae0eae4b7f2d01cddd0e0f8076f40489c4dc84638052fc8c73e5cf5",
     "src-tauri/src/mcp/flat_params.rs": "e117e4759f6dfaf98256eaa76472960ca4227ccd459ceb751540a82d27de8e96",
     "src-tauri/src/mcp/gif_tools.rs": "d091c3bac83026f20fcf33d9aebf9d99be991ff84f365367a8dbdd1d49245686",
-    "src-tauri/src/mcp/handler.rs": "741f39526b70f19f584a73e5fab6bd85ecc93752afe694444899dd848ee108da",
+    "src-tauri/src/mcp/handler.rs": "692296d43bafc8d2a194db0b8579186ba106f0fda22cb23daf59132e549906df",
     "src-tauri/src/mcp/handler/caller_scope_tests.rs": "ce0f03a95842f39bcfe6822cc95aea654053c782d3769138b0e20a1b62708897",
     "src-tauri/src/mcp/handler/cp2_inventory_tests.rs": "82c5a3bf5e6f3a4f4cb79ce449ce5b98550982fb06a53114819632825869451a",
     "src-tauri/src/mcp/handler/cp2_mutation_tests.rs": "2a0cef8d12acabbdc81fc9aafd0294a35bc31a69cab9a848335187b560baf1e8",
@@ -159,7 +159,7 @@
     "src-tauri/src/mcp/team_tools.rs": "a79c25bfa13731c93aab270ce95f695f14d01928f966097b56f701531542cdbb",
     "src-tauri/src/mcp/terminal_server_tools.rs": "0b2511273beeb57c7920b14826e0a2943cac56dd87faa22579b2dd89e4efbbe8",
     "src-tauri/src/mcp/terminal_tabs.rs": "c34c17edfcb11615841c0244448eff950af2ed5b83a3e0787703a4cec34dcacc",
-    "src-tauri/src/mcp/terminal_tile.rs": "51c7d5a411fbe867d63fcb9f44959d525fa780748b79ef76840825db7b220371",
+    "src-tauri/src/mcp/terminal_tile.rs": "e762963fd75b59be2b7ab9b03072663acadc3dce7ae4b6b1c0b19050cbe0ced5",
     "src-tauri/src/mcp/tile_read_shape.rs": "9dd6ecaca7db45adf1a51c00953bdd566e6defad3b89e48ca3ce15ef3f77d494",
     "src-tauri/src/mcp/tile_tools.rs": "98f0da90bc6b7a3ec80c5c9a44a991d43c508e9975d66e7968974ac54f2fdd2c",
     "src-tauri/src/mcp/tool_envelope.rs": "d4ec1777733ea04b33937d84f1de069f6b9d7575c32874a05743249649c294e6",
@@ -191,7 +191,7 @@
     "src-tauri/src/weft/tier_picker.rs": "0ae5e6eb9cad474060a923a2b501b07f5aa286f3a9eb029640edbf1b28d656a3"
   },
   "payloads": {
-    "default": "1d2abdf26fb932124132a29564abddde51b33190687625546bf0ef49a0e07214",
-    "dashboard-publish": "a59c911792895b2d2220d5bee00667f3125fc8ff3b1f1f4102093b97794ec263"
+    "default": "4fa459e7b2c65c194721e4aeda40506344914e1bdbc7594eb20f186b21ea7878",
+    "dashboard-publish": "010f088c806a8029da94016dc6a06bc70bd905bfb5b2e0ecdd7e7f831f7fa2a4"
   }
 }

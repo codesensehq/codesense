@@ -1981,7 +1981,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:12162"
+      "sourceRef": "handler.rs:12161"
     },
     {
       "name": "agent_create",
@@ -3744,7 +3744,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:12081"
+      "sourceRef": "handler.rs:12080"
     },
     {
       "name": "ask_user",
@@ -3991,7 +3991,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:12187"
+      "sourceRef": "handler.rs:12186"
     },
     {
       "name": "avatar_add",
@@ -4474,7 +4474,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:12217"
+      "sourceRef": "handler.rs:12216"
     },
     {
       "name": "close_terminal_tab",
@@ -4509,7 +4509,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:10716"
+      "sourceRef": "handler.rs:10715"
     },
     {
       "name": "close_workspace",
@@ -4585,7 +4585,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:10891"
+      "sourceRef": "handler.rs:10890"
     },
     {
       "name": "codesense_call_tool",
@@ -4630,7 +4630,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:12565"
+      "sourceRef": "handler.rs:12564"
     },
     {
       "name": "codesense_get_tool_schema",
@@ -4666,7 +4666,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:12536"
+      "sourceRef": "handler.rs:12535"
     },
     {
       "name": "codesense_overview",
@@ -4744,7 +4744,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:12481"
+      "sourceRef": "handler.rs:12480"
     },
     {
       "name": "command_list",
@@ -5569,7 +5569,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11921"
+      "sourceRef": "handler.rs:11920"
     },
     {
       "name": "create_content_file",
@@ -5703,7 +5703,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:14619"
+      "sourceRef": "handler.rs:14618"
     },
     {
       "name": "create_local_organization",
@@ -5795,7 +5795,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:12043"
+      "sourceRef": "handler.rs:12042"
     },
     {
       "name": "delete_content_file",
@@ -5874,7 +5874,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:12092"
+      "sourceRef": "handler.rs:12091"
     },
     {
       "name": "describe_setup",
@@ -5899,7 +5899,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:12035"
+      "sourceRef": "handler.rs:12034"
     },
     {
       "name": "detach_context_repository",
@@ -6013,7 +6013,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:12618"
+      "sourceRef": "handler.rs:12617"
     },
     {
       "name": "end_unowned_terminal_session",
@@ -6939,7 +6939,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:12466"
+      "sourceRef": "handler.rs:12465"
     },
     {
       "name": "group_get",
@@ -8239,7 +8239,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11860"
+      "sourceRef": "handler.rs:11859"
     },
     {
       "name": "list_hydrated",
@@ -8414,7 +8414,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:11268"
+      "sourceRef": "handler.rs:11267"
     },
     {
       "name": "list_out_of_date_terminal_servers",
@@ -9097,7 +9097,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11910"
+      "sourceRef": "handler.rs:11909"
     },
     {
       "name": "move_content_file",
@@ -9843,7 +9843,7 @@
     {
       "name": "open_terminal_tab",
       "arc": "C",
-      "description": "Open a NORMAL CodeSense CLI terminal tab in an already-OPEN workspace and return its opaque {handle} (address it later with run_in_terminal_tab / read_terminal_tab). The tab is the SAME one a human opens by hand — rightmost, its shell started at the workspace cwd. Args: {workspaceId} (the viewer id of an OPEN workspace, e.g. a root:/story:/generic: id, or a story workspace's bare story id; your own workspace — who_am_i's `workspace` — always counts as open; a non-existent or non-open workspace is refused — every OPEN kind is accepted on this gated path), optional {headed} (default true → the workspace's focused tab; false → quiet, opens without taking focus), optional {name} (a display name for the tab so a fleet of tabs is legible — e.g. \"build watch\", \"claude: triage\"; omitted → the default \"Terminal <n>\"). Anti-forgery: the returned {handle} is opaque — a caller never learns or supplies the raw sessionId (resolved trusted-side via the launch registry). Gated by the trusted-side Interactive tier. With tiles on, a headed open goes on as a tab of the focused tile, else the tile focused last, else the first with room, and the result adds {tile}: {placed:true, tile, tileName}, or {placed:false, reason} when it stayed in its workspace. Returns { handle, headed, kind, tile? }.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
+      "description": "Open a NORMAL CodeSense CLI terminal tab in an already-OPEN workspace and return its opaque {handle} (address it later with run_in_terminal_tab / read_terminal_tab). The tab is the SAME one a human opens by hand — rightmost, its shell started at the workspace cwd. Args: {workspaceId} (the viewer id of an OPEN workspace, e.g. a root:/story:/generic: id, or a story workspace's bare story id; your own workspace — who_am_i's `workspace` — always counts as open; a non-existent or non-open workspace is refused — every OPEN kind is accepted on this gated path), optional {headed} (default true → the workspace's focused tab; false → quiet, opens without taking focus), optional {name} (a display name for the tab so a fleet of tabs is legible — e.g. \"build watch\", \"claude: triage\"; omitted → the default \"Terminal <n>\"). Anti-forgery: the returned {handle} is opaque — a caller never learns or supplies the raw sessionId (resolved trusted-side via the launch registry). Gated by the trusted-side Interactive tier. With tiles on, every open goes on as a tab of the focused tile, else the tile focused last, else the first with room (a `headed:false` one added behind, taking no focus), and the result adds {tile}: {placed:true, tile, tileName}, or {placed:false, reason} when it stayed in its workspace. Returns { handle, headed, kind, tile? }.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
       "write": true,
       "starter": false,
       "core": false,
@@ -11370,7 +11370,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:14674"
+      "sourceRef": "handler.rs:14673"
     },
     {
       "name": "query_context",
@@ -11468,7 +11468,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11252"
+      "sourceRef": "handler.rs:11251"
     },
     {
       "name": "react",
@@ -11916,7 +11916,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:10529"
+      "sourceRef": "handler.rs:10528"
     },
     {
       "name": "read_worktree_config",
@@ -13798,7 +13798,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11932"
+      "sourceRef": "handler.rs:11931"
     },
     {
       "name": "remove_machine",
@@ -13880,7 +13880,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:12409"
+      "sourceRef": "handler.rs:12408"
     },
     {
       "name": "rename_team",
@@ -13924,7 +13924,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:12070"
+      "sourceRef": "handler.rs:12069"
     },
     {
       "name": "rename_terminal_tab",
@@ -13991,7 +13991,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:10627"
+      "sourceRef": "handler.rs:10626"
     },
     {
       "name": "rename_workspace",
@@ -14030,7 +14030,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:12151"
+      "sourceRef": "handler.rs:12150"
     },
     {
       "name": "render_canvas",
@@ -18642,7 +18642,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:11987"
+      "sourceRef": "handler.rs:11986"
     },
     {
       "name": "set_epic_repos",
@@ -18954,7 +18954,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:11997"
+      "sourceRef": "handler.rs:11996"
     },
     {
       "name": "set_team_landing_page",
@@ -19005,7 +19005,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:12125"
+      "sourceRef": "handler.rs:12124"
     },
     {
       "name": "set_team_parent",
@@ -19052,7 +19052,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:12103"
+      "sourceRef": "handler.rs:12102"
     },
     {
       "name": "set_team_starter_page",
@@ -19103,7 +19103,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:12138"
+      "sourceRef": "handler.rs:12137"
     },
     {
       "name": "set_viewer_state",
@@ -19191,7 +19191,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:14715"
+      "sourceRef": "handler.rs:14714"
     },
     {
       "name": "signal_done",
@@ -20964,7 +20964,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:14697"
+      "sourceRef": "handler.rs:14696"
     },
     {
       "name": "unroute_file_from_context",
@@ -21598,7 +21598,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:12455"
+      "sourceRef": "handler.rs:12454"
     },
     {
       "name": "workspace_chat_send",
@@ -21792,7 +21792,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:12442"
+      "sourceRef": "handler.rs:12441"
     },
     {
       "name": "workspace_close",
@@ -22024,7 +22024,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11800"
+      "sourceRef": "handler.rs:11799"
     },
     {
       "name": "wv_audit_query",
@@ -22109,7 +22109,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11773"
+      "sourceRef": "handler.rs:11772"
     },
     {
       "name": "wv_check_t2_window",
@@ -22254,7 +22254,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11319"
+      "sourceRef": "handler.rs:11318"
     },
     {
       "name": "wv_classify_action",
@@ -22421,7 +22421,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11526"
+      "sourceRef": "handler.rs:11525"
     },
     {
       "name": "wv_coord_read",
@@ -22465,7 +22465,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11653"
+      "sourceRef": "handler.rs:11652"
     },
     {
       "name": "wv_dispatch_state",
@@ -22575,7 +22575,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11287"
+      "sourceRef": "handler.rs:11286"
     },
     {
       "name": "wv_escalate",
@@ -22627,7 +22627,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11721"
+      "sourceRef": "handler.rs:11720"
     },
     {
       "name": "wv_handoff_state",
@@ -22706,7 +22706,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11820"
+      "sourceRef": "handler.rs:11819"
     },
     {
       "name": "wv_mark_dispatched",
@@ -22764,7 +22764,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11462"
+      "sourceRef": "handler.rs:11461"
     },
     {
       "name": "wv_open_t2_window",
@@ -22894,7 +22894,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11688"
+      "sourceRef": "handler.rs:11687"
     },
     {
       "name": "wv_post_assertion",
@@ -22991,7 +22991,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11574"
+      "sourceRef": "handler.rs:11573"
     },
     {
       "name": "wv_read_posture",
@@ -23095,7 +23095,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:11605"
+      "sourceRef": "handler.rs:11604"
     },
     {
       "name": "wv_report_handoff",
@@ -23212,7 +23212,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:11391"
+      "sourceRef": "handler.rs:11390"
     },
     {
       "name": "wv_resume_t2_windows",
