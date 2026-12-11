@@ -14,9 +14,24 @@ describe("suggest", () => {
     { url: "https://example.org/c", title: "Tiles c" },
   ];
   const history = [
-    { url: "https://old.example.net/tiles", title: "Old tiles", visitCount: 9, lastVisitedAt: NOW - 60 * DAY },
-    { url: "https://new.example.net/tiles", title: "New tiles", visitCount: 2, lastVisitedAt: NOW - DAY },
-    { url: "https://docs.example.com/tiles", title: "Tiles guide", visitCount: 5, lastVisitedAt: NOW },
+    {
+      url: "https://old.example.net/tiles",
+      title: "Old tiles",
+      visitCount: 9,
+      lastVisitedAt: NOW - 60 * DAY,
+    },
+    {
+      url: "https://new.example.net/tiles",
+      title: "New tiles",
+      visitCount: 2,
+      lastVisitedAt: NOW - DAY,
+    },
+    {
+      url: "https://docs.example.com/tiles",
+      title: "Tiles guide",
+      visitCount: 5,
+      lastVisitedAt: NOW,
+    },
   ];
 
   it("lists up to 3 bookmarks, then history, then the search", () => {

@@ -45,11 +45,7 @@ import {
 } from "@/features/viewer/lib/workspace-order";
 import { getManagedTreeAccent } from "@/shared/lib/pipeline-graph/epic-colors";
 import { useIsLightViewerTheme } from "@/shared/lib/viewer-theme";
-import {
-  managerFoldKey,
-  workspaceFoldKey,
-  workspaceGroupKey,
-} from "@/shared/lib/workspace-key";
+import { managerFoldKey, workspaceFoldKey, workspaceGroupKey } from "@/shared/lib/workspace-key";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   memo,
@@ -1243,7 +1239,6 @@ export function AgentsTreeView({
               onLaunch={() => openLaunchSheet({ teamKey: launchTeamKey ?? teamKey })}
             />
           </>
-
         ) : plan.visible === 0 && shownPinned.length === 0 && showFilterOnly ? (
           <div className="px-[15px] py-3" data-testid="agents-show-empty">
             <p className="text-[12px] font-medium text-[var(--ag-text)]">
