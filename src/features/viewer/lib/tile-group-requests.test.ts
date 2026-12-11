@@ -161,6 +161,39 @@ describe("tile.list", () => {
     expect(rectOf(PLAN)).toEqual({ x: 70, y: 0, w: 30, h: 100 });
   });
 
+  it("lists a workspace's own tile as a group, named for its workspace, its terminals apart", () => {
+    useTileCellTabs
+      .getState()
+      .update(TEAM, (c) => new Map([...c, ["w1", { keys: ["w1", SPEC], active: "w1" }]]));
+    const { groups } = call("tile.list", {}) as {
+      groups: {
+        tileId: string;
+        name: string;
+        kind?: string;
+        terminals?: unknown[];
+        tabs: { key: string }[];
+      }[];
+    };
+    const home = groups.find((g) => g.tileId === "w1");
+    expect(home).toMatchObject({ kind: "workspace", name: "w1" });
+    expect(Array.isArray(home?.terminals)).toBe(true);
+    // Its own key stands for its terminals: the tabs are what joined it.
+    expect(home?.tabs.map((t) => t.key)).toEqual([SPEC]);
+    expect(groups.find((g) => g.tileId === BOARD)?.kind).toBeUndefined();
+  });
+
+  it("opens a ref into a workspace's tile by its name, after its terminals", () => {
+    const reply = call("tile.openIn", { key: SPEC, group: "w1" }) as { tileId: string };
+    expect(reply.tileId).toBe("w1");
+    expect(keysOf("w1")).toEqual(["w1", SPEC]);
+  });
+
+  it("moves a tab into a workspace's tile as into any group", () => {
+    call("tile.move", { tab: NOTES, to: { group: "w1" } });
+    expect(keysOf("w1")).toEqual(["w1", NOTES]);
+    expect(keysOf(BOARD)).not.toContain(NOTES);
+  });
+
   it("names no workspace in the focused tiles, and refuses one it does not know", async () => {
     expect(call("tile.list", {})).not.toHaveProperty("workspace");
     expect(await failure("tile.list", { workspace: "nope" })).toBe("No workspace nope");

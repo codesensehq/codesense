@@ -2567,11 +2567,11 @@ describe("an open beside another tile's key", () => {
     expect(nextLayoutUndo(KEY)?.by).toEqual(by);
   });
 
-  it("never joins a workspace to its right: it splits off instead", () => {
+  it("joins a workspace's tile to its right as any group, after its terminals", () => {
     beside(row(AGENT, "w1"));
     expect(openKeyBesideKey(TEAM, SPEC, AGENT, { by })).toBe(true);
-    expect(leafWorkspaceIds(tree())).toEqual([AGENT, SPEC, "w1"]);
-    expect(tabsOf(cells(), "w1").keys).toEqual(["w1"]);
+    expect(leafWorkspaceIds(tree())).toEqual([AGENT, "w1"]);
+    expect(tabsOf(cells(), "w1").keys).toEqual(["w1", SPEC]);
   });
 
   it("finds the key as a tab of a workspace's tile, and opens beside that tile", () => {

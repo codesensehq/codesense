@@ -18,6 +18,7 @@ import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
 import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
+import { namedWorkspaceById } from "@/shared/stores/named-workspaces";
 import { workspaceDisplayLabel } from "@/shared/lib/worktree";
 import { closedOf, saveLayout, whenPlaced } from "@/shared/stores/layout-store-client";
 import {
@@ -1898,9 +1899,14 @@ export function hiddenWorkspaceHolding(teamKey: string, key: string): Workspace 
 /** A tile key's name for the status line: a workspace's own name, else its tab's. */
 function nameOf(scope: KeyScope, key: string): string {
   const workspace = useViewerStore.getState().workspaces[scope.teamKey]?.find((w) => w.id === key);
-  if (!workspace) return tabFaceOfKey(key).name;
+  return workspace ? workspaceOwnName(workspace) : tabFaceOfKey(key).name;
+}
+
+/** A workspace's own name: a named one's saved name, a generic one's label, else its story's. */
+function workspaceOwnName(workspace: Workspace): string {
+  if (workspace.kind === "named") return namedWorkspaceById(workspace.id)?.name ?? workspace.id;
   if (workspace.kind === "generic") return workspaceDisplayLabel(workspace);
-  return workspace.storyId?.trim() || workspace.storyTitle?.trim() || key;
+  return workspace.storyId?.trim() || workspace.storyTitle?.trim() || workspace.id;
 }
 
 /** The groups scope `scopeId`'s file still holds minimized, oldest first. Minimize is gone: a
@@ -1912,27 +1918,31 @@ function minimizedGroupsOf(scopeId: TileScopeId): MinimizedGroup[] {
 
 type MinimizedGroup = Extract<ClosedEntry, { kind: "tile" }> & { minimized: true };
 
-/** The names of the groups on screen in `scope`: a rename, else a default no other group, open or
- *  minimized, has. A workspace's tile is no group and has none. */
+/** The names of the groups on screen in `scope`, every tile alike: a rename, else a default no
+ *  other group, open or minimized, has. A workspace's own tile defaults to its workspace's name. */
 function groupNamesIn(scope: KeyScope): Map<string, string> {
-  const cells = leafWorkspaceIds(scope.layout.tree).filter((cell) => !scope.workspaces.has(cell));
   const parked = minimizedGroupsOf(scope.id).flatMap((g) => (g.name ? [g.name] : []));
   return groupNamesOf(
     scope.id,
-    cells,
+    leafWorkspaceIds(scope.layout.tree),
     parked,
     undefined,
     (cell) => tabsOf(scope.layout.cells, cell).keys,
+    // A workspace's own tile is named for its workspace until renamed.
+    (cell) => (scope.workspaces.has(cell) ? nameOf(scope, cell) : undefined),
   );
 }
 
 /** One tile group as an agent reads it: `tile_list`'s row. A covered group names the group whose
- *  span covers it. */
+ *  span covers it. A workspace's own tile is a group too (`kind: "workspace"`) whose terminals come
+ *  first: each by its session, which the tool names by its handle. */
 export interface TileGroupRow {
   tileId: string;
   name: string;
   nameIsDefault: boolean;
   coveredBy?: string;
+  kind?: "workspace";
+  terminals?: Array<{ session: string; name: string }>;
 }
 
 /** The groups of scope `scopeId`, on screen in tree order and then the covered ones, each after
@@ -1941,11 +1951,23 @@ export function tileGroupsOf(scopeId: TileScopeId = focusedScopeId()): TileGroup
   const scope = scopeOf(scopeId, { anyTree: true });
   if (!scope) return null;
   const renamed = renamesOf(scope.id, leafWorkspaceIds(scope.layout.tree));
-  const open = [...groupNamesIn(scope)].map(([tileId, name]) => ({
-    tileId,
-    name,
-    nameIsDefault: renamed[tileId] === undefined,
-  }));
+  const state = useViewerStore.getState();
+  const open = [...groupNamesIn(scope)].map(
+    ([tileId, name]): TileGroupRow => ({
+      tileId,
+      name,
+      nameIsDefault: renamed[tileId] === undefined,
+      ...(scope.workspaces.has(tileId)
+        ? {
+            kind: "workspace" as const,
+            terminals: selectWorkspaceTabs(state, scope.teamKey, tileId).map((tab) => ({
+              session: tab.id,
+              name: tab.name,
+            })),
+          }
+        : {}),
+    }),
+  );
   const names = coveredNamesIn(scope);
   const renamedCovered = renamesOf(scope.id, [...names.keys()]);
   const covered = spanStepsOf(scope.id, scope.layout.tree).flatMap((step) =>
