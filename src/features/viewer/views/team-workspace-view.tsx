@@ -100,14 +100,9 @@ import { WorktreeSetupApprovalModal } from "../components/worktree-setup-approva
 import { NoLocalCloneModal } from "../components/no-local-clone-modal";
 import { QuickOpenDialog } from "../components/quick-open-dialog";
 import { handleQuickOpenFileSelect } from "../lib/quick-open-select";
-import {
-  fileTileKeyOf,
-  focusedTabTileOf,
-  openFileInTiles,
-  openKeyAsNewTile,
-} from "../lib/tile-key-actions";
+import { focusedTabTileOf, openFileInTiles } from "../lib/tile-key-actions";
 import { isBuiltInItem, useQuickOpenBuiltIns } from "../lib/quick-open-built-ins";
-import { peekFile } from "../lib/quick-view-store";
+import { peekFile, peekTeamFile } from "../lib/quick-view-store";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { openNavFileInFileArea } from "@/features/shell/file-area/file-area";
 import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
@@ -122,7 +117,7 @@ import {
 import { buildWorkspacePickerItems, decodePickerId } from "../lib/workspace-picker-items";
 import { NoteSwitcherMount } from "../components/note-switcher-mount";
 import { QuickView } from "../components/quick-view";
-import { peekTeamFile } from "../lib/quick-view-store";
+import { QuickOpenGroupStep } from "../components/quick-open-group-step";
 import { HeadingJumpMount } from "../components/heading-jump-mount";
 import { openGenericWorkspace } from "../lib/open-generic-workspace";
 import { getActivePaneType, isRowPopupFocused } from "@/shared/lib/focus-utils";
@@ -197,7 +192,7 @@ interface TeamWorkspaceViewProps {
 const QUICK_OPEN_HINT = [
   `${formatKeystrokeDisplay("Enter")} open`,
   `${formatKeystrokeDisplay("Shift+Enter")} peek`,
-  `${formatKeystrokeDisplay("Alt+Enter")} new group`,
+  `${formatKeystrokeDisplay("Alt+Enter")} pick a group`,
 ].join(" · ");
 export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewProps) {
   // RF-perf-4 (AC-1): count this mounted team subtree for the gated memory line.
@@ -255,6 +250,8 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
   // viewer tab opened since is the selection again.
   const tilesOn = useTilesFlag() === true;
   const builtIns = useQuickOpenBuiltIns(teamKey);
+  // ⌘P's pick waiting for ⌥↵'s group choice.
+  const [groupFor, setGroupFor] = useState<string | null>(null);
   const navFollowed = useNavFollowedFile((s) => s.byTeam[teamKey]);
   useEffect(() => {
     useNavFollowedFile.getState().setFollowed(teamKey, null);
@@ -537,6 +534,18 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
   const [quickOpenLoading, setQuickOpenLoading] = useState(false);
   const quickOpenRoot =
     (isPrivate ? navSource.content?.teamContentPath : repo?.teamContentPath) ?? "";
+  /** Opens a ⌘P pick in the focused group: a built-in or a + New row, else a file. */
+  const openQuickPick = (id: string) => {
+    if (isBuiltInItem(id)) return void builtIns.pick(id);
+    // SW-FX-49: ⌘P is a fast peek — open the file (+ reveal the viewer in
+    // console mode) and nothing else. It intentionally does NOT boot the
+    // story's CLI workspace; that stays a deliberate gesture (⌘K palette).
+    // Logic lives in a store-slice-narrowed helper so the workspace
+    // side-effect is unreachable from here by construction. With tiles on, it opens in
+    // the tiles.
+    if (openFileInTiles(teamKey, id, privateFiles.get(id))) return;
+    handleQuickOpenFileSelect(useViewerStore.getState(), teamKey, navRepoPath, id);
+  };
   const effectiveQuickOpenFiles = useMemo(
     () => quickOpenContentFiles(quickOpenFiles, isPrivate ? privateTree.tree : fullPipelineTree),
     [quickOpenFiles, isPrivate, privateTree.tree, fullPipelineTree],
@@ -2060,19 +2069,8 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
         error={quickOpenError ?? fullTreeError}
         emptyLabel={quickOpenError ?? fullTreeError ?? "No files found"}
         onClose={() => setQuickOpenVisible(false)}
-        onSelect={(id, how) => {
-          if (isBuiltInItem(id)) return void builtIns.pick(id, how);
-          // SW-FX-49: ⌘P is a fast peek — open the file (+ reveal the viewer in
-          // console mode) and nothing else. It intentionally does NOT boot the
-          // story's CLI workspace; that stays a deliberate gesture (⌘K palette).
-          // Logic lives in a store-slice-narrowed helper so the workspace
-          // side-effect is unreachable from here by construction. With tiles on, it opens in
-          // the tiles; with ⌥ as a new group beside the focused one.
-          const key = how.alt ? fileTileKeyOf(teamKey, id) : null;
-          if (key && openKeyAsNewTile(teamKey, key)) return;
-          if (openFileInTiles(teamKey, id, privateFiles.get(id))) return;
-          handleQuickOpenFileSelect(useViewerStore.getState(), teamKey, navRepoPath, id);
-        }}
+        // ⌥↵ asks which group first (`groupFor`); with tiles off there are no groups to ask about.
+        onSelect={(id, how) => (how.alt && tilesOn ? setGroupFor(id) : openQuickPick(id))}
         // With tiles on, ⇧↵ or a click looks at a file or a built-in in the quick view first.
         onPeek={
           tilesOn
@@ -2092,6 +2090,14 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
             sublabel: f.relativePath,
           })),
         ]}
+      />
+
+      {/* ⌘P's ⌥↵: the groups on screen; the pick opens in the one chosen. */}
+      <QuickOpenGroupStep
+        teamKey={teamKey}
+        pick={isActiveView ? groupFor : null}
+        onPick={openQuickPick}
+        onClose={() => setGroupFor(null)}
       />
 
       {/* SW-EW-2 AC-5: quick-switch workspace picker (panel search affordance). */}

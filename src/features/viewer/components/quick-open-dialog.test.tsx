@@ -610,3 +610,21 @@ describe("QuickOpenDialog — peek and the keys a pick takes", () => {
     expect(screen.getByText("Enter open")).toBeTruthy();
   });
 });
+
+describe("QuickOpenDialog — rows shown only for some queries", () => {
+  it("shows a row with `when` only while it holds, in its tier", () => {
+    const app: QuickPickerItem = {
+      id: "new:note",
+      label: "New Note",
+      sublabel: "An Untitled note",
+      tier: -1,
+      when: (q) => q.length >= 2 && "note".startsWith(q.toLowerCase()),
+    };
+    renderDialog({ items: [makeFile("notes.md", "notes.md"), app] });
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).not.toContain(
+      "New NoteAn Untitled note",
+    );
+    fireEvent.change(screen.getByPlaceholderText("Search files..."), { target: { value: "no" } });
+    expect(screen.getAllByRole("option")[0].textContent).toContain("New Note");
+  });
+});

@@ -50,6 +50,8 @@ export interface QuickPickerItem {
   chord?: string;
   /** Something waits behind this row: a dot before the chord, and the sublabel says so. */
   waiting?: boolean;
+  /** Shown only while this holds for the trimmed query (an app's + New row, for its name). */
+  when?: (query: string) => boolean;
 }
 
 /** How a row was picked: with ⌥ held, it opens in a group of the person's choosing. */
@@ -158,8 +160,9 @@ export function QuickOpenDialog({
   // sublabel — so an item is findable by the text on either line. (Epic picker
   // rows, for one, display their title as the label but carry a dir slug as the
   // sublabel; searching sublabel alone made them unfindable by name.)
+  const shown = items.filter((item) => !item.when || item.when(q));
   const filtered = q
-    ? items
+    ? shown
         .map((item) => ({
           item,
           score: Math.max(
@@ -173,7 +176,7 @@ export function QuickOpenDialog({
         // before.
         .sort((a, b) => (a.item.tier ?? 0) - (b.item.tier ?? 0) || b.score - a.score)
         .map((r) => r.item)
-    : items;
+    : shown;
 
   const visible = filtered.slice(0, MAX_VISIBLE);
   const iconGutter = visible.some((item) => item.icon);
