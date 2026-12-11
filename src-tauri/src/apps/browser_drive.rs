@@ -70,11 +70,13 @@ pub(crate) const LOAD_WAIT: Duration = Duration::from_secs(10);
 /// Waits until a page the act started (after `since`, the tab's page count before it) has
 /// loaded, so the answer reads the new page: woken by the engine, never polled. When no page
 /// starts within `start_within`, the act changed the page in place and nothing more is awaited.
-async fn settle(cdp: &dyn Cdp, since: Option<u64>, start_within: Duration) {
-    let Some(since) = since else { return };
-    if cdp.wait_navigation(since, start_within).await {
+async fn settle(cdp: &dyn Cdp, since: Option<u64>, start_within: Duration) -> bool {
+    let Some(since) = since else { return false };
+    let started = cdp.wait_navigation(since, start_within).await;
+    if started {
         cdp.wait_loaded(LOAD_WAIT).await;
     }
+    started
 }
 
 /// Whether an act can start a new page, so its answer waits for that page: a click, Enter, or
@@ -108,6 +110,9 @@ pub struct BrowserDrives {
 struct TileState {
     /// Ref → backend DOM node id, from the last snapshot.
     refs: HashMap<String, i64>,
+    /// The last snapshot's elements by backend DOM node id (without their children), to tell
+    /// an act's answer what changed.
+    seen: HashMap<i64, Value>,
     /// Set by the person's input or Take over; cleared when an op starts.
     yielded: Arc<AtomicBool>,
     /// The person's input in this tab is wired to `yielded`.
@@ -122,8 +127,16 @@ impl BrowserDrives {
         f(tiles.entry(tile.to_string()).or_default())
     }
 
-    fn remember(&self, tile: &str, refs: HashMap<String, i64>) {
-        self.with(tile, |t| t.refs = refs);
+    fn remember(&self, tile: &str, snap: &Snapshot) {
+        let seen = seen_of(&snap.elements, &snap.refs);
+        self.with(tile, |t| {
+            t.refs = snap.refs.clone();
+            t.seen = seen;
+        });
+    }
+
+    fn seen(&self, tile: &str) -> HashMap<i64, Value> {
+        self.with(tile, |t| t.seen.clone())
     }
 
     fn node_of(&self, tile: &str, r: &str) -> Option<i64> {
@@ -632,7 +645,7 @@ pub(crate) async fn read(
 ) -> Result<Value, String> {
     let ax = cdp.call("Accessibility.getFullAXTree", json!({})).await?;
     let snap = snapshot(&ax);
-    drives.remember(tile, snap.refs);
+    drives.remember(tile, &snap);
     let (url, title) = location(cdp).await;
     let mut out = json!({
         "tile": tile,
@@ -877,9 +890,8 @@ pub(crate) async fn act(
         other => return Err(format!("{other} is not an action a Browser tab takes")),
     }
     // A link, a button or Enter may have started a new page: read that one, not the old.
-    if may_load(action, op) {
-        settle(cdp, since, MAY_START_WAIT).await;
-    }
+    let loaded = may_load(action, op) && settle(cdp, since, MAY_START_WAIT).await;
+    let before = drives.seen(tile);
     let mut answer = json!({"status": "ok"});
     if let Some((r, _)) = &target {
         answer["target"] = json!({"ref": r, "rect": rect.map(|r| r.json())});
@@ -888,7 +900,17 @@ pub(crate) async fn act(
         answer["typed"] = json!(typed);
     }
     if let Ok(after) = read(cdp, drives, tile).await {
-        answer["elements"] = after["elements"].clone();
+        // A new page is answered whole; an act on the same page answers what it changed.
+        match (loaded, changes(&before, &drives.seen(tile))) {
+            (false, Some(changed)) => {
+                answer["changes"] = changed;
+                answer["elementsOmitted"] = json!(true);
+                answer["message"] = json!(
+                    "the same page: changes lists what this act changed; tile_read reads it whole"
+                );
+            }
+            _ => answer["elements"] = after["elements"].clone(),
+        }
         if let (Some((r, _)), Some(t)) = (&target, answer.get_mut("target")) {
             if let Some(found) = find_ref(&after["elements"], r) {
                 t["role"] = found["role"].clone();
@@ -914,6 +936,73 @@ async fn step_history(cdp: &dyn Cdp, by: i64) -> Result<(), String> {
     cdp.call("Page.navigateToHistoryEntry", json!({"entryId": entry}))
         .await
         .map(|_| ())
+}
+
+/// Most changed elements an act's answer lists before it answers with the whole page instead.
+const MAX_CHANGES: usize = 60;
+
+/// Each element of a snapshot, without its children, by its backend DOM node id.
+fn seen_of(elements: &[Value], refs: &HashMap<String, i64>) -> HashMap<i64, Value> {
+    let mut seen = HashMap::new();
+    fn walk(elements: &[Value], refs: &HashMap<String, i64>, seen: &mut HashMap<i64, Value>) {
+        for e in elements {
+            let node = e["ref"].as_str().and_then(|r| refs.get(r));
+            if let (Some(node), Some(map)) = (node, e.as_object()) {
+                let mut flat = map.clone();
+                flat.remove("children");
+                seen.insert(*node, Value::Object(flat));
+            }
+            if let Some(children) = e["children"].as_array() {
+                walk(children, refs, seen);
+            }
+        }
+    }
+    walk(elements, refs, &mut seen);
+    seen
+}
+
+/// What changed between two reads of the same page, by DOM node: elements that appeared or
+/// changed (with their new refs), and those that went (by role and name, their refs being
+/// gone). `None` when it is more than [`MAX_CHANGES`], so the answer is the whole page.
+fn changes(before: &HashMap<i64, Value>, after: &HashMap<i64, Value>) -> Option<Value> {
+    let same = |a: &Value, b: &Value| {
+        let strip = |v: &Value| {
+            let mut v = v.clone();
+            if let Some(m) = v.as_object_mut() {
+                m.remove("ref");
+            }
+            v
+        };
+        strip(a) == strip(b)
+    };
+    let mut added = Vec::new();
+    let mut changed = Vec::new();
+    for (node, now) in after {
+        match before.get(node) {
+            None => added.push(now.clone()),
+            Some(was) if !same(was, now) => changed.push(now.clone()),
+            Some(_) => {}
+        }
+    }
+    let removed: Vec<Value> = before
+        .iter()
+        .filter(|(node, _)| !after.contains_key(node))
+        .map(|(_, was)| json!({"role": was["role"], "name": was["name"]}))
+        .collect();
+    if added.len() + changed.len() + removed.len() > MAX_CHANGES {
+        return None;
+    }
+    let by_ref = |v: &mut Vec<Value>| {
+        v.sort_by_key(|e| {
+            e["ref"]
+                .as_str()
+                .and_then(|r| r[1..].parse::<u32>().ok())
+                .unwrap_or(u32::MAX)
+        })
+    };
+    by_ref(&mut added);
+    by_ref(&mut changed);
+    Some(json!({"added": added, "changed": changed, "removed": removed}))
 }
 
 fn find_ref<'a>(elements: &'a Value, r: &str) -> Option<&'a Value> {
