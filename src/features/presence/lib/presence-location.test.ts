@@ -23,6 +23,8 @@ const TAB: SessionPlace = {
   tabId: "tab-1",
   tileKey: "agent:acme:default/ada",
   area: null,
+  sessionId: "s-1",
+  inBottom: false,
   showArea: false,
   minimized: false,
 };

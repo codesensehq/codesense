@@ -5114,7 +5114,7 @@
       "name": "mcp_import"
     },
     {
-      "description": "List the MCP servers CodeSense holds for this team (`config/mcp-servers.yml`): `{status:\"ok\", result:{servers:[{id, name, url, auth, status, command?, env?, imported_from?}]}}`. `auth` is `none`, `bearer` or `oauth`; `status` is `Needs login`, `Needs approval`, `Starting`, `Connected · N tools` or `Error: <reason>`. A command (stdio) server also has `command` (its command line) and `env` (variable names only) and starts on first use once the person approves it with mcp_approve. `imported_from` names where mcp_import found a server (`claude` or `agents`). Not gated.\nDocs: arc-e-agents/mcp-only-agents.html",
+      "description": "List the MCP servers CodeSense holds for this team (`config/mcp-servers.yml`): `{status:\"ok\", result:{servers:[{id, name, url, auth, status, sign_in, command?, env?, imported_from?}]}}`. `auth` is `none`, `bearer` or `oauth`; `status` is `Needs login`, `Needs approval`, `Starting`, `Connected · N tools` or `Error: <reason>`. `sign_in` is `{state, checked_at}`: `signed-in`, `needs-sign-in` or `unknown` as the server's last call or login showed, and when (Unix ms, null before any). A command (stdio) server also has `command` (its command line) and `env` (variable names only) and starts on first use once the person approves it with mcp_approve. `imported_from` names where mcp_import found a server (`claude` or `agents`). Not gated.\nDocs: arc-e-agents/mcp-only-agents.html",
       "inputSchema": {
         "properties": {},
         "type": "object"
@@ -5122,7 +5122,7 @@
       "name": "mcp_list"
     },
     {
-      "description": "Log in to an OAuth MCP server from `mcp_list` (its `auth` is `oauth`), by `id`: opens the person's browser to the server's sign-in page and waits up to five minutes for them to finish, then stores the login in the Keychain. Returns `{status:\"ok\", result:{id, name, url, auth, status}}` with the server's status after the login, or `{status:\"error\", message}`. Never returns a token. Gated by the Interactive tier.\nDocs: arc-e-agents/mcp-only-agents.html",
+      "description": "Log in to an OAuth MCP server from `mcp_list` (its `auth` is `oauth`), by `id`: opens the person's browser to the server's sign-in page and waits up to five minutes for them to finish, then stores the login in the Keychain. Returns `{status:\"ok\", result:{id, name, url, auth, status}}` with the server's status after the login, or `{status:\"error\", message}`. Never returns a token. A server that runs its own login (its entry declares `sign_in`, e.g. workspace-mcp's start_google_auth) is signed in by calling that tool, which opens the browser itself: the answer adds `sign_in:{started, next, server_said}`, and the person finishes in the browser before the next call. Gated by the Interactive tier.\nDocs: arc-e-agents/mcp-only-agents.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -5140,7 +5140,7 @@
       "name": "mcp_login"
     },
     {
-      "description": "One MCP server's status, by `id` from mcp_list: `{status:\"ok\", result:{id, name, url, auth, status, command?, env?}}`, with `status` one of `Needs login`, `Needs approval`, `Starting`, `Connected · N tools` or `Error: <reason>`. A command (stdio) server also shows `command` (the exact command line it runs) and `env` (variable names only). Not gated.\nDocs: arc-e-agents/mcp-only-agents.html",
+      "description": "One MCP server's status, by `id` from mcp_list: `{status:\"ok\", result:{id, name, url, auth, status, sign_in, command?, env?}}` (`sign_in` as in mcp_list), with `status` one of `Needs login`, `Needs approval`, `Starting`, `Connected · N tools` or `Error: <reason>`. A command (stdio) server also shows `command` (the exact command line it runs) and `env` (variable names only). Not gated.\nDocs: arc-e-agents/mcp-only-agents.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -13795,41 +13795,6 @@
       "name": "tile_list"
     },
     {
-      "description": "Retired: tile groups no longer minimize. A group is now hidden only when another group's span covers it, and only the person uncovers it; tile_list lists covered groups with `coveredBy`. Always returns `{status:\"validation\", message}` saying so.\nDocs: arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
-      "inputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "additionalProperties": false,
-        "properties": {
-          "name": {
-            "default": null,
-            "description": "The group's exact name, as tile_list shows it.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "tileId": {
-            "default": null,
-            "description": "The group's `tileId`, from tile_list.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "workspace": {
-            "default": null,
-            "description": "A workspace's name or id (from workspace_list): act on the groups of its own tiles. The\nfocused tiles when omitted.",
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "type": "object"
-      },
-      "name": "tile_minimize"
-    },
-    {
       "description": "Move a tab, or a whole tile group, to another group, or split it out into a group of its own on a side; one call, one undo step for the person, and it never moves keyboard focus. Name the `tab` (its key or exact title from tile_list) and its `group` (a `tileId` or exact name), or omit `tab` to move the whole `group`. `to:{group, side}`: `group` is the group to move into or beside, `side` is `center` (join it as a tab, the default) or `left`, `right`, `top`, `bottom` (a new group on that side of it): \"left of the agent group\" is `to:{group:\"<the agent group>\", side:\"left\"}`. A tab with no `to.group` goes beside its own group on `to.side`, which splits it out. To reorder a tab in its group give `to:{before|after:<tab>}` or `to:{index:n}`. `to:{direction}` (`left`, `right`, `up` or `down`, with the `group` and nothing else in `to`) moves the whole group one step that way, as the person's ⌃⌥⌘+arrow does: in a layout of columns, up and down trade places with the group beside it in its column, and left and right join the next column, or at the window's edge split it off into a new column there (a layout of rows mirrors this); a group with nowhere to go that way returns `{moved:false, reason:\"edge\"}`. `workspace` (a name or id from workspace_list) acts on the groups of that workspace's own tiles; the focused tiles when omitted. `to.workspace` (a name or id, or `foreground` for the team's own tiles) moves ONE tab to another workspace of the same team: into `to.group` (with `to.side` for a new group beside it) while that workspace shows its own tiles, else as a tab of its workspace tile; a whole group does not move across workspaces, and the move is not one undo step, so the reply carries `undoable:false` and the tile_move call that moves it back. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tab?, tileId, group, side}}` (a reorder returns `{tab, tileId, group, index, tabs}`) or `{status:\"validation\", message}` (an unknown or ambiguous group or tab, a move the tiles refuse or that changes nothing). Read the groups with tile_list.\nDocs: arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -14070,41 +14035,6 @@
         "type": "object"
       },
       "name": "tile_rename"
-    },
-    {
-      "description": "Retired: tile groups no longer minimize, so there is nothing to restore. A covered group (tile_list's `coveredBy`) comes back only when the person uncovers it. Always returns `{status:\"validation\", message}` saying so.\nDocs: arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
-      "inputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "additionalProperties": false,
-        "properties": {
-          "name": {
-            "default": null,
-            "description": "The group's exact name, as tile_list shows it.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "tileId": {
-            "default": null,
-            "description": "The group's `tileId`, from tile_list.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "workspace": {
-            "default": null,
-            "description": "A workspace's name or id (from workspace_list): act on the groups of its own tiles. The\nfocused tiles when omitted.",
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "type": "object"
-      },
-      "name": "tile_restore"
     },
     {
       "description": "Read or change one open app tile's instance settings: what this instance shows, like a filter, a focus or a sort, kept per instance so other instances of the same app are untouched. `tile` is the id tile_read lists. Without `patch`, returns them; with `patch` (an object of setting values, `null` clears one back to its default), validates it against the tile's settings schema (app_describe lists it), saves it, and the open tile applies it at once. Returns `{status:\"ok\", result:{tile, app, settings}}` with the effective values (defaults merged with what is saved). Refused with a reason for an unknown setting or a value of the wrong type. You may read or change a tile only when your scope may read its page's file. Gated by the Interactive tier.\nDocs: arc-j-mcp/make-an-app.md",

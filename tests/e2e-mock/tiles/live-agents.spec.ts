@@ -5,10 +5,10 @@ import { installAgentListPane, routeAgentListKit } from "../agent-list-support";
 import { skipForemanLanding } from "./fixtures/app-layout";
 
 /**
- * The left nav's Agents section: Agent management and Live agents, two lists. Live is the built-in
- * agent-list pane, mounted in the nav like the dock mounts it. A Live row goes to its session's tab
- * where it is, and opens no dock, bottom pane or terminal; the pane's own header opens the finished
- * runs. Runs with the bottom slot on, on both slot projects.
+ * The left nav's Agents view: Live agents, one list, the agents tree by work, with a "Manage agents"
+ * entry for the Agents app. A Live row goes to its session's tab where it is, and opens no dock,
+ * bottom pane or terminal; the list's foot opens the finished runs. Runs with the bottom slot on,
+ * on both slot projects.
  */
 const PANE_SOURCE = "src/features/shell/slots/__fixtures__/agent-list-pane.html";
 
@@ -80,19 +80,15 @@ async function openLive(page: Page) {
   await expect(page.getByTestId("live-agents")).toBeVisible();
 }
 
-test("the Agents section has two tabs, each its own list, and the badge counts who needs you @p0", async ({
+test("the Agents view is one list, Live agents, with one entry that manages agents @p0", async ({
   page,
 }) => {
   await openLive(page);
-  const tabs = page.getByRole("tablist", { name: "Agents" });
-  await expect(tabs.getByRole("tab", { name: /^Agent management/ })).toBeVisible();
-  await expect(tabs.getByRole("tab", { name: /^Live agents, \d+ need you$/ })).toBeVisible();
-  await tabs.getByRole("tab", { name: /^Agent management/ }).click();
-  await expect(page.getByTestId("nav-agents-view")).toBeVisible();
-  await expect(page.getByTestId("live-agents")).toBeHidden();
-  await page.keyboard.press("ArrowRight");
-  await expect(page.getByTestId("live-agents")).toBeVisible();
-  await expect(page.getByTestId("nav-agents-view")).toBeHidden();
+  const section = page.getByTestId("nav-agents-section");
+  await expect(section.getByTestId("live-agents")).toBeVisible();
+  // No tabs: managing agents is the Agents app's, one small entry away.
+  await expect(page.getByRole("tablist", { name: "Agents" })).toHaveCount(0);
+  await expect(section.getByTestId("nav-manage-agents")).toHaveText("Manage agents");
 });
 
 const paneRow = (page: Page) =>
@@ -128,7 +124,8 @@ test("a Live row goes to its session's tab and opens nothing else @p0", async ({
   await expect.poll(() => activeWorkspace(page)).not.toBe(b);
   const before = await untouched(page);
   const docks = await page.getByTestId("agents-dock").count();
-  await paneRow(page).click();
+  // The agent's own name: line two's manager pill goes to its manager instead.
+  await paneRow(page).locator(".ag-main .ag-name").first().click();
   await expect.poll(() => activeWorkspace(page)).toBe(b);
   await expect.poll(() => agentTab(page)).toEqual({ workspaceId: b, selected: true });
   expect(await untouched(page)).toEqual(before);
@@ -156,12 +153,8 @@ test("with the bottom slot on, there is no Agents column or toggle; the Agents c
   await expect(page.getByTestId("terminal-section")).toHaveAttribute("data-bottom-slot", "true");
   await expect(page.getByTestId("agents-dock")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^Agents, / })).toHaveCount(0);
-  // The reveal paths open Live in the nav, not a dock.
-  await page.evaluate(async () => {
-    const { openAgentManagement } =
-      await import("/src/features/workspaces-nav/lib/agents-nav-tab.ts");
-    openAgentManagement();
-  });
+  // The reveal paths open Live in the nav, not a dock: from another nav view, Live comes back.
+  await page.getByRole("radio", { name: "Workspaces" }).click();
   await expect(page.getByTestId("live-agents")).toBeHidden();
   await page.evaluate(async () => {
     const { revealSlot } = await import("/src/features/shell/slots/reveal-slot.ts");

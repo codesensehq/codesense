@@ -34,6 +34,11 @@ vi.mock("@/features/viewer/lib/focus-cascade", () => ({
 }));
 vi.mock("@/shared/windows/bring-body", () => ({ focusTileBodyOwner: spies.focusTileBodyOwner }));
 vi.mock("@/features/viewer/lib/show-agent", () => ({ showAgent: spies.showAgent }));
+vi.mock("@/features/viewer/lib/agent-list-projection", () => ({
+  useAgentListProjectionStore: {
+    getState: () => ({ sessions: [{ handle: "h", sessionId: "s-1" }] }),
+  },
+}));
 
 import type { AgentSessionRow } from "@/tauri/commands";
 
@@ -47,6 +52,8 @@ const tab = (patch: Partial<Extract<SessionPlace, { kind: "tab" }>> = {}): Sessi
   tabId: "tab-1",
   tileKey: "tab-1",
   area: null,
+  sessionId: "s-1",
+  inBottom: false,
   showArea: false,
   minimized: false,
   ...patch,
@@ -78,20 +85,40 @@ describe("goToSession", () => {
     noForbidden();
   });
 
-  it("does the same for a workspace a slot shows, without moving it", () => {
-    goToSession(tab({ area: "bottom" }));
+  it("does the same for a workspace another slot shows, without moving it", () => {
+    goToSession(tab({ area: "fourth" }));
     expect(spies.setActiveTerminalTab).toHaveBeenCalledOnce();
     expect(spies.activateAndFocusTrayWorkspace).toHaveBeenCalledOnce();
     expect(spies.toggleTerminalWithFocus).not.toHaveBeenCalled();
     noForbidden();
   });
 
-  it("shows a ⌘\\-hidden bottom slot exactly once, through the toggle path", () => {
+  it("opens a tab in the bottom slot in the agent's own workspace, never showing that slot", () => {
+    expect(goToSession(tab({ area: "bottom", inBottom: true }))).toBe("went");
+    expect(spies.showAgent).toHaveBeenCalledWith(
+      { handle: "h", sessionId: "s-1" },
+      { inWorkspace: true },
+    );
+    expect(spies.toggleTerminalWithFocus).not.toHaveBeenCalled();
+    expect(spies.setActiveTerminalTab).not.toHaveBeenCalled();
+    noForbidden();
+  });
+
+  it("shows the only workspace slot, ⌘\\-hidden, exactly once through the toggle path", () => {
     goToSession(tab({ area: "bottom", showArea: true }));
     expect(spies.toggleTerminalWithFocus).toHaveBeenCalledOnce();
     expect(spies.toggleTerminalWithFocus).toHaveBeenCalledWith("org/team");
     expect(spies.setActiveTerminalTab).toHaveBeenCalledOnce();
+    expect(spies.showAgent).not.toHaveBeenCalled();
     noForbidden();
+  });
+
+  it("leaves a bottom-slot tab whose session the roster lacks to Quick view", () => {
+    expect(goToSession(tab({ area: "bottom", inBottom: true, sessionId: "gone" }))).toBe(
+      "needs-view",
+    );
+    expect(spies.showAgent).not.toHaveBeenCalled();
+    expect(spies.toggleTerminalWithFocus).not.toHaveBeenCalled();
   });
 
   it("brings a minimized workspace back as a tile of its own, without swapping the focused one", () => {

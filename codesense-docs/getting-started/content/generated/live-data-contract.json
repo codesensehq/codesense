@@ -93,6 +93,8 @@
         "app.read": "apps:tile",
         "app.setSettings": "apps:tile",
         "app.settings": "apps:tile",
+        "app.signIn": "apps:tile",
+        "app.sources": "apps:tile",
         "app.view": "apps:tile",
         "archive": "inbox:write",
         "canPasteToTerminal": "sessions:read",
@@ -1191,6 +1193,8 @@
       "app_read": "await codesense.app.read(tool, args?) [tile_read] → {content, structuredContent?, isError} as the tool returned it, or {status:'error', error, message} with error one of not-granted (the page is not a tile inside a valid app package, content/apps/<id>/tiles/, or lacks `apps:tile`), needs-login, tool-refused (the tool is not in the manifest's read_tools, or its server neither marks it read-only nor lists it in the hub entry's read_tools), upstream or timeout (30 s). Only a tile inside an app package may call it, and it reaches only that app's own `server`. The engine keeps the newest 20 answers for tile_read while the tile is open. Declare `apps:tile` in <meta name=\"codesense:capabilities\">.",
       "app_set_settings": "await codesense.app.setSettings(patch) [tile_settings] → {status:'ok', settings} or {status:'error', error:'invalid-settings', message}. Changes this instance's settings: each key a declared setting, each value of its type; null clears a value back to its default. Every open frame of the instance hears the change through codesense.app.onSettings(cb), this one included, so render from onSettings.",
       "app_settings": "await codesense.app.settings() [tile_settings] → {status:'ok', settings} or {status:'error', error, message}. This tile instance's settings, as the tile's `settings` schema in app.yaml declares them: each default, then each saved value. Each open instance of an app keeps its own, so a filter or focus set here never changes another workspace's instance.",
+      "app_sign_in": "await codesense.app.signIn({server?}) → {status:'ok', started, signedIn} or {status:'error', error, message}. After a read or verb answered needs-login (it names its server), from the person's click: signs them in again to that source; with no server, the tile's only source (error which-source when it has several, unknown-source for a server it does not read). A server the hub logs in to opens its sign-in page and answers signedIn:true once they finish; a server that runs its own sign-in (its hub entry's sign_in) opens the browser itself and answers started:true, signedIn:false, so retry the read every few seconds until it answers.",
+      "app_sources": "await codesense.app.sources() → {status:'ok', sources:[{server, signIn:{state, checkedAt}}]}: the tile's sources, each with the sign-in state its last call or login showed (signed-in, needs-sign-in or unknown) and when; reading it never connects a server.",
       "app_view": "await codesense.app.view({collection, rows, query?, selected?, state?}) [tile_read] → {status:'ok', rows, cached} or {status:'error', error:'invalid-view', message}. Say what the tile shows now: one of the app's live collections, its rows in display order (each an object with a string id and only declared fields of their type; at most 500 rows and 2 MB), the query, the selected row id and any view state (filter, tab, scroll anchor). An agent reads it with tile_read, so publish after every read and every change of selection or filter. A collection with `cache: files` also writes each row to ~/.codesense/users/<user>/cache.noindex/<app>/<collection>/ as markdown for agents to grep; `cached` counts the files that changed.",
       "example": "const off = codesense.onRoutinesChanged(render); render(); async function render() { const list = await codesense.routines(); for (const r of list) { const {runs} = await codesense.routineRuns({key: r.id, limit: 5}); /* draw r.name and runs[i].phase with textContent */ } }",
       "live": "codesense.onRoutinesChanged(cb) (a routine or one of its runs changed), codesense.onMachinesChanged(cb) (a machine was saved, removed, shared or changed connection state), codesense.onWorktreesChanged(cb) (a managed worktree was added or removed) each run cb on the host's payloadless nudge (window messages codesense:routines-changed, codesense:machines-changed, codesense:worktrees-changed) and return an unsubscribe: re-read then. Session progress arrives with onSessions.",
@@ -1625,6 +1629,18 @@
         "presentationOnlyReason": null,
         "tier": "exempt",
         "verb": "app.setSettings"
+      },
+      {
+        "mcpTwin": null,
+        "presentationOnlyReason": "signs the person in to the tile's own server; an agent uses mcp_login",
+        "tier": "exempt",
+        "verb": "app.signIn"
+      },
+      {
+        "mcpTwin": null,
+        "presentationOnlyReason": "the tile's own sources and their sign-in state; an agent reads mcp_list",
+        "tier": "exempt",
+        "verb": "app.sources"
       },
       {
         "tier": "read",

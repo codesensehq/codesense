@@ -235,7 +235,10 @@ it.each(
         }),
       ).resolves.toMatchObject({ located: true });
       await act(async () => {});
-      expect(show).toHaveBeenCalledWith(row, { preserveFocus: preserveFocus === true });
+      expect(show).toHaveBeenCalledWith(row, {
+        preserveFocus: preserveFocus === true,
+        inWorkspace: true,
+      });
       expect(useViewerStore.getState().activeWorkspace[team]).toBe("b");
       expect(selectActiveTerminalTab(useViewerStore.getState(), team, "b")).toBe("sid");
       expect(document.activeElement).toBe(preserveFocus ? frame : terminal);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { act } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Seam: the real viewer store over the test terminal host, the real named-workspace records and
 // the real roster store, with tiles on. Only the focus helper, toasts, the run-output panel and
@@ -32,6 +32,7 @@ vi.mock("@/tauri/commands", async (importOriginal) => ({
 }));
 
 import { registerMachineLookup } from "@/features/machines/lib/machine-offline";
+import { useSlotAreas, workspaceScopeOf } from "@/features/shell/slots/slot-areas";
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
 import {
   closeNamedWorkspace,
@@ -412,5 +413,103 @@ describe("clicking an agent whose workspace is minimized", () => {
     expect(selectActiveTerminalTab(s(), TEAM, story.id)).toBe("s-story");
     expect(live()).toEqual(expect.arrayContaining(["w1", story.id]));
     expect(minimized()).toEqual([]);
+  });
+});
+
+describe("a click from the agent list never shows the bottom slot (D67)", () => {
+  /** Workspace `ws` drawn in the bottom slot, which ⌘\ has hidden, with main a workspace slot. */
+  function inHiddenBottom(ws: string) {
+    useViewerStore.setState({
+      workspaces: {
+        [TEAM]: [...s().workspaces[TEAM], { id: ws, kind: "generic", cwd: "/b", status: "ready" }],
+      },
+      terminalLayout: { ...s().terminalLayout, bottomSlot: true, mainSlot: true },
+      layoutMode: "viewer",
+      terminalVisible: false,
+    });
+    useSlotAreas.setState({
+      areas: [
+        { id: "main", primary: true, landmark: "tiles" },
+        { id: "bottom", primary: false, landmark: "area:bottom" },
+      ],
+      bindings: { bottom: workspaceScopeOf(TEAM, ws)! },
+      focused: null,
+    });
+  }
+  afterEach(() => {
+    useSlotAreas.setState({ areas: [], bindings: {}, focused: null });
+    useViewerStore.setState({
+      terminalLayout: { ...s().terminalLayout, bottomSlot: false, mainSlot: false },
+    });
+  });
+  const fromList = async (r: AgentSessionRow) => {
+    useAgentListProjectionStore.setState({ sessions: [r], error: null });
+    const outcome = await act(() => showAgent(r, { teamKey: TEAM, inWorkspace: true }));
+    await settle();
+    return outcome;
+  };
+  const bottomStaysHidden = () => {
+    expect(s().layoutMode).toBe("viewer");
+    expect(s().terminalVisible).toBe(false);
+  };
+
+  it("opens a tab in the bottom slot in the workspace its session names", async () => {
+    const a = openNamed("A");
+    const b = openNamed("B");
+    inHiddenBottom("bot");
+    seedTerminalTabs(TEAM, a, ["a-shell"], { active: "a-shell" });
+    seedTerminalTabs(TEAM, "bot", ["s-b", "bot-shell"], { active: "bot-shell" });
+    useViewerStore.setState({ activeWorkspace: { [TEAM]: a } });
+    await settle();
+    expect(await fromList(row({ sessionId: "s-b", chatWorkspaceId: b }))).toEqual({
+      shown: "adopted",
+    });
+    expect(s().activeWorkspace[TEAM]).toBe(b);
+    expect(selectActiveTerminalTab(s(), TEAM, b)).toBe("s-b");
+    expect(tabsIn("bot")).toEqual(["bot-shell"]);
+    expect(tabsIn(a)).toEqual(["a-shell"]);
+    bottomStaysHidden();
+  });
+
+  it("opens one whose session names no workspace in the current named workspace", async () => {
+    const a = openNamed("A");
+    inHiddenBottom("bot");
+    seedTerminalTabs(TEAM, a, ["a-shell"], { active: "a-shell" });
+    seedTerminalTabs(TEAM, "bot", ["s-x"], { active: "s-x" });
+    useViewerStore.setState({ activeWorkspace: { [TEAM]: a } });
+    await settle();
+    const r = row({ sessionId: "s-x" });
+    expect(resolveAgentShow(r, { ...readShowInputs(r, TEAM), openInBottom: true })).toMatchObject({
+      kind: "adopt",
+      home: null,
+    });
+    await fromList(r);
+    expect(s().activeWorkspace[TEAM]).toBe(a);
+    expect(tabsIn(a)).toEqual(["a-shell", "s-x"]);
+    expect(tabsIn("bot")).toEqual([]);
+    bottomStaysHidden();
+  });
+
+  it("leaves a tab in main where it is, and still never shows the bottom slot", async () => {
+    const a = openNamed("A");
+    inHiddenBottom("bot");
+    seedTerminalTabs(TEAM, a, ["a-shell", "s-a"], { active: "a-shell" });
+    useViewerStore.setState({ activeWorkspace: { [TEAM]: a } });
+    await settle();
+    expect(await fromList(row({ sessionId: "s-a", chatWorkspaceId: a }))).toEqual({
+      shown: "tab",
+    });
+    expect(selectActiveTerminalTab(s(), TEAM, a)).toBe("s-a");
+    expect(tabsIn(a)).toEqual(["a-shell", "s-a"]);
+    bottomStaysHidden();
+  });
+
+  it("changes nothing for a Show that is not the list's click", async () => {
+    openNamed("A");
+    inHiddenBottom("bot");
+    seedTerminalTabs(TEAM, "bot", ["s-x"], { active: "s-x" });
+    await settle();
+    const r = row({ sessionId: "s-x" });
+    expect(resolveAgentShow(r, readShowInputs(r, TEAM))).toMatchObject({ kind: "tab" });
   });
 });

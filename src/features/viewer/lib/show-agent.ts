@@ -25,6 +25,13 @@ import {
   type AdoptedRow,
 } from "@/features/viewer/lib/adopt-agent";
 import { showNamedWorkspace } from "@/features/viewer/lib/named-workspaces-app";
+import {
+  areaOfWorkspace,
+  sendWorkspaceToArea,
+  slotAreas,
+  workspaceScopeOf,
+} from "@/features/shell/slots/slot-areas";
+import { BOTTOM_AREA, isMainSlot } from "@/features/viewer/lib/terminal-column";
 import { storyIdFromHandle } from "@/features/viewer/lib/session-story";
 import { tabLayoutDir, workspaceInDir } from "@/features/viewer/lib/workspace-in-dir";
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
@@ -185,6 +192,9 @@ export interface ShowInputs {
   home?: SessionHome | null;
   /** The open tab sits in {@link ShowInputs.home}'s workspace. */
   openInHome?: boolean;
+  /** The open tab's workspace is drawn in the bottom slot, for a click that never shows it
+   *  ({@link ShowOptions.inWorkspace}). */
+  openInBottom?: boolean;
 }
 
 /** The session fields {@link sessionHome} reads. */
@@ -327,6 +337,16 @@ export function resolveAgentShow(
     home: inputs.home,
     ended: { runId: row.provenance?.runId || null, storyId: row.provenance?.storyId || null },
   });
+  // A tab in the bottom slot, for a click that never shows that slot: brought into its workspace.
+  if (
+    open?.tile === "live" &&
+    inputs.openInBottom &&
+    !held &&
+    !inputs.remoteMachine &&
+    row.sessionId
+  ) {
+    return adopt();
+  }
   // Its session names a named or story workspace: shown there, wherever its tab is.
   if (
     (home?.kind === "named" || home?.kind === "story") &&
@@ -625,6 +645,9 @@ export interface ShowOptions {
   into?: string;
   /** Never show a hidden terminal column to focus the tab (Live's Open tab here). */
   keepTerminal?: boolean;
+  /** A click on an agent (the agent list's): with main a workspace slot, it opens as a tab in the
+   *  workspace it belongs to, never in the bottom slot, and never shows that slot (D67). */
+  inWorkspace?: boolean;
 }
 
 let openRunHistory: (() => void) | null = null;
@@ -645,6 +668,19 @@ function heldNotice(held: HeldMachine, name: string): string {
 /** Why a remote agent with no tab on This Mac yet can't be shown. */
 function remoteTablessReason(name: string, machine: string): string {
   return `${name} runs on ${machine}, and its tab hasn't reached ${localMachinePhrase()} yet, so there is nothing to show.`;
+}
+
+/** For a click that never shows the bottom slot: when `sessionId`'s tab ends up in a workspace
+ *  that slot draws while ⌘\ hides it, that workspace moves to the foreground, so the tab shows. */
+function outOfHiddenBottom(teamKey: string, sessionId: string): void {
+  const st = useViewerStore.getState();
+  if (!isMainSlot(st) || st.layoutMode !== "viewer") return;
+  const at = findTabLocationBySessionId(selectTerminalTabIndex(st), sessionId);
+  if (!at || at.teamKey !== teamKey) return;
+  if (areaOfWorkspace(teamKey, at.workspaceId) !== BOTTOM_AREA) return;
+  const key = workspaceScopeOf(teamKey, at.workspaceId);
+  const primary = slotAreas().find((a) => a.primary);
+  if (key && primary) sendWorkspaceToArea(key, primary.id);
 }
 
 /** Carry out a resolved plan. */
@@ -715,6 +751,7 @@ export async function runShowPlan(
       if (!isCurrent()) return "superseded";
       if (!switchToTeam(teamKey, target ?? undefined)) return "refused";
     }
+    if (opts.inWorkspace) outOfHiddenBottom(teamKey, sessionId);
     if (mayFocus(teamKey)) focusTab(teamKey, opts.preserveFocus, opts.keepTerminal);
     return true;
   };
@@ -896,8 +933,17 @@ export async function showAgent(
     return { notShown: reason };
   }
   try {
-    const plan = resolveAgentShow(row, readShowInputs(row, teamKey, opts.storyTeamKey));
-    return await runShowPlan(plan, row, { ...opts, teamKey, name });
+    const inputs = readShowInputs(row, teamKey, opts.storyTeamKey);
+    // With the bottom slot the only workspace slot, it is where tabs are, so it may show.
+    const slotted = opts.inWorkspace === true && isMainSlot(useViewerStore.getState());
+    if (slotted && inputs.open?.tile === "live") {
+      inputs.openInBottom =
+        areaOfWorkspace(inputs.open.teamKey, inputs.open.workspaceId) === BOTTOM_AREA;
+    }
+    const plan = resolveAgentShow(row, inputs);
+    // The bottom slot is never shown for it; without that slot, tabs live in the terminal column.
+    const keepTerminal = opts.keepTerminal || slotted;
+    return await runShowPlan(plan, row, { ...opts, keepTerminal, teamKey, name });
   } catch (e) {
     const reason = `Couldn't show ${name}: ${String(e)}`;
     logger.warn("agents", reason);

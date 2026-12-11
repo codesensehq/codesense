@@ -9,7 +9,7 @@
  * never switches to another.
  */
 import { areaShowing, useSlotAreas, workspaceScopeOf } from "@/features/shell/slots/slot-areas";
-import { BOTTOM_AREA, isBottomSlot } from "@/features/viewer/lib/terminal-column";
+import { BOTTOM_AREA, isBottomSlot, isMainSlot } from "@/features/viewer/lib/terminal-column";
 import { agentKeyOfHandle } from "@/features/viewer/lib/session-of-agent-key";
 import { isHeadlessSession } from "@/features/viewer/lib/agent-row-presentation";
 import {
@@ -32,6 +32,7 @@ export interface PlaceInput {
     teamKey: string;
     workspaceId: string;
     tabId: string;
+    sessionId: string;
     state: "running" | "minimized" | "hidden";
   } | null;
   /** The tab's workspace is open (it has a tile tree to show it). */
@@ -42,6 +43,8 @@ export interface PlaceInput {
   ownerElsewhere: string | null;
   /** The area's place is hidden (the bottom slot after ⌘\). */
   areaHidden: boolean;
+  /** Main's content area is a workspace slot, so a workspace has a place besides the bottom slot. */
+  mainSlot: boolean;
   /** The tile key that holds the tab's body (its agent's key, else its id). */
   tileKey: string;
 }
@@ -54,7 +57,12 @@ export type SessionPlace =
       tabId: string;
       tileKey: string;
       area: string | null;
-      /** Its area is hidden, so a click shows it (through ⌘\) before focusing the tab. */
+      sessionId: string;
+      /** Its workspace is drawn in the bottom slot while main holds workspaces too: a click opens
+       *  it in its own workspace, never in that slot (D67). */
+      inBottom: boolean;
+      /** Its area is hidden, so a click shows it (through ⌘\) before focusing the tab: the bottom
+       *  slot when it is the only workspace slot. */
       showArea: boolean;
       minimized: boolean;
     }
@@ -85,7 +93,9 @@ export function selectSessionPlace(input: PlaceInput): SessionPlace {
     tabId: tab.tabId,
     tileKey: input.tileKey,
     area: input.area,
-    showArea: input.area !== null && input.areaHidden,
+    sessionId: tab.sessionId,
+    inBottom: input.mainSlot && input.area === BOTTOM_AREA,
+    showArea: !input.mainSlot && input.area !== null && input.areaHidden,
     minimized: tab.state === "minimized",
   };
 }
@@ -112,15 +122,23 @@ export function readPlaceInput(
     teamKey,
     headless: isHeadlessSession(row),
     offlineMachine,
-    tab: found
-      ? { teamKey: found.teamKey, workspaceId: found.workspaceId, tabId: found.tab.id, state }
-      : null,
+    tab:
+      found && sid
+        ? {
+            teamKey: found.teamKey,
+            workspaceId: found.workspaceId,
+            tabId: found.tab.id,
+            sessionId: sid,
+            state,
+          }
+        : null,
     workspaceOpen: found
       ? (st.workspaces[found.teamKey]?.some((w) => w.id === found.workspaceId) ?? false)
       : false,
     area,
     ownerElsewhere: found ? tileOwnerElsewhere(found.tab.id) : null,
     areaHidden: area === BOTTOM_AREA && isBottomSlot(st) && st.layoutMode === "viewer",
+    mainSlot: isMainSlot(st),
     tileKey,
   };
 }

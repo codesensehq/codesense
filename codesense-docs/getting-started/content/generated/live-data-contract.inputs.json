@@ -19,7 +19,7 @@
     "src-tauri/src/dashboard_publish/toolkit/cs-live.js": "b1664342106f236a92f44cfc25cd3ce376c93e0e3d82e3197ec95852299fee28",
     "src-tauri/src/http/routes/viewer.rs": "bc0fbd55ad71804a86a77f88cb373ec82f9a0d753bc391464f4f4d986c2f2940",
     "src-tauri/src/mcp/live-data-starter.html": "5de6771ae5c84d74caf264f97a3038b3c826375147f1cf66eb12e87e868a8c61",
-    "src-tauri/src/mcp/live_data_authoring.rs": "8b95c33b42a137cd63cca3bade6f4987950de3044c3b7394d417a26d547794e1",
+    "src-tauri/src/mcp/live_data_authoring.rs": "e01fe4c5108f17bb6b27ed611fed521a805231d3d5f09baefbc34b89d3c25db3",
     "src-tauri/src/records/binding.rs": "35ae79f6dcba7a9f58835f2ee553a54a1eeb774e6716dfcc184adf459a14788f",
     "src-tauri/src/verbs/capabilities.rs": "10c0c384d62bdb80e7b74b6355b1ea35baa01fdd2319ef408462afc6508c386c",
     "src-tauri/src/verbs/commands.rs": "b335efc518a4f5ebfb50ed755d4dd17b4d184f8b8e961d06e84331bd3b52a3b7",
@@ -30,10 +30,10 @@
     "src-tauri/src/verbs/mcp_call_error.rs": "4e22fef3107575e9799b66f5ce8c30117e2ee8c27024e3666815c9059b740872",
     "src-tauri/src/verbs/mod.rs": "9122e28962a8b88c2e5776dbe599819674cd08647b9181121a6f3ad2f87943a8",
     "src-tauri/src/verbs/policy.rs": "e77fbd1391d61e33b9dcb86a7c64c04bc36b762ff9127ae54a42eec9510f14b5",
-    "src-tauri/src/verbs/registry.generated.json": "e4a69a82386aa08bcdf8b272d1e63f2f12254838d1e956da4c6427253320af30",
-    "src-tauri/src/verbs/registry.rs": "4dbfa542c13cc56f2d503ebcf74223e69b896cc15fe520e9284e1430a848f827",
-    "src-tauri/src/verbs/schema.rs": "b9cb2a58518efbf920d03e8a33d2994f11d37081170ec8bf6a786f628844ba32",
+    "src-tauri/src/verbs/registry.generated.json": "281da58dc6661f0eed914b620c2f638745f8d0a05bccef019350957cfabca7c3",
+    "src-tauri/src/verbs/registry.rs": "687ebaab60b95f3ffd55653c38bd9405f417dd3c43276efb60767fc2be7cd86b",
+    "src-tauri/src/verbs/schema.rs": "1f6c546ba8e87fbbf060a2c2cb49f07edabf54adce12dca2e478cf2abcbd8c5d",
     "src-tauri/src/verbs/tests.rs": "7c5f4d093a103693c28c08686535a6fd85485a113bb504d3567742679c76d556"
   },
-  "outputSha256": "51179429b4235c1a1ee826f3299a6f9d9922ed0afe60cd2e9092a9b1a491f4bb"
+  "outputSha256": "38eb6df27ff513f163fd6a53df373f289f1d56e740fded03b1f27f77e5ed2d31"
 }

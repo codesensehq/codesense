@@ -4306,42 +4306,6 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Retired: tile groups no longer minimize. A group is now hidden only when another group's span covers it, and only the person uncovers it; tile_list lists covered groups with `coveredBy`. Always returns `{status:\"validation\", message}` saying so."
-    )]
-    async fn tile_minimize(
-        &self,
-        Parameters(params): Parameters<super::tile_tools::TileGroupParams>,
-    ) -> Result<CallToolResult, ErrorData> {
-        crate::commands::interactive_gate::InteractiveGate::admit("tile_minimize")
-            .map_err(gate_err)?;
-        self.tile_group_call(
-            "tile_minimize",
-            params.tile_id.as_deref(),
-            params.name.as_deref(),
-            params.workspace.as_deref(),
-        )
-        .await
-    }
-
-    #[tool(
-        description = "Retired: tile groups no longer minimize, so there is nothing to restore. A covered group (tile_list's `coveredBy`) comes back only when the person uncovers it. Always returns `{status:\"validation\", message}` saying so."
-    )]
-    async fn tile_restore(
-        &self,
-        Parameters(params): Parameters<super::tile_tools::TileGroupParams>,
-    ) -> Result<CallToolResult, ErrorData> {
-        crate::commands::interactive_gate::InteractiveGate::admit("tile_restore")
-            .map_err(gate_err)?;
-        self.tile_group_call(
-            "tile_restore",
-            params.tile_id.as_deref(),
-            params.name.as_deref(),
-            params.workspace.as_deref(),
-        )
-        .await
-    }
-
-    #[tool(
         description = "Pause one agent's work in tiles, by its `session` id: its next `tile_act` waits until presence_resume, and an action of it in flight stops at its next character or step and answers `{status:\"paused\"}`, keeping what it typed. Other agents keep going. The person pauses an agent by asking it something in its bubble. Gated by the Interactive tier. Returns `{status:\"ok\", result:{session, paused:true, changed}}` (`changed` false when it was paused already) or `{status:\"validation\", message}`."
     )]
     async fn presence_pause(
@@ -20470,8 +20434,6 @@ pub(crate) mod tests {
         "tile_read",
         "app_call",
         "tile_rename",
-        "tile_minimize",
-        "tile_restore",
         "tile_move",
         "tile_close",
         // A file's own operations, the file apps' ⋯ for agents.

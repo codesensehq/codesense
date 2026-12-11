@@ -184,7 +184,7 @@ export function Composer({
     const box = boxRef.current;
     if (box) {
       box.style.height = "";
-      if (box.value) grow(box);
+      if (box.value) growMessageBox(box);
     }
   }, [draftScope]);
   const toRef = useRef<HTMLButtonElement>(null);
@@ -267,7 +267,7 @@ export function Composer({
       setText(value);
       clearFailure(draftKey);
       setEmptyNudge(false);
-      if (boxRef.current) grow(boxRef.current);
+      if (boxRef.current) growMessageBox(boxRef.current);
     },
     sheet: gif.sheet,
   });
@@ -622,7 +622,7 @@ export function Composer({
             setText(e.target.value);
             clearFailure(draftKey);
             setEmptyNudge(false);
-            grow(e.currentTarget);
+            growMessageBox(e.currentTarget);
           }}
           onPaste={fileDrop.onPaste}
           onKeyDown={(e) => {
@@ -812,13 +812,22 @@ function insertNewline(box: HTMLTextAreaElement, setText: (text: string) => void
   box.value = next;
   box.setSelectionRange(start + 1, start + 1);
   setText(next);
-  grow(box);
+  growMessageBox(box);
 }
 
-/** Grow the message box with its text, up to its CSS max-height. */
-function grow(el: HTMLTextAreaElement) {
+/**
+ * Grow the message box with its text, up to its CSS max-height. Its row holds its height while
+ * the box is measured: measuring lays the box out at one line for that moment, and the thread
+ * above, given the room, would have its scroll clamped up by the box's height and stay there,
+ * off its newest message, once the box grew back.
+ */
+export function growMessageBox(el: HTMLTextAreaElement) {
+  const row = el.parentElement;
+  const held = row?.style.minHeight ?? "";
+  if (row) row.style.minHeight = `${row.offsetHeight}px`;
   el.style.height = "auto";
   el.style.height = `${el.scrollHeight}px`;
+  if (row) row.style.minHeight = held;
 }
 
 /**
