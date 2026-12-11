@@ -31,7 +31,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, Runtime, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewWindow};
 use tokio::sync::oneshot;
 
 /// What the UI says when the engine can't run here.
@@ -189,6 +189,33 @@ impl BrowserRegistry {
         }
     }
 
+    /// Makes sure tab `key` has a page an agent can drive. A tab an agent opened behind the one
+    /// shown hasn't drawn its body yet: its page is made hidden in the main window, at a laptop's
+    /// size, and the tab takes it over when it shows.
+    pub(crate) async fn ensure_open(&self, key: &str) -> Result<(), BrowserError> {
+        if !is_browser_key(key) {
+            return Err(BrowserError::NoSuchTile);
+        }
+        if shared().tabs.lock().unwrap().get(key).is_some_and(|tab| tab.created) {
+            return Ok(());
+        }
+        let window = self
+            .app
+            .webview_windows()
+            .into_iter()
+            .find(|(label, _)| crate::windows::is_main(label))
+            .map(|(_, window)| window)
+            .ok_or(BrowserError::NotLoaded)?;
+        open_in(&self.app, window, key, String::new())
+            .await
+            .map_err(|why| if why == ENGINE_MISSING { BrowserError::NotLoaded } else { BrowserError::Cdp(why) })
+    }
+
+    /// Whether tab `key`'s page is loading, or `None` for a key no Browser tab has.
+    pub(crate) fn loading(&self, key: &str) -> Option<bool> {
+        shared().tabs.lock().unwrap().get(key).map(|tab| tab.state.loading)
+    }
+
     /// The page a tab shows, or `None` for a key no Browser tab has.
     pub fn page(&self, key: &str) -> Option<PageInfo> {
         shared().tabs.lock().unwrap().get(key).map(|tab| PageInfo {
@@ -267,7 +294,6 @@ fn person_input(key: &str) {
 }
 
 /// Records and sends the address row's state.
-#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
 fn update_state(app: &AppHandle, key: &str, change: impl FnOnce(&mut BrowserState)) {
     let state = {
         let mut tabs = shared().tabs.lock().unwrap();
@@ -399,15 +425,23 @@ pub async fn browser_open(
     key: String,
     url: Option<String>,
 ) -> Result<(), String> {
-    check_key(&key)?;
-    shared().tabs.lock().unwrap().entry(key.clone()).or_insert_with(|| TabState {
-        state: BrowserState { key: key.clone(), ..Default::default() },
+    open_in(&app, window, &key, url.unwrap_or_default()).await
+}
+
+/// Opens tab `key`'s page in `window` (or keeps the one it has, moved there), on `url` when it is
+/// new: the one way a page is made, for the tab's body and for an agent.
+async fn open_in(app: &AppHandle, window: WebviewWindow, key: &str, url: String) -> Result<(), String> {
+    check_key(key)?;
+    shared().tabs.lock().unwrap().entry(key.to_string()).or_insert_with(|| TabState {
+        state: BrowserState { key: key.to_string(), ..Default::default() },
         ..Default::default()
     });
-    let main_app = app.clone();
-    let url = url.unwrap_or_default();
-    let opened = on_main(&app, move || open(&main_app, &window, &key, &url)).await?;
-    opened
+    let (main_app, owned) = (app.clone(), key.to_string());
+    on_main(app, move || open(&main_app, &window, &owned, &url)).await??;
+    // Say where the page is now: a tab that shows a page an agent already drove fills its address
+    // row from this, not from events sent before it listened.
+    update_state(app, key, |_| {});
+    Ok(())
 }
 
 /// Puts the tab's page on CSS rect (x, y, w, h) of the calling window's page, shown or hidden.
