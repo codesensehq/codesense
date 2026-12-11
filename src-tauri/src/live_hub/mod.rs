@@ -932,7 +932,8 @@ pub fn start(app: &tauri::AppHandle) {
                         boot::mark("agent list roster read");
                     }
                     // The roster couldn't be read (the team state isn't there yet, or its store
-                    // is busy): try again shortly rather than wait for an unrelated change.
+                    // is busy) or the session server is still being reached: try again shortly
+                    // rather than wait for an unrelated change.
                     Ok(false) => retry_rebuild(&handle, roster_retry.failed()),
                     Err(e) => log::warn!("sessions projection: {e}"),
                 }
@@ -1625,6 +1626,13 @@ fn retry_rebuild(app: &tauri::AppHandle, wait: Duration) {
 /// (the agent list can be ready), `Ok(false)` when it couldn't be.
 async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<bool, String> {
     count_rebuild(cause);
+    // A sidecar still being reached hasn't said which sessions run: the list stays not ready and
+    // asks again, never reading a pending connection as no agents.
+    if let crate::terminal::session_server::Presence::Unknown(_) =
+        crate::commands::pty_backend::session_server_presence(app)
+    {
+        return Ok(false);
+    }
     use crate::commands::agent_inbox::InboxHost;
     let hub = app.state::<LiveHub>();
     let launch = app.state::<DashboardLaunchState>();
