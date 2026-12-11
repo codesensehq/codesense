@@ -28,6 +28,7 @@ const presence = (over: Partial<AgentPresence>): AgentPresence => ({
   what: "click",
   why: null,
   at: 1_000,
+  step: null,
   paused: false,
   rect: null,
   log: [],
