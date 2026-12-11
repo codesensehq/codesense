@@ -24,9 +24,9 @@ pub(crate) fn extract(path: &Path) -> Option<Value> {
     if !is_docx(path) {
         return None;
     }
-    let package = Package::open(path, &Guard::DEFAULT).ok()?;
-    let document = docx::read(&package).ok()?;
-    let mut text = document.text();
+    let package = Result::ok(Package::open(path, &Guard::DEFAULT))?;
+    let document = Result::ok(docx::read(&package))?;
+    let mut text = codesense_office::docx::Document::text(&document);
     let truncated = text.len() > MAX_TEXT;
     if truncated {
         let mut end = MAX_TEXT;
@@ -42,7 +42,7 @@ pub(crate) fn extract(path: &Path) -> Option<Value> {
         "paragraphs": document.paragraphs.iter().map(|p| {
             let mut row = json!({"id": p.id, "text": p.text});
             if let Some(level) = p.heading { row["heading"] = level.into(); }
-            if let Some(style) = &p.style { row["style"] = style.as_str().into(); }
+            if let Some(style) = &p.style { row["style"] = json!(style); }
             if p.in_table { row["inTable"] = true.into(); }
             row
         }).collect::<Vec<_>>(),
@@ -72,7 +72,7 @@ pub struct DocEditItem {
 
 /// `items` as edits: each names exactly one of `replace` or `insertAfter`.
 pub(crate) fn edits_from(items: &[DocEditItem]) -> Result<Vec<Edit>, String> {
-    if items.is_empty() {
+    if <[DocEditItem]>::is_empty(items) {
         return Err("edits is empty".into());
     }
     items

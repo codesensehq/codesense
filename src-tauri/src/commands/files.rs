@@ -1449,7 +1449,10 @@ pub(crate) fn write_locked_content(
 ) -> Result<String, String> {
     let zone = file_zone(path, app)?;
     write_locked(path, expected, || write_file_any(app, zone, path, bytes))?;
-    Ok(format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(bytes)))
+    Ok(format!(
+        "{:x}",
+        <sha2::Sha256 as sha2::Digest>::digest(bytes)
+    ))
 }
 
 /// Run `write` only if disk still holds the version `expected` names (the

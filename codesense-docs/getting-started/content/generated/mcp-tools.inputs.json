@@ -5,14 +5,15 @@
     "dashboard-publish"
   ],
   "inputs": {
-    "Cargo.lock": "60567e62d5dc238f65720d5a42db4ab1c963d87620b68ba49b8301ef144f9b46",
-    "src-tauri/Cargo.toml": "3d6c3adda8db8fe78088ba51a0d14a9e743fd65325ea70b90ffe940738895b48",
+    "Cargo.lock": "18d6dcafb107554d2a071ec29be34a1528623a5f3deab47a9ca9f5d17893fa05",
+    "src-tauri/Cargo.toml": "a5ed37c7f98e782ff4105f0d6a7a8980f96c57597b8e1c98941d602860fdbc51",
     "src-tauri/build.rs": "dd95e72d6d4fa6b5c5ff49882a85ba924a9c3458e8725b183d4aa3cb663565a2",
     "src-tauri/crates/codesense-bridge/Cargo.toml": "f0aff344243755c2ecea9a8291355cb419f58ee23ec0a63b81db7509c3b9d564",
     "src-tauri/crates/codesense-browser-helper/Cargo.toml": "5457186ea256973136080bf62ac7bc057650d95e302daad1e0a222f6278559f9",
     "src-tauri/crates/codesense-fs-core/Cargo.toml": "78a5dd75f824a8129c804ef6a420088a0bdb78327e7b8803414a63b338145c5b",
     "src-tauri/crates/codesense-guards/Cargo.toml": "935a2fc3e507373cd90cfba76fcb5ad4eb638c4983ddb11f11a5b440e53e1f3a",
     "src-tauri/crates/codesense-host-proto/Cargo.toml": "edd4a09ea11ef918d74222f026574f23e299942a760b4f4cb313f47eb87492a2",
+    "src-tauri/crates/codesense-office/Cargo.toml": "6243dabf13cf5a905546f7455b638fb046894943b65016e93c3f33cbeb8289b4",
     "src-tauri/crates/codesense-platform/Cargo.toml": "465ae8403ab69bfb3c165984c4a5efd1b4c57ee5ace47374946a0697357d3161",
     "src-tauri/crates/codesense-pty-core/Cargo.toml": "c7c5bbcc4bd52b803428db068e03715f6866b1c026d694a7786e82f899b9882a",
     "src-tauri/crates/codesense-pty-core/src/agent_cli/claude.rs": "38ec6dc1d737daf2e52927e1b15e836ddd8bf0d5923912325e0416cb558ff206",
@@ -27,7 +28,8 @@
     "src-tauri/src/commands/agent_read_model.rs": "4bdb4f73aa4d2d5c6bed3ab139371882794eeabad699a7b0509604205f34642a",
     "src-tauri/src/commands/context_mobility.rs": "bcd0135eb96347a5126130a5258cfa64b06504a669231a7ac8b71b1d43c3cb5c",
     "src-tauri/src/commands/context_repo_git.rs": "5111def8af65cb7199275ee53fa082ad616ef3484599dd42397727e3c8695fef",
-    "src-tauri/src/commands/file_surface.rs": "85d0a73eed6356d5fbfb761c7bd8ce435e0f895fcd4c5bf66993e81b89c7e9fe",
+    "src-tauri/src/commands/file_surface.rs": "4e95d24f744b4a812ad281d00ea32e59f79c10bf90c1accb86fcf5d228360120",
+    "src-tauri/src/commands/office_files.rs": "0cc7e9fa8ecbe453c8f09332da81f6fe23c539502678d02a2122b0d5205ae994",
     "src-tauri/src/commands/pty_layout/remote_shell.rs": "7cf7f1272af96e8b5e923841721e7109c3c1479275fe4fb6548a602c46827d39",
     "src-tauri/src/commands/worktree/seat.rs": "86fd400a2e52b257164d2eaee4b2b805afd8419f41e79b890a9874624672390a",
     "src-tauri/src/content_engine/layers.rs": "143c2fb6def8bcceb8a59ad718b3b3e35500f52c460325191a9f7642b558ff2c",
@@ -68,7 +70,7 @@
     "src-tauri/src/mcp/feedback_tool.rs": "3bfd3c954ae0eae4b7f2d01cddd0e0f8076f40489c4dc84638052fc8c73e5cf5",
     "src-tauri/src/mcp/flat_params.rs": "e117e4759f6dfaf98256eaa76472960ca4227ccd459ceb751540a82d27de8e96",
     "src-tauri/src/mcp/gif_tools.rs": "d091c3bac83026f20fcf33d9aebf9d99be991ff84f365367a8dbdd1d49245686",
-    "src-tauri/src/mcp/handler.rs": "985c15efa60c64e82113d81a71fc13d99c85e578bd6b7e87f05c5941a1fda613",
+    "src-tauri/src/mcp/handler.rs": "d9ccddec5f8532ed0fcd7b47ec5ba6bf74c510262365737038492316f10600c2",
     "src-tauri/src/mcp/handler/caller_scope_tests.rs": "ce0f03a95842f39bcfe6822cc95aea654053c782d3769138b0e20a1b62708897",
     "src-tauri/src/mcp/handler/cp2_inventory_tests.rs": "82c5a3bf5e6f3a4f4cb79ce449ce5b98550982fb06a53114819632825869451a",
     "src-tauri/src/mcp/handler/cp2_mutation_tests.rs": "2a0cef8d12acabbdc81fc9aafd0294a35bc31a69cab9a848335187b560baf1e8",
@@ -84,7 +86,7 @@
     "src-tauri/src/mcp/hub/stdio.rs": "c5a886aeb0c0f3bebb335f36534cedf01e0c05110853bf8fb8668eb6a5dd256d",
     "src-tauri/src/mcp/hub/tests.rs": "75c2ea57b0639f00c254b6b307650ef05cf00d1a2487311a7f0a90df37b9e078",
     "src-tauri/src/mcp/hub/tools.rs": "a4e2e11673cfc3e9d8a1afb1574660e016454c6cdad935faf18d81b334e36e2f",
-    "src-tauri/src/mcp/identity_guard.rs": "1b29109337e14f23d9902b2e0eb7bb1da1d45f5c3e774d921440086688814962",
+    "src-tauri/src/mcp/identity_guard.rs": "dab4caa20fe27ce10b483a0306283c916d7e6ae3162d151d47167d3337e9a61b",
     "src-tauri/src/mcp/identity_tools.rs": "df97d355222b0ad347ba8ec3e157a650e1194407d4dfa376a1425c2f3d14bdde",
     "src-tauri/src/mcp/identity_tools/tests/engine_identity_tests.rs": "5736863b82caaf69d8f08905c7cf1a26339275a6bd87482bfb2be43f65f4ccd0",
     "src-tauri/src/mcp/live_data_authoring.rs": "e01fe4c5108f17bb6b27ed611fed521a805231d3d5f09baefbc34b89d3c25db3",
@@ -108,7 +110,7 @@
     "src-tauri/src/mcp/notes_tools.rs": "74de2b2120b8cdfaa5c388035a8c17982fc625d1c652500b74a178c3fb684cec",
     "src-tauri/src/mcp/outbox_once.rs": "0bfd9fd20457d4898a179895c5eece89d7db1a11de3efc96d92dee5cdd5d5594",
     "src-tauri/src/mcp/overview.rs": "b91962d043b37b851dbec94ae2195f1e29554c321ee92525cfba4decdbdd54ba",
-    "src-tauri/src/mcp/pane_tools.rs": "261a7aa5c8bd0469cfb77531d171b106f2f285b4c8eb4965d3fd74dd093c57cc",
+    "src-tauri/src/mcp/pane_tools.rs": "032ee46a24942c7ec096c45faac528d43f047581c4a6069d671ceda1803b0dc0",
     "src-tauri/src/mcp/pane_tools/caller_scope_tests.rs": "4e7438b6cc164396eefda0b46d9ed2badf09bd6b378ed374ed80bfe61dbf5315",
     "src-tauri/src/mcp/permission_answer.rs": "a0182c09e7885727d535b010c33d954c891fb055524e50f3213e1f842693e906",
     "src-tauri/src/mcp/permission_answer_tests.rs": "469d1e33a7838b4170de2fb8877ca96fc70e6a8e96cc08e46f9c3d2257ff0218",
@@ -191,7 +193,7 @@
     "src-tauri/src/weft/tier_picker.rs": "0ae5e6eb9cad474060a923a2b501b07f5aa286f3a9eb029640edbf1b28d656a3"
   },
   "payloads": {
-    "default": "2beec0c9d2ebdd5c29cfc7c63e3c3f1a11273dec9b841da730da795208341788",
-    "dashboard-publish": "58d8c4852ab38920b14f736fb054c88fbee7b178bf3201ee7c5b4301783c054b"
+    "default": "1deaa05c6c40a674527ed11e6f46a6aabfa61d1617dbb948b2af2581b3616d16",
+    "dashboard-publish": "6f72d5d0bd2d4c49b4f7398c12f19c8220b34fadf756b99e9f63a30d64f6be54"
   }
 }
