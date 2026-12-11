@@ -974,8 +974,19 @@ pub async fn read_file<R: tauri::Runtime>(
 /// tile of a path that isn't says so, and offers to add it.
 #[tauri::command]
 pub async fn file_in_context<R: tauri::Runtime>(app: tauri::AppHandle<R>, path: String) -> bool {
-    let path = Path::new(&path);
-    path_in_context_roots(path, &app) || path_in_worktree_roots(path)
+    app_reads(Path::new(&path), &app)
+}
+
+/// Whether `path` is a context's file or a registered worktree's: where the app reads, before any
+/// file the person opened from outside them.
+pub(crate) fn app_reads<R: tauri::Runtime>(path: &Path, app: &tauri::AppHandle<R>) -> bool {
+    path_in_context_roots(path, app) || path_in_worktree_roots(path)
+}
+
+/// Whether the main window may read `path`: its own unscoped gate, a file the person opened
+/// included. An agent's open of a file it can't show is refused with this.
+pub(crate) fn main_window_reads<R: tauri::Runtime>(path: &Path, app: &tauri::AppHandle<R>) -> bool {
+    FsGate::admit(&editor_read_fs(app), path).is_ok()
 }
 
 /// One raster image's bytes for a team edit's rendered diff (the team's copy, or a

@@ -48,6 +48,7 @@ pub async fn mint_frame<R: tauri::Runtime>(
     let mut pane = None;
     let mut message_html = None;
     let mut caller_scope = "private";
+    let mut person_open = false;
     if let Some(message) = &args.message {
         caller_scope = "message";
         // Resolve the stored message once; its store and sender are the identity
@@ -75,6 +76,22 @@ pub async fn mint_frame<R: tauri::Runtime>(
         caller_scope = "built-in";
         pane = Some(entry);
         team = Some(binding);
+    } else if let Some(folder) = person_open_folder(&app, &args) {
+        // The app's own image or PDF viewer for a file the person opened outside every context:
+        // no team, no records, no network, and its route reads that one file.
+        person_open = true;
+        team = None;
+        args.docs_root = None;
+        args.content_root = folder.clone();
+        args.asset_folder = Some(folder);
+        args.policy = FramePolicy {
+            own_folder_only: true,
+            block_service_workers: true,
+            no_outside_network: true,
+            inbox_media: false,
+            allowed_hosts: Vec::new(),
+            team_safe: false,
+        };
     } else {
         let path = PathBuf::from(&args.document_path);
         // A story worktree's document, rooted at that registered worktree (the
@@ -224,6 +241,11 @@ pub async fn mint_frame<R: tauri::Runtime>(
         .as_ref()
         .map(|t| t.org.clone())
         .or_else(|| location.and_then(|l| l.org));
+    if person_open {
+        return frames
+            .confine_to_person_open(&record.frame_id)
+            .ok_or_else(|| "frame was released".to_string());
+    }
     if let Some(org) = org {
         let binding = frame_records_binding(
             &records_home,
@@ -247,6 +269,40 @@ pub async fn mint_frame<R: tauri::Runtime>(
     } else {
         Ok(record)
     }
+}
+
+/// Files the person opened from outside every context that the app's viewers show: images and PDF,
+/// which run nothing. HTML and SVG can run script, so they show as source until added.
+const PERSON_OPEN_TYPES: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "ico", "pdf",
+];
+
+/// The folder of the mint's document when the mint is the app's own viewer of a file the person
+/// opened outside every context: an image or document slot, with no parent frame, app instance,
+/// message or built-in; a type that runs nothing; and a granted file the app reads no other way.
+fn person_open_folder<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    args: &MintFrameArgs,
+) -> Option<String> {
+    let viewer = matches!(args.slot.as_str(), "image" | "document");
+    if !viewer
+        || args.parent_frame.is_some()
+        || args.instance.is_some()
+        || args.message.is_some()
+        || args.builtin_team.is_some()
+    {
+        return None;
+    }
+    let path = std::path::Path::new(&args.document_path);
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    if !PERSON_OPEN_TYPES.contains(&ext.as_str())
+        || crate::commands::files::app_reads(path, app)
+        || !crate::commands::person_opens::is_granted(path)
+    {
+        return None;
+    }
+    let real = std::fs::canonicalize(path).ok()?;
+    Some(real.parent()?.to_string_lossy().into_owned())
 }
 
 /// Bind only the authenticated principal's bundled file; caller paths cannot supply its identity.

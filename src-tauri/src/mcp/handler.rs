@@ -9622,7 +9622,9 @@ impl CodesenseHandler {
                 &ctx.codesense_home,
                 &ActiveContext::principal(&ctx),
             );
-            super::tile_tools::file_tile_ref(&path, &teams)
+            super::tile_tools::file_tile_ref(&path, &teams, |file| {
+                commands::files::main_window_reads(file, &app)
+            })
         })
         .await
     }

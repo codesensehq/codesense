@@ -639,6 +639,15 @@ describe("buildViewerUrl", () => {
     expect(url).not.toContain("//docs");
   });
 
+  it("serves an absolute file outside the root from its own folder", () => {
+    const url = buildViewerUrl(9123, "/home/user/repo", "/Volumes/Shared/shot.png");
+    const ownFolder = btoa("/Volumes/Shared")
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+    expect(url).toBe(`http://localhost:9123/viewer/${ownFolder}/shot.png`);
+  });
+
   it("handles nested subdirectory paths", () => {
     const url = buildViewerUrl(9123, "/home/user/repo", "/home/user/repo/a/b/c/deep.html");
     expect(url).toContain("/a/b/c/deep.html");
