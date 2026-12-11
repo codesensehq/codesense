@@ -155,6 +155,8 @@ pub const INTERACTIVE_VERBS: &[&str] = &[
     "file_duplicate",
     "file_history",
     "file_export",
+    "sheet_read",
+    "sheet_write",
     "pane_open",
     "pane_close",
     "reorder_workspace",

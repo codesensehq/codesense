@@ -5,6 +5,10 @@
     "op": "file.show",
     "args": { "tileKey": "doc:o:t/b.md", "mode": "source", "at": "42" }
   },
+  "changed": {
+    "op": "file.changed",
+    "args": { "path": "/w/budget.xlsx", "at": "'Q1 ''24'!B2:C3" }
+  },
   "export": {
     "op": "file.export",
     "args": { "path": "/w/a.md", "format": "pdf", "dest": "/w/a.pdf" }

@@ -22,6 +22,7 @@ import {
 } from "@/tauri/commands";
 
 import { exportFileToPath } from "./export-pdf";
+import { bumpFileVersion } from "./file-versions";
 import { showInGonePlace } from "./not-found-actions";
 import { readTileDocFile } from "./tile-doc-file";
 import { isTileFileEditing, setTileFileEditing } from "./tile-file-edit";
@@ -159,7 +160,8 @@ const text = (value: unknown): string | undefined =>
  * The window's side of the MCP file tools (`file.*` requests from Rust): `file.writer` names the
  * agent that is about to write `path`; `file.renamed` moves an open tab onto the renamed file;
  * `file.show` applies a `tile_open`'s `mode` and `at` to the tile; `file.export` renders the file
- * to `dest` with no dialog.
+ * to `dest` with no dialog; `file.changed` says an agent wrote `path` (`sheet_write`): its open
+ * tile reloads and shows the first cell written (`at`).
  */
 export async function handleFileRequest(
   op: string,
@@ -187,6 +189,17 @@ export async function handleFileRequest(
       const target = at ? parseReveal(at) : null;
       if (target) requestReveal(key, target);
       return { shown: true };
+    }
+    case "file.changed": {
+      const path = text(args.path);
+      if (!path) throw new Error("file.changed needs path");
+      bumpFileVersion(path);
+      const key = fileTileKeyOf(teamOfTiles(), path);
+      // A block's first cell: `'Notes'!C2:D3` shows C2.
+      const at = text(args.at)?.replace(/:[^!:]*$/, "");
+      const target = at ? parseReveal(at) : null;
+      if (key && target) requestReveal(key, target);
+      return { shown: !!key };
     }
     case "file.export": {
       const path = text(args.path);

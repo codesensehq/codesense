@@ -255,6 +255,8 @@ const CONNECTION_ONLY_IDENTITY_TOOLS: &[(&str, &[&str])] = &[
     ("file_duplicate", &["path"]),
     ("file_history", &["path", "limit"]),
     ("file_export", &["path", "format", "dest"]),
+    ("sheet_read", &["path", "range"]),
+    ("sheet_write", &["path", "sheet", "cells"]),
     ("mcp_list", &[]),
     ("mcp_status", &["id"]),
     ("mcp_login", &["id"]),

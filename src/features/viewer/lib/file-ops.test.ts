@@ -45,6 +45,7 @@ vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 import requests from "../../../../tests/fixtures/file-requests.json";
 import { noteFileWriter } from "@/shared/tiling/file-save-state";
 import { isTileFileEditing, resetTileFileEditForTests, setTileFileEditing } from "./tile-file-edit";
+import { fileVersionOf } from "./file-versions";
 import { requestReveal } from "./tile-file-reveal";
 import {
   duplicateFileTile,
@@ -157,6 +158,15 @@ describe("handleFileRequest", () => {
   });
   it("file.show ignores a key that isn't a file tile", async () => {
     expect(await handleFileRequest("file.show", { tileKey: "agent:x" })).toEqual({ shown: false });
+  });
+  it("file.changed reloads the file's viewers and shows the first cell written", async () => {
+    const { op, args } = requests.changed;
+    const before = fileVersionOf(args.path);
+    expect(await handleFileRequest(op, args)).toEqual({ shown: true });
+    expect(fileVersionOf(args.path)).toBe(before + 1);
+    expect(requestReveal).toHaveBeenCalledWith("doc:o:t//w/budget.xlsx", {
+      cell: { sheet: "Q1 '24", address: "B2" },
+    });
   });
   it("file.export renders to the destination", async () => {
     const { op, args } = requests.export;

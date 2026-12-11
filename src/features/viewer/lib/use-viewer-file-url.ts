@@ -5,6 +5,8 @@ import { useFrameRecord } from "@/features/dashboard/components/use-frame-record
 import { buildViewerUrl } from "@/shared/lib/viewer-file-type";
 import { getHttpApiPort } from "@/tauri/commands";
 
+import { useFileVersion } from "./file-versions";
+
 export type ViewerFileUrl =
   | { status: "loading" }
   | { status: "error" }
@@ -14,6 +16,7 @@ export type ViewerFileUrl =
  * The address the app's local server gives a file of the team's content (or any file it may read),
  * once the file's frame is minted, as `ImageViewer` gets one: PDF and Word bytes are served, not
  * read through the text commands. `error` when the server is off or the frame can't be minted.
+ * A write the viewer did not make (`bumpFileVersion`) gives a new address, so the bytes reload.
  */
 export function useViewerFileUrl(filePath: string, teamContentPath: string): ViewerFileUrl {
   // `undefined` while the port resolves, `null` when the server is off.
@@ -27,6 +30,7 @@ export function useViewerFileUrl(filePath: string, teamContentPath: string): Vie
       cancelled = true;
     };
   }, []);
+  const version = useFileVersion(filePath);
   const { frameRecord, frameError } = useFrameRecord(port, {
     documentPath: filePath,
     contentRoot: teamContentPath,
@@ -37,6 +41,9 @@ export function useViewerFileUrl(filePath: string, teamContentPath: string): Vie
     return { status: "loading" };
   return {
     status: "ready",
-    url: buildViewerUrl(port, teamContentPath, filePath, { v: 0, origin: frameRecord.origin }),
+    url: buildViewerUrl(port, teamContentPath, filePath, {
+      v: version,
+      origin: frameRecord.origin,
+    }),
   };
 }
