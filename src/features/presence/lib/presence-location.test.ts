@@ -23,7 +23,8 @@ const TAB: SessionPlace = {
   tabId: "tab-1",
   tileKey: "agent:acme:default/ada",
   area: null,
-  showArea: false,
+  sessionId: "s-1",
+  inBottom: false,
   minimized: false,
 };
 const homes = (tile: string) => (tile === "frame-7" ? HOME : null);
