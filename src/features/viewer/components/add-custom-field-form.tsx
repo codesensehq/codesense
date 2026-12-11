@@ -73,7 +73,7 @@ export function AddCustomFieldForm({
   return (
     <div className="flex flex-col gap-2 p-1.5" style={{ minWidth: 220 }}>
       {blocked && (
-        <div className="text-[11px]" role="note" style={{ color: "var(--muted-foreground)" }}>
+        <div className="text-2xs" role="note" style={{ color: "var(--muted-foreground)" }}>
           {disabledReason}
         </div>
       )}
@@ -123,7 +123,7 @@ export function AddCustomFieldForm({
       />
 
       {error && (
-        <div className="text-[11px] text-destructive" role="alert">
+        <div className="text-2xs text-destructive" role="alert">
           {error}
         </div>
       )}

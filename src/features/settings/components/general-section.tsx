@@ -800,7 +800,7 @@ function SummaryHeadingsRow() {
           onKeyDown={field.onKeyDown}
           className="h-7 w-full rounded border border-border bg-background px-2 text-xs font-mono outline-none focus:border-ring"
         />
-        <p className="text-[11px] leading-snug text-muted-foreground">
+        <p className="text-2xs leading-snug text-muted-foreground">
           Ordered, comma-separated. The story card and epic banner show the first section that
           matches; falls back to the document title.
         </p>
@@ -823,7 +823,7 @@ function BrowserDataRow() {
         >
           Clear browsing data…
         </Button>
-        <p className="text-[11px] leading-snug text-muted-foreground">
+        <p className="text-2xs leading-snug text-muted-foreground">
           Cookies, cached files and history from the Browser tab. Bookmarks are kept.
         </p>
       </div>
@@ -919,7 +919,7 @@ function TerminalShellRow() {
         />
         <p
           data-testid="settings-terminal-shell-status"
-          className="text-[11px] leading-snug text-muted-foreground"
+          className="text-2xs leading-snug text-muted-foreground"
         >
           {terminalShellStatus(info)}
         </p>
@@ -1030,7 +1030,7 @@ function AgentClisRow() {
           </p>
         )}
         {agents.length === 0 && !error && (
-          <p className="text-[11px] leading-snug text-muted-foreground">
+          <p className="text-2xs leading-snug text-muted-foreground">
             {status ? "No agent CLIs checked yet." : "Checking…"}
           </p>
         )}
@@ -1080,7 +1080,7 @@ function AgentCliEntry({ basename, agent }: { basename: string; agent: AgentBina
         )}
       </div>
       {!agent.available && !agent.resolving && (
-        <p className="text-[11px] text-muted-foreground">{missingCliRow(basename)}</p>
+        <p className="text-2xs text-muted-foreground">{missingCliRow(basename)}</p>
       )}
       {agent.available && agent.qualified !== null && (
         <p
@@ -1088,8 +1088,8 @@ function AgentCliEntry({ basename, agent }: { basename: string; agent: AgentBina
           data-testid={`settings-agent-cli-${basename}-version-note`}
           className={
             agent.qualified
-              ? "text-[11px] text-muted-foreground"
-              : "text-[11px] text-[var(--cs-warning-text)]"
+              ? "text-2xs text-muted-foreground"
+              : "text-2xs text-[var(--cs-warning-text)]"
           }
         >
           {agent.qualified
@@ -1101,7 +1101,7 @@ function AgentCliEntry({ basename, agent }: { basename: string; agent: AgentBina
         <div
           role="note"
           data-testid={`settings-agent-cli-${basename}-shadowed`}
-          className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] leading-snug"
+          className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-2xs leading-snug"
         >
           <p>Other installs found and not used:</p>
           <ul className="list-disc pl-4">

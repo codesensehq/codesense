@@ -218,9 +218,7 @@ function StartupPicker({
                     <span className="truncate">{name}</span>
                   </span>
                 )}
-                <span className="shrink-0 text-[11px] text-muted-foreground">
-                  {layerLabel(entry)}
-                </span>
+                <span className="shrink-0 text-2xs text-muted-foreground">{layerLabel(entry)}</span>
                 <Button
                   size="sm"
                   variant="outline"

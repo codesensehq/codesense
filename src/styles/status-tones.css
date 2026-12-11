@@ -27,6 +27,21 @@
 @utility border-warning {
   border-color: var(--theme-severity-warning-border);
 }
+@utility text-success-ink {
+  color: color-mix(in oklab, var(--theme-severity-success-fg) 78%, var(--foreground));
+}
+@utility text-success-fg {
+  color: var(--theme-severity-success-fg);
+}
+@utility bg-success-fg {
+  background-color: var(--theme-severity-success-fg);
+}
+@utility bg-success-wash {
+  background-color: var(--theme-severity-success-bg);
+}
+@utility border-success {
+  border-color: var(--theme-severity-success-border);
+}
 @utility bg-needs-wash {
   background-color: color-mix(in srgb, var(--cs-status-needs) 9%, var(--background));
 }

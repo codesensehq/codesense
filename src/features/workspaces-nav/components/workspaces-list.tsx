@@ -986,7 +986,7 @@ function StoryBadge({ teamKey, storyId }: { teamKey: string; storyId: string }) 
       data-story-badge={storyId}
       aria-label={`Story ${storyId}, ${word}. Open story`}
       title={`${storyId} · ${word}`}
-      className="shrink-0 rounded-full bg-muted px-1.5 text-[11px] leading-4 text-muted-foreground hover:bg-accent/60"
+      className="shrink-0 rounded-full bg-muted px-1.5 text-2xs leading-4 text-muted-foreground hover:bg-accent/60"
       style={stage?.color ? { color: stage.color } : undefined}
       onClick={() => openKeyInTiles(teamKey, storyPageKey(storyId), { empty: true })}
     >
@@ -1011,7 +1011,7 @@ function PartyCount({ teamKey, workspaceId }: { teamKey: string; workspaceId: st
       data-party-count={unread}
       aria-label={`Party chat, ${unread} unread`}
       title="Party chat"
-      className="shrink-0 rounded px-0.5 text-[11px] font-semibold tabular-nums hover:bg-muted"
+      className="shrink-0 rounded px-0.5 text-2xs font-semibold tabular-nums hover:bg-muted"
       style={{ color: "var(--theme-chat-party-bg)" }}
       onClick={(e) => {
         e.stopPropagation();

@@ -179,7 +179,7 @@ function BranchGroup({
   const title = `${branch.branch}${branch.own ? " (the lead's own)" : ""}, ${files(branch.files.length)}`;
   return (
     <li data-testid="lead-diff-branch" className="pb-1">
-      <div className="px-3 py-1 text-[11px] font-medium text-muted-foreground">{title}</div>
+      <div className="px-3 py-1 text-2xs font-medium text-muted-foreground">{title}</div>
       {branch.deleted ? (
         <p className="px-3 text-[12px] text-muted-foreground">{`${branch.branch} was deleted`}</p>
       ) : branch.error ? (
@@ -206,7 +206,7 @@ function BranchGroup({
                 >
                   <span className="min-w-0 flex-1 truncate">{file.path}</span>
                   {file.branches > 1 ? (
-                    <span className="shrink-0 text-[11px] text-muted-foreground">{`${file.branches} stories`}</span>
+                    <span className="shrink-0 text-2xs text-muted-foreground">{`${file.branches} stories`}</span>
                   ) : null}
                   <LineStat added={file.added} removed={file.removed} />
                 </button>

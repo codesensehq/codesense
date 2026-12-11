@@ -123,7 +123,7 @@ export function MetadataListChipEditor({
         {overflow > 0 && (
           <button
             type="button"
-            className="px-1 py-0.5 text-[11px]"
+            className="px-1 py-0.5 text-2xs"
             style={{ color: "var(--muted-foreground)" }}
             onClick={() => setExpanded(true)}
           >

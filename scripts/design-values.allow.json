@@ -1,0 +1,414 @@
+{
+  "src/components/ui/button.tsx": {
+    "rounded-[min(var(--radius-md),10px)]": 2,
+    "rounded-[min(var(--radius-md),12px)]": 2,
+    "text-[0.8rem]": 1
+  },
+  "src/components/ui/portaled-select.tsx": {
+    "text-[10px]": 1
+  },
+  "src/components/ui/scroll-area.tsx": {
+    "rounded-[inherit]": 1
+  },
+  "src/components/ui/segmented.tsx": {
+    "text-[13px]": 1
+  },
+  "src/components/ui/shortcut-hint.tsx": {
+    "text-[10px]": 1
+  },
+  "src/components/ui/tooltip.tsx": {
+    "rounded-[2px]": 1
+  },
+  "src/features/agents/components/agent-editor.tsx": {
+    "text-[13px]": 1
+  },
+  "src/features/agents/components/agent-form-fields.tsx": {
+    "text-[10.5px]": 1,
+    "text-[13px]": 2
+  },
+  "src/features/agents/components/agent-launch-sheet.tsx": {
+    "text-[13px]": 11,
+    "text-[12px]": 4,
+    "text-[10.5px]": 1
+  },
+  "src/features/agents/components/agent-list.tsx": {
+    "text-[13px]": 3,
+    "text-[10.5px]": 1
+  },
+  "src/features/agents/components/agent-running.tsx": {
+    "text-[13px]": 1
+  },
+  "src/features/agents/components/face-picker.tsx": {
+    "text-[13px]": 1,
+    "text-[12px]": 1
+  },
+  "src/features/agents/components/new-agent-dialog.tsx": {
+    "text-[13px]": 1
+  },
+  "src/features/agents/components/roles-view.tsx": {
+    "text-[13px]": 1
+  },
+  "src/features/agents/components/schedule-view.tsx": {
+    "text-[13px]": 3
+  },
+  "src/features/browser/components/browser-tab-icon.tsx": {
+    "rounded-[2px]": 1
+  },
+  "src/features/browser/components/browser-tile-body.tsx": {
+    "text-[10px]": 1,
+    "text-[13px]": 1
+  },
+  "src/features/dashboard/components/scope-badge.tsx": {
+    "text-[10px]": 1
+  },
+  "src/features/dashboard/components/status-nav/inline-rename-row.tsx": {
+    "text-[12.5px]": 1
+  },
+  "src/features/dashboard/components/status-nav/nav-agent-mark.tsx": {
+    "text-[11.5px]": 1
+  },
+  "src/features/dashboard/components/status-nav/nav-filter-field.tsx": {
+    "text-[11.5px]": 6,
+    "rounded-[5px]": 3,
+    "text-[12.5px]": 3
+  },
+  "src/features/dashboard/components/status-nav/rows.tsx": {
+    "text-[10px]": 1,
+    "rounded-[5px]": 1,
+    "text-[11.5px]": 4,
+    "text-[12px]": 1
+  },
+  "src/features/git-sync/components/context-history-view.tsx": {
+    "rounded-[3px]": 1,
+    "text-[10.5px]": 2,
+    "text-[11.5px]": 3,
+    "text-[12px]": 1,
+    "text-[12.5px]": 4,
+    "rounded-[5px]": 2
+  },
+  "src/features/git-sync/components/diff-side-strip.tsx": {
+    "text-[12px]": 4,
+    "text-[13px]": 2
+  },
+  "src/features/git-sync/components/file-status-chip.tsx": {
+    "text-[0.65rem]": 1
+  },
+  "src/features/git-sync/components/git-status-button.tsx": {
+    "text-[11.5px]": 5,
+    "rounded-[5px]": 3,
+    "text-[12px]": 1
+  },
+  "src/features/git-sync/components/lead-diff.tsx": {
+    "text-[12px]": 9
+  },
+  "src/features/machines/components/workspace-where-dialog.tsx": {
+    "text-[15px]": 1,
+    "text-[13px]": 1
+  },
+  "src/features/scratch-space/components/scratch-space-tab.tsx": {
+    "text-[0.7rem]": 1
+  },
+  "src/features/settings/components/general-section.tsx": {
+    "text-[10px]": 27
+  },
+  "src/features/settings/components/phases-section/phases-panel.tsx": {
+    "text-[10px]": 1
+  },
+  "src/features/settings/components/workspace-section/member-item.tsx": {
+    "text-[10px]": 1
+  },
+  "src/features/shell/components/context-repo-mark.tsx": {
+    "rounded-[5px]": 1
+  },
+  "src/features/shell/components/identity-menu.tsx": {
+    "rounded-[5px]": 1
+  },
+  "src/features/shell/components/operation-chip.tsx": {
+    "text-[0.68rem]": 1
+  },
+  "src/features/shell/components/status-line.tsx": {
+    "text-[10px]": 1
+  },
+  "src/features/shell/components/tile-drag-layer.tsx": {
+    "text-[10px]": 1
+  },
+  "src/features/shell/host-menu-layer.tsx": {
+    "text-[11.5px]": 1
+  },
+  "src/features/shell/right-pane/live-list.tsx": {
+    "text-[10px]": 1
+  },
+  "src/features/shell/right-pane/panel-maximize-boundary.tsx": {
+    "text-[10px]": 1
+  },
+  "src/features/shell/right-pane/panes/pane-chrome.tsx": {
+    "text-[0.65rem]": 1
+  },
+  "src/features/shell/right-pane/right-pane-stack.tsx": {
+    "text-[10px]": 1
+  },
+  "src/features/team-edits/components/team-edit-diff-dialog.tsx": {
+    "text-[13px]": 1,
+    "text-[12px]": 4,
+    "text-[11.5px]": 2
+  },
+  "src/features/team-edits/components/unsaved-team-edits-button.tsx": {
+    "rounded-[5px]": 3,
+    "text-[11.5px]": 2,
+    "text-[12px]": 1
+  },
+  "src/features/viewer/components/add-custom-field-form.tsx": {
+    "text-[12px]": 3,
+    "text-[11.5px]": 2
+  },
+  "src/features/viewer/components/agent-run-output-host.tsx": {
+    "text-[13px]": 1,
+    "text-[10.5px]": 1
+  },
+  "src/features/viewer/components/agent-tab-waiting.tsx": {
+    "text-[0.55rem]": 1
+  },
+  "src/features/viewer/components/agents-tree-view.tsx": {
+    "text-[12px]": 6
+  },
+  "src/features/viewer/components/code-status-line.tsx": {
+    "text-[0.7rem]": 1
+  },
+  "src/features/viewer/components/commit-graph-rail.tsx": {
+    "text-[0.6rem]": 2,
+    "text-[0.65rem]": 6
+  },
+  "src/features/viewer/components/conflict-banners.tsx": {
+    "text-[0.7rem]": 2
+  },
+  "src/features/viewer/components/context-editor-inset.tsx": {
+    "text-[0.7rem]": 5
+  },
+  "src/features/viewer/components/diff-tile-files.tsx": {
+    "rounded-[1px]": 1
+  },
+  "src/features/viewer/components/doc-viewer.tsx": {
+    "text-[0.9375rem]": 1
+  },
+  "src/features/viewer/components/file-app-controls.tsx": {
+    "text-[0.7rem]": 1
+  },
+  "src/features/viewer/components/file-mode-switch.tsx": {
+    "text-[0.7rem]": 1
+  },
+  "src/features/viewer/components/file-related-menu.tsx": {
+    "text-[10.5px]": 1
+  },
+  "src/features/viewer/components/header-button.ts": {
+    "text-[12px]": 1
+  },
+  "src/features/viewer/components/metadata-band.tsx": {
+    "text-[12px]": 12,
+    "text-[11.5px]": 5,
+    "text-[10px]": 1,
+    "text-[10.5px]": 1
+  },
+  "src/features/viewer/components/metadata-field-controls.tsx": {
+    "text-[12.5px]": 1,
+    "text-[12px]": 5,
+    "text-[10px]": 3
+  },
+  "src/features/viewer/components/metadata-list-chip-editor.tsx": {
+    "text-[11.5px]": 3,
+    "text-[10.5px]": 1
+  },
+  "src/features/viewer/components/new-terminal-chooser.tsx": {
+    "text-[15px]": 1,
+    "text-[10.5px]": 1,
+    "text-[13px]": 1
+  },
+  "src/features/viewer/components/outside-change-bar.tsx": {
+    "text-[0.7rem]": 1
+  },
+  "src/features/viewer/components/progress-chip-row.tsx": {
+    "text-[10px]": 1
+  },
+  "src/features/viewer/components/read-only-chip.tsx": {
+    "text-[12px]": 1
+  },
+  "src/features/viewer/components/related-docs-chip.tsx": {
+    "text-[10.5px]": 2,
+    "text-[13px]": 4
+  },
+  "src/features/viewer/components/run-evidence-view.tsx": {
+    "text-[10px]": 6,
+    "text-[9px]": 1
+  },
+  "src/features/viewer/components/runs-view.tsx": {
+    "text-[12px]": 3
+  },
+  "src/features/viewer/components/scratch-file-badge.tsx": {
+    "text-[10px]": 1,
+    "text-[0.65rem]": 4
+  },
+  "src/features/viewer/components/session-timers-popover.tsx": {
+    "rounded-[var(--ib-radius-sm)]": 1
+  },
+  "src/features/viewer/components/sheet-app-bar.tsx": {
+    "rounded-[5px]": 2
+  },
+  "src/features/viewer/components/source-diff-overlay.tsx": {
+    "text-[13px]": 1,
+    "text-[12px]": 3,
+    "text-[10.5px]": 2,
+    "text-[0.7rem]": 1
+  },
+  "src/features/viewer/components/source-diff-rail.tsx": {
+    "text-[13px]": 1,
+    "text-[10px]": 4,
+    "text-[10.5px]": 4,
+    "rounded-[5px]": 1,
+    "text-[11.5px]": 2,
+    "text-[12px]": 1
+  },
+  "src/features/viewer/components/source-editor-inset.tsx": {
+    "text-[0.7rem]": 1
+  },
+  "src/features/viewer/components/terminal-grid-caption.tsx": {
+    "text-[12px]": 5,
+    "text-[10px]": 2
+  },
+  "src/features/viewer/components/terminal-prompt-segment.tsx": {
+    "text-[12px]": 1,
+    "rounded-[4px]": 1,
+    "text-[11.5px]": 1
+  },
+  "src/features/viewer/components/terminal-tab-bar.tsx": {
+    "rounded-[6px]": 1
+  },
+  "src/features/viewer/components/terminal-tile-chrome.tsx": {
+    "text-[10px]": 1
+  },
+  "src/features/viewer/components/tile-needs-you-slot.tsx": {
+    "text-[10px]": 1
+  },
+  "src/features/viewer/components/tile-tab-bar.tsx": {
+    "rounded-[6px]": 2,
+    "text-[10px]": 1
+  },
+  "src/features/viewer/components/tile-tab-faces.tsx": {
+    "text-[0.65rem]": 4
+  },
+  "src/features/viewer/components/transcript-turns.tsx": {
+    "text-[10px]": 4
+  },
+  "src/features/viewer/components/weft-findings-view.tsx": {
+    "text-[10px]": 1
+  },
+  "src/features/viewer/components/workspace-breadcrumb.tsx": {
+    "text-[10px]": 1
+  },
+  "src/features/viewer/components/workspace-pill.tsx": {
+    "text-[10px]": 2,
+    "text-[0.65rem]": 1
+  },
+  "src/features/viewer/components/workspace-switcher.tsx": {
+    "rounded-[6px]": 1
+  },
+  "src/features/viewer/components/workspace-terminal-panels.tsx": {
+    "text-[10px]": 2
+  },
+  "src/features/viewer/components/worktree-editor/editor-breadcrumbs.tsx": {
+    "text-[0.72rem]": 1,
+    "text-[0.7rem]": 1
+  },
+  "src/features/viewer/components/worktree-editor/editor-quick-open.tsx": {
+    "text-[0.8rem]": 1,
+    "text-[0.68rem]": 1,
+    "text-[0.7rem]": 1,
+    "text-[0.65rem]": 1
+  },
+  "src/features/viewer/components/worktree-editor/editor-states.tsx": {
+    "text-[0.68rem]": 1
+  },
+  "src/features/viewer/components/worktree-editor/editor-status-bar.tsx": {
+    "text-[0.7rem]": 1
+  },
+  "src/features/viewer/components/worktree-editor/editor-tab-strip.tsx": {
+    "rounded-[6px]": 1,
+    "text-[0.68rem]": 1,
+    "text-[0.7rem]": 1
+  },
+  "src/features/viewer/components/worktree-editor/worktree-file-pane.tsx": {
+    "text-[0.72rem]": 2
+  },
+  "src/features/viewer/components/worktree-file-tree.tsx": {
+    "text-[0.7rem]": 2
+  },
+  "src/features/viewer/views/team-workspace-view.tsx": {
+    "text-[0.65rem]": 1
+  },
+  "src/features/weft/components/agent-attention-row.tsx": {
+    "text-[0.7rem]": 1,
+    "text-[0.65rem]": 1
+  },
+  "src/features/weft/components/endorsement-pill.tsx": {
+    "text-[10px]": 6
+  },
+  "src/features/weft/components/inbox-agent-reply-composer.tsx": {
+    "text-[0.7rem]": 2
+  },
+  "src/features/weft/components/inbox-compose.tsx": {
+    "text-[13px]": 1,
+    "text-[12px]": 1
+  },
+  "src/features/weft/components/inbox-message-dashboard.tsx": {
+    "text-[0.65rem]": 1
+  },
+  "src/features/weft/components/recipient-ack-echo.tsx": {
+    "text-[10px]": 1
+  },
+  "src/features/weft/components/t2-window-badge.tsx": {
+    "text-[10px]": 1
+  },
+  "src/features/weft/components/weft-answer-composer.tsx": {
+    "text-[0.7rem]": 3
+  },
+  "src/features/weft/components/weft-attention-row.tsx": {
+    "text-[10px]": 1
+  },
+  "src/features/weft/components/weft-board-header-actions.tsx": {
+    "text-[0.65rem]": 1
+  },
+  "src/features/weft/components/weft-board-you-owe-row.tsx": {
+    "text-[10px]": 1
+  },
+  "src/features/workspaces-nav/components/left-nav-toggle.tsx": {
+    "text-[10px]": 1
+  },
+  "src/features/workspaces-nav/components/nav-row.ts": {
+    "text-[13px]": 1
+  },
+  "src/features/workspaces-nav/components/workspaces-list.tsx": {
+    "text-[10px]": 2,
+    "text-[13px]": 1
+  },
+  "src/shared/components/agent-chat-surface.tsx": {
+    "text-[0.7rem]": 3,
+    "text-[0.65rem]": 2
+  },
+  "src/shared/components/assignee-picker.tsx": {
+    "text-[12.5px]": 3,
+    "text-[12px]": 1
+  },
+  "src/shared/components/menu-section.tsx": {
+    "text-[13px]": 1,
+    "text-[10.5px]": 1
+  },
+  "src/shared/components/person-avatar.tsx": {
+    "text-[9px]": 1,
+    "text-[10px]": 1
+  },
+  "src/shared/lib/render-file-diff.tsx": {
+    "text-[0.7rem]": 1,
+    "text-[11.5px]": 1
+  },
+  "src/shared/lib/side-frame.tsx": {
+    "text-[0.7rem]": 1
+  }
+}

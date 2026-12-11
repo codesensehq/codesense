@@ -133,12 +133,12 @@ export function MachineAppearanceButton({
       >
         <div className="flex items-baseline justify-between gap-2">
           <span className="truncate text-sm font-medium">{machine.label}</span>
-          <span className="shrink-0 text-[11px] text-muted-foreground">Only on this computer</span>
+          <span className="shrink-0 text-2xs text-muted-foreground">Only on this computer</span>
         </div>
 
         {/* What its terminals will look like, in the user's terminal theme. */}
         <div
-          className="relative h-16 overflow-hidden rounded-md border border-border font-mono text-[11px] leading-4"
+          className="relative h-16 overflow-hidden rounded-md border border-border font-mono text-2xs leading-4"
           style={{ backgroundColor: previewBg, color: theme.foreground }}
           data-testid={`machine-appearance-preview-${id}`}
         >
@@ -164,7 +164,7 @@ export function MachineAppearanceButton({
             {custom && (
               <button
                 type="button"
-                className="text-[11px] text-muted-foreground hover:text-foreground hover:underline"
+                className="text-2xs text-muted-foreground hover:text-foreground hover:underline"
                 onClick={() => setMachineColor(id, null)}
               >
                 Use default
@@ -262,7 +262,7 @@ export function MachineAppearanceButton({
           </div>
           {image && (
             <div className="flex items-center gap-2">
-              <label htmlFor={strengthId} className="text-[11px] text-muted-foreground">
+              <label htmlFor={strengthId} className="text-2xs text-muted-foreground">
                 Strength
               </label>
               <input
@@ -276,13 +276,13 @@ export function MachineAppearanceButton({
                 onChange={(e) => setMachineImageOpacity(id, Number(e.target.value) / 100)}
                 className="min-w-0 flex-1 accent-[var(--color-primary)]"
               />
-              <span className="w-8 text-right text-[11px] tabular-nums text-muted-foreground">
+              <span className="w-8 text-right text-2xs tabular-nums text-muted-foreground">
                 {Math.round(imageOpacity * 100)}%
               </span>
             </div>
           )}
           {error && (
-            <p role="alert" className="text-[11px] text-destructive">
+            <p role="alert" className="text-2xs text-destructive">
               {error}
             </p>
           )}

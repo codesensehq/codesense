@@ -338,7 +338,7 @@ function Picker({
         onKeyDown={onKeyDown}
         className="h-7 w-full rounded border border-input bg-transparent px-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       />
-      <div id={`${id}-heading`} className="px-1.5 pt-1 text-[11px] text-muted-foreground">
+      <div id={`${id}-heading`} className="px-1.5 pt-1 text-2xs text-muted-foreground">
         Open now
       </div>
       <div

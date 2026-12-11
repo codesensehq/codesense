@@ -337,7 +337,7 @@ export function QuickOpenDialog({
                       )}
                       {item.chord && (
                         <kbd
-                          className={`flex-shrink-0 rounded border px-1.5 py-0.5 font-mono text-[11px] ${
+                          className={`flex-shrink-0 rounded border px-1.5 py-0.5 font-mono text-2xs ${
                             selected
                               ? "border-accent-foreground/35 bg-accent-foreground/12 text-accent-foreground"
                               : "border-border bg-muted/60 text-muted-foreground"

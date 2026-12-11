@@ -181,7 +181,7 @@ function RoutineListRow({ row, now }: { row: RoutineRow; now: number }) {
               <span
                 data-testid="routine-needs-you"
                 title={needsYou.result_text ?? undefined}
-                className="shrink-0 rounded-full bg-warning-wash px-1.5 text-[11px] font-semibold text-warning-ink"
+                className="shrink-0 rounded-full bg-warning-wash px-1.5 text-2xs font-semibold text-warning-ink"
               >
                 Needs you
               </span>

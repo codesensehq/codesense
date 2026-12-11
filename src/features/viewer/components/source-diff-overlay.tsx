@@ -1198,7 +1198,7 @@ export function SourceDiffOverlay({
               {isEditing && (
                 <span
                   data-testid={`source-diff-activity-${ws.id}`}
-                  className="flex items-center gap-1 text-[11px] font-medium text-[var(--cs-status-added)]"
+                  className="flex items-center gap-1 text-2xs font-medium text-[var(--cs-status-added)]"
                 >
                   <span
                     className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--cs-status-added)]"
@@ -1255,7 +1255,7 @@ export function SourceDiffOverlay({
                       <ChevronUp size={14} />
                     </ChromeIconButton>
                     <span
-                      className="min-w-[4.5rem] text-center text-[11px] tabular-nums text-muted-foreground"
+                      className="min-w-[4.5rem] text-center text-2xs tabular-nums text-muted-foreground"
                       aria-live="polite"
                     >
                       {chunkLabel ?? "—"}

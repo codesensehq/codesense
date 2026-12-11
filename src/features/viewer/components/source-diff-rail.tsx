@@ -128,7 +128,7 @@ export function SourceDiffRail(props: SourceDiffRailProps) {
           <h2 className="text-[13px] font-semibold text-foreground">Changes</h2>
           {count > 0 && (
             <span
-              className="rounded-full bg-[color-mix(in_oklab,var(--foreground)_9%,transparent)] px-1.5 text-[11px] font-medium tabular-nums text-muted-foreground"
+              className="rounded-full bg-[color-mix(in_oklab,var(--foreground)_9%,transparent)] px-1.5 text-2xs font-medium tabular-nums text-muted-foreground"
               aria-label={`${count} changed ${count === 1 ? "file" : "files"}`}
             >
               {count}
@@ -229,7 +229,7 @@ export function SourceDiffRail(props: SourceDiffRailProps) {
               <button
                 type="button"
                 onClick={() => openMachinesPanel(null)}
-                className="inline-flex items-center rounded-md bg-foreground px-2 py-0.5 text-[11px] font-medium text-background hover:bg-foreground/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:[outline-color:var(--ring)]"
+                className="inline-flex items-center rounded-md bg-foreground px-2 py-0.5 text-2xs font-medium text-background hover:bg-foreground/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:[outline-color:var(--ring)]"
               >
                 Open Machines
               </button>
@@ -338,7 +338,7 @@ function RetryButton({ onRetry }: { onRetry: () => void }) {
     <button
       type="button"
       onClick={onRetry}
-      className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:[outline-color:var(--ring)]"
+      className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] px-2 py-0.5 text-2xs font-medium text-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:[outline-color:var(--ring)]"
     >
       <RotateCw size={11} aria-hidden />
       Retry
@@ -415,7 +415,7 @@ function BaseSwitch({
       <InfoTip label={`Comparing ${label}`} side="bottom">
         <span
           data-testid={`source-diff-base-toggle-${wsId}`}
-          className="truncate px-0.5 text-[11px] text-muted-foreground"
+          className="truncate px-0.5 text-2xs text-muted-foreground"
         >
           {label}
         </span>

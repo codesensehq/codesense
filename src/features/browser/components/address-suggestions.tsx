@@ -82,7 +82,7 @@ export function AddressSuggestions({
                   ranges={s.title ? s.titleRanges : s.urlRanges}
                 />
               </span>
-              <span className="min-w-0 shrink truncate text-[11px] text-muted-foreground">
+              <span className="min-w-0 shrink truncate text-2xs text-muted-foreground">
                 <Bolded text={shownUrl(s.url)} ranges={s.urlRanges} />
               </span>
             </>

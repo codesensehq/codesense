@@ -111,7 +111,7 @@ function OutcomeTimestamps({ outcome }: { outcome: RunOutcome }) {
   if (!started && !ended) return null;
   return (
     <div
-      className="text-[11px] text-muted-foreground flex flex-wrap gap-x-3 gap-y-0.5"
+      className="text-2xs text-muted-foreground flex flex-wrap gap-x-3 gap-y-0.5"
       data-testid="agent-result-timestamps"
     >
       {started && <span>Started {started.toLocaleString()}</span>}
@@ -126,7 +126,7 @@ function OutcomeProvenance({ outcome }: { outcome: RunOutcome }) {
     return null;
   return (
     <dl
-      className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground"
+      className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-2xs text-muted-foreground"
       data-testid="agent-result-provenance"
     >
       {outcome.workspace && (
@@ -268,7 +268,7 @@ function ResolvedWorkProduct({ value }: { value: RunWorkProduct }) {
 function LastOutput({ at }: { at: number }) {
   const now = useNowClock(1000);
   return (
-    <span className="text-[11px] text-muted-foreground" data-testid="agent-result-heartbeat">
+    <span className="text-2xs text-muted-foreground" data-testid="agent-result-heartbeat">
       {formatLastOutput(at, now)}
     </span>
   );
@@ -302,7 +302,7 @@ function TailPre({ text }: { text: string }) {
         <button
           type="button"
           onClick={() => setPinned(true)}
-          className="absolute bottom-2 right-2 flex items-center gap-1 rounded border border-border bg-popover px-2 py-1 text-[11px] text-foreground shadow-sm hover:bg-accent"
+          className="absolute bottom-2 right-2 flex items-center gap-1 rounded border border-border bg-popover px-2 py-1 text-2xs text-foreground shadow-sm hover:bg-accent"
           data-testid="agent-result-jump-to-end"
         >
           <ArrowDownToLine className="size-3" />
@@ -348,7 +348,7 @@ function AgentResultBody({
       <div className="flex flex-col gap-1 min-h-0 flex-1">
         {outcome && (
           <span
-            className="text-[11px] italic text-muted-foreground"
+            className="text-2xs italic text-muted-foreground"
             data-testid="agent-result-plain-caption"
           >
             Plain transcript — this agent doesn&apos;t provide structured turns.

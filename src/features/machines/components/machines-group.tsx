@@ -452,7 +452,7 @@ function MachineRow({
           {hidden ? " · Hidden" : ""}
         </p>
         {note && (
-          <p data-testid={`machine-row-note-${id}`} className="text-[11px] text-muted-foreground">
+          <p data-testid={`machine-row-note-${id}`} className="text-2xs text-muted-foreground">
             <span aria-hidden="true">ⓘ </span>
             {note}
           </p>
@@ -460,7 +460,7 @@ function MachineRow({
         {needsPrivateAccount(machine) && (
           <p
             data-testid={`machine-legacy-note-${id}`}
-            className="text-[11px] text-amber-600 dark:text-amber-400"
+            className="text-2xs text-amber-600 dark:text-amber-400"
           >
             <span aria-hidden="true">ⓘ </span>
             {PRIVATE_ACCOUNT_FOR_TABS}
@@ -698,7 +698,7 @@ function TerminalServerStatus({ machine }: { machine: MachineSummary }) {
   return (
     <div
       data-testid={`machine-terminal-server-${machine.machineId}`}
-      className="min-w-0 text-[11px] text-muted-foreground"
+      className="min-w-0 text-2xs text-muted-foreground"
     >
       <p className="truncate">
         <span className={line.tone === "warn" ? TONE_CLASS.warn : undefined}>{line.text}</span>
@@ -708,7 +708,7 @@ function TerminalServerStatus({ machine }: { machine: MachineSummary }) {
         // The end of a path names it: elide from the start (rtl box, ltr text).
         <p
           data-testid={`machine-terminal-server-path-${machine.machineId}`}
-          className="truncate text-left font-mono text-[11px] [direction:rtl]"
+          className="truncate text-left font-mono text-2xs [direction:rtl]"
           title={line.path}
         >
           <bdi dir="ltr">{line.path}</bdi>

@@ -151,7 +151,7 @@ export function ManageTeamsTab() {
                         />
                         <span className="truncate text-sm font-medium">{team.name}</span>
                         {isActive && (
-                          <span className="text-[11px] text-green-600 dark:text-green-400">
+                          <span className="text-2xs text-green-600 dark:text-green-400">
                             · active
                           </span>
                         )}

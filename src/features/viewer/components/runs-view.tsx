@@ -100,7 +100,7 @@ export function RunsView({
         ) : runs.length === 0 ? (
           <div className="px-3.5 py-3">
             <p className="text-[12px] font-medium text-[var(--ag-muted)]">No finished runs yet</p>
-            <p className="mt-1 text-[11px] leading-[15px] text-[var(--ag-faint)]">
+            <p className="mt-1 text-2xs leading-[15px] text-[var(--ag-faint)]">
               Runs that leave output, from routines and agents, collect here.
             </p>
           </div>
@@ -121,7 +121,7 @@ export function RunsView({
                     <li
                       role="presentation"
                       data-testid="run-day"
-                      className="px-3 pb-0.5 pt-2 text-[11px] text-[var(--ag-faint)]"
+                      className="px-3 pb-0.5 pt-2 text-2xs text-[var(--ag-faint)]"
                     >
                       {day} · {shown.filter((r) => dayOf(r) === day).length}
                     </li>

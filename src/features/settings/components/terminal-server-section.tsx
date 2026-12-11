@@ -412,7 +412,7 @@ export function TerminalServerSection() {
       {shown.unowned.length > 0 && (
         <div className="space-y-1" data-testid="terminal-server-unowned">
           <p className="text-xs font-medium">Sessions no app holds</p>
-          <p className="text-[11px] leading-snug text-muted-foreground">
+          <p className="text-2xs leading-snug text-muted-foreground">
             Opened by a CodeSense instance that has been gone for 5 minutes or more (it crashed or
             was force-quit), and shown nowhere. They keep running until ended.
           </p>
@@ -461,7 +461,7 @@ function UnownedRow({ left, onEnded }: { left: UnownedTerminalSession; onEnded: 
     >
       <div className="min-w-0 flex-1">
         <p className="truncate font-mono text-xs">{what}</p>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-2xs text-muted-foreground">
           started {WHEN.format(new Date(left.startedAtMs))}
           {left.runningAgent ? " · running an agent" : ""}
         </p>

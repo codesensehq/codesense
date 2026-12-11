@@ -185,7 +185,7 @@ export function KeptModifiedNote({
             {partialList &&
               ` Only the ${shownPaths.length} listed are replaced; the rest stay as they are.`}
           </p>
-          <ul className="max-h-20 overflow-auto font-mono text-[11px] text-[var(--muted-foreground)]">
+          <ul className="max-h-20 overflow-auto font-mono text-2xs text-[var(--muted-foreground)]">
             {shownPaths.map((p) => (
               <li key={p} className="truncate" title={p}>
                 {p}

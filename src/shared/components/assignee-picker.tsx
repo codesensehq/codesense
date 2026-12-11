@@ -232,7 +232,7 @@ export function AssigneePicker({
                 <span className="min-w-0 flex-1 truncate">
                   {assignedLogin.startsWith("person:") ? "Unknown person" : `@${assignedLogin}`}
                 </span>
-                <span className="shrink-0 text-[11px] text-[var(--muted-foreground)]">
+                <span className="shrink-0 text-2xs text-[var(--muted-foreground)]">
                   not in roster
                 </span>
               </button>
@@ -250,7 +250,7 @@ export function AssigneePicker({
                 >
                   <PersonAvatar person={p} login={p.github_username} size="sm" />
                   <span className="min-w-0 flex-1 truncate">{presentation.label}</span>
-                  <span className="shrink-0 text-[11px] text-[var(--muted-foreground)]">
+                  <span className="shrink-0 text-2xs text-[var(--muted-foreground)]">
                     {presentation.secondaryHandle
                       ? `@${presentation.secondaryHandle}`
                       : presentation.linked

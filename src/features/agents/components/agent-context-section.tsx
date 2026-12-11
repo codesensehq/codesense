@@ -503,7 +503,7 @@ function RepoOverrideBlock({
             >
               <Minus aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
               <span className="truncate font-mono">{pattern}</span>
-              <span className="shrink-0 rounded bg-muted px-1 text-[11px] text-muted-foreground">
+              <span className="shrink-0 rounded bg-muted px-1 text-2xs text-muted-foreground">
                 left out
               </span>
               <button
@@ -1000,7 +1000,7 @@ export function AgentContextSection({
               : "Resolving…"}
         </span>
         {view && view.startup.length > 0 && (
-          <span className="basis-full text-right text-[11px] text-muted-foreground">
+          <span className="basis-full text-right text-2xs text-muted-foreground">
             Counts its {plural(view.startup.length, "startup path")} too.
           </span>
         )}

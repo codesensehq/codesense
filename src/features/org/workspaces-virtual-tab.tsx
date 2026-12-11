@@ -89,7 +89,7 @@ export function ManageWorkspacesTab() {
                       )}
                       <span className="truncate text-sm font-medium">{org.display_name}</span>
                       {isActive && (
-                        <span className="inline-flex items-center gap-1 text-[11px] text-green-600 dark:text-green-400">
+                        <span className="inline-flex items-center gap-1 text-2xs text-green-600 dark:text-green-400">
                           <Check size={12} aria-hidden="true" /> open
                         </span>
                       )}
@@ -113,7 +113,7 @@ export function ManageWorkspacesTab() {
 
           {disabledOrgs.length > 0 && (
             <>
-              <p className="mt-2 px-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+              <p className="mt-2 px-1 text-2xs font-medium uppercase tracking-wide text-muted-foreground">
                 Disabled
               </p>
               {disabledOrgs.map((org) => (

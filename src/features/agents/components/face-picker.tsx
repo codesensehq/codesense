@@ -119,7 +119,7 @@ export function FacePicker({
             <AgentFaceView face={autoFace} size={30} />
             <span className="min-w-0 text-left">
               <span className="block text-[13px] font-medium leading-4">{autoLabel}</span>
-              <span className="block truncate text-[11px] leading-[14px] text-muted-foreground">
+              <span className="block truncate text-2xs leading-[14px] text-muted-foreground">
                 {autoNote}
               </span>
             </span>

@@ -40,12 +40,12 @@ import { useTeamEditsRefresh } from "../stores/use-team-edits-refresh";
 import { TeamEditDiffDialog } from "./team-edit-diff-dialog";
 
 const CARD_BTN =
-  "inline-flex h-[22px] items-center rounded-[5px] border border-border px-1.5 text-[11px] text-foreground hover:bg-[color-mix(in_srgb,var(--foreground)_6%,transparent)] focus-visible:outline-none focus-visible:ring-[1.5px] focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45";
+  "inline-flex h-[22px] items-center rounded-[5px] border border-border px-1.5 text-2xs text-foreground hover:bg-[color-mix(in_srgb,var(--foreground)_6%,transparent)] focus-visible:outline-none focus-visible:ring-[1.5px] focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45";
 /** A row's quiet actions: words, no frame, until hovered or focused. */
 const ROW_BTN =
-  "inline-flex h-[22px] items-center rounded-[5px] px-1.5 text-[11px] text-muted-foreground hover:bg-[color-mix(in_srgb,var(--foreground)_7%,transparent)] hover:text-foreground focus-visible:text-foreground focus-visible:outline-none focus-visible:ring-[1.5px] focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent";
+  "inline-flex h-[22px] items-center rounded-[5px] px-1.5 text-2xs text-muted-foreground hover:bg-[color-mix(in_srgb,var(--foreground)_7%,transparent)] hover:text-foreground focus-visible:text-foreground focus-visible:outline-none focus-visible:ring-[1.5px] focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent";
 const CARD_BTN_PRIMARY =
-  "inline-flex h-[22px] items-center rounded-[5px] border border-foreground bg-foreground px-2 text-[11px] font-[550] text-popover hover:opacity-90 focus-visible:outline-none focus-visible:ring-[1.5px] focus-visible:ring-ring focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-45";
+  "inline-flex h-[22px] items-center rounded-[5px] border border-foreground bg-foreground px-2 text-2xs font-[550] text-popover hover:opacity-90 focus-visible:outline-none focus-visible:ring-[1.5px] focus-visible:ring-ring focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-45";
 
 /** A pen over a line: the "unsaved" mark, in the scope row's stroke family. */
 function UnsavedGlyph() {
@@ -182,14 +182,14 @@ function FileRow({
         <span className="min-w-0 flex-1" title={file.path}>
           <span className="block truncate text-foreground">{baseName(file.path)}</span>
           {dirName(file.path) && (
-            <span className="block truncate text-[11px] text-muted-foreground">
+            <span className="block truncate text-2xs text-muted-foreground">
               {dirName(file.path)}
             </span>
           )}
           {note && !confirming && (
             <span
               className={cn(
-                "block text-[11px]",
+                "block text-2xs",
                 file.kind === "conflict"
                   ? "text-[var(--cs-git-conflict)]"
                   : "text-muted-foreground",
@@ -251,9 +251,7 @@ function FileRow({
             }
           }}
         >
-          <span className="min-w-0 flex-1 text-[11px] text-foreground">
-            {discardSentence(file)}
-          </span>
+          <span className="min-w-0 flex-1 text-2xs text-foreground">{discardSentence(file)}</span>
           <button
             type="button"
             className={CARD_BTN_PRIMARY}
@@ -270,7 +268,7 @@ function FileRow({
       {result && (
         <p
           className={cn(
-            "mt-0.5 pl-6 text-[11px]",
+            "mt-0.5 pl-6 text-2xs",
             result.ok ? "text-muted-foreground" : "text-[var(--cs-git-conflict)]",
           )}
           role={result.ok ? "status" : "alert"}
@@ -393,7 +391,7 @@ function WorkspaceSection({
         )}
       </div>
       {(line || ws.target.kind === "remote") && (
-        <div className="flex items-center gap-2 px-3 pb-1 text-[11px] text-muted-foreground">
+        <div className="flex items-center gap-2 px-3 pb-1 text-2xs text-muted-foreground">
           <span
             className="min-w-0 flex-1"
             role={ws.state === "unknown" && !allResult ? "alert" : undefined}
@@ -439,7 +437,7 @@ function WorkspaceSection({
       )}
       {files.length > 0 && (why || all.length > 1) && (
         <div className="flex items-center gap-2 px-3 pt-1">
-          <span className="min-w-0 flex-1 text-[11px] text-muted-foreground">{why}</span>
+          <span className="min-w-0 flex-1 text-2xs text-muted-foreground">{why}</span>
           {all.length > 1 && (
             <button
               type="button"
@@ -464,7 +462,7 @@ function WorkspaceSection({
       {allResult && (
         <p
           className={cn(
-            "px-3 pt-0.5 text-[11px]",
+            "px-3 pt-0.5 text-2xs",
             allResult.ok ? "text-muted-foreground" : "text-[var(--cs-git-conflict)]",
           )}
           role={allResult.ok ? "status" : "alert"}

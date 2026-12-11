@@ -148,9 +148,9 @@ export interface SetupLineViewProps {
 }
 
 export const PRIMARY_BUTTON =
-  "inline-flex min-h-6 items-center rounded border border-[var(--accent)] px-2 text-[11px] font-medium text-[var(--foreground)] transition-colors hover:bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex min-h-6 items-center rounded border border-[var(--accent)] px-2 text-2xs font-medium text-[var(--foreground)] transition-colors hover:bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50";
 export const SECONDARY_BUTTON =
-  "inline-flex min-h-6 items-center rounded border border-[var(--border)] px-2 text-[11px] text-[var(--muted-foreground)] transition-colors hover:text-[var(--foreground)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex min-h-6 items-center rounded border border-[var(--border)] px-2 text-2xs text-[var(--muted-foreground)] transition-colors hover:text-[var(--foreground)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50";
 export const ICON_BUTTON =
   "inline-flex size-6 shrink-0 items-center justify-center rounded text-[var(--muted-foreground)] hover:text-[var(--foreground)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]";
 
@@ -291,7 +291,7 @@ function UpdateServerButton({
   const [why, setWhy] = useState<string | null>(null);
   if (step === "updated")
     return (
-      <span role="status" className="text-[11px] text-[var(--muted-foreground)]">
+      <span role="status" className="text-2xs text-[var(--muted-foreground)]">
         Terminal server updated
       </span>
     );
@@ -324,7 +324,7 @@ function UpdateServerButton({
         {step === "updating" ? "Updating…" : "Update terminal server"}
       </button>
       {step === "failed" && why && (
-        <span role="alert" className="text-[11px] text-[var(--foreground)]">
+        <span role="alert" className="text-2xs text-[var(--foreground)]">
           Couldn&apos;t update: {why}
         </span>
       )}

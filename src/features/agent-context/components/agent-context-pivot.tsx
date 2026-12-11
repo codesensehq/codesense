@@ -385,7 +385,7 @@ export function AgentContextPivot({
       </FloatingMenu>
       {agent && (
         <div
-          className="col-span-2 flex min-w-0 items-center gap-1.5 pl-[22px] text-[11px] leading-4 text-muted-foreground tabular-nums"
+          className="col-span-2 flex min-w-0 items-center gap-1.5 pl-[22px] text-2xs leading-4 text-muted-foreground tabular-nums"
           data-testid="agent-context-summary"
           aria-busy={loading || (!view && !error)}
         >

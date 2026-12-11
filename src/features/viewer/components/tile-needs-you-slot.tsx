@@ -287,7 +287,7 @@ export function TileNeedsYouSlot({
         </p>
       )}
       <ManagedQuestionPanel sessionId={target.tab.sessionId} showPendingCount={false} />
-      <p className="text-[11px] text-muted-foreground" data-testid="tile-question-keys">
+      <p className="text-2xs text-muted-foreground" data-testid="tile-question-keys">
         {keyHint}
       </p>
     </div>

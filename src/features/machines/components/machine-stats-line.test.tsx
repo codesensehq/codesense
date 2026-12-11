@@ -27,7 +27,7 @@ describe("Machine resource line", () => {
     const line = screen.getByText(/Load 38% of 8 cores/);
     expect(line).toHaveTextContent("Memory 12.1 / 16 GB · 84 GB free of 460 GB · reported");
     expect(line.title).toMatch(/^Reported by This Mac at .* \(\/workspaces\)$/);
-    expect(line).toHaveClass("text-[11px]", "text-muted-foreground", "tabular-nums");
+    expect(line).toHaveClass("text-2xs", "text-muted-foreground", "tabular-nums");
   });
   it("does not invent a sample when fields have not arrived", () => {
     const { container } = render(<MachineStatsLine machine={machine} />);

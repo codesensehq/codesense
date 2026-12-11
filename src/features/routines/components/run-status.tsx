@@ -148,7 +148,7 @@ export function RunDetails({
           <dd>{result}</dd>
           <dt className="text-muted-foreground">Run</dt>
           <dd className="flex items-center gap-1">
-            <span className="font-mono text-[11px]">{run.run_id}</span>
+            <span className="font-mono text-2xs">{run.run_id}</span>
             <button
               type="button"
               aria-label="Copy run id"

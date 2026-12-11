@@ -77,7 +77,7 @@ export function FileTileFooter({
         <div
           data-testid="file-tile-updated"
           title={RELOAD_TITLE}
-          className="flex-shrink-0 truncate border-t border-[var(--border)] px-2 py-0.5 text-[11px] leading-4 text-muted-foreground"
+          className="flex-shrink-0 truncate border-t border-[var(--border)] px-2 py-0.5 text-2xs leading-4 text-muted-foreground"
         >
           {update.name === OUTSIDE_WRITER
             ? `Reloaded · changed ${OUTSIDE_WRITER}`

@@ -533,7 +533,7 @@ export function AddMachinePanel({
                 }}
               />
               {address.trim() && !parsed && (
-                <p className="text-[11px] text-destructive">Use user@host or user@host:port.</p>
+                <p className="text-2xs text-destructive">Use user@host or user@host:port.</p>
               )}
             </div>
           )}
@@ -550,9 +550,7 @@ export function AddMachinePanel({
                   dirty();
                 }}
               />
-              {!jumpOk && (
-                <p className="text-[11px] text-destructive">Use host or user@host:port.</p>
-              )}
+              {!jumpOk && <p className="text-2xs text-destructive">Use host or user@host:port.</p>}
             </div>
           ) : (
             <button
@@ -625,7 +623,7 @@ export function AddMachinePanel({
                 }}
               />
               {!keyPathOk && (
-                <p className="text-[11px] text-destructive">
+                <p className="text-2xs text-destructive">
                   Use a path to the key file, like ~/.ssh/id_ed25519.
                 </p>
               )}
@@ -656,7 +654,7 @@ export function AddMachinePanel({
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-2xs text-muted-foreground">
                 {passphraseDialogHint()} CodeSense keeps it in your keychain and never shows or
                 sends it.
               </p>
@@ -704,7 +702,7 @@ export function AddMachinePanel({
             <p
               role="note"
               data-testid="add-machine-logout-warning"
-              className={cn("text-[11px]", TONE_CLASS.warn)}
+              className={cn("text-2xs", TONE_CLASS.warn)}
             >
               {install.logoutWarning}
             </p>
@@ -758,7 +756,7 @@ export function AddMachinePanel({
               {showCommands ? "Hide commands" : "Show commands"}
             </button>
             {showCommands && (
-              <pre className="overflow-x-auto rounded bg-muted p-2 text-[11px]">
+              <pre className="overflow-x-auto rounded bg-muted p-2 text-2xs">
                 {report.installPlan.commands.join("\n")}
               </pre>
             )}
@@ -790,7 +788,7 @@ export function AddMachinePanel({
                 </label>
               ))}
               {share === "team" && (
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-2xs text-muted-foreground">
                   Teammates see the address and the pinned key; they sign in with their own keys.
                 </p>
               )}
@@ -814,12 +812,12 @@ export function AddMachinePanel({
           />
           Reconnect in background
         </label>
-        <p id="machine-auto-connect-help" className="text-[11px] text-muted-foreground">
+        <p id="machine-auto-connect-help" className="text-2xs text-muted-foreground">
           Your setting. Machines with open tabs reconnect when CodeSense opens either way.
           Background reconnect never grants trust or prompts for credentials, so a key with a
           passphrase connects only when you pick the machine.
         </p>
-        <p className="text-[11px] text-muted-foreground">{CREDENTIALS_IN_KEYCHAIN}.</p>
+        <p className="text-2xs text-muted-foreground">{CREDENTIALS_IN_KEYCHAIN}.</p>
       </div>
     </ReservePanel>
   );
@@ -865,7 +863,7 @@ function ChecklistRow({
       </div>
       {step.status === "needsTrust" && step.fingerprint && (
         <div className="ml-[7.5rem] flex items-center gap-2">
-          <code className="rounded bg-muted px-1 text-[11px]">{step.fingerprint}</code>
+          <code className="rounded bg-muted px-1 text-2xs">{step.fingerprint}</code>
           <button
             type="button"
             data-testid="machine-trust-key"

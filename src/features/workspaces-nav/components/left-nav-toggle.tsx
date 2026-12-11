@@ -9,7 +9,7 @@ import { LEFT_NAV_VIEWS, type LeftNavView } from "../lib/left-nav-view";
 
 /** The switch's track, and a segment on it, off and on: main's workspace pills in the title bar
  *  wear exactly these, so the two read as one kind of control. */
-const SWITCH_TRACK = "gap-0.5 rounded-md bg-muted/60 p-0.5 text-[11px]";
+const SWITCH_TRACK = "gap-0.5 rounded-md bg-muted/60 p-0.5 text-2xs";
 const SWITCH_SEGMENT = "h-6 rounded px-1";
 const SWITCH_SEGMENT_ON = "bg-background font-medium text-foreground shadow-sm";
 const SWITCH_SEGMENT_OFF = "text-muted-foreground hover:text-foreground";

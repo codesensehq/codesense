@@ -139,7 +139,7 @@ step_gitleaks() {
     --log-opts="$base..$head" .
 }
 step_gen-docs() { pnpm -s gen:docs:check:pr; }
-step_colours() { node scripts/check-hardcoded-colors.mjs; }
+step_colours() { node scripts/check-hardcoded-colors.mjs && node scripts/check-design-values.mjs; }
 # --skip-rust: the terminal guard's other half is a cargo test, which CI's Rust job runs.
 step_node-lints() {
   node scripts/check-terminal-arch.mjs --skip-rust &&

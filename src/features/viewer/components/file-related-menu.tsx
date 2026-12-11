@@ -123,7 +123,7 @@ function SectionLabel({ label, hint }: { label: string; hint: string }) {
   return (
     <DropdownMenuLabel className="flex items-baseline justify-between gap-2" style={MUTED}>
       <span className="text-[10.5px] font-semibold uppercase tracking-[0.08em]">{label}</span>
-      <span className="text-[11px] font-normal">{hint}</span>
+      <span className="text-2xs font-normal">{hint}</span>
     </DropdownMenuLabel>
   );
 }

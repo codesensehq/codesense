@@ -361,9 +361,7 @@ function ContextRepoSection({
               <ContextRepoMark slug={org.slug} name={contextRepoName(org)} size={20} />
               <span className="truncate">{contextRepoName(org)}</span>
               {isActive && (
-                <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">
-                  this window
-                </span>
+                <span className="ml-auto shrink-0 text-2xs text-muted-foreground">this window</span>
               )}
             </button>
             {/* Disable (soft-remove): only while another repo stays enabled. Its own item,
@@ -393,7 +391,7 @@ function ContextRepoSection({
           <p
             id={disabledHeadingId}
             role="presentation"
-            className="px-2 pb-0.5 pt-1.5 text-[11px] text-muted-foreground"
+            className="px-2 pb-0.5 pt-1.5 text-2xs text-muted-foreground"
           >
             Disabled
           </p>
@@ -471,7 +469,7 @@ function YouSection({
           <NotebookPen size={15} strokeWidth={1.75} />
         </MenuLeadIcon>
         <span>Private</span>
-        <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">Only you see it</span>
+        <span className="ml-auto shrink-0 text-2xs text-muted-foreground">Only you see it</span>
       </button>
       <button
         type="button"

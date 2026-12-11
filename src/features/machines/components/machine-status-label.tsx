@@ -20,7 +20,7 @@ export function MachineStatusLabel({
     <span
       data-testid={testId}
       className={cn(
-        "inline-flex min-w-0 items-center gap-1 text-[11px]",
+        "inline-flex min-w-0 items-center gap-1 text-2xs",
         TONE_CLASS[view.tone],
         className,
       )}
@@ -44,7 +44,7 @@ export function AttentionBadge({ count, compact = false }: { count: number; comp
       data-testid="machine-attention"
       aria-label={label}
       title={label}
-      className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-500/15 px-1 text-[11px] font-medium text-amber-700 dark:text-amber-300"
+      className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-500/15 px-1 text-2xs font-medium text-amber-700 dark:text-amber-300"
     >
       <span aria-hidden="true">⚑</span>
       {compact ? count : ` ${label}`}

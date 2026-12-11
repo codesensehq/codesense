@@ -586,7 +586,7 @@ function ConflictSection({
         <p className="mt-1.5 text-muted-foreground">{conflict.lastWriter} last wrote this file</p>
       )}
       {conflict.heldBack.length > 0 && (
-        <p className="mt-2 rounded-[5px] bg-[color-mix(in_srgb,var(--foreground)_6%,transparent)] px-2 py-1.5 text-[11px]">
+        <p className="mt-2 rounded-[5px] bg-[color-mix(in_srgb,var(--foreground)_6%,transparent)] px-2 py-1.5 text-2xs">
           <b className="font-semibold">Held back:</b> {conflict.heldBack.length}{" "}
           {conflict.heldBack.length === 1 ? "change" : "changes"} from GitHub (
           {conflict.heldBack.map((p) => p.split("/").pop()).join(", ")}) arrive once this is
@@ -813,7 +813,7 @@ export function PrivateCommitButton({ teamKey, orgRoot }: { teamKey: string; org
   };
   if (!agentNames.length)
     return (
-      <span className="text-[11px] font-normal text-muted-foreground">
+      <span className="text-2xs font-normal text-muted-foreground">
         No agent on {localMachinePhrase()} to ask.
       </span>
     );

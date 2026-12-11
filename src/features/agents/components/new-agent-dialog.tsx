@@ -267,7 +267,7 @@ export function SaveSessionAsAgentDialog({
                 <MiddleTruncate
                   text={session.cwd}
                   title={session.cwd}
-                  className="min-w-0 font-mono text-[11px]"
+                  className="min-w-0 font-mono text-2xs"
                   data-testid="save-session-as-agent-cwd"
                 />
               </span>

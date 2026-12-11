@@ -1259,7 +1259,7 @@ export function AgentLaunchSheet({
             <aside className="ls-faces" aria-label="Face">
               <div className="flex items-baseline justify-between px-4 pt-4 pb-2">
                 <span className="ls-label">Face</span>
-                <span className="text-[11px] text-muted-foreground">
+                <span className="text-2xs text-muted-foreground">
                   {effective.face ? "Picked" : "Auto"}
                 </span>
               </div>
@@ -1456,7 +1456,7 @@ function AgentPicker({
             {picked ? picked.name : loading ? "Loading agents…" : "Pick an agent"}
           </span>
           {picked && runtimeLabel(picked.runtime) !== picked.name && (
-            <span className="shrink-0 text-[11px] text-muted-foreground">
+            <span className="shrink-0 text-2xs text-muted-foreground">
               {runtimeLabel(picked.runtime)}
             </span>
           )}
@@ -1474,7 +1474,7 @@ function AgentPicker({
             {g.label === null ? (
               <div className="pt-1.5" />
             ) : (
-              <div className="px-2 pt-1.5 pb-1 text-[11px] font-medium text-muted-foreground">
+              <div className="px-2 pt-1.5 pb-1 text-2xs font-medium text-muted-foreground">
                 {g.label}
               </div>
             )}
@@ -1489,18 +1489,18 @@ function AgentPicker({
                   <span className="text-[13px] font-medium">{a.name}</span>
                   {needsModelEndpoint(a) ? (
                     // Still selectable: the sheet then says why it can't launch, with its Fix.
-                    <span className="line-clamp-1 text-[11px] font-medium text-warning-ink">
+                    <span className="line-clamp-1 text-2xs font-medium text-warning-ink">
                       {NEEDS_MODEL_ENDPOINT}
                     </span>
                   ) : (
                     a.description && (
-                      <span className="line-clamp-1 text-[11px] text-muted-foreground">
+                      <span className="line-clamp-1 text-2xs text-muted-foreground">
                         {a.description}
                       </span>
                     )
                   )}
                 </span>
-                <span className="mt-px flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+                <span className="mt-px flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
                   {runtimeLabel(a.runtime)}
                   <PreviewBadge cli={a.runtime} className="h-4 px-[5px] text-[10.5px]" />
                 </span>
@@ -1555,7 +1555,7 @@ function ManagerPicker({
           </span>
           <span className="flex-1">
             No manager
-            <span className="ml-1 text-[11px] text-muted-foreground">· top level</span>
+            <span className="ml-1 text-2xs text-muted-foreground">· top level</span>
           </span>
           <Check className={cn("size-3.5", value && "invisible")} aria-hidden />
         </DropdownMenuItem>
@@ -1570,7 +1570,7 @@ function ManagerPicker({
             <AgentAvatar face={i.face} role={i.role} pieceTone={null} size={20} tag={i.tag} />
             <span className="min-w-0 flex-1 truncate">
               {i.label}
-              <span className="ml-1 text-[11px] text-muted-foreground">
+              <span className="ml-1 text-2xs text-muted-foreground">
                 · {i.role.label.split(" · ")[0]}
               </span>
             </span>
@@ -1664,9 +1664,7 @@ function MachinePicker({
                   {m ? <MachineIcon machine={m} /> : null}
                   <span className="min-w-0 flex-1 truncate">{choice.label}</span>
                   {choice.note && (
-                    <span className="shrink-0 text-[11px] text-muted-foreground">
-                      {choice.note}
-                    </span>
+                    <span className="shrink-0 text-2xs text-muted-foreground">{choice.note}</span>
                   )}
                   <Check
                     className={cn("size-3.5", value !== choice.machineId && "invisible")}

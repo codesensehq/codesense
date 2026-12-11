@@ -9,7 +9,7 @@ export function MachineStatsLine({
   machine: Pick<MachineSummary, "label" | "status"> & MachineStats;
 }) {
   if (machine.status.state !== "connected") return null;
-  const className = "text-[11px] text-muted-foreground tabular-nums";
+  const className = "text-2xs text-muted-foreground tabular-nums";
   if (machine.machineStatsSupported === false)
     return <p className={className}>Load, memory and disk unknown · update the terminal server</p>;
   const {

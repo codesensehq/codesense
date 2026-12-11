@@ -58,7 +58,7 @@ export function InvalidFlagChip({
 }) {
   return (
     <span
-      className="ml-auto inline-flex flex-shrink-0 items-center gap-1 text-[11px] font-semibold"
+      className="ml-auto inline-flex flex-shrink-0 items-center gap-1 text-2xs font-semibold"
       style={{ color: "var(--amber, #d97706)" }}
     >
       <Flag size={11} />
@@ -365,7 +365,7 @@ export function MetadataStatusCombobox({
           suggestions · free-text ok
         </div>
         {filtered.length === 0 ? (
-          <div className="px-2 py-1 text-[11px]" style={{ color: "var(--muted-foreground)" }}>
+          <div className="px-2 py-1 text-2xs" style={{ color: "var(--muted-foreground)" }}>
             No matches — Enter to keep &ldquo;{draft.trim()}&rdquo;
           </div>
         ) : (

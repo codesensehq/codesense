@@ -211,7 +211,7 @@ function Tile({
 }) {
   return (
     <div className="space-y-1">
-      <div className="text-[11px] text-[var(--muted-foreground)]">{label}</div>
+      <div className="text-2xs text-[var(--muted-foreground)]">{label}</div>
       <div
         data-surface={onApp ? "canvas" : "terminal"}
         className={`flex h-24 items-center justify-center rounded border border-[var(--border)] px-6`}
