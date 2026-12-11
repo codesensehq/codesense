@@ -110,7 +110,15 @@ describe("+ New tab in a shown workspace's own tree (a slot area's)", () => {
   it("lists only what opens into that tree: the built-ins", async () => {
     render(<Tile scopeId={SCOPE} />);
     await userEvent.click(plus());
-    expect(rowNames()).toEqual(["Inbox", "Notes", "Agents", "Settings", "Machines", "Docs"]);
+    expect(rowNames()).toEqual([
+      "Browser",
+      "Inbox",
+      "Notes",
+      "Agents",
+      "Settings",
+      "Machines",
+      "Docs",
+    ]);
     expect(menu()).toHaveTextContent("Joins this tile as a tab");
   });
 
@@ -211,6 +219,7 @@ describe("+ New tab on a tile's bar", () => {
       "Agent…",
       "Terminal",
       "File…",
+      "Browser",
       "Inbox",
       "Notes",
       "Agents",
