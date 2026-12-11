@@ -4,7 +4,8 @@
 //! first http(s) one is fetched (at most 256 KB, 5 s), kept as a data URL per host beside the
 //! profile (`browser.noindex/favicons/`), for 30 days, at most 20 MB in all (oldest go first).
 //! The UI hears `browser:favicon {host, dataUrl}` and asks for a host's with `browser_favicon`; the
-//! webview never fetches an icon itself. Clear browsing data's cache choice empties the folder.
+//! webview never fetches an icon itself. Clear browsing data (either choice) empties the folder,
+//! since the icons name the sites visited, and every window forgets the ones it holds.
 //!
 //! Calls are written by path where the X1 census guard counts ambiguous method calls.
 use std::path::{Path, PathBuf};
@@ -80,17 +81,23 @@ pub(crate) fn store(root: &Path, host: &str, mime: &str, bytes: &[u8]) -> Result
     Ok(data_url)
 }
 
-/// Drops the oldest icons until the folder fits [`TOTAL_CAP`].
+/// Drops icons past [`MAX_AGE`], then the oldest until the folder fits [`TOTAL_CAP`].
 fn evict(root: &Path) {
     let Ok(entries) = std::fs::read_dir(dir(root)) else {
         return;
     };
+    let now = SystemTime::now();
     let mut files: Vec<(SystemTime, u64, PathBuf)> =
         Iterator::collect(Iterator::filter_map(entries, |e| {
             let e = e.ok()?;
             let meta = e.metadata().ok()?;
             Some((meta.modified().ok()?, meta.len(), e.path()))
         }));
+    // An icon too old to show is never read again: it goes, so nothing stale stays on disk.
+    files.retain(|(at, _, path)| {
+        let expired = now.duration_since(*at).is_ok_and(|age| age > MAX_AGE);
+        !(expired && std::fs::remove_file(path).is_ok())
+    });
     let mut total: u64 = Iterator::sum(Iterator::map(<[_]>::iter(&files), |f| f.1));
     files.sort_by_key(|f| f.0);
     for (_, len, path) in files {
@@ -103,8 +110,14 @@ fn evict(root: &Path) {
     }
 }
 
-/// Empties the favicon folder (Clear browsing data, cache).
-pub(crate) fn clear(root: &Path) {
+/// Empties the favicon folder (Clear browsing data), and tells every window to forget the icons it
+/// holds (`browser:favicon` with `cleared`).
+pub(crate) fn clear<R: Runtime>(app: &AppHandle<R>, root: &Path) {
+    remove_all(root);
+    let _ = app.emit(FAVICON_EVENT, serde_json::json!({ "cleared": true }));
+}
+
+fn remove_all(root: &Path) {
     let _ = std::fs::remove_dir_all(dir(root));
 }
 
@@ -230,8 +243,20 @@ mod tests {
             Some(url.as_str())
         );
         assert_eq!(read(dir.path(), "other.com"), None);
-        clear(dir.path());
+        remove_all(dir.path());
         assert_eq!(read(dir.path(), "example.com"), None);
+    }
+
+    #[test]
+    fn an_expired_icon_leaves_the_disk_at_the_next_store() {
+        let dir = tempfile::tempdir().unwrap();
+        store(dir.path(), "old.example", "image/png", b"\x89PNG").unwrap();
+        let old = file(dir.path(), "old.example");
+        let long_ago = SystemTime::now() - MAX_AGE - Duration::from_secs(60);
+        std::fs::File::options().write(true).open(&old).unwrap().set_modified(long_ago).unwrap();
+        store(dir.path(), "new.example", "image/png", b"\x89PNG").unwrap();
+        assert!(!old.exists());
+        assert!(file(dir.path(), "new.example").exists());
     }
 
     #[test]
