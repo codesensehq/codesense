@@ -10,7 +10,11 @@ import type { StatusMarkKind } from "@/shared/lib/status-mark";
 import { useTerminalThemeConfig } from "@/themes/use-terminal-theme";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
-import { PopupHead } from "@/features/viewer/components/agents-popup-head";
+import {
+  PopupHead,
+  usePopupViewKey,
+  type PopupHeadProps,
+} from "@/features/viewer/components/agents-popup-head";
 import { useRowPopover, type PopoverBounds } from "@/features/viewer/components/agents-popover";
 import { TerminalSlot } from "@/shared/terminal/terminal-slot";
 import {
@@ -51,16 +55,21 @@ export interface QuickSendProps {
   onClose: (restoreFocus: boolean) => void;
   /** Show the agent in its CLI tab (the tab-visible state's link). */
   onShowInCli: () => void;
+  /** The popover's Chat | CLI switch (this is its CLI); absent, the popup shows no switch. */
+  view?: PopupHeadProps["view"];
+  /** The popover was just switched here from its chat: it shows in place, no entrance. */
+  switched?: boolean;
   /** Tests pass their own manager. */
   manager?: TerminalManager;
 }
 
-/** The popup's size before the user drags its corner: wide and tall enough to read the CLI's
- *  recent output, not only its prompt. `height` is the terminal's. */
-const DEFAULT_SIZE = { width: 680, height: 520 };
-const MIN_SIZE = { width: 380, height: 160 };
-/** Where the dragged size is remembered, on this Mac. */
-const SIZE_KEY = "codesense.agents.quickView.size";
+/** The popover's size before the user drags its corner, in its chat and its CLI alike (one size,
+ *  so a switch never jumps): wide and tall enough to read the CLI's recent output, not only its
+ *  prompt. `height` is the body's. */
+export const POPOVER_DEFAULT_SIZE = { width: 620, height: 460 };
+export const POPOVER_MIN_SIZE = { width: 380, height: 260 };
+/** Where the dragged size is remembered, on this Mac, for both views. */
+export const POPOVER_SIZE_KEY = "codesense.agents.popover.size";
 
 /** Typing into the agent's terminal: Escape belongs to the CLI, not the popup. */
 const inTerminal = (dialog: HTMLElement) =>
@@ -88,6 +97,8 @@ export function QuickSendPopover({
   anchor,
   onClose,
   onShowInCli,
+  view,
+  switched = false,
   manager = terminalManager,
 }: QuickSendProps): React.JSX.Element {
   // Dragging the bottom-right corner resizes the popup; the size is remembered for next time.
@@ -104,12 +115,13 @@ export function QuickSendPopover({
   } = useRowPopover({
     anchor,
     onClose,
-    storageKey: SIZE_KEY,
-    defaultSize: DEFAULT_SIZE,
-    minSize: MIN_SIZE,
+    storageKey: POPOVER_SIZE_KEY,
+    defaultSize: POPOVER_DEFAULT_SIZE,
+    minSize: POPOVER_MIN_SIZE,
     bounds,
     keepEscape: inTerminal,
   });
+  usePopupViewKey(dialogRef, view);
   const [terminalFocused, setTerminalFocused] = useState(false);
   const fontSize = useTerminalFontSize();
   const fontSizePx = useTerminalFontSizePx();
@@ -173,7 +185,7 @@ export function QuickSendPopover({
     [manager, sessionId],
   );
   const isDragOver = useTerminalDragDrop(pasteIntoTerminal, liveRef, disposedRef, bodyRef);
-  // Without a live terminal to take focus, the popup's primary action does (else its Close): as
+  // Without a live terminal to take focus, the popup's primary action does (else its first control): as
   // it opens, and when its terminal goes on screen in the CLI while focus was in it here. Focus
   // that moved anywhere else (into the CLI tile that took the terminal) stays there. The move
   // waits a frame, so the key that was being typed into the terminal never presses the button.
@@ -183,9 +195,12 @@ export function QuickSendPopover({
     wasLive.current = live;
     if (live) return;
     const dialog = dialogRef.current;
+    // Its primary action, else its first control (the Chat | CLI switch), else the popup itself.
     const focusPrimary = () =>
       (
-        dialog?.querySelector<HTMLElement>("[data-primary]") ?? dialog?.querySelector("button")
+        dialog?.querySelector<HTMLElement>("[data-primary]") ??
+        dialog?.querySelector("button") ??
+        dialog
       )?.focus();
     if (opening) {
       focusPrimary();
@@ -211,6 +226,7 @@ export function QuickSendPopover({
       // ⌘W anywhere in it closes it (Escape in its terminal is the CLI's).
       {...closeProps}
       data-surface="overlay"
+      data-switched={switched ? "" : undefined}
       className="ag-quick-send ag-quick-view"
       onMouseDown={onMouseDown}
       style={{
@@ -229,7 +245,7 @@ export function QuickSendPopover({
         statusWord={statusWord}
         workspace={workspace}
         ask={ask}
-        onClose={() => onClose(true)}
+        view={view}
       >
         {sessionId !== null && (
           <button type="button" className="ag-quick-send-btn" onClick={onShowInCli}>

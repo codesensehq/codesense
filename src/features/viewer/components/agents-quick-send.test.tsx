@@ -3,6 +3,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen } from "@/test-utils";
 
 import {
+  POPOVER_DEFAULT_SIZE,
   QuickSendPopover,
   type QuickSendProps,
 } from "@/features/viewer/components/agents-quick-send";
@@ -79,10 +80,10 @@ describe("QuickSendPopover", () => {
     },
   );
 
-  it("keeps Open tab and Close in the header before the terminal", () => {
+  it("keeps Open tab in the header before the terminal, and no close button", () => {
     const props = setup({ nativeSubagents: 3 });
     const header = screen.getByRole("button", { name: "Open tab" }).parentElement!;
-    expect(header).toContainElement(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
     expect(header.querySelector(".ag-face")).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "3 subagents running" })).toBeInTheDocument();
     expect(
@@ -103,7 +104,7 @@ describe("QuickSendPopover", () => {
     ).toBeInTheDocument();
     fireEvent.keyDown(terminal, { key: "Escape" });
     expect(props.onClose).not.toHaveBeenCalled();
-    act(() => screen.getByRole("button", { name: "Close" }).focus());
+    act(() => screen.getByRole("button", { name: "Open tab" }).focus());
     expect(screen.getByText(/Click the terminal to type to Worker/)).toBeInTheDocument();
   });
 
@@ -201,11 +202,14 @@ describe("QuickSendPopover", () => {
     expect(props.onClose).toHaveBeenCalledWith(true);
   });
 
-  it("an agent with no live terminal says so, and its Close takes focus", () => {
+  it("an agent with no live terminal says so, and its first control takes focus, else the popup", () => {
     setup({ sessionId: null });
     expect(screen.queryByTestId("quick-send-terminal")).toBeNull();
     expect(screen.getByText(/no live terminal/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
+    expect(screen.getByRole("dialog")).toHaveFocus();
+    document.body.innerHTML = "";
+    setup({ sessionId: null, view: { shown: "cli", onChange: vi.fn() } });
+    expect(screen.getByRole("button", { name: "Chat" })).toHaveFocus();
   });
 
   it("an agent whose machine is offline says that is why it has no live terminal", () => {
@@ -227,7 +231,7 @@ describe("QuickSendPopover", () => {
 
   it("Escape on its own controls closes it and asks for focus to return to the row", () => {
     const props = setup();
-    screen.getByRole("button", { name: "Close" }).focus();
+    screen.getByRole("button", { name: "Open tab" }).focus();
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(props.onClose).toHaveBeenCalledWith(true);
   });
@@ -242,20 +246,21 @@ describe("QuickSendPopover", () => {
     setup();
     const terminal = () => screen.getByTestId("quick-send-terminal").parentElement as HTMLElement;
     const dialog = screen.getByRole("dialog");
-    expect(terminal().style.height).toBe("520px");
-    expect(dialog.style.width).toBe("680px");
+    // One size for the popover's chat and its CLI, so a switch never jumps.
+    expect(terminal().style.height).toBe(`${POPOVER_DEFAULT_SIZE.height}px`);
+    expect(dialog.style.width).toBe(`${POPOVER_DEFAULT_SIZE.width}px`);
 
     const grip = screen.getByTestId("agent-quick-send-grip");
     fireEvent.pointerDown(grip, { button: 0, clientX: 600, clientY: 600, pointerId: 1 });
     fireEvent.pointerMove(grip, { clientX: 700, clientY: 500, pointerId: 1 });
     fireEvent.pointerUp(grip, { pointerId: 1 });
-    expect(dialog.style.width).toBe("780px");
-    expect(terminal().style.height).toBe("420px");
+    expect(dialog.style.width).toBe(`${POPOVER_DEFAULT_SIZE.width + 100}px`);
+    expect(terminal().style.height).toBe(`${POPOVER_DEFAULT_SIZE.height - 100}px`);
 
     // The next popup opens at the dragged size.
     document.body.innerHTML = "";
     setup();
-    expect(screen.getByRole("dialog").style.width).toBe("780px");
+    expect(screen.getByRole("dialog").style.width).toBe(`${POPOVER_DEFAULT_SIZE.width + 100}px`);
   });
 
   it("an agent that ends while its terminal is here is not announced as moved to its tile", () => {

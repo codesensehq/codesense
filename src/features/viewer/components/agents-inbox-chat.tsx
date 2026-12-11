@@ -13,7 +13,16 @@ import { useDocumentVisible } from "@/features/inbox/hooks/use-document-visible"
 import { useSessionInbox } from "@/features/inbox/hooks/use-session-inbox";
 import { HUMAN, msgKey, participant, sendCheck } from "@/features/inbox/model";
 import { UNKNOWN_MACHINE_LABEL } from "@/features/machines/lib/machine-offline";
-import { PopupHead } from "@/features/viewer/components/agents-popup-head";
+import {
+  PopupHead,
+  usePopupViewKey,
+  type PopupHeadProps,
+} from "@/features/viewer/components/agents-popup-head";
+import {
+  POPOVER_DEFAULT_SIZE,
+  POPOVER_MIN_SIZE,
+  POPOVER_SIZE_KEY,
+} from "@/features/viewer/components/agents-quick-send";
 import { useRowPopover } from "@/features/viewer/components/agents-popover";
 import { markInboxMessageRead } from "@/tauri/commands";
 
@@ -38,16 +47,15 @@ export interface InboxChatProps {
   onClose: (restoreFocus: boolean) => void;
   /** Show the agent's CLI tab with its inbox open; null when it has no tab to show. */
   onOpenInCli: (() => void) | null;
+  /** The popover's Chat | CLI switch (this is its chat); absent, the popup shows no switch. */
+  view?: PopupHeadProps["view"];
+  /** The popover was just switched here from its CLI: it shows in place, no entrance. */
+  switched?: boolean;
 }
 
-/** The conversation's size before the user drags the corner: room for a few exchanges. */
-const DEFAULT_SIZE = { width: 460, height: 440 };
-const MIN_SIZE = { width: 340, height: 260 };
 /** The popup's height past its conversation (the header, gaps and padding) until it is measured:
  *  an ask line or the offline note, wrapped or not, adds to it. */
 const CHROME_PX = 80;
-/** Where the dragged size is remembered, on this Mac (apart from the quick view's). */
-const SIZE_KEY = "codesense.agents.inboxChat.size";
 
 /** Escape in a composer holding a draft leaves the box (the draft stays); a second one closes. */
 const draftFocused = (dialog: HTMLElement) => {
@@ -83,6 +91,8 @@ export function InboxChatPopover({
   anchor,
   onClose,
   onOpenInCli,
+  view: popoverView,
+  switched = false,
 }: InboxChatProps): React.JSX.Element {
   const {
     dialogRef,
@@ -97,12 +107,13 @@ export function InboxChatPopover({
   } = useRowPopover({
     anchor,
     onClose,
-    storageKey: SIZE_KEY,
-    defaultSize: DEFAULT_SIZE,
-    minSize: MIN_SIZE,
+    storageKey: POPOVER_SIZE_KEY,
+    defaultSize: POPOVER_DEFAULT_SIZE,
+    minSize: POPOVER_MIN_SIZE,
     chromePx: CHROME_PX,
     keepEscape: draftFocused,
   });
+  usePopupViewKey(dialogRef, popoverView);
   const read = useSessionInbox(handle);
   // Only this agent's inbox: a read still naming the agent shown before is not shown for it.
   const data = read.data && read.data.handle === handle ? read.data : null;
@@ -235,6 +246,7 @@ export function InboxChatPopover({
       data-testid="agent-inbox-chat"
       // ⌘W anywhere in it closes it, a draft kept, as the quick view's does.
       {...closeProps}
+      data-switched={switched ? "" : undefined}
       className="ag-quick-send ag-chat"
       onMouseDown={onMouseDown}
       style={{
@@ -250,7 +262,7 @@ export function InboxChatPopover({
         statusWord={statusWord}
         workspace={workspace}
         ask={ask}
-        onClose={() => onClose(true)}
+        view={popoverView}
       >
         {onOpenInCli && (
           <button
