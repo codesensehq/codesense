@@ -25,7 +25,11 @@ import {
   type NamedWorkspacesPersistence,
   type SavedNamedWorkspace,
 } from "@/shared/stores/named-workspaces";
-import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import {
+  cellsOfTeam,
+  setTerminalSessionCheck,
+  useTileCellTabs,
+} from "@/shared/stores/tile-cell-tabs";
 import { closeTab, openTab, tabsOf } from "@/shared/tiling/tile-tabs";
 
 import {
@@ -72,13 +76,16 @@ afterEach(() => {
 const tabsSettled = () => new Promise<void>((r) => setTimeout(r, TABS_SAVE_DELAY_MS + 50));
 
 describe("joinedTabsOf", () => {
-  it("keeps the joined keys, never the workspace's own id or a terminal tab", () => {
+  it("keeps the joined keys and a live terminal's, never the workspace's own id or a bare id", () => {
+    setTerminalSessionCheck((id) => id === "tab-1");
     join("ws:a", DOC);
     join("ws:a", "tab-1");
+    join("ws:a", "tab-gone");
     join("ws:a", ROOM);
-    expect(joinedTabsOf(cells(), "ws:a")).toEqual({ keys: [DOC, ROOM], active: ROOM });
+    expect(joinedTabsOf(cells(), "ws:a")).toEqual({ keys: [DOC, "tab-1", ROOM], active: ROOM });
     useTileCellTabs.getState().update(TEAM, (c) => openTab(c, "ws:a", "ws:a"));
-    expect(joinedTabsOf(cells(), "ws:a")).toEqual({ keys: [DOC, ROOM] });
+    expect(joinedTabsOf(cells(), "ws:a")).toEqual({ keys: [DOC, "tab-1", ROOM] });
+    setTerminalSessionCheck(() => false);
     expect(joinedTabsOf(cells(), "ws:none")).toBeUndefined();
   });
 });

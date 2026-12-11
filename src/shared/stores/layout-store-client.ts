@@ -29,8 +29,8 @@
  * A foreground's file keeps each tile's tabs and the one it shows (`tile-cell-tabs.ts`), so they
  * come back at launch. Each tree save carries a `tabs` op for every tile whose tabs differ from
  * the file's, in the same commit, so a tab moved into a tile of its own never sits in two; a tab
- * change alone is saved after 300 ms, or at once by `flushGroupCommits`. A terminal's tab is not
- * kept: its session brings it back. At launch the window puts the tabs back as a saved
+ * change alone is saved after 300 ms, or at once by `flushGroupCommits`. A terminal's and an
+ * agent's tab are kept too: their sessions outlive the app, and come back in that tile. At launch the window puts the tabs back as a saved
  * workspace's joined tabs come back (`restoreCellTabs`), as it does for a file it first reads
  * later. Only a window that hydrated its layouts puts tabs back, and only its tiles' tabs are
  * the file's to save: a window that never did (a satellite) keeps the tabs a file holds through
@@ -45,8 +45,8 @@
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import {
   cellsOfTeam,
-  keepsTab,
   restoreCellTabs,
+  savesTab,
   useTileCellTabs,
 } from "@/shared/stores/tile-cell-tabs";
 import { logger } from "@/shared/lib/logger";
@@ -287,7 +287,7 @@ function foldTabs(
  *  already `claimed`, with its own ref; none for a tile left with one tab. */
 function savedTabsOf(cells: CellTabsMap, leaf: string, claimed: ReadonlySet<string>): SavedTabs {
   const held = tabsOf(cells, leaf);
-  const tabs = held.keys.filter((key) => key === leaf || (keepsTab(key) && !claimed.has(key)));
+  const tabs = held.keys.filter((key) => key === leaf || (savesTab(key) && !claimed.has(key)));
   if (!tabs.includes(leaf)) tabs.unshift(leaf);
   tabs.splice(TABS_MAX);
   if (tabs.length === 1) return ONE_TAB;
