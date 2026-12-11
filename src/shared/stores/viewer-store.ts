@@ -1578,6 +1578,10 @@ export interface Workspace {
   storyTitle?: string;
   status: "ready" | "creating" | "error";
   statusError?: string;
+  /** Runtime only: the load found this story's worktree folder gone (`status: "error"`). Unlike a
+   *  failed setup, the workspace is still saved, so its tile and its tabs survive the next start
+   *  and the person decides what becomes of it. */
+  worktreeMissing?: boolean;
   /** SW-XS-10 (SPEC §8.1): the workspace's setup as one typed state — Step 1's
    *  phase and counts, the wait for the first agent, that agent's Step 2, Ready
    *  (only after Step 2, X5), or a failure with its reason. The tile caption,
@@ -6339,6 +6343,14 @@ function upsertNote(notes: NoteMeta[], note: NoteMeta): NoteMeta[] {
  *  slug-less rows, so reopening re-creates a clean doc-path-keyed row. Code-review
  *  P5: a legacy raw `storyFilePath` is normalised so the fast-path lookups match
  *  the scanner emit; every restored record is `ready`. */
+/** Whether a workspace is saved for the next start. A story whose worktree creation is under way
+ *  or failed is not: restored "ready", its shell would chdir into a dir that never was (SLW-CO-5).
+ *  One whose folder went missing since is (`worktreeMissing`): its tile and its tabs, live chats
+ *  among them, stay for the person to deal with. A machine's workspace is always kept. */
+function persistsWorkspace(w: Workspace): boolean {
+  return w.kind !== "story" || w.status === "ready" || isRemoteWorkspace(w) || !!w.worktreeMissing;
+}
+
 function restoreWorkspaceRecord(saved: Workspace): Workspace | null {
   // SW-GS-2a rename migration: persisted `integration` records become `epic`
   // (the kind was renamed). Raw-string compare because the new `WorkspaceKind`
@@ -6725,7 +6737,7 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
   // With the setActiveTab guard this is usually a no-op — it's the
   // belt-and-suspenders against any direct openTabs mutation.
   const reconciledPersist = reconcileActiveTabs(persistedOpenTabs, persistedActiveTab);
-  // F-18: serialize open workspaces, stripping runtime-only statusError.
+  // F-18: serialize open workspaces, stripping runtime-only statusError (`persistsWorkspace`).
   // T.1: outer keys are teamKeys (post-re-keying); loop variable renamed
   // `rp → tk` for honesty.
   // SLW-CO-5: don't persist a NON-ready story workspace. Both transient
@@ -6746,7 +6758,12 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     Array<
       Omit<
         Workspace,
-        "statusError" | "backgroundSetup" | "setupState" | "keptModified" | "agentRuns"
+        | "statusError"
+        | "backgroundSetup"
+        | "setupState"
+        | "keptModified"
+        | "agentRuns"
+        | "worktreeMissing"
       >
     >
   > = {};
@@ -6755,7 +6772,7 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     // only a workspace the pushed viewer state holds, and its request id
     // must survive a relaunch so the create reconciles, never repeats.
     serializedWorkspaces[tk] = ws
-      .filter((w) => !(w.kind === "story" && w.status !== "ready" && !isRemoteWorkspace(w)))
+      .filter(persistsWorkspace)
       .map(
         ({
           statusError: _,
@@ -6763,6 +6780,7 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
           setupState: _ss,
           keptModified: _km,
           agentRuns: _ar,
+          worktreeMissing: _wm,
           ...rest
         }) => rest,
       );
@@ -6778,13 +6796,14 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
   for (const [tk, byWorkspace] of Object.entries(softClosedWorkspaces)) {
     for (const [wsId, shadow] of Object.entries(byWorkspace)) {
       const w = shadow.workspace;
-      if (w.kind === "story" && w.status !== "ready" && !isRemoteWorkspace(w)) continue;
+      if (!persistsWorkspace(w)) continue;
       const {
         statusError: _,
         backgroundSetup: _bg,
         setupState: _ss,
         keptModified: _km,
         agentRuns: _ar,
+        worktreeMissing: _wm,
         ...record
       } = w;
       (serializedSoftClosed[tk] ??= {})[wsId] = {
@@ -14089,6 +14108,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
                       ...w,
                       status: "error" as const,
                       statusError: "Worktree no longer exists on disk",
+                      worktreeMissing: true,
                     }
                   : w,
               );
