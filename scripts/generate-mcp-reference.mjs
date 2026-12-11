@@ -297,6 +297,8 @@ export const META = {
   read_content_file: { arc: "K", write: false },
   create_content_file: { arc: "K", write: true },
   doc_edit: { arc: "K", write: true },
+  sheet_read: { arc: "K", write: false },
+  sheet_write: { arc: "K", write: true },
   move_between_contexts: { arc: "K", write: true },
   move_content_file: { arc: "K", write: true },
   query_context: { arc: "K", write: false },

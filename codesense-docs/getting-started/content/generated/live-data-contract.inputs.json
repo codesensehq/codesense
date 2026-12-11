@@ -4,8 +4,8 @@
     "dashboard-publish"
   ],
   "inputs": {
-    "Cargo.lock": "60567e62d5dc238f65720d5a42db4ab1c963d87620b68ba49b8301ef144f9b46",
-    "src-tauri/Cargo.toml": "3d6c3adda8db8fe78088ba51a0d14a9e743fd65325ea70b90ffe940738895b48",
+    "Cargo.lock": "18d6dcafb107554d2a071ec29be34a1528623a5f3deab47a9ca9f5d17893fa05",
+    "src-tauri/Cargo.toml": "a5ed37c7f98e782ff4105f0d6a7a8980f96c57597b8e1c98941d602860fdbc51",
     "src-tauri/src/commands/pipeline_format/fields.rs": "a2216ba2c979a15aa15901593c48bf73dcb5fcc884de6091745f25f0533c732b",
     "src-tauri/src/commands/pipeline_format/mod.rs": "ab5abb556dc50067ef96e74acf876a35f45629c77d59634d7c37bb5b327ee6f4",
     "src-tauri/src/context_query/model.rs": "4e81c3eaa7ed4ea0dc93fe5017c7defe77655b124f0d5bc447557b646f42d345",
@@ -17,7 +17,7 @@
     "src-tauri/src/dashboard_publish/inbox/media.rs": "1b04d92a9f353278c87b2973e8e5f915d708c944c63af79ba04eb411fe8b7fc7",
     "src-tauri/src/dashboard_publish/inbox/tests.rs": "50dc2ee4ac26e0ed33e15e1202ee7f8d311cfe2bcf337710fdfbeabdde114ce3",
     "src-tauri/src/dashboard_publish/toolkit/cs-live.js": "b1664342106f236a92f44cfc25cd3ce376c93e0e3d82e3197ec95852299fee28",
-    "src-tauri/src/http/routes/viewer.rs": "bc0fbd55ad71804a86a77f88cb373ec82f9a0d753bc391464f4f4d986c2f2940",
+    "src-tauri/src/http/routes/viewer.rs": "b354c75540cc8c8feb3d2e59dc618c1563cb60f13ffff98ff3a472a73dd9509f",
     "src-tauri/src/mcp/live-data-starter.html": "5de6771ae5c84d74caf264f97a3038b3c826375147f1cf66eb12e87e868a8c61",
     "src-tauri/src/mcp/live_data_authoring.rs": "e01fe4c5108f17bb6b27ed611fed521a805231d3d5f09baefbc34b89d3c25db3",
     "src-tauri/src/records/binding.rs": "35ae79f6dcba7a9f58835f2ee553a54a1eeb774e6716dfcc184adf459a14788f",

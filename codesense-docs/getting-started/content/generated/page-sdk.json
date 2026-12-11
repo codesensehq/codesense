@@ -28392,7 +28392,7 @@
     "src-tauri/src/verbs/registry.rs": "687ebaab60b95f3ffd55653c38bd9405f417dd3c43276efb60767fc2be7cd86b",
     "src-tauri/src/records/binding.rs": "35ae79f6dcba7a9f58835f2ee553a54a1eeb774e6716dfcc184adf459a14788f",
     "src-tauri/src/records/schema.rs": "b1cbeb5f2d07f27fd46f099af5d496d45a1d1af5ee6d19b175993e771c95cc09",
-    "src-tauri/src/http/routes/viewer.rs": "80df37a42e8af79646f00d12b35580a5a07fcc9229495ba558c6b7a346f9a243",
+    "src-tauri/src/http/routes/viewer.rs": "b354c75540cc8c8feb3d2e59dc618c1563cb60f13ffff98ff3a472a73dd9509f",
     "src-tauri/src/context_query/model.rs": "4e81c3eaa7ed4ea0dc93fe5017c7defe77655b124f0d5bc447557b646f42d345"
   }
 }
