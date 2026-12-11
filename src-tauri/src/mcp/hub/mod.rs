@@ -160,7 +160,7 @@ pub(crate) struct Hub {
     /// One refresh at a time per server, so a burst of calls refreshes once.
     refreshes: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     call_timeout: std::time::Duration,
-    approvals: Approvals,
+    approvals: Arc<Approvals>,
     /// Per command server: its crashes, backoff and last use, across restarts.
     health: Mutex<HashMap<String, stdio::SharedHealth>>,
     idle: Duration,
@@ -182,7 +182,7 @@ impl Hub {
             slots: Mutex::new(HashMap::new()),
             refreshes: Mutex::new(HashMap::new()),
             call_timeout: CALL_TIMEOUT,
-            approvals: Approvals::memory(),
+            approvals: Arc::new(Approvals::memory()),
             health: Mutex::new(HashMap::new()),
             idle: stdio::IDLE,
             sign_ins: Mutex::new(HashMap::new()),
@@ -190,7 +190,7 @@ impl Hub {
     }
 
     pub(crate) fn with_approvals(mut self, approvals: Approvals) -> Self {
-        self.approvals = approvals;
+        self.approvals = Arc::new(approvals);
         self
     }
 
@@ -241,15 +241,42 @@ impl Hub {
             .ok()
             .and_then(|m| Some((m.modified().ok()?, m.len())));
         let mut loaded = self.loaded.lock().unwrap_or_else(|e| e.into_inner());
-        if loaded.as_ref().map(|l| l.stamp) != Some(stamp) {
-            let entries = match std::fs::read_to_string(&self.file) {
-                Ok(text) => list::parse(&text),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-                Err(_) => Err("mcp-servers.yml could not be read".to_string()),
-            };
-            *loaded = Some(Loaded { stamp, entries });
+        let reloaded = loaded.as_ref().map(|l| l.stamp) != Some(stamp);
+        if reloaded {
+            *loaded = Some(Loaded {
+                stamp,
+                entries: read_entries(&self.file),
+            });
         }
-        loaded.as_ref().map(|l| l.entries.clone()).unwrap()
+        let entries = loaded.as_ref().map(|l| l.entries.clone()).unwrap();
+        drop(loaded);
+        if let (true, Ok(listed)) = (reloaded, &entries) {
+            self.forget_unlisted(listed);
+        }
+        entries
+    }
+
+    /// Drops what the hub keeps for a server the list no longer has: its connection (which stops
+    /// a command server's child), its health, its refresh lock and its sign-in state. So a removed
+    /// server holds nothing open, and these maps never outgrow the list.
+    fn forget_unlisted(&self, listed: &[Entry]) {
+        let listed: std::collections::HashSet<&str> =
+            Iterator::collect(Iterator::map(listed.iter(), |e| e.id.as_str()));
+        let kept = |id: &String| listed.contains(id.as_str());
+        // A dropped slot nobody else holds drops its connection, stopping its child.
+        self.slots
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|id, _| kept(id));
+        self.health
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|id, _| kept(id));
+        self.refreshes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|id, _| kept(id));
+        self.sign_ins().retain(|id, _| kept(id));
     }
 
     /// Entry `id`, `Ok(None)` when the list has none by that id.
@@ -556,8 +583,29 @@ impl Hub {
                 "{reason}; restarting in {secs} s"
             )));
         }
-        let on_crash = restart_later(slot.clone(), entry.clone(), health.clone(), self.idle);
+        let on_crash = restart_later(
+            slot.clone(),
+            entry.clone(),
+            health.clone(),
+            self.idle,
+            self.wanted(),
+        );
         connection::Connection::open_stdio(command, health, self.idle, on_crash).await
+    }
+
+    /// Whether a crashed command server should still be restarted as it was: its entry is still
+    /// in the list unchanged and its command line still approved. Read again at each restart,
+    /// so an edited, removed or no longer approved command never starts again on its own.
+    fn wanted(&self) -> Wanted {
+        let file = self.file.clone();
+        let approvals = Arc::clone(&self.approvals);
+        Arc::new(move |entry: &Entry| {
+            let Some(command) = entry.command() else {
+                return false;
+            };
+            approvals.approved(&entry.id, &command.digest())
+                && read_entries(&file).is_ok_and(|entries| entries.contains(entry))
+        })
     }
 
     /// Drops server `id`'s connection, so the next use opens a new one.
@@ -650,6 +698,18 @@ impl Hub {
     }
 }
 
+/// The servers listed in `file`; none when it is missing.
+fn read_entries(file: &std::path::Path) -> Result<Vec<Entry>, String> {
+    match std::fs::read_to_string(file) {
+        Ok(text) => list::parse(&text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(_) => Err("mcp-servers.yml could not be read".to_string()),
+    }
+}
+
+/// See [`Hub::wanted`].
+type Wanted = Arc<dyn Fn(&Entry) -> bool + Send + Sync>;
+
 fn lock_health(health: &stdio::SharedHealth) -> std::sync::MutexGuard<'_, stdio::Health> {
     health.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -678,15 +738,16 @@ fn restart_later(
     entry: Entry,
     health: stdio::SharedHealth,
     idle: Duration,
+    wanted: Wanted,
 ) -> Box<dyn FnOnce() + Send> {
     Box::new(move || {
         let pending = PendingRestart::new(health.clone());
-        tokio::spawn(restart(slot, entry, health, idle, pending));
+        tokio::spawn(restart(slot, entry, health, idle, wanted, pending));
     })
 }
 
 /// Restarts command server `entry` once its backoff has run, unless it went unused for `idle`,
-/// a use already started it again, or the entry changed. A start that fails is counted by its
+/// a use already started it again, or it is no longer [`Hub::wanted`] as it was. A start that fails is counted by its
 /// child, which schedules the next restart after the next, longer backoff; this task ends.
 /// A child that started but could not list its tools is counted here and tried again by this
 /// task, since the child is stopped, not crashed. Boxed: a restart's own child gets a restart
@@ -696,6 +757,7 @@ fn restart(
     entry: Entry,
     health: stdio::SharedHealth,
     idle: Duration,
+    wanted: Wanted,
     pending: PendingRestart,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
     Box::pin(async move {
@@ -706,7 +768,7 @@ fn restart(
         loop {
             let left = lock_health(&health).wait_left();
             tokio::time::sleep(left).await;
-            if lock_health(&health).idle_for(idle) {
+            if lock_health(&health).idle_for(idle) || !wanted(&entry) {
                 return;
             }
             let mut held = slot.lock().await;
@@ -715,7 +777,13 @@ fn restart(
                 _ => {}
             }
             *held = None;
-            let on_crash = restart_later(slot.clone(), entry.clone(), health.clone(), idle);
+            let on_crash = restart_later(
+                slot.clone(),
+                entry.clone(),
+                health.clone(),
+                idle,
+                Arc::clone(&wanted),
+            );
             let reason =
                 match connection::Connection::open_stdio(command, health.clone(), idle, on_crash)
                     .await

@@ -1123,7 +1123,7 @@ async fn a_token_refused_on_a_call_is_refreshed_once_and_the_call_tried_again() 
 /// A tiny MCP server on stdio: writes its pid to `argv[1]`, says something secret-looking and
 /// something plain on stderr, lists three tools (none marked read-only), notes each list in
 /// `argv[1].lists`, says its tools changed when `change` is called and exits with code 3 when
-/// `crash` is called. With `broken-once`, the first child to be called fails every `lookup` as a
+/// `crash` is called, and never answers `hang`. With `broken-once`, the first child to be called fails every `lookup` as a
 /// Python server whose install vanished under it does; the next child answers. With
 /// `needs-sign-in`, `lookup` answers a sign-in error until `fixture_sign_in` is called (an unlisted
 /// tool, as servers that run their own login have), and `lookup` with `fail` answers an error that
@@ -1153,6 +1153,8 @@ for line in sys.stdin.buffer.raw:
         ]}
     elif method == 'tools/call':
         name = message['params']['name']
+        if name == 'hang':
+            continue
         if name == 'crash':
             sys.stderr.write('fatal: the fixture fell over\n')
             sys.stderr.flush()
@@ -1470,6 +1472,61 @@ async fn a_team_page_calls_only_read_tools_and_only_once_the_command_is_approved
         .map(|t| &*t.name)
         .collect();
     assert_eq!(admitted, ["lookup"]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_command_server_that_times_out_is_stopped_and_the_next_call_starts_a_new_one() {
+    let mut fx = StdioHub::new(std::time::Duration::from_secs(600));
+    fx.pre_approve();
+    fx.hub.call_timeout = std::time::Duration::from_millis(500);
+    assert!(fx.call("lookup").await.contains("called lookup"));
+    let first = fx.pid().unwrap();
+    let err = fx
+        .hub
+        .call(&agent(), "files", "hang", serde_json::Map::new())
+        .await
+        .unwrap_err();
+    assert_eq!(err, CallError::Timeout);
+    eventually("the hung child to stop", || !alive(first)).await;
+    assert!(fx.call("lookup").await.contains("called lookup"));
+    assert_ne!(fx.pid(), Some(first), "the next call starts a new child");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_crashed_command_server_never_restarts_as_a_command_the_list_no_longer_has() {
+    let fx = StdioHub::new(std::time::Duration::from_secs(600));
+    fx.pre_approve();
+    fx.call("lookup").await;
+    let first = fx.pid().unwrap();
+    let _ = fx
+        .hub
+        .call(&agent(), "files", "crash", serde_json::Map::new())
+        .await;
+    eventually("the child to exit", || !alive(first)).await;
+    // Edited before its restart: the new command line is not approved yet, the old one still is.
+    fx.write(&["edited"]);
+    // Past the first backoff (1 s), when the old command would have started again.
+    tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+    assert_eq!(fx.pid(), Some(first), "the old command started again");
+    assert_eq!(fx.status().await, "Needs approval");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_server_taken_off_the_list_is_stopped_and_forgotten() {
+    let fx = StdioHub::new(std::time::Duration::from_secs(600));
+    fx.pre_approve();
+    fx.call("lookup").await;
+    let pid = fx.pid().unwrap();
+    fx.hub.note_sign_in("files", SignInState::SignedIn);
+    std::fs::write(fx.file(), "servers: []\n").unwrap();
+    assert!(fx.hub.servers().await.unwrap().is_empty());
+    eventually("the removed server's child to stop", || !alive(pid)).await;
+    assert!(fx.hub.slots.lock().unwrap().is_empty());
+    assert!(fx.hub.health.lock().unwrap().is_empty());
+    assert_eq!(fx.hub.sign_in_state("files"), None);
 }
 
 #[cfg(unix)]

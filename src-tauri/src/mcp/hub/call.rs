@@ -364,8 +364,10 @@ impl Hub {
             }
             other => other,
         };
-        if matches!(result, Err(Failed::Rejected)) {
-            // Still refused: the next call opens again rather than reuse this connection.
+        let hung = matches!(result, Err(Failed::Timeout)) && entry.command().is_some();
+        if hung || matches!(result, Err(Failed::Rejected)) {
+            // Still refused, or a child that never answered and may hang every call after it:
+            // the next call opens again rather than reuse this connection.
             self.forget(&entry.id).await;
         }
         let result = match result {
