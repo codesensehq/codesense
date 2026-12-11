@@ -3452,6 +3452,38 @@ mod call_time_read {
     }
 
     #[test]
+    fn a_host_no_longer_admitted_takes_no_read_and_leaves_no_read_state() {
+        let mut model = Model::default();
+        for key in ["local:1", "local:2"] {
+            model
+                .hosts
+                .insert(key.into(), (local_reply("s"), Ok(Vec::new())));
+            assert!(model.begin_host_read(key));
+            assert!(!model.begin_host_read(key), "a rerun is queued");
+            model.host_read_timed_out(key);
+        }
+        assert!(model.admits_host_read("local:1"));
+        // The admission moves on to revision 2: revision 1 goes, with all its read state.
+        model.retain_hosts(&HashSet::from(["local:2".to_string()]));
+        assert!(!model.hosts.contains_key("local:1"));
+        for state in [
+            &model.reading,
+            &model.refresh_again,
+            &model.stranded,
+            &model.stall_warned,
+        ] {
+            assert!(!state.contains("local:1"));
+        }
+        assert!(
+            model.stranded.contains("local:2"),
+            "an admitted host keeps its own"
+        );
+        // A slow read of the removed host finishing now is not stored.
+        assert!(!model.admits_host_read("local:1"));
+        assert!(model.admits_host_read("local:2"));
+    }
+
+    #[test]
     fn a_timed_out_host_read_frees_its_slot_keeps_its_tabs_and_strands_the_host() {
         let mut model = Model::default();
         model

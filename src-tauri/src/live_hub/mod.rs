@@ -294,6 +294,31 @@ impl Model {
     fn host_read_returned(&mut self, key: &str) {
         self.stranded.remove(key);
     }
+    /// The hosts still admitted are `keys` (machine, slot and admission revision): every other
+    /// host's tabs, activity and read state go, so a host's old revisions never pile up.
+    fn retain_hosts(&mut self, keys: &HashSet<String>) {
+        self.hosts.retain(|key, _| keys.contains(key));
+        self.activity_captured_at
+            .retain(|key, _| keys.contains(key));
+        for state in [
+            &mut self.reading,
+            &mut self.refresh_again,
+            &mut self.stranded,
+            &mut self.stall_warned,
+        ] {
+            state.retain(|key| keys.contains(key));
+        }
+    }
+    /// Whether a finished read of host `key` may be stored: the host is still admitted and not
+    /// frozen as historical, so a slow read never brings back a host removed meanwhile.
+    fn admits_host_read(&self, key: &str) -> bool {
+        self.hosts.get(key).is_some_and(|(reply, _)| {
+            !matches!(
+                reply,
+                crate::commands::machines::RuntimeLayoutReply::Historical { .. }
+            )
+        })
+    }
 }
 
 /// How long the hub waits on one host's layout read before it keeps the old tabs and
@@ -1042,10 +1067,7 @@ async fn refresh_hosts(app: &tauri::AppHandle) {
             )
         })
         .collect();
-    model.hosts.retain(|key, _| keys.contains(key));
-    model
-        .activity_captured_at
-        .retain(|key, _| keys.contains(key));
+    model.retain_hosts(&keys);
     for row in baseline.rows {
         let key = format!(
             "{}:{:?}:{:?}",
@@ -1154,7 +1176,9 @@ async fn refresh_hosts(app: &tauri::AppHandle) {
                 let hub = handle.state::<LiveHub>();
                 let mut model = hub.model.lock().unwrap();
                 let again = model.finish_refresh(&key);
-                if let Ok((snapshot, activity)) = result {
+                // A host removed while it was read stays removed.
+                let admitted = model.admits_host_read(&key);
+                if let (true, Ok((snapshot, activity))) = (admitted, result) {
                     model.stall_warned.remove(&key);
                     if let Ok(current) = &activity {
                         for ended in current.iter().filter(|snapshot| snapshot.exit.is_some()) {
