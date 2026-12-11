@@ -47,33 +47,33 @@ pub(crate) trait Cdp: Send + Sync {
     fn page(&self) -> Option<(String, String)> {
         None
     }
-    /// Whether the page is loading, when the engine knows; `None` waits for nothing.
-    fn loading(&self) -> Option<bool> {
+    /// How many pages the tab has started loading, when the engine says; `None` waits for nothing.
+    fn navigations(&self) -> Option<u64> {
         None
     }
+    /// Whether a page starts after `since` within `within`, woken by the engine.
+    async fn wait_navigation(&self, _since: u64, _within: Duration) -> bool {
+        false
+    }
+    /// Waits, up to `within`, until the tab's page has loaded, woken by the engine.
+    async fn wait_loaded(&self, _within: Duration) {}
 }
 
-/// How long an act waits for a navigation it caused to start, and then to finish.
-const LOAD_START_WAIT: Duration = Duration::from_millis(400);
-const LOAD_WAIT: Duration = Duration::from_secs(10);
-const LOAD_POLL: Duration = Duration::from_millis(25);
+/// How long an act that may start a page (a click, Enter) gives it to start: the engine hears a
+/// page start within a few milliseconds of the input, so most clicks, which start none, answer
+/// after this. A navigate, back or forward always starts one, and is given longer.
+pub(crate) const MAY_START_WAIT: Duration = Duration::from_millis(60);
+pub(crate) const WILL_START_WAIT: Duration = Duration::from_secs(1);
+/// How long a page that started is given to finish loading.
+pub(crate) const LOAD_WAIT: Duration = Duration::from_secs(10);
 
-/// Waits until a page the act started loading has loaded: a click on a link, Enter in a form,
-/// navigate, back. When no load starts within a moment, the act changed the page in place.
-async fn settle(cdp: &dyn Cdp) {
-    let poll_until = |want: bool, limit: Duration| async move {
-        let end = tokio::time::Instant::now() + limit;
-        while tokio::time::Instant::now() < end {
-            match cdp.loading() {
-                Some(loading) if loading == want => return true,
-                None => return false,
-                _ => tokio::time::sleep(LOAD_POLL).await,
-            }
-        }
-        false
-    };
-    if cdp.loading() == Some(true) || poll_until(true, LOAD_START_WAIT).await {
-        poll_until(false, LOAD_WAIT).await;
+/// Waits until a page the act started (after `since`, the tab's page count before it) has
+/// loaded, so the answer reads the new page: woken by the engine, never polled. When no page
+/// starts within `start_within`, the act changed the page in place and nothing more is awaited.
+async fn settle(cdp: &dyn Cdp, since: Option<u64>, start_within: Duration) {
+    let Some(since) = since else { return };
+    if cdp.wait_navigation(since, start_within).await {
+        cdp.wait_loaded(LOAD_WAIT).await;
     }
 }
 
@@ -750,6 +750,8 @@ pub(crate) async fn act(
 ) -> Result<Value, String> {
     let action = op.get("action").and_then(Value::as_str).unwrap_or_default();
     let stop = drives.start_op(tile);
+    // The tab's page count before anything is sent, so a page the act starts is seen.
+    let since = cdp.navigations();
     let text = |k: &str| op.get(k).and_then(Value::as_str);
     if is_browser_action(action) {
         match action {
@@ -759,7 +761,7 @@ pub(crate) async fn act(
             }
             way => step_history(cdp, if way == "back" { -1 } else { 1 }).await?,
         }
-        settle(cdp).await;
+        settle(cdp, since, WILL_START_WAIT).await;
         let read = read(cdp, drives, tile).await?;
         return Ok(json!({
             "status": "ok",
@@ -876,7 +878,7 @@ pub(crate) async fn act(
     }
     // A link, a button or Enter may have started a new page: read that one, not the old.
     if may_load(action, op) {
-        settle(cdp).await;
+        settle(cdp, since, MAY_START_WAIT).await;
     }
     let mut answer = json!({"status": "ok"});
     if let Some((r, _)) = &target {
@@ -985,11 +987,26 @@ impl Cdp for RegistryCdp {
         registry.page(&self.key).map(|p| (p.url, p.title))
     }
 
-    fn loading(&self) -> Option<bool> {
+    fn navigations(&self) -> Option<u64> {
         use tauri::Manager;
         self.app
             .try_state::<crate::browser::BrowserRegistry>()?
-            .loading(&self.key)
+            .navigations(&self.key)
+    }
+
+    async fn wait_navigation(&self, since: u64, within: Duration) -> bool {
+        use tauri::Manager;
+        match self.app.try_state::<crate::browser::BrowserRegistry>() {
+            Some(registry) => registry.wait_navigation(&self.key, since, within).await,
+            None => false,
+        }
+    }
+
+    async fn wait_loaded(&self, within: Duration) {
+        use tauri::Manager;
+        if let Some(registry) = self.app.try_state::<crate::browser::BrowserRegistry>() {
+            registry.wait_loaded(&self.key, within).await;
+        }
     }
 }
 
