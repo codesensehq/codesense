@@ -142,7 +142,7 @@ fn reader(xml: &[u8]) -> Reader<&[u8]> {
     Reader::from_reader(xml)
 }
 
-fn attr(e: &BytesStart, name: &[u8]) -> Option<String> {
+fn attr(e: &BytesStart, name: &str) -> Option<String> {
     e.try_get_attribute(name)
         .ok()
         .flatten()
@@ -159,14 +159,7 @@ fn entity_text(r: &quick_xml::events::BytesRef) -> String {
             .map(String::from)
             .unwrap_or_default();
     }
-    let name = std::str::from_utf8(r).unwrap_or_default();
-    resolve_predefined_entity(name)
-        .unwrap_or_default()
-        .to_string()
-}
-
-fn utf8(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
+    resolve_predefined_entity(r).unwrap_or_default().to_string()
 }
 
 /// The workbook's sheets in order, as (name, part path): `("Sheet1", "xl/worksheets/sheet1.xml")`.
@@ -177,8 +170,8 @@ pub fn sheets(workbook: &[u8], rels: &[u8]) -> XmlResult<Vec<(String, String)>> 
     let mut buf = Vec::new();
     loop {
         match r.read_event_into(&mut buf).map_err(|e| e.to_string())? {
-            Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == b"Relationship" => {
-                if let (Some(id), Some(target)) = (attr(&e, b"Id"), attr(&e, b"Target")) {
+            Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == "Relationship" => {
+                if let (Some(id), Some(target)) = (attr(&e, "Id"), attr(&e, "Target")) {
                     let path = match target.strip_prefix('/') {
                         Some(absolute) => absolute.to_string(),
                         None => format!("xl/{target}"),
@@ -195,12 +188,12 @@ pub fn sheets(workbook: &[u8], rels: &[u8]) -> XmlResult<Vec<(String, String)>> 
     let mut r = reader(workbook);
     loop {
         match r.read_event_into(&mut buf).map_err(|e| e.to_string())? {
-            Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == b"sheet" => {
-                let name = attr(&e, b"name").unwrap_or_default();
+            Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == "sheet" => {
+                let name = attr(&e, "name").unwrap_or_default();
                 let id = e
                     .attributes()
                     .flatten()
-                    .find(|a| a.key.local_name().as_ref() == b"id")
+                    .find(|a| a.key.local_name().as_ref() == "id")
                     .and_then(|a| a.unescape_value().ok().map(|v| v.into_owned()));
                 if let Some(part) = id.and_then(|id| targets.get(&id).cloned()) {
                     out.push((name, part));
@@ -224,22 +217,22 @@ pub fn shared_strings(xml: &[u8]) -> XmlResult<Vec<String>> {
     loop {
         match r.read_event_into(&mut buf).map_err(|e| e.to_string())? {
             Event::Start(e) => match e.local_name().as_ref() {
-                b"si" => {
+                "si" => {
                     in_si = true;
                     text.clear();
                 }
-                b"t" if in_si && !in_rph => in_t = true,
+                "t" if in_si && !in_rph => in_t = true,
                 // Phonetic guides are not the cell's text.
-                b"rPh" => in_rph = true,
+                "rPh" => in_rph = true,
                 _ => {}
             },
-            Event::Empty(e) if e.local_name().as_ref() == b"si" => out.push(String::new()),
-            Event::Text(t) if in_t => text.push_str(&utf8(&t)),
+            Event::Empty(e) if e.local_name().as_ref() == "si" => out.push(String::new()),
+            Event::Text(t) if in_t => text.push_str(&t),
             Event::GeneralRef(g) if in_t => text.push_str(&entity_text(&g)),
             Event::End(e) => match e.local_name().as_ref() {
-                b"t" => in_t = false,
-                b"rPh" => in_rph = false,
-                b"si" => {
+                "t" => in_t = false,
+                "rPh" => in_rph = false,
+                "si" => {
                     in_si = false;
                     out.push(std::mem::take(&mut text));
                 }
@@ -267,36 +260,36 @@ pub fn cells_in_xml(sheet: &[u8], shared: &[String], range: &Range) -> XmlResult
     let mut into: Option<&'static str> = None;
     loop {
         match r.read_event_into(&mut buf).map_err(|e| e.to_string())? {
-            Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == b"row" => {
-                row = attr(&e, b"r")
+            Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == "row" => {
+                row = attr(&e, "r")
                     .and_then(|n| n.parse().ok())
                     .unwrap_or(row + 1);
                 next_col = 1;
             }
-            Event::Start(e) if e.local_name().as_ref() == b"c" => {
-                let at = attr(&e, b"r")
+            Event::Start(e) if e.local_name().as_ref() == "c" => {
+                let at = attr(&e, "r")
                     .and_then(|n| CellRef::parse(&n))
                     .unwrap_or(CellRef { row, col: next_col });
                 next_col = at.col + 1;
-                cell = Some((at, attr(&e, b"t").unwrap_or_default()));
+                cell = Some((at, attr(&e, "t").unwrap_or_default()));
                 (v, f, is) = (None, None, None);
             }
-            Event::Empty(e) if e.local_name().as_ref() == b"c" => {
-                let at = attr(&e, b"r").and_then(|n| CellRef::parse(&n));
+            Event::Empty(e) if e.local_name().as_ref() == "c" => {
+                let at = attr(&e, "r").and_then(|n| CellRef::parse(&n));
                 next_col = at.map_or(next_col, |a| a.col) + 1;
             }
             Event::Start(e) if cell.is_some() => match e.local_name().as_ref() {
-                b"v" => into = Some("v"),
-                b"f" => into = Some("f"),
-                b"t" if is.is_some() => into = Some("is"),
-                b"is" => is = Some(String::new()),
+                "v" => into = Some("v"),
+                "f" => into = Some("f"),
+                "t" if is.is_some() => into = Some("is"),
+                "is" => is = Some(String::new()),
                 _ => {}
             },
-            Event::Text(t) => push_into(into, &utf8(&t), &mut v, &mut f, &mut is),
+            Event::Text(t) => push_into(into, &t, &mut v, &mut f, &mut is),
             Event::GeneralRef(g) => push_into(into, &entity_text(&g), &mut v, &mut f, &mut is),
             Event::End(e) => match e.local_name().as_ref() {
-                b"v" | b"f" | b"t" => into = None,
-                b"c" => {
+                "v" | "f" | "t" => into = None,
+                "c" => {
                     if let Some((at, kind)) = cell.take() {
                         if range.contains(at) {
                             let value = value_of(&kind, v.take(), is.take(), shared);
@@ -373,30 +366,30 @@ pub fn edit_sheet_xml(sheet: &[u8], edits: &[CellEdit]) -> XmlResult<Vec<u8>> {
     loop {
         let event = r.read_event_into(&mut buf).map_err(|e| e.to_string())?;
         if skipping {
-            if matches!(&event, Event::End(e) if e.local_name().as_ref() == b"c") {
+            if matches!(&event, Event::End(e) if e.local_name().as_ref() == "c") {
                 skipping = false;
             }
             buf.clear();
             continue;
         }
         match event {
-            Event::Empty(e) if e.local_name().as_ref() == b"sheetData" => {
+            Event::Empty(e) if e.local_name().as_ref() == "sheetData" => {
                 put(&mut w, Event::Start(e.borrow()))?;
                 for (row, cells) in std::mem::take(&mut by_row) {
                     new_row(&mut w, row, &cells)?;
                 }
                 put(&mut w, Event::End(BytesEnd::new("sheetData")))?;
             }
-            Event::End(e) if e.local_name().as_ref() == b"sheetData" => {
+            Event::End(e) if e.local_name().as_ref() == "sheetData" => {
                 for (row, cells) in std::mem::take(&mut by_row) {
                     new_row(&mut w, row, &cells)?;
                 }
                 put(&mut w, Event::End(e))?;
             }
-            Event::Start(ref e) | Event::Empty(ref e) if e.local_name().as_ref() == b"row" => {
+            Event::Start(ref e) | Event::Empty(ref e) if e.local_name().as_ref() == "row" => {
                 let empty = matches!(event, Event::Empty(_));
                 let e = e.clone().into_owned();
-                let n: u32 = attr(&e, b"r").and_then(|n| n.parse().ok()).unwrap_or(0);
+                let n: u32 = attr(&e, "r").and_then(|n| n.parse().ok()).unwrap_or(0);
                 // New rows that come before this one.
                 let before: Vec<u32> = by_row.range(..n).map(|(k, _)| *k).collect();
                 for k in before {
@@ -418,11 +411,11 @@ pub fn edit_sheet_xml(sheet: &[u8], edits: &[CellEdit]) -> XmlResult<Vec<u8>> {
                 }
             }
             Event::Start(ref e) | Event::Empty(ref e)
-                if e.local_name().as_ref() == b"c" && row_edits.is_some() =>
+                if e.local_name().as_ref() == "c" && row_edits.is_some() =>
             {
                 let is_start = matches!(event, Event::Start(_));
                 let e = e.clone().into_owned();
-                let at = attr(&e, b"r").and_then(|n| CellRef::parse(&n));
+                let at = attr(&e, "r").and_then(|n| CellRef::parse(&n));
                 let cells = row_edits.as_mut().expect("row edits");
                 if let Some(at) = at {
                     let before: Vec<u32> = cells.range(..at.col).map(|(k, _)| *k).collect();
@@ -431,7 +424,7 @@ pub fn edit_sheet_xml(sheet: &[u8], edits: &[CellEdit]) -> XmlResult<Vec<u8>> {
                         write_cell(&mut w, edit, None)?;
                     }
                     if let Some(edit) = cells.remove(&at.col) {
-                        write_cell(&mut w, edit, attr(&e, b"s"))?;
+                        write_cell(&mut w, edit, attr(&e, "s"))?;
                         skipping = is_start;
                         buf.clear();
                         continue;
@@ -446,7 +439,7 @@ pub fn edit_sheet_xml(sheet: &[u8], edits: &[CellEdit]) -> XmlResult<Vec<u8>> {
                     },
                 )?;
             }
-            Event::End(e) if e.local_name().as_ref() == b"row" && row_edits.is_some() => {
+            Event::End(e) if e.local_name().as_ref() == "row" && row_edits.is_some() => {
                 let cells = row_edits.take().expect("row edits");
                 write_new_cells(&mut w, &cells)?;
                 put(&mut w, Event::End(e))?;
@@ -461,9 +454,9 @@ pub fn edit_sheet_xml(sheet: &[u8], edits: &[CellEdit]) -> XmlResult<Vec<u8>> {
 
 /// `e` without its `spans` hint, which a changed row may no longer match (it is optional).
 fn without_spans(e: &BytesStart) -> BytesStart<'static> {
-    let mut out = BytesStart::new(utf8(e.name().as_ref()));
+    let mut out = BytesStart::new(e.name().as_ref().to_string());
     for a in e.attributes().flatten() {
-        if a.key.as_ref() != b"spans" {
+        if a.key.as_ref() != "spans" {
             out.push_attribute(a);
         }
     }
@@ -547,16 +540,16 @@ fn write_cell(w: &mut Writer<Vec<u8>>, edit: &CellEdit, s: Option<String>) -> Xm
 }
 
 /// The workbook children the schema (CT_Workbook) puts after `<calcPr>`.
-const AFTER_CALC_PR: &[&[u8]] = &[
-    b"oleSize",
-    b"customWorkbookViews",
-    b"pivotCaches",
-    b"smartTagPr",
-    b"smartTagTypes",
-    b"webPublishing",
-    b"fileRecoveryPr",
-    b"webPublishObjects",
-    b"extLst",
+const AFTER_CALC_PR: &[&str] = &[
+    "oleSize",
+    "customWorkbookViews",
+    "pivotCaches",
+    "smartTagPr",
+    "smartTagTypes",
+    "webPublishing",
+    "fileRecoveryPr",
+    "webPublishObjects",
+    "extLst",
 ];
 
 /// `xl/workbook.xml` marked to recalculate every formula when opened (`fullCalcOnLoad`), as written
@@ -568,9 +561,9 @@ pub fn recalc_on_load(workbook: &[u8]) -> XmlResult<Vec<u8>> {
     let mut done = false;
     let put = |w: &mut Writer<Vec<u8>>, e: Event| w.write_event(e).map_err(|e| e.to_string());
     let calc = |e: &BytesStart| -> BytesStart<'static> {
-        let mut out = BytesStart::new(utf8(e.name().as_ref()));
+        let mut out = BytesStart::new(e.name().as_ref().to_string());
         for a in e.attributes().flatten() {
-            if a.key.as_ref() != b"fullCalcOnLoad" {
+            if a.key.as_ref() != "fullCalcOnLoad" {
                 out.push_attribute(a);
             }
         }
@@ -578,13 +571,14 @@ pub fn recalc_on_load(workbook: &[u8]) -> XmlResult<Vec<u8>> {
         out.into_owned()
     };
     loop {
-        match r.read_event_into(&mut buf).map_err(|e| e.to_string())? {
-            Event::Empty(e) if e.local_name().as_ref() == b"calcPr" => {
-                put(&mut w, Event::Empty(calc(&e)))?;
+        let event = r.read_event_into(&mut buf).map_err(|e| e.to_string())?;
+        match event {
+            Event::Empty(ref e) if e.local_name().as_ref() == "calcPr" => {
+                put(&mut w, Event::Empty(calc(e)))?;
                 done = true;
             }
-            Event::Start(e) if e.local_name().as_ref() == b"calcPr" => {
-                put(&mut w, Event::Start(calc(&e)))?;
+            Event::Start(ref e) if e.local_name().as_ref() == "calcPr" => {
+                put(&mut w, Event::Start(calc(e)))?;
                 done = true;
             }
             // No <calcPr>: one goes where the schema puts it, before the first element that
@@ -598,14 +592,14 @@ pub fn recalc_on_load(workbook: &[u8]) -> XmlResult<Vec<u8>> {
                 done = true;
                 put(&mut w, event.borrow())?;
             }
-            Event::End(e) if e.local_name().as_ref() == b"workbook" && !done => {
+            Event::End(ref e) if e.local_name().as_ref() == "workbook" && !done => {
                 let mut c = BytesStart::new("calcPr");
                 c.push_attribute(("fullCalcOnLoad", "1"));
                 put(&mut w, Event::Empty(c))?;
-                put(&mut w, Event::End(e))?;
+                put(&mut w, event.borrow())?;
             }
             Event::Eof => break,
-            other => put(&mut w, other)?,
+            _ => put(&mut w, event.borrow())?,
         }
         buf.clear();
     }
@@ -930,20 +924,20 @@ mod tests {
         let wb = br#"<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sales" sheetId="1" r:id="rId1"/><sheet name="Notes" sheetId="2" r:id="rId2"/></sheets></workbook>"#;
         let rels = br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>"#;
         let bytes = crate::package::tests::package_bytes(&[
-            ("xl/workbook.xml", wb),
-            ("xl/_rels/workbook.xml.rels", rels),
+            ("xl/workbook.xml", &wb[..]),
+            ("xl/_rels/workbook.xml.rels", &rels[..]),
             (
                 "xl/sharedStrings.xml",
-                br#"<sst><si><t>Name</t></si></sst>"#,
+                &br#"<sst><si><t>Name</t></si></sst>"#[..],
             ),
             (
                 "xl/styles.xml",
-                br#"<styleSheet><fonts count="1"/></styleSheet>"#,
+                &br#"<styleSheet><fonts count="1"/></styleSheet>"#[..],
             ),
             ("xl/worksheets/sheet1.xml", SHEET.as_bytes()),
             (
                 "xl/worksheets/sheet2.xml",
-                br#"<worksheet><sheetData/></worksheet>"#,
+                &br#"<worksheet><sheetData/></worksheet>"#[..],
             ),
         ]);
         let dir = tempfile::tempdir().unwrap();
