@@ -1049,6 +1049,9 @@ struct LaunchEntry {
     /// still before the deadline; set exactly once by `mark_exit_sent`.
     exit_sent_at_ms: Option<u64>,
     restored_overdue: bool,
+    /// The agent CLI's conversation this tab runs, once its first hook names it: what a relaunch
+    /// after a restart resumes.
+    resume: Option<persistence::ResumeFacts>,
     /// The agent launch's per-launch settings file, removed when the entry goes.
     launch_settings: Option<crate::agents::launch::LaunchSettingsFile>,
     /// A tab opened for its caller now ([`DashboardLaunchState::register_opened_tab`]),
@@ -1206,6 +1209,7 @@ impl LaunchEntry {
             deadline_ms: None,
             exit_sent_at_ms: None,
             restored_overdue: false,
+            resume: None,
             launch_settings: None,
             opened_tab: false,
             launched_by_restored: false,
@@ -1794,6 +1798,7 @@ struct PersistSnapshot {
     avatar: Option<String>,
     persona: Option<String>,
     name_set_by_person: bool,
+    resume: Option<persistence::ResumeFacts>,
 }
 
 impl PersistSnapshot {
@@ -1811,6 +1816,7 @@ impl PersistSnapshot {
             avatar: entry.meta.avatar.clone(),
             persona: entry.meta.persona.clone(),
             name_set_by_person: entry.meta.name_set_by_person,
+            resume: Option::clone(&entry.resume),
         }
     }
 }
@@ -2014,6 +2020,26 @@ impl DashboardLaunchState {
             .or_else(|| self.persisted_work_item(handle, session_id))
     }
 
+    /// `session_id`'s agent CLI named its own conversation (`facts`, from its first hook): the
+    /// tab's record keeps it, so a relaunch after a restart can resume it. A session the registry
+    /// doesn't know, or one whose conversation is unchanged, writes nothing.
+    pub(crate) fn note_resume(&self, session_id: &str, facts: persistence::ResumeFacts) -> bool {
+        let mut inner = self.lock();
+        let Some(handle) = inner.by_session.get(session_id).cloned() else {
+            return false;
+        };
+        let Some(entry) = inner.by_handle.get_mut(&handle) else {
+            return false;
+        };
+        if Option::as_ref(&entry.resume) == Some(&facts) {
+            return false;
+        }
+        entry.resume = Some(facts);
+        drop(inner);
+        self.queue_persist(&handle);
+        true
+    }
+
     /// A person typed into `session_id`'s pane at `now_ms`. A bounded session that has
     /// not been sent `/exit` keeps running at least [`HUMAN_ACTIVE_GRACE_MS`] past the
     /// keystroke, so `maxRuntime` does not stop a session someone is using. Unbounded
@@ -2178,11 +2204,21 @@ impl DashboardLaunchState {
             let Some(store) = guard.as_mut() else {
                 continue;
             };
+            // A tab's conversation is kept from the last record until its entry names a newer
+            // one: an entry rebuilt on reconnect hasn't heard its hook yet.
+            let resume = Option::and_then(Option::as_ref(&snapshot), |snap| {
+                Option::or_else(Option::clone(&snap.resume), || {
+                    Option::and_then(persistence::Store::get(store, &handle), |kept| {
+                        Option::clone(&kept.resume)
+                    })
+                })
+            });
             let record = snapshot.as_ref().filter(|snap| {
                 snap.launched_by.is_some()
                     || snap.deadline_ms.is_some()
                     || snap.worktree_dir.is_some()
                     || (snap.work_item.is_some() && snap.session_id.is_some())
+                    || resume.is_some()
             });
             let Some(snap) = record else {
                 if let Err(error) = store.remove(&handle) {
@@ -2213,6 +2249,7 @@ impl DashboardLaunchState {
                 avatar: snap.avatar.clone(),
                 persona: snap.persona.clone(),
                 name_set_by_person: snap.name_set_by_person,
+                resume,
             };
             if let Err(error) = store.upsert(&handle, record) {
                 log::warn!(
@@ -2375,6 +2412,7 @@ impl DashboardLaunchState {
                 deadline_ms: None,
                 exit_sent_at_ms: None,
                 restored_overdue: false,
+                resume: None,
                 launch_settings: None,
                 opened_tab: false,
                 launched_by_restored: false,
@@ -7268,6 +7306,7 @@ impl DashboardLaunchState {
                 deadline_ms: None,
                 exit_sent_at_ms: None,
                 restored_overdue: false,
+                resume: None,
                 launch_settings: None,
                 opened_tab: false,
                 launched_by_restored: false,
@@ -7898,6 +7937,7 @@ pub(crate) use local_restore::{
 
 mod persistence;
 pub(crate) use persistence::registry_path as persistence_registry_path;
+pub(crate) use persistence::ResumeFacts;
 
 pub(crate) mod deadline;
 pub(crate) mod liveness;
@@ -13424,6 +13464,66 @@ pub(crate) mod tests {
                 !registry.launches.contains_key("root-handle"),
                 "a root launch has no edge to persist",
             );
+        }
+
+        fn conversation(id: &str) -> persistence::ResumeFacts {
+            persistence::ResumeFacts {
+                cli: "claude".into(),
+                cli_session_id: id.into(),
+                cwd: Some("/work/repo".into()),
+            }
+        }
+
+        /// A tab whose agent named its conversation keeps a record even with nothing else to
+        /// restore (a person's launch), so it can come back after a restart; closing the tab
+        /// removes it, so a closed tab stays closed.
+        #[test]
+        fn a_tabs_conversation_keeps_its_record_until_the_tab_closes() {
+            let (state, _dir, path) = wired_state();
+            state.begin("seat").unwrap();
+            state.bind("seat", "session-a", None).unwrap();
+            assert!(!load_registry(&path).launches.contains_key("seat"));
+
+            assert!(state.note_resume("session-a", conversation("c-1")));
+            let value =
+                serde_json::to_value(load_registry(&path).launches.get("seat").unwrap()).unwrap();
+            assert_eq!(
+                value["resume"],
+                serde_json::json!({"cli": "claude", "cliSessionId": "c-1", "cwd": "/work/repo"}),
+            );
+            assert!(
+                !state.note_resume("session-a", conversation("c-1")),
+                "unchanged"
+            );
+            assert!(
+                !state.note_resume("no-such-session", conversation("c-2")),
+                "unknown"
+            );
+
+            state.release_for_session("session-a");
+            assert!(!load_registry(&path).launches.contains_key("seat"));
+        }
+
+        /// An entry rebuilt in the next app run hasn't heard its agent's hook yet: its record
+        /// keeps the conversation it had until a newer one is named.
+        #[test]
+        fn a_rebuilt_entry_keeps_the_conversation_until_a_newer_one() {
+            let (state, _dir, path) = wired_state();
+            state.begin("seat").unwrap();
+            state.bind("seat", "session-a", None).unwrap();
+            state.note_resume("session-a", conversation("c-1"));
+
+            let next_run = DashboardLaunchState::new(4);
+            next_run.install_persistence(path.clone());
+            next_run.begin("seat").unwrap();
+            next_run.bind("seat", "session-b", None).unwrap();
+            next_run.set_worktree_dir_if_absent("seat", "/worktree/b".into());
+            let kept = load_registry(&path).launches.get("seat").unwrap().clone();
+            assert_eq!(kept.resume, Some(conversation("c-1")));
+
+            next_run.note_resume("session-b", conversation("c-2"));
+            let newer = load_registry(&path).launches.get("seat").unwrap().clone();
+            assert_eq!(newer.resume, Some(conversation("c-2")));
         }
 
         #[test]
