@@ -634,6 +634,37 @@ describe("hydrating", () => {
     // The tab grid has no group file, so what app-state restored for it is dropped.
     expect(state.tabGridLayout[`${TEAM}|ws-1`]).toBeUndefined();
   });
+  it("drops a save asked for while the files are read: it carries the launch's stale tree", async () => {
+    const stale = split("row", [leaf("ws-old-1"), leaf("ws-old-2")]);
+    let read!: () => void;
+    const reading = new Promise<void>((resolve) => (read = resolve));
+    commands.groupRead.mockImplementation(async () => {
+      await reading;
+      return { rev: 3, tree: wire(TREE) };
+    });
+    const state = {
+      ...emptyState(),
+      foregroundLayout: { [TEAM]: { sizes: [], direction: "row", preset: "rows", root: stale } },
+    } as unknown as LayoutSlices;
+    const set = vi.fn((update: (s: LayoutSlices) => Partial<LayoutSlices>) =>
+      Object.assign(state, update(state)),
+    );
+    const hydrated = hydrateLayouts(state, set);
+    // A landing or a click before the file shows saves what the store holds: app-state's tree.
+    save(FG, stale);
+    read();
+    await hydrated;
+    await flushGroupCommits();
+    expect(commands.groupCommit).not.toHaveBeenCalled();
+    expect(saved(state.foregroundLayout[TEAM].root)).toBe(saved(TREE));
+
+    // Once the file shows, saves go through as ever.
+    const next = applyAll(TREE, [{ op: "swap", a: "ws-a", b: "ws-c" }]);
+    save(FG, next, { op: "swap", a: "ws-a", b: "ws-c" });
+    await flushGroupCommits();
+    expect(commands.groupCommit).toHaveBeenCalledTimes(1);
+    expect(commitOps(0)).toEqual([{ op: "swap", a: "ws-a", b: "ws-c" }]);
+  });
 });
 
 describe("one tree whichever way the flag goes", () => {

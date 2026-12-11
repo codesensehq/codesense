@@ -85,7 +85,6 @@ beforeEach(async () => {
     page: liveHubPage,
     unsubscribe: liveHubUnsubscribe,
     window: liveHubWindow,
-    readSessions: async () => [],
     listen: async (event, callback) => {
       const id = ++counter;
       callbacks.set(id, callback);

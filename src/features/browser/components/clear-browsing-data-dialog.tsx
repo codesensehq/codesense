@@ -15,6 +15,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { localMachinePhrase } from "@/shared/lib/local-machine";
 import { withErrorToast } from "@/shared/lib/with-error-toast";
 
 import { clearBrowsingData, type ClearChoice } from "../lib/clear-browsing-data";
@@ -48,7 +49,7 @@ export function ClearBrowsingDataDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Clear browsing data</AlertDialogTitle>
           <AlertDialogDescription>
-            All time, from the Browser's profile on this Mac. Bookmarks are kept.
+            All time, from the Browser's profile on {localMachinePhrase()}. Bookmarks are kept.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <div className="flex flex-col gap-2 py-1">

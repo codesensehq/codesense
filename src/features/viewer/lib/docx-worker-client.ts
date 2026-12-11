@@ -1,49 +1,34 @@
 // SPDX-License-Identifier: MIT
-import type { DocxWorkerRequest, DocxWorkerResponse } from "./docx-worker-types";
+import type { DocxWorkerResponse } from "./docx-worker-types";
 import DocxWorker from "./docx.worker.ts?worker";
+import { checkOfficeLimits, OfficeLimitError } from "./office-zip";
+import { serialWorker } from "./serial-worker";
 
 /**
- * Word files are untrusted input: they are opened and converted in a worker, never on the main
- * thread. One worker serves every Word tile and is made when the first file opens.
+ * Word files are untrusted input: their zip directory is checked against the Office limits, then
+ * they are converted in a worker, one at a time, never on the main thread. A file that takes
+ * longer than `DOCX_TIMEOUT_MS` is a limit tripped, so one bad file never holds up the rest.
  */
-let worker: Worker | null = null;
-let nextId = 1;
-const pending = new Map<number, { resolve: (html: string) => void; reject: (e: Error) => void }>();
+export const DOCX_TIMEOUT_MS = 20_000;
 
-function ensureWorker(): Worker {
-  if (worker) return worker;
-  const made = new DocxWorker();
-  made.addEventListener("message", (event: MessageEvent<DocxWorkerResponse>) => {
-    const entry = pending.get(event.data.id);
-    if (!entry) return;
-    pending.delete(event.data.id);
-    if (event.data.ok) entry.resolve(event.data.html);
-    else entry.reject(new Error(event.data.error));
-  });
-  made.addEventListener("error", (event) => {
-    // A crashed worker fails what it held and is made again for the next file.
-    const failure = new Error(event.message || "The document worker stopped");
-    for (const entry of pending.values()) entry.reject(failure);
-    pending.clear();
-    made.terminate();
-    if (worker === made) worker = null;
-  });
-  worker = made;
-  return made;
-}
+const convert = serialWorker<string>({
+  make: () => new DocxWorker(),
+  timeoutMs: DOCX_TIMEOUT_MS,
+  timeoutError: () => new OfficeLimitError("The document took too long to open"),
+  reply: (data) => {
+    const reply = data as DocxWorkerResponse;
+    return reply.ok ? reply.html : new Error(reply.error);
+  },
+});
 
 /** The HTML of the Word file in `bytes` (untrusted: `sanitizeDocHtml` before it is drawn). The
- *  buffer is handed to the worker, not copied. */
-export function convertDocx(bytes: ArrayBuffer): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const id = nextId++;
-    pending.set(id, { resolve, reject });
-    const request: DocxWorkerRequest = { id, bytes };
-    try {
-      ensureWorker().postMessage(request, [bytes]);
-    } catch (e) {
-      pending.delete(id);
-      reject(e instanceof Error ? e : new Error(String(e)));
-    }
-  });
+ *  buffer is handed to the worker, not copied. Rejects with `OfficeLimitError` when a limit trips
+ *  and an Error when the file can't be read; an abort drops a file still waiting. */
+export function convertDocx(bytes: ArrayBuffer, signal?: AbortSignal): Promise<string> {
+  try {
+    checkOfficeLimits(bytes);
+  } catch (e) {
+    return Promise.reject(e instanceof Error ? e : new Error(String(e)));
+  }
+  return convert({ bytes }, [bytes], signal);
 }

@@ -7813,6 +7813,8 @@ impl CodesenseHandler {
         .await
         .map_err(|e| ErrorData::invalid_params(e, None))?;
         self.note_file_writer(&path).await;
+        // The open document reloads: a Word file is redrawn from its bytes, not watched.
+        self.viewer_says("file.changed", serde_json::json!({ "path": path })).await;
         ok_json(result)
     }
 

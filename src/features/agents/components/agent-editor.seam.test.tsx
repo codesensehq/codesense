@@ -250,7 +250,11 @@ describe("Agent editor", () => {
     const form = await screen.findByTestId("agent-create");
     const who = within(form).getByRole("combobox", { name: "Who can use it" });
     expect(who).toHaveValue("only-me");
-    expect(within(who).getAllByRole("option").map((o) => o.textContent)).toEqual(["Personal"]);
+    expect(
+      within(who)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Personal"]);
   });
 
   it("SW-AGR-19 PR-6: turns on resuming after a terminal server update, and saves it", async () => {

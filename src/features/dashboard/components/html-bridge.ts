@@ -9,6 +9,7 @@ import {
 import {
   agentLaunchOpen,
   agentReadSessions,
+  type SessionListRow,
   fileSurfaceCall,
   fileSurfacePrepareView,
   appCall,
@@ -29,6 +30,7 @@ import { opensInMain } from "@/shared/windows/viewer-target";
 import { openRoutineDraft } from "@/features/routines/routines-virtual-tab";
 import { openSettingsTab } from "@/features/settings/lib/open-settings-tab";
 import { messageDocKey, INITIAL_MESSAGE_HEIGHT } from "@/features/weft/lib/inbox-message-frame";
+import { countRows, joinInboxSessions } from "@/features/inbox/projection";
 import { VERB_REGISTRY } from "../lib/verb-registry.generated";
 import {
   IN_PROCESS_SERVER,
@@ -1065,12 +1067,18 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
       typeof a.requestId === "string" ? a.requestId : undefined,
     );
   },
+  // The hub's session rows with the Inbox's counts joined in, as the window's own lists join
+  // them: one read of what the hub holds, never a second session list.
   sessions: async (_args, ctx) => {
     const frame = await ctx?.liveFrame?.();
-    const snapshot = frame
-      ? await frame.subscribe("sessions")
-      : await liveHub.snapshot("sessions", "all");
-    return liveHub.joinSessions(snapshot.snapshot);
+    const [sessions, inbox] = await Promise.all([
+      frame ? frame.subscribe("sessions") : liveHub.snapshot("sessions", "all"),
+      liveHub.snapshot("inbox", "all"),
+    ]);
+    return joinInboxSessions(
+      sessions.snapshot as unknown as SessionListRow[],
+      countRows(inbox.snapshot),
+    );
   },
   // The prepared view applies the calling frame's grant to the shared catalog.
   agents: async (_args, ctx) => {

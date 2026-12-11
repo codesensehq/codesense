@@ -35,6 +35,27 @@ function assertBuildInputs(source) {
     assert.equal(runner.split(inventoryEmitter).length, 2);
     source = prefix + runner.replace(inventoryEmitter, "");
   }
+  // The build id watches git's own files for this checkout (HEAD, its reflog, the branch ref and
+  // packed-refs), as `git rev-parse --git-path` names them: single files, never a directory.
+  const gitPathEmitter = `    for path in &watched {
+        if let Some(file) = git(&["rev-parse", "--git-path", path]) {
+            if std::path::Path::new(&file).exists() {
+                println!("cargo:rerun-if-changed={file}");
+            }
+        }
+    }`;
+  const buildId = source.indexOf("fn configure_build_id(");
+  if (buildId >= 0) {
+    const prefix = source.slice(0, buildId);
+    const body = source.slice(buildId);
+    assert.ok(
+      body.includes(
+        'let mut watched = vec!["HEAD".to_string(), "logs/HEAD".into(), "packed-refs".into()];',
+      ),
+    );
+    assert.equal(body.split(gitPathEmitter).length, 2);
+    source = prefix + body.replace(gitPathEmitter, "");
+  }
   for (const [, input] of source.matchAll(/cargo::?rerun-if-changed=([^"\n]*)/g)) {
     assert.ok(input.length && !/[{}]/.test(input), `unresolved rerun path: ${input}`);
     assertNarrow(input);

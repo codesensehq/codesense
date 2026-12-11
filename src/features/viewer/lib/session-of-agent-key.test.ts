@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: MIT
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import type { SessionListRow } from "@/tauri/commands";
 
 import {
   agentKeyOfHandle,
   handleOfAgentKey,
+  liveKeyOfAgentKey,
+  liveSessionsOfAgentKey,
+  noteSentTo,
+  resetSentTo,
   sessionOfAgentKey,
   shownHandleOfAgentKey,
   terminalTileKeyOf,
@@ -151,5 +155,76 @@ describe("a role across a handoff", () => {
 
   it("the successor's terminal takes the role's key", () => {
     expect(terminalTileKeyOf("s-b", [a(), b()])).toBe(KEY);
+  });
+});
+
+describe("a key no session has had points at its agent's live session", () => {
+  const LEAD = "agent:acme:core/lead";
+  const DATED = "_worker/acme/core/lead-20261209-0522";
+  const dated = (fields: Partial<SessionListRow> = {}) =>
+    row({ handle: DATED, sessionId: "pty-2000000000000000000-b", ...fields });
+
+  afterEach(() => resetSentTo());
+
+  it("by its saved agent, under a dated worker handle", () => {
+    const rows = [dated({ agent: "acme/core/lead" })];
+    expect(sessionOfAgentKey(LEAD, rows)).toEqual({
+      state: "running",
+      handle: DATED,
+      sessionId: "pty-2000000000000000000-b",
+    });
+    expect(liveKeyOfAgentKey(LEAD, rows)).toBe("agent:acme:core/lead-20261209-0522");
+  });
+
+  it("a row with an agent matches by it alone, never by its handle", () => {
+    expect(sessionOfAgentKey(LEAD, [dated({ agent: "acme/core/other" })]).state).toBe("unknown");
+  });
+
+  it("a row with no agent matches a date or id suffix in the same org and team, never a word", () => {
+    expect(sessionOfAgentKey(LEAD, [dated()]).state).toBe("running");
+    const helper = row({ handle: "_worker/acme/core/lead-helper", sessionId: "s-h" });
+    expect(sessionOfAgentKey(LEAD, [helper]).state).toBe("unknown");
+    const otherTeam = row({ handle: "_worker/acme/web/lead-20261209", sessionId: "s-w" });
+    expect(sessionOfAgentKey(LEAD, [otherTeam]).state).toBe("unknown");
+    const id = row({ handle: "_worker/acme/core/lead-1a2b3c4d", sessionId: "s-i" });
+    expect(sessionOfAgentKey(LEAD, [id]).state).toBe("running");
+  });
+
+  it("an exited session is not pointed at", () => {
+    expect(sessionOfAgentKey(LEAD, [dated({ agent: "acme/core/lead", state: "exited" })])).toEqual({
+      state: "unknown",
+    });
+  });
+
+  it("of several, the one the person last sent to, else the newest", () => {
+    const older = row({
+      handle: "_worker/acme/core/lead-20261205-0645",
+      sessionId: "pty-1000000000000000000-a",
+      agent: "acme/core/lead",
+    });
+    const newer = dated({ agent: "acme/core/lead" });
+    expect(liveSessionsOfAgentKey(LEAD, [older, newer]).map((r) => r.handle)).toEqual([
+      DATED,
+      older.handle,
+    ]);
+    noteSentTo(older.handle);
+    expect(sessionOfAgentKey(LEAD, [newer, older])).toMatchObject({ handle: older.handle });
+  });
+
+  it("a key whose handle a session has keeps naming it, exited or not", () => {
+    const exact = row({ handle: "_worker/acme/core/lead", sessionId: "s-x", state: "exited" });
+    const rows = [exact, dated({ agent: "acme/core/lead" })];
+    expect(sessionOfAgentKey(LEAD, rows)).toEqual({
+      state: "exited",
+      handle: "_worker/acme/core/lead",
+    });
+    expect(liveKeyOfAgentKey(LEAD, rows)).toBeNull();
+    // Its agent's other live sessions are still listed for the tile's switcher, its own first.
+    expect(liveSessionsOfAgentKey(LEAD, rows).map((r) => r.handle)).toEqual([DATED]);
+  });
+
+  it("a session with no agent key of its own is not listed", () => {
+    const tab = row({ handle: "term-tab-1", sessionId: "s-t", agent: "acme/core/lead" });
+    expect(liveSessionsOfAgentKey(LEAD, [tab])).toEqual([]);
   });
 });

@@ -22,7 +22,7 @@ import type { AgentSessionRow, SessionProgress } from "@/tauri/commands";
 import { goToRosterEntry } from "../lib/presence-go-to";
 import { locationOf, readTileHome } from "../lib/presence-location";
 import type { AgentPresence } from "../lib/presence-model";
-import { useAgentWaitingStore } from "@/features/viewer/lib/agent-waiting";
+import { useWaitingBySession } from "@/features/weft/hooks/use-needs-you-set";
 import { buildRoster, type Roster, type RosterEntry } from "../lib/presence-roster";
 import { usePresenceStore } from "../lib/presence-store";
 
@@ -47,7 +47,8 @@ export function usePresenceRoster(presenceOn: (roleKey: string) => boolean = NON
   goTo: (entry: RosterEntry) => void;
 } {
   const trees = useAgentListTrees();
-  const waiting = useAgentWaitingStore((s) => s.bySession);
+  // Read and kept read here: the roster shows who waits wherever it is, agent tiles open or not.
+  const waiting = useWaitingBySession();
   const presence = usePresenceStore((s) => s.bySession);
   const progress = useViewerStore((s) => s.progressBySession);
   const roster = useMemo(() => {

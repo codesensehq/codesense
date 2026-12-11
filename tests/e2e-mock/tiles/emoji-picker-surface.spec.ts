@@ -69,7 +69,7 @@ async function openPicker(page: Page) {
   const row = page.getByTestId("chat-overlay").locator(`[data-mid="${NEWEST}"]`);
   await expect(row).toBeAttached();
   await row.getByRole("button", { name: /^React to/ }).click();
-  await row.getByRole("button", { name: "All emoji" }).click();
+  await page.getByTestId("reaction-popover").getByRole("button", { name: "All emoji" }).click();
   const picker = page.getByRole("dialog", { name: "All emoji" });
   await expect(picker).toBeVisible();
   return picker;
@@ -83,7 +83,8 @@ for (const scheme of ["light", "dark"] as const) {
     await boot(page);
     const picker = await openPicker(page);
     const surface = await picker.evaluate((el) => {
-      const style = getComputedStyle(el);
+      // The picker grows its reaction popover in place: the popover is the surface.
+      const style = getComputedStyle(el.closest('[data-slot="popover-content"]') ?? el);
       const below = getComputedStyle(el.closest("[data-mid]") ?? document.body);
       return {
         background: style.backgroundColor,

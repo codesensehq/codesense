@@ -29,8 +29,8 @@
  * A foreground's file keeps each tile's tabs and the one it shows (`tile-cell-tabs.ts`), so they
  * come back at launch. Each tree save carries a `tabs` op for every tile whose tabs differ from
  * the file's, in the same commit, so a tab moved into a tile of its own never sits in two; a tab
- * change alone is saved after 300 ms, or at once by `flushGroupCommits`. A terminal's tab is not
- * kept: its session brings it back. At launch the window puts the tabs back as a saved
+ * change alone is saved after 300 ms, or at once by `flushGroupCommits`. A terminal's and an
+ * agent's tab are kept too: their sessions outlive the app, and come back in that tile. At launch the window puts the tabs back as a saved
  * workspace's joined tabs come back (`restoreCellTabs`), as it does for a file it first reads
  * later. Only a window that hydrated its layouts puts tabs back, and only its tiles' tabs are
  * the file's to save: a window that never did (a satellite) keeps the tabs a file holds through
@@ -45,8 +45,8 @@
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import {
   cellsOfTeam,
-  keepsTab,
   restoreCellTabs,
+  savesTab,
   useTileCellTabs,
 } from "@/shared/stores/tile-cell-tabs";
 import { logger } from "@/shared/lib/logger";
@@ -287,7 +287,7 @@ function foldTabs(
  *  already `claimed`, with its own ref; none for a tile left with one tab. */
 function savedTabsOf(cells: CellTabsMap, leaf: string, claimed: ReadonlySet<string>): SavedTabs {
   const held = tabsOf(cells, leaf);
-  const tabs = held.keys.filter((key) => key === leaf || (keepsTab(key) && !claimed.has(key)));
+  const tabs = held.keys.filter((key) => key === leaf || (savesTab(key) && !claimed.has(key)));
   if (!tabs.includes(leaf)) tabs.unshift(leaf);
   tabs.splice(TABS_MAX);
   if (tabs.length === 1) return ONE_TAB;
@@ -363,6 +363,10 @@ let lane: Promise<void> = Promise.resolve();
 let seed: Seed | null = null;
 /** The roots `app-state.json` held at launch, by `slotKey`; set once the flag reads on. */
 let launchRoots: Map<string, unknown> | null = null;
+/** A launch is reading the group files (`hydrateLayouts`) and hasn't shown them yet. Meanwhile
+ *  the store holds the trees `app-state.json` kept, so a save asked for then would write them
+ *  over the files. A window that never hydrates (a satellite) saves as ever. */
+let hydrating = false;
 /** Stops the context index listener, once it is made. */
 let indexWatch: Promise<() => void> | null = null;
 let indexTimer: ReturnType<typeof setTimeout> | null = null;
@@ -795,10 +799,14 @@ export function saveLayout(
   const held = files.get(targetKey(target));
   held?.unsent.push(...unsent);
   if (held && unsent.length > 0) closedChanged();
+  // Asked for while the files are being read, `next` is drawn from the launch's stale trees.
+  const early = hydrating;
   const placed = inLane(async (): Promise<Placed> => {
     try {
       // Nothing is saved, so nothing contradicts the screen.
       if (!(await tilesEnabled())) return "placed";
+      // The file's own tree is about to show: writing this one over it would undo it.
+      if (early) return "dropped";
       return await save(await fileFor(target), next, gesture, [...closes]);
     } finally {
       if (held) {
@@ -871,6 +879,12 @@ export function subscribeClosed(listener: () => void): () => void {
 /** A number that changes with every change to any file's closed list. */
 export function closedVersionOf(): number {
   return closedVersion;
+}
+
+/** Whether a launch is reading the group files and hasn't shown them yet (`hydrateLayouts`):
+ *  meanwhile the store holds `app-state.json`'s trees, so a tile the files hold reads as gone. */
+export function layoutsHydrating(): boolean {
+  return hydrating;
 }
 
 /** Every tab key of every tile any file holds parked in the bottom bar: they stay open, so
@@ -1015,6 +1029,7 @@ export function hydrateLayouts(
   set: Seed,
   launch: Record<string, unknown> = {},
 ): Promise<void> {
+  hydrating = true;
   return inLane(async () => {
     if (!(await tilesEnabled())) return;
     launchRoots = rootsOf(launch);
@@ -1056,8 +1071,11 @@ export function hydrateLayouts(
       );
       return { ...next, tabGridLayout: grids, gridsAsTabs: asTabs };
     });
+    hydrating = false;
     // Queued behind this step, so each save reads the head this step read.
     for (const [target, tile] of tiles) saveLayout(target, tile, { system: "launch.oneTile" });
+  }).finally(() => {
+    hydrating = false;
   });
 }
 
@@ -1082,6 +1100,7 @@ export function resetLayoutClientForTests(): void {
   lane = Promise.resolve();
   seed = null;
   launchRoots = null;
+  hydrating = false;
   launchTabGrids = {};
   resetNotFoundForTests();
 }
