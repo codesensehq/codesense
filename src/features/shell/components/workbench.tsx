@@ -16,6 +16,7 @@ import {
   useSwitchCommitMark,
 } from "@/shared/lib/switch-profile";
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -157,7 +158,8 @@ const FILE_AREA_SPLIT_VAR = "--cs-file-area-split";
  * edits) keep their view mounted, hidden while another team is active (RF-perf-10); the rest
  * unmount to reclaim renderer memory.
  */
-export function Workbench() {
+/** Takes no props, so App's own re-renders (a boot gate, a team switch) never redo it. */
+export const Workbench = memo(function Workbench() {
   // Debug builds only: time each team switch (store write, commit, effects, reveal) into
   // window.__csDebug.
   useEffect(() => startSwitchProfile(), []);
@@ -854,7 +856,7 @@ export function Workbench() {
       </CliDragStaleContext>
     </DndContext>
   );
-}
+});
 
 /** Reports where a column lies (its left edge and width) to the title bar, which sets its cells
  *  over it, through `set`, while the returned ref's element (main's slot) is mounted. Measured again when it resizes (a nav or slot drag) and when the window does. */

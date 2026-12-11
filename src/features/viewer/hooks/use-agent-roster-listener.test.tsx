@@ -11,7 +11,9 @@ const watchers = vi.hoisted(() => ({
 vi.mock("../lib/agent-list-inputs", () => ({ watchAgentListInputs: watchers.inputs }));
 vi.mock("../lib/agent-list-projection", () => ({ watchAgentList: watchers.owners }));
 vi.mock("./use-agent-list-facts", () => ({ useAgentListFactsMirror: watchers.facts }));
-import { useAgentRosterListener } from "./use-agent-roster-listener";
+vi.mock("./use-stale-arrow-filter", () => ({ useStaleArrowFilterCleanup: () => {} }));
+vi.mock("./use-attended-agent-release", () => ({ useAttendedAgentRelease: () => {} }));
+import { AgentRosterMirror, useAgentRosterListener } from "./use-agent-roster-listener";
 function Root() {
   useAgentRosterListener();
   return null;
@@ -23,9 +25,16 @@ describe("agent projection app-root lifecycle", () => {
     const root = render(<Root />);
     expect(watchers.inputs).toHaveBeenCalledTimes(1);
     expect(watchers.owners).toHaveBeenCalledTimes(1);
-    expect(watchers.facts).toHaveBeenCalledTimes(1);
+    // The roster's followers live in their own leaf, so App does not subscribe to the roster.
+    expect(watchers.facts).not.toHaveBeenCalled();
     root.unmount();
     expect(watchers.stopInputs).toHaveBeenCalledTimes(1);
     expect(watchers.stopOwners).toHaveBeenCalledTimes(1);
+  });
+
+  it("mirrors the roster's facts from a leaf that renders nothing", () => {
+    const leaf = render(<AgentRosterMirror />);
+    expect(watchers.facts).toHaveBeenCalledTimes(1);
+    expect(leaf.container).toBeEmptyDOMElement();
   });
 });
