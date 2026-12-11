@@ -465,3 +465,11 @@
   cursor: pointer;
   pointer-events: auto;
 }
+
+/* An HTML card in the open chat (C6): the Inbox's own live frame, the bubble's full width. */
+.cs-cursor-chat-msgs .m.card {
+  width: 100%;
+  max-width: 100%;
+  padding: 6px;
+  white-space: normal;
+}

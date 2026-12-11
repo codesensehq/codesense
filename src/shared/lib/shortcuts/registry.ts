@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { openAgentsDock } from "@/features/viewer/lib/open-agents-dock";
 import { usePanelRegistry } from "@/features/shell/right-pane/panel-registry";
 import { selectRenderableLayout } from "@/features/shell/right-pane/right-pane-layout";
 import { runDashboardCommand } from "@/features/dashboard/lib/dashboard-commands";
@@ -807,6 +808,24 @@ const shortcutActions: readonly ShortcutAction[] = [
       if (teamKey === NO_TEAM_SENTINEL) return;
       const panelId = activeRightPanePanel(teamKey);
       if (panelId) useViewerStore.getState().toggleMaximized(teamKey, panelId);
+    },
+  },
+  {
+    // The classic Agents dock (the agents list in the CLI column), back on screen: with tiles on
+    // the bar that carried its Agents control is gone (D79), so the menu and the nav's Show in
+    // dock are the ways back. There is no dock with the bottom slot on: gone then.
+    id: "viewer.show-agents-dock",
+    label: "Show Agents Dock",
+    menuPath: ["View", "Show Agents Dock"],
+    defaultKeystroke: "",
+    scope: "team",
+    windowScope: "main",
+    available: () => !inBottomSlot(),
+    hidden: inBottomSlot,
+    run: () => {
+      const { teamKey } = getActiveWorkspaceContext();
+      if (teamKey === NO_TEAM_SENTINEL) return;
+      openAgentsDock(teamKey);
     },
   },
   {

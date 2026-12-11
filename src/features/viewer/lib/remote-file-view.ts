@@ -34,11 +34,18 @@ export async function openFromRemote(
   path: string,
   upstream: (path: string) => Promise<BridgeUpstreamFile>,
 ): Promise<BridgeUpstreamFile> {
+  return showFromRemote(async () => (await resolveOpenPath(path, upstream)).target);
+}
+
+/** Shows the file `read` finds on the team's remote, with the same note while it is fetched. */
+export async function showFromRemote(
+  read: () => Promise<BridgeUpstreamFile>,
+): Promise<BridgeUpstreamFile> {
   const note = toast.loading("Fetching from the team's remote…");
   try {
-    const { target } = await resolveOpenPath(path, upstream);
-    useRemoteFileView.setState({ file: target });
-    return target;
+    const file = await read();
+    useRemoteFileView.setState({ file });
+    return file;
   } finally {
     toast.dismiss(note);
   }

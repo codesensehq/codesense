@@ -123,6 +123,7 @@ describe("SHORTCUT_ACTIONS", () => {
     // + 5 (viewer.full-width-tile-left/right and viewer.full-height-tile-up/down — ⌃⇧⌘+arrow —
     // and viewer.close-tile — ⌥⇧⌘W).
     // + 2 (viewer.undo-tile-layout / viewer.redo-tile-layout — ⌥⌘Z and ⌥⇧⌘Z).
+    // View → Show Agents Dock: + 1 (viewer.show-agents-dock — the classic dock back, unbound).
     // + 2 (viewer.minimize-tile-group / viewer.restore-minimized-tile — ⌥⇧⌘M and ⌥⌘U), then
     // − 2 when minimize went for span's cover.
     // The bottom area's ▾: + 1 (viewer.change-bottom-workspace — unbound, its picker).
@@ -135,7 +136,7 @@ describe("SHORTCUT_ACTIONS", () => {
     // Nav tabs: + 3 (nav.show-context / nav.show-agents / nav.show-workspaces — ⌥⌘X, ⌥⌘I, ⌥⌘S).
     // The right area's full screen: + 1 (viewer.toggle-right-full-screen — ⌥⌘J).
     // − 1 (viewer.toggle-story-hud — ⌘⇧H, Toggle Story in Chat, went with the chat's story pin).
-    expect(SHORTCUT_ACTIONS).toHaveLength(119);
+    expect(SHORTCUT_ACTIONS).toHaveLength(120);
   });
 
   it("keeps ⌘0 as Jump to Root Workspace beside the group keys", () => {

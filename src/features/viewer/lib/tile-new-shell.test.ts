@@ -73,6 +73,7 @@ import {
   placeOpenedTerminalInTile,
   splitFocusedTileWithShell,
 } from "./tile-new-shell";
+import { moveStripSession } from "./tile-strip-session";
 
 installTerminalLayoutHarness();
 
@@ -465,5 +466,48 @@ describe("an agent's open_terminal_tab", () => {
     expect(selectWorkspaceTabs(s(), TEAM, "w1").map((t) => t.id)).toEqual(["t1", "t2"]);
     expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
     expect(undo.record).not.toHaveBeenCalled();
+  });
+});
+
+describe("tile_move's sessionId: a strip session into the tiles", () => {
+  const AGENT = { kind: "agent", id: "dev" } as const;
+  function seedStrip(focus: string = BOARD) {
+    seed(focus);
+    seedTerminalTabs(TEAM, "w1", ["t2"], { active: "t2" });
+  }
+
+  it("moves the same session from its strip into the tile a new tab opens in, focus kept", () => {
+    seedStrip();
+    const before = focused();
+    expect(moveStripSession("t2", { group: null, side: null }, AGENT)).toMatchObject({
+      moved: true,
+      session: "t2",
+      tab: "t2",
+      tileId: BOARD,
+    });
+    expect(tabsOf(cells(), BOARD).keys).toContain("t2");
+    // The strip no longer shows it, and nothing opened anew.
+    expect(selectWorkspaceTabs(s(), TEAM, "w1").map((t) => t.id)).toEqual(["t1"]);
+    expect(opened()).not.toContain("t2");
+    expect(undo.record).toHaveBeenCalledTimes(1);
+    expect(focused()).toBe(before);
+  });
+
+  it("splits it out beside a named group", () => {
+    seedStrip();
+    const result = moveStripSession("t2", { group: BOARD, side: "right" }, AGENT);
+    expect(result.tileId).toBe("t2");
+    expect(leaves()).toEqual(["w1", BOARD, "t2"]);
+  });
+
+  it("refuses a session that is not running in a strip, or is a tile tab already", () => {
+    seedStrip();
+    expect(() => moveStripSession("nope", { group: null, side: null }, AGENT)).toThrow(
+      /no running session nope/,
+    );
+    moveStripSession("t2", { group: null, side: null }, AGENT);
+    expect(() => moveStripSession("t2", { group: null, side: null }, AGENT)).toThrow(
+      /tile tab already/,
+    );
   });
 });

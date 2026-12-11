@@ -87,6 +87,7 @@ pub mod notes_history;
 pub mod org;
 // Custom right panes (`<space>/panes/<id>.html`): the `list_panes` command.
 pub mod pane_bridge;
+pub mod story_upstream;
 pub mod panes;
 pub mod paths;
 pub mod pipeline_format;
