@@ -5,12 +5,8 @@ import { useEffect, useRef } from "react";
 import { ChevronRight, Network } from "lucide-react";
 
 import { useTeamAgentCounts } from "@/features/viewer/hooks/use-team-agents";
-import {
-  focusAgentsList,
-  requestAgentsFocus,
-  takeAgentsFocus,
-} from "@/features/viewer/lib/agents-list-focus";
-import { revealCollapsedTerminal } from "@/features/viewer/lib/focus-cascade";
+import { focusAgentsList, takeAgentsFocus } from "@/features/viewer/lib/agents-list-focus";
+import { openAgentsDock } from "@/features/viewer/lib/open-agents-dock";
 import { isTerminalColumnShown } from "@/features/viewer/lib/terminal-column";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
@@ -25,7 +21,6 @@ export function AgentsDockToggle({ teamKey }: { teamKey: string }): React.JSX.El
   const collapsed = useViewerStore((s) => s.workspacePanelCollapsed);
   // The list lives in the terminal column: on screen while that column is (split or full-screen).
   const columnShown = useViewerStore(isTerminalColumnShown);
-  const setCollapsed = useViewerStore((s) => s.setWorkspacePanelCollapsed);
   const { agents, needsYou } = useTeamAgentCounts(teamKey);
   const ref = useRef<HTMLButtonElement>(null);
   // Whether keyboard focus sits on the control: it unmounts when the list comes back by any
@@ -50,12 +45,7 @@ export function AgentsDockToggle({ teamKey }: { teamKey: string }): React.JSX.El
     ...(needsYou > 0 ? [`${needsYou} ${needsYou === 1 ? "needs" : "need"} you`] : []),
   ].join(", ");
 
-  const open = () => {
-    // Opening the list brings its column back too (in place, never into full-screen).
-    revealCollapsedTerminal();
-    requestAgentsFocus(teamKey, "list");
-    setCollapsed(false);
-  };
+  const open = () => openAgentsDock(teamKey);
 
   return (
     <button

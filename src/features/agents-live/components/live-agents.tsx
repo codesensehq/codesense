@@ -36,6 +36,8 @@ interface LiveAgentsProps {
   density?: "nav" | "tile";
   /** False while its host hides it: its clocks and watchers stop. */
   active?: boolean;
+  /** Extra header controls the nav puts before its search (Show in dock). */
+  headerExtra?: React.ReactNode;
 }
 
 const rowCostKey = (row: AgentSessionRow) => row.id ?? row.sessionId ?? row.handle;
@@ -49,6 +51,7 @@ function LiveAgentsTree({
   teamKey,
   density = "nav",
   active = true,
+  headerExtra,
 }: LiveAgentsProps): React.JSX.Element {
   const goToRow = useCallback(
     (row: AgentSessionRow) => {
@@ -117,6 +120,7 @@ function LiveAgentsTree({
             </span>
           )}
           <span className="flex-1" />
+          {density === "nav" && !showRuns && headerExtra}
           {density === "nav" && !showRuns && (
             <button
               type="button"
