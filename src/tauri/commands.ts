@@ -10461,6 +10461,22 @@ export const bridgeOpenTargetUpstream = (
 export const resolveStoryUpstream = (storyId: string) =>
   invoke<BridgeUpstreamFile>("resolve_story_upstream", { storyId });
 
+/** Exactly which build runs, as the build stamped it: `unknown` for a part it could not read. */
+export interface BuildInfo {
+  version: string;
+  /** The commit built, 9 hex characters. */
+  sha: string;
+  branch: string;
+  /** UTC, `YYYY-MM-DDTHH:MMZ`. */
+  builtAt: string;
+  /** The cargo features built in, e.g. `browser-engine`. */
+  features: string[];
+  /** `debug` or `release`. */
+  profile: string;
+}
+
+export const getBuildInfo = () => invoke<BuildInfo>("get_build_info");
+
 /** A frontmatter value `updateFrontmatter` can write; `null` removes the key. */
 export type FrontmatterValue = string | number | boolean | null | Array<string | number | boolean>;
 

@@ -10,6 +10,7 @@ pub mod agent_state;
 /// startup manifest, native CLI permissions) stored as git-synced revisioned
 /// YAML, plus the frozen startup-manifest types the context lifecycle consumes.
 pub mod agents;
+pub mod build_info;
 mod apps;
 mod attribution;
 mod avatars;
@@ -1782,6 +1783,7 @@ pub fn run() {
             commands::frontmatter_editor::update_frontmatter,
             commands::pane_bridge::bridge_doc_context,
             commands::pane_bridge::bridge_resolve_open_target,
+            build_info::get_build_info,
             commands::pane_bridge::bridge_open_target_upstream,
             commands::guest_session::set_guest_session,
             commands::guest_session::get_guest_session,
