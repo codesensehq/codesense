@@ -934,6 +934,27 @@ pub(crate) async fn act(
     Ok(answer)
 }
 
+/// How long an op past its time is given to reach its next step.
+const FINISH_STEP: Duration = Duration::from_secs(1);
+
+/// Runs `op` on `tile` until `deadline`. At the deadline the op is told to stop, as a take-over
+/// tells it, and given a moment to reach its next step: a key or button that went down comes up,
+/// never left held in the page by an op cut between the two. `None` when it did not answer in time.
+pub(crate) async fn until<T>(
+    drives: &BrowserDrives,
+    tile: &str,
+    deadline: tokio::time::Instant,
+    op: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    tokio::pin!(op);
+    if let Ok(answer) = tokio::time::timeout_at(deadline, &mut op).await {
+        return Some(answer);
+    }
+    drives.take_over(tile);
+    let _ = tokio::time::timeout(FINISH_STEP, &mut op).await;
+    None
+}
+
 /// Goes `by` entries back (-1) or forward (1) in the tab's history, or says there is none.
 async fn step_history(cdp: &dyn Cdp, by: i64) -> Result<(), String> {
     let history = cdp.call("Page.getNavigationHistory", json!({})).await?;
