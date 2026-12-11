@@ -1161,7 +1161,7 @@
   "sources": {
     "src-tauri/src/live_hub/projection.rs": "ced0147a5042f9881bad2fa7281644d6c97a71fda89a8be36952e56ffa5f462c",
     "src-tauri/src/live_hub/view_key.rs": "8e76214d7c961f122717219e2893d06ccd504dc042fe96790243089ea0a2ae37",
-    "src-tauri/src/live_hub/mod.rs": "a223e4fe13e6e4b272cce558a4c5f6b5eb39aa39c24b8d5bb7b97ffde3c185e4",
+    "src-tauri/src/live_hub/mod.rs": "9c302d7f6e39e71e8dc738c53fb78d08e6cc124f3af6fee9a163fe49f5d4b756",
     "src-tauri/src/live_hub/agent_list/sessions.rs": "a9726ec640a283d333235a25f81e21791f49f9231fc786e52e0f11dc60cd851d",
     "src-tauri/src/mcp/session_list.rs": "d862765eb61c6102935b4486d10c4ba586abbdc9d31a22c31310f01d98f16f11",
     "src-tauri/src/agents/session_fields.rs": "9ec6c8ab4833c6b6d6242524dac58c6203df507271a4bfa13233838553c50416",
