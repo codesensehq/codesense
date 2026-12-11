@@ -2536,7 +2536,12 @@ fn the_retired_preview_has_no_writer_exception() {
 /// `ViewGrant::default()` in `apply_canvas` and in `pane_open` (mcp/handler.rs, #1140), and
 /// `String::new()` in the git spawn of `commands/workspace_open/context.rs`. None has a body
 /// here, so none reaches a write primitive; a later cleanup pass resolves them.
-const MAX_UNRESOLVED_PATHS: usize = 316;
+/// 322: drift from the tiles integration branch's browser work, measured locally: `String::new()`
+/// in `browser_drive::act` and `browser_drive::key_of`, `url::Url::parse` in
+/// `records::browser::is_recordable` and `history_key`, `Actor::human` in
+/// `records::commands::records_native_call`, and the derived `BrowserDrives::default()` managed
+/// in `run` (lib.rs). Std, external and derived calls with no body here.
+const MAX_UNRESOLVED_PATHS: usize = 322;
 /// The most method calls that several crate types define and that resolve to
 /// none of them, because the caller names none of those types (`.name()`, `.id()`
 /// on a value whose type is inferred). This is the walk's main blind spot; the
@@ -2673,7 +2678,12 @@ const MAX_UNRESOLVED_PATHS: usize = 316;
 /// (`85281657e`); the per-instance settings add none. Among them `.hold()` and two
 /// `.to_value()` in `app_call` (commands/app_tile.rs), the verb declaration's own reads and
 /// the call result's conversion. The hidden-writer check still passes over every counted call.
-const MAX_UNRESOLVED_METHODS: usize = 7_056;
+/// 7_062: the browser work (`apps/browser_drive.rs`, `browser/mod.rs`) and a pane read
+/// (`commands/pane_bridge.rs`) added 22, measured locally; 16 are rewritten to calls the census
+/// resolves (`str::`, `Iterator::`, `Result::ok`, `&*`). The six left are `serde_json`'s
+/// `.as_str()` on a parsed accessibility node or entry, five in `browser_drive::snapshot` and one
+/// in `browser_drive::location`: rewritten as paths they would count as unresolved paths instead.
+const MAX_UNRESOLVED_METHODS: usize = 7_062;
 
 /// The most lines each census list prints on failure; the env vars print them all.
 const LISTING_CAP: usize = 100;

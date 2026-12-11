@@ -263,8 +263,10 @@ pub fn is_browser_key(key: &str) -> bool {
     // The leaf-id grammar's local id: letters, digits, `.`, `_` and `-`, not only dots.
     key.strip_prefix("browser:").is_some_and(|id| {
         (1..=128).contains(&id.len())
-            && id.bytes().any(|b| b != b'.')
-            && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            && Iterator::any(&mut str::bytes(id), |b| b != b'.')
+            && Iterator::all(&mut str::bytes(id), |b| {
+                b.is_ascii_alphanumeric() || b"._-".contains(&b)
+            })
     })
 }
 
@@ -399,11 +401,12 @@ pub async fn browser_snapshot(
         on_main(&app, move || snapshot_ready(&k)).await?
     };
     let picture = if ready {
-        registry
-            .cdp(&key, "Page.captureScreenshot", serde_json::json!({ "format": "jpeg", "quality": 70 }))
-            .await
-            .ok()
-            .and_then(|r| r["data"].as_str().map(|d| format!("data:image/jpeg;base64,{d}")))
+        Result::ok(
+            registry
+                .cdp(&key, "Page.captureScreenshot", serde_json::json!({ "format": "jpeg", "quality": 70 }))
+                .await,
+        )
+        .and_then(|r| r["data"].as_str().map(|d| format!("data:image/jpeg;base64,{d}")))
     } else {
         None
     };

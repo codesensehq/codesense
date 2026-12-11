@@ -294,8 +294,7 @@ pub(crate) fn resolve_upstream_file(
             path_str(&file)
         ));
     }
-    let text = std::str::from_utf8(bytes)
-        .ok()
+    let text = Result::ok(std::str::from_utf8(bytes))
         .filter(|text| !str::contains(text, '\0'))
         .ok_or_else(|| {
             format!(
