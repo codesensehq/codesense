@@ -15,7 +15,10 @@ vi.mock("@/features/dashboard/lib/live-hub", async (importOriginal) => ({
   liveHub: { watch: () => () => {} },
 }));
 
-import { useAgentWaitingStore, waitingBySession } from "../lib/agent-waiting";
+import {
+  resetNeedsYouSetForTests,
+  setNeedsYouRowsForTests,
+} from "@/features/weft/hooks/use-needs-you-set";
 import { handleOfAgentKey } from "../lib/session-of-agent-key";
 import { resetTileProblemsFlagForTests } from "../lib/tile-problems-flag";
 import { useProblemTabMark } from "./agent-tab-problem";
@@ -54,7 +57,7 @@ beforeEach(() => {
   flag.on = true;
   resetTileProblemsFlagForTests();
   resetSessionProjection();
-  useAgentWaitingStore.setState({ bySession: new Map() });
+  resetNeedsYouSetForTests();
   useInboxSessionsStore.setState({ sessions: [row("dev"), row("qa")] });
 });
 afterEach(() => resetTileProblemsFlagForTests());
@@ -106,11 +109,7 @@ describe("an agent tab's problem mark", () => {
   });
 
   it("gives way to the waiting mark", async () => {
-    act(() =>
-      useAgentWaitingStore.setState({
-        bySession: waitingBySession([{ id: "q", kind: "question", session: "s-qa" }]),
-      }),
-    );
+    act(() => setNeedsYouRowsForTests([{ id: "q", kind: "question", session: "s-qa" }]));
     act(() => useInboxSessionsStore.setState({ sessions: [row("dev"), row("qa", "offline")] }));
     render(
       <TooltipProvider>

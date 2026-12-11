@@ -19,7 +19,10 @@ vi.mock("@/tauri/commands", async (importOriginal) => ({
 import { useCellTabs } from "@/features/shell/components/use-cell-tabs";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 
-import { useAgentWaitingStore, waitingBySession } from "../lib/agent-waiting";
+import {
+  resetNeedsYouSetForTests,
+  setNeedsYouRowsForTests,
+} from "@/features/weft/hooks/use-needs-you-set";
 import { useWaitingTabMark } from "./agent-tab-waiting";
 import { TileTabFrame, TileTabsContext, type TileTabsView } from "./tile-tab-frame";
 import { tabFaceOfKey } from "./tile-tab-faces";
@@ -46,15 +49,13 @@ const row = (name: string, sessionId: string) =>
   }) as SessionListRow;
 const waitOn = (...sessions: string[]) =>
   act(() =>
-    useAgentWaitingStore.setState({
-      bySession: waitingBySession(
-        sessions.map((session) => ({ id: session, kind: "question", session })),
-      ),
-    }),
+    setNeedsYouRowsForTests(
+      sessions.map((session) => ({ id: session, kind: "question", session })),
+    ),
   );
 
 beforeEach(() => {
-  useAgentWaitingStore.setState({ bySession: new Map() });
+  resetNeedsYouSetForTests();
   useInboxSessionsStore.setState({ sessions: [row("dev", "s-dev"), row("qa", "s-qa")] });
 });
 

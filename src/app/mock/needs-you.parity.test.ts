@@ -35,7 +35,11 @@ import { liveHub, type HubSnapshot } from "@/features/dashboard/lib/live-hub";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { AgentActivityRow } from "@/features/viewer/components/agent-activity-row";
 import { AgentTabIcon } from "@/features/viewer/components/agent-tab-face";
-import { resetNeedsYouSetForTests } from "@/features/weft/hooks/use-needs-you-set";
+import {
+  needsBySession,
+  needsYouItemsOf,
+  resetNeedsYouSetForTests,
+} from "@/features/weft/hooks/use-needs-you-set";
 import { cardKind } from "./handlers/needs-you";
 import mergeCardCases from "../../../tests/fixtures/merge-card-cases.json";
 import { readInboxWaiting } from "@/features/shell/lib/inbox-waiting";
@@ -49,7 +53,7 @@ import {
   type NeedsYouRow,
 } from "@/features/viewer/lib/workspace-header-model";
 import type { Org } from "@/shared/types/domain";
-import { waitingBySession, waitingLine } from "@/features/viewer/lib/agent-waiting";
+import { waitingLine } from "@/features/viewer/lib/agent-waiting";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
 /** Each count read the app has had answered. */
@@ -128,7 +132,7 @@ async function tileWaitingIds(place: Place): Promise<string[]> {
     topic: "needsYou",
     viewKey: "all",
   })) as HubSnapshot;
-  const waiting = waitingBySession(all.snapshot);
+  const waiting = needsBySession(needsYouItemsOf(all.snapshot));
   const view = (await invoke("live_hub_subscribe", {
     topic: "needsYou",
     viewKey: place,
@@ -231,7 +235,7 @@ describe("needs-you parity on the 14:02 sample day", () => {
       topic: "needsYou",
       viewKey: "all",
     })) as HubSnapshot;
-    const lines = [...waitingBySession(all.snapshot)].map(([session, w]) => [
+    const lines = [...needsBySession(needsYouItemsOf(all.snapshot))].map(([session, w]) => [
       session,
       waitingLine(w),
     ]);
