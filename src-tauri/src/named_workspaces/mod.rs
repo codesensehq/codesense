@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
-//! Saved named workspaces: `named-workspaces.json` in the app data folder, one entry per
-//! workspace a person or an agent saved. Local app state, never the context repo, and a file of
-//! its own so the group files' strict head parse is untouched. The window's named-workspaces
-//! slice owns the records; these commands only list, put and delete them, each write atomic
-//! (temp file plus rename) under one lock so two puts never lose each other's entry.
+//! Saved named workspaces: the `named-workspaces/` folder in the app data folder, one file per
+//! workspace a person or an agent saved, so a save writes that workspace's file alone however
+//! many there are. Local app state, never the context repo. The window's named-workspaces slice
+//! owns the records; these commands only list, put and delete them, each write atomic (temp file
+//! plus rename). The old single `named-workspaces.json` is split into the folder once, on first
+//! use, and kept beside it as `named-workspaces.json.bak`.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
@@ -14,7 +15,12 @@ use tauri::Manager;
 use crate::commands::async_helpers::await_blocking;
 use crate::shared::json_io::{read_json, write_json_atomic, JsonIoError};
 
+/// The old single file, read once to split it into [`DIR_NAME`].
 const FILE_NAME: &str = "named-workspaces.json";
+/// What the old file becomes once it is split: kept, never read again.
+const BACKUP_NAME: &str = "named-workspaces.json.bak";
+/// One file per workspace.
+const DIR_NAME: &str = "named-workspaces";
 
 /// The Foreman workspace's id, shared with the window (`src/shared/lib/foreman-workspace.json`).
 const FOREMAN_WORKSPACE_JSON: &str = include_str!("../../../src/shared/lib/foreman-workspace.json");
@@ -34,7 +40,7 @@ fn foreman_workspace_id() -> &'static str {
     })
 }
 
-/// Serialises each read-modify-write of the file.
+/// Serialises writes (and the split), so two saves of one workspace never share a temp file.
 static FILE_LOCK: Mutex<()> = Mutex::new(());
 
 /// Who made a workspace: `"person"`, or `{agentSession}`.
@@ -96,6 +102,7 @@ pub struct SavedWorkspace {
     pub tabs: Option<SavedTabs>,
 }
 
+/// The old single file's shape.
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct File {
     version: u32,
@@ -106,52 +113,104 @@ fn file_in(dir: &Path) -> PathBuf {
     Path::join(dir, FILE_NAME)
 }
 
-/// The saved workspaces in `dir`; none when the file is missing.
-pub fn list_in(dir: &Path) -> Result<Vec<SavedWorkspace>, String> {
-    match read_json::<File>(&file_in(dir)) {
-        Ok(file) => Ok(file.workspaces),
-        Err(JsonIoError::Io(e)) if std::io::Error::kind(&e) == std::io::ErrorKind::NotFound => Ok(vec![]),
-        Err(e) => Err(format!("{FILE_NAME}: {e}")),
-    }
+fn store_in(dir: &Path) -> PathBuf {
+    Path::join(dir, DIR_NAME)
 }
 
-/// Puts `record` in `dir`'s file, replacing the entry with its id.
+/// The file a workspace is kept in: its id with every character but a letter, a digit, `-` and
+/// `_` written as `~` and its hex code, so any id is one safe file name and two ids never share one.
+fn record_path(dir: &Path, id: &str) -> PathBuf {
+    let mut name = String::with_capacity(str::len(id) + 5);
+    for c in str::chars(id) {
+        if char::is_ascii_alphanumeric(&c) || c == '-' || c == '_' {
+            String::push(&mut name, c);
+        } else {
+            String::push_str(&mut name, &format!("~{:x}", u32::from(c)));
+        }
+    }
+    String::push_str(&mut name, ".json");
+    Path::join(&store_in(dir), name)
+}
+
+fn not_found(e: &JsonIoError) -> bool {
+    matches!(e, JsonIoError::Io(io) if std::io::Error::kind(io) == std::io::ErrorKind::NotFound)
+}
+
+/// Splits the old single file into the folder, once: each workspace gets its own file, and the
+/// old file is renamed to [`BACKUP_NAME`]. With no old file (a new install, or split before)
+/// nothing happens; a split cut short is finished on the next call, as the old file stays until
+/// every workspace is written.
+fn split_old_file(dir: &Path) -> Result<(), String> {
+    let old = file_in(dir);
+    let file = match read_json::<File>(&old) {
+        Ok(file) => file,
+        Err(e) if not_found(&e) => return Ok(()),
+        Err(e) => return Err(format!("{FILE_NAME}: {e}")),
+    };
+    for record in &file.workspaces {
+        write_record(dir, record)?;
+    }
+    std::fs::rename(&old, Path::join(dir, BACKUP_NAME)).map_err(|e| format!("{FILE_NAME}: {e}"))
+}
+
+fn write_record(dir: &Path, record: &SavedWorkspace) -> Result<(), String> {
+    write_json_atomic(&record_path(dir, &record.id), record)
+        .map_err(|e| format!("{DIR_NAME}/{}: {e}", record.id))
+}
+
+/// Runs `f` under the write lock, after the old file is split.
+fn locked<T>(dir: &Path, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    let _guard = Mutex::lock(&FILE_LOCK).unwrap_or_else(PoisonError::into_inner);
+    split_old_file(dir)?;
+    f()
+}
+
+/// The saved workspaces in `dir`, oldest first (then by id); none when there are none. A file
+/// that can't be read is skipped and said in the log, so one bad file never hides the rest.
+pub fn list_in(dir: &Path) -> Result<Vec<SavedWorkspace>, String> {
+    locked(dir, || Ok(()))?;
+    let entries = match std::fs::read_dir(store_in(dir)) {
+        Ok(entries) => entries,
+        Err(e) if std::io::Error::kind(&e) == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(format!("{DIR_NAME}: {e}")),
+    };
+    let mut workspaces: Vec<SavedWorkspace> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if Path::extension(&path) != Some(std::ffi::OsStr::new("json")) {
+            continue;
+        }
+        match read_json::<SavedWorkspace>(&path) {
+            Ok(record) => Vec::push(&mut workspaces, record),
+            Err(e) => log::warn!("{DIR_NAME}: skipping {}: {e}", path.display()),
+        }
+    }
+    <[SavedWorkspace]>::sort_by(&mut workspaces, |a, b| {
+        Ord::cmp(&a.created_at_ms, &b.created_at_ms).then_with(|| Ord::cmp(&a.id, &b.id))
+    });
+    Ok(workspaces)
+}
+
+/// Puts `record` in its own file in `dir`, replacing the one with its id.
 pub fn put_in(dir: &Path, record: SavedWorkspace) -> Result<(), String> {
     if !str::starts_with(&record.id, "ws:") {
         return Err(format!("not a named workspace id: {}", record.id));
     }
-    let _guard = Mutex::lock(&FILE_LOCK).unwrap_or_else(PoisonError::into_inner);
-    let mut workspaces = list_in(dir)?;
-    let slot = Iterator::position(&mut workspaces.iter(), |w| w.id == record.id);
-    match slot {
-        Some(at) => workspaces[at] = record,
-        None => Vec::push(&mut workspaces, record),
-    }
-    write(dir, workspaces)
+    locked(dir, || write_record(dir, &record))
 }
 
-/// Deletes the entry with `id` from `dir`'s file; a missing one is no change. The Foreman
+/// Deletes the workspace with `id` from `dir`; a missing one is no change. The Foreman
 /// workspace is refused: it can't be deleted.
 pub fn delete_in(dir: &Path, id: &str) -> Result<(), String> {
     if id == foreman_workspace_id() {
         return Err(String::from("The Foreman workspace can't be deleted"));
     }
-    let _guard = Mutex::lock(&FILE_LOCK).unwrap_or_else(PoisonError::into_inner);
-    let mut workspaces = list_in(dir)?;
-    let before = Vec::len(&workspaces);
-    Vec::retain(&mut workspaces, |w| w.id != id);
-    if Vec::len(&workspaces) == before {
-        return Ok(());
-    }
-    write(dir, workspaces)
-}
-
-fn write(dir: &Path, workspaces: Vec<SavedWorkspace>) -> Result<(), String> {
-    let file = File {
-        version: 1,
-        workspaces,
-    };
-    write_json_atomic(&file_in(dir), &file).map_err(|e| format!("{FILE_NAME}: {e}"))
+    locked(dir, || match std::fs::remove_file(record_path(dir, id)) {
+        Err(e) if std::io::Error::kind(&e) != std::io::ErrorKind::NotFound => {
+            Err(format!("{DIR_NAME}/{id}: {e}"))
+        }
+        _ => Ok(()),
+    })
 }
 
 fn data_dir<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {

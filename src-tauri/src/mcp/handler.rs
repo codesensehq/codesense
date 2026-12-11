@@ -8213,18 +8213,24 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "List the named workspaces (the bottom-pane workspaces a person or an agent made by name); every one is saved when it is made and stays until it is deleted. Returns `{workspaces: [{id, name, open, cwd?, storyId?, createdBy, lastOpenedAtMs, agents, running}]}`: `id` is `ws:<slug>`; `running` counts the tabs running in it now; `createdBy` is `\"person\"` or `{agentSession}`; `agents` are the agent tabs it relaunches on reopen, `launchedHere` marking ones launched into it. Story workspaces and team folders are not listed; use list_sessions for running agents. Make one with open_workspace {target:\"workspace\", name}."
+        description = "List the named workspaces (the bottom-pane workspaces a person or an agent made by name); every one is saved when it is made and stays until it is deleted. Returns `{workspaces: [{id, name, open, cwd?, storyId?, createdBy, lastOpenedAtMs, agents, running}]}`: `id` is `ws:<slug>`; `running` counts the tabs running in it now; `createdBy` is `\"person\"` or `{agentSession}`; `agents` are the agent tabs it relaunches on reopen, `launchedHere` marking ones launched into it. Story workspaces and team folders are not listed; use list_sessions for running agents. Optional filters, for hundreds of workspaces: `open` (true or false), `parent` (a workspace's id or name: only its direct children; `\"\"` for the top level), `query` (a name match, ignoring case), and pages with `limit`, then `cursor` from the reply's `nextCursor` (absent on the last page). With none, every workspace is listed as before. Make one with open_workspace {target:\"workspace\", name}."
     )]
     async fn workspace_list(
         &self,
-        Parameters(_params): Parameters<super::named_workspace_tools::WorkspaceListParams>,
+        Parameters(params): Parameters<super::named_workspace_tools::WorkspaceListParams>,
     ) -> Result<CallToolResult, ErrorData> {
         crate::commands::interactive_gate::InteractiveGate::admit("workspace_list")
             .map_err(gate_err)?;
-        let rows = super::named_workspace_tools::request(&self.app_handle, "list", serde_json::json!({}))
+        let args = serde_json::to_value(&params).map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+        let reply = super::named_workspace_tools::request(&self.app_handle, "list", args)
             .await
             .map_err(|e| ErrorData::invalid_params(e, None))?;
-        ok_json(serde_json::json!({ "workspaces": rows }))
+        // With no filter the window answers every row, as always; a filtered list is a page.
+        ok_json(if serde_json::Value::is_array(&reply) {
+            serde_json::json!({ "workspaces": reply })
+        } else {
+            reply
+        })
     }
 
     #[tool(
