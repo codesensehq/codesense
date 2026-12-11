@@ -180,7 +180,7 @@
     {
       "id": "dashboards",
       "title": "Pages, dashboards and panes",
-      "tools": ["pane_write", "create_dashboard", "get_live_data_contract", "pane_list", "pane_open", "publish_dashboard", "share_dashboard", "unpublish_dashboard", "validate_live_data_doc"],
+      "tools": ["pane_write", "create_dashboard", "get_live_data_contract", "pane_list", "pane_open", "pane_close", "publish_dashboard", "share_dashboard", "unpublish_dashboard", "validate_live_data_doc"],
       "docs": "arc-i-dashboard-primitives/your-first-dashboard.html",
       "searchTerms": ["dashboard", "pane", "page", "publish"],
       "calls": [{"tool": "pane_write", "arguments": {"id": "hello", "html": "<!doctype html><html><body><h1>Hello</h1></body></html>"}}]

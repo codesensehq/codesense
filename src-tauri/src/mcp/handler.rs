@@ -3589,13 +3589,25 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Pane open — place a custom right pane in the right pane and reveal it (opening the right pane if closed); it stays placed across restarts like a built-in panel. Required: `id` (from pane_list or pane_write). Optional `scope` (`team` default, or `personal`), `org`, `team`, as for pane_write. Optional `intent`: an opaque JSON object of at most 4096 UTF-8 bytes (larger objects return `validation`), forwarded to the page through codesense.onIntent(cb) once its shim is ready. A newer pending intent replaces an older one; delivered intents are not replayed on reload. A team pane shows while that team or a child team is active, a private one while its org is. Returns { status:\"ok\", data:{ panelId, path, placed } }: `placed` false (and `reason`) when the active team does not show that pane, so nothing was placed; the user must switch to its team. Or `validation` (no such pane). Gated by the Interactive tier. With the tiles flag on, it is an alias of tile_open: the pane opens as a dashboard tile by tile_open's landing rule, whatever team is active, `intent` is not forwarded, and the reply is tile_open's envelope plus `data:{panelId, path, placed, tileKey, landing}`, `alias:true` and `tool:\"tile_open\"`. How to write a pane (the `window.codesense` SDK, theme, errors): see pane_write; full reference: get_live_data_contract."
+        description = "Pane open — place a custom right pane in the right pane and reveal it (opening the right pane if closed); it stays placed across restarts like a built-in panel. Required: `id` (from pane_list or pane_write). Optional `scope` (`team` default, or `personal`), `org`, `team`, as for pane_write. Or, with the tiles flag on, give `workspaceId` (a workspace's id or name from workspace_list) and `pane` (`right` default, or `bottom`) instead of `id`: that workspace shows in that pane with its own tiles, the pane opening if it was closed. A pane holds one workspace, so another one there goes back to the foreground; one shown in the other pane moves here with its tiles. It never moves keyboard focus, and what each pane shows comes back after a restart; it returns `{status:\"ok\", result:{workspace, pane}}` or `{status:\"validation\", message}` (an unknown workspace or pane). pane_close empties a pane. Optional `intent`: an opaque JSON object of at most 4096 UTF-8 bytes (larger objects return `validation`), forwarded to the page through codesense.onIntent(cb) once its shim is ready. A newer pending intent replaces an older one; delivered intents are not replayed on reload. A team pane shows while that team or a child team is active, a private one while its org is. Returns { status:\"ok\", data:{ panelId, path, placed } }: `placed` false (and `reason`) when the active team does not show that pane, so nothing was placed; the user must switch to its team. Or `validation` (no such pane). Gated by the Interactive tier. With the tiles flag on, it is an alias of tile_open: the pane opens as a dashboard tile by tile_open's landing rule, whatever team is active, `intent` is not forwarded, and the reply is tile_open's envelope plus `data:{panelId, path, placed, tileKey, landing}`, `alias:true` and `tool:\"tile_open\"`. How to write a pane (the `window.codesense` SDK, theme, errors): see pane_write; full reference: get_live_data_contract."
     )]
     async fn pane_open(
         &self,
         Parameters(params): Parameters<pane_tools::PaneOpenParams>,
     ) -> Result<CallToolResult, ErrorData> {
         crate::commands::interactive_gate::InteractiveGate::admit("pane_open").map_err(gate_err)?;
+        if Option::is_some(&params.workspace_id) {
+            let session = self.connection_session().unwrap_or_default();
+            return self
+                .tile_bridge_call(pane_tools::workspace_request(&params, &session))
+                .await;
+        }
+        let Some(id) = Option::clone(&params.id) else {
+            return ok_json(serde_json::json!({
+                "status": "validation",
+                "message": "give id (a custom pane from pane_list) or workspaceId (a workspace)",
+            }));
+        };
         let tiles = self.tiles_on();
         let caller = routine_reader(&self.app_handle).await?;
         let scope = self.caller_scope().await;
@@ -3620,7 +3632,7 @@ impl CodesenseHandler {
                 &caller.home,
                 &caller.principal,
                 &target,
-                &params.id,
+                &id,
                 active
                     .as_ref()
                     .map(|(org, team)| (org.as_str(), team.as_str())),
@@ -3652,6 +3664,19 @@ impl CodesenseHandler {
             }
         }
         envelope_json(&envelope)
+    }
+
+    #[tool(
+        description = "Close the right or bottom pane: `pane` (`right` or `bottom`). The workspace it showed goes back to the foreground with its tiles folded into its own tile, and the pane hides. It never moves keyboard focus. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{pane, closed}}` (`closed` names the workspace that left it, null for an empty pane) or `{status:\"validation\", message}`. Show a workspace in a pane with pane_open's `workspaceId`."
+    )]
+    async fn pane_close(
+        &self,
+        Parameters(params): Parameters<pane_tools::PaneCloseParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("pane_close").map_err(gate_err)?;
+        let session = self.connection_session().unwrap_or_default();
+        self.tile_bridge_call(pane_tools::close_request(&params, &session))
+            .await
     }
 
     #[tool(
@@ -20532,6 +20557,7 @@ pub(crate) mod tests {
         "tile_rename",
         "tile_move",
         "tile_close",
+        "pane_close",
         // A file's own operations, the file apps' ⋯ for agents.
         "file_rename",
         "file_duplicate",

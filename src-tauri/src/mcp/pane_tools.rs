@@ -54,11 +54,65 @@ pub struct PaneOpenParams {
     pub org: Option<String>,
     #[serde(default)]
     pub team: Option<String>,
-    /// The pane id, as pane_list returns it.
-    pub id: String,
+    /// The pane id, as pane_list returns it. Give this or `workspaceId`, not both.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// A workspace (its id or name from workspace_list) to show in `pane`, with its own tiles.
+    #[serde(default, rename = "workspaceId")]
+    pub workspace_id: Option<String>,
+    /// With `workspaceId`: `right` (default) or `bottom`.
+    #[serde(default)]
+    pub pane: Option<String>,
     /// Opaque page intent, a JSON object of at most 4096 UTF-8 bytes.
     #[serde(default)]
     pub intent: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
+/// `pane_close` inputs.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PaneCloseParams {
+    /// `right` or `bottom`.
+    pub pane: String,
+}
+
+/// The pane a request names: `right` (the default) or `bottom`.
+fn pane_side(pane: Option<&str>) -> Result<&'static str, String> {
+    match Option::map(pane, str::trim) {
+        None | Some("") | Some("right") => Ok("right"),
+        Some("bottom") => Ok("bottom"),
+        Some(other) => Err(format!("pane is right or bottom, not {other}")),
+    }
+}
+
+/// The viewer's request for a `pane_open` that names a workspace: show it in the pane. The agent's
+/// `session` names whose step it is.
+pub fn workspace_request(
+    params: &PaneOpenParams,
+    session: &str,
+) -> Result<(&'static str, serde_json::Value), String> {
+    let has = |v: &Option<String>| v.as_deref().is_some_and(|v| !str::is_empty(str::trim(v)));
+    if has(&params.id) {
+        return Err("give id (a custom pane) or workspaceId, not both".into());
+    }
+    if Option::is_some(&params.intent) {
+        return Err("intent is for a custom pane, not a workspace".into());
+    }
+    let workspace = Option::unwrap_or_default(Option::as_deref(&params.workspace_id));
+    let pane = pane_side(Option::as_deref(&params.pane))?;
+    Ok((
+        "pane.openWorkspace",
+        serde_json::json!({ "workspace": str::trim(workspace), "pane": pane, "session": session }),
+    ))
+}
+
+/// The viewer's request for `pane_close`.
+pub fn close_request(
+    params: &PaneCloseParams,
+    session: &str,
+) -> Result<(&'static str, serde_json::Value), String> {
+    let pane = pane_side(Some(&*params.pane))?;
+    Ok(("pane.close", serde_json::json!({ "pane": pane, "session": session })))
 }
 
 /// What `pane_write` reports.
@@ -589,6 +643,47 @@ mod tests {
             .unwrap(),
             ToolEnvelope::Validation { .. }
         ));
+    }
+}
+
+#[cfg(test)]
+mod pane_request_tests {
+    use super::*;
+
+    fn open(json: serde_json::Value) -> PaneOpenParams {
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn a_workspace_opens_in_the_right_pane_by_default_or_the_bottom() {
+        let (op, args) = workspace_request(&open(serde_json::json!({"workspaceId": "Leads"})), "s1")
+            .unwrap();
+        assert_eq!(op, "pane.openWorkspace");
+        assert_eq!(args["workspace"], "Leads");
+        assert_eq!(args["pane"], "right");
+        assert_eq!(args["session"], "s1");
+        let bottom = open(serde_json::json!({"workspaceId": "w", "pane": "bottom"}));
+        assert_eq!(workspace_request(&bottom, "s").unwrap().1["pane"], "bottom");
+    }
+
+    #[test]
+    fn a_workspace_open_refuses_an_id_an_intent_or_another_pane() {
+        for bad in [
+            serde_json::json!({"workspaceId": "w", "id": "p"}),
+            serde_json::json!({"workspaceId": "w", "intent": {}}),
+            serde_json::json!({"workspaceId": "w", "pane": "left"}),
+        ] {
+            assert!(workspace_request(&open(bad.clone()), "s").is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_close_names_its_pane() {
+        let close: PaneCloseParams = serde_json::from_value(serde_json::json!({"pane": "bottom"})).unwrap();
+        let (op, args) = close_request(&close, "s").unwrap();
+        assert_eq!((op, &args["pane"]), ("pane.close", &serde_json::json!("bottom")));
+        let left: PaneCloseParams = serde_json::from_value(serde_json::json!({"pane": "left"})).unwrap();
+        assert!(close_request(&left, "s").is_err());
     }
 }
 

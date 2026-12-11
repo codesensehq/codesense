@@ -239,6 +239,7 @@ export const META = {
   get_viewer_state: { arc: "I", write: false },
   pane_list: { arc: "I", write: false },
   pane_open: { arc: "I", write: true },
+  pane_close: { arc: "I", write: true },
   group_list: { arc: "I", write: false },
   group_get: { arc: "I", write: false },
   mcp_list: { arc: "I", write: false },
