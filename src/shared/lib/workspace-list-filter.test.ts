@@ -32,6 +32,7 @@ describe("workspace_list's filters", () => {
   it('keeps a parent\'s direct children, named by id or name, or the top level with ""', () => {
     expect(ids(filterWorkspaceRows(ROWS, { parent: "ws:a" }, parentOf))).toEqual(["ws:b", "ws:d"]);
     expect(ids(filterWorkspaceRows(ROWS, { parent: "Alpha" }, parentOf))).toEqual(["ws:b", "ws:d"]);
+    expect(ids(filterWorkspaceRows(ROWS, { parent: "alpha" }, parentOf))).toEqual(["ws:b", "ws:d"]);
     expect(ids(filterWorkspaceRows(ROWS, { parent: "" }, parentOf))).toEqual(["ws:a", "ws:c"]);
   });
 
@@ -49,6 +50,12 @@ describe("workspace_list's filters", () => {
     const last = filterWorkspaceRows(ROWS, { limit: 3, cursor: first.nextCursor }, parentOf);
     expect(ids(last)).toEqual(["ws:d"]);
     expect(last.nextCursor).toBeUndefined();
+  });
+
+  it("refuses a cursor no longer listed rather than starting over at the first page", () => {
+    expect(() => filterWorkspaceRows(ROWS, { limit: 3, cursor: "ws:deleted" }, parentOf)).toThrow(
+      "no longer listed",
+    );
   });
 
   it("filters 500 workspaces fast", () => {
