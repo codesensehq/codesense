@@ -3893,14 +3893,14 @@ impl CodesenseHandler {
     ) -> Result<CallToolResult, ErrorData> {
         crate::commands::interactive_gate::InteractiveGate::admit("sheet_write")
             .map_err(gate_err)?;
-        let checked = super::sheet_tools::edits_of(&params.cells);
-        let path = match (checked.as_ref(), self.sheet_path(&params.path, true).await) {
-            (Ok(_), Ok(path)) => path,
-            (Err(message), _) | (_, Err(message)) => {
-                return ok_json(super::tile_tools::group_reply(Err(message.clone())))
-            }
+        let edits = match super::sheet_tools::edits_of(&params.cells) {
+            Ok(edits) => edits,
+            Err(message) => return ok_json(super::tile_tools::group_reply(Err(message))),
         };
-        let edits = checked.expect("checked");
+        let path = match self.sheet_path(&params.path, true).await {
+            Ok(path) => path,
+            Err(message) => return ok_json(super::tile_tools::group_reply(Err(message))),
+        };
         self.note_file_writer(&params.path).await;
         let app = self.app_handle.clone();
         let sheet = params.sheet;
