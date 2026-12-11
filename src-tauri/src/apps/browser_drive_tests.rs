@@ -809,3 +809,41 @@ async fn an_act_with_no_earlier_read_answers_the_whole_page() {
     assert_eq!(out["elements"].as_array().unwrap().len(), 4);
     assert!(out.get("changes").is_none());
 }
+
+#[tokio::test]
+async fn a_tab_runs_one_op_at_a_time() {
+    let drives = std::sync::Arc::new(BrowserDrives::default());
+    let first = drives.turn(TILE).await;
+    let second = tokio::spawn({
+        let drives = drives.clone();
+        async move { drop(drives.turn(TILE).await) }
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(!second.is_finished(), "the second op waits for the first");
+    // Another tab is not held up.
+    drop(drives.turn("browser:other").await);
+    drop(first);
+    second.await.unwrap();
+}
+
+#[tokio::test]
+async fn waiting_ops_take_the_tab_in_the_order_they_came() {
+    let drives = std::sync::Arc::new(BrowserDrives::default());
+    let first = drives.turn(TILE).await;
+    let order = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let mut waiting = Vec::new();
+    for n in 0..3 {
+        let (drives, order) = (drives.clone(), order.clone());
+        waiting.push(tokio::spawn(async move {
+            let _turn = drives.turn(TILE).await;
+            order.lock().unwrap().push(n);
+        }));
+        // Each queues before the next is started.
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    drop(first);
+    for w in waiting {
+        w.await.unwrap();
+    }
+    assert_eq!(*order.lock().unwrap(), [0, 1, 2]);
+}

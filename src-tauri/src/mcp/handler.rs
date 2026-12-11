@@ -10039,8 +10039,14 @@ impl CodesenseHandler {
         };
         // The pages this op loads are this agent's visits in the person's history.
         let driver = self.caller_role_key().await;
+        // The tab runs one op at a time, in the order they came: waiting counts against this op's
+        // time, and an op whose time ends while it waits leaves the running one's driver alone.
+        let deadline = tokio::time::Instant::now() + timeout;
+        let _turn = tokio::time::timeout_at(deadline, drives.turn(key))
+            .await
+            .map_err(|_| "the Browser tab is busy with another op; try again".to_string())?;
         registry.set_driver(key, driver.as_deref());
-        let answer = tokio::time::timeout(timeout, run)
+        let answer = tokio::time::timeout_at(deadline, run)
             .await
             .map_err(|_| "the Browser tab did not answer in time".to_string());
         registry.set_driver(key, None);
