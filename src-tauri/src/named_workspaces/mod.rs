@@ -134,21 +134,40 @@ fn not_found(e: &JsonIoError) -> bool {
     matches!(e, JsonIoError::Io(io) if std::io::Error::kind(io) == std::io::ErrorKind::NotFound)
 }
 
-/// Splits the old single file into the folder, once: each workspace gets its own file, and the
-/// old file is renamed to [`BACKUP_NAME`]. With no old file (a new install, or split before)
-/// nothing happens; a split cut short is finished on the next call, as the old file stays until
-/// every workspace is written.
+/// Splits the old single file into the folder: each workspace it holds that the folder doesn't
+/// gets its own file, and the old file is set aside ([`set_aside`]). With no old file (a new
+/// install, or split before) nothing happens; a split cut short is finished on the next call, as
+/// the old file stays until every workspace is written. A record already in the folder is never
+/// written over: an old file that comes back (a restore, a downgrade) holds older copies. An old
+/// file that can't be read is set aside and said in the log, so it never stops the store.
 fn split_old_file(dir: &Path) -> Result<(), String> {
     let old = file_in(dir);
     let file = match read_json::<File>(&old) {
         Ok(file) => file,
         Err(e) if not_found(&e) => return Ok(()),
-        Err(e) => return Err(format!("{FILE_NAME}: {e}")),
+        Err(e) => {
+            log::warn!("{FILE_NAME}: can't be read, set aside: {e}");
+            return set_aside(dir, &old);
+        }
     };
     for record in &file.workspaces {
-        write_record(dir, record)?;
+        if !Path::exists(&record_path(dir, &record.id)) {
+            write_record(dir, record)?;
+        }
     }
-    std::fs::rename(&old, Path::join(dir, BACKUP_NAME)).map_err(|e| format!("{FILE_NAME}: {e}"))
+    set_aside(dir, &old)
+}
+
+/// Moves the old file to [`BACKUP_NAME`], or `BACKUP_NAME.1`, `.2`… when that is taken, so an
+/// earlier backup is kept.
+fn set_aside(dir: &Path, old: &Path) -> Result<(), String> {
+    let mut to = Path::join(dir, BACKUP_NAME);
+    let mut n = 0;
+    while Path::exists(&to) {
+        n += 1;
+        to = Path::join(dir, format!("{BACKUP_NAME}.{n}"));
+    }
+    std::fs::rename(old, &to).map_err(|e| format!("{FILE_NAME}: {e}"))
 }
 
 fn write_record(dir: &Path, record: &SavedWorkspace) -> Result<(), String> {

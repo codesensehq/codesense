@@ -4,6 +4,7 @@ vi.mock("@/features/viewer/hooks/use-agent-roster-listener", () => ({
   useAgentRosterListener: () => {},
 }));
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { tauriCommandsMock } from "@/test/tauri-commands-mock";
 import { useFirstRunStore } from "@/shared/stores/first-run-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useUiStore } from "@/shared/stores/ui-store";
@@ -127,113 +128,115 @@ vi.mock("@tauri-apps/api/window", () => ({
     isFocused: vi.fn(() => Promise.resolve(true)),
   }),
 }));
-vi.mock("@/tauri/commands", () => ({
-  // Creating a new doc binds these at import; nothing here creates one.
-  createFile: vi.fn(() => Promise.resolve()),
-  createScratchFile: vi.fn(() => Promise.resolve()),
-  deleteContentFile: vi.fn(() => Promise.resolve()),
-  listDirectory: vi.fn(() => Promise.resolve([])),
-  writeContentFile: vi.fn(() => Promise.resolve()),
-  // Showing the window natively goes through Rust, which marks it shown.
-  windowShowSelf: vi.fn(() => Promise.resolve()),
-  // The needs-you mail notifier reads the inbox on mount: an empty one.
-  agentReadInbox: vi.fn().mockResolvedValue({
-    conversations: [],
-    hasMore: false,
-    messages: [],
-    humanUnread: 0,
-  }),
-  // The window registry: main pulls its slice on mount, then reports ready.
-  windowGetSlice: vi.fn().mockResolvedValue({
-    label: "main",
-    kind: "main",
-    version: 1,
-    layoutRef: null,
-    items: [],
-    pending: false,
-    owners: {},
-  }),
-  windowReady: vi.fn(() => Promise.resolve()),
-  // The tiles flag, off: the workbench's tile host mount reads it once.
-  getTilesEnabled: vi.fn().mockResolvedValue(false),
-  // A move hands main's tab off and main acks it.
-  windowHandOffAck: vi.fn().mockResolvedValue("ignored"),
-  windowSetRepo: vi.fn().mockResolvedValue(null),
-  // Each team draws its agents with its own faces.
-  avatarPacksListForTeam: vi.fn().mockResolvedValue({ packs: [], warnings: [] }),
-  // Custom right panes: the app-wide pane registration lists them.
-  listPanes: vi.fn().mockResolvedValue({ contentRoot: "", chain: [], panes: [] }),
-  // The dock lists the built-in agent panes for the active team.
-  listBuiltinPanes: vi.fn().mockResolvedValue({ contentRoot: "", chain: [], panes: [] }),
-  // Agent tabs follow their agents' names: the app reads the agents on mount.
-  agentsList: vi.fn().mockResolvedValue([]),
-  listMachines: vi.fn().mockResolvedValue([]),
-  // SW-OC-16: the context repo switcher and the Context repos tab list connections.
-  listContextAttachments: vi.fn().mockResolvedValue([]),
-  ensureCodesenseDocs: vi.fn(() => Promise.reject(new Error("no bundled docs in this test"))),
-  // SW-ODC-11: no sample repo bundled in this test environment.
-  ensureSampleRepo: vi.fn(() => Promise.reject(new Error("no bundled sample repo in this test"))),
-  LOCAL_MACHINE_ID: "local",
-  // SW-LN-B20: the backend guest-session declaration.
-  setGuestSession: vi.fn(() => Promise.resolve()),
-  getGuestSession: vi.fn(() => Promise.resolve(false)),
-  // The shell's terminal-server prompt: a compatible server.
-  terminalServerStatus: vi.fn(() => Promise.resolve(null)),
-  restartTerminalServer: vi.fn(() => Promise.resolve(null)),
-  startWatching: mockStartWatching,
-  stopWatching: mockStopWatching,
-  detectTools: mockDetectTools,
-  reconfigureWarmPool: vi.fn(() => Promise.resolve()),
-  setTerminalShellOverride: vi.fn(() => Promise.resolve()),
-  dashboardSetBackgroundLimit: vi.fn(() => Promise.resolve()),
-  rebuildMenu: mockRebuildMenu,
-  // SW-AU-34: App mounts useQuitOnCloseSetting, which pushes the preference to Rust.
-  setQuitOnClose: vi.fn(() => Promise.resolve()),
-  // SV-8: App mounts useTerminalServerMenuBarSetting, which pushes the setting to Rust.
-  setTerminalServerMenuBar: vi.fn(() => Promise.resolve()),
-  // SW-AM-9: App mounts useAgentRosterListener, which warms the roster store on mount.
-  dashboardListSessions: vi.fn(() => Promise.resolve([])),
-  // SW-WV-B3: the roster store loads the durable roster via wvListRoster on mount
-  // (origin/main baseline). Stub it so the listener resolves to an empty roster.
-  wvListRoster: vi.fn(() => Promise.resolve([])),
-  // SW-WA-E11: App mounts useNeedsYouNotifications, which reads the attention board.
-  listAttentionBoard: vi.fn(() =>
-    Promise.resolve({ youOwe: [], owedToYou: [], onAgent: [], parked: [], doneUnacked: [] }),
-  ),
-  getLeaseStatus: vi.fn(() =>
-    Promise.resolve({ held: false, holderSessionId: null, heartbeatAt: null }),
-  ),
-  // SW-WU-9: App mounts useWorktreeRosterListener, which warms the worktree store on mount.
-  listManagedWorktrees: vi.fn(() => Promise.resolve({ rows: [], reaped: 0 })),
-  getDependencyStatus: mockGetDependencyStatus,
-  // SW-AU-UI-1: the title bar now mounts WorkspaceModeControls, whose
-  // publish/pull probes (change-count + incoming + auto-pull) fire for an
-  // active team. Stub their transports so the App routing tests don't hit real
-  // invoke()s.
-  getPublishSet: vi.fn(() => Promise.resolve({ buckets: [], general: { count: 0, files: [] } })),
-  incomingStatus: vi.fn(() => Promise.resolve({ incoming: 0, canFastForward: false })),
-  addWatch: vi.fn(() => Promise.resolve()),
-  removeWatch: vi.fn(() => Promise.resolve()),
-  toWatchConfig: (repo: { repoPath: string; contextRepoPath: string }) => ({
-    repo_path: repo.repoPath,
-    context_repo_path: repo.contextRepoPath,
-  }),
-  discoverLocalOrgsCmd: vi.fn(() => Promise.resolve([])),
-  createWorkspaceCmd: vi.fn(() =>
-    Promise.resolve({
-      org: { slug: "test", root: "/mock/test", org: null, partial: {}, file_errors: [] },
-      remote_warning: null,
+vi.mock("@/tauri/commands", async (importOriginal) =>
+  tauriCommandsMock(await importOriginal<typeof import("@/tauri/commands")>(), {
+    // Creating a new doc binds these at import; nothing here creates one.
+    createFile: vi.fn(() => Promise.resolve()),
+    createScratchFile: vi.fn(() => Promise.resolve()),
+    deleteContentFile: vi.fn(() => Promise.resolve()),
+    listDirectory: vi.fn(() => Promise.resolve([])),
+    writeContentFile: vi.fn(() => Promise.resolve()),
+    // Showing the window natively goes through Rust, which marks it shown.
+    windowShowSelf: vi.fn(() => Promise.resolve()),
+    // The needs-you mail notifier reads the inbox on mount: an empty one.
+    agentReadInbox: vi.fn().mockResolvedValue({
+      conversations: [],
+      hasMore: false,
+      messages: [],
+      humanUnread: 0,
     }),
-  ),
-  connectToOrgCmd: vi.fn(() =>
-    Promise.resolve({
-      org_slug: "test",
-      org_root: "/mock/test",
-      clone_outcome: "cloned",
-      loaded_org: { slug: "test", root: "/mock/test", org: null, partial: {}, file_errors: [] },
+    // The window registry: main pulls its slice on mount, then reports ready.
+    windowGetSlice: vi.fn().mockResolvedValue({
+      label: "main",
+      kind: "main",
+      version: 1,
+      layoutRef: null,
+      items: [],
+      pending: false,
+      owners: {},
     }),
-  ),
-}));
+    windowReady: vi.fn(() => Promise.resolve()),
+    // The tiles flag, off: the workbench's tile host mount reads it once.
+    getTilesEnabled: vi.fn().mockResolvedValue(false),
+    // A move hands main's tab off and main acks it.
+    windowHandOffAck: vi.fn().mockResolvedValue("ignored"),
+    windowSetRepo: vi.fn().mockResolvedValue(null),
+    // Each team draws its agents with its own faces.
+    avatarPacksListForTeam: vi.fn().mockResolvedValue({ packs: [], warnings: [] }),
+    // Custom right panes: the app-wide pane registration lists them.
+    listPanes: vi.fn().mockResolvedValue({ contentRoot: "", chain: [], panes: [] }),
+    // The dock lists the built-in agent panes for the active team.
+    listBuiltinPanes: vi.fn().mockResolvedValue({ contentRoot: "", chain: [], panes: [] }),
+    // Agent tabs follow their agents' names: the app reads the agents on mount.
+    agentsList: vi.fn().mockResolvedValue([]),
+    listMachines: vi.fn().mockResolvedValue([]),
+    // SW-OC-16: the context repo switcher and the Context repos tab list connections.
+    listContextAttachments: vi.fn().mockResolvedValue([]),
+    ensureCodesenseDocs: vi.fn(() => Promise.reject(new Error("no bundled docs in this test"))),
+    // SW-ODC-11: no sample repo bundled in this test environment.
+    ensureSampleRepo: vi.fn(() => Promise.reject(new Error("no bundled sample repo in this test"))),
+    LOCAL_MACHINE_ID: "local",
+    // SW-LN-B20: the backend guest-session declaration.
+    setGuestSession: vi.fn(() => Promise.resolve()),
+    getGuestSession: vi.fn(() => Promise.resolve(false)),
+    // The shell's terminal-server prompt: a compatible server.
+    terminalServerStatus: vi.fn(() => Promise.resolve(null)),
+    restartTerminalServer: vi.fn(() => Promise.resolve(null)),
+    startWatching: mockStartWatching,
+    stopWatching: mockStopWatching,
+    detectTools: mockDetectTools,
+    reconfigureWarmPool: vi.fn(() => Promise.resolve()),
+    setTerminalShellOverride: vi.fn(() => Promise.resolve()),
+    dashboardSetBackgroundLimit: vi.fn(() => Promise.resolve()),
+    rebuildMenu: mockRebuildMenu,
+    // SW-AU-34: App mounts useQuitOnCloseSetting, which pushes the preference to Rust.
+    setQuitOnClose: vi.fn(() => Promise.resolve()),
+    // SV-8: App mounts useTerminalServerMenuBarSetting, which pushes the setting to Rust.
+    setTerminalServerMenuBar: vi.fn(() => Promise.resolve()),
+    // SW-AM-9: App mounts useAgentRosterListener, which warms the roster store on mount.
+    dashboardListSessions: vi.fn(() => Promise.resolve([])),
+    // SW-WV-B3: the roster store loads the durable roster via wvListRoster on mount
+    // (origin/main baseline). Stub it so the listener resolves to an empty roster.
+    wvListRoster: vi.fn(() => Promise.resolve([])),
+    // SW-WA-E11: App mounts useNeedsYouNotifications, which reads the attention board.
+    listAttentionBoard: vi.fn(() =>
+      Promise.resolve({ youOwe: [], owedToYou: [], onAgent: [], parked: [], doneUnacked: [] }),
+    ),
+    getLeaseStatus: vi.fn(() =>
+      Promise.resolve({ held: false, holderSessionId: null, heartbeatAt: null }),
+    ),
+    // SW-WU-9: App mounts useWorktreeRosterListener, which warms the worktree store on mount.
+    listManagedWorktrees: vi.fn(() => Promise.resolve({ rows: [], reaped: 0 })),
+    getDependencyStatus: mockGetDependencyStatus,
+    // SW-AU-UI-1: the title bar now mounts WorkspaceModeControls, whose
+    // publish/pull probes (change-count + incoming + auto-pull) fire for an
+    // active team. Stub their transports so the App routing tests don't hit real
+    // invoke()s.
+    getPublishSet: vi.fn(() => Promise.resolve({ buckets: [], general: { count: 0, files: [] } })),
+    incomingStatus: vi.fn(() => Promise.resolve({ incoming: 0, canFastForward: false })),
+    addWatch: vi.fn(() => Promise.resolve()),
+    removeWatch: vi.fn(() => Promise.resolve()),
+    toWatchConfig: (repo: { repoPath: string; contextRepoPath: string }) => ({
+      repo_path: repo.repoPath,
+      context_repo_path: repo.contextRepoPath,
+    }),
+    discoverLocalOrgsCmd: vi.fn(() => Promise.resolve([])),
+    createWorkspaceCmd: vi.fn(() =>
+      Promise.resolve({
+        org: { slug: "test", root: "/mock/test", org: null, partial: {}, file_errors: [] },
+        remote_warning: null,
+      }),
+    ),
+    connectToOrgCmd: vi.fn(() =>
+      Promise.resolve({
+        org_slug: "test",
+        org_root: "/mock/test",
+        clone_outcome: "cloned",
+        loaded_org: { slug: "test", root: "/mock/test", org: null, partial: {}, file_errors: [] },
+      }),
+    ),
+  }),
+);
 vi.mock("@tauri-apps/plugin-process", () => ({
   relaunch: vi.fn(() => Promise.resolve()),
 }));

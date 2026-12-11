@@ -124,6 +124,45 @@ fn any_id_gets_one_safe_file_name_of_its_own() {
 }
 
 #[test]
+fn an_old_file_that_cant_be_read_is_set_aside_and_never_stops_the_store() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(file_in(dir.path()), "{ cut short").unwrap();
+    assert_eq!(list_in(dir.path()).unwrap(), vec![]);
+    assert!(!file_in(dir.path()).exists());
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(BACKUP_NAME)).unwrap(),
+        "{ cut short"
+    );
+    put_in(dir.path(), record("ws:new", "New")).unwrap();
+    assert_eq!(list_in(dir.path()).unwrap(), vec![record("ws:new", "New")]);
+}
+
+#[test]
+fn an_old_file_that_comes_back_never_writes_over_a_newer_record_or_its_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    write_old_file(dir.path(), vec![record("ws:alpha", "Alpha")]);
+    list_in(dir.path()).unwrap();
+    let first_backup = std::fs::read_to_string(dir.path().join(BACKUP_NAME)).unwrap();
+    put_in(dir.path(), record("ws:alpha", "Alpha renamed")).unwrap();
+    // A restore or a downgrade puts the old file back, holding the older copy.
+    write_old_file(
+        dir.path(),
+        vec![record("ws:alpha", "Alpha"), record("ws:beta", "Beta")],
+    );
+    let names: Vec<String> = Iterator::collect(Iterator::map(
+        list_in(dir.path()).unwrap().into_iter(),
+        |w| w.name,
+    ));
+    assert_eq!(names, vec!["Alpha renamed", "Beta"]);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(BACKUP_NAME)).unwrap(),
+        first_backup
+    );
+    assert!(dir.path().join(format!("{BACKUP_NAME}.1")).exists());
+    assert!(!file_in(dir.path()).exists());
+}
+
+#[test]
 fn a_bad_file_is_skipped_and_never_hides_the_rest() {
     let dir = tempfile::tempdir().unwrap();
     put_in(dir.path(), record("ws:alpha", "Alpha")).unwrap();

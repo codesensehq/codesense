@@ -881,6 +881,12 @@ export function closedVersionOf(): number {
   return closedVersion;
 }
 
+/** Whether a launch is reading the group files and hasn't shown them yet (`hydrateLayouts`):
+ *  meanwhile the store holds `app-state.json`'s trees, so a tile the files hold reads as gone. */
+export function layoutsHydrating(): boolean {
+  return hydrating;
+}
+
 /** Every tab key of every tile any file holds parked in the bottom bar: they stay open, so
  *  nothing returns them to a tray or lets the keep-alive unload them. */
 export function minimizedTileKeys(): Set<string> {
