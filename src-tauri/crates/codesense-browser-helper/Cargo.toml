@@ -1,0 +1,15 @@
+[package]
+name = "codesense-browser-helper"
+version = "0.1.0"
+description = "The browser engine's helper process (CEF's GPU, renderer, plugin and utility processes), one executable in each helper app the dev bundle step lays out"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[features]
+default = []
+# The engine itself. Off, the helper is an empty program, so the workspace builds without CEF.
+engine = ["dep:cef"]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+cef = { version = "=158.1.0", optional = true, default-features = false }
