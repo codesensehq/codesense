@@ -2,7 +2,7 @@
 /** An agent chat tab's status ring, from the agents list's status mark. */
 import { describe, expect, it } from "vitest";
 
-import { ringWithRollUp, tabRingOf } from "./tab-status-ring";
+import { ringWithRollUp, tabRingOf, tabRingWith } from "./tab-status-ring";
 
 describe("tabRingOf", () => {
   it("rings working green (the pulsing one), needs yellow, ready green, failed red, stopped grey", () => {
@@ -31,5 +31,18 @@ describe("ringWithRollUp", () => {
     expect(ringWithRollUp("failed", true)).toBe("failed");
     expect(ringWithRollUp("needs", true)).toBe("needs");
     expect(ringWithRollUp("ready", false)).toBe("ready");
+  });
+});
+
+describe("tabRingWith", () => {
+  it("is yellow exactly when the needs-you set holds the agent's item, whatever its mark says", () => {
+    // A merge card from a working agent: the set's, so the ring agrees with the tab's flag.
+    expect(tabRingWith("thinking", true)).toBe("needs");
+    expect(tabRingWith(null, true)).toBe("needs");
+    // A mark that says it waits, with nothing in the set: no yellow ring.
+    expect(tabRingWith("question", false)).toBeNull();
+    // Every other ring is the mark's.
+    expect(tabRingWith("thinking", false)).toBe("working");
+    expect(tabRingWith("crashed", false)).toBe("failed");
   });
 });

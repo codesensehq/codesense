@@ -123,7 +123,10 @@ import {
 import { tileSizeClass } from "@/shared/tiling/size-class";
 import { TileSizeClassContext } from "@/shared/tiling/use-tile-size-class";
 
-import { useAgentWaitingStore, waitingBySession } from "../lib/agent-waiting";
+import {
+  resetNeedsYouSetForTests,
+  setNeedsYouRowsForTests,
+} from "@/features/weft/hooks/use-needs-you-set";
 import { AgentTileBody, agentTileSession } from "./agent-tile-body";
 
 const TEAM = "acme:default";
@@ -151,7 +154,7 @@ beforeEach(() => {
   seen.run.mockClear();
   seen.interrupted.mockClear();
   seen.status = {};
-  useAgentWaitingStore.setState({ bySession: new Map() });
+  resetNeedsYouSetForTests();
   crash.crashed = false;
   resetAgentTileViewsForTests();
   useAgentInboxRailStore.setState({ bySession: {}, pending: {} });
@@ -459,8 +462,7 @@ describe("an agent tile's states", () => {
       seen.status = { ...seen.status, [id]: status };
       seen.subs.forEach((on) => on());
     });
-  const waitOn = (rows: HubRow[]) =>
-    act(() => useAgentWaitingStore.setState({ bySession: waitingBySession(rows) }));
+  const waitOn = (rows: HubRow[]) => act(() => setNeedsYouRowsForTests(rows));
   const QUESTION = {
     id: "q",
     kind: "question",

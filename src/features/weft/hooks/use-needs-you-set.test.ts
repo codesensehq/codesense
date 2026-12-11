@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { liveHub, type HubSnapshot } from "@/features/dashboard/lib/live-hub";
 
-import { resetNeedsYouSetForTests, useOpenItemOf } from "./use-needs-you-set";
+import { resetNeedsYouSetForTests, useNeedsBySession, useOpenItemOf } from "./use-needs-you-set";
 
 const hub = { push: (_rows: Record<string, unknown>[]) => {}, watches: 0, stops: 0 };
 
@@ -25,6 +25,20 @@ beforeEach(() => {
 });
 
 describe("the needs-you set by session", () => {
+  it("a reader of every session (the roster) keeps the set read on its own, no agent tile open", () => {
+    const { result, unmount } = renderHook(() => useNeedsBySession());
+    expect(hub.watches).toBe(1);
+    act(() =>
+      hub.push([
+        { id: "a", kind: "merge", session: "s1" },
+        { id: "b", kind: "question", session: "s1", question: "which branch?" },
+      ]),
+    );
+    expect([...result.current]).toEqual([["s1", { kind: "question", question: "which branch?" }]]);
+    unmount();
+    expect(hub.stops).toBe(1);
+  });
+
   it("is one watch for every reader, ended with the last", () => {
     const a = renderHook(() => useOpenItemOf("s1"));
     const b = renderHook(() => useOpenItemOf("s2"));
