@@ -2,7 +2,8 @@
 /**
  * The MCP tile-group tools' side in the viewer: `tile.list` and `tile.rename`, run on the
  * focused scope's groups or, with `workspace`, a workspace's own;
- * `tile.move`, `tile.close` and `tile.openIn` rearrange them (`tile-group-moves.ts`). `handleNamedWorkspaceRequest` routes the
+ * `tile.move`, `tile.close` and `tile.openIn` rearrange them (`tile-group-moves.ts`), and
+ * `tile.openSession` opens a running session here (`open-session-here.ts`). `handleNamedWorkspaceRequest` routes the
  * `tile.*` requests here, as the Rust tools send them. A group is named by its `tileId` or its
  * exact `name`; an unknown or ambiguous one throws a message the tool returns. A rename takes
  * no focus and is one undo step, by the agent that asked.
@@ -17,6 +18,7 @@ import {
   tileLayoutOf,
   tileNameOf,
 } from "./tile-key-actions";
+import { openSessionHere } from "./open-session-here";
 import {
   closeRequest,
   moveRequest,
@@ -63,6 +65,17 @@ export function handleTileGroupRequest(
       return closeRequest(args);
     case "tile.openIn":
       return openInRequest(args);
+    case "tile.openSession": {
+      const handle = text(args.handle);
+      if (!handle) throw new Error("give the session's handle: session:<handle>");
+      const session = text(args.session);
+      const opened = openSessionHere(
+        handle,
+        session ? { kind: "agent", id: session } : { kind: "person" },
+      );
+      if (opened.status === "refused") throw new Error(opened.reason);
+      return { tileKey: opened.tab, tileId: opened.tileId, group: opened.group };
+    }
   }
   const scope = scopeForWorkspace(args.workspace);
   switch (op) {

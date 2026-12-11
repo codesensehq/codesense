@@ -373,6 +373,25 @@ pub fn open_in_request(
     ))
 }
 
+/// The viewer's request for a `tile_open` of `session:<handle>`: that running session as a tab of
+/// the tile the person works in, moved from wherever it shows. `session` is the caller's, the
+/// agent its undo step is by. `None` for any other ref.
+pub fn open_session_request(
+    tile: &str,
+    session: &str,
+) -> Option<Result<(&'static str, Value), String>> {
+    let handle = tile.strip_prefix("session:")?.trim();
+    if handle.is_empty() {
+        return Some(Err(
+            "session: needs a handle, as list_sessions shows it".into()
+        ));
+    }
+    Some(Ok((
+        "tile.openSession",
+        json!({ "handle": handle, "session": session }),
+    )))
+}
+
 /// A viewer failure as the tool's reply: `validation` with the viewer's message.
 pub fn group_reply(result: Result<Value, String>) -> Value {
     match result {
@@ -563,6 +582,20 @@ mod group_tool_tests {
             ..Default::default()
         };
         assert!(open_in_request("inbox:acme", &no_group, behind).is_err());
+    }
+
+    #[test]
+    fn a_session_ref_opens_that_session_here_and_names_the_caller() {
+        let (op, args) = open_session_request("session:_worker/acme/core/lead-20261209", "s1")
+            .expect("a session ref")
+            .expect("valid");
+        assert_eq!(op, "tile.openSession");
+        assert_eq!(args["handle"], "_worker/acme/core/lead-20261209");
+        assert_eq!(args["session"], "s1");
+        assert!(open_session_request("session:  ", "s1")
+            .expect("a session ref")
+            .is_err());
+        assert!(open_session_request("agent:acme:core/lead", "s1").is_none());
     }
 
     #[test]

@@ -12,6 +12,7 @@ import type { AvatarPacks } from "@/shared/hooks/use-avatar-packs";
 import { namedRuntimeOf } from "@/shared/lib/agent-runtimes";
 import { hasInterrupt, interruptAgent } from "@/shared/lib/interrupt-agent";
 import type { AgentSessionRow } from "@/tauri/commands";
+import { openChatHere } from "@/features/viewer/lib/open-session-here";
 import { Identity } from "./agent-row-identity-context";
 import {
   CONTEXT_MENU_KIT,
@@ -101,6 +102,15 @@ export function RowMenu({
       </ContextMenuItem>
       {runtime && hasInterrupt(row, runtime) && (
         <ContextMenuItem onSelect={() => interruptAgent(row, runtime)}>Interrupt</ContextMenuItem>
+      )}
+      {/* Its live terminal and chat as a tab of the tile the person works in, moved there. */}
+      {!headless && row.alive && !offlineMachine && (
+        <ContextMenuItem
+          data-testid="agent-row-open-chat-here"
+          onSelect={() => openChatHere(row.handle)}
+        >
+          Open chat here
+        </ContextMenuItem>
       )}
       {row.launchedBy && onSelectHandle && (
         <ContextMenuItem onSelect={() => onSelectHandle(row.launchedBy!, rowTeam)}>
