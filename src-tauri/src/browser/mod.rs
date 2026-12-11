@@ -661,6 +661,34 @@ pub async fn browser_clear_data(
 
 /// Forgets a destroyed tab: its state, and the callbacks an agent registered on it.
 #[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+/// Posts with `post` every `every` until `started` holds, at most `tries` times; whether it started.
+#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+fn post_until(started: impl Fn() -> bool, mut post: impl FnMut(), tries: u32, every: Duration) -> bool {
+    for _ in 0..tries {
+        if started() {
+            return true;
+        }
+        post();
+        std::thread::sleep(every);
+    }
+    started()
+}
+
+/// When to run the engine's work it asked for in `delay_ms`: now for 0 or less, at most a second
+/// on.
+#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+fn work_delay(delay_ms: i64) -> Duration {
+    Duration::from_millis(delay_ms.clamp(0, 1_000) as u64)
+}
+
+/// The engine's slow heartbeat between the work it asks for: about 30 a second while a Browser
+/// tab exists (as CEF's own sample does); none without one, so an app with no Browser tab is never
+/// woken for the engine.
+#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+fn heartbeat(has_tabs: bool) -> Option<Duration> {
+    has_tabs.then(|| Duration::from_millis(1_000 / 30))
+}
+
 fn forget(key: &str) {
     shared().tabs.lock().unwrap().remove(key);
     shared().person_input.lock().unwrap().remove(key);
@@ -680,6 +708,32 @@ pub fn shutdown() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_start_is_posted_until_it_runs_and_never_forever() {
+        use std::cell::Cell;
+        use std::time::Duration;
+        // Started on the third post: three posts, then it stops.
+        let posts = Cell::new(0);
+        let started = super::post_until(|| posts.get() >= 3, || posts.set(posts.get() + 1), 40, Duration::ZERO);
+        assert!(started);
+        assert_eq!(posts.get(), 3);
+        // Never started: at most `tries` posts, then it gives up.
+        let posts = Cell::new(0);
+        assert!(!super::post_until(|| false, || posts.set(posts.get() + 1), 40, Duration::ZERO));
+        assert_eq!(posts.get(), 40);
+    }
+
+    #[test]
+    fn the_pump_runs_when_the_engine_asks_and_idles_without_a_tab() {
+        use std::time::Duration;
+        assert_eq!(super::work_delay(0), Duration::ZERO);
+        assert_eq!(super::work_delay(-5), Duration::ZERO, "now");
+        assert_eq!(super::work_delay(16), Duration::from_millis(16));
+        assert_eq!(super::work_delay(60_000), Duration::from_secs(1), "never far off");
+        assert_eq!(super::heartbeat(false), None, "no Browser tab: no heartbeat");
+        assert_eq!(super::heartbeat(true), Some(Duration::from_millis(33)));
+    }
+
     use super::*;
 
     #[test]
