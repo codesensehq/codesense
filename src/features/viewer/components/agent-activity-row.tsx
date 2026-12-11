@@ -40,6 +40,7 @@ const ROW_STATE_OF: Record<NeedsYouItemKind, RowState> = {
   capped: "working",
   failed: "working",
   merge: "working",
+  attention: "working",
 };
 
 /** The agent's mark, its state and the row's words for it, read for `sessionId` alone. */

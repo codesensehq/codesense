@@ -52,6 +52,7 @@ const WAIT_WORDS: Record<WaitKind, string> = {
   merge: "a PR to merge or send back",
   capped: "paused at its spend cap",
   failed: "it stopped with an error",
+  attention: "it stopped and asks you to look",
 };
 
 /** The Waiting line: "Waiting for you · ‹question›", or what it waits on without one. */

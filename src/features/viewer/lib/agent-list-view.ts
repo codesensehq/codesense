@@ -6,12 +6,7 @@ import { agentCliLabel } from "@/shared/lib/agent-clis";
 import { registeredCliOfBinary } from "@/shared/lib/agent-runtimes";
 import { AGENT_ROLE_CHOICES, type AgentIdentityChoice } from "@/shared/lib/agent-identity-choice";
 import { agentPinId, agentRowKey, sessionPinId, type AgentPin } from "@/shared/lib/agent-pins";
-import {
-  IDLE_STATUSES,
-  isNeedsYouStatus,
-  WORKING_STATUSES,
-  type AgentStatus,
-} from "@/shared/lib/agent-status-config";
+import { WORKING_STATUSES, type AgentStatus } from "@/shared/lib/agent-status-config";
 import { BUILTIN_FACE_SOURCE, parseFaceRef, type FaceSource } from "@/shared/lib/avatar-packs";
 import {
   countMarks,
@@ -119,28 +114,38 @@ export function flattenRows(nodes: readonly AgentTreeNode[]): AgentSessionRow[] 
   return nodes.flatMap((node) => [node.row, ...flattenRows(node.children)]);
 }
 
-/** The handles of every agent in the tree whose status waits on a person. */
+/** Whether a row's agent waits on the person: the host's needs-you set (`waiting`, by session)
+ *  holds an item from its session, or from its handle for a card whose sender has no session.
+ *  The one rule the list's Needs you, its counts and its rows read, as every needs-you surface
+ *  does: a question, an ask, a merge card, a cap, a failure or a stop that asks it to look. */
+export function waitsOn(waiting: {
+  has: (session: string) => boolean;
+}): (row: AgentSessionRow) => boolean {
+  return (row) => waiting.has(row.sessionId ?? row.handle) || waiting.has(row.handle);
+}
+
+/** The handles of every agent in the tree that waits on the person ({@link waitsOn}). */
 export function needsYouHandles(
   nodes: readonly AgentTreeNode[],
-  statusOf: (row: AgentSessionRow) => AgentStatus,
+  waits: (row: AgentSessionRow) => boolean,
 ): Set<string> {
   return new Set(
     flattenRows(nodes)
-      .filter((row) => isNeedsYouStatus(statusOf(row)))
+      .filter(waits)
       .map((row) => row.handle),
   );
 }
 
-/** The agents of the teams' trees whose status waits on a person, by {@link agentRowKey}: one
- *  handle can run in two teams, and only the one that waits is counted. */
+/** The agents of the teams' trees that wait on the person, by {@link agentRowKey}: one handle
+ *  can run in two teams, and only the one that waits is counted. */
 export function needsYouKeys(
   teams: readonly TeamTrees[],
-  statusOf: (row: AgentSessionRow) => AgentStatus,
+  waits: (row: AgentSessionRow) => boolean,
 ): Set<string> {
   const keys = new Set<string>();
   for (const team of teams) {
     for (const node of flatNodes(team.nodes)) {
-      if (isNeedsYouStatus(statusOf(node.row))) {
+      if (waits(node.row)) {
         keys.add(agentRowKey(node.teamKey ?? team.teamKey, node.row.handle));
       }
     }
@@ -148,16 +153,21 @@ export function needsYouKeys(
   return keys;
 }
 
-/** The status filters over the tree: everyone, those at work, those waiting on a
- *  person, and those neither. Working, Needs you and Idle split every status between
- *  them, so their counts always add up to All. */
+/** The status filters over the tree: everyone, those waiting on the person, and of the rest
+ *  those at work and those not. Needs you, Working and Idle split every agent between them, so
+ *  their counts always add up to All. */
 export type AgentStatusFilter = "all" | "working" | "needs" | "idle";
 
-/** Whether an agent's status passes a status filter. */
-export function passesStatusFilter(status: AgentStatus, filter: AgentStatusFilter): boolean {
-  if (filter === "needs") return isNeedsYouStatus(status);
-  if (filter === "working") return WORKING_STATUSES.includes(status);
-  if (filter === "idle") return IDLE_STATUSES.includes(status);
+/** Whether an agent passes a status filter: Needs you is whether it waits on the person
+ *  ({@link waitsOn}), whatever its status; Working and Idle split the rest by status. */
+export function passesStatusFilter(
+  status: AgentStatus,
+  waits: boolean,
+  filter: AgentStatusFilter,
+): boolean {
+  if (filter === "needs") return waits;
+  if (filter === "working") return !waits && WORKING_STATUSES.includes(status);
+  if (filter === "idle") return !waits && !WORKING_STATUSES.includes(status);
   return true;
 }
 
@@ -180,13 +190,14 @@ export function filteredRowKeys(
   teamKey: string,
   filter: { query: string; status: AgentStatusFilter },
   statusOf: (row: AgentSessionRow) => AgentStatus,
+  waits: (row: AgentSessionRow) => boolean,
   textOf: (node: AgentTreeNode) => string,
 ): Set<string> {
   const keep = new Set<string>();
   const walk = (list: readonly AgentTreeNode[]) => {
     for (const node of list) {
       if (
-        passesStatusFilter(statusOf(node.row), filter.status) &&
+        passesStatusFilter(statusOf(node.row), waits(node.row), filter.status) &&
         matchesAgentSearch(textOf(node), filter.query)
       ) {
         keep.add(agentRowKey(node.teamKey ?? teamKey, node.row.handle));
@@ -443,11 +454,7 @@ export function agentRowLine(parts: {
       .map((x) => x?.trim())
       .filter((x): x is string => Boolean(x))
       .join(" · ");
-  const lead = join([
-    parts.pieceShowsRole ? null : parts.role,
-    parts.workspace,
-    parts.machine,
-  ]);
+  const lead = join([parts.pieceShowsRole ? null : parts.role, parts.workspace, parts.machine]);
   const tail = join([parts.model, parts.elapsed]);
   if (lead || tail || parts.hasVia) return { lead, tail };
   if (parts.stopped) return { lead: parts.stopped, tail: "" };

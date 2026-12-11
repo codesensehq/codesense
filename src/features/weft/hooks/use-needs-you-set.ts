@@ -12,7 +12,13 @@ import { useShallow } from "zustand/react/shallow";
 import { liveHub, type HubRow } from "@/features/dashboard/lib/live-hub";
 
 /** Why an item waits on the person, as the set names it. */
-export type NeedsYouItemKind = "question" | "permission" | "merge" | "capped" | "failed";
+export type NeedsYouItemKind =
+  | "question"
+  | "permission"
+  | "merge"
+  | "capped"
+  | "failed"
+  | "attention";
 
 export interface NeedsYouItem {
   id: string;
@@ -23,7 +29,14 @@ export interface NeedsYouItem {
   question?: string;
 }
 
-const KINDS: ReadonlySet<string> = new Set(["question", "permission", "merge", "capped", "failed"]);
+const KINDS: ReadonlySet<string> = new Set([
+  "question",
+  "permission",
+  "merge",
+  "capped",
+  "failed",
+  "attention",
+]);
 
 const openItemsStore = create<{ items: readonly NeedsYouItem[] }>(() => ({ items: [] }));
 
@@ -62,13 +75,14 @@ export function retainNeedsYouSet(): () => void {
 }
 
 /** The order a session's items are told in when it has several: an ask before a question
- *  before a cap, a failure or a merge card. */
+ *  before a stop that asks it to look, a cap, a failure or a merge card. */
 const RANK: Record<NeedsYouItemKind, number> = {
   permission: 0,
   question: 1,
-  capped: 2,
-  failed: 3,
-  merge: 4,
+  attention: 2,
+  capped: 3,
+  failed: 4,
+  merge: 5,
 };
 
 /** What one session waits on the person for. */
@@ -80,7 +94,7 @@ export interface SessionNeed {
 
 /** The one rule every needs-you surface reads: the first of `session`'s items (by {@link RANK})
  *  and that item's question, or null when the set holds none from it. */
-export function needOf(items: readonly NeedsYouItem[], session: string): SessionNeed | null {
+function needOf(items: readonly NeedsYouItem[], session: string): SessionNeed | null {
   return (session && needsBySession(items).get(session)) || null;
 }
 
