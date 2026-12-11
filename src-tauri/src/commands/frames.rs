@@ -284,7 +284,7 @@ fn person_open_folder<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     args: &MintFrameArgs,
 ) -> Option<String> {
-    let viewer = matches!(args.slot.as_str(), "image" | "document");
+    let viewer = matches!(&*args.slot, "image" | "document");
     if !viewer
         || args.parent_frame.is_some()
         || args.instance.is_some()
@@ -295,13 +295,13 @@ fn person_open_folder<R: tauri::Runtime>(
     }
     let path = std::path::Path::new(&args.document_path);
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    if !PERSON_OPEN_TYPES.contains(&ext.as_str())
+    if !PERSON_OPEN_TYPES.contains(&&*ext)
         || crate::commands::files::app_reads(path, app)
         || !crate::commands::person_opens::is_granted(path)
     {
         return None;
     }
-    let real = std::fs::canonicalize(path).ok()?;
+    let real = Result::ok(std::fs::canonicalize(path))?;
     Some(real.parent()?.to_string_lossy().into_owned())
 }
 

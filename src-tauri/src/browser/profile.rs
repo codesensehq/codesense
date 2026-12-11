@@ -77,8 +77,8 @@ pub(crate) fn owe(root: &Path, kinds: ClearKinds) -> Result<(), String> {
 }
 
 fn read_pending(root: &Path) -> Option<ClearKinds> {
-    let text = std::fs::read_to_string(root.join(PENDING)).ok()?;
-    serde_json::from_str(&text).ok()
+    let text = Result::ok(std::fs::read_to_string(root.join(PENDING)))?;
+    Result::ok(serde_json::from_str(&text))
 }
 
 /// What is owed, removing the marker.
@@ -138,7 +138,7 @@ pub(crate) fn clear_files(profile: &Path, kinds: ClearKinds) {
                 std::fs::remove_file(&path)
             };
             if let Err(e) = gone {
-                log::warn!(target: "browser", "could not clear {}: {e}", path.display());
+                log::warn!(target: "browser", "could not clear {path:?}: {e}");
             }
         }
     }
