@@ -86,8 +86,6 @@ export interface MirroredCursor {
   pressing: boolean;
   /** Idle: the cursor fades out. */
   faded: boolean;
-  /** The step the cursor goes to (`presence.at`): the browser's act waits for it to arrive. */
-  stepAt: number;
 }
 
 /** The cursor to mirror over a Browser tab: the web cursor's target, or where it rests, when that
@@ -104,7 +102,6 @@ export function browserCursorOf(input: {
   bubble: string | null;
   pressing: boolean;
   faded: boolean;
-  stepAt: number;
 }): MirroredCursor | null {
   const { tile, dest, frame } = input;
   if (!isBrowserTile(tile) || !dest || !frame || !dest.at) return null;
@@ -123,7 +120,6 @@ export function browserCursorOf(input: {
     bubble: input.bubble,
     pressing: input.pressing,
     faded: input.faded,
-    stepAt: input.stepAt,
   };
 }
 
@@ -149,19 +145,6 @@ export function useBrowserPointerMirror(session: string, cursor: MirroredCursor 
         faceKey,
       ])
     : null;
-  // The browser's act waits for the cursor at its target (arrive, settle, press): the web cursor
-  // reports its arrival as its move lands, and the same move draws over the page.
-  const stepAt = cursor?.stepAt ?? null;
-  useEffect(() => {
-    if (!tile || stepAt === null) return;
-    let live = true;
-    void awaitArrival(session, stepAt).then(() => {
-      if (live) void browserCursorArrived(tile).catch(() => {});
-    });
-    return () => {
-      live = false;
-    };
-  }, [session, tile, stepAt]);
   useEffect(() => {
     if (!cursor) return;
     let live = true;
@@ -194,4 +177,24 @@ export function useBrowserPointerMirror(session: string, cursor: MirroredCursor 
       void browserPointer(tile, session, null).catch(() => {});
     };
   }, [tile, session]);
+}
+
+/**
+ * The browser's act waits for the agent's cursor at its target (arrive, settle, press). For each
+ * step an agent takes in a Browser tab, this tells the engine once the cursor got there: as its
+ * move lands when it is drawn, at once when it isn't (the tab behind another, its face hidden,
+ * the target off the page), so the act never waits out its cap for a cursor nobody sees.
+ */
+export function useBrowserArrivals(session: string, tile: string | null, stepAt: number): void {
+  const browserTile = isBrowserTile(tile) ? tile : null;
+  useEffect(() => {
+    if (!browserTile) return;
+    let live = true;
+    void awaitArrival(session, stepAt).then(() => {
+      if (live) void browserCursorArrived(browserTile).catch(() => {});
+    });
+    return () => {
+      live = false;
+    };
+  }, [session, browserTile, stepAt]);
 }

@@ -22,6 +22,7 @@ vi.mock("./cursor-arrivals", () => ({ awaitArrival: () => Promise.resolve() }));
 import {
   browserCursorOf,
   faceImage,
+  useBrowserArrivals,
   isBrowserTile,
   resolvedColor,
   useBrowserPointerMirror,
@@ -39,7 +40,6 @@ const base = {
   bubble: null,
   pressing: false,
   faded: false,
-  stepAt: 7,
 };
 
 beforeEach(() => {
@@ -92,7 +92,7 @@ describe("the mirror's helpers", () => {
 });
 
 describe("useBrowserPointerMirror", () => {
-  it("sends the cursor, passes its arrival on, and takes it off when it goes", async () => {
+  it("sends the cursor and takes it off when it goes", async () => {
     const cursor: MirroredCursor = {
       tile: "browser:t1",
       x: 60,
@@ -104,7 +104,6 @@ describe("useBrowserPointerMirror", () => {
       bubble: "On it",
       pressing: true,
       faded: false,
-      stepAt: 7,
     };
     const { rerender, unmount } = renderHook(
       ({ c }: { c: MirroredCursor | null }) => useBrowserPointerMirror("tab-ada", c),
@@ -120,11 +119,29 @@ describe("useBrowserPointerMirror", () => {
       bubble: "On it",
       pressing: true,
     });
-    await waitFor(() => expect(calls.arrived).toHaveBeenCalledWith("browser:t1"));
     rerender({ c: null });
     await waitFor(() =>
       expect(calls.pointer).toHaveBeenLastCalledWith("browser:t1", "tab-ada", null),
     );
     unmount();
+  });
+});
+
+describe("useBrowserArrivals", () => {
+  it("passes each step's arrival in a Browser tab on, with or without a cursor drawn", async () => {
+    const { rerender } = renderHook(
+      ({ at }: { at: number }) => useBrowserArrivals("tab-ada", "browser:t1", at),
+      { initialProps: { at: 7 } },
+    );
+    await waitFor(() => expect(calls.arrived).toHaveBeenCalledTimes(1));
+    rerender({ at: 8 });
+    await waitFor(() => expect(calls.arrived).toHaveBeenCalledTimes(2));
+    expect(calls.arrived).toHaveBeenLastCalledWith("browser:t1");
+  });
+
+  it("does nothing for a step in another kind of tile", async () => {
+    renderHook(() => useBrowserArrivals("tab-ada", "app:mail", 7));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(calls.arrived).not.toHaveBeenCalled();
   });
 });
