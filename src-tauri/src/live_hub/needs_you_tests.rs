@@ -349,7 +349,7 @@ fn an_ended_agent_stays_while_it_is_marked_failed() {
 }
 
 #[test]
-fn asks_and_stops_that_ask_to_look_map_in_and_an_agents_own_states_stay_out() {
+fn asks_blocks_and_stops_that_ask_to_look_map_in() {
     let session = |kind: &str| SessionInput {
         session: format!("tab-{kind}"),
         needs_you_kind: Some(kind.into()),
@@ -377,6 +377,7 @@ fn asks_and_stops_that_ask_to_look_map_in_and_an_agents_own_states_stay_out() {
         kinds,
         [
             ("tab-attention", NeedsYouKind::Attention),
+            ("tab-blocked", NeedsYouKind::Blocked),
             ("tab-crashed", NeedsYouKind::Failed),
             ("tab-failed", NeedsYouKind::Failed),
             ("tab-permission", NeedsYouKind::Permission),

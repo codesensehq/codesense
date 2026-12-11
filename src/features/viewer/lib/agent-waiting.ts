@@ -53,6 +53,7 @@ const WAIT_WORDS: Record<WaitKind, string> = {
   capped: "paused at its spend cap",
   failed: "it stopped with an error",
   attention: "it stopped and asks you to look",
+  blocked: "it is blocked",
 };
 
 /** The Waiting line: "Waiting for you · ‹question›", or what it waits on without one. */

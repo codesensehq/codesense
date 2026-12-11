@@ -18,7 +18,8 @@ export type NeedsYouItemKind =
   | "merge"
   | "capped"
   | "failed"
-  | "attention";
+  | "attention"
+  | "blocked";
 
 export interface NeedsYouItem {
   id: string;
@@ -36,6 +37,7 @@ const KINDS: ReadonlySet<string> = new Set([
   "capped",
   "failed",
   "attention",
+  "blocked",
 ]);
 
 const openItemsStore = create<{ items: readonly NeedsYouItem[] }>(() => ({ items: [] }));
@@ -75,14 +77,15 @@ export function retainNeedsYouSet(): () => void {
 }
 
 /** The order a session's items are told in when it has several: an ask before a question
- *  before a stop that asks it to look, a cap, a failure or a merge card. */
+ *  before a block, a stop that asks it to look, a cap, a failure or a merge card. */
 const RANK: Record<NeedsYouItemKind, number> = {
   permission: 0,
   question: 1,
-  attention: 2,
-  capped: 3,
-  failed: 4,
-  merge: 5,
+  blocked: 2,
+  attention: 3,
+  capped: 4,
+  failed: 5,
+  merge: 6,
 };
 
 /** What one session waits on the person for. */
