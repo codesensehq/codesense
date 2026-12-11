@@ -1273,6 +1273,18 @@ describe("SLW-CO-5 — transient non-ready story workspaces are not persisted", 
             status: "error",
             statusError: "git worktree add failed",
           },
+          {
+            // A worktree folder deleted while the app was closed: the load marks it, and it is
+            // still saved, so its tile and its tabs (a live chat) come back on the next start.
+            id: "missing-1",
+            kind: "story",
+            cwd: "/wt/missing-1",
+            storyFilePath: "/s/missing-1.md",
+            storyId: "missing-1",
+            status: "error",
+            statusError: "Worktree no longer exists on disk",
+            worktreeMissing: true,
+          },
         ],
       },
       activeWorkspace: {},
@@ -1287,7 +1299,11 @@ describe("SLW-CO-5 — transient non-ready story workspaces are not persisted", 
 
     const persisted = JSON.parse(capturedPayload!).viewer.workspaces[TEAM_KEY] ?? [];
     const ids = persisted.map((w: { id: string }) => w.id);
-    expect(ids).toEqual(["ready-1"]);
+    expect(ids).toEqual(["ready-1", "missing-1"]);
+    // Saved as a plain record: the runtime marks stay behind.
+    const missing = persisted.find((w: { id: string }) => w.id === "missing-1");
+    expect(missing).not.toHaveProperty("worktreeMissing");
+    expect(missing).not.toHaveProperty("statusError");
   });
 });
 
