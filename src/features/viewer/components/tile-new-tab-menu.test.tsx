@@ -8,7 +8,7 @@
  * menu on the focused tile. The window's own cell tabs drive the bar (`useCellTabs`); only the
  * opens are spied.
  */
-import { act, render, screen, within } from "@/test-utils";
+import { act, render, screen, waitFor, within } from "@/test-utils";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -55,7 +55,7 @@ import { useOrgStore } from "@/shared/stores/org-store";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useUiStore } from "@/shared/stores/ui-store";
-import { tileKeyOf } from "@/shared/tiling/tile-kinds";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import { TileTabFrame, TileTabsContext } from "./tile-tab-frame";
 
@@ -94,6 +94,11 @@ beforeEach(() => {
   opens.shell.mockClear();
   opens.agent.mockClear();
   useOrgStore.setState({ activeOrgSlug: "acme", activeTeamName: "default" });
+  // Notes opens a note as its own tab: the active one here.
+  useViewerStore.setState({
+    notes: [{ id: "n1", title: "One", pinned: false, lastOpenedAt: 1 }],
+    activeNoteId: "n1",
+  });
   useTileCellTabs.setState({ byTeam: {} });
   useTileCellTabs.getState().update(TEAM, () => new Map([[PLAN, { keys: [PLAN], active: PLAN }]]));
   useTileFocus.setState({ byTeam: {} });
@@ -128,7 +133,7 @@ describe("+ New tab in a shown workspace's own tree (a slot area's)", () => {
     await userEvent.click(row("Notes"));
     expect(focusOfTeam(useTileFocus.getState().byTeam, SCOPE).focused).toBe(PLAN);
     expect(focusedTile()).toBeNull();
-    expect(opens.key).toHaveBeenCalledWith(SCOPE, tileKeyOf({ kind: "notes" }));
+    await waitFor(() => expect(opens.key).toHaveBeenCalledWith(SCOPE, "notes:n1"));
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
@@ -299,7 +304,7 @@ describe("a + New tab pick lands in that tile", () => {
     render(<Tile />);
     await userEvent.click(plus());
     await userEvent.click(row("Notes"));
-    expect(opens.key).toHaveBeenLastCalledWith(TEAM, "notes:scratch");
+    await waitFor(() => expect(opens.key).toHaveBeenLastCalledWith(TEAM, "notes:n1"));
     await userEvent.click(plus());
     await userEvent.click(row("Inbox"));
     expect(opens.key).toHaveBeenLastCalledWith(TEAM, "inbox:acme");
