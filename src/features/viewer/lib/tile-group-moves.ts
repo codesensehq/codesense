@@ -24,6 +24,7 @@ import {
   focusTileCell,
   forgetFileTileState,
   groupNameOfTile,
+  liveCopyOf,
   moveGroup,
   moveTabToScope,
   tileGroupsOf,
@@ -420,6 +421,12 @@ export function openInRequest(args: Record<string, unknown>): unknown {
   );
   if (holder) {
     const where = groupNameOfTile(scopeId, holder) ?? holder;
+    throw new Error(`${key} is already open in ${where}; move it with tile_move`);
+  }
+  // Live in another of the team's tile trees or in another window: still no second copy.
+  const live = liveCopyOf(scopeId, key);
+  if (live) {
+    const where = live === "window" ? "another window" : "another workspace's tiles";
     throw new Error(`${key} is already open in ${where}; move it with tile_move`);
   }
   const workspaces = workspaceLeavesOf(teamOfScope(scopeId));

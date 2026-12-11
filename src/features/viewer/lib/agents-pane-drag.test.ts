@@ -131,12 +131,7 @@ describe("cardDropTarget", () => {
 
 describe("the drop's slack stops at the rows around the team", () => {
   // Rows (40px each): ops's ws-x 0–40, then T's ws-a 40–80 and ws-b 80–120, then qa's ws-q.
-  const rows: PaneRow[] = [
-    ws("ws-x", "acme:ops"),
-    ws("ws-a"),
-    ws("ws-b"),
-    ws("ws-q", "acme:qa"),
-  ];
+  const rows: PaneRow[] = [ws("ws-x", "acme:ops"), ws("ws-a"), ws("ws-b"), ws("ws-q", "acme:qa")];
   const order = ["ws-a", "ws-b"];
 
   it("a pointer inside the team above (its last card's rows) is no drop", () => {
