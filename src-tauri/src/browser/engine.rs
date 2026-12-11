@@ -12,7 +12,8 @@
 //!
 //! A tab dragged to another window moves its two views there (`reparent`). A closed tab is hidden
 //! at once and destroyed after a grace ([`release`], then [`close`]). The helpers run sandboxed.
-//! The engine keeps no profile yet: its cache is in memory, so a relaunch starts signed out.
+//! The engine keeps the person's profile across restarts (`super::profile`): logins, cookies and
+//! the cache.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -240,19 +241,24 @@ fn start(app: &AppHandle) -> Result<(), String> {
     }
     let contents = contents_dir().ok_or(ENGINE_MISSING)?;
 
-    let cache = app
+    // The engine's log stays in the app's cache folder; the profile is the person's own.
+    let logs = app
         .path()
         .app_cache_dir()
         .map_err(|e| e.to_string())?
         .join("browser-engine");
-    std::fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&logs).map_err(|e| e.to_string())?;
+    let root = super::profile::root_for(app)?;
+    let profile = super::profile::prepare(&root)?;
     let settings = Settings {
         // The helpers enter CEF's sandbox first thing (`codesense-browser-helper`).
         no_sandbox: 0,
         external_message_pump: 1,
-        // No `cache_path`: the profile is in memory, so a relaunch starts signed out.
-        root_cache_path: CefString::from(cache.to_string_lossy().as_ref()),
-        log_file: CefString::from(cache.join("engine.log").to_string_lossy().as_ref()),
+        // The profile is kept: logins, cookies and the cache survive a relaunch.
+        root_cache_path: CefString::from(root.to_string_lossy().as_ref()),
+        cache_path: CefString::from(profile.to_string_lossy().as_ref()),
+        persist_session_cookies: 1,
+        log_file: CefString::from(logs.join("engine.log").to_string_lossy().as_ref()),
         browser_subprocess_path: CefString::from(helper_exe(&contents).to_string_lossy().as_ref()),
         ..Default::default()
     };
@@ -266,6 +272,16 @@ fn start(app: &AppHandle) -> Result<(), String> {
     watch_person_input();
     log::info!(target: "browser", "the browser engine started");
     Ok(())
+}
+
+/// Deletes every cookie in the profile, when the engine runs (main thread).
+pub fn clear_cookies() {
+    if !STARTED.load(Ordering::SeqCst) {
+        return;
+    }
+    if let Some(manager) = cookie_manager_get_global_manager(None) {
+        manager.delete_cookies(None, None, None);
+    }
 }
 
 /// The engine's work runs on the main thread, from our event loop, until the app quits.

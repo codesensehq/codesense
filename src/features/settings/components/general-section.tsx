@@ -100,6 +100,8 @@ import { downloadUrl, isBetaChannel, readBuildChannel } from "@/features/license
 import { UpdatesSection } from "@/features/license/UpdatesSection";
 import { SectionHeader } from "./section-header";
 import { SettingRow } from "./setting-row";
+import { Button } from "@/components/ui/button";
+import { ClearBrowsingDataDialog } from "@/features/browser/components/clear-browsing-data-dialog";
 import { TerminalServerSection } from "./terminal-server-section";
 import { localMachineNoun, quitOnCloseFooter, trayPlaceName } from "@/shared/lib/local-machine";
 
@@ -329,6 +331,11 @@ const GENERAL_ROW_SPECS = {
       "keep running",
     ],
   },
+  browserData: {
+    key: "browserData",
+    label: "Browser data",
+    keywords: ["browser", "cookies", "cache", "clear", "history", "sign out", "privacy", "data"],
+  },
   summaryHeadings: {
     key: "summaryHeadings",
     label: "Summary section headings",
@@ -554,6 +561,7 @@ export function GeneralSection({ query }: { query: string }) {
           )}
           {visibleSet.has("summaryHeadings") && <SummaryHeadingsRow />}
           {visibleSet.has("focusWorkspaceDoc") && <FocusWorkspaceDocRow />}
+          {visibleSet.has("browserData") && <BrowserDataRow />}
           {visibleSet.has("about") && <AboutRow />}
           {visibleSet.has("about") && <UpdatesSection />}
         </>
@@ -797,6 +805,29 @@ function SummaryHeadingsRow() {
           matches; falls back to the document title.
         </p>
       </div>
+    </SettingRow>
+  );
+}
+
+/** The Browser's profile on this Mac: Clear browsing data (All time). */
+function BrowserDataRow() {
+  const [open, setOpen] = useState(false);
+  return (
+    <SettingRow label={GENERAL_ROW_SPECS.browserData.label}>
+      <div className="space-y-1.5">
+        <Button
+          size="xs"
+          variant="outline"
+          data-testid="settings-clear-browsing-data"
+          onClick={() => setOpen(true)}
+        >
+          Clear browsing data…
+        </Button>
+        <p className="text-[11px] leading-snug text-muted-foreground">
+          Cookies, cached files and history from the Browser tab. Bookmarks are kept.
+        </p>
+      </div>
+      <ClearBrowsingDataDialog open={open} onOpenChange={setOpen} />
     </SettingRow>
   );
 }
