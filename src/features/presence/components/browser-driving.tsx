@@ -49,9 +49,14 @@ export function BrowserDriving({ tile }: { tile: string }) {
   );
   useEffect(() => {
     if (!acting) return;
-    setNow(Date.now());
-    const every = window.setInterval(() => setNow(Date.now()), TICK_MS);
-    return () => window.clearInterval(every);
+    const tick = () => setNow(Date.now());
+    // At once on a new step, then while the agent acts: a driver stops between events.
+    const first = window.setTimeout(tick, 0);
+    const every = window.setInterval(tick, TICK_MS);
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(every);
+    };
   }, [acting, bySession]);
   const driver = driverOf(bySession, tile, now);
   if (!driver) return null;
