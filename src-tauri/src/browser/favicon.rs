@@ -8,7 +8,9 @@
 //! since the icons name the sites visited, and every window forgets the ones it holds.
 //!
 //! Calls are written by path where the X1 census guard counts ambiguous method calls.
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use base64::Engine as _;
@@ -21,6 +23,34 @@ const MAX_BYTES: usize = 256 * 1024;
 const TOTAL_CAP: u64 = 20 * 1024 * 1024;
 const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The hosts whose icon is being read or fetched: one at a time per host, however many tabs show
+/// it or however often a page names its icons.
+static FETCHING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// One client for every icon fetch: one connection pool, one timeout.
+fn client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    OnceLock::get_or_init(&CLIENT, || {
+        Result::unwrap_or_default(reqwest::Client::builder().timeout(FETCH_TIMEOUT).build())
+    })
+}
+
+/// Takes `host` for one fetch, or `None` when one is already under way; dropped, it lets go.
+struct Fetching(String);
+
+impl Fetching {
+    fn take(host: &str) -> Option<Self> {
+        let mut fetching = Result::unwrap(Mutex::lock(&FETCHING));
+        bool::then(BTreeSet::insert(&mut *fetching, String::from(host)), || Self(String::from(host)))
+    }
+}
+
+impl Drop for Fetching {
+    fn drop(&mut self) {
+        BTreeSet::remove(&mut *Result::unwrap(Mutex::lock(&FETCHING)), &self.0);
+    }
+}
 
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -146,11 +176,7 @@ fn mime_of(content_type: Option<&str>, url: &str) -> Option<String> {
 }
 
 async fn fetch(url: &str) -> Result<(String, Vec<u8>), String> {
-    let client = reqwest::Client::builder()
-        .timeout(FETCH_TIMEOUT)
-        .build()
-        .map_err(|e| e.to_string())?;
-    let response = client.get(url).send().await.map_err(|e| e.to_string())?;
+    let response = client().get(url).send().await.map_err(|e| e.to_string())?;
     if !response.status().is_success() {
         return Err(format!("favicon fetch: {}", response.status()));
     }
@@ -186,8 +212,10 @@ pub(crate) fn page_icons<R: Runtime>(app: &AppHandle<R>, key: &str, icon_urls: V
         }
     }
     let Some(icon) = icon else { return };
+    let Some(fetching) = Fetching::take(&host) else { return };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        let _fetching = fetching;
         let Ok(root) = super::profile::root_for(&app) else {
             return;
         };
@@ -269,6 +297,15 @@ mod tests {
             &vec![0u8; MAX_BYTES + 1]
         )
         .is_err());
+    }
+
+    #[test]
+    fn one_fetch_per_host_at_a_time() {
+        let first = Fetching::take("one.test").expect("free");
+        assert!(Fetching::take("one.test").is_none(), "a second fetch of the same host waits");
+        assert!(Fetching::take("two.test").is_some(), "another host is free");
+        drop(first);
+        assert!(Fetching::take("one.test").is_some(), "free again once the fetch is done");
     }
 
     #[test]
