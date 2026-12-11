@@ -3408,6 +3408,9 @@ export interface FileEntry {
 export const checkPathExists = (path: string) => invoke<boolean>("check_path_exists", { path });
 
 export const readFile = (path: string) => invoke<string>("read_file", { path });
+/** The person opened `path` from outside every context (a drop, Finder, a file picker, Recent):
+ *  the app's own reader may read that one file for this run. Answers its canonical path. */
+export const grantPersonOpen = (path: string) => invoke<string>("grant_person_open", { path });
 
 /** Where an app tile (`app:` key) is: its page, the content folder it is served from, and its tab
  *  name from its app's manifest. */

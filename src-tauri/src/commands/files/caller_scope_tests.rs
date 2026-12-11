@@ -911,3 +911,38 @@ fn the_read_root_bound_names_scratch_by_place_and_keeps_workspace_links_out() {
         app
     ));
 }
+
+#[test]
+fn a_file_the_person_opened_outside_every_context_reads_only_in_the_main_window() {
+    let f = AppFixture::new();
+    let outside = tempfile::tempdir().unwrap();
+    let opened = outside.path().join("downloaded.md");
+    std::fs::write(&opened, "opened-from-finder").unwrap();
+    let neighbour = outside.path().join("neighbour.md");
+    std::fs::write(&neighbour, "not-opened").unwrap();
+    // Before the person opens it, nothing reads it.
+    assert!(editor_read_fs(f.app.handle()).read(&opened).is_err());
+    crate::commands::person_opens::grant(&opened).unwrap();
+    // The main window's reader reads the opened file, and only that one: not its folder or a
+    // neighbour.
+    assert_eq!(
+        editor_read_fs(f.app.handle()).read(&opened).unwrap(),
+        "opened-from-finder"
+    );
+    assert!(editor_read_fs(f.app.handle()).read(&neighbour).is_err());
+    assert!(editor_read_fs(f.app.handle()).list(outside.path()).is_err());
+    // The scoped reader agent and page file tools use never admits it.
+    assert!(editor_read_fs_for(f.app.handle(), f.fixture.scope.clone())
+        .admit(&opened)
+        .is_err());
+    tauri::async_runtime::block_on(async {
+        assert!(read_file_snapshot_for(
+            f.app.handle().clone(),
+            opened.to_string_lossy().into(),
+            None,
+            f.fixture.scope.clone(),
+        )
+        .await
+        .is_err());
+    });
+}
