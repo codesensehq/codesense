@@ -457,6 +457,60 @@ pub fn prepare_browser() {
     browser::prepare();
 }
 
+/// Times `.setup()`, which runs on the main thread before the window can paint: `lap` logs the
+/// steps since the last lap, under the name of the step that ends them, when they were slow, so a
+/// stalled start names where it stalled.
+struct SetupClock {
+    start: std::time::Instant,
+    last: std::time::Instant,
+}
+
+impl SetupClock {
+    const SLOW: std::time::Duration = std::time::Duration::from_millis(200);
+
+    fn start() -> Self {
+        let now = std::time::Instant::now();
+        SetupClock {
+            start: now,
+            last: now,
+        }
+    }
+
+    /// Ends the step `step`; returns its milliseconds when it was slow (and logged).
+    fn lap(&mut self, step: &str) -> Option<u128> {
+        let now = std::time::Instant::now();
+        let took = std::time::Instant::saturating_duration_since(&now, self.last);
+        self.last = now;
+        if took < Self::SLOW {
+            return None;
+        }
+        let ms = std::time::Duration::as_millis(&took);
+        log::warn!(target: "startup", "setup step {step} took {ms} ms");
+        Some(ms)
+    }
+
+    fn total_ms(&self) -> u128 {
+        std::time::Duration::as_millis(&std::time::Instant::elapsed(&self.start))
+    }
+}
+
+#[cfg(test)]
+mod setup_clock_tests {
+    use super::SetupClock;
+
+    #[test]
+    fn only_a_slow_step_is_named() {
+        let mut clock = SetupClock::start();
+        assert_eq!(SetupClock::lap(&mut clock, "quick"), None);
+        std::thread::sleep(SetupClock::SLOW);
+        let slow = SetupClock::lap(&mut clock, "slow");
+        assert!(matches!(slow, Some(ms) if ms >= 200), "{slow:?}");
+        // The next lap times from the slow one, not from the start.
+        assert_eq!(SetupClock::lap(&mut clock, "after"), None);
+        assert!(SetupClock::total_ms(&clock) >= 200);
+    }
+}
+
 pub fn run() {
     // A WebDriver build started outside the test harness (e.g. relaunched by
     // macOS after a crash) must not touch the real profile or default port.
@@ -735,6 +789,8 @@ pub fn run() {
         // The windows' return-check rounds and the quit flush's wait.
         .manage(<windows::lifecycle::Lifecycle as Default>::default())
         .setup(move |app| {
+            // Setup runs on the main thread before the window can paint: the log names a slow step.
+            let mut clock = SetupClock::start();
             app.manage(browser::BrowserRegistry::new(app.handle().clone()));
             // First, so the secret store probe has the whole of setup to finish: it runs on a
             // background thread, because `.setup()` never blocks on the session bus.
@@ -742,17 +798,20 @@ pub fn run() {
             commands::team_resolution_cache::listen(app.handle());
             commands::config_cache::arm();
             live_hub::start(app.handle());
+            SetupClock::lap(&mut clock, "live_hub");
             log::info!(target: "system", "CodeSense v{} starting (log_level={:?}, platform={})",
                 env!("CARGO_PKG_VERSION"), log_level, std::env::consts::OS);
             // The first caps() call, made here so no command or the attribution installer makes it.
             // It waits for the secret store probe for at most `credential_store::PROBE_WAIT`
             // (300 ms); a probe still running then leaves the secret-store row off for the run.
             platform_caps::log_startup();
+            SetupClock::lap(&mut clock, "platform_caps");
             // The release flags, decided once before the update tick (`license::install`) can
             // cache a newer override, so the whole session runs with one value.
             app.manage(flags::TilesFlag::at_boot(app.handle()));
             // macOS's menu bar, with its Window menu (a no-op elsewhere).
             menu::install_startup_menu(app.handle());
+            SetupClock::lap(&mut clock, "menu");
 
             // SW-PB-22f-3: keep published dashboards in step with their folders.
             #[cfg(feature = "dashboard-publish")]
@@ -857,11 +916,13 @@ pub fn run() {
                 }
             }));
             app.manage(local_sessions);
+            SetupClock::lap(&mut clock, "terminal_host");
             commands::pty_backend::reconnect_on_loss(app.handle());
             // Each window other than `main` is its own viewer on every host, named under this
             // install's id; each host forgets the viewers a crash left behind as it connects.
             app.manage(commands::pty_viewer::InstallId::read_local());
             commands::pty_viewer::sweep_on_connect(app.handle());
+            SetupClock::lap(&mut clock, "pty_viewer");
             {
                 let handle = app.handle().clone();
                 let resolved = std::thread::Builder::new()
@@ -969,6 +1030,7 @@ pub fn run() {
             // logged-out flash.
             let profile_home = commands::paths::codesense_home_dir().ok_or("Local profile home unavailable")?;
             app.manage(commands::local_profile::LocalProfileState::load(&profile_home)?);
+            SetupClock::lap(&mut clock, "local_profile");
             commands::local_profile::LocalProfileState::start_import(handle.clone());
             // Saved satellites: with tiles on they are seeded now and built at `main`'s first
             // `window_ready`; with tiles off their items return to `main`, which asks for them
@@ -986,6 +1048,7 @@ pub fn run() {
             // Inbox media: provider media held in memory only, the sha index over every
             // synced team and the one-time purge of provider files from the disk cache.
             media::install(app.handle());
+            SetupClock::lap(&mut clock, "media");
             // Local HTML query/routine capabilities remain independent of service access.
             // Registry observation may immediately schedule auto-connect, so
             // every terminal/session and ambient-profile dependency must already be
@@ -1028,7 +1091,19 @@ pub fn run() {
             }
             app.manage(http::ProxyCapabilityState::new_random());
             app.manage(commands::deps::DependencyManager::resolve());
-            commands::deps::start_dep_watching(app.handle().clone());
+            SetupClock::lap(&mut clock, "deps.resolve");
+            // The watcher's FSEvents stream start can stall for seconds on a busy disk, and nothing
+            // waits on it (it only re-resolves git on a change): it starts off the main thread.
+            {
+                let watch_app = app.handle().clone();
+                let builder = std::thread::Builder::name(
+                    std::thread::Builder::new(),
+                    "dep-watch-start".to_owned(),
+                );
+                std::thread::Builder::spawn(builder, move || {
+                    commands::deps::start_dep_watching(watch_app)
+                })?;
+            }
             // SW-OB-12: if the cheap startup fast-path missed the bundled agent,
             // resolve it (and gh) via a login-shell PATH probe on a background thread so
             // `.setup()` (and first paint) never blocks. Emits `dep-status-changed`
@@ -1065,6 +1140,7 @@ pub fn run() {
             // thread by its own worker; queries read an immutable snapshot.
             app.manage(context_query::ContextIndexService::new());
             context_query::start_for_app(app.handle());
+            SetupClock::lap(&mut clock, "context_query");
 
             // SW-AU-51: cross-org story resolver. Additive to the active-org
             // frontmatter cache above — the active org delegates to it; other
@@ -1110,6 +1186,7 @@ pub fn run() {
                     .set_engine_handle(engine.handle().clone());
                 app.manage(content_engine::sync::EngineRuntimeGuard::new(engine));
             }
+            SetupClock::lap(&mut clock, "engine_runtime");
 
             if let Some(home) = commands::paths::codesense_home_dir() {
                 attribution::facade::start(
@@ -1122,6 +1199,7 @@ pub fn run() {
 
             // Start MCP server on Unix domain socket
             mcp::start_mcp_server(app.handle().clone());
+            SetupClock::lap(&mut clock, "mcp_server");
 
             // Ensure `~/.codesense/bin/codesense-bridge` points at the bundled
             // bridge, so the `.mcp.json` CodeSense writes for an agent names a
@@ -1136,6 +1214,7 @@ pub fn run() {
 
             // Start HTTP API server on localhost
             http::start_http_server(app.handle().clone());
+            SetupClock::lap(&mut clock, "http_server");
 
             // SS-FU-17 AC-5: process-space liveness heartbeat. Crash-honest
             // (staleness-based) machine-readable "is codesense running?"
@@ -1301,8 +1380,9 @@ pub fn run() {
 
             #[cfg(not(cs_channel = "internal"))]
             license::install(app.handle()).map_err(std::io::Error::other)?;
+            SetupClock::lap(&mut clock, "license");
 
-            log::info!(target: "system", "startup complete — all managers initialized");
+            log::info!(target: "system", "startup complete — all managers initialized in {} ms", SetupClock::total_ms(&clock));
             Ok(())
         })
         .append_invoke_initialization_script(app_channel::init_script())
