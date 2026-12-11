@@ -983,6 +983,24 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
     return shown(entry);
   }
 
+  // The page shown again (the main window stays hidden until boot is done, and a minimized or
+  // covered window hides it too) redraws every shown display once. WebKit can drop a canvas it
+  // never put on screen, and no slot changed size or visibility, so an idle display would stay
+  // black until its next output.
+  if (typeof document !== "undefined") {
+    const redrawShown = () => {
+      if (document.visibilityState !== "visible") return;
+      requestAnimationFrame(() => {
+        for (const entry of sessions.values()) {
+          const d = entry.display;
+          if (d && !d.disposed && holdsVisible(entry)) d.term.refresh(0, d.term.rows - 1);
+        }
+      });
+    };
+    document.addEventListener("visibilitychange", redrawShown);
+    window.addEventListener("pageshow", redrawShown);
+  }
+
   /** Write what a parked display held, in order, through the normal pipeline. */
   function writeParked(entry: SessionEntry, d: Display): void {
     const parked = d.parkedOutput.drain();

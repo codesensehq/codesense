@@ -454,6 +454,32 @@ describe("one display per session (I2)", () => {
     expect(heard).toHaveBeenCalledTimes(2);
   });
 
+  it("redraws a shown display when the page becomes visible, and only a shown one", async () => {
+    const m = newManager();
+    await open(m);
+    await open(m, "s2");
+    m.attach("s1", slot(), { focus: false, visible: true });
+    m.attach("s2", slot(), { focus: false, visible: false });
+    const shownRefresh = vi.spyOn(m.terminal("s1")!, "refresh");
+    const hiddenRefresh = vi.spyOn(m.terminal("s2")!, "refresh");
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    try {
+      // Hidden first (the window before boot shows it), then visible.
+      visibility.mockReturnValue("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(50);
+      expect(shownRefresh).not.toHaveBeenCalled();
+      visibility.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(50);
+      const term = m.terminal("s1")!;
+      expect(shownRefresh).toHaveBeenCalledWith(0, term.rows - 1);
+      expect(hiddenRefresh).not.toHaveBeenCalled();
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
   it("holdsVisible: a shown tile holds it on screen; a hidden one or a parked display does not", async () => {
     const m = newManager();
     await open(m);

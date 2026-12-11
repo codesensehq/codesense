@@ -483,9 +483,9 @@ const SITES: Record<string, { count: number; reason: string }> = {
     reason: "diagnostic page-level listeners; no input.",
   },
   "src/shared/terminal/terminal-manager.ts": {
-    count: 3,
+    count: 5,
     reason:
-      "the singleton parking element and window blur/focus bookkeeping over owned displays; no team input.",
+      "the singleton parking element, window blur/focus bookkeeping over owned displays, and the page-shown redraw of displays on screen (a hidden team's are not); no team input.",
   },
   "src/shared/terminal/terminal-render-probe.ts": {
     count: 1,
