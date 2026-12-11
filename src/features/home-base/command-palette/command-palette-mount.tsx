@@ -69,6 +69,7 @@ import { useForemanMailWaiting } from "@/features/foreman/use-foreman-mail";
 import { useRoutinesStore } from "@/features/routines/stores/routines-store";
 import { useTeamMachines } from "@/features/machines/stores/machines-store";
 import { openFileInTiles, tileKeysOn } from "@/features/viewer/lib/tile-key-actions";
+import { openPersonFile } from "@/features/viewer/lib/open-person-file";
 import { isMainWindow } from "@/shared/lib/current-window";
 import { NEXT_WINDOW_ACTION } from "@/shared/windows/next-window-action";
 import { homeTarget, openInNewWindow, openRows } from "@/shared/windows/open-in-new-window";
@@ -424,6 +425,11 @@ export function CommandPaletteMount() {
         // that renders when the team's view mounts (revealOpenedFile no-ops
         // safely on an unresolved repoPath). With tiles on, it opens in the team's tiles.
         const teamKey = buildTeamKey(activeOrg.slug, teamName);
+        // A recent file from outside every context reads again only on the person's click.
+        if (!filePath.startsWith(`${activeOrg.org_root}/`)) {
+          void openPersonFile(filePath);
+          return;
+        }
         if (openFileInTiles(teamKey, filePath)) return;
         useViewerStore.getState().openFile(teamKey, "", filePath);
       },

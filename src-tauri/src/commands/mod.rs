@@ -48,6 +48,7 @@ pub mod file_index;
 pub mod file_ops;
 pub mod file_surface;
 pub mod files;
+pub mod person_opens;
 pub mod forge;
 pub mod frontmatter_editor;
 pub mod frontmatter_fields;
