@@ -12,6 +12,7 @@
  */
 import { useEffect, useMemo } from "react";
 
+import { MARK_FACE_TEXT } from "@/features/viewer/components/agent-identity";
 import type { AgentFace } from "@/features/viewer/lib/agent-list-view";
 import { browserCursorArrived, browserPointer, type BrowserPointerView } from "@/tauri/commands";
 
@@ -58,7 +59,7 @@ export async function faceImage(face: AgentFace, color: string): Promise<string 
   } else {
     ctx.fillStyle = resolvedColor(face.color ?? color);
     ctx.fillRect(0, 0, size, size);
-    ctx.fillStyle = "#fff";
+    ctx.fillStyle = MARK_FACE_TEXT;
     ctx.font = `600 ${Math.round(size * 0.42)}px system-ui, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";

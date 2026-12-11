@@ -70,6 +70,9 @@ export function pieceColor(teamHue: number | null): string {
  *  that tags faces (list rows 26px, tile tabs 20px, pill crews 15–17px) is at least this. */
 export const MIN_TAGGED_FACE_PX = 15;
 
+/** A mark face's letter, on the agent's colour: the same on screen and drawn on a canvas. */
+export const MARK_FACE_TEXT = "#fff";
+
 /** The number on a face's top-left corner that tells apart agents wearing the same face. */
 function FaceTag({ tag, size }: { tag: number; size: number }): React.JSX.Element {
   const font = Math.max(8, Math.round(size * 0.36));
@@ -109,7 +112,7 @@ export function AgentFaceView({
         style={{
           ...box,
           fontSize: Math.round(size * 0.42),
-          ...(face.color ? { backgroundColor: face.color, color: "#fff" } : {}),
+          ...(face.color ? { backgroundColor: face.color, color: MARK_FACE_TEXT } : {}),
         }}
       >
         {face.text}
