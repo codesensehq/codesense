@@ -15,6 +15,7 @@
  * the person clicked; Esc collapses it.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { ChevronUp } from "lucide-react";
 
 import { AgentFaceView } from "@/features/viewer/components/agent-identity";
 import { useAgentChat } from "@/features/inbox/hooks/use-agent-chat";
@@ -423,7 +424,7 @@ export function CursorChatView({
               onClose();
             }}
           >
-            ⌃
+            <ChevronUp size={12} aria-hidden />
           </button>
         )}
         {open && !minimized && (
@@ -476,7 +477,7 @@ export function CursorChatView({
                 onClose();
               }}
             >
-              ⌃
+              <ChevronUp size={12} aria-hidden />
             </button>
           </>
         )}

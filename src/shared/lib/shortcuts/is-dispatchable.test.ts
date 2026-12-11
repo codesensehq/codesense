@@ -115,6 +115,7 @@ const TEAM_ALLOWED_ON_SETTINGS = [
   "viewer.toggle-right-pane",
   "viewer.toggle-right-full-screen",
   "viewer.toggle-pane-full-screen",
+  "viewer.show-agents-dock",
   "viewer.toggle-console",
   "viewer.cycle-foreground-layout",
   "weft.jump-to-next-needs-you",
