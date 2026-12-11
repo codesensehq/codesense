@@ -15,5 +15,9 @@ quick-xml = "0.42"
 sha2 = "0.10"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
+[features]
+# `testutil`: builds an Office package in memory, for the tests of crates that use this one.
+testutil = []
+
 [dev-dependencies]
 tempfile = "3"

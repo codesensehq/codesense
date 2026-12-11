@@ -995,6 +995,7 @@ dependencies = [
  "chrono-tz",
  "codesense-fs-core",
  "codesense-host-proto",
+ "codesense-office",
  "codesense-platform",
  "codesense-pty-core",
  "codesense-session-server",

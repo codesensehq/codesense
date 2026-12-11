@@ -296,6 +296,7 @@ export const META = {
   list_context_content: { arc: "K", write: false },
   read_content_file: { arc: "K", write: false },
   create_content_file: { arc: "K", write: true },
+  doc_edit: { arc: "K", write: true },
   move_between_contexts: { arc: "K", write: true },
   move_content_file: { arc: "K", write: true },
   query_context: { arc: "K", write: false },

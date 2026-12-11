@@ -128,6 +128,11 @@ struct TabState {
     driver_until: Option<std::time::Instant>,
     /// Who the loading page is: the driver when the main frame started loading it.
     loading_by: Option<String>,
+    /// How many times the tab started loading a page: an act compares it before and after to learn,
+    /// without polling, whether it started one.
+    navigations: u64,
+    /// Woken on every change to the tab: a page starting, loading flipping, a new title.
+    changed: Arc<tokio::sync::Notify>,
 }
 
 #[derive(Default)]
@@ -212,6 +217,24 @@ impl BrowserRegistry {
         open_in(&self.app, window, key, String::new())
             .await
             .map_err(|why| if why == ENGINE_MISSING { BrowserError::NotLoaded } else { BrowserError::Cdp(why) })
+    }
+
+    /// How many pages tab `key`'s main frame has started loading, or `None` for a key no Browser
+    /// tab has. Read it before an act, then `wait_navigation` from it.
+    pub(crate) fn navigations(&self, key: &str) -> Option<u64> {
+        shared().tabs.lock().unwrap().get(key).map(|tab| tab.navigations)
+    }
+
+    /// Whether tab `key` starts a page after `since` (its `navigations` before an act) within
+    /// `within`: true as soon as one starts, false when none does in time.
+    pub(crate) async fn wait_navigation(&self, key: &str, since: u64, within: Duration) -> bool {
+        wait_for(key, within, |tab| tab.navigations > since).await
+    }
+
+    /// Whether tab `key`'s page has finished loading within `within`: true as soon as it isn't
+    /// loading, false when it still is at the end.
+    pub(crate) async fn wait_loaded(&self, key: &str, within: Duration) -> bool {
+        wait_for(key, within, |tab| !tab.state.loading).await
     }
 
     /// Whether tab `key`'s page is loading, or `None` for a key no Browser tab has.
@@ -302,9 +325,33 @@ fn update_state(app: &AppHandle, key: &str, change: impl FnOnce(&mut BrowserStat
         let mut tabs = shared().tabs.lock().unwrap();
         let Some(tab) = tabs.get_mut(key) else { return };
         change(&mut tab.state);
+        tab.changed.notify_waiters();
         tab.state.clone()
     };
     let _ = app.emit(STATE_EVENT, state);
+}
+
+/// Waits, woken by the tab's changes rather than polling, until `done` holds for tab `key`, or
+/// `within` passes. False when it never held, or the tab is gone.
+async fn wait_for(key: &str, within: Duration, done: impl Fn(&TabState) -> bool) -> bool {
+    let deadline = tokio::time::Instant::now() + within;
+    loop {
+        let Some(changed) = shared().tabs.lock().unwrap().get(key).map(|t| t.changed.clone()) else {
+            return false;
+        };
+        // Registered before the check, so a change between the check and the wait still wakes it.
+        let notified = changed.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        match shared().tabs.lock().unwrap().get(key) {
+            None => return false,
+            Some(tab) if done(tab) => return true,
+            Some(_) => {}
+        }
+        if tokio::time::timeout_at(deadline, notified).await.is_err() {
+            return shared().tabs.lock().unwrap().get(key).is_some_and(&done);
+        }
+    }
 }
 
 #[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
@@ -330,6 +377,18 @@ fn driver_of(key: &str) -> Option<String> {
 fn load_started(key: &str) {
     let by = driver_of(key);
     set_tab(key, |tab| tab.loading_by = by);
+}
+
+/// The tab started loading a page (its loading flipped on, before any network): an act waiting
+/// to learn whether it started one is woken now.
+#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+fn navigation_started(key: &str) {
+    set_tab(key, |tab| {
+        if !tab.state.loading {
+            tab.navigations += 1;
+            tab.changed.notify_waiters();
+        }
+    });
 }
 
 /// Who the page that just loaded is: the agent driving when it started loading, else the person.
@@ -547,9 +606,8 @@ pub async fn browser_clear_data(
     }
     let root = profile::root_for(&app)?;
     profile::owe(&root, kinds)?;
-    if cache {
-        favicon::clear(&root);
-    }
+    // The kept icons name the sites visited: either choice clears them, in every window too.
+    favicon::clear(&app, &root);
     if !status().available {
         return Ok(());
     }
@@ -636,6 +694,35 @@ mod tests {
         forget("browser:t1");
         person_input("browser:t1");
         assert_eq!(hits.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn waits_wake_on_a_page_starting_and_on_loading_ending() {
+        let key = "browser:w1";
+        shared().tabs.lock().unwrap().insert(key.into(), TabState::default());
+        let since = shared().tabs.lock().unwrap()[key].navigations;
+        // Nothing starts: the wait ends at its limit, false.
+        assert!(!wait_for(key, Duration::from_millis(30), |t| t.navigations > since).await);
+        // A page starts a moment later: the wait wakes for it, well before its limit.
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            navigation_started(key);
+        });
+        let started = std::time::Instant::now();
+        assert!(wait_for(key, Duration::from_secs(5), |t| t.navigations > since).await);
+        assert!(started.elapsed() < Duration::from_secs(1));
+        // Loading flips off: the load wait wakes too.
+        set_tab(key, |t| t.state.loading = true);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            set_tab(key, |t| {
+                t.state.loading = false;
+                t.changed.notify_waiters();
+            });
+        });
+        assert!(wait_for(key, Duration::from_secs(5), |t| !t.state.loading).await);
+        forget(key);
+        assert!(!wait_for(key, Duration::from_millis(10), |_| true).await, "a gone tab");
     }
 
     #[test]

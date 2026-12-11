@@ -49,4 +49,22 @@ describe("favicons", () => {
     await waitFor(() => expect(tauri.invoke).toHaveBeenCalled());
     expect(unknown.result.current).toBeNull();
   });
+
+  it("forgets every icon when browsing data is cleared, and asks again", async () => {
+    tauri.invoke.mockResolvedValue("data:image/png;base64,AAA");
+    const { result, rerender } = renderHook(({ host }) => useFavicon(host), {
+      initialProps: { host: "cleared.test" },
+    });
+    await waitFor(() => expect(result.current).toBe("data:image/png;base64,AAA"));
+    act(() => tauri.handler?.({ payload: { cleared: true } }));
+    expect(result.current).toBeNull();
+    expect(useFavicons.getState().icons).toEqual({});
+    // Shown again, the host is asked for again rather than trusted from before the clear.
+    tauri.invoke.mockClear();
+    rerender({ host: "other.test" });
+    rerender({ host: "cleared.test" });
+    await waitFor(() =>
+      expect(tauri.invoke).toHaveBeenCalledWith("browser_favicon", { host: "cleared.test" }),
+    );
+  });
 });

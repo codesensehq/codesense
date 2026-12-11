@@ -3200,6 +3200,75 @@
       "name": "dismiss_agent_mark"
     },
     {
+      "description": "Edit a Word document (.docx) in place. Read it first with read_content_file: its `document` lists each paragraph's `id`, text, heading level and style, and gives `sha256`. Each edit is {replace: id, text} (the paragraph keeps its style and first run's formatting) or {insertAfter: id, text, style?}. Only those paragraphs change; the rest of the document, its styles, images and comments stay byte-identical. All edits apply together or none do; pass expectedSha256 so an edit is refused if the document changed since you read it. The open document reloads and shows you as its writer; the person can restore the earlier version from Version history. Returns {path, sha256}.\nDocs: arc-k-sync/file-tools.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "edits": {
+            "description": "The edits, applied together: one unknown paragraph id refuses them all.",
+            "items": {
+              "additionalProperties": false,
+              "description": "One edit of a `doc_edit` call.",
+              "properties": {
+                "insertAfter": {
+                  "default": null,
+                  "description": "Or the id of the paragraph to add a new one after.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "replace": {
+                  "default": null,
+                  "description": "The id of the paragraph whose text this replaces (from `read_content_file`'s\n`document.paragraphs`). It keeps its style and its first run's formatting.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "style": {
+                  "default": null,
+                  "description": "For an insert: a paragraph style id (e.g. `Heading2`). Without one, a paragraph after\na heading is body text, and after anything else it takes that paragraph's style.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "text": {
+                  "description": "The paragraph's text; `\\t` is a tab, `\\n` a line break.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "expectedSha256": {
+            "default": null,
+            "description": "The `document.sha256` your `read_content_file` returned: the edit is refused when the\ndocument changed since (read it again). Without it, the version this call reads.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "description": "Absolute path of a Word document (`.docx`) in your team's content.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "edits"
+        ],
+        "type": "object"
+      },
+      "name": "doc_edit"
+    },
+    {
       "description": "End a session no app holds (listed in `unowned` by terminal_server_status): a leftover of a CodeSense instance that crashed or was force-quit, and whatever it runs. Required: `session` and `confirmEndSession: true`. The terminal server checks as it ends it that no app holds it: refused, and nothing ends, when one does (again) or it is gone.\nDocs: arc-d-terminals-and-machines/terminal-servers.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -7149,7 +7218,7 @@
       "name": "react"
     },
     {
-      "description": "Read content file by path. Reads use the calling session's team: ancestor files must be shared with that child, even for an absolute parent path. Private content retains its existing scope. Returns {text?, bytesUrl?, size, truncated, sha256}. maxBytes is capped at 1.5 MB; bytesUrl streams large or binary files through /viewer. This is the MCP twin of files.read.\nDocs: arc-k-sync/file-tools.html",
+      "description": "Read content file by path. Reads use the calling session's team: ancestor files must be shared with that child, even for an absolute parent path. Private content retains its existing scope. Returns {text?, bytesUrl?, document?, size, truncated, sha256}. maxBytes is capped at 1.5 MB; bytesUrl streams large or binary files through /viewer. A Word document (.docx) also returns `document`: {format, sha256, outline [{id, level, title}], paragraphs [{id, text, heading?, style?, inTable?}], text (headings marked with #), truncated}; edit it with doc_edit. This is the MCP twin of files.read.\nDocs: arc-k-sync/file-tools.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {

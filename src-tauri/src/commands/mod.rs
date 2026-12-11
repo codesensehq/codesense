@@ -47,6 +47,7 @@ pub mod export_pdf;
 pub mod file_index;
 pub mod file_ops;
 pub mod file_surface;
+pub mod office_files;
 pub mod files;
 pub mod person_opens;
 pub mod forge;

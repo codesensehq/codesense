@@ -3865,6 +3865,80 @@ impl CodesenseHandler {
     }
 
     #[tool(
+        description = "Read a range of a spreadsheet: an Excel workbook (`.xlsx`) or a `.csv` / `.tsv` table in a team's content. Pass `path` (the file's absolute path) and `range` (`A1:D20`, `Sheet2!B2:C9`, `'My sheet'!A1:F50`, or one cell like `C5`; without a sheet name, the first sheet), at most 10,000 cells. A formula cell gives its last computed value, and its formula under `formulas`. Gated by the Interactive tier. Returns `{status:\"ok\", result:{sheet (null for a table), range, rows (the range row by row: numbers, text, true/false, null for empty), formulas:{\"C5\":\"=B5*2\"}}}` or `{status:\"validation\", message}`."
+    )]
+    async fn sheet_read(
+        &self,
+        Parameters(params): Parameters<super::sheet_tools::SheetReadParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("sheet_read").map_err(gate_err)?;
+        let path = match self.sheet_path(&params.path, false).await {
+            Ok(path) => path,
+            Err(message) => return ok_json(super::tile_tools::group_reply(Err(message))),
+        };
+        let range = params.range;
+        let read = commands::await_blocking("mcp.sheet_read", move || {
+            super::sheet_tools::read(&path, &range)
+        })
+        .await;
+        ok_json(super::tile_tools::group_reply(read))
+    }
+
+    #[tool(
+        description = "Write cells of a spreadsheet: an Excel workbook (`.xlsx`) or a `.csv` / `.tsv` table in a team's content, as the person would type them. Pass `path` (the file's absolute path), `cells` (by address: a number, text, true/false, null to clear, or text starting with `=` for a formula, e.g. `{\"B2\": 1200, \"C2\": \"paid\", \"D2\": \"=B2*1.2\"}`; at most 10,000) and, for a workbook, optional `sheet` (by name; the first sheet when omitted). A workbook keeps everything else as it was (styles, other sheets, charts) and recalculates its formulas when next opened. An open tile of the file reloads and shows the cells written, as this agent's change; the person undoes it from the file's version history. Refused when the file changed while it was being written. Gated by the Interactive tier. Returns `{status:\"ok\", result:{sheet, range}}` (the block written) or `{status:\"validation\", message}`."
+    )]
+    async fn sheet_write(
+        &self,
+        Parameters(params): Parameters<super::sheet_tools::SheetWriteParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("sheet_write")
+            .map_err(gate_err)?;
+        let edits = match super::sheet_tools::edits_of(&params.cells) {
+            Ok(edits) => edits,
+            Err(message) => return ok_json(super::tile_tools::group_reply(Err(message))),
+        };
+        let path = match self.sheet_path(&params.path, true).await {
+            Ok(path) => path,
+            Err(message) => return ok_json(super::tile_tools::group_reply(Err(message))),
+        };
+        self.note_file_writer(&params.path).await;
+        let app = self.app_handle.clone();
+        let sheet = params.sheet;
+        let file = path.clone();
+        let written = commands::await_blocking("mcp.sheet_write", move || {
+            super::sheet_tools::write(&file, sheet.as_deref(), &edits, |before, after| {
+                // A table goes through the content writer, refused if it moved on meanwhile.
+                let expected = crate::shared::hash::sha256_hex(before.as_bytes());
+                crate::commands::worktree_editor::check_save_baseline(&file, Some(&expected))?;
+                crate::commands::files::suppressed_content_write(&app, &file, after.as_bytes())
+            })
+        })
+        .await;
+        if let Ok(result) = &written {
+            // The open tile reloads and shows the block written.
+            let request = super::sheet_tools::changed_request(&params.path, result);
+            self.viewer_says("file.changed", request).await;
+        }
+        ok_json(super::tile_tools::group_reply(written))
+    }
+
+    /// A spreadsheet tool's `path`, checked as this agent may read (or, with `write`, write) it:
+    /// in a team's content, inside the agent's scope.
+    async fn sheet_path(&self, path: &str, write: bool) -> Result<std::path::PathBuf, String> {
+        super::sheet_tools::kind_of(path)?;
+        let scope = self.caller_scope().await;
+        let file = std::path::PathBuf::from(path);
+        crate::commands::files::validate_context_path_for(&file, &self.app_handle, &scope)?;
+        if write {
+            crate::commands::files::validate_context_write_path_owned(path, &self.app_handle)?;
+        }
+        if !file.is_file() {
+            return Err(format!("no file at {path}"));
+        }
+        Ok(file)
+    }
+
+    #[tool(
         description = "List the tile groups of the focused window's tiles, or with `workspace` (a name or id from workspace_list) of that workspace's own tiles: `{status:\"ok\", result:{workspace?, groups:[{tileId, name, nameIsDefault, coveredBy?, rect?, tabs:[{key, title, active?}]}]}}`, open groups in tree order, then covered ones. A covered group is hidden under another group's span, its tabs kept: `coveredBy` names the group covering it, and it has no `rect` until the person uncovers it. `rect` is an open group's place as `{x, y, w, h}` in percent of the tiles' area (0,0 the top left): groups with the same `x` and `w` share a column. `name` is what the person sees on the group (a memorable default until renamed); `tabs` are its tabs in order (`key` names a tab for tile_move and tile_close, `title` is what the tab bar shows, `active` marks the shown one). Not gated. Needs the tiles flag."
     )]
     async fn tile_list(
@@ -7699,7 +7773,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Read content file by path. Reads use the calling session's team: ancestor files must be shared with that child, even for an absolute parent path. Private content retains its existing scope. Returns {text?, bytesUrl?, size, truncated, sha256}. maxBytes is capped at 1.5 MB; bytesUrl streams large or binary files through /viewer. This is the MCP twin of files.read."
+        description = "Read content file by path. Reads use the calling session's team: ancestor files must be shared with that child, even for an absolute parent path. Private content retains its existing scope. Returns {text?, bytesUrl?, document?, size, truncated, sha256}. maxBytes is capped at 1.5 MB; bytesUrl streams large or binary files through /viewer. A Word document (.docx) also returns `document`: {format, sha256, outline [{id, level, title}], paragraphs [{id, text, heading?, style?, inTable?}], text (headings marked with #), truncated}; edit it with doc_edit. This is the MCP twin of files.read."
     )]
     async fn read_content_file(
         &self,
@@ -7717,6 +7791,44 @@ impl CodesenseHandler {
             .await
             .map_err(|e| ErrorData::internal_error(e, None))?,
         )
+    }
+
+    #[tool(
+        description = "Edit a Word document (.docx) in place. Read it first with read_content_file: its `document` lists each paragraph's `id`, text, heading level and style, and gives `sha256`. Each edit is {replace: id, text} (the paragraph keeps its style and first run's formatting) or {insertAfter: id, text, style?}. Only those paragraphs change; the rest of the document, its styles, images and comments stay byte-identical. All edits apply together or none do; pass expectedSha256 so an edit is refused if the document changed since you read it. The open document reloads and shows you as its writer; the person can restore the earlier version from Version history. Returns {path, sha256}."
+    )]
+    async fn doc_edit(
+        &self,
+        Parameters(params): Parameters<DocEditParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let edits = commands::office_files::edits_from(&params.edits)
+            .map_err(|e| ErrorData::invalid_params(e, None))?;
+        let scope = self.caller_scope().await;
+        let admitted = commands::file_surface::call_for(
+            self.app_handle.clone(),
+            "admit-write",
+            serde_json::json!({ "path": params.path }),
+            None,
+            scope,
+        )
+        .await
+        .map_err(|e| ErrorData::invalid_params(e, None))?;
+        let path = serde_json::Value::as_str(&admitted["path"])
+            .unwrap_or_default()
+            .to_string();
+        let app = self.app_handle.clone();
+        let (target, expected) = (path.clone(), params.expected_sha256);
+        let result = commands::await_blocking("doc_edit", move || {
+            commands::office_files::edit_docx(
+                &app,
+                std::path::Path::new(&target),
+                &edits,
+                expected.as_deref(),
+            )
+        })
+        .await
+        .map_err(|e| ErrorData::invalid_params(e, None))?;
+        self.note_file_writer(&path).await;
+        ok_json(result)
     }
 
     #[tool(
@@ -8213,18 +8325,25 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "List the named workspaces (the bottom-pane workspaces a person or an agent made by name); every one is saved when it is made and stays until it is deleted. Returns `{workspaces: [{id, name, open, cwd?, storyId?, createdBy, lastOpenedAtMs, agents, running}]}`: `id` is `ws:<slug>`; `running` counts the tabs running in it now; `createdBy` is `\"person\"` or `{agentSession}`; `agents` are the agent tabs it relaunches on reopen, `launchedHere` marking ones launched into it. Story workspaces and team folders are not listed; use list_sessions for running agents. Make one with open_workspace {target:\"workspace\", name}."
+        description = "List the named workspaces (the bottom-pane workspaces a person or an agent made by name); every one is saved when it is made and stays until it is deleted. Returns `{workspaces: [{id, name, open, cwd?, storyId?, createdBy, lastOpenedAtMs, agents, running}]}`: `id` is `ws:<slug>`; `running` counts the tabs running in it now; `createdBy` is `\"person\"` or `{agentSession}`; `agents` are the agent tabs it relaunches on reopen, `launchedHere` marking ones launched into it. Story workspaces and team folders are not listed; use list_sessions for running agents. Optional filters, for hundreds of workspaces: `open` (true or false), `parent` (a workspace's id or name: only its direct children; `\"\"` for the top level), `query` (a name match, ignoring case), and pages with `limit`, then `cursor` from the reply's `nextCursor` (absent on the last page). With none, every workspace is listed as before. Make one with open_workspace {target:\"workspace\", name}."
     )]
     async fn workspace_list(
         &self,
-        Parameters(_params): Parameters<super::named_workspace_tools::WorkspaceListParams>,
+        Parameters(params): Parameters<super::named_workspace_tools::WorkspaceListParams>,
     ) -> Result<CallToolResult, ErrorData> {
         crate::commands::interactive_gate::InteractiveGate::admit("workspace_list")
             .map_err(gate_err)?;
-        let rows = super::named_workspace_tools::request(&self.app_handle, "list", serde_json::json!({}))
+        let args = serde_json::to_value(&params)
+            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+        let reply = super::named_workspace_tools::request(&self.app_handle, "list", args)
             .await
             .map_err(|e| ErrorData::invalid_params(e, None))?;
-        ok_json(serde_json::json!({ "workspaces": rows }))
+        // With no filter the window answers every row, as always; a filtered list is a page.
+        ok_json(if serde_json::Value::is_array(&reply) {
+            serde_json::json!({ "workspaces": reply })
+        } else {
+            reply
+        })
     }
 
     #[tool(
@@ -18046,6 +18165,19 @@ pub struct ReadContentFileParams {
     pub max_bytes: Option<usize>,
 }
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DocEditParams {
+    /// Absolute path of a Word document (`.docx`) in your team's content.
+    pub path: String,
+    /// The edits, applied together: one unknown paragraph id refuses them all.
+    pub edits: Vec<commands::office_files::DocEditItem>,
+    /// The `document.sha256` your `read_content_file` returned: the edit is refused when the
+    /// document changed since (read it again). Without it, the version this call reads.
+    #[serde(default)]
+    pub expected_sha256: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateContentFileParams {
     pub path: String,
@@ -20599,6 +20731,9 @@ pub(crate) mod tests {
         "file_duplicate",
         "file_history",
         "file_export",
+        // A spreadsheet's cells, read and written.
+        "sheet_read",
+        "sheet_write",
         // Canvas render read-back. Renders a `.excalidraw` via the
         // live webview's Excalidraw exporter and returns the PNG sidecar path.
         "render_canvas",
@@ -20607,6 +20742,7 @@ pub(crate) mod tests {
         // file/dir and propagate it across the sync boundary to every dest.
         "read_content_file",
         "create_content_file",
+        "doc_edit",
         "delete_content_file",
         "move_content_file",
         // Explicit frontmatter-cache refresh for non-CodeSense writers.

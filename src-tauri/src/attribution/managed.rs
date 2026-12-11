@@ -855,11 +855,13 @@ mod tests {
     }
 
     /// Run `git config --get key` through the wrapper in the environment git-ai's daemon
-    /// has: a managed `HOME` and a stray `GIT_CONFIG_GLOBAL`.
+    /// has: a managed `HOME` and a stray `GIT_CONFIG_GLOBAL`. It runs in `scratch`, outside any
+    /// repository, so a checkout's own config (a local `user.name`) can't answer instead.
     fn through_wrapper(user: &UserGit, scratch: &Path, key: &str) -> String {
         let wrapper = scratch.join("git");
         write_executable(&wrapper, &user.wrapper_script()).unwrap();
         let output = Command::new(&wrapper)
+            .current_dir(scratch)
             .args(["config", "--get", key])
             .env("HOME", scratch.join("managed"))
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -895,6 +897,7 @@ mod tests {
         )
         .unwrap();
         let mut lookup = Command::new(dir.path().join("git"))
+            .current_dir(dir.path())
             .args(["credential", "fill"])
             .env("HOME", dir.path().join("managed"))
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -918,6 +921,7 @@ mod tests {
         assert!(credentials.contains("password=dummy-password\n"));
         // Without the wrapper, the managed environment sees neither of these.
         let bare = Command::new("git")
+            .current_dir(dir.path())
             .args(["config", "--get", "user.name"])
             .env("HOME", dir.path().join("managed"))
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
