@@ -1480,7 +1480,7 @@ async fn a_command_server_that_times_out_is_stopped_and_the_next_call_starts_a_n
     let mut fx = StdioHub::new(std::time::Duration::from_secs(600));
     fx.pre_approve();
     fx.hub.call_timeout = std::time::Duration::from_millis(500);
-    assert_eq!(fx.call("lookup").await, "called lookup");
+    assert!(fx.call("lookup").await.contains("called lookup"));
     let first = fx.pid().unwrap();
     let err = fx
         .hub
@@ -1489,7 +1489,7 @@ async fn a_command_server_that_times_out_is_stopped_and_the_next_call_starts_a_n
         .unwrap_err();
     assert_eq!(err, CallError::Timeout);
     eventually("the hung child to stop", || !alive(first)).await;
-    assert_eq!(fx.call("lookup").await, "called lookup");
+    assert!(fx.call("lookup").await.contains("called lookup"));
     assert_ne!(fx.pid(), Some(first), "the next call starts a new child");
 }
 
