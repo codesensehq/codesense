@@ -104,8 +104,8 @@ pub(crate) async fn rename(
     let to = renamed_path(&from, new_name)?;
     let zone = files::file_zone(&from, app)?;
     refuse_missing_file(&from)?;
-    if matches!(std::fs::exists(to), Ok(true)) {
-        return Err(format!("{} already exists", std::path::Path::display(to)));
+    if to.exists() {
+        return Err(format!("{} already exists", to.display()));
     }
     let moved = FileMove {
         from: from.to_string_lossy().into_owned(),
@@ -127,8 +127,8 @@ pub(crate) async fn rename(
 /// Renames `from` to `to` unless `to` is taken, checked just before the rename on the blocking
 /// pool, never on the async runtime.
 fn rename_no_replace(from: &Path, to: &Path) -> Result<(), String> {
-    if to.exists() {
-        return Err(format!("{} already exists", to.display()));
+    if matches!(std::fs::exists(to), Ok(true)) {
+        return Err(format!("{} already exists", std::path::Path::display(to)));
     }
     std::fs::rename(from, to).map_err(|e| format!("failed to rename: {e}"))
 }
