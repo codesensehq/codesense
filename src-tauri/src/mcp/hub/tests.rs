@@ -1515,6 +1515,22 @@ async fn a_crashed_command_server_never_restarts_as_a_command_the_list_no_longer
 
 #[cfg(unix)]
 #[tokio::test]
+async fn a_server_taken_off_the_list_is_stopped_and_forgotten() {
+    let fx = StdioHub::new(std::time::Duration::from_secs(600));
+    fx.pre_approve();
+    fx.call("lookup").await;
+    let pid = fx.pid().unwrap();
+    fx.hub.note_sign_in("files", SignInState::SignedIn);
+    std::fs::write(fx.file(), "servers: []\n").unwrap();
+    assert!(fx.hub.servers().await.unwrap().is_empty());
+    eventually("the removed server's child to stop", || !alive(pid)).await;
+    assert!(fx.hub.slots.lock().unwrap().is_empty());
+    assert!(fx.hub.health.lock().unwrap().is_empty());
+    assert_eq!(fx.hub.sign_in_state("files"), None);
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn a_crash_shows_its_redacted_stderr_then_restarts_after_the_backoff() {
     let fx = StdioHub::new(stdio::IDLE);
     fx.pre_approve();

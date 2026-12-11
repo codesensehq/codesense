@@ -241,13 +241,42 @@ impl Hub {
             .ok()
             .and_then(|m| Some((m.modified().ok()?, m.len())));
         let mut loaded = self.loaded.lock().unwrap_or_else(|e| e.into_inner());
-        if loaded.as_ref().map(|l| l.stamp) != Some(stamp) {
+        let reloaded = loaded.as_ref().map(|l| l.stamp) != Some(stamp);
+        if reloaded {
             *loaded = Some(Loaded {
                 stamp,
                 entries: read_entries(&self.file),
             });
         }
-        loaded.as_ref().map(|l| l.entries.clone()).unwrap()
+        let entries = loaded.as_ref().map(|l| l.entries.clone()).unwrap();
+        drop(loaded);
+        if let (true, Ok(listed)) = (reloaded, &entries) {
+            self.forget_unlisted(listed);
+        }
+        entries
+    }
+
+    /// Drops what the hub keeps for a server the list no longer has: its connection (which stops
+    /// a command server's child), its health, its refresh lock and its sign-in state. So a removed
+    /// server holds nothing open, and these maps never outgrow the list.
+    fn forget_unlisted(&self, listed: &[Entry]) {
+        let listed: std::collections::HashSet<&str> =
+            Iterator::collect(Iterator::map(listed.iter(), |e| e.id.as_str()));
+        let kept = |id: &String| listed.contains(id.as_str());
+        // A dropped slot nobody else holds drops its connection, stopping its child.
+        self.slots
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|id, _| kept(id));
+        self.health
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|id, _| kept(id));
+        self.refreshes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|id, _| kept(id));
+        self.sign_ins().retain(|id, _| kept(id));
     }
 
     /// Entry `id`, `Ok(None)` when the list has none by that id.
