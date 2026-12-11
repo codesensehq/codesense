@@ -449,6 +449,13 @@ fn start_connection_registry_after_dependencies<R: tauri::Runtime>(
     Ok(())
 }
 
+/// Readies the Browser tab's engine: its application class (before anything creates `NSApp`) and
+/// its framework. `main` calls it before any thread starts: the framework replaces `malloc` as it
+/// loads, and a thread freeing memory meanwhile crashes the app. A no-op without the engine.
+pub fn prepare_browser() {
+    browser::prepare();
+}
+
 pub fn run() {
     // A WebDriver build started outside the test harness (e.g. relaunched by
     // macOS after a crash) must not touch the real profile or default port.
@@ -459,8 +466,6 @@ pub fn run() {
     // any downstream panic — including in plugin init or Tauri's builder —
     // is captured to stderr + the rotated log file.
     install_panic_hook();
-    // Before anything creates `NSApp`: the Browser tab's engine needs its own application class.
-    browser::prepare();
     disable_automatic_window_tabbing();
 
     let log_level = std::env::var("CODESENSE_LOG")

@@ -433,10 +433,10 @@ fn forget(key: &str) {
     shared().person_input.lock().unwrap().remove(key);
 }
 
-/// Installs what the engine needs before the app's event loop exists. A no-op without the engine.
+/// Readies the engine before the app starts any thread (`main`). A no-op without the engine.
 pub fn prepare() {
     #[cfg(all(target_os = "macos", feature = "browser-engine"))]
-    engine::install_app_class();
+    engine::prepare();
 }
 
 /// Shuts the engine down at exit, when it ran.
