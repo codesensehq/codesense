@@ -104,8 +104,8 @@ pub(crate) async fn rename(
     let to = renamed_path(&from, new_name)?;
     let zone = files::file_zone(&from, app)?;
     refuse_missing_file(&from)?;
-    if to.exists() {
-        return Err(format!("{} already exists", to.display()));
+    if matches!(std::fs::exists(to), Ok(true)) {
+        return Err(format!("{} already exists", std::path::Path::display(to)));
     }
     let moved = FileMove {
         from: from.to_string_lossy().into_owned(),
@@ -140,8 +140,9 @@ fn copy_beside(
     write: impl FnOnce(&Path, &[u8]) -> Result<(), String>,
 ) -> Result<PathBuf, String> {
     refuse_missing_file(from)?;
-    let bytes = std::fs::read(from).map_err(|e| format!("cannot read {}: {e}", from.display()))?;
-    let to = copy_target(from, |p| p.exists());
+    let bytes = std::fs::read(from)
+        .map_err(|e| format!("cannot read {}: {e}", std::path::Path::display(from)))?;
+    let to = copy_target(from, |p| matches!(std::fs::exists(p), Ok(true)));
     write(&to, &bytes)?;
     Ok(to)
 }
