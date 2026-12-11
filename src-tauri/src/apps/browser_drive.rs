@@ -8,8 +8,9 @@
 //!   the page's URL and title. Every element is the page's own text: `untrusted`. A password
 //!   field's value is never read.
 //! - **Act:** `click`, `type` (paced per character, as a person types), `press`, `scroll`, `hover`
-//!   and `show` by ref, and `navigate {url}`. Each targeted op reports the target's box first, so
-//!   the agent's pointer glides there before anything happens.
+//!   and `show` by ref, and `navigate {url}`, `back` and `forward`. Each targeted op reports the
+//!   target's box first, so the agent's pointer glides there before anything happens. An act that
+//!   starts a new page (a link, Enter, navigate) waits for it to load before it reads the page.
 //! - **The person comes first:** their click, key or scroll in the page, or Take over, sets the
 //!   tile's yield flag; the op in flight stops at its next step with `yielded`, keeping what it
 //!   typed.
@@ -28,6 +29,8 @@ pub(crate) const MAX_NODES: usize = 400;
 pub(crate) const MAX_TEXT: usize = 100;
 /// The pause between typed characters at the person-watchable pace.
 pub(crate) const TYPE_PACE: Duration = Duration::from_millis(45);
+/// The longest an act waits for the agent's cursor to reach its target (as the web driver does).
+pub(crate) const ARRIVE_CAP: Duration = Duration::from_millis(1_400);
 /// Shown on a password field instead of its value.
 pub(crate) const REDACTED: &str = "[redacted]";
 
@@ -44,6 +47,39 @@ pub(crate) trait Cdp: Send + Sync {
     fn page(&self) -> Option<(String, String)> {
         None
     }
+    /// Whether the page is loading, when the engine knows; `None` waits for nothing.
+    fn loading(&self) -> Option<bool> {
+        None
+    }
+}
+
+/// How long an act waits for a navigation it caused to start, and then to finish.
+const LOAD_START_WAIT: Duration = Duration::from_millis(400);
+const LOAD_WAIT: Duration = Duration::from_secs(10);
+const LOAD_POLL: Duration = Duration::from_millis(25);
+
+/// Waits until a page the act started loading has loaded: a click on a link, Enter in a form,
+/// navigate, back. When no load starts within a moment, the act changed the page in place.
+async fn settle(cdp: &dyn Cdp) {
+    let poll_until = |want: bool, limit: Duration| async move {
+        let end = tokio::time::Instant::now() + limit;
+        while tokio::time::Instant::now() < end {
+            match cdp.loading() {
+                Some(loading) if loading == want => return true,
+                None => return false,
+                _ => tokio::time::sleep(LOAD_POLL).await,
+            }
+        }
+        false
+    };
+    if cdp.loading() == Some(true) || poll_until(true, LOAD_START_WAIT).await {
+        poll_until(false, LOAD_WAIT).await;
+    }
+}
+
+/// The actions only a Browser tab takes, besides the generic ones.
+pub(crate) fn is_browser_action(action: &str) -> bool {
+    matches!(action, "navigate" | "back" | "forward")
 }
 
 /// The engine's per-tile driving state: the refs of each tile's last read, and the flag the
@@ -61,6 +97,8 @@ struct TileState {
     yielded: Arc<AtomicBool>,
     /// The person's input in this tab is wired to `yielded`.
     listening: bool,
+    /// How many times the agent's cursor has reached a target here, and the wake for a waiter.
+    arrivals: Arc<(std::sync::atomic::AtomicU64, tokio::sync::Notify)>,
 }
 
 impl BrowserDrives {
@@ -80,6 +118,39 @@ impl BrowserDrives {
     /// The person took the tile back: the op in flight stops at its next step.
     pub(crate) fn take_over(&self, tile: &str) {
         self.with(tile, |t| t.yielded.store(true, Ordering::SeqCst));
+    }
+
+    /// The agent's cursor reached its target over `tile`.
+    pub(crate) fn arrived(&self, tile: &str) {
+        let arrivals = self.with(tile, |t| t.arrivals.clone());
+        arrivals.0.fetch_add(1, Ordering::SeqCst);
+        arrivals.1.notify_waiters();
+    }
+
+    /// Waits until the cursor reaches the target it was sent to after `since` arrivals, up to `cap`:
+    /// the action lands once the person sees the cursor there, never before. A cursor nobody draws
+    /// never reports, so the cap ends the wait.
+    async fn wait_arrival(&self, tile: &str, since: u64, cap: Duration) {
+        if cap.is_zero() {
+            return;
+        }
+        let arrivals = self.with(tile, |t| t.arrivals.clone());
+        let deadline = tokio::time::Instant::now() + cap;
+        loop {
+            let notified = arrivals.1.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if arrivals.0.load(Ordering::SeqCst) > since {
+                return;
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return;
+            }
+        }
+    }
+
+    fn arrivals_now(&self, tile: &str) -> u64 {
+        self.with(tile, |t| t.arrivals.0.load(Ordering::SeqCst))
     }
 
     fn start_op(&self, tile: &str) -> Arc<AtomicBool> {
@@ -587,19 +658,28 @@ pub(crate) async fn act(
     tile: &str,
     op: &Map<String, Value>,
     pace: Duration,
+    arrive_cap: Duration,
     on_step: OnStep<'_>,
 ) -> Result<Value, String> {
     let action = op.get("action").and_then(Value::as_str).unwrap_or_default();
     let stop = drives.start_op(tile);
     let text = |k: &str| op.get(k).and_then(Value::as_str);
-    if action == "navigate" {
-        let url = navigable(text("url").unwrap_or_default())?;
-        cdp.call("Page.navigate", json!({"url": url})).await?;
-        let mut answer = json!({"status": "ok", "url": url});
-        if let Ok(read) = read(cdp, drives, tile).await {
-            answer["elements"] = read["elements"].clone();
+    if is_browser_action(action) {
+        match action {
+            "navigate" => {
+                let url = navigable(text("url").unwrap_or_default())?;
+                cdp.call("Page.navigate", json!({"url": url})).await?;
+            }
+            way => step_history(cdp, if way == "back" { -1 } else { 1 }).await?,
         }
-        return Ok(answer);
+        settle(cdp).await;
+        let read = read(cdp, drives, tile).await?;
+        return Ok(json!({
+            "status": "ok",
+            "url": read["url"],
+            "title": read["title"],
+            "elements": read["elements"],
+        }));
     }
     let target = match text("ref") {
         Some(r) => match drives.node_of(tile, r) {
@@ -613,7 +693,10 @@ pub(crate) async fn act(
         None => None,
     };
     if let Some(rect) = rect {
+        // The cursor goes to the target first; the act waits for it to arrive.
+        let since = drives.arrivals_now(tile);
         on_step(rect);
+        drives.wait_arrival(tile, since, arrive_cap).await;
     }
     if stop.load(Ordering::SeqCst) {
         return Ok(yielded(None));
@@ -704,6 +787,10 @@ pub(crate) async fn act(
         }
         other => return Err(format!("{other} is not an action a Browser tab takes")),
     }
+    // A link, a button or Enter may have started a new page: read that one, not the old.
+    if matches!(action, "click" | "press" | "type") {
+        settle(cdp).await;
+    }
     let mut answer = json!({"status": "ok"});
     if let Some((r, _)) = &target {
         answer["target"] = json!({"ref": r, "rect": rect.map(|r| r.json())});
@@ -723,6 +810,20 @@ pub(crate) async fn act(
     Ok(answer)
 }
 
+/// Goes `by` entries back (-1) or forward (1) in the tab's history, or says there is none.
+async fn step_history(cdp: &dyn Cdp, by: i64) -> Result<(), String> {
+    let history = cdp.call("Page.getNavigationHistory", json!({})).await?;
+    let at = history["currentIndex"].as_i64().unwrap_or(0) + by;
+    let entry = usize::try_from(at)
+        .ok()
+        .and_then(|i| history["entries"].get(i))
+        .and_then(|e| e["id"].as_i64())
+        .ok_or(if by < 0 { "back: this tab has no earlier page" } else { "forward: this tab has no later page" })?;
+    cdp.call("Page.navigateToHistoryEntry", json!({"entryId": entry}))
+        .await
+        .map(|_| ())
+}
+
 fn find_ref<'a>(elements: &'a Value, r: &str) -> Option<&'a Value> {
     for e in elements.as_array()? {
         if e["ref"] == r {
@@ -735,16 +836,23 @@ fn find_ref<'a>(elements: &'a Value, r: &str) -> Option<&'a Value> {
     None
 }
 
-/// `navigate`'s op: `{kind, action: "navigate", url}`, or why its args don't fit.
-pub(crate) fn navigate_op(args: &Value) -> Result<Map<String, Value>, String> {
-    let args = args.as_object().ok_or("navigate: args must be {url}")?;
-    if let Some(extra) = Iterator::find(&mut args.keys(), |k| *k != "url") {
-        return Err(format!("navigate takes no argument {extra}; it takes url"));
-    }
-    let url = navigable(args.get("url").and_then(Value::as_str).unwrap_or_default())?;
+/// A Browser-only action's op: `navigate` `{url}`, or `back` and `forward` with no args; or why
+/// its args don't fit.
+pub(crate) fn browser_action_op(action: &str, args: &Value) -> Result<Map<String, Value>, String> {
     let mut op = Map::new();
     op.insert("kind".into(), json!("act"));
-    op.insert("action".into(), json!("navigate"));
+    op.insert("action".into(), json!(action));
+    let given = args.as_object().map(|a| a.keys().cloned().collect::<Vec<_>>()).unwrap_or_default();
+    if action != "navigate" {
+        return match given.first() {
+            Some(extra) => Err(format!("{action} takes no arguments, not {extra}")),
+            None => Ok(op),
+        };
+    }
+    if let Some(extra) = given.iter().find(|k| *k != "url") {
+        return Err(format!("navigate takes no argument {extra}; it takes url"));
+    }
+    let url = navigable(args["url"].as_str().unwrap_or_default())?;
     op.insert("url".into(), json!(url));
     Ok(op)
 }
@@ -782,6 +890,13 @@ impl Cdp for RegistryCdp {
         use tauri::Manager;
         let registry = self.app.try_state::<crate::browser::BrowserRegistry>()?;
         registry.page(&self.key).map(|p| (p.url, p.title))
+    }
+
+    fn loading(&self) -> Option<bool> {
+        use tauri::Manager;
+        self.app
+            .try_state::<crate::browser::BrowserRegistry>()?
+            .loading(&self.key)
     }
 }
 

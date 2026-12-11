@@ -3408,6 +3408,12 @@ export interface FileEntry {
 export const checkPathExists = (path: string) => invoke<boolean>("check_path_exists", { path });
 
 export const readFile = (path: string) => invoke<string>("read_file", { path });
+/** The person opened `path` from outside every context (a drop, Finder, a file picker, Recent):
+ *  the app's own reader may read that one file for this run. Answers its canonical path. */
+export const grantPersonOpen = (path: string) => invoke<string>("grant_person_open", { path });
+
+/** Whether `path` is in a context the app reads (a context root or a registered worktree). */
+export const fileInContext = (path: string) => invoke<boolean>("file_in_context", { path });
 
 /** Where an app tile (`app:` key) is: its page, the content folder it is served from, and its tab
  *  name from its app's manifest. */
@@ -4543,6 +4549,29 @@ export const appCall = (verb: string, args: unknown, why?: string, frameId?: str
 /** `app.cancel` for an app tile: ends its held call of `verb`. */
 export const appCancel = (verb: string, frameId?: string) =>
   invoke<unknown>("app_cancel", { verb, ...(frameId !== undefined ? { frameId } : {}) });
+
+/** An agent's cursor as a Browser tab's native overlay draws it: its point (relative to the tab,
+ *  top-left CSS px), the move's length, and its name, colour, face (a PNG data URL) and bubble. */
+export interface BrowserPointerView {
+  session: string;
+  x: number;
+  y: number;
+  ms: number;
+  name: string;
+  color: string;
+  face: string | null;
+  bubble: string | null;
+  pressing: boolean;
+  faded: boolean;
+}
+
+/** Shows `session`'s cursor over a Browser tab's page, or takes it off (`null`). */
+export const browserPointer = (tile: string, session: string, view: BrowserPointerView | null) =>
+  invoke<void>("browser_pointer", { tile, session, view });
+
+/** The agent's cursor reached its target over a Browser tab: the act waiting on it goes ahead. */
+export const browserCursorArrived = (tile: string) =>
+  invoke<void>("browser_cursor_arrived", { tile });
 
 /** The person takes a Browser tab back from the agent driving it: its op in flight stops. */
 export const browserTakeOver = (tile: string) => invoke<void>("browser_take_over", { tile });
@@ -10431,6 +10460,22 @@ export const bridgeOpenTargetUpstream = (
  *  `unavailable:` when the remote lacks it too. */
 export const resolveStoryUpstream = (storyId: string) =>
   invoke<BridgeUpstreamFile>("resolve_story_upstream", { storyId });
+
+/** Exactly which build runs, as the build stamped it: `unknown` for a part it could not read. */
+export interface BuildInfo {
+  version: string;
+  /** The commit built, 9 hex characters. */
+  sha: string;
+  branch: string;
+  /** UTC, `YYYY-MM-DDTHH:MMZ`. */
+  builtAt: string;
+  /** The cargo features built in, e.g. `browser-engine`. */
+  features: string[];
+  /** `debug` or `release`. */
+  profile: string;
+}
+
+export const getBuildInfo = () => invoke<BuildInfo>("get_build_info");
 
 /** A frontmatter value `updateFrontmatter` can write; `null` removes the key. */
 export type FrontmatterValue = string | number | boolean | null | Array<string | number | boolean>;

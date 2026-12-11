@@ -1139,6 +1139,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "codesense-office"
+version = "0.1.0"
+dependencies = [
+ "quick-xml",
+ "sha2",
+ "tempfile",
+ "zip",
+]
+
+[[package]]
 name = "codesense-platform"
 version = "0.1.0"
 dependencies = [
@@ -9228,6 +9238,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e04976da629d3b04204ba8105b396a193af8ad2583b2c79bfb3ab8af580a11e"
 dependencies = [
  "crc32fast",
+ "flate2",
  "indexmap 2.14.0",
  "memchr",
  "nix 0.31.3",

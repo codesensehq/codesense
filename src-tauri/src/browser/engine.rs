@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 //! The browser engine (CEF) inside the app, on the main thread.
 //!
-//! - **Before the event loop** ([`install_app_class`]): the shared `NSApplication` becomes a class
-//!   that speaks CEF's `CrAppProtocol`/`CefAppProtocol`; tao then reuses that instance.
-//! - **On the first Browser tab** ([`open`]): the framework loads from the bundle's
-//!   `Contents/Frameworks`, CEF starts on an external message pump driven from our event loop,
-//!   and a local event monitor watches for the person's own input in a page.
+//! - **At launch** ([`prepare`]): the shared `NSApplication` becomes a class that speaks CEF's
+//!   `CrAppProtocol`/`CefAppProtocol` (tao then reuses that instance), and the framework loads
+//!   from the bundle's `Contents/Frameworks`, before the app starts any thread.
+//! - **On the first Browser tab** ([`open`]): CEF starts on an external message pump driven from
+//!   our event loop, and a local event monitor watches for the person's own input in a page.
 //! - **Each tab** is one Alloy-style browser created as a child view of its window's content view,
 //!   with a click-through overlay view above it on the same rect, and an in-process DevTools
 //!   observer: no debugging port.
@@ -42,11 +42,16 @@ use super::{cdp_answered, forget, person_input, set_tab, update_state, EngineSta
 /// are named after it with " (GPU)" and so on.
 pub const HELPER_NAME: &str = "CodeSense Helper";
 const FRAMEWORK: &str = "Chromium Embedded Framework.framework";
+/// A new page's size until its tab places it: a laptop window's page, so a page an agent drives
+/// before its tab shows lays out as a person would see it.
+const INITIAL_SIZE: (i32, i32) = (1280, 800);
 /// How often the engine's work runs on the main thread.
 const PUMP_EVERY: Duration = Duration::from_millis(10);
 
 /// The shared `NSApplication` is ours: set once, before the event loop.
 static APP_CLASS: AtomicBool = AtomicBool::new(false);
+/// The framework loaded at launch ([`prepare`]).
+static LOADED: AtomicBool = AtomicBool::new(false);
 /// The engine started (and so must shut down).
 static STARTED: AtomicBool = AtomicBool::new(false);
 /// The app is quitting: the pump stops.
@@ -111,13 +116,25 @@ define_class!(
     unsafe impl CefAppProtocol for BrowserApplication {}
 );
 
-/// Makes the shared application a [`BrowserApplication`]. It must run before anything creates
-/// `NSApp`; when something already has, the engine reports itself missing instead.
-pub fn install_app_class() {
+/// Readies the engine at launch, before the app starts any thread: the shared application becomes
+/// a [`BrowserApplication`] (before anything creates `NSApp`), and the framework loads. Loading it
+/// replaces `malloc`; a thread freeing memory while it loads traps inside the framework.
+pub fn prepare() {
     let Some(mtm) = MainThreadMarker::new() else { return };
     let _app: Retained<AnyObject> =
         unsafe { msg_send![BrowserApplication::class(), sharedApplication] };
     APP_CLASS.store(NSApp(mtm).isKindOfClass(BrowserApplication::class()), Ordering::SeqCst);
+    if missing().is_some() {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else { return };
+    let loader = LibraryLoader::new(&exe, false);
+    if loader.load() {
+        // Loaded for the app's life: dropping the loader unloads the framework.
+        std::mem::forget(loader);
+        let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
+        LOADED.store(true, Ordering::SeqCst);
+    }
 }
 
 // ---- The overlay ------------------------------------------------------------------------------
@@ -218,15 +235,10 @@ fn start(app: &AppHandle) -> Result<(), String> {
     if let Some(why) = missing() {
         return Err(why);
     }
-    let contents = contents_dir().ok_or(ENGINE_MISSING)?;
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let loader = LibraryLoader::new(&exe, false);
-    if !loader.load() {
+    if !LOADED.load(Ordering::SeqCst) {
         return Err("The browser engine is in this build but didn't load.".into());
     }
-    // Loaded for the app's life: dropping the loader unloads the framework.
-    std::mem::forget(loader);
-    let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
+    let contents = contents_dir().ok_or(ENGINE_MISSING)?;
 
     let cache = app
         .path()
@@ -354,6 +366,13 @@ wrap_load_handler! {
     impl LoadHandler {
         /// A page the main frame finished loading goes in the person's history (an http(s) page
         /// that isn't this machine's; `record_visit_now` decides). A failed load records nothing.
+        /// The main frame started a page: whoever drives now is whose visit it is.
+        fn on_load_start(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
+            if frame.as_ref().is_some_and(|f| f.is_main() != 0) {
+                super::load_started(&self.key);
+            }
+        }
+
         fn on_load_end(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, http_status_code: c_int) {
             let Some(frame) = frame else { return };
             if frame.is_main() == 0 || !(200..400).contains(&http_status_code) {
@@ -473,12 +492,16 @@ wrap_dev_tools_message_observer! {
 }
 
 /// Writes one visit to the person's history, off the main thread. Its title is the page's as the
-/// engine last named it.
+/// engine last named it, and its `by` the agent driving the tab, if one is.
 fn record_visit(app: &AppHandle, key: &str, url: String) {
     let title = super::page_title(key);
+    // An agent's visit when it drove the tab as the page started loading; the person's otherwise.
+    let by = super::loaded_by(key);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(why) = crate::records::browser::record_visit_now(&app, &url, &title, None).await {
+        if let Err(why) =
+            crate::records::browser::record_visit_now(&app, &url, &title, by.as_deref()).await
+        {
             log::warn!(target: "browser", "a visit wasn't recorded: {why}");
         }
     });
@@ -563,7 +586,7 @@ pub fn open(app: &AppHandle, window: &WebviewWindow, key: &str, url: &str) -> Re
     let window_info = WindowInfo { runtime_style: RuntimeStyle::ALLOY, ..Default::default() }
         .set_as_child(
             (Retained::as_ptr(&content) as *mut NSView).cast(),
-            &Rect { x: 0, y: 0, width: 1, height: 1 },
+            &Rect { x: 0, y: 0, width: INITIAL_SIZE.0, height: INITIAL_SIZE.1 },
         );
     let mut client = TabClient::new(key.to_string());
     let start = if url.is_empty() { "about:blank" } else { url };

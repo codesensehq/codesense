@@ -124,6 +124,15 @@ export function bootHandlers(scenario: MockScenario, search = ""): HandlerRegist
   ];
 
   return {
+    // A fixed build id, so the About line reads the same in every mock run.
+    get_build_info: () => ({
+      version: "0.1.1",
+      sha: "6de0eff5f",
+      branch: "integration/tiles-mw-memes",
+      builtAt: "2026-12-10T22:00Z",
+      features: ["browser-engine"],
+      profile: "debug",
+    }),
     // The mock user is the selected local profile, so every principal-scoped read
     // (persisted state, shortcuts, watchers) resolves to them.
     local_profile_status: () => mockLocalProfileStatus,

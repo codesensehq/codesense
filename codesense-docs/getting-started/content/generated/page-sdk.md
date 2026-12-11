@@ -669,6 +669,17 @@ inbox update re-read (stored, read, archived, reacted to). It names only the fra
 team when the frame is team-scoped. A session refresh passes an empty `changes`, which
 names no inbox rows.
 
+## Surface: onPrefsChanged
+
+```ts
+onPrefsChanged(cb: (prefs: Record<string, unknown>) => void): Unsubscribe;
+```
+
+Another open frame of this page's prefs entry wrote its prefs (the same Inbox message shown
+in two places, say): `cb` gets the prefs as written. Never fires for the page's own
+`setPrefs`. A card that keeps its answer in prefs re-renders from them, so answering it in
+one place shows the answer in both.
+
 ## Surface: onRoutineResult
 
 ```ts

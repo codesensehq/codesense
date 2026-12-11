@@ -4,6 +4,7 @@
  * (a `BookmarkStore`) and its history (read and delete; the engine writes it). Everything goes
  * through `recordsNativeCall`, the person's own call on the collections a native tile keeps.
  */
+import { useOrgStore } from "@/shared/stores/org-store";
 import { recordsNativeCall } from "@/tauri/commands";
 
 import {
@@ -132,5 +133,20 @@ export async function deleteHistory(orgSlug: string, ids: readonly string[]): Pr
     await recordsNativeCall(orgSlug, "delete", { collection: "history", id });
     gone++;
   }
+  return gone;
+}
+
+/** Clears every history entry of the active org (Clear browsing data's History); answers how many
+ *  went. The History view and the suggestions read it again. */
+export async function clearBrowserHistory(): Promise<number> {
+  const org = useOrgStore.getState().activeOrgSlug;
+  if (!org) return 0;
+  const gone = await deleteHistory(
+    org,
+    (await listHistory(org)).map((e) => e.id),
+  );
+  // Read again by whatever shows it (lazily: the library imports this module).
+  const { refreshHistory } = await import("./browser-library");
+  await refreshHistory();
   return gone;
 }

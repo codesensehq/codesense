@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { handlePaneRequest } from "@/features/shell/slots/pane-workspaces";
 import { useEffect } from "react";
 import { listenScoped } from "@/shared/windows/listen-scoped";
 
@@ -127,6 +128,7 @@ export async function handleNamedWorkspaceRequest(
     }
     default:
       if (op.startsWith("tile.")) return handleTileGroupRequest(op, args);
+      if (op.startsWith("pane.")) return handlePaneRequest(op, args);
       if (op.startsWith("file.")) return handleFileRequest(op, args);
       if (op.startsWith("workspace.")) return handleWorkspaceRequest(op, args);
       throw new Error(`Unknown workspace request ${op}`);

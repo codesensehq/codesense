@@ -10,6 +10,7 @@ pub mod agent_state;
 /// startup manifest, native CLI permissions) stored as git-synced revisioned
 /// YAML, plus the frozen startup-manifest types the context lifecycle consumes.
 pub mod agents;
+pub mod build_info;
 mod apps;
 mod attribution;
 mod avatars;
@@ -449,6 +450,13 @@ fn start_connection_registry_after_dependencies<R: tauri::Runtime>(
     Ok(())
 }
 
+/// Readies the Browser tab's engine: its application class (before anything creates `NSApp`) and
+/// its framework. `main` calls it before any thread starts: the framework replaces `malloc` as it
+/// loads, and a thread freeing memory meanwhile crashes the app. A no-op without the engine.
+pub fn prepare_browser() {
+    browser::prepare();
+}
+
 pub fn run() {
     // A WebDriver build started outside the test harness (e.g. relaunched by
     // macOS after a crash) must not touch the real profile or default port.
@@ -459,8 +467,6 @@ pub fn run() {
     // any downstream panic — including in plugin init or Tauri's builder —
     // is captured to stderr + the rotated log file.
     install_panic_hook();
-    // Before anything creates `NSApp`: the Browser tab's engine needs its own application class.
-    browser::prepare();
     disable_automatic_window_tabbing();
 
     let log_level = std::env::var("CODESENSE_LOG")
@@ -1631,6 +1637,8 @@ pub fn run() {
             commands::tools::open_editor,
             commands::files::check_path_exists,
             commands::files::read_file,
+            commands::person_opens::grant_person_open,
+            commands::files::file_in_context,
             commands::files::read_image_file,
             commands::file_surface::file_surface_call,
             live_hub::files::file_surface_prepare_view,
@@ -1780,6 +1788,7 @@ pub fn run() {
             commands::frontmatter_editor::update_frontmatter,
             commands::pane_bridge::bridge_doc_context,
             commands::pane_bridge::bridge_resolve_open_target,
+            build_info::get_build_info,
             commands::pane_bridge::bridge_open_target_upstream,
             commands::guest_session::set_guest_session,
             commands::guest_session::get_guest_session,
@@ -1956,6 +1965,8 @@ pub fn run() {
             commands::app_tile::app_call,
             commands::app_tile::app_cancel,
             commands::browser_drive::browser_take_over,
+            commands::browser_drive::browser_pointer,
+            commands::browser_drive::browser_cursor_arrived,
             commands::app_tile::app_settings,
             commands::app_tile::app_sign_in,
             commands::app_tile::app_sources,

@@ -698,6 +698,11 @@ struct MainWindowReadFs<'a, R: tauri::Runtime, F> {
 }
 impl<R: tauri::Runtime, F: FsGate> FsGate for MainWindowReadFs<'_, R, F> {
     fn admit(&self, path: &Path) -> Result<(), String> {
+        // A file the person opened from outside every context (Finder, a drop, Recent): only this
+        // unscoped reader admits it, never the scoped one agent and page file tools use.
+        if crate::commands::person_opens::is_granted(path) {
+            return Ok(());
+        }
         crate::context_repo::caller_scope::for_main_window_read(self.app, path).require(path)?;
         self.inner.admit(path)?;
         require_resolved_inside_root(path, self.app)
@@ -963,6 +968,14 @@ pub async fn read_file<R: tauri::Runtime>(
         editor_read_fs(&app).read(Path::new(&path))
     })
     .await
+}
+
+/// Whether `path` is in a context the app reads (a context root or a registered worktree): a file
+/// tile of a path that isn't says so, and offers to add it.
+#[tauri::command]
+pub async fn file_in_context<R: tauri::Runtime>(app: tauri::AppHandle<R>, path: String) -> bool {
+    let path = Path::new(&path);
+    path_in_context_roots(path, &app) || path_in_worktree_roots(path)
 }
 
 /// One raster image's bytes for a team edit's rendered diff (the team's copy, or a

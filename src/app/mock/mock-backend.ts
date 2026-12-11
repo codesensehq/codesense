@@ -6,6 +6,7 @@ import { createMockState } from "./mock-state";
 import { verbHandlers } from "./handlers/verbs";
 import { bootHandlers } from "./handlers/boot";
 import { contentFileHandlers } from "./handlers/content-files";
+import { outsideFileHandlers } from "./handlers/outside-files";
 import { worktreeEditorHandlers } from "./handlers/worktree-editor";
 import { teamHandlers } from "./handlers/collections";
 import { gitSyncHandlers } from "./handlers/git-sync";
@@ -128,6 +129,7 @@ export function createMockBackend(
     ...namedWorkspaceHandlers(search),
     ...windowOpenHandlers(search),
   };
+  Object.assign(handlers, outsideFileHandlers(state, { ...handlers }));
   // SW-XS-15: the left nav's agent context world, opt-in (`?context=demo`).
   if (isAgentContextWorld(search))
     Object.assign(handlers, agentContextHandlers(state, events, handlers, search));

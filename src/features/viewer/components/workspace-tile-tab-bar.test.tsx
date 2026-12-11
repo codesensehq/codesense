@@ -49,6 +49,11 @@ vi.mock("@/features/workspaces-nav/lib/workspace-reveal-request", () => ({
   revealWorkspaceInNav: (...args: unknown[]) => revealed.calls.push(args),
 }));
 vi.mock("@/features/viewer/lib/open-party-tab", () => ({ openPartyChat: party.open }));
+const shell = vi.hoisted(() => ({ open: vi.fn(async () => true) }));
+vi.mock("@/features/viewer/lib/tile-new-shell", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/viewer/lib/tile-new-shell")>()),
+  openNewShellInTile: shell.open,
+}));
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
@@ -154,14 +159,16 @@ describe("WorkspaceTileTabBar", () => {
     useAgentListProjectionStore.setState({ sessions: null } as never);
   });
 
-  it("opens a new terminal in the workspace from + New tab's Terminal row", async () => {
+  it("opens a new shell as a tab of this tile from + New tab's Terminal row, not in the strip", async () => {
+    shell.open.mockClear();
     renderBar();
     fireEvent.click(screen.getByRole("button", { name: "New tab" }));
-    expect(tabs()).toHaveLength(3);
     const first = (await screen.findAllByRole("button", { name: /^(Terminal|Agent|Party)/ }))[0];
     expect(first).toHaveAttribute("data-new-tab-row", "Terminal");
     fireEvent.click(await screen.findByRole("button", { name: /^Terminal/ }));
-    await waitFor(() => expect(tabs()).toHaveLength(4));
+    await waitFor(() => expect(shell.open).toHaveBeenCalledWith(TEAM, { cell: W }));
+    // The workspace's terminals are as they were: the shell is the tile's tab.
+    expect(tabs()).toHaveLength(3);
   });
 
   it("offers Party in + New tab, dimmed with its reason while no agent has joined", async () => {

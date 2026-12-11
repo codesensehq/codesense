@@ -156,6 +156,7 @@ pub const INTERACTIVE_VERBS: &[&str] = &[
     "file_history",
     "file_export",
     "pane_open",
+    "pane_close",
     "reorder_workspace",
     // Named workspaces: list, close, and delete (creator-only; asks first if anything runs).
     "workspace_list",

@@ -197,6 +197,29 @@ function invalidPatch(patch: unknown): string | null {
 }
 
 /** Merge `patch` into this dashboard's prefs (`null` removes a key); returns the result. */
+/** Who hears a page's prefs write: every open frame with the same prefs key (two frames of one
+ *  Inbox message, say). Keyed by the prefs key; a listener hears the prefs as written and the
+ *  frame that wrote them. */
+type PrefsListener = (prefs: Prefs, writer: string | null) => void;
+const prefsListeners = new Map<string, Set<PrefsListener>>();
+
+/** Hears each page write to `key`'s prefs; returns its removal. */
+export function onPrefsWritten(key: string, listener: PrefsListener): () => void {
+  const set = prefsListeners.get(key) ?? new Set<PrefsListener>();
+  set.add(listener);
+  prefsListeners.set(key, set);
+  return () => {
+    set.delete(listener);
+    if (set.size === 0) prefsListeners.delete(key);
+  };
+}
+
+/** Tells every frame of `key` that frame `writer` wrote its prefs as `prefs`. */
+export function announcePrefs(key: string | null | undefined, prefs: Prefs, writer: string | null) {
+  if (!key) return;
+  for (const listener of prefsListeners.get(key) ?? []) listener({ ...prefs }, writer);
+}
+
 export function writeDashboardPrefs(
   key: string | null | undefined,
   patch: unknown,

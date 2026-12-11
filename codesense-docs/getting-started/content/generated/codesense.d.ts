@@ -461,6 +461,11 @@ declare namespace CodesenseSdk {
         }>;
       }) => void,
     ): Unsubscribe;
+    /** Another open frame of this page's prefs entry wrote its prefs (the same Inbox message shown
+     * in two places, say): `cb` gets the prefs as written. Never fires for the page's own
+     * `setPrefs`. A card that keeps its answer in prefs re-renders from them, so answering it in
+     * one place shows the answer in both. */
+    onPrefsChanged(cb: (prefs: Record<string, unknown>) => void): Unsubscribe;
     onRoutineResult(cb: () => void): Unsubscribe;
     onRoutinesChanged(cb: () => void): Unsubscribe;
     onMachinesChanged(cb: () => void): Unsubscribe;

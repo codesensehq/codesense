@@ -26,6 +26,9 @@ export interface LayoutSnapshot {
    *  tile's close moves it to the tile beside): undo and redo make it active again. Not part
    *  of what makes two snapshots the same layout. */
   active?: string;
+  /** Which workspace each pane shows (slot area id → workspace key), for a team's foreground:
+   *  opening a workspace in a pane, or closing one, is a step too. */
+  areas?: Readonly<Record<string, string>>;
 }
 
 /** A tile's view: the cell and how it is expanded, the tiles it hides still in the tree. */
@@ -94,15 +97,21 @@ export function sameView(a?: LayoutView | null, b?: LayoutView | null): boolean 
   return (a?.cell ?? null) === (b?.cell ?? null) && (a?.mode ?? null) === (b?.mode ?? null);
 }
 
+/** Whether two snapshots show the same workspace in each pane. */
+export function sameAreas(a: LayoutSnapshot["areas"], b: LayoutSnapshot["areas"]): boolean {
+  return sameNames(a, b);
+}
+
 /** Whether two snapshots are the same layout: same key, tree (sizes within float noise), tabs,
- *  names and view. */
+ *  names, view and panes. */
 function sameLayout(a: LayoutSnapshot, b: LayoutSnapshot): boolean {
   return (
     a.key === b.key &&
     sameTree(a.tree, b.tree) &&
     sameTabs(a.tabs, b.tabs) &&
     sameNames(a.names, b.names) &&
-    sameView(a.view, b.view)
+    sameView(a.view, b.view) &&
+    sameAreas(a.areas, b.areas)
   );
 }
 
@@ -124,7 +133,8 @@ function copySnapshot(s: LayoutSnapshot): LayoutSnapshot {
   const names = s.names && Object.keys(s.names).length > 0 ? { names: { ...s.names } } : {};
   const view = s.view ? { view: { cell: s.view.cell, mode: s.view.mode } } : {};
   const active = s.active !== undefined ? { active: s.active } : {};
-  return { key: s.key, tree: copyTree(s.tree), tabs, ...names, ...view, ...active };
+  const areas = s.areas && Object.keys(s.areas).length > 0 ? { areas: { ...s.areas } } : {};
+  return { key: s.key, tree: copyTree(s.tree), tabs, ...names, ...view, ...active, ...areas };
 }
 
 /**

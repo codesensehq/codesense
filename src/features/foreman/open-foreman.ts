@@ -6,6 +6,7 @@
  * through here, so there is never more than one (a tab opens by its path, and an open one is
  * focused).
  */
+import { restorePaneWorkspaces } from "@/features/shell/slots/pane-workspaces";
 import { toast } from "sonner";
 
 import {
@@ -98,6 +99,8 @@ export async function openStartLanding(readmePath: string, firstLaunch = false):
   if (!foremanPath) return;
   startLandingDone = true;
   const placed = await applyFirstLaunchSlotDefaults(firstLaunch);
+  // What the agent or the person left in the right and bottom panes comes back.
+  if (!placed) await restorePaneWorkspaces();
   if (await landOnForeman()) {
     if (placed) openCodesenseSetup({ landing: true });
     return;
