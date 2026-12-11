@@ -461,8 +461,8 @@ async fn on_main<R: Runtime, T: Send + 'static>(
 
 #[cfg(all(target_os = "macos", feature = "browser-engine"))]
 use engine::{
-    clear_cookies, close, go, navigate, open, place, release, send_cdp, snapshot_ready, status,
-    suspend,
+    clear_cookies, close, go, navigate, open, place, release, send_cdp, snapshot_ready, started,
+    status, suspend,
 };
 
 #[cfg(not(all(target_os = "macos", feature = "browser-engine")))]
@@ -472,7 +472,10 @@ mod no_engine {
     pub fn status() -> EngineStatus {
         EngineStatus { available: false, reason: Some(ENGINE_MISSING.into()) }
     }
-    pub fn open(_: &AppHandle, _: &WebviewWindow, _: &str, _: &str) -> Result<(), String> {
+    pub async fn started(_: &AppHandle) -> Result<(), String> {
+        Err(ENGINE_MISSING.into())
+    }
+    pub fn open(_: &WebviewWindow, _: &str, _: &str) -> Result<(), String> {
         Err(ENGINE_MISSING.into())
     }
     pub fn place(_: &WebviewWindow, _: &str, _: [f64; 4], _: bool) {}
@@ -495,8 +498,8 @@ mod no_engine {
 }
 #[cfg(not(all(target_os = "macos", feature = "browser-engine")))]
 use no_engine::{
-    clear_cookies, close, go, navigate, open, place, release, send_cdp, snapshot_ready, status,
-    suspend,
+    clear_cookies, close, go, navigate, open, place, release, send_cdp, snapshot_ready, started,
+    status, suspend,
 };
 
 /// Whether a Browser tab can open in this build.
@@ -525,8 +528,9 @@ async fn open_in(app: &AppHandle, window: WebviewWindow, key: &str, url: String)
         state: BrowserState { key: key.to_string(), ..Default::default() },
         ..Default::default()
     });
-    let (main_app, owned) = (app.clone(), key.to_string());
-    on_main(app, move || open(&main_app, &window, &owned, &url)).await??;
+    let owned = key.to_string();
+    started(app).await?;
+    on_main(app, move || open(&window, &owned, &url)).await??;
     // Say where the page is now: a tab that shows a page an agent already drove fills its address
     // row from this, not from events sent before it listened.
     update_state(app, key, |_| {});
