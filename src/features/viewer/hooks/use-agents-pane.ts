@@ -903,8 +903,13 @@ export function useAgentsPane({
     pruneAgentIdentity,
   ]);
 
-  // A filter leaves some agents out of view: the count says how many show of all.
-  const countText = plan.filtering ? `${plan.visible}/${plan.total}` : `${plan.total}`;
+  // A filter leaves some agents out of view: the count says how many show of all. No count until
+  // the roster's first full read: "0" would say there are no agents while they still load.
+  const countText = !rosterLoaded
+    ? ""
+    : plan.filtering
+      ? `${plan.visible}/${plan.total}`
+      : `${plan.total}`;
 
   const treeProps: AgentsTreeViewProps = {
     teamKey: homeTeam,
@@ -918,6 +923,7 @@ export function useAgentsPane({
     workspace: arrowFilter,
     workspaceLabel: arrowLabel,
     workspaceWait: arrowWait,
+    loading: !rosterLoaded,
     onWorkspaceChange: setWorkspaceFilter,
     onClearAll: clearPaneFilters,
     arrange,

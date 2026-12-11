@@ -112,19 +112,17 @@ function keyboardScopeOf(teamKey: string): TileScopeId {
   return cell ? scopeHoldingCell(useViewerStore.getState(), teamKey, cell) : teamKey;
 }
 
-/** The scope ⌘I acts in: the tree holding keyboard focus among `teamKey`'s tiles, else the tree
- *  whose tile shows the focus edge (the tile-focus store's, which a press into any tile on screen
- *  sets, even one that takes no keyboard focus), else `teamKey`'s foreground. So the key and the
- *  edge never name two tiles. */
+/** The scope ⌘I acts in: the tree whose tile shows the focus edge (the tile-focus store's, which
+ *  focus and a press into any tile on screen set, even one that takes no keyboard focus), else the
+ *  tree holding keyboard focus among `teamKey`'s tiles, else `teamKey`'s foreground. So the key and
+ *  the edge never name two tiles. */
 function actingScopeOf(teamKey: string): TileScopeId {
-  const keyboard = keyboardScopeOf(teamKey);
-  if (keyboard !== teamKey) return keyboard;
   const { byTeam } = useTileFocus.getState();
   const shown = (cell: string | null) =>
     !!cell && queryShown(`[data-tile-frame="${CSS.escape(cell)}"]`) !== null;
   if (shown(focusOfTeam(byTeam, teamKey).focused)) return teamKey;
   const edged = Object.keys(byTeam).find((id) => shown(focusOfTeam(byTeam, id).focused));
-  return edged ?? teamKey;
+  return edged ?? keyboardScopeOf(teamKey);
 }
 
 /** The workspace a slot area shows whose own tree holds keyboard focus: the one ⌘I flips the

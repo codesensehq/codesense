@@ -146,6 +146,8 @@ export async function restoreFileRevision(path: string, sha: string): Promise<bo
     noteOwnWrite(path);
     await fileRestoreRevision(path, sha);
     noteOwnWrite(path);
+    // A Word, Excel or PDF file is redrawn from its bytes, not watched: tell its tile.
+    bumpFileVersion(path);
     return true;
   } catch (e) {
     toast.error(`Could not restore: ${getErrorMessage(e)}`);

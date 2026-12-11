@@ -546,7 +546,9 @@ export function reopenClosed(
  * A cell in `workspaces` is a workspace and takes no tab, except `join`: the workspace the key
  * joins as a tab after its terminals' tabs when no tile takes it. With `showJoin` false a workspace
  * keeps the tab it shows: the key joins behind it, and one it already holds stays where it is.
- * Null when every tile is full.
+ * With `activate` false no tile changes the tab it shows (an agent's open the person isn't
+ * watching): the key joins behind, and one already held stays as it is. Null when every tile is
+ * full.
  */
 export function placeKey(
   layout: TileLayout,
@@ -554,12 +556,12 @@ export function placeKey(
   focus: { focused: string | null; lastFocused?: string | null },
   workspaces: ReadonlySet<string> = new Set(),
   join: string | null = null,
-  { showJoin = true }: { showJoin?: boolean } = {},
+  { showJoin = true, activate = true }: { showJoin?: boolean; activate?: boolean } = {},
 ): { layout: TileLayout; cell: string } | null {
   const leaves = leafWorkspaceIds(layout.tree);
   const holder = leaves.find((cell) => tabsOf(layout.cells, cell).keys.includes(key));
   if (holder) {
-    if (!showJoin && workspaces.has(holder)) return { layout, cell: holder };
+    if (!activate || (!showJoin && workspaces.has(holder))) return { layout, cell: holder };
     const cells = activateTab(layout.cells, holder, key);
     return { layout: cells === layout.cells ? layout : { ...layout, cells }, cell: holder };
   }
@@ -571,8 +573,8 @@ export function placeKey(
   );
   if (join && leaves.includes(join)) order.push(join);
   for (const into of order) {
-    const activate = into !== join || showJoin;
-    const cells = openTab(layout.cells, into, key, { activate });
+    const shown = activate && (into !== join || showJoin);
+    const cells = openTab(layout.cells, into, key, { activate: shown });
     if (cells !== layout.cells) return { layout: { ...layout, cells }, cell: into };
   }
   return null;

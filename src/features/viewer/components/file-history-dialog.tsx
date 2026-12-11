@@ -105,7 +105,13 @@ export function FileHistoryDialog({ path, onClose }: { path: string; onClose: ()
               data-testid="file-history-preview"
               aria-label="Preview"
             >
-              {shown ? ("error" in shown ? shown.error : shown.text) : "Loading…"}
+              {shown
+                ? "error" in shown
+                  ? /binary/.test(shown.error)
+                    ? "No preview for this version: it isn't a text file. You can still restore it."
+                    : shown.error
+                  : shown.text
+                : "Loading…"}
             </pre>
           </div>
         )}
@@ -114,7 +120,8 @@ export function FileHistoryDialog({ path, onClose }: { path: string; onClose: ()
             Close
           </Button>
           <Button
-            disabled={!shown || "error" in shown}
+            // A version with no preview (a Word or Excel file) restores all the same.
+            disabled={!picked || !shown || ("error" in shown && !/binary/.test(shown.error))}
             onClick={() => {
               if (picked) void restoreFileRevision(path, picked).then((ok) => ok && onClose());
             }}

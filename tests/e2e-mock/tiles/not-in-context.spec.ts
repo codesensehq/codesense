@@ -28,7 +28,7 @@ async function openOutside(page: Page, path: string) {
   }, path);
 }
 
-test("a file outside every context opens under the banner, and Add to context moves it in", async ({
+test("a file outside every context opens under the banner, and Add to context moves it in @p0", async ({
   page,
 }, testInfo) => {
   test.setTimeout(120_000);

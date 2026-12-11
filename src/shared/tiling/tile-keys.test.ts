@@ -410,6 +410,21 @@ describe("place a key", () => {
     expect(placeKey(layout, "c", { focused: "a" })).toMatchObject({ cell: "c", layout });
   });
 
+  it("with activate false changes no tile's shown tab: a new key joins behind, a held one stays", () => {
+    const held = placeKey(layout, "doc:o:t/x.md", { focused: "a" }, undefined, null, {
+      activate: false,
+    });
+    expect(held).toMatchObject({ cell: "b", layout });
+    const added = placeKey(layout, "doc:o:t/new.md", { focused: "b" }, undefined, null, {
+      activate: false,
+    });
+    expect(added?.layout.cells.get("b")).toEqual({
+      // Right behind the shown tab, which stays shown.
+      keys: ["b", "doc:o:t/new.md", "doc:o:t/x.md"],
+      active: "b",
+    });
+  });
+
   it("treats another view of the same file as a different thing", () => {
     const other = "doc:o:t/x.md?session=s1";
     const placed = placeKey(layout, other, { focused: "a" });
