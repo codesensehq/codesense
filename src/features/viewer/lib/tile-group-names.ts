@@ -7,6 +7,10 @@
  * with `#2`, `#3`, … on the seed. Only a rename is stored, by scope and tile
  * id, so a group never renamed keeps no entry and an empty rename goes back to its default. A
  * minimized group keeps its name on its closed entry (`tile-keys.ts`).
+ *
+ * A person may also lock a group (only ever by choice, never by the app): a locked group doesn't
+ * close, move whole or rename until it is unlocked, while its tabs come and go as in any group.
+ * Locks are stored the same way, by scope and tile id.
  */
 import { create } from "zustand";
 
@@ -17,46 +21,78 @@ import { tileKindOf } from "@/shared/tiling/tile-kinds";
 const GROUP_NAME_MAX = 200;
 
 const STORAGE_KEY = "codesense.tile-group-names";
+const LOCKS_KEY = "codesense.tile-group-locks";
 
-type NamesByScope = Readonly<Record<string, Readonly<Record<string, string>>>>;
+type ByScope<T> = Readonly<Record<string, Readonly<Record<string, T>>>>;
+type NamesByScope = ByScope<string>;
+type LocksByScope = ByScope<true>;
 
-function load(): NamesByScope {
+function load<T>(key: string): ByScope<T> {
   try {
-    const raw = globalThis.localStorage?.getItem(STORAGE_KEY);
+    const raw = globalThis.localStorage?.getItem(key);
     const parsed: unknown = raw ? JSON.parse(raw) : {};
-    return parsed && typeof parsed === "object" ? (parsed as NamesByScope) : {};
+    return parsed && typeof parsed === "object" ? (parsed as ByScope<T>) : {};
   } catch {
     return {};
   }
 }
 
-interface TileGroupNamesState {
-  /** Each scope's renamed groups, by tile id. */
-  byScope: NamesByScope;
-  /** Names `cell` of `scopeId` `name`; null puts its default back. */
-  set(scopeId: string, cell: string, name: string | null): void;
-}
-
-function save(byScope: NamesByScope): void {
+function save<T>(key: string, byScope: ByScope<T>): void {
   try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(byScope));
+    globalThis.localStorage?.setItem(key, JSON.stringify(byScope));
   } catch {
-    // Names stay for this run.
+    // They stay for this run.
   }
 }
 
+/** `byScope` with `cell` of `scopeId` set to `value`, or dropped for null. */
+function withEntry<T>(byScope: ByScope<T>, scopeId: string, cell: string, value: T | null) {
+  const own = { ...byScope[scopeId] };
+  if (value === null) delete own[cell];
+  else own[cell] = value;
+  return { ...byScope, [scopeId]: own };
+}
+
+interface TileGroupNamesState {
+  /** Each scope's renamed groups, by tile id. */
+  byScope: NamesByScope;
+  /** Each scope's locked groups, by tile id. */
+  locked: LocksByScope;
+  /** Names `cell` of `scopeId` `name`; null puts its default back. */
+  set(scopeId: string, cell: string, name: string | null): void;
+  /** Locks or unlocks `cell` of `scopeId`. */
+  lock(scopeId: string, cell: string, on: boolean): void;
+}
+
 export const useTileGroupNames = create<TileGroupNamesState>((set) => ({
-  byScope: load(),
+  byScope: load(STORAGE_KEY),
+  locked: load(LOCKS_KEY),
   set: (scopeId, cell, name) =>
     set((s) => {
-      const own = { ...s.byScope[scopeId] };
-      if (name === null) delete own[cell];
-      else own[cell] = name;
-      const byScope = { ...s.byScope, [scopeId]: own };
-      save(byScope);
+      const byScope = withEntry(s.byScope, scopeId, cell, name);
+      save(STORAGE_KEY, byScope);
       return { byScope };
     }),
+  lock: (scopeId, cell, on) =>
+    set((s) => {
+      const locked = withEntry<true>(s.locked, scopeId, cell, on ? true : null);
+      save(LOCKS_KEY, locked);
+      return { locked };
+    }),
 }));
+
+/** Whether a person locked group `cell` of `scopeId`, read again as locks change. */
+export function useGroupLocked(scopeId: string | undefined, cell: string): boolean {
+  return useTileGroupNames((s) => !!scopeId && s.locked[scopeId]?.[cell] === true);
+}
+
+/** Whether a person locked group `cell` of `scopeId`. */
+export function isGroupLocked(scopeId: string, cell: string): boolean {
+  return useTileGroupNames.getState().locked[scopeId]?.[cell] === true;
+}
+
+/** Why `name`'s group refuses a close, a whole move or a rename while it is locked. */
+export const lockedReason = (name: string) => `${name} is locked: unlock it from its ⋯ menu first`;
 
 /** The renames of `cells` in `scopeId`, by tile id. */
 export function renamesOf(scopeId: string, cells: readonly string[]): Record<string, string> {

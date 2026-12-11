@@ -29,7 +29,7 @@ import {
   DropdownMenuSubTrigger,
 } from "@/components/ui/dropdown-menu";
 import { pinEdgeSlot } from "@/features/viewer/lib/pin-edge-slot";
-import { groupRequestIdOf } from "@/features/viewer/lib/tile-group-names";
+import { groupRequestIdOf, useGroupLocked } from "@/features/viewer/lib/tile-group-names";
 import { requestTabRename } from "@/features/viewer/lib/terminal-tab-keys";
 import {
   canMoveGroup,
@@ -37,6 +37,7 @@ import {
   closeTileIn,
   evenOutTiles,
   groupNameOfTile,
+  setGroupLocked,
   moveGroup,
   spanGroup,
   toggleTileExpand,
@@ -478,21 +479,34 @@ function RenameGroupItem({ teamKey, cell }: MoveMenuProps) {
   );
 }
 
+/** Lock group / Unlock group: the person's own lock, which keeps the group from closing, moving
+ *  whole or renaming until they unlock it. Its tabs still come and go. */
+function LockGroupItem({ teamKey, cell, locked }: MoveMenuProps & { locked: boolean }) {
+  if (groupNameOfTile(teamKey, cell) === null) return null;
+  return (
+    <DropdownMenuItem onSelect={() => setGroupLocked(teamKey, cell, !locked)}>
+      {locked ? "Unlock group" : "Lock group"}
+    </DropdownMenuItem>
+  );
+}
+
 /** A tile's ⋯ move rows: Rename group…, first, then Move to ▸ for the whole tile, Move group ▸ and its note, Span ▸, Even out
- *  sizes, Undo layout change, Close tile, then the Pinned edge row, last, while a pin slot is registered and the
- *  tile has one tab. */
+ *  sizes, Undo layout change, Lock group, Close tile, then the Pinned edge row, last, while a pin slot is registered and
+ *  the tile has one tab. A locked group offers none of the rows its lock refuses: no rename, whole move or close. */
 export function TileMoveItems({ teamKey: team, cell }: MoveMenuProps) {
   const teamKey = useScopeHolding(team, cell);
+  const locked = useGroupLocked(teamKey, cell);
   const pins = teamKey === team && pinEdgeSlot() !== null && pinKeyOf(teamKey, cell) !== null;
   return (
     <>
-      <RenameGroupItem teamKey={teamKey} cell={cell} />
-      <MoveToSub teamKey={teamKey} cell={cell} what={{ kind: "tile" }} />
-      <MoveGroupSub teamKey={teamKey} cell={cell} />
+      {!locked && <RenameGroupItem teamKey={teamKey} cell={cell} />}
+      {!locked && <MoveToSub teamKey={teamKey} cell={cell} what={{ kind: "tile" }} />}
+      {!locked && <MoveGroupSub teamKey={teamKey} cell={cell} />}
       <SpanGroupSub teamKey={teamKey} cell={cell} />
       <EvenOutItem teamKey={teamKey} />
       <UndoLayoutItem teamKey={teamKey} />
-      <CloseTileItem teamKey={teamKey} cell={cell} />
+      <LockGroupItem teamKey={teamKey} cell={cell} locked={locked} />
+      {!locked && <CloseTileItem teamKey={teamKey} cell={cell} />}
       {pins && (
         <>
           <DropdownMenuSeparator />

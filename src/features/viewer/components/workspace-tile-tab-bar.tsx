@@ -79,6 +79,7 @@ import { SessionTimersPopover } from "./session-timers-popover";
 import { RemoteTabBadge, TabMailGlyph, TabTimersGlyph, useTabFace } from "./terminal-tab-bar";
 import { TileNewTabMenu } from "./tile-new-tab-menu";
 import { TileTabBar, type TileTab } from "./tile-tab-bar";
+import { useGroupLocked } from "@/features/viewer/lib/tile-group-names";
 import { TileTabsContext } from "./tile-tab-frame";
 import { RemindPopover } from "./remind-popover";
 import { workspaceTileClosable, closeWorkspaceTile } from "@/features/viewer/lib/tile-key-actions";
@@ -177,7 +178,9 @@ function TerminalTabSwitch({ tab }: { tab: TerminalTab }) {
  *  leaves (one undo step, ⇧⌘T reopens it). Not drawn while it is the only tile. */
 function EmptyTileClose({ teamKey, leaf }: { teamKey: string; leaf: string }) {
   const closable = useViewerStore((s) => workspaceTileClosable(s, teamKey, leaf));
-  if (!closable) return null;
+  // A locked group has no × until the person unlocks it.
+  const locked = useGroupLocked(teamKey, leaf);
+  if (!closable || locked) return null;
   return (
     <button
       type="button"
