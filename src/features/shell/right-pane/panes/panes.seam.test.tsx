@@ -1209,8 +1209,9 @@ describe("human-inbox pane bridge (seam)", () => {
       resolve(__dirname, "../../../../../src-tauri/src/http/routes/viewer.rs"),
       "utf8",
     );
+    // Its function, up to the next member of the shim (whichever comes next).
     const subscribe =
-      source.match(/onInboxChanged:(function\(cb\).*?)},context:function/)![1] + "}";
+      source.match(/onInboxChanged:(function\(cb\).*?)},[A-Za-z]+:function/)![1] + "}";
     const pageListeners = new Set<(e: unknown) => void>();
     const parent = {};
     const pageWindow = {
