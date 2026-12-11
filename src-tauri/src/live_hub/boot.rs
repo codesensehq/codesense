@@ -3,8 +3,9 @@
 //! failure from leaving it loading.
 //!
 //! - **Timing:** each stage is logged once (`boot` target), as milliseconds since the app
-//!   started (`started`, the first thing `run` does): setup registered, the hub's first pass, the
-//!   agent list's roster read. The window adds the list's first paint. The log rotates quickly, so these few lines are what's left of a slow boot.
+//!   started (`started`, the first thing `run` does): setup registered, the session server
+//!   connected, the main window's layout read, the hub's first pass and first terminal-host read,
+//!   the agent list's roster read, and the first agents listed. The window adds the list's first paint. The log rotates quickly, so these few lines are what's left of a slow boot.
 //! - **Retry:** a rebuild that couldn't read the roster asks again after a short wait, doubling
 //!   up to [`Backoff::MAX`], and starts from [`Backoff::MIN`] again once a read succeeds.
 use std::collections::BTreeSet;
