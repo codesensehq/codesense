@@ -308,7 +308,7 @@
     {
       "id": "arc-k-content-files",
       "title": "Content files",
-      "tools": ["read_content_file", "create_content_file", "refresh_frontmatter_cache", "list_context_content"],
+      "tools": ["read_content_file", "create_content_file", "doc_edit", "refresh_frontmatter_cache", "list_context_content"],
       "docs": "arc-k-sync/file-tools.html",
       "searchTerms": ["content", "files"],
       "calls": [{"tool": "read_content_file", "arguments": {"path": "stories/example.md"}}]
