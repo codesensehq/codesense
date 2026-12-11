@@ -8,7 +8,7 @@ use serde_json::{json, Map, Value};
 
 use super::browser_drive::{
     act, browser_action_op, is_browser_tile, key_of, navigable, read, rect_of_box, snapshot,
-    BrowserDrives, Cdp, Rect, REDACTED,
+    BrowserDrives, Cdp, Rect, LOAD_WAIT, MAY_START_WAIT, REDACTED, WILL_START_WAIT,
 };
 
 /// A form page: a heading, a labelled text field, a password field and a button.
@@ -38,8 +38,10 @@ struct FakeBrowser {
     calls: Mutex<Vec<(String, Value)>>,
     /// The tab's history, when a test gives it one: `Page.getNavigationHistory`'s answer.
     history: Option<Value>,
-    /// What `loading()` answers, one per ask, then `false`; none means the engine doesn't say.
-    loads: Option<Mutex<Vec<bool>>>,
+    /// Whether an act starts a page: `None` means the engine doesn't say (no page count).
+    starts_page: Option<bool>,
+    /// The waits the act asked the engine for, with their limits.
+    waited: Mutex<Vec<(&'static str, Duration)>>,
 }
 
 impl FakeBrowser {
@@ -83,14 +85,17 @@ impl Cdp for FakeBrowser {
         })
     }
 
-    fn loading(&self) -> Option<bool> {
-        let loads = self.loads.as_ref()?;
-        let mut loads = loads.lock().unwrap();
-        Some(if loads.is_empty() {
-            false
-        } else {
-            loads.remove(0)
-        })
+    fn navigations(&self) -> Option<u64> {
+        self.starts_page.map(|_| 0)
+    }
+
+    async fn wait_navigation(&self, _since: u64, within: Duration) -> bool {
+        self.waited.lock().unwrap().push(("navigation", within));
+        self.starts_page == Some(true)
+    }
+
+    async fn wait_loaded(&self, within: Duration) {
+        self.waited.lock().unwrap().push(("loaded", within));
     }
 }
 
@@ -348,9 +353,8 @@ async fn back_and_forward_step_through_the_tabs_history() {
 
 #[tokio::test]
 async fn a_click_that_starts_a_page_reads_it_once_it_has_loaded() {
-    // Not loading yet when the click lands, then loading, then done.
     let fake = FakeBrowser {
-        loads: Some(Mutex::new(vec![false, true, true, false])),
+        starts_page: Some(true),
         ..Default::default()
     };
     let drives = BrowserDrives::default();
@@ -367,9 +371,10 @@ async fn a_click_that_starts_a_page_reads_it_once_it_has_loaded() {
     .await
     .unwrap();
     assert_eq!(out["status"], "ok");
-    assert!(
-        fake.loads.as_ref().unwrap().lock().unwrap().is_empty(),
-        "waited for the load"
+    assert_eq!(
+        *fake.waited.lock().unwrap(),
+        [("navigation", MAY_START_WAIT), ("loaded", LOAD_WAIT)],
+        "waited for the page to start, then to load"
     );
     // The page read after the click comes after the press and release.
     let methods = fake.methods();
@@ -482,9 +487,9 @@ async fn an_act_waits_for_the_cursor_to_arrive_but_never_past_the_cap() {
 
 #[tokio::test]
 async fn typing_and_plain_keys_answer_without_waiting_for_a_page_load() {
-    // A page that would report loading if asked: no load wait may run for these acts.
+    // A page would start if waited for: no wait may run for these acts.
     let fake = FakeBrowser {
-        loads: Some(Mutex::new(vec![true, true, true, true])),
+        starts_page: Some(true),
         ..Default::default()
     };
     let drives = BrowserDrives::default();
@@ -509,9 +514,8 @@ async fn typing_and_plain_keys_answer_without_waiting_for_a_page_load() {
         .await
         .unwrap();
     }
-    assert_eq!(
-        fake.loads.as_ref().unwrap().lock().unwrap().len(),
-        4,
+    assert!(
+        fake.waited.lock().unwrap().is_empty(),
         "no load was waited for"
     );
 }
@@ -526,7 +530,7 @@ async fn enter_and_a_submitted_type_wait_for_the_page_they_start() {
         ),
     ] {
         let fake = FakeBrowser {
-            loads: Some(Mutex::new(vec![false, true, true, false])),
+            starts_page: Some(true),
             ..Default::default()
         };
         let drives = BrowserDrives::default();
@@ -542,9 +546,10 @@ async fn enter_and_a_submitted_type_wait_for_the_page_they_start() {
         )
         .await
         .unwrap();
-        assert!(
-            fake.loads.as_ref().unwrap().lock().unwrap().is_empty(),
-            "{action} waited for the load"
+        assert_eq!(
+            fake.waited.lock().unwrap().len(),
+            2,
+            "{action} waited for the page to start and load"
         );
     }
 }
@@ -639,4 +644,53 @@ async fn type_clears_a_field_with_select_all_and_delete_commands() {
         .filter(|(m, p)| m == "Input.dispatchKeyEvent" && p["type"] == "keyUp")
         .count();
     assert_eq!(downs, ups);
+}
+
+#[tokio::test]
+async fn a_click_that_starts_no_page_answers_after_the_short_start_window() {
+    let fake = FakeBrowser {
+        starts_page: Some(false),
+        ..Default::default()
+    };
+    let drives = BrowserDrives::default();
+    read(&fake, &drives, TILE).await.unwrap();
+    act(
+        &fake,
+        &drives,
+        TILE,
+        &op("click", json!({"ref": "e4"})),
+        Duration::ZERO,
+        Duration::ZERO,
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        *fake.waited.lock().unwrap(),
+        [("navigation", MAY_START_WAIT)]
+    );
+}
+
+#[tokio::test]
+async fn navigate_gives_its_page_longer_to_start() {
+    let fake = FakeBrowser {
+        starts_page: Some(true),
+        ..Default::default()
+    };
+    let drives = BrowserDrives::default();
+    act(
+        &fake,
+        &drives,
+        TILE,
+        &op("navigate", json!({"url": "https://example.com/"})),
+        Duration::ZERO,
+        Duration::ZERO,
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        *fake.waited.lock().unwrap(),
+        [("navigation", WILL_START_WAIT), ("loaded", LOAD_WAIT)]
+    );
 }
