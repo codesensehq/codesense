@@ -34,7 +34,18 @@ vi.mock("@/shared/hooks/use-avatar-packs", async (actual) => {
   return { ...real, useTeamFaces: () => faces };
 });
 vi.mock("@/features/inbox/hooks/use-agent-chat", () => ({
-  useAgentChat: () => ({ messages: chats.messages, handle: "team/mira" }),
+  useAgentChat: () => ({
+    messages: chats.messages,
+    handle: "team/mira",
+    threadKey: "team/mira",
+    sendTo: "team/mira",
+    team: null,
+    home: null,
+    teamMessages: [],
+    conversation: chats.messages
+      .filter((m) => m.to === "human")
+      .map((m, i) => ({ ...m, id: i + 1, team: { org: "o", team: "t" }, unread: false })),
+  }),
 }));
 
 const MIRA = {
@@ -91,9 +102,14 @@ function setup(rows: AgentSessionRow[] = [MIRA]) {
   return { frame, send };
 }
 
-/** The cursor and bubble, in the one layer over the window. */
+/** The cursor, and the collapsed chat beside it (its latest line), over the window. */
 const cursor = () => document.querySelector<HTMLElement>('[data-agent-cursor="tab-1"]');
-const bubble = () => document.querySelector<HTMLElement>('[data-agent-bubble="tab-1"]');
+const chatBox = () =>
+  document.querySelector<HTMLElement>('[data-cursor-chat="tab-1"]:not([data-open])');
+const bubble = () => {
+  const line = chatBox()?.querySelector<HTMLElement>(".m.ag");
+  return line ? { textContent: line.firstChild?.textContent ?? "" } : null;
+};
 const parked = () => cursor()!.hasAttribute("data-agent-parked");
 /** Where the cursor lands on a step's target (the frame sits at 0,0 here). */
 const landing = (rect = step().rect!) => aimAt(rect);
@@ -422,7 +438,7 @@ describe("an agent's cursor", () => {
       send(step({ rect: { x: W - 30, y: H - 30, w: 20, h: 20 } }));
       say("A long note about the venue, the dates and who is coming along.");
       // happy-dom draws no layout: the bubble measures as the app draws it.
-      const isBubble = (el: HTMLElement) => el.classList.contains("cs-agent-bubble");
+      const isBubble = (el: HTMLElement) => el.classList.contains("cs-cursor-chat");
       const width = vi
         .spyOn(HTMLElement.prototype, "offsetWidth", "get")
         .mockImplementation(function (this: HTMLElement) {
@@ -434,7 +450,7 @@ describe("an agent's cursor", () => {
           return isBubble(this) ? 70 : 0;
         });
       act(() => vi.advanceTimersByTime(600));
-      const b = document.querySelector<HTMLElement>('[data-agent-bubble="tab-1"]')!;
+      const b = chatBox()!;
       width.mockRestore();
       height.mockRestore();
       const left = parseFloat(b.style.left);
@@ -442,7 +458,7 @@ describe("an agent's cursor", () => {
       expect(left).toBeGreaterThanOrEqual(8);
       expect(left + 240).toBeLessThanOrEqual(W - 8);
       expect(top + 70).toBeLessThanOrEqual(H - 8);
-      expect(b.dataset.agentBubbleFlipped).toBe("true");
+      expect(b.dataset.flipped).toBe("true");
       act(() => useViewerStore.getState().updateSettings({ agentCursor: "glide" }));
     });
 

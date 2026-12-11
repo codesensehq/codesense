@@ -21,8 +21,10 @@ export function sendAgentChat(opts: {
   fallbackTeam: InboxTeam | null;
   team?: InboxTeam | null;
   inReplyTo?: ConversationMessage | null;
+  /** Told the stored message's id once the engine has it (the cursor's chat marks it). */
+  onStored?: (id: number) => void;
 }): void {
-  const { threadKey, text, ...route } = opts;
+  const { threadKey, text, onStored, ...route } = opts;
   const scope = chatPendingScope(threadKey);
   beginSend(scope, text, async (pending) => {
     let reported = false;
@@ -30,7 +32,10 @@ export function sendAgentChat(opts: {
       ...route,
       text: pending.text,
       clientId: pending.clientId,
-      onStored: (id) => markStored(scope, pending.clientId, id),
+      onStored: (id) => {
+        markStored(scope, pending.clientId, id);
+        onStored?.(id);
+      },
       onFailed: (reason, canRetry) => {
         reported = true;
         markFailed(scope, pending.clientId, reason, canRetry !== false);

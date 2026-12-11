@@ -1,0 +1,328 @@
+// SPDX-License-Identifier: MIT
+/**
+ * The chat at an agent's cursor (C1–C4, C12): a small window onto the person's own Inbox thread
+ * with that agent, never a second conversation. Collapsed, beside the cursor while the agent says
+ * a line, it already reads as a chat: the agent's face and name, its latest line and a reply box,
+ * taking no focus. A click, or typing in the box, opens it where it is, still (docked).
+ * Open, it shows the thread's last few messages
+ * (the rest as "N earlier messages in the Inbox"), says plainly that it is the Inbox thread, and
+ * links to it. A reply goes out exactly as the Inbox composer sends it (`sendAgentChat`, the same
+ * thread key, so it shows in both at once), and is marked "at the cursor" in the Inbox once
+ * stored, as is each line shown here. Showing the agent's lines here reads them there too.
+ *
+ * Chatting never blocks the agent: a message reaches it at its next step, it answers without
+ * stopping, and closing the chat changes nothing. Opened by a click, its input takes focus because
+ * the person clicked; Esc collapses it.
+ */
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+
+import { AgentFaceView } from "@/features/viewer/components/agent-identity";
+import { useAgentChat } from "@/features/inbox/hooks/use-agent-chat";
+import { HUMAN, chatPendingScope } from "@/features/inbox/model";
+import { sendAgentChat } from "@/features/inbox/send-agent-chat";
+import type { ConversationMessage } from "@/features/inbox/api";
+import { revealSlot } from "@/features/shell/slots/reveal-slot";
+import { getActiveTeamKey } from "@/shared/lib/team-key";
+import { seenSends, usePendingSends, type PendingSend } from "@/shared/lib/pending-sends";
+import { markInboxMessageRead } from "@/tauri/commands";
+
+import { markAtCursor } from "../lib/at-cursor";
+import type { PresenceItem } from "../lib/presence-item";
+
+type AgentFace = PresenceItem["persona"]["face"];
+
+/** How many of the thread's newest messages the chat shows. */
+const SHOWN = 4;
+/** Its least gap to the window's edges. */
+const GAP = 8;
+type Point = { x: number; y: number };
+/** The chat's face. */
+const FACE_PX = 26;
+
+const clockOf = (ms: number) =>
+  Number.isFinite(ms)
+    ? new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+    : "";
+
+/** One line of the chat: a stored message, or the person's send not stored yet. */
+export type Line =
+  | { kind: "message"; m: ConversationMessage }
+  | { kind: "pending"; send: PendingSend };
+
+export function CursorChat({
+  item,
+  tip,
+  color,
+  open,
+  onOpen,
+  onClose,
+}: {
+  item: PresenceItem;
+  /** The cursor's tip it sits beside, in window coordinates: the live tip while collapsed, the
+   *  tip where the person opened it once open (it stays there, still, while the cursor works). */
+  tip: Point;
+  /** The agent's colour, as `--cs-agent-c`. */
+  color: CSSProperties;
+  /** Open: the whole chat, docked. Collapsed: the latest line and a reply box. */
+  open: boolean;
+  onOpen: () => void;
+  onClose: () => void;
+}) {
+  const chat = useAgentChat(item.session, getActiveTeamKey());
+  const name = item.persona.name;
+  const conversation = chat.conversation;
+  const scope = chatPendingScope(chat.threadKey);
+  const seen = useMemo(
+    () =>
+      seenSends(
+        conversation,
+        (m) => m.id,
+        (m) => m.clientId,
+      ),
+    [conversation],
+  );
+  const pending = usePendingSends(scope, seen);
+  const shown = conversation.slice(open ? -SHOWN : -1);
+  const earlier = conversation.length - shown.length;
+  const lines: Line[] = [
+    ...shown.map((m): Line => ({ kind: "message", m })),
+    ...(open ? pending.map((send): Line => ({ kind: "pending", send })) : []),
+  ];
+  const [text, setText] = useState("");
+  const [sent, setSent] = useState(false);
+  const team = chat.team ?? chat.home;
+
+  // What shows here is read and marked as seen at the cursor, in the Inbox too: once each.
+  const marked = useRef(new Set<string>());
+  useEffect(() => {
+    for (const m of shown) {
+      const key = `${m.team.org}:${m.team.team}:${m.id}`;
+      if (m.from === HUMAN || marked.current.has(key)) continue;
+      marked.current.add(key);
+      markAtCursor(m.team, m.id);
+      if (m.unread) void markInboxMessageRead(m.team, m.id).catch(() => marked.current.delete(key));
+    }
+  }, [shown]);
+
+  const send = () => {
+    const body = text.trim();
+    if (!body || !chat.sendTo) return;
+    setText("");
+    setSent(true);
+    sendAgentChat({
+      threadKey: chat.threadKey,
+      to: chat.sendTo,
+      text: body,
+      messages: chat.teamMessages,
+      fallbackTeam: team,
+      team: chat.team,
+      onStored: (id) => markAtCursor(team, id),
+    });
+  };
+
+  const openInbox = () => {
+    const last = conversation.at(-1);
+    revealSlot("right-pane", {
+      surface: "inbox",
+      intent: {
+        ...(last ? last.team : (team ?? {})),
+        ...(last?.conversation ? { conversation: last.conversation } : {}),
+        ...(last ? { messageId: last.id } : {}),
+        focusComposer: false,
+      },
+    });
+  };
+
+  return (
+    <CursorChatView
+      session={item.session}
+      name={name}
+      task={item.context.task}
+      face={item.persona.face}
+      tip={tip}
+      color={color}
+      open={open}
+      lines={lines}
+      earlier={earlier}
+      sent={sent}
+      text={text}
+      onText={setText}
+      onSend={send}
+      onOpen={onOpen}
+      onClose={onClose}
+      onOpenInbox={openInbox}
+    />
+  );
+}
+
+/** The chat as drawn: what `CursorChat` gives it from the Inbox thread. */
+export function CursorChatView({
+  session,
+  name,
+  task,
+  face,
+  tip,
+  color,
+  open,
+  lines,
+  earlier,
+  sent,
+  text,
+  onText,
+  onSend,
+  onOpen,
+  onClose,
+  onOpenInbox,
+  autoFocus = true,
+}: {
+  session: string;
+  name: string;
+  task: string | null;
+  face: AgentFace;
+  tip: Point;
+  color: CSSProperties;
+  open: boolean;
+  lines: readonly Line[];
+  /** How many of the thread's messages it leaves to the Inbox. */
+  earlier: number;
+  /** The person sent from here: the status line shows. */
+  sent: boolean;
+  text: string;
+  onText: (text: string) => void;
+  onSend: () => void;
+  onOpen: () => void;
+  onClose: () => void;
+  onOpenInbox: () => void;
+  /** Opened, its input takes focus (the person clicked to open it); off for a still render. */
+  autoFocus?: boolean;
+}) {
+  const input = useRef<HTMLTextAreaElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  // In the window's layer, never a tile's: below and right of the tip, kept whole in the window.
+  // Measured once drawn: near the bottom it flips above the cursor, near the right edge it slides
+  // left; opening it (taller, wider) measures it again.
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    const right = window.innerWidth - GAP;
+    const bottom = window.innerHeight - GAP;
+    const below = tip.y + 36;
+    const top = below + h <= bottom ? below : tip.y - h - GAP;
+    el.style.left = `${Math.max(GAP, Math.min(tip.x + 14, right - w))}px`;
+    el.style.top = `${Math.max(GAP, Math.min(top, bottom - h))}px`;
+    el.dataset.flipped = top < below ? "true" : "false";
+  });
+  // Opened by the person's click: the input takes focus. Collapsed, nothing does.
+  useEffect(() => {
+    if (open && autoFocus) input.current?.focus();
+  }, [open, autoFocus]);
+  return (
+    <div
+      className="cs-cursor-chat"
+      role={open ? "dialog" : "group"}
+      aria-label={`Chat with ${name}`}
+      data-cursor-chat={session}
+      data-open={open ? "" : undefined}
+      ref={box}
+      style={{ ...color, left: tip.x + 14, top: tip.y + 36 }}
+      // Collapsed, a click anywhere on it opens it; the box's own focus does too.
+      onClick={open ? undefined : onOpen}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || !open) return;
+        e.stopPropagation();
+        onClose();
+      }}
+    >
+      <div className="cs-cursor-chat-head">
+        <AgentFaceView face={face} size={FACE_PX} />
+        <span className="who">
+          <b>{name}</b>
+          {task && <span>{task}</span>}
+        </span>
+        <span className="sp" />
+        {open && (
+          <>
+            <button
+              type="button"
+              className="ib"
+              title="Open this thread in the Inbox"
+              onClick={onOpenInbox}
+            >
+              Inbox
+            </button>
+            <button
+              type="button"
+              className="ib"
+              aria-label="Collapse (Esc)"
+              onClick={(e) => {
+                e.stopPropagation();
+                onClose();
+              }}
+            >
+              ⌃
+            </button>
+          </>
+        )}
+      </div>
+      {open && (
+        <div className="cs-cursor-chat-chip">
+          Your Inbox thread with {name} · replies land in both
+        </div>
+      )}
+      <div className="cs-cursor-chat-msgs" aria-live="polite">
+        {open && earlier > 0 && (
+          <span className="earlier">
+            {earlier} earlier {earlier === 1 ? "message" : "messages"} in the Inbox
+          </span>
+        )}
+        {lines.map((line) =>
+          line.kind === "message" ? (
+            <div
+              key={`m:${line.m.team.org}:${line.m.id}`}
+              className={`m ${line.m.from === HUMAN ? "me" : "ag"}`}
+              data-mid={line.m.id}
+            >
+              {line.m.summary?.trim() || line.m.text}
+              <span className="t">{clockOf(line.m.createdAtMs)}</span>
+            </div>
+          ) : (
+            <div key={`p:${line.send.clientId}`} className="m me" data-send={line.send.status}>
+              {line.send.text}
+              <span className="t">
+                {line.send.status === "failed"
+                  ? `Not sent: ${line.send.error ?? "it did not go out"}`
+                  : "Sending…"}
+              </span>
+            </div>
+          ),
+        )}
+      </div>
+      {open && sent && (
+        <div className="cs-cursor-chat-sent">Sent · {name} reads it at its next step</div>
+      )}
+      <div className="cs-cursor-chat-compose">
+        <textarea
+          ref={input}
+          rows={1}
+          value={text}
+          aria-label={`Reply to ${name}`}
+          placeholder={`Reply to ${name}…`}
+          // Typing in the collapsed box opens the chat, docked where it is.
+          onFocus={open ? undefined : onOpen}
+          onChange={(e) => onText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              onSend();
+            }
+          }}
+        />
+        <button type="button" className="send" aria-label="Send" onClick={onSend}>
+          ➤
+        </button>
+      </div>
+    </div>
+  );
+}

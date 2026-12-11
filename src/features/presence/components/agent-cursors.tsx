@@ -47,6 +47,7 @@ import { presenceItemOf, type PresenceItem, type PresenceRow } from "../lib/pres
 import type { AgentPresence } from "../lib/presence-model";
 import { reportArrival } from "../lib/cursor-arrivals";
 import { pillOf, placeOf } from "../lib/presence-places";
+import { CursorChat } from "./cursor-chat";
 import { usePresenceStore } from "../lib/presence-store";
 import type { FaceSource } from "@/shared/lib/avatar-packs";
 
@@ -60,10 +61,7 @@ const FOLLOW_MS = 90;
 const PRESS_MS = 320;
 /** How long a message the agent sends at a target keeps its cursor and bubble there. */
 const BUBBLE_MS = 8_000;
-/** The bubble's width and how much of a message it shows. */
-const BUBBLE_W = 240;
-/** The bubble's offset from the cursor's tip, and its least gap to the window's edges. */
-const BUBBLE_GAP = 8;
+/** How much of a message the bubble's words show. */
 const BUBBLE_CHARS = 160;
 /** The face on a cursor (C13), on a tab pill and on the edge dock. */
 const CURSOR_FACE_PX = 22;
@@ -390,6 +388,8 @@ function AgentMark({
   );
   // While it may be seen at work, its tile's layout is followed frame by frame.
   useLayoutFrames(presence.tile, !hidden && now - presence.at < IDLE_MS);
+  // The person opened the chat here: it stays where it opened, still, while the cursor works.
+  const [opened, setOpened] = useState<Point | null>(null);
   if (hidden) return null;
   const color = { "--cs-agent-c": colorOf(item) } as CSSProperties;
   const pillFace =
@@ -423,7 +423,27 @@ function AgentMark({
       </>
     );
   }
-  if (!dest) return pillFace;
+  const chatOpen =
+    opened &&
+    createPortal(
+      <CursorChat
+        item={item}
+        tip={opened}
+        color={color}
+        open
+        onOpen={() => {}}
+        onClose={() => setOpened(null)}
+      />,
+      document.body,
+    );
+  if (!dest) {
+    return (
+      <>
+        {pillFace}
+        {chatOpen}
+      </>
+    );
+  }
   const resting = dest.kind !== "target";
   // Settled at its target once its move has run: only then does the bubble show, and it goes when
   // it moves on or the cursor goes home.
@@ -470,57 +490,26 @@ function AgentMark({
               <span className="cs-agent-name">{item.persona.name}</span>
             </span>
           </div>
-          {bubble && (
-            <CursorBubble session={item.session} tip={dest.at} color={color}>
-              {bubble}
-            </CursorBubble>
-          )}
         </div>,
         document.body,
       )}
+      {chatOpen}
+      {!opened &&
+        bubble &&
+        createPortal(
+          // Collapsed, beside the settled cursor, it already reads as a chat: face, latest line
+          // and a reply box.
+          <CursorChat
+            item={item}
+            tip={dest.at}
+            color={color}
+            open={false}
+            onOpen={() => setOpened(dest.at)}
+            onClose={() => setOpened(null)}
+          />,
+          document.body,
+        )}
     </>
-  );
-}
-
-/**
- * The bubble beside a settled cursor, in the window's layer (never a tile's): below and right of
- * the tip, and kept whole in the window. Measured once drawn: near the bottom it flips above the
- * cursor, near the right edge it slides left.
- */
-function CursorBubble({
-  session,
-  tip,
-  color,
-  children,
-}: {
-  session: string;
-  tip: Point;
-  color: CSSProperties;
-  children: string;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const w = el.offsetWidth;
-    const h = el.offsetHeight;
-    const right = window.innerWidth - BUBBLE_GAP;
-    const bottom = window.innerHeight - BUBBLE_GAP;
-    const below = tip.y + 36;
-    const top = below + h <= bottom ? below : tip.y - h - BUBBLE_GAP;
-    el.style.left = `${Math.max(BUBBLE_GAP, Math.min(tip.x + 14, right - w))}px`;
-    el.style.top = `${Math.max(BUBBLE_GAP, Math.min(top, bottom - h))}px`;
-    el.dataset.agentBubbleFlipped = top < below ? "true" : "false";
-  });
-  return (
-    <div
-      ref={ref}
-      className="cs-agent-bubble"
-      data-agent-bubble={session}
-      style={{ ...color, left: tip.x + 14, top: tip.y + 36, width: BUBBLE_W }}
-    >
-      {children}
-    </div>
   );
 }
 
