@@ -115,6 +115,6 @@ Two dashboards ship in the app: **Stories** shows every story at a glance, and *
 
 ## From a note to a PR
 
-Notes are your private Markdown notes for one org, and they open in a full-screen HTML Notes pane by default. Send a note to an agent and it turns it into a story, opens a worktree, does the work and comes back with a PR.
+Notes are your private Markdown notes for one org, and each opens as its own tab in the Notes app. Send a note to an agent and it turns it into a story, opens a worktree, does the work and comes back with a PR.
 
 Agents can read and write notes, too, with the `notes_*` tools, so a quick thought becomes a story without leaving the app.

@@ -610,7 +610,8 @@ pub struct TileOpenTarget {
 #[serde(deny_unknown_fields)]
 pub struct TileOpenParams {
     /// The tile ref to open, e.g. `doc:<org>:<team>/<path>`, `dashboard:team:<org>:<team>/<id>`,
-    /// `agent:<org>:<team>/<name>`, `story-page:<id>` or `inbox:<org>`.
+    /// `agent:<org>:<team>/<name>`, `story-page:<id>`, `inbox:<org>` or `notes:<note id>` (a bare
+    /// `notes` opens the most recently changed note).
     #[serde(rename = "ref")]
     pub tile: String,
     /// Omit to land by the landing rule.

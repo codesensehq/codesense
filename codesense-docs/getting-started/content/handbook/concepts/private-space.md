@@ -10,7 +10,7 @@ Open it from the menu in the title bar that names your context repo and team:
 choose **Private** under **You** (or search "Private" in the command palette).
 It lists, for the org you have open:
 
-- **Notes**: your notes for this org. Opening one shows it in the Notes panel.
+- **Notes**: your notes for this org. Opening one shows it as its own tab in the Notes app.
 - **Files**: files that apply in this org's work. In a team's worktrees each
   one replaces the team's file at the same place, and shows a **From private**
   badge.

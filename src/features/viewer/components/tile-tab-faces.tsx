@@ -38,6 +38,7 @@ import { useCopyToClipboard } from "@/shared/hooks/use-copy-to-clipboard";
 import { isExcalidrawFile, isImageFile } from "@/features/viewer/lib/tile-doc-file";
 import { basename, dirname } from "@/shared/lib/path";
 import { resolveVirtualTabTitle } from "@/shared/lib/virtual-viewer-registry";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 import { pageNameOfKey, tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { revealPath, type FrameTeam } from "@/tauri/commands";
 
@@ -193,8 +194,17 @@ export function tabFaceOfKey(
       return storyTabFace({ key, storyId: key.slice("story-page:".length) });
     case "diff":
       return diffTabFace({ key });
-    case "notes":
-      return { key, kind, name: "Notes" };
+    case "notes": {
+      // A note's own tab goes by its title; the older tile that showed any note, by "Notes".
+      const id = key.slice("notes:".length);
+      const title =
+        id === "scratch"
+          ? undefined
+          : useViewerStore.getState().notes.find((n) => n.id === id)?.title;
+      return title
+        ? { key, kind, name: title, fullName: `${title} · Notes` }
+        : { key, kind, name: "Notes" };
+    }
     case "inbox":
       return { key, kind, name: "Inbox", fullName: `Inbox · ${key.slice("inbox:".length)}` };
     case "agent": {

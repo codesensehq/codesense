@@ -532,11 +532,14 @@ with **Remind this agent…** on a terminal tab, and turn one into a routine wit
 ## Notes
 
 - **Notes** are the person's private Markdown notes for one org: plans, prompts, todos and
-  findings, shown in the app's Notes pane. They stay on this Mac (a local git folder that is
-  never pushed) and one org's notes are never visible from another.
+  findings, in the app's Notes app, where each note is a Markdown file that opens as its own
+  tab (`notes:<id>`). They stay on this Mac (a local git folder that is never pushed) and one
+  org's notes are never visible from another.
 - Agents read and change them with the notes tools. Each write is credited to the calling
   session (its tab name, as `who_am_i` shows it; pass your `sessionId`) in the note's
-  `updatedBy` and in its history, and the open Notes pane updates at once.
+  `updatedBy` and in its history, and a tab showing the note shows the change at once. To show
+  a note to the person, open it with `tile_open` `notes:<id>` (a bare `notes` opens the most
+  recently changed note).
 - Every change is a revision: an agent write at once, the person's typing after about 30
   seconds of quiet. `notes_history` shows who changed a note and when, `notes_read_at` reads
   an old version, and `notes_restore` brings one back as a new change, so nothing is lost.

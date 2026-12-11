@@ -343,10 +343,51 @@ fn change_reply(
     (ToolEnvelope::Ok(result), change)
 }
 
+/// The note a bare `notes` tile ref opens: the most recently changed of `notes` (its body, else
+/// its opening), as the app's Notes button picks it. `None` with no notes.
+pub(crate) fn latest_note_id(notes: &[crate::records::notes::NoteRow]) -> Option<String> {
+    let changed = |row: &crate::records::notes::NoteRow| {
+        Option::unwrap_or(row.meta.updated_at, row.meta.last_opened_at)
+    };
+    let latest = Iterator::max_by_key(<[_]>::iter(notes), |row| changed(row))?;
+    Some(String::clone(&latest.meta.id))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    fn row(
+        id: &str,
+        last_opened_at: u64,
+        updated_at: Option<u64>,
+    ) -> crate::records::notes::NoteRow {
+        crate::records::notes::NoteRow {
+            meta: crate::records::notes::NoteMeta {
+                id: id.into(),
+                title: id.into(),
+                pinned: false,
+                last_opened_at,
+                updated_at,
+                updated_by: None,
+            },
+            preview: String::new(),
+            refs: vec![],
+        }
+    }
+
+    #[test]
+    fn a_bare_notes_ref_opens_the_most_recently_changed_note() {
+        let notes = [
+            row("aa", 5, Some(10)),
+            row("bb", 20, None),
+            row("cc", 1, Some(30)),
+        ];
+        assert_eq!(latest_note_id(&notes).as_deref(), Some("cc"));
+        assert_eq!(latest_note_id(&notes[..2]).as_deref(), Some("bb"));
+        assert_eq!(latest_note_id(&[]), None);
+    }
 
     fn loc_for(home: &std::path::Path, org: &str) -> NotesLocation {
         crate::commands::scratch::org_notes_location_unchecked(

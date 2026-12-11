@@ -173,7 +173,7 @@
   }
 }</code></pre>
         <h3 id="tool-notes_create"><code>notes_create</code></h3>
-        <p>Adds a private note. <code>title</code> is required; <code>content</code> (Markdown body), <code>pinned</code>, <code>org</code> and <code>sessionId</code> are optional. <code>sessionId</code> (your <code>$CODESENSE_TAB_SESSION_ID</code>) credits the note to your session; a remote session is always credited to its own tab, and a supplied <code>sessionId</code> must name the caller itself. The note is committed to local history and the Notes pane shows it at once. An unbound caller is refused.</p>
+        <p>Adds a private note. <code>title</code> is required; <code>content</code> (Markdown body), <code>pinned</code>, <code>org</code> and <code>sessionId</code> are optional. <code>sessionId</code> (your <code>$CODESENSE_TAB_SESSION_ID</code>) credits the note to your session; a remote session is always credited to its own tab, and a supplied <code>sessionId</code> must name the caller itself. The note is committed to local history and appears in the Notes list at once; open it for the person as its own tab with <code>tile_open</code> <code>notes:&lt;id&gt;</code>. An unbound caller is refused.</p>
         <pre data-tool-example="notes_create"><code>{
   &quot;tool&quot;: &quot;notes_create&quot;,
   &quot;arguments&quot;: {

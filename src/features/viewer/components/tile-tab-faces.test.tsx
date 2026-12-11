@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useViewerStore } from "@/shared/stores/viewer-store";
@@ -239,6 +239,23 @@ describe("diff tab", () => {
     openMenu(/^More for/);
     expect(await screen.findByRole("menuitem", { name: "Copy path · On build-box" })).toBeTruthy();
     expect(screen.queryByRole("menuitem", { name: "Open in Finder" })).toBeNull();
+  });
+});
+
+describe("a note's tab", () => {
+  afterEach(() => useViewerStore.setState({ notes: [] }));
+
+  it("goes by the note's title, and by Notes when the note isn't known", () => {
+    useViewerStore.setState({
+      notes: [{ id: "n1", title: "Launch plan", pinned: false, lastOpenedAt: 1 }],
+    });
+    expect(tabFaceOfKey("notes:n1")).toMatchObject({
+      kind: "notes",
+      name: "Launch plan",
+      fullName: "Launch plan · Notes",
+    });
+    expect(tabFaceOfKey("notes:gone")).toMatchObject({ name: "Notes" });
+    expect(tabFaceOfKey("notes:scratch").name).toBe("Notes");
   });
 });
 
