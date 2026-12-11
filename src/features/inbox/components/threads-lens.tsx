@@ -57,6 +57,7 @@ import { useThreadPins } from "../hooks/use-thread-pins";
 import { pinTitleOf } from "../lib/person-pins";
 import { PinButton, PinFoot, PinLive } from "./person-pin";
 import { isOwnMessage, MessageReactions } from "./message-reactions";
+import { useIsAtCursor } from "@/features/presence/lib/at-cursor";
 import { reactAsHuman } from "@/tauri/commands";
 
 import { GroupRow, GroupChatPane, groupKey, type GroupRoom } from "./group-chat";
@@ -940,7 +941,10 @@ export const Bubble = memo(function Bubble({
   // A grouped message drops who and when, but keeps every mark its line would carry.
   const repliesTo = repliesViaKey(m);
   const claim = claimBadge(m, dir);
-  const meta = !grouped || term || repliesTo !== null || claim !== null || mark !== null;
+  // Sent or shown at the agent's cursor: the same thread, read or written there.
+  const atCursor = useIsAtCursor(m.team, m.id);
+  const meta =
+    !grouped || term || repliesTo !== null || claim !== null || mark !== null || atCursor;
   return (
     <div
       className={cls}
@@ -993,6 +997,11 @@ export const Bubble = memo(function Bubble({
               title={mark === "queued" ? (waitingHint(m, dir, view.roles) ?? undefined) : undefined}
             >
               {mark === "queued" ? "Queued" : "Delivered"}
+            </span>
+          )}
+          {atCursor && (
+            <span className="ibx-mark" data-mark="at-cursor">
+              at the cursor
             </span>
           )}
           <ClaimVia
