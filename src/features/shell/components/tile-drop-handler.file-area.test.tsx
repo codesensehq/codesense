@@ -308,11 +308,11 @@ describe("a tab dragged out of the file area", () => {
     expect(area().tabs).toEqual([NOTES, SPEC]);
   });
 
-  it("offers no workspace's centre: a workspace's tabs are its own", async () => {
+  it("joins a workspace's tile at its centre, as any group, after its terminals", async () => {
     await dragOut(SPEC, W1_CENTRE);
-    expect(getTileDragView()?.zone).toBeNull();
+    expect(getTileDragView()?.zone).toMatchObject({ side: "center" });
     drop(...W1_CENTRE);
-    expect(area().tabs).toEqual([SPEC, NOTES]);
+    expect(area().tabs).toEqual([NOTES]);
   });
 
   it("reorders along its own strip", async () => {

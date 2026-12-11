@@ -147,11 +147,13 @@ function tileRects(layout: TileLayout): Map<string, ZoneRect> {
   return rects;
 }
 
-/** A workspace leaf's tabs are the workspace's own: a tab, a tile's tabs or a terminal join no
- *  workspace, as Move to ▸ offers none. */
-function blockedOf(teamKey: string) {
-  const workspaces = workspaceLeavesOf(teamKey);
-  return (tileId: string): readonly TileDropSide[] => (workspaces.has(tileId) ? ["center"] : []);
+/** The sides a drag of `source` can't drop on: every group takes a dropped tab, a group's tabs
+ *  or a terminal, a workspace's tile too (after its terminals), as Move to ▸ does. Only a
+ *  workspace's whole tile joins no other group: its terminals stay its own. */
+function blockedOf(teamKey: string, source: TileDragSource) {
+  const whole = source.kind === "tile" && workspaceLeavesOf(teamKey).has(source.cell);
+  return (tileId: string): readonly TileDropSide[] =>
+    whole && tileId !== source.cell ? ["center"] : [];
 }
 
 /** The session a terminal key names: a shell's own, an agent's running one. */
@@ -387,7 +389,7 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
   const scope = press.scopeId ?? press.teamKey;
   const teamKey = press.teamKey;
   const start = layoutOf(scope);
-  const blocked = blockedOf(teamKey);
+  const blocked = blockedOf(teamKey, source);
   const outside = source.kind === "outside";
   // A tab from the file area drops in every tree on screen; any other drag, in the team's own.
   const scopes = outside ? dropScopesOf(teamKey) : [scope];
@@ -682,7 +684,7 @@ function drop(teamKey: string, source: TileDragSource, zone: DragZoneHit, name: 
   const layout = layoutOf(teamKey);
   const at: TileDropZone = { tileId: zone.tileId, side: zone.side };
   const dropped = dropAt(layout, source, at);
-  if (!dropped || blockedOf(teamKey)(at.tileId).includes(at.side)) return;
+  if (!dropped || blockedOf(teamKey, source)(at.tileId).includes(at.side)) return;
   // A tile (or a one-tab tile's only tab) moves its leaf and keeps every tab.
   const asTile = dropped.layout.cells === layout.cells;
   const { cause, gesture } = opOf(source, at, asTile);
@@ -712,7 +714,7 @@ function dropTerminal(
   if (
     !ref ||
     !dropAt(before, source, at) ||
-    (!onBar && blockedOf(teamKey)(at.tileId).includes(at.side))
+    (!onBar && blockedOf(teamKey, source)(at.tileId).includes(at.side))
   )
     return;
   const target: TileTarget =
@@ -763,7 +765,7 @@ function outOfFileArea(
   const layout = layoutOf(owner);
   const at: TileDropZone = { tileId: zone.tileId, side: zone.side };
   const dropped = dropAt(layout, source, at);
-  if (!dropped || blockedOf(teamKey)(at.tileId).includes(at.side)) return;
+  if (!dropped || blockedOf(teamKey, source)(at.tileId).includes(at.side)) return;
   const cause: LayoutCause = {
     gesture: at.side === "center" ? "tile.dragJoin" : "tile.dragSplit",
   };
