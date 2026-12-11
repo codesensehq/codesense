@@ -789,3 +789,23 @@ async fn a_typed_value_shows_as_a_changed_element_with_its_ref() {
     assert_eq!(changed[0]["ref"], "e2");
     assert_eq!(changed[0]["value"], "grace@example.com");
 }
+
+#[tokio::test]
+async fn an_act_with_no_earlier_read_answers_the_whole_page() {
+    let fake = FakeBrowser::default();
+    let drives = BrowserDrives::default();
+    // No tile_read first: a scroll by direction needs no ref.
+    let out = act(
+        &fake,
+        &drives,
+        TILE,
+        &op("scroll", json!({"direction": "down"})),
+        Duration::ZERO,
+        Duration::ZERO,
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(out["elements"].as_array().unwrap().len(), 4);
+    assert!(out.get("changes").is_none());
+}

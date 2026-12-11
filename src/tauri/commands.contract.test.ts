@@ -27,6 +27,9 @@ const EXTRACTOR_FILES = [
   "../features/license/api.ts",
   // The two-window driver's wrappers (the commands are registered under `e2e-webdriver`).
   "../app/e2e-windows-control.ts",
+  // The Browser tab's engine and page commands, and its favicon reads.
+  "../features/browser/lib/browser-commands.ts",
+  "../features/browser/lib/favicon.ts",
 ];
 
 // Command names may contain digits (e.g. `wv_e2e_seed_dispatch`), so the char class
@@ -51,8 +54,10 @@ const invokePattern = /invoke\s*(?:<[^>]*>)?\s*\(\s*["']([a-z0-9_]+)["']/g;
 // `groups::commands` hosts the group store's commands (group files and window pins).
 // `named_workspaces` hosts the saved named workspaces' commands; `apps::actions` the app view
 // actions' reply; `apps::tile_key` an app tile key's resolve.
+// `build_info` hosts the build id's read; `browser` the Browser tab's engine, page and favicon
+// commands.
 const handlerPattern =
-  /(?:commands|license::commands|dashboard_publish|verbs::commands|records::commands|mcp|mcp_registration|menu|renderer_watchdog|live_hub|weft|gif|flags|windows|groups::commands|named_workspaces|apps::actions|apps::tile_key)(?:::\w+)*::(\w+)/g;
+  /(?:commands|license::commands|dashboard_publish|verbs::commands|records::commands|mcp|mcp_registration|menu|renderer_watchdog|live_hub|weft|gif|flags|windows|groups::commands|named_workspaces|apps::actions|apps::tile_key|build_info|browser)(?:::\w+)*::(\w+)/g;
 // The same pattern held to a whole `generate_handler!` entry, so `zz_commands::foo` can't
 // pass through its `commands::foo` substring. No `g` flag: `.test()` with `g` is stateful.
 const handlerEntryPattern = new RegExp(`^(?:${handlerPattern.source})$`);

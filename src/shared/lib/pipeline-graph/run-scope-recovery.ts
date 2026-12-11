@@ -98,16 +98,23 @@ export async function runPipelineScopeRecovery(
 
   const recovered: ScopeRecoveryResult["recovered"] = [];
 
-  for (const [teamKey, scopePath] of Object.entries(deps.pipelineScope)) {
-    if (teamKey === NO_TEAM_SENTINEL) continue;
+  // Each team's scope is checked on its own, so the checks run together (they run before the
+  // window shows); each result applies in the order the teams are listed.
+  const checks = Object.entries(deps.pipelineScope).map(async ([teamKey, scopePath]) => {
+    if (teamKey === NO_TEAM_SENTINEL) return null;
     const repo = teamRepLookup.get(teamKey);
-    if (!repo || !repo.teamContentPath) continue;
-
+    if (!repo || !repo.teamContentPath) return null;
     const outcome = await recoverScopeForRepo(repo.repoPath, repo.teamContentPath, scopePath, find);
-    if (outcome) {
-      deps.setPipelineScope(teamKey, outcome.to);
-      recovered.push({ teamKey, from: outcome.from, to: outcome.to });
-    }
+    return outcome ? { teamKey, outcome } : null;
+  });
+  for (const checked of await Promise.all(checks)) {
+    if (!checked) continue;
+    deps.setPipelineScope(checked.teamKey, checked.outcome.to);
+    recovered.push({
+      teamKey: checked.teamKey,
+      from: checked.outcome.from,
+      to: checked.outcome.to,
+    });
   }
 
   if (recovered.length === 1) {
