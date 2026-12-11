@@ -69,7 +69,7 @@ const setNavCollapsed = (page: Page, collapsed: boolean) =>
   );
 
 for (const scheme of ["light", "dark"] as const) {
-  test(`a collapsed nav brings back no top bar; the corner clears the traffic lights and opens the nav (${scheme})`, async ({
+  test(`a collapsed nav brings back no top bar; the corner clears the traffic lights and opens the nav (${scheme}) @p1`, async ({
     page,
   }, testInfo) => {
     test.setTimeout(120_000);
