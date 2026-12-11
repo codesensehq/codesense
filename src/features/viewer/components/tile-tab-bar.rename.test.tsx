@@ -12,7 +12,12 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { useTabRenameRequestStore } from "@/features/viewer/lib/terminal-tab-keys";
 
 const tiles = vi.hoisted(() => ({ on: true }));
-vi.mock("@/features/viewer/lib/tile-key-actions", () => ({ tileKeysOn: () => tiles.on }));
+// Only the tiles switch is this test's: the rest stays real, so a module that registers with
+// tile-key-actions when it loads (pane-workspaces' undo bindings) still finds what it needs.
+vi.mock("@/features/viewer/lib/tile-key-actions", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/viewer/lib/tile-key-actions")>()),
+  tileKeysOn: () => tiles.on,
+}));
 
 import { canRenameTileTab, renameFocusedTileTab } from "@/features/viewer/lib/tile-tab-rename";
 
