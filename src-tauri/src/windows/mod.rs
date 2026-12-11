@@ -19,6 +19,7 @@ pub mod commands;
 #[cfg(feature = "e2e-webdriver")]
 pub mod e2e;
 pub mod focus;
+pub mod finder_open;
 pub mod focus_cmd;
 pub mod human;
 pub mod item_key;
