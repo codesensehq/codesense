@@ -916,10 +916,8 @@ export function openKeyBesideKey(
   { focus = false, by = PERSON }: { focus?: boolean; by?: LayoutActor } = {},
 ): boolean {
   const held = scopeHoldingKey(scopeId, besideKey);
-  if (!held || held.scope.id !== scopeId || scopeHoldingKey(scopeId, key)) return false;
+  if (!held || held.scope.id !== scopeId || liveCopyOf(scopeId, key)) return false;
   const { scope, cell } = held;
-  const item = itemKeyOfTileTab(scope.teamKey, key);
-  if (item && satelliteHolds(scope.teamKey, item.id)) return false;
   const { layout, workspaces } = scope;
   const right = tileNeighbour(layout.tree, cell, "right");
   const drop =
@@ -1648,6 +1646,17 @@ function scopeHoldingKey(
     if (scope && cell) return { scope, cell };
   }
   return null;
+}
+
+/** Where `key` is live already, so an open makes no second copy (a tile is live in one place):
+ *  the scope of `scopeId`'s team whose tiles hold it, "window" when another window holds it, or
+ *  null. */
+export function liveCopyOf(scopeId: TileScopeId, key: string): TileScopeId | "window" | null {
+  const held = scopeHoldingKey(scopeId, key);
+  if (held) return held.scope.id;
+  const teamKey = teamOfScope(scopeId);
+  const item = itemKeyOfTileTab(teamKey, key);
+  return item && satelliteHolds(teamKey, item.id) ? "window" : null;
 }
 
 /** The scope of `scopeId`'s team whose tiles hold `key` as a tab, or null when none does. */
