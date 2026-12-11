@@ -73,6 +73,7 @@ import {
   selectRunningTerminalTabIndex,
   setMainOpenRedirect,
   useViewerStore,
+  whenTileLayoutsRestored,
   type TerminalTab,
 } from "@/shared/stores/viewer-store";
 import { tauriNamedWorkspaces } from "@/tauri/named-workspaces";
@@ -582,16 +583,20 @@ function whenDocsConnected(): Promise<string> {
   });
 }
 
-/** Settles once the viewer's saved layout is back, or there was none, or it failed. */
-function whenLayoutRestored(): Promise<void> {
-  if (viewer().persistedStateRestored) return Promise.resolve();
-  return new Promise((resolve) => {
-    const stop = useViewerStore.subscribe((s) => {
-      if (!s.persistedStateRestored) return;
-      stop();
-      resolve();
+/** Settles once the viewer's saved layout is back and its tile layouts are read from their
+ *  files, or there was none, or it failed. A save before then would be dropped
+ *  (`layout-store-client.ts`), so a landing or a migration waits for this. */
+async function whenLayoutRestored(): Promise<void> {
+  if (!viewer().persistedStateRestored) {
+    await new Promise<void>((resolve) => {
+      const stop = useViewerStore.subscribe((s) => {
+        if (!s.persistedStateRestored) return;
+        stop();
+        resolve();
+      });
     });
-  });
+  }
+  await whenTileLayoutsRestored();
 }
 
 /**
