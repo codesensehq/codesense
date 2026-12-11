@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde_json::{json, Map, Value};
 
 use super::browser_drive::{
-    act, browser_action_op, is_browser_tile, key_of, navigable, read, rect_of_box, snapshot,
+    act, browser_action_op, is_browser_tile, key_of, navigable, read, rect_of_box, snapshot, until,
     BrowserDrives, Cdp, Rect, LOAD_WAIT, MAY_START_WAIT, REDACTED, WILL_START_WAIT,
 };
 
@@ -846,4 +846,47 @@ async fn waiting_ops_take_the_tab_in_the_order_they_came() {
         w.await.unwrap();
     }
     assert_eq!(*order.lock().unwrap(), [0, 1, 2]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_op_out_of_time_stops_between_keys_never_holding_one_down() {
+    /// Each call takes 10 ms, so a deadline can land between a key's down and its up.
+    struct Slow(FakeBrowser);
+    #[async_trait::async_trait]
+    impl Cdp for Slow {
+        async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            self.0.call(method, params).await
+        }
+    }
+    for cut in (5..200).step_by(10) {
+        let fake = Slow(FakeBrowser::default());
+        let drives = BrowserDrives::default();
+        read(&fake, &drives, TILE).await.unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(cut);
+        let op = act(
+            &fake,
+            &drives,
+            TILE,
+            &op(
+                "type",
+                json!({"ref": "e2", "text": "hello world", "pace": "instant"}),
+            ),
+            Duration::ZERO,
+            Duration::ZERO,
+            &|_| {},
+        );
+        assert!(
+            until(&drives, TILE, deadline, op).await.is_none(),
+            "cut at {cut} ms"
+        );
+        let calls = fake.0.calls.lock().unwrap();
+        let keys = |up: bool| {
+            calls
+                .iter()
+                .filter(|(m, p)| m == "Input.dispatchKeyEvent" && (p["type"] == "keyUp") == up)
+                .count()
+        };
+        assert_eq!(keys(false), keys(true), "cut at {cut} ms left a key down");
+    }
 }

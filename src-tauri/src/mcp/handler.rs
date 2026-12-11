@@ -10013,9 +10013,9 @@ impl CodesenseHandler {
             .await
             .map_err(|_| "the Browser tab is busy with another op; try again".to_string())?;
         registry.set_driver(key, driver.as_deref());
-        let answer = tokio::time::timeout_at(deadline, run)
+        let answer = crate::apps::browser_drive::until(&drives, key, deadline, run)
             .await
-            .map_err(|_| "the Browser tab did not answer in time".to_string());
+            .ok_or_else(|| "the Browser tab did not answer in time".to_string());
         registry.set_driver(key, None);
         answer?
     }
