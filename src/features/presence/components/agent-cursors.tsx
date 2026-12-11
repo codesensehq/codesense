@@ -594,25 +594,26 @@ function AgentMark({
         </div>,
         document.body,
       )}
-      {chatOpen}
+      {/* One chat in one place, collapsed or open: opening it from its reply box keeps that box,
+          its text and its focus, so nothing typed as it opens is lost. */}
+      {chatOpen ||
+        (bubble &&
+          createPortal(
+            // Collapsed, beside the settled cursor, it already reads as a chat: face, latest line
+            // and a reply box. At home it is quieter.
+            <CursorChat
+              item={item}
+              tip={dest.at}
+              color={color}
+              open={false}
+              quiet={homeLine}
+              onOpen={() => openCursorChat(item.session, dest.at, "cursor")}
+              onClose={() => closeCursorChat(item.session)}
+            />,
+            document.body,
+          ))}
       {/* A thin dashed line in the agent's colour from the docked chat to its working cursor. */}
       {opened && <ChatTether session={item.session} color={color} />}
-      {!opened &&
-        bubble &&
-        createPortal(
-          // Collapsed, beside the settled cursor, it already reads as a chat: face, latest line
-          // and a reply box. At home it is quieter.
-          <CursorChat
-            item={item}
-            tip={dest.at}
-            color={color}
-            open={false}
-            quiet={homeLine}
-            onOpen={() => openCursorChat(item.session, dest.at, "cursor")}
-            onClose={() => closeCursorChat(item.session)}
-          />,
-          document.body,
-        )}
     </>
   );
 }

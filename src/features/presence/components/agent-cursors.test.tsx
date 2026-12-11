@@ -739,6 +739,28 @@ describe("the chat docked at the cursor, opened from a face, and Pause", () => {
     }
   });
 
+  it("opening from the reply box keeps the box, so nothing typed as it opens is lost", () => {
+    const { send } = setup();
+    act(() => useViewerStore.getState().updateSettings({ agentCursor: "jump" }));
+    send(step());
+    say("Working on the dates.");
+    act(() => vi.advanceTimersByTime(600));
+    const box = within(chatBox()!.closest<HTMLElement>("[data-cursor-chat]")!).getByRole(
+      "textbox",
+    ) as HTMLTextAreaElement;
+    // Focusing the collapsed reply box opens the chat; the person types straight on.
+    act(() => box.focus());
+    let typed = "";
+    for (const key of "fast reply") {
+      typed += key;
+      fireEvent.change(box, { target: { value: typed } });
+    }
+    const reply = within(openChat()!).getByRole("textbox", { name: "Reply to Mira" });
+    expect(reply).toBe(box);
+    expect((reply as HTMLTextAreaElement).value).toBe("fast reply");
+    act(() => useViewerStore.getState().updateSettings({ agentCursor: "glide" }));
+  });
+
   it("Pause freezes the cursor where it is, grey and tagged paused, until Resume", async () => {
     const { send } = setup();
     act(() => useViewerStore.getState().updateSettings({ agentCursor: "jump" }));
