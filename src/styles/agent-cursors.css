@@ -22,13 +22,63 @@
   will-change: transform;
   transition: opacity 0.3s ease;
 }
+/* The path's tip is at (1, 1) in its box: the box sits 1 px up and left, so the tip is the
+   cursor's point (its hotspot) exactly. */
 .cs-agent-pointer {
   display: block;
+  margin: -1px 0 0 -1px;
   fill: var(--cs-agent-c, var(--ring));
   stroke: var(--background);
   stroke-width: 1;
   filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.35));
 }
+/* A click's press: the pointer squeezes toward its tip for about 100 ms (the tip stays on its
+   pixel), and a ring grows from the tip and fades over about 250 ms. The ring is centred on the
+   cursor's origin, which is the tip's pixel. */
+.cs-agent-pressing {
+  transform-origin: 1px 1px;
+  animation: cs-agent-press 0.1s ease-out;
+}
+@keyframes cs-agent-press {
+  50% {
+    transform: scale(0.9);
+  }
+}
+.cs-agent-press {
+  position: absolute;
+  left: -12px;
+  top: -12px;
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--cs-agent-c, var(--ring));
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+  animation: cs-agent-ring 0.25s ease-out;
+}
+@keyframes cs-agent-ring {
+  from {
+    opacity: 0.9;
+    transform: scale(0.25);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+/* No action for a while: the resting cursor fades out until the agent's next step. */
+.cs-agent-cursor[data-agent-idle] {
+  opacity: 0;
+  transition: opacity 0.6s ease;
+}
+/* Under reduced motion the cursor doesn't travel (it is placed) or squeeze; the ring still shows
+   where it clicked. */
+@media (prefers-reduced-motion: reduce) {
+  .cs-agent-pressing {
+    animation: none;
+  }
+}
+
 /* The tag sits 16 px right and 18 px down from the pointer's tip, so the 14 × 18 pointer never
    covers the face (C13). */
 .cs-agent-tag {
