@@ -25,16 +25,23 @@ use tokio::sync::oneshot;
 /// The viewer hears one named-workspace request: `{requestId, op, args}`.
 pub const NAMED_WORKSPACE_REQUEST_EVENT: &str = "named-workspaces:request";
 
-/// How long a tool waits for the viewer's answer. The viewer answers at once, so this only
-/// bounds a missing window.
+/// How long a tool waits for the viewer to answer or hold its request. The viewer answers at
+/// once, or holds a request whose op asks the person first, so this only bounds a missing window.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// The viewer's answer to one request: its JSON reply or why it could not.
 pub type NamedWorkspaceReply = Result<serde_json::Value, String>;
 
+/// One request waiting on the viewer: where its reply goes, and the signal that the viewer holds
+/// it while the person answers.
+struct Pending {
+    reply: oneshot::Sender<NamedWorkspaceReply>,
+    hold: Option<oneshot::Sender<()>>,
+}
+
 #[derive(Default)]
 pub struct NamedWorkspaceRegistry {
-    inner: Mutex<HashMap<String, oneshot::Sender<NamedWorkspaceReply>>>,
+    inner: Mutex<HashMap<String, Pending>>,
     seq: AtomicU64,
 }
 
@@ -43,23 +50,55 @@ impl NamedWorkspaceRegistry {
         Self::default()
     }
 
-    pub fn register(&self) -> (String, oneshot::Receiver<NamedWorkspaceReply>) {
+    /// A new request: its id, its reply, and the signal that the viewer holds it.
+    pub fn register(
+        &self,
+    ) -> (
+        String,
+        oneshot::Receiver<NamedWorkspaceReply>,
+        oneshot::Receiver<()>,
+    ) {
         let id = format!("named-ws-{}", self.seq.fetch_add(1, Ordering::Relaxed));
-        let (tx, rx) = oneshot::channel();
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id.clone(), tx);
-        (id, rx)
+        let (reply, rx) = oneshot::channel();
+        let (hold, held) = oneshot::channel();
+        let pending = Pending {
+            reply,
+            hold: Some(hold),
+        };
+        self.lock().insert(id.clone(), pending);
+        (id, rx, held)
     }
 
     /// Consume-once: a late or duplicate reply finds nothing.
     pub fn take(&self, request_id: &str) -> Option<oneshot::Sender<NamedWorkspaceReply>> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(request_id)
+        self.lock().remove(request_id).map(|pending| pending.reply)
     }
+
+    /// The viewer holds `request_id` while the person answers: its tool waits as long as that
+    /// takes. Once only; an unknown or answered request is no change.
+    pub fn hold(&self, request_id: &str) {
+        let hold = self
+            .lock()
+            .get_mut(request_id)
+            .and_then(|pending| pending.hold.take());
+        if let Some(hold) = hold {
+            let _ = hold.send(());
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Pending>> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// The viewer holds a request whose op asks the person first (a close that asks, an export):
+/// its tool then waits for the answer however long the person takes.
+#[tauri::command]
+pub fn hold_named_workspace_request(
+    registry: tauri::State<'_, NamedWorkspaceRegistry>,
+    request_id: String,
+) {
+    registry.hold(&request_id);
 }
 
 /// The viewer answers a named-workspace request: `result` on success, else `error`.
@@ -90,19 +129,41 @@ pub(crate) async fn request<R: tauri::Runtime>(
     let registry = app
         .try_state::<NamedWorkspaceRegistry>()
         .ok_or("named workspace bridge not registered")?;
-    let (request_id, rx) = registry.register();
+    let (request_id, rx, held) = registry.register();
     let payload = serde_json::json!({ "requestId": request_id, "op": op, "args": args });
     if let Err(error) = app.emit(NAMED_WORKSPACE_REQUEST_EVENT, payload) {
         registry.take(&request_id);
         return Err(error.to_string());
     }
-    match tokio::time::timeout(REQUEST_TIMEOUT, rx).await {
-        Ok(Ok(reply)) => reply,
-        Ok(Err(_)) => Err("the workspace store closed before it answered".into()),
-        Err(_) => {
-            registry.take(&request_id);
-            Err("the CodeSense window did not answer; open the app and try again".into())
+    let reply = await_reply(rx, held, REQUEST_TIMEOUT).await;
+    if reply.is_none() {
+        registry.take(&request_id);
+    }
+    match reply {
+        Some(Ok(reply)) => reply,
+        Some(Err(_)) => Err("the workspace store closed before it answered".into()),
+        None => Err("the CodeSense window did not answer; open the app and try again".into()),
+    }
+}
+
+/// The viewer's reply to a request: within `limit`, or however long it takes once the viewer
+/// holds it. `None` when the viewer neither answered nor held it in time.
+async fn await_reply(
+    mut rx: oneshot::Receiver<NamedWorkspaceReply>,
+    held: oneshot::Receiver<()>,
+    limit: Duration,
+) -> Option<Result<NamedWorkspaceReply, oneshot::error::RecvError>> {
+    let first = tokio::time::timeout(limit, async {
+        tokio::select! {
+            reply = &mut rx => Some(reply),
+            Ok(()) = held => None,
         }
+    })
+    .await
+    .ok()?;
+    match first {
+        Some(reply) => Some(reply),
+        None => Some(rx.await),
     }
 }
 
@@ -377,7 +438,7 @@ mod tests {
     #[test]
     fn a_reply_reaches_its_request_once() {
         let registry = NamedWorkspaceRegistry::new();
-        let (id, mut rx) = registry.register();
+        let (id, mut rx, _held) = registry.register();
         registry
             .take(&id)
             .unwrap()
@@ -385,5 +446,49 @@ mod tests {
             .unwrap();
         assert!(registry.take(&id).is_none());
         assert_eq!(rx.try_recv().unwrap().unwrap()["ok"], true);
+    }
+
+    const LIMIT: Duration = Duration::from_millis(100);
+
+    #[tokio::test]
+    async fn a_request_nobody_answers_or_holds_fails_at_the_limit() {
+        let registry = NamedWorkspaceRegistry::new();
+        let (_id, rx, held) = registry.register();
+        assert!(await_reply(rx, held, LIMIT).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_held_request_waits_for_the_person_past_the_limit() {
+        let registry = std::sync::Arc::new(NamedWorkspaceRegistry::new());
+        let (id, rx, held) = registry.register();
+        registry.hold(&id);
+        registry.hold(&id);
+        let answer = std::sync::Arc::clone(&registry);
+        tokio::spawn(async move {
+            // The person answers the close's question well after the window's limit.
+            tokio::time::sleep(LIMIT * 3).await;
+            let reply = answer.take(&id).unwrap();
+            reply
+                .send(Ok(serde_json::json!({"closed": "tab"})))
+                .unwrap();
+        });
+        let reply = await_reply(rx, held, LIMIT)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(reply["closed"], "tab");
+    }
+
+    #[tokio::test]
+    async fn an_answer_within_the_limit_returns_at_once() {
+        let registry = NamedWorkspaceRegistry::new();
+        let (id, rx, held) = registry.register();
+        let reply = registry.take(&id).unwrap();
+        reply.send(Err("unknown tab".into())).unwrap();
+        let started = std::time::Instant::now();
+        let reply = await_reply(rx, held, Duration::from_secs(20)).await;
+        assert_eq!(reply.unwrap().unwrap().unwrap_err(), "unknown tab");
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 }
