@@ -109,7 +109,7 @@ pub fn read(path: &Path, range: &str) -> Result<Json, String> {
                 };
                 for (c, slot) in out.iter_mut().enumerate() {
                     match row.get(range.start.col as usize - 1 + c) {
-                        Some(text) if !text.is_empty() => *slot = json!(text),
+                        Some(text) if !str::is_empty(text) => *slot = json!(text),
                         _ => {}
                     }
                 }
@@ -219,7 +219,7 @@ pub fn write(
 pub fn changed_request(path: &str, written: &Json) -> Json {
     let range = written["range"].as_str().unwrap_or("A1");
     let at = match written["sheet"].as_str() {
-        Some(sheet) => format!("'{}'!{range}", sheet.replace('\'', "''")),
+        Some(sheet) => format!("'{}'!{range}", str::replace(sheet, '\'', "''")),
         None => range.to_string(),
     };
     json!({ "path": path, "at": at })

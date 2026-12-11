@@ -3039,8 +3039,8 @@ fn validate_frame_path<R: tauri::Runtime>(
     // The app's viewer of a file the person opened outside every context reads that file, as it
     // resolves now and while it stays granted, and nothing else: not its neighbours.
     if frame.person_open {
-        let own = std::fs::canonicalize(&frame.document_path).ok();
-        let real = std::fs::canonicalize(path).ok();
+        let own = Result::ok(std::fs::canonicalize(&frame.document_path));
+        let real = Result::ok(std::fs::canonicalize(path));
         let it = own.is_some() && real == own;
         return (it && crate::commands::person_opens::is_granted(path))
             .then_some(())

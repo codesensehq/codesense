@@ -2543,7 +2543,10 @@ fn the_retired_preview_has_no_writer_exception() {
 /// in `run` (lib.rs). Std, external and derived calls with no body here.
 /// 323: one more from the browser work, measured locally after it moved on: `String::new()` for
 /// the blank URL in `BrowserRegistry::ensure_open` (browser/mod.rs), a std constructor with no body here.
-const MAX_UNRESOLVED_PATHS: usize = 323;
+/// 325: two more after the browser favicons and the sheet tools landed, neither with a form the
+/// census resolves: `url::Url::parse` in `browser::favicon::host_of`, and `String::new()` for an
+/// empty cell in `mcp::sheet_tools::delimited_text`.
+const MAX_UNRESOLVED_PATHS: usize = 325;
 /// The most method calls that several crate types define and that resolve to
 /// none of them, because the caller names none of those types (`.name()`, `.id()`
 /// on a value whose type is inferred). This is the walk's main blind spot; the
@@ -2690,7 +2693,14 @@ const MAX_UNRESOLVED_PATHS: usize = 323;
 /// URL argument in `browser_drive::browser_action_op`.
 /// 7_064: the saved-workspace store reads its folder one file per workspace, and
 /// `DirEntry::path()` in `named_workspaces::list_in` has no form the census resolves.
-const MAX_UNRESOLVED_METHODS: usize = 7_064;
+/// 7_076: the browser favicons and profile, the frame checks and the sheet tools added 32 more;
+/// 20 are rewritten (`Result::ok`, `Vec::retain`, `<[_]>::is_empty`, `str::`, `&*`). The 12 left
+/// have no form the census resolves: in `browser::favicon`, `DirEntry::path` (`evict`) and
+/// reqwest's `status` twice and `bytes` (`fetch`); `Command::status` in
+/// `browser::profile::exclude_from_backups`; in `mcp::sheet_tools`, the office crate's
+/// `CellRef::name` four times (`read`, `span`), `BTreeMap::is_empty` (`edits_of`), and
+/// `serde_json`'s `as_str` twice (`changed_request`).
+const MAX_UNRESOLVED_METHODS: usize = 7_076;
 
 /// The most lines each census list prints on failure; the env vars print them all.
 const LISTING_CAP: usize = 100;

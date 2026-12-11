@@ -46,7 +46,7 @@ fn file(root: &Path, host: &str) -> PathBuf {
 
 /// The host of an http(s) URL, lowercased; `None` for anything else.
 pub(crate) fn host_of(url: &str) -> Option<String> {
-    let parsed = url::Url::parse(url).ok()?;
+    let parsed = Result::ok(url::Url::parse(url))?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return None;
     }
@@ -56,14 +56,12 @@ pub(crate) fn host_of(url: &str) -> Option<String> {
 /// A host's kept icon, while it is fresh.
 pub(crate) fn read(root: &Path, host: &str) -> Option<String> {
     let path = file(root, host);
-    let age = std::fs::metadata(&path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| SystemTime::now().duration_since(t).ok())?;
+    let modified = Result::ok(std::fs::metadata(&path).and_then(|m| m.modified()))?;
+    let age = Result::ok(SystemTime::now().duration_since(modified))?;
     if age > MAX_AGE {
         return None;
     }
-    std::fs::read_to_string(path).ok()
+    Result::ok(std::fs::read_to_string(path))
 }
 
 /// Keeps `bytes` (of type `mime`) as `host`'s icon and returns its data URL.
@@ -89,12 +87,12 @@ fn evict(root: &Path) {
     let now = SystemTime::now();
     let mut files: Vec<(SystemTime, u64, PathBuf)> =
         Iterator::collect(Iterator::filter_map(entries, |e| {
-            let e = e.ok()?;
-            let meta = e.metadata().ok()?;
-            Some((meta.modified().ok()?, meta.len(), e.path()))
+            let e = Result::ok(e)?;
+            let meta = Result::ok(e.metadata())?;
+            Some((Result::ok(meta.modified())?, meta.len(), e.path()))
         }));
     // An icon too old to show is never read again: it goes, so nothing stale stays on disk.
-    files.retain(|(at, _, path)| {
+    Vec::retain(&mut files, |(at, _, path)| {
         let expired = now.duration_since(*at).is_ok_and(|age| age > MAX_AGE);
         !(expired && std::fs::remove_file(path).is_ok())
     });
@@ -159,7 +157,7 @@ async fn fetch(url: &str) -> Result<(String, Vec<u8>), String> {
     let content_type = response
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
+        .and_then(|v| Result::ok(v.to_str()))
         .map(String::from);
     let mime = mime_of(content_type.as_deref(), url).ok_or("not an image")?;
     let bytes = response.bytes().await.map_err(|e| e.to_string())?;
@@ -253,7 +251,12 @@ mod tests {
         store(dir.path(), "old.example", "image/png", b"\x89PNG").unwrap();
         let old = file(dir.path(), "old.example");
         let long_ago = SystemTime::now() - MAX_AGE - Duration::from_secs(60);
-        std::fs::File::options().write(true).open(&old).unwrap().set_modified(long_ago).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
         store(dir.path(), "new.example", "image/png", b"\x89PNG").unwrap();
         assert!(!old.exists());
         assert!(file(dir.path(), "new.example").exists());

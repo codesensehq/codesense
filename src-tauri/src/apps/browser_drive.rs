@@ -711,7 +711,7 @@ async fn key_event(cdp: &dyn Cdp, key: &Key) -> Result<(), String> {
         down["text"] = json!(text);
         down["unmodifiedText"] = json!(text);
     }
-    if !key.commands.is_empty() {
+    if !<[_]>::is_empty(&key.commands) {
         down["commands"] = json!(key.commands);
     }
     cdp.call("Input.dispatchKeyEvent", down).await?;
