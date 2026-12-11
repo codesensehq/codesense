@@ -48,7 +48,7 @@ function findSessionForAgentId(agentId: string): AgentSessionRow | null {
  */
 export async function locateAgentByAgentId(
   agentId: string,
-  options?: Pick<ShowOptions, "preserveFocus">,
+  options?: Pick<ShowOptions, "preserveFocus" | "inWorkspace">,
 ): Promise<{ located: boolean; outcome: ShowOutcome }> {
   const row = findSessionForAgentId(agentId);
   if (!row) {

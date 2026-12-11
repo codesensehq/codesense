@@ -7,11 +7,16 @@ const base: PlaceInput = {
   teamKey: "org/team",
   headless: false,
   offlineMachine: null,
-  tab: { teamKey: "org/team", workspaceId: "ws-1", tabId: "tab-1", state: "running" },
+  tab: {
+    teamKey: "org/team",
+    workspaceId: "ws-1",
+    tabId: "tab-1",
+    sessionId: "s-1",
+    state: "running",
+  },
   workspaceOpen: true,
   area: null,
   ownerElsewhere: null,
-  areaHidden: false,
   tileKey: "tab-1",
 };
 const at = (patch: Partial<PlaceInput>): PlaceInput => ({ ...base, ...patch });
@@ -25,7 +30,8 @@ describe("selectSessionPlace", () => {
       tabId: "tab-1",
       tileKey: "tab-1",
       area: null,
-      showArea: false,
+      sessionId: "s-1",
+      inBottom: false,
       minimized: false,
     });
   });
@@ -41,13 +47,10 @@ describe("selectSessionPlace", () => {
     });
   });
 
-  it("asks to show a bottom slot that ⌘\\ hid, and only then", () => {
-    expect(selectSessionPlace(at({ area: "bottom", areaHidden: true }))).toMatchObject({
-      showArea: true,
-    });
-    expect(selectSessionPlace(at({ area: "bottom", areaHidden: false }))).toMatchObject({
-      showArea: false,
-    });
+  it("marks a tab in the bottom slot, and only there", () => {
+    expect(selectSessionPlace(at({ area: "bottom" }))).toMatchObject({ inBottom: true });
+    expect(selectSessionPlace(at({ area: "fourth" }))).toMatchObject({ inBottom: false });
+    expect(selectSessionPlace(base)).toMatchObject({ inBottom: false });
   });
 
   it("names the window that holds a tab another window shows", () => {

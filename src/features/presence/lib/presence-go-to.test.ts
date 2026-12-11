@@ -51,7 +51,8 @@ const TAB_PLACE = {
   tabId: "tab-1",
   tileKey: "agent:t/ada",
   area: null,
-  showArea: false,
+  sessionId: "s-1",
+  inBottom: false,
   minimized: false,
 } as const;
 
