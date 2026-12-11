@@ -12,6 +12,7 @@ import { sendTextToTerminal } from "@/shared/lib/send-to-terminal";
 import { OwningScopeProvider, warmScopes } from "@/shared/lib/warm-scopes";
 import { clearHeadingFlash } from "../lib/note-headings";
 import { makeHeadingEl, makeScrollContainer } from "../lib/note-headings.test-utils";
+import { beginNoteHandoff, resetNoteTiles } from "@/features/notes/lib/note-tile-handoff";
 
 // Mock Tiptap editor
 const mockChain = {
@@ -23,6 +24,7 @@ const mockChain = {
   toggleCodeBlock: vi.fn(() => mockChain),
   setParagraph: vi.fn(() => mockChain),
   setContent: vi.fn(() => mockChain),
+  insertContent: vi.fn(() => mockChain),
   run: vi.fn(),
 };
 
@@ -935,5 +937,31 @@ describe("ScratchNotePanel - SW-SN-15 go-to-heading modal jump seam", () => {
     expect(heading.classList.contains("scratch-heading-flash")).toBe(false);
     // …but the stale one-shot signal is still cleared so it can't linger.
     expect(mockActions.clearHeadingJump).toHaveBeenCalled();
+  });
+});
+
+describe("ScratchNotePanel — a note tile's hand-off", () => {
+  afterEach(() => resetNoteTiles());
+
+  it("takes focus at the end of the note and gets the keys typed since the click", () => {
+    mockStoreState.notes = [{ id: "n1", title: "One", pinned: false, lastOpenedAt: 1 }];
+    mockStoreState.activeNoteId = "n1";
+    beginNoteHandoff("n1");
+    for (const key of ["h", "i"])
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+    render(<ScratchNotePanel />);
+    expect(mockEditor.setEditable).toHaveBeenCalledWith(true);
+    expect(mockChain.focus).toHaveBeenCalledWith("end");
+    expect(mockChain.insertContent).toHaveBeenCalledWith({ type: "text", text: "hi" });
+    expect(mockChain.run).toHaveBeenCalled();
+  });
+
+  it("does nothing to focus without a hand-off for the active note", () => {
+    mockStoreState.notes = [{ id: "n1", title: "One", pinned: false, lastOpenedAt: 1 }];
+    mockStoreState.activeNoteId = "n1";
+    beginNoteHandoff("other");
+    render(<ScratchNotePanel />);
+    expect(mockChain.insertContent).not.toHaveBeenCalled();
+    expect(mockChain.focus).not.toHaveBeenCalledWith("end");
   });
 });
