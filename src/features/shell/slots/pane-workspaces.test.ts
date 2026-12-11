@@ -19,6 +19,18 @@ vi.mock("./slot-areas", () => ({
 }));
 vi.mock("./slot-defaults", () => ({ whenAreaRegistered: async () => true }));
 vi.mock("@/features/shell/lib/right-area", () => ({ RIGHT_AREA: "right" }));
+const undo = vi.hoisted(() => ({
+  record: vi.fn((_team: string, change: () => unknown, _by: unknown) => change()),
+  bindings: null as null | {
+    read: (team: string) => Record<string, string>;
+    apply: (team: string, areas: Record<string, string>) => void;
+  },
+}));
+vi.mock("@/features/viewer/lib/tile-key-actions", () => ({
+  recordPaneChange: undo.record,
+  setPaneBindings: (b: typeof undo.bindings) => (undo.bindings = b),
+}));
+vi.mock("@/shared/lib/team-key", () => ({ getActiveTeamKey: () => "acme:default" }));
 vi.mock("@/features/viewer/lib/terminal-column", () => ({ BOTTOM_AREA: "bottom" }));
 vi.mock("@/shared/stores/panel-behaviour", () => ({ setPanelVisible: m.panel }));
 vi.mock("@/features/viewer/lib/named-workspaces-app", () => ({
@@ -82,6 +94,26 @@ describe("the pane tools in the window", () => {
     });
     expect(m.unbind).toHaveBeenCalledWith("right");
     expect(m.panel).toHaveBeenCalledWith("right", false);
+  });
+
+  it("records each open as one undo step by the agent that asked", async () => {
+    await handlePaneRequest("pane.openWorkspace", {
+      workspace: "Leads",
+      pane: "right",
+      session: "s1",
+    });
+    expect(undo.record).toHaveBeenCalledWith("acme:default", expect.any(Function), {
+      kind: "agent",
+      id: "s1",
+    });
+  });
+
+  it("puts each pane's workspace back on an undo, and reads them for the step", () => {
+    m.bindings = { right: "acme:default|ws-leads", bottom: "other:team|x" };
+    expect(undo.bindings?.read("acme:default")).toEqual({ right: "acme:default|ws-leads" });
+    undo.bindings?.apply("acme:default", { bottom: "acme:default|ws-leads" });
+    expect(m.send).toHaveBeenCalledWith("acme:default|ws-leads", "bottom");
+    expect(m.unbind).toHaveBeenCalledWith("right");
   });
 
   it("puts back what each pane showed on the next start", async () => {

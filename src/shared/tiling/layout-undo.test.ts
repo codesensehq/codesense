@@ -80,6 +80,16 @@ describe("recordLayoutChange", () => {
     expect(redoLayoutChange(snap(tree))).toEqual(wide);
   });
 
+  it("counts a pane's workspace as a change: a pane opened or closed is one step", () => {
+    const shown = { ...snap(tree), areas: { right: "acme|ws-leads" } };
+    expect(recordLayoutChange(snap(tree), shown, AGENT)).toBe(true);
+    expect(recordLayoutChange(shown, { ...shown, areas: { ...shown.areas } }, AGENT)).toBe(false);
+    // No panes and an empty map are the same.
+    expect(recordLayoutChange(snap(tree), { ...snap(tree), areas: {} }, PERSON)).toBe(false);
+    expect(undoLayoutChange(shown)).toEqual(snap(tree));
+    expect(redoLayoutChange(snap(tree))).toEqual(shown);
+  });
+
   it("tags each step with the person or the agent that made it", () => {
     const [s0, s1, s2] = chain(3);
     recordLayoutChange(s0, s1, PERSON);

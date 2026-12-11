@@ -15,6 +15,9 @@ import {
 import { namedWorkspaceById, namedWorkspaceByName } from "@/shared/stores/named-workspaces";
 import { setPanelVisible } from "@/shared/stores/panel-behaviour";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { getActiveTeamKey } from "@/shared/lib/team-key";
+import type { LayoutActor } from "@/shared/tiling/layout-undo";
+import { recordPaneChange, setPaneBindings } from "@/features/viewer/lib/tile-key-actions";
 import { parseWorkspaceKey, workspaceKey } from "@/shared/lib/workspace-key";
 
 import { sendWorkspaceToArea, unbindArea, useSlotAreas, workspaceScopeOf } from "./slot-areas";
@@ -47,25 +50,45 @@ function workspaceIdOf(key: string | undefined): string | null {
   return list.find((w) => workspaceKey(teamKey, w) === key)?.id ?? null;
 }
 
-/** Shows saved workspace `ref` (an id or a name) in `pane`; throws a message the tool returns. */
-async function showInPane(ref: string, pane: Pane): Promise<{ workspace: string; pane: Pane }> {
+/** Shows workspace `key` in `pane`, or empties and hides it with none: the one way a pane
+ *  changes, for a request, a restart and an undo alike. False when the workspace isn't open. */
+function setPane(pane: Pane, key: string | undefined): boolean {
+  const area = AREA_OF[pane];
+  if (key === undefined) {
+    if (useSlotAreas.getState().bindings[area] !== undefined) unbindArea(area);
+    setPaneShown(pane, false);
+    return true;
+  }
+  if (!sendWorkspaceToArea(key, area)) return false;
+  setPaneShown(pane, true);
+  return true;
+}
+
+/** Who asked: the agent a request names, else the person. */
+const actorOf = (session: unknown): LayoutActor =>
+  typeof session === "string" && session ? { kind: "agent", id: session } : { kind: "person" };
+
+/** Shows saved workspace `ref` (an id or a name) in `pane`, as one undo step by `by`; throws a
+ *  message the tool returns. */
+async function showInPane(
+  ref: string,
+  pane: Pane,
+  by: LayoutActor,
+): Promise<{ workspace: string; pane: Pane }> {
   const row = namedWorkspaceById(ref) ?? namedWorkspaceByName(ref);
   if (!row) throw new Error(`No workspace ${ref}; see workspace_list`);
   const teamKey = await openSavedWorkspaceAside(row.id);
   const key = teamKey ? workspaceScopeOf(teamKey, row.id) : null;
-  if (!key || !sendWorkspaceToArea(key, AREA_OF[pane])) {
+  if (!teamKey || !key || !recordPaneChange(teamKey, () => setPane(pane, key), by)) {
     throw new Error(`${row.name} could not be opened in the ${pane} pane`);
   }
-  setPaneShown(pane, true);
   return { workspace: row.name, pane };
 }
 
-/** Empties `pane` and hides it. */
-function closePane(pane: Pane): { pane: Pane; closed: string | null } {
-  const area = AREA_OF[pane];
-  const id = workspaceIdOf(useSlotAreas.getState().bindings[area]);
-  if (id) unbindArea(area);
-  setPaneShown(pane, false);
+/** Empties `pane` and hides it, as one undo step by `by`. */
+function closePane(pane: Pane, by: LayoutActor): { pane: Pane; closed: string | null } {
+  const id = workspaceIdOf(useSlotAreas.getState().bindings[AREA_OF[pane]]);
+  recordPaneChange(getActiveTeamKey(), () => setPane(pane, undefined), by);
   return { pane, closed: id ? (namedWorkspaceById(id)?.name ?? id) : null };
 }
 
@@ -75,8 +98,9 @@ export function handlePaneRequest(
   args: Record<string, unknown>,
 ): Promise<unknown> | unknown {
   const pane = paneOf(args.pane);
-  if (op === "pane.openWorkspace") return showInPane(String(args.workspace ?? ""), pane);
-  if (op === "pane.close") return closePane(pane);
+  const by = actorOf(args.session);
+  if (op === "pane.openWorkspace") return showInPane(String(args.workspace ?? ""), pane, by);
+  if (op === "pane.close") return closePane(pane, by);
   throw new Error(`Unknown pane request ${op}`);
 }
 
@@ -109,6 +133,22 @@ function keepPaneWorkspaces(): () => void {
   });
 }
 
+// The layout undo reads and puts back each pane's workspace through these.
+setPaneBindings({
+  read: (teamKey) => {
+    const { bindings } = useSlotAreas.getState();
+    const areas: Record<string, string> = {};
+    for (const pane of PANES) {
+      const key = bindings[AREA_OF[pane]];
+      if (key && parseWorkspaceKey(key)?.teamKey === teamKey) areas[AREA_OF[pane]] = key;
+    }
+    return areas;
+  },
+  apply: (_teamKey, areas) => {
+    for (const pane of PANES) setPane(pane, areas[AREA_OF[pane]]);
+  },
+});
+
 let restored = false;
 
 /** Once per app start: puts back what each pane showed, then keeps it as it changes. */
@@ -121,7 +161,7 @@ export async function restorePaneWorkspaces(): Promise<void> {
       const id = saved[pane];
       if (!id || !(await whenAreaRegistered(AREA_OF[pane]))) continue;
       if (useSlotAreas.getState().bindings[AREA_OF[pane]] !== undefined) continue;
-      await showInPane(id, pane).catch(() => {});
+      await showInPane(id, pane, { kind: "person" }).catch(() => {});
     }
   }
   keepPaneWorkspaces();
