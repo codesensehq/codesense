@@ -177,6 +177,8 @@ vi.mock("@/features/viewer/lib/cli-workspace/store/terminal-selectors", () => ({
   // The terminal layout is read and holds each session's terminal: no agent is resuming.
   useTerminalLayoutHydrated: () => true,
   useSessionTab: (id: string) => (terminals.teams[id] ? { id } : undefined),
+  // Each session's terminal is in its tile, none on a workspace strip.
+  useSessionOnStrip: () => false,
 }));
 vi.mock("@/features/inbox/hooks/use-inbox-sessions", () => ({
   useInboxSessionsStore: Object.assign(

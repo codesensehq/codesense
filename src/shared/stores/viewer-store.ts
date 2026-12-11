@@ -10853,7 +10853,9 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     if (cell !== tileKey && !leaves.includes(cell)) return false;
     const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey);
     const opened = openTab(cells, cell, tileKey);
-    if (opened === cells && !tabsOf(cells, cell).keys.includes(tileKey)) return false;
+    // An agent tile claiming its agent's new session already holds the key: a failed move keeps it.
+    const hadKey = tabsOf(cells, cell).keys.includes(tileKey);
+    if (opened === cells && !hadKey) return false;
     const key = selectWorkspaceKey(s, teamKey, home.workspaceId);
     const strip = selectWorkspaceTabs(s, teamKey, home.workspaceId).filter((t) => !busy(t.id));
     // A home with no record (a session no open workspace names) has no strip to empty, and
@@ -10869,7 +10871,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // Not marked tiled, the tab is still its strip's or tray's: the tile and the home give it
     // back, so it never shows in two places.
     const undo = () => {
-      useTileCellTabs.getState().update(teamKey, (c) => closeTab(c, cell, tileKey).cells);
+      if (!hadKey)
+        useTileCellTabs.getState().update(teamKey, (c) => closeTab(c, cell, tileKey).cells);
       // The new tile its caller placed for it goes too, so a retry places it again.
       if (cell === tileKey)
         get().closeForegroundTile(teamKey, tileKey, { system: "rollback.tileMove" });

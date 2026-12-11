@@ -968,7 +968,10 @@ pub fn run() {
             // stays on the splash until the real status resolves — never a
             // logged-out flash.
             let profile_home = commands::paths::codesense_home_dir().ok_or("Local profile home unavailable")?;
-            app.manage(commands::local_profile::LocalProfileState::load(&profile_home)?);
+            // A damaged profiles file never stops the app: it starts without it, and says so.
+            app.manage(commands::local_profile::LocalProfileState::load_or_start_without(
+                &profile_home,
+            )?);
             commands::local_profile::LocalProfileState::start_import(handle.clone());
             // Saved satellites: with tiles on they are seeded now and built at `main`'s first
             // `window_ready`; with tiles off their items return to `main`, which asks for them

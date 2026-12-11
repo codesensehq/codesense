@@ -41,11 +41,19 @@ pub(crate) fn legacy_crash_id(
 #[derive(Default)]
 pub(crate) struct AgentMarks(Mutex<Option<BTreeMap<String, String>>>);
 impl AgentMarks {
+    /// Reads the dismissals once. A file that does not parse is read as none, said once: the
+    /// next dismissal writes a good one, where an error would fail every dismissal and prune.
     pub(crate) fn load(&self, path: &Path) -> Result<(), String> {
         let mut cache = self.0.lock().unwrap();
         if cache.is_none() {
             *cache = Some(match std::fs::read(path) {
-                Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
+                Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+                    log::warn!(
+                        "agent marks {}: unreadable, starting over: {e}",
+                        path.display()
+                    );
+                    BTreeMap::new()
+                }),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
                 Err(e) => return Err(e.to_string()),
             });
@@ -112,21 +120,26 @@ fn dismiss_in(
     view_key: &str,
     request_id: Option<String>,
 ) -> Result<Value, String> {
-    let mut model = hub.model.lock().unwrap();
-    let rows = model.projections.snapshot("sessions", "all")?.snapshot;
+    let rows = hub
+        .model
+        .lock()
+        .unwrap()
+        .projections
+        .snapshot("sessions", "all")?
+        .snapshot;
     let row = rows
         .iter()
         .find(|row| row["id"] == session_id || row["sessionId"] == session_id);
     admit(row, view_key)?;
-    let row = row.unwrap();
-    if row["crashId"].as_str() != Some(crash_id) && !marks.dismissed(session_id, crash_id) {
+    let crashed_as = row.and_then(|row| row["crashId"].as_str());
+    if crashed_as != Some(crash_id) && !marks.dismissed(session_id, crash_id) {
         return Err("conflict: mark changed".into());
     }
+    // Written off the hub lock: a disk write never holds up the hub's commands and publishes.
     marks.edit(path, |marks| {
         marks.insert(session_id.into(), crash_id.into());
     })?;
-    model.status_request_id = request_id.clone();
-    drop(model);
+    hub.model.lock().unwrap().status_request_id = request_id.clone();
     hub.invalidate(super::REBUILD);
     Ok(
         serde_json::json!({"sessionId":session_id,"crashId":crash_id,"dismissed":true,"requestId":request_id}),
@@ -180,6 +193,24 @@ pub async fn dismiss_agent_mark(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_unreadable_file_is_read_as_no_dismissals_and_the_next_one_rewrites_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("marks.json");
+        std::fs::write(&path, b"{ not json").unwrap();
+        let marks = AgentMarks::default();
+        marks.load(&path).unwrap();
+        assert!(!marks.dismissed("s", "exit"));
+        marks.retain(&path, &BTreeSet::new()).unwrap();
+        marks
+            .edit(&path, |marks| {
+                marks.insert("s".into(), "exit".into());
+            })
+            .unwrap();
+        let restarted = AgentMarks::default();
+        restarted.load(&path).unwrap();
+        assert!(restarted.dismissed("s", "exit"));
+    }
     #[test]
     fn persists_across_restart_prunes_retirement_and_is_specific_to_the_crash() {
         let dir = tempfile::tempdir().unwrap();

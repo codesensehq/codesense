@@ -536,8 +536,11 @@ async fn prepare_on(
     else {
         return Err("remote destination required".into());
     };
+    // A machine can connect while setup is still running, before the sync coordinator exists:
+    // this sync then waits for the next one (the timer, or the next connect) instead of panicking.
     let coordinator = app
-        .state::<Arc<crate::content_engine::sync::WaveCoordinator>>()
+        .try_state::<Arc<crate::content_engine::sync::WaveCoordinator>>()
+        .ok_or("sync isn't ready yet; the next sync arms this routine")?
         .inner()
         .clone();
     let _lock = coordinator

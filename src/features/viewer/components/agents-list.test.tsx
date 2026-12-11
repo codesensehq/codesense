@@ -466,6 +466,7 @@ const storeState = () => ({
   activeWorkspace: activeWorkspaceMock,
   workspacePanelCollapsed: dockCollapsed,
   setWorkspacePanelCollapsed,
+  navCollapsed: {},
   agentsPaneFolds: paneFolds,
   setAgentsPaneFold,
   openedTeams: openedTeamsMock,

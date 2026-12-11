@@ -122,6 +122,7 @@ const NO_IDENTITY_TOOLS: &[&str] = &[
     "notes_search",
     "open_terminal_tab",
     "pack_validate",
+    "pane_close",
     "pane_list",
     "pane_open",
     "pane_write",
