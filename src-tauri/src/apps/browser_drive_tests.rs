@@ -395,6 +395,20 @@ fn browser_actions_take_their_own_args() {
     assert!(browser_action_op("navigate", &json!({"url": "file:///etc/hosts"})).is_err());
 }
 
+#[tokio::test]
+async fn a_closed_tab_forgets_its_refs_and_its_yield() {
+    let fake = FakeBrowser::default();
+    let drives = BrowserDrives::default();
+    read(&fake, &drives, TILE).await.unwrap();
+    drives.take_over(TILE);
+    drives.forget(TILE);
+    // Opened again under the same key: the old refs are stale, nothing is yielded.
+    let out = act(&fake, &drives, TILE, &op("click", json!({"ref": "e4"})), Duration::ZERO, Duration::ZERO, &|_| {})
+        .await
+        .unwrap();
+    assert_eq!(out["status"], "stale");
+}
+
 #[test]
 fn keys_map_to_devtools_key_events() {
     let enter = key_of("Enter").unwrap();

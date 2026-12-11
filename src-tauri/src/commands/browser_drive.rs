@@ -55,15 +55,17 @@ fn redraw_while_animating(app: tauri::AppHandle, tile: String) {
     tauri::async_runtime::spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(16)).await;
-            let (tx, rx) = std::sync::mpsc::channel();
+            // Awaited, never blocked on: the loop shares the async runtime's threads.
+            let (tx, rx) = tokio::sync::oneshot::channel();
             let key = tile.clone();
             let posted = app.run_on_main_thread(move || {
                 let _ = tx.send(crate::browser::pointer::tick(&key));
             });
             let animating = posted.is_ok()
-                && rx
-                    .recv_timeout(std::time::Duration::from_millis(250))
-                    .unwrap_or(false);
+                && matches!(
+                    tokio::time::timeout(std::time::Duration::from_millis(250), rx).await,
+                    Ok(Ok(true))
+                );
             if !animating {
                 break;
             }
