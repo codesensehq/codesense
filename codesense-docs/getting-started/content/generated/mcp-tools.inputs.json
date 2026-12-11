@@ -7,7 +7,7 @@
   "inputs": {
     "Cargo.lock": "60567e62d5dc238f65720d5a42db4ab1c963d87620b68ba49b8301ef144f9b46",
     "src-tauri/Cargo.toml": "3d6c3adda8db8fe78088ba51a0d14a9e743fd65325ea70b90ffe940738895b48",
-    "src-tauri/build.rs": "10046d6b19ab4035f9e1aa33e7dc8516db78d1cbf13ba2a9c5e166c1863ad5e6",
+    "src-tauri/build.rs": "dd95e72d6d4fa6b5c5ff49882a85ba924a9c3458e8725b183d4aa3cb663565a2",
     "src-tauri/crates/codesense-bridge/Cargo.toml": "f0aff344243755c2ecea9a8291355cb419f58ee23ec0a63b81db7509c3b9d564",
     "src-tauri/crates/codesense-browser-helper/Cargo.toml": "5457186ea256973136080bf62ac7bc057650d95e302daad1e0a222f6278559f9",
     "src-tauri/crates/codesense-fs-core/Cargo.toml": "78a5dd75f824a8129c804ef6a420088a0bdb78327e7b8803414a63b338145c5b",
@@ -68,7 +68,7 @@
     "src-tauri/src/mcp/feedback_tool.rs": "3bfd3c954ae0eae4b7f2d01cddd0e0f8076f40489c4dc84638052fc8c73e5cf5",
     "src-tauri/src/mcp/flat_params.rs": "e117e4759f6dfaf98256eaa76472960ca4227ccd459ceb751540a82d27de8e96",
     "src-tauri/src/mcp/gif_tools.rs": "d091c3bac83026f20fcf33d9aebf9d99be991ff84f365367a8dbdd1d49245686",
-    "src-tauri/src/mcp/handler.rs": "692296d43bafc8d2a194db0b8579186ba106f0fda22cb23daf59132e549906df",
+    "src-tauri/src/mcp/handler.rs": "985c15efa60c64e82113d81a71fc13d99c85e578bd6b7e87f05c5941a1fda613",
     "src-tauri/src/mcp/handler/caller_scope_tests.rs": "ce0f03a95842f39bcfe6822cc95aea654053c782d3769138b0e20a1b62708897",
     "src-tauri/src/mcp/handler/cp2_inventory_tests.rs": "82c5a3bf5e6f3a4f4cb79ce449ce5b98550982fb06a53114819632825869451a",
     "src-tauri/src/mcp/handler/cp2_mutation_tests.rs": "2a0cef8d12acabbdc81fc9aafd0294a35bc31a69cab9a848335187b560baf1e8",
@@ -191,7 +191,7 @@
     "src-tauri/src/weft/tier_picker.rs": "0ae5e6eb9cad474060a923a2b501b07f5aa286f3a9eb029640edbf1b28d656a3"
   },
   "payloads": {
-    "default": "4fa459e7b2c65c194721e4aeda40506344914e1bdbc7594eb20f186b21ea7878",
-    "dashboard-publish": "010f088c806a8029da94016dc6a06bc70bd905bfb5b2e0ecdd7e7f831f7fa2a4"
+    "default": "2beec0c9d2ebdd5c29cfc7c63e3c3f1a11273dec9b841da730da795208341788",
+    "dashboard-publish": "58d8c4852ab38920b14f736fb054c88fbee7b178bf3201ee7c5b4301783c054b"
   }
 }
