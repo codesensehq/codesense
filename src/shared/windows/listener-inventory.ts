@@ -112,6 +112,7 @@ export const LISTENER_INVENTORY: readonly ListenerRow[] = [
   { file: "features/shell/components/terminal-server-prompt.tsx", event: "TERMINAL_SERVER_INCOMPATIBLE_EVENT", scope: "main-only", why: "one install prompt, in main" },
   { file: "features/shell/components/terminal-server-prompt.tsx", event: "TERMINAL_SERVER_REFUSED_EVENT", scope: "main-only", why: "one install prompt, in main" },
   { file: "features/shell/components/terminal-server-prompt.tsx", event: "TERMINAL_SERVER_RESTARTED_EVENT", scope: "main-only", why: "one restart toast, in main" },
+  { file: "features/shell/hooks/use-finder-opens.ts", event: "FINDER_OPENS_EVENT", scope: "main-only", why: "Rust queues the files Finder opens with CodeSense and nudges main, which opens them as tiles" },
   { file: "features/groups/use-agent-open-events.ts", event: "TILES_AGENT_OPENED_EVENT", scope: "this-window", why: "Rust emits an agent's tile open to the landing window only, which marks the tab and posts the status line" },
   { file: "features/groups/use-agent-open-events.ts", event: "TILES_PIN_FIRST_EVENT", scope: "this-window", why: "Rust emits an agent's unpinned cross-repo open to the landing window only, which asks to pin it" },
   { file: "features/shell/hooks/use-epic-assembly-listener.ts", event: "WORKTREE_RUN_COMPLETED_EVENT", scope: "every-window", why: "this window's sync chip" },
