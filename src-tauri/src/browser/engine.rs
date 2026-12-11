@@ -37,7 +37,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
-use super::{cdp_answered, forget, person_input, set_tab, update_state, EngineStatus, ENGINE_MISSING};
+use super::{cdp_answered, favicon, forget, person_input, set_tab, update_state, EngineStatus, ENGINE_MISSING};
 
 /// The helper app CEF starts its subprocesses from; the GPU, renderer, plugin and alerts helpers
 /// are named after it with " (GPU)" and so on.
@@ -373,6 +373,12 @@ wrap_display_handler! {
         fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
             let title = title.map(|t| t.to_string()).unwrap_or_default();
             with_app(|app| update_state(app, &self.key, |s| s.title = title));
+        }
+
+        /// The page named its icons: its host's favicon is fetched and kept (`favicon`).
+        fn on_favicon_urlchange(&self, _browser: Option<&mut Browser>, icon_urls: Option<&mut CefStringList>) {
+            let urls: Vec<String> = icon_urls.map(|l| l.clone().into_iter().collect()).unwrap_or_default();
+            with_app(|app| favicon::page_icons(app, &self.key, urls));
         }
     }
 }

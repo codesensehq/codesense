@@ -44,6 +44,7 @@ export const LISTENER_INVENTORY: readonly ListenerRow[] = [
   { file: "shared/hooks/use-app-action-bridge.ts", event: "app:drive-resume", scope: "main-only", why: "lets a resumed agent's next action run in main's tiles; Rust sends it to main" },
   { file: "features/browser/lib/browser-shortcuts.ts", event: "BROWSER_SHORTCUT_EVENT", scope: "every-window", why: "each window's Browser tabs act on the History and address-field shortcuts their page passed up; only the tab whose key it names acts" },
   { file: "features/browser/lib/browser-pages.ts", event: "BROWSER_STATE_EVENT", scope: "every-window", why: "each window's Browser tabs name themselves and fill their address row from their page's state" },
+  { file: "features/browser/lib/favicon.ts", event: "FAVICON_EVENT", scope: "every-window", why: "each window's Browser tabs, suggestions and History show a site's favicon once the engine keeps it" },
   { file: "features/presence/hooks/use-present-set-mirror.ts", event: "presence:present-changed", scope: "main-only", why: "the agent list's faces read the present set the engine enforces; the engine sends a full snapshot on each change" },
   { file: "features/presence/hooks/use-presence-stream.ts", event: "app:action-event", scope: "main-only", why: "feeds agent presence from the action events; Rust sends them to main" },
   { file: "shared/hooks/use-app-action-bridge.ts", event: "app:settings-changed", scope: "main-only", why: "an instance's settings change reaches its open frames through main, which holds their registry; Rust sends it to main" },

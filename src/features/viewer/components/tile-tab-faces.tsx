@@ -33,6 +33,7 @@ import type { SourceRepo } from "@/features/git-sync/lib/source-redline-source";
 import { worktreeActions } from "@/features/git-sync/lib/use-story-worktrees";
 import { useRoomUnreadForYou } from "@/features/workspace-chat/hooks/use-room-unread-for-you";
 import { StageRail } from "@/shared/components/stage-rail";
+import { BrowserTabIcon } from "@/features/browser/components/browser-tab-icon";
 import { useCopyToClipboard } from "@/shared/hooks/use-copy-to-clipboard";
 import { isExcalidrawFile, isImageFile } from "@/features/viewer/lib/tile-doc-file";
 import { basename, dirname } from "@/shared/lib/path";
@@ -216,8 +217,9 @@ export function tabFaceOfKey(
     case "party":
       return partyTabFace({ key, room: key.slice("party:".length) });
     case "browser":
-      // The page's title once it names itself; the window passes it in (`use-cell-tabs`).
-      return { key, kind, name: "New tab" };
+      // The page's title once it names itself; the window passes it in (`use-cell-tabs`). The
+      // page's favicon once known (`browser:favicon`), else a globe.
+      return { key, kind, name: "New tab", icon: <BrowserTabIcon tileKey={key} /> };
     case "page": {
       // A page faces as its viewer tab did: the title its registration gives.
       const ref = tileRefOfKey(key);

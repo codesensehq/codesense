@@ -1962,6 +1962,7 @@ pub fn run() {
             browser::browser_snapshot,
             browser::browser_close,
             browser::browser_clear_data,
+            browser::favicon::browser_favicon,
             commands::app_tile::app_read,
             commands::app_tile::app_view,
             commands::app_tile::app_call,

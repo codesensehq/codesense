@@ -23,6 +23,7 @@
 
 #[cfg(all(target_os = "macos", feature = "browser-engine"))]
 mod engine;
+pub(crate) mod favicon;
 /// An agent's cursor over a tab's page, drawn natively in its overlay.
 #[cfg(all(target_os = "macos", feature = "browser-engine"))]
 pub(crate) mod pointer;
@@ -546,6 +547,9 @@ pub async fn browser_clear_data(
     }
     let root = profile::root_for(&app)?;
     profile::owe(&root, kinds)?;
+    if cache {
+        favicon::clear(&root);
+    }
     if !status().available {
         return Ok(());
     }
