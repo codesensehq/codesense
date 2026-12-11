@@ -95,6 +95,23 @@ pub(crate) struct PersistedLaunch {
     pub persona: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub name_set_by_person: bool,
+    /// What the tab's agent CLI needs to resume its own conversation after the app or the Mac
+    /// restarts. Kept until the tab is closed, so the tab can come back by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<ResumeFacts>,
+}
+
+/// An agent tab's CLI conversation, as a relaunch resumes it (`claude --resume <id>`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ResumeFacts {
+    /// The CLI the tab runs, by its adapter's name (`claude`).
+    pub cli: String,
+    /// The CLI's own conversation id.
+    pub cli_session_id: String,
+    /// Where the conversation ran: the CLI keeps its transcripts by working directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<PathBuf>,
 }
 
 /// The full on-disk document. `launches` is keyed by handle to match the
