@@ -709,3 +709,30 @@ impl Drop for AppOwner {
         self.0.stop_capture();
     }
 }
+
+#[test]
+fn only_live_worktrees_folders_are_watched() {
+    // git-ai's folders: one per worktree it ever saw; git's own entries: the live ones only.
+    let git = tempfile::tempdir().unwrap();
+    for name in ["live-a", "live-b"] {
+        std::fs::create_dir_all(git.path().join("worktrees").join(name)).unwrap();
+    }
+    let ai = git.path().join("ai").join("worktrees");
+    for name in ["live-a", "live-b", "merged-long-ago", "removed"] {
+        std::fs::create_dir_all(ai.join(name)).unwrap();
+    }
+    let live = live_worktrees(git.path());
+    let mut watched: Vec<_> = std::fs::read_dir(&ai)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|child| is_live_worktree(child, &live))
+        .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .collect();
+    watched.sort();
+    assert_eq!(watched, ["live-a", "live-b"]);
+    // The dead ones' data stays on disk: nothing is deleted.
+    assert!(ai.join("merged-long-ago").is_dir() && ai.join("removed").is_dir());
+    // No linked worktrees at all: none of git-ai's worktree folders is live.
+    assert!(live_worktrees(&git.path().join("nowhere")).is_empty());
+}
