@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
  * The address row's right end: the bookmark star (filled when the page is bookmarked; a click adds
- * it, or removes it when it is) and the tab's ⋯ menu (History, ⌘Y).
+ * it, or removes it when it is) and the tab's ⋯ menu (History, ⌘Y, and Bookmarks).
  */
 import { History, MoreHorizontal, Star } from "lucide-react";
 
@@ -16,7 +16,7 @@ import { logger } from "@/shared/lib/logger";
 
 import { bookmarkKey, pressStar } from "../lib/bookmark-store";
 import { bookmarkStoreOf, useBrowserLibrary, useBrowserLibrarySync } from "../lib/browser-library";
-import { openHistoryBeside } from "../lib/browser-open";
+import { openBookmarksBeside, openHistoryBeside } from "../lib/browser-open";
 import { useBrowserPages } from "../lib/browser-pages";
 
 const BUTTON =
@@ -65,6 +65,10 @@ export function AddressRowEnd({ tile }: { tile: string }) {
             <History size={13} />
             History
             <DropdownMenuShortcut>⌘Y</DropdownMenuShortcut>
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => openBookmarksBeside(tile)}>
+            <Star size={13} />
+            Bookmarks
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
