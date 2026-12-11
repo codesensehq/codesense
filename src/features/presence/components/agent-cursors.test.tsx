@@ -167,7 +167,10 @@ const lastPointer = () => pointer.mock.calls.at(-1);
 beforeEach(() => {
   pointer.mockClear();
   chats.messages = [];
-  vi.useFakeTimers({ now: Date.parse("2026-12-10T09:05:07"), toFake: ["Date", "setInterval"] });
+  vi.useFakeTimers({
+    now: Date.parse("2026-12-10T09:05:07"),
+    toFake: ["Date", "setInterval", "clearInterval", "setTimeout", "clearTimeout"],
+  });
   usePresenceStore.setState({ bySession: {} });
   usePresenceFollow.setState({ session: null });
   resetPresenceControlsForTests();
@@ -396,6 +399,23 @@ describe("an agent's cursor", () => {
     expect(document.querySelector('[data-agent-pill="tab-1"]')).toBeNull();
     send(step({ tile: "doc:elsewhere" }));
     expect(document.querySelector('[data-agent-dock="tab-1"]')).toBeNull();
+  });
+
+  it("at rest, costs nothing: no clock ticks and no layout is read until something changes", () => {
+    const { send } = setup();
+    send(step());
+    // It acts, then rests past the idle time; its own timer fades it.
+    act(() => vi.advanceTimersByTime(12_000));
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(cursor()).not.toBeNull();
+    const reads = vi.spyOn(Element.prototype, "getBoundingClientRect");
+    // Half a minute at rest, a second at a time as the window lives it: nothing is measured.
+    for (let i = 0; i < 30; i++) act(() => vi.advanceTimersByTime(1_000));
+    expect(reads).not.toHaveBeenCalled();
+    reads.mockRestore();
+    // Its next step wakes it again.
+    send(step());
+    expect(cursor()!.hasAttribute("data-agent-faded")).toBe(false);
   });
 
   it("draws one cursor per session: an ended session's presence never joins the agent's next", () => {
