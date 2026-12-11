@@ -61,11 +61,17 @@ import {
 } from "@/features/shell/slots/slot-registry";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { toast } from "sonner";
-import { bridgeResolveOpenTarget, getHttpApiPort, writeContentFile } from "@/tauri/commands";
+import {
+  bridgeOpenTargetUpstream,
+  bridgeResolveOpenTarget,
+  getHttpApiPort,
+  writeContentFile,
+} from "@/tauri/commands";
 import { switchContext } from "@/features/viewer/lib/context-switch";
 import { docsPageHistory, stepDocsPage } from "@/features/viewer/lib/docs-page-nav";
 import { subscribePageHistory } from "@/features/viewer/lib/tile-page-history";
 import { tileLinkNavigate } from "@/features/viewer/lib/tile-link-navigate";
+import { isNotFound, openFromRemote } from "@/features/viewer/lib/remote-file-view";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
 import { isMainWindow } from "@/shared/lib/current-window";
 import { dispatchSatelliteMenuAction } from "@/shared/windows/menu-listener";
@@ -118,6 +124,7 @@ import { pageNamesKeysAsMac } from "@/shared/lib/local-machine";
 import { focusTileTab } from "@/shared/tiling/hosted-frame";
 import { closePinOverlay } from "@/features/shell/lib/pinned-edge-store";
 import type { DriveStep } from "@/features/dashboard/lib/tile-driver/step-events";
+import { awaitArrival } from "@/features/presence/lib/cursor-arrivals";
 import {
   frameStep,
   placeFrameStep,
@@ -898,14 +905,28 @@ export function HtmlViewer({
       // The op's event (its agent, why) stays in the host: the page gets the op alone.
       const { event, ...op } = request;
       const emit = stepEmitter(event);
-      const onStep = emit && ((step: DriveStep) => emit(placeFrameStep(step, iframeRef.current)));
+      // The agent whose cursor shows this action: the frame presses once it is there.
+      const session = (event as { by?: { session?: unknown } } | undefined)?.by?.session;
+      const cursor = typeof session === "string" && session !== "" ? session : null;
+      const onStep =
+        emit &&
+        ((step: DriveStep) => {
+          emit(placeFrameStep(step, iframeRef.current));
+          if (cursor && step.step === "moving" && !step.follow)
+            void awaitArrival(cursor, Date.now()).then(() =>
+              cw.postMessage({ type: "codesense:drive-arrived", id }, frameOrigin ?? "*"),
+            );
+        });
       return new Promise<unknown>((resolve, reject) => {
         const timer = window.setTimeout(() => {
           if (driveWaitersRef.current.delete(id))
             reject(new Error("the tile did not answer; it may not take agent control"));
         }, DRIVE_TIMEOUT_MS);
         driveWaitersRef.current.set(id, { resolve, reject, timer, onStep });
-        cw.postMessage({ type: "codesense:drive", id, op }, frameOrigin ?? "*");
+        cw.postMessage(
+          { type: "codesense:drive", id, op, cursor: !!(onStep && cursor) },
+          frameOrigin ?? "*",
+        );
         // The person paused the acting agent: the frame stops at its next yield point.
         const pause = () =>
           cw.postMessage({ type: "codesense:drive-pause", id }, frameOrigin ?? "*");
@@ -2447,6 +2468,12 @@ export function HtmlViewer({
             ...(openInNewTab ? { openInNewTab: true } : {}),
             ...(fragment ? { hash: `#${fragment}` } : {}),
           });
+        // A file on the team's remote but not on this Mac yet shows from there, read-only
+        // (D74); when the remote lacks it too, the link opens as before and says it is gone.
+        const fromRemote = (path: string) =>
+          openFromRemote(path, (p) => bridgeOpenTargetUpstream(queryAnchor ?? filePath, p)).catch(
+            () => navigate(resolved),
+          );
         // A full filesystem path outside this doc's own root (a row's `path` in
         // another team) opens in that team when it is inside a known team content
         // root; anything else resolves against this doc's root as before.
@@ -2474,7 +2501,15 @@ export function HtmlViewer({
                 });
               }
             })
-            .catch(() => navigate(resolved));
+            .catch((e: unknown) => (isNotFound(e) ? fromRemote(hrefPath) : navigate(resolved)));
+          return;
+        }
+        if (live) {
+          // Checked first, so a file not on this Mac yet opens from the remote.
+          bridgeResolveOpenTarget(queryAnchor ?? filePath, resolved).then(
+            () => navigate(resolved),
+            (e: unknown) => (isNotFound(e) ? fromRemote(resolved) : navigate(resolved)),
+          );
           return;
         }
         navigate(resolved);

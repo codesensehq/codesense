@@ -31,6 +31,8 @@ export type DriveStep = {
   target?: { ref: string; role: string; name: string };
   rect?: Rect;
   progress?: Progress;
+  /** The same step measured again because its element moved: only `rect` is news. */
+  follow?: true;
 };
 
 /** `element` described for a step: its ref (when it has one), role and accessible name. */
@@ -44,13 +46,15 @@ export function describeTarget(element: Element, ref: string): DriveStep["target
   return { ref, role: roleOf(element) || "generic", name: cap(name, 100) };
 }
 
-/** `element`'s box in its own viewport, rounded. */
+/** `element`'s box in its own viewport, to a hundredth of a pixel (the cursor aims at its exact
+ *  centre). */
 export function viewportRect(element: Element): Rect {
   const r = element.getBoundingClientRect();
+  const hundredth = (v: number) => Math.round(v * 100) / 100;
   return {
-    x: Math.round(r.left),
-    y: Math.round(r.top),
-    w: Math.round(r.width),
-    h: Math.round(r.height),
+    x: hundredth(r.left),
+    y: hundredth(r.top),
+    w: hundredth(r.width),
+    h: hundredth(r.height),
   };
 }

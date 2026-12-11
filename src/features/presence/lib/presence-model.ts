@@ -47,6 +47,11 @@ export interface ActionEvent {
   reason?: string;
   /** On a `step`: the target's box, relative to the tile. */
   rect?: { x: number; y: number; w: number; h: number };
+  /** On a `step`: the driver's step (`moving`, `acting`, `yielded`, `done`). */
+  step?: string;
+  /** On a `step`: the same step measured again (its element scrolled or reflowed), so only its
+   *  rect is news: never a new step, and its time stays. */
+  follow?: boolean;
 }
 
 /** One step in an agent's log. A started step takes its outcome when its `finished` arrives. */
@@ -76,6 +81,8 @@ export interface AgentPresence {
   paused: boolean;
   /** The target's box in its tile, from the latest driver step; null until a step names one. */
   rect: { x: number; y: number; w: number; h: number } | null;
+  /** The latest driver step's name (`moving`, `acting`, …); null for any other event. */
+  step: string | null;
   /** Newest last, at most {@link PRESENCE_LOG_MAX}. */
   log: PresenceStep[];
 }
@@ -102,6 +109,11 @@ export function applyActionEvent(
     // A pause names no target: it changes the state, not where the agent is or its log.
     if (!prev) return bySession;
     return { ...bySession, [by.session]: { ...prev, paused: event.phase === "paused" } };
+  }
+  // The same step measured again: its target moved in its tile, and nothing else changed.
+  if (event.phase === "step" && event.follow) {
+    if (!prev || !event.rect || (event.tile && event.tile !== prev.tile)) return bySession;
+    return { ...bySession, [by.session]: { ...prev, rect: event.rect } };
   }
   const tile = event.tile ?? prev?.tile ?? null;
   const step: PresenceStep = {
@@ -143,6 +155,7 @@ export function applyActionEvent(
       paused: prev?.paused ?? false,
       rect:
         event.rect ?? (event.phase === "step" || tile === prev?.tile ? (prev?.rect ?? null) : null),
+      step: event.phase === "step" && typeof event.step === "string" ? event.step : null,
       log: log.slice(-PRESENCE_LOG_MAX),
     },
   };

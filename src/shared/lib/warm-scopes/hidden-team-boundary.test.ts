@@ -530,9 +530,9 @@ const PORTAL_SITES: Record<string, { count: number; reason: string }> = {
     reason: "one app-level provider mounted in main.tsx outside every team; one request at a time.",
   },
   "src/features/viewer/components/shared-workspace-tray.tsx": {
-    count: 2,
+    count: 1,
     reason:
-      "with tiles on, puts the open-work strip in the title bar's top-row slot, or in the full-screen title-bar switcher slot; the shared tray is mounted once for the active team, so no hidden team renders into it.",
+      "puts the open-work strip in the full-screen title-bar switcher slot; the shared tray is mounted once for the active team, so no hidden team renders into it.",
   },
   "src/features/viewer/components/tile-tab-frame.tsx": {
     count: 1,

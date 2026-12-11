@@ -66,6 +66,46 @@ pub async fn records_prepare_native_view(
     .await
 }
 
+/// The person's own records call from a native tile, as the person: only in the collections a
+/// native tile keeps (`NATIVE_COLLECTIONS`, the Browser tile's bookmarks), in `org_slug`'s Private
+/// content. Agents never come here; they read through the records tools and their gates.
+#[tauri::command]
+pub async fn records_native_call(
+    app: tauri::AppHandle,
+    org_slug: String,
+    operation: String,
+    args: Value,
+) -> Result<Value, String> {
+    let collection = Option::unwrap_or_default(Value::as_str(&args["collection"]));
+    if !<[&str]>::contains(NATIVE_COLLECTIONS, &collection) {
+        return Err(format!(
+            "denied: a native tile keeps only {}",
+            NATIVE_COLLECTIONS.join(", ")
+        ));
+    }
+    let (home, principal) = crate::commands::route_to_context::resolve_ambient(&app).await?;
+    let index = app
+        .try_state::<crate::context_query::ContextIndexService>()
+        .map(|i| i.inner().clone());
+    crate::commands::await_blocking("records.native_call", move || {
+        let binding =
+            super::binding::Binding::from_context(&home, &principal.into(), &org_slug, None)?;
+        super::binding::execute(
+            &binding,
+            &operation,
+            &args,
+            &super::Actor::human(),
+            index,
+            None,
+        )
+    })
+    .await
+}
+
+/// The collections a native tile writes through `records_native_call`. A new one is one line here
+/// and one in `Collection::built_in_private`.
+pub(crate) const NATIVE_COLLECTIONS: &[&str] = &[super::schema::BOOKMARKS, super::schema::HISTORY];
+
 pub(crate) fn execute_frame(
     frame: &crate::dashboard_stream::frame::FrameRecord,
     operation: &str,

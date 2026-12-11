@@ -177,6 +177,11 @@ pub struct TileMoveParams {
     /// tiles when omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
+    /// A live session (its `sessionId` from list_sessions, your own `$CODESENSE_TAB_SESSION_ID`
+    /// to move yourself) that sits in a workspace's terminal strip: it moves into the tiles on
+    /// screen as a tab, the same session with no restart. Give no `tab` or `group`, only `to`.
+    #[serde(default, rename = "sessionId", skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
 }
 
 /// `tile_close` inputs.
@@ -222,6 +227,9 @@ pub fn group_request(
 /// The viewer's request for `tile_move`: a tab or a group, and where it goes.
 pub fn move_request(params: &TileMoveParams) -> Result<(&'static str, Value), String> {
     let has = |v: &Option<String>| v.as_deref().is_some_and(|v| !str::is_empty(str::trim(v)));
+    if has(&params.session_id) {
+        return strip_session_request(params);
+    }
     if !has(&params.tab) && !has(&params.group) {
         return Err("give the tab to move, or the group".into());
     }
@@ -280,6 +288,30 @@ pub fn move_request(params: &TileMoveParams) -> Result<(&'static str, Value), St
         return Err("say where it goes: give to.group, or a side to split it out to".into());
     }
     let args = serde_json::to_value(params).map_err(|e| e.to_string())?;
+    Ok(("tile.move", args))
+}
+
+/// The viewer's request for a `tile_move` with `sessionId`: a strip session into the tiles on
+/// screen, by `to.group` and `to.side`.
+fn strip_session_request(params: &TileMoveParams) -> Result<(&'static str, Value), String> {
+    let has = |v: &Option<String>| v.as_deref().is_some_and(|v| !str::is_empty(str::trim(v)));
+    if has(&params.tab) || has(&params.group) {
+        return Err("sessionId moves a strip session: give no tab or group, only to".into());
+    }
+    let to = &params.to;
+    if has(&params.workspace) || has(&to.workspace) {
+        return Err("sessionId moves a session into the tiles on screen; give no workspace".into());
+    }
+    if has(&to.direction) || has(&to.before) || has(&to.after) || Option::is_some(&to.index) {
+        return Err("sessionId takes only to.group and to.side".into());
+    }
+    let mut args = serde_json::to_value(params).map_err(|e| e.to_string())?;
+    if let Some(map) = Value::as_object_mut(&mut args) {
+        let session = serde_json::Map::remove(map, "sessionId");
+        if let Some(session) = session {
+            serde_json::Map::insert(map, String::from("stripSession"), session);
+        }
+    }
     Ok(("tile.move", args))
 }
 
@@ -392,6 +424,37 @@ mod group_tool_tests {
         assert!(move_request(&nowhere).is_err());
         let whole = move_params(json!({"group": "g", "to": {"side": "left"}}));
         assert!(move_request(&whole).is_err());
+    }
+
+    #[test]
+    fn a_strip_session_moves_into_the_tiles_on_screen_as_strip_session() {
+        let own = move_params(json!({"sessionId": "sess-1", "to": {"group": "agent"}}));
+        let (op, args) = move_request(&own).unwrap();
+        assert_eq!(op, "tile.move");
+        assert_eq!(args["stripSession"], "sess-1");
+        assert!(args.get("sessionId").is_none());
+        let beside =
+            move_params(json!({"sessionId": "sess-1", "to": {"group": "g", "side": "right"}}));
+        assert!(move_request(&beside).is_ok());
+        let anywhere = move_params(json!({"sessionId": "sess-1", "to": {}}));
+        assert!(
+            move_request(&anywhere).is_ok(),
+            "no group: the tile a new tab opens in"
+        );
+    }
+
+    #[test]
+    fn a_strip_session_takes_no_tab_group_workspace_or_order() {
+        for bad in [
+            json!({"sessionId": "s", "tab": "a.md", "to": {}}),
+            json!({"sessionId": "s", "group": "g", "to": {}}),
+            json!({"sessionId": "s", "workspace": "docs", "to": {}}),
+            json!({"sessionId": "s", "to": {"workspace": "docs"}}),
+            json!({"sessionId": "s", "to": {"index": 0}}),
+            json!({"sessionId": "s", "group": "g", "to": {"direction": "left"}}),
+        ] {
+            assert!(move_request(&move_params(bad.clone())).is_err(), "{bad}");
+        }
     }
 
     #[test]

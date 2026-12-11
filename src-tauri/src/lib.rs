@@ -692,6 +692,9 @@ pub fn run() {
         .manage(std::sync::Arc::new(apps::actions::ActionRequests::default()))
         .manage(std::sync::Arc::new(apps::drive::Driving::new()))
         .manage(std::sync::Arc::new(apps::drive::Paused::new()))
+        .manage(std::sync::Arc::new(
+            apps::browser_drive::BrowserDrives::default(),
+        ))
         .manage(std::sync::Arc::new(apps::present::PresentSet::new()))
         .manage(std::sync::Arc::new(apps::settings::FrameSettings::default()))
         // SW-DX-7: the dashboard execution-loop registry (SpawnCap + storyId↔sessionId).
@@ -1301,6 +1304,7 @@ pub fn run() {
             records::commands::records_call,
             records::commands::records_prepare_view,
             records::commands::records_prepare_native_view,
+            records::commands::records_native_call,
             verbs::commands::verb_dispatch,
             verbs::commands::verb_answer,
             verbs::commands::verb_settle,
@@ -1951,6 +1955,7 @@ pub fn run() {
             commands::app_tile::app_view,
             commands::app_tile::app_call,
             commands::app_tile::app_cancel,
+            commands::browser_drive::browser_take_over,
             commands::app_tile::app_settings,
             commands::app_tile::app_sign_in,
             commands::app_tile::app_sources,

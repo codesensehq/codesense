@@ -98,6 +98,14 @@ export type Timing = {
   longTextMs: number;
   /** After the action, before the answer, so the page can react. */
   settleMs: number;
+  /** The longest the action waits for the host's cursor to reach the target: a visual never
+   *  holds an action up for long, nor fails it. */
+  arriveCapMs: number;
+  /** Once the cursor is there, a hand's settle before it presses. */
+  pressSettleMs: number;
+  /** From the press showing (the `acting` step) to the click itself: the page changes after the
+   *  person sees the press, never before. */
+  pressLeadMs: number;
 };
 
 const HUMAN_TIMING: Timing = {
@@ -106,6 +114,9 @@ const HUMAN_TIMING: Timing = {
   charLimit: 80,
   longTextMs: 4_000,
   settleMs: 60,
+  arriveCapMs: 1_400,
+  pressSettleMs: 100,
+  pressLeadMs: 60,
 };
 
 export type ActEnv = {
@@ -115,6 +126,9 @@ export type ActEnv = {
   highlight?: (element: Element) => () => void;
   /** Hears each step: outlining the target, acting on it, typing progress, a yield, done. */
   onStep?: StepReport;
+  /** Resolves once the host's cursor reached the target named by the latest `moving` step; none
+   *  when no cursor follows (the action waits only its outline time). */
+  arrived?: () => Promise<void>;
   /** Whether the person is at work under `root` now; the person-input watcher by default. */
   personActive?: (root: Element) => boolean;
   /** True once the person has paused the acting agent: the action stops at its next character
@@ -490,6 +504,8 @@ export async function act(
   ) {
     const reduced = !!win.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     scrollWithin(outlined, root, "center", !reduced);
+    // A person points at a target once it stops moving: the smooth scroll lands first.
+    if (!reduced) await cameToRest(outlined, win);
   }
   const unhighlight = outlined && outlined !== root ? env.highlight?.(outlined) : undefined;
   const at = outlined && outlined !== root ? outlined : null;
@@ -497,10 +513,18 @@ export async function act(
   try {
     if (at) {
       step("moving", at);
-      await sleep(timing.highlightMs);
+      // The outline's time, and the cursor's arrival (at most a cap), then a hand's settle.
+      const arrival = env.arrived
+        ? Promise.race([env.arrived(), sleep(timing.arriveCapMs)]).then(() =>
+            sleep(timing.pressSettleMs),
+          )
+        : Promise.resolve();
+      await Promise.all([sleep(timing.highlightMs), arrival]);
     }
     if (env.paused?.()) return { status: "paused", target, typed: 0 };
     step("acting", at);
+    // A click lands after its press shows at the cursor.
+    if (at && env.arrived && op.action === "click") await sleep(timing.pressLeadMs);
     switch (op.action) {
       case "hover":
         dispatcher.hover(element!);
@@ -574,6 +598,25 @@ export async function act(
   } finally {
     unhighlight?.();
   }
+}
+
+/** Resolves once `element` holds still for two frames (a smooth scroll landed), or after `capMs`. */
+function cameToRest(element: Element, win: Window, capMs = 900): Promise<void> {
+  if (typeof win.requestAnimationFrame !== "function") return Promise.resolve();
+  return new Promise((resolve) => {
+    const until = Date.now() + capMs;
+    let last = "";
+    let still = 0;
+    const check = () => {
+      const r = element.getBoundingClientRect();
+      const now = `${r.left},${r.top}`;
+      still = now === last ? still + 1 : 0;
+      last = now;
+      if (still >= 2 || Date.now() > until) resolve();
+      else win.requestAnimationFrame(check);
+    };
+    win.requestAnimationFrame(check);
+  });
 }
 
 function selectOption(

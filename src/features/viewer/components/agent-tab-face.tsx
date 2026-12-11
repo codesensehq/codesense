@@ -31,6 +31,8 @@ import { activityLine } from "../lib/agent-list-search";
 import { handleOfAgentKey, runningSessionOfAgentKey } from "../lib/session-of-agent-key";
 import { useReportTileTabDetail, useTabArrived } from "../lib/tile-tab-live";
 import { tabRingOf } from "../lib/tab-status-ring";
+import { openCursorChat, underFace } from "@/features/presence/lib/cursor-chat-open";
+import { usePresenceStore } from "@/features/presence/lib/presence-store";
 import { TabFace, TabStatusRing } from "./agent-tab-label";
 import { useTabFace } from "./terminal-tab-bar";
 
@@ -91,9 +93,28 @@ export function AgentTabIcon({ tileKey }: { tileKey: string }) {
   const status = useScopeMark({ sessionIds: sessionId ? [sessionId] : [] });
   const kind = sessionId ? tabRingOf(status.mark) : null;
   const ring = kind && status.mark ? { ring: kind, mark: status.mark, label: status.label } : null;
+  // An agent at work in the person's tiles: its face here opens its cursor chat, docked under it
+  // (C9), rather than switching tabs.
+  const atWork = usePresenceStore((s) => !!sessionId && !!s.bySession[sessionId]);
   return (
     <>
-      <span className="relative flex items-center" data-tile-tab-needs={needs ? "" : undefined}>
+      <span
+        className="relative flex items-center"
+        data-tile-tab-needs={needs ? "" : undefined}
+        data-agent-tab-face={atWork ? sessionId : undefined}
+        onClick={
+          atWork
+            ? (e) => {
+                e.stopPropagation();
+                openCursorChat(
+                  sessionId,
+                  underFace(e.currentTarget.getBoundingClientRect()),
+                  "tab",
+                );
+              }
+            : undefined
+        }
+      >
         {face ? (
           <TabFace face={face.face} tag={face.tag} active={shown} ring={ring} />
         ) : (

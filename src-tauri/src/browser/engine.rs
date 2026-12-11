@@ -34,7 +34,7 @@ use objc2_app_kit::{
     NSApp, NSApplication, NSEvent, NSEventMask, NSEventType, NSView, NSWindowOrderingMode,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
-use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use super::{cdp_answered, forget, person_input, set_tab, update_state, EngineStatus, ENGINE_MISSING};
 
@@ -352,6 +352,17 @@ wrap_display_handler! {
 wrap_load_handler! {
     struct TabLoad { key: String }
     impl LoadHandler {
+        /// A page the main frame finished loading goes in the person's history (an http(s) page
+        /// that isn't this machine's; `record_visit_now` decides). A failed load records nothing.
+        fn on_load_end(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, http_status_code: c_int) {
+            let Some(frame) = frame else { return };
+            if frame.is_main() == 0 || !(200..400).contains(&http_status_code) {
+                return;
+            }
+            let url = CefString::from(&frame.url()).to_string();
+            with_app(|app| record_visit(app, &self.key, url));
+        }
+
         fn on_loading_state_change(&self, _browser: Option<&mut Browser>, is_loading: c_int, can_go_back: c_int, can_go_forward: c_int) {
             with_app(|app| {
                 update_state(app, &self.key, |s| {
@@ -402,9 +413,38 @@ wrap_life_span_handler! {
     }
 }
 
+/// Command-key shortcuts the page would otherwise swallow, for the tab's own UI: ⌘Y opens its
+/// History, ⌘L puts the cursor in its address field.
+const COMMAND_DOWN: u32 = 128;
+
+wrap_keyboard_handler! {
+    struct TabKeys { key: String }
+    impl KeyboardHandler {
+        fn on_pre_key_event(&self, _browser: Option<&mut Browser>, event: Option<&KeyEvent>, _os_event: *mut u8, _is_keyboard_shortcut: Option<&mut c_int>) -> c_int {
+            let Some(event) = event else { return 0 };
+            if event.type_ != KeyEventType::RAWKEYDOWN || event.modifiers & COMMAND_DOWN == 0 {
+                return 0;
+            }
+            let action = match event.windows_key_code {
+                0x59 => "history",
+                0x4C => "address",
+                _ => return 0,
+            };
+            let key = self.key.clone();
+            with_app(|app| {
+                let _ = app.emit(super::SHORTCUT_EVENT, serde_json::json!({ "key": key, "action": action }));
+            });
+            1
+        }
+    }
+}
+
 wrap_client! {
     struct TabClient { key: String }
     impl Client {
+        fn keyboard_handler(&self) -> Option<KeyboardHandler> {
+            Some(TabKeys::new(self.key.clone()))
+        }
         fn display_handler(&self) -> Option<DisplayHandler> {
             Some(TabDisplay::new(self.key.clone()))
         }
@@ -430,6 +470,18 @@ wrap_dev_tools_message_observer! {
             cdp_answered(message_id, answer);
         }
     }
+}
+
+/// Writes one visit to the person's history, off the main thread. Its title is the page's as the
+/// engine last named it.
+fn record_visit(app: &AppHandle, key: &str, url: String) {
+    let title = super::page_title(key);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(why) = crate::records::browser::record_visit_now(&app, &url, &title, None).await {
+            log::warn!(target: "browser", "a visit wasn't recorded: {why}");
+        }
+    });
 }
 
 // ---- The tab's commands -----------------------------------------------------------------------
