@@ -86,7 +86,7 @@ fn org_team_rest(rest: &str) -> Option<(&str, &str, &str)> {
 /// changed.
 pub fn rewrite_ref(leaf: &str, rewrite: &RefRewrite) -> Option<String> {
     match rewrite {
-        RefRewrite::Exact { from, to } => bool::then(leaf == *from, || String::clone(to)),
+        RefRewrite::Exact { from, to } => bool::then(leaf == *from, || String::from(to)),
         RefRewrite::Path { from, to } => {
             let (org, team, path) = org_team_rest(str::strip_prefix(leaf, DOC_PREFIX)?)?;
             if org != from.org || team != from.team {
