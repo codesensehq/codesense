@@ -477,7 +477,7 @@ pub async fn notes_tile_follow(
     if !crate::records::notes::is_valid_note_id(&id) {
         return Err(String::from("A notes id is a local id."));
     }
-    let tiles = flag.is_on();
+    let tiles = crate::flags::TilesFlag::is_on(&flag);
     await_blocking("notes_tile_follow", move || {
         let store = store_for(&app, tiles, &org)?;
         super::rewrite_refs::follow_notes_tile(&app, &store, &id)
