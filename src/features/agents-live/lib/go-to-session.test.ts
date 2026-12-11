@@ -54,6 +54,7 @@ const tab = (patch: Partial<Extract<SessionPlace, { kind: "tab" }>> = {}): Sessi
   area: null,
   sessionId: "s-1",
   inBottom: false,
+  showArea: false,
   minimized: false,
   ...patch,
 });
@@ -100,6 +101,15 @@ describe("goToSession", () => {
     );
     expect(spies.toggleTerminalWithFocus).not.toHaveBeenCalled();
     expect(spies.setActiveTerminalTab).not.toHaveBeenCalled();
+    noForbidden();
+  });
+
+  it("shows the only workspace slot, ⌘\\-hidden, exactly once through the toggle path", () => {
+    goToSession(tab({ area: "bottom", showArea: true }));
+    expect(spies.toggleTerminalWithFocus).toHaveBeenCalledOnce();
+    expect(spies.toggleTerminalWithFocus).toHaveBeenCalledWith("org/team");
+    expect(spies.setActiveTerminalTab).toHaveBeenCalledOnce();
+    expect(spies.showAgent).not.toHaveBeenCalled();
     noForbidden();
   });
 

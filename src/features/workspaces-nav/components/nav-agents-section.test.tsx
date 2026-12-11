@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const agents = vi.hoisted(() => ({ open: vi.fn() }));
@@ -25,10 +25,9 @@ describe("NavAgentsSection", () => {
     expect(screen.queryByRole("tab")).toBeNull();
   });
 
-  it("opens the Agents app from its one Manage agents entry", () => {
+  it("has no Manage agents entry: the list's New agent opens the Agents app", () => {
     render(<NavAgentsSection teamKey="org:team" />);
-    fireEvent.click(screen.getByRole("button", { name: "Manage agents" }));
-    expect(agents.open).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Manage agents" })).toBeNull();
   });
 
   it("opens the live list's history when asked from elsewhere", () => {

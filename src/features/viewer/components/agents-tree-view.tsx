@@ -37,6 +37,7 @@ import {
   type PaneRowPlace,
   type PaneRowSemantics,
 } from "@/features/viewer/lib/agents-pane-rows";
+import { closedWorkKey, useClosedWorkGroups } from "@/features/viewer/lib/closed-work-groups";
 import { useAgentChatEligible } from "@/features/viewer/lib/agent-inbox-actions";
 import {
   stepSlot,
@@ -653,9 +654,11 @@ export function AgentsTreeView({
     setRevealUnfolded((keys) => keys.filter((entry) => entry !== key));
     onToggleChildren(key, fold);
   };
+  const closedWork = useClosedWorkGroups((s) => s.closed);
   const paneRows = useMemo(
     () =>
       buildPaneRows({
+        closedWork,
         pinned: shownPinned,
         pinnedExpanded,
         pinnedVisibleMax: PINNED_VISIBLE_MAX,
@@ -691,6 +694,7 @@ export function AgentsTreeView({
       trayModes,
       draggingTeam,
       draggingId,
+      closedWork,
     ],
   );
   // What each row says to a screen reader (its place in the list, its heading level, an agent's
@@ -1832,6 +1836,10 @@ function PaneRowView({
           )}
           managerFolded={row.managerFolded}
           work={row.work}
+          quiet={row.byWork === true}
+          closeGroupKey={
+            row.work === undefined ? undefined : closedWorkKey(row.teamKey, row.node.row, row.work)
+          }
           foldedNeeds={
             flattenRows(row.node.children).filter((child) =>
               needs.has(agentRowKey(row.teamKey, child.handle)),
@@ -3155,6 +3163,11 @@ type AgentListRowProps = {
   managerFolded?: boolean;
   /** By work: a lead's work, shown muted after its name. */
   work?: string | null;
+  /** By work: a lead's group key, for its menu's "Close group". */
+  closeGroupKey?: string;
+  /** By work's row anatomy (the nav): the name and work, one quiet line two, the ring for the
+   *  state; no status word and no cost. */
+  quiet?: boolean;
   foldedNeeds?: number;
   managerFoldsFrozen?: boolean;
   onFoldManager?: () => void;
@@ -3199,6 +3212,8 @@ const AgentListRow = memo(function AgentListRow({
   freshContext = false,
   managerFolded,
   work,
+  closeGroupKey,
+  quiet,
   foldedNeeds = 0,
   managerFoldsFrozen,
   onFoldManager,
@@ -3384,6 +3399,8 @@ const AgentListRow = memo(function AgentListRow({
       : waiting || progress?.phase === "blocked"
         ? null
         : activityLine(progress, names.source === "progress");
+  // By work's line two: what the agent is doing, its progress note or the prompt it started with.
+  const doing = activity ?? row.startedWith ?? "";
   // Shared availability precedence retains known Ended/Crashed outcomes;
   // otherwise a disconnected host replaces the last live mark with Offline.
   const qualifier = useAgentStateStore((s) =>
@@ -3406,6 +3423,8 @@ const AgentListRow = memo(function AgentListRow({
     hidden && HIDDEN_TAB_HINT,
     headless && HEADLESS_HINT,
     quickSendFn ? rowGesturesHint() : OFFLINE_ROW_GESTURES_HINT,
+    // By work's quiet row shows no ask line: the ask is here.
+    quiet && waiting && `Asks: ${waiting}`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -3571,213 +3590,282 @@ const AgentListRow = memo(function AgentListRow({
               <PresenceMenuContent item={presenceItem} control={presenceControl} />
             </DropdownMenu>
             <span className="ml-1 flex min-w-0 flex-1 flex-col">
-              {freshContext && (
-                <span
-                  className="ag-fresh"
-                  title="A new session took this role over; its face, place and chat are kept"
-                >
-                  fresh context
-                </span>
-              )}
-              <span className="ag-line1 flex min-w-0 items-baseline">
-                {subsAfter ? (
-                  // While subagents run, the title splits so the mark never truncates away: the
-                  // launch prompt gives way first, then the name.
-                  <span className="ag-title ag-title-split min-w-0 flex-1">
-                    <span className="ag-title-lead">
-                      <span className="ag-name" title={names.full} aria-label={names.full}>
+              {quiet ? (
+                // By work (the nav): line one is the name and the lead's work, line two one quiet
+                // line, what it is doing or the app it is using. The ring says the state; the ask
+                // is in the row's tooltip; no status word, no cost.
+                <>
+                  <span className="ag-line1 flex min-w-0 items-baseline">
+                    <span className="ag-title ag-title-line min-w-0 flex-1">
+                      <span
+                        className="ag-name ag-title-name"
+                        title={names.full}
+                        aria-label={names.full}
+                      >
                         {label}
                       </span>
-                      {work && <span className="ag-work">{` · ${work}`}</span>}
-                      {remoteMachine && (
-                        <MachineMark
-                          identity={remoteMachine}
-                          size={10}
-                          testId="agent-row-machine"
-                        />
+                      {work && (
+                        <span className="ag-work" data-testid="agent-work">
+                          {` · ${work}`}
+                        </span>
                       )}
-                      <span className="ag-task" data-tone={avatarStatusGroup(rowMark)}>
-                        {` · ${subsAfter}`}
-                      </span>
                     </span>
-                    <span className="ag-task ag-subs-slot" data-tone={avatarStatusGroup(rowMark)}>
+                  </span>
+                  <span className="ag-doing truncate" data-testid="agent-doing">
+                    {managerView && onFoldManager && managerFolded && !managerFoldsFrozen && (
                       <span
-                        onClick={
-                          managerView && quickSendFn
-                            ? (e) => {
-                                e.stopPropagation();
-                                quickSendFn(row, rowTeam, e.currentTarget, waiting ?? undefined);
-                              }
-                            : undefined
-                        }
+                        className="ag-folded-count"
+                        data-needs={foldedNeeds > 0 || undefined}
+                        role="img"
+                        title={foldedCrewLabel(countNodes(node.children), foldedNeeds)}
+                        aria-label={foldedCrewLabel(countNodes(node.children), foldedNeeds)}
                       >
-                        <SubagentMark count={subagentsShown} />
+                        {foldedNeeds > 0 && "✋ "}+{countNodes(node.children)}
+                        {doing ? " · " : ""}
                       </span>
-                    </span>
-                    {lineOneTask.length > subsAfter.length && (
-                      <span
-                        className="ag-task ag-title-rest"
-                        data-tone={avatarStatusGroup(rowMark)}
-                      >
-                        {lineOneTask.slice(subsAfter.length)}
+                    )}
+                    {usingApp ? (
+                      <span className="ag-using" data-testid="agent-using">
+                        using {appIdTitle(usingApp)}
                       </span>
+                    ) : (
+                      doing
                     )}
                   </span>
-                ) : (
-                  // The name gives way before the status word, so the hover actions never cut
-                  // the word; a launch prompt after the word truncates.
-                  <span className="ag-title ag-title-line min-w-0 flex-1">
+                </>
+              ) : (
+                <>
+                  {freshContext && (
                     <span
-                      className="ag-name ag-title-name"
-                      title={names.full}
-                      aria-label={names.full}
+                      className="ag-fresh"
+                      title="A new session took this role over; its face, place and chat are kept"
                     >
-                      {label}
+                      fresh context
                     </span>
-                    {work && (
-                      <span className="ag-work" data-testid="agent-work">
-                        {` · ${work}`}
-                      </span>
-                    )}
-                    {remoteMachine && (
-                      <MachineMark identity={remoteMachine} size={10} testId="agent-row-machine" />
-                    )}
-                    {lineOneTask && (
-                      <span
-                        className="ag-task ag-title-task"
-                        data-tone={avatarStatusGroup(rowMark)}
-                      >
-                        {lineOneWord && (
-                          <span className="ag-title-word">{` · ${lineOneWord}`}</span>
+                  )}
+                  <span className="ag-line1 flex min-w-0 items-baseline">
+                    {subsAfter ? (
+                      // While subagents run, the title splits so the mark never truncates away: the
+                      // launch prompt gives way first, then the name.
+                      <span className="ag-title ag-title-split min-w-0 flex-1">
+                        <span className="ag-title-lead">
+                          <span className="ag-name" title={names.full} aria-label={names.full}>
+                            {label}
+                          </span>
+                          {work && <span className="ag-work">{` · ${work}`}</span>}
+                          {remoteMachine && (
+                            <MachineMark
+                              identity={remoteMachine}
+                              size={10}
+                              testId="agent-row-machine"
+                            />
+                          )}
+                          <span className="ag-task" data-tone={avatarStatusGroup(rowMark)}>
+                            {` · ${subsAfter}`}
+                          </span>
+                        </span>
+                        <span
+                          className="ag-task ag-subs-slot"
+                          data-tone={avatarStatusGroup(rowMark)}
+                        >
+                          <span
+                            onClick={
+                              managerView && quickSendFn
+                                ? (e) => {
+                                    e.stopPropagation();
+                                    quickSendFn(
+                                      row,
+                                      rowTeam,
+                                      e.currentTarget,
+                                      waiting ?? undefined,
+                                    );
+                                  }
+                                : undefined
+                            }
+                          >
+                            <SubagentMark count={subagentsShown} />
+                          </span>
+                        </span>
+                        {lineOneTask.length > subsAfter.length && (
+                          <span
+                            className="ag-task ag-title-rest"
+                            data-tone={avatarStatusGroup(rowMark)}
+                          >
+                            {lineOneTask.slice(subsAfter.length)}
+                          </span>
                         )}
-                        {lineOnePrompt && (
-                          <span className="ag-title-more">
-                            <span className="ag-title-sep"> · </span>
-                            {lineOnePrompt}
+                      </span>
+                    ) : (
+                      // The name gives way before the status word, so the hover actions never cut
+                      // the word; a launch prompt after the word truncates.
+                      <span className="ag-title ag-title-line min-w-0 flex-1">
+                        <span
+                          className="ag-name ag-title-name"
+                          title={names.full}
+                          aria-label={names.full}
+                        >
+                          {label}
+                        </span>
+                        {work && (
+                          <span className="ag-work" data-testid="agent-work">
+                            {` · ${work}`}
+                          </span>
+                        )}
+                        {remoteMachine && (
+                          <MachineMark
+                            identity={remoteMachine}
+                            size={10}
+                            testId="agent-row-machine"
+                          />
+                        )}
+                        {lineOneTask && (
+                          <span
+                            className="ag-task ag-title-task"
+                            data-tone={avatarStatusGroup(rowMark)}
+                          >
+                            {lineOneWord && (
+                              <span className="ag-title-word">{` · ${lineOneWord}`}</span>
+                            )}
+                            {lineOnePrompt && (
+                              <span className="ag-title-more">
+                                <span className="ag-title-sep"> · </span>
+                                {lineOnePrompt}
+                              </span>
+                            )}
                           </span>
                         )}
                       </span>
                     )}
-                  </span>
-                )}
-                {offlineMachine && (
-                  <span className="ag-offline-tag" title={`${offlineMachine} can't be reached`}>
-                    <WifiOff className="mr-0.5 inline size-2.5" aria-hidden />
-                    Offline
-                  </span>
-                )}
-                {markers.map((marker) => (
-                  <RowMarkerView key={marker} marker={marker} dueWake={dueWake} agentName={label} />
-                ))}
-                {managerView && onFoldManager && managerFolded && !managerFoldsFrozen && (
-                  <span
-                    className="ag-folded-count"
-                    data-needs={foldedNeeds > 0 || undefined}
-                    role="img"
-                    title={foldedCrewLabel(countNodes(node.children), foldedNeeds)}
-                    aria-label={foldedCrewLabel(countNodes(node.children), foldedNeeds)}
-                  >
-                    {foldedNeeds > 0 && <StatusMark mark="question" size={6} />}+
-                    {countNodes(node.children)}
-                  </span>
-                )}
-              </span>
-              {node.scopeContext && <span className="ag-chosen-manager">Manager context</span>}
-              {chosenManagerName && (
-                <span className="ag-chosen-manager" title={`Chosen manager: ${chosenManagerName}`}>
-                  Chosen manager: {chosenManagerName}
-                </span>
-              )}
-              {usingApp && (
-                <span className="ag-using truncate" data-testid="agent-using">
-                  using {appIdTitle(usingApp)}
-                </span>
-              )}
-              <span className="ag-sub flex min-w-0" data-testid="agent-detail">
-                {viaShown ? (
-                  // Who launched it follows the role, its name giving way before the role does.
-                  // The rest of line two follows when it fits whole, and wraps out of sight when
-                  // it does not, so the line never ends on a stray "· …".
-                  <span className="ag-via-line">
-                    <span className="ag-via-lead">
-                      {detailHead && <span className="ag-via-head">{`${detailHead} · `}</span>}
-                      {/* Inside the row's own <button>, so not a control of its own: a click
-                          selects the launcher, and the row's menu offers the same for keys. */}
-                      <span
-                        className="ag-via-pill"
-                        data-testid="agent-manager-pill"
-                        data-launcher={row.launchedBy}
-                        data-selects={onSelectHandle ? "true" : undefined}
-                        data-manager-offline={facts.managerOffline ? "true" : undefined}
-                        title={
-                          onSelectHandle
-                            ? `Launched by ${viaName}: click to go to it`
-                            : `Launched by ${viaName}`
-                        }
-                        onClick={(e) => {
-                          if (!onSelectHandle) return;
-                          e.stopPropagation();
-                          onSelectHandle(row.launchedBy!, rowTeam);
-                        }}
-                      >
-                        <ViaGlyph />
-                        <span className="truncate">{viaName}</span>
+                    {offlineMachine && (
+                      <span className="ag-offline-tag" title={`${offlineMachine} can't be reached`}>
+                        <WifiOff className="mr-0.5 inline size-2.5" aria-hidden />
+                        Offline
                       </span>
-                    </span>
-                    {detailTail && (
-                      <span className="ag-via-rest" style={{ whiteSpace: "pre" }}>
-                        {` · ${detailTail}`}
+                    )}
+                    {markers.map((marker) => (
+                      <RowMarkerView
+                        key={marker}
+                        marker={marker}
+                        dueWake={dueWake}
+                        agentName={label}
+                      />
+                    ))}
+                    {managerView && onFoldManager && managerFolded && !managerFoldsFrozen && (
+                      <span
+                        className="ag-folded-count"
+                        data-needs={foldedNeeds > 0 || undefined}
+                        role="img"
+                        title={foldedCrewLabel(countNodes(node.children), foldedNeeds)}
+                        aria-label={foldedCrewLabel(countNodes(node.children), foldedNeeds)}
+                      >
+                        {foldedNeeds > 0 && <StatusMark mark="question" size={6} />}+
+                        {countNodes(node.children)}
                       </span>
                     )}
                   </span>
-                ) : (
-                  <span className="min-w-0 truncate">{shownDetail}</span>
-                )}
-                {managerView && (
-                  <span
-                    className="ag-workspace-badge"
-                    data-current-workspace={facts.workspaceCurrent || undefined}
-                    title={
-                      node.workspace?.storyTitle
-                        ? `${node.workspace.label} · ${node.workspace.storyTitle}`
-                        : (node.workspace?.label ?? "No workspace")
-                    }
-                  >
-                    {node.workspace?.label ?? "No workspace"}
+                  {node.scopeContext && <span className="ag-chosen-manager">Manager context</span>}
+                  {chosenManagerName && (
+                    <span
+                      className="ag-chosen-manager"
+                      title={`Chosen manager: ${chosenManagerName}`}
+                    >
+                      Chosen manager: {chosenManagerName}
+                    </span>
+                  )}
+                  {usingApp && (
+                    <span className="ag-using truncate" data-testid="agent-using">
+                      using {appIdTitle(usingApp)}
+                    </span>
+                  )}
+                  <span className="ag-sub flex min-w-0" data-testid="agent-detail">
+                    {viaShown ? (
+                      // Who launched it follows the role, its name giving way before the role does.
+                      // The rest of line two follows when it fits whole, and wraps out of sight when
+                      // it does not, so the line never ends on a stray "· …".
+                      <span className="ag-via-line">
+                        <span className="ag-via-lead">
+                          {detailHead && <span className="ag-via-head">{`${detailHead} · `}</span>}
+                          {/* Inside the row's own <button>, so not a control of its own: a click
+                          selects the launcher, and the row's menu offers the same for keys. */}
+                          <span
+                            className="ag-via-pill"
+                            data-testid="agent-manager-pill"
+                            data-launcher={row.launchedBy}
+                            data-selects={onSelectHandle ? "true" : undefined}
+                            data-manager-offline={facts.managerOffline ? "true" : undefined}
+                            title={
+                              onSelectHandle
+                                ? `Launched by ${viaName}: click to go to it`
+                                : `Launched by ${viaName}`
+                            }
+                            onClick={(e) => {
+                              if (!onSelectHandle) return;
+                              e.stopPropagation();
+                              onSelectHandle(row.launchedBy!, rowTeam);
+                            }}
+                          >
+                            <ViaGlyph />
+                            <span className="truncate">{viaName}</span>
+                          </span>
+                        </span>
+                        {detailTail && (
+                          <span className="ag-via-rest" style={{ whiteSpace: "pre" }}>
+                            {` · ${detailTail}`}
+                          </span>
+                        )}
+                      </span>
+                    ) : (
+                      <span className="min-w-0 truncate">{shownDetail}</span>
+                    )}
+                    {managerView && (
+                      <span
+                        className="ag-workspace-badge"
+                        data-current-workspace={facts.workspaceCurrent || undefined}
+                        title={
+                          node.workspace?.storyTitle
+                            ? `${node.workspace.label} · ${node.workspace.storyTitle}`
+                            : (node.workspace?.label ?? "No workspace")
+                        }
+                      >
+                        {node.workspace?.label ?? "No workspace"}
+                      </span>
+                    )}
+                    {row.roleJoinError && !holds.some((h) => h.role === row.queueRole) && (
+                      <span
+                        className="rounded border border-dashed border-amber-500 px-1 text-xs text-amber-700 dark:text-amber-400"
+                        title={row.roleJoinError}
+                      >
+                        Not joined: {row.queueRole}
+                      </span>
+                    )}
+                    {cost !== undefined && (
+                      <span
+                        className="ml-auto shrink-0 pl-2 tabular-nums"
+                        data-testid="agent-cost"
+                        data-unpriced={cost === UNPRICED_COST || undefined}
+                        title={cost === UNPRICED_COST ? UNPRICED_COST_HINT : undefined}
+                        aria-label={
+                          cost === UNPRICED_COST ? `Cost: ${UNPRICED_COST_HINT}` : undefined
+                        }
+                      >
+                        {cost}
+                      </span>
+                    )}
                   </span>
-                )}
-                {row.roleJoinError && !holds.some((h) => h.role === row.queueRole) && (
-                  <span
-                    className="rounded border border-dashed border-amber-500 px-1 text-xs text-amber-700 dark:text-amber-400"
-                    title={row.roleJoinError}
-                  >
-                    Not joined: {row.queueRole}
-                  </span>
-                )}
-                {cost !== undefined && (
-                  <span
-                    className="ml-auto shrink-0 pl-2 tabular-nums"
-                    data-testid="agent-cost"
-                    data-unpriced={cost === UNPRICED_COST || undefined}
-                    title={cost === UNPRICED_COST ? UNPRICED_COST_HINT : undefined}
-                    aria-label={cost === UNPRICED_COST ? `Cost: ${UNPRICED_COST_HINT}` : undefined}
-                  >
-                    {cost}
-                  </span>
-                )}
-              </span>
-              {activity && (
-                // Up to two lines, so a status note reads whole; the hover shows anything longer.
-                <span
-                  className="ag-activity line-clamp-2 break-words"
-                  title={activity}
-                  data-testid="agent-activity"
-                  data-settled={progress?.settled || undefined}
-                >
-                  {activity}
-                </span>
+                  {activity && (
+                    // Up to two lines, so a status note reads whole; the hover shows anything longer.
+                    <span
+                      className="ag-activity line-clamp-2 break-words"
+                      title={activity}
+                      data-testid="agent-activity"
+                      data-settled={progress?.settled || undefined}
+                    >
+                      {activity}
+                    </span>
+                  )}
+                  {waiting && <span className="ag-ask truncate">{waiting}</span>}
+                </>
               )}
-              {waiting && <span className="ag-ask truncate">{waiting}</span>}
             </span>
           </button>
           {/* Its own wrapping lines under the row's button, outside line two's fixed-height,
@@ -3863,6 +3951,18 @@ const AgentListRow = memo(function AgentListRow({
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent>
+        {closeGroupKey !== undefined && (
+          <>
+            {/* The work is done: the group leaves the list; its agents' tabs and chats stay. */}
+            <ContextMenuItem
+              data-testid="agent-close-group"
+              onSelect={() => useClosedWorkGroups.getState().close(closeGroupKey)}
+            >
+              Close group
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+          </>
+        )}
         {/* The face menu's actions, for keys: the same as clicking the face. */}
         {presenceMenuActions(presenceItem, presenceControl).map((action) => [
           action.separated && <ContextMenuSeparator key={`${action.label}-sep`} />,

@@ -15,6 +15,8 @@ import type { AgentTreeNode, PinnedEntry } from "@/features/viewer/lib/agent-lis
 import { railInfo } from "@/features/viewer/lib/group-workspaces-by-epic";
 import type { PlannedTeam } from "@/features/viewer/lib/agents-pane-plan";
 import { agentRowKey } from "@/shared/lib/agent-pins";
+import type { AgentSessionRow } from "@/tauri/commands";
+import { closedWorkKey } from "@/features/viewer/lib/closed-work-groups";
 import {
   NO_WORKSPACE_ID,
   managerFoldKey,
@@ -82,6 +84,8 @@ export type PaneRow =
       /** By work: a lead's work (its `workGroup`), shown after its name; null for a lead with
        *  none, which leads a group of its own named by itself. Absent below a lead. */
       work?: string | null;
+      /** Listed by work: drawn with By work's quiet row (no status word or cost). */
+      byWork?: boolean;
     }
   | { kind: "status-head"; key: string; id: string; label: string; count: number }
   | {
@@ -132,6 +136,8 @@ export interface PaneRowsInput {
   workspaceOrder?: Readonly<Record<string, readonly string[]>>;
   /** The workspace card being dragged, if any: its agent rows are left out while it moves. */
   dragging?: { teamKey: string; workspaceId: string } | null;
+  /** By work: the groups the person closed, by {@link closedWorkKey}. */
+  closedWork?: ReadonlySet<string>;
 }
 
 /** Hands out row keys that never repeat: a key already given out names its row's session too
@@ -356,6 +362,20 @@ export function buildPaneRows(input: PaneRowsInput): PaneRow[] {
   return rows;
 }
 
+/** A lead's work: the group it set (`work_group_set`), else the title of the story it was launched
+ *  for, else none (it leads a group named by itself). */
+export function workOfLead(node: AgentTreeNode): string | null {
+  return node.row.workGroup?.trim() || node.story?.title?.trim() || null;
+}
+
+/** A session an automation started (a routine's run, an automation, or a scheduled fire), by its
+ *  launch provenance: the By work list leaves it out, with all it launched, since automations
+ *  get their own app. */
+export function isAutomationRun(row: AgentSessionRow): boolean {
+  const p = row.provenance;
+  return !!(p?.routineKey?.trim() || p?.automationId?.trim() || p?.scheduledAt || p?.firedAt);
+}
+
 /** When a lead's work started: the earliest start in its tree. */
 function workStartOf(node: AgentTreeNode): number {
   let start = node.row.startedAtMs ?? Number.MAX_SAFE_INTEGER;
@@ -371,9 +391,17 @@ function pushWorkTrees(
   input: PaneRowsInput,
   keyOf: (base: string, node: AgentTreeNode) => string,
 ): void {
-  const leads = input.teams.flatMap((team) =>
-    groupByManager(team.rows, team.launchers).map((node) => ({ node, teamKey: team.teamKey })),
-  );
+  // A group its lead or the person closed leaves the list.
+  const leads = input.teams
+    .flatMap((team) =>
+      groupByManager(team.rows, team.launchers).map((node) => ({ node, teamKey: team.teamKey })),
+    )
+    .filter(
+      ({ node, teamKey }) =>
+        !isAutomationRun(node.row) &&
+        node.row.workGroupClosed !== true &&
+        !input.closedWork?.has(closedWorkKey(teamKey, node.row, workOfLead(node))),
+    );
   leads.sort(
     (a, b) =>
       workStartOf(a.node) - workStartOf(b.node) ||
@@ -395,7 +423,8 @@ function pushWorkTrees(
     lastChild: boolean,
     railOwners: string[],
   ) => {
-    const canFold = node.children.length > 0;
+    const children = node.children.filter((child) => !isAutomationRun(child.row));
+    const canFold = children.length > 0;
     const managerFolded =
       canFold &&
       !input.filtering &&
@@ -417,13 +446,14 @@ function pushWorkTrees(
       lastChild,
       hasKids,
       railOwners,
-      ...(depth === 0 ? { work: node.row.workGroup?.trim() || null } : {}),
+      byWork: true,
+      ...(depth === 0 ? { work: workOfLead(node) } : {}),
     });
     if (!hasKids) return;
     const childCont = railCont.slice();
     childCont[depth] = !lastChild;
     const childOwners = [...railOwners, node.row.handle];
-    node.children.forEach((child, i) =>
+    children.forEach((child, i) =>
       walk(
         child,
         teamKey,
@@ -431,7 +461,7 @@ function pushWorkTrees(
         node.row.handle,
         treeHandle,
         childCont,
-        i === node.children.length - 1,
+        i === children.length - 1,
         childOwners,
       ),
     );
