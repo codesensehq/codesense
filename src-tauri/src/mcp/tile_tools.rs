@@ -786,6 +786,17 @@ pub fn file_tile_ref(
     }
 }
 
+/// The `doc:` tile a `docpath:` ref names when its path is a file of one of `teams`' content, as
+/// a `file:` open of that path makes it; `None` for any other ref or path, which keeps its own
+/// identity.
+pub fn docpath_as_doc(tile: &str, teams: &[(String, std::path::PathBuf)]) -> Option<String> {
+    let (_, _, path) = crate::groups::leaf_id::org_team_rest(tile.strip_prefix("docpath:")?)?;
+    let path = std::path::Path::new(path);
+    teams
+        .iter()
+        .find_map(|(team_key, root)| doc_ref_of_path(root, team_key, path))
+}
+
 /// What the landing window is told of an agent's open.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1368,6 +1379,31 @@ mod file_tool_tests {
             let tile = file_tile_ref(file.to_str().unwrap(), &teams, |_| true).unwrap();
             assert_eq!(tile, format!("doc:acme:docs/work/{name}"), "{name}");
         }
+    }
+
+    #[test]
+    fn a_docpath_of_a_teams_content_file_is_that_files_doc_tile_and_an_app_page_its_app_tile() {
+        let org = tempfile::tempdir().unwrap();
+        let teams = vec![("acme:docs".to_string(), org.path().to_path_buf())];
+        let page = org
+            .path()
+            .join("docs/content/apps/starter/tiles/items.html");
+        let docpath = format!("docpath:acme:docs/{}", page.to_str().unwrap());
+        let doc = docpath_as_doc(&docpath, &teams).unwrap();
+        assert_eq!(doc, "doc:acme:docs/apps/starter/tiles/items.html");
+        assert_eq!(
+            crate::apps::tile_key::canonical_key(&doc).as_deref(),
+            Some("app:team:acme:docs/starter/items")
+        );
+        // A path outside every open team's content keeps its own identity.
+        assert_eq!(
+            docpath_as_doc(
+                "docpath:acme:docs//work/repo/content/apps/x/tiles/y.html",
+                &teams
+            ),
+            None
+        );
+        assert_eq!(docpath_as_doc("doc:acme:docs/a.md", &teams), None);
     }
 
     #[test]
