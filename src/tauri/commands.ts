@@ -4563,7 +4563,6 @@ export interface BrowserPointerView {
 export const browserPointer = (tile: string, view: BrowserPointerView | null) =>
   invoke<void>("browser_pointer", { tile, view });
 
-
 /** The agent's cursor reached its target over a Browser tab: the act waiting on it goes ahead. */
 export const browserCursorArrived = (tile: string) =>
   invoke<void>("browser_cursor_arrived", { tile });

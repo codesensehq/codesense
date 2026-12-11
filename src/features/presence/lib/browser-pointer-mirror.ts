@@ -13,11 +13,7 @@
 import { useEffect, useMemo, useRef } from "react";
 
 import type { AgentFace } from "@/features/viewer/lib/agent-list-view";
-import {
-  browserCursorArrived,
-  browserPointer,
-  type BrowserPointerView,
-} from "@/tauri/commands";
+import { browserCursorArrived, browserPointer, type BrowserPointerView } from "@/tauri/commands";
 
 import { awaitArrival } from "./cursor-arrivals";
 
@@ -92,6 +88,43 @@ export interface MirroredCursor {
   faded: boolean;
   /** The step the cursor goes to (`presence.at`): the browser's act waits for it to arrive. */
   stepAt: number;
+}
+
+/** The cursor to mirror over a Browser tab: the web cursor's target, or where it rests, when that
+ *  point is on the tab's page; null otherwise (home, the edge dock, or another tile). `dest.at`
+ *  and `frame` are in window coordinates; the overlay takes the point relative to the tab. */
+export function browserCursorOf(input: {
+  tile: string | null;
+  dest: { kind: string; at?: { x: number; y: number } } | null;
+  frame: { left: number; top: number; width: number; height: number } | null;
+  ms: number;
+  name: string;
+  color: string;
+  face: AgentFace;
+  bubble: string | null;
+  pressing: boolean;
+  faded: boolean;
+  stepAt: number;
+}): MirroredCursor | null {
+  const { tile, dest, frame } = input;
+  if (!isBrowserTile(tile) || !dest || !frame || !dest.at) return null;
+  if (dest.kind !== "target" && dest.kind !== "rest") return null;
+  const x = dest.at.x - frame.left;
+  const y = dest.at.y - frame.top;
+  if (x < 0 || y < 0 || x > frame.width || y > frame.height) return null;
+  return {
+    tile,
+    x: Math.round(x),
+    y: Math.round(y),
+    ms: input.ms,
+    name: input.name,
+    color: input.color,
+    face: input.face,
+    bubble: input.bubble,
+    pressing: input.pressing,
+    faded: input.faded,
+    stepAt: input.stepAt,
+  };
 }
 
 /** Sends `cursor` to its Browser tab's overlay while it is set, and takes it off when it goes. */
