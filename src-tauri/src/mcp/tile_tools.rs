@@ -1351,6 +1351,26 @@ mod file_tool_tests {
     }
 
     #[test]
+    fn every_file_type_in_a_teams_content_opens_as_its_doc_tile() {
+        let org = tempfile::tempdir().unwrap();
+        let teams = vec![("acme:docs".to_string(), org.path().to_path_buf())];
+        for name in [
+            "notes.md",
+            "board.html",
+            "budget.xlsx",
+            "plan.docx",
+            "sketch.excalidraw",
+            "deck.pdf",
+            "shot.png",
+            "photo.jpg",
+        ] {
+            let file = org.path().join("docs/content/work").join(name);
+            let tile = file_tile_ref(file.to_str().unwrap(), &teams, |_| true).unwrap();
+            assert_eq!(tile, format!("doc:acme:docs/work/{name}"), "{name}");
+        }
+    }
+
+    #[test]
     fn a_file_of_an_apps_tiles_opens_as_its_app_tile_however_it_is_named() {
         let org = tempfile::tempdir().unwrap();
         let teams = vec![("acme:docs".to_string(), org.path().to_path_buf())];
