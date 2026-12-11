@@ -183,6 +183,8 @@ const NO_CLOSED: readonly ClosedStory[] = [];
 /** The activity icon's box on a workspace or agent row. */
 const ROW_ICON_PX = 8;
 const NO_TREE: WorkspaceTree = { groups: [], layout: "loading" };
+/** A row in the Workspaces tree: workspaces only, so nothing of its tiles is read or shown. */
+const NO_TILES: WorkspaceTree = { groups: [], layout: "ready" };
 
 /** The tree row at the head of a workspace's tree item: the button that takes focus. */
 function rowButtonOf(item: Element | null | undefined): HTMLElement | null {
@@ -211,7 +213,7 @@ function jumpToTopLevel(event: KeyboardEvent<HTMLElement>): boolean {
 
 /** ↑ and ↓ move focus between the tree's rows (workspaces, groups and tiles, agents among them);
  *  ⌘↑ jumps to the top-level workspace. */
-function moveInTree(event: KeyboardEvent<HTMLElement>): void {
+export function moveInTree(event: KeyboardEvent<HTMLElement>): void {
   if (jumpToTopLevel(event)) return;
   if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
   if ((event.target as HTMLElement).closest("input, [role=menu]")) return;
@@ -236,7 +238,7 @@ function typesAhead(event: KeyboardEvent<HTMLElement>): boolean {
  * is reached with the arrow keys. Re-applied after each render, since rows come and go as
  * workspaces open and close.
  */
-function useRovingTree(tree: RefObject<HTMLElement | null>): void {
+export function useRovingTree(tree: RefObject<HTMLElement | null>): void {
   const last = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const rows = [...(tree.current?.querySelectorAll<HTMLElement>("[data-tree-nav]") ?? [])];
@@ -311,8 +313,23 @@ export function useReveal(teamKey: string, activeId: string | undefined): Reveal
   );
 }
 
-export function WorkspacesList({ teamKey }: { teamKey: string }) {
-  const named = useNamedWorkspaces();
+/** One context repo's part of the Workspaces tree. The tree owns the search, the tree role and
+ *  its keys; the part gives the repo's workspaces as rows, workspaces only, with no tiles. */
+export interface WorkspacesTreePart {
+  query: string;
+  /** The repo the window shows: its active workspace is the current one. */
+  current: boolean;
+  /** Whether a workspace with this folder belongs to this repo; keep it stable. */
+  holds: (cwd: string | undefined) => boolean;
+}
+
+export function WorkspacesList({ teamKey, part }: { teamKey: string; part?: WorkspacesTreePart }) {
+  const everyNamed = useNamedWorkspaces();
+  const repoHolds = part?.holds;
+  const named = useMemo(
+    () => (repoHolds ? everyNamed.filter((n) => repoHolds(n.cwd)) : everyNamed),
+    [everyNamed, repoHolds],
+  );
   const workspaces = useTeamWorkspaces(teamKey);
   const parents = useParentMap(teamKey);
   const repo = repoKeyOf(teamKey);
@@ -321,8 +338,11 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
     (id: string | null) => useViewerStore.getState().setWorkspaceDrill(repo, id),
     [repo],
   );
-  const activeId = useViewerStore((s) => s.activeWorkspace[teamKey]);
-  const [query, setQuery] = useState("");
+  const teamActiveId = useViewerStore((s) => s.activeWorkspace[teamKey]);
+  // In the tree, only the repo the window shows has a current workspace.
+  const activeId = part && !part.current ? undefined : teamActiveId;
+  const [ownQuery, setQuery] = useState("");
+  const query = part?.query ?? ownQuery;
   // One list: the open workspaces first, in their ⌘1…9 order, nested, then the closed ones.
   const sort: WorkspaceSort = "open";
   const slots = useViewerStore((s) => s.trayOrderByTeam[teamKey]);
@@ -398,8 +418,9 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
       ),
     [loaded, agents],
   );
-  // A search looks inside every workspace, so it reads the layouts not yet read.
-  const searchingTiles = parseWorkspaceQuery(query).text !== "";
+  // A search looks inside every workspace, so it reads the layouts not yet read; the tree shows
+  // no tiles, so its search reads none.
+  const searchingTiles = !part && parseWorkspaceQuery(query).text !== "";
   useEffect(() => {
     if (!searchingTiles) return;
     for (const [id, tree] of loaded) if (tree.fileKey) loadStoredLayout(tree.fileKey, id, false);
@@ -423,7 +444,8 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
   };
   // Drilled in, the list holds only that workspace's subtree, with it as the root; a drill into a
   // workspace that is gone shows the whole list.
-  const drill = drilledId && treeRows.some((r) => r.id === drilledId) ? drilledId : undefined;
+  const drill =
+    !part && drilledId && treeRows.some((r) => r.id === drilledId) ? drilledId : undefined;
   const scope = useMemo(
     () => (drill ? new Set(subtreeOf(parents, drill)) : null),
     [drill, parents],
@@ -610,6 +632,11 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
     drill ? dropPlacement(parentMapOf(teamKey), id, drill, "into") : { ok: true as const };
   const hasKids = (id: string) => childrenOf(parents, id).some((child) => existing.has(child));
 
+  // In the tree, the current workspace's parents carry the trail down to it.
+  const trailIds = useMemo(
+    () => new Set(part && activeId ? ancestors(parents, activeId) : []),
+    [part, activeId, parents],
+  );
   const rowProps = (row: WorkspaceListRow) => ({
     teamKey,
     expansion,
@@ -623,7 +650,9 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
     waiting,
     onDelete: setDeleting,
     onClose: requestClose,
-    tree: trees.get(row.id) ?? NO_TREE,
+    tree: part ? NO_TILES : (trees.get(row.id) ?? NO_TREE),
+    workspacesOnly: !!part,
+    onTrail: !!part && trailIds.has(row.id),
     find,
     reveal: reveal?.workspaceId === row.id ? reveal : null,
     moveTree,
@@ -661,6 +690,68 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
       count={searching || drill ? model.flat.length : model.open.length}
     />
   );
+
+  const dialogs = (
+    <>
+      <ConfirmActionDialog
+        open={deleting !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleting(null);
+        }}
+        title={`Delete “${deleting?.name ?? ""}”?`}
+        description={`The layout is forgotten. ${deleteStopsText(
+          agentsDeleteStops(
+            deleting ? (namedWorkspaceById(deleting.id) ?? { agents: [] }) : { agents: [] },
+          ),
+        )} Agents keep their chats under their roles, and no files are touched.${
+          deletingKids > 0
+            ? ` Its ${deletingKids} workspace${deletingKids === 1 ? "" : "s"} move up a level; none is deleted.`
+            : ""
+        }`}
+        confirmLabel="Delete"
+        loadingLabel="Deleting…"
+        loading={false}
+        onConfirm={() => {
+          const row = deleting;
+          if (!row) return;
+          setDeleting(null);
+          // An open one closes first; the agents launched into it stop.
+          withErrorToast(
+            deleteNamedWorkspaceTile(teamKey, row.id),
+            "Couldn't delete the workspace: ",
+          );
+        }}
+        testId="workspace-delete-confirm"
+      />
+      <ConfirmActionDialog
+        open={closing !== null}
+        onOpenChange={(open) => {
+          if (!open) setClosing(null);
+        }}
+        title={`Close “${closing?.row.name ?? ""}”?`}
+        description={closing ? closeDescription(closing.plan) : ""}
+        confirmLabel={closing ? closeConfirmLabel(closing.plan) : "Close"}
+        loadingLabel="Closing…"
+        loading={false}
+        onConfirm={() => {
+          const plan = closing?.plan;
+          setClosing(null);
+          if (plan) runClose(plan);
+        }}
+        testId="workspace-close-confirm"
+      >
+        {closing && <ClosingAgentsList plan={closing.plan} names={treeRows} />}
+      </ConfirmActionDialog>
+    </>
+  );
+  // In the tree: the repo's rows, nested, under the tree's own search and keys.
+  if (part)
+    return (
+      <div ref={listEl} role="group" data-testid="workspaces-tree-part">
+        {!model.noMatch && model.roots.map((node) => renderNode(node))}
+        {dialogs}
+      </div>
+    );
 
   return (
     <div
@@ -787,55 +878,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
           </>
         )}
       </div>
-      <ConfirmActionDialog
-        open={deleting !== null}
-        onOpenChange={(open) => {
-          if (!open) setDeleting(null);
-        }}
-        title={`Delete “${deleting?.name ?? ""}”?`}
-        description={`The layout is forgotten. ${deleteStopsText(
-          agentsDeleteStops(
-            deleting ? (namedWorkspaceById(deleting.id) ?? { agents: [] }) : { agents: [] },
-          ),
-        )} Agents keep their chats under their roles, and no files are touched.${
-          deletingKids > 0
-            ? ` Its ${deletingKids} workspace${deletingKids === 1 ? "" : "s"} move up a level; none is deleted.`
-            : ""
-        }`}
-        confirmLabel="Delete"
-        loadingLabel="Deleting…"
-        loading={false}
-        onConfirm={() => {
-          const row = deleting;
-          if (!row) return;
-          setDeleting(null);
-          // An open one closes first; the agents launched into it stop.
-          withErrorToast(
-            deleteNamedWorkspaceTile(teamKey, row.id),
-            "Couldn't delete the workspace: ",
-          );
-        }}
-        testId="workspace-delete-confirm"
-      />
-      <ConfirmActionDialog
-        open={closing !== null}
-        onOpenChange={(open) => {
-          if (!open) setClosing(null);
-        }}
-        title={`Close “${closing?.row.name ?? ""}”?`}
-        description={closing ? closeDescription(closing.plan) : ""}
-        confirmLabel={closing ? closeConfirmLabel(closing.plan) : "Close"}
-        loadingLabel="Closing…"
-        loading={false}
-        onConfirm={() => {
-          const plan = closing?.plan;
-          setClosing(null);
-          if (plan) runClose(plan);
-        }}
-        testId="workspace-close-confirm"
-      >
-        {closing && <ClosingAgentsList plan={closing.plan} names={treeRows} />}
-      </ConfirmActionDialog>
+      {dialogs}
     </div>
   );
 }
@@ -1064,6 +1107,10 @@ interface WorkspaceRowProps {
   dnd: WorkspaceDnd;
   /** Drills the list into a workspace. */
   onDrill: (id: string) => void;
+  /** In the Workspaces tree: it opens to its child workspaces only, never its tiles. */
+  workspacesOnly?: boolean;
+  /** The current workspace is under it: it carries the tree's trail. */
+  onTrail?: boolean;
   /** It has child workspaces. */
   hasKids: boolean;
   /** The list is drilled into this workspace: it is the root, open, with nothing beside it. */
@@ -1103,6 +1150,8 @@ const WorkspaceRow = memo(function WorkspaceRow({
   onDrill,
   hasKids,
   drillRoot,
+  workspacesOnly = false,
+  onTrail = false,
 }: WorkspaceRowProps) {
   const { groups } = tree;
   const [open, setOpenNow] = useState(() => expansion.get(row.id) ?? drillRoot);
@@ -1309,6 +1358,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
           dropZone === "before" && "before:top-0",
           dropZone === "after" && "before:bottom-0",
           current && "cs-workspace-card-selected",
+          onTrail && "cs-workspace-trail",
           focusedCell && "border-l-2 border-primary",
           // A closed workspace under a parent reads muted.
           depth > 0 && !row.open && "text-muted-foreground",
@@ -1320,7 +1370,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
           <button
             type="button"
             tabIndex={-1}
-            aria-label={expanded ? `Hide ${row.name}'s tiles` : `Show ${row.name}'s tiles`}
+            aria-label={`${expanded ? "Hide" : "Show"} ${row.name}'s ${workspacesOnly ? "workspaces" : "tiles"}`}
             className="grid size-4 shrink-0 place-items-center rounded text-muted-foreground"
             onClick={(e) => {
               setExpanded(!expanded);
@@ -1400,7 +1450,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
               type="button"
               tabIndex={-1}
               className="flex items-center gap-0.5 rounded px-0.5 text-muted-foreground hover:text-foreground"
-              onClick={() => setExpanded(!expanded)}
+              onClick={() => (workspacesOnly ? openRow(teamKey, row) : setExpanded(!expanded))}
             >
               {agents.length} running
               <ArrowRight size={11} aria-hidden />
@@ -1468,11 +1518,13 @@ const WorkspaceRow = memo(function WorkspaceRow({
       )}
       {expanded && children && (
         <>
-          <div
-            role="separator"
-            data-nested-separator=""
-            className="my-0.5 ml-5 mr-1 h-px bg-border"
-          />
+          {!workspacesOnly && (
+            <div
+              role="separator"
+              data-nested-separator=""
+              className="my-0.5 ml-5 mr-1 h-px bg-border"
+            />
+          )}
           <div
             role="group"
             aria-label={`${row.name}'s workspaces`}
@@ -2022,5 +2074,79 @@ function AgentQuickView({
 }) {
   return (
     <HostAgentPopover target={useHostAgentMenu(sessionId)} anchor={anchor} onClose={onClose} />
+  );
+}
+
+/** The workspace view's Open section: the current workspace's tile groups and their tiles, its
+ *  agents among them, as its row in the list shows them. */
+export function CurrentWorkspaceTiles({ teamKey }: { teamKey: string }) {
+  const activeId = useViewerStore((s) => s.activeWorkspace[teamKey]);
+  const workspaces = useTeamWorkspaces(teamKey);
+  const named = useNamedWorkspaces();
+  const ws = workspaces.find((w) => w.id === activeId);
+  const saved = named.find((n) => n.id === activeId);
+  const input = ws ? openWorkspaceInput(ws) : undefined;
+  const row = useMemo<WorkspaceListRow | null>(
+    () =>
+      activeId && (input || saved)
+        ? {
+            id: activeId,
+            name: saved?.name ?? input!.name,
+            open: true,
+            named: !!saved,
+            kind: saved ? "named" : input?.storyId ? "story" : "scratch",
+            storyId: saved?.storyId ?? input?.storyId,
+            lastOpenedAtMs: 0,
+            lastUsedAtMs: 0,
+          }
+        : null,
+    [activeId, input, saved],
+  );
+  const treeRows = useMemo(
+    () =>
+      row
+        ? [{ id: row.id, name: row.name, open: true, tabs: saved?.tabs, storyId: row.storyId }]
+        : [],
+    [row, saved?.tabs],
+  );
+  const loaded = useWorkspaceTrees(teamKey, treeRows);
+  const nodes = useAgentListNodes(teamKey);
+  const agents = useMemo(() => agentsByWorkspace(placeAgents(nodes)), [nodes]);
+  const reveal = useReveal(teamKey, activeId);
+  const scope = activeId ? workspaceScopeOf(teamKey, activeId) : null;
+  const focusedCell = useTileFocus((s) => (scope ? (s.byTeam[scope]?.focused ?? activeId!) : null));
+  const own = row ? loaded.get(row.id) : undefined;
+  const groups = useMemo(
+    () => (own && row ? placeAgentsInGroups(own.groups, agents.get(row.id) ?? NO_AGENTS) : []),
+    [own, row, agents],
+  );
+  const treeEl = useRef<HTMLDivElement>(null);
+  useRovingTree(treeEl);
+  if (!row) return null;
+  return (
+    <div
+      ref={treeEl}
+      role="tree"
+      aria-label={`${row.name}'s tiles`}
+      data-testid="workspace-open-tiles"
+      onKeyDown={moveInTree}
+    >
+      {groups.length === 0 && own && (
+        <LayoutNote layout={own.layout} onOpen={() => openRow(teamKey, row)} />
+      )}
+      {groups.map((group) => (
+        <GroupTreeRow
+          key={group.id || group.name}
+          group={group}
+          find=""
+          forceOpen={false}
+          focusedCell={focusedCell}
+          reveal={reveal}
+          teamKey={teamKey}
+          onOpenTile={(tile) => openTile(teamKey, row, group, tile)}
+          onRename={group.id ? (name) => renameGroup(teamKey, row, group, name) : undefined}
+        />
+      ))}
+    </div>
   );
 }

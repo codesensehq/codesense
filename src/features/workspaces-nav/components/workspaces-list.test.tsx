@@ -82,6 +82,7 @@ import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
 import type { AgentSessionRow } from "@/tauri/commands";
 
 import { rememberClosedStory, resetClosedStoriesForTests } from "../lib/closed-stories";
+import { moveWorkspace } from "../lib/workspace-placement";
 import { resetStoredLayoutsForTests, useStoredLayouts } from "../lib/stored-layouts";
 
 const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
@@ -834,5 +835,63 @@ describe("the nav scrolls only when the main area's workspace changes", () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe("one repo's part of the Workspaces tree", () => {
+  beforeEach(() => {
+    resetNamedWorkspacesForTests();
+    useViewerStore.setState({ activeWorkspace: {}, workspaceParentsByRepo: {} });
+  });
+
+  const part = (over: Partial<{ query: string; current: boolean }> = {}) => ({
+    query: "",
+    current: true,
+    holds: (cwd: string | undefined) => !cwd?.startsWith("/elsewhere"),
+    ...over,
+  });
+
+  it("lists the repo's workspaces only, opening to child workspaces and never tiles", () => {
+    const parent = createNamedWorkspace({ name: "Invoice app", createdBy: "person" });
+    const child = createNamedWorkspace({ name: "Backend", createdBy: "person" });
+    createNamedWorkspace({ name: "Other repo's", cwd: "/elsewhere/x", createdBy: "person" });
+    moveWorkspace(TEAM, child, parent);
+    render(<WorkspacesList teamKey={TEAM} part={part()} />);
+    expect(screen.getByTestId("workspaces-tree-part")).toBeTruthy();
+    expect(screen.queryByText("Other repo's")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Find a workspace" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show Invoice app's workspaces" }));
+    expect(screen.getByText("Backend")).toBeTruthy();
+    expect(document.querySelector("[data-nested-separator]")).toBeNull();
+  });
+
+  it("highlights the current workspace and marks the trail through its parents", () => {
+    const parent = createNamedWorkspace({ name: "Invoice app", createdBy: "person" });
+    const child = createNamedWorkspace({ name: "Backend", createdBy: "person" });
+    moveWorkspace(TEAM, child, parent);
+    useViewerStore.setState({ activeWorkspace: { [TEAM]: child } });
+    render(<WorkspacesList teamKey={TEAM} part={part()} />);
+    const rowOf = (id: string) => document.querySelector(`[data-workspace-row="${id}"]`)!;
+    const show = screen.queryByRole("button", { name: "Show Invoice app's workspaces" });
+    if (show) fireEvent.click(show);
+    expect(rowOf(parent).classList.contains("cs-workspace-trail")).toBe(true);
+    expect(rowOf(child).classList.contains("cs-workspace-card-selected")).toBe(true);
+    expect(rowOf(child).classList.contains("cs-workspace-trail")).toBe(false);
+  });
+
+  it("has no current workspace in a repo the window doesn't show", () => {
+    const id = createNamedWorkspace({ name: "Invoice app", createdBy: "person" });
+    useViewerStore.setState({ activeWorkspace: { [TEAM]: id } });
+    render(<WorkspacesList teamKey={TEAM} part={part({ current: false })} />);
+    const el = document.querySelector(`[data-workspace-row="${id}"]`)!;
+    expect(el.classList.contains("cs-workspace-card-selected")).toBe(false);
+  });
+
+  it("searches with the tree's query", () => {
+    createNamedWorkspace({ name: "Invoice app", createdBy: "person" });
+    createNamedWorkspace({ name: "Hiring", createdBy: "person" });
+    render(<WorkspacesList teamKey={TEAM} part={part({ query: "hir" })} />);
+    expect(screen.queryByText("Invoice app")).toBeNull();
+    expect(screen.getByText("Hir")).toBeTruthy();
   });
 });

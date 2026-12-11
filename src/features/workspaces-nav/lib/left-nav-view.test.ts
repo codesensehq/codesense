@@ -8,7 +8,6 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import {
   LEFT_NAV_VIEWS,
-  readNavViews,
   leftNavViewNow,
   showNavViewOrCollapse,
   useLeftNavViewStore,
@@ -22,23 +21,8 @@ describe("LEFT_NAV_VIEWS", () => {
   });
 });
 
-describe("readNavViews", () => {
-  it("keeps each profile's valid choice and drops the rest", () => {
-    expect(readNavViews(JSON.stringify({ a: "agents", b: "bogus", c: "workspaces" }))).toEqual({
-      a: "agents",
-      c: "workspaces",
-    });
-  });
-
-  it("reads nothing from missing or bad data", () => {
-    expect(readNavViews(null)).toEqual({});
-    expect(readNavViews("{")).toEqual({});
-    expect(readNavViews("[]")).toEqual({});
-  });
-});
-
 describe("useLeftNavViewStore", () => {
-  it("keeps the choice per profile and writes it through", () => {
+  it("keeps the choice per profile", () => {
     const { setView } = useLeftNavViewStore.getState();
     setView("p1", "agents");
     setView("p2", "workspaces");
@@ -46,10 +30,14 @@ describe("useLeftNavViewStore", () => {
       p1: "agents",
       p2: "workspaces",
     });
-    expect(readNavViews(localStorage.getItem("codesense.left-nav-view"))).toMatchObject({
-      p1: "agents",
-      p2: "workspaces",
-    });
+  });
+
+  it("lands on Workspaces at launch, whatever an older build saved", async () => {
+    localStorage.setItem("codesense.left-nav-view", JSON.stringify({ "": "context" }));
+    vi.resetModules();
+    const fresh = await import("./left-nav-view");
+    expect(fresh.leftNavViewNow()).toBe("workspaces");
+    localStorage.removeItem("codesense.left-nav-view");
   });
 });
 
