@@ -14,13 +14,13 @@
  * - **Closed:** the page goes once the tab is in no tile (`browserClose`), and comes back on an
  *   Undo at its last address.
  */
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, ArrowRight, Globe, Lock, RotateCw, X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import type { TileBodyContext } from "@/shared/tiling/tile-host";
 
-import { addressToUrl, pageTabName, splitUrl } from "../lib/browser-address";
+import { addressToUrl, pageTabName, SEARCH_URL, splitUrl } from "../lib/browser-address";
 import {
   browserClose,
   browserGo,
@@ -35,11 +35,22 @@ import { engineStatus } from "../lib/browser-engine";
 import { isBrowserTabHeld } from "../lib/browser-held";
 import { listenToBrowserPages, useBrowserPages } from "../lib/browser-pages";
 import { lastAddressOf, recentSites, rememberAddress } from "../lib/browser-recent";
+import { useBrowserLibrary, useBrowserLibrarySync } from "../lib/browser-library";
+import { HISTORY_VIRTUAL_PATH, openHistoryBeside } from "../lib/browser-open";
+import { listenToBrowserShortcuts, onBrowserShortcut } from "../lib/browser-shortcuts";
+import { suggest, type Suggestion } from "../lib/browser-suggest";
+import { registerVirtualTab } from "@/shared/lib/virtual-viewer-registry";
 import { AddressRowEnd } from "./address-row-end";
+import { AddressSuggestions } from "./address-suggestions";
+import { BrowserHistoryPage } from "./browser-history-page";
 import { BrowserDrivingSlot } from "./browser-driving-slot";
 
 /** The app's own layers that can sit over a tile: the page hides under them. */
-const APP_LAYERS = '[data-radix-popper-content-wrapper], [role="dialog"], [role="menu"]';
+const APP_LAYERS =
+  '[data-radix-popper-content-wrapper], [role="dialog"], [role="menu"], [role="listbox"]';
+
+// History is a page any tile can hold; registered here, where every Browser tab's body loads.
+registerVirtualTab(HISTORY_VIRTUAL_PATH, "History", () => <BrowserHistoryPage />);
 
 /** Whether one of the app's layers overlaps `rect`, other than inside `stage` itself. */
 function appLayerOver(rect: DOMRect, stage: HTMLElement): boolean {
@@ -163,8 +174,8 @@ export function BrowserTileBody({
   }, [visible, start, status, tileKey]);
 
   const go = useCallback(
-    (text: string) => {
-      const url = addressToUrl(text);
+    (text: string, search = false) => {
+      const url = search ? SEARCH_URL + encodeURIComponent(text.trim()) : addressToUrl(text);
       if (!url) return;
       setStart(false);
       rememberAddress(tileKey, url);
@@ -185,7 +196,16 @@ export function BrowserTileBody({
   }
 
   return (
-    <div data-browser-tile={tileKey} className="flex h-full min-h-0 flex-col">
+    <div
+      data-browser-tile={tileKey}
+      className="flex h-full min-h-0 flex-col"
+      onKeyDown={(e) => {
+        if (e.metaKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "y") {
+          e.preventDefault();
+          openHistoryBeside(tileKey);
+        }
+      }}
+    >
       <AddressRow tileKey={tileKey} focusOnMount={start} onGo={go} />
       <div ref={stageRef} data-browser-stage="" className="relative min-h-0 flex-1 bg-background">
         {start ? (
@@ -213,18 +233,44 @@ function AddressRow({
   tileKey: string;
   disabled?: boolean;
   focusOnMount?: boolean;
-  onGo(text: string): void;
+  onGo(text: string, search?: boolean): void;
 }) {
   const page = useBrowserPages((s) => s.pages[tileKey]);
   const [editing, setEditing] = useState<string | null>(null);
+  const [picked, setPicked] = useState(-1);
   const field = useRef<HTMLInputElement>(null);
+  useBrowserLibrarySync();
+  const bookmarks = useBrowserLibrary((s) => s.bookmarks);
+  const history = useBrowserLibrary((s) => s.history);
+  // Typed text, not the page's own address shown when the field took focus.
+  const typed = editing !== null && editing !== (page?.url ?? "") ? editing : "";
+  const suggestions = useMemo(
+    () => (typed ? suggest(typed, bookmarks, history) : []),
+    [typed, bookmarks, history],
+  );
   useEffect(() => {
     if (focusOnMount) field.current?.focus();
   }, [focusOnMount]);
+  // ⌘L in the page: the cursor goes to the address field. ⌘Y in the page: History.
+  useEffect(() => {
+    listenToBrowserShortcuts();
+    return onBrowserShortcut(tileKey, (action) => {
+      if (action === "address") field.current?.focus();
+      else openHistoryBeside(tileKey);
+    });
+  }, [tileKey]);
+  const pick = (s: Suggestion) => {
+    onGo(s.kind === "search" ? s.text : s.url, s.kind === "search");
+    setEditing(null);
+    setPicked(-1);
+    field.current?.blur();
+  };
   const url = page?.url && page.url !== "about:blank" ? page.url : "";
   const { secure } = splitUrl(url);
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    const chosen = suggestions[picked];
+    if (chosen) return pick(chosen);
     onGo(editing ?? "");
     setEditing(null);
     field.current?.blur();
@@ -268,7 +314,7 @@ function AddressRow({
       </button>
       <form
         onSubmit={submit}
-        className="flex h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md bg-muted/60 px-2 focus-within:ring-1 focus-within:ring-ring"
+        className="relative flex h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md bg-muted/60 px-2 focus-within:ring-1 focus-within:ring-ring"
       >
         {url && editing === null ? (
           secure ? (
@@ -298,15 +344,31 @@ function AddressRow({
             setEditing(url);
             requestAnimationFrame(() => e.target.select());
           }}
-          onBlur={() => setEditing(null)}
-          onChange={(e) => setEditing(e.target.value)}
+          onBlur={() => {
+            setEditing(null);
+            setPicked(-1);
+          }}
+          onChange={(e) => {
+            setEditing(e.target.value);
+            setPicked(-1);
+          }}
           onKeyDown={(e) => {
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              if (suggestions.length === 0) return;
+              e.preventDefault();
+              const step = e.key === "ArrowDown" ? 1 : -1;
+              // -1 is the field's own text; the rows are 0 to n-1.
+              const n = suggestions.length + 1;
+              setPicked((p) => ((p + 1 + step + n) % n) - 1);
+              return;
+            }
             if (e.key === "Escape") {
               setEditing(null);
               e.currentTarget.blur();
             }
           }}
         />
+        <AddressSuggestions suggestions={suggestions} picked={picked} onPick={pick} />
       </form>
       <BrowserDrivingSlot tile={tileKey} />
       <AddressRowEnd tile={tileKey} />

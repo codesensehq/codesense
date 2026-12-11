@@ -11137,6 +11137,14 @@ export const recordsPrepareView = (frameId: string, collection: string) =>
  *  `liveHub.watch("records", viewKey)` (the native Notes list). */
 export const recordsPrepareNativeView = (orgSlug: string, collection: string) =>
   invoke<string>("records_prepare_native_view", { orgSlug, collection });
+/** The person's own records call on a collection a native tile keeps (the Browser tile's
+ *  `bookmarks` and `history`), in `orgSlug`'s Private content: the records engine's operations
+ *  and args, with `args.collection` naming the collection. */
+export const recordsNativeCall = (
+  orgSlug: string,
+  operation: string,
+  args: Record<string, unknown> & { collection: string },
+) => invoke<unknown>("records_native_call", { orgSlug, operation, args });
 
 export interface BudgetUsd {
   perDay?: number | null;
