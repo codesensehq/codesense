@@ -27,7 +27,7 @@ pub const NAMED_WORKSPACE_REQUEST_EVENT: &str = "named-workspaces:request";
 
 /// How long a tool waits for the viewer to answer or hold its request. The viewer answers at
 /// once, or holds a request whose op asks the person first, so this only bounds a missing window.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// The viewer's answer to one request: its JSON reply or why it could not.
 pub type NamedWorkspaceReply = Result<serde_json::Value, String>;
@@ -119,12 +119,29 @@ pub fn resolve_named_workspace_request(
     Ok(())
 }
 
+/// How long a notice the tool goes on without (who writes a file, a file that moved) waits for the
+/// window: the window answers at once, so a longer wait only holds the tool up when none is open.
+pub(crate) const NOTICE_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// Ask the viewer's named-workspace store to run `op` with `args` and return its reply.
 pub(crate) async fn request<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     op: &str,
     args: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    request_reply(app, op, args, REQUEST_TIMEOUT)
+        .await
+        .and_then(|reply| reply)
+}
+
+/// The viewer's answer to `op`: `Ok` with its reply or the error it answered (an unknown tab, a
+/// refused close), or `Err` when no window took the request within `limit` and did not hold it.
+pub(crate) async fn request_reply<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    op: &str,
+    args: serde_json::Value,
+    limit: Duration,
+) -> Result<NamedWorkspaceReply, String> {
     use tauri::{Emitter, Manager};
     let registry = app
         .try_state::<NamedWorkspaceRegistry>()
@@ -135,12 +152,12 @@ pub(crate) async fn request<R: tauri::Runtime>(
         registry.take(&request_id);
         return Err(error.to_string());
     }
-    let reply = await_reply(rx, held, REQUEST_TIMEOUT).await;
+    let reply = await_reply(rx, held, limit).await;
     if reply.is_none() {
         registry.take(&request_id);
     }
     match reply {
-        Some(Ok(reply)) => reply,
+        Some(Ok(reply)) => Ok(reply),
         Some(Err(_)) => Err("the workspace store closed before it answered".into()),
         None => Err("the CodeSense window did not answer; open the app and try again".into()),
     }

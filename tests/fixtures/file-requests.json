@@ -1,5 +1,5 @@
 {
-  "writer": { "op": "file.writer", "args": { "path": "/w/b.md", "name": "Ada" } },
+  "writer": { "op": "file.writer", "args": { "path": ["/w/a.md", "/w/b.md"], "name": "Ada" } },
   "renamed": { "op": "file.renamed", "args": { "from": "/w/a.md", "to": "/w/b.md" } },
   "show": {
     "op": "file.show",
