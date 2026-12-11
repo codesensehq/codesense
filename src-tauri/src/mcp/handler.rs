@@ -9816,6 +9816,7 @@ impl CodesenseHandler {
             .try_state::<Arc<crate::apps::browser_drive::BrowserDrives>>()
             .map(|s| s.inner().clone())
             .ok_or("the browser driver is not running")?;
+        crate::apps::browser_drive::listen_for_person(&self.app_handle, &drives, key);
         let step = op.get("event").cloned();
         let app = self.app_handle.clone();
         let on_step = move |rect: crate::apps::browser_drive::Rect| {

@@ -48,6 +48,10 @@ pub(crate) fn is_browser_tile(tile: &str) -> bool {
 #[async_trait::async_trait]
 pub(crate) trait Cdp: Send + Sync {
     async fn call(&self, method: &str, params: Value) -> Result<Value, String>;
+    /// The page's URL and title as the engine already knows them, when it does.
+    fn page(&self) -> Option<(String, String)> {
+        None
+    }
 }
 
 /// The engine's per-tile driving state: the refs of each tile's last read, and the flag the
@@ -63,6 +67,8 @@ struct TileState {
     refs: HashMap<String, i64>,
     /// Set by the person's input or Take over; cleared when an op starts.
     yielded: Arc<AtomicBool>,
+    /// The person's input in this tab is wired to `yielded`.
+    listening: bool,
 }
 
 impl BrowserDrives {
@@ -89,14 +95,6 @@ impl BrowserDrives {
             t.yielded.store(false, Ordering::SeqCst);
             t.yielded.clone()
         })
-    }
-
-    /// The tile closed: forget it.
-    pub(crate) fn drop_tile(&self, tile: &str) {
-        self.tiles
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .remove(tile);
     }
 }
 
@@ -513,6 +511,9 @@ pub(crate) async fn read(
 }
 
 async fn location(cdp: &dyn Cdp) -> (Value, Value) {
+    if let Some((url, title)) = cdp.page() {
+        return (json!(url), json!(cap(&title)));
+    }
     match cdp.call("Page.getNavigationHistory", json!({})).await {
         Ok(history) => {
             let i = history["currentIndex"].as_u64().unwrap_or(0) as usize;
@@ -756,12 +757,51 @@ pub(crate) fn navigate_op(args: &Value) -> Result<Map<String, Value>, String> {
     Ok(op)
 }
 
-/// The DevTools protocol of the Browser tab `key`, when this build has the browser engine and
-/// the tab is open.
-pub(crate) fn engine_cdp<R: tauri::Runtime>(
-    app: &tauri::AppHandle<R>,
-    key: &str,
-) -> Option<Box<dyn Cdp>> {
-    let _ = (app, key);
-    None
+/// The DevTools protocol of the Browser tab `key`, through the engine's `BrowserRegistry`.
+pub(crate) fn engine_cdp(app: &tauri::AppHandle, key: &str) -> Option<Box<dyn Cdp>> {
+    use tauri::Manager;
+    app.try_state::<crate::browser::BrowserRegistry>()?;
+    Some(Box::new(RegistryCdp {
+        app: app.clone(),
+        key: key.to_string(),
+    }))
+}
+
+struct RegistryCdp {
+    app: tauri::AppHandle,
+    key: String,
+}
+
+#[async_trait::async_trait]
+impl Cdp for RegistryCdp {
+    async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
+        use tauri::Manager;
+        let registry = self
+            .app
+            .try_state::<crate::browser::BrowserRegistry>()
+            .ok_or("the browser engine is not running")?;
+        registry
+            .cdp(&self.key, method, params)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    fn page(&self) -> Option<(String, String)> {
+        use tauri::Manager;
+        let registry = self.app.try_state::<crate::browser::BrowserRegistry>()?;
+        registry.page(&self.key).map(|p| (p.url, p.title))
+    }
+}
+
+/// Makes the person's own click, key or scroll in the tab `key` take it back from an agent: once
+/// per tab, the first time an agent reads or drives it.
+pub(crate) fn listen_for_person(app: &tauri::AppHandle, drives: &Arc<BrowserDrives>, key: &str) {
+    use tauri::Manager;
+    if !drives.with(key, |t| !std::mem::replace(&mut t.listening, true)) {
+        return;
+    }
+    if let Some(registry) = app.try_state::<crate::browser::BrowserRegistry>() {
+        let drives = drives.clone();
+        registry.on_person_input(key, move |tile| drives.take_over(tile));
+    }
 }
