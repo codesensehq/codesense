@@ -42,11 +42,7 @@ import { useNowClock } from "@/features/viewer/hooks/use-now-clock";
 import { ConfirmActionDialog } from "@/features/settings/components/confirm-action-dialog";
 import type { AgentRow, RoutineRow } from "@/tauri/commands";
 
-import {
-  groupAgents,
-  inOpenContextRepo,
-  isBuiltin,
-} from "../lib/agent-display";
+import { groupAgents, inOpenContextRepo, isBuiltin } from "../lib/agent-display";
 import {
   agentRowLineParts,
   agentRowStatus,

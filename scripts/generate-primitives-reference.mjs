@@ -809,9 +809,8 @@ const INVOKE_META = {
 
 // ---------------------------------------------------------------------------
 // Kit SDK — the shortcuts the viewer shim binds onto `window.codesense`.
-// Driven by the inventory + the `LINK_INTERCEPTOR_JS` / `DATA_READS_JS` method
-// list in `viewer.rs`. The parser below checks that every method named here
-// still appears in the shim source (so a removed method surfaces loudly).
+// The members come from the page SDK; this table only describes them, and
+// `staleMetaWarnings` names an entry whose member is gone.
 // ---------------------------------------------------------------------------
 const KIT = [
   {
@@ -2247,6 +2246,27 @@ function verbCategory(verb, lanes) {
 // ---------------------------------------------------------------------------
 
 /**
+ * A warning for each INVOKE_META or KIT entry that describes nothing: its verb or member is no
+ * longer in the page SDK, so the entry is dead and goes.
+ */
+export function staleMetaWarnings(verbNames, memberNames) {
+  const verbs = new Set(verbNames);
+  const members = new Set(memberNames);
+  const stale = [];
+  for (const name of Object.keys(INVOKE_META))
+    if (!verbs.has(name) && !verbs.has(`inbox.${name}`))
+      stale.push(
+        `generate-primitives-reference: INVOKE_META entry '${name}' names no page SDK verb; delete it.`,
+      );
+  for (const { name } of KIT)
+    if (!members.has(name))
+      stale.push(
+        `generate-primitives-reference: KIT entry '${name}' names no page SDK member; delete it.`,
+      );
+  return stale;
+}
+
+/**
  * Pure build — reads the source models, returns `{ doc, warnings }`. Export it
  * for the test harness; `main()` writes / compares the committed file.
  */
@@ -2300,6 +2320,12 @@ export function buildManifest(root = ROOT) {
     group.push(member);
     memberGroups.set(name, group);
   }
+  warnings.push(
+    ...staleMetaWarnings(
+      sdk.verbs.map((verb) => verb.name),
+      memberGroups.keys(),
+    ),
+  );
   const kit = [...memberGroups].map(([name, members]) => {
     const meta = KIT.find((k) => k.name === name);
     return {

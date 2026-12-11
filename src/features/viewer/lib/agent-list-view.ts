@@ -443,11 +443,7 @@ export function agentRowLine(parts: {
       .map((x) => x?.trim())
       .filter((x): x is string => Boolean(x))
       .join(" · ");
-  const lead = join([
-    parts.pieceShowsRole ? null : parts.role,
-    parts.workspace,
-    parts.machine,
-  ]);
+  const lead = join([parts.pieceShowsRole ? null : parts.role, parts.workspace, parts.machine]);
   const tail = join([parts.model, parts.elapsed]);
   if (lead || tail || parts.hasVia) return { lead, tail };
   if (parts.stopped) return { lead: parts.stopped, tail: "" };

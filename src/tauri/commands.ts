@@ -285,8 +285,20 @@ export const saveAppState = async (state: string, patch = false) => {
 export const patchAppStateKeys = async (state: string) =>
   invoke<void>("patch_app_state_keys", { state, expectedPrincipal: await rendererPrincipal() });
 
-export const loadAppState = async () =>
-  invoke<string>("load_app_state", { expectedPrincipal: await rendererPrincipal() });
+/** The app state read in flight, per profile: the config and org stores both read it at launch,
+ *  and share the one read. A read after it settles reads afresh. */
+const appStateReads = new Map<string | null, Promise<string>>();
+export const loadAppState = async (): Promise<string> => {
+  const expectedPrincipal = await rendererPrincipal();
+  let read = appStateReads.get(expectedPrincipal);
+  if (!read) {
+    read = invoke<string>("load_app_state", { expectedPrincipal }).finally(() =>
+      appStateReads.delete(expectedPrincipal),
+    );
+    appStateReads.set(expectedPrincipal, read);
+  }
+  return read;
+};
 
 /** Which kind of space a custom right pane lives in. */
 export type PaneScope = "team" | "private";

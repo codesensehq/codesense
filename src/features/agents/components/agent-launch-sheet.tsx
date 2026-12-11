@@ -832,8 +832,7 @@ export function AgentLaunchSheet({
               </DialogTitle>
               {agent && (
                 <p className="truncate text-[13px] text-muted-foreground">
-                  {agent.description ||
-                    `${placeLabel(agent)} · ${runtimeLabel(agent.runtime)}`}
+                  {agent.description || `${placeLabel(agent)} · ${runtimeLabel(agent.runtime)}`}
                 </p>
               )}
               <DialogDescription className="mt-1 text-[13px]">

@@ -45,11 +45,7 @@ import {
 } from "@/features/viewer/lib/workspace-order";
 import { getManagedTreeAccent } from "@/shared/lib/pipeline-graph/epic-colors";
 import { useIsLightViewerTheme } from "@/shared/lib/viewer-theme";
-import {
-  managerFoldKey,
-  workspaceFoldKey,
-  workspaceGroupKey,
-} from "@/shared/lib/workspace-key";
+import { managerFoldKey, workspaceFoldKey, workspaceGroupKey } from "@/shared/lib/workspace-key";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   memo,
@@ -345,6 +341,9 @@ export interface AgentsTreeViewProps extends RowActions {
   /** The filtered workspace has not shown its agents yet: they are still loading, or it runs on
    *  a machine whose layout isn't read. An empty list says so rather than that nothing matches. */
   workspaceWait?: WorkspaceWait | null;
+  /** The roster has not loaded in full yet: an empty list says it is loading, never that there
+   *  are no agents. */
+  loading?: boolean;
   onWorkspaceChange: (workspace: PaneWorkspaceFilter | null) => void;
   /** Clears the search, the Show filter, the workspace arrow filter and the agent chip. */
   onClearAll: () => void;
@@ -450,6 +449,7 @@ export function AgentsTreeView({
   workspace,
   workspaceLabel,
   workspaceWait = null,
+  loading = false,
   onWorkspaceChange,
   onClearAll,
   arrange,
@@ -1214,6 +1214,15 @@ export function AgentsTreeView({
         status === "all" &&
         agentFilterName === null ? (
           <WorkspaceWaitNote wait={workspaceWait} onClear={() => onWorkspaceChange(null)} />
+        ) : loading && !anyAgents ? (
+          // Until the roster's first full read, an empty list is a list still loading.
+          <p
+            role="status"
+            data-testid="agents-loading"
+            className="px-[15px] py-3 text-[12px] text-[var(--ag-faint)]"
+          >
+            Loading agents…
+          </p>
         ) : !anyAgents || chipEmpty || noAgentsShown ? (
           <>
             {paneRows.map((row, index) =>
@@ -1243,7 +1252,6 @@ export function AgentsTreeView({
               onLaunch={() => openLaunchSheet({ teamKey: launchTeamKey ?? teamKey })}
             />
           </>
-
         ) : plan.visible === 0 && shownPinned.length === 0 && showFilterOnly ? (
           <div className="px-[15px] py-3" data-testid="agents-show-empty">
             <p className="text-[12px] font-medium text-[var(--ag-text)]">

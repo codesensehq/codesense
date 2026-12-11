@@ -681,24 +681,27 @@ function App() {
         .then(async () => {
           // `loadPersistedState` never rejects: a failed load resolves too, so this runs once.
           void reportMainStateApplied();
-          try {
-            const { runPipelineScopeRecovery } =
-              await import("@/shared/lib/pipeline-graph/run-scope-recovery");
-            await runPipelineScopeRecovery({
-              repos: [
-                ...useConfigStore.getState().repos,
-                ...Object.values(useOrgStore.getState().workspaceRepos),
-              ],
-              pipelineScope: useViewerStore.getState().pipelineScope,
-              setPipelineScope: useViewerStore.getState().setPipelineScope,
-            });
-          } catch {
-            // Recovery is best-effort; any failure is logged inside the runner.
-          }
-          useViewerStore.getState().setScopeRecoveryComplete(true);
-
-          const settings = useViewerStore.getState().settings;
-          if (!settings.terminal || !settings.editor) {
+          // Scope recovery and tool detection don't depend on each other: they run together.
+          const recoverScopes = (async () => {
+            try {
+              const { runPipelineScopeRecovery } =
+                await import("@/shared/lib/pipeline-graph/run-scope-recovery");
+              await runPipelineScopeRecovery({
+                repos: [
+                  ...useConfigStore.getState().repos,
+                  ...Object.values(useOrgStore.getState().workspaceRepos),
+                ],
+                pipelineScope: useViewerStore.getState().pipelineScope,
+                setPipelineScope: useViewerStore.getState().setPipelineScope,
+              });
+            } catch {
+              // Recovery is best-effort; any failure is logged inside the runner.
+            }
+            useViewerStore.getState().setScopeRecoveryComplete(true);
+          })();
+          const detectMissingTools = (async () => {
+            const settings = useViewerStore.getState().settings;
+            if (settings.terminal && settings.editor) return;
             try {
               const { detectTools } = await import("@/tauri/commands");
               const tools = await detectTools();
@@ -709,7 +712,8 @@ function App() {
             } catch {
               // Detection failed — user can set manually in settings
             }
-          }
+          })();
+          await Promise.all([recoverScopes, detectMissingTools]);
           // Show window after state is fully loaded — prevents picker flash
           showWindow().catch(() => {});
         });
