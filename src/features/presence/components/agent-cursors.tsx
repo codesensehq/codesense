@@ -12,7 +12,7 @@
  *   on its dock: home is where `cursorHomeOf` says (the agent's own tab, where its face shows,
  *   while the person views its workspace). With no home in view it rests where it stopped.
  * - An agent working in a workspace the person isn't viewing, with no home in view, docks at the
- *   window's edge with its face; clicking it follows the agent there (D73, Follow from #1167).
+ *   window's edge with its face; clicking it follows the agent there (D73, the same Follow its face menu offers).
  * - An agent working in a tile behind another tab also shows its face on that tab's pill.
  * - Once the cursor settles at a target, a bubble beside it shows the agent's latest message to the
  *   person, in the app's own surface colours and type (D71). It never shows while the cursor moves
