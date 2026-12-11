@@ -800,6 +800,7 @@ export function tryOpenKeyInTiles(
     replace,
     carry = false,
     into,
+    activate = true,
   }: {
     preview?: boolean;
     empty?: boolean;
@@ -812,6 +813,9 @@ export function tryOpenKeyInTiles(
     /** The workspace the key joins when no tile takes it, as a send names it: never the
      *  Foreman's redirect. */
     into?: string;
+    /** False: no tile changes the tab it shows, and no other window is raised (an agent's open
+     *  the person isn't watching). */
+    activate?: boolean;
   } = {},
 ): TileOpen {
   // A tree of workspaces alone takes the key too: it joins the current workspace.
@@ -821,6 +825,7 @@ export function tryOpenKeyInTiles(
   if (held && held.scope.id !== scopeId) {
     const shown = placeKey(held.scope.layout, key, { focused: null }, held.scope.workspaces, null, {
       showJoin: takeFocus || !onScreenOnly,
+      activate,
     });
     if (shown)
       commit(held.scope, shown.layout, { gesture: "tile.open" }, undefined, { record: false, by });
@@ -842,7 +847,7 @@ export function tryOpenKeyInTiles(
   if (!scope) return "off";
   // A file another window holds opens there, as a viewer tab's open does (`guardSatelliteItems`).
   const item = itemKeyOfTileTab(teamKey, key);
-  if (item && focusSatelliteHolding(teamKey, item.id)) return "held";
+  if (item && (activate ? focusSatelliteHolding : satelliteHolds)(teamKey, item.id)) return "held";
   const { recent } = focusOfTeam(useTileFocus.getState().byTeam, scopeId);
   const named = into && leafWorkspaceIds(scope.layout.tree).includes(into) ? into : null;
   let join = named ?? currentWorkspaceOf(scope, recent);
@@ -885,7 +890,10 @@ export function tryOpenKeyInTiles(
   const placed: { layout: TileLayout; cell: string; replaced?: string | null } | null =
     asPreview && leaves.length > 0
       ? previewPlacement(layout, key, focus, workspaces, join)
-      : placeKey(layout, key, focus, workspaces, join, { showJoin: takeFocus || !onScreenOnly });
+      : placeKey(layout, key, focus, workspaces, join, {
+          showJoin: takeFocus || !onScreenOnly,
+          activate,
+        });
   // With no other workspace on screen, it has nowhere to go: the caller opens it elsewhere.
   if (!placed) return quietlyAway && !join ? "off" : "full";
   if (!open && !carry) forgetFileTileState(key);
