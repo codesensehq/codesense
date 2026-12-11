@@ -79,6 +79,8 @@ export function useColumnFold(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keysKey, activeKey, folded, measure]);
 
+  // Observed again only when the drawn pills change. A new observer reports every element once on
+  // `observe`, so re-observing on `measure` would bump it again: a re-render every frame.
   useEffect(() => {
     const lane = refs.lane.current;
     const list = refs.list.current;
@@ -87,7 +89,7 @@ export function useColumnFold(
     observer.observe(lane);
     for (const el of list.children) observer.observe(el);
     return () => observer.disconnect();
-  }, [on, refs, shown.length, measure]);
+  }, [on, refs, shown.length]);
 
   return on ? folded : [];
 }
