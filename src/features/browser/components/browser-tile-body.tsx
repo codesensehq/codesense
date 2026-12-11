@@ -46,37 +46,16 @@ import { listenToBrowserShortcuts, onBrowserShortcut } from "../lib/browser-shor
 import { suggest, type Suggestion } from "../lib/browser-suggest";
 import { registerVirtualTab } from "@/shared/lib/virtual-viewer-registry";
 import { AddressRowEnd } from "./address-row-end";
+import { appLayerOver } from "../lib/browser-cover";
 import { AddressSuggestions } from "./address-suggestions";
 import { BrowserBookmarksPage } from "./browser-bookmarks-page";
 import { BrowserHistoryPage } from "./browser-history-page";
 import { BrowserDrivingSlot } from "./browser-driving-slot";
 
-/** The app's own layers that can sit over a tile: the page hides under them. */
-const APP_LAYERS =
-  '[data-radix-popper-content-wrapper], [role="dialog"], [role="menu"], [role="listbox"]';
-
 // History and Bookmarks are pages any tile can hold; registered here, where every Browser tab's
 // body loads.
 registerVirtualTab(HISTORY_VIRTUAL_PATH, "History", () => <BrowserHistoryPage />);
 registerVirtualTab(BOOKMARKS_VIRTUAL_PATH, "Bookmarks", () => <BrowserBookmarksPage />);
-
-/** Whether one of the app's layers overlaps `rect`, other than inside `stage` itself. */
-function appLayerOver(rect: DOMRect, stage: HTMLElement): boolean {
-  for (const el of document.querySelectorAll<HTMLElement>(APP_LAYERS)) {
-    if (stage.contains(el)) continue;
-    const r = el.getBoundingClientRect();
-    if (
-      r.width > 0 &&
-      r.height > 0 &&
-      r.left < rect.right &&
-      r.right > rect.left &&
-      r.top < rect.bottom &&
-      r.bottom > rect.top
-    )
-      return true;
-  }
-  return false;
-}
 
 const sameRect = (a: PageRect | null, b: PageRect) =>
   !!a && a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
