@@ -35,8 +35,9 @@ import { clearAgentOpen } from "@/features/groups/agent-opens-store";
 import { useAgentOpenTabMark } from "./agent-tab-opened";
 import { useProblemTabMark } from "./agent-tab-problem";
 import { useWaitingTabMark } from "./agent-tab-waiting";
-import { groupRequestIdOf } from "@/features/viewer/lib/tile-group-names";
+import { groupRequestIdOf, useGroupLocked } from "@/features/viewer/lib/tile-group-names";
 import { TileCoverChip } from "./tile-cover-chip";
+import { TileLockBadge } from "./tile-lock-badge";
 import { TileGroupHeader } from "./tile-group-header";
 import { railNameOf, TileRailFace, TileTabBar, type TileTab } from "./tile-tab-bar";
 
@@ -252,7 +253,9 @@ function CellFrame({
   // The group's name edits in its header, opened from the bar's ⋯ Rename group… once that menu
   // has closed.
   const [groupEditing, setGroupEditing] = useState(false);
-  const renamesGroup = shown && !!view.onRenameGroup;
+  // A locked group keeps its name and has no ×, until the person unlocks it from ⋯.
+  const locked = useGroupLocked(view.scopeId, cell);
+  const renamesGroup = shown && !!view.onRenameGroup && !locked;
   // The group's header: its readable name (its own, else its shown tab's), –, the one expand and
   // ×. A bar of the frame's own (a workspace leaf's) draws its own; a column bar has none.
   const header =
@@ -265,10 +268,11 @@ function CellFrame({
         onMaximize={view.onMaximize && (() => view.onMaximize?.(cell))}
         maximized={view.maximizedOf?.(cell)}
         canMaximize={view.canMaximize?.(cell)}
-        onClose={view.onCloseGroup && (() => view.onCloseGroup?.(cell))}
+        onClose={!locked && view.onCloseGroup ? () => view.onCloseGroup?.(cell) : undefined}
         // The header drags the whole group, as the bar's empty part does: the same zones.
         onDragPress={onDragPress && ((e) => onDragPress(cell, null, e))}
       >
+        {locked && <TileLockBadge />}
         {view.scopeId && <TileCoverChip scopeId={view.scopeId} cell={cell} />}
       </TileGroupHeader>
     ) : null;

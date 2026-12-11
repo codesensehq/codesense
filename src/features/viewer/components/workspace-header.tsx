@@ -52,6 +52,7 @@ import {
   TileGroupHeader,
   type GroupControls,
 } from "./tile-group-header";
+import { TileLockBadge } from "./tile-lock-badge";
 import { UndoLayoutItem } from "./tile-move-menu";
 import { useBreadcrumb, WorkspaceBreadcrumb, type Breadcrumb } from "./workspace-breadcrumb";
 import { StoryWorkspacePartyButton } from "./workspace-party-button";
@@ -142,6 +143,8 @@ export function StoryWorkspaceHeader({
 export interface GroupNaming {
   name: string | null;
   onRename?: (name: string) => string | null;
+  /** A person locked the group: no rename and no × until they unlock it, and a lock badge. */
+  locked?: boolean;
 }
 
 /** Any other workspace's header: the group header with its group's name (the workspace's label
@@ -164,17 +167,20 @@ function PlainWorkspaceHeader({
 }) {
   const landmarkRef = useLandmark("workspace-header", landmark);
   const label = useWorkspaceLabel(workspace);
+  const locked = naming?.locked === true;
   return (
     <TileGroupHeader
       name={naming?.name ?? label}
-      onRename={naming?.onRename}
+      onRename={locked ? undefined : naming?.onRename}
       headerRef={landmarkRef}
       testId="workspace-header"
-      onClose={() => void closeWorkspace(teamKey, workspace.id)}
+      onClose={locked ? undefined : () => void closeWorkspace(teamKey, workspace.id)}
       closeLabel="Close"
       onDragPress={onDragPress}
       {...controls}
-    />
+    >
+      {locked && <TileLockBadge />}
+    </TileGroupHeader>
   );
 }
 

@@ -32,6 +32,7 @@ import { getTileDragView, setTileDragView } from "@/features/viewer/lib/tile-dra
 import {
   commitTileLayout,
   focusTileCell,
+  groupLockProblem,
   recordTileLayoutChange,
   tileLayoutOf as layoutOf,
   tileNameOf,
@@ -149,12 +150,17 @@ function tileRects(layout: TileLayout): Map<string, ZoneRect> {
 
 /** The sides a drag of `source` can't drop on: every group takes a dropped tab, a group's tabs
  *  or a terminal, a workspace's tile too (after its terminals), as Move to ▸ does. Only a
- *  workspace's whole tile joins no other group: its terminals stay its own. */
+ *  workspace's whole tile joins no other group: its terminals stay its own. A locked group's
+ *  whole tile drops nowhere: it keeps its place until the person unlocks it. */
 function blockedOf(teamKey: string, source: TileDragSource) {
-  const whole = source.kind === "tile" && workspaceLeavesOf(teamKey).has(source.cell);
+  const whole = source.kind === "tile";
+  if (whole && groupLockProblem(teamKey, source.cell)) return () => EVERY_SIDE;
+  const workspace = whole && workspaceLeavesOf(teamKey).has(source.cell);
   return (tileId: string): readonly TileDropSide[] =>
-    whole && tileId !== source.cell ? ["center"] : [];
+    workspace && tileId !== source.cell ? ["center"] : [];
 }
+
+const EVERY_SIDE: readonly TileDropSide[] = ["left", "right", "top", "bottom", "center"];
 
 /** The session a terminal key names: a shell's own, an agent's running one. */
 function sessionOfKey(key: string): string | null {

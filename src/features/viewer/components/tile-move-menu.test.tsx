@@ -57,6 +57,9 @@ const keys = vi.hoisted(() => ({
   even: vi.fn(),
   view: vi.fn(),
   close: vi.fn(async () => true),
+  /** The group's name, as `groupNameOfTile` reads it; null for a tile that is no named group. */
+  groupName: null as string | null,
+  lock: vi.fn(() => true),
 }));
 vi.mock("@/features/viewer/lib/tile-key-actions", async (actual) => ({
   ...(await actual<typeof import("@/features/viewer/lib/tile-key-actions")>()),
@@ -67,12 +70,15 @@ vi.mock("@/features/viewer/lib/tile-key-actions", async (actual) => ({
   evenOutTiles: keys.even,
   toggleTileExpand: keys.view,
   closeTileIn: keys.close,
+  groupNameOfTile: () => keys.groupName,
+  setGroupLocked: keys.lock,
 }));
 
 import { restorePlatform, setPlatform } from "@/test/platform";
 import { resetNotFoundForTests, setNotFound } from "@/shared/stores/not-found-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useTileExpand } from "@/shared/stores/tile-expand";
+import { useTileGroupNames } from "@/features/viewer/lib/tile-group-names";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import {
@@ -112,6 +118,8 @@ afterEach(() => {
   keys.spans = [];
   moves.pinKey = (cell) => cell;
   moves.windowRows = [];
+  keys.groupName = null;
+  useTileGroupNames.setState({ locked: {} });
   vi.clearAllMocks();
 });
 
@@ -193,6 +201,36 @@ describe("the Expand rows of a tile a slot area's workspace holds", () => {
     expect(screen.getByRole("menuitem", { name: "Full width" })).toBeTruthy();
     fireEvent.click(screen.getByRole("menuitem", { name: "Restore the layout" }));
     expect(keys.view).toHaveBeenCalledWith(OWN, PLAN, "height");
+  });
+});
+
+describe("the tile menu's Lock group", () => {
+  it("locks a named group, after Undo layout change and before Close tile", () => {
+    keys.groupName = "Plans";
+    menu(<TileMoveItems teamKey={TEAM} cell={PLAN} />);
+    const lock = screen.getByRole("menuitem", { name: "Lock group" });
+    expect(lock.previousElementSibling?.textContent).toMatch(/^Undo layout change/);
+    expect(lock.nextElementSibling?.textContent).toMatch(/^Close tile/);
+    fireEvent.click(lock);
+    expect(keys.lock).toHaveBeenCalledWith(TEAM, PLAN, true);
+  });
+
+  it("offers Unlock group on a locked group, and none of the rows the lock refuses", () => {
+    keys.groupName = "Plans";
+    keys.ways = ["left"];
+    useTileGroupNames.setState({ locked: { [TEAM]: { [PLAN]: true } } });
+    menu(<TileMoveItems teamKey={TEAM} cell={PLAN} />);
+    for (const name of ["Rename group…", "Move to", "Move group", "Close tile", "Lock group"]) {
+      expect(screen.queryByRole("menuitem", { name })).toBeNull();
+    }
+    expect(screen.getByRole("menuitem", { name: "Span" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Unlock group" }));
+    expect(keys.lock).toHaveBeenCalledWith(TEAM, PLAN, false);
+  });
+
+  it("is not offered on a tile that is no named group", () => {
+    menu(<TileMoveItems teamKey={TEAM} cell={PLAN} />);
+    expect(screen.queryByRole("menuitem", { name: "Lock group" })).toBeNull();
   });
 });
 

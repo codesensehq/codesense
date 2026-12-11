@@ -67,7 +67,13 @@ import { createNamedWorkspace, namedWorkspaceById } from "@/shared/stores/named-
 import { workspaceKey } from "@/shared/lib/workspace-key";
 import { TABS_MAX } from "@/shared/tiling/tile-tabs";
 import { resetTileFileChangeForTests } from "./tile-file-change";
-import { readTileKeysFlag, resetTileKeysForTests, spanGroup } from "./tile-key-actions";
+import { useTileGroupNames } from "./tile-group-names";
+import {
+  readTileKeysFlag,
+  resetTileKeysForTests,
+  setGroupLocked,
+  spanGroup,
+} from "./tile-key-actions";
 import { resetTilePreviewsForTests } from "./tile-preview";
 import { handleTileGroupRequest } from "./tile-group-requests";
 import { resetTileSpanStackForTests } from "./tile-span-stack";
@@ -516,5 +522,46 @@ describe("tile.move to another workspace", () => {
     ).toMatch(/stays where it was/);
     expect(keysOf(BOARD)).toEqual([BOARD, NOTES]);
     expect(secondKeys()).not.toContain(NOTES);
+  });
+});
+
+describe("a locked group", () => {
+  beforeEach(() => useTileGroupNames.setState({ locked: {} }));
+  const lock = (cell: string, on = true) => expect(setGroupLocked(TEAM, cell, on)).toBe(true);
+
+  it("is listed as locked", () => {
+    lock(BOARD);
+    const groups = call("tile.list", {}) as { groups: Array<{ tileId: string; locked?: true }> };
+    expect(groups.groups.find((g) => g.tileId === BOARD)?.locked).toBe(true);
+    expect(groups.groups.find((g) => g.tileId === PLAN)?.locked).toBeUndefined();
+  });
+
+  it("refuses a close, a whole move and a rename, saying why, and changes nothing", async () => {
+    lock(BOARD);
+    lock("w1");
+    for (const group of [BOARD, "w1"]) {
+      expect(await failure("tile.close", { group })).toMatch(/is locked: unlock it/);
+    }
+    expect(await failure("tile.move", { group: BOARD, to: { direction: "right" } })).toMatch(
+      /is locked/,
+    );
+    expect(await failure("tile.move", { group: BOARD, to: { group: PLAN } })).toMatch(/is locked/);
+    expect(await failure("tile.rename", { tileId: BOARD, name: "Board" })).toMatch(/is locked/);
+    expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN]);
+    expect(undo.record).not.toHaveBeenCalled();
+  });
+
+  it("keeps the group, not its tabs: a tab moves out and closes as in any group", async () => {
+    lock(BOARD);
+    expect(call("tile.move", { tab: NOTES, to: { group: PLAN } })).toMatchObject({ tileId: PLAN });
+    expect(keysOf(PLAN)).toContain(NOTES);
+    expect(await call("tile.close", { tab: PLAN })).toMatchObject({ closed: "tab" });
+  });
+
+  it("closes again once unlocked", async () => {
+    lock(BOARD);
+    lock(BOARD, false);
+    expect(await call("tile.close", { group: BOARD })).toMatchObject({ closed: "group" });
+    expect(leafWorkspaceIds(tree())).not.toContain(BOARD);
   });
 });

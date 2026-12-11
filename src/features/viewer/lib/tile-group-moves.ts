@@ -23,6 +23,7 @@ import {
   commitTileLayout,
   focusTileCell,
   forgetFileTileState,
+  groupLockProblem,
   groupNameOfTile,
   liveCopyOf,
   moveGroup,
@@ -193,6 +194,9 @@ export function moveRequest(args: Record<string, unknown>): unknown {
   const tab = tabRef ? tabOf(scopeId, tabRef, from?.tileId) : null;
   const source = tab?.cell ?? from?.tileId;
   if (!source) throw new Error("give a tab, or the group to move");
+  // A locked group keeps its place; its tabs still move out of it.
+  const locked = !tab && groupLockProblem(scopeId, source);
+  if (locked) throw new Error(locked);
   const way = directionOf(to.direction);
   if (way) {
     if (tab || !from) throw new Error("to.direction moves a whole group: give the group");
@@ -388,6 +392,8 @@ export async function closeRequest(args: Record<string, unknown>): Promise<unkno
   if (group.coveredBy) {
     throw new Error(`${group.name} is covered by ${group.coveredBy}; the person uncovers it first`);
   }
+  const locked = groupLockProblem(scopeId, group.tileId);
+  if (locked) throw new Error(locked);
   if (!(await closeTileIn(scopeId, group.tileId, { keepFocus: true }))) {
     throw new Error(`${group.name} was not closed: it was declined or has unsaved edits`);
   }

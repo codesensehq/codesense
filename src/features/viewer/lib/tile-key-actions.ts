@@ -24,6 +24,8 @@ import { closedOf, saveLayout, whenPlaced } from "@/shared/stores/layout-store-c
 import {
   groupNamesOf,
   isDefaultGroupName,
+  isGroupLocked,
+  lockedReason,
   renamesOf,
   tileGroupNameProblem,
   useTileGroupNames,
@@ -656,6 +658,7 @@ function workspaceTileClose(
   leaf: string,
 ): { teamKey: string; wasActive: boolean; next: string | null } | null {
   if (!workspaceTileClosable(useViewerStore.getState(), scopeId, leaf)) return null;
+  if (groupLockProblem(scopeId, leaf)) return null;
   const scope = scopeOf(scopeId, { workspacesOnly: true });
   if (!scope?.workspaces.has(leaf)) return null;
   const closed = closeTile(scope.layout, leaf);
@@ -1271,7 +1274,7 @@ export function focusTileToward(direction: TileDirection): boolean {
 export function moveFocusedGroupToward(direction: TileDirection): boolean {
   const scope = scopeOf(focusedScopeId(), { workspacesOnly: true });
   if (!scope?.focused) return false;
-  moveIn(scope, scope.focused, direction);
+  if (!sayIfLocked(scope.id, scope.focused)) moveIn(scope, scope.focused, direction);
   return true;
 }
 
@@ -1299,6 +1302,7 @@ export function canMoveGroup(
 }
 
 function moveIn(scope: KeyScope, cell: string, direction: TileDirection, by = PERSON): boolean {
+  if (groupLockProblem(scope.id, cell)) return false;
   const tree = moveGroupToward(scope.layout.tree, cell, direction);
   if (!tree) return false;
   const layout = { ...scope.layout, tree };
@@ -1604,7 +1608,7 @@ export function closeFocusedTile(): boolean {
   const scope = scopeOf();
   const cell = focusedTile(scope);
   if (!scope || !cell) return false;
-  void closeTileIn(scope.id, cell);
+  if (!sayIfLocked(scope.id, cell)) void closeTileIn(scope.id, cell);
   return true;
 }
 
@@ -1621,6 +1625,7 @@ export async function closeTileIn(
   cell: string,
   { asked: alreadyAsked = false, keepFocus = false }: { asked?: boolean } & KeepFocus = {},
 ): Promise<boolean> {
+  if (groupLockProblem(scopeId, cell)) return false;
   if (scopeOf(scopeId, { workspacesOnly: true })?.workspaces.has(cell)) {
     return closeWorkspaceTile(scopeId, cell, { focus: !keepFocus });
   }
@@ -1949,11 +1954,38 @@ function groupNamesIn(scope: KeyScope): Map<string, string> {
 /** One tile group as an agent reads it: `tile_list`'s row. A covered group names the group whose
  *  span covers it. A workspace's own tile is a group too (`kind: "workspace"`) whose terminals come
  *  first: each by its session, which the tool names by its handle. */
+/** Why group `cell` of `scopeId` refuses a close, a whole move or a rename: a person locked it.
+ *  Null when it isn't locked. Its tabs still come and go: the lock keeps the group, not them. */
+export function groupLockProblem(scopeId: TileScopeId, cell: string): string | null {
+  const scope = scopeOf(scopeId, { anyTree: true });
+  if (!scope || !isGroupLocked(scope.id, cell)) return null;
+  return lockedReason(groupNamesIn(scope).get(cell) ?? cell);
+}
+
+/** For the person's own key: says on the status line why a locked group didn't act, and whether
+ *  it is locked. */
+function sayIfLocked(scopeId: TileScopeId, cell: string): boolean {
+  const problem = groupLockProblem(scopeId, cell);
+  if (problem) postStatusLine({ kind: "info", text: problem });
+  return problem !== null;
+}
+
+/** Lock group / Unlock group: only the person's choice, never an agent's or the app's. False for
+ *  a tile that is no group on screen. */
+export function setGroupLocked(scopeId: TileScopeId, cell: string, on: boolean): boolean {
+  const scope = scopeOf(scopeId, { anyTree: true });
+  if (!scope || !groupNamesIn(scope).has(cell)) return false;
+  useTileGroupNames.getState().lock(scope.id, cell, on);
+  return true;
+}
+
 export interface TileGroupRow {
   tileId: string;
   name: string;
   nameIsDefault: boolean;
   coveredBy?: string;
+  /** A person locked it: it doesn't close, move whole or rename until they unlock it. */
+  locked?: true;
   kind?: "workspace";
   terminals?: Array<{ session: string; name: string }>;
 }
@@ -1970,6 +2002,7 @@ export function tileGroupsOf(scopeId: TileScopeId = focusedScopeId()): TileGroup
       tileId,
       name,
       nameIsDefault: renamed[tileId] === undefined,
+      ...(isGroupLocked(scope.id, tileId) ? { locked: true as const } : {}),
       ...(scope.workspaces.has(tileId)
         ? {
             kind: "workspace" as const,
@@ -2055,6 +2088,8 @@ export function renameTileGroup(
       reason: `${cell} is not a group on screen (restore a minimized one first)`,
     };
   }
+  const locked = groupLockProblem(scope.id, cell);
+  if (locked) return { ok: false, reason: locked };
   const next = name.trim();
   const problem = tileGroupNameProblem(next);
   if (problem) return { ok: false, reason: problem };

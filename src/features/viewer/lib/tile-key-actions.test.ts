@@ -154,7 +154,9 @@ import {
   tryOpenKeyInTiles,
   undoTileLayout,
   workspaceLeavesOf,
+  setGroupLocked,
 } from "./tile-key-actions";
+import { useTileGroupNames } from "./tile-group-names";
 import { isTileFileDirty, resetTileDirtyForTests, setTileFileDirty } from "./tile-dirty-guard";
 import { isTileFileEditing, setTileFileEditing, resetTileFileEditForTests } from "./tile-file-edit";
 import {
@@ -2695,5 +2697,23 @@ describe("with no workspace active (the last workspace tile closed)", () => {
     expect(tryOpenKeyInTiles(TEAM, SPEC, { focus: false, by })).toBe("opened");
     expect([...cells().values()].flatMap((c) => c.keys)).toContain(SPEC);
     expect(useViewerStore.getState().activeWorkspace[TEAM]).toBeUndefined();
+  });
+});
+
+describe("a locked group and the person's keys", () => {
+  afterEach(() => useTileGroupNames.setState({ locked: {} }));
+
+  it("⌥⇧⌘W and the move keys say it is locked, and change nothing", async () => {
+    seed(TREE, BOARD);
+    expect(setGroupLocked(TEAM, BOARD, true)).toBe(true);
+    expect(closeFocusedTile()).toBe(true);
+    expect(moveFocusedGroupToward("left")).toBe(true);
+    await settle();
+    expect(leafWorkspaceIds(tree())).toEqual(leafWorkspaceIds(TREE));
+    const said = status.post.mock.calls.map(([line]) => line.text);
+    expect(said).toEqual([
+      expect.stringMatching(/is locked: unlock it/),
+      expect.stringMatching(/is locked/),
+    ]);
   });
 });
