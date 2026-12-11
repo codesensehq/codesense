@@ -100,7 +100,8 @@ export function useNavViewsOn(): boolean | null {
 export function useNavShowsAgents(teamKey: string): boolean {
   const [view] = useLeftNavView();
   const on = useNavViewsOn();
-  const collapsed = useViewerStore((s) => navDrawnCollapsed(s, teamKey));
+  // Read the fold only when it matters: off Agents, nothing here changes with it.
+  const collapsed = useViewerStore((s) => view === "agents" && navDrawnCollapsed(s, teamKey));
   return on === true && view === "agents" && !collapsed;
 }
 
