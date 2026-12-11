@@ -39,12 +39,12 @@ const rows = () =>
   );
 
 describe("newTabMenuOf", () => {
-  it("adds Party for a tile in a workspace's tree, dimmed with a reason while no agent joined", () => {
+  it("adds no Party for a tile in a workspace's tree while no agent has joined", () => {
     useInboxSessionsStore.setState({ sessions: [] });
     render(<>{newTabMenuOf(TEAM, "c1", () => {}, workspaceKey(TEAM, WS))}</>);
+    // Nothing a row could open yet, so no row: never a dimmed one.
     expect(rows()).toEqual([
       "Terminal",
-      "Party",
       "Inbox",
       "Notes",
       "Agents",
@@ -52,11 +52,7 @@ describe("newTabMenuOf", () => {
       "Machines",
       "Docs",
     ]);
-    const row = screen.getByRole("button", { name: /^Party/ });
-    expect(row).toHaveAttribute("aria-disabled", "true");
-    expect(row).toHaveAttribute("title", expect.stringContaining("No agent has joined"));
-    fireEvent.click(row);
-    expect(party.open).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /^Party/ })).toBeNull();
   });
 
   it("opens the workspace's party chat from the row once sessions load", () => {

@@ -15,7 +15,7 @@ describe("userFacingErrorMessage (SW-LN-B28)", () => {
   it("names a story the index can't find and what to check (SW-LN-B50 AC-3)", () => {
     const msg = userFacingErrorMessage("unavailable: no managed story with id 'TR-2'");
     expect(msg).toBe(
-      "CodeSense can't find a story with id TR-2. Check that its file has `type: story`, `story_id: TR-2` and a `source_repo` in its frontmatter.",
+      'CodeSense can\'t find a story with id TR-2. Check that its file has "type: story", "story_id: TR-2" and a "source_repo" in its frontmatter.',
     );
     expect(msg).not.toMatch(/indexed|try again/i);
   });
@@ -29,7 +29,7 @@ describe("userFacingErrorMessage (SW-LN-B28)", () => {
         "Frontmatter cache + fallback scan both missed; verify the file is in a content layer with type: story and story_id: TR-2. Call refresh_frontmatter_cache(path) if the file was just written outside CodeSense.",
     );
     expect(msg).toBe(
-      "CodeSense can't find a story with id TR-2. Check that its file has `type: story`, `story_id: TR-2` and a `source_repo` in its frontmatter.",
+      'CodeSense can\'t find a story with id TR-2. Check that its file has "type: story", "story_id: TR-2" and a "source_repo" in its frontmatter.',
     );
     expect(msg).not.toContain("refresh_frontmatter_cache");
   });
@@ -42,7 +42,7 @@ describe("userFacingErrorMessage (SW-LN-B28)", () => {
         "Verify its frontmatter has type: story, story_id: SW-ORPHAN, and source_repo. Call refresh_frontmatter_cache(path) after fixing it.",
     );
     expect(msg).toBe(
-      "CodeSense found a file at /ctx/_bmad-output/x.md but its frontmatter doesn't declare story SW-ORPHAN. Check that it has `type: story`, `story_id: SW-ORPHAN` and a `source_repo`.",
+      'CodeSense found a file at /ctx/_bmad-output/x.md but its frontmatter doesn\'t declare story SW-ORPHAN. Check that it has "type: story", "story_id: SW-ORPHAN" and a "source_repo".',
     );
   });
 

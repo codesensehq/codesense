@@ -5,6 +5,7 @@ import { render, screen, fireEvent } from "@/test-utils";
 import { resetPlatformCaps, setPlatformCaps } from "@/shared/lib/__test-utils__/platform-caps";
 
 import { SettingsSidebar, SECTION_NAV_ITEMS, sectionHasContent } from "./settings-sidebar";
+import { useLocalProfileStore } from "@/shared/stores/local-profile-store";
 import { GENERAL_ROW_SPEC_LIST } from "./general-section";
 
 // Settings → Dashboards holds the live action policy, not the publishing feature: it is listed
@@ -39,6 +40,18 @@ const defaultProps = {
 beforeEach(() => {
   tilesOn = false;
   defaultProps.onSectionChange.mockReset();
+  // Two profiles: Local profile has a choice to offer, so it is listed.
+  useLocalProfileStore.setState({
+    error: null,
+    status: {
+      active: null,
+      privateAuthority: null,
+      profiles: [
+        { principal: "1", displayName: "Work", machineOwner: { kind: "local", id: "a" } },
+        { principal: "2", displayName: "Home", machineOwner: { kind: "local", id: "b" } },
+      ],
+    },
+  } as never);
 });
 
 describe("SettingsSidebar — rendering", () => {
@@ -54,6 +67,13 @@ describe("SettingsSidebar — rendering", () => {
       expect(screen.getByTestId(`settings-nav-${item.key}`)).toBeInTheDocument();
       expect(screen.getByTestId(`settings-nav-${item.key}`)).toHaveTextContent(item.label);
     }
+  });
+
+  it("lists no Local profile with one profile and nothing to set up", () => {
+    const state = useLocalProfileStore.getState().status!;
+    useLocalProfileStore.setState({ status: { ...state, profiles: [state.profiles[0]!] } });
+    render(<SettingsSidebar {...defaultProps} />);
+    expect(screen.queryByTestId("settings-nav-account")).toBeNull();
   });
 
   it("active section has aria-selected='true', others 'false'", () => {

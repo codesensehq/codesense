@@ -23,5 +23,5 @@ export function missingCliRow(binary: string): string {
   const preview = registeredCliOfBinary(binary)?.preview
     ? `. See Setting up agents → ${agentCliLabel(binary)} (preview) for the pinned source installation`
     : "";
-  return `Install ${agentCliName(binary) ?? binary} — \`${binary}\` isn't on your PATH${preview}`;
+  return `Install ${agentCliName(binary) ?? binary}: ${binary} isn't on your PATH${preview}`;
 }

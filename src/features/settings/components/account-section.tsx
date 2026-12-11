@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+import { Check } from "lucide-react";
+
 import type { SettingRowSpec } from "@/features/settings/lib/row-matches";
 import { useLocalProfileStore } from "@/shared/stores/local-profile-store";
 
@@ -7,6 +9,20 @@ export const ACCOUNT_SECTION_SPEC: SettingRowSpec = {
   label: "Local profile",
   keywords: ["local", "profile", "account", "identity"],
 };
+
+/**
+ * Whether the section has anything to do: a choice of profiles, machine access to set up, or a
+ * problem to show. With one profile and none of these, Settings lists no Local profile.
+ */
+export function useLocalProfileSectionShown(): boolean {
+  return useLocalProfileStore(
+    (s) =>
+      (s.status?.profiles.length ?? 0) > 1 ||
+      !!s.error ||
+      !!s.status?.metadataRecovery?.error ||
+      s.status?.active?.machineOwner === null,
+  );
+}
 
 /** Local namespace selection is independent of agent login and machine enrollment. */
 export function AccountSection({ query = "" }: { query?: string }) {
@@ -52,19 +68,33 @@ export function AccountSection({ query = "" }: { query?: string }) {
           <button onClick={() => void initialize()}>Retry</button>
         </div>
       )}
-      {status?.profiles.map((profile) => (
-        <button
-          key={profile.principal}
-          type="button"
-          disabled={busy || status.active?.principal === profile.principal}
-          onClick={() => void select(profile.principal)}
-          className="block rounded border px-3 py-2"
-        >
-          {profile.displayName}{" "}
-          <span className="text-xs text-muted-foreground">({profile.principal})</span>
-          {status.active?.principal === profile.principal ? " — Selected" : ""}
-        </button>
-      ))}
+      {/* A choice only when there is one to make: one profile is simply the one in use. */}
+      {status && status.profiles.length > 1 && (
+        <div role="radiogroup" aria-label="Local profiles" className="space-y-1">
+          {status.profiles.map((profile) => {
+            const selected = status.active?.principal === profile.principal;
+            return (
+              <button
+                key={profile.principal}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                disabled={busy}
+                onClick={() => {
+                  if (!selected) void select(profile.principal);
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-muted"
+              >
+                <Check
+                  aria-hidden
+                  className={selected ? "size-4 shrink-0" : "size-4 shrink-0 opacity-0"}
+                />
+                {profile.displayName}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </section>
   );
 }

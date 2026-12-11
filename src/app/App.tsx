@@ -614,7 +614,7 @@ function App() {
           import("sonner").then(({ toast }) => {
             toast(`Large remote repo (${count.toLocaleString()} tracked files)`, {
               description:
-                "Enable git fsmonitor on the remote machine for faster diff refresh: `git config core.fsmonitor true` (Git ≥ 2.37).",
+                "Enable git fsmonitor on the remote machine for faster diff refresh: run git config core.fsmonitor true (Git ≥ 2.37).",
               duration: 12000,
             });
           });

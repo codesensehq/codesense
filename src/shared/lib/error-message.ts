@@ -92,12 +92,12 @@ export function userFacingErrorMessage(err: unknown): string {
     // watcher event, next scan, gate pre-check), so a miss that lasts is a file that can't
     // be read as a story — say what to check rather than promise a refresh that won't come.
     if (unindexed)
-      return `CodeSense can't find a story with id ${unindexed[1]}. Check that its file has \`type: story\`, \`story_id: ${unindexed[1]}\` and a \`source_repo\` in its frontmatter.`;
+      return `CodeSense can't find a story with id ${unindexed[1]}. Check that its file has "type: story", "story_id: ${unindexed[1]}" and a "source_repo" in its frontmatter.`;
     // SW-CR-9 (R2): the scan found a candidate on disk but it still won't
     // index — call out the file and what to fix.
     const candidate = STORY_FILE_CANDIDATE.exec(first);
     if (candidate)
-      return `CodeSense found a file at ${candidate[1]} but its frontmatter doesn't declare story ${candidate[2]}. Check that it has \`type: story\`, \`story_id: ${candidate[2]}\` and a \`source_repo\`.`;
+      return `CodeSense found a file at ${candidate[1]} but its frontmatter doesn't declare story ${candidate[2]}. Check that it has "type: story", "story_id: ${candidate[2]}" and a "source_repo".`;
   }
   body = body.replace(PLAIN_ERROR_PREFIX, "");
   if (body.length === 0 || RAW_ERROR_PATTERNS.some((p) => p.test(body))) return SAFE_ERROR_REASON;

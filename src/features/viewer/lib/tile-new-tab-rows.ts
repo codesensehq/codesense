@@ -122,7 +122,7 @@ function focusTile(scopeId: string, cell: string): void {
 }
 
 /** A workspace tile's own terminals and party chat: its Terminal row starts a shell in the
- *  workspace (`onNewShell`), and it has a Party row, dimmed while no agent has joined. */
+ *  workspace (`onNewShell`), and it has a Party row once an agent has joined. */
 export interface WorkspaceTileRows {
   workspace: Workspace;
   onNewShell(): void;
@@ -168,13 +168,13 @@ export function useTileNewTabRows(
   const diffKey = diffKeyOfWorkspace(own?.workspace ?? focused);
   const apps = useInstalledAppTiles(teamKey);
   const intoTree = builtInTileRows(openScope, cell, orgSlug, apps);
+  // Party shows once an agent has joined: until then there is nothing it could open.
   const party: NewTabRow[] =
-    own && partyKind
+    own && partyKind && !partyReason({ kind: partyKind })
       ? [
           {
             label: "Party",
             key: partyKey,
-            disabled: partyReason({ kind: partyKind }) ?? undefined,
             pick: () => {
               focusTile(scopeId, cell);
               openPartyChat(scopeId, own.workspace);

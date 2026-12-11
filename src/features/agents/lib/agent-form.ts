@@ -297,11 +297,11 @@ export function checkStartupPath(raw: string): { path: string } | { error: strin
     };
   }
   if (raw.includes("\\")) {
-    return { error: `startup path ${shown} contains a backslash; separate segments with \`/\`` };
+    return { error: `startup path ${shown} contains a backslash; separate segments with "/"` };
   }
   const segments = raw.split("/").filter((s) => s !== "" && s !== ".");
   if (segments.includes("..")) {
-    return { error: `startup path ${shown} may not contain a \`..\` segment` };
+    return { error: `startup path ${shown} may not contain a ".." segment` };
   }
   if (segments.length === 0) return { error: `startup path ${shown} is empty` };
   if (RESERVED_TOP.has(segments[0].toLowerCase())) {

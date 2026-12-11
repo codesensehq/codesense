@@ -144,7 +144,7 @@ export function DashboardTileBody({
   if (!entry)
     return (
       <div role="status" className={STATUS_NOTE}>
-        This dashboard isn't listed for {team}.
+        This dashboard isn't listed here.
       </div>
     );
   return (

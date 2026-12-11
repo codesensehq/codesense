@@ -978,7 +978,8 @@ export function NavFileActionsOwner({
           if (!selected && focused) dir = newDirFromRow(focused) ?? dir;
           return {
             dir,
-            label: dir === rootAnchor ? (activeTeamName ?? "Context") : basename(dir),
+            // The team's content root is what the nav calls Context; a folder goes by its name.
+            label: dir === rootAnchor ? "Context" : basename(dir),
             readOnly: readOnlyReason(dir),
           };
         },

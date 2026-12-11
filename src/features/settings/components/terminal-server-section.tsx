@@ -283,10 +283,18 @@ export function TerminalServerSection() {
           {terminalServerStateLine(shown)}
         </p>
         {showsPid && (
-          <p data-testid="terminal-server-identity" className="text-xs text-muted-foreground">
-            pid {shown.pid}
-            {shown.version ? ` · ${shown.version}` : ""}
-            {shown.startedAtMs !== null ? ` · up ${uptime(shown.startedAtMs)}` : ""}
+          // Its version and uptime; the process id, for support, in its tooltip.
+          <p
+            data-testid="terminal-server-identity"
+            title={`Process ${shown.pid}`}
+            className="text-xs text-muted-foreground"
+          >
+            {[
+              shown.version && `version ${shown.version}`,
+              shown.startedAtMs !== null && `up ${uptime(shown.startedAtMs)}`,
+            ]
+              .filter(Boolean)
+              .join(" · ") || "Running"}
           </p>
         )}
         {sessions && (

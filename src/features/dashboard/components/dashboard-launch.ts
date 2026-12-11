@@ -1153,8 +1153,8 @@ export async function openBranchWorkspace(
     if (target.checkout !== "new") return;
     throw new Error(
       starting
-        ? `unavailable: A launch on \`${target.branch}\` is already starting — wait for it, then use Repo + branch to open the branch.`
-        : `unavailable: Branch \`${target.branch}\` already exists — use Repo + branch to open it.`,
+        ? `unavailable: A launch on "${target.branch}" is already starting — wait for it, then use Repo + branch to open the branch.`
+        : `unavailable: Branch "${target.branch}" already exists — use Repo + branch to open it.`,
     );
   };
   let readinessError: Error | undefined;

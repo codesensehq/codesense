@@ -440,12 +440,12 @@ describe("dispatchOpenWorkspace — a named agent, prepared trusted-side for the
     [
       "a live session",
       "sess-live",
-      "Branch `feat/x` already exists — use Repo + branch to open it.",
+      'Branch "feat/x" already exists — use Repo + branch to open it.',
     ],
     [
       "a launch still starting",
       null,
-      "A launch on `feat/x` is already starting — wait for it, then use Repo + branch to open the branch.",
+      'A launch on "feat/x" is already starting — wait for it, then use Repo + branch to open the branch.',
     ],
   ] as const)(
     "branch: New worktree on a branch with %s refuses instead of joining it",

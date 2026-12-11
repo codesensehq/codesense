@@ -164,7 +164,7 @@ describe("Agent editor · Context", () => {
     });
     fireEvent.click(within(section).getByRole("button", { name: "Add to context" }));
     expect((await within(section).findByTestId("agent-context-input-error")).textContent).toMatch(
-      /may not contain a `\.\.` segment/,
+      /may not contain a "\.\." segment/,
     );
     expect(updates()).toEqual([]);
   });

@@ -186,8 +186,8 @@ export function toastLaunchError(err: unknown, prefix = "Couldn't launch agent: 
 export function missingCliHint(agent: Pick<StoryLaunchAgent, "binary">): string {
   const name = agentCliName(agent.binary);
   return name
-    ? `Install the ${name} CLI (\`${agent.binary}\` isn't on your login-shell PATH)`
-    : `Install \`${agent.binary}\` (it isn't on your login-shell PATH)`;
+    ? `Install the ${name} CLI ("${agent.binary}" isn't on your login-shell PATH)`
+    : `Install "${agent.binary}" (it isn't on your login-shell PATH)`;
 }
 
 /**

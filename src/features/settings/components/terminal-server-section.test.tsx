@@ -44,9 +44,10 @@ describe("Settings → Terminal server (SV-7)", () => {
     installTerminalServerBackend("?otherInstances=1");
     render(<TerminalServerSection />);
     expect(await screen.findByTestId("terminal-server-state")).toHaveTextContent("Running");
-    expect(screen.getByTestId("terminal-server-identity")).toHaveTextContent(
-      /pid 4321 · 0\.0\.25 · up 3h 0m/,
-    );
+    const identity = screen.getByTestId("terminal-server-identity");
+    expect(identity).toHaveTextContent(/^version 0\.0\.25 · up 3h 0m$/);
+    // No process id on screen: it is in the line's tooltip, for support.
+    expect(identity).toHaveAttribute("title", "Process 4321");
     expect(screen.getByTestId("terminal-server-sessions")).toHaveTextContent(
       "4 sessions · 2 running agents · 1 exited, kept",
     );
@@ -166,7 +167,10 @@ describe("Settings → Terminal server (SV-7)", () => {
     const user = userEvent.setup();
     installTerminalServerBackend("?terminalServer=incompatible&liveSessions=2");
     render(<TerminalServerSection />);
-    expect(await screen.findByTestId("terminal-server-identity")).toHaveTextContent("pid 3210");
+    expect(await screen.findByTestId("terminal-server-identity")).toHaveAttribute(
+      "title",
+      "Process 3210",
+    );
     expect(screen.queryByTestId("terminal-server-stop")).toBeNull();
     await user.click(screen.getByTestId("terminal-server-restart"));
     expect(screen.getByTestId("terminal-server-confirm")).toHaveTextContent(

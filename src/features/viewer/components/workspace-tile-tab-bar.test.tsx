@@ -171,16 +171,12 @@ describe("WorkspaceTileTabBar", () => {
     expect(tabs()).toHaveLength(3);
   });
 
-  it("offers Party in + New tab, dimmed with its reason while no agent has joined", async () => {
-    party.open.mockClear();
+  it("offers no Party in + New tab while no agent has joined", async () => {
     useInboxSessionsStore.setState({ sessions: [] });
     renderBar();
     fireEvent.click(screen.getByRole("button", { name: "New tab" }));
-    const row = await screen.findByRole("button", { name: /^Party/ });
-    expect(row).toHaveAttribute("aria-disabled", "true");
-    expect(row).toHaveAttribute("title", expect.stringContaining("No agent has joined"));
-    fireEvent.click(row);
-    expect(party.open).not.toHaveBeenCalled();
+    await screen.findByRole("button", { name: /^Inbox/ });
+    expect(screen.queryByRole("button", { name: /^Party/ })).toBeNull();
   });
 
   it("opens the workspace's party chat from the Party row, with ⌥⌘G shown", async () => {

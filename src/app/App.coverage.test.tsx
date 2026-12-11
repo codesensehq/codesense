@@ -2053,7 +2053,7 @@ it("keeps the unsafe-profile recovery chooser reachable before workspace startup
       render(<App />);
     });
     expect(screen.getByRole("alert")).toHaveTextContent("represented safely");
-    fireEvent.click(screen.getByRole("button", { name: /Usable profile/ }));
+    fireEvent.click(screen.getByRole("radio", { name: "Usable profile" }));
     expect(choose).toHaveBeenCalledWith("42");
   } finally {
     useLocalProfileStore.setState(previous);

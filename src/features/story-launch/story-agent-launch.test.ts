@@ -219,7 +219,7 @@ describe("groupStoryLaunchMenu", () => {
     expect(menu.agents.map((a) => a.agentKey)).toEqual(["org/team/reviewer"]);
     // Three Claude agents, one install row.
     expect(menu.missing).toEqual([
-      { binary: "claude", label: "Install Claude Code — `claude` isn't on your PATH" },
+      { binary: "claude", label: "Install Claude Code: claude isn't on your PATH" },
     ]);
     // The shortcut runs the first available agent, so it labels that row.
     expect(menu.shortcutAgent?.agentKey).toBe("org/team/reviewer");
@@ -229,16 +229,16 @@ describe("groupStoryLaunchMenu", () => {
 describe("missingCliHint", () => {
   it("names the agent CLI", () => {
     expect(missingCliHint({ binary: "claude" })).toBe(
-      "Install the Claude Code CLI (`claude` isn't on your login-shell PATH)",
+      'Install the Claude Code CLI ("claude" isn\'t on your login-shell PATH)',
     );
     expect(missingCliHint({ binary: "codex" })).toBe(
-      "Install the Codex CLI (`codex` isn't on your login-shell PATH)",
+      'Install the Codex CLI ("codex" isn\'t on your login-shell PATH)',
     );
   });
 
   it("names an unknown CLI by its binary", () => {
     expect(missingCliHint({ binary: "aider" })).toBe(
-      "Install `aider` (it isn't on your login-shell PATH)",
+      'Install "aider" (it isn\'t on your login-shell PATH)',
     );
   });
 });
@@ -589,7 +589,7 @@ describe("default-launch shortcut — the launch itself", () => {
     vi.mocked(toast.error).mockClear();
     await launchDefaultAgentForActiveStory();
     expect(toast.error).toHaveBeenCalledWith(
-      "Couldn't launch agent: Install the Claude Code CLI (`claude` isn't on your login-shell PATH)",
+      "Couldn't launch agent: Install the Claude Code CLI (\"claude\" isn't on your login-shell PATH)",
     );
     missingClis.current = new Set();
   });

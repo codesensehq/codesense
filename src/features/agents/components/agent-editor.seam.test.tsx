@@ -332,7 +332,7 @@ describe("Agent editor", () => {
     });
     fireEvent.click(within(editor).getByRole("button", { name: "Add path" }));
     expect(within(editor).getByTestId("agent-startup-path-error").textContent).toContain(
-      "may not contain a `..` segment",
+      'may not contain a ".." segment',
     );
 
     fireEvent.change(within(editor).getByLabelText("Startup path"), {

@@ -8,6 +8,7 @@
 import { useWorkspaceRevealRequest } from "../lib/workspace-reveal-request";
 import {
   ArrowRight,
+  BookOpen,
   ChevronLeft,
   ChevronRight,
   Ellipsis,
@@ -975,11 +976,11 @@ function EmptyNote({ title, body }: { title: string; body: string }) {
 }
 
 /** The story's stage as a word in the stage's colour, on a button of its own that opens the story
- *  page. A story with no stage reads "no stage" in grey. */
-function StoryBadge({ teamKey, storyId }: { teamKey: string; storyId: string }) {
+ *  page. A story with no stage shows a small story mark there instead: no words for nothing. */
+export function StoryBadge({ teamKey, storyId }: { teamKey: string; storyId: string }) {
   const stage = useStatusState(useTreeStoryStatusById(teamKey, storyId));
   const word = stage?.label ?? "no stage";
-  const shown = word.length > STAGE_MAX ? `${word.slice(0, STAGE_MAX)}…` : word;
+  const shown = stage ? (word.length > STAGE_MAX ? `${word.slice(0, STAGE_MAX)}…` : word) : null;
   return (
     <button
       type="button"
@@ -990,7 +991,7 @@ function StoryBadge({ teamKey, storyId }: { teamKey: string; storyId: string }) 
       style={stage?.color ? { color: stage.color } : undefined}
       onClick={() => openKeyInTiles(teamKey, storyPageKey(storyId), { empty: true })}
     >
-      {shown}
+      {shown ?? <BookOpen aria-hidden className="size-3" />}
     </button>
   );
 }

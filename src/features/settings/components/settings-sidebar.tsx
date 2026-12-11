@@ -28,7 +28,7 @@ import { MESSAGING_ROW_SPECS } from "./messaging-section";
 import { IDENTITY_SECTION_SPECS } from "./identity-section";
 import { REPO_SECTION_SPEC } from "./repo-section";
 import { shortcutRowSpecs } from "./shortcuts-section";
-import { ACCOUNT_SECTION_SPEC } from "./account-section";
+import { ACCOUNT_SECTION_SPEC, useLocalProfileSectionShown } from "./account-section";
 import { PHASES_SECTION_SPEC } from "./phases-section/phases-section";
 import { PROJECTION_EXCLUDES_SECTION_SPEC } from "./projection-excludes-section";
 
@@ -113,7 +113,10 @@ export function SettingsSidebar({
   collapsed,
 }: SettingsSidebarProps) {
   const teamless = useTilesFlag() === true;
-  const enabledItems = SECTION_NAV_ITEMS.map((item) => ({
+  const profileShown = useLocalProfileSectionShown();
+  const enabledItems = SECTION_NAV_ITEMS.filter(
+    (item) => item.key !== "account" || profileShown,
+  ).map((item) => ({
     ...item,
     enabled: sectionHasContent(item.key, query, GENERAL_ROW_SPEC_LIST, teamless),
   }));

@@ -255,7 +255,7 @@ describe("NavContextMenu — Launch agent", () => {
   it("a missing CLI is one install row and is not launchable", () => {
     renderNav(actions);
     const codex = screen.getByTestId("launch-agent-missing-codex");
-    expect(codex).toHaveTextContent("Install Codex — `codex` isn't on your PATH");
+    expect(codex).toHaveTextContent("Install Codex: codex isn't on your PATH");
     expect(codex).toBeDisabled();
     expect(screen.queryByTestId("launch-agent-acme/core/reviewer")).toBeNull();
   });

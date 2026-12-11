@@ -181,7 +181,7 @@ describe("DashboardTileBody", () => {
     const other = { ...board, id: "gone" };
     render(<DashboardTileBody tileKey={dashboardRefKey(other)} context={context} />);
     expect(await screen.findByRole("status")).toHaveTextContent(
-      "This dashboard isn't listed for alpha.",
+      "This dashboard isn't listed here.",
     );
     expect(host.props).toBeNull();
   });

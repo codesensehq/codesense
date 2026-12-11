@@ -23,7 +23,7 @@ beforeEach(() => {
 it("offers explicit local profile selection without assuming an account", () => {
   render(<AccountSection />);
   expect(select).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: /Work/ }));
+  fireEvent.click(screen.getByRole("radio", { name: "Work" }));
   expect(select).toHaveBeenCalledWith("42");
   expect(screen.queryByRole("button", { name: /sign in|connect|sign out/i })).toBeNull();
 });
@@ -57,6 +57,17 @@ it("shows metadata recovery failure without disabling local profile choices", ()
   render(<AccountSection />);
   expect(screen.getByRole("status")).toHaveTextContent("Metadata unavailable");
   expect(screen.queryByRole("alert")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: /Work/ }));
+  fireEvent.click(screen.getByRole("radio", { name: "Work" }));
   expect(select).toHaveBeenCalledWith("42");
+});
+
+it("lists profiles as a choice with no principal ids, and offers none with only one", () => {
+  const view = render(<AccountSection />);
+  expect(screen.getByRole("radiogroup", { name: "Local profiles" })).toBeTruthy();
+  expect(screen.getAllByRole("radio").map((r) => r.textContent)).toEqual(["Work", "Local"]);
+  expect(view.container.textContent).not.toMatch(/42|999999999999/);
+  const state = useLocalProfileStore.getState().status!;
+  useLocalProfileStore.setState({ status: { ...state, profiles: [state.profiles[0]] } });
+  view.rerender(<AccountSection />);
+  expect(screen.queryByRole("radiogroup")).toBeNull();
 });

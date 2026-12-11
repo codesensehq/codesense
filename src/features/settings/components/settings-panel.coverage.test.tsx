@@ -6,6 +6,7 @@ import { useUiStore } from "@/shared/stores/ui-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { useConfigStore } from "@/shared/stores/config-store";
 import { useOrgStore } from "@/shared/stores/org-store";
+import { useLocalProfileStore } from "@/shared/stores/local-profile-store";
 
 // ---------- next-themes mock ----------
 const mockSetTheme = vi.fn();
@@ -169,6 +170,18 @@ function resetAll() {
 
 beforeEach(() => {
   resetAll();
+  // Two profiles: Local profile has a choice to offer, so it is listed.
+  useLocalProfileStore.setState({
+    error: null,
+    status: {
+      active: null,
+      privateAuthority: null,
+      profiles: [
+        { principal: "1", displayName: "Work", machineOwner: { kind: "local", id: "a" } },
+        { principal: "2", displayName: "Home", machineOwner: { kind: "local", id: "b" } },
+      ],
+    },
+  } as never);
 });
 
 afterEach(() => {
