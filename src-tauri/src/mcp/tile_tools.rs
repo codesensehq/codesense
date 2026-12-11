@@ -380,11 +380,11 @@ pub fn open_session_request(
     tile: &str,
     session: &str,
 ) -> Option<Result<(&'static str, Value), String>> {
-    let handle = tile.strip_prefix("session:")?.trim();
-    if handle.is_empty() {
-        return Some(Err(
-            "session: needs a handle, as list_sessions shows it".into()
-        ));
+    let handle = str::trim(str::strip_prefix(tile, "session:")?);
+    if str::is_empty(handle) {
+        return Some(Err(String::from(
+            "session: needs a handle, as list_sessions shows it",
+        )));
     }
     Some(Ok((
         "tile.openSession",
@@ -586,16 +586,21 @@ mod group_tool_tests {
 
     #[test]
     fn a_session_ref_opens_that_session_here_and_names_the_caller() {
-        let (op, args) = open_session_request("session:_worker/acme/core/lead-20261209", "s1")
-            .expect("a session ref")
-            .expect("valid");
+        let built = open_session_request("session:_worker/acme/core/lead-20261209", "s1");
+        let Some(Ok((op, args))) = built else {
+            panic!("a valid session ref: {built:?}");
+        };
         assert_eq!(op, "tile.openSession");
         assert_eq!(args["handle"], "_worker/acme/core/lead-20261209");
         assert_eq!(args["session"], "s1");
-        assert!(open_session_request("session:  ", "s1")
-            .expect("a session ref")
-            .is_err());
-        assert!(open_session_request("agent:acme:core/lead", "s1").is_none());
+        assert!(matches!(
+            open_session_request("session:  ", "s1"),
+            Some(Err(_))
+        ));
+        assert!(matches!(
+            open_session_request("agent:acme:core/lead", "s1"),
+            None
+        ));
     }
 
     #[test]
