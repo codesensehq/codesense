@@ -35,6 +35,7 @@ import {
 import { sideDropOf, type MoveTarget } from "./tile-menu-drop";
 import { postMoveHint } from "./tile-move-hint";
 import { moveTileTab, moveWholeTile } from "./tile-menu-moves";
+import { moveStripSession } from "./tile-strip-session";
 import { focusedScopeId, teamOfScope, type TileScopeId } from "./tile-scope";
 
 const text = (value: unknown) =>
@@ -167,6 +168,17 @@ export function moveRequest(args: Record<string, unknown>): unknown {
     unknown
   >;
   const side = sideOf(to.side);
+  const strip = text(args.stripSession);
+  if (strip) {
+    // A session in a workspace's terminal strip moves into the tiles on screen as a tab.
+    if (text(args.tab) || text(args.group)) {
+      throw new Error("sessionId moves a strip session: give no tab or group, only to");
+    }
+    const session = text(args.session);
+    const by: LayoutActor = session ? { kind: "agent", id: session } : { kind: "person" };
+    const target = text(to.group) ? openGroupOf(scopeId, to.group, "target group") : null;
+    return moveStripSession(strip, { group: target?.tileId ?? null, side: side ?? null }, by);
+  }
   if (text(to.workspace)) {
     const across = moveAcrossRequest(scopeId, args, to, side);
     if (across) return across;
