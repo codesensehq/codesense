@@ -42,6 +42,7 @@ import type { AgentFace } from "@/features/viewer/lib/agent-list-view";
 import { getActiveTeamKey, NO_TEAM_SENTINEL } from "@/shared/lib/team-key";
 import { useTeamFaces } from "@/shared/hooks/use-avatar-packs";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import type { MessageContentType } from "@/tauri/commands";
 import { usePresenceControl } from "../lib/presence-control";
 import { followAgent, useFollowAgent, usePresenceFollow } from "../lib/presence-follow";
@@ -134,21 +135,50 @@ function presencedOf(
   return out;
 }
 
-/** The time, ticking while `active`: tiles move, tabs switch and drivers stop between events. */
-function useClock(active: boolean): number {
+/** The time, ticking while `working` (an agent acted within `DRIVING_MS`: its tile may move under
+ *  it, and its driving ends between events), and read again on a resize while any cursor shows.
+ *  With every agent at rest nothing ticks: the marks wake themselves at their own next change
+ *  (`useWakeAt`). */
+function useClock(shown: boolean, working: (now: number) => boolean): number {
   const [now, setNow] = useState(() => Date.now());
+  const ticking = shown && working(now);
   useEffect(() => {
-    if (!active) return;
+    if (!shown) return;
     const tick = () => setNow(Date.now());
-    tick();
-    const every = window.setInterval(tick, SETTLE_MS);
     window.addEventListener("resize", tick);
-    return () => {
-      window.clearInterval(every);
-      window.removeEventListener("resize", tick);
+    return () => window.removeEventListener("resize", tick);
+  }, [shown]);
+  useEffect(() => {
+    if (!ticking) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = () => {
+      if (stopped) return;
+      setNow(Date.now());
+      timer = setTimeout(tick, SETTLE_MS);
     };
-  }, [active]);
+    tick();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [ticking]);
   return now;
+}
+
+/** `now`, or later once a timer woke the mark at the next of `deadlines` still ahead: the moments
+ *  its look changes by time alone (it stops driving, its bubble goes, its press ends),
+ *  so a mark at rest needs no clock between them. */
+function useWakeAt(deadlines: readonly number[], now: number): number {
+  const [woke, setWoke] = useState(0);
+  const at = Math.max(now, woke);
+  const next = deadlines.reduce((soonest, d) => (d > at && d < soonest ? d : soonest), Infinity);
+  useEffect(() => {
+    if (next === Infinity) return;
+    const timer = setTimeout(() => setWoke(Date.now()), Math.max(0, next - Date.now()) + 1);
+    return () => clearTimeout(timer);
+  }, [next]);
+  return at;
 }
 
 /**
@@ -348,14 +378,22 @@ function currentPoint(el: HTMLElement): Point | null {
 function AgentMark({
   item,
   presence,
-  now,
   glides,
   followed,
   dockIndex,
+  now: clock,
 }: Presenced & { now: number; glides: boolean; followed: boolean; dockIndex: number }) {
   const { hidden } = usePresenceControl(item);
   const place = hidden ? null : placeOf(item.tile);
   const latest = useLatestToPerson(item);
+  const now = useWakeAt(
+    [
+      presence.at + PRESS_MS + SETTLE_MS,
+      presence.at + DRIVING_MS,
+      latest ? latest.createdAtMs + BUBBLE_MS : 0,
+    ],
+    clock,
+  );
   // A message sent since its last step, and still fresh: the agent talks where it points.
   const talking =
     !!latest && latest.createdAtMs >= presence.at && now - latest.createdAtMs < BUBBLE_MS;
@@ -774,9 +812,19 @@ export function AgentCursors() {
     if (fading.length)
       setLeaving((l) => [...l.filter((g) => !live.includes(g.session)), ...fading]);
   }, [presenced]);
-  // Re-read the page and the clock as tiles move and drivers stop, between presence events. A
-  // step newer than the clock's last tick is still driving.
-  const now = useClock(presenced.length > 0 || leaving.length > 0);
+  // Re-read the page and the clock as tiles move and drivers stop, between presence events, while
+  // an agent is at work or a cursor fades out; at rest, a tile layout change places the cursors
+  // again. A step newer than the clock's last tick is still driving.
+  const now = useClock(
+    presenced.length > 0 || leaving.length > 0,
+    (at) =>
+      presenced.some((p) => at - p.presence.at < DRIVING_MS + SETTLE_MS) ||
+      leaving.some((g) => at < g.until),
+  );
+  useViewerStore((s) => s.foregroundLayout);
+  useViewerStore((s) => s.foregroundLayoutByRail);
+  useViewerStore((s) => s.workspaceTileLayout);
+  useTileCellTabs((s) => s.byTeam);
   return (
     <>
       {leaving
