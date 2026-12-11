@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { logger } from "@/shared/lib/logger";
 
@@ -25,7 +25,9 @@ import { SheetGrid, type GridPoint } from "./sheet-grid";
 
 type State =
   | { kind: "loading" }
-  | { kind: "ready"; data: WorkbookData }
+  /** `url` is the file read: a reload (an agent's write) keeps showing the last data until the
+   *  new read lands, and nothing acts on that data as if it were the new file. */
+  | { kind: "ready"; data: WorkbookData; url: string }
   | { kind: "over" }
   | { kind: "missing" }
   | { kind: "tooLarge" }
@@ -63,20 +65,27 @@ export default function SheetViewer({
       if (probe.kind !== "ready" || !probe.bytes)
         return setState({ kind: probe.kind === "ready" ? "failed" : probe.kind });
       try {
-        const data = await readSheets(probe.bytes);
-        if (!ended()) setState({ kind: "ready", data });
+        // A newer read (a burst of writes) aborts this one, so only the last is read.
+        const data = await readSheets(probe.bytes, abort.signal);
+        if (!ended()) setState({ kind: "ready", data, url });
       } catch (e) {
+        if (ended()) return;
         logger.warn("sheet-viewer", `An Excel file could not be opened: ${String(e)}`);
-        if (!ended()) setState({ kind: e instanceof SheetLimitError ? "tooLarge" : "failed" });
+        setState({ kind: e instanceof SheetLimitError ? "tooLarge" : "failed" });
       }
     })();
     return () => abort.abort();
   }, [url]);
 
   const data = state.kind === "ready" ? state.data : null;
+  // The data is the file now shown, not the one before a reload.
+  const current = state.kind === "ready" && state.url === url;
+  // The sheet the person has open, by name, so a reload keeps them on it.
+  const openSheet = useRef<string | null>(null);
   // The strips around the grid read the sheets and the open one from here.
   useEffect(() => {
     if (!data) return;
+    const kept = data.sheets.findIndex((s) => s.name === openSheet.current);
     publishSheetView(viewKey, {
       sheets: data.sheets.map((s) => ({
         name: s.name,
@@ -85,7 +94,7 @@ export default function SheetViewer({
         shownRows: s.shownRows,
         shownCols: s.shownCols,
       })),
-      active: 0,
+      active: Math.max(0, kept),
       selection: null,
       note: null,
     });
@@ -95,6 +104,9 @@ export default function SheetViewer({
   const view = useSheetView(viewKey);
   const active = Math.min(view?.active ?? 0, Math.max(0, (data?.sheets.length ?? 1) - 1));
   const sheet = data?.sheets[active];
+  useEffect(() => {
+    if (sheet) openSheet.current = sheet.name;
+  }, [sheet]);
   const layout = useMemo(() => (sheet ? layoutSheet(sheet) : null), [sheet]);
 
   // Each sheet keeps its own selected cell as the tabs change.
@@ -127,7 +139,8 @@ export default function SheetViewer({
   const [focus, setFocus] = useState<(GridPoint & { id: number }) | null>(null);
   const requestId = request?.id;
   useEffect(() => {
-    if (!request || !data) return;
+    // Against the file now shown: a write's reveal waits for the read that holds the write.
+    if (!request || !data || !current) return;
     const reveal = resolveSheetReveal(data.sheets, request.target);
     if (reveal) {
       patchSheetView(viewKey, { active: reveal.sheet, note: reveal.note });
@@ -140,7 +153,7 @@ export default function SheetViewer({
     takeReveal(viewKey, request.id);
     // A request is handled once, by its id.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [requestId, data, viewKey]);
+  }, [requestId, data, current, viewKey]);
 
   const openLink = useCallback((target: string) => {
     const safe = safeLink(target);

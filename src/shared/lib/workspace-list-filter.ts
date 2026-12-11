@@ -7,13 +7,14 @@
  */
 export interface WorkspaceListFilter {
   open?: boolean;
-  /** A workspace id or name: only its direct children. `""`: only the top level. */
+  /** A workspace id or name (any case): only its direct children. `""`: only the top level. */
   parent?: string;
   /** Matches anywhere in the name, ignoring case. */
   query?: string;
   /** The most rows a page holds. */
   limit?: number;
-  /** A page's `nextCursor`: the rows after it. */
+  /** A page's `nextCursor`: the rows after it. One no longer listed (its workspace was deleted)
+   *  is refused, so a caller paging never starts over from the first page. */
   cursor?: string;
 }
 
@@ -35,11 +36,19 @@ export function filterWorkspaceRows<T extends { id: string; name: string; open: 
   parentOf: (id: string) => string | undefined,
 ): WorkspaceListPage<T> {
   const query = filter.query?.trim().toLowerCase();
+  const named = filter.parent?.toLowerCase();
   const parent =
     filter.parent === undefined || filter.parent === ""
       ? filter.parent
-      : (rows.find((r) => r.id === filter.parent || r.name === filter.parent)?.id ?? filter.parent);
-  const start = filter.cursor ? rows.findIndex((r) => r.id === filter.cursor) + 1 : 0;
+      : (rows.find((r) => r.id === filter.parent || r.name.toLowerCase() === named)?.id ??
+        filter.parent);
+  const after = filter.cursor ? rows.findIndex((r) => r.id === filter.cursor) : -1;
+  if (filter.cursor && after < 0) {
+    throw new Error(
+      `cursor ${filter.cursor} is no longer listed (its workspace was deleted): list again without a cursor`,
+    );
+  }
+  const start = after + 1;
   const limit = filter.limit ?? Number.POSITIVE_INFINITY;
   const out: T[] = [];
   for (let i = start; i < rows.length; i += 1) {

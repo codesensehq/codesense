@@ -34,7 +34,7 @@ import { leafWorkspaceIds, type TilePlacementTarget } from "@/shared/tiling/mosa
 import { terminalTileRefusal } from "@/shared/tiling/terminal-tile-window";
 import { closeTab, openTab } from "@/shared/tiling/tile-tabs";
 import { TILE_TAG, USER_HIDDEN_TAG } from "@/shared/lib/terminal-layout-projection";
-import { minimizedTileKeys } from "@/shared/stores/layout-store-client";
+import { layoutsHydrating, minimizedTileKeys } from "@/shared/stores/layout-store-client";
 import { isMainWindow } from "@/shared/lib/current-window";
 import { logger } from "@/shared/lib/logger";
 import { getErrorMessage } from "@/shared/lib/error-message";
@@ -281,15 +281,17 @@ function settleRestoredTerminals(s: ViewerState, rows: readonly SessionListRow[]
 }
 
 /** Returns every orphaned tiled terminal to its tray, once each. A no-op before the layout, the
- *  saved trees and the owner map are read, and in a satellite window; a team's terminals wait
- *  while its agent key waits on the session list. A terminal or agent tab put back at launch is
+ *  saved trees (and, with tiles on, the group files) and the owner map are read, and in a
+ *  satellite window; a team's terminals wait while its agent key waits on the session list. A terminal or agent tab put back at launch is
  *  settled in its tile first (`settleRestoredTerminals`). */
 export function reconcileTiledTerminals(rows: readonly SessionListRow[] | null): void {
   if (!isMainWindow()) return;
   const s = getViewerState();
   // Before the saved trees load, every leaf would read as gone; before the owner map is read,
-  // every key a satellite holds would.
+  // every key a satellite holds would. So would a tile only the group files hold while a launch
+  // still reads them: the store shows `app-state.json`'s trees until then.
   if (!s.stateLoaded || !s.terminalLayout.hydrated || !s.terminalLayout.tiles) return;
+  if (layoutsHydrating()) return;
   if (!ownerMapRead()) return;
   settleRestoredTerminals(s, rows);
   const held = heldTileKeys(s, useTileCellTabs.getState().byTeam, [

@@ -1561,6 +1561,19 @@ describe("AgentsList", () => {
       expect(screen.getByRole("menuitem", { name: "Face" })).toBeInTheDocument();
     });
 
+    it("says the agents are loading, with no count, until the roster's first full read", async () => {
+      listResult = [];
+      renderCards();
+      act(() => publishProjectionOwners({ sessions: [], partial: true }));
+      expect(await screen.findByTestId("agents-loading")).toHaveTextContent("Loading agents…");
+      expect(screen.queryByText("No agents running")).toBeNull();
+      expect(screen.getByTestId("agents-count").textContent).toBe("");
+      act(() => publishProjectionOwners({ sessions: [], partial: false }));
+      expect(await screen.findByText("No agents running")).toBeInTheDocument();
+      expect(screen.queryByTestId("agents-loading")).toBeNull();
+      expect(screen.getByTestId("agents-count")).toHaveTextContent(/^0$/);
+    });
+
     it("shows nothing for a team with no agents running but the empty state", async () => {
       listResult = [];
       renderList();
@@ -6059,8 +6072,7 @@ describe("the Agents pane, round three", () => {
       row({ handle: "twin", sessionId: "sid-twin-2" }),
     ];
   }
-  const twinRow = (teamKey: string) =>
-    rowByKey(`status-agent:${agentRowKey(teamKey, "twin")}`);
+  const twinRow = (teamKey: string) => rowByKey(`status-agent:${agentRowKey(teamKey, "twin")}`);
   const count = () => screen.getByTestId("agents-count").textContent;
 
   it("a search match in one team keeps only that team's row of a twin handle, and the counts agree", async () => {
@@ -8860,10 +8872,11 @@ describe("the list names no team", () => {
     await screen.findByRole("button", { name: agentRow(/elsewhere/) });
     const menu = filterMenu();
     const arrange = within(menu).getByRole("radiogroup", { name: "Arrange" });
-    expect(within(arrange).getAllByRole("radio").map((r) => r.textContent)).toEqual([
-      "By status",
-      "By manager",
-    ]);
+    expect(
+      within(arrange)
+        .getAllByRole("radio")
+        .map((r) => r.textContent),
+    ).toEqual(["By status", "By manager"]);
     expect(
       within(arrange)
         .getAllByRole("radio")
