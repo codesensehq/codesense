@@ -220,6 +220,8 @@ describe("a named workspace's joined tabs", () => {
     join(id, DOC);
     closeNamedWorkspace(id);
     dropJoinedTabs(id);
+    // The close's write is queued behind the workspace's earlier ones: let it land.
+    await new Promise((r) => setTimeout(r));
     expect((await backend.list())[0]?.tabs).toEqual({ keys: [DOC], active: DOC });
   });
 
