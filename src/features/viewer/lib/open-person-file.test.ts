@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const grant = vi.fn();
-const open = vi.fn(() => true);
+const open = vi.fn((_team: string, _path: string) => true);
 let team = "acme:alpha";
 
 vi.mock("@/tauri/commands", () => ({ grantPersonOpen: (p: string) => grant(p) }));
