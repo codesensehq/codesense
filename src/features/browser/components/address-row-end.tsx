@@ -52,7 +52,7 @@ export function AddressRowEnd({ tile }: { tile: string }) {
         disabled={!org || !url}
         onClick={() => void star()}
       >
-        <Star size={13} className={bookmark ? "fill-current text-amber-500" : undefined} />
+        <Star size={13} className={bookmark ? "fill-current text-warning-ink" : undefined} />
       </button>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
