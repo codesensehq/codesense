@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: MIT
-import { useCallback, useEffect, useRef, useState } from "react";
-import { listenScoped } from "@/shared/windows/listen-scoped";
-
-import { logger } from "@/shared/lib/logger";
-import { safeUnlisten } from "@/shared/lib/tauri-listeners";
-import { AGENT_INBOX_CHANGED_EVENT, AGENT_STATE_CHANGED_EVENT } from "@/tauri/events";
+import { useCallback, useEffect, useState } from "react";
 
 import type { InboxSource } from "../api";
 import { lastInboxRead, rememberInboxRead } from "./inbox-read-cache";
+import { readInbox, reloadInbox, type InboxLoader } from "./inbox-reader";
 
 export interface InboxRead<T> {
   data: T | null;
@@ -21,7 +17,8 @@ const NO_EVENTS: readonly string[] = [];
 /**
  * Read `load` now and again on every inbox or agent-state change, and on each of `also` (a
  * stable list of further events). `key` names what is read; a result for an older key is
- * never shown under a newer one.
+ * never shown under a newer one. Every reader of the same `load` and `key` shares its reads
+ * (`inbox-reader.ts`), and a burst of changes reads it once.
  */
 export function useInboxRead<T>(
   key: string | null,
@@ -40,40 +37,32 @@ export function useInboxRead<T>(
   // The error is kept with its key, like the data: an older key's failure never shows under
   // a newer one.
   const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
-  const seq = useRef(0);
 
-  const reload = useCallback(async () => {
+  useEffect(() => {
     if (key === null) return;
-    const mine = ++seq.current;
-    try {
-      const { dto, source } = await load(key);
-      if (mine !== seq.current) return;
+    return readInbox(load as InboxLoader, key, also, (read) => {
+      if ("error" in read) {
+        setFailure({ key, message: read.error });
+        return;
+      }
+      const dto = read.dto as T;
       setState((s) => {
-        const next = { key, data: keep ? keep(s?.key === key ? s.data : null, dto) : dto, source };
+        const prev = s?.key === key ? s : null;
+        const data = keep ? keep(prev?.data ?? null, dto) : dto;
+        // Nothing changed: the same state, so nothing that shows it renders again.
+        if (prev && prev.data === data && prev.source === read.source) return prev;
+        const next = { key, data, source: read.source };
         rememberInboxRead(key, next);
         return next;
       });
       setFailure(null);
-    } catch (err) {
-      if (mine !== seq.current) return;
-      const message = err instanceof Error ? err.message : String(err);
-      logger.info("inbox", `Inbox read failed: ${message}`);
-      setFailure({ key, message });
-    }
-  }, [key, load, keep]);
+    });
+  }, [key, load, also, keep]);
 
-  useEffect(() => {
-    if (key === null) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the read lands asynchronously
-    void reload();
-    const subs = [AGENT_INBOX_CHANGED_EVENT, AGENT_STATE_CHANGED_EVENT, ...also].map((event) =>
-      // No event bus (a plain browser, a test): the read still happens once.
-      listenScoped(event, "every-window", () => void reload()).catch(() => () => {}),
-    );
-    return () => {
-      for (const sub of subs) void sub.then(safeUnlisten).catch(() => {});
-    };
-  }, [key, reload, also]);
+  const reload = useCallback(
+    () => (key === null ? Promise.resolve() : reloadInbox(load as InboxLoader, key)),
+    [key, load],
+  );
 
   // A key this hook never read here, but one it did elsewhere: its kept read shows meanwhile.
   const kept = key !== null && state?.key !== key ? lastInboxRead(key) : undefined;

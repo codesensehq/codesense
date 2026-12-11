@@ -951,10 +951,31 @@ describe("AgentResultContent — SW-OR-13 live tail + validator-aware completion
         liveTail={"working"}
         loading={false}
         sessionId="sess-9"
-        heartbeat="last output 3s ago"
+        lastOutputAt={Date.now() - 10_000}
       />,
     );
-    expect(screen.getByTestId("agent-result-heartbeat")).toHaveTextContent("last output 3s ago");
+    expect(screen.getByTestId("agent-result-heartbeat")).toHaveTextContent("last output 10s ago");
+  });
+
+  it("ticks the heartbeat in its own label, with the run's output given nothing new", () => {
+    vi.useFakeTimers();
+    try {
+      render(
+        <AgentResultContent
+          runId="run-1"
+          outcome={null}
+          body={null}
+          liveTail={"working"}
+          loading={false}
+          sessionId="sess-9"
+          lastOutputAt={Date.now() - 3_000}
+        />,
+      );
+      act(() => vi.advanceTimersByTime(2_000));
+      expect(screen.getByTestId("agent-result-heartbeat")).toHaveTextContent("last output 5s ago");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

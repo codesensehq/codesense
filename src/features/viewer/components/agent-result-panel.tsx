@@ -260,6 +260,20 @@ function ResolvedWorkProduct({ value }: { value: RunWorkProduct }) {
  *  history) and a "Jump to end" affordance re-pins. ONE element renders both the live tail and the
  *  persisted artifact — swapping the text keeps the same node (and its scroll), so the live→final
  *  swap has no remount / no flicker (AC-1). */
+/**
+ * The shared "last output Ns ago" label, identical in cadence to the fleet-row heartbeat (both
+ * call `formatLastOutput`), so the view and the row never contradict. It owns its one-second
+ * clock, so the tick re-renders this label and not the run's output around it.
+ */
+function LastOutput({ at }: { at: number }) {
+  const now = useNowClock(1000);
+  return (
+    <span className="text-[11px] text-muted-foreground" data-testid="agent-result-heartbeat">
+      {formatLastOutput(at, now)}
+    </span>
+  );
+}
+
 function TailPre({ text }: { text: string }) {
   const ref = useRef<HTMLPreElement>(null);
   const [pinned, setPinned] = useState(true);
@@ -521,7 +535,7 @@ export function AgentResultContent({
   sessionId,
   liveSummary,
   liveStatus,
-  heartbeat,
+  lastOutputAt = null,
   rawAvailable = false,
   rawPresenceError = false,
   retryRawPresence = () => undefined,
@@ -537,7 +551,8 @@ export function AgentResultContent({
   liveSummary?: string;
   /** The in-flight run's live status, read the way the agents list reads it. */
   liveStatus?: AgentStatus;
-  heartbeat?: string | null;
+  /** While the run streams, when its last output came: shown as a ticking "last output Ns ago". */
+  lastOutputAt?: number | null;
   rawAvailable?: boolean;
   rawPresenceError?: boolean;
   retryRawPresence?: () => void;
@@ -577,14 +592,7 @@ export function AgentResultContent({
           ) : (
             <span className="text-xs text-muted-foreground">No status</span>
           )}
-          {heartbeat && (
-            <span
-              className="text-[11px] text-muted-foreground"
-              data-testid="agent-result-heartbeat"
-            >
-              {heartbeat}
-            </span>
-          )}
+          {lastOutputAt !== null && <LastOutput at={lastOutputAt} />}
         </div>
         {summary && <p className="text-sm text-foreground break-words">{summary}</p>}
       </div>
@@ -823,10 +831,6 @@ export function AgentRunOutputBody({
   // once the first chunk has arrived — before that the body's "Waiting for output…" carries the
   // state, so the heartbeat doesn't duplicate it.
   const streaming = !terminal && sessionId !== null;
-  const now = useNowClock(1000, streaming);
-  // The shared "last output Ns ago" label — identical cadence to the fleet-row heartbeat (both call
-  // `formatLastOutput`), so the view and the row never contradict.
-  const heartbeat = streaming && lastChunkAt !== null ? formatLastOutput(lastChunkAt, now) : null;
 
   // Open a Findings-row file in the viewer, where the workspace-tile diff overlay surfaces the
   // worktree diff — no second diff surface.
@@ -847,7 +851,7 @@ export function AgentRunOutputBody({
       sessionId={sessionId}
       liveSummary={liveSummary}
       liveStatus={liveStatus}
-      heartbeat={heartbeat}
+      lastOutputAt={streaming ? lastChunkAt : null}
       rawAvailable={rawPresence.available}
       rawPresenceError={rawPresence.error}
       retryRawPresence={rawPresence.retry}
