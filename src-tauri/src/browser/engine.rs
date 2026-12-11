@@ -49,7 +49,8 @@ const FRAMEWORK: &str = "Chromium Embedded Framework.framework";
 /// A new page's size until its tab places it: a laptop window's page, so a page an agent drives
 /// before its tab shows lays out as a person would see it.
 const INITIAL_SIZE: (i32, i32) = (1280, 800);
-/// How often the engine's work runs on the main thread.
+/// How often the engine's work runs while the last pages close, at quit (the running engine's
+/// work is scheduled: `schedule_work`).
 const PUMP_EVERY: Duration = Duration::from_millis(10);
 
 /// The shared `NSApplication` is ours: set once, before the event loop.
@@ -69,8 +70,10 @@ static START_PENDING: AtomicBool = AtomicBool::new(false);
 static START_WAITERS: Mutex<Vec<oneshot::Sender<Result<(), String>>>> = Mutex::new(Vec::new());
 /// The subtype of the application-defined event that runs the start (`sendEvent:`).
 const START_EVENT: i16 = 0x5EF;
-/// How often the start event is posted again until the start has run.
+/// How often the start event is posted again until the start has run, and how many times at most
+/// for one ask (10 s): a later tab asks again.
 const START_RETRY: Duration = Duration::from_millis(250);
+const START_TRIES: u32 = 40;
 /// How long a tab waits for the start before saying so (the start itself keeps trying).
 const START_WAIT: Duration = Duration::from_secs(15);
 
@@ -264,9 +267,10 @@ pub async fn started(app: &AppHandle) -> Result<(), String> {
     let _ = APP.set(app.clone());
     if !START_PENDING.swap(true, Ordering::SeqCst) {
         let _ = std::thread::Builder::new().name("browser-engine-start".into()).spawn(|| {
-            while START_PENDING.load(Ordering::SeqCst) {
-                post_start_event();
-                std::thread::sleep(START_RETRY);
+            let started = || !START_PENDING.load(Ordering::SeqCst);
+            if !super::post_until(started, post_start_event, START_TRIES, START_RETRY) {
+                // Not started in time: the ask ends, so the next tab's starts a new one.
+                START_PENDING.store(false, Ordering::SeqCst);
             }
         });
     }
@@ -277,7 +281,8 @@ pub async fn started(app: &AppHandle) -> Result<(), String> {
     }
 }
 
-/// Posts the start event to the app (safe from any thread).
+/// Posts the start event to the app, behind the events already queued (the person's keys stay in
+/// order). Safe from any thread.
 fn post_start_event() {
     let event = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
         NSEventType::ApplicationDefined,
@@ -292,18 +297,33 @@ fn post_start_event() {
     );
     if let Some(event) = event {
         let app: Retained<AnyObject> = unsafe { msg_send![NSApplication::class(), sharedApplication] };
-        let _: () = unsafe { msg_send![&*app, postEvent: &*event, atStart: true] };
+        let _: () = unsafe { msg_send![&*app, postEvent: &*event, atStart: false] };
     }
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    static kCFRunLoopCommonModes: *const c_void;
+    fn CFRunLoopGetMain() -> *mut c_void;
+    fn CFRunLoopCopyCurrentMode(run_loop: *mut c_void) -> *const c_void;
+    fn CFRelease(object: *const c_void);
+    fn CFAbsoluteTimeGetCurrent() -> f64;
+    fn CFRunLoopTimerCreate(
+        allocator: *const c_void,
+        fire_date: f64,
+        interval: f64,
+        flags: u64,
+        order: isize,
+        callout: extern "C" fn(*mut c_void, *mut c_void),
+        context: *mut c_void,
+    ) -> *mut c_void;
+    fn CFRunLoopAddTimer(run_loop: *mut c_void, timer: *mut c_void, mode: *const c_void);
+    fn CFRunLoopTimerSetNextFireDate(timer: *mut c_void, fire_date: f64);
+    fn CFRunLoopWakeUp(run_loop: *mut c_void);
 }
 
 /// Whether a run loop is running on the main thread (this is inside its callout).
 fn in_run_loop() -> bool {
-    #[link(name = "CoreFoundation", kind = "framework")]
-    extern "C" {
-        fn CFRunLoopGetMain() -> *mut c_void;
-        fn CFRunLoopCopyCurrentMode(run_loop: *mut c_void) -> *const c_void;
-        fn CFRelease(object: *const c_void);
-    }
     unsafe {
         let mode = CFRunLoopCopyCurrentMode(CFRunLoopGetMain());
         if mode.is_null() {
@@ -377,13 +397,16 @@ fn start(app: &AppHandle) -> Result<(), String> {
         return Err(format!("The browser engine won't start with {arg}: cookies need the Keychain."));
     }
     let args = cef::args::Args::new();
-    if initialize(Some(args.as_main_args()), Some(&settings), None, std::ptr::null_mut()) != 1 {
+    // The engine asks for its work as it starts: the pump is ready first.
+    make_pump();
+    let mut engine_app = EngineApp::new();
+    if initialize(Some(args.as_main_args()), Some(&settings), Some(&mut engine_app), std::ptr::null_mut()) != 1 {
         return Err("The browser engine didn't start.".into());
     }
     let _ = APP.set(app.clone());
     STARTED.store(true, Ordering::SeqCst);
     watch_keychain(app);
-    start_pump(app.clone());
+    schedule_work(0);
     watch_person_input();
     log::info!(target: "browser", "the browser engine started");
     Ok(())
@@ -430,18 +453,77 @@ pub fn clear_cookies() {
     }
 }
 
-/// The engine's work runs on the main thread, from our event loop, until the app quits.
-fn start_pump(app: AppHandle) {
-    let _ = std::thread::Builder::new().name("browser-engine-pump".into()).spawn(move || {
-        while !STOPPING.load(Ordering::SeqCst) {
-            let _ = app.run_on_main_thread(|| {
-                if !STOPPING.load(Ordering::SeqCst) {
-                    do_message_loop_work();
-                }
-            });
-            std::thread::sleep(PUMP_EVERY);
+// ---- The engine's work ------------------------------------------------------------------------
+//
+// The engine says when it next has work (`OnScheduleMessagePumpWork`), and one timer on the main
+// run loop runs it then: no fixed poll, and nothing posted to the event loop between the person's
+// events. While a Browser tab exists a slow heartbeat (`heartbeat`) keeps it moving, as CEF's own
+// sample does; with none, the engine runs only when it asks.
+
+/// The pump's timer on the main run loop (a `CFRunLoopTimerRef`), once the engine starts.
+static PUMP_TIMER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Inside the engine's work: a schedule asked for meanwhile runs after it, never inside it.
+static IN_WORK: AtomicBool = AtomicBool::new(false);
+
+wrap_browser_process_handler! {
+    struct PumpScheduler;
+    impl BrowserProcessHandler {
+        /// The engine has work in `delay_ms` (0 or less: now). Any thread.
+        fn on_schedule_message_pump_work(&self, delay_ms: i64) {
+            schedule_work(delay_ms);
         }
-    });
+    }
+}
+
+wrap_app! {
+    struct EngineApp;
+    impl App {
+        fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
+            Some(PumpScheduler::new())
+        }
+    }
+}
+
+/// Makes the pump's timer on the main run loop, in every mode (it runs during a menu's or a
+/// drag's tracking too). It fires only when scheduled. Main thread, once.
+fn make_pump() {
+    if PUMP_TIMER.load(Ordering::SeqCst) != 0 {
+        return;
+    }
+    unsafe {
+        // Far in the future, repeating at a huge interval: never fires until scheduled, and stays
+        // valid to schedule again after it fires.
+        let timer = CFRunLoopTimerCreate(std::ptr::null(), f64::MAX / 4.0, 1.0e10, 0, 0, pump_fired, std::ptr::null_mut());
+        CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
+        PUMP_TIMER.store(timer as usize, Ordering::SeqCst);
+    }
+}
+
+/// Runs the engine's work in `delay_ms`, replacing any run scheduled before. Any thread.
+fn schedule_work(delay_ms: i64) {
+    let timer = PUMP_TIMER.load(Ordering::SeqCst) as *mut c_void;
+    if timer.is_null() || STOPPING.load(Ordering::SeqCst) {
+        return;
+    }
+    let delay = super::work_delay(delay_ms);
+    unsafe {
+        CFRunLoopTimerSetNextFireDate(timer, CFAbsoluteTimeGetCurrent() + delay.as_secs_f64());
+        CFRunLoopWakeUp(CFRunLoopGetMain());
+    }
+}
+
+/// The pump's timer fired (main thread): the engine's work, then the heartbeat while a Browser
+/// tab exists.
+extern "C" fn pump_fired(_timer: *mut c_void, _info: *mut c_void) {
+    if STOPPING.load(Ordering::SeqCst) || IN_WORK.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    do_message_loop_work();
+    IN_WORK.store(false, Ordering::SeqCst);
+    let has_tabs = TABS.with(|tabs| !tabs.borrow().is_empty());
+    if let Some(beat) = super::heartbeat(has_tabs) {
+        schedule_work(beat.as_millis() as i64);
+    }
 }
 
 // ---- The person's own input -------------------------------------------------------------------
@@ -450,6 +532,10 @@ fn start_pump(app: AppHandle) {
 /// protocol sends never pass through here, so this is only ever the person.
 fn watch_person_input() {
     let block = block2::RcBlock::new(|event: NonNull<NSEvent>| -> *mut NSEvent {
+        // No Browser tab shown: the event is none of ours, at once (every key the person types).
+        if !TABS.with(|tabs| tabs.borrow().values().any(|tab| tab.shown)) {
+            return event.as_ptr();
+        }
         let e = unsafe { event.as_ref() };
         if let Some(key) = tab_of_event(e) {
             person_input(&key);
@@ -471,6 +557,13 @@ fn watch_person_input() {
 fn tab_of_event(e: &NSEvent) -> Option<String> {
     let window = e.window(MainThreadMarker::new()?)?;
     let is_key = e.r#type() == NSEventType::KeyDown;
+    // A key in a window with no shown Browser tab is never one: no walk of its responder.
+    let in_window = |tab: &Tab| {
+        tab.shown && tab.cef_view.window().as_deref().map(|w| w as *const _) == Some(&*window as *const _)
+    };
+    if !TABS.with(|tabs| tabs.borrow().values().any(in_window)) {
+        return None;
+    }
     let first_responder = if is_key { window.firstResponder() } else { None };
     TABS.with(|tabs| {
         tabs.borrow().iter().find_map(|(key, tab)| {
