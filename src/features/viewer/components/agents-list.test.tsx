@@ -9461,6 +9461,32 @@ describe("with tiles on, the list names no team", () => {
     expect(screen.queryByRole("button", { name: "Launch agent" })).toBeNull();
   });
 
+  it("the nav's search filters by the work, and Esc clears it then closes it", async () => {
+    tilesOn = false;
+    twoTeams();
+    openedTeamsMock = ["team-1", "acme:ops"];
+    publishProjectionOwners({
+      sessions: listResult.map((r) => (r.handle === "lead" ? { ...r, workGroup: "Auth flow" } : r)),
+      error: null,
+    });
+    fixtureTeamKey = "team-1";
+    render(<LiveAgents teamKey="team-1" density="nav" />);
+    await screen.findByRole("button", { name: agentRow(/worker/) });
+    fireEvent.click(screen.getByTestId("nav-work-search-toggle"));
+    const field = screen.getByTestId("nav-work-search");
+    fireEvent.change(field, { target: { value: "auth" } });
+    // The lead's group stays (its work matches), with its helper; the match is bold.
+    expect(document.querySelector("[data-agent-handle='lead'] .ag-work b")).toHaveTextContent(
+      "Auth",
+    );
+    expect(document.querySelectorAll("[data-agent-handle]").length).toBe(2);
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(field).toHaveValue("");
+    expect(document.querySelectorAll("[data-agent-handle]").length).toBe(3);
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(screen.queryByTestId("nav-work-search")).toBeNull();
+  });
+
   it("a saved By team arrange shows as By status and stays saved; tiles off brings By team back", async () => {
     twoTeams();
     tilesOn = true;
