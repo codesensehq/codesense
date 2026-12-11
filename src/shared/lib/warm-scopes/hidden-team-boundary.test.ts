@@ -564,6 +564,11 @@ const PORTAL_SITES: Record<string, { count: number; reason: string }> = {
     reason:
       "portals the team's right pane into that team's own right-pane host in the workbench, which is hidden with the team; the pane keeps its state, so it cannot unmount.",
   },
+  "src/features/workspaces-nav/components/left-nav-views.tsx": {
+    count: 1,
+    reason:
+      "portals the team's file list into a node the team's own nav made, which moves between that nav's Context pane and Files section; both sit inside the team's hidden wrapper.",
+  },
 };
 
 function sourceFiles(dir: string): string[] {
