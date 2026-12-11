@@ -14,7 +14,12 @@ import { createContext, createElement, useCallback, useEffect, useMemo, useState
 import { useShallow } from "zustand/react/shallow";
 import { Loader2 } from "lucide-react";
 
-import { pageTabName } from "@/features/browser/lib/browser-address";
+import {
+  KEYCHAIN_HINT,
+  KEYCHAIN_WAIT,
+  pageTabName,
+  waitsForKeychain,
+} from "@/features/browser/lib/browser-address";
 import { useBrowserPages } from "@/features/browser/lib/browser-pages";
 import type { DocBadge } from "@/features/dashboard/components/html-viewer";
 import { useDashboardTabTitles } from "@/features/dashboard/lib/use-dashboard-titles";
@@ -187,8 +192,19 @@ export function useCellTabs(
           ? {
               ...base,
               name: pageTabName(page),
-              fullName: page.url ? `${pageTabName(page)} · ${page.url}` : undefined,
-              ...(page.loading ? { icon: createElement(Loader2, { size: 12, className: "animate-spin opacity-70" }) } : {}),
+              fullName: waitsForKeychain(page)
+                ? `${KEYCHAIN_WAIT} ${KEYCHAIN_HINT}`
+                : page.url
+                  ? `${pageTabName(page)} · ${page.url}`
+                  : undefined,
+              ...(page.loading
+                ? {
+                    icon: createElement(Loader2, {
+                      size: 12,
+                      className: "animate-spin opacity-70",
+                    }),
+                  }
+                : {}),
             }
           : base;
       // A shell tab never shows its session id: its terminal's name, else "Terminal". A bare id

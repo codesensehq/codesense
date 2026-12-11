@@ -262,16 +262,52 @@ fn start(app: &AppHandle) -> Result<(), String> {
         browser_subprocess_path: CefString::from(helper_exe(&contents).to_string_lossy().as_ref()),
         ..Default::default()
     };
+    // A mock keychain stores the profile's cookies under a fixed key: never.
+    if let Some(arg) = std::env::args().find(|a| is_mock_keychain_switch(a)) {
+        return Err(format!("The browser engine won't start with {arg}: cookies need the Keychain."));
+    }
     let args = cef::args::Args::new();
     if initialize(Some(args.as_main_args()), Some(&settings), None, std::ptr::null_mut()) != 1 {
         return Err("The browser engine didn't start.".into());
     }
     let _ = APP.set(app.clone());
     STARTED.store(true, Ordering::SeqCst);
+    watch_keychain(app);
     start_pump(app.clone());
     watch_person_input();
     log::info!(target: "browser", "the browser engine started");
     Ok(())
+}
+
+/// Whether a command-line argument is a mock-keychain switch (`--use-mock-keychain` and the like),
+/// which would store the profile's cookies under a fixed key instead of the person's Keychain.
+pub(crate) fn is_mock_keychain_switch(arg: &str) -> bool {
+    let arg = arg.to_ascii_lowercase();
+    arg.starts_with("--") && arg.contains("mock") && arg.contains("keychain")
+}
+
+wrap_completion_callback! {
+    struct KeychainAnswered;
+    impl CompletionCallback {
+        fn on_complete(&self) {
+            with_app(|app| super::set_keychain_wait(app, false));
+            log::info!(target: "browser", "the profile's cookie store is open");
+        }
+    }
+}
+
+/// The profile's cookies are encrypted with a key macOS keeps in the Keychain: until the person
+/// answers its prompt (which may be behind other windows), the cookie store doesn't open and no
+/// web page loads. A flush of the store completes only once the store has opened, so the wait is
+/// marked from the engine's start until then: the engine's own signal, not a timer.
+fn watch_keychain(app: &AppHandle) {
+    let Some(manager) = cookie_manager_get_global_manager(None) else { return };
+    super::set_keychain_wait(app, true);
+    let mut answered = KeychainAnswered::new();
+    if manager.flush_store(Some(&mut answered)) == 0 {
+        // No store to wait on (never for a kept profile): nothing waits.
+        super::set_keychain_wait(app, false);
+    }
 }
 
 /// Deletes every cookie in the profile, when the engine runs (main thread).
@@ -802,6 +838,16 @@ pub fn shutdown() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mock_keychain_switches_are_spotted() {
+        for switch in ["--use-mock-keychain", "--USE-MOCK-KEYCHAIN=1", "--mock-keychain"] {
+            assert!(is_mock_keychain_switch(switch), "{switch}");
+        }
+        for other in ["--use-keychain", "mock-keychain", "--disable-gpu"] {
+            assert!(!is_mock_keychain_switch(other), "{other}");
+        }
+    }
 
     #[test]
     fn the_helper_is_in_the_bundles_frameworks() {

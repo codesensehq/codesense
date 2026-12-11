@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { describe, expect, it } from "vitest";
 
-import { addressToUrl, pageTabName, SEARCH_URL, splitUrl } from "./browser-address";
+import { addressToUrl, KEYCHAIN_WAIT, pageTabName, SEARCH_URL, splitUrl } from "./browser-address";
 
 describe("addressToUrl", () => {
   it("loads an address, adding https to a bare host", () => {
@@ -33,7 +33,11 @@ describe("the address as shown", () => {
       rest: "/a?b#c",
       secure: true,
     });
-    expect(splitUrl("http://example.com/")).toEqual({ host: "example.com", rest: "", secure: false });
+    expect(splitUrl("http://example.com/")).toEqual({
+      host: "example.com",
+      rest: "",
+      secure: false,
+    });
     expect(splitUrl("about:blank").secure).toBeNull();
   });
 
@@ -44,5 +48,17 @@ describe("the address as shown", () => {
       "example.com",
     );
     expect(pageTabName({ url: "about:blank", title: "" })).toBe("New tab");
+  });
+
+  it("says a loading page waits on the Keychain while it does, and only while loading", () => {
+    const held = {
+      url: "https://example.com/",
+      title: "",
+      loading: true,
+      waitingForKeychain: true,
+    };
+    expect(pageTabName(held)).toBe(KEYCHAIN_WAIT);
+    expect(pageTabName({ ...held, loading: false })).toBe("example.com");
+    expect(pageTabName({ ...held, waitingForKeychain: false })).toBe("example.com");
   });
 });

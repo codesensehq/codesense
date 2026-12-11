@@ -99,6 +99,9 @@ pub struct BrowserState {
     pub loading: bool,
     pub can_back: bool,
     pub can_forward: bool,
+    /// The profile's cookies wait on macOS Keychain access: no web page loads until the person
+    /// answers (a prompt that may be behind other windows).
+    pub waiting_for_keychain: bool,
 }
 
 /// The engine's state for the UI: whether a Browser tab can open here.
@@ -325,10 +328,27 @@ fn update_state(app: &AppHandle, key: &str, change: impl FnOnce(&mut BrowserStat
         let mut tabs = shared().tabs.lock().unwrap();
         let Some(tab) = tabs.get_mut(key) else { return };
         change(&mut tab.state);
+        tab.state.waiting_for_keychain = KEYCHAIN_WAIT.load(Ordering::SeqCst);
         tab.changed.notify_waiters();
         tab.state.clone()
     };
     let _ = app.emit(STATE_EVENT, state);
+}
+
+/// The profile's cookie store waits on Keychain access (set while the engine starts, cleared when
+/// its first load answers): every tab's state says so meanwhile.
+static KEYCHAIN_WAIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Records whether the cookie store waits on Keychain access, and tells every tab.
+#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+fn set_keychain_wait(app: &AppHandle, waiting: bool) {
+    if KEYCHAIN_WAIT.swap(waiting, Ordering::SeqCst) == waiting {
+        return;
+    }
+    let keys: Vec<String> = shared().tabs.lock().unwrap().keys().cloned().collect();
+    for key in keys {
+        update_state(app, &key, |_| {});
+    }
 }
 
 /// Waits, woken by the tab's changes rather than polling, until `done` holds for tab `key`, or
