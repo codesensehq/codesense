@@ -1084,7 +1084,9 @@ describe("Workbench: the bottom slot", () => {
       seed({ layoutMode: null });
       slotOn();
       await mount();
-      await waitFor(() => expect(q("[data-testid=workspace-bar-chrome]")).not.toBeNull());
+      // With tiles on there is no strip at all (D79): the classic tray goes, and nothing replaces it.
+      await waitFor(() => expect(q("[data-workspace-bar]")).toBeNull());
+      expect(q("[data-testid=workspace-bar-chrome]")).toBeNull();
       expect(document.querySelector("[data-slot-label]")).toBeNull();
       expect(document.querySelector("[data-area-switcher]")).toBeNull();
     } finally {

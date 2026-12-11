@@ -17,6 +17,7 @@ import {
   SquareStack,
   X,
 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import {
   memo,
   useCallback,
@@ -658,17 +659,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
     <SectionHead
       label={searching || drill ? "Workspaces" : "Open"}
       count={searching || drill ? model.flat.length : model.open.length}
-    >
-      <button
-        type="button"
-        aria-label={newLabel}
-        title={newLabel}
-        className="ml-auto rounded p-0.5 text-muted-foreground hover:bg-accent/40 hover:text-foreground"
-        onClick={newWorkspace}
-      >
-        <Plus size={12} aria-hidden />
-      </button>
-    </SectionHead>
+    />
   );
 
   return (
@@ -719,6 +710,17 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
             className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
           />
         </label>
+        <Button
+          size="xs"
+          variant="outline"
+          title={newLabel}
+          aria-label={newLabel}
+          data-testid="nav-new-workspace"
+          onClick={newWorkspace}
+        >
+          <Plus />
+          New workspace
+        </Button>
       </div>
       {drill && <DrillTrail trail={trail} onDrill={setDrill} />}
       {/* The head and its + sit outside the tree: a tree holds only its rows. */}

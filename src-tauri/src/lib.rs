@@ -13,6 +13,7 @@ pub mod agents;
 mod apps;
 mod attribution;
 mod avatars;
+mod browser;
 mod commands;
 mod queue_roles;
 pub mod records;
@@ -458,6 +459,8 @@ pub fn run() {
     // any downstream panic — including in plugin init or Tauri's builder —
     // is captured to stderr + the rotated log file.
     install_panic_hook();
+    // Before anything creates `NSApp`: the Browser tab's engine needs its own application class.
+    browser::prepare();
     disable_automatic_window_tabbing();
 
     let log_level = std::env::var("CODESENSE_LOG")
@@ -723,6 +726,7 @@ pub fn run() {
         // The windows' return-check rounds and the quit flush's wait.
         .manage(<windows::lifecycle::Lifecycle as Default>::default())
         .setup(move |app| {
+            app.manage(browser::BrowserRegistry::new(app.handle().clone()));
             // First, so the secret store probe has the whole of setup to finish: it runs on a
             // background thread, because `.setup()` never blocks on the session bus.
             commands::credential_store::start_secret_store_probe();
@@ -1935,6 +1939,13 @@ pub fn run() {
             commands::app_tile::presence_present_get,
             commands::app_tile::presence_control_set,
             commands::app_tile::presence_take_back_all,
+            browser::browser_engine_status,
+            browser::browser_open,
+            browser::browser_place,
+            browser::browser_navigate,
+            browser::browser_go,
+            browser::browser_snapshot,
+            browser::browser_close,
             commands::app_tile::app_read,
             commands::app_tile::app_view,
             commands::app_tile::app_call,
@@ -2163,6 +2174,8 @@ pub fn run() {
             }
             tauri::RunEvent::Exit => {
                 graceful_exit_cleanup();
+                // On the main thread, after the windows: the Browser tabs' pages close first.
+                browser::shutdown();
             }
             // SW-AU-34 (AC-2): dock-icon click after close-to-background. `Reopen`
             // fires on macOS dock activation; showing + focusing the window also

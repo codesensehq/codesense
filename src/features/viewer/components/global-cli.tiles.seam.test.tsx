@@ -10,7 +10,7 @@
  * one host; with the sub-flag or tiles off the section draws no slot box.
  * The real `GlobalCli`, store, tile host and its mount; the terminal bodies are markers.
  */
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -368,22 +368,27 @@ describe("the slot label in the workspace bar, in each flag state", () => {
     });
   });
 
-  it("the sub-flag on: no label and no Agents control in the bar", async () => {
+  // With tiles on there is no strip at all (D79): "New workspace" is in the left nav's Workspaces
+  // list, and ⌘1…9's numbering stays mounted with nothing drawn.
+  const noStrip = () => {
+    expect(screen.queryByTestId("workspace-bar-chrome")).toBeNull();
+    expect(screen.queryByTestId("strip-new-workspace")).toBeNull();
+    expect(label()).toBeNull();
+  };
+
+  it("the sub-flag on: no strip, no label and no Agents control", async () => {
     act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
     await mountTray();
-    const strip = screen.getByTestId("workspace-bar-chrome");
-    expect(label()).toBeNull();
-    expect(strip).toBeTruthy();
+    noStrip();
     expect(screen.queryByRole("button", { name: /^Agents/ })).toBeNull();
   });
 
-  it("the sub-flag off: the bar, with no label", async () => {
+  it("the sub-flag off: no strip, with no label", async () => {
     await mountTray();
-    expect(screen.getByTestId("workspace-bar-chrome")).toBeInTheDocument();
-    expect(label()).toBeNull();
+    noStrip();
   });
 
-  it("main's slot on: the bar is main's own (no top bar), with the nav drawn or collapsed, with no bottom label", async () => {
+  it("main's slot on: no strip at main's foot or in the title bar's cell, with the nav drawn or collapsed", async () => {
     const cell = document.createElement("div");
     document.body.append(cell);
     act(() => {
@@ -393,18 +398,11 @@ describe("the slot label in the workspace bar, in each flag state", () => {
     });
     try {
       await mountTray();
-      // No top bar: the strip is drawn where the tray is, main's foot, in its own row style.
-      let strip = screen.getByTestId("workspace-bar-chrome");
-      expect(cell.contains(strip)).toBe(false);
-      expect(strip.dataset.topRow).toBeUndefined();
-      // No workspace pills: the left nav's Workspaces list is the one list.
-      expect(within(strip).queryByRole("tablist")).toBeNull();
-      expect(label()).toBeNull();
-      // With the nav collapsed there is still no top bar: the strip stays where the tray is.
+      noStrip();
+      expect(cell.childElementCount).toBe(0);
       act(() => useViewerStore.setState({ navCollapsed: { [TEAM]: true } }));
-      strip = screen.getByTestId("workspace-bar-chrome");
-      expect(cell.contains(strip)).toBe(false);
-      expect(strip.dataset.topRow).toBeUndefined();
+      noStrip();
+      expect(cell.childElementCount).toBe(0);
     } finally {
       act(() => {
         useUiStore.setState({ topRowWorkspaceSlot: null });
@@ -414,13 +412,12 @@ describe("the slot label in the workspace bar, in each flag state", () => {
     }
   });
 
-  it("a satellite window: its bar, with no label even with the sub-flag on", async () => {
+  it("a satellite window: no strip, with no label even with the sub-flag on", async () => {
     windowKind.main = false;
     try {
       act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
       await mountTray();
-      expect(screen.getByTestId("workspace-bar-chrome")).toBeInTheDocument();
-      expect(label()).toBeNull();
+      noStrip();
     } finally {
       windowKind.main = null;
     }

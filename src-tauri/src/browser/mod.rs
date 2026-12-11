@@ -1,0 +1,480 @@
+// SPDX-License-Identifier: MIT
+//! The Browser tab: a real web page in a tile, drawn by the browser engine (CEF) as a native view
+//! on the tile's rect (D65, D66).
+//!
+//! - A tab `browser:<id>` opens one browser (`browser_open`). The page body sends its rect once per
+//!   animation frame (`browser_place`), and the engine's view and the overlay above it follow it.
+//!   A hidden, covered or dragged tab is hidden (`visible: false`): the page shows a snapshot then
+//!   (`browser_snapshot`).
+//! - The address row drives it (`browser_navigate`, `browser_go`) and reads it back from the
+//!   `browser:state` event, so a navigation by an agent shows there too.
+//! - Agents reach it through [`BrowserRegistry`]: the in-process DevTools protocol ([`cdp`]), what
+//!   the page is ([`page`]), whether it is on screen ([`shown`]), the overlay to draw in
+//!   ([`overlay`]) and the person's own input ([`on_person_input`]). There is no debugging port.
+//!
+//! The engine is compiled only with the `browser-engine` feature on macOS. Without it, or when the
+//! engine isn't in the app bundle, every command answers that the engine isn't in this build.
+//!
+//! [`cdp`]: BrowserRegistry::cdp
+//! [`page`]: BrowserRegistry::page
+//! [`shown`]: BrowserRegistry::shown
+//! [`overlay`]: BrowserRegistry::overlay
+//! [`on_person_input`]: BrowserRegistry::on_person_input
+
+#[cfg(all(target_os = "macos", feature = "browser-engine"))]
+mod engine;
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use serde::Serialize;
+use serde_json::Value;
+use tauri::{AppHandle, Emitter, Runtime, WebviewWindow};
+use tokio::sync::oneshot;
+
+/// What the UI says when the engine can't run here.
+pub const ENGINE_MISSING: &str = "The browser engine isn't in this build.";
+/// The event the address row reads.
+pub const STATE_EVENT: &str = "browser:state";
+/// How long a DevTools call may take.
+const CDP_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a closed browser waits before it is destroyed: a tab dragged to another window closes
+/// here and opens there, and keeps its page when the open comes within this.
+const RELEASE_GRACE: Duration = Duration::from_millis(1500);
+
+/// The page a Browser tab shows.
+// The agents' drive target reads it; nothing in this crate does yet.
+#[allow(dead_code)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageInfo {
+    pub url: String,
+    pub title: String,
+    pub loading: bool,
+}
+
+/// What a DevTools call can fail with.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BrowserError {
+    /// No Browser tab has this key.
+    NoSuchTile,
+    /// The tab's browser isn't created yet.
+    NotLoaded,
+    /// The page refused the method: the protocol's own error.
+    Cdp(String),
+    /// No answer within five seconds.
+    Timeout,
+}
+
+impl std::fmt::Display for BrowserError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoSuchTile => f.write_str("no Browser tab has this key"),
+            Self::NotLoaded => f.write_str("the Browser tab's page isn't loaded yet"),
+            Self::Cdp(why) => write!(f, "the page refused: {why}"),
+            Self::Timeout => f.write_str("the page didn't answer in time"),
+        }
+    }
+}
+
+/// The address row's state, sent as `browser:state`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserState {
+    pub key: String,
+    pub url: String,
+    pub title: String,
+    pub loading: bool,
+    pub can_back: bool,
+    pub can_forward: bool,
+}
+
+/// The engine's state for the UI: whether a Browser tab can open here.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineStatus {
+    pub available: bool,
+    /// Why not, when it isn't.
+    pub reason: Option<String>,
+}
+
+type PersonInput = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// One tab's state readable from any thread.
+#[derive(Default)]
+struct TabState {
+    state: BrowserState,
+    /// Its browser exists.
+    created: bool,
+    /// On screen: placed visible and not suspended for a snapshot.
+    shown: bool,
+}
+
+#[derive(Default)]
+struct Shared {
+    tabs: Mutex<HashMap<String, TabState>>,
+    pending: Mutex<HashMap<i32, oneshot::Sender<Result<Value, String>>>>,
+    person_input: Mutex<HashMap<String, Vec<PersonInput>>>,
+}
+
+static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
+static NEXT_CDP_ID: AtomicI32 = AtomicI32::new(1);
+
+fn shared() -> &'static Arc<Shared> {
+    SHARED.get_or_init(Arc::default)
+}
+
+/// The Browser tabs, by tile key (`browser:<id>`). Tauri-managed.
+pub struct BrowserRegistry {
+    app: AppHandle,
+}
+
+// `page`, `shown`, `overlay` and `on_person_input` are the agents' side (the drive target).
+#[allow(dead_code)]
+impl BrowserRegistry {
+    pub fn new(app: AppHandle) -> Self {
+        Self { app }
+    }
+
+    /// Calls a DevTools method on the tab's page, in process, and waits for its result (5 s).
+    pub(crate) async fn cdp(
+        &self,
+        key: &str,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, BrowserError> {
+        match shared().tabs.lock().unwrap().get(key) {
+            None => return Err(BrowserError::NoSuchTile),
+            Some(tab) if !tab.created => return Err(BrowserError::NotLoaded),
+            Some(_) => {}
+        }
+        let id = NEXT_CDP_ID.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        shared().pending.lock().unwrap().insert(id, tx);
+        let message = serde_json::json!({ "id": id, "method": method, "params": params }).to_string();
+        let key = key.to_string();
+        let sent = self.app.run_on_main_thread(move || {
+            if let Err(why) = send_cdp(&key, &message) {
+                cdp_answered(id, Err(why));
+            }
+        });
+        if sent.is_err() {
+            shared().pending.lock().unwrap().remove(&id);
+            return Err(BrowserError::NotLoaded);
+        }
+        match tokio::time::timeout(CDP_TIMEOUT, rx).await {
+            Ok(Ok(Ok(value))) => Ok(value),
+            Ok(Ok(Err(why))) if why == ENGINE_MISSING => Err(BrowserError::NotLoaded),
+            Ok(Ok(Err(why))) => Err(BrowserError::Cdp(why)),
+            Ok(Err(_)) => Err(BrowserError::NotLoaded),
+            Err(_) => {
+                shared().pending.lock().unwrap().remove(&id);
+                Err(BrowserError::Timeout)
+            }
+        }
+    }
+
+    /// The page a tab shows, or `None` for a key no Browser tab has.
+    pub fn page(&self, key: &str) -> Option<PageInfo> {
+        shared().tabs.lock().unwrap().get(key).map(|tab| PageInfo {
+            url: tab.state.url.clone(),
+            title: tab.state.title.clone(),
+            loading: tab.state.loading,
+        })
+    }
+
+    /// The tab's page is on screen: false while its tab is hidden, covered, minimised or showing
+    /// its snapshot during a drag.
+    pub fn shown(&self, key: &str) -> bool {
+        shared().tabs.lock().unwrap().get(key).is_some_and(|tab| tab.shown)
+    }
+
+    /// Calls `f` with the key of the tab whenever the person clicks, scrolls or types in its page
+    /// themselves. Input sent over the DevTools protocol never calls it.
+    pub fn on_person_input(&self, key: &str, f: impl Fn(&str) + Send + Sync + 'static) {
+        shared()
+            .person_input
+            .lock()
+            .unwrap()
+            .entry(key.to_string())
+            .or_default()
+            .push(Arc::new(f));
+    }
+
+    /// The click-through view over the tab's page, on its rect, to draw the agent's pointer in.
+    /// Main thread only: `None` elsewhere, and for a tab with no page.
+    #[cfg(all(target_os = "macos", feature = "browser-engine"))]
+    pub fn overlay(&self, key: &str) -> Option<OverlayHandle> {
+        engine::overlay(key)
+    }
+}
+
+#[cfg(all(target_os = "macos", feature = "browser-engine"))]
+pub use engine::OverlayHandle;
+
+/// A DevTools answer arrived (or sending failed): hand it to the waiting call.
+fn cdp_answered(id: i32, result: Result<Value, String>) {
+    if let Some(tx) = shared().pending.lock().unwrap().remove(&id) {
+        let _ = tx.send(result);
+    }
+}
+
+/// The person used the page themselves.
+#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+fn person_input(key: &str) {
+    let callbacks = shared().person_input.lock().unwrap().get(key).cloned().unwrap_or_default();
+    for f in callbacks {
+        f(key);
+    }
+}
+
+/// Records and sends the address row's state.
+#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+fn update_state(app: &AppHandle, key: &str, change: impl FnOnce(&mut BrowserState)) {
+    let state = {
+        let mut tabs = shared().tabs.lock().unwrap();
+        let Some(tab) = tabs.get_mut(key) else { return };
+        change(&mut tab.state);
+        tab.state.clone()
+    };
+    let _ = app.emit(STATE_EVENT, state);
+}
+
+#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+fn set_tab(key: &str, change: impl FnOnce(&mut TabState)) {
+    if let Some(tab) = shared().tabs.lock().unwrap().get_mut(key) {
+        change(tab);
+    }
+}
+
+/// A Browser tab's key: `browser:` and a local id.
+pub fn is_browser_key(key: &str) -> bool {
+    // The leaf-id grammar's local id: letters, digits, `.`, `_` and `-`, not only dots.
+    key.strip_prefix("browser:").is_some_and(|id| {
+        (1..=128).contains(&id.len())
+            && id.bytes().any(|b| b != b'.')
+            && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    })
+}
+
+fn check_key(key: &str) -> Result<(), String> {
+    if is_browser_key(key) {
+        Ok(())
+    } else {
+        Err(format!("{key:?} is not a Browser tab"))
+    }
+}
+
+/// Runs `f` on the main thread and waits for its answer.
+async fn on_main<R: Runtime, T: Send + 'static>(
+    app: &AppHandle<R>,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    let (tx, rx) = oneshot::channel();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(f());
+    })
+    .map_err(|e| e.to_string())?;
+    rx.await.map_err(|e| e.to_string())
+}
+
+// The engine's side of each command. Without it, every one answers `ENGINE_MISSING`.
+
+#[cfg(all(target_os = "macos", feature = "browser-engine"))]
+use engine::{close, go, navigate, open, place, release, send_cdp, snapshot_ready, status, suspend};
+
+#[cfg(not(all(target_os = "macos", feature = "browser-engine")))]
+mod no_engine {
+    use super::*;
+
+    pub fn status() -> EngineStatus {
+        EngineStatus { available: false, reason: Some(ENGINE_MISSING.into()) }
+    }
+    pub fn open(_: &AppHandle, _: &WebviewWindow, _: &str, _: &str) -> Result<(), String> {
+        Err(ENGINE_MISSING.into())
+    }
+    pub fn place(_: &WebviewWindow, _: &str, _: [f64; 4], _: bool) {}
+    pub fn navigate(_: &str, _: &str) -> Result<(), String> {
+        Err(ENGINE_MISSING.into())
+    }
+    pub fn go(_: &str, _: &str) -> Result<(), String> {
+        Err(ENGINE_MISSING.into())
+    }
+    pub fn suspend(_: &str) {}
+    pub fn release(_: &str) {}
+    pub fn snapshot_ready(_: &str) -> bool {
+        false
+    }
+    pub fn close(_: &str) {}
+    pub fn send_cdp(_: &str, _: &str) -> Result<(), String> {
+        Err(ENGINE_MISSING.into())
+    }
+}
+#[cfg(not(all(target_os = "macos", feature = "browser-engine")))]
+use no_engine::{
+    close, go, navigate, open, place, release, send_cdp, snapshot_ready, status, suspend,
+};
+
+/// Whether a Browser tab can open in this build.
+#[tauri::command]
+pub fn browser_engine_status() -> EngineStatus {
+    status()
+}
+
+/// Opens the tab's browser in the calling window, on `url` (none: a blank page the start page
+/// covers). A tab that already has one keeps it, and moves it here if it's in another window.
+#[tauri::command]
+pub async fn browser_open(
+    app: AppHandle,
+    window: WebviewWindow,
+    key: String,
+    url: Option<String>,
+) -> Result<(), String> {
+    check_key(&key)?;
+    shared().tabs.lock().unwrap().entry(key.clone()).or_insert_with(|| TabState {
+        state: BrowserState { key: key.clone(), ..Default::default() },
+        ..Default::default()
+    });
+    let main_app = app.clone();
+    let url = url.unwrap_or_default();
+    let opened = on_main(&app, move || open(&main_app, &window, &key, &url)).await?;
+    opened
+}
+
+/// Puts the tab's page on CSS rect (x, y, w, h) of the calling window's page, shown or hidden.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn browser_place(
+    app: AppHandle,
+    window: WebviewWindow,
+    key: String,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    visible: bool,
+) -> Result<(), String> {
+    check_key(&key)?;
+    app.run_on_main_thread(move || place(&window, &key, [x, y, w, h], visible))
+        .map_err(|e| e.to_string())
+}
+
+/// Loads `url` in the tab.
+#[tauri::command]
+pub async fn browser_navigate(app: AppHandle, key: String, url: String) -> Result<(), String> {
+    check_key(&key)?;
+    on_main(&app, move || navigate(&key, &url)).await?
+}
+
+/// Back, forward, reload or stop: `way` is one of those words.
+#[tauri::command]
+pub async fn browser_go(app: AppHandle, key: String, way: String) -> Result<(), String> {
+    check_key(&key)?;
+    on_main(&app, move || go(&key, &way)).await?
+}
+
+/// A picture of the tab's page as a JPEG data URL, then the page is hidden until it is placed
+/// visible again: the tab shows the picture while it is dragged, or while something of the app's
+/// own is drawn over it. `None` when the page can't be pictured (no page yet).
+#[tauri::command]
+pub async fn browser_snapshot(
+    app: AppHandle,
+    registry: tauri::State<'_, BrowserRegistry>,
+    key: String,
+) -> Result<Option<String>, String> {
+    check_key(&key)?;
+    let ready = {
+        let k = key.clone();
+        on_main(&app, move || snapshot_ready(&k)).await?
+    };
+    let picture = if ready {
+        registry
+            .cdp(&key, "Page.captureScreenshot", serde_json::json!({ "format": "jpeg", "quality": 70 }))
+            .await
+            .ok()
+            .and_then(|r| r["data"].as_str().map(|d| format!("data:image/jpeg;base64,{d}")))
+    } else {
+        None
+    };
+    on_main(&app, move || suspend(&key)).await?;
+    Ok(picture)
+}
+
+/// The tab closed: its browser is destroyed, unless it opens again (in any window) within a
+/// moment, as a tab dragged to another window does.
+#[tauri::command]
+pub async fn browser_close(app: AppHandle, key: String) -> Result<(), String> {
+    check_key(&key)?;
+    let closing = key.clone();
+    let later = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(RELEASE_GRACE).await;
+        let _ = later.run_on_main_thread(move || close(&closing));
+    });
+    // Hidden at once: the grace is for the page, not for the view.
+    app.run_on_main_thread(move || release(&key)).map_err(|e| e.to_string())
+}
+
+/// Forgets a destroyed tab: its state, and the callbacks an agent registered on it.
+#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+fn forget(key: &str) {
+    shared().tabs.lock().unwrap().remove(key);
+    shared().person_input.lock().unwrap().remove(key);
+}
+
+/// Installs what the engine needs before the app's event loop exists. A no-op without the engine.
+pub fn prepare() {
+    #[cfg(all(target_os = "macos", feature = "browser-engine"))]
+    engine::install_app_class();
+}
+
+/// Shuts the engine down at exit, when it ran.
+pub fn shutdown() {
+    #[cfg(all(target_os = "macos", feature = "browser-engine"))]
+    engine::shutdown();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_browser_key_is_browser_and_a_local_id() {
+        assert!(is_browser_key("browser:k3x9q2"));
+        assert!(is_browser_key("browser:a-b_C9"));
+        for key in ["browser:", "browser:a/b", "browser:a b", "notes:x", "browser:a:b", "browser:.."] {
+            assert!(!is_browser_key(key), "{key}");
+        }
+        assert!(!is_browser_key(&format!("browser:{}", "a".repeat(129))));
+    }
+
+    #[test]
+    fn a_cdp_answer_reaches_its_call_once() {
+        let (tx, mut rx) = oneshot::channel();
+        shared().pending.lock().unwrap().insert(-7, tx);
+        cdp_answered(-7, Ok(serde_json::json!({ "ok": 1 })));
+        cdp_answered(-7, Err("late".into()));
+        assert_eq!(rx.try_recv().unwrap(), Ok(serde_json::json!({ "ok": 1 })));
+    }
+
+    #[test]
+    fn person_input_calls_only_that_tabs_callbacks() {
+        let hits = Arc::new(Mutex::new(Vec::new()));
+        let seen = hits.clone();
+        shared()
+            .person_input
+            .lock()
+            .unwrap()
+            .entry("browser:t1".into())
+            .or_default()
+            .push(Arc::new(move |k: &str| seen.lock().unwrap().push(k.to_string())));
+        person_input("browser:t2");
+        person_input("browser:t1");
+        assert_eq!(*hits.lock().unwrap(), vec!["browser:t1".to_string()]);
+        forget("browser:t1");
+        person_input("browser:t1");
+        assert_eq!(hits.lock().unwrap().len(), 1);
+    }
+}

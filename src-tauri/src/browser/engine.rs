@@ -1,0 +1,702 @@
+// SPDX-License-Identifier: MIT
+//! The browser engine (CEF) inside the app, on the main thread.
+//!
+//! - **Before the event loop** ([`install_app_class`]): the shared `NSApplication` becomes a class
+//!   that speaks CEF's `CrAppProtocol`/`CefAppProtocol`; tao then reuses that instance.
+//! - **On the first Browser tab** ([`open`]): the framework loads from the bundle's
+//!   `Contents/Frameworks`, CEF starts on an external message pump driven from our event loop,
+//!   and a local event monitor watches for the person's own input in a page.
+//! - **Each tab** is one Alloy-style browser created as a child view of its window's content view,
+//!   with a click-through overlay view above it on the same rect, and an in-process DevTools
+//!   observer: no debugging port.
+//!
+//! A tab dragged to another window moves its two views there (`reparent`). A closed tab is hidden
+//! at once and destroyed after a grace ([`release`], then [`close`]). The helpers run sandboxed.
+//! The engine keeps no profile yet: its cache is in memory, so a relaunch starts signed out.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::os::raw::c_int;
+use std::path::{Path, PathBuf};
+use std::ptr::NonNull;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
+use std::time::Duration;
+
+// The handler macros name cef's traits unqualified, so they come in with everything else.
+use cef::library_loader::LibraryLoader;
+use cef::*;
+use cef::application_mac::{CefAppProtocol, CrAppControlProtocol, CrAppProtocol};
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, Bool, NSObjectProtocol};
+use objc2::{define_class, msg_send, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2_app_kit::{
+    NSApp, NSApplication, NSEvent, NSEventMask, NSEventType, NSView, NSWindowOrderingMode,
+};
+use objc2_foundation::{NSPoint, NSRect, NSSize};
+use tauri::{AppHandle, Manager, WebviewWindow};
+
+use super::{cdp_answered, forget, person_input, set_tab, update_state, EngineStatus, ENGINE_MISSING};
+
+/// The helper app CEF starts its subprocesses from; the GPU, renderer, plugin and alerts helpers
+/// are named after it with " (GPU)" and so on.
+pub const HELPER_NAME: &str = "CodeSense Helper";
+const FRAMEWORK: &str = "Chromium Embedded Framework.framework";
+/// How often the engine's work runs on the main thread.
+const PUMP_EVERY: Duration = Duration::from_millis(10);
+
+/// The shared `NSApplication` is ours: set once, before the event loop.
+static APP_CLASS: AtomicBool = AtomicBool::new(false);
+/// The engine started (and so must shut down).
+static STARTED: AtomicBool = AtomicBool::new(false);
+/// The app is quitting: the pump stops.
+static STOPPING: AtomicBool = AtomicBool::new(false);
+static APP: OnceLock<AppHandle> = OnceLock::new();
+
+thread_local! {
+    /// Why the engine can't start, once a start failed: it isn't tried again.
+    static FAILED: RefCell<Option<String>> = const { RefCell::new(None) };
+    static TABS: RefCell<HashMap<String, Tab>> = RefCell::new(HashMap::new());
+}
+
+/// One Browser tab's views, on the main thread.
+struct Tab {
+    browser: Browser,
+    cef_view: Retained<NSView>,
+    overlay: Retained<OverlayView>,
+    content: Retained<NSView>,
+    frame: NSRect,
+    shown: bool,
+    /// Closed, waiting out the grace before it is destroyed.
+    released: bool,
+    _devtools: Option<Registration>,
+}
+
+// ---- The application class CEF needs ----------------------------------------------------------
+
+pub struct BrowserApplicationIvars {
+    handling_send_event: Cell<Bool>,
+}
+
+define_class!(
+    #[unsafe(super(NSApplication))]
+    #[name = "CodeSenseBrowserApplication"]
+    #[ivars = BrowserApplicationIvars]
+    pub struct BrowserApplication;
+
+    impl BrowserApplication {
+        #[unsafe(method(sendEvent:))]
+        unsafe fn send_event(&self, event: &NSEvent) {
+            let was = self.ivars().handling_send_event.get();
+            self.ivars().handling_send_event.set(Bool::YES);
+            let _: () = msg_send![super(self), sendEvent: event];
+            self.ivars().handling_send_event.set(was);
+        }
+    }
+
+    unsafe impl CrAppControlProtocol for BrowserApplication {
+        #[unsafe(method(setHandlingSendEvent:))]
+        unsafe fn _set_handling_send_event(&self, handling: Bool) {
+            self.ivars().handling_send_event.set(handling);
+        }
+    }
+
+    unsafe impl CrAppProtocol for BrowserApplication {
+        #[unsafe(method(isHandlingSendEvent))]
+        unsafe fn _is_handling_send_event(&self) -> Bool {
+            self.ivars().handling_send_event.get()
+        }
+    }
+
+    unsafe impl CefAppProtocol for BrowserApplication {}
+);
+
+/// Makes the shared application a [`BrowserApplication`]. It must run before anything creates
+/// `NSApp`; when something already has, the engine reports itself missing instead.
+pub fn install_app_class() {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let _app: Retained<AnyObject> =
+        unsafe { msg_send![BrowserApplication::class(), sharedApplication] };
+    APP_CLASS.store(NSApp(mtm).isKindOfClass(BrowserApplication::class()), Ordering::SeqCst);
+}
+
+// ---- The overlay ------------------------------------------------------------------------------
+
+define_class!(
+    /// A view over a tab's page that draws but never takes a click: its `hitTest:` is nil, so
+    /// every click lands on the page under it. Agents draw their pointer in it.
+    #[unsafe(super(NSView))]
+    #[name = "CodeSenseBrowserOverlay"]
+    #[thread_kind = MainThreadOnly]
+    pub struct OverlayView;
+
+    impl OverlayView {
+        #[unsafe(method(hitTest:))]
+        fn hit_test(&self, _point: NSPoint) -> *mut NSView {
+            std::ptr::null_mut()
+        }
+    }
+);
+
+impl OverlayView {
+    fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
+        let this: Retained<Self> = unsafe { msg_send![Self::alloc(mtm), initWithFrame: frame] };
+        this.setWantsLayer(true);
+        this
+    }
+}
+
+/// A tab's overlay, for an agent to draw in. Main thread only.
+#[allow(dead_code)]
+pub struct OverlayHandle {
+    /// The view, layer-backed: draw with sublayers of its `layer()`, or add subviews.
+    pub view: Retained<NSView>,
+    /// Its frame in its window's content view, the same as the page's.
+    pub frame: NSRect,
+}
+
+/// The overlay over `key`'s page.
+#[allow(dead_code)]
+pub fn overlay(key: &str) -> Option<OverlayHandle> {
+    MainThreadMarker::new()?;
+    TABS.with(|tabs| {
+        tabs.borrow().get(key).map(|tab| OverlayHandle {
+            view: Retained::into_super(tab.overlay.clone()),
+            frame: tab.frame,
+        })
+    })
+}
+
+// ---- Starting the engine ----------------------------------------------------------------------
+
+/// The bundle's `Contents/`, from the app's executable in `Contents/MacOS/`.
+fn contents_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    Some(exe.parent()?.parent()?.to_path_buf())
+}
+
+fn helper_exe(contents: &Path) -> PathBuf {
+    contents
+        .join("Frameworks")
+        .join(format!("{HELPER_NAME}.app"))
+        .join("Contents/MacOS")
+        .join(HELPER_NAME)
+}
+
+/// Why the engine can't run in this app, or `None` when it can.
+fn missing() -> Option<String> {
+    if !APP_CLASS.load(Ordering::SeqCst) {
+        return Some(ENGINE_MISSING.into());
+    }
+    let contents = contents_dir()?;
+    let present = contents.join("Frameworks").join(FRAMEWORK).is_dir() && helper_exe(&contents).is_file();
+    (!present).then(|| ENGINE_MISSING.into())
+}
+
+pub fn status() -> EngineStatus {
+    let reason = FAILED.with(|f| f.borrow().clone()).or_else(missing);
+    EngineStatus { available: reason.is_none(), reason }
+}
+
+/// Starts the engine once. A failure is kept, so every later tab says the same.
+fn ensure_started(app: &AppHandle) -> Result<(), String> {
+    if STARTED.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    if let Some(why) = FAILED.with(|f| f.borrow().clone()) {
+        return Err(why);
+    }
+    let result = start(app);
+    if let Err(why) = &result {
+        log::warn!(target: "browser", "the browser engine didn't start: {why}");
+        FAILED.with(|f| *f.borrow_mut() = Some(why.clone()));
+    }
+    result
+}
+
+fn start(app: &AppHandle) -> Result<(), String> {
+    if let Some(why) = missing() {
+        return Err(why);
+    }
+    let contents = contents_dir().ok_or(ENGINE_MISSING)?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let loader = LibraryLoader::new(&exe, false);
+    if !loader.load() {
+        return Err("The browser engine is in this build but didn't load.".into());
+    }
+    // Loaded for the app's life: dropping the loader unloads the framework.
+    std::mem::forget(loader);
+    let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
+
+    let cache = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| e.to_string())?
+        .join("browser-engine");
+    std::fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
+    let settings = Settings {
+        // The helpers enter CEF's sandbox first thing (`codesense-browser-helper`).
+        no_sandbox: 0,
+        external_message_pump: 1,
+        // No `cache_path`: the profile is in memory, so a relaunch starts signed out.
+        root_cache_path: CefString::from(cache.to_string_lossy().as_ref()),
+        log_file: CefString::from(cache.join("engine.log").to_string_lossy().as_ref()),
+        browser_subprocess_path: CefString::from(helper_exe(&contents).to_string_lossy().as_ref()),
+        ..Default::default()
+    };
+    let args = cef::args::Args::new();
+    if initialize(Some(args.as_main_args()), Some(&settings), None, std::ptr::null_mut()) != 1 {
+        return Err("The browser engine didn't start.".into());
+    }
+    let _ = APP.set(app.clone());
+    STARTED.store(true, Ordering::SeqCst);
+    start_pump(app.clone());
+    watch_person_input();
+    log::info!(target: "browser", "the browser engine started");
+    Ok(())
+}
+
+/// The engine's work runs on the main thread, from our event loop, until the app quits.
+fn start_pump(app: AppHandle) {
+    let _ = std::thread::Builder::new().name("browser-engine-pump".into()).spawn(move || {
+        while !STOPPING.load(Ordering::SeqCst) {
+            let _ = app.run_on_main_thread(|| {
+                if !STOPPING.load(Ordering::SeqCst) {
+                    do_message_loop_work();
+                }
+            });
+            std::thread::sleep(PUMP_EVERY);
+        }
+    });
+}
+
+// ---- The person's own input -------------------------------------------------------------------
+
+/// Watches the app's events for a click, scroll or key in a shown page. Events the DevTools
+/// protocol sends never pass through here, so this is only ever the person.
+fn watch_person_input() {
+    let block = block2::RcBlock::new(|event: NonNull<NSEvent>| -> *mut NSEvent {
+        let e = unsafe { event.as_ref() };
+        if let Some(key) = tab_of_event(e) {
+            person_input(&key);
+        }
+        event.as_ptr()
+    });
+    let mask = NSEventMask::LeftMouseDown
+        | NSEventMask::RightMouseDown
+        | NSEventMask::OtherMouseDown
+        | NSEventMask::ScrollWheel
+        | NSEventMask::KeyDown;
+    let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &block) };
+    // Watched for the app's life.
+    std::mem::forget(monitor);
+}
+
+/// The tab whose shown page an event is in: under the pointer for a click or scroll, holding the
+/// keyboard for a key.
+fn tab_of_event(e: &NSEvent) -> Option<String> {
+    let window = e.window(MainThreadMarker::new()?)?;
+    let is_key = e.r#type() == NSEventType::KeyDown;
+    let first_responder = if is_key { window.firstResponder() } else { None };
+    TABS.with(|tabs| {
+        tabs.borrow().iter().find_map(|(key, tab)| {
+            if !tab.shown || tab.cef_view.window().as_deref().map(|w| w as *const _) != Some(&*window as *const _) {
+                return None;
+            }
+            let inside = if is_key {
+                first_responder.as_ref().is_some_and(|r| {
+                    r.isKindOfClass(NSView::class()) && {
+                        let view: &NSView = unsafe { &*(Retained::as_ptr(r) as *const NSView) };
+                        view.isDescendantOf(&tab.cef_view)
+                    }
+                })
+            } else {
+                let at = tab.cef_view.convertPoint_fromView(e.locationInWindow(), None);
+                let b = tab.cef_view.bounds();
+                at.x >= b.origin.x
+                    && at.y >= b.origin.y
+                    && at.x < b.origin.x + b.size.width
+                    && at.y < b.origin.y + b.size.height
+            };
+            inside.then(|| key.clone())
+        })
+    })
+}
+
+// ---- The engine's callbacks -------------------------------------------------------------------
+
+fn with_app(f: impl FnOnce(&AppHandle)) {
+    if let Some(app) = APP.get() {
+        f(app);
+    }
+}
+
+wrap_display_handler! {
+    struct TabDisplay { key: String }
+    impl DisplayHandler {
+        fn on_address_change(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, url: Option<&CefString>) {
+            if frame.as_ref().is_some_and(|f| f.is_main() == 0) {
+                return;
+            }
+            let url = url.map(|u| u.to_string()).unwrap_or_default();
+            with_app(|app| update_state(app, &self.key, |s| s.url = url));
+        }
+
+        fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
+            let title = title.map(|t| t.to_string()).unwrap_or_default();
+            with_app(|app| update_state(app, &self.key, |s| s.title = title));
+        }
+    }
+}
+
+wrap_load_handler! {
+    struct TabLoad { key: String }
+    impl LoadHandler {
+        fn on_loading_state_change(&self, _browser: Option<&mut Browser>, is_loading: c_int, can_go_back: c_int, can_go_forward: c_int) {
+            with_app(|app| {
+                update_state(app, &self.key, |s| {
+                    s.loading = is_loading != 0;
+                    s.can_back = can_go_back != 0;
+                    s.can_forward = can_go_forward != 0;
+                })
+            });
+        }
+    }
+}
+
+wrap_life_span_handler! {
+    struct TabLifeSpan { key: String }
+    impl LifeSpanHandler {
+        /// A link or script that opens a new window loads in this tab instead: the engine never
+        /// opens a window of its own.
+        fn on_before_popup(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _popup_id: c_int,
+            target_url: Option<&CefString>,
+            _target_frame_name: Option<&CefString>,
+            _target_disposition: WindowOpenDisposition,
+            _user_gesture: c_int,
+            _popup_features: Option<&PopupFeatures>,
+            _window_info: Option<&mut WindowInfo>,
+            _client: Option<&mut Option<Client>>,
+            _settings: Option<&mut BrowserSettings>,
+            _extra_info: Option<&mut Option<DictionaryValue>>,
+            _no_javascript_access: Option<&mut c_int>,
+        ) -> c_int {
+            if let (Some(browser), Some(url)) = (browser, target_url) {
+                if let Some(frame) = browser.main_frame() {
+                    frame.load_url(Some(url));
+                }
+            }
+            1
+        }
+
+        /// The page is a view in our window: closing it must never close the window, so we take
+        /// the close and remove the view ourselves.
+        fn do_close(&self, _browser: Option<&mut Browser>) -> c_int {
+            let _ = &self.key;
+            1
+        }
+    }
+}
+
+wrap_client! {
+    struct TabClient { key: String }
+    impl Client {
+        fn display_handler(&self) -> Option<DisplayHandler> {
+            Some(TabDisplay::new(self.key.clone()))
+        }
+        fn load_handler(&self) -> Option<LoadHandler> {
+            Some(TabLoad::new(self.key.clone()))
+        }
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
+            Some(TabLifeSpan::new(self.key.clone()))
+        }
+    }
+}
+
+wrap_dev_tools_message_observer! {
+    struct TabDevTools;
+    impl DevToolsMessageObserver {
+        fn on_dev_tools_method_result(&self, _browser: Option<&mut Browser>, message_id: c_int, success: c_int, result: Option<&[u8]>) {
+            let text = result.map(|r| String::from_utf8_lossy(r).into_owned()).unwrap_or_default();
+            let answer = if success != 0 {
+                Ok(serde_json::from_str(&text).unwrap_or(serde_json::Value::Null))
+            } else {
+                Err(text)
+            };
+            cdp_answered(message_id, answer);
+        }
+    }
+}
+
+// ---- The tab's commands -----------------------------------------------------------------------
+
+/// The window's content view, which holds its page and our views.
+fn content_view(window: &WebviewWindow) -> Result<Retained<NSView>, String> {
+    let ptr = window.ns_view().map_err(|e| e.to_string())? as *mut NSView;
+    unsafe { Retained::retain(ptr) }.ok_or_else(|| "the window has no view".to_string())
+}
+
+/// The window's web page's frame in its content view: the tile rects are in its coordinates.
+fn page_frame(content: &NSView) -> NSRect {
+    content
+        .subviews()
+        .iter()
+        .find(|view| {
+            let class = view.class().name().to_string_lossy();
+            class.contains("WebView") && !class.contains("CodeSense")
+        })
+        .map(|view| view.frame())
+        .unwrap_or_else(|| content.bounds())
+}
+
+/// CSS rect (x, y, w, h) of the page, in the content view's coordinates.
+fn content_frame(content: &NSView, [x, y, w, h]: [f64; 4]) -> NSRect {
+    let page = page_frame(content);
+    let top = if content.isFlipped() {
+        page.origin.y + y
+    } else {
+        page.origin.y + page.size.height - y - h
+    };
+    NSRect::new(NSPoint::new(page.origin.x + x, top), NSSize::new(w.max(0.0), h.max(0.0)))
+}
+
+/// Moves a tab's two views into `content` (another window's) when they aren't there.
+fn reparent(tab: &mut Tab, content: &Retained<NSView>) {
+    if Retained::as_ptr(&tab.content) == Retained::as_ptr(content) {
+        return;
+    }
+    tab.cef_view.removeFromSuperview();
+    tab.overlay.removeFromSuperview();
+    content.addSubview(&tab.cef_view);
+    content.addSubview_positioned_relativeTo(&tab.overlay, NSWindowOrderingMode::Above, Some(&tab.cef_view));
+    tab.content = content.clone();
+}
+
+/// Shows or hides a tab's page and overlay.
+fn show(key: &str, tab: &mut Tab, on: bool) {
+    if tab.shown == on {
+        return;
+    }
+    tab.cef_view.setHidden(!on);
+    tab.overlay.setHidden(!on);
+    if let Some(host) = tab.browser.host() {
+        host.was_hidden(c_int::from(!on));
+        if on {
+            host.was_resized();
+        }
+    }
+    tab.shown = on;
+    set_tab(key, |t| t.shown = on);
+}
+
+pub fn open(app: &AppHandle, window: &WebviewWindow, key: &str, url: &str) -> Result<(), String> {
+    ensure_started(app)?;
+    let mtm = MainThreadMarker::new().ok_or("not on the main thread")?;
+    let content = content_view(window)?;
+    let reopened = TABS.with(|tabs| {
+        let mut tabs = tabs.borrow_mut();
+        let Some(tab) = tabs.get_mut(key) else { return false };
+        tab.released = false;
+        reparent(tab, &content);
+        true
+    });
+    if reopened {
+        return Ok(());
+    }
+
+    let window_info = WindowInfo { runtime_style: RuntimeStyle::ALLOY, ..Default::default() }
+        .set_as_child(
+            (Retained::as_ptr(&content) as *mut NSView).cast(),
+            &Rect { x: 0, y: 0, width: 1, height: 1 },
+        );
+    let mut client = TabClient::new(key.to_string());
+    let start = if url.is_empty() { "about:blank" } else { url };
+    let browser = browser_host_create_browser_sync(
+        Some(&window_info),
+        Some(&mut client),
+        Some(&CefString::from(start)),
+        Some(&BrowserSettings::default()),
+        None,
+        None,
+    )
+    .ok_or("The browser engine didn't open a page.")?;
+    let host = browser.host().ok_or("The browser engine didn't open a page.")?;
+    let cef_view: Retained<NSView> = unsafe { Retained::retain(host.window_handle() as *mut NSView) }
+        .ok_or("The browser engine opened a page without a view.")?;
+    cef_view.setHidden(true);
+    host.was_hidden(1);
+    let mut observer = TabDevTools::new();
+    let devtools = host.add_dev_tools_message_observer(Some(&mut observer));
+    let overlay = OverlayView::new(mtm, cef_view.frame());
+    overlay.setHidden(true);
+    content.addSubview_positioned_relativeTo(&overlay, NSWindowOrderingMode::Above, Some(&cef_view));
+    TABS.with(|tabs| {
+        tabs.borrow_mut().insert(
+            key.to_string(),
+            Tab {
+                browser,
+                cef_view,
+                overlay,
+                content,
+                frame: NSRect::ZERO,
+                shown: false,
+                released: false,
+                _devtools: devtools,
+            },
+        )
+    });
+    set_tab(key, |t| t.created = true);
+    log::info!(target: "browser", "opened {key}");
+    Ok(())
+}
+
+pub fn place(window: &WebviewWindow, key: &str, rect: [f64; 4], visible: bool) {
+    let Ok(content) = content_view(window) else { return };
+    TABS.with(|tabs| {
+        let mut tabs = tabs.borrow_mut();
+        let Some(tab) = tabs.get_mut(key) else { return };
+        if tab.released {
+            return;
+        }
+        reparent(tab, &content);
+        let frame = content_frame(&content, rect);
+        let moved = frame != tab.frame;
+        if moved {
+            tab.cef_view.setFrame(frame);
+            tab.overlay.setFrame(frame);
+            tab.frame = frame;
+        }
+        let on = visible && frame.size.width >= 1.0 && frame.size.height >= 1.0;
+        show(key, tab, on);
+        if moved && on {
+            if let Some(host) = tab.browser.host() {
+                host.was_resized();
+            }
+        }
+    });
+}
+
+pub fn navigate(key: &str, url: &str) -> Result<(), String> {
+    TABS.with(|tabs| {
+        let tabs = tabs.borrow();
+        let tab = tabs.get(key).ok_or("no such Browser tab")?;
+        let frame = tab.browser.main_frame().ok_or("the page has no frame")?;
+        frame.load_url(Some(&CefString::from(url)));
+        Ok(())
+    })
+}
+
+pub fn go(key: &str, way: &str) -> Result<(), String> {
+    TABS.with(|tabs| {
+        let tabs = tabs.borrow();
+        let browser = &tabs.get(key).ok_or("no such Browser tab")?.browser;
+        match way {
+            "back" => browser.go_back(),
+            "forward" => browser.go_forward(),
+            "reload" => browser.reload(),
+            "stop" => browser.stop_load(),
+            other => return Err(format!("{other:?} isn't back, forward, reload or stop")),
+        }
+        Ok(())
+    })
+}
+
+/// Sends one DevTools message (its `id` set) to the tab's page; the observer hands back the answer.
+pub fn send_cdp(key: &str, message: &str) -> Result<(), String> {
+    TABS.with(|tabs| {
+        let tabs = tabs.borrow();
+        let host = tabs.get(key).and_then(|tab| tab.browser.host()).ok_or(ENGINE_MISSING)?;
+        if host.send_dev_tools_message(Some(message.as_bytes())) == 1 {
+            Ok(())
+        } else {
+            Err("the page didn't take the message".into())
+        }
+    })
+}
+
+/// The page is on screen, so a picture of it is worth taking.
+pub fn snapshot_ready(key: &str) -> bool {
+    TABS.with(|tabs| tabs.borrow().get(key).is_some_and(|tab| tab.shown))
+}
+
+/// Hides the page until it is placed visible again.
+pub fn suspend(key: &str) {
+    TABS.with(|tabs| {
+        if let Some(tab) = tabs.borrow_mut().get_mut(key) {
+            show(key, tab, false);
+        }
+    });
+}
+
+/// The tab closed: hidden now, destroyed by [`close`] unless it opens again first.
+pub fn release(key: &str) {
+    TABS.with(|tabs| {
+        if let Some(tab) = tabs.borrow_mut().get_mut(key) {
+            show(key, tab, false);
+            tab.released = true;
+        }
+    });
+}
+
+/// Destroys a released tab's browser and views. A tab opened again since is kept.
+pub fn close(key: &str) {
+    let tab = TABS.with(|tabs| {
+        let mut tabs = tabs.borrow_mut();
+        if tabs.get(key).is_some_and(|tab| tab.released) {
+            tabs.remove(key)
+        } else {
+            None
+        }
+    });
+    if let Some(tab) = tab {
+        destroy(tab);
+        forget(key);
+        log::info!(target: "browser", "closed {key}");
+    }
+}
+
+fn destroy(tab: Tab) {
+    if let Some(host) = tab.browser.host() {
+        host.close_browser(1);
+    }
+    tab.overlay.removeFromSuperview();
+    tab.cef_view.removeFromSuperview();
+}
+
+/// Closes every page and shuts the engine down, at quit.
+pub fn shutdown() {
+    if !STARTED.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    STOPPING.store(true, Ordering::SeqCst);
+    let tabs: Vec<(String, Tab)> = TABS.with(|tabs| tabs.borrow_mut().drain().collect());
+    for (key, tab) in tabs {
+        destroy(tab);
+        forget(&key);
+    }
+    // Let the pages finish closing before the engine goes.
+    for _ in 0..30 {
+        do_message_loop_work();
+        std::thread::sleep(PUMP_EVERY);
+    }
+    cef::shutdown();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_helper_is_in_the_bundles_frameworks() {
+        assert_eq!(
+            helper_exe(Path::new("/A/CodeSense.app/Contents")),
+            PathBuf::from(
+                "/A/CodeSense.app/Contents/Frameworks/CodeSense Helper.app/Contents/MacOS/CodeSense Helper"
+            )
+        );
+    }
+}

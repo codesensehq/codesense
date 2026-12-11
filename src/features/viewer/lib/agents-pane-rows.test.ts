@@ -14,6 +14,7 @@ import { agentRowKey } from "@/shared/lib/agent-pins";
 import { managerFoldKey, teamFoldKey, workspaceFoldKey } from "@/shared/lib/workspace-key";
 import type { AgentSessionRow } from "@/tauri/commands";
 import { flattenNodes } from "@/features/agents/lib/agent-list-layout";
+import { closedWorkKey } from "@/features/viewer/lib/closed-work-groups";
 
 function row(handle: string, over: Partial<AgentSessionRow> = {}): AgentSessionRow {
   return {
@@ -617,6 +618,61 @@ describe("buildPaneRows by work", () => {
     expect(work(waiting).map((r) => r[0])).toEqual(["lead", "h1", "h2", "h3"]);
   });
 
+  it("names a lead's work by the story it was launched for when it set no group", () => {
+    const team = teamOf("team-1", [row("lead"), row("named", { workGroup: "Venue" })], {});
+    const lead = team.rows.find((n) => n.row.handle === "lead")!;
+    lead.story = {
+      storyId: "SV-1",
+      title: "Q4 invoices",
+      status: "in-progress",
+      storyFilePath: "stories/SV-1.md",
+      teamKey: "team-1",
+      workspaceId: "SV-1",
+    } as never;
+    const rows = buildPaneRows(input({ teams: [team], arrange: "work", teamHeads: false }));
+    expect(Object.fromEntries(work(rows).map((r) => [r[0], r[2]]))).toEqual({
+      lead: "Q4 invoices",
+      named: "Venue",
+    });
+  });
+
+  it("drops a group its lead closed, and one the person closed, and keeps their tabs' rows elsewhere", () => {
+    const team = teamOf(
+      "team-1",
+      [
+        row("done", { workGroup: "Shipped", workGroupClosed: true, startedAtMs: 1 }),
+        row("closed-here", { workGroup: "Old work", startedAtMs: 2 }),
+        row("open", { workGroup: "Old work", startedAtMs: 3 }),
+      ],
+      {},
+    );
+    const closedWork = new Set([closedWorkKey("team-1", { handle: "closed-here" }, "Old work")]);
+    const rows = buildPaneRows(
+      input({ teams: [team], arrange: "work", teamHeads: false, closedWork }),
+    );
+    expect(work(rows).map((r) => r[0])).toEqual(["open"]);
+  });
+
+  it("leaves out sessions an automation started, with what they launched", () => {
+    const team = teamOf(
+      "team-1",
+      [
+        row("person-led"),
+        row("triage", { provenance: { runId: "r1", storyId: "", routineKey: "o/t/triage" } }),
+        row("triage-helper", { launchedBy: "triage" }),
+        row("beat", { provenance: { runId: "r2", storyId: "", firedAt: "2026-12-10T10:00:00Z" } }),
+        row("helper-of-person", { launchedBy: "person-led" }),
+        row("routine-helper", {
+          launchedBy: "person-led",
+          provenance: { runId: "r3", storyId: "", automationId: "a1" },
+        }),
+      ],
+      {},
+    );
+    const rows = buildPaneRows(input({ teams: [team], arrange: "work", teamHeads: false }));
+    expect(work(rows).map((r) => r[0])).toEqual(["person-led", "helper-of-person"]);
+  });
+
   it("lets every node with agents below it fold, a helper's helpers too", () => {
     const team = teamOf(
       "team-1",
@@ -632,5 +688,47 @@ describe("buildPaneRows by work", () => {
       ["mid", true],
       ["leaf", false],
     ]);
+  });
+});
+
+describe("buildPaneRows by work search", () => {
+  const leadsOf = (rows: ReturnType<typeof buildPaneRows>) =>
+    rows.flatMap((r) => (r.kind === "agent" ? [[r.node.row.handle, r.match] as const] : []));
+  const team = teamOf(
+    "team-1",
+    [
+      row("atlas", { workGroup: "Q4 invoices", startedAtMs: 1 }),
+      row("helper", { launchedBy: "atlas", startedWith: "Reconcile the ledger" }),
+      row("penny", { workGroup: "Venue booking", startedAtMs: 2 }),
+    ],
+    {},
+  );
+  const searched = (workQuery: string, collapsed?: Record<string, boolean>) =>
+    buildPaneRows(
+      input({
+        teams: [team],
+        arrange: "work",
+        teamHeads: false,
+        workQuery,
+        collapsed,
+        doingOf: (r) => r.startedWith ?? "",
+      }),
+    );
+
+  it("keeps the groups whose work matches, case-insensitively, and marks the match", () => {
+    expect(leadsOf(searched("venue"))).toEqual([["penny", "venue"]]);
+  });
+
+  it("finds a group by what one of its agents is doing, and opens its fold to it", () => {
+    const collapsed = { [managerFoldKey("team-1", "atlas")]: true };
+    expect(leadsOf(searched("LEDGER", collapsed)).map((r) => r[0])).toEqual(["atlas", "helper"]);
+  });
+
+  it("never searches agent names", () => {
+    expect(leadsOf(searched("penny"))).toEqual([]);
+  });
+
+  it("shows every group with no search", () => {
+    expect(leadsOf(searched("  ")).map((r) => r[0])).toEqual(["atlas", "helper", "penny"]);
   });
 });

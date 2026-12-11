@@ -24,6 +24,10 @@ sha2 = "0.10"
 [features]
 default = []
 e2e-webdriver = ["dep:tauri-plugin-wdio", "dep:tauri-plugin-wdio-webdriver"]
+# The Browser tab's engine (CEF via cef-rs), macOS only. Needs the engine at build time (`CEF_PATH`)
+# and in the app bundle at run time (`scripts/browser-engine-dev-bundle.sh`); off, a Browser tab
+# says the engine isn't in this build.
+browser-engine = ["dep:cef"]
 dhat-heap = ["dep:dhat", "codesense-pty-core/leak-gate"]
 # Compiles the in-crate perf fixture builders (`perf_support`) that the
 # criterion benches reach through `codesense_lib`. Off by default, so the
@@ -173,8 +177,10 @@ rustix = { version = "1", features = ["fs", "process"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSWindow"] }
-objc2-foundation = { version = "0.3", features = ["NSData", "NSError", "NSGeometry", "NSProcessInfo", "NSString", "NSURL", "NSURLRequest"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSApplication", "NSEvent", "NSResponder", "NSView", "NSWindow"] }
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSError", "NSGeometry", "NSProcessInfo", "NSString", "NSURL", "NSURLRequest"] }
+# The Browser tab's engine (the `browser-engine` feature).
+cef = { version = "=158.1.0", optional = true, default-features = false }
 keyring = { version = "3", features = ["apple-native"] }
 
 # Linux copy-on-write clone (btrfs/XFS/bcachefs FICLONE detection).

@@ -40,7 +40,8 @@ export type TileKind =
   | "agent"
   | "shell"
   | "party"
-  | "page";
+  | "page"
+  | "browser";
 
 /** A dashboard's identity, as the app's `DashboardRef` names it. */
 interface DashboardTileRef {
@@ -78,7 +79,9 @@ export type TileRef =
   | { kind: "party"; room: string }
   /** A page the app draws, by its virtual path (`virtual://<name>…`): machine-local. Opened
    *  only by the app, never by ref (`PAGE_REF_REASON`). */
-  | { kind: "page"; path: string };
+  | { kind: "page"; path: string }
+  /** A Browser tab (D65): a web page drawn by the browser engine, by a local id. Machine-local. */
+  | { kind: "browser"; id: string };
 
 export const TILE_KINDS: readonly TileKind[] = [
   "dashboard",
@@ -93,6 +96,7 @@ export const TILE_KINDS: readonly TileKind[] = [
   "shell",
   "party",
   "page",
+  "browser",
 ];
 
 /** Why a workspace ref is refused. */
@@ -137,6 +141,8 @@ export function tileKeyOf(ref: TileRef): string {
     case "page":
       // A path outside the grammar has no key: `page:` alone, which no store keeps.
       return pageTileKey(ref.path) ?? "page:";
+    case "browser":
+      return `browser:${ref.id}`;
   }
 }
 
@@ -278,6 +284,8 @@ function refOfKey(key: string): TileRef | null {
       return { kind: "inbox", org: rest };
     case "party:":
       return { kind: "party", room: rest };
+    case "browser:":
+      return { kind: "browser", id: rest };
     case "page:": {
       const path = pagePathOf(rest);
       return path === null ? null : { kind: "page", path };
@@ -413,6 +421,9 @@ export function parseTileRef(value: unknown): TileRefParse {
       if (!isText(v.room) || !isRoomId(v.room))
         return refused("A party ref needs a workspace's room id.");
       return { ok: true, ref: { kind: "party", room: v.room } };
+    case "browser":
+      if (!isText(v.id) || !isLocalId(v.id)) return refused("A browser ref needs a local id.");
+      return { ok: true, ref: { kind: "browser", id: v.id } };
     default:
       return refused(`No tile kind ${JSON.stringify(v.kind)}.`);
   }

@@ -9452,6 +9452,39 @@ describe("with tiles on, the list names no team", () => {
     expect(document.querySelector(".ag-pane-title")).toBeNull();
     // The React tree, not the agent-list pane's frame.
     expect(document.querySelector("iframe")).toBeNull();
+    // By work's quiet rows: the ring says the state, line two what it is doing; no cost, no
+    // status word, and the header's one entry is New agent.
+    expect(document.querySelectorAll("[data-testid='agent-cost']")).toHaveLength(0);
+    expect(document.querySelectorAll("[data-testid='agent-doing']")).toHaveLength(3);
+    expect(document.querySelector(".ag-title-word, .ag-sub")).toBeNull();
+    expect(screen.getByTestId("nav-new-agent")).toHaveTextContent("New agent");
+    expect(screen.queryByRole("button", { name: "Launch agent" })).toBeNull();
+  });
+
+  it("the nav's search filters by the work, and Esc clears it then closes it", async () => {
+    tilesOn = false;
+    twoTeams();
+    openedTeamsMock = ["team-1", "acme:ops"];
+    publishProjectionOwners({
+      sessions: listResult.map((r) => (r.handle === "lead" ? { ...r, workGroup: "Auth flow" } : r)),
+      error: null,
+    });
+    fixtureTeamKey = "team-1";
+    render(<LiveAgents teamKey="team-1" density="nav" />);
+    await screen.findByRole("button", { name: agentRow(/worker/) });
+    fireEvent.click(screen.getByTestId("nav-work-search-toggle"));
+    const field = screen.getByTestId("nav-work-search");
+    fireEvent.change(field, { target: { value: "auth" } });
+    // The lead's group stays (its work matches), with its helper; the match is bold.
+    expect(document.querySelector("[data-agent-handle='lead'] .ag-work b")).toHaveTextContent(
+      "Auth",
+    );
+    expect(document.querySelectorAll("[data-agent-handle]").length).toBe(2);
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(field).toHaveValue("");
+    expect(document.querySelectorAll("[data-agent-handle]").length).toBe(3);
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(screen.queryByTestId("nav-work-search")).toBeNull();
   });
 
   it("a saved By team arrange shows as By status and stays saved; tiles off brings By team back", async () => {

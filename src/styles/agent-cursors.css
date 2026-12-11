@@ -29,26 +29,49 @@
   stroke-width: 1;
   filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.35));
 }
+/* The tag sits 16 px right and 18 px down from the pointer's tip, so the 14 × 18 pointer never
+   covers the face (C13). */
 .cs-agent-tag {
   position: absolute;
-  left: 12px;
-  top: 14px;
+  left: 16px;
+  top: 18px;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  max-width: 160px;
-  padding: 1px 6px 1px 1px;
+  gap: 6px;
+  max-width: 180px;
+  padding: 0 8px 0 0;
   border-radius: 999px;
   background: var(--cs-agent-c, var(--ring));
   color: var(--background);
   font-size: 11px;
   font-weight: 600;
-  line-height: 16px;
+  line-height: 18px;
   white-space: nowrap;
   box-shadow: 0 1px 4px rgb(0 0 0 / 0.3);
 }
+/* The agent's face, wherever presence draws it (cursor, tab pill, edge dock): a circle (a custom
+   image cropped to it), a 2 px ring in the agent's colour, a 1.5 px white outline and a soft
+   shadow. By the cursor it overhangs the tag by 2 px. */
+.cs-agent-tag .ag-face,
+.cs-agent-pill-face .ag-face,
+.cs-agent-dock .ag-face {
+  border-radius: 50%;
+  overflow: hidden;
+  box-shadow:
+    0 0 0 2px var(--cs-agent-c, var(--ring)),
+    0 0 0 3.5px #fff,
+    0 1px 4px rgb(0 0 0 / 0.35);
+}
+.cs-agent-tag .ag-face img,
+.cs-agent-pill-face .ag-face img,
+.cs-agent-dock .ag-face img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
 .cs-agent-tag .ag-face {
-  border-radius: 999px;
+  margin: -2px 0 -2px -2px;
 }
 .cs-agent-name {
   overflow: hidden;
@@ -71,7 +94,6 @@
 .cs-agent-pill-face {
   display: inline-flex;
   border-radius: 999px;
-  box-shadow: 0 0 0 1.5px var(--cs-agent-c, var(--ring));
 }
 
 @media (prefers-reduced-motion: reduce) {

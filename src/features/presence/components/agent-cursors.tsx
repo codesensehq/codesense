@@ -12,7 +12,7 @@
  *   on its dock: home is where `cursorHomeOf` says (the agent's own tab, where its face shows,
  *   while the person views its workspace). With no home in view it rests where it stopped.
  * - An agent working in a workspace the person isn't viewing, with no home in view, docks at the
- *   window's edge with its face; clicking it follows the agent there (D73, Follow from #1167).
+ *   window's edge with its face; clicking it follows the agent there (D73, the same Follow its face menu offers).
  * - An agent working in a tile behind another tab also shows its face on that tab's pill.
  * - Once the cursor settles at a target, a bubble beside it shows the agent's latest message to the
  *   person, in the app's own surface colours and type (D71). It never shows while the cursor moves
@@ -29,7 +29,8 @@ import { AgentFaceView } from "@/features/viewer/components/agent-identity";
 import { useAgentChat } from "@/features/inbox/hooks/use-agent-chat";
 import { useAgentSessions } from "@/features/viewer/hooks/use-agent-sessions";
 import { agentKeyOfHandle } from "@/features/viewer/lib/session-of-agent-key";
-import { getActiveTeamKey } from "@/shared/lib/team-key";
+import { getActiveTeamKey, NO_TEAM_SENTINEL } from "@/shared/lib/team-key";
+import { useTeamFaces } from "@/shared/hooks/use-avatar-packs";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { usePresenceControl } from "../lib/presence-control";
 import { followAgent, useFollowAgent, usePresenceFollow } from "../lib/presence-follow";
@@ -37,6 +38,7 @@ import { presenceItemOf, type PresenceItem, type PresenceRow } from "../lib/pres
 import type { AgentPresence } from "../lib/presence-model";
 import { pillOf, placeOf } from "../lib/presence-places";
 import { usePresenceStore } from "../lib/presence-store";
+import type { FaceSource } from "@/shared/lib/avatar-packs";
 
 /** How long after the agent's last step it still counts as driving; after that it goes home. */
 const DRIVING_MS = 2_000;
@@ -45,8 +47,9 @@ const BUBBLE_MS = 8_000;
 /** The bubble's widest and how much of a message it shows. */
 const BUBBLE_W = 240;
 const BUBBLE_CHARS = 160;
-/** The face on a cursor, on a tab pill and on the edge dock. */
-const CURSOR_FACE_PX = 16;
+/** The face on a cursor (C13), on a tab pill and on the edge dock. */
+const CURSOR_FACE_PX = 22;
+const DOCK_FACE_PX = 16;
 const PILL_FACE_PX = 14;
 /** How often the marks are checked while agents have presence, beside the events that move them. */
 const SETTLE_MS = 500;
@@ -94,6 +97,7 @@ function restOn(box: DOMRect): Point | null {
 function presencedOf(
   bySession: Readonly<Record<string, AgentPresence>>,
   rows: readonly (PresenceRow & { alive?: boolean })[],
+  faces: FaceSource,
 ): Presenced[] {
   const out: Presenced[] = [];
   const live = rows.filter((r) => r.alive !== false);
@@ -101,7 +105,7 @@ function presencedOf(
     const row =
       live.find((r) => r.sessionId === presence.session) ??
       live.find((r) => r.handle === presence.agent);
-    if (row) out.push({ item: presenceItemOf({ row, presence }), presence });
+    if (row) out.push({ item: presenceItemOf({ row, presence, faces }), presence });
   }
   return out;
 }
@@ -235,11 +239,13 @@ function useMotion(at: Point | null, glides: boolean, now: number) {
     // From where it is drawn now, even mid-move, so an interrupted move never jumps.
     const start = currentPoint(el) ?? from;
     el.getAnimations?.().forEach((a) => a.cancel());
-    el.animate(
+    const anim = el.animate(
       curveOf(start, to).map((p) => ({ transform: translate(p) })),
       // A hand's reach: a quick start, a long gentle landing.
       { duration: ms, easing: "cubic-bezier(0.3, 0.1, 0.2, 1)" },
     );
+    // A move cut short by the next is cancelled, which rejects its `finished`: nothing waits on it.
+    anim.finished?.catch(() => {});
   }, [move]);
   return { ref, ms: move.ms, moving: now < move.at + move.ms };
 }
@@ -309,7 +315,7 @@ function AgentMark({
             style={{ ...color, top: DOCK_TOP + dockIndex * DOCK_STEP }}
             onClick={() => followAgent(item.session)}
           >
-            <AgentFaceView face={item.persona.face} size={CURSOR_FACE_PX} />
+            <AgentFaceView face={item.persona.face} size={DOCK_FACE_PX} />
             <span className="cs-agent-name">{item.persona.name}</span>
           </button>,
           document.body,
@@ -379,8 +385,8 @@ function AgentMark({
  * While it `holds` (a scroll, or the scroll's lingering rect) it keeps its exact place, so the page
  * moves under it; so it does for a target out of the tile's view, or with no rect, never going to
  * a raw rect. Otherwise home, when one is in view. With no home: its last target while that tile
- * is still shown, else where it stopped, else (never seen here, its work in a workspace the person
- * isn't viewing) the edge dock.
+ * is still shown; the edge dock while its work is in a workspace the person isn't viewing; else
+ * where it stopped.
  */
 function destinationOf(
   item: PresenceItem,
@@ -400,8 +406,9 @@ function destinationOf(
   const home = cursorHomeOf(item);
   if (home) return { kind: "home", at: home };
   if (target) return { kind: "rest", at: target };
-  if (last) return { kind: "rest", at: last };
-  return presence.tile && !place ? { kind: "dock" } : null;
+  // Its work in a workspace the person isn't viewing: the edge dock, to follow it there.
+  if (presence.tile && !place) return { kind: "dock" };
+  return last ? { kind: "rest", at: last } : null;
 }
 
 /** Where the cursor lands on `rect` (relative to `frame`), on screen; null when the target is out
@@ -442,7 +449,12 @@ function useGlides(): boolean {
 export function AgentCursors() {
   const bySession = usePresenceStore((s) => s.bySession);
   const { sessions } = useAgentSessions();
-  const presenced = useMemo(() => presencedOf(bySession, sessions ?? []), [bySession, sessions]);
+  // The team's own faces, so an agent's custom avatar image is its face here too (C13).
+  const faces = useTeamFaces(getActiveTeamKey() ?? NO_TEAM_SENTINEL);
+  const presenced = useMemo(
+    () => presencedOf(bySession, sessions ?? [], faces),
+    [bySession, sessions, faces],
+  );
   const glides = useGlides();
   // The person's follow, if they asked for one: it shows the followed agent's tile as it moves.
   useFollowAgent();

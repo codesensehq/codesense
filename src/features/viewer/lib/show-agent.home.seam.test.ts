@@ -417,13 +417,13 @@ describe("clicking an agent whose workspace is minimized", () => {
 });
 
 describe("a click from the agent list never shows the bottom slot (D67)", () => {
-  /** Workspace `ws` drawn in the bottom slot, which ⌘\ has hidden. */
+  /** Workspace `ws` drawn in the bottom slot, which ⌘\ has hidden, with main a workspace slot. */
   function inHiddenBottom(ws: string) {
     useViewerStore.setState({
       workspaces: {
         [TEAM]: [...s().workspaces[TEAM], { id: ws, kind: "generic", cwd: "/b", status: "ready" }],
       },
-      terminalLayout: { ...s().terminalLayout, bottomSlot: true },
+      terminalLayout: { ...s().terminalLayout, bottomSlot: true, mainSlot: true },
       layoutMode: "viewer",
       terminalVisible: false,
     });
@@ -438,7 +438,9 @@ describe("a click from the agent list never shows the bottom slot (D67)", () => 
   }
   afterEach(() => {
     useSlotAreas.setState({ areas: [], bindings: {}, focused: null });
-    useViewerStore.setState({ terminalLayout: { ...s().terminalLayout, bottomSlot: false } });
+    useViewerStore.setState({
+      terminalLayout: { ...s().terminalLayout, bottomSlot: false, mainSlot: false },
+    });
   });
   const fromList = async (r: AgentSessionRow) => {
     useAgentListProjectionStore.setState({ sessions: [r], error: null });

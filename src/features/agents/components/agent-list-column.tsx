@@ -12,6 +12,7 @@ import { AgentList } from "@/features/agents/components/agent-list";
 import { AgentDeleteConfirm } from "./agents-tab";
 import { showAgent as showDefinition } from "@/features/agents/components/agents-tab-nav";
 import { NewAgentDialog } from "@/features/agents/components/new-agent-dialog";
+import { takeNewAgentRequest, useNewAgentRequest } from "@/features/agents/lib/new-agent-request";
 import { useAgentsStore, watchAgentList } from "@/features/agents/stores/agents-store";
 import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
 import { watchRoutineList } from "@/features/routines/stores/routines-store";
@@ -26,6 +27,11 @@ export function AgentListColumn() {
   useEffect(() => watchRoutineList(), []);
   const creating = useAgentsStore((s) => s.creating);
   const [newAgentOpen, setNewAgentOpen] = useState(false);
+  // "＋ New agent" elsewhere (the nav's Agents header) opens this app with New agent ready.
+  const newAgentPending = useNewAgentRequest((s) => s.pending);
+  useEffect(() => {
+    if (newAgentPending && takeNewAgentRequest()) setNewAgentOpen(true);
+  }, [newAgentPending]);
   const [confirmDelete, setConfirmDelete] = useState<AgentRow | null>(null);
   const [query, setQuery] = useState("");
   // Tiles on, the search has no team word.

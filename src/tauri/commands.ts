@@ -1032,6 +1032,9 @@ export interface AgentSessionRow {
   /** The work group the agent set itself (`work_group_set`), kept for the session's life;
    *  absent when it set none. */
   workGroup?: string | null;
+  /** Its lead closed its work group (`work_group_set` with `closed`): the work is done, and the
+   *  nav's By work list drops the group. */
+  workGroupClosed?: boolean;
   /** The role the launch named for this session ("manager", "worker", or a free label such as
    *  "reviewer"). Display only. */
   role?: string | null;

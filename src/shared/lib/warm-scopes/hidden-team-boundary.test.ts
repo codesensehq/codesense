@@ -26,6 +26,21 @@ const GLOBAL_SITE =
   /\b(?:document|window)\.(?:addEventListener|querySelectorAll|querySelector|getElementById)\s*(?:<[^>(]*>)?\(/g;
 
 const SITES: Record<string, { count: number; reason: string }> = {
+  "src/features/browser/components/browser-tile-body.tsx": {
+    count: 1,
+    reason:
+      "reads whether an app layer (menu, dialog, popover) overlaps the tile so the page hides under it; read-only, and a hidden team's layer measures zero, so it never counts.",
+  },
+  "src/features/presence/components/agent-cursors.tsx": {
+    count: 1,
+    reason:
+      "window resize re-measures the agents' cursors; mounted once in App, never in a team subtree.",
+  },
+  "src/features/presence/lib/presence-follow.ts": {
+    count: 2,
+    reason:
+      "the person's own click or Esc ends following; mounted once in App with the cursors, only while they follow an agent.",
+  },
   "src/features/dashboard/components/hosted-menu-rect.ts": {
     count: 1,
     reason:
@@ -467,6 +482,11 @@ const SITES: Record<string, { count: number; reason: string }> = {
 const PORTAL_SITE = /\bcreatePortal\s*(?:<[^>(]*>)?\(/g;
 
 const PORTAL_SITES: Record<string, { count: number; reason: string }> = {
+  "src/features/presence/components/agent-cursors.tsx": {
+    count: 3,
+    reason:
+      "an agent's cursor, bubble and tab-pill face portal into the shown tile or pill they point at, found through queryShown; a hidden team's tiles are never a target.",
+  },
   "src/shared/lib/warm-scopes/owning-scope.tsx": {
     count: 1,
     reason:

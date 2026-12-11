@@ -42,6 +42,7 @@ export const LISTENER_INVENTORY: readonly ListenerRow[] = [
   { file: "shared/hooks/use-app-action-bridge.ts", event: "app:action-request", scope: "main-only", why: "runs an agent's app view action in the tile showing it; Rust sends it to main" },
   { file: "shared/hooks/use-app-action-bridge.ts", event: "app:drive-pause", scope: "main-only", why: "stops a paused agent's action in flight at its next yield point, in the tile main drives it in; Rust sends it to main" },
   { file: "shared/hooks/use-app-action-bridge.ts", event: "app:drive-resume", scope: "main-only", why: "lets a resumed agent's next action run in main's tiles; Rust sends it to main" },
+  { file: "features/browser/lib/browser-pages.ts", event: "BROWSER_STATE_EVENT", scope: "every-window", why: "each window's Browser tabs name themselves and fill their address row from their page's state" },
   { file: "features/presence/hooks/use-present-set-mirror.ts", event: "presence:present-changed", scope: "main-only", why: "the agent list's faces read the present set the engine enforces; the engine sends a full snapshot on each change" },
   { file: "features/presence/hooks/use-presence-stream.ts", event: "app:action-event", scope: "main-only", why: "feeds agent presence from the action events; Rust sends them to main" },
   { file: "shared/hooks/use-app-action-bridge.ts", event: "app:settings-changed", scope: "main-only", why: "an instance's settings change reaches its open frames through main, which holds their registry; Rust sends it to main" },

@@ -51,6 +51,10 @@
     { "leaf": "diff:context:/home/me/wt", "layer": "private", "valid": false, "why": "a path, not a worktree id" },
     { "leaf": "notes:", "layer": "private", "valid": false, "why": "no note" },
     { "leaf": "notes:../x", "layer": "private", "valid": false, "why": "a path, not a note id" },
+    { "leaf": "browser:k3x9q2", "layer": "private", "valid": true },
+    { "leaf": "browser:k3x9q2", "layer": "shared", "valid": false, "why": "a Browser tab is machine-local" },
+    { "leaf": "browser:", "layer": "private", "valid": false, "why": "no id" },
+    { "leaf": "browser:a/b", "layer": "private", "valid": false, "why": "a slash" },
     { "leaf": "party:story:DEMO-63", "layer": "private", "valid": true },
     { "leaf": "party:remote:ws-1a2b3c", "layer": "private", "valid": true },
     { "leaf": "party:generic:/home/me/code/app", "layer": "private", "valid": true },
@@ -233,6 +237,11 @@
       "leaf": { "kind": "leaf", "id": "notes:scratch", "workspaceId": "notes:scratch" },
       "layer": "private",
       "key": "notes:scratch"
+    },
+    {
+      "leaf": { "kind": "leaf", "id": "browser:k3x9q2", "workspaceId": "browser:k3x9q2" },
+      "layer": "private",
+      "key": "browser:k3x9q2"
     },
     {
       "leaf": { "kind": "leaf", "id": "party:story:DEMO-63", "workspaceId": "party:story:DEMO-63" },

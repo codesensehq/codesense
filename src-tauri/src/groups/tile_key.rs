@@ -121,6 +121,7 @@ mod tests {
             "diff:",
             "notes:",
             "party:",
+            "browser:",
         ] {
             assert!(
                 rows.iter().any(|r| r.key.starts_with(prefix)),
