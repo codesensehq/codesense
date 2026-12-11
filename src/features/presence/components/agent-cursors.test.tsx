@@ -589,6 +589,73 @@ describe("the chat docked at the cursor, opened from a face, and Pause", () => {
   const openChat = () =>
     document.querySelector<HTMLElement>('[data-cursor-chat="tab-1"][data-open]');
 
+  /** Opens Mira's chat from its bubble, as a click does. */
+  const openFromBubble = (send: (e: ActionEvent) => void) => {
+    act(() => useViewerStore.getState().updateSettings({ agentCursor: "jump" }));
+    send(step());
+    say("Here: the venue line.");
+    act(() => vi.advanceTimersByTime(600));
+    fireEvent.click(document.querySelector<HTMLElement>('[data-cursor-chat="tab-1"]')!);
+    return openChat()!;
+  };
+  const dragBy = (handle: HTMLElement, dx: number, dy: number) => {
+    fireEvent.pointerDown(handle, { clientX: 100, clientY: 100, button: 0 });
+    fireEvent.pointerMove(window, { clientX: 100 + dx, clientY: 100 + dy });
+    fireEvent.pointerUp(window, { clientX: 100 + dx, clientY: 100 + dy });
+  };
+
+  it("drags by its header, keeps its tether, and reopens where it was left", () => {
+    const { send } = setup();
+    const chat = openFromBubble(send);
+    const head = chat.querySelector<HTMLElement>("[data-drag-handle]")!;
+    const start = { left: parseFloat(chat.style.left), top: parseFloat(chat.style.top) };
+    dragBy(head, 120, 60);
+    expect([parseFloat(openChat()!.style.left), parseFloat(openChat()!.style.top)]).toEqual([
+      start.left + 120,
+      start.top + 60,
+    ]);
+    expect(document.querySelector('[data-chat-tether="tab-1"]')).not.toBeNull();
+    // Closed and opened again from its bubble: where the person left it.
+    fireEvent.keyDown(openChat()!, { key: "Escape" });
+    say("And the dates.");
+    act(() => vi.advanceTimersByTime(600));
+    fireEvent.click(document.querySelector<HTMLElement>('[data-cursor-chat="tab-1"]')!);
+    expect([parseFloat(openChat()!.style.left), parseFloat(openChat()!.style.top)]).toEqual([
+      start.left + 120,
+      start.top + 60,
+    ]);
+    act(() => useViewerStore.getState().updateSettings({ agentCursor: "glide" }));
+  });
+
+  it("a press on a header button is the button's, never a drag", () => {
+    const { send } = setup();
+    const chat = openFromBubble(send);
+    const where = [chat.style.left, chat.style.top];
+    dragBy(within(chat).getByRole("button", { name: "Inbox" }), 120, 60);
+    expect([openChat()!.style.left, openChat()!.style.top]).toEqual(where);
+    act(() => useViewerStore.getState().updateSettings({ agentCursor: "glide" }));
+  });
+
+  it("minimises to its strip, tether still running; a press restores it, the ^ closes it", () => {
+    const { send } = setup();
+    const chat = openFromBubble(send);
+    fireEvent.click(within(chat).getByRole("button", { name: "Minimise" }));
+    const strip = openChat()!;
+    expect(strip.hasAttribute("data-minimized")).toBe(true);
+    expect(strip.querySelector("[data-strip-line]")!.textContent).toBe("Here: the venue line.");
+    expect(document.querySelector('[data-chat-tether="tab-1"]')).not.toBeNull();
+    // Dragged as a strip, it stays a strip.
+    dragBy(strip.querySelector<HTMLElement>("[data-drag-handle]")!, 40, 0);
+    expect(openChat()!.hasAttribute("data-minimized")).toBe(true);
+    // A press without a move restores it.
+    dragBy(openChat()!.querySelector<HTMLElement>("[data-drag-handle]")!, 0, 0);
+    expect(openChat()!.hasAttribute("data-minimized")).toBe(false);
+    fireEvent.click(within(openChat()!).getByRole("button", { name: "Minimise" }));
+    fireEvent.click(within(openChat()!).getByRole("button", { name: "Close (Esc)" }));
+    expect(openChat()).toBeNull();
+    act(() => useViewerStore.getState().updateSettings({ agentCursor: "glide" }));
+  });
+
   it("stays where it opened, tethered, while the cursor works on", () => {
     const { send } = setup();
     act(() => useViewerStore.getState().updateSettings({ agentCursor: "jump" }));

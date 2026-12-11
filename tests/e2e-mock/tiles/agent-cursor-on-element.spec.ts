@@ -453,3 +453,68 @@ test("a docked chat stays still while the cursor works, tethered to its tip @p1"
     .toBe(true);
   await page.screenshot({ path: info.outputPath("docked-chat.png") });
 });
+
+test("the docked chat drags by its header and minimises to a strip, its tether still on the tip @p1", async ({
+  page,
+}, info) => {
+  const { frameA } = await openTiles(page);
+  const ship = await refOf(page, frameA, "checkbox", "Ship it");
+  expect(
+    await drive(page, frameA, MIRA, { kind: "act", action: "hover", ref: ship }),
+  ).toMatchObject({
+    status: "ok",
+  });
+  await page.evaluate(
+    async ([path, session]) => {
+      const pointer = document
+        .querySelector(`[data-agent-cursor="${session}"] .cs-agent-pointer`)!
+        .getBoundingClientRect();
+      (await import(/* @vite-ignore */ path)).openCursorChat(
+        session,
+        { x: pointer.left + 1, y: pointer.top + 1 },
+        "cursor",
+      );
+    },
+    ["/src/features/presence/lib/cursor-chat-open.ts", MIRA.session] as const,
+  );
+  const chat = page.locator(`[data-cursor-chat="${MIRA.session}"][data-open]`);
+  await expect(chat).toBeVisible();
+  const tetherOnTip = async () =>
+    page.evaluate((session) => {
+      const line = document.querySelector(`[data-chat-tether="${session}"] line`)!;
+      const p = document
+        .querySelector(`[data-agent-cursor="${session}"] .cs-agent-pointer`)!
+        .getBoundingClientRect();
+      const end = { x: Number(line.getAttribute("x2")), y: Number(line.getAttribute("y2")) };
+      const tip = { x: p.left + p.width / 14, y: p.top + p.height / 18 };
+      return (
+        getComputedStyle(line).visibility === "visible" &&
+        Math.abs(end.x - tip.x) <= 1 &&
+        Math.abs(end.y - tip.y) <= 1
+      );
+    }, MIRA.session);
+  await expect.poll(tetherOnTip).toBe(true);
+  await page.screenshot({ path: info.outputPath("chat-open.png") });
+  // Dragged by its header to the left: it stays there, and the tether follows.
+  const head = chat.locator("[data-drag-handle]");
+  const box = (await head.boundingBox())!;
+  const before = (await chat.boundingBox())!;
+  await page.mouse.move(box.x + 40, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 40 - 200, box.y + box.height / 2 - 140, { steps: 8 });
+  await page.mouse.up();
+  const dragged = (await chat.boundingBox())!;
+  expect(Math.abs(dragged.x - (before.x - 200))).toBeLessThanOrEqual(1);
+  expect(Math.abs(dragged.y - (before.y - 140))).toBeLessThanOrEqual(1);
+  await expect.poll(tetherOnTip).toBe(true);
+  await page.screenshot({ path: info.outputPath("chat-dragged.png") });
+  // Minimised: the strip stays where it was, tethered.
+  await chat.getByRole("button", { name: "Minimise" }).click();
+  await expect(chat).toHaveAttribute("data-minimized", "");
+  expect(Math.round((await chat.boundingBox())!.x)).toBe(Math.round(dragged.x));
+  await expect.poll(tetherOnTip).toBe(true);
+  await page.screenshot({ path: info.outputPath("chat-minimised.png") });
+  // A press restores it.
+  await chat.locator("[data-drag-handle]").click();
+  await expect(chat).not.toHaveAttribute("data-minimized", "");
+});
