@@ -59,6 +59,7 @@ import {
   underFace,
   useOpenCursorChat,
 } from "../lib/cursor-chat-open";
+import { browserCursorOf, useBrowserPointerMirror } from "../lib/browser-pointer-mirror";
 import { usePresenceStore } from "../lib/presence-store";
 import type { FaceSource } from "@/shared/lib/avatar-packs";
 
@@ -410,6 +411,42 @@ function AgentMark({
   // The person opened the chat, from the bubble or a face: it stays where it opened, still,
   // while the cursor works.
   const opened = useOpenCursorChat(item.session);
+  // Resting where it stopped with nothing done for a while: it fades, until its next step.
+  const idle = dest?.kind === "rest" && !presence.paused && now - presence.at > IDLE_MS;
+  // A click's press, once the cursor is there: keyed by its step, so each click shows its own.
+  const pressing =
+    dest?.kind === "target" &&
+    presence.step === "acting" &&
+    presence.what === "click" &&
+    now - presence.at < PRESS_MS + SETTLE_MS;
+  // Settled at its target: the agent's latest message, beside the cursor.
+  const targetBubble =
+    dest?.kind === "target" && talking && !moving && latest
+      ? bubbleText(latest, item.persona.name)
+      : null;
+  // Over a Browser tab the page is a native view this cursor is drawn under: its overlay draws
+  // the same cursor, sent from here (`browser-pointer-mirror.ts`).
+  useBrowserPointerMirror(
+    item.session,
+    browserCursorOf({
+      tile: item.tile,
+      dest,
+      frame:
+        dest?.kind === "target"
+          ? dest.frame
+          : place?.kind === "tile"
+            ? place.frame.getBoundingClientRect()
+            : null,
+      ms: moveMs,
+      name: item.persona.name,
+      color: colorOf(item),
+      face: item.persona.face,
+      bubble: targetBubble,
+      pressing,
+      faded: idle,
+      stepAt: presence.at,
+    }),
+  );
   if (hidden) return null;
   const color = { "--cs-agent-c": colorOf(item) } as CSSProperties;
   const pillFace =
@@ -511,18 +548,7 @@ function AgentMark({
   // At home, a done agent keeps its last line in a quiet bubble that opens the chat (C10).
   const homeLine =
     dest.kind === "home" && CURSOR_CHAT_SWITCHES.lastLineAtHome && !moving && !!latest;
-  const bubble =
-    (dest.kind === "target" && talking && !moving && latest) || homeLine
-      ? bubbleText(latest!, item.persona.name)
-      : null;
-  // Resting where it stopped with nothing done for a while: it fades, until its next step.
-  const idle = dest.kind === "rest" && !presence.paused && now - presence.at > IDLE_MS;
-  // A click's press, once the cursor is there: keyed by its step, so each click shows its own.
-  const pressing =
-    dest.kind === "target" &&
-    presence.step === "acting" &&
-    presence.what === "click" &&
-    now - presence.at < PRESS_MS + SETTLE_MS;
+  const bubble = targetBubble ?? (homeLine ? bubbleText(latest!, item.persona.name) : null);
   return (
     <>
       {pillFace}

@@ -79,7 +79,16 @@ async function mount(props: Parameters<typeof HtmlViewer>[0]) {
     if (!reply.ok) throw new Error(reply.error);
     return reply.data;
   };
-  return { call };
+  /** The page's shim says it is running, as a loaded page does. */
+  const ready = () =>
+    act(() => {
+      window.dispatchEvent(
+        new FrameMessageEvent("message", { data: { type: "codesense:ready" }, source: win }),
+      );
+    });
+  const heard = (type: string) =>
+    postMessage.mock.calls.map(([m]) => m).filter((m) => m.type === type);
+  return { call, ready, heard };
 }
 
 describe("HtmlViewer prefs (SW-DNS-2)", () => {
@@ -135,5 +144,25 @@ describe("HtmlViewer prefs (SW-DNS-2)", () => {
       );
     expect(audited).toHaveLength(0);
     expect(await doc.call("prefs")).toEqual({ i: 29 });
+  });
+
+  it("a write in one open frame of an entry reaches its other open frames, never itself", async () => {
+    // The same page open twice (as an Inbox card is, in the Inbox and at the cursor).
+    const here = await mount({ filePath: `${TEAM_ROOT}/card.html`, teamContentPath: TEAM_ROOT });
+    const there = await mount({ filePath: `${TEAM_ROOT}/card.html`, teamContentPath: TEAM_ROOT });
+    const elsewhere = await mount({
+      filePath: `${TEAM_ROOT}/other.html`,
+      teamContentPath: TEAM_ROOT,
+    });
+    here.ready();
+    there.ready();
+    elsewhere.ready();
+    await here.call("setPrefs", { answer: "approved" });
+    await waitFor(() => expect(there.heard("codesense:prefs-changed")).toHaveLength(1));
+    expect(there.heard("codesense:prefs-changed")[0]).toMatchObject({
+      prefs: { answer: "approved" },
+    });
+    expect(here.heard("codesense:prefs-changed")).toHaveLength(0);
+    expect(elsewhere.heard("codesense:prefs-changed")).toHaveLength(0);
   });
 });

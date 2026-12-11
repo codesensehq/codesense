@@ -128,9 +128,12 @@ export function BrowserTileBody({
     [tileKey],
   );
 
-  // Remember where the tab is, for the start page's list and for an Undo.
+  // Remember where the tab is, for the start page's list and for an Undo. A page that went
+  // somewhere (an agent drove it before the tab showed) is shown instead of the start page.
   useEffect(() => {
-    if (page?.url && page.url !== "about:blank") rememberAddress(tileKey, page.url);
+    if (!page?.url || page.url === "about:blank") return;
+    rememberAddress(tileKey, page.url);
+    setStart(false);
   }, [tileKey, page?.url]);
 
   // Keep the page on the stage, once per frame while the tab is shown.

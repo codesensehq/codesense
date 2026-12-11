@@ -3714,7 +3714,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Open a tile for the person, without taking their focus (unless `focus:true`). Pass `ref`, a tile ref: `doc:<org>:<team>/<path>`, `dashboard:team:<org>:<team>/<pane id>` or `dashboard:private:<org>/<pane id>`, `agent:<org>:<team>/<name>`, `story-page:<story id>`, `inbox:<org>`, `notes:<note id>`, `diff:<context|source>:<worktree id>`, `app:private:<org>/<app>/<tile>` or `app:team:<org>:<team>/<app>/<tile>` (an app's tile, `apps/<app>/tiles/<tile>.html`) or `file:<absolute path>`. A file of an app's `tiles/` folder, by `file:`, `doc:` or `docpath:`, opens as its app's tile (`app:`), the one tile it is: open, it is `existing`. `file:` opens any file by its absolute path as the app for its type (Markdown, HTML, code, Excalidraw): a file of the active team's content as that team's `doc:` tile, any other as a file of a source repo or worktree. With `file:`, optional `mode` (`rendered` or `source`, for Markdown and HTML) and `at` (a line number, e.g. \"42\", which scrolls a code tile to that line; for Markdown a line number or a heading's text; for a PDF `page=3`; for an Excel file `Sheet2!C5`, a sheet and a cell) set the view, also when the tile is already open. `mode` and `at` without a `file:` ref are refused. With no `target` it lands in the window showing your own tile or your workspace, else the main window, by the landing rule: a ref already open is left as it is (`existing`); a ref from another context repo the window hasn't pinned is refused `pinFirst` and the person is asked to pin it; a pinned ref is placed (`pinned`); else it opens as a split beside your tile (`besideAgent`); else, when your workspace is a tab of a tile group, as a tab in that group (`agentTile`); when your workspace is a tile of its own (as for an agent in a pane) or the only tile, as a new group to its right (`besideAgent`); else, outside any workspace, as a tab in the current workspace's focused tile (`focusedTile`); else at the end of the arrangement in the background (`backgroundTab`), and the window posts \"<you> opened <title> · Show · Undo\". `target:{window}` (a window number) lands in the file that window shows. `target:{group, side?, workspace?}` opens the ref in that tile group of the focused tiles (or of `workspace`'s own), by `tileId` or exact name from tile_list: as its shown tab, or with `side` (left, right, top, bottom) as a new group beside it; a ref already open is refused, naming its group; it does not combine with `window`. It never moves keyboard focus or raises a window, unless `focus:true`, which focuses the opened tile: pass it only when the person asked to be taken there. `activate` (true: the opened tab becomes its group's shown tab; false: added behind) defaults to shown in a `target.group` and behind by the landing rule. Only the agent the person is talking to may move their view: anyone else's tab is added behind and never focused, and an asked `focus` or `activate` is refused with `activated:false, reason:\"not-talking-to\"`. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tileKey, org, groupId, fileId, rev, landing, activated, reason?}}`: `groupId` is the `tileId` of the tile group the tile is in, which tile_list lists and tile_move, tile_close and `target.group` take (null for `focusedTile`, whose group the window picks: find it with tile_list); `fileId` is the saved arrangement it was written to, for group_get. Or `{status:\"refused\", reason, message}` (pinFirst, flagOff, noSuchWindow) or `{status:\"validation\", message}`."
+        description = "Open a tile for the person, without taking their focus (unless `focus:true`). Pass `ref`, a tile ref: `doc:<org>:<team>/<path>`, `dashboard:team:<org>:<team>/<pane id>` or `dashboard:private:<org>/<pane id>`, `agent:<org>:<team>/<name>`, `story-page:<story id>`, `inbox:<org>`, `notes:<note id>`, `diff:<context|source>:<worktree id>`, `app:private:<org>/<app>/<tile>` or `app:team:<org>:<team>/<app>/<tile>` (an app's tile, `apps/<app>/tiles/<tile>.html`), `browser:<id>` (a Browser tab, a real web page: a new id of your own, letters, digits and `-`, opens a new one; then tile_act navigate {url}) or `file:<absolute path>`. A file of an app's `tiles/` folder, by `file:`, `doc:` or `docpath:`, opens as its app's tile (`app:`), the one tile it is: open, it is `existing`. `file:` opens any file by its absolute path as the app for its type (Markdown, HTML, code, Excalidraw): a file of the active team's content as that team's `doc:` tile, any other as a file of a source repo or worktree. With `file:`, optional `mode` (`rendered` or `source`, for Markdown and HTML) and `at` (a line number, e.g. \"42\", which scrolls a code tile to that line; for Markdown a line number or a heading's text; for a PDF `page=3`; for an Excel file `Sheet2!C5`, a sheet and a cell) set the view, also when the tile is already open. `mode` and `at` without a `file:` ref are refused. With no `target` it lands in the window showing your own tile or your workspace, else the main window, by the landing rule: a ref already open is left as it is (`existing`); a ref from another context repo the window hasn't pinned is refused `pinFirst` and the person is asked to pin it; a pinned ref is placed (`pinned`); else it opens as a split beside your tile (`besideAgent`); else, when your workspace is a tab of a tile group, as a tab in that group (`agentTile`); when your workspace is a tile of its own (as for an agent in a pane) or the only tile, as a new group to its right (`besideAgent`); else, outside any workspace, as a tab in the current workspace's focused tile (`focusedTile`); else at the end of the arrangement in the background (`backgroundTab`), and the window posts \"<you> opened <title> · Show · Undo\". `target:{window}` (a window number) lands in the file that window shows. `target:{group, side?, workspace?}` opens the ref in that tile group of the focused tiles (or of `workspace`'s own), by `tileId` or exact name from tile_list: as its shown tab, or with `side` (left, right, top, bottom) as a new group beside it; a ref already open is refused, naming its group; it does not combine with `window`. It never moves keyboard focus or raises a window, unless `focus:true`, which focuses the opened tile: pass it only when the person asked to be taken there. `activate` (true: the opened tab becomes its group's shown tab; false: added behind) defaults to shown in a `target.group` and behind by the landing rule. Only the agent the person is talking to may move their view: anyone else's tab is added behind and never focused, and an asked `focus` or `activate` is refused with `activated:false, reason:\"not-talking-to\"`. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tileKey, org, groupId, fileId, rev, landing, activated, reason?}}`: `groupId` is the `tileId` of the tile group the tile is in, which tile_list lists and tile_move, tile_close and `target.group` take (null for `focusedTile`, whose group the window picks: find it with tile_list); `fileId` is the saved arrangement it was written to, for group_get. Or `{status:\"refused\", reason, message}` (pinFirst, flagOff, noSuchWindow) or `{status:\"validation\", message}`."
     )]
     async fn tile_open(
         &self,
@@ -4068,7 +4068,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Use an open tile's UI, as a person would, or take one of an app's declared view actions. `tile` is a frame id tile_read lists, or a tile key from tile_list (`app:…`, `doc:…`, `inbox:…`, `page:…`): host tiles on screen in the main window take the generic actions too. Generic actions work on every app or HTML tile with no app code, by a `ref` from tile_read's `elements`, with `args`: `click` {ref}; `type` {ref, text, submit? (press Enter after), append? (keep what the field holds), pace? (`instant` for bulk text; by default it types at a pace the person can watch)}; `press` {key, ref?} (like Enter, ArrowDown, Shift+Tab; on the focused element without a ref); `select` {ref, option} (an option's label or value); `scroll` {ref} into view, or {direction: up|down} (only when the person is talking to you; anyone else gets `{status:\"refused\", reason:\"not-talking-to\"}`); `hover` {ref}; `show` {ref}: to point the person at something, use show: the tile brings it into view and outlines it, with no click and no edit. In a tile the person can see, every target comes into view inside that tile, smoothly, and its outline fades after you move on; nothing moves the person to another tile. Done: `{status:\"ok\", data:{ok:true, tile, action, target:{ref, role, name}, typed?, elements}}` with the elements after the action. A ref that names nothing now: `{status:\"stale\", message:\"stale: re-read\"}`; read again, never guess. If the person types into or focuses the field you are filling, you stop at once and keep what is there: `{status:\"yielded\", reason:\"person-editing\", typed, elements}`; their edits are never overwritten. An approve, send or allow control (`confirm: true`) is used only when you are the agent the person is chatting with (your workspace or your agent tile is on their screen, or they last wrote to you); any other agent gets `{status:\"refused\", reason:\"needs-person\"}` and the control stays; every attempt is audited. A verb the page calls because of your action (`codesense.app.call`) is attributed to you and passes the same gate as the page's own calls: a `confirm: always` verb (send) still asks the person. A declared view action (`action` like `gmail.filter`, args as app_describe declares them) is a shortcut: `{status:\"ok\", data:{ok:true, tile, action}}` once the tile's handler finished; refused with a reason when not declared, the args do not fit, the tile has no handler, or it takes more than 5 s. Pass `why`, one short line on why you act: the person following along sees it with the action. You may drive a tile when your scope may read its page's file: that covers the tiles in the workspace the person is viewing and your own. Gated by the Interactive tier."
+        description = "Use an open tile's UI, as a person would, or take one of an app's declared view actions. `tile` is a frame id tile_read lists, or a tile key from tile_list (`app:…`, `doc:…`, `inbox:…`, `page:…`): host tiles on screen in the main window take the generic actions too. Generic actions work on every app or HTML tile with no app code, by a `ref` from tile_read's `elements`, with `args`: `click` {ref}; `type` {ref, text, submit? (press Enter after), append? (keep what the field holds), pace? (`instant` for bulk text; by default it types at a pace the person can watch)}; `press` {key, ref?} (like Enter, ArrowDown, Shift+Tab; on the focused element without a ref); `select` {ref, option} (an option's label or value); `scroll` {ref} into view, or {direction: up|down} (only when the person is talking to you; anyone else gets `{status:\"refused\", reason:\"not-talking-to\"}`); `hover` {ref}; `show` {ref}: to point the person at something, use show: the tile brings it into view and outlines it, with no click and no edit. In a tile the person can see, every target comes into view inside that tile, smoothly, and its outline fades after you move on; nothing moves the person to another tile. Done: `{status:\"ok\", data:{ok:true, tile, action, target:{ref, role, name}, typed?, elements}}` with the elements after the action. A ref that names nothing now: `{status:\"stale\", message:\"stale: re-read\"}`; read again, never guess. If the person types into or focuses the field you are filling, you stop at once and keep what is there: `{status:\"yielded\", reason:\"person-editing\", typed, elements}`; their edits are never overwritten. An approve, send or allow control (`confirm: true`) is used only when you are the agent the person is chatting with (your workspace or your agent tile is on their screen, or they last wrote to you); any other agent gets `{status:\"refused\", reason:\"needs-person\"}` and the control stays; every attempt is audited. A verb the page calls because of your action (`codesense.app.call`) is attributed to you and passes the same gate as the page's own calls: a `confirm: always` verb (send) still asks the person. A declared view action (`action` like `gmail.filter`, args as app_describe declares them) is a shortcut: `{status:\"ok\", data:{ok:true, tile, action}}` once the tile's handler finished; refused with a reason when not declared, the args do not fit, the tile has no handler, or it takes more than 5 s. Pass `why`, one short line on why you act: the person following along sees it with the action. You may drive a tile when your scope may read its page's file: that covers the tiles in the workspace the person is viewing and your own. A Browser tab (`browser:<id>`, a real web page) takes the generic actions and also `navigate` {url} (http or https, never this Mac's own servers), `back` and `forward`; each answers `{status:\"ok\", url, title, elements}` once the new page has loaded, and a click or Enter that opens a page waits for it too. Gated by the Interactive tier."
     )]
     async fn tile_act(
         &self,
@@ -4095,14 +4095,15 @@ impl CodesenseHandler {
                 Err(message) => return refuse(message),
             };
         let browser = matches!(target, crate::apps::drive::Target::Browser { .. });
-        if crate::apps::drive::is_generic(&params.action) || (browser && params.action == "navigate")
+        if crate::apps::drive::is_generic(&params.action)
+            || (browser && crate::apps::browser_drive::is_browser_action(&params.action))
         {
             return self.tile_act_generic(params, target).await;
         }
         if browser {
             return refuse(format!(
                 "{} is a Browser tab: it takes the generic actions (click, type, press, scroll, \
-                 hover, show) and navigate {{url}}",
+                 hover, show), navigate {{url}}, back and forward",
                 params.tile
             ));
         }
@@ -9846,6 +9847,12 @@ impl CodesenseHandler {
         op: serde_json::Map<String, serde_json::Value>,
         timeout: std::time::Duration,
     ) -> Result<serde_json::Value, String> {
+        let registry = self
+            .app_handle
+            .try_state::<crate::browser::BrowserRegistry>()
+            .ok_or("this build has no browser engine")?;
+        // A tab opened behind the shown one has no page until it shows: make it now.
+        registry.ensure_open(key).await.map_err(|e| e.to_string())?;
         let cdp = crate::apps::browser_drive::engine_cdp(&self.app_handle, key)
             .ok_or("this Browser tab is not open, or this build has no browser engine")?;
         let drives = self
@@ -9872,14 +9879,29 @@ impl CodesenseHandler {
                     key,
                     &op,
                     crate::apps::browser_drive::TYPE_PACE,
+                    crate::apps::browser_drive::ARRIVE_CAP,
                     &on_step,
                 )
                 .await
             }
         };
-        tokio::time::timeout(timeout, run)
+        // The pages this op loads are this agent's visits in the person's history.
+        let driver = self.caller_role_key().await;
+        registry.set_driver(key, driver.as_deref());
+        let answer = tokio::time::timeout(timeout, run)
             .await
-            .map_err(|_| "the Browser tab did not answer in time".to_string())?
+            .map_err(|_| "the Browser tab did not answer in time".to_string());
+        registry.set_driver(key, None);
+        answer?
+    }
+
+    /// The role key of the agent calling (its claimed role, else its handle), when it runs.
+    async fn caller_role_key(&self) -> Option<String> {
+        let session = self.connection_session()?;
+        let (_, rows) = self.present_set_live().await?;
+        super::identity_tools::running_in(&rows, &session)
+            .ok()
+            .map(super::session_list::role_key_of)
     }
 
     /// Whether this caller may read or drive `target`: a frame when its scope may read the
@@ -9937,8 +9959,10 @@ impl CodesenseHandler {
             return refuse(message);
         }
         let args = params.args.as_ref().unwrap_or(&serde_json::Value::Null);
-        let op = if matches!(target, Target::Browser { .. }) && params.action == "navigate" {
-            crate::apps::browser_drive::navigate_op(args)
+        let op = if matches!(target, Target::Browser { .. })
+            && crate::apps::browser_drive::is_browser_action(&params.action)
+        {
+            crate::apps::browser_drive::browser_action_op(&params.action, args)
         } else {
             crate::apps::drive::generic_op(&params.action, args)
         };

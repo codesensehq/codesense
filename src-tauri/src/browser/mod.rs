@@ -23,6 +23,9 @@
 
 #[cfg(all(target_os = "macos", feature = "browser-engine"))]
 mod engine;
+/// An agent's cursor over a tab's page, drawn natively in its overlay.
+#[cfg(all(target_os = "macos", feature = "browser-engine"))]
+pub(crate) mod pointer;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -31,7 +34,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, Runtime, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewWindow};
 use tokio::sync::oneshot;
 
 /// What the UI says when the engine can't run here.
@@ -41,6 +44,8 @@ pub const STATE_EVENT: &str = "browser:state";
 /// A command-key shortcut pressed in a page (`{key, action}`, action `history` or `address`).
 #[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
 pub const SHORTCUT_EVENT: &str = "browser:shortcut";
+/// How long after an agent stops a page its op started still counts as its visit.
+const DRIVER_GRACE: Duration = Duration::from_secs(5);
 /// How long a DevTools call may take.
 const CDP_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a closed browser waits before it is destroyed: a tab dragged to another window closes
@@ -113,6 +118,14 @@ struct TabState {
     created: bool,
     /// On screen: placed visible and not suspended for a snapshot.
     shown: bool,
+    /// The agent driving the page (its role key), until it stops or the person takes over: the
+    /// pages that load meanwhile are recorded in history as that agent's.
+    driver: Option<String>,
+    /// When the driver stops counting: set when the agent says it stopped, so a page its last op
+    /// started still loads as its visit (`DRIVER_GRACE`). None while it drives.
+    driver_until: Option<std::time::Instant>,
+    /// Who the loading page is: the driver when the main frame started loading it.
+    loading_by: Option<String>,
 }
 
 #[derive(Default)]
@@ -179,6 +192,33 @@ impl BrowserRegistry {
         }
     }
 
+    /// Makes sure tab `key` has a page an agent can drive. A tab an agent opened behind the one
+    /// shown hasn't drawn its body yet: its page is made hidden in the main window, at a laptop's
+    /// size, and the tab takes it over when it shows.
+    pub(crate) async fn ensure_open(&self, key: &str) -> Result<(), BrowserError> {
+        if !is_browser_key(key) {
+            return Err(BrowserError::NoSuchTile);
+        }
+        if shared().tabs.lock().unwrap().get(key).is_some_and(|tab| tab.created) {
+            return Ok(());
+        }
+        let window = self
+            .app
+            .webview_windows()
+            .into_iter()
+            .find(|(label, _)| crate::windows::is_main(label))
+            .map(|(_, window)| window)
+            .ok_or(BrowserError::NotLoaded)?;
+        open_in(&self.app, window, key, String::new())
+            .await
+            .map_err(|why| if why == ENGINE_MISSING { BrowserError::NotLoaded } else { BrowserError::Cdp(why) })
+    }
+
+    /// Whether tab `key`'s page is loading, or `None` for a key no Browser tab has.
+    pub(crate) fn loading(&self, key: &str) -> Option<bool> {
+        shared().tabs.lock().unwrap().get(key).map(|tab| tab.state.loading)
+    }
+
     /// The page a tab shows, or `None` for a key no Browser tab has.
     pub fn page(&self, key: &str) -> Option<PageInfo> {
         shared().tabs.lock().unwrap().get(key).map(|tab| PageInfo {
@@ -192,6 +232,23 @@ impl BrowserRegistry {
     /// its snapshot during a drag.
     pub fn shown(&self, key: &str) -> bool {
         shared().tabs.lock().unwrap().get(key).is_some_and(|tab| tab.shown)
+    }
+
+    /// Marks the agent driving the tab (`Some(role key)`) or none: while one drives, each page the
+    /// tab loads goes in history as that agent's visit (`by`). The person's own click, scroll or key
+    /// in the page ends it, as does `None`.
+    pub fn set_driver(&self, key: &str, agent: Option<&str>) {
+        set_tab(key, |tab| match agent {
+            Some(agent) => {
+                tab.driver = Some(agent.to_owned());
+                tab.driver_until = None;
+            }
+            // Not cleared at once: the load its last op started usually ends after the op does.
+            None if tab.driver.is_some() => {
+                tab.driver_until = Some(std::time::Instant::now() + DRIVER_GRACE);
+            }
+            None => {}
+        });
     }
 
     /// Calls `f` with the key of the tab whenever the person clicks, scrolls or types in its page
@@ -227,6 +284,12 @@ fn cdp_answered(id: i32, result: Result<Value, String>) {
 /// The person used the page themselves.
 #[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
 fn person_input(key: &str) {
+    // The person took over: what loads now is theirs.
+    set_tab(key, |tab| {
+        tab.driver = None;
+        tab.driver_until = None;
+        tab.loading_by = None;
+    });
     let callbacks = shared().person_input.lock().unwrap().get(key).cloned().unwrap_or_default();
     for f in callbacks {
         f(key);
@@ -234,7 +297,6 @@ fn person_input(key: &str) {
 }
 
 /// Records and sends the address row's state.
-#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
 fn update_state(app: &AppHandle, key: &str, change: impl FnOnce(&mut BrowserState)) {
     let state = {
         let mut tabs = shared().tabs.lock().unwrap();
@@ -250,6 +312,31 @@ fn set_tab(key: &str, change: impl FnOnce(&mut TabState)) {
     if let Some(tab) = shared().tabs.lock().unwrap().get_mut(key) {
         change(tab);
     }
+}
+
+/// The agent driving the tab now, if one is (within the grace after it stopped).
+#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+fn driver_of(key: &str) -> Option<String> {
+    let tabs = shared().tabs.lock().unwrap();
+    let tab = tabs.get(key)?;
+    match tab.driver_until {
+        Some(until) if std::time::Instant::now() >= until => None,
+        _ => tab.driver.clone(),
+    }
+}
+
+/// The main frame started loading a page: it is the driver's visit, if an agent drives.
+#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+fn load_started(key: &str) {
+    let by = driver_of(key);
+    set_tab(key, |tab| tab.loading_by = by);
+}
+
+/// Who the page that just loaded is: the agent driving when it started loading, else the person.
+#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+fn loaded_by(key: &str) -> Option<String> {
+    let mut tabs = shared().tabs.lock().unwrap();
+    tabs.get_mut(key).and_then(|tab| tab.loading_by.take())
 }
 
 /// The title the engine last gave the tab's page, empty when none.
@@ -341,15 +428,23 @@ pub async fn browser_open(
     key: String,
     url: Option<String>,
 ) -> Result<(), String> {
-    check_key(&key)?;
-    shared().tabs.lock().unwrap().entry(key.clone()).or_insert_with(|| TabState {
-        state: BrowserState { key: key.clone(), ..Default::default() },
+    open_in(&app, window, &key, url.unwrap_or_default()).await
+}
+
+/// Opens tab `key`'s page in `window` (or keeps the one it has, moved there), on `url` when it is
+/// new: the one way a page is made, for the tab's body and for an agent.
+async fn open_in(app: &AppHandle, window: WebviewWindow, key: &str, url: String) -> Result<(), String> {
+    check_key(key)?;
+    shared().tabs.lock().unwrap().entry(key.to_string()).or_insert_with(|| TabState {
+        state: BrowserState { key: key.to_string(), ..Default::default() },
         ..Default::default()
     });
-    let main_app = app.clone();
-    let url = url.unwrap_or_default();
-    let opened = on_main(&app, move || open(&main_app, &window, &key, &url)).await?;
-    opened
+    let (main_app, owned) = (app.clone(), key.to_string());
+    on_main(app, move || open(&main_app, &window, &owned, &url)).await??;
+    // Say where the page is now: a tab that shows a page an agent already drove fills its address
+    // row from this, not from events sent before it listened.
+    update_state(app, key, |_| {});
+    Ok(())
 }
 
 /// Puts the tab's page on CSS rect (x, y, w, h) of the calling window's page, shown or hidden.
@@ -485,5 +580,34 @@ mod tests {
         forget("browser:t1");
         person_input("browser:t1");
         assert_eq!(hits.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_driver_holds_until_the_person_takes_over() {
+        shared().tabs.lock().unwrap().insert("browser:d1".into(), TabState::default());
+        set_tab("browser:d1", |tab| tab.driver = Some("scout".into()));
+        assert_eq!(driver_of("browser:d1").as_deref(), Some("scout"));
+        load_started("browser:d1");
+        person_input("browser:d1");
+        assert_eq!(driver_of("browser:d1"), None);
+        assert_eq!(loaded_by("browser:d1"), None);
+        forget("browser:d1");
+    }
+
+    #[test]
+    fn a_page_an_agent_started_loading_is_its_visit_after_it_stops() {
+        let registry_key = "browser:d2";
+        shared().tabs.lock().unwrap().insert(registry_key.into(), TabState::default());
+        set_tab(registry_key, |tab| tab.driver = Some("scout".into()));
+        load_started(registry_key);
+        // The op ends before the page does: the grace keeps it the agent's.
+        set_tab(registry_key, |tab| tab.driver_until = Some(std::time::Instant::now() + DRIVER_GRACE));
+        assert_eq!(loaded_by(registry_key).as_deref(), Some("scout"));
+        assert_eq!(loaded_by(registry_key), None, "taken once");
+        // After the grace, a new load is the person's.
+        set_tab(registry_key, |tab| tab.driver_until = Some(std::time::Instant::now()));
+        load_started(registry_key);
+        assert_eq!(loaded_by(registry_key), None);
+        forget(registry_key);
     }
 }

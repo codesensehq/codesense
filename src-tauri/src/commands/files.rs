@@ -698,6 +698,11 @@ struct MainWindowReadFs<'a, R: tauri::Runtime, F> {
 }
 impl<R: tauri::Runtime, F: FsGate> FsGate for MainWindowReadFs<'_, R, F> {
     fn admit(&self, path: &Path) -> Result<(), String> {
+        // A file the person opened from outside every context (Finder, a drop, Recent): only this
+        // unscoped reader admits it, never the scoped one agent and page file tools use.
+        if crate::commands::person_opens::is_granted(path) {
+            return Ok(());
+        }
         crate::context_repo::caller_scope::for_main_window_read(self.app, path).require(path)?;
         self.inner.admit(path)?;
         require_resolved_inside_root(path, self.app)

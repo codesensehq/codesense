@@ -7,8 +7,8 @@ use std::time::Duration;
 use serde_json::{json, Map, Value};
 
 use super::browser_drive::{
-    act, is_browser_tile, key_of, navigable, read, rect_of_box, snapshot, BrowserDrives, Cdp, Rect,
-    REDACTED,
+    act, browser_action_op, is_browser_tile, key_of, navigable, read, rect_of_box, snapshot,
+    BrowserDrives, Cdp, Rect, REDACTED,
 };
 
 /// A form page: a heading, a labelled text field, a password field and a button.
@@ -36,6 +36,10 @@ fn box_at(x: f64, y: f64, w: f64, h: f64) -> Value {
 #[derive(Default)]
 struct FakeBrowser {
     calls: Mutex<Vec<(String, Value)>>,
+    /// The tab's history, when a test gives it one: `Page.getNavigationHistory`'s answer.
+    history: Option<Value>,
+    /// What `loading()` answers, one per ask, then `false`; none means the engine doesn't say.
+    loads: Option<Mutex<Vec<bool>>>,
 }
 
 impl FakeBrowser {
@@ -67,14 +71,22 @@ impl Cdp for FakeBrowser {
             .push((method.into(), params.clone()));
         Ok(match method {
             "Accessibility.getFullAXTree" => form_tree(),
-            "Page.getNavigationHistory" => json!({"currentIndex": 0,
-                "entries": [{"url": "https://shop.example.com/signup", "title": "Sign up"}]}),
+            "Page.getNavigationHistory" => self.history.clone().unwrap_or_else(|| {
+                json!({"currentIndex": 0,
+                    "entries": [{"url": "https://shop.example.com/signup", "title": "Sign up"}]})
+            }),
             "DOM.getBoxModel" => box_at(40.0, 100.0, 200.0, 30.0),
             "Page.getLayoutMetrics" => {
                 json!({"cssVisualViewport": {"clientWidth": 800, "clientHeight": 600}})
             }
             _ => json!({}),
         })
+    }
+
+    fn loading(&self) -> Option<bool> {
+        let loads = self.loads.as_ref()?;
+        let mut loads = loads.lock().unwrap();
+        Some(if loads.is_empty() { false } else { loads.remove(0) })
     }
 }
 
@@ -137,6 +149,7 @@ async fn a_click_glides_to_the_target_then_presses_its_centre() {
         TILE,
         &op("click", json!({"ref": "e4"})),
         Duration::ZERO,
+        Duration::ZERO,
         &step,
     )
     .await
@@ -181,6 +194,7 @@ async fn type_clears_the_field_then_types_each_character_and_can_submit() {
         &drives,
         TILE,
         &op("type", json!({"ref": "e2", "text": "ada", "submit": true})),
+        Duration::ZERO,
         Duration::ZERO,
         &|_| {},
     )
@@ -230,6 +244,7 @@ async fn the_persons_input_stops_typing_at_the_next_character_keeping_what_was_t
             json!({"ref": "e2", "text": "abcdef", "append": true}),
         ),
         Duration::ZERO,
+        Duration::ZERO,
         &|_| {},
     )
     .await
@@ -248,6 +263,7 @@ async fn a_ref_the_last_read_does_not_know_is_stale() {
         TILE,
         &op("click", json!({"ref": "e1"})),
         Duration::ZERO,
+        Duration::ZERO,
         &|_| {},
     )
     .await
@@ -265,6 +281,7 @@ async fn navigate_opens_web_pages_only() {
         &drives,
         TILE,
         &op("navigate", json!({"url": "https://example.com/a"})),
+        Duration::ZERO,
         Duration::ZERO,
         &|_| {},
     )
@@ -285,6 +302,60 @@ async fn navigate_opens_web_pages_only() {
     ] {
         assert!(navigable(refused).is_err(), "{refused}");
     }
+}
+
+#[tokio::test]
+async fn back_and_forward_step_through_the_tabs_history() {
+    let fake = FakeBrowser {
+        history: Some(json!({"currentIndex": 1, "entries": [
+            {"id": 7, "url": "https://a.example/", "title": "A"},
+            {"id": 8, "url": "https://b.example/", "title": "B"},
+        ]})),
+        ..Default::default()
+    };
+    let drives = BrowserDrives::default();
+    let out = act(&fake, &drives, TILE, &op("back", json!({})), Duration::ZERO, &|_| {})
+        .await
+        .unwrap();
+    assert_eq!(out["status"], "ok");
+    let calls = fake.calls.lock().unwrap().clone();
+    assert!(calls.contains(&("Page.navigateToHistoryEntry".into(), json!({"entryId": 7}))));
+    let err = act(&fake, &drives, TILE, &op("forward", json!({})), Duration::ZERO, &|_| {})
+        .await
+        .unwrap_err();
+    assert!(err.contains("no later page"), "{err}");
+}
+
+#[tokio::test]
+async fn a_click_that_starts_a_page_reads_it_once_it_has_loaded() {
+    // Not loading yet when the click lands, then loading, then done.
+    let fake = FakeBrowser {
+        loads: Some(Mutex::new(vec![false, true, true, false])),
+        ..Default::default()
+    };
+    let drives = BrowserDrives::default();
+    read(&fake, &drives, TILE).await.unwrap();
+    let out = act(&fake, &drives, TILE, &op("click", json!({"ref": "e4"})), Duration::ZERO, &|_| {})
+        .await
+        .unwrap();
+    assert_eq!(out["status"], "ok");
+    assert!(fake.loads.as_ref().unwrap().lock().unwrap().is_empty(), "waited for the load");
+    // The page read after the click comes after the press and release.
+    let methods = fake.methods();
+    let released = methods.iter().rposition(|m| m == "Input.dispatchMouseEvent").unwrap();
+    let reread = methods.iter().rposition(|m| m == "Accessibility.getFullAXTree").unwrap();
+    assert!(reread > released);
+}
+
+#[test]
+fn browser_actions_take_their_own_args() {
+    assert!(browser_action_op("back", &json!({})).is_ok());
+    assert!(browser_action_op("back", &json!({"url": "https://a.example"})).is_err());
+    assert_eq!(
+        browser_action_op("navigate", &json!({"url": "https://a.example/"})).unwrap()["url"],
+        "https://a.example/"
+    );
+    assert!(browser_action_op("navigate", &json!({"url": "file:///etc/hosts"})).is_err());
 }
 
 #[test]
@@ -311,4 +382,41 @@ fn a_box_is_its_border_quad() {
         })
     );
     assert_eq!(rect_of_box(&json!({})), None);
+}
+
+#[tokio::test]
+async fn an_act_waits_for_the_cursor_to_arrive_but_never_past_the_cap() {
+    let fake = FakeBrowser::default();
+    let drives = std::sync::Arc::new(BrowserDrives::default());
+    read(&fake, &drives, TILE).await.unwrap();
+    // No cursor reports: the cap ends the wait.
+    let started = std::time::Instant::now();
+    act(
+        &fake,
+        &drives,
+        TILE,
+        &op("click", json!({"ref": "e4"})),
+        Duration::ZERO,
+        Duration::from_millis(80),
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    assert!(started.elapsed() >= Duration::from_millis(80));
+    // A cursor that arrives lets the act go on at once.
+    let arriving = drives.clone();
+    let on_step = move |_: Rect| arriving.arrived(TILE);
+    let started = std::time::Instant::now();
+    act(
+        &fake,
+        &drives,
+        TILE,
+        &op("click", json!({"ref": "e4"})),
+        Duration::ZERO,
+        Duration::from_secs(5),
+        &on_step,
+    )
+    .await
+    .unwrap();
+    assert!(started.elapsed() < Duration::from_secs(1));
 }
