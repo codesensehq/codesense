@@ -128,6 +128,8 @@ export function createMockBackend(
     ...tiles.handlers,
     ...namedWorkspaceHandlers(search),
     ...windowOpenHandlers(search),
+    // Finder's Open With queue is empty in a browser.
+    take_finder_opens: () => [],
   };
   Object.assign(handlers, outsideFileHandlers(state, { ...handlers }));
   // SW-XS-15: the left nav's agent context world, opt-in (`?context=demo`).

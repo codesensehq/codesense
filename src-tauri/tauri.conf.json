@@ -63,7 +63,23 @@
       "files": {
         "MacOS/codesense-emulator": "binaries/codesense-emulator"
       }
-    }
+    },
+    "fileAssociations": [
+      {
+        "ext": ["md", "markdown"],
+        "name": "Markdown document",
+        "role": "Viewer",
+        "rank": "Alternate",
+        "mimeType": "text/markdown"
+      },
+      {
+        "ext": ["txt", "json", "csv"],
+        "name": "Text document",
+        "role": "Viewer",
+        "rank": "Alternate",
+        "mimeType": "text/plain"
+      }
+    ]
   },
   "plugins": {
     "updater": {

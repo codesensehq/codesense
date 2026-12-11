@@ -3415,6 +3415,10 @@ export const grantPersonOpen = (path: string) => invoke<string>("grant_person_op
 /** Whether `path` is in a context the app reads (a context root or a registered worktree). */
 export const fileInContext = (path: string) => invoke<boolean>("file_in_context", { path });
 
+/** The files Finder opened with the app ("Open With") that the main window hasn't taken yet;
+ *  taking them empties the queue. Each is already readable (granted as the person's open). */
+export const takeFinderOpens = () => invoke<string[]>("take_finder_opens");
+
 /** Where an app tile (`app:` key) is: its page, the content folder it is served from, and its tab
  *  name from its app's manifest. */
 export interface ResolvedAppTile {
