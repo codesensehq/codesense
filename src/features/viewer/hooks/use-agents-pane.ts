@@ -14,7 +14,11 @@ import {
 } from "@/features/viewer/lib/agent-list-projection";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { flattenNodes, NO_WORKSPACE_ID } from "@/features/agents/lib/agent-list-layout";
+import {
+  flattenNodes,
+  NO_WORKSPACE_ID,
+  type AgentListArrange,
+} from "@/features/agents/lib/agent-list-layout";
 import { launchUnderAgent } from "@/features/agents/lib/launch-sheet";
 import type { RemoteMachineIdentity } from "@/features/machines/components/machine-location-badge";
 import { machineColor } from "@/features/machines/lib/machine-color";
@@ -130,6 +134,9 @@ function repoGlyphsForTeam(
 /** How long after the list first paints a row counts as having arrived (and eases in). */
 const SETTLE_MS = 800;
 
+/** The live list's arrangements: by work first, and no team layer. */
+const LIVE_ARRANGE_CHOICES: readonly AgentListArrange[] = ["work", "status", "manager"];
+
 export interface AgentsPaneOptions {
   teamKey: string;
   /** False while the list is out of sight: its clocks and watchers stop. */
@@ -141,6 +148,8 @@ export interface AgentsPaneOptions {
   scope?: "dock" | "live";
   /** A row click (Live goes to the tab in place); the dock's default shows it in its column. */
   onReveal?: (row: AgentSessionRow) => void;
+  /** Live only: the arrangement it opens in. The nav's list opens by work. */
+  initialArrange?: AgentListArrange;
 }
 
 export function useAgentsPane({
@@ -149,6 +158,7 @@ export function useAgentsPane({
   narrow = false,
   scope = "dock",
   onReveal,
+  initialArrange = "teams",
 }: AgentsPaneOptions) {
   const settled = useSettled(open);
   // Tiles on, the list shows no team: the saved hidden teams, team focus and "By team" arrange are
@@ -181,14 +191,16 @@ export function useAgentsPane({
   const arrowFilter = workspaceFilter;
   const storedArrange = useViewerStore((s) => s.agentsPaneArrange);
   const setStoredArrange = useViewerStore((s) => s.setAgentsPaneArrange);
-  // Live groups by workspace card (the team layer is never drawn, `teamless`).
-  const [ownArrange, setOwnArrange] = useState<typeof storedArrange>("teams");
-  const arrange = live
+  // Live groups by workspace card unless its host opens it by work (the team layer is never
+  // drawn, `teamless`).
+  const [ownArrange, setOwnArrange] = useState<AgentListArrange>(initialArrange);
+  const arrange: AgentListArrange = live
     ? ownArrange
     : teamless && storedArrange === "teams"
       ? "status"
       : storedArrange;
-  const setArrange = live ? setOwnArrange : setStoredArrange;
+  const setArrange = (next: AgentListArrange) =>
+    live ? setOwnArrange(next) : next !== "work" && setStoredArrange(next);
   const [arrangeAnchor, setArrangeAnchor] = useState<{
     key: string;
     within: number;
@@ -851,7 +863,7 @@ export function useAgentsPane({
         {
           statusOf,
           textOf: (node) => searchTextOf(node, searchIdentity),
-          manager: arrange === "manager",
+          manager: arrange === "manager" || arrange === "work",
         },
       ),
     [
@@ -1001,6 +1013,8 @@ export function useAgentsPane({
     onWorkspaceChange: setWorkspaceFilter,
     onClearAll: clearPaneFilters,
     arrange,
+    // Only the live list offers By work; the dock's saved arrangement never takes it.
+    arrangeChoices: live ? LIVE_ARRANGE_CHOICES : undefined,
     onArrangeChange: changeArrange,
     arrangeAnchor,
     onArrangeAnchorConsumed: consumeArrangeAnchor,

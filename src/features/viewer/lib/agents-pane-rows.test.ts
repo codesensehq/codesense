@@ -535,3 +535,102 @@ describe("manager arrangement with no team heads", () => {
     expect(rows.filter((r) => r.kind === "manager-head")).toHaveLength(2);
   });
 });
+
+describe("buildPaneRows by work", () => {
+  const work = (rows: ReturnType<typeof buildPaneRows>) =>
+    rows.flatMap((r) =>
+      r.kind === "agent"
+        ? [[r.node.row.handle, r.depth, r.work, r.managerFolded ?? false] as const]
+        : [],
+    );
+
+  it("groups by lead across workspaces, with no workspace heading, and names the work", () => {
+    const team = teamOf(
+      "team-1",
+      [
+        row("atlas", { workGroup: "Q4 invoices", startedAtMs: 100 }),
+        row("helper-a", { launchedBy: "atlas", startedAtMs: 200 }),
+        row("helper-b", { launchedBy: "atlas", startedAtMs: 300 }),
+      ],
+      { atlas: "ws-a", "helper-a": "ws-a", "helper-b": "ws-b" },
+    );
+    const rows = buildPaneRows(input({ teams: [team], arrange: "work", teamHeads: false }));
+    expect(rows.every((r) => r.kind === "agent")).toBe(true);
+    expect(work(rows)).toEqual([
+      ["atlas", 0, "Q4 invoices", false],
+      ["helper-a", 1, undefined, false],
+      ["helper-b", 1, undefined, false],
+    ]);
+  });
+
+  it("makes every top-level agent the lead of its own group, by when its work started", () => {
+    const team = teamOf(
+      "team-1",
+      [row("late", { startedAtMs: 900 }), row("early", { startedAtMs: 100, workGroup: " " })],
+      { late: "ws-a", early: "ws-b" },
+    );
+    const rows = buildPaneRows(input({ teams: [team], arrange: "work", teamHeads: false }));
+    expect(work(rows)).toEqual([
+      ["early", 0, null, false],
+      ["late", 0, null, false],
+    ]);
+  });
+
+  it("keeps the order when states change: waiting never moves a group", () => {
+    const team = teamOf(
+      "team-1",
+      [row("first", { startedAtMs: 100 }), row("second", { startedAtMs: 200 })],
+      {},
+    );
+    const needs = new Set([agentRowKey("team-1", "second")]);
+    const rows = buildPaneRows(input({ teams: [team], arrange: "work", teamHeads: false, needs }));
+    expect(work(rows).map((r) => r[0])).toEqual(["first", "second"]);
+  });
+
+  it("folds a lead's helpers, and opens the fold on its own while a helper needs the person", () => {
+    const team = teamOf(
+      "team-1",
+      [
+        row("lead", { startedAtMs: 100 }),
+        row("h1", { launchedBy: "lead" }),
+        row("h2", { launchedBy: "lead" }),
+        row("h3", { launchedBy: "lead" }),
+      ],
+      {},
+    );
+    const collapsed = { [managerFoldKey("team-1", "lead")]: true };
+    const folded = buildPaneRows(
+      input({ teams: [team], arrange: "work", teamHeads: false, collapsed }),
+    );
+    expect(work(folded)).toEqual([["lead", 0, null, true]]);
+    const lead = folded[0]!;
+    expect(lead.kind === "agent" && lead.managerCanFold).toBe(true);
+    const waiting = buildPaneRows(
+      input({
+        teams: [team],
+        arrange: "work",
+        teamHeads: false,
+        collapsed,
+        needs: new Set([agentRowKey("team-1", "h2")]),
+      }),
+    );
+    expect(work(waiting).map((r) => r[0])).toEqual(["lead", "h1", "h2", "h3"]);
+  });
+
+  it("lets every node with agents below it fold, a helper's helpers too", () => {
+    const team = teamOf(
+      "team-1",
+      [row("lead"), row("mid", { launchedBy: "lead" }), row("leaf", { launchedBy: "mid" })],
+      {},
+    );
+    const rows = buildPaneRows(input({ teams: [team], arrange: "work", teamHeads: false }));
+    const canFold = rows.flatMap((r) =>
+      r.kind === "agent" ? [[r.node.row.handle, r.managerCanFold] as const] : [],
+    );
+    expect(canFold).toEqual([
+      ["lead", true],
+      ["mid", true],
+      ["leaf", false],
+    ]);
+  });
+});
