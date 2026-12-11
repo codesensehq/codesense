@@ -32,7 +32,10 @@ fn raw_record(dir: &Path, id: &str) -> serde_json::Value {
 
 /// The old single file, as an install before the per-workspace store wrote it.
 fn write_old_file(dir: &Path, workspaces: Vec<SavedWorkspace>) {
-    let file = File { version: 1, workspaces };
+    let file = File {
+        version: 1,
+        workspaces,
+    };
     std::fs::write(file_in(dir), serde_json::to_string(&file).unwrap()).unwrap();
 }
 
@@ -44,13 +47,25 @@ fn the_old_file_is_split_once_into_one_file_per_workspace_and_kept_as_a_backup()
     write_old_file(dir.path(), vec![beta.clone(), record("ws:alpha", "Alpha")]);
     let old = std::fs::read_to_string(file_in(dir.path())).unwrap();
     // Oldest first, as before.
-    assert_eq!(list_in(dir.path()).unwrap(), vec![record("ws:alpha", "Alpha"), beta.clone()]);
+    assert_eq!(
+        list_in(dir.path()).unwrap(),
+        vec![record("ws:alpha", "Alpha"), beta.clone()]
+    );
     assert!(!file_in(dir.path()).exists(), "the old file is moved aside");
-    assert_eq!(std::fs::read_to_string(dir.path().join(BACKUP_NAME)).unwrap(), old);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(BACKUP_NAME)).unwrap(),
+        old
+    );
     assert!(record_path(dir.path(), "ws:alpha").exists());
     // Again: nothing to split, and the same list.
-    assert_eq!(list_in(dir.path()).unwrap(), vec![record("ws:alpha", "Alpha"), beta]);
-    assert_eq!(std::fs::read_to_string(dir.path().join(BACKUP_NAME)).unwrap(), old);
+    assert_eq!(
+        list_in(dir.path()).unwrap(),
+        vec![record("ws:alpha", "Alpha"), beta]
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(BACKUP_NAME)).unwrap(),
+        old
+    );
 }
 
 #[test]
@@ -58,11 +73,17 @@ fn a_save_writes_its_own_file_and_leaves_the_others_untouched() {
     let dir = tempfile::tempdir().unwrap();
     put_in(dir.path(), record("ws:alpha", "Alpha")).unwrap();
     put_in(dir.path(), record("ws:beta", "Beta")).unwrap();
-    let beta_before = std::fs::metadata(record_path(dir.path(), "ws:beta")).unwrap().modified().unwrap();
+    let beta_before = std::fs::metadata(record_path(dir.path(), "ws:beta"))
+        .unwrap()
+        .modified()
+        .unwrap();
     let mut alpha = record("ws:alpha", "Alpha renamed");
     alpha.saved_at_ms = 9;
     put_in(dir.path(), alpha).unwrap();
-    let beta_after = std::fs::metadata(record_path(dir.path(), "ws:beta")).unwrap().modified().unwrap();
+    let beta_after = std::fs::metadata(record_path(dir.path(), "ws:beta"))
+        .unwrap()
+        .modified()
+        .unwrap();
     assert_eq!(beta_before, beta_after);
     assert_eq!(raw_record(dir.path(), "ws:alpha")["name"], "Alpha renamed");
 }
@@ -107,7 +128,10 @@ fn a_bad_file_is_skipped_and_never_hides_the_rest() {
     let dir = tempfile::tempdir().unwrap();
     put_in(dir.path(), record("ws:alpha", "Alpha")).unwrap();
     std::fs::write(dir.path().join(DIR_NAME).join("broken.json"), "{not json").unwrap();
-    assert_eq!(list_in(dir.path()).unwrap(), vec![record("ws:alpha", "Alpha")]);
+    assert_eq!(
+        list_in(dir.path()).unwrap(),
+        vec![record("ws:alpha", "Alpha")]
+    );
 }
 
 #[test]
@@ -122,7 +146,11 @@ fn five_hundred_workspaces_list_fast() {
     let listed = list_in(dir.path()).unwrap();
     assert_eq!(listed.len(), 500);
     assert_eq!(listed[0].id, "ws:w000");
-    assert!(started.elapsed() < std::time::Duration::from_secs(2), "{:?}", started.elapsed());
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
 }
 
 #[test]
@@ -185,7 +213,10 @@ fn the_tiles_flag_never_touches_the_file() {
     for on in [false, true] {
         crate::flags::tests::local_tiles(dir.path(), on);
         assert_eq!(crate::flags::tiles_at_boot(dir.path()), on);
-        assert_eq!(list_in(dir.path()).unwrap(), vec![record("ws:kept", "Kept")]);
+        assert_eq!(
+            list_in(dir.path()).unwrap(),
+            vec![record("ws:kept", "Kept")]
+        );
     }
 }
 
@@ -199,7 +230,10 @@ fn joined_tabs_round_trip_and_an_old_record_loads_without_them() {
     });
     put_in(dir.path(), alpha.clone()).unwrap();
     put_in(dir.path(), record("ws:beta", "Beta")).unwrap();
-    assert_eq!(list_in(dir.path()).unwrap(), vec![alpha, record("ws:beta", "Beta")]);
+    assert_eq!(
+        list_in(dir.path()).unwrap(),
+        vec![alpha, record("ws:beta", "Beta")]
+    );
 
     let alpha = raw_record(dir.path(), "ws:alpha");
     assert_eq!(alpha["tabs"]["keys"][1], "party:ws:lobby");
@@ -222,5 +256,8 @@ fn the_foreman_workspace_is_never_deleted() {
     put_in(dir.path(), record("ws:foreman", "Foreman")).unwrap();
     assert!(delete_in(dir.path(), "ws:foreman--home").is_err());
     delete_in(dir.path(), "ws:foreman").unwrap();
-    assert_eq!(list_in(dir.path()).unwrap(), vec![record("ws:foreman--home", "Foreman")]);
+    assert_eq!(
+        list_in(dir.path()).unwrap(),
+        vec![record("ws:foreman--home", "Foreman")]
+    );
 }

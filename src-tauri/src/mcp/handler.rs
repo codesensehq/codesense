@@ -8259,7 +8259,8 @@ impl CodesenseHandler {
     ) -> Result<CallToolResult, ErrorData> {
         crate::commands::interactive_gate::InteractiveGate::admit("workspace_list")
             .map_err(gate_err)?;
-        let args = serde_json::to_value(&params).map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+        let args = serde_json::to_value(&params)
+            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
         let reply = super::named_workspace_tools::request(&self.app_handle, "list", args)
             .await
             .map_err(|e| ErrorData::invalid_params(e, None))?;

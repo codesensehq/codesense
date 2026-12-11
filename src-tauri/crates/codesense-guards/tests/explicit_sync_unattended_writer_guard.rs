@@ -2688,7 +2688,9 @@ const MAX_UNRESOLVED_PATHS: usize = 323;
 /// 7_063: the browser work's next changes added eight more; seven are rewritten the same way
 /// (`Result::ok`, `Iterator::find`, `str::`), and the one left is `serde_json`'s `.as_str()` on the
 /// URL argument in `browser_drive::browser_action_op`.
-const MAX_UNRESOLVED_METHODS: usize = 7_063;
+/// 7_064: the saved-workspace store reads its folder one file per workspace, and
+/// `DirEntry::path()` in `named_workspaces::list_in` has no form the census resolves.
+const MAX_UNRESOLVED_METHODS: usize = 7_064;
 
 /// The most lines each census list prints on failure; the env vars print them all.
 const LISTING_CAP: usize = 100;
