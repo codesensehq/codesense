@@ -3,14 +3,15 @@
  * An agent tab's parts in its tile's tab bar: its Chat | CLI flip, the other view's icon in the
  * same place in both views, and its ⋯ rows: the other view first while the bar has no room for
  * the flip, then Interrupt while a turn runs, Summary, Editor, Diff,
- * Agent page, then Stop… after a separator). Stop… asks first, through the agents list's
+ * Agent page, its live sessions while it has several (a pick shows that one), then Stop… after
+ * a separator). Stop… asks first, through the agents list's
  * confirmation; the dialog lives in `AgentTileStopHost`, mounted once beside the tiles, since a
  * menu's items unmount as it closes. A failed agent's ⋯ has no Stop…: it reads Close tile, for an
  * agent the tile shows crashed as well as one that has ended. An agent on an offline machine keeps
  * Stop… dimmed with the reason. The Foreman's tile has no Stop…: it is stopped from its page.
  */
 import { Check, MessageSquare, SquareTerminal } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import {
@@ -47,7 +48,12 @@ import { useAgentWaiting } from "../lib/agent-waiting";
 import { useEditorChoice } from "../lib/cli-workspace/store/terminal-selectors";
 import { editorLaunchLabel } from "../lib/editor-launch-label";
 import { jumpToSessionDivider, sessionSub, useRoleChatSessions } from "../lib/role-chat-sessions";
-import { sessionOfAgentKey } from "../lib/session-of-agent-key";
+import { retargetAgentTab } from "../lib/agent-tab-retarget";
+import {
+  liveSessionsOfAgentKey,
+  sessionOfAgentKey,
+  terminalTileKeyOf,
+} from "../lib/session-of-agent-key";
 import { openKeyInTiles } from "../lib/tile-key-actions";
 import { confirmEnd } from "../lib/terminal-close";
 import { useAgentTileProblem } from "../lib/agent-tile-problem";
@@ -194,6 +200,49 @@ function agentTabName(tileKey: string): string {
 }
 
 /** The agent's ⋯ rows, after the tab's own. `teamKey` is the team whose tiles hold the tab. */
+/** The agent tile's ⋯ rows for its agent's live sessions, while it has more than one: each by its
+ *  name and workspace, the one the tile shows checked. A pick shows that session in this tab; one
+ *  another tile shows already is shown there instead. */
+function LiveSessionRows({ tileKey, teamKey }: { tileKey: string; teamKey: string }) {
+  const rows = useInboxSessionsStore((s) => s.sessions);
+  const live = useMemo(
+    () =>
+      liveSessionsOfAgentKey(tileKey, rows).map((r) => ({
+        sessionId: r.sessionId ?? "",
+        label: r.displayName || r.handle,
+        workspace: r.story || r.workspace || "",
+        key: terminalTileKeyOf(r.sessionId ?? "", rows),
+      })),
+    [tileKey, rows],
+  );
+  const shown = useRunningSessionOfAgentKey(tileKey);
+  if (live.length < 2) return null;
+  return (
+    <>
+      <DropdownMenuSeparator />
+      <DropdownMenuLabel>Live sessions</DropdownMenuLabel>
+      {live.map((s) => (
+        <DropdownMenuItem
+          key={s.sessionId}
+          data-testid="agent-live-session-item"
+          onSelect={() => {
+            if (s.key !== tileKey && !retargetAgentTab(teamKey, tileKey, s.key))
+              openKeyInTiles(teamKey, s.key);
+          }}
+        >
+          <span className="flex w-full items-center gap-2">
+            {s.sessionId === shown ? <Check className="size-3.5" /> : <span className="size-3.5" />}
+            <span>{s.label}</span>
+            {s.workspace && (
+              <span className="ml-auto text-xs text-muted-foreground">{s.workspace}</span>
+            )}
+          </span>
+        </DropdownMenuItem>
+      ))}
+    </>
+  );
+}
+
 export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: string }) {
   const ref = tileRefOfKey(tileKey);
   const found = useInboxSessionsStore(
@@ -286,6 +335,7 @@ export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: 
           Agent page
         </DropdownMenuItem>
       )}
+      <LiveSessionRows tileKey={tileKey} teamKey={teamKey} />
       {roleSessions.length > 0 && (
         <>
           <DropdownMenuSeparator />
