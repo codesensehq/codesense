@@ -226,6 +226,15 @@ export function useSessionTiled(sessionId: string): boolean {
   );
 }
 
+/** Whether `sessionId`'s tab shows on a workspace strip (neither Hidden nor moved into a tile). */
+export function useSessionOnStrip(sessionId: string): boolean {
+  return useViewerStore((s) =>
+    Object.values(s.terminalLayout.byKey).some((layout) =>
+      layout.tabs.some((t) => t.sessionId === sessionId),
+    ),
+  );
+}
+
 /** Whether the saved app state is read. */
 export function useStateLoaded(): boolean {
   return useViewerStore((s) => s.stateLoaded);
