@@ -29,7 +29,7 @@ import {
 } from "@/shared/stores/viewer-store";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
-import { tabsOf } from "@/shared/tiling/tile-tabs";
+import { openTab, tabsOf } from "@/shared/tiling/tile-tabs";
 
 import {
   focusTileCell,
@@ -160,6 +160,7 @@ async function moveStartedIntoTile(
   teamKey: string,
   session: string,
   targetOf: (key: string) => TileTarget | null,
+  { focus = true }: { focus?: boolean } = {},
 ): Promise<StartedMove> {
   const homed = await new Promise<boolean>((done) =>
     onceTiles(() => !!selectSessionHome(useViewerStore.getState(), session), done, {
@@ -174,6 +175,11 @@ async function moveStartedIntoTile(
   const ref = tileRefOfKey(key) ?? { kind: "shell", tabId: session };
   const target = targetOf(key);
   if (!target) return { status: "refused", reason: "Every tile is full." };
+  // Added behind (a hidden or background launch): its tile keeps the tab it had in front.
+  const frontBefore =
+    !focus && "cell" in target
+      ? tabsOf(cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey), target.cell).active
+      : null;
   const opened = openTerminalInTile(teamKey, ref, target, rows);
   if (opened.status === "refused") return opened;
   const into = "cell" in target ? target.cell : null;
@@ -183,7 +189,9 @@ async function moveStartedIntoTile(
   if (!shown) return { status: "failed" };
   const cell = into ?? opened.key;
   recordTileLayoutChange(teamKey, before);
-  focusTileCell(teamKey, cell);
+  if (focus) focusTileCell(teamKey, cell);
+  else if (frontBefore && into)
+    useTileCellTabs.getState().update(teamKey, (c) => openTab(c, into, frontBefore));
   return { status: "shown", cell };
 }
 
@@ -203,13 +211,19 @@ export type OpenedTerminalPlacement =
 export async function placeOpenedTerminalInTile(
   teamKey: string,
   session: string,
+  { focus = true }: { focus?: boolean } = {},
 ): Promise<OpenedTerminalPlacement> {
   if (!tileKeysOn() || !selectScopeTileRoot(useViewerStore.getState(), teamKey))
     return { placed: false, reason: "no tile is on screen" };
-  const moved = await moveStartedIntoTile(teamKey, session, (key) => {
-    const cell = tileForNewTab(teamKey, key);
-    return cell ? { cell } : null;
-  });
+  const moved = await moveStartedIntoTile(
+    teamKey,
+    session,
+    (key) => {
+      const cell = tileForNewTab(teamKey, key);
+      return cell ? { cell } : null;
+    },
+    { focus },
+  );
   if (moved.status === "shown")
     return { placed: true, tile: moved.cell, tileName: tileNameOf(teamKey, moved.cell) };
   return {
