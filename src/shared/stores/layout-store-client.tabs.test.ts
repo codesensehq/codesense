@@ -29,7 +29,12 @@ import {
   type LayoutSlices,
   type LayoutTarget,
 } from "./layout-store-client";
-import { cellsOfTeam, useTileCellTabs } from "./tile-cell-tabs";
+import {
+  cellsOfTeam,
+  restoredTerminalKeys,
+  setTerminalSessionCheck,
+  useTileCellTabs,
+} from "./tile-cell-tabs";
 
 const TEAM = "acme:app";
 const FG: LayoutTarget = { kind: "foreground", teamKey: TEAM, railKey: null };
@@ -201,16 +206,20 @@ describe("a tile's tabs through a restart", () => {
     });
   });
 
-  it("leaves a terminal's tab to its session: it is never saved, so never doubled", async () => {
+  it("keeps an agent's tab and a live terminal's, never a bare id no session has", async () => {
+    setTerminalSessionCheck((id) => id === SHELL);
     await launch();
-    setCells({ "ws-a": { keys: ["ws-a", AGENT, STORY, SHELL], active: AGENT } });
+    setCells({ "ws-a": { keys: ["ws-a", AGENT, STORY, SHELL, "ws-gone"], active: AGENT } });
     await flushGroupCommits();
     expect(tabOps()).toEqual([
-      { op: "tabs", leafId: "ws-a", tabs: ["ws-a", STORY], active: "ws-a" },
+      { op: "tabs", leafId: "ws-a", tabs: ["ws-a", AGENT, STORY, SHELL], active: AGENT },
     ]);
 
     await launch();
-    expect(cells().get("ws-a")).toEqual({ keys: ["ws-a", STORY], active: "ws-a" });
+    expect(cells().get("ws-a")).toEqual({ keys: ["ws-a", AGENT, STORY, SHELL], active: AGENT });
+    expect([...restoredTerminalKeys].sort()).toEqual([AGENT, SHELL].sort());
+    setTerminalSessionCheck(() => false);
+    restoredTerminalKeys.clear();
   });
 
   it("puts back a saved tab another tile shows as its own tile once, in that tile", async () => {

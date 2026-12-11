@@ -6059,8 +6059,7 @@ describe("the Agents pane, round three", () => {
       row({ handle: "twin", sessionId: "sid-twin-2" }),
     ];
   }
-  const twinRow = (teamKey: string) =>
-    rowByKey(`status-agent:${agentRowKey(teamKey, "twin")}`);
+  const twinRow = (teamKey: string) => rowByKey(`status-agent:${agentRowKey(teamKey, "twin")}`);
   const count = () => screen.getByTestId("agents-count").textContent;
 
   it("a search match in one team keeps only that team's row of a twin handle, and the counts agree", async () => {
@@ -8860,10 +8859,11 @@ describe("the list names no team", () => {
     await screen.findByRole("button", { name: agentRow(/elsewhere/) });
     const menu = filterMenu();
     const arrange = within(menu).getByRole("radiogroup", { name: "Arrange" });
-    expect(within(arrange).getAllByRole("radio").map((r) => r.textContent)).toEqual([
-      "By status",
-      "By manager",
-    ]);
+    expect(
+      within(arrange)
+        .getAllByRole("radio")
+        .map((r) => r.textContent),
+    ).toEqual(["By status", "By manager"]);
     expect(
       within(arrange)
         .getAllByRole("radio")

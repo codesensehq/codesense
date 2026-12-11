@@ -35,6 +35,8 @@ pub struct Paragraph {
     props: Option<Range<usize>>,
     first_run_props: Option<Range<usize>>,
     markers: Vec<Range<usize>>,
+    /// It holds paragraphs of its own (a text box): replacing it would drop them.
+    holds_paragraphs: bool,
 }
 
 /// A document as an agent reads it.
@@ -130,6 +132,8 @@ fn changes(package: &Package, edits: &[Edit]) -> Result<BTreeMap<String, Vec<u8>
     };
     let document = parse(&xml, &styles)?;
     let edited = apply(&xml, &document, edits)?;
+    // Never hand back a document this reader can't read again.
+    parse(&edited, &styles)?;
     Ok(BTreeMap::from([(DOCUMENT.to_string(), edited)]))
 }
 
@@ -184,6 +188,10 @@ struct Open {
     outline: Option<u8>,
     in_props: bool,
     run_depth: usize,
+    /// How deep in `w:pPr` / a run's `w:rPr`: a tracked change (`w:pPrChange`, `w:rPrChange`)
+    /// nests the old properties inside the current ones, and only the outermost are its own.
+    props_depth: usize,
+    run_props_depth: usize,
 }
 
 fn parse(xml: &[u8], styles: &HashMap<String, u8>) -> Result<Document, OfficeError> {
@@ -202,6 +210,9 @@ fn parse(xml: &[u8], styles: &HashMap<String, u8>) -> Result<Document, OfficeErr
             Event::Eof => break,
             Event::Start(e) => match e.name().as_ref() {
                 "w:p" => {
+                    if let Some(parent) = stack.last_mut() {
+                        parent.p.holds_paragraphs = true;
+                    }
                     stack.push(Open {
                         p: Paragraph {
                             id: attr(&e, "w14:paraId").unwrap_or_else(|| format!("p{opened}")),
@@ -213,10 +224,13 @@ fn parse(xml: &[u8], styles: &HashMap<String, u8>) -> Result<Document, OfficeErr
                             props: None,
                             first_run_props: None,
                             markers: Vec::new(),
+                            holds_paragraphs: false,
                         },
                         outline: None,
                         in_props: false,
                         run_depth: 0,
+                        props_depth: 0,
+                        run_props_depth: 0,
                     });
                     opened += 1;
                 }
@@ -226,8 +240,11 @@ fn parse(xml: &[u8], styles: &HashMap<String, u8>) -> Result<Document, OfficeErr
                 "w:pPr" => {
                     if let Some(open) = stack.last_mut() {
                         if open.run_depth == 0 {
-                            open.in_props = true;
-                            open.p.props = Some(start..start);
+                            open.props_depth += 1;
+                            if open.props_depth == 1 {
+                                open.in_props = true;
+                                open.p.props = Some(start..start);
+                            }
                         }
                     }
                 }
@@ -238,8 +255,11 @@ fn parse(xml: &[u8], styles: &HashMap<String, u8>) -> Result<Document, OfficeErr
                 }
                 "w:rPr" => {
                     if let Some(open) = stack.last_mut() {
-                        if open.run_depth > 0 && open.p.first_run_props.is_none() {
-                            open.p.first_run_props = Some(start..start);
+                        if open.run_depth > 0 {
+                            open.run_props_depth += 1;
+                            if open.run_props_depth == 1 && open.p.first_run_props.is_none() {
+                                open.p.first_run_props = Some(start..start);
+                            }
                         }
                     }
                 }
@@ -261,11 +281,14 @@ fn parse(xml: &[u8], styles: &HashMap<String, u8>) -> Result<Document, OfficeErr
                 "w:instrText" => instr = instr.saturating_sub(1),
                 "w:pPr" => {
                     if let Some(open) = stack.last_mut() {
-                        if open.in_props {
-                            open.in_props = false;
-                            if let Some(props) = &mut open.p.props {
-                                props.end = end;
+                        if open.run_depth == 0 && open.props_depth > 0 {
+                            if open.props_depth == 1 {
+                                open.in_props = false;
+                                if let Some(props) = &mut open.p.props {
+                                    props.end = end;
+                                }
                             }
+                            open.props_depth -= 1;
                         }
                     }
                 }
@@ -276,10 +299,15 @@ fn parse(xml: &[u8], styles: &HashMap<String, u8>) -> Result<Document, OfficeErr
                 }
                 "w:rPr" => {
                     if let Some(open) = stack.last_mut() {
-                        if let Some(props) = &mut open.p.first_run_props {
-                            if props.end == props.start {
-                                props.end = end;
+                        if open.run_depth > 0 && open.run_props_depth > 0 {
+                            if open.run_props_depth == 1 {
+                                if let Some(props) = &mut open.p.first_run_props {
+                                    if props.end == props.start {
+                                        props.end = end;
+                                    }
+                                }
                             }
+                            open.run_props_depth -= 1;
                         }
                     }
                 }
@@ -305,14 +333,15 @@ fn parse(xml: &[u8], styles: &HashMap<String, u8>) -> Result<Document, OfficeErr
                                 props: None,
                                 first_run_props: None,
                                 markers: Vec::new(),
+                                holds_paragraphs: false,
                             },
                         ));
                     }
                     continue;
                 };
                 match name.as_ref() {
-                    "w:pStyle" if open.in_props => open.p.style = attr(&e, "w:val"),
-                    "w:outlineLvl" if open.in_props => {
+                    "w:pStyle" if open.props_depth == 1 => open.p.style = attr(&e, "w:val"),
+                    "w:outlineLvl" if open.props_depth == 1 => {
                         open.outline = attr(&e, "w:val")
                             .and_then(|v| v.parse::<u8>().ok())
                             .filter(|v| *v < 9)
@@ -328,10 +357,16 @@ fn parse(xml: &[u8], styles: &HashMap<String, u8>) -> Result<Document, OfficeErr
                     {
                         open.p.markers.push(start..end);
                     }
-                    "w:rPr" if open.run_depth > 0 && open.p.first_run_props.is_none() => {
+                    "w:rPr"
+                        if open.run_depth > 0
+                            && open.run_props_depth == 0
+                            && open.p.first_run_props.is_none() =>
+                    {
                         open.p.first_run_props = Some(start..end);
                     }
-                    "w:pPr" if open.run_depth == 0 => open.p.props = Some(start..end),
+                    "w:pPr" if open.run_depth == 0 && open.props_depth == 0 => {
+                        open.p.props = Some(start..end)
+                    }
                     _ => {}
                 }
             }
@@ -365,13 +400,32 @@ fn parse(xml: &[u8], styles: &HashMap<String, u8>) -> Result<Document, OfficeErr
     }
     // Nested paragraphs (text boxes) close before their container: reading order is by start.
     done.sort_by_key(|(_, p)| p.span.start);
+    // Word documents can repeat a `w14:paraId`; a repeat gets `~2`, `~3`, so every id names
+    // exactly one paragraph.
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    for (_, p) in &mut done {
+        let count = seen.entry(p.id.clone()).or_insert(0);
+        *count += 1;
+        if *count > 1 {
+            p.id = format!("{}~{count}", p.id);
+        }
+    }
     Ok(Document {
         paragraphs: done.into_iter().map(|(_, p)| p).collect(),
     })
 }
 
+/// Whether XML 1.0 allows `c` in text at all; Word refuses a file with any other.
+fn xml_char(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\r') || (c >= ' ' && c != '\u{FFFE}' && c != '\u{FFFF}')
+}
+
+/// `text` escaped for XML, with the characters XML forbids left out.
 fn escape(text: &str) -> String {
-    text.replace('&', "&amp;")
+    text.chars()
+        .filter(|c| xml_char(*c))
+        .collect::<String>()
+        .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
 }
@@ -471,6 +525,11 @@ fn apply(xml: &[u8], document: &Document, edits: &[Edit]) -> Result<Vec<u8>, Off
         match edit {
             Edit::Replace { id, text } => {
                 let p = find(id)?;
+                if p.holds_paragraphs {
+                    return Err(OfficeError::Corrupt(format!(
+                        "paragraph {id} holds a text box; edit the paragraphs inside it"
+                    )));
+                }
                 if splices.iter().any(|(r, _)| r == &p.span) {
                     return Err(OfficeError::Corrupt(format!("paragraph {id} edited twice")));
                 }
@@ -494,6 +553,19 @@ fn apply(xml: &[u8], document: &Document, edits: &[Edit]) -> Result<Vec<u8>, Off
             .then_with(|| rb.is_empty().cmp(&ra.is_empty()))
             .then_with(|| b.cmp(&a))
     });
+    // Ranges never overlap (a paragraph is replaced once, never one that holds others), and an
+    // insert never lands inside a replaced paragraph; a slip here would corrupt the document.
+    for (a, (ra, _)) in splices.iter().enumerate() {
+        for (rb, _) in &splices[a + 1..] {
+            let inside = |point: usize, r: &Range<usize>| r.start < point && point < r.end;
+            if (!ra.is_empty() && !rb.is_empty() && ra.start < rb.end && rb.start < ra.end)
+                || (rb.is_empty() && inside(rb.start, ra))
+                || (ra.is_empty() && inside(ra.start, rb))
+            {
+                return Err(OfficeError::Corrupt("edits overlap".into()));
+            }
+        }
+    }
     let mut out = xml.to_vec();
     for i in order {
         let (range, bytes) = &splices[i];

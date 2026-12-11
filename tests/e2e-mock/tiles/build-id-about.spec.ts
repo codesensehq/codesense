@@ -7,8 +7,21 @@ import { expect, test } from "@playwright/test";
  * The mock backend answers `get_build_info` with a fixed id.
  */
 
-test("the About row shows the build id and a click copies it @p1", async ({ page, context }) => {
-  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+test("the About row shows the build id and a click copies it @p1", async ({ page }) => {
+  // What the click writes to the clipboard, kept on the page: no clipboard permission on either
+  // engine.
+  await page.addInitScript(() => {
+    const w = window as unknown as { __copied?: string };
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          w.__copied = text;
+        },
+        readText: async () => w.__copied ?? "",
+      },
+    });
+  });
   await page.setViewportSize({ width: 1400, height: 900 });
   await page.goto("/");
   await expect
@@ -29,7 +42,7 @@ test("the About row shows the build id and a click copies it @p1", async ({ page
     .screenshot({ path: "test-results/build-id-about.png" });
   await line.click();
   await expect
-    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .poll(() => page.evaluate(() => (window as unknown as { __copied?: string }).__copied))
     .toBe(
       "CodeSense 0.1.1 · 6de0eff5f · browser-engine · 2026-12-10 22:00 UTC (branch integration/tiles-mw-memes, debug)",
     );

@@ -26,7 +26,12 @@ import {
   searchHistory,
   type DeleteRange,
 } from "../lib/browser-history-view";
-import { forgetHistory, refreshHistory, useBrowserLibrary, useBrowserLibrarySync } from "../lib/browser-library";
+import {
+  forgetHistory,
+  refreshHistory,
+  useBrowserLibrary,
+  useBrowserLibrarySync,
+} from "../lib/browser-library";
 import { openFromHistory } from "../lib/browser-open";
 import { shownUrl } from "../lib/browser-suggest";
 
@@ -48,7 +53,13 @@ function personasOf(roster: Roster): Map<string, Persona> {
 }
 
 /** The mark of who opened an entry: the agent's face (or a robot when it has gone), else a globe. */
-function VisitMark({ by, personas }: { by: string | null; personas: Map<string, Persona> }): ReactNode {
+function VisitMark({
+  by,
+  personas,
+}: {
+  by: string | null;
+  personas: Map<string, Persona>;
+}): ReactNode {
   if (!by) return <Globe size={13} className="shrink-0 text-muted-foreground" />;
   const persona = personas.get(by);
   return (

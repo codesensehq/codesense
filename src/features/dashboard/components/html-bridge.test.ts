@@ -2459,7 +2459,7 @@ describe("agents read model verbs", () => {
     expect(mockMarkInboxMessagesUnread).toHaveBeenCalledWith(TEAM, [3, 4]);
   });
 
-  it("sessions is the list_sessions row, unchanged", async () => {
+  it("sessions is the hub's row, unchanged with no Inbox fields to join", async () => {
     const rows = [
       {
         handle: "SW-1",
@@ -2472,7 +2472,7 @@ describe("agents read model verbs", () => {
         agent: "builtin/claude",
       },
     ];
-    mockAgentReadSessions.mockResolvedValue(rows);
+    liveHub.seed({ topic: "inbox", viewKey: "all", rev: 1, snapshot: [] });
     // The roster the host watches for changes is already loaded.
     const { useAgentListProjectionStore } =
       await import("@/features/viewer/lib/agent-list-projection");
@@ -2586,7 +2586,7 @@ describe("agents read model verbs", () => {
       { id: "Remote", handle: "Remote", state: "idle", team: { org: "acme", team: "remote" } },
     ];
     const subscribe = vi.fn(async () => ({ snapshot: rows }));
-    mockAgentReadSessions.mockResolvedValue(rows);
+    liveHub.seed({ topic: "inbox", viewKey: "all", rev: 1, snapshot: [] });
     await expect(
       runBridgeCommand("sessions", undefined, {
         liveFrame: async () => ({ subscribe }) as never,
@@ -2595,15 +2595,28 @@ describe("agents read model verbs", () => {
     expect(subscribe).toHaveBeenCalledTimes(1);
   });
 
-  it("joins cached inbox fields without reading or moving the frame's inbox window", async () => {
+  it("joins the Inbox counts the hub holds, without a second session list or the frame's inbox window", async () => {
     const row = { id: "a", handle: "a", team: TEAM, state: "idle" };
     const subscribe = vi.fn(async (topic: string) => ({
       snapshot: topic === "sessions" ? [row] : [{ id: "message:older", rowType: "message" }],
     }));
-    mockAgentReadSessions.mockResolvedValue([
-      { ...row, unread: 3, groupUnread: 2 },
-      { id: "other", handle: "other", team: { org: "other", team: "other" }, unread: 7 },
-    ]);
+    liveHub.seed({
+      topic: "inbox",
+      viewKey: "all",
+      rev: 1,
+      snapshot: [
+        { id: "message:1", rowType: "message" },
+        {
+          id: "counts:acme/default",
+          rowType: "counts",
+          team: TEAM,
+          humanUnread: 0,
+          recipients: {},
+          needsYouBySender: {},
+          sessions: { a: { unread: 3, groupUnread: 2 }, other: { unread: 7 } },
+        },
+      ],
+    });
     await expect(
       runBridgeCommand("sessions", undefined, {
         ...DOC,
@@ -2612,6 +2625,7 @@ describe("agents read model verbs", () => {
     ).resolves.toEqual([{ ...row, unread: 3, groupUnread: 2 }]);
     expect(subscribe).toHaveBeenCalledOnce();
     expect(subscribe).toHaveBeenCalledWith("sessions");
+    expect(mockAgentReadSessions).not.toHaveBeenCalled();
   });
 
   it("agent({key}) is the agent_get data with its instances", async () => {

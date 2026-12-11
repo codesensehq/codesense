@@ -900,16 +900,21 @@ pub(crate) async fn act(
         answer["typed"] = json!(typed);
     }
     if let Ok(after) = read(cdp, drives, tile).await {
-        // A new page is answered whole; an act on the same page answers what it changed.
-        match (loaded, changes(&before, &drives.seen(tile))) {
-            (false, Some(changed)) => {
+        // A new page is answered whole, as is a tab with no earlier read to compare with; an act
+        // on the same page answers what it changed.
+        let same_page = !loaded && !before.is_empty();
+        match same_page
+            .then(|| changes(&before, &drives.seen(tile)))
+            .flatten()
+        {
+            Some(changed) => {
                 answer["changes"] = changed;
                 answer["elementsOmitted"] = json!(true);
                 answer["message"] = json!(
                     "the same page: changes lists what this act changed; tile_read reads it whole"
                 );
             }
-            _ => answer["elements"] = after["elements"].clone(),
+            None => answer["elements"] = after["elements"].clone(),
         }
         if let (Some((r, _)), Some(t)) = (&target, answer.get_mut("target")) {
             if let Some(found) = find_ref(&after["elements"], r) {

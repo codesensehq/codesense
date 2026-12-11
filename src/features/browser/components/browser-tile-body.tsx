@@ -65,7 +65,14 @@ function appLayerOver(rect: DOMRect, stage: HTMLElement): boolean {
   for (const el of document.querySelectorAll<HTMLElement>(APP_LAYERS)) {
     if (stage.contains(el)) continue;
     const r = el.getBoundingClientRect();
-    if (r.width > 0 && r.height > 0 && r.left < rect.right && r.right > rect.left && r.top < rect.bottom && r.bottom > rect.top)
+    if (
+      r.width > 0 &&
+      r.height > 0 &&
+      r.left < rect.right &&
+      r.right > rect.left &&
+      r.top < rect.bottom &&
+      r.bottom > rect.top
+    )
       return true;
   }
   return false;
@@ -88,6 +95,9 @@ export function BrowserTileBody({
   const [snapshot, setSnapshot] = useState<string | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const opened = useRef(false);
+  // The engine starts on the first tab (a moment; longer while a dialog holds the app).
+  const [starting, setStarting] = useState(false);
+  const [retry, setRetry] = useState(0);
   const { visible, reportLoading, opens } = context;
 
   useEffect(() => {
@@ -105,10 +115,30 @@ export function BrowserTileBody({
   useEffect(() => {
     if (!status?.available || opened.current || !visible) return;
     opened.current = true;
-    void browserOpen(tileKey, lastAddressOf(tileKey) ?? undefined).catch(() => {
-      opened.current = false;
-    });
-  }, [status, tileKey, opens, visible]);
+    setStarting(true);
+    let live = true;
+    let timer: number | undefined;
+    void browserOpen(tileKey, lastAddressOf(tileKey) ?? undefined).then(
+      () => live && setStarting(false),
+      () => {
+        opened.current = false;
+        // Still starting, or it can't: the engine's status says which. Try again while it can.
+        void engineStatus().then((s) => {
+          if (!live) return;
+          if (s.available) {
+            timer = window.setTimeout(() => setRetry((n) => n + 1), 1000);
+          } else {
+            setStarting(false);
+            setStatus(s);
+          }
+        });
+      },
+    );
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [status, tileKey, opens, visible, retry]);
 
   // The page goes when its tab is in no tile any more; an unmount is a close too.
   useEffect(() => {
@@ -221,6 +251,10 @@ export function BrowserTileBody({
       <div ref={stageRef} data-browser-stage="" className="relative min-h-0 flex-1 bg-background">
         {start ? (
           <StartPage onGo={go} />
+        ) : starting ? (
+          <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
+            Starting the browser…
+          </div>
         ) : snapshot ? (
           <img
             src={snapshot}

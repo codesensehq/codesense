@@ -31,6 +31,22 @@ export function tabRingOf(mark: StatusMarkKind | null | undefined): TabRing | nu
   return mark ? RING_OF_MARK[mark] : null;
 }
 
+/** The rings the needs-you set alone decides: a mark never draws them by itself. */
+const SET_RINGS: ReadonlySet<TabRing> = new Set(["needs"]);
+
+/** A tab's ring: its mark's, but yellow exactly when the needs-you set holds an item from it
+ *  (`needs`), the read its tab's needs flag takes, so the face's ring and the flag never disagree:
+ *  a merge card rings a working agent, and a mark that says it waits rings nothing until the set
+ *  holds its item. */
+export function tabRingWith(
+  mark: StatusMarkKind | null | undefined,
+  needs: boolean,
+): TabRing | null {
+  if (needs) return "needs";
+  const ring = tabRingOf(mark);
+  return ring && SET_RINGS.has(ring) ? null : ring;
+}
+
 /** Rings that a lead keeps over its launched agents' waiting: its own wait, and its failure. */
 const OWN_RING_HOLDS: Readonly<Record<TabRing, boolean>> = {
   working: false,

@@ -131,7 +131,9 @@ function restOn(box: DOMRect): Point | null {
 }
 
 /** Each online agent's presence item, joined to its live session row: an agent with no row yet
- *  waits, and one whose session ended (its row gone, or no longer alive) draws nothing. */
+ *  waits, and one whose session ended (its row gone, or no longer alive) draws nothing. A row is
+ *  matched by its session; by the agent's handle only when it names no session, so an ended
+ *  session's presence never takes over the same agent's next session (a second cursor). */
 function presencedOf(
   bySession: Readonly<Record<string, AgentPresence>>,
   rows: readonly (PresenceRow & { alive?: boolean })[],
@@ -142,7 +144,7 @@ function presencedOf(
   for (const presence of Object.values(bySession)) {
     const row =
       live.find((r) => r.sessionId === presence.session) ??
-      live.find((r) => r.handle === presence.agent);
+      live.find((r) => !r.sessionId && r.handle === presence.agent);
     if (row) out.push({ item: presenceItemOf({ row, presence, faces }), presence });
   }
   return out;

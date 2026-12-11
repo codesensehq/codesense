@@ -136,6 +136,17 @@ describe("⌘I with tiles on", () => {
     expect(storedAgentTileView(QA)).toBeNull();
   });
 
+  it("flips the tile the person pressed into after launch, not the one the keyboard stayed in", () => {
+    // Launch restores DEV focused, with the keyboard in it (its terminal); a press into QA's chat
+    // moves the focus edge there but no keyboard focus.
+    seed(DEV);
+    focusInto("data-tile-body", DEV);
+    useTileFocus.getState().focusTile(TEAM, QA);
+    expect(flipFocusedAgentTile()).toBe(true);
+    expect(shown("sid-qa")).toBe(true);
+    expect(shown("sid-dev")).toBe(false);
+  });
+
   it("is inert in a focused file tile, a file being edited: no agent flips", () => {
     seed(PLAN);
     focusInto("data-tile-body", PLAN);

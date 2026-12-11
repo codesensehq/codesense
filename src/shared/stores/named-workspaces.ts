@@ -112,7 +112,23 @@ let now: () => number = () => Date.now();
 /** How long a workspace waits after its last tab change before it saves them. */
 export const TABS_SAVE_DELAY_MS = 500;
 const tabSaves = new Map<string, ReturnType<typeof setTimeout>>();
+/** Each workspace's writes, one after another: the last one queued, until it settles. */
+const writes = new Map<string, Promise<void>>();
+/** Workspaces whose delete is queued: no save of theirs is written after it. */
+const deleting = new Set<string>();
 const listeners = new Set<() => void>();
+
+/** Runs `step` after every write already queued for workspace `id`, so its file sees them in
+ *  the order they were asked for. Settles with `step`. */
+function queueWrite(id: string, step: () => Promise<void>): Promise<void> {
+  const run = (writes.get(id) ?? Promise.resolve()).then(step);
+  const settled = run.catch(() => {});
+  writes.set(id, settled);
+  void settled.then(() => {
+    if (writes.get(id) === settled) writes.delete(id);
+  });
+  return run;
+}
 
 function toRow(e: Entry): NamedWorkspaceRow {
   const { record } = e;
@@ -268,7 +284,7 @@ export async function ensureForemanWorkspace(agent: NamedWorkspaceAgent): Promis
   entries.set(FOREMAN_WORKSPACE_ID, { record, open: false });
   emit();
   try {
-    await persistence.put(record);
+    await queueWrite(FOREMAN_WORKSPACE_ID, () => persistence.put(record));
   } catch (error) {
     logger.warn("viewer", `saving the Foreman workspace: ${String(error)}`);
   }
@@ -326,12 +342,15 @@ export function touchNamedWorkspace(id: string): boolean {
   return true;
 }
 
-/** Writes a record in the background; a failed write is logged, and the next change writes it
- *  again. */
+/** Writes a record in the background, after the writes queued before it. It writes the record as
+ *  it stands when its turn comes, so an older copy never lands over a newer one, and nothing once
+ *  the workspace is being deleted. A failed write is logged, and the next change writes it again. */
 function persistSoon(record: SavedNamedWorkspace): void {
-  persistence
-    .put(record)
-    .catch((error: unknown) => logger.warn("viewer", `saving ${record.id}: ${String(error)}`));
+  const { id } = record;
+  queueWrite(id, async () => {
+    const latest = entries.get(id)?.record;
+    if (latest && !deleting.has(id)) await persistence.put(latest);
+  }).catch((error: unknown) => logger.warn("viewer", `saving ${id}: ${String(error)}`));
 }
 
 /** Renames a workspace; it keeps its id and saves the new name at once. A failed save keeps
@@ -343,10 +362,12 @@ export async function renameNamedWorkspace(id: string, name: string): Promise<vo
   if (namedWorkspaceNameTaken(trimmed, id)) {
     throw new Error(`A workspace called ${trimmed} already exists`);
   }
-  const next = { ...entry.record, name: trimmed };
-  await persistence.put(next);
-  // Other changes may have landed while the save ran: only the name is this rename's.
-  entry.record = { ...entry.record, name: trimmed };
+  await queueWrite(id, async () => {
+    await persistence.put({ ...entry.record, name: trimmed });
+    // In the queue, so every save after it writes the new name. Other changes may have landed
+    // while the save ran: only the name is this rename's.
+    entry.record = { ...entry.record, name: trimmed };
+  });
   emit();
 }
 
@@ -377,7 +398,13 @@ export async function deleteNamedWorkspace(id: string): Promise<void> {
   if (isForemanWorkspaceId(id)) throw new Error(FOREMAN_WORKSPACE_STAYS);
   const entry = entryOf(id);
   cancelTabsSave(id);
-  await persistence.delete(id);
+  // After any save already queued, and no save after it: the record can't come back.
+  deleting.add(id);
+  try {
+    await queueWrite(id, () => persistence.delete(id));
+  } finally {
+    deleting.delete(id);
+  }
   entries.delete(id);
   emit();
   stopAgents(agentsDeleteStops(entry.record));
@@ -469,5 +496,7 @@ export function resetNamedWorkspacesForTests(clock?: () => number): void {
   dropTabs = () => {};
   now = clock ?? (() => Date.now());
   for (const id of [...tabSaves.keys()]) cancelTabsSave(id);
+  writes.clear();
+  deleting.clear();
   emit();
 }

@@ -77,7 +77,10 @@ export function AddressSuggestions({
                 <Clock size={12} className="shrink-0 text-muted-foreground" />
               )}
               <span className="min-w-0 truncate">
-                <Bolded text={s.title || shownUrl(s.url)} ranges={s.title ? s.titleRanges : s.urlRanges} />
+                <Bolded
+                  text={s.title || shownUrl(s.url)}
+                  ranges={s.title ? s.titleRanges : s.urlRanges}
+                />
               </span>
               <span className="min-w-0 shrink truncate text-[11px] text-muted-foreground">
                 <Bolded text={shownUrl(s.url)} ranges={s.urlRanges} />
