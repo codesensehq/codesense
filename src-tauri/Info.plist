@@ -2,6 +2,21 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <!-- The Browser (an embedded Chromium) ships in every build (D88). A website may ask for these;
+         without its key, macOS ends the app the moment the engine asks (a privacy violation), so
+         each is here, in every build, even before a site needs it. -->
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>Websites you open in CodeSense's browser may ask to use Bluetooth devices, such as security keys and passkeys on a nearby phone.</string>
+    <key>NSBluetoothPeripheralUsageDescription</key>
+    <string>Websites you open in CodeSense's browser may ask to use Bluetooth devices, such as security keys and passkeys on a nearby phone.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Websites you open in CodeSense's browser may ask to use your camera, for example for a video call.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Websites you open in CodeSense's browser may ask to use your microphone, for example for a video call.</string>
+    <key>NSLocationUsageDescription</key>
+    <string>Websites you open in CodeSense's browser may ask for your location, for example to show nearby places.</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>Websites you open in CodeSense's browser may ask for your location, for example to show nearby places.</string>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSExceptionDomains</key>
