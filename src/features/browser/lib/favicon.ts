@@ -33,17 +33,25 @@ export function faviconHostOf(url: string | null | undefined): string | null {
 }
 
 let listening: Promise<() => void> | null = null;
+/** The hosts asked for once (`browser_favicon`); a clear forgets them. */
+const asked = new Set<string>();
 
 /** Starts this window's one listener for new icons; later calls do nothing. */
 function listenToFavicons(): void {
   if (listening) return;
-  listening = listenScoped<{ host: string; dataUrl: string }>(
+  listening = listenScoped<{ host: string; dataUrl: string } | { cleared: true }>(
     FAVICON_EVENT,
     "every-window",
-    (event) =>
-      useFavicons.setState((s) => ({
-        icons: { ...s.icons, [event.payload.host]: event.payload.dataUrl },
-      })),
+    (event) => {
+      const payload = event.payload;
+      // Clear browsing data: every icon this window holds goes, and a host is asked again.
+      if ("cleared" in payload) {
+        asked.clear();
+        useFavicons.setState({ icons: {} });
+        return;
+      }
+      useFavicons.setState((s) => ({ icons: { ...s.icons, [payload.host]: payload.dataUrl } }));
+    },
   );
 }
 
@@ -52,8 +60,6 @@ export function stopFavicons(): void {
   listening?.then(safeUnlisten).catch(() => {});
   listening = null;
 }
-
-const asked = new Set<string>();
 
 /** A host's favicon as a data URL, or null until one is known. */
 export function useFavicon(host: string | null): string | null {
