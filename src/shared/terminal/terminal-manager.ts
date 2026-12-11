@@ -112,6 +112,7 @@ import {
   terminalSessionReference,
   type TerminalDisplayReference,
 } from "./terminal-display-reference";
+import { createOrderedWriter } from "@/shared/lib/ordered-writer";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { useMachinesStore } from "@/features/machines/stores/machines-store";
 export type {
@@ -468,6 +469,8 @@ interface Lender {
 
 interface SessionEntry {
   reference: TerminalDisplayReference;
+  /** The person's input to the session, one write at a time in the order typed. */
+  input?: (data: string) => void;
   readonly sessionId: string;
   life: number;
   created: number;
@@ -1117,7 +1120,10 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
     if (!currentTerminalDisplay(entry.reference)) return;
     notePersonInput(entry.sessionId, data);
     if (entry.route && typeof entry.reference === "string") entry.route(data);
-    else writePty(terminalSessionReference(entry.reference), data).catch(() => {});
+    else
+      (entry.input ??= createOrderedWriter((d) =>
+        writePty(terminalSessionReference(entry.reference), d),
+      ))(data);
   }
 
   /** The one place a display's xterm is constructed: at the snapshot's size
