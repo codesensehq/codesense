@@ -211,10 +211,11 @@ pub(crate) fn history_impl(path: &Path, limit: Option<usize>) -> Vec<FileRevisio
 pub(crate) fn revision_bytes_impl(path: &Path, sha: &str) -> Result<Vec<u8>, String> {
     let (repo, rel) =
         repo_of(path).ok_or_else(|| "this file is not in a repository".to_string())?;
-    let commit = repo
-        .revparse_single(sha)
-        .and_then(|object| object.peel_to_commit())
-        .map_err(|_| format!("no revision {sha}"))?;
+    // A commit id from the file's own history, never a revision expression (`HEAD~3`, a branch).
+    let commit = Result::ok(git2::Oid::from_str(sha))
+        .filter(|_| sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+        .and_then(|oid| Result::ok(repo.find_commit(oid)))
+        .ok_or_else(|| format!("no revision {sha}"))?;
     let entry = commit
         .tree()
         .and_then(|tree| tree.get_path(&rel))
@@ -452,5 +453,42 @@ mod tests {
                 .unwrap();
         assert_eq!(renamed_request(&moved), wire["renamed"]["args"]);
         assert_eq!(writer_request("/w/b.md", "Ada"), wire["writer"]["args"]);
+    }
+
+    #[test]
+    fn a_revision_is_a_commit_id_never_an_expression() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        let file = dir.path().join("a.docx");
+        let sig = git2::Signature::now("t", "t@example.invalid").unwrap();
+        let mut parent: Option<git2::Oid> = None;
+        for bytes in [&b"PK\x03\x04 one"[..], &b"PK\x03\x04 two"[..]] {
+            std::fs::write(&file, bytes).unwrap();
+            let mut index = repo.index().unwrap();
+            index.add_path(Path::new("a.docx")).unwrap();
+            index.write().unwrap();
+            let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+            let parents: Vec<git2::Commit> = parent
+                .iter()
+                .map(|p| repo.find_commit(*p).unwrap())
+                .collect();
+            let refs: Vec<&git2::Commit> = parents.iter().collect();
+            parent = Some(
+                repo.commit(Some("HEAD"), &sig, &sig, "c", &tree, &refs)
+                    .unwrap(),
+            );
+        }
+        let head = parent.unwrap().to_string();
+        let file = std::fs::canonicalize(&file).unwrap();
+        assert_eq!(
+            revision_bytes_impl(&file, &head).unwrap(),
+            b"PK\x03\x04 two"
+        );
+        for expression in ["HEAD", "HEAD~1", "master", "main", &head[..7]] {
+            assert!(
+                revision_bytes_impl(&file, expression).is_err(),
+                "{expression}"
+            );
+        }
     }
 }
