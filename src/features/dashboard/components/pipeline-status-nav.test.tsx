@@ -17,6 +17,8 @@ import { describe, it, expect, vi, beforeEach, onTestFinished } from "vitest";
 import { render, screen, fireEvent, within } from "@/test-utils";
 import { PipelineStatusNav } from "./pipeline-status-nav";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { useOrgStore } from "@/shared/stores/org-store";
+import type { Org } from "@/shared/types/domain";
 import type { StoryRef, DerivedPipelineTree } from "@/shared/lib/pipeline-graph/types";
 import {
   buildStoryRef,
@@ -1655,23 +1657,38 @@ describe("Files: going up and the open-file marks", () => {
   });
 
   it("marks a folder holding a file open in a tile with a hollow dot", () => {
-    useTileCellTabs.setState({
-      byTeam: {
-        "acme:core": new Map([
-          [
-            "cell-1",
-            { keys: ["doc:acme:core/epic/README.md"], active: "doc:acme:core/epic/README.md" },
-          ],
-        ]),
-      },
+    // acme's core team keeps its content at /ctx/core/content.
+    const root = "/ctx/core/content";
+    useOrgStore.setState({
+      orgs: [{ slug: "acme", org_root: "/ctx", teams: [{ name: "core" }] } as unknown as Org],
     });
-    onTestFinished(() => useTileCellTabs.setState({ byTeam: {} }));
+    const key = "doc:acme:core/epic/README.md";
+    useTileCellTabs.setState({
+      byTeam: { "acme:core": new Map([["cell-1", { keys: [key], active: key }]]) },
+    });
+    onTestFinished(() => {
+      useTileCellTabs.setState({ byTeam: {} });
+      useOrgStore.setState({ orgs: [] });
+    });
     render(
       <PipelineStatusNav
         teamKey="acme:core"
-        tree={epicTree()}
-        repoPath="/repo"
-        viewerRootPath="/repo"
+        tree={makeTree({
+          absoluteDirPath: root,
+          subEpics: [
+            buildTree("epic", {
+              absoluteDirPath: `${root}/epic`,
+              dirPath: "epic",
+              mainDoc: {
+                filePath: `${root}/epic/README.md`,
+                supportingDocs: null,
+                purposeText: null,
+              },
+            }),
+          ],
+        })}
+        repoPath="/ctx"
+        viewerRootPath={root}
         selectedPath={null}
         onFileSelect={vi.fn()}
       />,

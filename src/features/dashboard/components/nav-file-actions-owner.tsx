@@ -85,7 +85,6 @@ import { itemStableKey, renderRow, NavRowDnd, type RowInteractionModel } from ".
 import { RowMarksContext, type RowMarks } from "./status-nav/open-tile-dot";
 import { openTilePaths } from "../lib/open-tile-paths";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
-import { parseTeamKey } from "@/shared/lib/parse-team-key";
 import { NavContextMenu, type NavSprintMenu } from "./status-nav/nav-context-menu";
 import { useActiveTeamStarterPage } from "@/features/viewer/hooks/use-team-starter-page";
 import { openChangeInTiles } from "@/features/viewer/lib/tile-key-actions";
@@ -1186,13 +1185,10 @@ export function NavFileActionsOwner({
   );
   // The open-file dots read the tile registry the nav's Open section reads.
   const cells = useTileCellTabs((st) => cellsOfTeam(st.byTeam, teamKey));
-  const rowMarks = useMemo<RowMarks>(() => {
-    const { orgSlug, teamName } = parseTeamKey(teamKey);
-    return {
-      open: openTilePaths(cells, orgSlug, teamName ?? "", viewerRootPath ?? ""),
-      cameFrom: shownCameFrom,
-    };
-  }, [cells, teamKey, viewerRootPath, shownCameFrom]);
+  const rowMarks = useMemo<RowMarks>(
+    () => ({ open: openTilePaths(cells, viewerRootPath ?? ""), cameFrom: shownCameFrom }),
+    [cells, viewerRootPath, shownCameFrom],
+  );
   const rowCallbacks: RowInteractionModel = useMemo(
     () => ({
       teamKey,

@@ -233,7 +233,6 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
   // Built here (in the full app context) and handed to the nav as a render-prop,
   // so the nav stays decoupled from the pivot stores.
   const moveActionSlot = useContextMoveRowSlot(teamKey, navRepoPath);
-  const repoName = repo?.repoName;
 
   // T.4 Phase 5: file-tab slices are team-keyed; use `teamKey`.
   const activeViewerTab = useViewerStore((s) => s.activeTab[teamKey]) ?? "";
