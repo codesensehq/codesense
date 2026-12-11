@@ -714,6 +714,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
           size="xs"
           variant="outline"
           title={newLabel}
+          aria-label={newLabel}
           data-testid="nav-new-workspace"
           onClick={newWorkspace}
         >

@@ -82,13 +82,13 @@ describe("the tiles flag", () => {
     expect(screen.queryByTestId("workspace-bar-chrome")).toBeNull();
   });
 
-  it("on: no workspace pills, and ⌘1…9 still point at the open workspaces in order", async () => {
+  it("on: no strip at all (D79), and ⌘1…9 still point at the open workspaces in order", async () => {
     seedStrip([storyWs("1"), storyWs("2")]);
     render(<SharedWorkspaceTray teamKey={TEAM} />);
     expect(screen.queryByTestId("workspace-tray")).toBeNull();
-    const bar = await screen.findByTestId("workspace-bar-chrome");
-    // The left nav's Workspaces list is the one list: the bar names no workspace.
-    expect(bar.textContent).not.toMatch(/\b[12]\b/);
+    // "New workspace" is in the left nav's Workspaces list: nothing draws here.
+    expect(screen.queryByTestId("workspace-bar-chrome")).toBeNull();
+    expect(screen.queryByTestId("strip-new-workspace")).toBeNull();
     expect(document.querySelector("[data-strip-chip], [data-strip-item]")).toBeNull();
     await waitFor(() =>
       expect(useViewerStore.getState().trayOrderByTeam[TEAM]).toEqual(["story:1", "story:2"]),
@@ -99,11 +99,11 @@ describe("the tiles flag", () => {
 describe("the CLI's one home with tiles on", () => {
   const cliChip = () => document.querySelector('[data-strip-item="cli"]');
 
-  it("on: the bar has no CLI chip, and ⌘\\ still shows or hides the CLI", async () => {
+  it("on: no strip and no CLI chip, and ⌘\\ still shows or hides the CLI", async () => {
     seedStrip([storyWs("1")]);
     useOrgStore.setState({ activeOrgSlug: "acme", activeTeamName: "delivery" });
     render(<SharedWorkspaceTray teamKey={TEAM} />);
-    await waitFor(() => expect(screen.getByTestId("workspace-bar-chrome")).toBeInTheDocument());
+    expect(screen.queryByTestId("workspace-bar-chrome")).toBeNull();
     expect(cliChip()).toBeNull();
     expect(screen.queryByText(/\\ CLI$/)).toBeNull();
     act(() => findShortcutAction("viewer.toggle-terminal")!.run());
@@ -116,7 +116,7 @@ describe("the CLI's one home with tiles on", () => {
     act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
     try {
       render(<SharedWorkspaceTray teamKey={TEAM} />);
-      await waitFor(() => expect(screen.getByTestId("workspace-bar-chrome")).toBeInTheDocument());
+      expect(screen.queryByTestId("workspace-bar-chrome")).toBeNull();
       const toggle = findShortcutAction("viewer.toggle-terminal")!;
       expect(toggle.available?.() ?? true).toBe(true);
       expect(toggle.unlisted?.()).toBeUndefined();
