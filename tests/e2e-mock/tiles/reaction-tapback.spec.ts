@@ -214,18 +214,17 @@ test.describe("tapbacks on the agent chat's thread", () => {
     await row(CODE_THEIRS)
       .getByRole("button", { name: /^React to/ })
       .click();
-    await row(CODE_THEIRS).getByRole("button", { name: "All emoji" }).click();
-    const picker = page.getByRole("dialog", { name: "All emoji" });
+    const pop = page.getByTestId("reaction-popover");
+    await pop.getByRole("button", { name: "All emoji" }).click();
+    const picker = pop.getByRole("dialog", { name: "All emoji" });
     await expect(picker).toBeVisible();
-    // In view, inside the thread's list.
-    const [pb, lb] = [
-      await box(picker),
-      await box(page.getByTestId("chat-overlay").getByTestId("ibx-msgs")),
-    ];
-    expect(pb.x).toBeGreaterThanOrEqual(lb.x - 1);
-    expect(pb.x + pb.width).toBeLessThanOrEqual(lb.x + lb.width + 1);
-    expect(pb.y).toBeGreaterThanOrEqual(lb.y - 1);
-    expect(pb.y + pb.height).toBeLessThanOrEqual(lb.y + lb.height + 1);
+    // In view, in the popover attached to the button.
+    const pb = await box(picker);
+    const view = page.viewportSize()!;
+    expect(pb.x).toBeGreaterThanOrEqual(0);
+    expect(pb.x + pb.width).toBeLessThanOrEqual(view.width);
+    expect(pb.y).toBeGreaterThanOrEqual(0);
+    expect(pb.y + pb.height).toBeLessThanOrEqual(view.height);
   });
 });
 
