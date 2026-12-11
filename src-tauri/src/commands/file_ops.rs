@@ -117,22 +117,45 @@ pub(crate) async fn rename(
         }
         FileZone::Worktree => {
             files::file_zone(&to, app)?;
-            std::fs::rename(&from, &to).map_err(|e| format!("failed to rename: {e}"))?;
+            crate::commands::await_blocking("file_rename", move || rename_no_replace(&from, &to))
+                .await?;
         }
     }
     Ok(moved)
+}
+
+/// Renames `from` to `to` unless `to` is taken, checked just before the rename on the blocking
+/// pool, never on the async runtime.
+fn rename_no_replace(from: &Path, to: &Path) -> Result<(), String> {
+    if to.exists() {
+        return Err(format!("{} already exists", to.display()));
+    }
+    std::fs::rename(from, to).map_err(|e| format!("failed to rename: {e}"))
+}
+
+/// Copies the file at `from` to the first free `<name> copy` beside it, with `write` (its zone's
+/// writer): read, named and written in one step, so a copy made meanwhile is never overwritten.
+fn copy_beside(
+    from: &Path,
+    write: impl FnOnce(&Path, &[u8]) -> Result<(), String>,
+) -> Result<PathBuf, String> {
+    refuse_missing_file(from)?;
+    let bytes = std::fs::read(from).map_err(|e| format!("cannot read {}: {e}", from.display()))?;
+    let to = copy_target(from, |p| p.exists());
+    write(&to, &bytes)?;
+    Ok(to)
 }
 
 /// Copies the file at `path` to a free `<name> copy` beside it.
 pub(crate) async fn duplicate(app: &tauri::AppHandle, path: &str) -> Result<FileMove, String> {
     let from = PathBuf::from(path);
     let zone = files::file_zone(&from, app)?;
-    refuse_missing_file(&from)?;
-    let to = copy_target(&from, |p| p.exists());
-    let bytes = std::fs::read(&from).map_err(|e| format!("cannot read {path}: {e}"))?;
-    let (app, target) = (app.clone(), to.clone());
-    crate::commands::await_blocking("file_duplicate", move || {
-        files::write_file_any(&app, zone, &target, &bytes)
+    let (app, source) = (app.clone(), from.clone());
+    // The whole file is read on the blocking pool, never on the async runtime.
+    let to = crate::commands::await_blocking("file_duplicate", move || {
+        copy_beside(&source, |to, bytes| {
+            files::write_file_any(&app, zone, to, bytes)
+        })
     })
     .await?;
     Ok(FileMove {
@@ -361,6 +384,41 @@ mod tests {
         let parents: Vec<&git2::Commit> = parent.iter().collect();
         repo.commit(Some("HEAD"), &sig, &sig, msg, &tree, &parents)
             .unwrap()
+    }
+
+    #[test]
+    fn a_copy_never_overwrites_one_already_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("plan.docx");
+        std::fs::write(&from, b"original").unwrap();
+        std::fs::write(dir.path().join("plan copy.docx"), b"someone's copy").unwrap();
+        let to = copy_beside(&from, |to, bytes| {
+            std::fs::write(to, bytes).map_err(|e| e.to_string())
+        })
+        .unwrap();
+        assert_eq!(to, dir.path().join("plan copy 2.docx"));
+        assert_eq!(std::fs::read(&to).unwrap(), b"original");
+        assert_eq!(
+            std::fs::read(dir.path().join("plan copy.docx")).unwrap(),
+            b"someone's copy"
+        );
+        assert!(copy_beside(&dir.path().join("gone.docx"), |_, _| Ok(())).is_err());
+    }
+
+    #[test]
+    fn a_rename_never_replaces_a_file_already_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, taken) = (dir.path().join("a.md"), dir.path().join("b.md"));
+        std::fs::write(&from, "a").unwrap();
+        std::fs::write(&taken, "b").unwrap();
+        assert!(rename_no_replace(&from, &taken)
+            .unwrap_err()
+            .contains("already exists"));
+        assert_eq!(std::fs::read_to_string(&taken).unwrap(), "b");
+        let free = dir.path().join("c.md");
+        rename_no_replace(&from, &free).unwrap();
+        assert_eq!(std::fs::read_to_string(&free).unwrap(), "a");
+        assert!(!from.exists());
     }
 
     #[test]
