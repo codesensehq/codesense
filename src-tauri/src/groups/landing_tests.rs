@@ -444,9 +444,9 @@ fn an_agent_whose_workspace_is_a_tab_of_a_group_lands_as_a_tab_in_that_group() {
 }
 
 #[test]
-fn an_agent_whose_workspace_is_a_tile_of_its_own_among_several_lands_as_a_group_beside_it() {
-    // An agent in a pane: its tile is nowhere in the tree, and its workspace is a tile that is
-    // no tile group, so a tab joined to it could not be named back.
+fn an_agent_whose_workspace_is_a_tile_of_its_own_among_several_lands_in_that_group() {
+    // An agent in a pane: its tile is nowhere in the tree. Its workspace's own tile is a tile
+    // group as any other (named back by tile_list), so the tab joins it, after its terminals.
     let tree = row(vec![
         leaf("ws:beta"),
         leaf("ws:alpha"),
@@ -454,21 +454,10 @@ fn an_agent_whose_workspace_is_a_tile_of_its_own_among_several_lands_as_a_group_
     ]);
     let caller = in_workspace("ws:alpha", Some("ws:beta"));
     let got = land(Some(&tree), DOC, ORG, caller, &[]);
+    assert_eq!(got, Ok((Landing::AgentTile, vec![])));
     assert_eq!(
-        got,
-        Ok((
-            Landing::BesideAgent,
-            vec![KitOp::SplitAt {
-                target_leaf_id: "ws:alpha".into(),
-                axis: Axis::Row,
-                side: Side::After,
-                leaf_id: DOC.into(),
-            }]
-        ))
-    );
-    assert_eq!(
-        landed_group(Some(&tree), DOC, caller, Landing::BesideAgent).as_deref(),
-        Some(DOC)
+        landed_group(Some(&tree), DOC, caller, Landing::AgentTile).as_deref(),
+        Some("ws:alpha")
     );
 }
 
