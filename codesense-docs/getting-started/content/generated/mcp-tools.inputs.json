@@ -86,7 +86,7 @@
     "src-tauri/src/mcp/hub/stdio.rs": "c5a886aeb0c0f3bebb335f36534cedf01e0c05110853bf8fb8668eb6a5dd256d",
     "src-tauri/src/mcp/hub/tests.rs": "75c2ea57b0639f00c254b6b307650ef05cf00d1a2487311a7f0a90df37b9e078",
     "src-tauri/src/mcp/hub/tools.rs": "a4e2e11673cfc3e9d8a1afb1574660e016454c6cdad935faf18d81b334e36e2f",
-    "src-tauri/src/mcp/identity_guard.rs": "5216cdc04f9d1d9e51b8e42871122ddec0aa2b1f92737c55570c27381452c05e",
+    "src-tauri/src/mcp/identity_guard.rs": "212dd6095246d216996f8b087ed843452b9ba7bcd81fd68dba8e518c6f78689b",
     "src-tauri/src/mcp/identity_tools.rs": "df97d355222b0ad347ba8ec3e157a650e1194407d4dfa376a1425c2f3d14bdde",
     "src-tauri/src/mcp/identity_tools/tests/engine_identity_tests.rs": "5736863b82caaf69d8f08905c7cf1a26339275a6bd87482bfb2be43f65f4ccd0",
     "src-tauri/src/mcp/live_data_authoring.rs": "e01fe4c5108f17bb6b27ed611fed521a805231d3d5f09baefbc34b89d3c25db3",
