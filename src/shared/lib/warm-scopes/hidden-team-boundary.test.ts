@@ -26,11 +26,6 @@ const GLOBAL_SITE =
   /\b(?:document|window)\.(?:addEventListener|querySelectorAll|querySelector|getElementById)\s*(?:<[^>(]*>)?\(/g;
 
 const SITES: Record<string, { count: number; reason: string }> = {
-  "src/features/browser/components/browser-tile-body.tsx": {
-    count: 1,
-    reason:
-      "reads whether an app layer (menu, dialog, popover) overlaps the tile so the page hides under it; read-only, and a hidden team's layer measures zero, so it never counts.",
-  },
   "src/features/presence/components/agent-cursors.tsx": {
     count: 1,
     reason:
@@ -42,9 +37,9 @@ const SITES: Record<string, { count: number; reason: string }> = {
       "the tether finds its agent's cursor and open chat by their session data attribute, read-only, to draw the line between them; mounted once per agent in App, never in a team subtree.",
   },
   "src/features/presence/components/cursor-chat.tsx": {
-    count: 2,
+    count: 3,
     reason:
-      "a drag of the chat by its header follows pointermove and ends on pointerup, both removed when the drag ends or the chat unmounts; the chat is App's, never in a team subtree.",
+      "a drag of the chat by its header follows pointermove and ends on pointerup, and a window resize places the chat again; each is removed when the drag ends or the chat unmounts. The chat is App's, never in a team subtree.",
   },
   "src/features/presence/lib/cursor-arrivals.ts": {
     count: 1,
@@ -498,9 +493,9 @@ const PORTAL_SITE = /\bcreatePortal\s*(?:<[^>(]*>)?\(/g;
 
 const PORTAL_SITES: Record<string, { count: number; reason: string }> = {
   "src/features/presence/components/agent-cursors.tsx": {
-    count: 5,
+    count: 6,
     reason:
-      "an agent's cursor, its dock button, bubble chat, open chat and tab-pill face portal into the shown tile or pill they point at (found through queryShown) or into App's layer; a hidden team's tiles are never a target.",
+      "an agent's cursor, its dock button, bubble chat, open chat and tab-pill face portal into the shown tile or pill they point at (found through queryShown) or into App's layer, and a leaving cursor floats in document.body as it goes; a hidden team's tiles are never a target.",
   },
   "src/features/presence/components/chat-tether.tsx": {
     count: 1,
