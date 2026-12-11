@@ -71,10 +71,10 @@ export interface NewTabRow {
 /** The built-in pages' rows, for any + menu that opens into the tree of `scopeId` at tile `cell`
  *  (SV-TW-331): Inbox, Notes, Agents, Settings, Machines, Docs and every installed app's tiles, each a tab of the tile on a pick,
  *  or a new group beside it with ⌥ (when no room, a tab). One list, so a workspace-level + can
- *  offer the same. */
-function builtInTileRows(
+ *  offer the same, and ⌘P too: with `cell` null a pick opens into the focused tile. */
+export function builtInTileRows(
   scopeId: string,
-  cell: string,
+  cell: string | null,
   orgSlug: string,
   apps: readonly InstalledAppTile[] = [],
 ): NewTabRow[] {
@@ -129,9 +129,10 @@ function keyOf(keystroke: string): NewTabKey | undefined {
     : undefined;
 }
 
-/** Focuses tile `cell` of tree `scopeId`, so whatever opens next lands there. */
-function focusTile(scopeId: string, cell: string): void {
-  useTileFocus.getState().focusTile(scopeId, cell);
+/** Focuses tile `cell` of tree `scopeId`, so whatever opens next lands there; null leaves the
+ *  focus where it is. */
+function focusTile(scopeId: string, cell: string | null): void {
+  if (cell) useTileFocus.getState().focusTile(scopeId, cell);
 }
 
 /** A workspace tile's own terminals and party chat: its Terminal row starts a shell in the

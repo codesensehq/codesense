@@ -100,7 +100,15 @@ import { WorktreeSetupApprovalModal } from "../components/worktree-setup-approva
 import { NoLocalCloneModal } from "../components/no-local-clone-modal";
 import { QuickOpenDialog } from "../components/quick-open-dialog";
 import { handleQuickOpenFileSelect } from "../lib/quick-open-select";
-import { focusedTabTileOf, openFileInTiles } from "../lib/tile-key-actions";
+import {
+  fileTileKeyOf,
+  focusedTabTileOf,
+  openFileInTiles,
+  openKeyAsNewTile,
+} from "../lib/tile-key-actions";
+import { isBuiltInItem, useQuickOpenBuiltIns } from "../lib/quick-open-built-ins";
+import { peekFile } from "../lib/quick-view-store";
+import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { openNavFileInFileArea } from "@/features/shell/file-area/file-area";
 import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
 import { useGesturePaneScope } from "@/shared/hooks/use-gesture-pane-scope";
@@ -185,6 +193,12 @@ interface TeamWorkspaceViewProps {
   viewer?: boolean;
 }
 
+/** ⌘P's footer with tiles on: the keys a pick takes, drawn through the keystroke formatter. */
+const QUICK_OPEN_HINT = [
+  `${formatKeystrokeDisplay("Enter")} open`,
+  `${formatKeystrokeDisplay("Shift+Enter")} peek`,
+  `${formatKeystrokeDisplay("Alt+Enter")} new group`,
+].join(" · ");
 export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewProps) {
   // RF-perf-4 (AC-1): count this mounted team subtree for the gated memory line.
   // RF-perf-10 unmounts hidden teams (active ∨ dirty ∨ retained), so this tracks
@@ -240,6 +254,7 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
   // With tiles on, the nav selects the file the person last focused, or revealed from a tab; a
   // viewer tab opened since is the selection again.
   const tilesOn = useTilesFlag() === true;
+  const builtIns = useQuickOpenBuiltIns(teamKey);
   const navFollowed = useNavFollowedFile((s) => s.byTeam[teamKey]);
   useEffect(() => {
     useNavFollowedFile.getState().setFollowed(teamKey, null);
@@ -2045,21 +2060,39 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
         error={quickOpenError ?? fullTreeError}
         emptyLabel={quickOpenError ?? fullTreeError ?? "No files found"}
         onClose={() => setQuickOpenVisible(false)}
-        onSelect={(fullPath) =>
+        onSelect={(id, how) => {
+          if (isBuiltInItem(id)) return void builtIns.pick(id, how);
           // SW-FX-49: ⌘P is a fast peek — open the file (+ reveal the viewer in
           // console mode) and nothing else. It intentionally does NOT boot the
           // story's CLI workspace; that stays a deliberate gesture (⌘K palette).
           // Logic lives in a store-slice-narrowed helper so the workspace
           // side-effect is unreachable from here by construction. With tiles on, it opens in
-          // the tiles.
-          openFileInTiles(teamKey, fullPath, privateFiles.get(fullPath)) ||
-          handleQuickOpenFileSelect(useViewerStore.getState(), teamKey, navRepoPath, fullPath)
+          // the tiles; with ⌥ as a new group beside the focused one.
+          const key = how.alt ? fileTileKeyOf(teamKey, id) : null;
+          if (key && openKeyAsNewTile(teamKey, key)) return;
+          if (openFileInTiles(teamKey, id, privateFiles.get(id))) return;
+          handleQuickOpenFileSelect(useViewerStore.getState(), teamKey, navRepoPath, id);
+        }}
+        // With tiles on, ⇧↵ or a click looks at a file in the quick view first; a built-in has no
+        // peek yet, so it opens.
+        onPeek={
+          tilesOn
+            ? (id) => {
+                if (isBuiltInItem(id)) return void builtIns.pick(id, { alt: false });
+                const { orgSlug, teamName } = parseTeamKey(teamKey);
+                if (teamName) peekFile({ org: orgSlug, team: teamName, path: id });
+              }
+            : undefined
         }
-        items={effectiveQuickOpenFiles.map((f) => ({
-          id: f.fullPath,
-          label: f.name,
-          sublabel: f.relativePath,
-        }))}
+        hint={tilesOn ? QUICK_OPEN_HINT : undefined}
+        items={[
+          ...(tilesOn ? builtIns.items : []),
+          ...effectiveQuickOpenFiles.map((f) => ({
+            id: f.fullPath,
+            label: f.name,
+            sublabel: f.relativePath,
+          })),
+        ]}
       />
 
       {/* SW-EW-2 AC-5: quick-switch workspace picker (panel search affordance). */}
