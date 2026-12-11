@@ -26,6 +26,8 @@ import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { seenSends, usePendingSends, type PendingSend } from "@/shared/lib/pending-sends";
 import { markInboxMessageRead, presencePause, presenceResume } from "@/tauri/commands";
 
+import { MessageBody } from "@/features/inbox/components/primitives";
+
 import { markAtCursor } from "../lib/at-cursor";
 import type { ChatOpener } from "../lib/cursor-chat-open";
 import { followAgent } from "../lib/presence-follow";
@@ -46,6 +48,20 @@ const clockOf = (ms: number) =>
   Number.isFinite(ms)
     ? new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
     : "";
+
+/** An HTML message: a card, never shown as its source. */
+const isCard = (m: ConversationMessage) => m.contentType === "html";
+
+/** A line's words as a short line shows them: a card's own preview, or that it is a card. */
+export function wordsOf(
+  m: { contentType?: ConversationMessage["contentType"]; summary: string | null; text: string },
+  name: string,
+): string {
+  const summary = m.summary?.trim();
+  if (m.contentType === "html")
+    return summary || `${name} sent you a card. Open the chat to answer it.`;
+  return summary || m.text;
+}
 
 /** One line of the chat: a stored message, or the person's send not stored yet. */
 export type Line =
@@ -358,10 +374,17 @@ export function CursorChatView({
           line.kind === "message" ? (
             <div
               key={`m:${line.m.team.org}:${line.m.id}`}
-              className={`m ${line.m.from === HUMAN ? "me" : "ag"}`}
+              className={`m ${line.m.from === HUMAN ? "me" : "ag"}${isCard(line.m) && open ? " card" : ""}`}
               data-mid={line.m.id}
             >
-              {line.m.summary?.trim() || line.m.text}
+              {isCard(line.m) && open ? (
+                // An HTML card (C6, D86): drawn as the Inbox draws it, live and sandboxed, through
+                // the same bridge and action gate; it is the Inbox's own message, so an answer
+                // here is an answer there.
+                <MessageBody m={line.m} liveDashboards />
+              ) : (
+                wordsOf(line.m, name)
+              )}
               <span className="t">{clockOf(line.m.createdAtMs)}</span>
             </div>
           ) : (
