@@ -1875,15 +1875,19 @@ pub(crate) async fn launch_managed_dir_session_typed(
     // into `{run_id}.turns.json` without re-reading the adapter. `None` = the runtime declares no
     // interactive capability, so the run stays on the neutral outcome+summary spine.
     if let Some(descriptor) = profile.structured_interactive.clone() {
-        let capture = match prepare_interactive_capture(descriptor, fresh, &mut launch_args, || {
-            Uuid::new_v4().to_string()
-        }) {
-            Ok(capture) => capture,
-            Err(error) => {
-                crate::commands::dashboard_launch::abort_and_notify(app, &state, handle);
-                return Err(LaunchError::Other(error));
-            }
-        };
+        let id_argv = Option::and_then(Option::as_ref(&profile.conversation), |c| {
+            Option::as_deref(&c.id_argv)
+        });
+        let capture =
+            match prepare_interactive_capture(descriptor, id_argv, fresh, &mut launch_args, || {
+                Uuid::new_v4().to_string()
+            }) {
+                Ok(capture) => capture,
+                Err(error) => {
+                    crate::commands::dashboard_launch::abort_and_notify(app, &state, handle);
+                    return Err(LaunchError::Other(error));
+                }
+            };
         // Personal launches still count toward their saved agent's usage.
         if let (true, Some(agent_session)) = (fresh, capture.agent_session_id.clone()) {
             crate::session_usage::attribute_launch(
@@ -1981,11 +1985,12 @@ fn stamp_raw_capture_for_fresh_launch(
 
 pub(crate) fn prepare_interactive_capture(
     descriptor: codesense_pty_core::agent_cli::InteractiveStructured,
+    id_argv: Option<&[String]>,
     fresh: bool,
     launch_args: &mut Vec<String>,
     mint_session_id: impl FnOnce() -> String,
 ) -> Result<InteractiveCaptureContext, String> {
-    let agent_session_id = match (fresh, descriptor.session_id_argv.as_ref()) {
+    let agent_session_id = match (fresh, id_argv) {
         (true, Some(template)) => {
             let id = mint_session_id();
             launch_args.extend(adapter::expand_session_id_argv(template, &id)?);
@@ -4386,21 +4391,29 @@ mod tests {
         use codesense_pty_core::agent_cli::InteractiveStructured;
         let descriptor = InteractiveStructured {
             session_log_glob: "~/logs/{session_id}.jsonl".into(),
-            session_id_argv: Some(vec!["--session-id".into(), "{session_id}".into()]),
             format: codesense_pty_core::agent_cli::TranscriptFormat::AnthropicSessionJsonl,
         };
+        let template: Vec<String> = vec!["--session-id".into(), "{session_id}".into()];
         let mut fresh_args = vec!["--existing".into()];
-        let fresh = prepare_interactive_capture(descriptor.clone(), true, &mut fresh_args, || {
-            "uuid-1".into()
-        })
+        let fresh = prepare_interactive_capture(
+            descriptor.clone(),
+            Some(&template),
+            true,
+            &mut fresh_args,
+            || "uuid-1".into(),
+        )
         .unwrap();
         assert_eq!(fresh.agent_session_id.as_deref(), Some("uuid-1"));
         assert_eq!(fresh_args, ["--existing", "--session-id", "uuid-1"]);
 
         let mut focus_args = vec!["--existing".into()];
-        let focus = prepare_interactive_capture(descriptor, false, &mut focus_args, || {
-            panic!("focus must not mint")
-        })
+        let focus = prepare_interactive_capture(
+            descriptor,
+            Some(&template),
+            false,
+            &mut focus_args,
+            || panic!("focus must not mint"),
+        )
         .unwrap();
         assert!(focus.agent_session_id.is_none());
         assert_eq!(focus_args, ["--existing"]);
@@ -4411,11 +4424,10 @@ mod tests {
         use codesense_pty_core::agent_cli::InteractiveStructured;
         let descriptor = InteractiveStructured {
             session_log_glob: "~/logs/{session_id}.jsonl".into(),
-            session_id_argv: None,
             format: codesense_pty_core::agent_cli::TranscriptFormat::AnthropicSessionJsonl,
         };
         let mut args = vec!["--existing".into()];
-        let capture = prepare_interactive_capture(descriptor, true, &mut args, || {
+        let capture = prepare_interactive_capture(descriptor, None, true, &mut args, || {
             panic!("a template-less capture must not mint")
         })
         .unwrap();

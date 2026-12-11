@@ -9034,7 +9034,6 @@ pub(crate) mod tests {
         // Once the launch spine stamps the descriptor, the ctx captures it for the teardown read.
         let descriptor = InteractiveStructured {
             session_log_glob: "~/.claude/projects/{enc_cwd}/{session_id}.jsonl".into(),
-            session_id_argv: Some(vec!["--session-id".into(), "{session_id}".into()]),
             format: TranscriptFormat::AnthropicSessionJsonl,
         };
         let capture = InteractiveCaptureContext {
@@ -9056,7 +9055,6 @@ pub(crate) mod tests {
             InteractiveCaptureContext {
                 descriptor: InteractiveStructured {
                     session_log_glob: "/other/{session_id}.jsonl".into(),
-                    session_id_argv: None,
                     format: TranscriptFormat::AnthropicStreamJson,
                 },
                 agent_session_id: Some("other-id".into()),

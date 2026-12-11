@@ -245,7 +245,11 @@ fn every_adapter_recipe_is_well_formed() {
             .transcript
             .and_then(|s| s.interactive.as_ref())
         {
-            if let Some(template) = interactive.session_id_argv.as_ref() {
+            let id_argv = descriptor
+                .conversation
+                .as_ref()
+                .and_then(|c| c.id_argv.as_ref());
+            if let Some(template) = id_argv {
                 assert!(expand_session_id_argv(template, "s").is_ok(), "{id}");
             } else {
                 assert!(

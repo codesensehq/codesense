@@ -1305,6 +1305,9 @@ fn builtin_adapter_launches_match_the_recorded_golden() {
                     if let Some(structured) = launch.launch.structured_interactive.clone() {
                         crate::commands::mcp_workspace::prepare_interactive_capture(
                             structured,
+                            Option::and_then(Option::as_ref(&launch.launch.conversation), |c| {
+                                Option::as_deref(&c.id_argv)
+                            }),
                             true,
                             &mut argv,
                             || "SESSION_ID".to_string(),
@@ -1376,7 +1379,8 @@ fn builtin_adapter_launches_match_the_recorded_golden() {
                 json!({
                     "launch": profile,
                     "structured_interactive": profile.structured_interactive.as_ref().map(|s| {
-                        json!([s.session_log_glob, s.session_id_argv, s.format])
+                        let id_argv = profile.conversation.as_ref().and_then(|c| c.id_argv.as_ref());
+                        json!([s.session_log_glob, id_argv, s.format])
                     }),
                     "structured_headless": descriptor.structured_headless.as_ref().map(|s| {
                         json!([s.request_argv, s.format])

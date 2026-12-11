@@ -103,6 +103,17 @@ pub struct Descriptor {
     /// Whether the CLI asks the user to trust hooks before it runs them, so attribution hooks
     /// need a host that carries that trust handshake. A new CLI must declare this explicitly.
     pub attribution_hook_trust: bool,
+    /// How the CLI's own conversation is named, or `None` when CodeSense can't name one.
+    pub conversation: Option<Conversation>,
+}
+
+/// How a CLI's own conversation is named. Not a transcript fact: a CLI may name its
+/// conversations without a session log CodeSense reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conversation {
+    /// Argv that gives a freshly spawned CLI a CodeSense-minted session id, with one
+    /// standalone `{session_id}` token.
+    pub id_argv: Option<Vec<String>>,
 }
 
 impl Descriptor {
@@ -809,9 +820,6 @@ pub struct HeadlessStructured {
 pub struct InteractiveStructured {
     /// Path pattern to the CLI's own session log, placeholders resolved trusted-side.
     pub session_log_glob: String,
-    /// Argv that gives a freshly spawned CLI a CodeSense-minted session id, with one
-    /// standalone `{session_id}` token.
-    pub session_id_argv: Option<Vec<String>>,
     /// The format selecting the parser.
     pub format: TranscriptFormat,
 }
