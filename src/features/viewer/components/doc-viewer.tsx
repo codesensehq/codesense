@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { logger } from "@/shared/lib/logger";
 
 import { convertDocx } from "../lib/docx-worker-client";
+import { OfficeLimitError } from "../lib/office-zip";
 import { sanitizeDocHtml } from "../lib/docx-sanitize";
 import { probeFile } from "../lib/file-gate";
 import { usePageLook } from "../lib/page-look";
@@ -49,11 +50,12 @@ export default function DocViewer({
       if (probe.kind !== "ready" || !probe.bytes)
         return setState({ kind: probe.kind === "ready" ? "failed" : probe.kind });
       try {
-        const html = sanitizeDocHtml(await convertDocx(probe.bytes));
+        const html = sanitizeDocHtml(await convertDocx(probe.bytes, abort.signal));
         if (!ended()) setState({ kind: "ready", html });
       } catch (e) {
+        if (ended()) return;
         logger.warn("doc-viewer", `A Word file could not be opened: ${String(e)}`);
-        if (!ended()) setState({ kind: "failed" });
+        setState({ kind: e instanceof OfficeLimitError ? "over" : "failed" });
       }
     })();
     return () => abort.abort();
