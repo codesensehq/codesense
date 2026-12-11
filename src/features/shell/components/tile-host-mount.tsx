@@ -32,6 +32,7 @@
  * grid is drawn the floor solves over its width and the grid draws the rails under its own
  * dividers.
  */
+import { OutsideContextFrame } from "@/features/viewer/components/not-in-context-banner";
 import {
   createContext,
   memo,
@@ -536,9 +537,23 @@ function CodeDocBody({ tileKey, context }: { tileKey: string; context: TileBodyC
   if (!file) return null;
   return (
     <ViewerPath filePath={file.filePath}>
-      <CodeTileBody tileKey={tileKey} file={file} visible={context.visible} />
+      <OutsideContext tileKey={tileKey} filePath={file.filePath} scopeId={file.teamKey}>
+        <CodeTileBody tileKey={tileKey} file={file} visible={context.visible} />
+      </OutsideContext>
     </ViewerPath>
   );
+}
+
+/** A path tile's body under the "Not in your context" banner when its file is outside every
+ *  context; a team content tile (`doc:`) is in one by its key. */
+function OutsideContext(props: {
+  tileKey: string;
+  filePath: string;
+  scopeId: string;
+  children: ReactNode;
+}) {
+  if (docRef(props.tileKey)) return <>{props.children}</>;
+  return <OutsideContextFrame {...props} />;
 }
 
 /** A file of a type with no tile body of its own, in its team's content, or any file outside it
@@ -550,14 +565,16 @@ function OtherDocBody({ tileKey }: { tileKey: string }) {
   if (!file) return null;
   return (
     <ViewerPath filePath={file.filePath}>
-      {renderViewer(
-        {
-          filePath: file.filePath,
-          hostTeamKey: file.teamKey,
-          teamContentPath: file.teamContentPath,
-        },
-        hash,
-      )}
+      <OutsideContext tileKey={tileKey} filePath={file.filePath} scopeId={file.teamKey}>
+        {renderViewer(
+          {
+            filePath: file.filePath,
+            hostTeamKey: file.teamKey,
+            teamContentPath: file.teamContentPath,
+          },
+          hash,
+        )}
+      </OutsideContext>
     </ViewerPath>
   );
 }

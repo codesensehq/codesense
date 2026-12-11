@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { NotInContextBanner } from "@/features/viewer/components/not-in-context-banner";
 import { privateFile } from "@/shared/lib/private-file";
 import { useRef } from "react";
 
@@ -93,11 +94,8 @@ export function MarkdownRedlineViewer({
   useViewerScrollKeys(scrollRef, proseRef);
 
   if (relPath == null) {
-    return (
-      <div className="flex h-full items-center justify-center px-8 text-sm text-muted-foreground">
-        This file is outside the context repo.
-      </div>
-    );
+    // Outside every context: the shared banner, with Add to context; there are no changes to show.
+    return <NotInContextBanner filePath={absPath} />;
   }
 
   const redline = read && "redline" in read ? read.redline : null;

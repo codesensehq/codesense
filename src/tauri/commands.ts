@@ -3412,6 +3412,9 @@ export const readFile = (path: string) => invoke<string>("read_file", { path });
  *  the app's own reader may read that one file for this run. Answers its canonical path. */
 export const grantPersonOpen = (path: string) => invoke<string>("grant_person_open", { path });
 
+/** Whether `path` is in a context the app reads (a context root or a registered worktree). */
+export const fileInContext = (path: string) => invoke<boolean>("file_in_context", { path });
+
 /** Where an app tile (`app:` key) is: its page, the content folder it is served from, and its tab
  *  name from its app's manifest. */
 export interface ResolvedAppTile {
