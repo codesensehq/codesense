@@ -322,11 +322,10 @@ fn strip_session_request(params: &TileMoveParams) -> Result<(&'static str, Value
         return Err("sessionId takes only to.group and to.side, or to.workspace".into());
     }
     if has(&to.workspace) && (has(&to.group) || Option::is_some(&to.side)) {
-        return Err(
+        return Err(String::from(
             "sessionId with to.workspace moves the session into that workspace as its shown tab; \
-             give no to.group or to.side"
-                .into(),
-        );
+             give no to.group or to.side",
+        ));
     }
     let mut args = serde_json::to_value(params).map_err(|e| e.to_string())?;
     if let Some(map) = Value::as_object_mut(&mut args) {
@@ -483,10 +482,12 @@ mod group_tool_tests {
 
     #[test]
     fn a_session_moves_to_another_workspace_by_to_workspace_alone() {
-        let (op, args) = move_request(&move_params(
+        let built = move_request(&move_params(
             json!({"sessionId": "s1", "to": {"workspace": "docs"}}),
-        ))
-        .expect("valid");
+        ));
+        let Ok((op, args)) = built else {
+            panic!("a valid move: {built:?}");
+        };
         assert_eq!(op, "tile.move");
         assert_eq!(args["stripSession"], "s1");
         assert_eq!(args["to"]["workspace"], "docs");
