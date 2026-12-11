@@ -1580,6 +1580,7 @@ pub fn run() {
             commands::dashboard_launch::dashboard_adopt_session_workspace,
             commands::dashboard_launch::dashboard_set_background_limit,
             commands::dashboard_launch::resolve_story_path,
+            commands::story_upstream::resolve_story_upstream,
             commands::dashboard_launch::resolve_epic_path,
             commands::pty::reserve_terminal_stream,
             commands::pty::unsubscribe_terminal,

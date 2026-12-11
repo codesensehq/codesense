@@ -677,6 +677,15 @@ pub(crate) fn extract_story_meta_and_parse_ok(path: &Path) -> (Option<StoryMeta>
     meta_and_parse_ok_from_chunk(format, &text)
 }
 
+/// [`extract_story_meta`] for a file's bytes already in hand (a blob read from git, say), as
+/// `extract_story_meta` reads them: the first [`STORY_META_READ_CAP`] bytes, in the format of
+/// `path`'s extension.
+pub(crate) fn story_meta_from_bytes(path: &Path, bytes: &[u8]) -> Option<StoryMeta> {
+    let head = &bytes[..usize::min(<[u8]>::len(bytes), STORY_META_READ_CAP)];
+    let text = String::from_utf8_lossy(head);
+    meta_and_parse_ok_from_chunk(pipeline_format::format_of(path), &text).0
+}
+
 /// Shared frontmatter extraction from an already-read story or main-doc chunk.
 fn fields_from_chunk(
     format: pipeline_format::PipelineFileFormat,

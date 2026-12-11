@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: MIT
 import { toast } from "sonner";
 
+import { showFromRemote } from "@/features/viewer/lib/remote-file-view";
 import { openStoryWorkspaceInApp } from "@/features/viewer/lib/story-workspace-app";
 import { locateAgentByAgentId } from "@/features/weft/lib/locate-agent";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { useOrgStore } from "@/shared/stores/org-store";
-import { resolveStoryPath, type HumanMedia, type InboxTeam } from "@/tauri/commands";
+import {
+  resolveStoryPath,
+  resolveStoryUpstream,
+  type HumanMedia,
+  type InboxTeam,
+} from "@/tauri/commands";
 
 import { sendAsHuman, type ConversationMessage } from "./api";
 import { HUMAN, isRoleKey } from "./model";
@@ -31,7 +37,15 @@ export async function goToSession(handle: string): Promise<boolean> {
 export async function openStory(storyId: string): Promise<void> {
   try {
     if ((await tilesEnabled()) && (await openStoryWorkspaceInApp(storyId))) return;
-    const { storyFilePath, team } = await resolveStoryPath(storyId);
+    const resolved = await resolveStoryPath(storyId).catch(async (err: unknown) => {
+      // Merged on the team's remote but not on this Mac yet: shown from there, read-only (D74).
+      const message = err instanceof Error ? err.message : String(err);
+      if (!message.startsWith("unavailable: no managed story")) throw err;
+      await showFromRemote(() => resolveStoryUpstream(storyId));
+      return null;
+    });
+    if (!resolved) return;
+    const { storyFilePath, team } = resolved;
     const org = useOrgStore.getState().activeOrgSlug;
     if (!org) throw new Error("no active org");
     openFileInTeam({ org, team, path: storyFilePath });
