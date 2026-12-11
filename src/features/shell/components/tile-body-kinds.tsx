@@ -9,6 +9,7 @@ import type { ReactNode } from "react";
 
 import { BrowserTileBody } from "@/features/browser/components/browser-tile-body";
 import { PartyTileBody } from "@/features/inbox/components/party-tile-body";
+import { NoteTileBody } from "@/features/notes/components/note-tile-body";
 import { AgentProblemGate } from "@/features/viewer/components/agent-problem-gate";
 import { DiffTileBody } from "@/features/viewer/components/diff-tile-body";
 import { PageTileBody } from "@/features/viewer/components/page-tile-body";
@@ -17,7 +18,6 @@ import { tileKindOf, type TileKind } from "@/shared/tiling/tile-kinds";
 import type { TileBodyContext } from "@/shared/tiling/tile-host";
 import type { FrameTeam } from "@/tauri/commands";
 
-import { ScratchSlotBody } from "../right-pane/builtin-panels";
 import { DashboardTileBody, InboxTileBody } from "../slots/dashboard-tile-body";
 
 /** Where a content body first mounted: the org root and team on screen then. A body keeps it,
@@ -52,13 +52,8 @@ export const tileBodyKinds: readonly TileBodyKind[] = [
   {
     kind: "notes",
     matches: ofKind("notes"),
-    // A column the tile's height, as the right pane's section is: the panel grows into it with
-    // `flex-1 min-h-0`, so its note scrolls inside the tile instead of growing past it.
-    Body: ({ tileKey }) => (
-      <div className="flex h-full min-h-0 flex-col">
-        <ScratchSlotBody panelId={`tile:${tileKey}`} />
-      </div>
-    ),
+    // Each note is its own tab (`notes:<id>`); the older `notes:scratch` shows the active note.
+    Body: NoteTileBody,
     skeleton: skeleton("notes"),
   },
   { kind: "inbox", matches: ofKind("inbox"), Body: InboxTileBody, skeleton: skeleton("inbox") },
