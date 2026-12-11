@@ -24,6 +24,8 @@
  */
 import {
   checkTileOpen,
+  parseTileRef,
+  tileKeyOf,
   tileKindOf,
   tileRefOfKey,
   type TerminalPlace,
@@ -61,7 +63,7 @@ import {
 } from "./cli-workspace/transport/terminal-layout-source";
 import type { SessionListRow } from "./cli-workspace/transport/terminal-session-source";
 
-import { runningSessionOfAgentKey } from "./session-of-agent-key";
+import { liveKeyOfAgentKey, runningSessionOfAgentKey } from "./session-of-agent-key";
 import { coveredTileKeys } from "./tile-span-stack";
 
 /** A terminal moved into a tile, by its team and session. */
@@ -291,6 +293,15 @@ export type OpenInTileResult =
  * window's) is refused. A CLI-workspace terminal moves, the same PTY; a new tile is placed as a
  * leaf beside `target.beside`. Nothing moves while the team view covers the tiles.
  */
+/** `ref`, or for an agent key no session has had, the key of the live session it points at, so
+ *  the session opens under its own key and its one-live-copy check sees it. */
+function ownRefOf(ref: unknown, rows: readonly SessionListRow[] | null): unknown {
+  const parsed = parseTileRef(ref);
+  if (!parsed.ok || parsed.ref.kind !== "agent") return ref;
+  const own = liveKeyOfAgentKey(tileKeyOf(parsed.ref), rows);
+  return own ? (tileRefOfKey(own) ?? ref) : ref;
+}
+
 export function openTerminalInTile(
   teamKey: string,
   ref: unknown,
@@ -307,7 +318,7 @@ export function openTerminalInTile(
   const leaves = new Set(leafWorkspaceIds(activeForegroundLayout(s, teamKey)?.root ?? null));
   const cellHolding = (key: string) =>
     cellHoldingTab(cells, key, (c) => leaves.has(c)) ?? (leaves.has(key) ? key : null);
-  const check = checkTileOpen(ref, {
+  const check = checkTileOpen(ownRefOf(ref, rows), {
     cell,
     cellHolding,
     terminalPlace: (key) => terminalPlaceOf(s, key, rows, cellHolding),

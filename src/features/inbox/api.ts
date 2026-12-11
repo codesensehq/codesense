@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { liveHub } from "@/features/dashboard/lib/live-hub";
+import { noteSentTo } from "@/features/viewer/lib/session-of-agent-key";
 import { type SessionListRow } from "@/tauri/commands";
 import type { HumanMedia, HumanSendResult, InboxTeam } from "@/tauri/commands";
 
@@ -122,6 +123,8 @@ export function sendAsHuman(
   clientId: string | null = null,
   imageTokens: readonly string[] | null = null,
 ): Promise<HumanSendResult> {
+  // The session the person talks to is the one an agent's tile shows of several.
+  noteSentTo(to);
   return sendInboxAsHuman(
     team,
     wireRecipient(to),

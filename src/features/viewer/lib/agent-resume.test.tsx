@@ -13,10 +13,14 @@ import { TileHost, type TileBodyContext } from "@/shared/tiling/tile-host";
 import { bodyCounts, row } from "@/shared/tiling/tile-host.test-util";
 
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import { buildTeamKey } from "@/shared/lib/team-key";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { SessionListRow } from "@/tauri/commands";
 
+import { useLaunchSheetStore } from "@/features/agents/lib/launch-sheet";
+
 import {
+  AgentMissingLine,
   AgentResumeLabel,
   UNKNOWN_AGENT_MS,
   useAgentResume,
@@ -174,5 +178,18 @@ describe("an agent tile coming back in the tile host", () => {
     expect(content.dataset.tileLoading).toBe("last-frame");
     expect(content).toHaveTextContent("last lines of agent:a");
     expect(screen.getByRole("status")).toHaveTextContent("Resuming");
+  });
+});
+
+describe("an agent that isn't running", () => {
+  it("says so and offers Launch, which opens the launch sheet on its saved agent", () => {
+    useLaunchSheetStore.setState({ request: null });
+    render(<AgentMissingLine tileKey="agent:acme/web:core/lead" />);
+    expect(screen.getByText("lead isn't running.")).toBeInTheDocument();
+    act(() => screen.getByTestId("agent-missing-launch").click());
+    expect(useLaunchSheetStore.getState().request).toEqual({
+      teamKey: buildTeamKey("acme/web", "core"),
+      agentKey: "acme/web/core/lead",
+    });
   });
 });
