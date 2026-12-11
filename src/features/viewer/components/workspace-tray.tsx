@@ -31,7 +31,6 @@ import {
   moveWorkspaceFromTray,
   useTrayMoveRefused,
 } from "../lib/tray-reorder-drag";
-import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 import { clearTrayMove, useLastTrayMove } from "@/shared/lib/tray-move-announcement";
 import { useJumpKeyText } from "../hooks/use-shortcut-text";
 import { useTrayReorder } from "../hooks/use-tray-reorder";
@@ -1586,10 +1585,8 @@ export function WorkspaceTray({
   // the last of them is restored (here or anywhere) it has nothing left to offer and closes.
   const menuOnRoot = workspaces.find((w) => w.id === chipMenu?.id)?.kind === "root";
   const rootMenuEmpty = !!chipMenu && menuOnRoot && chipHiddenTabs.length === 0;
-  // Nor is the Foreman workspace ended or hidden; one minimized by another route still restores.
-  const menuOnForeman = isForemanWorkspaceId(chipMenu?.id);
-  const menuStays = menuOnRoot || menuOnForeman;
-  const menuShows = !menuOnRoot && !(menuOnForeman && !chipMenu?.minimized);
+  const menuStays = menuOnRoot;
+  const menuShows = !menuOnRoot;
   // Architecture: closing an emptied native menu also settles its host request.
   useEffect(() => {
     // Settle the external host after render, along with this component's menu state.

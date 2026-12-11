@@ -253,7 +253,7 @@ export async function loadNamedWorkspaces(): Promise<void> {
 export const FOREMAN_WORKSPACE_NAME = "Foreman";
 
 /** Why closing, ending or deleting the Foreman workspace is refused. */
-export const FOREMAN_WORKSPACE_STAYS = "The Foreman workspace can't be closed or deleted";
+export const FOREMAN_WORKSPACE_STAYS = "The Foreman workspace can't be deleted";
 
 /**
  * Makes sure the Foreman workspace's record exists, running `agent`. One that exists keeps
@@ -463,7 +463,6 @@ export function agentsDeleteStops(row: Pick<NamedWorkspaceRow, "agents">): Named
  * saves now, so the closed record holds it.
  */
 export function closeNamedWorkspace(id: string): void {
-  if (isForemanWorkspaceId(id)) throw new Error(FOREMAN_WORKSPACE_STAYS);
   const entry = entryOf(id);
   cancelTabsSave(id);
   entry.open = false;
