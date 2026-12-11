@@ -124,6 +124,7 @@ import { pageNamesKeysAsMac } from "@/shared/lib/local-machine";
 import { focusTileTab } from "@/shared/tiling/hosted-frame";
 import { closePinOverlay } from "@/features/shell/lib/pinned-edge-store";
 import type { DriveStep } from "@/features/dashboard/lib/tile-driver/step-events";
+import { awaitArrival } from "@/features/presence/lib/cursor-arrivals";
 import {
   frameStep,
   placeFrameStep,
@@ -904,14 +905,28 @@ export function HtmlViewer({
       // The op's event (its agent, why) stays in the host: the page gets the op alone.
       const { event, ...op } = request;
       const emit = stepEmitter(event);
-      const onStep = emit && ((step: DriveStep) => emit(placeFrameStep(step, iframeRef.current)));
+      // The agent whose cursor shows this action: the frame presses once it is there.
+      const session = (event as { by?: { session?: unknown } } | undefined)?.by?.session;
+      const cursor = typeof session === "string" && session !== "" ? session : null;
+      const onStep =
+        emit &&
+        ((step: DriveStep) => {
+          emit(placeFrameStep(step, iframeRef.current));
+          if (cursor && step.step === "moving" && !step.follow)
+            void awaitArrival(cursor, Date.now()).then(() =>
+              cw.postMessage({ type: "codesense:drive-arrived", id }, frameOrigin ?? "*"),
+            );
+        });
       return new Promise<unknown>((resolve, reject) => {
         const timer = window.setTimeout(() => {
           if (driveWaitersRef.current.delete(id))
             reject(new Error("the tile did not answer; it may not take agent control"));
         }, DRIVE_TIMEOUT_MS);
         driveWaitersRef.current.set(id, { resolve, reject, timer, onStep });
-        cw.postMessage({ type: "codesense:drive", id, op }, frameOrigin ?? "*");
+        cw.postMessage(
+          { type: "codesense:drive", id, op, cursor: !!(onStep && cursor) },
+          frameOrigin ?? "*",
+        );
         // The person paused the acting agent: the frame stops at its next yield point.
         const pause = () =>
           cw.postMessage({ type: "codesense:drive-pause", id }, frameOrigin ?? "*");

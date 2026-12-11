@@ -14,6 +14,15 @@
  * - An agent working in a workspace the person isn't viewing, with no home in view, docks at the
  *   window's edge with its face; clicking it follows the agent there (D73, the same Follow its face menu offers).
  * - An agent working in a tile behind another tab also shows its face on that tab's pill.
+ * - A cursor belongs to its target's tile: while that tile is out of sight (another tab shown,
+ *   another group expanded over it), the agent shows only as its face, on its own tab's pill or
+ *   docked at the edge, never as a cursor over another tile; it comes back at its live target once
+ *   the tile shows again. While the agent drives, the cursor follows the tile's layout (a split
+ *   resized, a group expanded or moved, the window resized) every frame, on its element.
+ * - A click reads as a person's: the cursor arrives, settles, then presses (a slight squeeze and a
+ *   ring from the tip); the page changes after the press shows (the frame waits for
+ *   `reportArrival`).
+ * - A cursor with no action for a while fades out; its next step brings it back.
  * - Once the cursor settles at a target, a bubble beside it shows the agent's latest message to the
  *   person, in the app's own surface colours and type (D71). It never shows while the cursor moves
  *   or rests.
@@ -36,16 +45,25 @@ import { usePresenceControl } from "../lib/presence-control";
 import { followAgent, useFollowAgent, usePresenceFollow } from "../lib/presence-follow";
 import { presenceItemOf, type PresenceItem, type PresenceRow } from "../lib/presence-item";
 import type { AgentPresence } from "../lib/presence-model";
+import { reportArrival } from "../lib/cursor-arrivals";
 import { pillOf, placeOf } from "../lib/presence-places";
 import { usePresenceStore } from "../lib/presence-store";
 import type { FaceSource } from "@/shared/lib/avatar-packs";
 
 /** How long after the agent's last step it still counts as driving; after that it goes home. */
 const DRIVING_MS = 2_000;
+/** With no action for this long, a cursor resting where it stopped fades out. */
+const IDLE_MS = 10_000;
+/** A move that only follows its target (the tile's layout changed, the page scrolled). */
+const FOLLOW_MS = 90;
+/** How long a click's press shows at the cursor. */
+const PRESS_MS = 320;
 /** How long a message the agent sends at a target keeps its cursor and bubble there. */
 const BUBBLE_MS = 8_000;
-/** The bubble's widest and how much of a message it shows. */
+/** The bubble's width and how much of a message it shows. */
 const BUBBLE_W = 240;
+/** The bubble's offset from the cursor's tip, and its least gap to the window's edges. */
+const BUBBLE_GAP = 8;
 const BUBBLE_CHARS = 160;
 /** The face on a cursor (C13), on a tab pill and on the edge dock. */
 const CURSOR_FACE_PX = 22;
@@ -75,7 +93,13 @@ function cursorHomeOf(item: PresenceItem): Point | null {
 function ownTabHome(item: PresenceItem): Point | null {
   const key = agentKeyOfHandle(item.agent.handle);
   const pill = key ? pillOf(key) : null;
-  return pill ? restOn(pill.getBoundingClientRect()) : null;
+  return pill && isShown(pill) ? restOn(pill.getBoundingClientRect()) : null;
+}
+
+/** Whether `el` is on screen for the person: not in a tile body the host keeps hidden (behind
+ *  another tab, or behind an expanded group, whose tiles stay mounted). */
+function isShown(el: Element): boolean {
+  return el.isConnected && !el.closest('[data-tile-shown="false"]');
 }
 
 /** The home outside the agent's workspace: none until Trevor picks one. */
@@ -127,23 +151,13 @@ function useClock(active: boolean): number {
   return now;
 }
 
-/** A small, stable number from `seed`: the same target gets the same spot. */
-function hashOf(seed: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619);
-  return h >>> 0;
-}
-
 /**
- * Where on a target the cursor lands, as a hand does: somewhere inside its middle (the middle
- * third across, the middle fifth down), never its corner, and the same spot each time for the same
- * target (`seed`).
+ * Where on a target the pointer's tip lands: its exact centre, the same spot each time, so a click
+ * reads as landing on what it acts on (a checkbox as much as a wide field). Not rounded: the tip
+ * sits on the centre to the sub-pixel.
  */
-export function aimAt(rect: Rect, seed: string): Point {
-  const h = hashOf(seed);
-  const fx = 0.35 + ((h % 1000) / 1000) * 0.3;
-  const fy = 0.4 + ((Math.floor(h / 1000) % 1000) / 1000) * 0.2;
-  return { x: Math.round(rect.x + rect.w * fx), y: Math.round(rect.y + rect.h * fy) };
+export function aimAt(rect: Rect): Point {
+  return { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 };
 }
 
 /** How long a move takes at a person's pace: longer for a longer reach, as Fitts' law has it. */
@@ -216,38 +230,106 @@ type Destination =
   | { kind: "dock" }
   | null;
 
-/** A cursor's latest move: from where, to where, how long it takes and when it started. */
-type Move = { from: Point | null; to: Point | null; ms: number; at: number };
+/**
+ * A cursor's latest move: from where, to where, how long it takes and when it started. `key` names
+ * what it goes to (a step's target, home, a rest): a new `to` with the same key only follows it
+ * (its tile's layout changed, its page scrolled), quickly and straight. `arrives` is the step time
+ * a move to a target reports once it lands.
+ */
+type Move = {
+  from: Point | null;
+  to: Point | null;
+  ms: number;
+  at: number;
+  key: string | null;
+  follow: boolean;
+  arrives: number | null;
+};
 
 /**
  * The cursor's motion: it sits at `at` and, when `at` changes, travels there along a curve at a
  * person's pace (or jumps, with `glides` off). The first place it appears it simply is. Returns
  * the element's ref, the last move's length, and whether it is still on its way.
  */
-function useMotion(at: Point | null, glides: boolean, now: number) {
+function useMotion(
+  at: Point | null,
+  glides: boolean,
+  now: number,
+  key: string | null,
+  arrives: number | null,
+  session: string,
+) {
   const ref = useRef<HTMLDivElement>(null);
-  const [move, setMove] = useState<Move>({ from: null, to: null, ms: 0, at: 0 });
+  const [move, setMove] = useState<Move>({
+    from: null,
+    to: null,
+    ms: 0,
+    at: 0,
+    key: null,
+    follow: false,
+    arrives: null,
+  });
   // Only the latest destination counts: a new one starts a move from the last.
-  if (at && (!move.to || move.to.x !== at.x || move.to.y !== at.y)) {
-    const ms = move.to && glides ? reachMs(move.to, at) : 0;
-    setMove({ from: move.to, to: at, ms, at: now });
+  if (at && (!move.to || move.to.x !== at.x || move.to.y !== at.y || move.arrives !== arrives)) {
+    const follow = !!move.to && key !== null && key === move.key;
+    const still = !!move.to && move.to.x === at.x && move.to.y === at.y;
+    const ms = !move.to || !glides || still ? 0 : follow ? FOLLOW_MS : reachMs(move.to, at);
+    setMove({ from: move.to, to: at, ms, at: now, key, follow, arrives });
   }
   useLayoutEffect(() => {
     const el = ref.current;
-    const { from, to, ms } = move;
-    if (!el || !from || !to || ms === 0 || typeof el.animate !== "function") return;
+    const { from, to, ms, follow, arrives: stepAt } = move;
+    const landed = () => {
+      if (stepAt !== null) reportArrival(session, stepAt);
+    };
+    if (!el || !from || !to || ms === 0 || typeof el.animate !== "function") {
+      el?.getAnimations?.().forEach((a) => a.cancel());
+      landed();
+      return;
+    }
     // From where it is drawn now, even mid-move, so an interrupted move never jumps.
     const start = currentPoint(el) ?? from;
     el.getAnimations?.().forEach((a) => a.cancel());
     const anim = el.animate(
-      curveOf(start, to).map((p) => ({ transform: translate(p) })),
-      // A hand's reach: a quick start, a long gentle landing.
-      { duration: ms, easing: "cubic-bezier(0.3, 0.1, 0.2, 1)" },
+      // Following its target: straight and quick. Going to a new one: a hand's curve.
+      (follow ? [start, to] : curveOf(start, to)).map((p) => ({ transform: translate(p) })),
+      // A hand's reach: a quick start, a long gentle landing (it decelerates onto the target).
+      { duration: ms, easing: follow ? "linear" : "cubic-bezier(0.3, 0.1, 0.2, 1)" },
     );
-    // A move cut short by the next is cancelled, which rejects its `finished`: nothing waits on it.
-    anim.finished?.catch(() => {});
-  }, [move]);
-  return { ref, ms: move.ms, moving: now < move.at + move.ms };
+    // A move cut short by the next is cancelled, which rejects its `finished`: nothing waits on
+    // it; the next move reports the landing.
+    anim.finished?.then(landed, () => {});
+  }, [move, session]);
+  return { ref, ms: move.ms, moving: now < move.at + move.ms && !move.follow };
+}
+
+/**
+ * Re-renders on every frame the agent's tile changes on screen while `active`: its box (a split
+ * resized, a group moved or expanded, the window resized) or whether it shows (a tab switched).
+ * What the cursor draws is read from the live layout at render, so this keeps it on its element.
+ */
+function useLayoutFrames(tile: string | null, active: boolean): void {
+  const [, setVersion] = useState(0);
+  useEffect(() => {
+    if (!active || !tile) return;
+    let seen: string | null = null;
+    let frame = 0;
+    const tick = () => {
+      const place = placeOf(tile);
+      let now = "none";
+      if (place?.kind === "tile") {
+        const r = place.frame.getBoundingClientRect();
+        now = `tile:${isShown(place.frame)}:${r.left},${r.top},${r.width},${r.height}`;
+      } else if (place) {
+        now = `pill:${isShown(place.pill)}`;
+      }
+      if (seen !== null && now !== seen) setVersion((v) => v + 1);
+      seen = now;
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [tile, active]);
 }
 
 /** Where a moving element is drawn now, from its running animation; null when it isn't moving. */
@@ -289,7 +371,25 @@ function AgentMark({
     : destinationOf(item, presence, place, driving, last, holds);
   const at = dest && dest.kind !== "dock" ? dest.at : null;
   if (at && (!last || last.x !== at.x || last.y !== at.y)) setLast(at);
-  const { ref: cursorRef, ms: moveMs, moving } = useMotion(at, glides, now);
+  // What the cursor goes to: a step's target (re-measured, it only follows), home or a rest.
+  const moveKey =
+    dest?.kind === "target"
+      ? `target:${presence.at}:${typeof presence.target?.ref === "string" ? presence.target.ref : ""}`
+      : (dest?.kind ?? null);
+  const {
+    ref: cursorRef,
+    ms: moveMs,
+    moving,
+  } = useMotion(
+    at,
+    glides,
+    now,
+    moveKey,
+    dest?.kind === "target" ? presence.at : null,
+    item.session,
+  );
+  // While it may be seen at work, its tile's layout is followed frame by frame.
+  useLayoutFrames(presence.tile, !hidden && now - presence.at < IDLE_MS);
   if (hidden) return null;
   const color = { "--cs-agent-c": colorOf(item) } as CSSProperties;
   const pillFace =
@@ -328,19 +428,14 @@ function AgentMark({
   // Settled at its target once its move has run: only then does the bubble show, and it goes when
   // it moves on or the cursor goes home.
   const bubble = dest.kind === "target" && talking && !moving && latest ? bubbleText(latest) : null;
-  const frame = dest.kind === "target" ? dest.frame : null;
-  // Inside the tile, however narrow: the bubble is no wider than the tile allows.
-  const bubbleW = frame ? Math.max(80, Math.min(BUBBLE_W, frame.width - 8)) : BUBBLE_W;
-  const bubbleAt =
-    bubble && frame
-      ? {
-          left: Math.max(
-            frame.left + 4,
-            Math.min(dest.at.x + 14, frame.left + frame.width - bubbleW - 4),
-          ),
-          top: Math.max(frame.top + 4, Math.min(dest.at.y + 36, frame.top + frame.height - 72)),
-        }
-      : null;
+  // Resting where it stopped with nothing done for a while: it fades, until its next step.
+  const idle = dest.kind === "rest" && now - presence.at > IDLE_MS;
+  // A click's press, once the cursor is there: keyed by its step, so each click shows its own.
+  const pressing =
+    dest.kind === "target" &&
+    presence.step === "acting" &&
+    presence.what === "click" &&
+    now - presence.at < PRESS_MS + SETTLE_MS;
   return (
     <>
       {pillFace}
@@ -353,10 +448,21 @@ function AgentMark({
             data-agent-followed={followed ? "" : undefined}
             data-agent-parked={resting ? "" : undefined}
             data-agent-home={dest.kind === "home" ? "" : undefined}
+            data-agent-idle={idle ? "" : undefined}
             data-agent-move-ms={moveMs}
             style={{ ...color, transform: translate(dest.at) }}
           >
-            <svg className="cs-agent-pointer" width="14" height="18" viewBox="0 0 14 18">
+            {pressing && (
+              // A ring from the tip's exact pixel (the cursor's origin), under the pointer.
+              <span key={`ring:${presence.at}`} className="cs-agent-press" data-agent-press="" />
+            )}
+            <svg
+              key={pressing ? `press:${presence.at}` : "pointer"}
+              className={pressing ? "cs-agent-pointer cs-agent-pressing" : "cs-agent-pointer"}
+              width="14"
+              height="18"
+              viewBox="0 0 14 18"
+            >
               <path d="M1 1 L1 15 L4.6 11.6 L7.2 17 L9.6 15.9 L7 10.6 L12.4 10.6 Z" />
             </svg>
             <span className="cs-agent-tag">
@@ -364,19 +470,57 @@ function AgentMark({
               <span className="cs-agent-name">{item.persona.name}</span>
             </span>
           </div>
-          {bubble && bubbleAt && (
-            <div
-              className="cs-agent-bubble"
-              data-agent-bubble={item.session}
-              style={{ ...color, left: bubbleAt.left, top: bubbleAt.top, maxWidth: bubbleW }}
-            >
+          {bubble && (
+            <CursorBubble session={item.session} tip={dest.at} color={color}>
               {bubble}
-            </div>
+            </CursorBubble>
           )}
         </div>,
         document.body,
       )}
     </>
+  );
+}
+
+/**
+ * The bubble beside a settled cursor, in the window's layer (never a tile's): below and right of
+ * the tip, and kept whole in the window. Measured once drawn: near the bottom it flips above the
+ * cursor, near the right edge it slides left.
+ */
+function CursorBubble({
+  session,
+  tip,
+  color,
+  children,
+}: {
+  session: string;
+  tip: Point;
+  color: CSSProperties;
+  children: string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    const right = window.innerWidth - BUBBLE_GAP;
+    const bottom = window.innerHeight - BUBBLE_GAP;
+    const below = tip.y + 36;
+    const top = below + h <= bottom ? below : tip.y - h - BUBBLE_GAP;
+    el.style.left = `${Math.max(BUBBLE_GAP, Math.min(tip.x + 14, right - w))}px`;
+    el.style.top = `${Math.max(BUBBLE_GAP, Math.min(top, bottom - h))}px`;
+    el.dataset.agentBubbleFlipped = top < below ? "true" : "false";
+  });
+  return (
+    <div
+      ref={ref}
+      className="cs-agent-bubble"
+      data-agent-bubble={session}
+      style={{ ...color, left: tip.x + 14, top: tip.y + 36, width: BUBBLE_W }}
+    >
+      {children}
+    </div>
   );
 }
 
@@ -396,9 +540,10 @@ function destinationOf(
   last: Point | null,
   holds = false,
 ): Destination {
-  const frame = place?.kind === "tile" ? place.frame.getBoundingClientRect() : null;
-  const target =
-    frame && presence.rect ? targetIn(frame, presence.rect, targetSeed(presence)) : null;
+  // Its tile, while the person can see it: the cursor is drawn only there.
+  const frame =
+    place?.kind === "tile" && isShown(place.frame) ? place.frame.getBoundingClientRect() : null;
+  const target = frame && presence.rect ? targetIn(frame, presence.rect) : null;
   if (driving && frame) {
     const at = holds || !target ? last : target;
     if (at) return { kind: "target", at: clampIn(frame, at), frame };
@@ -406,18 +551,20 @@ function destinationOf(
   const home = cursorHomeOf(item);
   if (home) return { kind: "home", at: home };
   if (target) return { kind: "rest", at: target };
-  // Its work in a workspace the person isn't viewing: the edge dock, to follow it there.
-  if (presence.tile && !place) return { kind: "dock" };
-  return last ? { kind: "rest", at: last } : null;
+  if (frame && last) return { kind: "rest", at: clampIn(frame, last) };
+  // Its tile out of sight: its face on its own tab's pill when that shows, else docked at the
+  // edge, to follow it there; never a cursor left over another tile.
+  if (presence.tile) return place?.kind === "pill" && isShown(place.pill) ? null : { kind: "dock" };
+  return null;
 }
 
 /** Where the cursor lands on `rect` (relative to `frame`), on screen; null when the target is out
  *  of the tile's view (scrolled off, or a container larger than it), so the cursor keeps its place. */
-function targetIn(frame: DOMRect, rect: Rect, seed: string): Point | null {
-  const aim = aimAt(rect, seed);
+function targetIn(frame: DOMRect, rect: Rect): Point | null {
+  const aim = aimAt(rect);
   const sized = frame.width > 0 || frame.height > 0;
   if (sized && (aim.x < 0 || aim.y < 0 || aim.x > frame.width || aim.y > frame.height)) return null;
-  return { x: Math.round(frame.left + aim.x), y: Math.round(frame.top + aim.y) };
+  return { x: frame.left + aim.x, y: frame.top + aim.y };
 }
 
 /** `at`, kept inside the tile's box, a few pixels in from its edges. */
@@ -426,13 +573,6 @@ function clampIn(frame: DOMRect, at: Point): Point {
   const inside = (v: number, lo: number, size: number) =>
     Math.max(lo + 4, Math.min(v, lo + Math.max(4, size - 4)));
   return { x: inside(at.x, frame.left, frame.width), y: inside(at.y, frame.top, frame.height) };
-}
-
-/** The target's identity, for where on it the cursor lands: its ref, else its role and name. */
-function targetSeed(presence: AgentPresence): string {
-  const t = presence.target ?? {};
-  const ref = typeof t.ref === "string" ? t.ref : "";
-  return ref || `${String(t.role ?? "")}:${String(t.name ?? "")}:${presence.tile ?? ""}`;
 }
 
 /** Whether the cursor glides: the person's "Agent cursor" setting (Glide by default), never under

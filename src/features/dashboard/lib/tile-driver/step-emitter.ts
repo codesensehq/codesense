@@ -9,17 +9,19 @@ import { emit } from "@tauri-apps/api/event";
 import type { DriveStep, Rect } from "./step-events";
 
 /** `rect` moved from a viewport whose origin sits at `origin` to one at `tile` (both measured in
- *  the same outer viewport): a frame's box made relative to its tile. */
+ *  the same outer viewport), scaled by `scale` (a frame drawn zoomed or shrunk): a frame's box
+ *  made relative to its tile. Not rounded: the cursor aims at its exact centre. */
 function relativeTo(
   rect: Rect,
   origin: { x: number; y: number },
   tile: { x: number; y: number },
+  scale = { x: 1, y: 1 },
 ): Rect {
   return {
-    x: Math.round(rect.x + origin.x - tile.x),
-    y: Math.round(rect.y + origin.y - tile.y),
-    w: rect.w,
-    h: rect.h,
+    x: rect.x * scale.x + origin.x - tile.x,
+    y: rect.y * scale.y + origin.y - tile.y,
+    w: rect.w * scale.x,
+    h: rect.h * scale.y,
   };
 }
 
@@ -56,6 +58,7 @@ export function stepEmitter(
       target,
       ...(step.rect ? { rect: step.rect } : {}),
       ...(step.progress ? { progress: step.progress } : {}),
+      ...(step.follow ? { follow: true } : {}),
       at: Date.now(),
     });
   };
@@ -90,6 +93,7 @@ export function frameStep(data: Record<string, unknown>): DriveStep | null {
   const p = data.progress as Record<string, unknown> | undefined;
   if (p && typeof p === "object" && num(p.typed) && num(p.total))
     step.progress = { typed: p.typed, total: p.total };
+  if (data.follow === true && step.rect) step.follow = true;
   return step;
 }
 
@@ -98,14 +102,27 @@ function tileOf(el: Element, fallback: Element): Element {
   return el.closest("[data-tile-frame]") ?? fallback;
 }
 
-/** A frame's step with its rect moved from the frame's viewport into its tile's box. */
+/**
+ * A frame's step with its rect moved from the frame's viewport into its tile's box. The frame's
+ * viewport starts inside its border, and is drawn at the scale its box has to its own width (a
+ * zoomed or transformed tile, the app's zoom): both count, so the rect lands on the element as the
+ * person sees it.
+ */
 export function placeFrameStep(step: DriveStep, frame: HTMLIFrameElement | null): DriveStep {
   if (!step.rect || !frame) return step;
   const at = frame.getBoundingClientRect();
   const tile = tileOf(frame, frame).getBoundingClientRect();
+  const scale = {
+    x: frame.offsetWidth > 0 ? at.width / frame.offsetWidth : 1,
+    y: frame.offsetHeight > 0 ? at.height / frame.offsetHeight : 1,
+  };
+  const origin = {
+    x: at.left + frame.clientLeft * scale.x,
+    y: at.top + frame.clientTop * scale.y,
+  };
   return {
     ...step,
-    rect: relativeTo(step.rect, { x: at.left, y: at.top }, { x: tile.left, y: tile.top }),
+    rect: relativeTo(step.rect, origin, { x: tile.left, y: tile.top }, scale),
   };
 }
 
@@ -114,7 +131,7 @@ export function placeHostRect(element: Element, root: Element): Rect {
   const r = element.getBoundingClientRect();
   const tile = tileOf(root, root).getBoundingClientRect();
   return relativeTo(
-    { x: r.left, y: r.top, w: Math.round(r.width), h: Math.round(r.height) },
+    { x: r.left, y: r.top, w: r.width, h: r.height },
     { x: 0, y: 0 },
     { x: tile.left, y: tile.top },
   );

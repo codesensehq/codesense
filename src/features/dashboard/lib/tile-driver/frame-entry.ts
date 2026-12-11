@@ -11,7 +11,11 @@
  * The answer is `{type:"codesense:drive-result", id, ok, result | error, token}`, with the page's
  * frame token as every bridge message carries it. While an action runs, each of its steps goes to
  * the host as `{type:"codesense:drive-step", id, step, target?, rect?, progress?, token}`, the
- * rect in this frame's own viewport; the host places it in the tile. The host's
+ * rect in this frame's own viewport; the host places it in the tile. A step whose element moved
+ * while the action runs (a scroll into view, a reflow) is sent again with `follow: true`. When the
+ * host's drive message says `cursor: true`, the host draws the agent's cursor and answers
+ * `{type:"codesense:drive-arrived", id}` once it reached the target: the action presses only then
+ * (at most a cap later). The host's
  * `{type:"codesense:drive-pause", id}` (the person paused the acting agent) stops that action at
  * its next character or step, and it answers `paused`.
  */
@@ -22,7 +26,13 @@ import { RefRegistry } from "./refs";
 import { OVERLAY_ATTR, snapshot } from "./snapshot";
 import { describeTarget, viewportRect, type DriveStep } from "./step-events";
 
-type DriveMessage = { type?: unknown; id?: unknown; op?: { kind?: unknown } & Partial<ActOp> };
+type DriveMessage = {
+  type?: unknown;
+  id?: unknown;
+  op?: { kind?: unknown } & Partial<ActOp>;
+  /** The host draws a cursor for this action and says when it arrived. */
+  cursor?: unknown;
+};
 
 type DriverWindow = Window &
   typeof globalThis & {
@@ -35,20 +45,28 @@ type DriverWindow = Window &
 /** How long the outline takes to fade once the agent moves on. */
 const OUTLINE_FADE_MS = 1_500;
 
+/** Places the outline `box` around `element`'s live box, 3 px out on each side. */
+function placeOutline(box: HTMLElement, element: Element) {
+  const rect = element.getBoundingClientRect();
+  box.style.left = `${rect.left - 3}px`;
+  box.style.top = `${rect.top - 3}px`;
+  box.style.width = `${rect.width + 6}px`;
+  box.style.height = `${rect.height + 6}px`;
+}
+
 /** Draws a host-owned outline over `element`, inside the frame; returns its removal, which fades
- *  it out over about 1.5 s (at once under reduced motion). */
+ *  it out over about 1.5 s (at once under reduced motion). The outline is anchored to the element:
+ *  it is measured again on every frame while it shows, so a scroll (the agent's own smooth one
+ *  that brings the target into view, or the person's), a resize or a reflow never leaves it
+ *  behind. */
 export function drawHighlight(element: Element): () => void {
   const doc = element.ownerDocument;
-  const rect = element.getBoundingClientRect();
+  const win = doc.defaultView;
   const box = doc.createElement("div");
   box.setAttribute(OVERLAY_ATTR, "");
   box.setAttribute("aria-hidden", "true");
   Object.assign(box.style, {
     position: "fixed",
-    left: `${rect.left - 3}px`,
-    top: `${rect.top - 3}px`,
-    width: `${rect.width + 6}px`,
-    height: `${rect.height + 6}px`,
     border: "2px solid var(--cs-highlight, Highlight)",
     borderRadius: "6px",
     boxShadow: "0 0 0 4px color-mix(in srgb, var(--cs-highlight, Highlight) 25%, transparent)",
@@ -56,9 +74,15 @@ export function drawHighlight(element: Element): () => void {
     zIndex: "2147483647",
     boxSizing: "border-box",
   } satisfies Partial<CSSStyleDeclaration>);
+  placeOutline(box, element);
   (doc.body ?? doc.documentElement).appendChild(box);
+  const follow = () => {
+    if (!box.isConnected) return;
+    placeOutline(box, element);
+    win?.requestAnimationFrame(follow);
+  };
+  win?.requestAnimationFrame(follow);
   return () => {
-    const win = doc.defaultView;
     if (!win || win.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
       box.remove();
       return;
@@ -82,31 +106,76 @@ export function installDriver(win: Window & typeof globalThis) {
   const read = () => snapshot(root(), refs, { untrustedByDefault: true, owners });
   /** The drive ids whose agent the person paused. */
   const paused = new Set<number>();
+  /** Per drive id, the wait for the host's cursor to reach the latest target. */
+  const arrivals = new Map<number, () => void>();
   const run = async (
     op: NonNullable<DriveMessage["op"]>,
     onStep: (step: DriveStep) => void,
     id: number,
+    cursor: boolean,
   ) => {
     if (op.kind === "snapshot") return read();
     if (op.kind === "act") {
       const ref = typeof op.ref === "string" ? op.ref : "";
-      const result = await act(root(), refs, op as ActOp, {
-        timing: w.__codesenseDriverTiming,
-        highlight: drawHighlight,
-        paused: () => paused.has(id),
-        owners,
-        onStep: (step, element, progress) =>
-          onStep({
-            step,
-            ...(element
-              ? { target: describeTarget(element, ref), rect: viewportRect(element) }
-              : {}),
-            ...(progress ? { progress } : {}),
-          }),
-      });
-      return result.status === "ok" || result.status === "yielded" || result.status === "paused"
-        ? { ...result, elements: read().elements }
-        : result;
+      // The step in progress, kept anchored to its element: while the action runs, its rect is
+      // measured again each frame and sent again when it moved (a scroll into view, a reflow), so
+      // the host's cursor stays on the element as the outline does.
+      let current: { report: DriveStep; element: Element } | null = null;
+      let running = true;
+      const track = () => {
+        if (!running) return;
+        if (current && current.element.isConnected) {
+          const rect = viewportRect(current.element);
+          const sent = current.report.rect;
+          if (
+            !sent ||
+            sent.x !== rect.x ||
+            sent.y !== rect.y ||
+            sent.w !== rect.w ||
+            sent.h !== rect.h
+          ) {
+            current.report = { ...current.report, rect };
+            onStep({ ...current.report, follow: true });
+          }
+        }
+        w.requestAnimationFrame(track);
+      };
+      w.requestAnimationFrame(track);
+      try {
+        const result = await act(root(), refs, op as ActOp, {
+          timing: w.__codesenseDriverTiming,
+          highlight: drawHighlight,
+          paused: () => paused.has(id),
+          owners,
+          ...(cursor
+            ? {
+                arrived: () =>
+                  new Promise<void>((resolve) => {
+                    arrivals.set(id, resolve);
+                  }),
+              }
+            : {}),
+          onStep: (step, element, progress) => {
+            const report: DriveStep = {
+              step,
+              ...(element
+                ? { target: describeTarget(element, ref), rect: viewportRect(element) }
+                : {}),
+              ...(progress ? { progress } : {}),
+            };
+            // A last step (yielded, done) is sent once; only a step in progress is followed.
+            current =
+              element && (step === "moving" || step === "acting") ? { report, element } : null;
+            onStep(report);
+          },
+        });
+        return result.status === "ok" || result.status === "yielded" || result.status === "paused"
+          ? { ...result, elements: read().elements }
+          : result;
+      } finally {
+        running = false;
+        arrivals.delete(id);
+      }
     }
     throw new Error(`unknown drive op ${String(op.kind)}`);
   };
@@ -115,6 +184,11 @@ export function installDriver(win: Window & typeof globalThis) {
     if (event.source !== w.parent || !d) return;
     if (d.type === "codesense:drive-pause" && typeof d.id === "number") {
       paused.add(d.id);
+      return;
+    }
+    if (d.type === "codesense:drive-arrived" && typeof d.id === "number") {
+      arrivals.get(d.id)?.();
+      arrivals.delete(d.id);
       return;
     }
     if (d.type !== "codesense:drive") return;
@@ -130,7 +204,7 @@ export function installDriver(win: Window & typeof globalThis) {
         "*",
       );
     const id = d.id;
-    run(d.op, onStep, id)
+    run(d.op, onStep, id, d.cursor === true)
       .finally(() => paused.delete(id))
       .then(
         (result) => reply({ ok: true, result }),

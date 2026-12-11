@@ -9,6 +9,7 @@ import type { ActionEvent } from "../lib/presence-model";
 import { usePresenceStore } from "../lib/presence-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { usePresenceFollow } from "../lib/presence-follow";
+import { awaitArrival, resetArrivalsForTests } from "../lib/cursor-arrivals";
 import { aimAt, AgentCursors, reachMs } from "./agent-cursors";
 
 /** The agents' chat threads, as their chat tabs read them (the bubble mirrors the latest). */
@@ -95,7 +96,7 @@ const cursor = () => document.querySelector<HTMLElement>('[data-agent-cursor="ta
 const bubble = () => document.querySelector<HTMLElement>('[data-agent-bubble="tab-1"]');
 const parked = () => cursor()!.hasAttribute("data-agent-parked");
 /** Where the cursor lands on a step's target (the frame sits at 0,0 here). */
-const landing = (rect = step().rect!, ref = "e4") => aimAt(rect, ref);
+const landing = (rect = step().rect!) => aimAt(rect);
 const at = (p: { x: number; y: number }) => `translate(${p.x}px, ${p.y}px)`;
 
 /** Mira as a team worker, whose own tab (its home) is in the bar at 300,8. */
@@ -118,6 +119,7 @@ beforeEach(() => {
   usePresenceStore.setState({ bySession: {} });
   usePresenceFollow.setState({ session: null });
   resetPresenceControlsForTests();
+  resetArrivalsForTests();
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -163,7 +165,7 @@ describe("an agent's cursor", () => {
     expect(cursor()!.dataset.agentMoveMs).toBe("0");
     const next = { x: 900, y: 600, w: 40, h: 20 };
     send(step({ rect: next, target: { ref: "e9" } }));
-    expect(cursor()!.dataset.agentMoveMs).toBe(String(reachMs(landing(), landing(next, "e9"))));
+    expect(cursor()!.dataset.agentMoveMs).toBe(String(reachMs(landing(), landing(next))));
   });
 
   it("stays where it is while the agent scrolls: the page moves under it", () => {
@@ -203,7 +205,7 @@ describe("an agent's cursor", () => {
       expect(cursor()!.style.transform).toBe(before);
       // The next step names its own target, and the cursor goes there.
       send(step({ rect: { x: 200, y: 120, w: 80, h: 20 }, target: { ref: "e8" } }));
-      expect(cursor()!.style.transform).toBe(at(landing({ x: 200, y: 120, w: 80, h: 20 }, "e8")));
+      expect(cursor()!.style.transform).toBe(at(landing({ x: 200, y: 120, w: 80, h: 20 })));
     });
 
     it("keeps its place for a target out of the tile's view, and never leaves the tile", () => {
@@ -401,28 +403,46 @@ describe("an agent's cursor", () => {
       act(() => useViewerStore.getState().updateSettings({ agentCursor: "glide" }));
     });
 
-    it("stays inside a narrow tile: no wider than the tile allows, never past its right edge", () => {
+    it("stays whole in the window: near its right and bottom edges it slides left and flips above", () => {
       const { frame, send } = setup();
+      const W = window.innerWidth;
+      const H = window.innerHeight;
       frame.getBoundingClientRect = () =>
         ({
           left: 0,
           top: 0,
-          width: 200,
-          height: 400,
-          right: 200,
-          bottom: 400,
+          width: W,
+          height: H,
+          right: W,
+          bottom: H,
           x: 0,
           y: 0,
         }) as DOMRect;
       act(() => useViewerStore.getState().updateSettings({ agentCursor: "jump" }));
-      send(step({ rect: { x: 150, y: 50, w: 40, h: 20 } }));
+      send(step({ rect: { x: W - 30, y: H - 30, w: 20, h: 20 } }));
       say("A long note about the venue, the dates and who is coming along.");
+      // happy-dom draws no layout: the bubble measures as the app draws it.
+      const isBubble = (el: HTMLElement) => el.classList.contains("cs-agent-bubble");
+      const width = vi
+        .spyOn(HTMLElement.prototype, "offsetWidth", "get")
+        .mockImplementation(function (this: HTMLElement) {
+          return isBubble(this) ? 240 : 0;
+        });
+      const height = vi
+        .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+        .mockImplementation(function (this: HTMLElement) {
+          return isBubble(this) ? 70 : 0;
+        });
       act(() => vi.advanceTimersByTime(600));
-      const b = bubble()!;
+      const b = document.querySelector<HTMLElement>('[data-agent-bubble="tab-1"]')!;
+      width.mockRestore();
+      height.mockRestore();
       const left = parseFloat(b.style.left);
-      const maxWidth = parseFloat(b.style.maxWidth);
-      expect(left).toBeGreaterThanOrEqual(4);
-      expect(left + maxWidth).toBeLessThanOrEqual(196);
+      const top = parseFloat(b.style.top);
+      expect(left).toBeGreaterThanOrEqual(8);
+      expect(left + 240).toBeLessThanOrEqual(W - 8);
+      expect(top + 70).toBeLessThanOrEqual(H - 8);
+      expect(b.dataset.agentBubbleFlipped).toBe("true");
       act(() => useViewerStore.getState().updateSettings({ agentCursor: "glide" }));
     });
 
@@ -442,5 +462,71 @@ describe("an agent's cursor", () => {
       act(() => vi.advanceTimersByTime(600));
       expect(bubble()).toBeNull();
     });
+  });
+});
+
+describe("a cursor pinned to its tile", () => {
+  it("never stays over another tile when its own is hidden behind an expanded group", () => {
+    const { send } = setup();
+    send(step());
+    expect(cursor()).not.toBeNull();
+    // Another group expands: the host keeps Mira's tile mounted, hidden.
+    act(() => {
+      document.querySelector<HTMLElement>('[data-tile-body="doc:a"]')!.dataset.tileShown = "false";
+      vi.advanceTimersByTime(600);
+    });
+    expect(cursor()).toBeNull();
+    // Its own tab's pill is hidden with it: its face docks at the edge.
+    expect(document.querySelector('[data-agent-dock="tab-1"]')).not.toBeNull();
+    // Restored: the cursor is back at its live target.
+    act(() => {
+      document.querySelector<HTMLElement>('[data-tile-body="doc:a"]')!.dataset.tileShown = "true";
+      vi.advanceTimersByTime(600);
+    });
+    expect(cursor()!.style.transform).toBe(at(landing()));
+  });
+
+  it("fades out resting with nothing done for a while, and its next step brings it back", () => {
+    const { send } = setup();
+    send(step());
+    act(() => vi.advanceTimersByTime(3_000));
+    expect(cursor()!.hasAttribute("data-agent-idle")).toBe(false);
+    act(() => vi.advanceTimersByTime(8_000));
+    expect(cursor()!.hasAttribute("data-agent-idle")).toBe(true);
+    send(step());
+    expect(cursor()!.hasAttribute("data-agent-idle")).toBe(false);
+  });
+
+  it("a click presses at the tip once there: a ring centred on the tip's pixel", () => {
+    const { send } = setup();
+    send(step({ step: "moving" } as Partial<ActionEvent>));
+    expect(document.querySelector("[data-agent-press]")).toBeNull();
+    send(step({ step: "acting" } as Partial<ActionEvent>));
+    const ring = cursor()!.querySelector<HTMLElement>("[data-agent-press]");
+    expect(ring).not.toBeNull();
+    // The ring is a child of the cursor, whose origin is the tip.
+    expect(ring!.classList.contains("cs-agent-press")).toBe(true);
+    expect(cursor()!.querySelector(".cs-agent-pressing")).not.toBeNull();
+  });
+
+  it("reports when it reached a step's target, which the tile's click waits for", async () => {
+    const { send } = setup();
+    const since = Date.now();
+    let arrived = false;
+    void awaitArrival("tab-1", since, 60_000).then(() => (arrived = true));
+    send(step());
+    await act(async () => {});
+    expect(arrived).toBe(true);
+  });
+
+  it("a step measured again only moves the cursor along, never as a new step", () => {
+    const { send } = setup();
+    send(step());
+    const before = usePresenceStore.getState().bySession["tab-1"]!.at;
+    act(() => vi.advanceTimersByTime(500));
+    send(step({ rect: { x: 100, y: 90, w: 120, h: 24 }, follow: true } as Partial<ActionEvent>));
+    const now = usePresenceStore.getState().bySession["tab-1"]!;
+    expect(now.at).toBe(before);
+    expect(now.rect).toEqual({ x: 100, y: 90, w: 120, h: 24 });
   });
 });

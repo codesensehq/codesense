@@ -642,3 +642,65 @@ describe("an agent's target comes into view only inside a tile the person sees",
     expect(appScroll).not.toHaveBeenCalled();
   });
 });
+
+describe("a click a person can watch", () => {
+  it("waits for the cursor to arrive, settles, shows the press, then clicks", async () => {
+    const { root, refs, ref } = mount(`<input type="checkbox" aria-label="Done">`);
+    const box = root.querySelector("input")!;
+    const order: string[] = [];
+    box.addEventListener("click", () => order.push(`click:${box.checked}`));
+    let arrive!: () => void;
+    const arrived = new Promise<void>((resolve) => (arrive = resolve));
+    const sleep = vi.fn(async (ms: number) => {
+      order.push(`sleep:${ms}`);
+    });
+    const running = act(
+      root,
+      refs,
+      { action: "click", ref: ref("Done") },
+      {
+        sleep,
+        timing: {
+          highlightMs: 0,
+          settleMs: 0,
+          arriveCapMs: 1_400,
+          pressSettleMs: 100,
+          pressLeadMs: 60,
+        },
+        arrived: () => {
+          order.push("waiting");
+          return arrived;
+        },
+        onStep: (step) => order.push(step),
+      },
+    );
+    await Promise.resolve();
+    // On its way: nothing pressed, nothing clicked.
+    expect(order).not.toContain("acting");
+    arrive();
+    await running;
+    const i = (s: string) => order.indexOf(s);
+    expect(i("moving")).toBeLessThan(i("waiting"));
+    expect(i("sleep:100")).toBeLessThan(i("acting"));
+    expect(i("acting")).toBeLessThan(i("sleep:60"));
+    expect(i("sleep:60")).toBeLessThan(i("click:true"));
+  });
+
+  it("never waits past the cap for a cursor that does not come", async () => {
+    const { root, refs, ref } = mount(`<button>Go</button>`);
+    const clicked = vi.fn();
+    root.querySelector("button")!.addEventListener("click", clicked);
+    const result = await act(
+      root,
+      refs,
+      { action: "click", ref: ref("Go") },
+      {
+        sleep: () => Promise.resolve(),
+        timing: { highlightMs: 0, settleMs: 0 },
+        arrived: () => new Promise<void>(() => {}),
+      },
+    );
+    expect(result.status).toBe("ok");
+    expect(clicked).toHaveBeenCalledTimes(1);
+  });
+});
