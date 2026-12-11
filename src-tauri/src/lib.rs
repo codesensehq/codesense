@@ -1956,6 +1956,8 @@ pub fn run() {
             commands::app_tile::app_call,
             commands::app_tile::app_cancel,
             commands::browser_drive::browser_take_over,
+            commands::browser_drive::browser_pointer,
+            commands::browser_drive::browser_cursor_arrived,
             commands::app_tile::app_settings,
             commands::app_tile::app_sign_in,
             commands::app_tile::app_sources,

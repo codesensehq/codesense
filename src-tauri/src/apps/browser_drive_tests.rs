@@ -137,6 +137,7 @@ async fn a_click_glides_to_the_target_then_presses_its_centre() {
         TILE,
         &op("click", json!({"ref": "e4"})),
         Duration::ZERO,
+        Duration::ZERO,
         &step,
     )
     .await
@@ -181,6 +182,7 @@ async fn type_clears_the_field_then_types_each_character_and_can_submit() {
         &drives,
         TILE,
         &op("type", json!({"ref": "e2", "text": "ada", "submit": true})),
+        Duration::ZERO,
         Duration::ZERO,
         &|_| {},
     )
@@ -230,6 +232,7 @@ async fn the_persons_input_stops_typing_at_the_next_character_keeping_what_was_t
             json!({"ref": "e2", "text": "abcdef", "append": true}),
         ),
         Duration::ZERO,
+        Duration::ZERO,
         &|_| {},
     )
     .await
@@ -248,6 +251,7 @@ async fn a_ref_the_last_read_does_not_know_is_stale() {
         TILE,
         &op("click", json!({"ref": "e1"})),
         Duration::ZERO,
+        Duration::ZERO,
         &|_| {},
     )
     .await
@@ -265,6 +269,7 @@ async fn navigate_opens_web_pages_only() {
         &drives,
         TILE,
         &op("navigate", json!({"url": "https://example.com/a"})),
+        Duration::ZERO,
         Duration::ZERO,
         &|_| {},
     )
@@ -311,4 +316,41 @@ fn a_box_is_its_border_quad() {
         })
     );
     assert_eq!(rect_of_box(&json!({})), None);
+}
+
+#[tokio::test]
+async fn an_act_waits_for_the_cursor_to_arrive_but_never_past_the_cap() {
+    let fake = FakeBrowser::default();
+    let drives = std::sync::Arc::new(BrowserDrives::default());
+    read(&fake, &drives, TILE).await.unwrap();
+    // No cursor reports: the cap ends the wait.
+    let started = std::time::Instant::now();
+    act(
+        &fake,
+        &drives,
+        TILE,
+        &op("click", json!({"ref": "e4"})),
+        Duration::ZERO,
+        Duration::from_millis(80),
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    assert!(started.elapsed() >= Duration::from_millis(80));
+    // A cursor that arrives lets the act go on at once.
+    let arriving = drives.clone();
+    let on_step = move |_: Rect| arriving.arrived(TILE);
+    let started = std::time::Instant::now();
+    act(
+        &fake,
+        &drives,
+        TILE,
+        &op("click", json!({"ref": "e4"})),
+        Duration::ZERO,
+        Duration::from_secs(5),
+        &on_step,
+    )
+    .await
+    .unwrap();
+    assert!(started.elapsed() < Duration::from_secs(1));
 }

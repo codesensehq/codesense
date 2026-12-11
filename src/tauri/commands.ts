@@ -4544,6 +4544,30 @@ export const appCall = (verb: string, args: unknown, why?: string, frameId?: str
 export const appCancel = (verb: string, frameId?: string) =>
   invoke<unknown>("app_cancel", { verb, ...(frameId !== undefined ? { frameId } : {}) });
 
+/** An agent's cursor as a Browser tab's native overlay draws it: its point (relative to the tab,
+ *  top-left CSS px), the move's length, and its name, colour, face (a PNG data URL) and bubble. */
+export interface BrowserPointerView {
+  session: string;
+  x: number;
+  y: number;
+  ms: number;
+  name: string;
+  color: string;
+  face: string | null;
+  bubble: string | null;
+  pressing: boolean;
+  faded: boolean;
+}
+
+/** Shows an agent's cursor over a Browser tab's page, or takes it off (`null`). */
+export const browserPointer = (tile: string, view: BrowserPointerView | null) =>
+  invoke<void>("browser_pointer", { tile, view });
+
+
+/** The agent's cursor reached its target over a Browser tab: the act waiting on it goes ahead. */
+export const browserCursorArrived = (tile: string) =>
+  invoke<void>("browser_cursor_arrived", { tile });
+
 /** The person takes a Browser tab back from the agent driving it: its op in flight stops. */
 export const browserTakeOver = (tile: string) => invoke<void>("browser_take_over", { tile });
 

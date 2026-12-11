@@ -28,6 +28,8 @@ pub(crate) const MAX_NODES: usize = 400;
 pub(crate) const MAX_TEXT: usize = 100;
 /// The pause between typed characters at the person-watchable pace.
 pub(crate) const TYPE_PACE: Duration = Duration::from_millis(45);
+/// The longest an act waits for the agent's cursor to reach its target (as the web driver does).
+pub(crate) const ARRIVE_CAP: Duration = Duration::from_millis(1_400);
 /// Shown on a password field instead of its value.
 pub(crate) const REDACTED: &str = "[redacted]";
 
@@ -61,6 +63,8 @@ struct TileState {
     yielded: Arc<AtomicBool>,
     /// The person's input in this tab is wired to `yielded`.
     listening: bool,
+    /// How many times the agent's cursor has reached a target here, and the wake for a waiter.
+    arrivals: Arc<(std::sync::atomic::AtomicU64, tokio::sync::Notify)>,
 }
 
 impl BrowserDrives {
@@ -80,6 +84,39 @@ impl BrowserDrives {
     /// The person took the tile back: the op in flight stops at its next step.
     pub(crate) fn take_over(&self, tile: &str) {
         self.with(tile, |t| t.yielded.store(true, Ordering::SeqCst));
+    }
+
+    /// The agent's cursor reached its target over `tile`.
+    pub(crate) fn arrived(&self, tile: &str) {
+        let arrivals = self.with(tile, |t| t.arrivals.clone());
+        arrivals.0.fetch_add(1, Ordering::SeqCst);
+        arrivals.1.notify_waiters();
+    }
+
+    /// Waits until the cursor reaches the target it was sent to after `since` arrivals, up to `cap`:
+    /// the action lands once the person sees the cursor there, never before. A cursor nobody draws
+    /// never reports, so the cap ends the wait.
+    async fn wait_arrival(&self, tile: &str, since: u64, cap: Duration) {
+        if cap.is_zero() {
+            return;
+        }
+        let arrivals = self.with(tile, |t| t.arrivals.clone());
+        let deadline = tokio::time::Instant::now() + cap;
+        loop {
+            let notified = arrivals.1.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if arrivals.0.load(Ordering::SeqCst) > since {
+                return;
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return;
+            }
+        }
+    }
+
+    fn arrivals_now(&self, tile: &str) -> u64 {
+        self.with(tile, |t| t.arrivals.0.load(Ordering::SeqCst))
     }
 
     fn start_op(&self, tile: &str) -> Arc<AtomicBool> {
@@ -587,6 +624,7 @@ pub(crate) async fn act(
     tile: &str,
     op: &Map<String, Value>,
     pace: Duration,
+    arrive_cap: Duration,
     on_step: OnStep<'_>,
 ) -> Result<Value, String> {
     let action = op.get("action").and_then(Value::as_str).unwrap_or_default();
@@ -613,7 +651,10 @@ pub(crate) async fn act(
         None => None,
     };
     if let Some(rect) = rect {
+        // The cursor goes to the target first; the act waits for it to arrive.
+        let since = drives.arrivals_now(tile);
         on_step(rect);
+        drives.wait_arrival(tile, since, arrive_cap).await;
     }
     if stop.load(Ordering::SeqCst) {
         return Ok(yielded(None));
