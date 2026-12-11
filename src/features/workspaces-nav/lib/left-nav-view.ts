@@ -92,6 +92,24 @@ export function useNavViewsOn(): boolean | null {
   return on;
 }
 
+/**
+ * Whether `teamKey`'s open nav shows its Agents view. The dock beside the CLI folds its list
+ * then, so the same agents never show twice; it comes back when the nav shows another view or
+ * folds.
+ */
+export function useNavShowsAgents(teamKey: string): boolean {
+  const [view] = useLeftNavView();
+  const on = useNavViewsOn();
+  const collapsed = useViewerStore((s) => navDrawnCollapsed(s, teamKey));
+  return on === true && view === "agents" && !collapsed;
+}
+
+/** The view the active profile's nav shows now, read outside React. */
+export function leftNavViewNow(): LeftNavView {
+  const principal = useLocalProfileStore.getState().status?.active?.principal ?? NO_PROFILE;
+  return useLeftNavViewStore.getState().byProfile[principal] ?? DEFAULT_VIEW;
+}
+
 /** Show `view` in the nav from outside it (a toast, a reveal path), for the active profile. */
 export function showLeftNavView(view: LeftNavView): void {
   const principal = useLocalProfileStore.getState().status?.active?.principal ?? NO_PROFILE;

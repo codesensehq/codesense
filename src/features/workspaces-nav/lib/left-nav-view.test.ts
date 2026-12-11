@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: MIT
-import { beforeEach, describe, expect, it } from "vitest";
+import { renderHook, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => true }));
 
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import {
   LEFT_NAV_VIEWS,
   readNavViews,
+  leftNavViewNow,
   showNavViewOrCollapse,
   useLeftNavViewStore,
+  useNavShowsAgents,
 } from "./left-nav-view";
 
 describe("LEFT_NAV_VIEWS", () => {
@@ -81,5 +86,29 @@ describe("showNavViewOrCollapse", () => {
   it("collapses on Workspaces, the default tab, with nothing chosen yet", () => {
     showNavViewOrCollapse(TEAM, "workspaces");
     expect(navCollapsed()).toBe(true);
+  });
+});
+
+describe("useNavShowsAgents: the dock steps aside while the nav shows the agents", () => {
+  const TEAM = "org:team";
+  beforeEach(() => {
+    useViewerStore.setState({ navCollapsed: {} });
+    useLeftNavViewStore.setState({ byProfile: {} });
+  });
+
+  it("is true for an open nav on Agents, and false on another view or folded", async () => {
+    useLeftNavViewStore.setState({ byProfile: { "": "agents" } });
+    const hook = renderHook(() => useNavShowsAgents(TEAM));
+    await waitFor(() => expect(hook.result.current).toBe(true));
+    expect(leftNavViewNow()).toBe("agents");
+
+    useViewerStore.getState().setNavCollapsed(TEAM, true);
+    hook.rerender();
+    expect(hook.result.current).toBe(false);
+
+    useViewerStore.getState().setNavCollapsed(TEAM, false);
+    useLeftNavViewStore.setState({ byProfile: { "": "workspaces" } });
+    hook.rerender();
+    expect(hook.result.current).toBe(false);
   });
 });
