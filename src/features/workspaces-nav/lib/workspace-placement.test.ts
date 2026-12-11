@@ -31,7 +31,6 @@ beforeEach(() => {
   useViewerStore.setState({
     workspaceParentsByRepo: {},
     workspaceParentsMigrated: {},
-    workspaceDrillByRepo: {},
     workspaces: {},
   });
 });
@@ -173,20 +172,5 @@ describe("migrateAllWorkspaceGroups", () => {
     await migrateAllWorkspaceGroups();
     await migrateAllWorkspaceGroups();
     expect(namedWorkspaceRows().filter((r) => r.name === "Checkout")).toHaveLength(1);
-  });
-});
-
-describe("the list's drill", () => {
-  it("is kept per repo, replaced by a new drill, and cleared with null", () => {
-    const { setWorkspaceDrill } = useViewerStore.getState();
-    setWorkspaceDrill("acme/ctx", "ws-1");
-    setWorkspaceDrill("other/ctx", "ws-9");
-    setWorkspaceDrill("acme/ctx", "ws-2");
-    expect(useViewerStore.getState().workspaceDrillByRepo).toEqual({
-      "acme/ctx": "ws-2",
-      "other/ctx": "ws-9",
-    });
-    setWorkspaceDrill("acme/ctx", null);
-    expect(useViewerStore.getState().workspaceDrillByRepo).toEqual({ "other/ctx": "ws-9" });
   });
 });

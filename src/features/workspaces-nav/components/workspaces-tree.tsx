@@ -12,6 +12,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { hasMod } from "@/shared/lib/shortcuts/keystroke";
 import { newNamedWorkspace } from "@/features/viewer/lib/named-workspaces-app";
 import { newWorkspaceLabel } from "@/features/viewer/lib/terminal-column";
 import { useOpensInBottom } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
@@ -23,7 +24,7 @@ import type { Org } from "@/shared/types/domain";
 import { repoKeyOf } from "../lib/workspace-group-migration";
 import { workspaceRepoOf, type RepoRoot } from "../lib/workspace-folder";
 import { NAV_ROW } from "./nav-row";
-import { moveInTree, useRovingTree, WorkspacesList } from "./workspaces-list";
+import { moveInTree, typesAhead, useRovingTree, WorkspacesList } from "./workspaces-list";
 
 /** One context repo as the tree shows it. */
 interface RepoItem {
@@ -82,10 +83,20 @@ export function WorkspacesTree({ teamKey }: { teamKey: string }) {
   useRovingTree(treeEl);
   const newLabel = newWorkspaceLabel(useOpensInBottom());
   const searching = query.trim() !== "";
-  // The tree is a map of the repos: one that isn't the window's says so only by its name.
   const reposLabel = `${repos.length} context repo${repos.length === 1 ? "" : "s"}`;
   return (
-    <div data-testid="workspaces-list" className="flex min-h-0 flex-1 flex-col">
+    <div
+      data-testid="workspaces-list"
+      className="flex min-h-0 flex-1 flex-col"
+      onKeyDown={(e) => {
+        // ⌘F (Ctrl+F elsewhere) inside the tree goes to its search.
+        if (e.key.toLowerCase() === "f" && hasMod(e) && !e.altKey && !e.shiftKey) {
+          e.preventDefault();
+          searchEl.current?.focus();
+          searchEl.current?.select();
+        }
+      }}
+    >
       <div className="flex shrink-0 items-center gap-1 px-2 pb-1">
         <label className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-border px-2 text-xs">
           <Search size={12} aria-hidden className="shrink-0 text-muted-foreground" />
@@ -120,7 +131,16 @@ export function WorkspacesTree({ teamKey }: { teamKey: string }) {
         ref={treeEl}
         role="tree"
         aria-label="Workspaces"
-        onKeyDown={moveInTree}
+        onKeyDown={(e) => {
+          // Typing on a row starts a search.
+          if (typesAhead(e)) {
+            e.preventDefault();
+            setQuery((q) => q + e.key);
+            searchEl.current?.focus();
+            return;
+          }
+          moveInTree(e);
+        }}
         className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2"
       >
         <div role="treeitem" aria-expanded={allOpen || searching} aria-label="All workspaces">

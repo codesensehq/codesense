@@ -34,6 +34,8 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import { loadLegacyGroups, resetLegacyGroupsForTests } from "./legacy-groups";
 
+// The window's repo's part of the Workspaces tree, holding every workspace.
+const PART = { query: "", current: true, holds: () => true };
 // A second team of the same context repo ("acme"), so it shares the list's tree.
 const TEAM_B = "acme:web";
 
@@ -55,7 +57,7 @@ describe("the old groups move into the tree per team", () => {
     const [a, b, c] = [shellWs("checkout"), shellWs("payments"), shellWs("research")];
     seedStrip([a, b, c]);
     loadLegacyGroups({ [TEAM]: [{ id: "g1", name: "Checkout", workspaceIds: [a.id, b.id] }] });
-    render(<WorkspacesList teamKey={TEAM} />);
+    render(<WorkspacesList teamKey={TEAM} part={PART} />);
 
     await waitFor(() =>
       expect(useViewerStore.getState().workspaceParentsMigrated).toEqual({ [TEAM]: true }),
