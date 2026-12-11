@@ -5,8 +5,8 @@
  * is its leaf id. This keeps the slice's record of them current, so a saved workspace autosaves
  * them, puts them back when it reopens, and drops them when it is discarded.
  *
- * The record holds only the joined keys: never the workspace's own id, nor a terminal's tab,
- * which the workspace's agents bring back themselves. A recorded key another tile shows when the
+ * The record holds only the joined keys, never the workspace's own id. A terminal's or an
+ * agent's tab joined to it is kept too: its session outlives the app and comes back there. A recorded key another tile shows when the
  * workspace restores (a copy's tabs, the original still showing them) is shared, not owned: the
  * record keeps it while the workspace's cell changes, until the cell shows it itself. So is every
  * recorded key when an open put none of them back (after a restart, an MCP ensure): the cell's
@@ -19,17 +19,17 @@ import {
 } from "@/shared/stores/named-workspaces";
 import {
   cellsOfTeam,
-  keepsTab,
   restoreCellTabs,
+  savesTab,
   useTileCellTabs,
 } from "@/shared/stores/tile-cell-tabs";
 import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
 import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
 import { tabsOf, withCell, type CellTabsMap } from "@/shared/tiling/tile-tabs";
 
-/** Whether `key` is a tab a workspace's record keeps: one a tile kind names, not a terminal. */
+/** Whether `key` is a tab a workspace's record keeps: one a tile kind names, a terminal's too. */
 function keepsKey(id: string, key: string): boolean {
-  return key !== id && keepsTab(key);
+  return key !== id && savesTab(key);
 }
 
 /** Per workspace, the recorded keys another tile showed when it restored. */
@@ -56,7 +56,7 @@ export function restoreJoinedTabs(
   const leaves = new Set(
     leafWorkspaceIds(selectForegroundTileRoot(useViewerStore.getState(), teamKey)),
   );
-  const keys = saved.keys.filter((key) => keepsKey(id, key));
+  const keys = saved.keys.filter((key) => key !== id);
   let shared: string[] = [];
   useTileCellTabs.getState().update(teamKey, (cells) => {
     const restored = restoreCellTabs(cells, id, { ...saved, keys }, leaves);
