@@ -237,7 +237,9 @@ pub(crate) fn revision_bytes_impl(path: &Path, sha: &str) -> Result<Vec<u8>, Str
         repo_of(path).ok_or_else(|| "this file is not in a repository".to_string())?;
     // A commit id from the file's own history, never a revision expression (`HEAD~3`, a branch).
     let commit = Result::ok(git2::Oid::from_str(sha))
-        .filter(|_| sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+        .filter(|_| {
+            sha.len() == 40 && Iterator::all(&mut str::bytes(sha), |b| b.is_ascii_hexdigit())
+        })
         .and_then(|oid| Result::ok(repo.find_commit(oid)))
         .ok_or_else(|| format!("no revision {sha}"))?;
     let entry = commit

@@ -902,7 +902,7 @@ pub(crate) async fn act(
     if let Ok(after) = read(cdp, drives, tile).await {
         // A new page is answered whole, as is a tab with no earlier read to compare with; an act
         // on the same page answers what it changed.
-        let same_page = !loaded && !before.is_empty();
+        let same_page = !loaded && !std::collections::HashMap::is_empty(&before);
         match same_page
             .then(|| changes(&before, &drives.seen(tile)))
             .flatten()
