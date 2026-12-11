@@ -1123,9 +1123,6 @@ pub fn run() {
                 );
             }
 
-            // Start MCP server on Unix domain socket
-            mcp::start_mcp_server(app.handle().clone());
-
             // Ensure `~/.codesense/bin/codesense-bridge` points at the bundled
             // bridge, so the `.mcp.json` CodeSense writes for an agent names a
             // stable path. Failure is logged but does not abort startup.
@@ -1304,6 +1301,11 @@ pub fn run() {
 
             #[cfg(not(cs_channel = "internal"))]
             license::install(app.handle()).map_err(std::io::Error::other)?;
+
+            // The MCP socket opens last: agents reconnect the moment it does, and their calls
+            // reach the role, routine and license state, so all of it is managed first. Their
+            // bridges retry until it's up.
+            mcp::start_mcp_server(app.handle().clone());
 
             log::info!(target: "system", "startup complete — all managers initialized");
             Ok(())
@@ -2697,6 +2699,23 @@ mod license_channel_tests {
 
     /// SV-PBF-278 case row 11: the internal build is unchanged. It keeps the GitHub update
     /// commands and its own feedback refusal, and starts no beta update channel.
+    /// Agents reach the MCP socket the moment it opens: it opens after every state their calls
+    /// read (role renewals, the routine scheduler, the license update channel).
+    #[test]
+    fn the_mcp_socket_opens_after_the_state_its_calls_need() {
+        let lib = include_str!("lib.rs");
+        let setup = &lib[lib.find(".setup(move |app|").expect("setup")..];
+        let at = |needle: &str| setup.find(needle).unwrap_or_else(|| panic!("{needle} in setup"));
+        let socket = at("mcp::start_mcp_server(");
+        for state in [
+            "RoleRenewalStores::default()",
+            "routines::scheduler::spawn_scheduler(",
+            "license::install(app.handle())",
+        ] {
+            assert!(at(state) < socket, "{state} must be set up before the MCP socket opens");
+        }
+    }
+
     #[test]
     fn row_11_the_internal_build_keeps_its_github_update_path() {
         // These name the GitHub commands, so this compiles only while the internal build has them.
