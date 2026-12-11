@@ -15,8 +15,9 @@ vi.mock("./tile-new-tab-rows", () => ({ builtInTileRows: calls.rows }));
 vi.mock("./installed-app-tiles", () => ({ useInstalledAppTiles: () => [] }));
 
 import { isBuiltInItem, useQuickOpenBuiltIns } from "./quick-open-built-ins";
+import { closeQuickView, quickViewTarget } from "./quick-view-store";
 
-const settings = { label: "Settings", pick: vi.fn(), pickNew: vi.fn() };
+const settings = { label: "Settings", tileKey: "page:settings", pick: vi.fn(), pickNew: vi.fn() };
 const docs = { label: "Docs", pick: vi.fn() };
 const app = { label: "Board", id: "app:acme/board", pick: vi.fn() };
 
@@ -24,6 +25,7 @@ beforeEach(() => {
   for (const row of [settings, docs, app]) row.pick.mockReset();
   settings.pickNew.mockReset();
   calls.rows.mockReset().mockReturnValue([settings, docs, app]);
+  closeQuickView();
 });
 
 it("lists the + menu's built-ins, opening into the focused tile", () => {
@@ -55,4 +57,13 @@ it("opens a row with no new-group open as a tab, even with ⌥", () => {
 it("picks nothing for an id that is no built-in", () => {
   const { result } = renderHook(() => useQuickOpenBuiltIns("acme:core"));
   expect(result.current.pick("builtin:Nope", { alt: false })).toBe(false);
+});
+
+it("peeks at a built-in page in the quick view, and opens one with no peek", () => {
+  const { result } = renderHook(() => useQuickOpenBuiltIns("acme:core"));
+  expect(result.current.peek("builtin:Settings")).toBe(true);
+  expect(quickViewTarget()).toEqual({ kind: "tile", key: "page:settings", label: "Settings" });
+  expect(settings.pick).not.toHaveBeenCalled();
+  result.current.peek("builtin:Docs");
+  expect(docs.pick).toHaveBeenCalled();
 });

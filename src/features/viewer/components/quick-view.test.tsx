@@ -14,11 +14,21 @@ const calls = vi.hoisted(() => ({
   open: vi.fn((..._: unknown[]) => true),
   live: vi.fn((..._: unknown[]): string | null => "acme:core"),
   body: vi.fn(),
+  openKey: vi.fn((..._: unknown[]) => true),
 }));
 vi.mock("../lib/open-target-in-tiles", () => ({ openTargetInTiles: calls.open }));
 vi.mock("../lib/tile-key-actions", async (actual) => ({
   ...(await actual<typeof import("../lib/tile-key-actions")>()),
   liveCopyOf: calls.live,
+  openKeyInTiles: calls.openKey,
+}));
+vi.mock("@/features/shell/components/tile-body-kinds", () => ({
+  tileBodyKinds: [
+    {
+      matches: (key: string) => key.startsWith("page:"),
+      Body: ({ tileKey }: { tileKey: string }) => <div data-testid="tile-body">{tileKey}</div>,
+    },
+  ],
 }));
 vi.mock("@/shared/lib/render-viewer", () => ({
   renderViewer: (common: { filePath: string }, md: unknown) => {
@@ -29,8 +39,10 @@ vi.mock("@/shared/lib/render-viewer", () => ({
 
 import {
   QUICK_VIEW_TRIGGER_ATTR,
+  canPeekTileKey,
   closeQuickView,
   openQuickView,
+  peek,
   peekFile,
   peekTeamFile,
   followPeek,
@@ -56,6 +68,7 @@ beforeEach(() => {
   calls.open.mockReset().mockReturnValue(true);
   calls.live.mockReset().mockReturnValue("acme:core");
   calls.body.mockReset();
+  calls.openKey.mockReset().mockReturnValue(true);
   useOrgStore.setState({ orgs: [org], activeOrgSlug: "acme", activeTeamName: "core" });
   act(() => closeQuickView());
 });
@@ -188,5 +201,35 @@ describe("the sheet", () => {
     expect(screen.getByRole("dialog")).toBeTruthy();
     fireEvent.pointerDown(screen.getByRole("button", { name: "elsewhere" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("a built-in", () => {
+  const settings = { kind: "tile" as const, key: "page:settings", label: "Settings" };
+
+  it("shows as its tile draws it, named as a built-in", () => {
+    calls.live.mockReturnValue(null);
+    render(<QuickView />);
+    act(() => peek(settings));
+    const dialog = screen.getByRole("dialog", { name: "Quick view of Settings" });
+    expect(dialog.textContent).toContain("Built-in");
+    expect(screen.getByTestId("tile-body").textContent).toBe("page:settings");
+  });
+
+  it("opens its key in the tiles on screen, and the same peek again closes it", () => {
+    peek(settings);
+    expect(openQuickView()).toBe(true);
+    expect(calls.openKey).toHaveBeenCalledWith("acme:core", "page:settings");
+    expect(quickViewTarget()).toBeNull();
+    peek(settings);
+    peek(settings);
+    expect(quickViewTarget()).toBeNull();
+  });
+
+  it("peeks pages and the Inbox, never a browser, a note or an agent", () => {
+    expect(canPeekTileKey("page:settings")).toBe(true);
+    expect(canPeekTileKey("inbox:acme")).toBe(true);
+    expect(canPeekTileKey("browser:abc123")).toBe(false);
+    expect(canPeekTileKey("notes:scratch")).toBe(false);
   });
 });

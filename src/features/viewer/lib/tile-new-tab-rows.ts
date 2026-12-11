@@ -57,6 +57,8 @@ export interface NewTabRow {
   id?: string;
   /** An image beside the label: an installed app's icon, as a data URI. */
   icon?: string;
+  /** The tile key a pick opens, when it is one fixed key (a built-in page, the Inbox, an app). */
+  tileKey?: string;
   /** A second line under the label. */
   sub?: string;
   key?: NewTabKey;
@@ -80,6 +82,7 @@ export function builtInTileRows(
 ): NewTabRow[] {
   const row = (label: string, key: string): NewTabRow => ({
     label,
+    tileKey: key,
     pick: () => {
       focusTile(scopeId, cell);
       openKeyInTiles(scopeId, key);
