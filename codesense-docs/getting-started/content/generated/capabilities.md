@@ -33,7 +33,7 @@
 | terminal:view | true | true | none in page registry |  |
 | terminal:control | false | false | none in page registry |  |
 | commands:run | true | true | commands.list, commands.run |  |
-| apps:tile | true | false | app.call, app.cancel, app.read, app.setSettings, app.settings, app.view |  |
+| apps:tile | true | false | app.call, app.cancel, app.read, app.setSettings, app.settings, app.signIn, app.sources, app.view |  |
 | admin | false | false | none in page registry |  |
 
 ## Slot ceilings

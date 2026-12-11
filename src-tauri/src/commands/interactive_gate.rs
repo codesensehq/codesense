@@ -144,8 +144,6 @@ pub const INTERACTIVE_VERBS: &[&str] = &[
     // An agent reads or changes an open app tile instance's settings (`tile_settings`).
     "tile_settings",
     "tile_rename",
-    "tile_minimize",
-    "tile_restore",
     // Pause or resume one agent's work in tiles (`presence_pause`, `presence_resume`).
     "presence_pause",
     "presence_resume",
