@@ -608,6 +608,15 @@ async fn location(cdp: &dyn Cdp) -> (Value, Value) {
 /// Where the agent is, for its pointer: called with the target's box before the op touches it.
 pub(crate) type OnStep<'a> = &'a (dyn Fn(Rect) + Send + Sync);
 
+/// A ref whose element has no box on the page now.
+fn no_box() -> Value {
+    json!({
+        "status": "stale",
+        "reason": "no-box",
+        "message": "that element isn't on the page now (hidden, closed or replaced): read the tab again",
+    })
+}
+
 fn yielded(typed: Option<&str>) -> Value {
     let mut v = json!({
         "status": "yielded",
@@ -704,7 +713,11 @@ pub(crate) async fn act(
         None => None,
     };
     let rect = match &target {
-        Some((_, node)) => Some(target_rect(cdp, *node).await?),
+        Some((_, node)) => match target_rect(cdp, *node).await {
+            Ok(rect) => Some(rect),
+            // Hidden, closed or replaced since the read: the agent reads again, as for a stale ref.
+            Err(_) => return Ok(no_box()),
+        },
         None => None,
     };
     if let Some(rect) = rect {
@@ -904,7 +917,7 @@ impl Cdp for RegistryCdp {
         registry
             .cdp(&self.key, method, params)
             .await
-            .map_err(|e| e.to_string())
+            .map_err(|e| next_step(&e))
     }
 
     fn page(&self) -> Option<(String, String)> {
@@ -918,6 +931,21 @@ impl Cdp for RegistryCdp {
         self.app
             .try_state::<crate::browser::BrowserRegistry>()?
             .loading(&self.key)
+    }
+}
+
+/// What an agent can do about an engine error: reopen a closed tab, or read again.
+fn next_step(error: &crate::browser::BrowserError) -> String {
+    use crate::browser::BrowserError;
+    match error {
+        BrowserError::NoSuchTile => {
+            "this Browser tab is closed: open it again with tile_open, then read it".into()
+        }
+        BrowserError::NotLoaded => {
+            "the Browser tab's page hasn't loaded yet: read the tab again in a moment".into()
+        }
+        BrowserError::Timeout => "the page didn't answer in time: read the tab again".into(),
+        BrowserError::Cdp(_) => error.to_string(),
     }
 }
 

@@ -526,3 +526,42 @@ async fn enter_and_a_submitted_type_wait_for_the_page_they_start() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_target_with_no_box_on_the_page_asks_for_a_new_read() {
+    struct NoBox(FakeBrowser);
+    #[async_trait::async_trait]
+    impl Cdp for NoBox {
+        async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
+            if method == "DOM.getBoxModel" {
+                return Err("Could not compute box model.".into());
+            }
+            self.0.call(method, params).await
+        }
+    }
+    let fake = NoBox(FakeBrowser::default());
+    let drives = BrowserDrives::default();
+    read(&fake, &drives, TILE).await.unwrap();
+    let out = act(
+        &fake,
+        &drives,
+        TILE,
+        &op("click", json!({"ref": "e4"})),
+        Duration::ZERO,
+        Duration::ZERO,
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        (out["status"].as_str(), out["reason"].as_str()),
+        (Some("stale"), Some("no-box"))
+    );
+    assert!(
+        !fake
+            .0
+            .methods()
+            .contains(&"Input.dispatchMouseEvent".to_string()),
+        "nothing was clicked"
+    );
+}
