@@ -125,22 +125,6 @@ pub(crate) fn present_role_of(
         .map_err(|why| format!("{why}; present_set names running agents (list_sessions)"))
 }
 
-/// `tile_minimize` and `tile_restore` inputs: a group by `tileId` or by its exact `name`.
-#[derive(Debug, Default, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct TileGroupParams {
-    /// The group's `tileId`, from tile_list.
-    #[serde(default)]
-    pub tile_id: Option<String>,
-    /// The group's exact name, as tile_list shows it.
-    #[serde(default)]
-    pub name: Option<String>,
-    /// A workspace's name or id (from workspace_list): act on the groups of its own tiles. The
-    /// focused tiles when omitted.
-    #[serde(default)]
-    pub workspace: Option<String>,
-}
-
 /// Where `tile_move` puts a tab or a group.
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -211,10 +195,6 @@ pub struct TileCloseParams {
     pub workspace: Option<String>,
 }
 
-/// Why `tile_minimize` and `tile_restore` refuse: minimize is gone, and a group is hidden only
-/// under another's span now, which the person undoes.
-pub const RETIRED_MINIMIZE: &str = "minimize is gone: a tile group is hidden only when another group's span covers it, and only the person uncovers it; tile_list lists covered groups with coveredBy";
-
 /// The viewer's request op and arguments for a tile-group tool, or why the call is invalid.
 pub fn group_request(
     tool: &str,
@@ -235,7 +215,6 @@ pub fn group_request(
                 json!({ "tileId": tile_id, "name": name.unwrap_or(""), "session": session }),
             ))
         }
-        "tile_minimize" | "tile_restore" => Err(RETIRED_MINIMIZE.into()),
         other => Err(format!("{other} is not a tile group tool")),
     }
 }
@@ -373,11 +352,8 @@ mod group_tool_tests {
     }
 
     #[test]
-    fn minimize_and_restore_are_retired() {
-        for tool in ["tile_minimize", "tile_restore"] {
-            let refused = group_request(tool, Some("t2"), Some("calm-fox"), None, "s");
-            assert_eq!(refused.unwrap_err(), RETIRED_MINIMIZE);
-        }
+    fn a_retired_tool_is_not_a_group_tool() {
+        assert!(group_request("tile_minimize", Some("t2"), None, None, "s").is_err());
         assert_eq!(
             group_request("tile_list", None, None, None, "s").unwrap().0,
             "tile.list"

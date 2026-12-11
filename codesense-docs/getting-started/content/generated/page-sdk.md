@@ -1,6 +1,6 @@
 # Page SDK
 
-Generated from the Rust registry and TypeScript declarations. All 135 verbs and every declared Surface member are listed below. Rust checks each call against its frame grant.
+Generated from the Rust registry and TypeScript declarations. All 137 verbs and every declared Surface member are listed below. Rust checks each call against its frame grant.
 
 [Exact TypeScript declarations](codesense.d.ts) · [Machine reference](page-sdk.json) · [Capabilities](capabilities.md) · [LiveHub](live-hub.md)
 
@@ -455,6 +455,17 @@ readonly app: {
       setSettings(patch: Record<string, unknown>): ReturnType<VerbMethods["app.setSettings"]>;
       /** Runs with the full effective settings each time they change. Returns the unregister. */
       onSettings(callback: (settings: Record<string, unknown>) => void): () => void;
+      /**
+       * Signs the person in again to one of the tile's sources, after a read or verb answered
+       * `needs-login` (which names its `server`). Call it from the person's click. With no
+       * server it is the tile's only source. A server the hub logs in to opens its sign-in page
+       * and resolves `signedIn: true` once they finish; a server that runs its own sign-in (its
+       * hub entry's `sign_in`) opens the browser itself and resolves `started: true,
+       * signedIn: false`, so retry the read until it answers.
+       */
+      signIn(options?: { server?: string }): ReturnType<VerbMethods["app.signIn"]>;
+      /** The tile's sources, each with the sign-in state its last call or login showed. */
+      sources(): ReturnType<VerbMethods["app.sources"]>;
     };
 ```
 
@@ -548,6 +559,27 @@ onSettings(callback: (settings: Record<string, unknown>) => void): () => void;
 ```
 
 Runs with the full effective settings each time they change. Returns the unregister.
+
+## Surface: app.signIn
+
+```ts
+signIn(options?: { server?: string }): ReturnType<VerbMethods["app.signIn"]>;
+```
+
+Signs the person in again to one of the tile's sources, after a read or verb answered
+`needs-login` (which names its `server`). Call it from the person's click. With no
+server it is the tile's only source. A server the hub logs in to opens its sign-in page
+and resolves `signedIn: true` once they finish; a server that runs its own sign-in (its
+hub entry's `sign_in`) opens the browser itself and resolves `started: true,
+signedIn: false`, so retry the read until it answers.
+
+## Surface: app.sources
+
+```ts
+sources(): ReturnType<VerbMethods["app.sources"]>;
+```
+
+The tile's sources, each with the sign-in state its last call or login showed.
 
 ## Surface: records
 
@@ -862,6 +894,56 @@ Class: read; default grant: apps:tile; MCP twin: tile_settings.
 read · apps:tile · MCP twin tile_settings
 
 Class: read; default grant: apps:tile; MCP twin: tile_settings.
+
+## VerbMethods: app.signIn
+
+```ts
+"app.signIn"(args?: {
+      server?: string;
+      [key: string]: unknown;
+    }): Promise<{
+      signedIn: boolean;
+      started: boolean;
+      status: "ok";
+      [key: string]: unknown;
+    } | {
+      error: "not-granted" | "unknown-server" | "upstream" | "unknown-source" | "which-source" | "sign-in-failed";
+      message: string;
+      status: "error";
+      [key: string]: unknown;
+    }>;
+```
+
+read · apps:tile
+
+Class: read; default grant: apps:tile; MCP twin: signs the person in to the tile's own server; an agent uses mcp_login.
+
+## VerbMethods: app.sources
+
+```ts
+"app.sources"(args?: Record<string, unknown>): Promise<{
+      sources: Array<{
+        server: string;
+        signIn: {
+          checkedAt: number | null;
+          state: "signed-in" | "needs-sign-in" | "unknown";
+          [key: string]: unknown;
+        };
+        [key: string]: unknown;
+      }>;
+      status: "ok";
+      [key: string]: unknown;
+    } | {
+      error: "not-granted" | "unknown-server" | "upstream";
+      message: string;
+      status: "error";
+      [key: string]: unknown;
+    }>;
+```
+
+read · apps:tile
+
+Class: read; default grant: apps:tile; MCP twin: the tile's own sources and their sign-in state; an agent reads mcp_list.
 
 ## VerbMethods: app.view
 
