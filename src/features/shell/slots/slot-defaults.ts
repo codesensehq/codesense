@@ -27,7 +27,7 @@ export function resetSlotDefaultsForTests(): void {
 }
 
 /** Settles true once area `id` is registered, or false after `REGISTER_GIVE_UP_MS`. */
-function whenAreaRegistered(id: string): Promise<boolean> {
+export function whenAreaRegistered(id: string): Promise<boolean> {
   const registered = () => useSlotAreas.getState().areas.some((a) => a.id === id);
   if (registered()) return Promise.resolve(true);
   return new Promise((resolve) => {
