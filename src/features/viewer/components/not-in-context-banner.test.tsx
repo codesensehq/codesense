@@ -6,11 +6,14 @@ const inContext = vi.fn<(path: string) => Promise<boolean>>();
 const ingest = vi.fn();
 
 vi.mock("@/tauri/commands", () => ({ fileInContext: (p: string) => inContext(p) }));
+vi.mock("@/features/viewer/components/code-file-viewer", () => ({
+  CodeFileViewer: ({ filePath }: { filePath: string }) => <p>source of {filePath}</p>,
+}));
 vi.mock("@/features/dashboard/lib/structural-ops", () => ({
   ingestFileUnique: (...args: unknown[]) => ingest(...args),
 }));
 
-const { OutsideContextFrame, addToContext } = await import("./not-in-context-banner");
+const { OutsideContextFrame, addToContext, outsideView } = await import("./not-in-context-banner");
 
 afterEach(() => {
   cleanup();
@@ -70,14 +73,37 @@ describe("OutsideContextFrame", () => {
     expect(screen.getByText("the viewer")).toBeTruthy();
   });
 
-  it("says why instead of drawing a viewer it can't fill yet", async () => {
+  it("says why instead of drawing a viewer it can't fill", async () => {
     inContext.mockResolvedValue(false);
     render(
-      <OutsideContextFrame filePath="/Volumes/Shared/Downloads/photo.png" tileKey="docpath:x">
+      <OutsideContextFrame filePath="/Volumes/Shared/Downloads/budget.xlsx" tileKey="docpath:x">
         {body}
       </OutsideContextFrame>,
     );
-    expect(await screen.findByText("Add to context to view photo.png.")).toBeTruthy();
+    expect(await screen.findByText("Add to context to view budget.xlsx.")).toBeTruthy();
     expect(screen.queryByText("the viewer")).toBeNull();
+  });
+
+  it("shows outside HTML as source, never rendered, until it's added", async () => {
+    inContext.mockResolvedValue(false);
+    render(
+      <OutsideContextFrame filePath="/Volumes/Shared/Downloads/page.html" tileKey="docpath:x">
+        {body}
+      </OutsideContextFrame>,
+    );
+    expect(await screen.findByText("Add to context to render")).toBeTruthy();
+    expect(screen.getByText("source of /Volumes/Shared/Downloads/page.html")).toBeTruthy();
+    expect(screen.queryByText("the viewer")).toBeNull();
+  });
+});
+
+describe("outsideView", () => {
+  it("previews what runs nothing, shows HTML as source, and holds back the rest", () => {
+    const at = (name: string) => outsideView(`/Volumes/Shared/${name}`);
+    expect(["a.md", "a.ts", "a.excalidraw", "a.png", "a.JPG", "a.pdf"].map(at)).toEqual(
+      Array(6).fill("viewer"),
+    );
+    expect(at("a.html")).toBe("source");
+    expect(["a.svg", "a.docx", "a.xlsx"].map(at)).toEqual(["none", "none", "none"]);
   });
 });

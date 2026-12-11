@@ -15,7 +15,11 @@ const OUTSIDE_FILES = new Map<string, string>([
     `${MOCK_OUTSIDE_DIR}/meeting-notes.md`,
     "# Meeting notes\n\n- Ship the browser bookmarks\n- Review the Projects plan\n",
   ],
-  [`${MOCK_OUTSIDE_DIR}/whiteboard.png`, ""],
+  [`${MOCK_OUTSIDE_DIR}/budget.xlsx`, ""],
+  [
+    `${MOCK_OUTSIDE_DIR}/landing.html`,
+    '<h1 id="title">Landing page</h1>\n<script>document.title = "ran";</script>\n',
+  ],
 ]);
 
 const isOutside = (path: string) => path.startsWith(`${MOCK_OUTSIDE_DIR}/`);
