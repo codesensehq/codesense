@@ -242,7 +242,7 @@ fn ax_value(node: &Value, key: &str) -> Option<String> {
 
 fn role_of(node: &Value) -> String {
     let role = ax_value(node, "role").unwrap_or_default();
-    match role.as_str() {
+    match &*role {
         "RootWebArea" | "WebArea" => "document".into(),
         "StaticText" | "InlineTextBox" => "text".into(),
         "image" => "img".into(),
@@ -265,7 +265,7 @@ pub(crate) fn snapshot(ax: &Value) -> Snapshot {
         .iter()
         .filter_map(|n| n["nodeId"].as_str().map(|id| (id.to_string(), n)))
         .collect();
-    let root = nodes.iter().find(|n| n["parentId"].is_null());
+    let root = Iterator::find(&mut nodes.iter(), |n| n["parentId"].is_null());
     let mut out = Snapshot {
         elements: Vec::new(),
         refs: HashMap::new(),
@@ -293,12 +293,12 @@ pub(crate) fn snapshot(ax: &Value) -> Snapshot {
         }
         let role = role_of(node);
         if role == "text" {
-            if let Some(words) = ax_value(node, "name").filter(|w| !w.trim().is_empty()) {
+            if let Some(words) = ax_value(node, "name").filter(|w| !str::is_empty(str::trim(w))) {
                 text.push(words);
             }
             return;
         }
-        let kept = KEPT_ROLES.contains(&role.as_str());
+        let kept = KEPT_ROLES.contains(&&*role);
         if !kept {
             for child in node["childIds"].as_array().into_iter().flatten() {
                 if let Some(c) = child.as_str().and_then(|id| by_id.get(id)) {
@@ -319,7 +319,7 @@ pub(crate) fn snapshot(ax: &Value) -> Snapshot {
         let mut element = Map::new();
         element.insert("ref".into(), json!(r));
         element.insert("role".into(), json!(role));
-        let name = ax_value(node, "name").filter(|n| !n.trim().is_empty());
+        let name = ax_value(node, "name").filter(|n| !str::is_empty(str::trim(n)));
         if let Some(name) = &name {
             element.insert("name".into(), json!(cap(name)));
         }
@@ -352,7 +352,7 @@ pub(crate) fn snapshot(ax: &Value) -> Snapshot {
                 password = true;
             }
         }
-        if let Some(value) = ax_value(node, "value").filter(|v| !v.is_empty()) {
+        if let Some(value) = ax_value(node, "value").filter(|v| !str::is_empty(v)) {
             element.insert(
                 "value".into(),
                 json!(if password {
@@ -371,10 +371,10 @@ pub(crate) fn snapshot(ax: &Value) -> Snapshot {
             }
         }
         let own = words.join(" ");
-        if name.is_none() && !own.trim().is_empty() {
+        if name.is_none() && !str::is_empty(str::trim(&own)) {
             element.insert("text".into(), json!(cap(&own)));
         }
-        if !children.is_empty() {
+        if !Vec::is_empty(&children) {
             element.insert("children".into(), json!(children));
         }
         into.push(Value::Object(element));
@@ -449,7 +449,7 @@ pub(crate) fn key_of(spec: &str) -> Result<Key, String> {
     let parts: Vec<&str> = spec.split('+').map(str::trim).collect();
     let (last, mods) = parts.split_last().ok_or("press needs a key")?;
     for m in mods {
-        modifiers |= match m.to_ascii_lowercase().as_str() {
+        modifiers |= match &*m.to_ascii_lowercase() {
             "alt" | "option" => 1,
             "ctrl" | "control" => 2,
             "meta" | "cmd" | "command" => 4,
@@ -531,7 +531,7 @@ pub(crate) fn navigable(url: &str) -> Result<String, String> {
         .strip_prefix('[')
         .map_or(host, |h| h.split(']').next().unwrap_or(h));
     let host = host.split(':').next().unwrap_or_default();
-    if host.is_empty() {
+    if str::is_empty(host) {
         return Err("navigate: the URL names no site".into());
     }
     let local = host == "localhost"
@@ -814,8 +814,7 @@ pub(crate) async fn act(
 async fn step_history(cdp: &dyn Cdp, by: i64) -> Result<(), String> {
     let history = cdp.call("Page.getNavigationHistory", json!({})).await?;
     let at = history["currentIndex"].as_i64().unwrap_or(0) + by;
-    let entry = usize::try_from(at)
-        .ok()
+    let entry = Result::ok(usize::try_from(at))
         .and_then(|i| history["entries"].get(i))
         .and_then(|e| e["id"].as_i64())
         .ok_or(if by < 0 { "back: this tab has no earlier page" } else { "forward: this tab has no later page" })?;
@@ -849,7 +848,7 @@ pub(crate) fn browser_action_op(action: &str, args: &Value) -> Result<Map<String
             None => Ok(op),
         };
     }
-    if let Some(extra) = given.iter().find(|k| *k != "url") {
+    if let Some(extra) = Iterator::find(&mut given.iter(), |k| *k != "url") {
         return Err(format!("navigate takes no argument {extra}; it takes url"));
     }
     let url = navigable(args["url"].as_str().unwrap_or_default())?;
