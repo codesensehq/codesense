@@ -4,8 +4,8 @@
     "dashboard-publish"
   ],
   "inputs": {
-    "Cargo.lock": "b1a610252a6a0c5f4601b593e9030f8bf3356ae3e7796aac3fcf117ce9dae52c",
-    "src-tauri/Cargo.toml": "1ee93d393bb9fa44ea52520c6ceda9e440a4af1012d0962fe4082796bff25b84",
+    "Cargo.lock": "60567e62d5dc238f65720d5a42db4ab1c963d87620b68ba49b8301ef144f9b46",
+    "src-tauri/Cargo.toml": "3d6c3adda8db8fe78088ba51a0d14a9e743fd65325ea70b90ffe940738895b48",
     "src-tauri/src/commands/pipeline_format/fields.rs": "a2216ba2c979a15aa15901593c48bf73dcb5fcc884de6091745f25f0533c732b",
     "src-tauri/src/commands/pipeline_format/mod.rs": "ab5abb556dc50067ef96e74acf876a35f45629c77d59634d7c37bb5b327ee6f4",
     "src-tauri/src/context_query/model.rs": "4e81c3eaa7ed4ea0dc93fe5017c7defe77655b124f0d5bc447557b646f42d345",

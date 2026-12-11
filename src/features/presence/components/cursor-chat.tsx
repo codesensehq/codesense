@@ -41,6 +41,12 @@ type AgentFace = PresenceItem["persona"]["face"];
 const SHOWN = 4;
 /** Its least gap to the window's edges. */
 const GAP = 8;
+
+/** Places `el` with its top-left at `left`, `top`, kept whole inside the window. */
+function placeInWindow(el: HTMLElement, left: number, top: number): void {
+  el.style.left = `${Math.max(GAP, Math.min(left, window.innerWidth - GAP - el.offsetWidth))}px`;
+  el.style.top = `${Math.max(GAP, Math.min(top, window.innerHeight - GAP - el.offsetHeight))}px`;
+}
 type Point = { x: number; y: number };
 /** The chat's face. */
 const FACE_PX = 26;
@@ -304,16 +310,15 @@ export function CursorChatView({
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
+    // Dragged: where the person put it, whole in the window.
+    if (pinned) {
+      placeInWindow(el, pinned.left, pinned.top);
+      return;
+    }
     const w = el.offsetWidth;
     const h = el.offsetHeight;
     const right = window.innerWidth - GAP;
     const bottom = window.innerHeight - GAP;
-    // Dragged: where the person put it, whole in the window.
-    if (pinned) {
-      el.style.left = `${Math.max(GAP, Math.min(pinned.left, right - w))}px`;
-      el.style.top = `${Math.max(GAP, Math.min(pinned.top, bottom - h))}px`;
-      return;
-    }
     const below = tip.y + 36;
     const top = below + h <= bottom ? below : tip.y - h - GAP;
     const left = Math.max(GAP, Math.min(tip.x + 14, right - w));
@@ -336,7 +341,9 @@ export function CursorChatView({
   });
   // Dragged by its header (or its strip): it follows the pointer, kept in the window, and stays
   // where it is let go. A press on a header button is that button's; a strip pressed without a
-  // move restores the chat.
+  // move restores the chat. A drag cut short by unmounting removes its listeners too.
+  const endDrag = useRef<(() => void) | null>(null);
+  useEffect(() => () => endDrag.current?.(), []);
   const drag = (e: React.PointerEvent<HTMLElement>) => {
     const el = box.current;
     if (!el || !onMove || e.button !== 0 || (e.target as Element).closest("button")) return;
@@ -350,20 +357,22 @@ export function CursorChatView({
       if (!moved && Math.hypot(dx, dy) < 3) return;
       moved = true;
       el.dataset.dragging = "";
-      const right = window.innerWidth - GAP - el.offsetWidth;
-      const bottom = window.innerHeight - GAP - el.offsetHeight;
-      el.style.left = `${Math.max(GAP, Math.min(start.left + dx, right))}px`;
-      el.style.top = `${Math.max(GAP, Math.min(start.top + dy, bottom))}px`;
+      placeInWindow(el, start.left + dx, start.top + dy);
     };
-    const up = () => {
+    const stop = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       delete el.dataset.dragging;
+      endDrag.current = null;
+    };
+    const up = () => {
+      stop();
       if (moved) onMove({ left: parseFloat(el.style.left), top: parseFloat(el.style.top) });
       else if (minimized) onMinimize?.(false);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
+    endDrag.current = stop;
   };
   // Opened by the person's click: the input takes focus. Collapsed, nothing does.
   useEffect(() => {
