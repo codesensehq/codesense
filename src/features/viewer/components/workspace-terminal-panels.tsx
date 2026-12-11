@@ -34,6 +34,7 @@ import {
   getViewerState,
   selectActiveTerminalTab,
   selectExpandedWorkspaceId,
+  selectWorkspaceTabs,
 } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
 import type {
   TerminalTab,
@@ -649,15 +650,89 @@ function WorkspaceErrorPlaceholder({
             </p>
           </>
         )}
-        <div className="flex items-center gap-2">
+        {setupFailure?.ws.worktreeMissing ? (
+          <MissingFolderActions ws={setupFailure.ws} teamKey={setupFailure.teamKey} />
+        ) : (
+          <div className="flex items-center gap-2">
+            <button onClick={onClose} className={PLACEHOLDER_BUTTON}>
+              <X size={12} />
+              Close tab
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const PLACEHOLDER_BUTTON =
+  "flex items-center gap-1.5 px-3 py-1.5 text-xs rounded border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--accent)] transition-colors";
+
+/** A story whose worktree folder went missing: Recreate makes it again in place (the same record,
+ *  so its tabs stay with it); Remove first says which live tabs go with the workspace, then keeps
+ *  them running or ends them. Nothing ends without being named. */
+export function MissingFolderActions({ ws, teamKey }: { ws: Workspace; teamKey: string }) {
+  // The live tabs, read when Remove is pressed: named in the one-line confirm.
+  const [removing, setRemoving] = useState<string[] | null>(null);
+  if (removing === null) {
+    return (
+      <div className="flex items-center gap-2">
+        <button
+          className={PLACEHOLDER_BUTTON}
+          onClick={() => void getViewerState().retryWorkspaceCreate(teamKey, ws.id)}
+        >
+          Recreate
+        </button>
+        <button
+          className={PLACEHOLDER_BUTTON}
+          onClick={() =>
+            setRemoving(
+              selectWorkspaceTabs(getViewerState(), teamKey, ws.id).map((tab) => tab.name),
+            )
+          }
+        >
+          Remove…
+        </button>
+      </div>
+    );
+  }
+  const name = ws.storyId ?? ws.id;
+  return (
+    <div className="flex flex-col items-center gap-2" role="group" aria-label={`Remove ${name}`}>
+      <p className="text-xs text-[var(--muted-foreground)]">
+        {removing.length > 0
+          ? `Remove ${name}? Its live tabs: ${removing.join(", ")}.`
+          : `Remove ${name}?`}
+      </p>
+      <div className="flex items-center gap-2">
+        {removing.length > 0 ? (
+          <>
+            <button
+              className={PLACEHOLDER_BUTTON}
+              onClick={() => getViewerState().closeWorkspace(teamKey, ws.id)}
+            >
+              Remove, keep tabs running
+            </button>
+            <button
+              className={PLACEHOLDER_BUTTON}
+              onClick={() =>
+                getViewerState().closeWorkspace(teamKey, ws.id, { killTerminals: true })
+              }
+            >
+              Remove and end them
+            </button>
+          </>
+        ) : (
           <button
-            onClick={onClose}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--accent)] transition-colors"
+            className={PLACEHOLDER_BUTTON}
+            onClick={() => getViewerState().closeWorkspace(teamKey, ws.id)}
           >
-            <X size={12} />
-            Close tab
+            Remove
           </button>
-        </div>
+        )}
+        <button className={PLACEHOLDER_BUTTON} onClick={() => setRemoving(null)}>
+          Cancel
+        </button>
       </div>
     </div>
   );

@@ -4087,6 +4087,8 @@ export const createWorktree = (repoPath: string, branchName: string, worktreePat
 export interface FetchAndCreateResult {
   worktree_path: string;
   from_remote: boolean;
+  /** The story branch existed nowhere, so it was cut fresh from its start point. */
+  minted?: boolean;
 }
 
 /** Open a story branch in a managed worktree from local refs. A new branch starts at

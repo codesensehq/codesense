@@ -108,6 +108,8 @@ export interface WorktreeSetupResult {
   /** SW-WT-9: true when the user declined the provenance gate — the worktree
    *  exists and is usable, but teammate-authored setup was not run. */
   setupSkipped?: boolean;
+  /** The branch existed nowhere, so it was cut fresh from its start point (`createWorktree`). */
+  minted?: boolean;
 }
 
 export interface WorktreeSetupError extends Error {
