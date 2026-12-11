@@ -67,8 +67,8 @@ pub(crate) fn record_visit(
     let id = history_id(&key);
     let title = str::trim(title);
     let host = Actor::human();
-    if Result::is_ok(&store.require_record(&id)) {
-        let was = store.read(&id)?;
+    // A page seen before is read and updated; reading one that is not there yet adds it.
+    if let Ok(was) = store.read(&id) {
         let count = Option::unwrap_or(
             Option::and_then(was.fields.get("visitCount"), Value::as_u64),
             0,
@@ -99,6 +99,8 @@ pub(crate) fn record_visit(
 /// The browser engine's call on each committed top-level navigation: records the visit in the
 /// active org's `history`, as the host, at the current time. Answers whether anything was
 /// recorded: nothing is with no active org, or for an address [`is_recordable`] refuses.
+// Called by the browser engine's load handler, which lands on top of this change.
+#[allow(dead_code)]
 pub(crate) async fn record_visit_now(
     app: &tauri::AppHandle,
     url: &str,
@@ -186,7 +188,8 @@ mod tests {
         assert_eq!(f["lastVisitedAt"], json!(2_000));
         assert_eq!(f["visitCount"], json!(2));
         assert_eq!(f["title"], json!("A again"));
-        assert_eq!(f["by"], Value::Null);
+        // The person's visit has no `by`: a null field is left out of the record.
+        assert!(f.get("by").is_none_or(Value::is_null));
     }
 
     #[test]
@@ -196,7 +199,8 @@ mod tests {
         record_visit(&store, "https://a.example/", "A", Some("role:atlas"), 1_000).unwrap();
         assert_eq!(store.list().unwrap()[0].fields["by"], json!("role:atlas"));
         record_visit(&store, "https://a.example/", "A", None, 2_000).unwrap();
-        assert_eq!(store.list().unwrap()[0].fields["by"], Value::Null);
+        let fields = &store.list().unwrap()[0].fields;
+        assert!(fields.get("by").is_none_or(Value::is_null));
     }
 
     #[test]
