@@ -6,9 +6,50 @@ use std::path::{Path, PathBuf};
 pub fn app_root() -> PathBuf {
     std::env::var_os("CODESENSE_GUARD_ROOT")
         .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .unwrap_or_else(|| guard_crate().join("../.."))
         .canonicalize()
         .expect("guard app root must exist")
+}
+
+/// The guard crate's own directory in the checkout being tested.
+///
+/// Test binaries share one target folder across worktrees, so the directory compiled in may be
+/// another worktree's, or one since removed. Cargo (and nextest) say at run time which crate they
+/// are testing, so that wins; run any other way, the compiled-in directory must exist and hold the
+/// current directory, or the guard stops rather than measure another tree.
+fn guard_crate() -> PathBuf {
+    let cwd = std::env::current_dir().expect("the current directory");
+    crate_dir(
+        Path::new(env!("CARGO_MANIFEST_DIR")),
+        std::env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from),
+        &cwd,
+    )
+    .unwrap_or_else(|why| panic!("{why}"))
+}
+
+fn crate_dir(built: &Path, running: Option<PathBuf>, cwd: &Path) -> Result<PathBuf, String> {
+    if let Some(dir) = running {
+        return Ok(dir);
+    }
+    // The checkout the binary was built in: the guard crate is `src-tauri/crates/<guards>`.
+    let checkout = built.join("../../..");
+    let checkout = checkout.canonicalize().map_err(|_| {
+        format!(
+            "this guard binary was built in {}, which is gone: run it with `cargo test` from this \
+             checkout, or set CODESENSE_GUARD_ROOT",
+            built.display()
+        )
+    })?;
+    let here = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    if !here.starts_with(&checkout) {
+        return Err(format!(
+            "this guard binary was built in {}, not in this checkout ({}): run it with `cargo \
+             test` from here, or set CODESENSE_GUARD_ROOT",
+            checkout.display(),
+            here.display()
+        ));
+    }
+    Ok(built.to_path_buf())
 }
 
 /// Application sources and every sibling crate's sources, in stable order.
@@ -78,7 +119,7 @@ pub fn resolve(relative: &str) -> PathBuf {
     } else if let Some(source) = relative.strip_prefix("src/") {
         locate(source)
     } else if relative.starts_with("tests/") {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join(relative)
+        guard_crate().join(relative)
     } else {
         app_root().join(relative)
     }
@@ -94,6 +135,25 @@ pub fn read(relative: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_crate_under_test_is_the_one_cargo_names_else_a_built_one_that_holds_the_cwd() {
+        let tmp = std::env::temp_dir().join(format!("codesense-guard-root-{}", std::process::id()));
+        let built = tmp.join("a/src-tauri/crates/codesense-guards");
+        std::fs::create_dir_all(&built).unwrap();
+        std::fs::create_dir_all(tmp.join("b")).unwrap();
+        // Cargo names the crate it runs: that wins, wherever the binary was built.
+        let named = tmp.join("b/src-tauri/crates/codesense-guards");
+        assert_eq!(crate_dir(&built, Some(named.clone()), &tmp.join("b")), Ok(named));
+        // Run by hand from inside the checkout it was built in: fine.
+        assert_eq!(crate_dir(&built, None, &tmp.join("a/src-tauri")), Ok(built.clone()));
+        // Run by hand from another checkout, or once its own is gone: it stops, saying why.
+        let elsewhere = crate_dir(&built, None, &tmp.join("b")).unwrap_err();
+        assert!(elsewhere.contains("not in this checkout"), "{elsewhere}");
+        let gone = crate_dir(&tmp.join("gone/src-tauri/crates/codesense-guards"), None, &tmp).unwrap_err();
+        assert!(gone.contains("which is gone"), "{gone}");
+        std::fs::remove_dir_all(&tmp).ok();
+    }
 
     #[test]
     fn source_resolution_case_table() {
