@@ -8,7 +8,15 @@ import { SquareArrowOutUpRight } from "lucide-react";
 import type { AgentFace } from "../lib/agent-list-view";
 import type { StatusMarkKind } from "@/shared/lib/status-mark";
 import { useTerminalThemeConfig } from "@/themes/use-terminal-theme";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 
 import {
   PopupHead,
@@ -57,6 +65,8 @@ export interface QuickSendProps {
   onShowInCli: () => void;
   /** The popover's Chat | CLI switch (this is its CLI); absent, the popup shows no switch. */
   view?: PopupHeadProps["view"];
+  /** What sits under the header: the facts line and the agent's question. */
+  details?: ReactNode;
   /** The popover was just switched here from its chat: it shows in place, no entrance. */
   switched?: boolean;
   /** Tests pass their own manager. */
@@ -99,6 +109,7 @@ export function QuickSendPopover({
   onShowInCli,
   view,
   switched = false,
+  details,
   manager = terminalManager,
 }: QuickSendProps): React.JSX.Element {
   // Dragging the bottom-right corner resizes the popup; the size is remembered for next time.
@@ -246,6 +257,7 @@ export function QuickSendPopover({
         workspace={workspace}
         ask={ask}
         view={view}
+        details={details}
       >
         {sessionId !== null && (
           <button type="button" className="ag-quick-send-btn" onClick={onShowInCli}>
