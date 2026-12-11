@@ -18,6 +18,9 @@ import type { DependencyStatus } from "@/tauri/commands";
  * - `true`  → git ready → app. Claude may be present, absent, or below-floor.
  */
 export function computeDepsReady(status: DependencyStatus, activeBasename: string): boolean | null {
+  // Git is found off the main thread at launch: until it is, the splash waits rather than say
+  // it's missing.
+  if (status.git.resolving) return null;
   // SW-AN-44: gate on the ACTIVE agent's probe (was the single claude-named
   // `claude.resolving`).
   if (activeBasename) {
