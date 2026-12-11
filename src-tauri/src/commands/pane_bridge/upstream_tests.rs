@@ -6,12 +6,23 @@ use std::process::Command;
 
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
-        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"])
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+        ])
         .args(args)
         .current_dir(dir)
         .output()
         .unwrap();
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 fn head(dir: &Path) -> String {
@@ -102,18 +113,30 @@ fn a_file_merged_on_the_remote_is_read_from_there_and_the_clone_stays_as_it_was(
     f.merge_upstream("design/mockup.html", b"<h1>mockup</h1>");
     let before = head(&f.clone);
     // The ordinary open finds it missing here.
-    assert!(resolve_open_target(&f.roots, &f.page(), "design/mockup.html", None)
-        .unwrap_err()
-        .starts_with("not-found:"));
+    assert!(
+        resolve_open_target(&f.roots, &f.page(), "design/mockup.html", None)
+            .unwrap_err()
+            .starts_with("not-found:")
+    );
     let got = f.read("design/mockup.html").unwrap();
     assert_eq!(got.text, "<h1>mockup</h1>");
     assert_eq!(got.branch, "origin/main");
-    assert_eq!(got.target.path, path_str(&f.content().join("design/mockup.html")));
-    assert_eq!((got.target.org.as_str(), got.target.team.as_str()), ("acme", "team"));
+    assert_eq!(
+        got.target.path,
+        path_str(&f.content().join("design/mockup.html"))
+    );
+    assert_eq!(
+        (got.target.org.as_str(), got.target.team.as_str()),
+        ("acme", "team")
+    );
     // Fetch only: the branch, the working tree and the index are untouched.
     assert_eq!(head(&f.clone), before);
     assert!(!f.content().join("design/mockup.html").exists());
-    let status = Command::new("git").args(["status", "--porcelain"]).current_dir(&f.clone).output().unwrap();
+    let status = Command::new("git")
+        .args(["status", "--porcelain"])
+        .current_dir(&f.clone)
+        .output()
+        .unwrap();
     assert!(status.stdout.is_empty());
 }
 
@@ -135,12 +158,18 @@ fn only_text_is_shown_from_the_remote() {
     let f = fx();
     f.merge_upstream("design/logo.bin", &[0u8, 159, 146, 150]);
     let err = f.read("design/logo.bin").unwrap_err();
-    assert!(err.starts_with("refused:") && err.contains("only text files"), "{err}");
+    assert!(
+        err.starts_with("refused:") && err.contains("only text files"),
+        "{err}"
+    );
 }
 
 #[test]
 fn the_content_root_rules_still_hold() {
     let f = fx();
-    assert!(f.read("../../escape.md").unwrap_err().starts_with("refused:"));
+    assert!(f
+        .read("../../escape.md")
+        .unwrap_err()
+        .starts_with("refused:"));
     assert!(f.read("").unwrap_err().starts_with("refused:"));
 }

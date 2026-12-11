@@ -10423,6 +10423,12 @@ export const bridgeOpenTargetUpstream = (
     frameId,
   });
 
+/** The inbox's story open for a story this Mac does not have: the active org's remote is fetched
+ *  (the clone itself never changes) and searched for the story's file by its id. Rejects
+ *  `unavailable:` when the remote lacks it too. */
+export const resolveStoryUpstream = (storyId: string) =>
+  invoke<BridgeUpstreamFile>("resolve_story_upstream", { storyId });
+
 /** A frontmatter value `updateFrontmatter` can write; `null` removes the key. */
 export type FrontmatterValue = string | number | boolean | null | Array<string | number | boolean>;
 

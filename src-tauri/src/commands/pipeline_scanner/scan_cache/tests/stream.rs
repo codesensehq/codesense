@@ -196,7 +196,9 @@ fn partials_share_one_channel() {
                 panic!("a partial is JSON");
             };
             let late = after.load(Ordering::SeqCst);
-            into.lock().unwrap().push((callback.0, index, json.clone(), late));
+            into.lock()
+                .unwrap()
+                .push((callback.0, index, json.clone(), late));
             true
         })
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
@@ -302,8 +304,11 @@ fn a_stream_stop_in_walk_is_final_kept_and_unpruned() {
 #[test]
 fn a_stream_stop_in_walk_merges_no_parent_file_into_an_unlisted_dir() {
     let (_tmp, own) = layered();
-    write(&own.join("notes/own-note.md"), "# Own note
-");
+    write(
+        &own.join("notes/own-note.md"),
+        "# Own note
+",
+    );
     seams::set_list_budget(Some(1));
     let (result, _) = stream_scan(None, &own, 1);
     seams::set_list_budget(None);
@@ -312,7 +317,10 @@ fn a_stream_stop_in_walk_merges_no_parent_file_into_an_unlisted_dir() {
         panic!("one sub-dir: {:#?}", tree.sub_epics);
     };
     assert!(notes.pending, "the walk stopped before `notes`");
-    assert!(notes.docs.is_empty() && notes.sub_epics.is_empty(), "{notes:#?}");
+    assert!(
+        notes.docs.is_empty() && notes.sub_epics.is_empty(),
+        "{notes:#?}"
+    );
     assert_eq!(inherited_rows(&tree, "mid"), (0, 0));
     assert_eq!(inherited_rows(&tree, "top"), (0, 0));
     let shown = progress(&tree);
@@ -466,7 +474,8 @@ fn a_stream_stop_in_overlay_is_final_kept_and_unpruned() {
     // partial showing `mid` would have been sent after the stop.
     assert!(!sent.is_empty());
     assert!(
-        sent.iter().all(|partial| inherited_rows(partial, "mid").0 == 0),
+        sent.iter()
+            .all(|partial| inherited_rows(partial, "mid").0 == 0),
         "no partial after the stop"
     );
 }
@@ -483,7 +492,8 @@ fn a_slow_overlay_sends_a_partial_at_least_every_10s() {
     let at = Rc::new(RefCell::new(Vec::new()));
     let into = Rc::clone(&at);
     let sink: Sink = Box::new(move |_| {
-        into.borrow_mut().push(seams::partial_clock_elapsed().unwrap());
+        into.borrow_mut()
+            .push(seams::partial_clock_elapsed().unwrap());
         Ok(())
     });
     // Each reading of the partial clock is 2 s on, so a partial costs 2 s,

@@ -867,12 +867,21 @@ mod split {
         let cold = deadline_and_stream(root, &indexed, caches).unwrap();
         // An unbounded scan with a cold cache: the same tree, counters and
         // live set as a deadline one.
-        let (unbounded, unbounded_counts) =
-            scan_with(root, &scan_as(Some(fc), caller, false), Some(&fresh_cache()));
+        let (unbounded, unbounded_counts) = scan_with(
+            root,
+            &scan_as(Some(fc), caller, false),
+            Some(&fresh_cache()),
+        );
         let (_, deadline_counts) = scan_with(root, &indexed, Some(&fresh_cache()));
         assert_same("unbounded cold", &json(&cold), &json(&unbounded.unwrap()));
-        assert!(deadline_counts.live.is_some(), "a whole-root scan keeps a live set");
-        assert_eq!(unbounded_counts, deadline_counts, "the same counters and live set");
+        assert!(
+            deadline_counts.live.is_some(),
+            "a whole-root scan keeps a live set"
+        );
+        assert_eq!(
+            unbounded_counts, deadline_counts,
+            "the same counters and live set"
+        );
         let (warm, warm_counts) = scan_with(root, &indexed, Some(&timed));
         assert_same("warm", &json(&cold), &json(&warm.unwrap()));
         assert_eq!(warm_counts.inline, 0, "a warm scan reads nothing");

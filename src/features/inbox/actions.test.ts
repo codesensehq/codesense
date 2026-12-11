@@ -2,7 +2,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 
-vi.mock("sonner", () => ({ toast: vi.fn() }));
+vi.mock("sonner", () => ({
+  toast: Object.assign(vi.fn(), { loading: vi.fn(() => "note"), dismiss: vi.fn() }),
+}));
 vi.mock("@/features/weft/lib/locate-agent", () => ({ locateAgentByAgentId: vi.fn() }));
 const sendAsHuman = vi.hoisted(() => vi.fn());
 vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), sendAsHuman }));
@@ -10,6 +12,7 @@ const story = vi.hoisted(() => ({
   openFileInTiles: vi.fn((..._: unknown[]) => false),
   openFileInTeam: vi.fn(),
   resolveStoryPath: vi.fn(),
+  resolveStoryUpstream: vi.fn(),
 }));
 vi.mock("@/features/viewer/lib/tile-key-actions", () => ({
   openFileInTiles: story.openFileInTiles,
@@ -22,8 +25,10 @@ vi.mock("@/shared/lib/open-file-in-team", () => ({ openFileInTeam: story.openFil
 vi.mock("@/tauri/commands", async (orig) => ({
   ...(await orig<typeof import("@/tauri/commands")>()),
   resolveStoryPath: story.resolveStoryPath,
+  resolveStoryUpstream: story.resolveStoryUpstream,
 }));
 
+import { useRemoteFileView } from "@/features/viewer/lib/remote-file-view";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { openStory, sendFromInbox, teamFor } from "./actions";
 import { FX, fixtureMessages } from "./fixtures";
@@ -227,5 +232,52 @@ describe("openStory, when the story's workspace did not open", () => {
     await openStory("W-5");
     expect(story.openFileInTiles).not.toHaveBeenCalled();
     expect(story.openFileInTeam).toHaveBeenCalledWith({ org: "o", team: "a", path });
+  });
+});
+
+describe("openStory, for a story merged on the team's remote but not on this Mac yet", () => {
+  const remote = {
+    path: "/orgs/o/a/content/stories/W-9.md",
+    org: "o",
+    team: "a",
+    contentRoot: "/orgs/o/a/content",
+    branch: "origin/main",
+    text: "# W-9",
+  };
+  beforeEach(() => {
+    story.openFileInTeam.mockReset();
+    story.resolveStoryUpstream.mockReset();
+    story.resolveStoryPath
+      .mockReset()
+      .mockRejectedValue(new Error("unavailable: no managed story with id 'W-9'"));
+    useOrgStore.setState({ activeOrgSlug: "o", activeTeamName: "a" });
+    useRemoteFileView.setState({ file: null });
+    vi.mocked(toast).mockClear();
+  });
+
+  it("shows it read-only from the remote and opens nothing on disk", async () => {
+    story.resolveStoryUpstream.mockResolvedValue(remote);
+    await openStory("W-9");
+    expect(story.resolveStoryUpstream).toHaveBeenCalledWith("W-9");
+    expect(useRemoteFileView.getState().file).toEqual(remote);
+    expect(story.openFileInTeam).not.toHaveBeenCalled();
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("says it could not open it when the remote lacks it too", async () => {
+    story.resolveStoryUpstream.mockRejectedValue(
+      new Error("unavailable: no managed story with id 'W-9'"),
+    );
+    await openStory("W-9");
+    expect(useRemoteFileView.getState().file).toBeNull();
+    expect(toast).toHaveBeenCalledWith(
+      "Could not open W-9: unavailable: no managed story with id 'W-9'",
+    );
+  });
+
+  it("never asks the remote about any other failure", async () => {
+    story.resolveStoryPath.mockRejectedValue(new Error("unavailable: ambiguous story id 'W-9'"));
+    await openStory("W-9");
+    expect(story.resolveStoryUpstream).not.toHaveBeenCalled();
   });
 });
