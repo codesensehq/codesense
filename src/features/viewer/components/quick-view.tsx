@@ -24,7 +24,6 @@ import {
   useQuickViewFull,
   useQuickViewTarget,
   type QuickViewFile,
-  type QuickViewTarget,
   type QuickViewTile,
 } from "../lib/quick-view-store";
 import { fileTileKeyOf, onScreenCellHolding } from "../lib/tile-key-actions";
@@ -52,7 +51,8 @@ function besideLeftColumn(): number {
  */
 export function QuickView() {
   const target = useQuickViewTarget();
-  if (!target) return null;
+  // An agent's frame is the Agents list's, which holds its live row.
+  if (!target || target.kind === "agent") return null;
   return target.kind === "tile" ? (
     <QuickViewSheet key={target.key} target={target} {...tileSubject(target)} />
   ) : (
@@ -97,21 +97,79 @@ function tileSubject(tile: QuickViewTile): Subject {
   };
 }
 
+/** A file or a built-in in the frame: Open (or Go to tile) puts it in the focused group. */
 function QuickViewSheet({
   target,
   name,
   detail,
   tileKey,
   body,
-}: Subject & { target: QuickViewTarget }) {
-  const ref = useRef<HTMLDivElement>(null);
-  // Placed once, when it opens: beside the column as it is then.
-  const [left] = useState(besideLeftColumn);
+}: Subject & { target: QuickViewFile | QuickViewTile }) {
   const full = useQuickViewFull();
   // Already in a tile: going there brings it forward rather than opening it.
   const open = quickViewTargetHeld(target) === true;
   const face = tileKey ? tabFaceOfKey(tileKey) : null;
   const Icon = KIND_ICONS[face?.kind ?? "file"];
+  const primary = open ? "Go to tile" : "Open";
+  return (
+    <QuickViewFrame
+      name={name}
+      detail={detail}
+      icon={face?.icon ?? <Icon size={16} className="shrink-0 text-muted-foreground" />}
+      pill="Preview"
+      primary={primary}
+      onPrimary={() => openQuickView()}
+      note={
+        full ? (
+          <span role="alert" className="text-foreground">
+            Every group is full. Close a tab to open it.
+          </span>
+        ) : open ? (
+          "Go to tile brings its tile forward"
+        ) : (
+          "Open puts it in a tile in the focused group"
+        )
+      }
+    >
+      {body}
+    </QuickViewFrame>
+  );
+}
+
+/**
+ * The quick view's frame, the same for every kind of thing it shows: a sheet beside the left
+ * column, focused when it opens, with a header (its icon, name and a line under it, `actions`, an
+ * optional pill, the primary button and Close) over its body, and a footer naming the keys. ↵ on
+ * the sheet runs the primary, Esc anywhere not taken closes it, and a press outside closes it (a
+ * peek trigger decides for itself). Its host renders it while the store's target is its thing.
+ */
+export function QuickViewFrame({
+  name,
+  detail,
+  icon,
+  actions,
+  pill,
+  primary,
+  onPrimary,
+  note,
+  children,
+}: {
+  name: string;
+  detail: string;
+  icon: ReactNode;
+  /** Controls of its own in the header, before the pill (an agent's Chat | CLI switch). */
+  actions?: ReactNode;
+  pill?: string;
+  /** The primary button's label; ↵ runs it too. */
+  primary: string;
+  onPrimary: () => void;
+  /** The footer's line before the keys. */
+  note?: ReactNode;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  // Placed once, when it opens: beside the column as it is then.
+  const [left] = useState(besideLeftColumn);
 
   useLayoutEffect(() => {
     ref.current?.focus({ preventScroll: true });
@@ -124,6 +182,7 @@ function QuickViewSheet({
       if (!at || ref.current?.contains(at) || at.closest(`[${QUICK_VIEW_TRIGGER_ATTR}]`)) return;
       closeQuickView();
     };
+    // A body that takes Esc for itself (a terminal) marks it handled.
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       e.preventDefault();
@@ -153,27 +212,30 @@ function QuickViewSheet({
           width: `min(${WIDTH}px, calc(100vw - ${left + 16}px))`,
         }}
         onKeyDown={(e) => {
-          // ↵ or ⌘↵ on the sheet itself goes to it; a key inside the body is the body's. ⌥↵ is
-          // kept for picking a group.
+          // ↵ or ⌘↵ on the sheet itself runs the primary; a key inside the body is the body's.
+          // ⌥↵ is kept for picking a group.
           if (e.key === "Enter" && !e.altKey && e.target === ref.current) {
             e.preventDefault();
-            openQuickView();
+            onPrimary();
           }
         }}
       >
         <div className="flex items-center gap-2 border-b border-border py-2 pr-2 pl-3.5">
-          {face?.icon ?? <Icon size={16} className="shrink-0 text-muted-foreground" />}
+          {icon}
           <div className="min-w-0 flex-1">
             <div className="truncate text-[13.5px] font-semibold">{name}</div>
             <div className="truncate font-mono text-[11px] text-muted-foreground" title={detail}>
               {detail}
             </div>
           </div>
-          <span className="rounded-full border border-border px-1.5 text-[10.5px] leading-[17px] font-semibold text-muted-foreground">
-            Preview
-          </span>
-          <Button size="sm" onClick={() => openQuickView()}>
-            {open ? "Go to tile" : "Open"}
+          {actions}
+          {pill && (
+            <span className="rounded-full border border-border px-1.5 text-[10.5px] leading-[17px] font-semibold text-muted-foreground">
+              {pill}
+            </span>
+          )}
+          <Button size="sm" onClick={onPrimary}>
+            {primary}
           </Button>
           <Button
             size="icon-sm"
@@ -185,22 +247,11 @@ function QuickViewSheet({
             <X />
           </Button>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto">{body}</div>
+        <div className="min-h-0 flex-1 overflow-auto">{children}</div>
         <div className="flex items-center gap-2 border-t border-border px-3 py-2 text-[11.5px] text-muted-foreground">
-          {full ? (
-            <span role="alert" className="text-foreground">
-              Every group is full. Close a tab to open it.
-            </span>
-          ) : (
-            <span>
-              {open
-                ? "Go to tile brings its tile forward"
-                : "Open puts it in a tile in the focused group"}
-            </span>
-          )}
+          {typeof note === "string" ? <span>{note}</span> : note}
           <span className="ml-auto">
-            <Kbd>{formatKeystrokeDisplay("Enter")}</Kbd> {open ? "Go to tile" : "Open"} ·{" "}
-            <Kbd>Esc</Kbd> Close
+            <Kbd>{formatKeystrokeDisplay("Enter")}</Kbd> {primary} · <Kbd>Esc</Kbd> Close
           </span>
         </div>
       </div>
