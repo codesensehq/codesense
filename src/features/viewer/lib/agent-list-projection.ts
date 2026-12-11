@@ -222,6 +222,69 @@ export async function readAgentListTeam(row: AgentSessionRow): Promise<string | 
   return find()?.teamKey ?? null;
 }
 
+type AgentListProjectionState = ReturnType<typeof useAgentListProjectionStore.getState>;
+
+const sameList = <T>(a: readonly T[], b: readonly T[]) =>
+  a.length === b.length && a.every((item, at) => item === b[at]);
+const sameRecord = <T>(
+  a: Readonly<Record<string, T>>,
+  b: Readonly<Record<string, T>>,
+  same: (x: T, y: T) => boolean = Object.is,
+) => {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => k in b && same(a[k]!, b[k]!));
+};
+
+/**
+ * The store's agent-list facts from a new `snapshot`, keeping each one that did not change as it
+ * was: the hub keeps the rows a change did not touch, so an agent's new cost leaves its order,
+ * references and spend as they were, and nothing that reads only those renders again.
+ */
+export function agentListUpdate(
+  prev: Pick<
+    AgentListProjectionState,
+    "spend" | "sessionCost" | "homeTeam" | "teamOrder" | "references"
+  >,
+  snapshot: readonly HubRow[],
+): Partial<AgentListProjectionState> {
+  const stateRow = snapshot.find((row) => row.rowType === "state");
+  const spend = Object.fromEntries(
+    snapshot
+      .filter((row) => row.rowType === "spend")
+      .map((row) => [`${row.scopeKind}:${row.key}`, row.spend as unknown as SpendCapView]),
+  );
+  const sessionCost: Record<string, SessionCostRow> = Object.fromEntries(
+    snapshot
+      .filter((row) => row.rowType === "sessionCost" && typeof row.sessionRef === "string")
+      .map((row) => [
+        row.sessionRef as string,
+        {
+          costUsd: typeof row.costUsd === "number" ? row.costUsd : null,
+          unpricedModels: row.unpricedModels as string[] | undefined,
+        },
+      ]),
+  );
+  const teamOrder = (stateRow?.teamOrder as string[]) ?? [];
+  const references = snapshot.filter(
+    (row) => typeof row.sessionRef === "string" && row.rowType !== "sessionCost",
+  ) as unknown as AgentListReference[];
+  return {
+    spend: sameRecord(prev.spend, spend) ? prev.spend : spend,
+    sessionCost: sameRecord(
+      prev.sessionCost,
+      sessionCost,
+      (x, y) => x.costUsd === y.costUsd && x.unpricedModels === y.unpricedModels,
+    )
+      ? prev.sessionCost
+      : sessionCost,
+    homeTeam: (stateRow?.homeTeam as string) ?? null,
+    teamOrder: sameList(prev.teamOrder, teamOrder) ? prev.teamOrder : teamOrder,
+    references: sameList(prev.references, references) ? prev.references : references,
+    partial: !stateRow?.ready,
+    error: null,
+  };
+}
+
 let watchers = 0;
 let stops: (() => void)[] = [];
 export function watchAgentList(): () => void {
@@ -249,33 +312,7 @@ export function watchAgentList(): () => void {
         joinOwners();
       }),
       liveHub.watch("agentList", "all", (value) =>
-        useAgentListProjectionStore.setState({
-          spend: Object.fromEntries(
-            value.snapshot
-              .filter((row) => row.rowType === "spend")
-              .map((row) => [`${row.scopeKind}:${row.key}`, row.spend as unknown as SpendCapView]),
-          ),
-          sessionCost: Object.fromEntries(
-            value.snapshot
-              .filter((row) => row.rowType === "sessionCost" && typeof row.sessionRef === "string")
-              .map((row) => [
-                row.sessionRef as string,
-                {
-                  costUsd: typeof row.costUsd === "number" ? row.costUsd : null,
-                  unpricedModels: row.unpricedModels as string[] | undefined,
-                },
-              ]),
-          ),
-          homeTeam:
-            (value.snapshot.find((row) => row.rowType === "state")?.homeTeam as string) ?? null,
-          teamOrder:
-            (value.snapshot.find((row) => row.rowType === "state")?.teamOrder as string[]) ?? [],
-          references: value.snapshot.filter(
-            (row) => typeof row.sessionRef === "string" && row.rowType !== "sessionCost",
-          ) as unknown as AgentListReference[],
-          partial: !value.snapshot.find((row) => row.rowType === "state")?.ready,
-          error: null,
-        }),
+        useAgentListProjectionStore.setState((state) => agentListUpdate(state, value.snapshot)),
       ),
     ];
   }
@@ -346,10 +383,11 @@ export function useAgentStatusOrder(enabled: boolean): readonly AgentListReferen
   useEffect(() => {
     if (!enabled) return;
     return liveHub.watch("agentList", "all|status", (value) =>
-      useAgentListProjectionStore.setState({
-        statusReferences: value.snapshot.filter(
+      useAgentListProjectionStore.setState((state) => {
+        const next = value.snapshot.filter(
           (row) => typeof row.sessionRef === "string" && row.rowType !== "sessionCost",
-        ) as unknown as AgentListReference[],
+        ) as unknown as AgentListReference[];
+        return sameList(state.statusReferences, next) ? {} : { statusReferences: next };
       }),
     );
   }, [enabled]);

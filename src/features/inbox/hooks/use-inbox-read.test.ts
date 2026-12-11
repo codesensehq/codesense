@@ -6,10 +6,20 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// Every listener of each event, so a test can fire the inbox's change events.
+const listeners = vi.hoisted(() => new Map<string, Set<() => void>>());
 vi.mock("@/shared/windows/listen-scoped", () => ({
-  listenScoped: () => Promise.resolve(() => {}),
+  listenScoped: (event: string, _scope: string, handler: () => void) => {
+    const set = listeners.get(event) ?? new Set();
+    listeners.set(event, set);
+    set.add(handler);
+    return Promise.resolve(() => set.delete(handler));
+  },
 }));
+const fire = (event: string) => listeners.get(event)?.forEach((handler) => handler());
 
+import { AGENT_INBOX_CHANGED_EVENT, AGENT_STATE_CHANGED_EVENT } from "@/tauri/events";
+import { reuseMessages } from "../model";
 import { resetInboxReadsForTests } from "./inbox-read-cache";
 import { useInboxRead } from "./use-inbox-read";
 
@@ -24,6 +34,7 @@ const flush = () => act(async () => {});
 
 beforeEach(() => {
   resetInboxReadsForTests();
+  listeners.clear();
   reads.length = 0;
   answer = {};
 });
@@ -70,5 +81,47 @@ describe("useInboxRead across mounts", () => {
     await flush();
     expect(hook.result.current.data).toBeNull();
     expect(hook.result.current.error).toBe("no inbox");
+  });
+});
+
+describe("useInboxRead shares and coalesces its reads", () => {
+  const settle = () => act(() => new Promise((done) => setTimeout(done, 120)));
+
+  it("a burst of change events reads the inbox once", async () => {
+    renderHook(() => useInboxRead<Dto>("e", load));
+    await flush();
+    expect(reads).toEqual(["e"]);
+    for (let n = 0; n < 10; n++) {
+      fire(AGENT_INBOX_CHANGED_EVENT);
+      fire(AGENT_STATE_CHANGED_EVENT);
+    }
+    await settle();
+    expect(reads).toEqual(["e", "e"]);
+  });
+
+  it("two readers of one inbox share each read", async () => {
+    const first = renderHook(() => useInboxRead<Dto>("f", load));
+    const second = renderHook(() => useInboxRead<Dto>("f", load));
+    await flush();
+    expect(reads).toEqual(["f"]);
+    fire(AGENT_INBOX_CHANGED_EVENT);
+    await settle();
+    expect(reads).toEqual(["f", "f"]);
+    expect(second.result.current.data).toBe(first.result.current.data);
+  });
+
+  it("a read that changed nothing keeps what shows it as it was", async () => {
+    type Chat = { messages: { id: string; team: { org: string; team: string }; text: string }[] };
+    const chat = async () => ({
+      dto: { messages: [{ id: "m1", team: { org: "acme", team: "dev" }, text: "hello" }] },
+      source: "live" as never,
+    });
+    const keep = reuseMessages as unknown as (prev: Chat | null, next: Chat) => Chat;
+    const hook = renderHook(() => useInboxRead<Chat>("g", chat, undefined, keep));
+    await flush();
+    const shown = hook.result.current.data;
+    fire(AGENT_STATE_CHANGED_EVENT);
+    await settle();
+    expect(hook.result.current.data).toBe(shown);
   });
 });
