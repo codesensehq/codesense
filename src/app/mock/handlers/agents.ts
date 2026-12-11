@@ -444,6 +444,10 @@ export interface MockAgentsOptions {
   running?: string[];
   /** Sessions already running, as the launch registry lists them; replaces `running`. */
   sessions?: AgentSessionRow[];
+  /** The live hub's `sessions` view has its own projector (`agentListHub`, the team world), which
+   *  numbers its deltas: the registry then sends that view none of its own, whose revisions
+   *  would race the projector's and drop its changes. */
+  sessionsHub?: boolean;
   /** When set, "Describe it to an agent" opens nothing and replies with this reason
    *  (no active team, the spawn cap, …). */
   authoringOpenError?: string;
@@ -629,7 +633,8 @@ export function createMockAgents(
   // session reaches the roster as one upsert. Its first revision follows the mock's snapshot (0);
   // a view read again since then takes it as a gap and reads the whole roster again.
   let rosterRev = 0;
-  const rosterChanged = (row: AgentSessionRow) =>
+  const rosterChanged = (row: AgentSessionRow) => {
+    if (options.sessionsHub) return;
     events.emit("codesense:delta", {
       topic: "sessions",
       viewKey: "all",
@@ -637,6 +642,7 @@ export function createMockAgents(
       upserts: [{ id: row.handle, ...sessionListRow(row) }],
       removes: [],
     });
+  };
 
   const row = (key: string, entry: MockAgentEntry): AgentRow => {
     const [org, team] =
@@ -1566,7 +1572,7 @@ export function agentHandlers(
     ...(new URLSearchParams(search).get("agents") === "repos" ? REPOS_WORLD : {}),
     ...CONTEXT_DEMO,
     ...(team
-      ? { sessions: teamSessions }
+      ? { sessions: teamSessions, sessionsHub: true }
       : new URLSearchParams(search).get("agents") === "none"
         ? { sessions: [] }
         : { running: [`${TEAM_ORG}/${TEAM}/triage@3`] }),

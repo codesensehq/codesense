@@ -31,7 +31,7 @@ import {
   slotAreas,
   workspaceScopeOf,
 } from "@/features/shell/slots/slot-areas";
-import { BOTTOM_AREA, isBottomSlot } from "@/features/viewer/lib/terminal-column";
+import { BOTTOM_AREA, isMainSlot } from "@/features/viewer/lib/terminal-column";
 import { storyIdFromHandle } from "@/features/viewer/lib/session-story";
 import { tabLayoutDir, workspaceInDir } from "@/features/viewer/lib/workspace-in-dir";
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
@@ -645,8 +645,8 @@ export interface ShowOptions {
   into?: string;
   /** Never show a hidden terminal column to focus the tab (Live's Open tab here). */
   keepTerminal?: boolean;
-  /** A click on an agent (the agent list's): it opens as a tab in the workspace it belongs to,
-   *  never in the bottom slot, and never shows that slot (D67). */
+  /** A click on an agent (the agent list's): with main a workspace slot, it opens as a tab in the
+   *  workspace it belongs to, never in the bottom slot, and never shows that slot (D67). */
   inWorkspace?: boolean;
 }
 
@@ -674,7 +674,7 @@ function remoteTablessReason(name: string, machine: string): string {
  *  that slot draws while ⌘\ hides it, that workspace moves to the foreground, so the tab shows. */
 function outOfHiddenBottom(teamKey: string, sessionId: string): void {
   const st = useViewerStore.getState();
-  if (!isBottomSlot(st) || st.layoutMode !== "viewer") return;
+  if (!isMainSlot(st) || st.layoutMode !== "viewer") return;
   const at = findTabLocationBySessionId(selectTerminalTabIndex(st), sessionId);
   if (!at || at.teamKey !== teamKey) return;
   if (areaOfWorkspace(teamKey, at.workspaceId) !== BOTTOM_AREA) return;
@@ -934,7 +934,8 @@ export async function showAgent(
   }
   try {
     const inputs = readShowInputs(row, teamKey, opts.storyTeamKey);
-    const slotted = opts.inWorkspace === true && isBottomSlot(useViewerStore.getState());
+    // With the bottom slot the only workspace slot, it is where tabs are, so it may show.
+    const slotted = opts.inWorkspace === true && isMainSlot(useViewerStore.getState());
     if (slotted && inputs.open?.tile === "live") {
       inputs.openInBottom =
         areaOfWorkspace(inputs.open.teamKey, inputs.open.workspaceId) === BOTTOM_AREA;
