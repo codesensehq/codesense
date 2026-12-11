@@ -518,7 +518,9 @@ fn the_older_notes_tile_follows_without_touching_a_note_file() {
             .collect()
     };
     let before = outside_groups(snapshot(home.path()));
-    assert_eq!(before.len(), 3, "the three note files");
+    for name in ["0a1b-2c.md", "index.json", ".records-v1"] {
+        assert!(before.contains_key(&notes.join(name)), "{name}");
+    }
 
     let done = s.rewrite_refs(&notes_tile("0a1b-2c")).unwrap();
     assert_eq!(done.files.len(), 1);
