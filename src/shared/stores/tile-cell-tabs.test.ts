@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { TABS_MAX, type CellTabsMap } from "@/shared/tiling/tile-tabs";
 
-import { keepsTab, restoreCellTabs } from "./tile-cell-tabs";
+import { keepsTab, restoreCellTabs, restoredTerminalKeys } from "./tile-cell-tabs";
 
 const STORY = "story-page:DEMO-63";
 const NOTES = "notes:scratch";
@@ -39,7 +39,7 @@ describe("restoreCellTabs", () => {
     expect(cells.get("ws-a")).toEqual({ keys: ["ws-a", STORY], active: "ws-a" });
   });
 
-  it("adds after the tabs a cell holds, leaving out a terminal's tab and one held elsewhere", () => {
+  it("adds after the tabs a cell holds, an agent's included, leaving out one held elsewhere", () => {
     const held: CellTabsMap = new Map([
       ["ws-a", { keys: ["ws-a", DOC], active: DOC }],
       ["ws-b", { keys: ["ws-b", NOTES], active: "ws-b" }],
@@ -50,8 +50,10 @@ describe("restoreCellTabs", () => {
       { keys: [AGENT, NOTES, STORY, DOC, "ws-c"], active: STORY },
       shown("ws-a", "ws-b", "ws-c"),
     );
-    expect(cells.get("ws-a")).toEqual({ keys: ["ws-a", DOC, STORY], active: STORY });
-    expect(shared).toEqual([NOTES]);
+    expect(cells.get("ws-a")).toEqual({ keys: ["ws-a", DOC, AGENT, STORY], active: STORY });
+    expect(shared).toEqual([NOTES, "ws-c"]);
+    expect(restoredTerminalKeys.has(AGENT)).toBe(true);
+    restoredTerminalKeys.clear();
     expect(cells.get("ws-b")).toBe(held.get("ws-b"));
   });
 

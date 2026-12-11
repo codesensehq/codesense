@@ -9,7 +9,7 @@ import {
   useViewerStore,
   type Workspace,
 } from "@/shared/stores/viewer-store";
-import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { cellsOfTeam, restoredTerminalKeys, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { TILE_TAG, USER_HIDDEN_TAG } from "@/shared/lib/terminal-layout-projection";
 import { LIVE_ELSEWHERE_REASON } from "@/shared/tiling/tile-kinds";
@@ -52,10 +52,11 @@ vi.mock("@/shared/lib/logger", () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
   initLogging: vi.fn().mockResolvedValue(undefined),
 }));
-const client = vi.hoisted(() => ({ saveLayout: vi.fn() }));
+const client = vi.hoisted(() => ({ saveLayout: vi.fn(), hydrating: false }));
 vi.mock("@/shared/stores/layout-store-client", async (actual) => ({
   ...(await actual<typeof import("@/shared/stores/layout-store-client")>()),
   saveLayout: client.saveLayout,
+  layoutsHydrating: () => client.hydrating,
 }));
 const win = vi.hoisted(() => ({ main: true }));
 vi.mock("@/shared/lib/current-window", async (importOriginal) => ({
@@ -157,6 +158,21 @@ describe("the orphan reconcile", () => {
     expect(tray("w1")).toEqual(["t"]);
     expect(tagsOf("t")).toEqual({ [USER_HIDDEN_TAG]: "tab" });
     expect(terminalHost().contains("t")).toBe(true);
+  });
+
+  it("waits for the group files: while a launch reads them nothing is an orphan", async () => {
+    seed({ w1: ["a", tiled("w1")] });
+    client.hydrating = true;
+    try {
+      reconcileTiledTerminals([]);
+      await settle();
+      expect(tagsOf("t")).toEqual({ [TILE_TAG]: "w1" });
+    } finally {
+      client.hydrating = false;
+    }
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(tray("w1")).toEqual(["t"]);
   });
 
   it("waits for the saved trees: before they load nothing is an orphan", async () => {
@@ -612,5 +628,66 @@ describe("openTerminalInTile", () => {
     expect(leafWorkspaceIds(s().foregroundLayout[TEAM]?.root ?? null)).toEqual(["w1", "w2", "a"]);
     expect(strip("w1")).toEqual(["b"]);
     expect(tagsOf("a")).toEqual({ [TILE_TAG]: "w1" });
+  });
+});
+
+describe("a terminal or agent tab put back at launch", () => {
+  afterEach(() => restoredTerminalKeys.clear());
+
+  it("brings its session back into that tile, even after an early reconcile sent it to the tray", async () => {
+    seed({ w1: ["a", tiled("w1")] });
+    // The reconcile ran before the tabs came back: the session went to the tray.
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(tray("w1")).toEqual(["t"]);
+    holdInCell("t");
+    restoredTerminalKeys.add("t");
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(tray("w1")).toEqual([]);
+    expect(tagsOf("t")).toMatchObject({ [TILE_TAG]: "w1" });
+    expect(cellOf(CELL).keys).toEqual([CELL, "t"]);
+    expect(restoredTerminalKeys.has("t")).toBe(false);
+  });
+
+  it("waits for the session list before it settles anything", async () => {
+    seed({ w1: ["a"] });
+    holdInCell("gone");
+    restoredTerminalKeys.add("gone");
+    reconcileTiledTerminals(null);
+    await settle();
+    expect(cellOf(CELL).keys).toEqual([CELL, "gone"]);
+    expect(restoredTerminalKeys.has("gone")).toBe(true);
+  });
+
+  it("closes a shell whose session ended, once the session list is read", async () => {
+    seed({ w1: ["a"] });
+    holdInCell("gone");
+    restoredTerminalKeys.add("gone");
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(cellOf(CELL).keys).toEqual([CELL]);
+    expect(restoredTerminalKeys.size).toBe(0);
+  });
+
+  it("keeps an agent's tab whose session is not running, to say so with Resume or Launch", async () => {
+    seed({ w1: ["a"] });
+    holdInCell(AGENT);
+    restoredTerminalKeys.add(AGENT);
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(cellOf(CELL).keys).toEqual([CELL, AGENT]);
+    expect(restoredTerminalKeys.size).toBe(0);
+  });
+
+  it("brings an agent's running session back into its tile", async () => {
+    seed({ w1: ["a", "t"] });
+    holdInCell(AGENT);
+    restoredTerminalKeys.add(AGENT);
+    reconcileTiledTerminals([agentRow("t")]);
+    await settle();
+    expect(strip("w1")).toEqual(["a"]);
+    expect(tagsOf("t")).toMatchObject({ [TILE_TAG]: "w1" });
+    expect(restoredTerminalKeys.size).toBe(0);
   });
 });

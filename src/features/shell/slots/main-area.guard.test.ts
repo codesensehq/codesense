@@ -23,6 +23,8 @@ const OTHER = [
   "dock-slot-host.tsx",
   "file-nav-slot-host.tsx",
   "native-slot-context.tsx",
+  // What the right and bottom panes show, as an agent's pane_open sets it: it hosts no area.
+  "pane-workspaces.ts",
   "reveal-slot.ts",
   "single-slot-dashboard.ts",
   "slot-dashboard-host.tsx",

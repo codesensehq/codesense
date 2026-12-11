@@ -23,7 +23,10 @@
  * While the agent comes back (`useAgentResume`: "Reconnecting…" as the app starts, "Resuming" as a
  * workspace opens) the body says so over what it has and reports loading, so the host shows the
  * tile's last frame or its skeleton under the label, never a blank tile. An agent the session
- * list still has no row for a while after it was read says it isn't running.
+ * list still has no row for a while after it was read says it isn't running, with Launch.
+ *
+ * A key whose handle no session has had shows a live session of its agent (a worker runs under
+ * `<name>-<date>`), and the tab takes that session's key (`agent-tab-retarget.ts`).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -62,8 +65,10 @@ import { scopeHoldingCell } from "../lib/tile-scope";
 import { isHeadlessSession } from "../lib/agent-row-presentation";
 import { agentKeyOfRevision } from "../lib/agent-rows";
 import { useAgentWaiting, useKeepWaitingAgents } from "../lib/agent-waiting";
+import { retargetAgentTab } from "../lib/agent-tab-retarget";
 import {
   handleOfAgentKey,
+  liveKeyOfAgentKey,
   runningSessionOfAgentKey,
   shownHandleOfAgentKey,
 } from "../lib/session-of-agent-key";
@@ -182,6 +187,12 @@ export function AgentTileBody({
   // The team whose tree the tile was in when it first mounted: a key in one team's tile never
   // shows another team's agent.
   const tileTeam = place.team ? buildTeamKey(place.team.org, place.team.team) : null;
+  // A key no session has had points at its agent's live session: the tab takes that session's
+  // own key, so the session keeps one key wherever it shows.
+  const ownKey = useInboxSessionsStore((s) => liveKeyOfAgentKey(tileKey, s.sessions));
+  useEffect(() => {
+    if (ownKey && tileTeam) retargetAgentTab(tileTeam, tileKey, ownKey);
+  }, [ownKey, tileKey, tileTeam]);
   const listed = headless ? "" : running;
   // The session list is read again as agents start and end; a read that has no row for this agent
   // yet (Resuming, not yet missing) keeps the pane on the session it last showed, so the chat and

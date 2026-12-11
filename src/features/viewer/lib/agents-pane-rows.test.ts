@@ -484,9 +484,9 @@ describe("manager arrangement across teams", () => {
       [teamFoldKey("team-1")]: true,
       [managerFoldKey("acme:ops", "lead")]: true,
     };
-    const handles = buildPaneRows(
-      input({ teams, arrange: "manager", collapsed }),
-    ).flatMap((r) => (r.kind === "agent" ? [`${r.teamKey}/${r.node.row.handle}`] : []));
+    const handles = buildPaneRows(input({ teams, arrange: "manager", collapsed })).flatMap((r) =>
+      r.kind === "agent" ? [`${r.teamKey}/${r.node.row.handle}`] : [],
+    );
     expect(handles).toEqual([
       "team-1/lead",
       "team-1/worker",
@@ -510,7 +510,6 @@ describe("manager arrangement across teams", () => {
     const at = rows.findIndex((r) => r.kind === "manager-head");
     expect(paneRowSemantics(rows)[at]!.headingLevel).toBe(3);
   });
-
 });
 
 describe("buildPaneRows by work", () => {
@@ -576,9 +575,7 @@ describe("buildPaneRows by work", () => {
       {},
     );
     const collapsed = { [managerFoldKey("team-1", "lead")]: true };
-    const folded = buildPaneRows(
-      input({ teams: [team], arrange: "work", collapsed }),
-    );
+    const folded = buildPaneRows(input({ teams: [team], arrange: "work", collapsed }));
     expect(work(folded)).toEqual([["lead", 0, null, true]]);
     const lead = folded[0]!;
     expect(lead.kind === "agent" && lead.managerCanFold).toBe(true);
@@ -622,9 +619,7 @@ describe("buildPaneRows by work", () => {
       {},
     );
     const closedWork = new Set([closedWorkKey("team-1", { handle: "closed-here" }, "Old work")]);
-    const rows = buildPaneRows(
-      input({ teams: [team], arrange: "work", closedWork }),
-    );
+    const rows = buildPaneRows(input({ teams: [team], arrange: "work", closedWork }));
     expect(work(rows).map((r) => r[0])).toEqual(["open"]);
   });
 

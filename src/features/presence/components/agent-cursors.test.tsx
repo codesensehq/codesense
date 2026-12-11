@@ -382,6 +382,15 @@ describe("an agent's cursor", () => {
     expect(document.querySelector('[data-agent-dock="tab-1"]')).toBeNull();
   });
 
+  it("draws one cursor per session: an ended session's presence never joins the agent's next", () => {
+    setup([{ ...MIRA, handle: "Mira" } as unknown as AgentSessionRow]);
+    act(() => {
+      usePresenceStore.getState().apply({ ...step(), by: { agent: "Mira", session: "tab-0" } });
+      usePresenceStore.getState().apply(step());
+    });
+    expect(document.querySelectorAll("[data-agent-cursor]")).toHaveLength(1);
+  });
+
   it("an agent with no session row yet draws nothing", () => {
     const { send } = setup([]);
     send(step());

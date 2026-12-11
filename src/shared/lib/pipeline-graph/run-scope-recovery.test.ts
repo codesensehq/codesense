@@ -161,4 +161,28 @@ describe("runPipelineScopeRecovery", () => {
     expect(setPipelineScope).toHaveBeenCalledTimes(1);
     expect(setPipelineScope).toHaveBeenCalledWith(TEAM_ENG, "a");
   });
+
+  it("checks every team's scope together, and applies the results in the teams' order", async () => {
+    // Both checks must be in flight before either answers: they don't wait on each other.
+    const pending: ((scope: string) => void)[] = [];
+    const findScope = vi.fn(() => new Promise<string>((resolve) => pending.push(resolve)));
+    const setPipelineScope = vi.fn();
+    const run = runPipelineScopeRecovery({
+      repos: [
+        repo(),
+        repo({ repoPath: R2, repoName: "repo-two", teamContentPath: "/org/_team/eng/content" }),
+      ],
+      pipelineScope: { [TEAM_DEFAULT]: "gone-a", [TEAM_ENG]: "gone-b" },
+      setPipelineScope,
+      findScope,
+      notify: vi.fn(),
+    });
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+    // The second team answers first; the results still apply in the teams' order.
+    pending[1]!("b");
+    pending[0]!("a");
+    const result = await run;
+    expect(result.recovered.map((r) => r.teamKey)).toEqual([TEAM_DEFAULT, TEAM_ENG]);
+    expect(setPipelineScope.mock.calls.map((c) => c[0])).toEqual([TEAM_DEFAULT, TEAM_ENG]);
+  });
 });

@@ -2,6 +2,8 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { SmilePlus } from "lucide-react";
 
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+
 import {
   createReactions,
   fillStrip,
@@ -25,9 +27,11 @@ const ME = "human";
  * (agent chat, workspace chat and party chat). It draws over the message's bubble, so it goes
  * inside the bubble's positioned box: each tapback is a small round bubble on the bubble's top
  * outer corner (top-left on your own messages, top-right on everyone else's), and a click lists
- * who reacted. The grouping, the strip and the toggle are the kit's `reactions.js` (the Inbox
- * pane's), and "All emoji" is the kit's picker, with the pane's Recent and tone. `onReact` makes
- * the bridge call and rejects when it was refused.
+ * who reacted. The add button sits in that same corner, and the strip and "All emoji" open in one
+ * popover attached to it: "All emoji" grows the popover in place, and the popover flips above the
+ * button near the bottom of the window. The grouping, the strip and the toggle are the kit's
+ * `reactions.js` (the Inbox pane's), and "All emoji" is the kit's picker, with the pane's Recent
+ * and tone. `onReact` makes the bridge call and rejects when it was refused.
  */
 export function MessageReactions(props: ReactionsProps) {
   // A long thread draws one of these per message, so a message nobody reacted to costs a button:
@@ -105,8 +109,10 @@ function ReactionsLive({
   const kit = reacts.current;
   const rootRef = useRef<HTMLDivElement>(null);
   const [who, setWho] = useState<string | null>(null);
-  const stripRef = useRef<HTMLDivElement>(null);
-  const pickerRef = useRef<HTMLDivElement>(null);
+  // The popover's content mounts in a portal after this row commits: its hosts are state, so the
+  // effects that fill them run once they exist.
+  const [stripHost, setStripHost] = useState<HTMLDivElement | null>(null);
+  const [pickerHost, setPickerHost] = useState<HTMLDivElement | null>(null);
   const addRef = useRef<HTMLButtonElement>(null);
   const key = String(messageKey);
   const list = reactions as RawReaction[] | undefined;
@@ -145,7 +151,7 @@ function ReactionsLive({
 
   const mine = kit.mine(key, list);
   useLayoutEffect(() => {
-    const host = stripRef.current;
+    const host = stripHost;
     if (!open || !host) return;
     const recents = toTuples(prefs.recents()) as ReactionEntry[];
     const bar = reactionBar({ label: whose, key, recents });
@@ -156,7 +162,7 @@ function ReactionsLive({
   });
 
   useEffect(() => {
-    const host = pickerRef.current;
+    const host = pickerHost;
     if (!pickerOpen || !host) return;
     const picker = mountEmojiPicker(host, {
       load: loadEmojiData,
@@ -180,7 +186,7 @@ function ReactionsLive({
     return () => picker.destroy();
     // The picker is mounted once per opening; `mine` is read by its hint when it draws.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pickerOpen]);
+  }, [pickerOpen, pickerHost]);
 
   const failed = kit.failure(key, list);
   return (
@@ -247,26 +253,35 @@ function ReactionsLive({
         </div>
       )}
       {!own && (
-        <>
-          <button
-            ref={addRef}
-            type="button"
-            className="ibx-rx-add"
-            aria-label={`React to ${whose}`}
-            aria-expanded={open}
-            // The click that mounted this was on its stand-in: focus carries over.
-            autoFocus={startOpen}
-            title="React"
-            onClick={() => {
-              setOpen((o) => !o);
-              setPickerOpen(false);
-            }}
+        <Popover
+          open={open}
+          onOpenChange={(next) => {
+            setOpen(next);
+            if (!next) setPickerOpen(false);
+          }}
+        >
+          <PopoverTrigger asChild>
+            <button
+              ref={addRef}
+              type="button"
+              className="ibx-rx-add"
+              aria-label={`React to ${whose}`}
+              // The click that mounted this was on its stand-in: focus carries over.
+              autoFocus={startOpen}
+              title="React"
+            >
+              <SmilePlus size={14} aria-hidden />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent
+            className="ibx-rx-pop w-auto gap-1.5 p-1.5"
+            data-testid="reaction-popover"
+            side="bottom"
+            align={tapbackCorner(own) === "top-left" ? "end" : "start"}
+            onOpenAutoFocus={(e) => e.preventDefault()}
           >
-            <SmilePlus size={14} aria-hidden />
-          </button>
-          {open && (
             <div
-              ref={stripRef}
+              ref={setStripHost}
               className="ibx-rx-strip"
               onClick={(e) => {
                 const button = (e.target as HTMLElement).closest<HTMLElement>("button");
@@ -277,11 +292,10 @@ function ReactionsLive({
                   toggle(button.textContent || button.dataset.e, stripEntry(button));
                 }
               }}
-              onKeyDown={(e) => e.key === "Escape" && (setOpen(false), addRef.current?.focus())}
             />
-          )}
-          <div ref={pickerRef} className="ibx-rx-pick" />
-        </>
+            {pickerOpen && <div ref={setPickerHost} className="ibx-rx-pick" />}
+          </PopoverContent>
+        </Popover>
       )}
       {failed && (
         <span className="ibx-rx-err" role="alert">

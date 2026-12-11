@@ -394,6 +394,16 @@ describe("tile.move to another workspace", () => {
       .update(TEAM, (cells) => new Map([...cells, [G1, { keys: [G1], active: G1 }]]));
   });
 
+  it("an open into a group never copies a ref live in another workspace's tiles", async () => {
+    useTileCellTabs
+      .getState()
+      .update(TEAM, (cells) => new Map([...cells, [G1, { keys: [G1, SPEC], active: SPEC }]]));
+    expect(await failure("tile.openIn", { key: SPEC, group: PLAN })).toBe(
+      `${SPEC} is already open in another workspace's tiles; move it with tile_move`,
+    );
+    expect(keysOf(G1)).toEqual([G1, SPEC]);
+  });
+
   it("puts a tab in a named group of a workspace that shows its own tiles, and says it is not undoable", () => {
     const reply = call("tile.move", { tab: NOTES, to: { workspace: secondName, group: G1 } }) as {
       undoable: boolean;

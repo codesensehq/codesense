@@ -125,6 +125,38 @@ describe("useBrowserPointerMirror", () => {
     );
     unmount();
   });
+
+  it("moving to another Browser tab at the same spot takes it off the old tab and draws it on the new", async () => {
+    const cursor: MirroredCursor = {
+      tile: "browser:t1",
+      x: 60,
+      y: 40,
+      ms: 320,
+      name: "Ada",
+      color: "#3366ff",
+      face: { kind: "mark", text: "A", color: "#3366ff" },
+      bubble: null,
+      pressing: false,
+      faded: false,
+    };
+    const { rerender, unmount } = renderHook(
+      ({ c }: { c: MirroredCursor }) => useBrowserPointerMirror("tab-ada", c),
+      { initialProps: { c: cursor } },
+    );
+    await waitFor(() =>
+      expect(calls.pointer).toHaveBeenCalledWith("browser:t1", "tab-ada", expect.anything()),
+    );
+    rerender({ c: { ...cursor, tile: "browser:t2" } });
+    await waitFor(() =>
+      expect(calls.pointer).toHaveBeenCalledWith(
+        "browser:t2",
+        "tab-ada",
+        expect.objectContaining({ x: 60, y: 40 }),
+      ),
+    );
+    expect(calls.pointer).toHaveBeenCalledWith("browser:t1", "tab-ada", null);
+    unmount();
+  });
 });
 
 describe("useBrowserArrivals", () => {

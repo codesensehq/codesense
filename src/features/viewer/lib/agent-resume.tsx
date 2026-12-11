@@ -5,17 +5,21 @@
  * terminal not in the layout yet, or the read session list has no row for it yet, as for a lead
  * just launched). A terminal the layout holds outside the tile is not resuming: it is shown
  * elsewhere. An agent the list still has no row for `UNKNOWN_AGENT_MS` after it was read is
- * missing: the tile says it isn't running, until a row arrives. The body reports it to the tile host as loading, so the host
+ * missing: the tile says it isn't running, with Launch, until a row arrives. The body reports it to the tile host as loading, so the host
  * shows the tile's last frame, or its skeleton where it has none, under the label. Nothing is
  * stored: the state is read from what the app already holds.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { Button } from "@/components/ui/button";
+import { openLaunchSheet } from "@/features/agents/lib/launch-sheet";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import { buildTeamKey } from "@/shared/lib/team-key";
+import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import type { TileBodyContext } from "@/shared/tiling/tile-host";
 
 import { useSessionTab, useTerminalLayoutHydrated } from "./cli-workspace/store/terminal-selectors";
-import { handleOfAgentKey } from "./session-of-agent-key";
+import { sessionOfAgentKey } from "./session-of-agent-key";
 
 export type AgentResume = "reconnecting" | "resuming" | "missing" | null;
 
@@ -55,8 +59,10 @@ export function useAgentResume(
   { headless, running }: { headless: boolean; running: string },
 ): AgentResume {
   const listed = useInboxSessionsStore((s) => s.sessions !== null);
-  const handle = handleOfAgentKey(tileKey);
-  const known = useInboxSessionsStore((s) => !!s.sessions?.some((row) => row.handle === handle));
+  // Known by its handle, or by a live session of its agent the key points to.
+  const known = useInboxSessionsStore(
+    (s) => sessionOfAgentKey(tileKey, s.sessions).state !== "unknown",
+  );
   const [expired, setExpired] = useState(false);
   const unknown = listed && !known;
   useEffect(() => {
@@ -102,15 +108,32 @@ export function useResumeLoading(context: TileBodyContext, resume: AgentResume) 
   );
 }
 
-/** An agent tile's line once its agent is missing: its name, from its key. */
+/** An agent tile's line once its agent is missing: its name, from its key, and Launch, which
+ *  opens the launch sheet on its saved agent. */
 export function AgentMissingLine({ tileKey }: { tileKey: string }) {
   const name = tileKey.slice(tileKey.lastIndexOf("/") + 1);
+  const ref = tileRefOfKey(tileKey);
   return (
     <div
       data-agent-resume="missing"
-      className="flex h-full items-center justify-center p-4 text-sm text-muted-foreground"
+      className="flex h-full flex-col items-center justify-center gap-2 p-4 text-sm text-muted-foreground"
     >
       {`${name} isn't running.`}
+      {ref?.kind === "agent" && (
+        <Button
+          size="sm"
+          variant="outline"
+          data-testid="agent-missing-launch"
+          onClick={() =>
+            openLaunchSheet({
+              teamKey: buildTeamKey(ref.org, ref.team),
+              agentKey: `${ref.org}/${ref.team}/${ref.name}`,
+            })
+          }
+        >
+          Launch
+        </Button>
+      )}
     </div>
   );
 }

@@ -58,7 +58,8 @@ export async function faceImage(face: AgentFace, color: string): Promise<string 
   } else {
     ctx.fillStyle = resolvedColor(face.color ?? color);
     ctx.fillRect(0, 0, size, size);
-    ctx.fillStyle = "#fff";
+    // The initials in the light text the theme sets on dark and coloured surfaces.
+    ctx.fillStyle = resolvedColor("var(--cs-dark-foreground)");
     ctx.font = `600 ${Math.round(size * 0.42)}px system-ui, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -135,6 +136,8 @@ export function useBrowserPointerMirror(session: string, cursor: MirroredCursor 
   const tile = cursor?.tile ?? null;
   const key = cursor
     ? JSON.stringify([
+        cursor.tile,
+        cursor.color,
         cursor.x,
         cursor.y,
         cursor.ms,

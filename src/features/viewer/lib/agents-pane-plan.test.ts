@@ -130,13 +130,9 @@ describe("planAgentsPane", () => {
     expect(planAgentsPane(teams, { ...NO_FILTER, status: "needs" }, rules).freezesFolds).toBe(
       false,
     );
-    expect(planAgentsPane(teams, { ...NO_FILTER, query: "lead" }, rules).freezesFolds).toBe(
-      true,
-    );
+    expect(planAgentsPane(teams, { ...NO_FILTER, query: "lead" }, rules).freezesFolds).toBe(true);
     const chip = { teamKey: "team-1", workspaceId: "ws-a" };
-    expect(planAgentsPane(teams, { ...NO_FILTER, workspace: chip }, rules).freezesFolds).toBe(
-      true,
-    );
+    expect(planAgentsPane(teams, { ...NO_FILTER, workspace: chip }, rules).freezesFolds).toBe(true);
   });
 
   it("flattens each team to its rows, so the view draws workspace › agent", () => {
@@ -208,11 +204,7 @@ describe("planAgentsPane launchers", () => {
       lead: "ws-a",
       worker: "ws-a",
     });
-    const plan = planAgentsPane(
-      [team],
-      { query: "worker", status: "all", workspace: null },
-      rules,
-    );
+    const plan = planAgentsPane([team], { query: "worker", status: "all", workspace: null }, rules);
     expect(plan.teams[0]!.rows.map((n) => n.row.handle)).toEqual(["worker"]);
     expect(plan.teams[0]!.launchers).toEqual({ worker: "lead" });
   });

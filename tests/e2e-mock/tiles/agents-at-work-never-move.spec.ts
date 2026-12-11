@@ -121,7 +121,7 @@ test.beforeEach(async ({ page }) => {
   await open(page);
 });
 
-test("a driving agent's pointer shows its face and name at its target, and stays, resting, when it stops", async ({
+test("a driving agent's pointer shows its face and name at its target, and stays, resting, when it stops @p1", async ({
   page,
 }) => {
   await expect(async () => {
@@ -135,7 +135,7 @@ test("a driving agent's pointer shows its face and name at its target, and stays
   await expect(cursor(page, A, MIRA)).toBeVisible();
 });
 
-test("while the person types, two agents acting move nothing: no focus, tab, scroll or workspace", async ({
+test("while the person types, two agents acting move nothing: no focus, tab, scroll or workspace @p0", async ({
   page,
 }) => {
   await expect(async () => {

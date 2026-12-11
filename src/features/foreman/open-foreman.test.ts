@@ -17,6 +17,8 @@ const foreman = vi.hoisted(() => ({
 vi.mock("@/features/viewer/lib/named-workspaces-app", () => ({
   landOnForeman: async () => (flags.tiles ? foreman.land() : false),
   showForemanWorkspace: foreman.show,
+  // Settles false with tiles off, as the real one does.
+  whenSavedWorkspacesReady: async () => flags.tiles,
 }));
 
 const defaults = vi.hoisted(() => ({ apply: vi.fn(async (_first: boolean) => false) }));
