@@ -42,6 +42,9 @@ use super::{cdp_answered, forget, person_input, set_tab, update_state, EngineSta
 /// are named after it with " (GPU)" and so on.
 pub const HELPER_NAME: &str = "CodeSense Helper";
 const FRAMEWORK: &str = "Chromium Embedded Framework.framework";
+/// A new page's size until its tab places it: a laptop window's page, so a page an agent drives
+/// before its tab shows lays out as a person would see it.
+const INITIAL_SIZE: (i32, i32) = (1280, 800);
 /// How often the engine's work runs on the main thread.
 const PUMP_EVERY: Duration = Duration::from_millis(10);
 
@@ -574,7 +577,7 @@ pub fn open(app: &AppHandle, window: &WebviewWindow, key: &str, url: &str) -> Re
     let window_info = WindowInfo { runtime_style: RuntimeStyle::ALLOY, ..Default::default() }
         .set_as_child(
             (Retained::as_ptr(&content) as *mut NSView).cast(),
-            &Rect { x: 0, y: 0, width: 1, height: 1 },
+            &Rect { x: 0, y: 0, width: INITIAL_SIZE.0, height: INITIAL_SIZE.1 },
         );
     let mut client = TabClient::new(key.to_string());
     let start = if url.is_empty() { "about:blank" } else { url };
