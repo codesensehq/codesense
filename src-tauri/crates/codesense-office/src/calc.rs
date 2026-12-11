@@ -175,6 +175,16 @@ impl Book {
         Computed::Value(value)
     }
 
+    /// The formula at `at` on sheet `sheet`, without its `=`: a shared group's member gets its
+    /// own, shifted from the group's master.
+    pub fn formula(&self, sheet: u32, at: CellRef) -> Option<String> {
+        let formula = self
+            .model
+            .get_cell_formula(sheet, at.row as i32, at.col as i32)
+            .ok()??;
+        Some(formula.trim_start_matches('=').to_string())
+    }
+
     /// Every formula cell's computed value, by sheet.
     pub fn formula_values(&self) -> Vec<BTreeMap<CellRef, Computed>> {
         self.formulas
@@ -240,13 +250,7 @@ pub fn read(pkg: &Package, range: &Range) -> Result<Read, XlsxError> {
                 .filter(|c| c.formula.is_some() || c.shared.is_some())
             {
                 if cell.formula.is_none() {
-                    let (row, col) = (cell.at.row as i32, cell.at.col as i32);
-                    cell.formula = book
-                        .model
-                        .get_cell_formula(index, row, col)
-                        .ok()
-                        .flatten()
-                        .map(|f| f.trim_start_matches('=').to_string());
+                    cell.formula = book.formula(index, cell.at);
                 }
                 match book.computed(index, cell.at) {
                     Computed::Value(value) => cell.value = value,
@@ -448,6 +452,33 @@ mod tests {
             sales.contains(r#"<c r="C1"><f>NOSUCHFN(A1)</f><v>0</v></c>"#),
             "{sales}"
         );
+    }
+
+    #[test]
+    fn replacing_a_shared_formulas_first_cell_keeps_the_cells_that_share_it() {
+        let (_dir, path) = book();
+        crate::xlsx::write_cells(
+            &open(&path),
+            Some("Sales"),
+            &[CellEdit {
+                at: at("B1"),
+                value: Value::Number(7.0),
+                formula: None,
+            }],
+        )
+        .unwrap();
+        let pkg = open(&path);
+        let sales =
+            String::from_utf8(pkg.part("xl/worksheets/sheet1.xml").unwrap().unwrap()).unwrap();
+        // The member now holds its own formula and its value, and names no group.
+        assert!(
+            sales.contains(r#"<c r="B2"><f>A2*2</f><v>40</v></c>"#),
+            "{sales}"
+        );
+        assert!(!sales.contains("t=\"shared\""), "{sales}");
+        let read = super::read(&pkg, &Range::parse("B1:B2").unwrap()).unwrap();
+        assert_eq!(value(&read, "B1"), Some(Value::Number(7.0)));
+        assert_eq!(value(&read, "B2"), Some(Value::Number(40.0)));
     }
 
     #[test]

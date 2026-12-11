@@ -3,6 +3,8 @@
 //! may be quoted, a quote inside one is doubled, and a quoted field may hold the delimiter and
 //! line breaks. Writing quotes only the fields that need it, and keeps the file's line ending.
 
+use std::collections::BTreeMap;
+
 /// The delimiter a file's name implies: a tab for `.tsv`, else a comma.
 pub fn delimiter_for(path: &str) -> char {
     if path.to_ascii_lowercase().ends_with(".tsv") {
@@ -86,6 +88,22 @@ pub fn write(rows: &[Vec<String>], delimiter: char, eol: &str) -> String {
     out
 }
 
+/// The cells `rows` holds once `set` has put a value at each of `at` (0-based row, col): a row
+/// grows to the furthest column set in it, so a few far cells can make a very large table.
+pub fn grown_cells(rows: &[Vec<String>], at: impl IntoIterator<Item = (usize, usize)>) -> usize {
+    let len = |row: usize| rows.get(row).map_or(0, Vec::len);
+    let mut widths = BTreeMap::new();
+    for (row, col) in at {
+        let width = widths.entry(row).or_insert_with(|| len(row));
+        *width = (*width).max(col + 1);
+    }
+    let now: usize = rows.iter().map(Vec::len).sum();
+    now + widths
+        .iter()
+        .map(|(row, width)| width - len(*row))
+        .sum::<usize>()
+}
+
 /// `rows` with `value` at 0-based `row`, `col`, growing the table as needed (new cells empty).
 pub fn set(rows: &mut Vec<Vec<String>>, row: usize, col: usize, value: String) {
     if rows.len() <= row {
@@ -135,5 +153,15 @@ mod tests {
         assert_eq!(write(&rows, ',', "\n"), "a,b\n\n,,,x\n");
         assert_eq!(delimiter_for("/t/Data.TSV"), '\t');
         assert_eq!(delimiter_for("/t/data.csv"), ',');
+    }
+
+    #[test]
+    fn a_far_cell_grows_its_row_to_reach_it() {
+        let rows = parse("a,b\nc\n", ',');
+        assert_eq!(grown_cells(&rows, []), 3);
+        // Row 2 grows from 1 cell to 5, and a new row 4 holds 3; row 3 is new and empty.
+        assert_eq!(grown_cells(&rows, [(1, 4), (3, 2), (0, 0)]), 2 + 5 + 3);
+        // 100 cells in the last column of 100 rows: 1.6 million cells.
+        assert_eq!(grown_cells(&[], (0..100).map(|r| (r, 16_383))), 1_638_400);
     }
 }
