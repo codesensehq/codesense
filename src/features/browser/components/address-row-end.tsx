@@ -13,6 +13,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { logger } from "@/shared/lib/logger";
+import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 
 import { bookmarkKey, pressStar } from "../lib/bookmark-store";
 import { bookmarkStoreOf, useBrowserLibrary, useBrowserLibrarySync } from "../lib/browser-library";
@@ -64,7 +65,7 @@ export function AddressRowEnd({ tile }: { tile: string }) {
           <DropdownMenuItem onSelect={() => openHistoryBeside(tile)}>
             <History size={13} />
             History
-            <DropdownMenuShortcut>⌘Y</DropdownMenuShortcut>
+            <DropdownMenuShortcut>{formatKeystrokeDisplay("CmdOrCtrl+Y")}</DropdownMenuShortcut>
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => openBookmarksBeside(tile)}>
             <Star size={13} />

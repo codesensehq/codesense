@@ -139,6 +139,8 @@ describe("every area is the same code", () => {
       "src/features/shell/slots/file-nav-slot-host.tsx":
         "the file nav's collapse per team, no area",
       "src/features/shell/slots/reveal-slot.ts": "reveals the legacy right pane and nav, no area",
+      "src/features/shell/slots/pane-workspaces.ts":
+        "an agent's pane_open and pane_close: shows or hides the pane (layout mode) and reads a bound workspace's id, no area state",
     };
     const viewerStore = /from\s+"[^"]*\/viewer-store"/;
     expect(viewerStore.test(`import { useViewerStore } from "@/shared/stores/viewer-store";`)).toBe(
