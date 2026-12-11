@@ -119,7 +119,7 @@ describe("TileTabBar under a group header", () => {
   const DOC: TileTab = { key: "doc:acme:core/plan.md", kind: "file", name: "plan.md" };
   const SHELL: TileTab = { key: "term:acme:core/shell-1", kind: "shell", name: "zsh" };
 
-  it("draws no –, box or ×: × closes the active tab, and the tile's ⋯ stays", () => {
+  it("draws no –, box or ×: the active tab's own × closes it, and the tile's ⋯ stays", () => {
     const onClose = vi.fn();
     render(
       <TileTabBar
@@ -132,7 +132,11 @@ describe("TileTabBar under a group header", () => {
     );
     expect(screen.queryByRole("button", { name: /tile group$/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Minimize/ })).toBeNull();
-    fireEvent.click(button(/^Close plan\.md/));
+    // One close per tab: the strip draws no second ×.
+    expect(screen.queryByRole("button", { name: /^Close plan\.md/ })).toBeNull();
+    fireEvent.click(
+      document.querySelector<HTMLElement>(`[data-tile-tab="${DOC.key}"] [data-tile-tab-close]`)!,
+    );
     expect(onClose).toHaveBeenCalledWith(DOC.key);
     expect(button(/^More for/)).toBeTruthy();
   });

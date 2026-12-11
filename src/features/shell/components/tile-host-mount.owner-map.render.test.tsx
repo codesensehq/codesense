@@ -225,8 +225,8 @@ describe("a host given a workspace's own tree", () => {
     });
     expect(focusOfTeam(useTileFocus.getState().byTeam, KEY).focused).toBe(DOC);
 
-    // Each tab's own ✕, not its group header's Close tile group (SV-TW-331).
-    const closes = screen.getAllByRole("button", { name: /^Close (?!tile group)/ });
+    // A tile with one tab closes with its group header's ×: the tab draws no second close.
+    const closes = screen.getAllByRole("button", { name: "Close tile group" });
     act(() => void fireEvent.click(closes[1]!));
     await settle();
     await vi.waitFor(() =>
