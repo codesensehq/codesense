@@ -2,7 +2,10 @@
 import type { ReactElement } from "react";
 
 import { render } from "@/test-utils";
-import { useAgentRosterListener } from "@/features/viewer/hooks/use-agent-roster-listener";
+import {
+  AgentRosterMirror,
+  useAgentRosterListener,
+} from "@/features/viewer/hooks/use-agent-roster-listener";
 
 /**
  * SW-AM-9: render a panel that reads the app-root roster store WITH the app-root
@@ -14,7 +17,7 @@ import { useAgentRosterListener } from "@/features/viewer/hooks/use-agent-roster
  */
 function RosterHost() {
   useAgentRosterListener();
-  return null;
+  return <AgentRosterMirror />;
 }
 
 export function renderWithRosterListener(ui: ReactElement) {

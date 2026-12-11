@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import {
   useViewerStore,
   selectHiddenTerminalTabIndex,
@@ -78,7 +78,23 @@ export function useAgentListFactsMirror(): void {
       ),
     [pins],
   );
-  const nodes = useMemo(() => paneTeams.flatMap((t) => flattenNodes(t.nodes)), [paneTeams]);
+  // Each row's nodes, its reference and its launch count, looked up once per row, not by scan.
+  const nodesOf = useMemo(() => {
+    const by = new Map<string, ReturnType<typeof flattenNodes>>();
+    for (const n of paneTeams.flatMap((t) => flattenNodes(t.nodes))) {
+      const key = n.row.id ?? n.row.sessionId ?? n.row.handle;
+      const list = by.get(key);
+      if (list) list.push(n);
+      else by.set(key, [n]);
+    }
+    return by;
+  }, [paneTeams]);
+  const refOf = useMemo(() => new Map(refs.map((r) => [r.sessionRef, r])), [refs]);
+  const launchedBy = useMemo(() => {
+    const by = new Map<string, number>();
+    for (const r of refs) if (r.parentId) by.set(r.parentId, (by.get(r.parentId) ?? 0) + 1);
+    return by;
+  }, [refs]);
   const pinnedRefs = pinnedEntries(teamPins, paneTeams).flatMap((entry) =>
     entry.nodes.map((n) => n.projectedId),
   );
@@ -138,7 +154,8 @@ export function useAgentListFactsMirror(): void {
   // Pick only source facts: mirrored fields returning on sessions must not start a write loop.
   const facts = Object.fromEntries(
     rows.map((row) => {
-      const ref = refs.find((r) => r.sessionRef === (row.id ?? row.sessionId ?? row.handle));
+      const key = row.id ?? row.sessionId ?? row.handle;
+      const ref = refOf.get(key);
       const team = ref?.teamKey ?? "";
       const name = agentRowLabel(row);
       const choice = choices[team]?.[row.handle];
@@ -148,18 +165,13 @@ export function useAgentListFactsMirror(): void {
       const face = resolveAgentFace(row, { name, choice, faces });
       const piece = resolveAgentRole(row, {
         choice,
-        launched: refs.filter((r) => r.parentId === ref?.id).length,
+        launched: (ref && launchedBy.get(ref.id)) || 0,
       });
       const pieceRef = `builtin-chess:${piece.piece === "manager" ? "queen" : piece.piece === "worker" ? "pawn" : "bishop"}`;
       return [
-        row.id ?? row.sessionId ?? row.handle,
+        key,
         {
-          searchText: nodes
-            .filter(
-              (n) =>
-                (n.row.id ?? n.row.sessionId ?? n.row.handle) ===
-                (row.id ?? row.sessionId ?? row.handle),
-            )
+          searchText: (nodesOf.get(key) ?? EMPTY)
             .map((n) => searchTextOf(n, searchIdentity))
             .join(" "),
           pinned: !!pinOfRow(teamPins, team, row),
@@ -182,11 +194,15 @@ export function useAgentListFactsMirror(): void {
       ];
     }),
   );
-  const signature = JSON.stringify({ sessions: facts, pane: { ...workspace, pinnedRefs } });
+  // Written only when they change: the last write's text is kept, so nothing is re-read or parsed.
+  const next = { sessions: facts, pane: { ...workspace, pinnedRefs } };
+  const signature = JSON.stringify(next);
+  const written = useRef("");
   useEffect(() => {
-    if (stateLoaded && signature !== JSON.stringify(useAgentListFacts.getState()))
-      useAgentListFacts.setState(JSON.parse(signature));
-  }, [signature, stateLoaded]);
+    if (!stateLoaded || signature === written.current) return;
+    written.current = signature;
+    useAgentListFacts.setState(next);
+  });
 }
 
 /** Bundled image URLs belong to the app origin; panes read the kit's matching asset route. */

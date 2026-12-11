@@ -2,6 +2,7 @@
 vi.mock("@/features/dashboard/lib/prefs-live", () => ({ usePrefsLive: vi.fn() }));
 vi.mock("@/features/viewer/hooks/use-agent-roster-listener", () => ({
   useAgentRosterListener: () => {},
+  AgentRosterMirror: () => null,
 }));
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { tauriCommandsMock } from "@/test/tauri-commands-mock";

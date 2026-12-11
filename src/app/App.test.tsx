@@ -1,12 +1,28 @@
 // SPDX-License-Identifier: MIT
 vi.mock("@/features/viewer/hooks/use-agent-roster-listener", () => ({
   useAgentRosterListener: () => {},
+  AgentRosterMirror: () => null,
 }));
 import { describe, it, expect, vi } from "vitest";
 import { tauriCommandsMock } from "@/test/tauri-commands-mock";
 import { currentContextNavigationRevision } from "@/shared/lib/context-navigation";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { act, render, screen, fireEvent } from "@testing-library/react";
 import App from "./App";
+import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
+import { useMachinesStore } from "@/features/machines/stores/machines-store";
+
+// Counts App's own renders: App reads the current user on every render.
+const appRenders = vi.hoisted(() => ({ count: 0 }));
+vi.mock("@/shared/lib/get-current-user", async (original) => {
+  const actual = await original<typeof import("@/shared/lib/get-current-user")>();
+  return {
+    ...actual,
+    useCurrentUser: () => {
+      appRenders.count++;
+      return actual.useCurrentUser();
+    },
+  };
+});
 
 // Mock Tauri APIs
 vi.mock("@tauri-apps/api/event", () => ({
@@ -131,4 +147,15 @@ it("App capture revokes pending navigation from a portaled gesture and ignores p
   } finally {
     editor.remove();
   }
+});
+
+it("App does not re-render when the agent roster or machines change", () => {
+  render(<App />);
+  const before = appRenders.count;
+  for (let n = 0; n < 10; n++)
+    act(() => {
+      useAgentListProjectionStore.setState({ sessions: [], partial: n % 2 === 0 });
+      useMachinesStore.setState({ failedTeams: [] });
+    });
+  expect(appRenders.count).toBe(before);
 });

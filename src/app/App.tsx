@@ -52,7 +52,6 @@ import { useBackgroundAgentLimit } from "@/features/viewer/hooks/use-background-
 import { useBackgroundSetupCap } from "@/features/viewer/hooks/use-background-setup-cap";
 import { useWorkspaceViewerSync } from "@/app/hooks/use-workspace-viewer-sync";
 import { useTeamLandingPage } from "@/features/viewer/hooks/use-team-landing-page";
-import { useStaleArrowFilterCleanup } from "@/features/viewer/hooks/use-stale-arrow-filter";
 import { useShellScrollContainment } from "@/app/hooks/use-shell-scroll-containment";
 import { useResolvedRepositoryPathsSync } from "@/app/hooks/use-resolved-repository-paths-sync";
 import { useSyncWaveRescan } from "@/app/hooks/use-sync-wave-rescan";
@@ -66,9 +65,11 @@ import { useConfigurationLive } from "@/features/dashboard/lib/configuration-liv
 import { usePrefsLive } from "@/features/dashboard/lib/prefs-live";
 import { useAgentDefinitions } from "@/features/agents/lib/agent-definitions";
 import { useContextProgressListener } from "@/features/shell/hooks/use-context-progress-listener";
-import { useAgentRosterListener } from "@/features/viewer/hooks/use-agent-roster-listener";
+import {
+  AgentRosterMirror,
+  useAgentRosterListener,
+} from "@/features/viewer/hooks/use-agent-roster-listener";
 import { useAgentTabTitles } from "@/features/viewer/lib/agent-tab-titles";
-import { useAttendedAgentRelease } from "@/features/viewer/hooks/use-attended-agent-release";
 import { useOpenWorkspaceReveal } from "@/shared/hooks/use-open-workspace-reveal";
 import { useNamedWorkspaceRequests } from "@/shared/hooks/use-named-workspace-requests";
 import { WorkspaceWhereDialog } from "@/features/machines/components/workspace-where-dialog";
@@ -309,22 +310,17 @@ function App() {
   useWorkspaceViewerSync();
   // A team with nothing open shows its landing page (CodeSense Docs → README.html).
   useTeamLandingPage();
-  // The agents pane's saved arrow filter goes once nothing can bring its workspace back, even
-  // while the pane is not on screen.
-  useStaleArrowFilterCleanup();
-
   // SW-XS-10: the one consumer of `agent-prepare-progress` — a launch's Step 2
   // drives its workspace's setup line, an explicit operation the pill's chip.
   useContextProgressListener();
 
   // SW-AM-9: the ONE subscriber to the agent-roster lifecycle events — warms the
   // app-root roster store and keeps it live, so the agents list reads
-  // one source of truth (no drift, warm on cold open).
+  // one source of truth (no drift, warm on cold open). What follows the roster as it
+  // changes is `AgentRosterMirror`, beside this view, so a roster change never re-renders it.
   useAgentRosterListener();
   // An agent's tabs follow its name when it is renamed.
   useAgentTabTitles();
-  // A watched agent never holds a background-limit slot.
-  useAttendedAgentRelease();
 
   // An agent's `open_workspace` shows the new session; a focused open brings it forward.
   useOpenWorkspaceReveal();
@@ -957,4 +953,14 @@ function App() {
   );
 }
 
-export default App;
+/** The app: its view, and beside it the roster's followers, which re-render on their own. */
+function AppRoot() {
+  return (
+    <>
+      <AgentRosterMirror />
+      <App />
+    </>
+  );
+}
+
+export default AppRoot;
