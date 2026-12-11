@@ -18,9 +18,9 @@ use crate::context_query::model::Layer;
 
 #[cfg(test)]
 mod caller_scope_tests;
+mod guide_story;
 #[cfg(test)]
 mod upstream_tests;
-mod guide_story;
 
 /// Where a page or file sits in the footprint.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -254,13 +254,18 @@ pub(crate) fn resolve_upstream_file(
     }
     let missing = || format!("not-found: {}", path_str(&file));
     if Path::exists(&file) {
-        return Err(format!("refused: {} is on this Mac; open it there", path_str(&file)));
+        return Err(format!(
+            "refused: {} is on this Mac; open it there",
+            path_str(&file)
+        ));
     }
     let (Some(org), Some(team)) = (root.org.clone(), root.team.clone()) else {
         return Err("refused: the content root has no team".into());
     };
     let repo = git2::Repository::discover(&root.dir).map_err(|_| missing())?;
-    let workdir = git2::Repository::workdir(&repo).ok_or_else(missing)?.to_path_buf();
+    let workdir = git2::Repository::workdir(&repo)
+        .ok_or_else(missing)?
+        .to_path_buf();
     drop(repo);
     // The file's path in the repo: the content root's place in the checkout, then the file's
     // place in the root (both lexical below the root, which `locate_open_target` checked).
@@ -275,15 +280,19 @@ pub(crate) fn resolve_upstream_file(
         .fetch(home, None, UPSTREAM_FETCH_BOUND)
         .err();
     let unreachable = || match fetch_failed {
-        Some(reason) => format!("{} (the team's remote could not be read: {reason})", missing()),
+        Some(reason) => format!(
+            "{} (the team's remote could not be read: {reason})",
+            missing()
+        ),
         None => missing(),
     };
     // Opened after the fetch, so its objects are seen.
     let repo = git2::Repository::open(&workdir).map_err(|_| missing())?;
     let (refname, oid) =
         crate::attribution::history::default_branch_ref(&repo).ok_or_else(unreachable)?;
-    let tree = git2::Commit::tree(&git2::Repository::find_commit(&repo, oid).map_err(|_| unreachable())?)
-        .map_err(|_| unreachable())?;
+    let tree =
+        git2::Commit::tree(&git2::Repository::find_commit(&repo, oid).map_err(|_| unreachable())?)
+            .map_err(|_| unreachable())?;
     let entry = git2::Tree::get_path(&tree, &rel).map_err(|_| unreachable())?;
     let blob = git2::Repository::find_blob(&repo, git2::TreeEntry::id(&entry))
         .map_err(|_| format!("not-found: {} is not a file", path_str(&file)))?;
@@ -327,7 +336,8 @@ pub async fn bridge_open_target_upstream<R: tauri::Runtime>(
     team: Option<String>,
     frame_id: Option<String>,
 ) -> Result<UpstreamFile, String> {
-    let scope = crate::context_repo::caller_scope::for_page(&app, Some(&page), frame_id.as_deref())?;
+    let scope =
+        crate::context_repo::caller_scope::for_page(&app, Some(&page), frame_id.as_deref())?;
     let (home, _) = super::route_to_context::resolve_ambient(&app).await?;
     super::await_blocking("bridge_open_target_upstream", move || {
         let roots = crate::context_query::known_roots(&app);

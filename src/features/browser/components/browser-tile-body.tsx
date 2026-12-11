@@ -15,6 +15,7 @@
  *   Undo at its last address.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { hasMod } from "@/shared/lib/shortcuts/keystroke";
 import { ArrowLeft, ArrowRight, Globe, Lock, RotateCw, X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -36,12 +37,17 @@ import { isBrowserTabHeld } from "../lib/browser-held";
 import { listenToBrowserPages, useBrowserPages } from "../lib/browser-pages";
 import { lastAddressOf, recentSites, rememberAddress } from "../lib/browser-recent";
 import { useBrowserLibrary, useBrowserLibrarySync } from "../lib/browser-library";
-import { HISTORY_VIRTUAL_PATH, openHistoryBeside } from "../lib/browser-open";
+import {
+  BOOKMARKS_VIRTUAL_PATH,
+  HISTORY_VIRTUAL_PATH,
+  openHistoryBeside,
+} from "../lib/browser-open";
 import { listenToBrowserShortcuts, onBrowserShortcut } from "../lib/browser-shortcuts";
 import { suggest, type Suggestion } from "../lib/browser-suggest";
 import { registerVirtualTab } from "@/shared/lib/virtual-viewer-registry";
 import { AddressRowEnd } from "./address-row-end";
 import { AddressSuggestions } from "./address-suggestions";
+import { BrowserBookmarksPage } from "./browser-bookmarks-page";
 import { BrowserHistoryPage } from "./browser-history-page";
 import { BrowserDrivingSlot } from "./browser-driving-slot";
 
@@ -49,8 +55,10 @@ import { BrowserDrivingSlot } from "./browser-driving-slot";
 const APP_LAYERS =
   '[data-radix-popper-content-wrapper], [role="dialog"], [role="menu"], [role="listbox"]';
 
-// History is a page any tile can hold; registered here, where every Browser tab's body loads.
+// History and Bookmarks are pages any tile can hold; registered here, where every Browser tab's
+// body loads.
 registerVirtualTab(HISTORY_VIRTUAL_PATH, "History", () => <BrowserHistoryPage />);
+registerVirtualTab(BOOKMARKS_VIRTUAL_PATH, "Bookmarks", () => <BrowserBookmarksPage />);
 
 /** Whether one of the app's layers overlaps `rect`, other than inside `stage` itself. */
 function appLayerOver(rect: DOMRect, stage: HTMLElement): boolean {
@@ -200,7 +208,7 @@ export function BrowserTileBody({
       data-browser-tile={tileKey}
       className="flex h-full min-h-0 flex-col"
       onKeyDown={(e) => {
-        if (e.metaKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "y") {
+        if (hasMod(e) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "y") {
           e.preventDefault();
           openHistoryBeside(tileKey);
         }

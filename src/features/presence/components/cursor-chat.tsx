@@ -26,7 +26,10 @@ import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { seenSends, usePendingSends, type PendingSend } from "@/shared/lib/pending-sends";
 import { markInboxMessageRead, presencePause, presenceResume } from "@/tauri/commands";
 
+import { MessageBody } from "@/features/inbox/components/primitives";
+
 import { markAtCursor } from "../lib/at-cursor";
+import type { ChatAt } from "../lib/cursor-chat-open";
 import type { ChatOpener } from "../lib/cursor-chat-open";
 import { followAgent } from "../lib/presence-follow";
 import { usePresenceStore } from "../lib/presence-store";
@@ -38,6 +41,12 @@ type AgentFace = PresenceItem["persona"]["face"];
 const SHOWN = 4;
 /** Its least gap to the window's edges. */
 const GAP = 8;
+
+/** Places `el` with its top-left at `left`, `top`, kept whole inside the window. */
+function placeInWindow(el: HTMLElement, left: number, top: number): void {
+  el.style.left = `${Math.max(GAP, Math.min(left, window.innerWidth - GAP - el.offsetWidth))}px`;
+  el.style.top = `${Math.max(GAP, Math.min(top, window.innerHeight - GAP - el.offsetHeight))}px`;
+}
 type Point = { x: number; y: number };
 /** The chat's face. */
 const FACE_PX = 26;
@@ -46,6 +55,20 @@ const clockOf = (ms: number) =>
   Number.isFinite(ms)
     ? new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
     : "";
+
+/** An HTML message: a card, never shown as its source. */
+const isCard = (m: ConversationMessage) => m.contentType === "html";
+
+/** A line's words as a short line shows them: a card's own preview, or that it is a card. */
+export function wordsOf(
+  m: { contentType?: ConversationMessage["contentType"]; summary: string | null; text: string },
+  name: string,
+): string {
+  const summary = m.summary?.trim();
+  if (m.contentType === "html")
+    return summary || `${name} sent you a card. Open the chat to answer it.`;
+  return summary || m.text;
+}
 
 /** One line of the chat: a stored message, or the person's send not stored yet. */
 export type Line =
@@ -60,6 +83,10 @@ export function CursorChat({
   quiet = false,
   opener = "cursor",
   avoid = null,
+  at = null,
+  minimized = false,
+  onMove,
+  onMinimize,
   onOpen,
   onClose,
 }: {
@@ -77,6 +104,14 @@ export function CursorChat({
   opener?: ChatOpener;
   /** The box the agent is working on, on screen: the chat keeps clear of it. */
   avoid?: DOMRect | null;
+  /** Where the person dragged it, when they did. */
+  at?: ChatAt | null;
+  /** Minimised to its header strip. */
+  minimized?: boolean;
+  /** The person dragged it here. */
+  onMove?: (at: ChatAt) => void;
+  /** The person minimised it, or restored it. */
+  onMinimize?: (minimized: boolean) => void;
   onOpen: () => void;
   onClose: () => void;
 }) {
@@ -107,7 +142,13 @@ export function CursorChat({
     [conversation],
   );
   const pending = usePendingSends(scope, seen);
-  const shown = conversation.slice(open ? -SHOWN : -1);
+  // Minimised, it shows no lines (and reads none): its strip names the latest one.
+  const shown = useMemo(
+    () => (minimized ? [] : conversation.slice(open ? -SHOWN : -1)),
+    [conversation, minimized, open],
+  );
+  const latestLine = conversation.at(-1);
+  const unread = conversation.some((m) => m.unread && m.from !== HUMAN);
   const earlier = conversation.length - shown.length;
   const lines: Line[] = [
     ...shown.map((m): Line => ({ kind: "message", m })),
@@ -169,6 +210,12 @@ export function CursorChat({
       open={open}
       quiet={quiet}
       avoid={avoid}
+      pinned={at}
+      minimized={minimized}
+      stripLine={latestLine ? wordsOf(latestLine, name) : null}
+      unread={unread}
+      onMove={onMove}
+      onMinimize={onMinimize}
       paused={paused}
       onPause={() => setPaused(true)}
       onResume={() => setPaused(false)}
@@ -197,6 +244,12 @@ export function CursorChatView({
   open,
   quiet = false,
   avoid = null,
+  pinned = null,
+  minimized = false,
+  stripLine = null,
+  unread = false,
+  onMove,
+  onMinimize,
   paused = false,
   onPause,
   onResume,
@@ -221,6 +274,14 @@ export function CursorChatView({
   open: boolean;
   quiet?: boolean;
   avoid?: DOMRect | null;
+  /** Where the person dragged it: it sits there, kept in the window. */
+  pinned?: ChatAt | null;
+  /** Shrunk to its header strip: face, name, the latest line and an unread dot. */
+  minimized?: boolean;
+  stripLine?: string | null;
+  unread?: boolean;
+  onMove?: (at: ChatAt) => void;
+  onMinimize?: (minimized: boolean) => void;
   /** The person paused this agent: the header offers Resume. */
   paused?: boolean;
   onPause?: () => void;
@@ -249,6 +310,11 @@ export function CursorChatView({
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
+    // Dragged: where the person put it, whole in the window.
+    if (pinned) {
+      placeInWindow(el, pinned.left, pinned.top);
+      return;
+    }
     const w = el.offsetWidth;
     const h = el.offsetHeight;
     const right = window.innerWidth - GAP;
@@ -273,6 +339,41 @@ export function CursorChatView({
     el.style.top = `${y}px`;
     el.dataset.flipped = top < below ? "true" : "false";
   });
+  // Dragged by its header (or its strip): it follows the pointer, kept in the window, and stays
+  // where it is let go. A press on a header button is that button's; a strip pressed without a
+  // move restores the chat. A drag cut short by unmounting removes its listeners too.
+  const endDrag = useRef<(() => void) | null>(null);
+  useEffect(() => () => endDrag.current?.(), []);
+  const drag = (e: React.PointerEvent<HTMLElement>) => {
+    const el = box.current;
+    if (!el || !onMove || e.button !== 0 || (e.target as Element).closest("button")) return;
+    e.preventDefault();
+    const from = { x: e.clientX, y: e.clientY };
+    const start = { left: parseFloat(el.style.left) || 0, top: parseFloat(el.style.top) || 0 };
+    let moved = false;
+    const move = (ev: PointerEvent) => {
+      const dx = ev.clientX - from.x;
+      const dy = ev.clientY - from.y;
+      if (!moved && Math.hypot(dx, dy) < 3) return;
+      moved = true;
+      el.dataset.dragging = "";
+      placeInWindow(el, start.left + dx, start.top + dy);
+    };
+    const stop = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      delete el.dataset.dragging;
+      endDrag.current = null;
+    };
+    const up = () => {
+      stop();
+      if (moved) onMove({ left: parseFloat(el.style.left), top: parseFloat(el.style.top) });
+      else if (minimized) onMinimize?.(false);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    endDrag.current = stop;
+  };
   // Opened by the person's click: the input takes focus. Collapsed, nothing does.
   useEffect(() => {
     if (open && autoFocus) input.current?.focus();
@@ -284,6 +385,7 @@ export function CursorChatView({
       aria-label={`Chat with ${name}`}
       data-cursor-chat={session}
       data-open={open ? "" : undefined}
+      data-minimized={minimized ? "" : undefined}
       data-quiet={quiet ? "" : undefined}
       ref={box}
       style={{ ...color, left: tip.x + 14, top: tip.y + 36 }}
@@ -295,14 +397,36 @@ export function CursorChatView({
         onClose();
       }}
     >
-      <div className="cs-cursor-chat-head">
+      <div
+        className="cs-cursor-chat-head"
+        data-drag-handle={open && onMove ? "" : undefined}
+        onPointerDown={open ? drag : undefined}
+      >
         <AgentFaceView face={face} size={FACE_PX} />
         <span className="who">
           <b>{name}</b>
-          {task && <span>{task}</span>}
+          {minimized
+            ? stripLine && <span data-strip-line="">{stripLine}</span>
+            : task && <span>{task}</span>}
         </span>
+        {minimized && unread && (
+          <span className="cs-cursor-chat-unread" role="img" aria-label="Unread" />
+        )}
         <span className="sp" />
-        {open && (
+        {open && minimized && (
+          <button
+            type="button"
+            className="ib"
+            aria-label="Close (Esc)"
+            onClick={(e) => {
+              e.stopPropagation();
+              onClose();
+            }}
+          >
+            ⌃
+          </button>
+        )}
+        {open && !minimized && (
           <>
             {onFollow && (
               <button type="button" className="ib" onClick={onFollow}>
@@ -329,6 +453,20 @@ export function CursorChatView({
             >
               Inbox
             </button>
+            {onMinimize && (
+              // Shrinks it to its strip, docked where it is, its tether still running.
+              <button
+                type="button"
+                className="ib"
+                aria-label="Minimise"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onMinimize(true);
+                }}
+              >
+                –
+              </button>
+            )}
             <button
               type="button"
               className="ib"
@@ -358,10 +496,17 @@ export function CursorChatView({
           line.kind === "message" ? (
             <div
               key={`m:${line.m.team.org}:${line.m.id}`}
-              className={`m ${line.m.from === HUMAN ? "me" : "ag"}`}
+              className={`m ${line.m.from === HUMAN ? "me" : "ag"}${isCard(line.m) && open ? " card" : ""}`}
               data-mid={line.m.id}
             >
-              {line.m.summary?.trim() || line.m.text}
+              {isCard(line.m) && open ? (
+                // An HTML card (C6, D86): drawn as the Inbox draws it, live and sandboxed, through
+                // the same bridge and action gate; it is the Inbox's own message, so an answer
+                // here is an answer there.
+                <MessageBody m={line.m} liveDashboards />
+              ) : (
+                wordsOf(line.m, name)
+              )}
               <span className="t">{clockOf(line.m.createdAtMs)}</span>
             </div>
           ) : (

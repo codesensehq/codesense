@@ -465,3 +465,50 @@
   cursor: pointer;
   pointer-events: auto;
 }
+
+/* An HTML card in the open chat (C6): the Inbox's own live frame, the bubble's full width. */
+.cs-cursor-chat-msgs .m.card {
+  width: 100%;
+  max-width: 100%;
+  padding: 6px;
+  white-space: normal;
+}
+
+/* The open chat's header is its handle: drag it anywhere in the window. */
+.cs-cursor-chat-head[data-drag-handle] {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.cs-cursor-chat[data-dragging] .cs-cursor-chat-head {
+  cursor: grabbing;
+}
+.cs-cursor-chat[data-dragging] {
+  animation: none;
+}
+
+/* Minimised: the header strip alone (face, name, latest line, unread dot), docked where it is,
+   its tether still running. A press on it restores the chat. */
+.cs-cursor-chat[data-minimized] {
+  width: 260px;
+}
+.cs-cursor-chat[data-minimized] .cs-cursor-chat-head {
+  border-bottom: 0;
+  cursor: pointer;
+}
+.cs-cursor-chat[data-minimized] .cs-cursor-chat-chip,
+.cs-cursor-chat[data-minimized] .cs-cursor-chat-msgs,
+.cs-cursor-chat[data-minimized] .cs-cursor-chat-sent,
+.cs-cursor-chat[data-minimized] .cs-cursor-chat-compose {
+  display: none;
+}
+.cs-cursor-chat[data-minimized] [data-strip-line] {
+  max-width: 150px;
+}
+.cs-cursor-chat-unread {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--cs-agent-c, var(--ring));
+}

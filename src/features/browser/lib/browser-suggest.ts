@@ -22,11 +22,17 @@ export interface SuggestVisit extends SuggestPage {
 export type Ranges = ReadonlyArray<readonly [number, number]>;
 
 export type Suggestion =
-  | { kind: "bookmark" | "history"; url: string; title: string; titleRanges: Ranges; urlRanges: Ranges }
+  | {
+      kind: "bookmark" | "history";
+      url: string;
+      title: string;
+      titleRanges: Ranges;
+      urlRanges: Ranges;
+    }
   | { kind: "search"; text: string };
 
-export const MAX_BOOKMARKS = 3;
-export const MAX_HISTORY = 5;
+const MAX_BOOKMARKS = 3;
+const MAX_HISTORY = 5;
 const DAY_MS = 86_400_000;
 
 /** The typed words, lower-cased. */

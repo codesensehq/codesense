@@ -198,4 +198,27 @@ describe("CursorChat", () => {
     // Its own place (top 76) would cover the box (60–160): it sits 8 px under it.
     expect(chat().style.top).toBe("168px");
   });
+
+  it("an HTML card shows as the Inbox shows it when open, and as its preview when collapsed", () => {
+    thread.conversation = [
+      message(1, "team/mira", "Morning."),
+      {
+        ...message(2, "team/mira", "<button>Approve</button><p>Approve the venue?</p>"),
+        contentType: "html",
+        summary: null,
+      },
+    ];
+    render(<Harness />);
+    // Collapsed: words, never the card's source.
+    expect(chat().textContent).toContain("Mira sent you a card. Open the chat to answer it.");
+    expect(chat().textContent).not.toContain("<button>");
+    fireEvent.click(chat());
+    // Open: the Inbox's own live message body, for the same message.
+    const card = chat().querySelector<HTMLElement>(
+      '[data-mid="2"] [data-testid="inbox-message-body"]',
+    );
+    expect(card).not.toBeNull();
+    expect(card!.dataset.contentType).toBe("html");
+    expect(card!.dataset.live).toBe("true");
+  });
 });

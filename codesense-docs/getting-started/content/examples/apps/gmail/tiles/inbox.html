@@ -664,6 +664,8 @@
        *  to answers once they finish; one that runs its own sign-in opens the browser itself, so
        *  the tile reads again every few seconds until a read answers or five minutes pass. */
       async function signInAgain() {
+        // An older app has no sign-in from the tile, and shows no Sign in again button either.
+        if (typeof cs.app?.signIn !== "function") return;
         $("signIn").disabled = true;
         let answer;
         try {

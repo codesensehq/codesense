@@ -209,18 +209,15 @@ describe("Workbench: main's slot", () => {
     // The foreground's grids are main's, once each; the bottom draws none.
     expect([...all("[data-cli-team]")].map((grid) => grid.dataset.cliTeam)).toEqual([A]);
     expect(main.contains(q(`[data-cli-team='${A}']`))).toBe(true);
-    // With tiles on and the nav drawn there is no top bar: the row's controls (no workspace pills:
-    // the left nav lists the workspaces) are main's own strip, at its foot, so main starts at
-    // the window's top edge.
-    expect(all("[data-testid='workspace-bar-chrome']")).toHaveLength(1);
-    expect(topRowCell.contains(q("[data-testid='workspace-bar-chrome']"))).toBe(false);
-    expect(main.lastElementChild).toBe(q("[data-testid='workspace-bar-chrome']"));
-    // With the nav collapsed there is still no top bar: the strip stays at main's foot, and the
-    // window's corner sits over main's top-left tile instead.
+    // With tiles on there is no top bar and no workspace strip (New workspace is in the Workspaces
+    // list), so main starts at the window's top edge and ends at its tiles.
+    expect(all("[data-testid='workspace-bar-chrome']")).toHaveLength(0);
+    expect(topRowCell.childElementCount).toBe(0);
+    // With the nav collapsed there is still no top bar: the window's corner sits over main's
+    // top-left tile instead.
     expect(q("[data-testid='window-corner']")).toBeNull();
     act(() => useViewerStore.setState({ navCollapsed: { [A]: true } }));
-    expect(topRowCell.contains(q("[data-testid='workspace-bar-chrome']"))).toBe(false);
-    expect(main.lastElementChild).toBe(q("[data-testid='workspace-bar-chrome']"));
+    expect(all("[data-testid='workspace-bar-chrome']")).toHaveLength(0);
     expect(main.contains(q("[data-testid='window-corner']"))).toBe(true);
     act(() => useViewerStore.setState({ navCollapsed: {} }));
     expect(q("[data-testid='window-corner']")).toBeNull();
@@ -360,7 +357,7 @@ describe("Workbench: main's slot", () => {
     expect(layer.style.getPropertyValue("--cs-under-bottom")).toBe("");
   });
 
-  it("hidden, the bottom keeps its edge as the way back, and main keeps its strip", async () => {
+  it("hidden, the bottom keeps its edge as the way back", async () => {
     seed();
     slotsOn();
     await mount();
@@ -368,7 +365,6 @@ describe("Workbench: main's slot", () => {
     expect(q("[data-testid='terminal-section']")!.style.flex).toBe("0 0 0px");
     const kept = q("[data-testid='terminal-drag-handle']")!;
     expect(kept).toHaveAttribute("aria-expanded", "false");
-    expect(mainFrame()!.contains(q("[data-testid='workspace-bar-chrome']"))).toBe(true);
     fireEvent.click(kept);
     expect(useViewerStore.getState().layoutMode).not.toBe("viewer");
     expect(q("[data-testid='terminal-drag-handle']")).toHaveAttribute("role", "separator");

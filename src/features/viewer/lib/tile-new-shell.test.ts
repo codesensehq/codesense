@@ -73,6 +73,7 @@ import {
   placeOpenedTerminalInTile,
   splitFocusedTileWithShell,
 } from "./tile-new-shell";
+import { moveStripSession } from "./tile-strip-session";
 
 installTerminalLayoutHarness();
 
@@ -431,6 +432,20 @@ describe("an agent's open_terminal_tab", () => {
     expect(undo.record).toHaveBeenCalledTimes(1);
   });
 
+  it("a background launch is added behind: its tile keeps its front tab, and focus stays", async () => {
+    seedOpened();
+    const front = tabsOf(cells(), BOARD).active;
+    const before = focused();
+    await expect(placeOpenedTerminalInTile(TEAM, "t2", { focus: false })).resolves.toMatchObject({
+      placed: true,
+      tile: BOARD,
+    });
+    expect(tabsOf(cells(), BOARD).keys).toContain("t2");
+    expect(tabsOf(cells(), BOARD).active).toBe(front);
+    expect(focused()).toBe(before);
+    expect(selectWorkspaceTabs(s(), TEAM, "w1").map((t) => t.id)).toEqual(["t1"]);
+  });
+
   it("with focus on a workspace goes to the tile focused last", async () => {
     seedOpened();
     useTileFocus.getState().focusTile(TEAM, "w1");
@@ -451,5 +466,48 @@ describe("an agent's open_terminal_tab", () => {
     expect(selectWorkspaceTabs(s(), TEAM, "w1").map((t) => t.id)).toEqual(["t1", "t2"]);
     expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
     expect(undo.record).not.toHaveBeenCalled();
+  });
+});
+
+describe("tile_move's sessionId: a strip session into the tiles", () => {
+  const AGENT = { kind: "agent", id: "dev" } as const;
+  function seedStrip(focus: string = BOARD) {
+    seed(focus);
+    seedTerminalTabs(TEAM, "w1", ["t2"], { active: "t2" });
+  }
+
+  it("moves the same session from its strip into the tile a new tab opens in, focus kept", () => {
+    seedStrip();
+    const before = focused();
+    expect(moveStripSession("t2", { group: null, side: null }, AGENT)).toMatchObject({
+      moved: true,
+      session: "t2",
+      tab: "t2",
+      tileId: BOARD,
+    });
+    expect(tabsOf(cells(), BOARD).keys).toContain("t2");
+    // The strip no longer shows it, and nothing opened anew.
+    expect(selectWorkspaceTabs(s(), TEAM, "w1").map((t) => t.id)).toEqual(["t1"]);
+    expect(opened()).not.toContain("t2");
+    expect(undo.record).toHaveBeenCalledTimes(1);
+    expect(focused()).toBe(before);
+  });
+
+  it("splits it out beside a named group", () => {
+    seedStrip();
+    const result = moveStripSession("t2", { group: BOARD, side: "right" }, AGENT);
+    expect(result.tileId).toBe("t2");
+    expect(leaves()).toEqual(["w1", BOARD, "t2"]);
+  });
+
+  it("refuses a session that is not running in a strip, or is a tile tab already", () => {
+    seedStrip();
+    expect(() => moveStripSession("nope", { group: null, side: null }, AGENT)).toThrow(
+      /no running session nope/,
+    );
+    moveStripSession("t2", { group: null, side: null }, AGENT);
+    expect(() => moveStripSession("t2", { group: null, side: null }, AGENT)).toThrow(
+      /tile tab already/,
+    );
   });
 });

@@ -41,17 +41,20 @@ import { agentKeyOfHandle } from "@/features/viewer/lib/session-of-agent-key";
 import { getActiveTeamKey, NO_TEAM_SENTINEL } from "@/shared/lib/team-key";
 import { useTeamFaces } from "@/shared/hooks/use-avatar-packs";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import type { MessageContentType } from "@/tauri/commands";
 import { usePresenceControl } from "../lib/presence-control";
 import { followAgent, useFollowAgent, usePresenceFollow } from "../lib/presence-follow";
 import { presenceItemOf, type PresenceItem, type PresenceRow } from "../lib/presence-item";
 import type { AgentPresence } from "../lib/presence-model";
 import { reportArrival } from "../lib/cursor-arrivals";
 import { pillOf, placeOf } from "../lib/presence-places";
-import { CursorChat } from "./cursor-chat";
+import { CursorChat, wordsOf } from "./cursor-chat";
 import { ChatTether } from "./chat-tether";
 import {
   CURSOR_CHAT_SWITCHES,
   closeCursorChat,
+  minimizeCursorChat,
+  moveCursorChat,
   openCursorChat,
   underFace,
   useOpenCursorChat,
@@ -223,8 +226,11 @@ function useLatestToPerson(item: PresenceItem) {
 }
 
 /** A message's words for a bubble: its own preview, else its text, short and on one plain line. */
-function bubbleText(message: { summary: string | null; text: string }): string {
-  const words = (message.summary?.trim() || message.text).replace(/\s+/g, " ").trim();
+function bubbleText(
+  message: { summary: string | null; text: string; contentType?: MessageContentType | null },
+  name: string,
+): string {
+  const words = wordsOf(message, name).replace(/\s+/g, " ").trim();
   return words.length > BUBBLE_CHARS ? `${words.slice(0, BUBBLE_CHARS - 1)}…` : words;
 }
 
@@ -440,6 +446,10 @@ function AgentMark({
         color={color}
         open
         opener={opened.from}
+        at={opened.at ?? null}
+        minimized={opened.minimized ?? false}
+        onMove={(at) => moveCursorChat(item.session, at)}
+        onMinimize={(on) => minimizeCursorChat(item.session, on)}
         avoid={
           dest?.kind === "target" && presence.rect ? targetBox(dest.frame, presence.rect) : null
         }
@@ -503,7 +513,7 @@ function AgentMark({
     dest.kind === "home" && CURSOR_CHAT_SWITCHES.lastLineAtHome && !moving && !!latest;
   const bubble =
     (dest.kind === "target" && talking && !moving && latest) || homeLine
-      ? bubbleText(latest!)
+      ? bubbleText(latest!, item.persona.name)
       : null;
   // Resting where it stopped with nothing done for a while: it fades, until its next step.
   const idle = dest.kind === "rest" && !presence.paused && now - presence.at > IDLE_MS;
