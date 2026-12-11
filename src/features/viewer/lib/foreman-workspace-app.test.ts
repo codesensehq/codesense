@@ -8,6 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const flags = vi.hoisted(() => ({ tiles: true }));
 vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => flags.tiles }));
+/** The launch's read of the tile layouts from their files: settled unless a test holds it. */
+const tileRestore = vi.hoisted(() => ({ done: Promise.resolve() }));
+vi.mock("@/shared/stores/viewer-store", async (actual) => ({
+  ...(await actual<typeof import("@/shared/stores/viewer-store")>()),
+  whenTileLayoutsRestored: () => tileRestore.done,
+}));
 
 const backend = vi.hoisted(() => ({
   records: new Map<string, unknown>(),
@@ -253,11 +259,18 @@ describe.each([
       } as never),
     );
     useViewerStore.setState({ persistedStateRestored: false });
+    let tilesRead!: () => void;
+    tileRestore.done = new Promise((resolve) => (tilesRead = resolve));
     const landing = landOnForeman();
     await new Promise((r) => setTimeout(r));
     expect(openWorkspace).not.toHaveBeenCalled();
     useViewerStore.setState({ persistedStateRestored: true });
+    // Its save would be dropped while the tile layouts are read from their files: it waits.
+    await new Promise((r) => setTimeout(r));
+    expect(openWorkspace).not.toHaveBeenCalled();
+    tilesRead();
     expect(await landing).toBe(true);
+    tileRestore.done = Promise.resolve();
     expect(openWorkspace).toHaveBeenCalledWith(
       expect.objectContaining({
         teamKey: TEAM,

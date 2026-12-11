@@ -363,6 +363,10 @@ let lane: Promise<void> = Promise.resolve();
 let seed: Seed | null = null;
 /** The roots `app-state.json` held at launch, by `slotKey`; set once the flag reads on. */
 let launchRoots: Map<string, unknown> | null = null;
+/** A launch is reading the group files (`hydrateLayouts`) and hasn't shown them yet. Meanwhile
+ *  the store holds the trees `app-state.json` kept, so a save asked for then would write them
+ *  over the files. A window that never hydrates (a satellite) saves as ever. */
+let hydrating = false;
 /** Stops the context index listener, once it is made. */
 let indexWatch: Promise<() => void> | null = null;
 let indexTimer: ReturnType<typeof setTimeout> | null = null;
@@ -795,10 +799,14 @@ export function saveLayout(
   const held = files.get(targetKey(target));
   held?.unsent.push(...unsent);
   if (held && unsent.length > 0) closedChanged();
+  // Asked for while the files are being read, `next` is drawn from the launch's stale trees.
+  const early = hydrating;
   const placed = inLane(async (): Promise<Placed> => {
     try {
       // Nothing is saved, so nothing contradicts the screen.
       if (!(await tilesEnabled())) return "placed";
+      // The file's own tree is about to show: writing this one over it would undo it.
+      if (early) return "dropped";
       return await save(await fileFor(target), next, gesture, [...closes]);
     } finally {
       if (held) {
@@ -1015,6 +1023,7 @@ export function hydrateLayouts(
   set: Seed,
   launch: Record<string, unknown> = {},
 ): Promise<void> {
+  hydrating = true;
   return inLane(async () => {
     if (!(await tilesEnabled())) return;
     launchRoots = rootsOf(launch);
@@ -1056,8 +1065,11 @@ export function hydrateLayouts(
       );
       return { ...next, tabGridLayout: grids, gridsAsTabs: asTabs };
     });
+    hydrating = false;
     // Queued behind this step, so each save reads the head this step read.
     for (const [target, tile] of tiles) saveLayout(target, tile, { system: "launch.oneTile" });
+  }).finally(() => {
+    hydrating = false;
   });
 }
 
@@ -1082,6 +1094,7 @@ export function resetLayoutClientForTests(): void {
   lane = Promise.resolve();
   seed = null;
   launchRoots = null;
+  hydrating = false;
   launchTabGrids = {};
   resetNotFoundForTests();
 }
