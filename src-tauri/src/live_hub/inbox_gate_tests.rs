@@ -416,6 +416,43 @@ async fn an_incomplete_pass_wakes_a_quiet_hub_and_backs_off() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn mail_a_store_cannot_read_is_retried_with_backoff_not_in_a_loop() {
+    let app = app();
+    let hub = app.state::<LiveHub>();
+    let host = CountingHost::new();
+    let mut gate = InboxGate::default();
+    set_rows(&app, vec![row("worker", "Worker", SessionState::Idle)]);
+    // A store that is there but cannot be read, with new mail waiting on it.
+    std::fs::write(host.path(), b"not a database").unwrap();
+    hub.model
+        .lock()
+        .unwrap()
+        .inbox_pending
+        .insert(inbox::team_key(&team()), (team(), BTreeSet::from([7])));
+
+    inbox_pass(app.handle(), &host, INBOX, &mut gate)
+        .await
+        .unwrap();
+    assert_eq!(host.take_passes(), 1);
+    assert_eq!(gate.retry_delay, INBOX_RETRY, "an unread store is a retry");
+    assert!(
+        hub.model
+            .lock()
+            .unwrap()
+            .inbox_pending
+            .contains_key(&inbox::team_key(&team())),
+        "the mail is still owed"
+    );
+    // Nothing wakes the hub before the retry is due: the ids put back do not.
+    let started = tokio::time::Instant::now();
+    hub.next_batch().await;
+    assert!(
+        started.elapsed() >= INBOX_RETRY,
+        "read again only after the backoff"
+    );
+}
+
 #[tokio::test]
 async fn no_active_team_is_not_a_failure() {
     use crate::commands::agent_inbox::InboxHost as _;
@@ -532,7 +569,10 @@ async fn needs_you_count_tracks_post_read_archive() {
     let (read, archived) = (ask("merge?"), ask("ship?"));
     ask("retry?");
     ask("rename?");
-    ledger::inbox_insert(&store, "worker", "human", "fyi", None, None, None, None, None).unwrap();
+    ledger::inbox_insert(
+        &store, "worker", "human", "fyi", None, None, None, None, None,
+    )
+    .unwrap();
     set_rows(&app, vec![row("worker", "Worker", SessionState::Idle)]);
     let hub = app.state::<LiveHub>();
     assert_eq!(
@@ -542,7 +582,11 @@ async fn needs_you_count_tracks_post_read_archive() {
     refresh_inbox_with_host(app.handle(), &host, false)
         .await
         .unwrap();
-    assert_eq!(hub.needs_you_mail_count(&team()), Ok(4), "updates don't count");
+    assert_eq!(
+        hub.needs_you_mail_count(&team()),
+        Ok(4),
+        "updates don't count"
+    );
 
     // Each write is reported as the app's inbox event reports it: the ids it touched.
     let reported = |id: i64| {
@@ -560,14 +604,22 @@ async fn needs_you_count_tracks_post_read_archive() {
     refresh_inbox_with_host(app.handle(), &host, false)
         .await
         .unwrap();
-    assert_eq!(hub.needs_you_mail_count(&team()), Ok(3), "a read question is answered");
+    assert_eq!(
+        hub.needs_you_mail_count(&team()),
+        Ok(3),
+        "a read question is answered"
+    );
 
     ledger::inbox_mark_archived_many(&store, &[archived]).unwrap();
     reported(archived);
     refresh_inbox_with_host(app.handle(), &host, false)
         .await
         .unwrap();
-    assert_eq!(hub.needs_you_mail_count(&team()), Ok(2), "an archived question is filed");
+    assert_eq!(
+        hub.needs_you_mail_count(&team()),
+        Ok(2),
+        "an archived question is filed"
+    );
 
     // A question posted once the projection is held counts on the next refresh.
     let posted = ask("deploy?");
@@ -575,7 +627,11 @@ async fn needs_you_count_tracks_post_read_archive() {
     refresh_inbox_with_host(app.handle(), &host, false)
         .await
         .unwrap();
-    assert_eq!(hub.needs_you_mail_count(&team()), Ok(3), "a new question waits");
+    assert_eq!(
+        hub.needs_you_mail_count(&team()),
+        Ok(3),
+        "a new question waits"
+    );
 }
 
 /// With no session row to name a team, the needs-you set still reads as loading until an Inbox

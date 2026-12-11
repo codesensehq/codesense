@@ -2484,8 +2484,8 @@ async fn inbox_pass<R: tauri::Runtime>(
     result.map(|_| ())
 }
 
-/// Returns whether the pass read everything it needed: `false` when a team lookup failed
-/// and was skipped, so the caller runs it again.
+/// Returns whether the pass read everything it needed: `false` when a team lookup or a store
+/// read failed and was skipped, so the caller runs it again.
 async fn refresh_inbox_with_host<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     host: &dyn crate::commands::agent_inbox::InboxHost,
@@ -2597,6 +2597,7 @@ async fn refresh_inbox_with_host<R: tauri::Runtime>(
             Err(error) => {
                 log::warn!("inbox projection read {}: {error}", inbox::team_key(&team));
                 pending.insert(inbox::team_key(&team), (team, asked.into_iter().collect()));
+                complete = false;
             }
         }
     }
@@ -2718,12 +2719,14 @@ async fn refresh_inbox_with_host<R: tauri::Runtime>(
     Ok(complete)
 }
 
+/// Puts back ids a pass could not read. It does not wake the hub: the pass reports itself
+/// incomplete, so the inbox gate's backoff retries them, and a store that keeps failing is not
+/// read in a loop.
 fn restore_pending(
     hub: &LiveHub,
     pending: BTreeMap<String, (crate::commands::dashboard_launch::LaunchTeam, BTreeSet<i64>)>,
 ) {
     queue_pending(&mut hub.model.lock().unwrap().inbox_pending, pending);
-    hub.invalidate(INBOX);
 }
 
 fn queue_pending(
