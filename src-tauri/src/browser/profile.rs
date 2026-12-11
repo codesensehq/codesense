@@ -7,6 +7,11 @@
 //! Clear browsing data clears what it can at once through the running engine (cookies, the HTTP
 //! cache, the storage of the origins it knows). What only the profile's files hold is cleared at
 //! the next start, before the engine opens them: a marker in the root records what is owed.
+// Only the engine opens the profile; without it, Clear browsing data only owes the clear.
+#![cfg_attr(
+    not(all(target_os = "macos", feature = "browser-engine")),
+    allow(dead_code)
+)]
 use std::path::{Path, PathBuf};
 
 /// The root's name in the user's folder; `.noindex` keeps Spotlight out of it.
@@ -99,7 +104,13 @@ const COOKIE_FILES: &[&str] = &[
     "Shared Dictionary",
     "shared_proto_db",
 ];
-const CACHE_FILES: &[&str] = &["Cache", "Code Cache", "GPUCache", "DawnCache", "GrShaderCache"];
+const CACHE_FILES: &[&str] = &[
+    "Cache",
+    "Code Cache",
+    "GPUCache",
+    "DawnCache",
+    "GrShaderCache",
+];
 
 /// Deletes the profile files of `kinds`. Only names from the lists above, only inside `profile`.
 pub(crate) fn clear_files(profile: &Path, kinds: ClearKinds) {
@@ -118,7 +129,9 @@ pub(crate) fn clear_files(profile: &Path, kinds: ClearKinds) {
     ] {
         for name in &names {
             let path = base.join(name);
-            let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
             let gone = if meta.is_dir() {
                 std::fs::remove_dir_all(&path)
             } else {
@@ -173,11 +186,30 @@ mod tests {
         let root = dir.path();
         let profile = profile(root);
         touch(&profile.join("Default").join("Network").join("Cookies"));
-        touch(&profile.join("Default").join("Local Storage").join("leveldb"));
+        touch(
+            &profile
+                .join("Default")
+                .join("Local Storage")
+                .join("leveldb"),
+        );
         touch(&profile.join("Default").join("Cache").join("data_0"));
         touch(&profile.join("Default").join("Bookmarks-not-ours"));
-        owe(root, ClearKinds { cookies: true, cache: false }).unwrap();
-        owe(root, ClearKinds { cookies: false, cache: true }).unwrap();
+        owe(
+            root,
+            ClearKinds {
+                cookies: true,
+                cache: false,
+            },
+        )
+        .unwrap();
+        owe(
+            root,
+            ClearKinds {
+                cookies: false,
+                cache: true,
+            },
+        )
+        .unwrap();
         prepare(root).unwrap();
         assert!(!profile.join("Default/Network/Cookies").exists());
         assert!(!profile.join("Default/Local Storage").exists());
@@ -194,7 +226,13 @@ mod tests {
         let profile = profile(dir.path());
         touch(&profile.join("Cookies"));
         touch(&profile.join("Cache").join("x"));
-        clear_files(&profile, ClearKinds { cookies: false, cache: true });
+        clear_files(
+            &profile,
+            ClearKinds {
+                cookies: false,
+                cache: true,
+            },
+        );
         assert!(profile.join("Cookies").exists());
         assert!(!profile.join("Cache").exists());
     }
