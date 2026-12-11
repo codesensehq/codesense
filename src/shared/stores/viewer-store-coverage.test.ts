@@ -882,6 +882,8 @@ describe("viewer-store coverage", () => {
       expect(stale).toBeDefined();
       expect(stale!.status).toBe("error");
       expect(stale!.statusError).toBe("Worktree no longer exists on disk");
+      // Marked as a missing folder, so the next save keeps it (its tile and tabs survive).
+      expect(stale!.worktreeMissing).toBe(true);
     });
 
     it("loadPersistedState restores persisted workspaces verbatim (8.4)", async () => {
