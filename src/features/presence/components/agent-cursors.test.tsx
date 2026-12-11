@@ -111,16 +111,45 @@ describe("agents at work in the tiles", () => {
     expect(frame.querySelector(".cs-agent-layer")?.getAttribute("aria-hidden")).toBe("true");
   });
 
-  it("moves with each step and goes once the agent stops driving", () => {
+  it("moves with each step, and stays parked where it was, quieter, once the agent stops", () => {
     const { frame, send } = setup();
     send(step());
     send(step({ rect: { x: 300, y: 200, w: 40, h: 20 } }));
     expect(cursorIn(frame)!.style.transform).toBe("translate(312px, 210px)");
+    expect(cursorIn(frame)!.hasAttribute("data-agent-parked")).toBe(false);
     act(() => vi.advanceTimersByTime(2_100));
-    expect(cursorIn(frame)).toBeNull();
-    // Driving again brings it back.
+    // Online, it never goes: parked at its last target, dimmed.
+    expect(cursorIn(frame)!.style.transform).toBe("translate(312px, 210px)");
+    expect(cursorIn(frame)!.hasAttribute("data-agent-parked")).toBe(true);
+    // Driving again wakes it.
     send(step());
+    expect(cursorIn(frame)!.hasAttribute("data-agent-parked")).toBe(false);
+  });
+
+  it("stays while the agent waits for the person or idles, however long", () => {
+    const { frame, send } = setup([
+      { ...MIRA, effectiveStatus: "awaiting-answer" } as unknown as AgentSessionRow,
+    ]);
+    send(step());
+    act(() => vi.advanceTimersByTime(10 * 60_000));
+    expect(cursorIn(frame)!.hasAttribute("data-agent-parked")).toBe(true);
+  });
+
+  it("goes when the agent's session ends, and comes back with it", () => {
+    const { frame, send } = setup();
+    send(step());
+    act(() => vi.advanceTimersByTime(5_000));
     expect(cursorIn(frame)).not.toBeNull();
+    act(() =>
+      useAgentListProjectionStore.setState({
+        sessions: [{ ...MIRA, alive: false } as unknown as AgentSessionRow],
+      }),
+    );
+    expect(cursorIn(frame)).toBeNull();
+    act(() => useAgentListProjectionStore.setState({ sessions: [MIRA] }));
+    expect(cursorIn(frame)).not.toBeNull();
+    act(() => useAgentListProjectionStore.setState({ sessions: [] }));
+    expect(cursorIn(frame)).toBeNull();
   });
 
   it("glides to each new target, 250 to 400 ms by distance, and never jumps", () => {
@@ -227,7 +256,7 @@ describe("agents at work in the tiles", () => {
       expect(bubbleIn(frame)).toBeNull();
     });
 
-    it("keeps the parked pointer a while for its message, then both go", () => {
+    it("keeps the pointer awake a while for its message, then the bubble goes and it parks", () => {
       const { frame, send } = setup();
       act(() => useViewerStore.getState().updateSettings({ agentCursor: "jump" }));
       send(step());
@@ -237,8 +266,10 @@ describe("agents at work in the tiles", () => {
       // Past the 2 s a pointer stays without a message, it is still there, talking.
       expect(cursorIn(frame)).not.toBeNull();
       expect(bubbleIn(frame)?.textContent).toBe("Here: the venue line.");
+      expect(cursorIn(frame)!.hasAttribute("data-agent-parked")).toBe(false);
       act(() => vi.advanceTimersByTime(8_000));
-      expect(cursorIn(frame)).toBeNull();
+      expect(bubbleIn(frame)).toBeNull();
+      expect(cursorIn(frame)!.hasAttribute("data-agent-parked")).toBe(true);
       act(() => useViewerStore.getState().updateSettings({ agentCursor: "glide" }));
     });
 

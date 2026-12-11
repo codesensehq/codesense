@@ -3,8 +3,10 @@
  * Agents at work in the person's tiles (D53), drawn by the host from the presence store alone:
  *
  * - An agent driving a tile the person can see shows a small pointer with its face and name at
- *   the target's box, from the driver's steps. It moves at the driver's pace and goes once the
- *   agent stops driving.
+ *   the target's box, from the driver's steps. It moves at the driver's pace. Once the agent
+ *   stops, waits or idles, the pointer stays parked where it was, quieter (dimmed, no bubble),
+ *   so the person can always find it: an online agent's pointer never goes away. It goes only
+ *   when the agent's session ends, or the person hides its face.
  * - An agent working in a tile behind another tab shows its face on that tab's pill. Clicking the
  *   pill is the person's own way to look.
  * - Once the pointer settles, a bubble beside it shows the agent's latest message to the person,
@@ -32,7 +34,7 @@ import type { AgentPresence } from "../lib/presence-model";
 import { placeOf } from "../lib/presence-places";
 import { usePresenceStore } from "../lib/presence-store";
 
-/** How long a pointer stays after the agent's last step: it stopped driving. */
+/** How long after the agent's last step its pointer counts as driving; after that it is parked. */
 const DRIVING_MS = 2_000;
 /** How long a message the agent sends while parked keeps its pointer and bubble there. */
 const BUBBLE_MS = 8_000;
@@ -47,16 +49,18 @@ const SETTLE_MS = 500;
 
 type Presenced = { item: PresenceItem; presence: AgentPresence };
 
-/** Each acting agent's presence item, joined to its session row; an agent with no row yet waits. */
+/** Each online agent's presence item, joined to its live session row: an agent with no row yet
+ *  waits, and one whose session ended (its row gone, or no longer alive) draws nothing. */
 function presencedOf(
   bySession: Readonly<Record<string, AgentPresence>>,
-  rows: readonly PresenceRow[],
+  rows: readonly (PresenceRow & { alive?: boolean })[],
 ): Presenced[] {
   const out: Presenced[] = [];
+  const live = rows.filter((r) => r.alive !== false);
   for (const presence of Object.values(bySession)) {
     const row =
-      rows.find((r) => r.sessionId === presence.session) ??
-      rows.find((r) => r.handle === presence.agent);
+      live.find((r) => r.sessionId === presence.session) ??
+      live.find((r) => r.handle === presence.agent);
     if (row) out.push({ item: presenceItemOf({ row, presence }), presence });
   }
   return out;
@@ -140,16 +144,16 @@ function AgentMark({
   // A message sent since its last step, and still fresh: the agent talks where it points.
   const talking =
     !!latest && latest.createdAtMs >= presence.at && now - latest.createdAtMs < BUBBLE_MS;
-  const driving =
-    place?.kind === "tile" && !!presence.rect && (now - presence.at < DRIVING_MS || talking)
-      ? pointAt(presence.rect)
-      : null;
+  // Where the pointer points: its last target, in a tile the person can see. It stays there once
+  // the agent stops (parked), and is only quieter.
+  const target = place?.kind === "tile" && presence.rect ? pointAt(presence.rect) : null;
+  const parked = !!target && now - presence.at >= DRIVING_MS && !talking;
   // Where the pointer is, how long its latest move takes and when it started: only the latest
   // target counts, and a new one glides from where the pointer is (or jumps, by the setting).
   const [move, setMove] = useState<{ x: number; y: number; ms: number; at: number } | null>(null);
-  if (!driving && move) setMove(null);
-  if (driving && (!move || move.x !== driving.x || move.y !== driving.y))
-    setMove({ ...driving, ms: glides ? glideMs(move, driving) : 0, at: now });
+  if (!target && move) setMove(null);
+  if (target && (!move || move.x !== target.x || move.y !== target.y))
+    setMove({ ...target, ms: glides ? glideMs(move, target) : 0, at: now });
   if (!place) return null;
   const color = { "--cs-agent-c": colorOf(item) } as CSSProperties;
   if (place.kind === "pill") {
@@ -160,12 +164,12 @@ function AgentMark({
       faceStackOf(place.pill),
     );
   }
-  if (!driving) return null;
-  const tip = driving;
+  if (!target) return null;
+  const tip = target;
   const moveMs = move && move.x === tip.x && move.y === tip.y ? move.ms : 0;
   // Settled once its glide has run: only then does the bubble show, and it goes when it moves.
   const settled = !!move && move.x === tip.x && move.y === tip.y && now >= move.at + move.ms;
-  const bubble = settled && talking && latest ? bubbleText(latest) : null;
+  const bubble = settled && talking && !parked && latest ? bubbleText(latest) : null;
   // Inside the tile, however narrow: the bubble is no wider than the tile allows.
   const bubbleW = Math.max(80, Math.min(BUBBLE_W, place.frame.clientWidth - 8));
   const bubbleAt = bubble
@@ -180,6 +184,7 @@ function AgentMark({
         className="cs-agent-cursor"
         data-agent-cursor={item.session}
         data-agent-followed={followed ? "" : undefined}
+        data-agent-parked={parked ? "" : undefined}
         data-agent-move-ms={moveMs}
         style={{
           ...color,

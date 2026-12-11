@@ -115,3 +115,12 @@
     0 0 0 2px var(--background),
     0 0 0 4px var(--cs-agent-c, var(--ring));
 }
+
+/* Parked: the agent stopped, waits or idles, and its pointer stays where it was, quieter. It never
+   goes while the agent is online. */
+.cs-agent-cursor[data-agent-parked] {
+  opacity: 0.5;
+}
+.cs-agent-cursor[data-agent-parked] .cs-agent-tag {
+  filter: saturate(0.6);
+}
