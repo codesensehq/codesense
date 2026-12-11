@@ -3,10 +3,10 @@
    name where it acts, and its face on a background tab's pill. They take no pointer input and no
    focus: the person's clicks go through to the tile. The pointer travels between targets along a
    curve at a person's pace (an animation the component runs), or jumps, by the person's "Agent
-   cursor" setting and always under reduced motion. An online agent's cursor never goes away: done,
-   it rests at home, quieter. */
+   cursor" setting and always under reduced motion. Between steps it parks where it
+   stopped, quieter; its presence there over, it fades out in place, and comes back there. */
 
-/* One layer over the whole window, so a cursor can travel from a tile to its home on a tab bar. */
+/* One layer over the whole window, so a cursor can travel from one tile to another. */
 .cs-agent-float {
   position: fixed;
   inset: 0;
@@ -71,11 +71,23 @@
 .cs-agent-cursor[data-agent-mirrored] {
   visibility: hidden;
 }
-/* No action for a while (the agent no longer attached to the tile): the resting cursor fades out
-   until the agent's next step. */
-.cs-agent-cursor[data-agent-idle] {
-  opacity: 0;
-  transition: opacity 0.6s ease;
+/* Its presence in a tile over (the tile hidden, the agent gone): it fades out in place, with the
+   same fade as ever. Coming back, it fades in at the spot it had there, the same fade reversed. */
+.cs-agent-cursor[data-agent-leaving] {
+  animation: cs-agent-fade-out 0.6s ease both;
+}
+.cs-agent-cursor[data-agent-appearing] {
+  animation: cs-agent-fade-in 0.5s ease both;
+}
+@keyframes cs-agent-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes cs-agent-fade-in {
+  from {
+    opacity: 0;
+  }
 }
 /* Under reduced motion the cursor doesn't travel (it is placed) or squeeze; the ring still shows
    where it clicked. */
@@ -412,22 +424,12 @@
     0 0 0 4px var(--cs-agent-c, var(--ring));
 }
 
-/* Resting: the agent is done (home) or waits, and its cursor stays, quieter. It never goes while
-   the agent is online. */
+/* Parked: between steps, or the agent waits; its cursor stays where it stopped, quieter. */
 .cs-agent-cursor[data-agent-parked] {
   opacity: 0.55;
 }
 .cs-agent-cursor[data-agent-parked] .cs-agent-tag {
   filter: saturate(0.6);
-}
-
-/* At home, done: the bubble with its last line is quieter (C10). */
-.cs-cursor-chat[data-quiet] {
-  opacity: 0.88;
-  box-shadow: 0 2px 8px rgb(16 24 40 / 0.1);
-}
-.cs-cursor-chat[data-quiet]:hover {
-  opacity: 1;
 }
 
 /* The tether (C8): a thin dashed line in the agent's colour from the docked chat to its cursor,

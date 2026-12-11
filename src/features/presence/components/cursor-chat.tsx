@@ -81,7 +81,6 @@ export function CursorChat({
   tip,
   color,
   open,
-  quiet = false,
   opener = "cursor",
   avoid = null,
   at = null,
@@ -99,8 +98,6 @@ export function CursorChat({
   color: CSSProperties;
   /** Open: the whole chat, docked. Collapsed: the latest line and a reply box. */
   open: boolean;
-  /** At home, done: a quieter bubble (C10). */
-  quiet?: boolean;
   /** What opened it: from the edge face (its cursor elsewhere), its header offers Follow. */
   opener?: ChatOpener;
   /** The box the agent is working on, on screen: the chat keeps clear of it. */
@@ -209,7 +206,6 @@ export function CursorChat({
       tip={tip}
       color={color}
       open={open}
-      quiet={quiet}
       avoid={avoid}
       pinned={at}
       minimized={minimized}
@@ -243,7 +239,6 @@ export function CursorChatView({
   tip,
   color,
   open,
-  quiet = false,
   avoid = null,
   pinned = null,
   minimized = false,
@@ -273,7 +268,6 @@ export function CursorChatView({
   tip: Point;
   color: CSSProperties;
   open: boolean;
-  quiet?: boolean;
   avoid?: DOMRect | null;
   /** Where the person dragged it: it sits there, kept in the window. */
   pinned?: ChatAt | null;
@@ -402,7 +396,6 @@ export function CursorChatView({
       data-cursor-chat={session}
       data-open={open ? "" : undefined}
       data-minimized={minimized ? "" : undefined}
-      data-quiet={quiet ? "" : undefined}
       ref={box}
       style={{ ...color, left: tip.x + 14, top: tip.y + 36 }}
       // Collapsed, a click anywhere on it opens it; the box's own focus does too.

@@ -26,13 +26,11 @@ export interface OpenChat {
 }
 
 /**
- * Two decided calls, kept as switches the tests flip:
+ * A decided call, kept as a switch the tests flip:
  * - `edgeFaceOpensChat` (C9 over D73): a click on the edge face opens the chat docked under it,
  *   whose header offers Follow; off, it follows the agent as D73 has it.
- * - `lastLineAtHome` (C10): a done agent's cursor rests at home with its last line in a quiet
- *   bubble that opens the chat; off, it rests there with no bubble.
  */
-export const CURSOR_CHAT_SWITCHES = { edgeFaceOpensChat: true, lastLineAtHome: true };
+export const CURSOR_CHAT_SWITCHES = { edgeFaceOpensChat: true };
 
 const useCursorChatOpen = create<{ bySession: Readonly<Record<string, OpenChat>> }>(() => ({
   bySession: {},

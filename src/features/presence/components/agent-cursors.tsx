@@ -8,11 +8,11 @@
  *   and name) goes to each target as a hand would (D70): along a gentle curve, eased, at a pace set
  *   by the distance, landing inside the target, never on its corner. When the agent scrolls, the
  *   cursor stays where it is and the page moves under it.
- * - Between steps it parks where it stopped in the tile, quieter, while the agent stays attached
- *   there (`ATTACHED_MS` since its last step); its next step glides from there. After that it
- *   glides home and rests there, still shown (D72), like a robot vacuum on its dock: home is where
- *   `cursorHomeOf` says (the agent's own tab, where its face shows, while the person views its
- *   workspace). With no home in view it rests where it stopped.
+ * - Between steps it parks where it stopped in the tile, quieter, for as long as its presence there
+ *   lasts: no timer, and it never travels home. Its next step glides from there.
+ * - Hidden, never destroyed: when its tile hides (a tab switched, a group expanded over it) or its
+ *   presence there ends, it fades out in place; coming back (the tile shown again, or the agent
+ *   acting there again) it fades in at the spot it had in that tile, then glides on.
  * - An agent working in a workspace the person isn't viewing, with no home in view, docks at the
  *   window's edge with its face; clicking it follows the agent there (D73, the same Follow its face menu offers).
  * - An agent working in a tile behind another tab also shows its face on that tab's pill.
@@ -24,7 +24,6 @@
  * - A click reads as a person's: the cursor arrives, settles, then presses (a slight squeeze and a
  *   ring from the tip); the page changes after the press shows (the frame waits for
  *   `reportArrival`).
- * - A cursor no longer attached to its tile fades out; its next step brings it back.
  * - Once the cursor settles at a target, a bubble beside it shows the agent's latest message to the
  *   person, in the app's own surface colours and type (D71). It never shows while the cursor moves
  *   or rests.
@@ -39,7 +38,7 @@ import { createPortal } from "react-dom";
 import { AgentFaceView } from "@/features/viewer/components/agent-identity";
 import { useAgentChat } from "@/features/inbox/hooks/use-agent-chat";
 import { useAgentSessions } from "@/features/viewer/hooks/use-agent-sessions";
-import { agentKeyOfHandle } from "@/features/viewer/lib/session-of-agent-key";
+import type { AgentFace } from "@/features/viewer/lib/agent-list-view";
 import { getActiveTeamKey, NO_TEAM_SENTINEL } from "@/shared/lib/team-key";
 import { useTeamFaces } from "@/shared/hooks/use-avatar-packs";
 import { useViewerStore } from "@/shared/stores/viewer-store";
@@ -49,7 +48,7 @@ import { followAgent, useFollowAgent, usePresenceFollow } from "../lib/presence-
 import { presenceItemOf, type PresenceItem, type PresenceRow } from "../lib/presence-item";
 import type { AgentPresence } from "../lib/presence-model";
 import { reportArrival } from "../lib/cursor-arrivals";
-import { pillOf, placeOf } from "../lib/presence-places";
+import { placeOf } from "../lib/presence-places";
 import { CursorChat, wordsOf } from "./cursor-chat";
 import { ChatTether } from "./chat-tether";
 import {
@@ -71,10 +70,22 @@ import type { FaceSource } from "@/shared/lib/avatar-packs";
 
 /** How long after the agent's last step it still counts as driving; after that it goes home. */
 const DRIVING_MS = 2_000;
-/** How long after an agent's last step in a tile it stays attached there: its cursor parks at its
- *  last spot in the tile (quieter), never leaving for home, then fades out (the same fade as ever)
- *  and goes home. Its next step brings it back and it glides from where it parked. */
-const ATTACHED_MS = 60_000;
+/** Coming back to a tile, the cursor fades in where it was for this long, then goes on. */
+const FADE_IN_MS = 500;
+/** Its presence in a tile ending, it fades out in place for this long (`agent-cursors.css`). */
+const FADE_OUT_MS = 600;
+/** Each agent's last spot in each tile, relative to the tile's frame: where it comes back to.
+ *  Kept for the app's run, so a cursor hidden (a tab switched, a tile behind another) reappears
+ *  exactly there. */
+const spots = new Map<string, Point>();
+const spotKey = (session: string, tile: string) => `${session}\u0000${tile}`;
+/** Each agent's last drawn cursor, to fade out in place when its session ends. */
+const lastDrawn = new Map<string, { at: Point; name: string; color: string; face: AgentFace }>();
+/** Forgets every remembered spot (tests). */
+export function resetCursorSpotsForTests(): void {
+  spots.clear();
+  lastDrawn.clear();
+}
 /** A move that only follows its target (the tile's layout changed, the page scrolled). */
 const FOLLOW_MS = 90;
 /** How long a click's press shows at the cursor. */
@@ -97,41 +108,10 @@ type Point = { x: number; y: number };
 type Rect = { x: number; y: number; w: number; h: number };
 type Presenced = { item: PresenceItem; presence: AgentPresence };
 
-/**
- * Where an agent's cursor rests when it isn't driving (D72). While the person views its workspace,
- * that is the agent's own tab in its tile group, where its face shows. Outside it, there is no home
- * yet (the agent's row in the nav's Agents list is proposed): change `offWorkspaceHome` to place
- * one. Null with no home in view.
- */
-function cursorHomeOf(item: PresenceItem): Point | null {
-  return ownTabHome(item) ?? offWorkspaceHome(item);
-}
-
-/** The agent's own tab, where its face shows, when the person can see it. */
-function ownTabHome(item: PresenceItem): Point | null {
-  const key = agentKeyOfHandle(item.agent.handle);
-  const pill = key ? pillOf(key) : null;
-  return pill && isShown(pill) ? restOn(pill.getBoundingClientRect()) : null;
-}
-
 /** Whether `el` is on screen for the person: not in a tile body the host keeps hidden (behind
  *  another tab, or behind an expanded group, whose tiles stay mounted). */
 function isShown(el: Element): boolean {
   return el.isConnected && !el.closest('[data-tile-shown="false"]');
-}
-
-/** The home outside the agent's workspace: none until Trevor picks one. */
-function offWorkspaceHome(_item: PresenceItem): Point | null {
-  return null;
-}
-
-/** Where the cursor's tip rests on a home: near its left, a little below its middle. */
-function restOn(box: DOMRect): Point | null {
-  if (box.width === 0 && box.height === 0) return null;
-  return {
-    x: Math.round(box.left + Math.min(box.width / 2, 14)),
-    y: Math.round(box.top + box.height * 0.6),
-  };
 }
 
 /** Each online agent's presence item, joined to its live session row: an agent with no row yet
@@ -248,7 +228,6 @@ function bubbleText(
 /** Where the cursor goes now, and why. */
 type Destination =
   | { kind: "target"; at: Point; frame: DOMRect }
-  | { kind: "home"; at: Point }
   | { kind: "rest"; at: Point }
   | { kind: "dock" }
   | null;
@@ -381,7 +360,6 @@ function AgentMark({
   const talking =
     !!latest && latest.createdAtMs >= presence.at && now - latest.createdAtMs < BUBBLE_MS;
   const driving = now - presence.at < DRIVING_MS || talking;
-  const attached = now - presence.at < ATTACHED_MS;
   // Where the cursor last was, for a scroll (it stays) and for resting where it stopped.
   const [last, setLast] = useState<Point | null>(null);
   // A scroll's rect is its container's, and it lingers until a step names the next target: the
@@ -390,14 +368,41 @@ function AgentMark({
   const [scrolledRect, setScrolledRect] = useState<string | null>(null);
   if (presence.what === "scroll" && rectKey !== scrolledRect) setScrolledRect(rectKey);
   const holds = presence.what === "scroll" || (rectKey !== null && rectKey === scrolledRect);
-  const moved: Destination = hidden
-    ? null
-    : destinationOf(item, presence, place, driving, last, holds, attached);
+  const moved: Destination = hidden ? null : destinationOf(presence, place, driving, last, holds);
+  // The tile it shows in now. Coming back to one (a tab switched back, a tile shown again, or the
+  // agent acting there again) it fades in where it was in that tile, then goes on; leaving one, it
+  // fades out in place. Hidden, never destroyed: its spot per tile is remembered.
+  const box =
+    place?.kind === "tile" && isShown(place.frame) ? place.frame.getBoundingClientRect() : null;
+  const shownIn = box && moved && moved.kind !== "dock" ? item.tile : null;
+  const [shown, setShown] = useState<{
+    tile: string | null;
+    appear: { at: Point | null; until: number } | null;
+    leave: { at: Point; until: number } | null;
+  }>({ tile: null, appear: null, leave: null });
+  if (shownIn !== shown.tile) {
+    const spot = shownIn ? spots.get(spotKey(item.session, shownIn)) : undefined;
+    setShown({
+      tile: shownIn,
+      appear:
+        shownIn && box
+          ? {
+              at: spot ? clampIn(box, { x: box.left + spot.x, y: box.top + spot.y }) : null,
+              until: now + FADE_IN_MS,
+            }
+          : null,
+      leave: shown.tile && last ? { at: last, until: now + FADE_OUT_MS } : null,
+    });
+  }
+  const appearing = !!shown.appear && now < shown.appear.until;
+  const leaving = shown.leave && now < shown.leave.until ? shown.leave.at : null;
   // Paused by the person: the cursor freezes exactly where it is until Resume (C11).
   const dest: Destination =
-    presence.paused && last && moved?.kind !== "dock" && moved !== null
-      ? { kind: "rest", at: last }
-      : moved;
+    appearing && shown.appear?.at
+      ? { kind: "rest", at: shown.appear.at }
+      : presence.paused && last && moved?.kind !== "dock" && moved !== null
+        ? { kind: "rest", at: last }
+        : moved;
   const at = dest && dest.kind !== "dock" ? dest.at : null;
   if (at && (!last || last.x !== at.x || last.y !== at.y)) setLast(at);
   // What the cursor goes to: a step's target (re-measured, it only follows), home or a rest.
@@ -418,12 +423,25 @@ function AgentMark({
     item.session,
   );
   // While it may be seen at work, its tile's layout is followed frame by frame.
-  useLayoutFrames(presence.tile, !hidden && now - presence.at < ATTACHED_MS);
+  useLayoutFrames(presence.tile, !hidden && !!shownIn);
   // The person opened the chat, from the bubble or a face: it stays where it opened, still,
   // while the cursor works.
   const opened = useOpenCursorChat(item.session);
-  // Resting where it stopped with nothing done for a while: it fades, until its next step.
-  const idle = dest?.kind === "rest" && !presence.paused && now - presence.at > ATTACHED_MS;
+  // Its spot in this tile, and its look, for when it comes back or its session ends.
+  const spotAt = shownIn && box && at ? { x: at.x - box.left, y: at.y - box.top } : null;
+  useEffect(() => {
+    if (!shownIn || !spotAt) return;
+    spots.set(spotKey(item.session, shownIn), spotAt);
+    if (at)
+      lastDrawn.set(item.session, {
+        at,
+        name: item.persona.name,
+        color: colorOf(item),
+        face: item.persona.face,
+      });
+    // The spot's numbers stand for it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shownIn, spotAt?.x, spotAt?.y, item.session]);
   // A click's press, once the cursor is there: keyed by its step, so each click shows its own.
   const pressing =
     dest?.kind === "target" &&
@@ -452,7 +470,7 @@ function AgentMark({
     face: item.persona.face,
     bubble: targetBubble,
     pressing,
-    faded: idle,
+    faded: false,
   });
   useBrowserPointerMirror(item.session, mirrored);
   useBrowserArrivals(item.session, item.tile, presence.at);
@@ -504,10 +522,20 @@ function AgentMark({
       />,
       document.body,
     );
+  const leavingCursor = leaving ? (
+    <LeavingCursor
+      session={item.session}
+      at={leaving}
+      name={item.persona.name}
+      color={colorOf(item)}
+      face={item.persona.face}
+    />
+  ) : null;
   if (dest?.kind === "dock") {
     return (
       <>
         {pillFace}
+        {leavingCursor}
         {createPortal(
           <button
             type="button"
@@ -547,6 +575,7 @@ function AgentMark({
     return (
       <>
         {pillFace}
+        {leavingCursor}
         {chatOpen}
       </>
     );
@@ -554,10 +583,7 @@ function AgentMark({
   const resting = dest.kind !== "target";
   // Settled at its target once its move has run: only then does the bubble show, and it goes when
   // it moves on or the cursor goes home.
-  // At home, a done agent keeps its last line in a quiet bubble that opens the chat (C10).
-  const homeLine =
-    dest.kind === "home" && CURSOR_CHAT_SWITCHES.lastLineAtHome && !moving && !!latest;
-  const bubble = targetBubble ?? (homeLine ? bubbleText(latest!, item.persona.name) : null);
+  const bubble = targetBubble;
   return (
     <>
       {pillFace}
@@ -569,8 +595,7 @@ function AgentMark({
             data-agent-cursor={item.session}
             data-agent-followed={followed ? "" : undefined}
             data-agent-parked={resting ? "" : undefined}
-            data-agent-home={dest.kind === "home" ? "" : undefined}
-            data-agent-idle={idle ? "" : undefined}
+            data-agent-appearing={appearing ? "" : undefined}
             data-agent-paused={presence.paused ? "" : undefined}
             data-agent-mirrored={mirrored ? "" : undefined}
             data-agent-move-ms={moveMs}
@@ -604,13 +629,12 @@ function AgentMark({
         (bubble &&
           createPortal(
             // Collapsed, beside the settled cursor, it already reads as a chat: face, latest line
-            // and a reply box. At home it is quieter.
+            // and a reply box.
             <CursorChat
               item={item}
               tip={dest.at}
               color={color}
               open={false}
-              quiet={homeLine}
               onOpen={() => openCursorChat(item.session, dest.at, "cursor")}
               onClose={() => closeCursorChat(item.session)}
             />,
@@ -622,22 +646,54 @@ function AgentMark({
   );
 }
 
+/** A cursor fading out in place, its presence there over: the same pointer, face and name. */
+function LeavingCursor({
+  session,
+  at,
+  name,
+  color,
+  face,
+}: {
+  session: string;
+  at: Point;
+  name: string;
+  color: string;
+  face: AgentFace;
+}) {
+  return createPortal(
+    <div className="cs-agent-float" aria-hidden>
+      <div
+        className="cs-agent-cursor"
+        data-agent-leaving={session}
+        style={{ "--cs-agent-c": color, transform: translate(at) } as CSSProperties}
+      >
+        <svg className="cs-agent-pointer" width="14" height="18" viewBox="0 0 14 18">
+          <path d="M1 1 L1 15 L4.6 11.6 L7.2 17 L9.6 15.9 L7 10.6 L12.4 10.6 Z" />
+        </svg>
+        <span className="cs-agent-tag">
+          <AgentFaceView face={face} size={CURSOR_FACE_PX} />
+          <span className="cs-agent-name">{name}</span>
+        </span>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 /**
  * Where the agent's cursor goes. Driving a tile the person sees: its target, inside the tile's box.
  * While it `holds` (a scroll, or the scroll's lingering rect) it keeps its exact place, so the page
  * moves under it; so it does for a target out of the tile's view, or with no rect, never going to
- * a raw rect. Otherwise home, when one is in view. With no home: its last target while that tile
- * is still shown; the edge dock while its work is in a workspace the person isn't viewing; else
- * where it stopped.
+ * a raw rect. Otherwise it parks where it stopped (or at its last target) while that tile is
+ * shown, never travelling home; the edge dock while its work is in a workspace the person isn't
+ * viewing.
  */
 function destinationOf(
-  item: PresenceItem,
   presence: AgentPresence,
   place: ReturnType<typeof placeOf>,
   driving: boolean,
   last: Point | null,
   holds = false,
-  attached = false,
 ): Destination {
   // Its tile, while the person can see it: the cursor is drawn only there.
   const frame =
@@ -647,12 +703,9 @@ function destinationOf(
     const at = holds || !target ? last : target;
     if (at) return { kind: "target", at: clampIn(frame, at), frame };
   }
-  // Done for now but still attached to the tile: it parks where it stopped, in the tile.
-  if (attached && frame && last) return { kind: "rest", at: clampIn(frame, last) };
-  const home = cursorHomeOf(item);
-  if (home) return { kind: "home", at: home };
-  if (target) return { kind: "rest", at: target };
+  // Done for now: it parks where it stopped, in the tile, for as long as its presence there lasts.
   if (frame && last) return { kind: "rest", at: clampIn(frame, last) };
+  if (target) return { kind: "rest", at: target };
   // Its tile out of sight: its face on its own tab's pill when that shows, else docked at the
   // edge, to follow it there; never a cursor left over another tile.
   if (presence.tile) return place?.kind === "pill" && isShown(place.pill) ? null : { kind: "dock" };
@@ -705,11 +758,39 @@ export function AgentCursors() {
   // The person's follow, if they asked for one: it shows the followed agent's tile as it moves.
   useFollowAgent();
   const following = usePresenceFollow((s) => s.session);
+  // A session that ended fades out where its cursor was.
+  const [leaving, setLeaving] = useState<
+    Array<{ session: string; until: number } & NonNullable<ReturnType<typeof lastDrawn.get>>>
+  >([]);
+  const before = useRef<string[]>([]);
+  useEffect(() => {
+    const live = presenced.map((p) => p.item.session);
+    const ended = before.current.filter((s) => !live.includes(s));
+    before.current = live;
+    const fading = ended.flatMap((session) => {
+      const drawn = lastDrawn.get(session);
+      return drawn ? [{ session, ...drawn, until: Date.now() + FADE_OUT_MS }] : [];
+    });
+    if (fading.length)
+      setLeaving((l) => [...l.filter((g) => !live.includes(g.session)), ...fading]);
+  }, [presenced]);
   // Re-read the page and the clock as tiles move and drivers stop, between presence events. A
   // step newer than the clock's last tick is still driving.
-  const now = useClock(presenced.length > 0);
+  const now = useClock(presenced.length > 0 || leaving.length > 0);
   return (
     <>
+      {leaving
+        .filter((g) => now < g.until)
+        .map((g) => (
+          <LeavingCursor
+            key={`leaving:${g.session}`}
+            session={g.session}
+            at={g.at}
+            name={g.name}
+            color={g.color}
+            face={g.face}
+          />
+        ))}
       {presenced.map((p, i) => (
         <AgentMark
           key={p.item.session}
