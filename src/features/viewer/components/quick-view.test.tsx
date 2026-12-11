@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: MIT
+/**
+ * The quick view: one sheet for looking at a thing before opening it. A peek shows it, the same
+ * peek again closes it, another replaces it; Open puts it in a tile and closes, unless every
+ * group is full; Esc and a press outside close it.
+ */
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { useOrgStore } from "@/shared/stores/org-store";
+import type { Org } from "@/shared/types/domain";
+
+const calls = vi.hoisted(() => ({
+  open: vi.fn((..._: unknown[]) => true),
+  live: vi.fn((..._: unknown[]): string | null => "acme:core"),
+  body: vi.fn(),
+}));
+vi.mock("../lib/open-target-in-tiles", () => ({ openTargetInTiles: calls.open }));
+vi.mock("../lib/tile-key-actions", async (actual) => ({
+  ...(await actual<typeof import("../lib/tile-key-actions")>()),
+  liveCopyOf: calls.live,
+}));
+vi.mock("@/shared/lib/render-viewer", () => ({
+  renderViewer: (common: { filePath: string }, md: unknown) => {
+    calls.body(common, md);
+    return <div data-testid="quick-view-body">{common.filePath}</div>;
+  },
+}));
+
+import {
+  QUICK_VIEW_TRIGGER_ATTR,
+  closeQuickView,
+  openQuickView,
+  peekFile,
+  peekTeamFile,
+  followPeek,
+  quickViewTarget,
+} from "../lib/quick-view-store";
+import { QuickView } from "./quick-view";
+
+const org: Org = {
+  slug: "acme",
+  display_name: "Acme",
+  created_at: "",
+  remote_url: null,
+  config_flags: {},
+  people: [],
+  org_root: "/orgs/acme",
+  teams: [{ name: "core", source_repos: [] }],
+};
+const root = "/orgs/acme/core/content";
+const plan = { org: "acme", team: "core", path: `${root}/research/plan.md` };
+const notes = { org: "acme", team: "core", path: `${root}/notes.md` };
+
+beforeEach(() => {
+  calls.open.mockReset().mockReturnValue(true);
+  calls.live.mockReset().mockReturnValue("acme:core");
+  calls.body.mockReset();
+  useOrgStore.setState({ orgs: [org], activeOrgSlug: "acme", activeTeamName: "core" });
+  act(() => closeQuickView());
+});
+
+describe("peek", () => {
+  it("shows a file, and the same file again closes it", () => {
+    peekFile(plan);
+    expect(quickViewTarget()).toEqual({ kind: "file", ...plan });
+    peekFile(plan);
+    expect(quickViewTarget()).toBeNull();
+  });
+
+  it("replaces what it shows with another file, never stacking", () => {
+    peekFile(plan);
+    peekFile(notes);
+    expect(quickViewTarget()).toEqual({ kind: "file", ...notes });
+  });
+
+  it("treats the same file at another anchor as the same thing", () => {
+    peekFile(plan);
+    peekFile({ ...plan, hash: "#goals" });
+    expect(quickViewTarget()).toBeNull();
+  });
+});
+
+describe("a nav file", () => {
+  it("peeks at a path in a team's tiles, and at nothing for a key with no team", () => {
+    expect(peekTeamFile("acme:core", plan.path)).toBe(true);
+    expect(quickViewTarget()).toEqual({ kind: "file", ...plan });
+    closeQuickView();
+    expect(peekTeamFile("acme", plan.path)).toBe(false);
+    expect(quickViewTarget()).toBeNull();
+  });
+});
+
+describe("following the selection", () => {
+  it("moves a shown file peek to the selected file, and peeks nothing when none is shown", () => {
+    followPeek("acme:core", notes.path);
+    expect(quickViewTarget()).toBeNull();
+    peekFile(plan);
+    followPeek("acme:core", notes.path);
+    expect(quickViewTarget()).toEqual({ kind: "file", ...notes });
+    followPeek("acme:core", notes.path);
+    expect(quickViewTarget()).toEqual({ kind: "file", ...notes });
+  });
+});
+
+describe("Open", () => {
+  it("opens it as a kept tile, focused where it is, and closes", () => {
+    peekFile({ ...plan, hash: "#goals" });
+    expect(openQuickView()).toBe(true);
+    expect(calls.open).toHaveBeenCalledWith(plan, { preview: false, hash: "#goals" });
+    expect(quickViewTarget()).toBeNull();
+  });
+
+  it("stays open when every group is full, so nothing opened", () => {
+    calls.live.mockReturnValue(null);
+    render(<QuickView />);
+    act(() => peekFile(plan));
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    expect(quickViewTarget()).toEqual({ kind: "file", ...plan });
+    expect(screen.getByRole("alert").textContent).toMatch(/Every group is full/);
+  });
+});
+
+describe("the sheet", () => {
+  it("names the file and its path in its team, as a preview, its body the file's viewer", () => {
+    calls.live.mockReturnValue(null);
+    render(<QuickView />);
+    act(() => peekFile(plan));
+    const dialog = screen.getByRole("dialog", { name: "Quick view of plan.md" });
+    expect(dialog.textContent).toContain("plan.md");
+    expect(dialog.textContent).toContain("research/plan.md");
+    expect(dialog.textContent).toContain("Preview");
+    expect(screen.getByRole("button", { name: "Open" })).toBeTruthy();
+    expect(screen.getByTestId("quick-view-body").textContent).toBe(plan.path);
+    expect(calls.body).toHaveBeenCalledWith(
+      { filePath: plan.path, hostTeamKey: "acme:core", teamContentPath: root },
+      {},
+    );
+  });
+
+  it("offers Go to tile when a tile already holds the file", () => {
+    render(<QuickView />);
+    act(() => peekFile(plan));
+    fireEvent.click(screen.getByRole("button", { name: "Go to tile" }));
+    expect(calls.open).toHaveBeenCalledWith(plan, { preview: false });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("goes to it on ⌘↵ too, keeping ⌥↵ for picking a group", () => {
+    render(<QuickView />);
+    act(() => peekFile(plan));
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter", altKey: true });
+    expect(calls.open).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter", metaKey: true });
+    expect(calls.open).toHaveBeenCalledWith(plan, { preview: false });
+  });
+
+  it("closes on Esc and on its Close button", () => {
+    render(<QuickView />);
+    act(() => peekFile(plan));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    act(() => peekFile(plan));
+    fireEvent.click(screen.getByRole("button", { name: "Close (Esc)" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("opens on ↵ on the sheet", () => {
+    render(<QuickView />);
+    act(() => peekFile(plan));
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
+    expect(calls.open).toHaveBeenCalledWith(plan, { preview: false });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("closes on a press outside, but a peek trigger decides for itself", () => {
+    render(
+      <>
+        <button type="button">elsewhere</button>
+        <button type="button" {...{ [QUICK_VIEW_TRIGGER_ATTR]: "" }}>
+          chip
+        </button>
+        <QuickView />
+      </>,
+    );
+    act(() => peekFile(plan));
+    fireEvent.pointerDown(screen.getByRole("button", { name: "chip" }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    fireEvent.pointerDown(screen.getByRole("button", { name: "elsewhere" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});

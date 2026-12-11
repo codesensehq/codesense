@@ -862,7 +862,10 @@
               return [value];
             });
         }
-        function open(row, pinned = false, event) {
+        // A click peeks at a file in the quick view; Enter or a double click goes to it (its tile,
+        // else a new tile in the focused group). A click with the platform key held puts its path
+        // in the active session's prompt, as the nav's own rows do.
+        function open(row, go = false, event) {
           if (row.kind === "error") {
             subscriptions.get(row.dir)?.retry();
             paint();
@@ -879,7 +882,9 @@
             tree?.toggle(row.id);
             return;
           }
-          cs.openFile({ path: row.path, preview: !pinned }).catch(report);
+          cs.openFile(go ? { path: row.path, preview: false } : { path: row.path, peek: true }).catch(
+            report,
+          );
         }
         function tagged(row) {
           return { kind: ["story", "epic"].includes(row.kind) ? row.kind : "file", path: row.path };
@@ -1073,7 +1078,7 @@
               row.expanded,
             ]),
           update,
-          onActivate: (row, event) => open(row, event.metaKey || event.ctrlKey),
+          onActivate: (row, event) => open(row, true, event),
           onExpandedChange: (expanded, id, open) => {
             share({ expanded }).catch(report);
             if (open) {

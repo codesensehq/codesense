@@ -113,6 +113,8 @@ import {
 } from "../lib/focus-cascade";
 import { buildWorkspacePickerItems, decodePickerId } from "../lib/workspace-picker-items";
 import { NoteSwitcherMount } from "../components/note-switcher-mount";
+import { QuickView } from "../components/quick-view";
+import { peekTeamFile } from "../lib/quick-view-store";
 import { HeadingJumpMount } from "../components/heading-jump-mount";
 import { openGenericWorkspace } from "../lib/open-generic-workspace";
 import { getActivePaneType, isRowPopupFocused } from "@/shared/lib/focus-utils";
@@ -953,8 +955,9 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
     [navRepoPath, teamKey, privateFiles],
   );
 
-  // A nav file click opens the file in the file area beside main's workspace; where the area
-  // doesn't take it (or the click asks for an anchor, a new tab or the layout kept), as today.
+  // A nav file click peeks at the file in the quick view with tiles on (a double click opens it);
+  // else it opens the file in the file area beside main's workspace; where the area doesn't take
+  // it (or the click asks for an anchor, a new tab or the layout kept), as today.
   const handleNavFileSelect = useCallback(
     (
       filePath: string,
@@ -963,6 +966,7 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
       // The row clicked is already in view: it is selected, and the nav does not follow the focus
       // the open moves (which would expand a dashboard folder under the click).
       selectNavClick(teamKey, filePath, () => {
+        if (tilesOn && !options && peekTeamFile(teamKey, filePath)) return;
         if (
           !options?.hash &&
           !options?.keepLayout &&
@@ -973,7 +977,7 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
         handleFileSelect(filePath, options);
       });
     },
-    [handleFileSelect, teamKey, privateFiles],
+    [handleFileSelect, teamKey, privateFiles, tilesOn],
   );
 
   // SLW-FX-22: ⌘P forwarded from a focused HTML iframe (which swallows the
@@ -2079,6 +2083,8 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
             and isActiveView gate; the panel (which owns the editor) performs the
             scroll via the store jump signal. */}
       <HeadingJumpMount isActiveView={isActiveView} />
+      {/* The quick view: a click on a file peeks at it here before it opens as a tile. */}
+      {isActiveView && <QuickView />}
       <WorktreeSetupApprovalModal
         request={setupApprovalRequest}
         onApprove={() => resolveWorktreeSetupApproval(true)}

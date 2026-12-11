@@ -11,12 +11,14 @@ const calls = vi.hoisted(() => ({
   open: vi.fn(),
   tiles: vi.fn((..._: unknown[]) => false),
   key: vi.fn((..._: unknown[]) => false),
+  tilesOn: false,
 }));
 vi.mock("@/tauri/commands", async (original) => ({
   ...(await original<typeof import("@/tauri/commands")>()),
   fileSurfaceCall: calls.surface,
   loadAppState: vi.fn(async () => "{}"),
   saveAppState: vi.fn(async () => {}),
+  getTilesEnabled: async () => calls.tilesOn,
 }));
 vi.mock("@/shared/lib/open-file-in-team", () => ({ openFileInTeam: calls.open }));
 vi.mock("@/features/viewer/lib/tile-key-actions", async (actual) => ({
@@ -28,6 +30,8 @@ vi.mock("@/features/viewer/lib/tile-key-actions", async (actual) => ({
 import { HTML_BRIDGE_ALLOWLIST as bridge } from "./html-bridge";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { closeQuickView, peekFile, quickViewTarget } from "@/features/viewer/lib/quick-view-store";
+import { resetTilesEnabledForTests } from "@/shared/lib/tiles-enabled";
 const team = { org: "acme/api", team: "dev" };
 const teamKey = "acme/api:dev";
 const path = "/ctx/a/docs/plan.md";
@@ -46,6 +50,9 @@ beforeEach(() => {
   });
   useOrgStore.setState({ activeOrgSlug: team.org, activeTeamName: team.team });
   useViewerStore.setState({ fileHashRequests: {} });
+  calls.tilesOn = false;
+  resetTilesEnabledForTests();
+  closeQuickView();
 });
 it("opens a file in the tiles with tiles on, as a preview, taking focus", async () => {
   calls.tiles.mockReturnValue(true);
@@ -89,4 +96,25 @@ it("opens another team's file in the tiles on screen, as that team's file", asyn
     preview: true,
   });
   expect(calls.open).not.toHaveBeenCalled();
+});
+it("peeks at a file in the quick view with tiles on, opening nothing", async () => {
+  calls.tilesOn = true;
+  expect(await bridge.openFile({ path: `${path}#goals`, peek: true }, { frame })).toEqual({
+    ...team,
+    path,
+  });
+  expect(quickViewTarget()).toEqual({ kind: "file", ...team, path, hash: "#goals" });
+  expect(calls.tiles).not.toHaveBeenCalled();
+  expect(calls.open).not.toHaveBeenCalled();
+});
+it("opens a peek as before with tiles off, where there is no tile to open it into", async () => {
+  await bridge.openFile({ path, peek: true }, { frame });
+  expect(quickViewTarget()).toBeNull();
+  expect(calls.open).toHaveBeenCalledWith({ ...team, path }, expect.anything());
+});
+it("closes the peek of a file it opens as a tile, so no second surface shows it", async () => {
+  calls.tiles.mockReturnValue(true);
+  peekFile({ ...team, path });
+  await bridge.openFile({ path, preview: false }, { frame });
+  expect(quickViewTarget()).toBeNull();
 });
