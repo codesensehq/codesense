@@ -59,7 +59,11 @@ import {
   underFace,
   useOpenCursorChat,
 } from "../lib/cursor-chat-open";
-import { browserCursorOf, useBrowserPointerMirror } from "../lib/browser-pointer-mirror";
+import {
+  browserCursorOf,
+  useBrowserArrivals,
+  useBrowserPointerMirror,
+} from "../lib/browser-pointer-mirror";
 import { usePresenceStore } from "../lib/presence-store";
 import type { FaceSource } from "@/shared/lib/avatar-packs";
 
@@ -444,9 +448,9 @@ function AgentMark({
       bubble: targetBubble,
       pressing,
       faded: idle,
-      stepAt: presence.at,
     }),
   );
+  useBrowserArrivals(item.session, item.tile, presence.at);
   if (hidden) return null;
   const color = { "--cs-agent-c": colorOf(item) } as CSSProperties;
   const pillFace =
