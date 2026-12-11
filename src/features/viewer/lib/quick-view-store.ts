@@ -2,9 +2,10 @@
 import { create } from "zustand";
 
 import { buildTeamKey, getActiveTeamKey, parseTeamKey } from "@/shared/lib/team-key";
+import { tileKindOf, type TileKind } from "@/shared/tiling/tile-kinds";
 
 import { openTargetInTiles } from "./open-target-in-tiles";
-import { fileTileKeyOf, liveCopyOf } from "./tile-key-actions";
+import { fileTileKeyOf, liveCopyOf, openKeyInTiles } from "./tile-key-actions";
 
 /** A file a click resolved: its team and absolute path, with the anchor it was asked at. */
 export interface QuickViewFile {
@@ -15,9 +16,17 @@ export interface QuickViewFile {
   hash?: string;
 }
 
+/** A tile that isn't a file, by its key (a built-in page such as Settings, the Inbox), drawn by
+ *  its tile body; `label` names it in the header. */
+export interface QuickViewTile {
+  kind: "tile";
+  key: string;
+  label: string;
+}
+
 /** What the quick view can show. One shell for every kind, so a file and an agent feel the
  *  same: header, Open, Esc, ↵, and a second click on the same thing closes it. */
-export type QuickViewTarget = QuickViewFile;
+export type QuickViewTarget = QuickViewFile | QuickViewTile;
 
 /** A click that peeks carries this, so the click outside that would close the view lets the
  *  peek decide (a second click on the same thing closes it, another replaces it). */
@@ -33,7 +42,16 @@ const useStore = create<QuickViewState>(() => ({ target: null, full: false }));
 
 /** The same thing, whatever anchor it was asked at. */
 function sameTarget(a: QuickViewTarget, b: QuickViewTarget): boolean {
-  return a.kind === b.kind && a.org === b.org && a.team === b.team && a.path === b.path;
+  if (a.kind === "tile" || b.kind === "tile") return tileKeyOfTarget(a) === tileKeyOfTarget(b);
+  return a.org === b.org && a.team === b.team && a.path === b.path;
+}
+
+/** The tile key `target` opens as: its own for a tile, its file's for a file (null when no tile
+ *  can hold the path). */
+function tileKeyOfTarget(target: QuickViewTarget): string | null {
+  return target.kind === "tile"
+    ? target.key
+    : fileTileKeyOf(buildTeamKey(target.org, target.team), target.path);
 }
 
 /** Shows `target` in the quick view, in place of what it showed; the same thing again closes
@@ -71,7 +89,12 @@ export function closeQuickView(): void {
 
 /** Opens `target` where it belongs in one step, with no peek: focused where it is already open,
  *  else a new tab in the focused group. False when there are no tiles on screen. */
-export function openDirect({ org, team, path, hash }: QuickViewTarget): boolean {
+export function openDirect(target: QuickViewTarget): boolean {
+  if (target.kind === "tile") {
+    const onScreen = getActiveTeamKey();
+    return !!onScreen && openKeyInTiles(onScreen, target.key);
+  }
+  const { org, team, path, hash } = target;
   return openTargetInTiles({ org, team, path }, { preview: false, ...(hash ? { hash } : {}) });
 }
 
@@ -93,7 +116,7 @@ export function openQuickView(): boolean {
  *  team on screen, a path no tile can hold). */
 export function quickViewTargetHeld(target: QuickViewTarget): boolean | null {
   const onScreen = getActiveTeamKey();
-  const key = fileTileKeyOf(buildTeamKey(target.org, target.team), target.path);
+  const key = tileKeyOfTarget(target);
   return onScreen && key ? liveCopyOf(onScreen, key) !== null : null;
 }
 
@@ -114,4 +137,15 @@ export function useQuickViewTarget(): QuickViewTarget | null {
 
 export function quickViewTarget(): QuickViewTarget | null {
   return useStore.getState().target;
+}
+
+/** The tile body kinds the quick view may draw: their state lives outside the body, so a second
+ *  mount beside an open tile shows the same thing. A browser, a note or an agent holds its own
+ *  live state by key, so it opens rather than peeks. */
+const PEEKABLE: ReadonlySet<TileKind> = new Set<TileKind>(["page", "inbox"]);
+
+/** Whether `key` can show in the quick view. */
+export function canPeekTileKey(key: string): boolean {
+  const kind = tileKindOf(key);
+  return !!kind && PEEKABLE.has(kind);
 }

@@ -2073,12 +2073,11 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
           if (openFileInTiles(teamKey, id, privateFiles.get(id))) return;
           handleQuickOpenFileSelect(useViewerStore.getState(), teamKey, navRepoPath, id);
         }}
-        // With tiles on, ⇧↵ or a click looks at a file in the quick view first; a built-in has no
-        // peek yet, so it opens.
+        // With tiles on, ⇧↵ or a click looks at a file or a built-in in the quick view first.
         onPeek={
           tilesOn
             ? (id) => {
-                if (isBuiltInItem(id)) return void builtIns.pick(id, { alt: false });
+                if (isBuiltInItem(id)) return void builtIns.peek(id);
                 const { orgSlug, teamName } = parseTeamKey(teamKey);
                 if (teamName) peekFile({ org: orgSlug, team: teamName, path: id });
               }

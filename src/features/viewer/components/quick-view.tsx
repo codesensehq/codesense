@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { ExcalidrawViewer } from "@/features/dashboard/components/excalidraw-viewer";
@@ -12,6 +12,7 @@ import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { getViewerFileType } from "@/shared/lib/viewer-file-type";
 import { ScopedPortal } from "@/shared/lib/warm-scopes";
 import { useOrgStore } from "@/shared/stores/org-store";
+import { tileBodyKinds } from "@/features/shell/components/tile-body-kinds";
 
 import {
   QUICK_VIEW_TRIGGER_ATTR,
@@ -21,6 +22,8 @@ import {
   useQuickViewFull,
   useQuickViewTarget,
   type QuickViewFile,
+  type QuickViewTarget,
+  type QuickViewTile,
 } from "../lib/quick-view-store";
 import { fileTileKeyOf } from "../lib/tile-key-actions";
 import { KIND_ICONS } from "./tile-tab-bar";
@@ -47,25 +50,65 @@ function besideLeftColumn(): number {
 export function QuickView() {
   const target = useQuickViewTarget();
   if (!target) return null;
-  return <QuickViewSheet key={`${target.org}/${target.team}:${target.path}`} file={target} />;
+  return target.kind === "tile" ? (
+    <QuickViewSheet key={target.key} target={target} {...tileSubject(target)} />
+  ) : (
+    <FileSheet key={`${target.org}/${target.team}:${target.path}`} file={target} />
+  );
 }
 
-function QuickViewSheet({ file }: { file: QuickViewFile }) {
+/** What the sheet shows of a thing: its name, a line under it, and its body. */
+interface Subject {
+  name: string;
+  detail: string;
+  /** The tile key it opens as, for its tab's icon; null when no tile can hold it. */
+  tileKey: string | null;
+  body: ReactNode;
+}
+
+/** A file, as its tile draws it, read-only, named by its path in its team. */
+function FileSheet({ file }: { file: QuickViewFile }) {
+  const orgRoot = useOrgStore((s) => s.orgs.find((o) => o.slug === file.org)?.org_root);
+  const teamContentPath = orgRoot ? pathToTeamContentDirSync(orgRoot, file.team) : "";
+  const shownPath = file.path.startsWith(`${teamContentPath}/`)
+    ? file.path.slice(teamContentPath.length + 1)
+    : file.path;
+  return (
+    <QuickViewSheet
+      target={file}
+      name={basename(file.path)}
+      detail={shownPath}
+      tileKey={fileTileKeyOf(buildTeamKey(file.org, file.team), file.path)}
+      body={teamContentPath && <FileBody file={file} teamContentPath={teamContentPath} />}
+    />
+  );
+}
+
+/** A built-in, drawn by its tile body (`tileBodyKinds`), as it shows in a tile. */
+function tileSubject(tile: QuickViewTile): Subject {
+  return {
+    name: tile.label,
+    detail: "Built-in",
+    tileKey: tile.key,
+    body: <TileBody tile={tile} />,
+  };
+}
+
+function QuickViewSheet({
+  target,
+  name,
+  detail,
+  tileKey,
+  body,
+}: Subject & { target: QuickViewTarget }) {
   const ref = useRef<HTMLDivElement>(null);
   // Placed once, when it opens: beside the column as it is then.
   const [left] = useState(besideLeftColumn);
   const full = useQuickViewFull();
   // Already in a tile: going there brings it forward rather than opening it.
-  const open = quickViewTargetHeld(file) === true;
-  const orgRoot = useOrgStore((s) => s.orgs.find((o) => o.slug === file.org)?.org_root);
-  const teamKey = buildTeamKey(file.org, file.team);
-  const key = fileTileKeyOf(teamKey, file.path);
-  const face = key ? tabFaceOfKey(key) : null;
+  const open = quickViewTargetHeld(target) === true;
+  const face = tileKey ? tabFaceOfKey(tileKey) : null;
   const Icon = KIND_ICONS[face?.kind ?? "file"];
-  const teamContentPath = orgRoot ? pathToTeamContentDirSync(orgRoot, file.team) : "";
-  const shownPath = file.path.startsWith(`${teamContentPath}/`)
-    ? file.path.slice(teamContentPath.length + 1)
-    : file.path;
 
   useLayoutEffect(() => {
     ref.current?.focus({ preventScroll: true });
@@ -96,7 +139,7 @@ function QuickViewSheet({ file }: { file: QuickViewFile }) {
       <div
         ref={ref}
         role="dialog"
-        aria-label={`Quick view of ${basename(file.path)}`}
+        aria-label={`Quick view of ${name}`}
         tabIndex={-1}
         data-testid="quick-view"
         className="fixed z-40 flex flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl outline-none"
@@ -118,9 +161,9 @@ function QuickViewSheet({ file }: { file: QuickViewFile }) {
         <div className="flex items-center gap-2 border-b border-border py-2 pr-2 pl-3.5">
           {face?.icon ?? <Icon size={16} className="shrink-0 text-muted-foreground" />}
           <div className="min-w-0 flex-1">
-            <div className="truncate text-[13.5px] font-semibold">{basename(file.path)}</div>
-            <div className="truncate font-mono text-[11px] text-muted-foreground" title={file.path}>
-              {shownPath}
+            <div className="truncate text-[13.5px] font-semibold">{name}</div>
+            <div className="truncate font-mono text-[11px] text-muted-foreground" title={detail}>
+              {detail}
             </div>
           </div>
           <span className="rounded-full border border-border px-1.5 text-[10.5px] leading-[17px] font-semibold text-muted-foreground">
@@ -139,9 +182,7 @@ function QuickViewSheet({ file }: { file: QuickViewFile }) {
             <X />
           </Button>
         </div>
-        <div className="min-h-0 flex-1 overflow-auto">
-          {teamContentPath && <FileBody file={file} teamContentPath={teamContentPath} />}
-        </div>
+        <div className="min-h-0 flex-1 overflow-auto">{body}</div>
         <div className="flex items-center gap-2 border-t border-border px-3 py-2 text-[11.5px] text-muted-foreground">
           {full ? (
             <span role="alert" className="text-foreground">
@@ -156,7 +197,7 @@ function QuickViewSheet({ file }: { file: QuickViewFile }) {
           )}
           <span className="ml-auto">
             <Kbd>{formatKeystrokeDisplay("Enter")}</Kbd> {open ? "Go to tile" : "Open"} ·{" "}
-            <Kbd>Esc</Kbd> Close · double-click a file opens it
+            <Kbd>Esc</Kbd> Close
           </span>
         </div>
       </div>
@@ -175,4 +216,23 @@ function FileBody({ file, teamContentPath }: { file: QuickViewFile; teamContentP
     return <ExcalidrawViewer {...common} readOnly />;
   }
   return renderViewer(common, file.hash ? { pendingHash: file.hash } : {});
+}
+
+const noLoadingReport = () => {};
+
+/** A built-in as its tile draws it, placed in the team on screen. */
+function TileBody({ tile }: { tile: QuickViewTile }) {
+  const orgRoot = useOrgStore((s) => s.orgs.find((o) => o.slug === s.activeOrgSlug)?.org_root);
+  const org = useOrgStore((s) => s.activeOrgSlug);
+  const teamName = useOrgStore((s) => s.activeTeamName);
+  const team = org && teamName ? { org, team: teamName } : null;
+  const kind = tileBodyKinds.find((k) => k.matches(tile.key));
+  if (!kind || !orgRoot) return null;
+  return (
+    <kind.Body
+      tileKey={tile.key}
+      context={{ visible: true, reportLoading: noLoadingReport }}
+      place={{ orgRoot, team }}
+    />
+  );
 }
