@@ -232,11 +232,13 @@ function scopeOf(
     return null;
   }
   const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey);
-  // Keyboard focus first: the tile-focus store is not yet fed by clicks or focusin, and it
-  // becomes the one source of truth once it is.
+  // The tile-focus store first: it is the one source of truth, fed by focus, by a press into any
+  // tile and by a frame's press (`tile-focus-feed.ts`), and it draws the focus edge. A press that
+  // takes no keyboard focus leaves the keyboard in the tile focused before, so the keyboard alone
+  // would act on that one. Keyboard focus answers only where the store names no tile here.
   const candidates = [
-    focusedCellInDom(cells),
     focusOfTeam(useTileFocus.getState().byTeam, scopeId).focused,
+    focusedCellInDom(cells),
     s.activeWorkspace?.[teamKey] ?? null,
   ];
   return {
@@ -296,13 +298,15 @@ function scopeOfFocusedCell(): TileScopeId {
   const scopeId = focusedScopeId();
   const teamKey = teamOfScope(scopeId);
   const state = useViewerStore.getState();
-  const cell = focusedCellInDom(cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey));
-  if (cell) return scopeHoldingCell(state, teamKey, cell);
+  // The tile-focus store first, as `scopeOf` reads it: the focus edge and the keys name one tile.
   if (focusOfTeam(useTileFocus.getState().byTeam, scopeId).focused) return scopeId;
   const scopes = scopesOfTeam(teamKey);
   const focused = scopes.find((id) => focusOfTeam(useTileFocus.getState().byTeam, id).focused);
+  if (focused) return focused;
+  const cell = focusedCellInDom(cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey));
+  if (cell) return scopeHoldingCell(state, teamKey, cell);
   const expanded = scopes.find((id) => useTileExpand.getState().byTeam[id]);
-  return focused ?? expanded ?? scopeId;
+  return expanded ?? scopeId;
 }
 
 /** The focused tile when it is a tile with tabs of its own (not a workspace). */
