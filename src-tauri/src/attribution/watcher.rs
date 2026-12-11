@@ -322,7 +322,7 @@ impl CheckpointWatcher {
                     // git-ai keeps a folder per worktree it ever saw, long after the worktree is
                     // removed: only the live worktrees' are watched (their data stays on disk).
                     if container.ends_with("ai/worktrees") {
-                        children.retain(|child| is_live_worktree(child, &live));
+                        Vec::retain(&mut children, |child| is_live_worktree(child, &live));
                     }
                     children
                 };
