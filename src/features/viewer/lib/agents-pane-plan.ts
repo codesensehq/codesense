@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
- * The agents pane's one pure plan: which teams show, which agents a search, Show filter, team
- * scope, workspace arrow and agent chip leave in view, and the header's visible/total counts. The
- * view renders this plan as is; these filters are the only narrowing.
+ * The agents pane's one pure plan: which agents a search, Show filter, workspace arrow and agent
+ * chip leave in view, and the header's visible/total counts. The view renders this plan as is;
+ * these filters are the only narrowing.
  */
 
 import { flattenNodes, NO_WORKSPACE_ID } from "@/features/agents/lib/agent-list-layout";
@@ -46,7 +46,7 @@ export interface PaneRules {
   textOf: (node: AgentTreeNode) => string;
 }
 
-/** One team's rows that stay in view, flattened: the pane shows team › workspace › agent. */
+/** One team's rows that stay in view, flattened. */
 export interface PlannedTeam {
   teamKey: string;
   rows: AgentTreeNode[];
@@ -56,34 +56,28 @@ export interface PlannedTeam {
 }
 
 export interface PanePlan {
-  /** The visible teams, in the order given, each with its rows that stay in view. */
+  /** The teams with rows that stay in view, in the order given. */
   teams: PlannedTeam[];
   /** The agents a search or Show filter keeps, by `agentRowKey` (one handle can run in two
    *  teams), or null when neither narrows the list. */
   keep: ReadonlySet<string> | null;
-  /** Every listed agent in the teams in view (a hidden team's are not counted), before any
-   *  search, Show filter, workspace arrow or agent chip. The filter
-   *  menu's All ({@link PanePlan.counts}) counts after the chip and the arrow, so it equals this
-   *  only while neither is on. */
+  /** Every listed agent, before any search, Show filter, workspace arrow or agent chip. The
+   *  filter menu's All ({@link PanePlan.counts}) counts after the chip and the arrow, so it equals
+   *  this only while neither is on. */
   total: number;
-  /** Every listed agent, a hidden team's included: the header's "of" count, so a pane with a team
-   *  hidden reads visible/all. */
-  everyTotal: number;
   /** Agents in view after every filter. */
   visible: number;
-  /** Whether a search, Show, workspace or agent filter narrows the teams in view, so the count
-   *  shows "visible/total". */
+  /** Whether a search, Show, workspace or agent filter narrows the list, so the count shows
+   *  "visible/total". */
   filtering: boolean;
   /** Whether folds are frozen: only a typed search or a workspace chip freezes them, and opens
-   *  every group they keep a match in. A Show filter or a hidden team leaves folds working, so a
-   *  folded group stays folded under it. */
+   *  every group they keep a match in. A Show filter leaves folds working, so a folded group
+   *  stays folded under it. */
   freezesFolds: boolean;
-  /** Show-filter counts over the teams in view, after the agent chip and the workspace arrow: a
+  /** Show-filter counts over every listed agent, after the agent chip and the workspace arrow: a
    *  bucket counts the rows it would show, so with no search typed the bucket in use counts
    *  {@link PanePlan.visible}. With neither chip nor arrow on, All equals {@link PanePlan.total}. */
   counts: Record<AgentStatusFilter, number>;
-  /** The hidden teams the agent chip's agent runs in, when the chip is on. */
-  chipHiddenTeams: string[];
 }
 
 /** Each launched agent's launcher in a launch tree, by handle. */
@@ -98,24 +92,18 @@ function launchersOf(
   return out;
 }
 
-/** Plan the pane for one render. Hidden teams drop out whole; a workspace filter keeps only its
- *  workspace's rows, and only in its own team; the agent chip keeps only its agent's sessions. */
+/** Plan the pane for one render. A workspace filter keeps only its workspace's rows, and only in
+ *  its own team; the agent chip keeps only its agent's sessions. */
 export function planAgentsPane(
   teams: readonly PaneTeam[],
-  hiddenTeams: readonly string[],
   filter: PaneFilter,
   rules: PaneRules,
 ): PanePlan {
-  // A hidden team whose agents have all ended is not on the pane: the hidden list counts only
-  // teams the pane still shows.
-  const hidden = hiddenTeams.filter((key) => teams.some((t) => t.teamKey === key));
-  const visibleTeams = teams.filter((t) => !hidden.includes(t.teamKey));
-  const total = countNodes(visibleTeams.flatMap((t) => t.nodes));
-  const everyTotal = countNodes(teams.flatMap((t) => t.nodes));
+  const total = countNodes(teams.flatMap((t) => t.nodes));
   const searching = filter.query.trim() !== "" || filter.status !== "all";
   const keep = searching ? new Set<string>() : null;
   if (keep) {
-    for (const team of visibleTeams) {
+    for (const team of teams) {
       const kept = filteredRowKeys(
         team.nodes,
         team.teamKey,
@@ -134,7 +122,7 @@ export function planAgentsPane(
 
   const planned: PlannedTeam[] = [];
   const counts: Record<AgentStatusFilter, number> = { all: 0, working: 0, needs: 0, idle: 0 };
-  for (const team of visibleTeams) {
+  for (const team of teams) {
     // The rows the chip and the arrow leave: what every Show bucket is counted over.
     const allRows = flattenNodes(team.nodes).map((n) => ({ ...n, children: [] }) as AgentTreeNode);
     const launchers = launchersOf(team.nodes);
@@ -173,21 +161,5 @@ export function planAgentsPane(
     if (rows.length > 0) planned.push({ teamKey: team.teamKey, rows, launchers });
   }
   const visible = planned.reduce((n, t) => n + t.rows.filter((row) => !row.scopeContext).length, 0);
-  const chipHiddenTeams =
-    agentKey === null
-      ? []
-      : teams
-          .filter((t) => hidden.includes(t.teamKey) && flattenNodes(t.nodes).some(ofChip))
-          .map((t) => t.teamKey);
-  return {
-    teams: planned,
-    keep,
-    total,
-    everyTotal,
-    visible,
-    filtering,
-    freezesFolds,
-    counts,
-    chipHiddenTeams,
-  };
+  return { teams: planned, keep, total, visible, filtering, freezesFolds, counts };
 }

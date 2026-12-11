@@ -46,7 +46,6 @@ import {
   groupAgents,
   inOpenContextRepo,
   isBuiltin,
-  type AgentTeamGroup,
 } from "../lib/agent-display";
 import {
   agentRowLineParts,
@@ -70,8 +69,8 @@ const CLOCK_MS = 30_000;
 const showDefinition = (key: string, after?: () => void) => showAgent(key, false, after);
 
 /**
- * Every user-owned agent you can see: Mine (only you, kept in your scratch space) and one
- * group per synced team, each in a fixed order by name. The starters CodeSense ships are
+ * Every user-owned agent you can see: Mine (only you, kept in your scratch space) and Shared
+ * (every team agent), each in a fixed order by name. The starters CodeSense ships are
  * templates, not agents — they live behind the New agent dialog, not here. Every row is
  * fully usable: anyone can launch, edit, archive, duplicate or delete any agent.
  */
@@ -102,7 +101,7 @@ export function AgentList({
   const listError = useAgentsStore((s) => s.listError);
   const includeArchived = useAgentsStore((s) => s.includeArchived);
   const setIncludeArchived = useAgentsStore((s) => s.setIncludeArchived);
-  // Tiles on, the list is flat: no Mine or team headings.
+  // Tiles on, the list is flat: no Mine or Shared headings.
   const flat = useTilesFlag() === true;
   const activeOrg = useOrgStore((s) => s.activeOrgSlug);
   if (rows === null) {
@@ -120,9 +119,9 @@ export function AgentList({
   }
   // Tiles on, only the open context repo's agents (and Mine) show; the store keeps every row.
   const shown = flat ? rows.filter((r) => inOpenContextRepo(r, activeOrg)) : rows;
-  const { mine, teams } = groupAgents(filter ? shown.filter(filter) : shown);
-  const empty = mine.length === 0 && teams.length === 0;
-  const count = mine.length + teams.reduce((n, g) => n + g.rows.length, 0);
+  const { mine, shared } = groupAgents(filter ? shown.filter(filter) : shown);
+  const empty = mine.length === 0 && shared.length === 0;
+  const count = mine.length + shared.length;
   return (
     <RoutinesByAgent.Provider value={routinesContext}>
       <div data-testid="agent-list" className="flex min-h-0 flex-1 flex-col">
@@ -158,10 +157,7 @@ export function AgentList({
               body="Pick a template or start blank from the New agent button above."
             />
           ) : flat ? (
-            <AgentRows
-              rows={[...mine, ...teams.flatMap((group) => group.rows)]}
-              onDelete={onDelete}
-            />
+            <AgentRows rows={[...mine, ...shared]} onDelete={onDelete} />
           ) : (
             <>
               <AgentGroup
@@ -171,9 +167,12 @@ export function AgentList({
                 empty="No agents just for you yet."
                 onDelete={onDelete}
               />
-              {teams.map((group) => (
-                <TeamGroup key={group.id} group={group} onDelete={onDelete} />
-              ))}
+              {shared.length > 0 && (
+                <section aria-label="Shared" data-testid="agent-shared-group">
+                  <GroupHead icon={<Users />} title="Shared" count={shared.length} />
+                  <AgentRows rows={shared} onDelete={onDelete} />
+                </section>
+              )}
             </>
           )}
         </div>
@@ -235,21 +234,6 @@ function AgentGroup({
       ) : (
         <AgentRows rows={rows} onDelete={onDelete} />
       )}
-    </section>
-  );
-}
-
-function TeamGroup({
-  group,
-  onDelete,
-}: {
-  group: AgentTeamGroup;
-  onDelete: (row: AgentRow) => void;
-}) {
-  return (
-    <section aria-label={group.label} data-testid="agent-team-group" data-team={group.id}>
-      <GroupHead icon={<Users />} title={group.label} count={group.rows.length} />
-      <AgentRows rows={group.rows} onDelete={onDelete} />
     </section>
   );
 }

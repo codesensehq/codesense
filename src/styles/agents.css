@@ -1237,7 +1237,7 @@
   outline-offset: -1px;
 }
 
-/* The filter menu: Teams checklist, Show, Arrange. Fixed to the window, out of the dock's
+/* The filter menu: Show, Arrange. Fixed to the window, out of the dock's
    clipping; the find field places it (top or bottom, right, max-height) toward the side with room. */
 .ag-fpop {
   position: fixed;
@@ -1255,8 +1255,8 @@
     0 0 0 1px var(--ag-line),
     0 10px 28px rgb(0 0 0 / 0.22);
 }
-/* With too little room the long section scrolls: Teams (at least 72px of it), or Show (at least
-   two rows) when there are no teams. What follows it stays in view, and more below fades in. */
+/* With too little room the Show section scrolls (at least two rows of it). What follows it stays
+   in view, and more below fades in. */
 .ag-fm-scroll {
   flex: 0 1 auto;
   min-height: 72px;
@@ -1283,20 +1283,13 @@
 .ag-fm-sec:first-child {
   padding-top: 6px;
 }
-/* Every section after the first opens on the same hairline, so Teams, Show and Arrange read as
-   three equal parts. */
+/* Every section after the first opens on the same hairline, so Show and Arrange read as equal
+   parts. */
 .ag-fm-sec:not(:first-child) {
   margin: 6px 2px 0;
   padding: 10px 4px 4px;
   border-top: 1px solid var(--ag-line);
 }
-.ag-fm-orgname {
-  padding: 2px 6px 2px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--ag-muted);
-}
-.ag-fm-team,
 .ag-fm-item {
   display: flex;
   align-items: center;
@@ -1307,35 +1300,15 @@
   font-size: 12px;
   text-align: left;
 }
-.ag-fm-team:hover,
 .ag-fm-item:hover {
   background: var(--ag-hover);
 }
-.ag-fm-item:focus-visible,
-.ag-fm-team:has(input:focus-visible) {
+.ag-fm-item:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
-.ag-fm-team input:focus-visible {
-  outline: none;
-}
-.ag-fm-team input {
-  flex: none;
-  width: 14px;
-  min-width: 0;
-  height: 14px;
-  margin: 0;
-  accent-color: var(--cs-accent, var(--accent));
-}
-/* The last team shown stays checked: its box reads as fixed, and its title says why. */
-.ag-fm-team:has(input:disabled) {
-  cursor: default;
-}
-.ag-fm-team input:disabled {
-  opacity: 0.55;
-}
-/* One 14px slot for the checkbox or status mark, so Teams and Show labels start at one x. The
-   mark sets its own 8px width inline, so the slot is held by min-width. */
+/* One 14px slot for the status mark, so the Show labels start at one x. The mark sets its own
+   8px width inline, so the slot is held by min-width. */
 .ag-fm-item > :first-child {
   flex: none;
   width: 14px;
@@ -1343,7 +1316,6 @@
   display: grid;
   place-items: center;
 }
-.ag-fm-team > span:nth-child(2),
 .ag-fm-item > span:nth-child(2) {
   flex: 1 1 auto;
   min-width: 0;
@@ -1388,66 +1360,7 @@
   outline-offset: -1px;
 }
 
-/* A team header: org › team, in the pane's ink, over a rule. A team takes no hue: colour in the
-   pane means status (dots, the needs-you amber) and machine (a remote agent's mark). */
-.ag-team + .ag-team {
-  margin-top: 4px;
-}
-/* The team's heading holds only its fold button. */
-.ag-team-title {
-  margin: 0;
-  font: inherit;
-}
-.ag-team-head {
-  position: relative;
-  z-index: 3;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  width: 100%;
-  min-height: 28px;
-  /* The text starts on the column the cards' contents start on (15px); the chevron ends where a
-     card's own chevron does. */
-  padding: 5px 16px 5px 15px;
-  font-size: 11.5px;
-  font-weight: 600;
-  text-align: left;
-  background: var(--ag-bg);
-  /* The rule under the header, a step firmer than a card's edge: the team is the larger break. */
-  box-shadow: 0 1px 0 color-mix(in oklab, var(--ag-text) 26%, var(--ag-bg));
-  transition: background-color 120ms ease;
-}
-.ag-team-head:hover,
-.ag-team:has(.ag-team-funnel:hover) .ag-team-head {
-  background: var(--ag-hover);
-}
-.ag-team-head:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
-}
-.ag-team-org,
-.ag-team-name {
-  white-space: nowrap;
-}
-.ag-team-org {
-  /* A step quieter than the team name, which takes the full ink. */
-  font-weight: 500;
-  color: var(--ag-muted);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.ag-team-name {
-  color: var(--ag-text);
-  font-weight: 650;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.ag-team-sep {
-  color: var(--ag-faint);
-  font-weight: 400;
-}
+/* A needs-you count beside the pane's title. */
 .ag-team-need {
   display: inline-flex;
   align-items: center;
@@ -1457,60 +1370,6 @@
   font-weight: 600;
   color: var(--ag-needs-text);
 }
-.ag-team-chevron {
-  margin-left: auto;
-  color: var(--ag-faint);
-  /* Tailwind's -rotate-90 sets the rotate property; a transform here as well would add to it
-     and turn a folded team's chevron upside down. */
-  transition:
-    opacity 120ms ease,
-    rotate 120ms ease;
-}
-/* A team's funnel: the workspace card's filter, in the same 18px slot over the chevron (the
-   chevron's centre, 16px + 6px in from the right). Hover or focus swaps it in; on, it stays lit. */
-.ag-team {
-  position: relative;
-}
-.ag-team-funnel {
-  position: absolute;
-  z-index: 4;
-  top: 50%;
-  right: 13px;
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  margin-top: -9px;
-  border-radius: 4px;
-  color: var(--ag-faint);
-  opacity: 0;
-  transition:
-    opacity 120ms ease,
-    color 120ms ease,
-    background-color 120ms ease;
-}
-.ag-team:hover .ag-team-funnel,
-.ag-team:focus-within .ag-team-funnel,
-.ag-team-funnel[aria-pressed="true"] {
-  opacity: 1;
-}
-.ag-team[data-funnel]:hover .ag-team-chevron,
-.ag-team[data-funnel]:focus-within .ag-team-chevron,
-.ag-team[data-funnel="on"] .ag-team-chevron {
-  opacity: 0;
-}
-.ag-team-funnel:hover {
-  color: var(--ag-text);
-  background: color-mix(in oklab, var(--ag-text) 10%, transparent);
-}
-.ag-team-funnel[aria-pressed="true"] {
-  color: var(--cs-accent, var(--accent));
-}
-.ag-team-funnel:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -1px;
-}
-
 /* A workspace card: the body folds it, the name folds it too, and the arrow (on hover or focus)
    filters the list to it. The card is not a button, so it holds no nested buttons. */
 .ag-ws-head-row {
@@ -1620,7 +1479,6 @@
 }
 /* Reduced motion: a fold's chevron turns at once, and the needs-you bar does not grow. */
 @media (prefers-reduced-motion: reduce) {
-  .ag-team-chevron,
   .ag-ws-chevron {
     transition: opacity 120ms ease;
   }
@@ -2288,29 +2146,6 @@ html[data-ag-card-drag="refused"] * {
   font-size: 11px;
 }
 
-/* Management is another arrangement of the same session rows. */
-.ag-view-switch {
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  background: var(--ag-hover);
-  border-radius: 5px;
-}
-.ag-view-switch button {
-  padding: 2px 5px;
-  font-size: 11px;
-  color: var(--ag-muted);
-  border-radius: 3px;
-}
-.ag-view-switch button[aria-pressed="true"] {
-  background: var(--ag-bg);
-  color: var(--ag-text);
-  font-weight: 600;
-}
-.ag-view-switch button:hover {
-  color: var(--ag-text);
-}
-.ag-view-switch button:focus-visible,
 .ag-manager-fold:focus-visible,
 .ag-native-detail:focus-visible {
   outline: 1px solid var(--ag-text);
@@ -2430,14 +2265,6 @@ html[data-ag-card-drag="refused"] * {
     height: auto;
     min-height: 38px;
     padding-block: 4px;
-  }
-  .ag-view-switch {
-    order: 1;
-    flex-basis: 100%;
-    margin: 3px 6px;
-  }
-  .ag-view-switch button {
-    flex: 1;
   }
 }
 

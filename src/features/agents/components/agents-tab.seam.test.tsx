@@ -307,10 +307,9 @@ describe("Agents tab", () => {
     await loaded();
     expect(rowKeys()).toEqual(grouped);
     expect(screen.queryByRole("region", { name: "Mine" })).toBeNull();
-    expect(screen.queryByRole("region", { name: "backend · acme" })).toBeNull();
-    expect(screen.queryByTestId("agent-team-group")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Shared" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Mine" })).toBeNull();
-    // Today's group order, concatenated: Mine first, then the team's agents by name.
+    // The groups' order, concatenated: Mine first, then the shared agents by name.
     expect(grouped.slice(0, 4)).toEqual([
       "_personal/1/personal/dev",
       "acme/backend/reviewer",
@@ -347,11 +346,16 @@ describe("Agents tab", () => {
       expect(useAgentsStore.getState().rows!.some((r) => r.key === TRIAGE)).toBe(true);
     });
 
-    it("with tiles off, lists every repo's agents in team groups", async () => {
+    it("with tiles off, lists every repo's agents in the one Shared group", async () => {
       await loaded();
       addOutsider();
-      expect(rowKeys()).toContain("elsewhere/ops/outsider");
-      expect(screen.getAllByTestId("agent-team-group").length).toBeGreaterThan(1);
+      const shared = screen.getByRole("region", { name: "Shared" });
+      expect(
+        within(shared)
+          .getAllByTestId("agent-row")
+          .map((r) => r.dataset.agentKey),
+      ).toContain("elsewhere/ops/outsider");
+      expect(screen.getAllByTestId("agent-shared-group")).toHaveLength(1);
     });
   });
 
@@ -360,10 +364,10 @@ describe("Agents tab", () => {
     await loaded();
     act(() => useAgentsStore.setState({ rows: [] }));
     expect(await screen.findByTestId("agent-list-empty")).toHaveTextContent("No agents yet");
-    expect(screen.queryByTestId("agent-team-group")).toBeNull();
+    expect(screen.queryByTestId("agent-shared-group")).toBeNull();
   });
 
-  it("groups Mine then one group per team, each by name, every row with its facts", async () => {
+  it("groups Mine then Shared, each by name, every row with its facts", async () => {
     await loaded();
     const mine = screen.getByRole("region", { name: "Mine" });
     expect(
@@ -371,7 +375,7 @@ describe("Agents tab", () => {
         .getAllByTestId("agent-row")
         .map((r) => r.dataset.agentKey),
     ).toEqual(["_personal/1/personal/dev"]);
-    const team = screen.getByRole("region", { name: "backend · acme" });
+    const team = screen.getByRole("region", { name: "Shared" });
     expect(
       within(team)
         .getAllByTestId("agent-row")

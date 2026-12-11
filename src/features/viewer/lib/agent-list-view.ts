@@ -417,15 +417,13 @@ export function agentDetailLine(parts: {
 /**
  * A list row's second line, in two parts split where a "launched by" mark goes.
  *
- * `lead` names what the row's place does not already say: its team (when the list spans teams),
- * a role its piece cannot show (a manager's queen and a worker's pawn say theirs; a custom role's
+ * `lead` names what the row's place does not already say: a role its piece cannot show (a manager's queen and a worker's pawn say theirs; a custom role's
  * generic piece does not), a workspace no card above it names, and a machine other than This
  * Mac. `tail` says what runs it and for how long. When nothing else would show and no launcher
  * fills the line, a stopped run's status word stands in (its first line then leaves it out), else
  * the role (unless it only repeats the agent's name).
  */
 export function agentRowLine(parts: {
-  team: string | null;
   role: string;
   /** The row's piece shows its role, so the line need not. */
   pieceShowsRole: boolean;
@@ -446,7 +444,6 @@ export function agentRowLine(parts: {
       .filter((x): x is string => Boolean(x))
       .join(" · ");
   const lead = join([
-    parts.team,
     parts.pieceShowsRole ? null : parts.role,
     parts.workspace,
     parts.machine,

@@ -167,7 +167,6 @@ describe("row detail line", () => {
 
   it("a list row's line leaves the role to its piece and says what runs it and for how long", () => {
     const base = {
-      team: null,
       role: "Worker",
       pieceShowsRole: true,
       workspace: null,
@@ -178,9 +177,9 @@ describe("row detail line", () => {
       hasVia: false,
     };
     expect(agentRowLine(base)).toEqual({ lead: "", tail: "Claude · 18m" });
-    // A Status row: team and workspace lead, ahead of where a launcher goes.
-    expect(agentRowLine({ ...base, team: "riverside", workspace: "SV-3", hasVia: true })).toEqual({
-      lead: "riverside · SV-3",
+    // A Status row: its workspace leads, ahead of where a launcher goes.
+    expect(agentRowLine({ ...base, workspace: "SV-3", hasVia: true })).toEqual({
+      lead: "SV-3",
       tail: "Claude · 18m",
     });
     // A custom role's piece cannot say it, so the line does.

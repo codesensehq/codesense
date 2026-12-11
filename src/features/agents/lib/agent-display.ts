@@ -8,19 +8,11 @@ import type {
 } from "@/tauri/commands";
 import { agentCliLabel } from "@/shared/lib/agent-clis";
 
-/** One synced team's agents, in the order they render. */
-export interface AgentTeamGroup {
-  /** `org/team`, the group's identity. */
-  id: string;
-  label: string;
-  rows: AgentRow[];
-}
-
-/** The list's groups: the caller's personal agents, one group per synced team, then the
+/** The list's groups: the caller's personal agents, the shared (team) agents, then the
  *  starters CodeSense ships. */
 export interface AgentGroups {
   mine: AgentRow[];
-  teams: AgentTeamGroup[];
+  shared: AgentRow[];
   builtin: AgentRow[];
 }
 
@@ -57,21 +49,13 @@ function byName(a: AgentRow, b: AgentRow): number {
   );
 }
 
-/** Split rows into Mine (the personal space), one group per team and the starters, each by
- *  name. Every row but a starter is fully usable and editable whichever group it is in. */
+/** Split rows into Mine (the personal space), Shared (every team agent) and the starters,
+ *  each by name. Every row but a starter is fully usable and editable whichever group it is in. */
 export function groupAgents(rows: readonly AgentRow[]): AgentGroups {
   const sorted = [...rows].sort(byName);
-  const teams = new Map<string, AgentTeamGroup>();
-  for (const row of sorted) {
-    if (row.scope !== "team") continue;
-    const id = `${row.org}/${row.team}`;
-    const group = teams.get(id) ?? { id, label: teamLabel(row), rows: [] };
-    group.rows.push(row);
-    teams.set(id, group);
-  }
   return {
     mine: sorted.filter((r) => r.scope === "personal"),
-    teams: [...teams.values()].sort((a, b) => a.id.localeCompare(b.id)),
+    shared: sorted.filter((r) => r.scope === "team"),
     builtin: sorted.filter(isBuiltin),
   };
 }
@@ -87,20 +71,12 @@ export function inOpenContextRepo(
   return row.scope === "personal" || (activeOrgSlug !== null && row.org === activeOrgSlug);
 }
 
-/** A team as a group heading: its name, with the org it belongs to. */
-function teamLabel(row: Pick<AgentRow, "org" | "team">): string {
-  return `${row.team} · ${row.org}`;
-}
-
-/** Where an agent lives, in words: Personal, its team, or Built-in. With `teamless` (tiles on)
- *  a team agent is just Shared: a context repo has one team, and it is never named. */
-export function placeLabel(
-  row: Pick<AgentRow, "scope" | "org" | "team">,
-  teamless = false,
-): string {
+/** Where an agent lives, in words: Only me, Shared (a team agent; its team is never named), or
+ *  Built-in. */
+export function placeLabel(row: Pick<AgentRow, "scope">): string {
   if (row.scope === "personal") return "Only me";
   if (row.scope === "builtin") return "Built-in";
-  return teamless ? "Shared" : teamLabel(row);
+  return "Shared";
 }
 
 /** The runtime's product name. */

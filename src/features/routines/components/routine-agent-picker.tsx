@@ -64,7 +64,7 @@ export function RoutineAgentPicker({
   const teamInView = useTeamInView();
   const rows = agents ?? [];
   const offered = rows.filter((r) => !r.archived && offeredTo(r, routine, teamInView));
-  const { mine, teams } = groupAgents(offered);
+  const { mine, shared } = groupAgents(offered);
 
   const groups: PortaledSelectGroup[] = [];
   const savedRef = saved?.ref.trim() ?? "";
@@ -92,8 +92,8 @@ export function RoutineAgentPicker({
   if (routine.scope === "personal" && mine.length > 0) {
     groups.push({ label: "Mine", options: mine.map((r) => option(r)) });
   }
-  for (const team of teams) {
-    groups.push({ label: `Team · ${team.label}`, options: team.rows.map((r) => option(r)) });
+  if (shared.length > 0) {
+    groups.push({ label: "Shared", options: shared.map((r) => option(r)) });
   }
   // Templates (builtins) are deliberately excluded here: a routine is a configured, named
   // agent — pick one you've saved. New agent → Use template to make one first.

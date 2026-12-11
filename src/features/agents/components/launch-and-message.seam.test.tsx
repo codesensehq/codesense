@@ -1569,7 +1569,7 @@ describe("launch sheet: context worktrees", () => {
       expect(note.textContent).toContain("Edits stay on that branch");
       expect(note.textContent?.includes("default/content")).toBe(!on);
     });
-    it("the agent picker lists Mine and each team's group only with tiles off", async () => {
+    it("the agent picker lists Mine and Shared only with tiles off", async () => {
       // The fixture's team agents live in the repo `acme`.
       useOrgStore.setState({ activeOrgSlug: "acme" });
       const { sheet } = renderSheet({ teamKey: TEAM, agentKey: TRIAGE });
@@ -1581,7 +1581,8 @@ describe("launch sheet: context worktrees", () => {
       expect(choices.some((choice) => choice.textContent?.includes("Triage"))).toBe(true);
       expect(groups.some((g) => g.getAttribute("aria-label") === "Templates")).toBe(true);
       expect(screen.queryByText("Mine") !== null).toBe(!on);
-      expect(groups.some((g) => (g.getAttribute("aria-label") ?? "").includes(" · "))).toBe(!on);
+      expect(groups.some((g) => g.getAttribute("aria-label") === "Shared")).toBe(!on);
+      expect(groups.some((g) => (g.getAttribute("aria-label") ?? "").includes(" · "))).toBe(false);
       if (on) expect(groups.some((g) => g.getAttribute("aria-label") === null)).toBe(true);
     });
   });
