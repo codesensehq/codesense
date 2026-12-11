@@ -36,6 +36,7 @@ import {
 
 import { useTeamRenderGate } from "@/app/hooks/use-team-render-gate";
 import { TeamWorkspaceEmptyState } from "@/features/dashboard/components/team-workspace-empty-state";
+import { followOlderNotesTile } from "@/features/notes/lib/notes-tile-migration";
 import {
   resolveMainTreeSurfaces,
   teamPaneVisible,
@@ -310,6 +311,10 @@ export function Workbench() {
       );
     });
   }, [edgeShown, activeOrgSlug]);
+  // The older Notes tile follows the note it showed: at every launch, and for each org shown.
+  useEffect(() => {
+    if (activeOrgSlug !== null) void followOlderNotesTile(activeOrgSlug);
+  }, [activeOrgSlug]);
   // With the tiles flag on, the right bar docks in the main row: the row's width decides its
   // fold, and every tile body is drawn in one layer here, so a body moving between a tile and the
   // bar keeps its parent.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! The rename rewrite's tests: each ref form, a folder, closed entries, pins, a person's write
-//! that races it, the team-folder rule and the flag-off rule.
+//! that races it, the team-folder rule, the flag-off rule and the older Notes tile's exact key.
 
 use super::*;
 use crate::domain::Principal;
@@ -406,6 +406,141 @@ fn a_rename_rewrites_a_windows_pins_and_keeps_the_rest() {
     );
     assert_eq!(s.window_pins("second").unwrap(), ["agent:acme:core/dev"]);
     assert!(!s.rewrite_refs(&team("old", "new")).unwrap().pins);
+}
+
+fn notes_tile(to: &str) -> RefRewrite {
+    RefRewrite::Exact {
+        from: NOTES_TILE_KEY.into(),
+        to: format!("notes:{to}"),
+    }
+}
+
+/// The older Notes tile follows the note it showed: as a tab and the active tab of one group, and
+/// as another group's closed entry. The window's Notes pin is the app's button and keeps its key,
+/// a key that only starts like it is left alone, and a second run writes nothing.
+#[test]
+fn the_older_notes_tile_follows_its_note_and_the_pin_stays() {
+    let home = tempdir().unwrap();
+    let s = store(home.path(), true);
+    let old = NOTES_TILE_KEY;
+    let tabbed = SavedNode::Leaf {
+        id: "ws-1".into(),
+        workspace_id: "ws-1".into(),
+        tabs: vec!["ws-1".into(), old.into(), "notes:scratch-copy".into()],
+        active: old.into(),
+    };
+    s.commit(
+        "main",
+        0,
+        put(SavedNode::Split {
+            axis: Axis::Row,
+            children: vec![tabbed, leaf("ws-2")],
+            sizes: vec![50.0, 50.0],
+        }),
+    )
+    .unwrap();
+    s.commit("side", 0, put(row(&["ws-3", old]))).unwrap();
+    s.write(
+        "side",
+        person(1, &close_and_remember(old, &closed_tile(old, &[old], old))),
+    )
+    .unwrap();
+    s.set_window_pins("main", vec!["inbox:acme".into(), old.into()])
+        .unwrap();
+
+    let done = s.rewrite_refs(&notes_tile("0a1b-2c")).unwrap();
+    let mut wrote: Vec<&str> = done.files.iter().map(|(id, _)| id.as_str()).collect();
+    wrote.sort_unstable();
+    assert_eq!(wrote, ["main", "side"]);
+    assert!(!done.pins);
+
+    let SavedNode::Split { children, .. } = s.load("main").unwrap().file.root.unwrap() else {
+        panic!("a split");
+    };
+    assert_eq!(
+        children[0],
+        SavedNode::Leaf {
+            id: "ws-1".into(),
+            workspace_id: "ws-1".into(),
+            tabs: vec![
+                "ws-1".into(),
+                "notes:0a1b-2c".into(),
+                "notes:scratch-copy".into()
+            ],
+            active: "notes:0a1b-2c".into(),
+        }
+    );
+    let closed: Vec<String> = s
+        .load("side")
+        .unwrap()
+        .file
+        .closed
+        .iter()
+        .map(|entry| match entry {
+            ClosedEntry::Tile { tile_key, .. } | ClosedEntry::Tab { tile_key, .. } => {
+                tile_key.clone()
+            }
+        })
+        .collect();
+    assert_eq!(closed, ["notes:0a1b-2c"]);
+    assert_eq!(s.window_pins("main").unwrap(), ["inbox:acme", old]);
+
+    let again = s.rewrite_refs(&notes_tile("0a1b-2c")).unwrap();
+    assert!(again.files.is_empty() && again.skipped.is_empty() && !again.pins);
+}
+
+/// The older Notes tile following its note rewrites group files only: every note file beside them
+/// (`notes/{id}.md`, the index and the history markers) is byte-identical afterwards.
+#[test]
+fn the_older_notes_tile_follows_without_touching_a_note_file() {
+    let home = tempdir().unwrap();
+    let s = store(home.path(), true);
+    s.commit("main", 0, put(row(&["ws-1", NOTES_TILE_KEY])))
+        .unwrap();
+    // The notes folder sits beside `config/` in the same private scratch folder.
+    let scratch = snapshot_path(home.path(), "main")
+        .ancestors()
+        .nth(3)
+        .unwrap()
+        .to_path_buf();
+    let notes = scratch.join("notes");
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::write(
+        notes.join("0a1b-2c.md"),
+        "---\ntitle: Kept\n---\n# Kept\n\nnotes:scratch\n",
+    )
+    .unwrap();
+    std::fs::write(notes.join("index.json"), b"{\"notes\":[]}").unwrap();
+    std::fs::write(notes.join(".records-v1"), b"").unwrap();
+    let outside_groups = |all: BTreeMap<PathBuf, Vec<u8>>| -> BTreeMap<PathBuf, Vec<u8>> {
+        all.into_iter()
+            .filter(|(path, _)| !path.to_string_lossy().contains("config/groups"))
+            .collect()
+    };
+    let before = outside_groups(snapshot(home.path()));
+    assert_eq!(before.len(), 3, "the three note files");
+
+    let done = s.rewrite_refs(&notes_tile("0a1b-2c")).unwrap();
+    assert_eq!(done.files.len(), 1);
+    assert_eq!(leaves_of(&s, "main"), ["ws-1", "notes:0a1b-2c"]);
+    assert_eq!(outside_groups(snapshot(home.path())), before);
+}
+
+#[test]
+fn one_exact_key_rewrites_only_that_key() {
+    let rewrite = notes_tile("ff");
+    assert_eq!(
+        rewrite_ref("notes:scratch", &rewrite).as_deref(),
+        Some("notes:ff")
+    );
+    for kept in [
+        "notes:scratch-copy",
+        "notes:ff",
+        "doc:acme:core/notes:scratch",
+        "",
+    ] {
+        assert_eq!(rewrite_ref(kept, &rewrite), None, "{kept}");
+    }
 }
 
 /// A rename onto a ref the window already pins leaves one pin.
