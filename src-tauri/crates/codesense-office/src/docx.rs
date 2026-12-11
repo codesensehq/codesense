@@ -114,6 +114,15 @@ pub fn read(package: &Package) -> Result<Document, OfficeError> {
 /// Every edit names a paragraph from the same read, so an id that is not there refuses the
 /// whole set and writes nothing.
 pub fn edit(package: &Package, edits: &[Edit]) -> Result<String, OfficeError> {
+    package.write(&changes(package, edits)?)
+}
+
+/// The package's bytes with `edits` applied, for a caller that writes through its own gate.
+pub fn edited_bytes(package: &Package, edits: &[Edit]) -> Result<Vec<u8>, OfficeError> {
+    package.bytes_with(&changes(package, edits)?)
+}
+
+fn changes(package: &Package, edits: &[Edit]) -> Result<BTreeMap<String, Vec<u8>>, OfficeError> {
     let xml = package.part(DOCUMENT)?.ok_or(OfficeError::NotOffice)?;
     let styles = match package.part(STYLES)? {
         Some(styles) => style_levels(&styles),
@@ -121,7 +130,7 @@ pub fn edit(package: &Package, edits: &[Edit]) -> Result<String, OfficeError> {
     };
     let document = parse(&xml, &styles)?;
     let edited = apply(&xml, &document, edits)?;
-    package.write(&BTreeMap::from([(DOCUMENT.to_string(), edited)]))
+    Ok(BTreeMap::from([(DOCUMENT.to_string(), edited)]))
 }
 
 /// Each paragraph style's heading level: its outline level, else a `heading N` name.
@@ -310,9 +319,7 @@ fn parse(xml: &[u8], styles: &HashMap<String, u8>) -> Result<Document, OfficeErr
                             .map(|v| v + 1);
                     }
                     "w:tab" if open.run_depth > 0 && deleted == 0 => open.p.text.push('\t'),
-                    "w:br" | "w:cr" if open.run_depth > 0 && deleted == 0 => {
-                        open.p.text.push('\n')
-                    }
+                    "w:br" | "w:cr" if open.run_depth > 0 && deleted == 0 => open.p.text.push('\n'),
                     "w:bookmarkStart"
                     | "w:bookmarkEnd"
                     | "w:commentRangeStart"

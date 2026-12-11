@@ -8,4 +8,7 @@ pub mod docx;
 pub mod package;
 pub mod xlsx;
 
+#[cfg(any(test, feature = "testutil"))]
+pub mod testutil;
+
 pub use package::{Guard, OfficeError, Package};

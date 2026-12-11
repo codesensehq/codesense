@@ -163,7 +163,7 @@ impl Package {
         if sha256_hex(&on_disk) != self.sha256 {
             return Err(OfficeError::Changed);
         }
-        let written = self.rebuilt(changes)?;
+        let written = self.bytes_with(changes)?;
         // Re-open what was built, so a write never leaves a package this crate can't read.
         Self::from_bytes(&self.path, written.clone(), &self.guard)?;
         let dir = self.path.parent().unwrap_or(Path::new("."));
@@ -189,9 +189,10 @@ impl Package {
         Ok(sha256_hex(&written))
     }
 
-    /// The package's bytes with `changes` applied: changed parts deflated anew, every other part
-    /// copied raw, new parts last.
-    fn rebuilt(&self, changes: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, OfficeError> {
+    /// The package's bytes with `changes` applied, not written anywhere: changed parts deflated
+    /// anew, every other part copied raw, new parts last. For a caller that writes through its
+    /// own gate (the app's locked, attributed save); [`Self::write`] writes them itself.
+    pub fn bytes_with(&self, changes: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, OfficeError> {
         let mut archive = ZipArchive::new(Cursor::new(&self.bytes)).map_err(corrupt)?;
         let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
         let existing: BTreeSet<&str> = self.names().collect();
@@ -229,20 +230,7 @@ impl Package {
 pub(crate) mod tests {
     use super::*;
 
-    /// A minimal Office package: `parts` in order, deflated, with `[Content_Types].xml` first.
-    pub(crate) fn package_bytes(parts: &[(&str, &[u8])]) -> Vec<u8> {
-        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
-        let types: &[u8] = br#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>"#;
-        for (name, bytes) in
-            std::iter::once(("[Content_Types].xml", types)).chain(parts.iter().copied())
-        {
-            let options =
-                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-            writer.start_file(name, options).unwrap();
-            writer.write_all(bytes).unwrap();
-        }
-        writer.finish().unwrap().into_inner()
-    }
+    pub(crate) use crate::testutil::package_bytes;
 
     fn raw_entries(bytes: &[u8]) -> Vec<(String, u32, Vec<u8>)> {
         let mut archive = ZipArchive::new(Cursor::new(bytes)).unwrap();

@@ -79,6 +79,7 @@ const NO_IDENTITY_TOOLS: &[&str] = &[
     "connect_machine",
     "copy_between_contexts",
     "create_content_file",
+    "doc_edit",
     "create_dashboard",
     "create_local_organization",
     "create_team",

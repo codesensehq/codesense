@@ -81,6 +81,7 @@ codesense-host-proto = { path = "crates/codesense-host-proto" }
 codesense-session-server = { path = "crates/codesense-session-server" }
 codesense-pty-core = { path = "crates/codesense-pty-core" }
 codesense-fs-core = { path = "crates/codesense-fs-core" }
+codesense-office = { path = "crates/codesense-office" }
 # OS mechanisms: the command-line tool lookup, the passphrase dialog, the tray host check and PDF
 # rendering, and the web views' `localhost` proxy.
 codesense-platform = { path = "crates/codesense-platform", features = ["tray-host", "pdf", "webview-proxy"] }
@@ -204,6 +205,8 @@ keyring = "3"
 dbus = "0.9"
 
 [dev-dependencies]
+# Office documents built in memory for the docx read and edit tests.
+codesense-office = { path = "crates/codesense-office", features = ["testutil"] }
 # Count SQLite VM work in spend-cap scaling tests without a wall-clock budget.
 rusqlite = { version = "0.32", features = ["hooks"] }
 tokio = { version = "1", features = ["test-util"] }

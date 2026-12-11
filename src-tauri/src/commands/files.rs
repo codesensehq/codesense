@@ -1438,6 +1438,20 @@ pub async fn write_worktree_file(
     .await
 }
 
+/// Writes a whole file's new `bytes` (an Office document an agent edited) behind its zone's gate
+/// and the editor's lock: refused unless disk still holds the version `expected` names. Returns
+/// the new bytes' sha256.
+pub(crate) fn write_locked_content(
+    app: &tauri::AppHandle,
+    path: &Path,
+    expected: Option<&str>,
+    bytes: &[u8],
+) -> Result<String, String> {
+    let zone = file_zone(path, app)?;
+    write_locked(path, expected, || write_file_any(app, zone, path, bytes))?;
+    Ok(format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(bytes)))
+}
+
 /// Run `write` only if disk still holds the version `expected` names (the
 /// editor's lock: a SHA-256 of the base text, or "absent"). Shared by the
 /// worktree and context-file save commands; `None` writes unconditionally.

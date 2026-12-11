@@ -1552,6 +1552,9 @@ pub(crate) async fn call_for<R: tauri::Runtime>(
             .await;
             readback(readable, result.map(|()| json!({"path":dest})))
         }
+        // The path a whole-file write may go to, after the same admission a create has: for a
+        // writer that saves through the app's own lock (an Office edit).
+        "admit-write" => Ok(json!({"path": destination(&access, path("path")?)?})),
         _ => Err("unknown files operation".into()),
     }
 }
@@ -2265,6 +2268,12 @@ pub(crate) fn read_snapshot(path: &Path, max_bytes: Option<usize>) -> Result<Val
     }
     if size > cap || text.is_none() {
         value["bytesUrl"] = viewer_url(path).into();
+    }
+    // An Office document an agent can read as text: its outline and paragraphs.
+    if text.is_none() {
+        if let Some(document) = super::office_files::extract(path) {
+            value["document"] = document;
+        }
     }
     Ok(value)
 }
