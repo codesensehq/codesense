@@ -431,6 +431,20 @@ describe("an agent's open_terminal_tab", () => {
     expect(undo.record).toHaveBeenCalledTimes(1);
   });
 
+  it("a background launch is added behind: its tile keeps its front tab, and focus stays", async () => {
+    seedOpened();
+    const front = tabsOf(cells(), BOARD).active;
+    const before = focused();
+    await expect(placeOpenedTerminalInTile(TEAM, "t2", { focus: false })).resolves.toMatchObject({
+      placed: true,
+      tile: BOARD,
+    });
+    expect(tabsOf(cells(), BOARD).keys).toContain("t2");
+    expect(tabsOf(cells(), BOARD).active).toBe(front);
+    expect(focused()).toBe(before);
+    expect(selectWorkspaceTabs(s(), TEAM, "w1").map((t) => t.id)).toEqual(["t1"]);
+  });
+
   it("with focus on a workspace goes to the tile focused last", async () => {
     seedOpened();
     useTileFocus.getState().focusTile(TEAM, "w1");

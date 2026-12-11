@@ -774,6 +774,11 @@ export function launchAgentInWorkspace(input: {
     sendLine: sendLineToSession,
     focus: (sessionId) => {
       focusLaunchedTab(teamKey, sessionId, workspaceKey);
+      // With tiles on, every launch is a tile tab, as an agent's own launches are. Loaded on use:
+      // the tile helpers reach the story launcher, which reaches this controller.
+      void import("@/features/viewer/lib/tile-new-shell")
+        .then(({ placeOpenedTerminalInTile }) => placeOpenedTerminalInTile(teamKey, sessionId))
+        .catch(() => {});
       // Use the same grid placement and focus boundary as ordinary new tabs.
       void showNewTab(
         teamKey,
