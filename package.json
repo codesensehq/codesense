@@ -66,7 +66,7 @@
     "build:e2e:windows": "bash scripts/build-bridge.sh && bash scripts/build-session-server.sh && pnpm build:e2e:windows:app",
     "build:e2e:windows:app": "pnpm exec tauri build --debug --no-bundle --features e2e-webdriver --config src-tauri/tauri.e2e-windows.conf.json",
     "test:e2e:windows": "wdio run wdio.windows.conf.ts",
-    "tauri:build:unsigned": "echo 'Unsigned debug app: no Apple signing; updater artifacts skipped (no TAURI_SIGNING_PRIVATE_KEY needed)' && pnpm run tauri build --debug --config src-tauri/tauri.unsigned.conf.json",
+    "tauri:build:unsigned": "echo 'Unsigned debug app: signed ad hoc, no Apple identity; updater artifacts skipped (no TAURI_SIGNING_PRIVATE_KEY needed)' && pnpm run tauri build --debug --config src-tauri/tauri.unsigned.conf.json",
     "test:rust": "bash scripts/test-rust.sh",
     "check:rust": "cd src-tauri && cargo check",
     "clippy:rust": "cd src-tauri && cargo clippy -p codesense -p codesense-host-proto -p codesense-pty-core -p codesense-fs-core -p codesense-session-server --lib -- -D warnings",
