@@ -330,7 +330,7 @@ test("rust.yml runs on push to main and nightly, and only the nightly run saves 
     );
   const nightly = "github.event_name == 'schedule' && github.ref == 'refs/heads/main'";
   for (const [name, count] of [
-    ["rust-macos-build", 2],
+    ["rust-macos-build", 3],
     ["rust-linux", 1],
   ]) {
     const steps = workflow.jobs[name].steps;

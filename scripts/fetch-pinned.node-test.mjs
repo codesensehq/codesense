@@ -452,8 +452,10 @@ test("bad arguments print the usage", (t) => {
 
 test("--dry-run prints the URL of every committed pin, given relative to the repository root", (t) => {
   const f = fixture(t);
+  // The browser engine's pin is scripts/fetch-cef.sh's (fetch-cef.node-test.mjs).
   const pins = fs
     .readdirSync(path.join(root, "src-tauri/pins"))
+    .filter((name) => !name.startsWith("cef-"))
     .map((name) => `src-tauri/pins/${name}`);
   for (const pin of pins) {
     const fields = Object.fromEntries(
@@ -502,10 +504,14 @@ test("fetch-bundled maps each host to its pins", (t) => {
   };
   const macGitAi = gitAi("macos-arm64", "git-ai-macos-arm64");
   assert.match(macGitAi, /\/v1\.7\.5-cs\.7\//);
+  const cef = fs
+    .readFileSync(path.join(root, "src-tauri/pins/cef-macos-arm64.pin"), "utf8")
+    .match(/^url=(.*)$/m)[1];
   // Each host prints exactly one URL per pinned binary, in order, so an extra pin fails here:
-  // macOS bundles git-ai; Linux bundles git-ai and starship.
+  // Apple silicon bundles git-ai and the browser engine; an Intel Mac git-ai; Linux git-ai and
+  // starship.
   for (const [os, arch, urls] of [
-    ["Darwin", "arm64", [macGitAi]],
+    ["Darwin", "arm64", [macGitAi, cef]],
     ["Darwin", "x86_64", [macGitAi]],
     [
       "Linux",
@@ -538,6 +544,14 @@ test("fetch-bundled maps each host to its pins", (t) => {
       ["starship"],
       "src-tauri/pins/git-ai-macos-arm64.pin",
       "src-tauri/resources/git-ai",
+    ],
+    [
+      "Darwin",
+      "arm64",
+      "cef",
+      ["starship"],
+      "src-tauri/pins/cef-macos-arm64.pin",
+      "src-tauri/resources/fetched/cef",
     ],
     ...["x86_64", "aarch64"].flatMap((arch) => [
       [

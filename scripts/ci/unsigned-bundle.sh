@@ -75,9 +75,13 @@ tauri_args=("${config_args[@]}" ${build_args[@]+"${build_args[@]}"})
 # Platform preparation.
 case "$PLATFORM" in
     macos)
-        # The bundle ships resources/git-ai, which the script verifies against its pin in
-        # src-tauri/pins/.
+        # The bundle ships resources/git-ai and the Browser tab's engine (resources/fetched/cef,
+        # linked from the store a restored cache fills), which the script verifies against their
+        # pins in src-tauri/pins/. cef-dll-sys builds the engine's wrapper with CMake and Ninja.
         bash scripts/fetch-git-ai.sh
+        command -v ninja >/dev/null || brew install ninja
+        # cef-dll-sys builds against the fetched engine (the package.json tauri script's default).
+        export CEF_PATH="$PWD/src-tauri/resources/fetched/cef"
         # The unsigned config signs the whole bundle ad hoc (signingIdentity "-"): no Apple
         # identity or updater key is involved.
         tauri_args+=(--bundles "app,dmg")
