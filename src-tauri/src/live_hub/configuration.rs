@@ -323,7 +323,7 @@ pub(crate) fn watch_prefs<R: tauri::Runtime>(app: &tauri::AppHandle<R>, resync: 
         .map(|source| source.path.clone())
         .collect();
     for path in paths {
-        crate::commands::scratch_watch::register_configuration_file_watch(app, &watch, &path);
+        crate::commands::scratch_watch::register_configuration_file(app, &watch, &path);
         if resync {
             if let Err(error) = path_changed(app, &path) {
                 log::warn!(target: "configuration", "prefs watcher startup: {error}");
