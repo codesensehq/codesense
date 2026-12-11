@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { ExcalidrawViewer } from "@/features/dashboard/components/excalidraw-viewer";
@@ -8,6 +8,7 @@ import { renderViewer } from "@/shared/lib/render-viewer";
 import { basename } from "@/shared/lib/path";
 import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
 import { buildTeamKey } from "@/shared/lib/team-key";
+import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { getViewerFileType } from "@/shared/lib/viewer-file-type";
 import { ScopedPortal } from "@/shared/lib/warm-scopes";
 import { useOrgStore } from "@/shared/stores/org-store";
@@ -24,6 +25,7 @@ import {
 import { fileTileKeyOf } from "../lib/tile-key-actions";
 import { KIND_ICONS } from "./tile-tab-bar";
 import { tabFaceOfKey } from "./tile-tab-faces";
+import { Kbd } from "./worktree-editor/editor-states";
 
 const GAP = 8;
 const WIDTH = 620;
@@ -153,8 +155,8 @@ function QuickViewSheet({ file }: { file: QuickViewFile }) {
             </span>
           )}
           <span className="ml-auto">
-            <Kbd>↵</Kbd> {open ? "Go to tile" : "Open"} · <Kbd>Esc</Kbd> Close · double-click a file
-            opens it
+            <Kbd>{formatKeystrokeDisplay("Enter")}</Kbd> {open ? "Go to tile" : "Open"} ·{" "}
+            <Kbd>Esc</Kbd> Close · double-click a file opens it
           </span>
         </div>
       </div>
@@ -173,8 +175,4 @@ function FileBody({ file, teamContentPath }: { file: QuickViewFile; teamContentP
     return <ExcalidrawViewer {...common} readOnly />;
   }
   return renderViewer(common, file.hash ? { pendingHash: file.hash } : {});
-}
-
-function Kbd({ children }: { children: ReactNode }) {
-  return <kbd className="rounded border border-border px-1 font-sans text-[11px]">{children}</kbd>;
 }
