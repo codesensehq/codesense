@@ -75,7 +75,8 @@ fn cef_initializes_once_in_start() {
 fn the_engine_starts_only_from_send_event() {
     let code = code_only(&fs::read_to_string(app_root().join(ENGINE)).expect("read the engine"));
     // `start` is reached once, from the start event.
-    let uses = code.matches("and_then(start)").count() + code.matches(" start(app").count();
+    let calls = code.matches(" start(app").count() - code.matches("fn start(app").count();
+    let uses = code.matches("and_then(start)").count() + calls;
     assert_eq!(uses, 1, "`start` is called only from `on_start_event`");
     assert!(body(&code, "fn on_start_event(").contains("and_then(start)"));
     // `on_start_event` runs only from `sendEvent:`, outside every run loop.
