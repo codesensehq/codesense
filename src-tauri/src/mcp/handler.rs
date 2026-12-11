@@ -3865,6 +3865,80 @@ impl CodesenseHandler {
     }
 
     #[tool(
+        description = "Read a range of a spreadsheet: an Excel workbook (`.xlsx`) or a `.csv` / `.tsv` table in a team's content. Pass `path` (the file's absolute path) and `range` (`A1:D20`, `Sheet2!B2:C9`, `'My sheet'!A1:F50`, or one cell like `C5`; without a sheet name, the first sheet), at most 10,000 cells. A formula cell gives its last computed value, and its formula under `formulas`. Gated by the Interactive tier. Returns `{status:\"ok\", result:{sheet (null for a table), range, rows (the range row by row: numbers, text, true/false, null for empty), formulas:{\"C5\":\"=B5*2\"}}}` or `{status:\"validation\", message}`."
+    )]
+    async fn sheet_read(
+        &self,
+        Parameters(params): Parameters<super::sheet_tools::SheetReadParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("sheet_read").map_err(gate_err)?;
+        let path = match self.sheet_path(&params.path, false).await {
+            Ok(path) => path,
+            Err(message) => return ok_json(super::tile_tools::group_reply(Err(message))),
+        };
+        let range = params.range;
+        let read = commands::await_blocking("mcp.sheet_read", move || {
+            super::sheet_tools::read(&path, &range)
+        })
+        .await;
+        ok_json(super::tile_tools::group_reply(read))
+    }
+
+    #[tool(
+        description = "Write cells of a spreadsheet: an Excel workbook (`.xlsx`) or a `.csv` / `.tsv` table in a team's content, as the person would type them. Pass `path` (the file's absolute path), `cells` (by address: a number, text, true/false, null to clear, or text starting with `=` for a formula, e.g. `{\"B2\": 1200, \"C2\": \"paid\", \"D2\": \"=B2*1.2\"}`; at most 10,000) and, for a workbook, optional `sheet` (by name; the first sheet when omitted). A workbook keeps everything else as it was (styles, other sheets, charts) and recalculates its formulas when next opened. An open tile of the file reloads and shows the cells written, as this agent's change; the person undoes it from the file's version history. Refused when the file changed while it was being written. Gated by the Interactive tier. Returns `{status:\"ok\", result:{sheet, range}}` (the block written) or `{status:\"validation\", message}`."
+    )]
+    async fn sheet_write(
+        &self,
+        Parameters(params): Parameters<super::sheet_tools::SheetWriteParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("sheet_write")
+            .map_err(gate_err)?;
+        let edits = match super::sheet_tools::edits_of(&params.cells) {
+            Ok(edits) => edits,
+            Err(message) => return ok_json(super::tile_tools::group_reply(Err(message))),
+        };
+        let path = match self.sheet_path(&params.path, true).await {
+            Ok(path) => path,
+            Err(message) => return ok_json(super::tile_tools::group_reply(Err(message))),
+        };
+        self.note_file_writer(&params.path).await;
+        let app = self.app_handle.clone();
+        let sheet = params.sheet;
+        let file = path.clone();
+        let written = commands::await_blocking("mcp.sheet_write", move || {
+            super::sheet_tools::write(&file, sheet.as_deref(), &edits, |before, after| {
+                // A table goes through the content writer, refused if it moved on meanwhile.
+                let expected = crate::shared::hash::sha256_hex(before.as_bytes());
+                crate::commands::worktree_editor::check_save_baseline(&file, Some(&expected))?;
+                crate::commands::files::suppressed_content_write(&app, &file, after.as_bytes())
+            })
+        })
+        .await;
+        if let Ok(result) = &written {
+            // The open tile reloads and shows the block written.
+            let request = super::sheet_tools::changed_request(&params.path, result);
+            self.viewer_says("file.changed", request).await;
+        }
+        ok_json(super::tile_tools::group_reply(written))
+    }
+
+    /// A spreadsheet tool's `path`, checked as this agent may read (or, with `write`, write) it:
+    /// in a team's content, inside the agent's scope.
+    async fn sheet_path(&self, path: &str, write: bool) -> Result<std::path::PathBuf, String> {
+        super::sheet_tools::kind_of(path)?;
+        let scope = self.caller_scope().await;
+        let file = std::path::PathBuf::from(path);
+        crate::commands::files::validate_context_path_for(&file, &self.app_handle, &scope)?;
+        if write {
+            crate::commands::files::validate_context_write_path_owned(path, &self.app_handle)?;
+        }
+        if !file.is_file() {
+            return Err(format!("no file at {path}"));
+        }
+        Ok(file)
+    }
+
+    #[tool(
         description = "List the tile groups of the focused window's tiles, or with `workspace` (a name or id from workspace_list) of that workspace's own tiles: `{status:\"ok\", result:{workspace?, groups:[{tileId, name, nameIsDefault, coveredBy?, rect?, tabs:[{key, title, active?}]}]}}`, open groups in tree order, then covered ones. A covered group is hidden under another group's span, its tabs kept: `coveredBy` names the group covering it, and it has no `rect` until the person uncovers it. `rect` is an open group's place as `{x, y, w, h}` in percent of the tiles' area (0,0 the top left): groups with the same `x` and `w` share a column. `name` is what the person sees on the group (a memorable default until renamed); `tabs` are its tabs in order (`key` names a tab for tile_move and tile_close, `title` is what the tab bar shows, `active` marks the shown one). Not gated. Needs the tiles flag."
     )]
     async fn tile_list(
@@ -20650,6 +20724,9 @@ pub(crate) mod tests {
         "file_duplicate",
         "file_history",
         "file_export",
+        // A spreadsheet's cells, read and written.
+        "sheet_read",
+        "sheet_write",
         // Canvas render read-back. Renders a `.excalidraw` via the
         // live webview's Excalidraw exporter and returns the PNG sidecar path.
         "render_canvas",

@@ -196,9 +196,9 @@
     {
       "id": "groups",
       "title": "Tiles and workspaces",
-      "tools": ["group_list", "group_get", "tile_open", "tile_list", "tile_read", "tile_rename", "tile_move", "tile_close", "file_rename", "file_duplicate", "file_history", "file_export"],
+      "tools": ["group_list", "group_get", "tile_open", "tile_list", "tile_read", "tile_rename", "tile_move", "tile_close", "file_rename", "file_duplicate", "file_history", "file_export", "sheet_read", "sheet_write"],
       "docs": "arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
-      "searchTerms": ["tile", "tiles", "group", "arrangement", "open", "file", "rename", "duplicate", "history", "export"],
+      "searchTerms": ["tile", "tiles", "group", "arrangement", "open", "file", "rename", "duplicate", "history", "export", "spreadsheet", "excel", "csv", "cells"],
       "calls": [{"tool": "group_get", "arguments": {}}, {"tool": "file_duplicate", "arguments": {"path": "/path/to/notes.md"}}]
     },
     {
