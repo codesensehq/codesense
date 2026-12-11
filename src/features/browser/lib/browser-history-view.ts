@@ -32,7 +32,7 @@ function dayStart(ms: number): number {
 }
 
 /** A day's heading: "Today", "Yesterday", else the weekday and date. */
-export function dayLabel(start: number, now: number): string {
+function dayLabel(start: number, now: number): string {
   const today = dayStart(now);
   if (start === today) return "Today";
   if (start === dayStart(today - 1)) return "Yesterday";
@@ -71,7 +71,7 @@ export function groupByDay(
 }
 
 /** The time a range starts at: entries last visited at or after it go. */
-export function rangeStart(range: DeleteRange, now: number = Date.now()): number {
+function rangeStart(range: DeleteRange, now: number = Date.now()): number {
   switch (range) {
     case "hour":
       return now - 3_600_000;

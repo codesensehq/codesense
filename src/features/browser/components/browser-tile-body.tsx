@@ -15,6 +15,7 @@
  *   Undo at its last address.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { hasMod } from "@/shared/lib/shortcuts/keystroke";
 import { ArrowLeft, ArrowRight, Globe, Lock, RotateCw, X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -207,7 +208,7 @@ export function BrowserTileBody({
       data-browser-tile={tileKey}
       className="flex h-full min-h-0 flex-col"
       onKeyDown={(e) => {
-        if (e.metaKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "y") {
+        if (hasMod(e) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "y") {
           e.preventDefault();
           openHistoryBeside(tileKey);
         }
