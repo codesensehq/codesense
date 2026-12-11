@@ -72,7 +72,7 @@ export function AddressSuggestions({
           ) : (
             <>
               {s.kind === "bookmark" ? (
-                <Star size={12} className="shrink-0 text-amber-500" />
+                <Star size={12} className="shrink-0 text-warning-ink" />
               ) : (
                 <Clock size={12} className="shrink-0 text-muted-foreground" />
               )}
