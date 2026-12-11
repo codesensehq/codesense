@@ -77,6 +77,21 @@ async fn settle(cdp: &dyn Cdp) {
     }
 }
 
+/// Whether an act can start a new page, so its answer waits for that page: a click, Enter, or
+/// text typed with `submit`. Typing alone and other keys change the page in place, and answer at
+/// once rather than wait for a load that never starts.
+fn may_load(action: &str, op: &Map<String, Value>) -> bool {
+    match action {
+        "click" => true,
+        "type" => op.get("submit") == Some(&json!(true)),
+        "press" => op
+            .get("key")
+            .and_then(Value::as_str)
+            .is_some_and(|k| k.rsplit('+').next() == Some("Enter")),
+        _ => false,
+    }
+}
+
 /// The actions only a Browser tab takes, besides the generic ones.
 pub(crate) fn is_browser_action(action: &str) -> bool {
     matches!(action, "navigate" | "back" | "forward")
@@ -788,7 +803,7 @@ pub(crate) async fn act(
         other => return Err(format!("{other} is not an action a Browser tab takes")),
     }
     // A link, a button or Enter may have started a new page: read that one, not the old.
-    if matches!(action, "click" | "press" | "type") {
+    if may_load(action, op) {
         settle(cdp).await;
     }
     let mut answer = json!({"status": "ok"});
@@ -817,7 +832,11 @@ async fn step_history(cdp: &dyn Cdp, by: i64) -> Result<(), String> {
     let entry = Result::ok(usize::try_from(at))
         .and_then(|i| history["entries"].get(i))
         .and_then(|e| e["id"].as_i64())
-        .ok_or(if by < 0 { "back: this tab has no earlier page" } else { "forward: this tab has no later page" })?;
+        .ok_or(if by < 0 {
+            "back: this tab has no earlier page"
+        } else {
+            "forward: this tab has no later page"
+        })?;
     cdp.call("Page.navigateToHistoryEntry", json!({"entryId": entry}))
         .await
         .map(|_| ())
@@ -841,7 +860,10 @@ pub(crate) fn browser_action_op(action: &str, args: &Value) -> Result<Map<String
     let mut op = Map::new();
     op.insert("kind".into(), json!("act"));
     op.insert("action".into(), json!(action));
-    let given = args.as_object().map(|a| a.keys().cloned().collect::<Vec<_>>()).unwrap_or_default();
+    let given = args
+        .as_object()
+        .map(|a| a.keys().cloned().collect::<Vec<_>>())
+        .unwrap_or_default();
     if action != "navigate" {
         return match given.first() {
             Some(extra) => Err(format!("{action} takes no arguments, not {extra}")),

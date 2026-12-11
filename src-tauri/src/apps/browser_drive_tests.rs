@@ -457,3 +457,72 @@ async fn an_act_waits_for_the_cursor_to_arrive_but_never_past_the_cap() {
     .unwrap();
     assert!(started.elapsed() < Duration::from_secs(1));
 }
+
+#[tokio::test]
+async fn typing_and_plain_keys_answer_without_waiting_for_a_page_load() {
+    // A page that would report loading if asked: no load wait may run for these acts.
+    let fake = FakeBrowser {
+        loads: Some(Mutex::new(vec![true, true, true, true])),
+        ..Default::default()
+    };
+    let drives = BrowserDrives::default();
+    read(&fake, &drives, TILE).await.unwrap();
+    for (action, args) in [
+        (
+            "type",
+            json!({"ref": "e2", "text": "ada", "pace": "instant"}),
+        ),
+        ("press", json!({"key": "ArrowDown"})),
+        ("press", json!({"key": "Shift+Tab"})),
+    ] {
+        act(
+            &fake,
+            &drives,
+            TILE,
+            &op(action, args),
+            Duration::ZERO,
+            Duration::ZERO,
+            &|_| {},
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(
+        fake.loads.as_ref().unwrap().lock().unwrap().len(),
+        4,
+        "no load was waited for"
+    );
+}
+
+#[tokio::test]
+async fn enter_and_a_submitted_type_wait_for_the_page_they_start() {
+    for (action, args) in [
+        ("press", json!({"key": "Enter"})),
+        (
+            "type",
+            json!({"ref": "e2", "text": "a", "submit": true, "pace": "instant"}),
+        ),
+    ] {
+        let fake = FakeBrowser {
+            loads: Some(Mutex::new(vec![false, true, true, false])),
+            ..Default::default()
+        };
+        let drives = BrowserDrives::default();
+        read(&fake, &drives, TILE).await.unwrap();
+        act(
+            &fake,
+            &drives,
+            TILE,
+            &op(action, args),
+            Duration::ZERO,
+            Duration::ZERO,
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        assert!(
+            fake.loads.as_ref().unwrap().lock().unwrap().is_empty(),
+            "{action} waited for the load"
+        );
+    }
+}
