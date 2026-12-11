@@ -120,11 +120,16 @@ thread_local! {
     static VIEWS: RefCell<HashMap<String, Retained<AgentPointerView>>> = RefCell::new(HashMap::new());
 }
 
+/// Runs `f` on this thread's views, through a `LocalKey::with` the X1 census can resolve.
+fn with_views<R>(f: impl FnOnce(&RefCell<HashMap<String, Retained<AgentPointerView>>>) -> R) -> R {
+    std::thread::LocalKey::with(&VIEWS, f)
+}
+
 /// The cursor view over `key`'s page, made in its overlay the first time.
 fn view_of(key: &str) -> Option<Retained<AgentPointerView>> {
     let mtm = MainThreadMarker::new()?;
     let overlay = super::engine::overlay(key)?;
-    let found = VIEWS.with(|v| v.borrow().get(key).cloned());
+    let found = with_views(|v| v.borrow().get(key).cloned());
     if let Some(view) = found {
         // A tab moved to another window has a new overlay: move the view with it.
         if unsafe { view.superview() }.as_deref() != Some(&*overlay.view) {
@@ -136,7 +141,7 @@ fn view_of(key: &str) -> Option<Retained<AgentPointerView>> {
     }
     let view = AgentPointerView::new(mtm, overlay.view.bounds());
     overlay.view.addSubview(&view);
-    VIEWS.with(|v| v.borrow_mut().insert(key.to_string(), view.clone()));
+    with_views(|v| v.borrow_mut().insert(key.to_string(), view.clone()));
     Some(view)
 }
 
@@ -166,7 +171,7 @@ pub fn show(key: &str, session: &str, view: Option<PointerView>) -> bool {
                     to,
                     start: now,
                     ms: 0,
-                    name: String::new(),
+                    name: std::string::String::new(),
                     color: [0.0; 4],
                     face: None,
                     face_url: None,
@@ -216,7 +221,7 @@ pub fn show(key: &str, session: &str, view: Option<PointerView>) -> bool {
         }
     }
     // The tab's last cursor left: its view goes with it.
-    if pointer.ivars().drawn.borrow().is_empty() {
+    if HashMap::is_empty(&pointer.ivars().drawn.borrow()) {
         forget(key);
         return false;
     }
@@ -226,7 +231,7 @@ pub fn show(key: &str, session: &str, view: Option<PointerView>) -> bool {
 
 /// Redraws `key`'s cursors; whether any still animates.
 pub fn tick(key: &str) -> bool {
-    let Some(view) = VIEWS.with(|v| v.borrow().get(key).cloned()) else {
+    let Some(view) = with_views(|v| v.borrow().get(key).cloned()) else {
         return false;
     };
     view.setNeedsDisplay(true);
@@ -242,7 +247,7 @@ pub fn tick(key: &str) -> bool {
 
 /// Takes `key`'s cursor view off its overlay, and lets it go.
 pub(super) fn forget(key: &str) {
-    if let Some(view) = VIEWS.with(|v| v.borrow_mut().remove(key)) {
+    if let Some(view) = with_views(|v| v.borrow_mut().remove(key)) {
         view.removeFromSuperview();
     }
 }
