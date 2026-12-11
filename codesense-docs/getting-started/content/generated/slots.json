@@ -173,7 +173,7 @@
     "src-tauri/src/verbs/registry.generated.json": "281da58dc6661f0eed914b620c2f638745f8d0a05bccef019350957cfabca7c3",
     "src-tauri/src/verbs/registry.rs": "687ebaab60b95f3ffd55653c38bd9405f417dd3c43276efb60767fc2be7cd86b",
     "src-tauri/src/records/binding.rs": "35ae79f6dcba7a9f58835f2ee553a54a1eeb774e6716dfcc184adf459a14788f",
-    "src-tauri/src/records/schema.rs": "231373530f57ada8b1872a8778c0c9ce07ef0bda387d956e86da72213eae545b",
+    "src-tauri/src/records/schema.rs": "b1cbeb5f2d07f27fd46f099af5d496d45a1d1af5ee6d19b175993e771c95cc09",
     "src/features/shell/slots/slot-registry.ts": "04d43882738717691cbdf28c9365b84f0abb07cb72383c36f2babac21807378d"
   }
 }

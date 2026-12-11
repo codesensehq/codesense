@@ -5,10 +5,11 @@
     "dashboard-publish"
   ],
   "inputs": {
-    "Cargo.lock": "b1a610252a6a0c5f4601b593e9030f8bf3356ae3e7796aac3fcf117ce9dae52c",
-    "src-tauri/Cargo.toml": "1ee93d393bb9fa44ea52520c6ceda9e440a4af1012d0962fe4082796bff25b84",
+    "Cargo.lock": "60567e62d5dc238f65720d5a42db4ab1c963d87620b68ba49b8301ef144f9b46",
+    "src-tauri/Cargo.toml": "3d6c3adda8db8fe78088ba51a0d14a9e743fd65325ea70b90ffe940738895b48",
     "src-tauri/build.rs": "10046d6b19ab4035f9e1aa33e7dc8516db78d1cbf13ba2a9c5e166c1863ad5e6",
     "src-tauri/crates/codesense-bridge/Cargo.toml": "f0aff344243755c2ecea9a8291355cb419f58ee23ec0a63b81db7509c3b9d564",
+    "src-tauri/crates/codesense-browser-helper/Cargo.toml": "5457186ea256973136080bf62ac7bc057650d95e302daad1e0a222f6278559f9",
     "src-tauri/crates/codesense-fs-core/Cargo.toml": "78a5dd75f824a8129c804ef6a420088a0bdb78327e7b8803414a63b338145c5b",
     "src-tauri/crates/codesense-guards/Cargo.toml": "935a2fc3e507373cd90cfba76fcb5ad4eb638c4983ddb11f11a5b440e53e1f3a",
     "src-tauri/crates/codesense-host-proto/Cargo.toml": "edd4a09ea11ef918d74222f026574f23e299942a760b4f4cb313f47eb87492a2",
@@ -67,7 +68,7 @@
     "src-tauri/src/mcp/feedback_tool.rs": "3bfd3c954ae0eae4b7f2d01cddd0e0f8076f40489c4dc84638052fc8c73e5cf5",
     "src-tauri/src/mcp/flat_params.rs": "e117e4759f6dfaf98256eaa76472960ca4227ccd459ceb751540a82d27de8e96",
     "src-tauri/src/mcp/gif_tools.rs": "d091c3bac83026f20fcf33d9aebf9d99be991ff84f365367a8dbdd1d49245686",
-    "src-tauri/src/mcp/handler.rs": "adc2b2cd876271ed8fdb1df4d6a88a88154e06d4afedcace0b087423413d0798",
+    "src-tauri/src/mcp/handler.rs": "741f39526b70f19f584a73e5fab6bd85ecc93752afe694444899dd848ee108da",
     "src-tauri/src/mcp/handler/caller_scope_tests.rs": "ce0f03a95842f39bcfe6822cc95aea654053c782d3769138b0e20a1b62708897",
     "src-tauri/src/mcp/handler/cp2_inventory_tests.rs": "82c5a3bf5e6f3a4f4cb79ce449ce5b98550982fb06a53114819632825869451a",
     "src-tauri/src/mcp/handler/cp2_mutation_tests.rs": "2a0cef8d12acabbdc81fc9aafd0294a35bc31a69cab9a848335187b560baf1e8",
@@ -100,7 +101,7 @@
     "src-tauri/src/mcp/local_setup.rs": "0958672e1d5a42f022e7a34dcd5b3946f03c3fbb3bfed31ad70030f589eef2a7",
     "src-tauri/src/mcp/local_tools.rs": "34dd9640713c0d5c310dbcbf516e2a3b89c4eb0e8e7ede41c1d9c98f6958cadf",
     "src-tauri/src/mcp/machine_tools.rs": "ea05c3c1c99374352a643f9b419a0709925882f56f1baf24d6809050443d79e2",
-    "src-tauri/src/mcp/mod.rs": "42ef7c843c4c702c1c7990a7d3a64f8985bff4443d72dc442082842c82f9dcb0",
+    "src-tauri/src/mcp/mod.rs": "ba137c6bb3ddb6c9c722bb829dad403cd4b66bcb9f127d167f2649d78158a4e3",
     "src-tauri/src/mcp/move_workspace.rs": "42c4c0578fd91d1f83491eb91059809b811913f8e0089186eb8a4ba96156c0a4",
     "src-tauri/src/mcp/named_workspace_tools.rs": "b14ef2303f5d7e397ebfe40a69fb4a4a0769d26ae2d6e0e9048ab6259780c72f",
     "src-tauri/src/mcp/nav_lens.rs": "8e0a43737911bfe2574d20fc1db9821491f34d113f78f183a58355711223b9cd",
@@ -159,7 +160,8 @@
     "src-tauri/src/mcp/terminal_server_tools.rs": "0b2511273beeb57c7920b14826e0a2943cac56dd87faa22579b2dd89e4efbbe8",
     "src-tauri/src/mcp/terminal_tabs.rs": "c34c17edfcb11615841c0244448eff950af2ed5b83a3e0787703a4cec34dcacc",
     "src-tauri/src/mcp/terminal_tile.rs": "51c7d5a411fbe867d63fcb9f44959d525fa780748b79ef76840825db7b220371",
-    "src-tauri/src/mcp/tile_tools.rs": "27d611b208b015fc4b521ff5572a68ef2de3c43d90fc598ed0598bd86bfa9c5c",
+    "src-tauri/src/mcp/tile_read_shape.rs": "9dd6ecaca7db45adf1a51c00953bdd566e6defad3b89e48ca3ce15ef3f77d494",
+    "src-tauri/src/mcp/tile_tools.rs": "98f0da90bc6b7a3ec80c5c9a44a991d43c508e9975d66e7968974ac54f2fdd2c",
     "src-tauri/src/mcp/tool_envelope.rs": "d4ec1777733ea04b33937d84f1de069f6b9d7575c32874a05743249649c294e6",
     "src-tauri/src/mcp/viewer_tabs.rs": "8f42a653fad1cad4418d1a68d3ffd4197924f61df0ed2e97aa572407c3f50962",
     "src-tauri/src/mcp/workspace_base.rs": "9aad14b45070637e6b2ecfeb9e6614148e8a40bd2637eaeb729389fd06d8531e",
@@ -189,7 +191,7 @@
     "src-tauri/src/weft/tier_picker.rs": "0ae5e6eb9cad474060a923a2b501b07f5aa286f3a9eb029640edbf1b28d656a3"
   },
   "payloads": {
-    "default": "dafd39966f3f99015d4a935efa68d03dfc70c39664275ff932c8830f075a6c26",
-    "dashboard-publish": "d19891fc72f8802f988d14be9b96127053e66917520aa665b54a7e11a88f73ba"
+    "default": "1d2abdf26fb932124132a29564abddde51b33190687625546bf0ef49a0e07214",
+    "dashboard-publish": "a59c911792895b2d2220d5bee00667f3125fc8ff3b1f1f4102093b97794ec263"
   }
 }
