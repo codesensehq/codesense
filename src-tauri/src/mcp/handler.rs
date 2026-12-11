@@ -9854,6 +9854,7 @@ impl CodesenseHandler {
                     key,
                     &op,
                     crate::apps::browser_drive::TYPE_PACE,
+                    crate::apps::browser_drive::ARRIVE_CAP,
                     &on_step,
                 )
                 .await

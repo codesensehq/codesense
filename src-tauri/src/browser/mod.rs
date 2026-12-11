@@ -23,6 +23,9 @@
 
 #[cfg(all(target_os = "macos", feature = "browser-engine"))]
 mod engine;
+/// An agent's cursor over a tab's page, drawn natively in its overlay.
+#[cfg(all(target_os = "macos", feature = "browser-engine"))]
+pub(crate) mod pointer;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI32, Ordering};

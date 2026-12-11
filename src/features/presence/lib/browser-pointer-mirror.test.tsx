@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: MIT
+/**
+ * The agent's cursor over a Browser tab: the web cursor's target or rest on the tab's page goes to
+ * its native overlay, relative to the tab; home, the dock and other tiles never do. The overlay
+ * gets the look and state, the arrival is passed on so the browser's act lands after the cursor,
+ * and the cursor comes off the page when it leaves or unmounts.
+ */
+import { renderHook, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const calls = vi.hoisted(() => ({
+  pointer: vi.fn(async (_tile: string, _session: string, _view: unknown) => {}),
+  arrived: vi.fn(async (_tile: string) => {}),
+}));
+vi.mock("@/tauri/commands", async (orig) => ({
+  ...(await orig<typeof import("@/tauri/commands")>()),
+  browserPointer: calls.pointer,
+  browserCursorArrived: calls.arrived,
+}));
+vi.mock("./cursor-arrivals", () => ({ awaitArrival: () => Promise.resolve() }));
+
+import {
+  browserCursorOf,
+  faceImage,
+  isBrowserTile,
+  resolvedColor,
+  useBrowserPointerMirror,
+  type MirroredCursor,
+} from "./browser-pointer-mirror";
+
+const FRAME = { left: 100, top: 50, width: 400, height: 300 };
+const base = {
+  tile: "browser:t1",
+  frame: FRAME,
+  ms: 320,
+  name: "Ada",
+  color: "#3366ff",
+  face: { kind: "mark", text: "A", color: "#3366ff" } as const,
+  bubble: null,
+  pressing: false,
+  faded: false,
+  stepAt: 7,
+};
+
+beforeEach(() => {
+  calls.pointer.mockClear();
+  calls.arrived.mockClear();
+});
+
+describe("browserCursorOf", () => {
+  it("is the target or rest point on the tab's page, relative to the tab", () => {
+    const at = { x: 160, y: 90 };
+    expect(browserCursorOf({ ...base, dest: { kind: "target", at } })).toMatchObject({
+      tile: "browser:t1",
+      x: 60,
+      y: 40,
+      ms: 320,
+    });
+    expect(browserCursorOf({ ...base, dest: { kind: "rest", at } })?.x).toBe(60);
+  });
+
+  it("is nothing off the page, at home or the dock, or over another tile", () => {
+    expect(browserCursorOf({ ...base, dest: { kind: "target", at: { x: 10, y: 90 } } })).toBeNull();
+    expect(browserCursorOf({ ...base, dest: { kind: "home", at: { x: 160, y: 90 } } })).toBeNull();
+    expect(browserCursorOf({ ...base, dest: { kind: "dock" } })).toBeNull();
+    expect(
+      browserCursorOf({
+        ...base,
+        tile: "app:mail",
+        dest: { kind: "target", at: { x: 160, y: 90 } },
+      }),
+    ).toBeNull();
+  });
+});
+
+describe("the mirror's helpers", () => {
+  it("knows a Browser tab's key", () => {
+    expect(isBrowserTile("browser:t1")).toBe(true);
+    expect(isBrowserTile("app:mail")).toBe(false);
+    expect(isBrowserTile(null)).toBe(false);
+  });
+
+  it("resolves a CSS variable against the document, and leaves a colour alone", () => {
+    document.documentElement.style.setProperty("--ring", "#123456");
+    expect(resolvedColor("var(--ring)")).toBe("#123456");
+    expect(resolvedColor("#abcdef")).toBe("#abcdef");
+  });
+
+  it("draws no face without a canvas", async () => {
+    expect(await faceImage({ kind: "mark", text: "A", color: null }, "#fff")).toBeNull();
+  });
+});
+
+describe("useBrowserPointerMirror", () => {
+  it("sends the cursor, passes its arrival on, and takes it off when it goes", async () => {
+    const cursor: MirroredCursor = {
+      tile: "browser:t1",
+      x: 60,
+      y: 40,
+      ms: 320,
+      name: "Ada",
+      color: "#3366ff",
+      face: { kind: "mark", text: "A", color: "#3366ff" },
+      bubble: "On it",
+      pressing: true,
+      faded: false,
+      stepAt: 7,
+    };
+    const { rerender, unmount } = renderHook(
+      ({ c }: { c: MirroredCursor | null }) => useBrowserPointerMirror("tab-ada", c),
+      { initialProps: { c: cursor as MirroredCursor | null } },
+    );
+    await waitFor(() => expect(calls.pointer).toHaveBeenCalled());
+    expect(calls.pointer.mock.calls[0]![0]).toBe("browser:t1");
+    expect(calls.pointer.mock.calls[0]![1]).toBe("tab-ada");
+    expect(calls.pointer.mock.calls[0]![2]).toMatchObject({
+      session: "tab-ada",
+      x: 60,
+      y: 40,
+      bubble: "On it",
+      pressing: true,
+    });
+    await waitFor(() => expect(calls.arrived).toHaveBeenCalledWith("browser:t1"));
+    rerender({ c: null });
+    await waitFor(() =>
+      expect(calls.pointer).toHaveBeenLastCalledWith("browser:t1", "tab-ada", null),
+    );
+    unmount();
+  });
+});
