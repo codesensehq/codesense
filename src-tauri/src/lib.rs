@@ -1939,6 +1939,7 @@ pub fn run() {
             groups::commands::group_read,
             groups::commands::group_commit,
             groups::commands::window_move_tile,
+            groups::commands::notes_tile_follow,
             groups::commands::window_pins_read,
             groups::commands::window_pins_write,
             groups::commands::group_show,

@@ -97,6 +97,10 @@
     "what": "reads the main slot's setting, which mounts the tile host as main's content area and so reads on only with tiles and the bottom slot on"
   },
   {
+    "file": "src/features/notes/lib/notes-tile-migration.ts",
+    "what": "rewrites the older Notes tile's key in the org's group files to the note it showed, at every launch"
+  },
+  {
     "file": "src/shared/lib/tiles-right-slot.ts",
     "what": "reads the right slot's setting, which retires the right bar for the tiles and so reads on only with tiles and the bottom slot on"
   },
@@ -185,7 +189,7 @@
   {
     "file": "src-tauri/src/groups/rewrite_refs.rs",
     "fn": "GroupStore::rewrite_refs",
-    "what": "rewrites the tile refs of every group file and every window's pins after a move or a team rename"
+    "what": "rewrites the tile refs of every group file and every window's pins after a move or a team rename, and the older Notes tile's key (never a pin)"
   },
   {
     "file": "src/features/inbox/actions.ts",
