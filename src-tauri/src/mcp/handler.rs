@@ -5154,6 +5154,9 @@ impl CodesenseHandler {
             .app_handle
             .try_state::<AskUserRegistry>()
             .ok_or_else(|| ErrorData::internal_error("ask_user registry not registered", None))?;
+        // Checked before the slot is registered, so a refused ask never leaves one behind.
+        let mut payload =
+            ask_payload(&params).map_err(|message| ErrorData::invalid_params(message, None))?;
         let (correlation_id, rx) = {
             let app = self.app_handle.clone();
             let session = params.session_id.clone();
@@ -5164,25 +5167,7 @@ impl CodesenseHandler {
             .map_err(|error| ErrorData::internal_error(error, None))?
         };
 
-        let mut payload = serde_json::json!({
-            "correlationId": correlation_id,
-            "sessionId": params.session_id,
-            "question": params.question,
-        });
-        super::ask_structured::add_structured(
-            &mut payload,
-            params.summary.as_deref(),
-            params.options.as_deref(),
-            params.recommendation.as_ref(),
-            params.evidence.as_deref(),
-        )
-        .map_err(|message| ErrorData::invalid_params(message, None))?;
-        if let Some(category) = &params.category {
-            payload["category"] = serde_json::json!(category);
-        }
-        if let Some(stakes) = &params.stakes {
-            payload["stakes"] = serde_json::json!(stakes);
-        }
+        payload["correlationId"] = serde_json::json!(correlation_id);
 
         self.app_handle.emit("mcp:ask-user", payload).map_err(|e| {
             // Nothing will reply — reclaim the registry slot before bailing.
@@ -14446,6 +14431,29 @@ struct AskUserApprovalNotifier<'a> {
     registry: &'a AskUserRegistry,
 }
 
+/// The `mcp:ask-user` payload for `params`, all but its `correlationId`; or why its structured
+/// parts are refused.
+fn ask_payload(params: &AskUserParams) -> Result<serde_json::Value, String> {
+    let mut payload = serde_json::json!({
+        "sessionId": params.session_id,
+        "question": params.question,
+    });
+    super::ask_structured::add_structured(
+        &mut payload,
+        params.summary.as_deref(),
+        params.options.as_deref(),
+        params.recommendation.as_ref(),
+        params.evidence.as_deref(),
+    )?;
+    if let Some(category) = &params.category {
+        payload["category"] = serde_json::json!(category);
+    }
+    if let Some(stakes) = &params.stakes {
+        payload["stakes"] = serde_json::json!(stakes);
+    }
+    Ok(payload)
+}
+
 fn register_owned_ask(
     app: &AppHandle,
     session: &str,
@@ -19441,6 +19449,40 @@ pub(crate) mod tests {
                 .push(serde_json::from_str(event.payload()).unwrap());
         });
         (app, seen)
+    }
+
+    /// An ask whose structured parts are refused is refused before its slot is registered, so it
+    /// never leaves the session showing as asking.
+    #[test]
+    fn a_refused_ask_is_checked_before_it_registers() {
+        let params: AskUserParams = serde_json::from_value(json!({
+            "sessionId": "s1", "question": "Ship it?", "options": ["", "No"]
+        }))
+        .unwrap();
+        assert_eq!(
+            ask_payload(&params).unwrap_err(),
+            "every option needs a label"
+        );
+        let ok: AskUserParams = serde_json::from_value(json!({
+            "sessionId": "s1", "question": "Ship it?", "options": ["Yes", "No"], "stakes": "low"
+        }))
+        .unwrap();
+        let payload = ask_payload(&ok).unwrap();
+        assert_eq!(payload["options"], json!(["Yes", "No"]));
+        assert_eq!(payload["stakes"], "low");
+        assert!(
+            payload.get("correlationId").is_none(),
+            "the id comes from the registry"
+        );
+        // The handler builds the payload before it registers the slot.
+        let src = include_str!("handler.rs");
+        let body = &src[src.find("async fn ask_user(").unwrap()..];
+        let checked = body.find("ask_payload(&params)").unwrap();
+        let registered = body.find("register_owned_ask(&app, &session)").unwrap();
+        assert!(
+            checked < registered,
+            "ask_user registers its slot before checking the ask"
+        );
     }
 
     /// A cancelled ask tells the UI to take its question down.
