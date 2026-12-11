@@ -255,7 +255,7 @@ fn capability_for_verb(name: &str) -> &'static str {
         "setModelRate" => "accounts:manage",
         "mcp.tools" | "mcp.call" => super::capabilities::MCP_CALL_GRANT,
         "app.read" | "app.view" | "app.call" | "app.cancel" | "app.settings"
-        | "app.setSettings" | "app.signIn" => "apps:tile",
+        | "app.setSettings" | "app.signIn" | "app.sources" => "apps:tile",
         _ => panic!("no capability for verb {name}"),
     }
 }
@@ -508,6 +508,19 @@ fn register_resources(registry: &mut Registry) {
             false,
             None,
             Some("signs the person in to the tile's own server; an agent uses mcp_login"),
+            false,
+            false,
+        ),
+    );
+    // Which of the tile's sources need sign-in; agents read the same in mcp_list.
+    registry.register(
+        "app",
+        spec(
+            "app.sources",
+            Class::Read,
+            false,
+            None,
+            Some("the tile's own sources and their sign-in state; an agent reads mcp_list"),
             false,
             false,
         ),

@@ -384,13 +384,17 @@ test("needs-login offers Sign in again; a server's own sign-in is waited for, th
   await expect(state).toHaveAttribute("data-state", "needs-login");
   const button = frame.locator("#signIn");
   await expect(button).toBeVisible();
+  await expect(button).toHaveText("Sign in to google-workspace again");
   await button.click();
   await expect(state).toHaveAttribute("data-state", "signing-in");
   await expect(button).toBeHidden();
   // The tile reads again every few seconds; the next inbox search answers.
   await expect(state).toHaveAttribute("data-state", "ok", { timeout: 15_000 });
   await expect(frame.locator("#list li[role=option]").first()).toBeVisible();
-  expect((await calls(pane)).filter((c) => c[0] === "app_sign_in")).toHaveLength(1);
+  const signIns = (await calls(pane)).filter((c) => c[0] === "app_sign_in");
+  expect(signIns).toHaveLength(1);
+  // The button signs in to the source the needs-login answer named, and says which.
+  expect(signIns[0][1].server).toBe("google-workspace");
 });
 
 test("a hub login that finishes reads again at once", async ({ mountPane }) => {

@@ -1940,6 +1940,7 @@ pub fn run() {
             commands::app_tile::app_cancel,
             commands::app_tile::app_settings,
             commands::app_tile::app_sign_in,
+            commands::app_tile::app_sources,
             commands::app_tile::app_set_settings,
             apps::actions::resolve_app_action,
             commands::frames::rebind_frame_team,

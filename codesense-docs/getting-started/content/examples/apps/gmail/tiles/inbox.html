@@ -184,10 +184,11 @@
       // ---- Reading Gmail through the app ----
       /** A read that failed: `kind` picks the state line, `reason` is the server's own words. */
       class ReadError extends Error {
-        constructor(kind, reason = "") {
+        constructor(kind, reason = "", server = "") {
           super(kind);
           this.kind = kind;
           this.reason = reason;
+          this.server = server;
         }
       }
       /** The server's error text, on one line and short: the state line shows it as said. */
@@ -209,7 +210,7 @@
           // A server that needs the address says so in its message; nothing else is shown.
           if (!userEmail() && /user_google_email/i.test(String(answer.message || ""))) throw new ReadError("needs-email");
           if (/rate.?limit|quota|too many requests|\b429\b|userRateLimitExceeded/i.test(String(answer.message || ""))) throw new ReadError("busy");
-          throw new ReadError(String(answer.error || "upstream"), reasonOf(answer.message));
+          throw new ReadError(String(answer.error || "upstream"), reasonOf(answer.message), String(answer.server || ""));
         }
         if (answer?.isError) {
           const said = (answer.content || []).map((c) => c?.text || "").join(" ");
@@ -591,6 +592,7 @@
         const line = $("state");
         const canSignIn = typeof cs?.app?.signIn === "function";
         $("signIn").hidden = !(canSignIn && ["needs-login", "sign-in-failed"].includes(kind));
+        $("signIn").textContent = signInServer ? `Sign in to ${signInServer} again` : "Sign in again";
         const words = {
           loading: "Loading…",
           ok: "",
@@ -656,6 +658,8 @@
       const SIGN_IN_RETRY_MS = 5_000;
       let signInUntil = 0;
       let signInRetry;
+      // The source a needs-login answer named: the one Sign in again signs in to.
+      let signInServer = "";
       /** Signs the person in again to the app's server, then reads again. A server the hub logs in
        *  to answers once they finish; one that runs its own sign-in opens the browser itself, so
        *  the tile reads again every few seconds until a read answers or five minutes pass. */
@@ -663,7 +667,7 @@
         $("signIn").disabled = true;
         let answer;
         try {
-          answer = await cs.app.signIn();
+          answer = await cs.app.signIn(signInServer ? { server: signInServer } : undefined);
         } catch (error) {
           answer = { status: "error", message: String(error?.message || error) };
         }
@@ -778,6 +782,7 @@
           signInUntil = 0;
         } catch (error) {
           if (mine !== generation) return;
+          if (error.server) signInServer = error.server;
           say(error.kind || "upstream", error.reason || "");
           if (error.kind === "busy") {
             // Back off: double the wait each time, up to ten minutes; the rows stay as they are.
@@ -851,6 +856,7 @@
             partialThreads.add(threadId);
             renderThread();
           }
+          if (error.server) signInServer = error.server;
           say(error.kind || "upstream", error.reason || "");
         }
         await publish();
@@ -993,7 +999,10 @@
       /** Why a verb failed, in the hub's or the server's words; needs-login offers Sign in again. */
       function verbFailure(answer) {
         if (answer?.status === "error") {
-          if (answer.error === "needs-login") say("needs-login");
+          if (answer.error === "needs-login") {
+            if (answer.server) signInServer = String(answer.server);
+            say("needs-login");
+          }
           return reasonOf(`${answer.error}: ${answer.message || ""}`);
         }
         return reasonOf(textOf(verbResult(answer)));

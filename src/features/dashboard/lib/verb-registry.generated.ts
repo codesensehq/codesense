@@ -91,6 +91,16 @@ export const VERB_REGISTRY = [
     "presentationOnlyReason": "signs the person in to the tile's own server; an agent uses mcp_login"
   },
   {
+    "name": "app.sources",
+    "class": "read",
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "action": false,
+    "mcpTwin": null,
+    "presentationOnlyReason": "the tile's own sources and their sign-in state; an agent reads mcp_list"
+  },
+  {
     "name": "app.view",
     "class": "read",
     "grant": "apps:tile",

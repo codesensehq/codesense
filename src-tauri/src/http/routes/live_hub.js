@@ -21,7 +21,8 @@
   c.app.settings = function () { return c.invoke('app.settings', {}); };
   c.app.setSettings = function (patch) { return c.invoke('app.setSettings', {patch: patch || {}}); };
   // Sign in again to the app's own server, after a needs-login answer (the person's click).
-  c.app.signIn = function () { return c.invoke('app.signIn', {}); };
+  c.app.signIn = function (options) { return c.invoke('app.signIn', options && options.server ? {server: options.server} : {}); };
+  c.app.sources = function () { return c.invoke('app.sources', {}); };
   var settingsListeners = [];
   c.app.onSettings = function (cb) {
     if (typeof cb !== 'function') throw new TypeError('app.onSettings(callback)');
