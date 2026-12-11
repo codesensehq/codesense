@@ -653,6 +653,26 @@ describe("buildPaneRows by work", () => {
     expect(work(rows).map((r) => r[0])).toEqual(["open"]);
   });
 
+  it("leaves out sessions an automation started, with what they launched", () => {
+    const team = teamOf(
+      "team-1",
+      [
+        row("person-led"),
+        row("triage", { provenance: { runId: "r1", storyId: "", routineKey: "o/t/triage" } }),
+        row("triage-helper", { launchedBy: "triage" }),
+        row("beat", { provenance: { runId: "r2", storyId: "", firedAt: "2026-12-10T10:00:00Z" } }),
+        row("helper-of-person", { launchedBy: "person-led" }),
+        row("routine-helper", {
+          launchedBy: "person-led",
+          provenance: { runId: "r3", storyId: "", automationId: "a1" },
+        }),
+      ],
+      {},
+    );
+    const rows = buildPaneRows(input({ teams: [team], arrange: "work", teamHeads: false }));
+    expect(work(rows).map((r) => r[0])).toEqual(["person-led", "helper-of-person"]);
+  });
+
   it("lets every node with agents below it fold, a helper's helpers too", () => {
     const team = teamOf(
       "team-1",
