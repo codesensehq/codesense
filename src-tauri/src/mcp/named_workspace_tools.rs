@@ -209,20 +209,6 @@ pub fn delete_decision(target: &DeleteTarget, callers: &[&str], confirm: bool) -
     }
 }
 
-/// Find `name` (a name, case-insensitively, or a `ws:<slug>` id) among the store's rows.
-pub fn find_row<'a>(rows: &'a [serde_json::Value], name: &str) -> Option<&'a serde_json::Value> {
-    let name = name.trim();
-    rows.iter()
-        .find(|row| row["id"].as_str() == Some(name))
-        .or_else(|| {
-            rows.iter().find(|row| {
-                row["name"]
-                    .as_str()
-                    .is_some_and(|n| n.trim().eq_ignore_ascii_case(name))
-            })
-        })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -303,17 +289,6 @@ mod tests {
         // A row from a person has neither field.
         let t: DeleteTarget = serde_json::from_value(serde_json::json!({"id": "ws:a"})).unwrap();
         assert_eq!((t.created_by_session, t.running), (None, 0));
-    }
-
-    #[test]
-    fn rows_are_found_by_id_or_name() {
-        let rows = vec![
-            serde_json::json!({"id": "ws:research", "name": "Research"}),
-            serde_json::json!({"id": "ws:scratch", "name": "Scratch"}),
-        ];
-        assert_eq!(find_row(&rows, "ws:scratch").unwrap()["name"], "Scratch");
-        assert_eq!(find_row(&rows, " research ").unwrap()["id"], "ws:research");
-        assert!(find_row(&rows, "nope").is_none());
     }
 
     #[test]

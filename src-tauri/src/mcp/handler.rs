@@ -8355,19 +8355,22 @@ impl CodesenseHandler {
     ) -> Result<CallToolResult, ErrorData> {
         crate::commands::interactive_gate::InteractiveGate::admit("workspace_close")
             .map_err(gate_err)?;
-        let Some(row) = self.named_workspace_row(&params.name).await? else {
-            return ok_json(unknown_named_workspace(&params.name));
-        };
-        let id = row["id"].as_str().unwrap_or_default().to_string();
+        // The window finds the workspace by name or id and closes it, in one request.
         let reply = super::named_workspace_tools::request(
             &self.app_handle,
             "close",
-            serde_json::json!({ "id": id, "confirm": params.confirm.unwrap_or(false) }),
+            serde_json::json!({ "name": params.name, "confirm": params.confirm.unwrap_or(false) }),
         )
         .await
         .map_err(|e| ErrorData::invalid_params(e, None))?;
-        let mut out =
-            serde_json::json!({ "status": reply["status"], "id": id, "name": row["name"] });
+        if reply.is_null() {
+            return ok_json(unknown_named_workspace(&params.name));
+        }
+        let mut out = serde_json::json!({
+            "status": reply["status"],
+            "id": reply["id"],
+            "name": reply["name"],
+        });
         if let Some(working) = reply.get("working") {
             out["working"] = working.clone();
             out["message"] = serde_json::json!(
@@ -8447,13 +8450,17 @@ impl CodesenseHandler {
         ok_json(reply)
     }
 
-    /// The store's row for `name` (a name or a `ws:<slug>` id), or `None`.
+    /// The store's row for `name` (a name or a `ws:<slug>` id), or `None`: the window finds it,
+    /// as it does for every workspace tool.
     async fn named_workspace_row(&self, name: &str) -> Result<Option<serde_json::Value>, ErrorData> {
-        let rows = super::named_workspace_tools::request(&self.app_handle, "list", serde_json::json!({}))
-            .await
-            .map_err(|e| ErrorData::invalid_params(e, None))?;
-        let rows = rows.as_array().cloned().unwrap_or_default();
-        Ok(super::named_workspace_tools::find_row(&rows, name).cloned())
+        let row = super::named_workspace_tools::request(
+            &self.app_handle,
+            "find",
+            serde_json::json!({ "name": name }),
+        )
+        .await
+        .map_err(|e| ErrorData::invalid_params(e, None))?;
+        Ok((!row.is_null()).then_some(row))
     }
 
     #[tool(
