@@ -69,6 +69,10 @@ export interface TerminalSlotProps extends Omit<HTMLAttributes<HTMLDivElement>, 
   /** The slot only borrows the display (the Agents pane's quick view): unmounting gives it back
    *  to the slot it came from instead of parking it. */
   borrow?: boolean;
+  /** The slot shows a live view of its own beside the display (the quick view while a tile shows
+   *  the session): it takes input but never moves the display or sizes the PTY. Fixed for the
+   *  slot's life: remount (a new `key`) to switch between borrowing and mirroring. */
+  mirror?: boolean;
   /** The display is restored and at the slot's size (or the attach settled
    *  as ended or failed). Called on every mount, soon for an existing display. */
   onEnsured?: (handle: DisplayHandle) => void;
@@ -115,6 +119,7 @@ export function TerminalSlot({
   focusOnReveal = true,
   focusOnMount = false,
   borrow = false,
+  mirror = false,
   onEnsured,
   onMeasured,
   onHeldChange,
@@ -128,6 +133,7 @@ export function TerminalSlot({
   const activeRef = useRef(active);
   const focusRef = useRef(focusOnReveal);
   const borrowRef = useRef(borrow);
+  const mirrorRef = useRef(mirror);
   const onEnsuredRef = useRef(onEnsured);
   const onMeasuredRef = useRef(onMeasured);
   const onHeldChangeRef = useRef(onHeldChange);
@@ -179,6 +185,7 @@ export function TerminalSlot({
       focus: mayFocus,
       visible: activeRef.current,
       borrow: borrowRef.current,
+      mirror: mirrorRef.current,
     });
     // A restored display is built at the size it was recorded at: ask for
     // the slot's size, and report it once there, so the first frame shown is
@@ -230,6 +237,7 @@ export function TerminalSlot({
         focus: mayFocus,
         visible: true,
         borrow: borrowRef.current,
+        mirror: mirrorRef.current,
       });
     }
     if (revealed) manager.focus(sessionId, mayFocus);

@@ -11,8 +11,12 @@ import type { TerminalManager } from "@/shared/terminal/terminal-manager";
 import { restorePlatform, setPlatform } from "@/test/platform";
 
 vi.mock("@/shared/terminal/terminal-slot", () => ({
-  TerminalSlot: ({ sessionId }: { sessionId: string }) => (
-    <div data-testid="quick-send-terminal" data-session={sessionId} />
+  TerminalSlot: ({ sessionId, mirror }: { sessionId: string; mirror?: boolean }) => (
+    <div
+      data-testid="quick-send-terminal"
+      data-session={sessionId}
+      data-mode={mirror ? "mirror" : "borrow"}
+    />
   ),
 }));
 
@@ -39,25 +43,21 @@ describe("QuickSendPopover", () => {
     localStorage.clear();
   });
 
-  it("attaches the agent's live terminal when its tab is not on screen", () => {
+  it("borrows the agent's live terminal when no tile shows it", () => {
     setup();
-    expect(screen.getByTestId("quick-send-terminal")).toHaveAttribute("data-session", "sid-worker");
-    expect(screen.queryByRole("button", { name: "Show in CLI" })).toBeNull();
+    const terminal = screen.getByTestId("quick-send-terminal");
+    expect(terminal).toHaveAttribute("data-session", "sid-worker");
+    expect(terminal).toHaveAttribute("data-mode", "borrow");
   });
 
-  it("when its terminal is on screen in the CLI, links to it instead of moving the terminal", () => {
+  it("while a shown tile holds its terminal, shows it live here too, as a mirror", () => {
     const onScreen = {
       holdsVisible: () => true,
       watchShown: () => () => {},
     } as unknown as TerminalManager;
-    const props = setup({ manager: onScreen });
-    expect(screen.queryByTestId("quick-send-terminal")).toBeNull();
-    // The way to it takes focus, and no typing hint shows (there is nothing here to type into).
-    const show = screen.getByRole("button", { name: "Show in CLI" });
-    expect(show).toHaveFocus();
-    expect(screen.queryByText(/Typing goes to/)).toBeNull();
-    fireEvent.click(show);
-    expect(props.onShowInCli).toHaveBeenCalled();
+    setup({ manager: onScreen });
+    expect(screen.getByTestId("quick-send-terminal")).toHaveAttribute("data-mode", "mirror");
+    expect(screen.getByText(/Click the terminal to type to Worker/)).toBeInTheDocument();
   });
 
   it("is labelled as a quick view, and says where typing goes while the terminal is here", () => {
@@ -263,7 +263,7 @@ describe("QuickSendPopover", () => {
     expect(screen.getByRole("dialog").style.width).toBe(`${POPOVER_DEFAULT_SIZE.width + 100}px`);
   });
 
-  it("an agent that ends while its terminal is here is not announced as moved to its tile", () => {
+  it("an agent that ends while its terminal is here says it has no live terminal", () => {
     const anchor = document.createElement("button");
     document.body.appendChild(anchor);
     const props: QuickSendProps = {
@@ -279,6 +279,6 @@ describe("QuickSendPopover", () => {
     expect(screen.getByTestId("quick-send-terminal")).toBeInTheDocument();
     view.rerender(<QuickSendPopover {...props} statusWord="Ended" sessionId={null} />);
     expect(screen.getByText(/no live terminal/)).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("");
+    expect(screen.queryByTestId("quick-send-terminal")).toBeNull();
   });
 });

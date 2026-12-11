@@ -455,14 +455,14 @@ describe("the Foreman workspace", () => {
     expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)?.agents).toEqual([FOREMAN]);
   });
 
-  it("is never deleted or closed", async () => {
+  it("is never deleted, and closes as any workspace", async () => {
     await ensureForemanWorkspace(FOREMAN);
     openNamedWorkspace(FOREMAN_WORKSPACE_ID);
     await expect(deleteNamedWorkspace(FOREMAN_WORKSPACE_ID)).rejects.toThrow(
       FOREMAN_WORKSPACE_STAYS,
     );
-    expect(() => closeNamedWorkspace(FOREMAN_WORKSPACE_ID)).toThrow(FOREMAN_WORKSPACE_STAYS);
-    expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)).toMatchObject({ open: true });
+    closeNamedWorkspace(FOREMAN_WORKSPACE_ID);
+    expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)).toMatchObject({ open: false });
     expect((await captured.list()).map((r) => r.id)).toEqual([FOREMAN_WORKSPACE_ID]);
   });
 

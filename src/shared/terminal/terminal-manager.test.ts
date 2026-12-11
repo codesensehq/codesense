@@ -214,6 +214,175 @@ describe("terminal clipboard keys", () => {
   });
 });
 
+describe("one session live in several views: the tab and a mirror", () => {
+  /** The text of `term`'s buffer, once its writes are parsed. */
+  async function textOf(term: import("@xterm/xterm").Terminal): Promise<string> {
+    await vi.advanceTimersByTimeAsync(50);
+    const b = term.buffer.active;
+    return Array.from(
+      { length: b.length },
+      (_, i) => b.getLine(i)?.translateToString(true) ?? "",
+    ).join("\n");
+  }
+  /** A mirror in `where`, once its snapshot is in. */
+  async function mirrorIn(m: TerminalManager, where: HTMLElement) {
+    m.attach("s1", where, { focus: false, visible: true, mirror: true });
+    for (let i = 0; i < 200 && !m.terminal("s1", where); i++) await vi.advanceTimersByTimeAsync(10);
+    return m.terminal("s1", where)!;
+  }
+
+  it("a mirror shows what the session showed before it opened, and its output after", async () => {
+    const m = newManager();
+    await open(m);
+    m.attach("s1", slot(), { focus: false, visible: true });
+    fake.server.produce("s1", "before\r\n");
+    await dumped(m, "s1");
+    const mirror = await mirrorIn(m, slot());
+    fake.server.produce("s1", "after\r\n");
+    const text = await textOf(mirror);
+    expect(text).toContain("before");
+    expect(text).toContain("after");
+    expect(await textOf(m.terminal("s1")!)).toContain("after");
+  });
+
+  it("input from each view reaches the session once", async () => {
+    const m = newManager();
+    await open(m);
+    m.attach("s1", slot(), { focus: false, visible: true });
+    const mirror = await mirrorIn(m, slot());
+    transport.writePty.mockClear();
+    m.terminal("s1")!.input("from the tab\r", true);
+    mirror.input("from the quick view\r", true);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(transport.writePty.mock.calls).toEqual([
+      ["s1", "from the tab\r"],
+      ["s1", "from the quick view\r"],
+    ]);
+  });
+
+  it("only the display answers a program's query", async () => {
+    const m = newManager();
+    await open(m);
+    m.attach("s1", slot(), { focus: false, visible: true });
+    await mirrorIn(m, slot());
+    transport.writePty.mockClear();
+    fake.server.produce("s1", "\x1b[6n");
+    await dumped(m, "s1");
+    await vi.advanceTimersByTimeAsync(50);
+    const replies = (transport.writePty.mock.calls as unknown as [string, string][]).filter(
+      // eslint-disable-next-line no-control-regex
+      ([, data]) => /\x1b\[\d+;\d+R/.test(data),
+    );
+    expect(replies).toHaveLength(1);
+  });
+
+  it("a mirror follows the PTY's size and never asks for one", async () => {
+    const m = newManager();
+    await open(m);
+    m.attach("s1", slot(), { focus: false, visible: true });
+    const mirror = await mirrorIn(m, slot());
+    transport.resizePty.mockClear();
+    await fake.server.resize("s1", 100, 30);
+    await vi.advanceTimersByTimeAsync(50);
+    expect([mirror.cols, mirror.rows]).toEqual([100, 30]);
+    expect(transport.resizePty).not.toHaveBeenCalled();
+  });
+
+  it("closing either view leaves the other live", async () => {
+    const m = newManager();
+    await open(m);
+    const tab = slot();
+    m.attach("s1", tab, { focus: false, visible: true });
+    const quick = slot();
+    const mirror = await mirrorIn(m, quick);
+    // The tab closes: the quick view still gets output, and its input still goes through.
+    m.detach("s1", tab);
+    fake.server.produce("s1", "tab closed\r\n");
+    expect(await textOf(mirror)).toContain("tab closed");
+    transport.writePty.mockClear();
+    mirror.input("still here\r", true);
+    expect(transport.writePty).toHaveBeenCalledWith("s1", "still here\r");
+    // The tab comes back and the quick view closes: the tab keeps going.
+    m.attach("s1", tab, { focus: false, visible: true });
+    m.detach("s1", quick);
+    expect(m.terminal("s1", quick)).toBeNull();
+    expect(quick.querySelector(".cs-terminal-mirror")).toBeNull();
+    fake.server.produce("s1", "quick view closed\r\n");
+    expect(await textOf(m.terminal("s1")!)).toContain("quick view closed");
+  });
+});
+
+describe("one session in several views: the tab lends its display to the quick view", () => {
+  const text = (m: TerminalManager) => {
+    const b = m.terminal("s1")!.buffer.active;
+    return Array.from(
+      { length: b.length },
+      (_, i) => b.getLine(i)?.translateToString(true) ?? "",
+    ).join("\n");
+  };
+
+  it("the tab behind Chat lends it to the quick view and gets it back live", async () => {
+    const m = newManager();
+    await open(m);
+    const tab = slot();
+    m.attach("s1", tab, { focus: false, visible: false });
+    const pop = slot();
+    m.attach("s1", pop, { focus: false, visible: true, borrow: true });
+    expect(m.holds("s1", pop)).toBe(true);
+    fake.server.produce("s1", "while borrowed\r\n");
+    transport.writePty.mockClear();
+    m.terminal("s1")!.input("hi\r", true);
+    expect(transport.writePty).toHaveBeenCalledTimes(1);
+    m.detach("s1", pop);
+    expect(m.holds("s1", tab)).toBe(true);
+    const refresh = vi.spyOn(m.terminal("s1")!, "refresh");
+    m.setVisible("s1", tab, true);
+    expect(refresh).toHaveBeenCalled();
+    expect(m.holdsVisible("s1")).toBe(true);
+    expect(tab.contains(m.terminal("s1")!.element!)).toBe(true);
+    fake.server.produce("s1", "after close\r\n");
+    await dumped(m, "s1");
+    expect(text(m)).toContain("while borrowed");
+    expect(text(m)).toContain("after close");
+  });
+
+  it("the tab shown while the quick view has it takes it back, and the close changes nothing", async () => {
+    const m = newManager();
+    await open(m);
+    const tab = slot();
+    m.attach("s1", tab, { focus: false, visible: false });
+    const pop = slot();
+    m.attach("s1", pop, { focus: false, visible: true, borrow: true });
+    m.setVisible("s1", tab, true);
+    m.attach("s1", tab, { focus: false, visible: true });
+    expect(m.holds("s1", tab)).toBe(true);
+    m.detach("s1", pop);
+    expect(m.holds("s1", tab)).toBe(true);
+    expect(m.holdsVisible("s1")).toBe(true);
+    fake.server.produce("s1", "after close\r\n");
+    await dumped(m, "s1");
+    expect(text(m)).toContain("after close");
+  });
+
+  it("the tab remounted while the quick view has it gets it back when the quick view closes", async () => {
+    const m = newManager();
+    await open(m);
+    const tab = slot();
+    m.attach("s1", tab, { focus: false, visible: false });
+    const pop = slot();
+    m.attach("s1", pop, { focus: false, visible: true, borrow: true });
+    m.detach("s1", tab);
+    tab.remove();
+    const tab2 = slot();
+    m.attach("s1", tab2, { focus: false, visible: false });
+    m.detach("s1", pop);
+    expect(m.holds("s1", tab2)).toBe(true);
+    m.setVisible("s1", tab2, true);
+    expect(m.holdsVisible("s1")).toBe(true);
+    expect(tab2.contains(m.terminal("s1")!.element!)).toBe(true);
+  });
+});
+
 describe("one display per session (I2)", () => {
   it("blinks the cursor only while the visible terminal has focus", async () => {
     const m = newManager();
@@ -452,6 +621,32 @@ describe("one display per session (I2)", () => {
     unwatch();
     m.attach("s1", tile, { focus: false });
     expect(heard).toHaveBeenCalledTimes(2);
+  });
+
+  it("redraws a shown display when the page becomes visible, and only a shown one", async () => {
+    const m = newManager();
+    await open(m);
+    await open(m, "s2");
+    m.attach("s1", slot(), { focus: false, visible: true });
+    m.attach("s2", slot(), { focus: false, visible: false });
+    const shownRefresh = vi.spyOn(m.terminal("s1")!, "refresh");
+    const hiddenRefresh = vi.spyOn(m.terminal("s2")!, "refresh");
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    try {
+      // Hidden first (the window before boot shows it), then visible.
+      visibility.mockReturnValue("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(50);
+      expect(shownRefresh).not.toHaveBeenCalled();
+      visibility.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(50);
+      const term = m.terminal("s1")!;
+      expect(shownRefresh).toHaveBeenCalledWith(0, term.rows - 1);
+      expect(hiddenRefresh).not.toHaveBeenCalled();
+    } finally {
+      visibility.mockRestore();
+    }
   });
 
   it("holdsVisible: a shown tile holds it on screen; a hidden one or a parked display does not", async () => {

@@ -155,7 +155,9 @@ import {
   tryOpenKeyInTiles,
   undoTileLayout,
   workspaceLeavesOf,
+  setGroupLocked,
 } from "./tile-key-actions";
+import { useTileGroupNames } from "./tile-group-names";
 import { isTileFileDirty, resetTileDirtyForTests, setTileFileDirty } from "./tile-dirty-guard";
 import { isTileFileEditing, setTileFileEditing, resetTileFileEditForTests } from "./tile-file-edit";
 import {
@@ -564,13 +566,12 @@ describe("tabs move", () => {
     expect(client.saveLayout.mock.calls.at(-1)?.[2]).toEqual({ gesture: "tile.joinSplit" });
   });
 
-  it("never into a workspace", () => {
-    seed();
-    expect(focusTileToward("left")).toBe(true);
+  it("into a workspace's tile as into any group, after its terminals", () => {
     seed();
     expect(moveFocusedTabToward("left")).toBe(true);
-    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
-    expect(nextLayoutUndo(KEY)).toBeNull();
+    expect(tabsOf(cells(), "w1").keys).toEqual(["w1", NOTES]);
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD]);
+    expect(nextLayoutUndo(KEY)).not.toBeNull();
   });
 });
 
@@ -1034,12 +1035,15 @@ describe("a tile closes", () => {
     setTileFileDirty(NOTES, false);
   });
 
-  it("closes the focused tile by key, never a workspace", async () => {
+  it("closes the focused tile by key, and a workspace's by its group close", async () => {
     seed(TREE, PLAN);
     expect(closeFocusedTile()).toBe(true);
     await settle();
     expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD]);
-    expect(await closeTileIn(TEAM, "w1")).toBe(false);
+    // The last workspace tile closes too: the workspace stays listed, and none is active.
+    expect(await closeTileIn(TEAM, "w1")).toBe(true);
+    expect(leafWorkspaceIds(tree())).toEqual([BOARD]);
+    expect(useViewerStore.getState().activeWorkspace[TEAM]).toBeUndefined();
     seed(TREE, "w1");
     expect(closeFocusedTile()).toBe(false);
   });
@@ -2567,11 +2571,11 @@ describe("an open beside another tile's key", () => {
     expect(nextLayoutUndo(KEY)?.by).toEqual(by);
   });
 
-  it("never joins a workspace to its right: it splits off instead", () => {
+  it("joins a workspace's tile to its right as any group, after its terminals", () => {
     beside(row(AGENT, "w1"));
     expect(openKeyBesideKey(TEAM, SPEC, AGENT, { by })).toBe(true);
-    expect(leafWorkspaceIds(tree())).toEqual([AGENT, SPEC, "w1"]);
-    expect(tabsOf(cells(), "w1").keys).toEqual(["w1"]);
+    expect(leafWorkspaceIds(tree())).toEqual([AGENT, "w1"]);
+    expect(tabsOf(cells(), "w1").keys).toEqual(["w1", SPEC]);
   });
 
   it("finds the key as a tab of a workspace's tile, and opens beside that tile", () => {
@@ -2709,5 +2713,34 @@ describe("the keys act on the focused slot area's tree", () => {
     const main = focusOfTeam(useTileFocus.getState().byTeam, TEAM);
     expect(main.focused ?? main.last).toBe(PLAN);
     expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN]);
+  });
+});
+
+describe("with no workspace active (the last workspace tile closed)", () => {
+  it("an agent's open lands in the tiles on screen by the default rule, and activates none", () => {
+    seed(leaf(BOARD), null);
+    useViewerStore.setState({ activeWorkspace: {} });
+    const by = { kind: "agent", id: "dev" } as const;
+    expect(tryOpenKeyInTiles(TEAM, SPEC, { focus: false, by })).toBe("opened");
+    expect([...cells().values()].flatMap((c) => c.keys)).toContain(SPEC);
+    expect(useViewerStore.getState().activeWorkspace[TEAM]).toBeUndefined();
+  });
+});
+
+describe("a locked group and the person's keys", () => {
+  afterEach(() => useTileGroupNames.setState({ locked: {} }));
+
+  it("⌥⇧⌘W and the move keys say it is locked, and change nothing", async () => {
+    seed(TREE, BOARD);
+    expect(setGroupLocked(TEAM, BOARD, true)).toBe(true);
+    expect(closeFocusedTile()).toBe(true);
+    expect(moveFocusedGroupToward("left")).toBe(true);
+    await settle();
+    expect(leafWorkspaceIds(tree())).toEqual(leafWorkspaceIds(TREE));
+    const said = status.post.mock.calls.map(([line]) => line.text);
+    expect(said).toEqual([
+      expect.stringMatching(/is locked: unlock it/),
+      expect.stringMatching(/is locked/),
+    ]);
   });
 });

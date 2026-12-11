@@ -8,7 +8,7 @@ import { SquareArrowOutUpRight } from "lucide-react";
 import type { AgentFace } from "../lib/agent-list-view";
 import type { StatusMarkKind } from "@/shared/lib/status-mark";
 import { useTerminalThemeConfig } from "@/themes/use-terminal-theme";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import {
   PopupHead,
@@ -16,7 +16,7 @@ import {
   type PopupHeadProps,
 } from "@/features/viewer/components/agents-popup-head";
 import { useRowPopover, type PopoverBounds } from "@/features/viewer/components/agents-popover";
-import { TerminalSlot } from "@/shared/terminal/terminal-slot";
+import { AgentLiveTerminal } from "@/features/viewer/components/agent-live-terminal";
 import {
   terminalManager,
   type TerminalDisplayReference,
@@ -57,6 +57,8 @@ export interface QuickSendProps {
   onShowInCli: () => void;
   /** The popover's Chat | CLI switch (this is its CLI); absent, the popup shows no switch. */
   view?: PopupHeadProps["view"];
+  /** What sits under the header: the facts line and the agent's question. */
+  details?: ReactNode;
   /** The popover was just switched here from its chat: it shows in place, no entrance. */
   switched?: boolean;
   /** Tests pass their own manager. */
@@ -99,6 +101,7 @@ export function QuickSendPopover({
   onShowInCli,
   view,
   switched = false,
+  details,
   manager = terminalManager,
 }: QuickSendProps): React.JSX.Element {
   // Dragging the bottom-right corner resizes the popup; the size is remembered for next time.
@@ -140,29 +143,11 @@ export function QuickSendPopover({
     [effectiveFontPx, themeName],
   );
 
-  // A terminal on screen in the CLI stays there: borrowing it would blank that tile.
-  const watchShown = useCallback(
-    (listener: () => void) =>
-      sessionId === null
-        ? () => {}
-        : manager.watchShown(sessionId as TerminalDisplayReference, listener),
-    [manager, sessionId],
-  );
-  const onScreen = useSyncExternalStore(watchShown, () =>
-    sessionId === null ? false : manager.holdsVisible(sessionId as TerminalDisplayReference),
-  );
-  const live = sessionId !== null && !onScreen;
+  // Live whenever the agent has a terminal, wherever else it shows (`AgentLiveTerminal`).
+  const live = sessionId !== null;
   // ⌘W only: Ctrl+W belongs to the terminal, so off macOS there is no close chord to name.
   const closeChord = formatMetaOnlyDisplay("CmdOrCtrl+W");
   const closeHint = closeChord ? ` · ${closeChord} closes` : "";
-  // Set when the terminal leaves the open popup for a tile in the CLI: a screen reader hears it.
-  // Not when it leaves because the agent ended or went offline (no tile shows it then).
-  const [shownLive, setShownLive] = useState(live);
-  const [movedAway, setMovedAway] = useState(false);
-  if (shownLive !== live) {
-    setShownLive(live);
-    setMovedAway(!live && onScreen);
-  }
   // A Finder file dropped on the popup's live terminal pastes its path into this agent's terminal,
   // through the same `term.paste()` seam a CLI tile's drop uses (bracketed paste per the live
   // mode, then the session's input route). The popup covers any tile under it, so only it lights.
@@ -246,6 +231,7 @@ export function QuickSendPopover({
         workspace={workspace}
         ask={ask}
         view={view}
+        details={details}
       >
         {sessionId !== null && (
           <button type="button" className="ag-quick-send-btn" onClick={onShowInCli}>
@@ -270,23 +256,11 @@ export function QuickSendPopover({
             if (!event.currentTarget.contains(event.relatedTarget)) setTerminalFocused(false);
           }}
         >
-          <TerminalSlot
+          <AgentLiveTerminal
             sessionId={sessionId as TerminalDisplayReference}
             display={display}
             manager={manager}
-            active
-            borrow
-            focusOnReveal
-            focusOnMount
           />
-        </div>
-      )}
-      {!live && sessionId !== null && (
-        <div className="ag-quick-send-note">
-          <span>{name}'s terminal is on screen in the CLI.</span>
-          <button type="button" className="ag-quick-send-btn" data-primary onClick={onShowInCli}>
-            Show in CLI
-          </button>
         </div>
       )}
       {sessionId === null && (
@@ -298,9 +272,6 @@ export function QuickSendPopover({
           </span>
         </div>
       )}
-      <span role="status" className="sr-only">
-        {movedAway ? `${name}'s terminal moved to its tile in the CLI.` : ""}
-      </span>
       {live && (
         <div className="ag-quick-send-foot">
           <span className="ag-quick-send-hint">

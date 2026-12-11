@@ -466,6 +466,7 @@ const storeState = () => ({
   activeWorkspace: activeWorkspaceMock,
   workspacePanelCollapsed: dockCollapsed,
   setWorkspacePanelCollapsed,
+  navCollapsed: {},
   agentsPaneFolds: paneFolds,
   setAgentsPaneFold,
   openedTeams: openedTeamsMock,
@@ -1835,6 +1836,39 @@ describe("AgentsList", () => {
       } finally {
         popoverStart.view = "cli";
         resetAgentPopoverViews();
+      }
+    });
+
+    it("the popover shows the agent's facts and its question, answered in place", async () => {
+      listResult = [row({ handle: "asker", story: "FIN-12" })];
+      useManagedSessionStore.setState({
+        states: { "sid-asker": "awaiting-answer" },
+        pendingAsks: {
+          q1: {
+            correlationId: "q1",
+            sessionId: "sid-asker",
+            question: "Carry the region through Q4?",
+            options: ["Yes, through Q4", "Only Q2–Q3"],
+          },
+        },
+      } as never);
+      projectSessionStatus("sid-asker", "awaiting-answer");
+      try {
+        renderList();
+        const asker = await screen.findByRole("button", { name: agentRow(/asker/) });
+        asker.focus();
+        fireEvent.keyDown(asker, { key: "q" });
+        const dialog = screen.getByRole("dialog", { name: "Quick view of asker" });
+        expect(within(dialog).getByTestId("agent-popup-facts")).toHaveTextContent("Story FIN-12");
+        const question = within(dialog).getByTestId("managed-question-panel");
+        expect(question).toHaveTextContent("Carry the region through Q4?");
+        expect(
+          within(question)
+            .getAllByTestId("ask-option")
+            .map((b) => b.textContent),
+        ).toEqual(["Yes, through Q4", "Only Q2–Q3"]);
+      } finally {
+        useManagedSessionStore.setState({ states: {}, pendingAsks: {} } as never);
       }
     });
 

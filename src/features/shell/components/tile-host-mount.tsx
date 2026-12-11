@@ -81,6 +81,7 @@ import {
   WorkspaceLeafBody,
 } from "@/features/viewer/components/workspace-terminal-panels";
 import { StoryWorkspaceHeader } from "@/features/viewer/components/workspace-header";
+import { useGroupLocked } from "@/features/viewer/lib/tile-group-names";
 import { restoreMinimizedGroups } from "@/features/viewer/lib/tile-key-actions";
 import { closedVersionOf, subscribeClosed } from "@/shared/stores/layout-store-client";
 import { WorkspaceTileTabBar } from "@/features/viewer/components/workspace-tile-tab-bar";
@@ -702,6 +703,7 @@ function WorkspaceLeafHeader({
 }) {
   const { workspaceIds } = useContext(LeavesContext);
   const view = useContext(TileTabsContext);
+  const locked = useGroupLocked(view?.scopeId, workspaceId);
   if (!view || tabsOf(view.cells, cellOf(view.cells, frameKey)).active !== frameKey) return null;
   const focused = view.focused && workspaceIds.has(view.focused) ? view.focused : null;
   return (
@@ -713,6 +715,12 @@ function WorkspaceLeafHeader({
         onMaximize: view.onMaximize && (() => view.onMaximize?.(workspaceId)),
         maximized: view.maximizedOf?.(workspaceId),
         canMaximize: view.canMaximize?.(workspaceId),
+      }}
+      // Its group's name and rename, from the same view every group's header reads.
+      naming={{
+        name: view.groupNameOf?.(workspaceId) ?? null,
+        onRename: view.onRenameGroup && ((name) => view.onRenameGroup?.(workspaceId, name) ?? null),
+        locked,
       }}
       // The header drags the workspace's whole tile, as its bar's empty part does.
       onDragPress={(e) =>

@@ -246,28 +246,15 @@ describe("WorkspaceTray (SW-EW-33)", () => {
     ]);
   });
 
-  it("the Foreman workspace's chip offers no Hide or End; minimized by another route, it restores", () => {
+  it("the Foreman workspace's chip offers Hide and End, as any workspace's", () => {
     const F = FOREMAN_WORKSPACE_ID;
     useViewerStore.setState({ workspaces: { [TEAM]: [story(A), story(F)] } });
     seedTabs(F);
     renderTray();
     const chip = () => document.querySelector(`[data-tray-chip="${F}"] button`) as HTMLElement;
     fireEvent.contextMenu(chip());
-    expect(screen.queryByText("Hide")).not.toBeInTheDocument();
-    expect(screen.queryByText("End")).not.toBeInTheDocument();
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    act(() =>
-      useViewerStore.setState({
-        workspaces: { [TEAM]: [story(A)] },
-        softClosedWorkspaces: { [TEAM]: { [M]: shadow(M), [F]: shadow(F) } },
-      }),
-    );
-    fireEvent.contextMenu(chip());
-    expect(screen.queryByText("End")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByText("Restore"));
-    expect(useViewerStore.getState().softClosedWorkspaces[TEAM]?.[F]).toBeUndefined();
-    expect(mockEnd).not.toHaveBeenCalled();
-    expect(mockHide).not.toHaveBeenCalled();
+    expect(screen.getByText("Hide")).toBeInTheDocument();
+    expect(screen.getByText("End")).toBeInTheDocument();
   });
 
   it("never vanishes — zero workspaces still shows the launcher", () => {
@@ -340,6 +327,13 @@ describe("WorkspaceTray (SW-EW-33)", () => {
     it("unselected root (no epic) → no bar", () => {
       expect(selectionBarStyle(false, undefined)).toBeUndefined();
     });
+  });
+
+  it("with no workspace active (its last tile closed), every chip stays listed and none is selected", () => {
+    useViewerStore.setState({ activeWorkspace: {} });
+    renderTray();
+    const chips = [A, B].map((id) => document.querySelector(`[data-tray-chip="${id}"]`)!);
+    for (const chip of chips) expect(chip.getAttribute("data-active")).toBe("false");
   });
 
   it("SW-CW-2 AC-2/AC-3: the selected chip is structural, not an accent ring", () => {

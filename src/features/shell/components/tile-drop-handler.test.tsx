@@ -342,12 +342,13 @@ describe("while the drag is live", () => {
     expect(document.documentElement.hasAttribute(TILE_DRAGGING_ATTR)).toBe(false);
   });
 
-  it("offers a tab no join with a workspace: its tabs are the workspace's own", async () => {
+  it("joins a tab to a workspace's tile at its centre, as any group, after its terminals", async () => {
     await dragTo({ cell: BOARD, key: NOTES }, NOTES_TAB, W1_CENTRE);
-    expect(getTileDragView()?.zone).toBeNull();
+    expect(getTileDragView()?.zone).toMatchObject({ side: "center" });
     drop(...W1_CENTRE);
-    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
-    expect(undo.record).not.toHaveBeenCalled();
+    expect(tabsOf(cells(), "w1").keys).toEqual(["w1", NOTES]);
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD]);
+    expect(undo.record).toHaveBeenCalledTimes(1);
   });
 });
 

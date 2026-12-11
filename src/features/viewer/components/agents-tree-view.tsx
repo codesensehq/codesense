@@ -22,6 +22,8 @@ import { ContextRepoMark } from "@/features/shell/components/context-repo-mark";
 import { InboxChatPopover } from "@/features/viewer/components/agents-inbox-chat";
 import { rowInView } from "@/features/viewer/components/agents-popover";
 import { QuickSendPopover } from "@/features/viewer/components/agents-quick-send";
+import { PopupFacts } from "@/features/viewer/components/agents-popup-facts";
+import { ManagedQuestionPanel } from "@/shared/components/managed-question-panel";
 import {
   agentPopoverView,
   rememberAgentPopoverView,
@@ -1105,6 +1107,19 @@ export function AgentsTreeView({
   // The popup's header says the status as the row does (the same read), with the subagent mark.
   const quickStatus: AgentStatus = quickRow ? statusOf(quickRow) : "unknown";
   const quickSubagents = shownSubagents(quickStatus, useSubagentsOpen(quickRow?.sessionId));
+  // Under the popover's head, in its chat and its CLI alike: the facts line, then the agent's
+  // question with its answers when it waits on one.
+  const quickDetails = quickRow ? (
+    <>
+      <PopupFacts
+        row={quickRow}
+        workspace={quickNode?.workspace?.label ?? quickSend?.workspace ?? null}
+      />
+      {quickRow.sessionId && (
+        <ManagedQuestionPanel sessionId={quickRow.sessionId} className="ag-popup-ask" />
+      )}
+    </>
+  ) : null;
   // Only the agent leaving its team's tree (it ended, or moved team) closes it.
   useEffect(() => {
     if (
@@ -1401,6 +1416,7 @@ export function AgentsTreeView({
           anchor={quickSend.anchor}
           onClose={closeQuickSend}
           view={{ shown: "chat", onChange: switchQuickSendView }}
+          details={quickDetails}
           switched={quickSend.switched}
           onOpenInCli={
             (quickRow?.sessionId ?? quickSend.row.sessionId)
@@ -1444,6 +1460,7 @@ export function AgentsTreeView({
           anchor={quickSend.anchor}
           onClose={closeQuickSend}
           view={{ shown: "cli", onChange: switchQuickSendView }}
+          details={quickDetails}
           switched={quickSend.switched}
           onShowInCli={() => {
             // Close the popup first, so its terminal is given back before the CLI takes the tab.

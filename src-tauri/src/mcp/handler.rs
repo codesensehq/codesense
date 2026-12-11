@@ -3720,7 +3720,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Open a tile for the person, without taking their focus (unless `focus:true`). Pass `ref`, a tile ref: `doc:<org>:<team>/<path>`, `dashboard:team:<org>:<team>/<pane id>` or `dashboard:private:<org>/<pane id>`, `agent:<org>:<team>/<name>`, `story-page:<story id>`, `inbox:<org>`, `notes:<note id>`, `diff:<context|source>:<worktree id>`, `app:private:<org>/<app>/<tile>` or `app:team:<org>:<team>/<app>/<tile>` (an app's tile, `apps/<app>/tiles/<tile>.html`), `browser:<id>` (a Browser tab, a real web page: a new id of your own, letters, digits and `-`, opens a new one; then tile_act navigate {url}) or `file:<absolute path>`. A file of an app's `tiles/` folder, by `file:`, `doc:` or `docpath:`, opens as its app's tile (`app:`), the one tile it is: open, it is `existing`. `file:` opens any file by its absolute path as the app for its type (Markdown, HTML, code, Excalidraw): a file of the active team's content as that team's `doc:` tile, any other as a file of a source repo or worktree. With `file:`, optional `mode` (`rendered` or `source`, for Markdown and HTML) and `at` (a line number, e.g. \"42\", which scrolls a code tile to that line; for Markdown a line number or a heading's text; for a PDF `page=3`; for an Excel file `Sheet2!C5`, a sheet and a cell) set the view, also when the tile is already open. `mode` and `at` without a `file:` ref are refused. With no `target` it lands in the window showing your own tile or your workspace, else the main window, by the landing rule: a ref already open is left as it is (`existing`); a ref from another context repo the window hasn't pinned is refused `pinFirst` and the person is asked to pin it; a pinned ref is placed (`pinned`); else it opens as a split beside your tile (`besideAgent`); else, when your workspace is a tab of a tile group, as a tab in that group (`agentTile`); when your workspace is a tile of its own (as for an agent in a pane) or the only tile, as a new group to its right (`besideAgent`); else, outside any workspace, as a tab in the current workspace's focused tile (`focusedTile`); else at the end of the arrangement in the background (`backgroundTab`), and the window posts \"<you> opened <title> · Show · Undo\". `target:{window}` (a window number) lands in the file that window shows. `target:{group, side?, workspace?}` opens the ref in that tile group of the focused tiles (or of `workspace`'s own), by `tileId` or exact name from tile_list: as its shown tab, or with `side` (left, right, top, bottom) as a new group beside it; a ref already open is refused, naming its group; it does not combine with `window`. It never moves keyboard focus or raises a window, unless `focus:true`, which focuses the opened tile: pass it only when the person asked to be taken there. `activate` (true: the opened tab becomes its group's shown tab; false: added behind) defaults to shown in a `target.group` and behind by the landing rule. Only the agent the person is talking to may move their view: anyone else's tab is added behind and never focused, and an asked `focus` or `activate` is refused with `activated:false, reason:\"not-talking-to\"`. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tileKey, org, groupId, fileId, rev, landing, activated, reason?}}`: `groupId` is the `tileId` of the tile group the tile is in, which tile_list lists and tile_move, tile_close and `target.group` take (null for `focusedTile`, whose group the window picks: find it with tile_list); `fileId` is the saved arrangement it was written to, for group_get. Or `{status:\"refused\", reason, message}` (pinFirst, flagOff, noSuchWindow) or `{status:\"validation\", message}`."
+        description = "Open a tile for the person, without taking their focus (unless `focus:true`). Pass `ref`, a tile ref: `doc:<org>:<team>/<path>`, `dashboard:team:<org>:<team>/<pane id>` or `dashboard:private:<org>/<pane id>`, `agent:<org>:<team>/<name>`, `story-page:<story id>`, `inbox:<org>`, `notes:<note id>`, `diff:<context|source>:<worktree id>`, `app:private:<org>/<app>/<tile>` or `app:team:<org>:<team>/<app>/<tile>` (an app's tile, `apps/<app>/tiles/<tile>.html`), `browser:<id>` (a Browser tab, a real web page: a new id of your own, letters, digits and `-`, opens a new one; then tile_act navigate {url}) or `file:<absolute path>`. A file of an app's `tiles/` folder, by `file:`, `doc:` or `docpath:`, opens as its app's tile (`app:`), the one tile it is: open, it is `existing`. `file:` opens any file by its absolute path as the app for its type (Markdown, HTML, code, Excalidraw): a file of the active team's content as that team's `doc:` tile, any other as a file of a source repo or worktree. With `file:`, optional `mode` (`rendered` or `source`, for Markdown and HTML) and `at` (a line number, e.g. \"42\", which scrolls a code tile to that line; for Markdown a line number or a heading's text; for a PDF `page=3`; for an Excel file `Sheet2!C5`, a sheet and a cell) set the view, also when the tile is already open. `mode` and `at` without a `file:` ref are refused. With no `target` it lands in the window showing your own tile or your workspace, else the main window, by the landing rule: a ref already open is left as it is (`existing`); a ref from another context repo the window hasn't pinned is refused `pinFirst` and the person is asked to pin it; a pinned ref is placed (`pinned`); else it opens as a split beside your tile (`besideAgent`); else, as a tab in your workspace's tile group, a workspace's own tile as any group, after its terminals (`agentTile`); when that group is the only tile, as a new group to its right (`besideAgent`); else, outside any workspace, as a tab in the current workspace's focused tile (`focusedTile`); else at the end of the arrangement in the background (`backgroundTab`), and the window posts \"<you> opened <title> · Show · Undo\". `target:{window}` (a window number) lands in the file that window shows. `target:{group, side?, workspace?}` opens the ref in that tile group of the focused tiles (or of `workspace`'s own), by `tileId` or exact name from tile_list: as its shown tab, or with `side` (left, right, top, bottom) as a new group beside it; a ref already open is refused, naming its group; it does not combine with `window`. It never moves keyboard focus or raises a window, unless `focus:true`, which focuses the opened tile: pass it only when the person asked to be taken there. `activate` (true: the opened tab becomes its group's shown tab; false: added behind) defaults to shown in a `target.group` and behind by the landing rule. Only the agent the person is talking to may move their view: anyone else's tab is added behind and never focused, and an asked `focus` or `activate` is refused with `activated:false, reason:\"not-talking-to\"`. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tileKey, org, groupId, fileId, rev, landing, activated, reason?}}`: `groupId` is the `tileId` of the tile group the tile is in, which tile_list lists and tile_move, tile_close and `target.group` take (null for `focusedTile`, whose group the window picks: find it with tile_list); `fileId` is the saved arrangement it was written to, for group_get. Or `{status:\"refused\", reason, message}` (pinFirst, flagOff, noSuchWindow) or `{status:\"validation\", message}`."
     )]
     async fn tile_open(
         &self,
@@ -4405,9 +4405,24 @@ impl CodesenseHandler {
     )]
     async fn tile_move(
         &self,
-        Parameters(params): Parameters<super::tile_tools::TileMoveParams>,
+        Parameters(mut params): Parameters<super::tile_tools::TileMoveParams>,
     ) -> Result<CallToolResult, ErrorData> {
         crate::commands::interactive_gate::InteractiveGate::admit("tile_move").map_err(gate_err)?;
+        // A terminal by handle moves as by its session: a tool-opened terminal's handle resolves
+        // through the launch registry; any other handle is its session, as list_sessions has it.
+        if let Some(handle) = params.handle.take().filter(|h| !h.trim().is_empty()) {
+            if params.session_id.is_some() {
+                return ok_json(super::tile_tools::group_reply(Err(
+                    "give a terminal's handle or its sessionId, not both".into(),
+                )));
+            }
+            let session = self
+                .app_handle
+                .try_state::<commands::dashboard_launch::DashboardLaunchState>()
+                .and_then(|state| state.resolve(&handle))
+                .unwrap_or(handle);
+            params.session_id = Some(session);
+        }
         // The session names the agent whose undo step a move is.
         let session = self.connection_session().unwrap_or_default();
         self.tile_bridge_call(
@@ -9684,9 +9699,18 @@ impl CodesenseHandler {
         workspace: Option<&str>,
     ) -> Result<CallToolResult, ErrorData> {
         let session = self.connection_session().unwrap_or_default();
-        self.tile_bridge_call(super::tile_tools::group_request(
-            tool, tile_id, name, workspace, &session,
-        ))
+        let built = super::tile_tools::group_request(tool, tile_id, name, workspace, &session);
+        if tool != "tile_list" {
+            return self.tile_bridge_call(built).await;
+        }
+        // A workspace group's terminals are named by handle, as list_sessions names them.
+        let app = self.app_handle.clone();
+        self.tile_bridge_call_then(built, move |reply| {
+            super::tile_tools::terminals_by_handle(reply, |session| {
+                app.try_state::<commands::dashboard_launch::DashboardLaunchState>()
+                    .and_then(|state| state.handle_for_session(session))
+            })
+        })
         .await
     }
 
@@ -9695,6 +9719,15 @@ impl CodesenseHandler {
     async fn tile_bridge_call(
         &self,
         built: Result<(&'static str, serde_json::Value), String>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.tile_bridge_call_then(built, |reply| reply).await
+    }
+
+    /// [`Self::tile_bridge_call`], with `then` shaping a reply the viewer gave.
+    async fn tile_bridge_call_then(
+        &self,
+        built: Result<(&'static str, serde_json::Value), String>,
+        then: impl FnOnce(serde_json::Value) -> serde_json::Value,
     ) -> Result<CallToolResult, ErrorData> {
         if !self.tiles_on() {
             return ok_json(serde_json::json!({
@@ -9709,7 +9742,7 @@ impl CodesenseHandler {
             }
             Err(message) => Err(message),
         };
-        ok_json(super::tile_tools::group_reply(reply))
+        ok_json(super::tile_tools::group_reply(reply.map(then)))
     }
 
     /// The tile ref of the file at `path` for this connection's session, as `tile_open`'s `file:`
@@ -10006,10 +10039,16 @@ impl CodesenseHandler {
         };
         // The pages this op loads are this agent's visits in the person's history.
         let driver = self.caller_role_key().await;
-        registry.set_driver(key, driver.as_deref());
-        let answer = tokio::time::timeout(timeout, run)
+        // The tab runs one op at a time, in the order they came: waiting counts against this op's
+        // time, and an op whose time ends while it waits leaves the running one's driver alone.
+        let deadline = tokio::time::Instant::now() + timeout;
+        let _turn = tokio::time::timeout_at(deadline, drives.turn(key))
             .await
-            .map_err(|_| "the Browser tab did not answer in time".to_string());
+            .map_err(|_| "the Browser tab is busy with another op; try again".to_string())?;
+        registry.set_driver(key, driver.as_deref());
+        let answer = crate::apps::browser_drive::until(&drives, key, deadline, run)
+            .await
+            .ok_or_else(|| "the Browser tab did not answer in time".to_string());
         registry.set_driver(key, None);
         answer?
     }

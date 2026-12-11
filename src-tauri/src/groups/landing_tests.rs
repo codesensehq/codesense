@@ -444,9 +444,9 @@ fn an_agent_whose_workspace_is_a_tab_of_a_group_lands_as_a_tab_in_that_group() {
 }
 
 #[test]
-fn an_agent_whose_workspace_is_a_tile_of_its_own_among_several_lands_as_a_group_beside_it() {
-    // An agent in a pane: its tile is nowhere in the tree, and its workspace is a tile that is
-    // no tile group, so a tab joined to it could not be named back.
+fn an_agent_whose_workspace_is_a_tile_of_its_own_among_several_lands_in_that_group() {
+    // An agent in a pane: its tile is nowhere in the tree. Its workspace's own tile is a tile
+    // group as any other (named back by tile_list), so the tab joins it, after its terminals.
     let tree = row(vec![
         leaf("ws:beta"),
         leaf("ws:alpha"),
@@ -454,21 +454,10 @@ fn an_agent_whose_workspace_is_a_tile_of_its_own_among_several_lands_as_a_group_
     ]);
     let caller = in_workspace("ws:alpha", Some("ws:beta"));
     let got = land(Some(&tree), DOC, ORG, caller, &[]);
+    assert_eq!(got, Ok((Landing::AgentTile, vec![])));
     assert_eq!(
-        got,
-        Ok((
-            Landing::BesideAgent,
-            vec![KitOp::SplitAt {
-                target_leaf_id: "ws:alpha".into(),
-                axis: Axis::Row,
-                side: Side::After,
-                leaf_id: DOC.into(),
-            }]
-        ))
-    );
-    assert_eq!(
-        landed_group(Some(&tree), DOC, caller, Landing::BesideAgent).as_deref(),
-        Some(DOC)
+        landed_group(Some(&tree), DOC, caller, Landing::AgentTile).as_deref(),
+        Some("ws:alpha")
     );
 }
 
@@ -577,7 +566,7 @@ fn the_window_holding_the_agents_workspace_is_the_one_it_lands_in() {
 }
 
 #[test]
-fn an_agent_in_a_pane_gets_a_group_of_its_own_beside_its_workspace_named_by_its_key() {
+fn an_agent_in_a_pane_joins_its_workspaces_own_tile_named_by_its_key() {
     let dir = tempdir().unwrap();
     let home = tempfile::TempDir::path(&dir);
     let registry = WindowRegistry::new();
@@ -599,17 +588,19 @@ fn an_agent_in_a_pane_gets_a_group_of_its_own_beside_its_workspace_named_by_its_
         DOC,
     );
     let opened = outcome.opened.unwrap();
-    assert_eq!(opened.landing, Landing::BesideAgent);
-    assert_eq!(opened.cell, None);
+    // The workspace's own tile is a group as any other: the window adds the tab there, after
+    // its terminals, and nothing is written to the file.
+    assert_eq!(opened.landing, Landing::AgentTile);
+    assert_eq!(opened.cell.as_deref(), Some("ws:alpha"));
     let (_, tree, _) = store(home).group_head(&fallback.id).unwrap().unwrap();
-    assert_eq!(leaf_holding(&tree.unwrap(), DOC), Some(DOC));
+    assert_eq!(leaf_holding(&tree.unwrap(), DOC), None);
     let Reply::Ok { result } = outcome.reply else {
         panic!("not ok")
     };
     // Not the foreground file's id: the group's tileId, which tile_move and tile_close take.
-    assert_eq!(result["groupId"], DOC);
+    assert_eq!(result["groupId"], "ws:alpha");
     assert_eq!(result["fileId"], fallback.id.as_str());
-    assert_eq!(result["landing"], "besideAgent");
+    assert_eq!(result["landing"], "agentTile");
 }
 
 #[test]
