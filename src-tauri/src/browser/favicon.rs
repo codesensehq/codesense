@@ -82,15 +82,15 @@ pub(crate) fn store(root: &Path, host: &str, mime: &str, bytes: &[u8]) -> Result
 
 /// Drops the oldest icons until the folder fits [`TOTAL_CAP`].
 fn evict(root: &Path) {
-    let Ok(entries) = std::fs::read_dir(dir(root)) else { return };
-    let mut files: Vec<(SystemTime, u64, PathBuf)> = Iterator::collect(Iterator::filter_map(
-        entries,
-        |e| {
+    let Ok(entries) = std::fs::read_dir(dir(root)) else {
+        return;
+    };
+    let mut files: Vec<(SystemTime, u64, PathBuf)> =
+        Iterator::collect(Iterator::filter_map(entries, |e| {
             let e = e.ok()?;
             let meta = e.metadata().ok()?;
             Some((meta.modified().ok()?, meta.len(), e.path()))
-        },
-    ));
+        }));
     let mut total: u64 = Iterator::sum(Iterator::map(<[_]>::iter(&files), |f| f.1));
     files.sort_by_key(|f| f.0);
     for (_, len, path) in files {
@@ -126,7 +126,12 @@ fn mime_of(content_type: Option<&str>, url: &str) -> Option<String> {
         (".jpg", "image/jpeg"),
         (".webp", "image/webp"),
     ];
-    Iterator::find(<[_]>::iter(&ext), |(e, _)| str::ends_with(path, e)).map(|(_, m)| String::from(*m))
+    for (e, m) in ext {
+        if str::ends_with(path, e) {
+            return Some(String::from(m));
+        }
+    }
+    None
 }
 
 async fn fetch(url: &str) -> Result<(String, Vec<u8>), String> {
@@ -153,19 +158,31 @@ async fn fetch(url: &str) -> Result<(String, Vec<u8>), String> {
 
 /// The engine named `icon_urls` for the page of tab `key`: its host's icon is fetched (unless one
 /// is fresh) and kept, and the UI hears it.
-#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+#[cfg_attr(
+    not(all(target_os = "macos", feature = "browser-engine")),
+    allow(dead_code)
+)]
 pub(crate) fn page_icons<R: Runtime>(app: &AppHandle<R>, key: &str, icon_urls: Vec<String>) {
     let page = {
         let tabs = super::shared().tabs.lock().unwrap();
         tabs.get(key).map(|t| t.state.url.clone())
     };
-    let Some(host) = page.as_deref().and_then(host_of) else { return };
-    let Some(icon) = Iterator::find(Vec::into_iter(icon_urls), |u| host_of(u).is_some()) else {
+    let Some(host) = page.as_deref().and_then(host_of) else {
         return;
     };
+    let mut icon = None;
+    for url in icon_urls {
+        if host_of(&url).is_some() {
+            icon = Some(url);
+            break;
+        }
+    }
+    let Some(icon) = icon else { return };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let Ok(root) = super::profile::root_for(&app) else { return };
+        let Ok(root) = super::profile::root_for(&app) else {
+            return;
+        };
         if let Some(data_url) = read(&root, &host) {
             let _ = app.emit(FAVICON_EVENT, FaviconEvent { host, data_url });
             return;
@@ -194,7 +211,10 @@ mod tests {
 
     #[test]
     fn hosts_of_web_pages_only() {
-        assert_eq!(host_of("https://Example.com/a?b").as_deref(), Some("example.com"));
+        assert_eq!(
+            host_of("https://Example.com/a?b").as_deref(),
+            Some("example.com")
+        );
         assert_eq!(host_of("http://x.test:8080/").as_deref(), Some("x.test"));
         assert_eq!(host_of("file:///etc/hosts"), None);
         assert_eq!(host_of("not a url"), None);
@@ -205,7 +225,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let url = store(dir.path(), "example.com", "image/png", b"\x89PNG").unwrap();
         assert!(url.starts_with("data:image/png;base64,"));
-        assert_eq!(read(dir.path(), "example.com").as_deref(), Some(url.as_str()));
+        assert_eq!(
+            read(dir.path(), "example.com").as_deref(),
+            Some(url.as_str())
+        );
         assert_eq!(read(dir.path(), "other.com"), None);
         clear(dir.path());
         assert_eq!(read(dir.path(), "example.com"), None);
@@ -214,13 +237,25 @@ mod tests {
     #[test]
     fn too_large_is_refused() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(store(dir.path(), "big.test", "image/png", &vec![0u8; MAX_BYTES + 1]).is_err());
+        assert!(store(
+            dir.path(),
+            "big.test",
+            "image/png",
+            &vec![0u8; MAX_BYTES + 1]
+        )
+        .is_err());
     }
 
     #[test]
     fn the_type_comes_from_the_server_else_the_extension() {
-        assert_eq!(mime_of(Some("image/png; charset=x"), "https://a/f").as_deref(), Some("image/png"));
-        assert_eq!(mime_of(Some("text/html"), "https://a/favicon.ico").as_deref(), Some("image/x-icon"));
+        assert_eq!(
+            mime_of(Some("image/png; charset=x"), "https://a/f").as_deref(),
+            Some("image/png")
+        );
+        assert_eq!(
+            mime_of(Some("text/html"), "https://a/favicon.ico").as_deref(),
+            Some("image/x-icon")
+        );
         assert_eq!(mime_of(None, "https://a/page"), None);
     }
 }
