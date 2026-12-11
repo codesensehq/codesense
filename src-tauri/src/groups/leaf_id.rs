@@ -37,7 +37,7 @@
 //!     scratch note) and `party:<room>` (a workspace's chat room: `story:<story id>`,
 //!     `remote:<workspace id>`, `ws:<named workspace slug>` or `generic:<absolute directory>`):
 //!     machine-local, valid only in the private layer. The room is the rest after `party:`,
-//!     verbatim.
+//!     verbatim. A Browser tab, `browser:<local id>`, is machine-local too.
 //!   - `app:private:<org>/<app>/<tile>` and `app:team:<org>:<team>/<app>/<tile>`: an app's tile
 //!     (`content/apps/<app>/tiles/<tile>.html` in the person's Private content or a team's), the
 //!     one identity of that tile however its file is opened. A team's is portable; a private one
@@ -75,6 +75,7 @@ const INBOX_PREFIX: &str = "inbox:";
 const DASHBOARD_PREFIX: &str = "dashboard:";
 const DIFF_PREFIX: &str = "diff:";
 const NOTES_PREFIX: &str = "notes:";
+const BROWSER_PREFIX: &str = "browser:";
 const PARTY_PREFIX: &str = "party:";
 const PAGE_PREFIX: &str = "page:";
 const APP_PREFIX: &str = "app:";
@@ -141,7 +142,7 @@ pub fn leaf_ref_problem(leaf: &str, layer: Layer) -> Option<String> {
     }
     Some(format!(
         "{leaf:?}: not a tile ref (agent:, doc:, docpath:, app:, story-page:, inbox:, dashboard:, diff:, notes:, party:, \
-         page:, generic:, root:, story:, ws:, integration:, a workspace or a terminal tab id)"
+         page:, browser:, generic:, root:, story:, ws:, integration:, a workspace or a terminal tab id)"
     ))
 }
 
@@ -187,6 +188,13 @@ fn content_tab_problem(leaf: &str) -> Option<Result<Reach, &'static str>> {
             is_local_id(id),
             Reach::Private,
             "a notes ref is notes:<note id>",
+        );
+    }
+    if let Some(id) = leaf.strip_prefix(BROWSER_PREFIX) {
+        return check(
+            is_local_id(id),
+            Reach::Private,
+            "a browser ref is browser:<local id>",
         );
     }
     if let Some(room) = leaf.strip_prefix(PARTY_PREFIX) {
@@ -339,7 +347,7 @@ fn private_only(leaf: &str, layer: Layer) -> Option<String> {
     match layer {
         Layer::Private => None,
         Layer::Shared => Some(format!(
-            "{leaf:?}: a diff, notes, party, page, private dashboard or private app ref is this machine's or \
+            "{leaf:?}: a diff, notes, party, page, browser, private dashboard or private app ref is this machine's or \
              this person's own and stays in the private layer"
         )),
     }
@@ -558,6 +566,7 @@ mod tests {
             "integration:demo:acme/app",
             "diff:context:ctx-demo",
             "notes:scratch",
+            "browser:k3x9q2",
             "party:story:DEMO-63",
             "party:remote:ws-1a2b",
             "party:ws:bug-hunt",

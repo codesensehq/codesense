@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: MIT
+import { describe, expect, it } from "vitest";
+
+import { addressToUrl, pageTabName, SEARCH_URL, splitUrl } from "./browser-address";
+
+describe("addressToUrl", () => {
+  it("loads an address, adding https to a bare host", () => {
+    expect(addressToUrl("example.com")).toBe("https://example.com");
+    expect(addressToUrl("  news.example.org/a?b=1 ")).toBe("https://news.example.org/a?b=1");
+    expect(addressToUrl("https://example.com/x")).toBe("https://example.com/x");
+    expect(addressToUrl("http://example.com")).toBe("http://example.com");
+  });
+
+  it("keeps http for this machine and an IP", () => {
+    expect(addressToUrl("localhost:1420")).toBe("http://localhost:1420");
+    expect(addressToUrl("203.0.113.4/admin")).toBe("http://203.0.113.4/admin");
+  });
+
+  it("searches anything else", () => {
+    expect(addressToUrl("how do tiles work")).toBe(`${SEARCH_URL}how%20do%20tiles%20work`);
+    expect(addressToUrl("tiles")).toBe(`${SEARCH_URL}tiles`);
+  });
+
+  it("does nothing for nothing typed", () => {
+    expect(addressToUrl("   ")).toBeNull();
+  });
+});
+
+describe("the address as shown", () => {
+  it("splits host from the rest and says whether it is secure", () => {
+    expect(splitUrl("https://example.com/a?b#c")).toEqual({
+      host: "example.com",
+      rest: "/a?b#c",
+      secure: true,
+    });
+    expect(splitUrl("http://example.com/")).toEqual({ host: "example.com", rest: "", secure: false });
+    expect(splitUrl("about:blank").secure).toBeNull();
+  });
+
+  it("names a tab by its title, else its host, else New tab", () => {
+    expect(pageTabName(undefined)).toBe("New tab");
+    expect(pageTabName({ url: "https://example.com/x", title: "Example" })).toBe("Example");
+    expect(pageTabName({ url: "https://example.com/x", title: "https://example.com/x" })).toBe(
+      "example.com",
+    );
+    expect(pageTabName({ url: "about:blank", title: "" })).toBe("New tab");
+  });
+});

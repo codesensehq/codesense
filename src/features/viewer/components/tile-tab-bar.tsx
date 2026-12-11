@@ -49,11 +49,12 @@ import {
 } from "react";
 import {
   AppWindow,
-  Bot,
   BookOpen,
+  Bot,
   ChevronDown,
   FileText,
   GitCompare,
+  Globe,
   Inbox,
   LayoutDashboard,
   LayoutGrid,
@@ -240,6 +241,7 @@ export const KIND_ICONS: Record<TileKind, typeof FileText> = {
   shell: TerminalSquare,
   party: Users,
   page: AppWindow,
+  browser: Globe,
 };
 
 const ICON_SIZE = 12;

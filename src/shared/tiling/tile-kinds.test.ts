@@ -39,6 +39,7 @@ const REFS: Record<string, TileRef> = {
   agent: { kind: "agent", org: "acme", team: "team-2", name: "review.bot_1" },
   shell: { kind: "shell", tabId: "tab_7F3e" },
   party: { kind: "party", room: "story:DEMO-63" },
+  browser: { kind: "browser", id: "k3x9q2" },
 };
 
 // Host tiles by what they already hold: agents only, content only, both, one shell.
