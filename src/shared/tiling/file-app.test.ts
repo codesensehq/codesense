@@ -2,6 +2,8 @@
 /** The file-app registry: the four first-slice types resolve from a path. */
 import { describe, expect, it } from "vitest";
 
+import { getViewerFileType } from "@/shared/lib/viewer-file-type";
+
 import { fileAppOf, fileApps } from "./file-app";
 
 describe("file apps", () => {
@@ -27,6 +29,25 @@ describe("file apps", () => {
       // PDF opens Classic until the person chooses Match theme.
       expect(spec?.page).toEqual({ classic });
     }
+  });
+
+  it("is found by the file's own viewer type: one name per type, no second table", () => {
+    const sample: Record<string, string> = {
+      markdown: "a.md",
+      html: "a.html",
+      code: "a.ts",
+      excalidraw: "a.excalidraw",
+      pdf: "a.pdf",
+      doc: "a.docx",
+      sheet: "a.xlsx",
+    };
+    for (const app of fileApps()) {
+      const path = sample[app.id];
+      expect(path, app.id).toBeDefined();
+      expect(getViewerFileType(path!)).toBe(app.id);
+      expect(fileAppOf(path!)).toBe(app);
+    }
+    expect(fileAppOf("photo.png")).toBeNull();
   });
 
   it("resolves a spec from a path, and saves by type", () => {

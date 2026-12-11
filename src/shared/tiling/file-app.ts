@@ -29,7 +29,11 @@ export interface FileAppSlotProps {
 }
 
 export interface FileAppSpec {
-  id: "markdown" | "html" | "code" | "excalidraw" | "pdf" | "doc" | "sheet";
+  /** The viewer type it is the app for: one name for one type, never a second table. */
+  id: Extract<
+    ViewerFileType,
+    "markdown" | "html" | "code" | "excalidraw" | "pdf" | "doc" | "sheet"
+  >;
   label: string;
   save: FileAppSave;
   modes?: readonly FileAppMode[];
@@ -66,20 +70,9 @@ export function fileApps(): readonly FileAppSpec[] {
   return [...specs.values()];
 }
 
-const SPEC_OF_VIEWER: Partial<Record<ViewerFileType, FileAppSpec["id"]>> = {
-  markdown: "markdown",
-  html: "html",
-  excalidraw: "excalidraw",
-  code: "code",
-  pdf: "pdf",
-  doc: "doc",
-  sheet: "sheet",
-};
-
 /** The spec for the file at `path`, or null for a type that is not a file app (an image). */
 export function fileAppOf(path: string): FileAppSpec | null {
-  const id = SPEC_OF_VIEWER[getViewerFileType(path)];
-  return (id && specs.get(id)) ?? null;
+  return specs.get(getViewerFileType(path) as FileAppSpec["id"]) ?? null;
 }
 
 /** Rendered · Source, for the files that show as a page and have text under it. */
