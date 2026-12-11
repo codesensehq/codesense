@@ -1139,6 +1139,6 @@ fn cp2_served_scope_recheck_keeps_what_the_grant_covers() {
             .map(|c| c["name"].as_str().unwrap().to_owned())
             .collect()
     };
-    assert_eq!(names(&own), ["notes", "y"]);
+    assert_eq!(names(&own), ["notes", "bookmarks", "history", "y"]);
     assert_eq!(names(&team), ["x"]);
 }

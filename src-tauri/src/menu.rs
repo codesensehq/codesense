@@ -110,6 +110,8 @@ pub const MENU_ITEMS: &[(&str, &str, &str)] = &[
     ),
     // View → Dashboard: the focused story's dashboard (a toast says why when none is in focus).
     ("viewer.open-story-dashboard", "Dashboard", ""),
+    // View → Show Agents Dock: the classic Agents dock back on screen (gone with the bottom slot).
+    ("viewer.show-agents-dock", "Show Agents Dock", ""),
     ("nav.switch-org", "Switch Context Repo", "CmdOrCtrl+Shift+O"),
     // View → Show Main Window: the way back to a `main` hidden while a satellite is open.
     ("window.show-main", "Show Main Window", ""),
@@ -287,6 +289,7 @@ const VIEW_ITEM_IDS: &[&str] = &[
     "viewer.toggle-pane-full-screen",
     "viewer.toggle-console",
     "viewer.open-story-dashboard",
+    "viewer.show-agents-dock",
 ];
 
 /// The File menu's items, in order: the tiles' Send to Workspace….
@@ -602,6 +605,7 @@ mod items {
                 "viewer.toggle-pane-full-screen",
                 "viewer.toggle-console",
                 "viewer.open-story-dashboard",
+                "viewer.show-agents-dock",
                 "nav.switch-org",
                 "window.show-main",
                 "help.docs",
@@ -619,6 +623,7 @@ mod items {
                 "viewer.toggle-pane-full-screen",
                 "viewer.toggle-console",
                 "viewer.open-story-dashboard",
+                "viewer.show-agents-dock",
             ],
         );
     }
@@ -636,6 +641,7 @@ mod items {
                 "viewer.focus-landmark-prev",
                 "viewer.toggle-console",
                 "viewer.open-story-dashboard",
+                "viewer.show-agents-dock",
             ],
         );
     }
@@ -664,6 +670,7 @@ mod items {
                 "viewer.toggle-terminal",
                 "viewer.toggle-console",
                 "viewer.open-story-dashboard",
+                "viewer.show-agents-dock",
             ],
         );
     }

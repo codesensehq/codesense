@@ -174,17 +174,19 @@ export function useMcpActions() {
     if (!isMainWindow()) return;
     // With tiles on, an agent's `open_terminal_tab` asks where its new terminal goes: a tab of a
     // tile, as + New tab's Terminal row puts one. The answer always goes back, placed or not.
-    const unlisten = listenScoped<{ requestId: string; teamKey: string; sessionId: string }>(
-      "mcp:place-terminal-in-tile",
-      "main-only",
-      ({ payload }) => {
-        const { requestId, teamKey, sessionId } = payload;
-        void placeOpenedTerminalInTile(teamKey, sessionId)
-          .catch((e) => ({ placed: false, reason: getErrorMessage(e) }))
-          .then((placement) => resolveTerminalTilePlacement(requestId, placement))
-          .catch((e) => logger.warn("mcp", `terminal tile placement reply: ${getErrorMessage(e)}`));
-      },
-    );
+    const unlisten = listenScoped<{
+      requestId: string;
+      teamKey: string;
+      sessionId: string;
+      /** False for a hidden or background launch: added behind, taking no focus. */
+      focus?: boolean;
+    }>("mcp:place-terminal-in-tile", "main-only", ({ payload }) => {
+      const { requestId, teamKey, sessionId, focus } = payload;
+      void placeOpenedTerminalInTile(teamKey, sessionId, { focus: focus !== false })
+        .catch((e) => ({ placed: false, reason: getErrorMessage(e) }))
+        .then((placement) => resolveTerminalTilePlacement(requestId, placement))
+        .catch((e) => logger.warn("mcp", `terminal tile placement reply: ${getErrorMessage(e)}`));
+    });
     return () => {
       unlisten.then(safeUnlisten).catch(() => {});
     };

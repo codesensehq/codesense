@@ -65,12 +65,14 @@ fn not_placed(reason: &str) -> serde_json::Value {
 
 /// Places the terminal `session_id`, just opened in one of `team_key`'s workspaces, as a tab of a
 /// tile, and says where: the verb's `tile` field. `None` with `tiles` (the session's tiles flag)
-/// off, so the verb's result is today's.
+/// off, so the verb's result is today's. With `focus` false it is added behind: its tile keeps
+/// its front tab and keyboard focus stays where it is (a hidden or background launch).
 pub async fn place_in_tile(
     app: &tauri::AppHandle,
     tiles: bool,
     team_key: &str,
     session_id: &str,
+    focus: bool,
 ) -> Option<serde_json::Value> {
     if !tiles {
         return None;
@@ -83,12 +85,51 @@ pub async fn place_in_tile(
         "requestId": request_id,
         "teamKey": team_key,
         "sessionId": session_id,
+        "focus": focus,
     });
     if app.emit("mcp:place-terminal-in-tile", payload).is_err() {
         placements.take(&request_id);
         return Some(not_placed("the app window could not be asked"));
     }
     Some(answer_within(&placements, &request_id, rx, PLACE_WITHIN).await)
+}
+
+/// After a launch that opened a terminal, with tiles on: the session `handle` names goes on as a
+/// tile tab of its workspace (every launch is a tile tab, never only the workspace's strip). It
+/// runs in the background, so the launch never waits on the window. With `focus` false (a hidden
+/// launch, a background worker, an unfocused routine) it is added behind and takes no focus. A
+/// headless run has no terminal and is left alone.
+pub fn place_launch_in_tile(app: &tauri::AppHandle, handle: &str, focus: bool) {
+    let tiles = app
+        .try_state::<crate::flags::TilesFlag>()
+        .is_some_and(|flag| flag.is_on());
+    if !tiles {
+        return;
+    }
+    let app = tauri::AppHandle::clone(app);
+    let handle = str::to_string(handle);
+    tauri::async_runtime::spawn(async move {
+        use crate::commands::dashboard_launch::{is_headless_session_id, DashboardLaunchState};
+        let Some(launch) = app.try_state::<DashboardLaunchState>() else {
+            return;
+        };
+        let Some(session) = DashboardLaunchState::resolve(&launch, &handle) else {
+            return;
+        };
+        if is_headless_session_id(&session) {
+            return;
+        }
+        let Some(owner) = DashboardLaunchState::owner_for_session(&launch, &session) else {
+            return;
+        };
+        let team_key = crate::commands::pty_layout::team_key(&owner.org, owner.team.as_deref());
+        let placed = place_in_tile(&app, true, &team_key, &session, focus).await;
+        if let Some(placed) = placed {
+            if placed["placed"] != true {
+                log::info!("launch {handle} stays in its workspace's terminals: {placed}");
+            }
+        }
+    });
 }
 
 /// The window's answer, or not placed when none comes within `within` (no window open).

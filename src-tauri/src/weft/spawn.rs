@@ -492,6 +492,8 @@ impl WorkerLauncher for RealWorkerLauncher {
             req.launched_by.clone(),
         )
         .await?;
+        // A background worker is a tile tab too, added behind with no focus taken.
+        crate::mcp::terminal_tile::place_launch_in_tile(&self.app, &outcome.handle, false);
         Ok(outcome.handle)
     }
 }

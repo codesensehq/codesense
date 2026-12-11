@@ -359,6 +359,9 @@ pub(crate) trait OpenHost: Send + Sync {
     async fn launch(&self, launch: Launch) -> Result<LaunchOutcome, LaunchError>;
     /// Surface a just-opened session in the viewer, stealing focus only when `focus`.
     fn reveal(&self, handle: &str, focus: bool);
+    /// With tiles on, put a just-opened session on as a tile tab of its workspace (behind,
+    /// taking no focus, unless `focus`). A host with no window does nothing.
+    fn place_in_tile(&self, _handle: &str, _focus: bool) {}
     /// What Step 2 did for the launch of `handle`, once (SW-XS-7).
     fn take_prepared(
         &self,
@@ -1236,6 +1239,8 @@ async fn open_agent_as(
             if mode.is_visible() && !req.hidden {
                 host.reveal(&handle, mode.is_focused());
             }
+            // Every launch is a tile tab: a hidden one (a handoff) is added behind.
+            host.place_in_tile(&handle, mode.is_visible() && !req.hidden && mode.is_focused());
             (OpenStatus::Opened, format!("Opened {name}."))
         }
         Ok(_) => return Ok(already_live(host, mode, handle, name, req).await),
@@ -3249,6 +3254,10 @@ impl OpenHost for AppOpenHost {
 
     fn reveal(&self, handle: &str, focus: bool) {
         emit_open_workspace_reveal(&self.app, handle, focus);
+    }
+
+    fn place_in_tile(&self, handle: &str, focus: bool) {
+        crate::mcp::terminal_tile::place_launch_in_tile(&self.app, handle, focus);
     }
 
     async fn show(&self, handle: &str) -> RevealOutcome {
