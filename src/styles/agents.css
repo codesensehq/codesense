@@ -167,6 +167,12 @@
   font-weight: 400;
   color: var(--ag-muted);
 }
+/* By work: a lead's work, muted after its name ("Atlas · Q4 invoices"). */
+.ag-work {
+  font-weight: 400;
+  color: var(--ag-muted);
+  white-space: nowrap;
+}
 /* Line two: role, place, machine, model and time, in the faint ink. */
 /* What a present agent is using: the app it last acted in. */
 .ag-using {

@@ -79,6 +79,9 @@ export type PaneRow =
       hasKids?: boolean;
       /** The handles of its ancestors, root first: whose colour each rail level takes. */
       railOwners?: string[];
+      /** By work: a lead's work (its `workGroup`), shown after its name; null for a lead with
+       *  none, which leads a group of its own named by itself. Absent below a lead. */
+      work?: string | null;
     }
   | { kind: "status-head"; key: string; id: string; label: string; count: number }
   | {
@@ -251,6 +254,11 @@ export function buildPaneRows(input: PaneRowsInput): PaneRow[] {
     };
   };
 
+  if (input.arrange === "work") {
+    pushWorkTrees(rows, input, keyOf);
+    return rows;
+  }
+
   if (input.arrange === "manager" && input.teamHeads === false) {
     const lone: ReturnType<typeof pushManagerTrees>[] = [];
     for (const team of input.teams) lone.push(pushManagerTrees(team));
@@ -346,6 +354,90 @@ export function buildPaneRows(input: PaneRowsInput): PaneRow[] {
     }
   }
   return rows;
+}
+
+/** When a lead's work started: the earliest start in its tree. */
+function workStartOf(node: AgentTreeNode): number {
+  let start = node.row.startedAtMs ?? Number.MAX_SAFE_INTEGER;
+  for (const child of node.children) start = Math.min(start, workStartOf(child));
+  return start;
+}
+
+/** By work: every team's launch trees, one group per lead (a top-level agent), in the order the
+ *  work started, so a state change never moves a group. A lead shows its work after its name; a
+ *  node with agents below it folds, and a fold opens on its own while one of them needs the person. */
+function pushWorkTrees(
+  rows: PaneRow[],
+  input: PaneRowsInput,
+  keyOf: (base: string, node: AgentTreeNode) => string,
+): void {
+  const leads = input.teams.flatMap((team) =>
+    groupByManager(team.rows, team.launchers).map((node) => ({ node, teamKey: team.teamKey })),
+  );
+  leads.sort(
+    (a, b) =>
+      workStartOf(a.node) - workStartOf(b.node) ||
+      a.node.row.handle.localeCompare(b.node.row.handle),
+  );
+  const needsBelow = (node: AgentTreeNode, teamKey: string): boolean =>
+    node.children.some(
+      (child) =>
+        input.needs.has(agentRowKey(child.teamKey ?? teamKey, child.row.handle)) ||
+        needsBelow(child, teamKey),
+    );
+  const walk = (
+    node: AgentTreeNode,
+    teamKey: string,
+    depth: number,
+    parentHandle: string | null,
+    treeHandle: string,
+    railCont: boolean[],
+    lastChild: boolean,
+    railOwners: string[],
+  ) => {
+    const canFold = node.children.length > 0;
+    const managerFolded =
+      canFold &&
+      !input.filtering &&
+      input.collapsed?.[managerFoldKey(teamKey, node.row.handle)] === true &&
+      !needsBelow(node, teamKey);
+    const hasKids = canFold && !managerFolded;
+    rows.push({
+      kind: "agent",
+      key: keyOf(`agent:${agentRowKey(teamKey, node.row.handle)}`, node),
+      teamKey,
+      workspaceId: node.workspace?.id ?? null,
+      node,
+      depth,
+      parentHandle,
+      treeHandle,
+      managerFolded,
+      managerCanFold: canFold,
+      railCont,
+      lastChild,
+      hasKids,
+      railOwners,
+      ...(depth === 0 ? { work: node.row.workGroup?.trim() || null } : {}),
+    });
+    if (!hasKids) return;
+    const childCont = railCont.slice();
+    childCont[depth] = !lastChild;
+    const childOwners = [...railOwners, node.row.handle];
+    node.children.forEach((child, i) =>
+      walk(
+        child,
+        teamKey,
+        depth + 1,
+        node.row.handle,
+        treeHandle,
+        childCont,
+        i === node.children.length - 1,
+        childOwners,
+      ),
+    );
+  };
+  for (const { node, teamKey } of leads)
+    walk(node, teamKey, 0, null, node.row.handle, [], true, []);
 }
 
 /** Where an agent row sits in the pane, for a screen reader: the flat list cannot nest it. */

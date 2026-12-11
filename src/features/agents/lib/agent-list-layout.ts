@@ -7,8 +7,9 @@
 import type { AgentTreeNode } from "@/features/viewer/lib/agent-list-view";
 import { NO_WORKSPACE_ID } from "@/shared/lib/workspace-key";
 
-/** Workspace cards (the default), manager trees, or status sections. */
-export type AgentListArrange = "teams" | "status" | "manager";
+/** Workspace cards (the default), manager trees, status sections, or by work: one group per lead
+ *  (a top-level agent) and what it works on, its helpers folded inside, never a workspace. */
+export type AgentListArrange = "teams" | "status" | "manager" | "work";
 
 /** The no-workspace bucket: an agent whose tab and story name no workspace. */
 export { NO_WORKSPACE_ID };

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
- * Live agents: the open context repo's running sessions as workspace cards, each lead's seats
- * nested under it. It is the agents tree (`AgentsTreeView`) over the agents pane's model
+ * Live agents: the open context repo's running sessions. In the nav they are listed by work: one
+ * group per lead and what it works on, its helpers folded inside, never a workspace (SV-APPS-37);
+ * a tile lists them as workspace cards, each lead's seats nested under it. It is the agents tree (`AgentsTreeView`) over the agents pane's model
  * (`useAgentsPane`) in its teamless, Live scope, so a row is the dock's row: same status, needs-you
  * mark, hover actions and menu. What Live changes is a cost cell on each row, no Pin or Hide tab,
  * and a click that goes to the session's tab where it is (never a dock, a pane or a new terminal).
@@ -23,7 +24,6 @@ import { StatusMark } from "@/shared/components/status-mark";
 import type { AgentSessionRow } from "@/tauri/commands";
 import { History, Plus } from "lucide-react";
 
-import { LiveAgentsPane } from "./live-agents-pane";
 import { goToSession } from "../lib/go-to-session";
 import { costTextOf } from "../lib/live-model";
 import { readPlaceInput, selectSessionPlace } from "../lib/session-place";
@@ -38,13 +38,9 @@ interface LiveAgentsProps {
 
 const rowCostKey = (row: AgentSessionRow) => row.id ?? row.sessionId ?? row.handle;
 
-/** In the nav the list is the built-in agent-list pane; a tile keeps the agents tree. */
+/** The nav and a tile both draw the agents tree: the nav by work, a tile by workspace card. */
 export function LiveAgents(props: LiveAgentsProps): React.JSX.Element {
-  return props.density === "tile" ? (
-    <LiveAgentsTree {...props} />
-  ) : (
-    <LiveAgentsPane teamKey={props.teamKey} active={props.active ?? true} />
-  );
+  return <LiveAgentsTree {...props} />;
 }
 
 function LiveAgentsTree({
@@ -63,6 +59,7 @@ function LiveAgentsTree({
     open: active,
     scope: "live",
     onReveal: goToRow,
+    initialArrange: density === "nav" ? "work" : "teams",
   });
   // The menu's "Show in Agents": the agent's saved definition, in the Agents app.
   const showInManagement = useCallback((row: AgentSessionRow) => {
@@ -97,7 +94,10 @@ function LiveAgentsTree({
         }}
       >
         <div className="ag-head">
-          <span className="ag-pane-title">{showRuns ? "Run history" : "Live agents"}</span>
+          {/* The nav's view switch names the view: no heading repeats it under the switch. */}
+          {(density !== "nav" || showRuns) && (
+            <span className="ag-pane-title">{showRuns ? "Run history" : "Live agents"}</span>
+          )}
           <span className="ag-pane-count" data-testid="agents-count">
             {showRuns ? (runs ? `${runs.length}` : "") : countText}
           </span>

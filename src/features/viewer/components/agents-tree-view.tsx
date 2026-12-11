@@ -369,6 +369,8 @@ export interface AgentsTreeViewProps extends RowActions {
   arrangeAnchor?: { key: string; within: number; offset: number } | null;
   onArrangeAnchorConsumed?: () => void;
   onArrangeChange: (arrange: AgentListArrange) => void;
+  /** The arrangements its menu offers; omitted, the team, status and manager ones. */
+  arrangeChoices?: readonly AgentListArrange[];
   statusOf: (row: AgentSessionRow) => AgentStatus;
   /** The agents that need a person, by `agentRowKey` (one handle can run in two teams). */
   needs: ReadonlySet<string>;
@@ -425,6 +427,12 @@ const ARRANGE_OPTIONS: readonly { id: AgentListArrange; label: string }[] = [
   { id: "status", label: "By status" },
   { id: "manager", label: "By manager" },
 ];
+const ARRANGE_LABELS: Record<AgentListArrange, string> = {
+  work: "By work",
+  teams: "By team",
+  status: "By status",
+  manager: "By manager",
+};
 const TEAMLESS_ARRANGE_OPTIONS = ARRANGE_OPTIONS.filter((o) => o.id !== "teams");
 
 export function AgentsTreeView({
@@ -456,6 +464,7 @@ export function AgentsTreeView({
   arrangeAnchor,
   onArrangeAnchorConsumed,
   onArrangeChange,
+  arrangeChoices,
   statusOf,
   needs,
   collapsed,
@@ -809,7 +818,7 @@ export function AgentsTreeView({
   const workspaceNonce = workspaceReveal?.nonce;
   useLayoutEffect(() => {
     if (!workspaceReveal) return;
-    if (arrange === "manager") {
+    if (arrange === "manager" || arrange === "work") {
       onWorkspaceRevealDone();
       return;
     }
@@ -1233,6 +1242,7 @@ export function AgentsTreeView({
         onWorkspaceChange={onWorkspaceChange}
         arrange={arrange}
         onArrangeChange={onArrangeChange}
+        arrangeChoices={arrangeChoices}
         agentFilterName={agentFilterName}
         onClearAgentFilter={onClearAgentFilter}
       />
@@ -1821,6 +1831,7 @@ function PaneRowView({
             nowMs,
           )}
           managerFolded={row.managerFolded}
+          work={row.work}
           foldedNeeds={
             flattenRows(row.node.children).filter((child) =>
               needs.has(agentRowKey(row.teamKey, child.handle)),
@@ -1959,6 +1970,7 @@ function FilterField({
   onWorkspaceChange,
   arrange,
   onArrangeChange,
+  arrangeChoices,
   agentFilterName,
   onClearAgentFilter,
   teamless,
@@ -1982,6 +1994,8 @@ function FilterField({
   onWorkspaceChange: (workspace: PaneWorkspaceFilter | null) => void;
   arrange: AgentListArrange;
   onArrangeChange: (arrange: AgentListArrange) => void;
+  /** The arrangements its menu offers; omitted, the team, status and manager ones. */
+  arrangeChoices?: readonly AgentListArrange[];
   agentFilterName: string | null;
   onClearAgentFilter: () => void;
   teamless: boolean;
@@ -1993,7 +2007,11 @@ function FilterField({
   const menuRef = useRef<HTMLDivElement>(null);
   const regionRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
-  const arrangeOptions = teamless ? TEAMLESS_ARRANGE_OPTIONS : ARRANGE_OPTIONS;
+  const arrangeOptions = arrangeChoices
+    ? arrangeChoices.map((id) => ({ id, label: ARRANGE_LABELS[id] }))
+    : teamless
+      ? TEAMLESS_ARRANGE_OPTIONS
+      : ARRANGE_OPTIONS;
 
   // Opening the menu moves focus into it, onto its first control.
   useEffect(() => {
@@ -3135,6 +3153,8 @@ type AgentListRowProps = {
   /** A new session took this role over from an exited one (a handoff) a moment ago. */
   freshContext?: boolean;
   managerFolded?: boolean;
+  /** By work: a lead's work, shown muted after its name. */
+  work?: string | null;
   foldedNeeds?: number;
   managerFoldsFrozen?: boolean;
   onFoldManager?: () => void;
@@ -3178,6 +3198,7 @@ const AgentListRow = memo(function AgentListRow({
   needsBelow = false,
   freshContext = false,
   managerFolded,
+  work,
   foldedNeeds = 0,
   managerFoldsFrozen,
   onFoldManager,
@@ -3567,6 +3588,7 @@ const AgentListRow = memo(function AgentListRow({
                       <span className="ag-name" title={names.full} aria-label={names.full}>
                         {label}
                       </span>
+                      {work && <span className="ag-work">{` · ${work}`}</span>}
                       {remoteMachine && (
                         <MachineMark
                           identity={remoteMachine}
@@ -3612,6 +3634,11 @@ const AgentListRow = memo(function AgentListRow({
                     >
                       {label}
                     </span>
+                    {work && (
+                      <span className="ag-work" data-testid="agent-work">
+                        {` · ${work}`}
+                      </span>
+                    )}
                     {remoteMachine && (
                       <MachineMark identity={remoteMachine} size={10} testId="agent-row-machine" />
                     )}

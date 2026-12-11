@@ -96,23 +96,19 @@ test("the Agents section has two tabs, each its own list, and the badge counts w
 });
 
 const paneRow = (page: Page) =>
-  page
-    .getByTestId("live-agents")
-    .frameLocator("iframe")
-    .locator(`.al-row[data-handle="${HANDLE}"]`);
+  page.getByTestId("live-agents").locator(`.ag-row[data-agent-handle="${HANDLE}"]`);
 
-test("Live is the built-in agent-list pane, in one iframe, with the rows as workspace cards @p0", async ({
+test("Live in the nav is the agents tree by work: no frame, no workspace card, no heading @p0", async ({
   page,
 }) => {
   await openLive(page);
   const live = page.getByTestId("live-agents");
-  // The pane is its own page: the first paint waits for its frame to load.
   await expect(paneRow(page)).toBeVisible({ timeout: 20_000 });
-  await expect(live.locator("iframe")).toHaveCount(1);
-  const pane = live.frameLocator("iframe");
-  await expect(pane.locator(".al-ws-card").first()).toBeVisible({ timeout: 20_000 });
-  // Its own header carries the title and the run history.
-  await expect(pane.getByRole("button", { name: "Run history" })).toBeVisible();
+  await expect(live.locator("iframe")).toHaveCount(0);
+  await expect(live.locator(".ag-ws-group, [data-row-kind='ws']")).toHaveCount(0);
+  // The nav's view switch names the view: no "Agents" or "Live agents" heading repeats it.
+  await expect(live.locator(".ag-pane-title")).toHaveCount(0);
+  await expect(live.getByTestId("live-history-foot")).toBeVisible();
 });
 
 test("a Live row goes to its session's tab and opens nothing else @p0", async ({ page }) => {
@@ -132,7 +128,7 @@ test("a Live row goes to its session's tab and opens nothing else @p0", async ({
   await expect.poll(() => activeWorkspace(page)).not.toBe(b);
   const before = await untouched(page);
   const docks = await page.getByTestId("agents-dock").count();
-  await paneRow(page).locator(".al-main").click();
+  await paneRow(page).click();
   await expect.poll(() => activeWorkspace(page)).toBe(b);
   await expect.poll(() => agentTab(page)).toEqual({ workspaceId: b, selected: true });
   expect(await untouched(page)).toEqual(before);
@@ -142,18 +138,14 @@ test("a Live row goes to its session's tab and opens nothing else @p0", async ({
   await expect(page.locator("[data-tile-blank], [data-testid='blank-pane']")).toHaveCount(0);
 });
 
-test("the pane's run history button opens the finished runs and back @p1", async ({ page }) => {
+test("the list's run history foot opens the finished runs and back @p1", async ({ page }) => {
   await openLive(page);
-  const pane = page.getByTestId("live-agents").frameLocator("iframe");
+  const foot = page.getByTestId("live-agents").getByTestId("live-history-foot");
   await expect(paneRow(page)).toBeVisible({ timeout: 20_000 });
-  await pane.getByRole("button", { name: "Run history" }).click();
-  const back = pane.getByRole("button", { name: "Back to agents" });
-  await expect(back).toHaveAttribute("aria-pressed", "true");
-  await back.click();
-  await expect(pane.getByRole("button", { name: "Run history" })).toHaveAttribute(
-    "aria-pressed",
-    "false",
-  );
+  await foot.click();
+  await expect(foot).toHaveText(/Live agents/);
+  await foot.click();
+  await expect(foot).toHaveText(/Run history/);
   await expect(paneRow(page)).toBeVisible({ timeout: 20_000 });
 });
 

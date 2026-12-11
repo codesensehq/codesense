@@ -9435,6 +9435,25 @@ describe("with tiles on, the list names no team", () => {
     expect(document.querySelector("iframe")).toBeNull();
   });
 
+  it("the nav lists Live agents by work: the agents tree, no workspace card, no heading, no frame", async () => {
+    tilesOn = false;
+    twoTeams();
+    openedTeamsMock = ["team-1", "acme:ops"];
+    const state = useAgentStateStore.getState();
+    for (const r of listResult) state.setProcessAgent(r.sessionId!, "claude");
+    publishProjectionOwners({ sessions: listResult, error: null });
+    fixtureTeamKey = "team-1";
+    render(<LiveAgents teamKey="team-1" density="nav" />);
+    await screen.findByRole("button", { name: agentRow(/worker/) });
+    expect(document.querySelectorAll("[data-agent-handle]").length).toBe(3);
+    // By work: no workspace card or heading, and the view switch names the view.
+    expect(document.querySelector(".ag-ws-group, [data-row-kind='ws']")).toBeNull();
+    expect(screen.queryByText("Live agents")).toBeNull();
+    expect(document.querySelector(".ag-pane-title")).toBeNull();
+    // The React tree, not the agent-list pane's frame.
+    expect(document.querySelector("iframe")).toBeNull();
+  });
+
   it("a saved By team arrange shows as By status and stays saved; tiles off brings By team back", async () => {
     twoTeams();
     tilesOn = true;

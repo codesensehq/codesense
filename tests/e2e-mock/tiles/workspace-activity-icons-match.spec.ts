@@ -60,15 +60,15 @@ async function setState(page: Page, s: Session, state: State) {
   );
 }
 
-/** Shows the left nav's Live agents list (the built-in pane). A hidden pane holds its updates
- *  until it is shown again, so each read switches the nav to it first. */
+/** Shows the left nav's Live agents list (the agents tree, by work). Each read switches the nav
+ *  to it first. */
 async function showLive(page: Page) {
   await page.evaluate(async () => {
     const { openLiveAgents } = await import("/src/features/workspaces-nav/lib/agents-nav-tab.ts");
     openLiveAgents();
   });
-  const pane = page.getByTestId("live-agents").frameLocator("iframe");
-  await expect(pane.locator(`.al-row[data-handle="${TRIAGE.handle}"]`)).toBeVisible({
+  const pane = page.getByTestId("live-agents");
+  await expect(pane.locator(`.ag-row[data-agent-handle="${TRIAGE.handle}"]`)).toBeVisible({
     timeout: 20_000,
   });
   return pane;
@@ -139,7 +139,7 @@ test("a session's mark in the Workspaces list matches its Live agents row, and t
       [REVIEWER, reviewer],
     ] as const) {
       await expect(
-        pane.locator(`.al-row[data-handle="${s.handle}"] .al-dot [data-mark]`),
+        pane.locator(`.ag-row[data-agent-handle="${s.handle}"] .ag-row-dot[data-mark]`),
         `${s.handle} ${state} in Live agents`,
       ).toHaveAttribute("data-mark", STATES[state].mark);
     }
