@@ -48,6 +48,14 @@ import type { AgentPresence } from "../lib/presence-model";
 import { reportArrival } from "../lib/cursor-arrivals";
 import { pillOf, placeOf } from "../lib/presence-places";
 import { CursorChat } from "./cursor-chat";
+import { ChatTether } from "./chat-tether";
+import {
+  CURSOR_CHAT_SWITCHES,
+  closeCursorChat,
+  openCursorChat,
+  underFace,
+  useOpenCursorChat,
+} from "../lib/cursor-chat-open";
 import { usePresenceStore } from "../lib/presence-store";
 import type { FaceSource } from "@/shared/lib/avatar-packs";
 
@@ -364,9 +372,14 @@ function AgentMark({
   const [scrolledRect, setScrolledRect] = useState<string | null>(null);
   if (presence.what === "scroll" && rectKey !== scrolledRect) setScrolledRect(rectKey);
   const holds = presence.what === "scroll" || (rectKey !== null && rectKey === scrolledRect);
-  const dest: Destination = hidden
+  const moved: Destination = hidden
     ? null
     : destinationOf(item, presence, place, driving, last, holds);
+  // Paused by the person: the cursor freezes exactly where it is until Resume (C11).
+  const dest: Destination =
+    presence.paused && last && moved?.kind !== "dock" && moved !== null
+      ? { kind: "rest", at: last }
+      : moved;
   const at = dest && dest.kind !== "dock" ? dest.at : null;
   if (at && (!last || last.x !== at.x || last.y !== at.y)) setLast(at);
   // What the cursor goes to: a step's target (re-measured, it only follows), home or a rest.
@@ -388,19 +401,53 @@ function AgentMark({
   );
   // While it may be seen at work, its tile's layout is followed frame by frame.
   useLayoutFrames(presence.tile, !hidden && now - presence.at < IDLE_MS);
-  // The person opened the chat here: it stays where it opened, still, while the cursor works.
-  const [opened, setOpened] = useState<Point | null>(null);
+  // The person opened the chat, from the bubble or a face: it stays where it opened, still,
+  // while the cursor works.
+  const opened = useOpenCursorChat(item.session);
   if (hidden) return null;
   const color = { "--cs-agent-c": colorOf(item) } as CSSProperties;
   const pillFace =
     place?.kind === "pill"
       ? createPortal(
-          <span data-agent-pill={item.session} className="cs-agent-pill-face" style={color}>
+          // The face on the tab it works behind opens its chat, docked under it (C9).
+          <span
+            role="button"
+            tabIndex={-1}
+            aria-label={`Chat with ${item.persona.name}`}
+            data-agent-pill={item.session}
+            className="cs-agent-pill-face"
+            style={color}
+            onClick={(e) => {
+              e.stopPropagation();
+              openCursorChat(
+                item.session,
+                underFace(e.currentTarget.getBoundingClientRect()),
+                "pill",
+              );
+            }}
+          >
             <AgentFaceView face={item.persona.face} size={PILL_FACE_PX} />
           </span>,
           faceStackOf(place.pill),
         )
       : null;
+  const chatOpen =
+    opened &&
+    createPortal(
+      <CursorChat
+        item={item}
+        tip={opened.tip}
+        color={color}
+        open
+        opener={opened.from}
+        avoid={
+          dest?.kind === "target" && presence.rect ? targetBox(dest.frame, presence.rect) : null
+        }
+        onOpen={() => {}}
+        onClose={() => closeCursorChat(item.session)}
+      />,
+      document.body,
+    );
   if (dest?.kind === "dock") {
     return (
       <>
@@ -410,32 +457,36 @@ function AgentMark({
             type="button"
             className="cs-agent-dock"
             data-agent-dock={item.session}
-            title={`Follow ${item.persona.name}`}
-            aria-label={`${item.persona.name} is working elsewhere. Follow ${item.persona.name}`}
+            title={
+              CURSOR_CHAT_SWITCHES.edgeFaceOpensChat
+                ? `Chat with ${item.persona.name}`
+                : `Follow ${item.persona.name}`
+            }
+            aria-label={
+              CURSOR_CHAT_SWITCHES.edgeFaceOpensChat
+                ? `${item.persona.name} is working elsewhere. Chat with ${item.persona.name}`
+                : `${item.persona.name} is working elsewhere. Follow ${item.persona.name}`
+            }
             style={{ ...color, top: DOCK_TOP + dockIndex * DOCK_STEP }}
-            onClick={() => followAgent(item.session)}
+            onClick={(e) =>
+              CURSOR_CHAT_SWITCHES.edgeFaceOpensChat
+                ? openCursorChat(
+                    item.session,
+                    underFace(e.currentTarget.getBoundingClientRect()),
+                    "edge",
+                  )
+                : followAgent(item.session)
+            }
           >
             <AgentFaceView face={item.persona.face} size={DOCK_FACE_PX} />
             <span className="cs-agent-name">{item.persona.name}</span>
           </button>,
           document.body,
         )}
+        {chatOpen}
       </>
     );
   }
-  const chatOpen =
-    opened &&
-    createPortal(
-      <CursorChat
-        item={item}
-        tip={opened}
-        color={color}
-        open
-        onOpen={() => {}}
-        onClose={() => setOpened(null)}
-      />,
-      document.body,
-    );
   if (!dest) {
     return (
       <>
@@ -447,9 +498,15 @@ function AgentMark({
   const resting = dest.kind !== "target";
   // Settled at its target once its move has run: only then does the bubble show, and it goes when
   // it moves on or the cursor goes home.
-  const bubble = dest.kind === "target" && talking && !moving && latest ? bubbleText(latest) : null;
+  // At home, a done agent keeps its last line in a quiet bubble that opens the chat (C10).
+  const homeLine =
+    dest.kind === "home" && CURSOR_CHAT_SWITCHES.lastLineAtHome && !moving && !!latest;
+  const bubble =
+    (dest.kind === "target" && talking && !moving && latest) || homeLine
+      ? bubbleText(latest!)
+      : null;
   // Resting where it stopped with nothing done for a while: it fades, until its next step.
-  const idle = dest.kind === "rest" && now - presence.at > IDLE_MS;
+  const idle = dest.kind === "rest" && !presence.paused && now - presence.at > IDLE_MS;
   // A click's press, once the cursor is there: keyed by its step, so each click shows its own.
   const pressing =
     dest.kind === "target" &&
@@ -469,6 +526,7 @@ function AgentMark({
             data-agent-parked={resting ? "" : undefined}
             data-agent-home={dest.kind === "home" ? "" : undefined}
             data-agent-idle={idle ? "" : undefined}
+            data-agent-paused={presence.paused ? "" : undefined}
             data-agent-move-ms={moveMs}
             style={{ ...color, transform: translate(dest.at) }}
           >
@@ -488,24 +546,28 @@ function AgentMark({
             <span className="cs-agent-tag">
               <AgentFaceView face={item.persona.face} size={CURSOR_FACE_PX} />
               <span className="cs-agent-name">{item.persona.name}</span>
+              {presence.paused && <span className="cs-agent-paused-tag">paused</span>}
             </span>
           </div>
         </div>,
         document.body,
       )}
       {chatOpen}
+      {/* A thin dashed line in the agent's colour from the docked chat to its working cursor. */}
+      {opened && <ChatTether session={item.session} color={color} />}
       {!opened &&
         bubble &&
         createPortal(
           // Collapsed, beside the settled cursor, it already reads as a chat: face, latest line
-          // and a reply box.
+          // and a reply box. At home it is quieter.
           <CursorChat
             item={item}
             tip={dest.at}
             color={color}
             open={false}
-            onOpen={() => setOpened(dest.at)}
-            onClose={() => setOpened(null)}
+            quiet={homeLine}
+            onOpen={() => openCursorChat(item.session, dest.at, "cursor")}
+            onClose={() => closeCursorChat(item.session)}
           />,
           document.body,
         )}
@@ -554,6 +616,11 @@ function targetIn(frame: DOMRect, rect: Rect): Point | null {
   const sized = frame.width > 0 || frame.height > 0;
   if (sized && (aim.x < 0 || aim.y < 0 || aim.x > frame.width || aim.y > frame.height)) return null;
   return { x: frame.left + aim.x, y: frame.top + aim.y };
+}
+
+/** The target's box on screen: `rect` (relative to its tile) placed in the tile's `frame`. */
+function targetBox(frame: DOMRect, rect: Rect): DOMRect {
+  return new DOMRect(frame.left + rect.x, frame.top + rect.y, rect.w, rect.h);
 }
 
 /** `at`, kept inside the tile's box, a few pixels in from its edges. */
