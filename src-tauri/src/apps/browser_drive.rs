@@ -23,8 +23,6 @@ use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
-/// The tile key prefix of a Browser tab.
-pub(crate) const BROWSER_PREFIX: &str = "browser:";
 /// Most elements one snapshot holds, and most characters of a name or value (as the tile driver).
 pub(crate) const MAX_NODES: usize = 400;
 pub(crate) const MAX_TEXT: usize = 100;
@@ -33,15 +31,9 @@ pub(crate) const TYPE_PACE: Duration = Duration::from_millis(45);
 /// Shown on a password field instead of its value.
 pub(crate) const REDACTED: &str = "[redacted]";
 
-/// Whether `tile` names a Browser tab.
+/// Whether `tile` names a Browser tab: the engine's own rule for its keys.
 pub(crate) fn is_browser_tile(tile: &str) -> bool {
-    tile.strip_prefix(BROWSER_PREFIX).is_some_and(|id| {
-        !id.is_empty()
-            && id.len() <= 64
-            && id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    })
+    crate::browser::is_browser_key(tile)
 }
 
 /// One browser's DevTools protocol: send a method, get its result.

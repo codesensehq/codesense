@@ -90,9 +90,10 @@ const TILE: &str = "browser:t1";
 #[test]
 fn a_browser_tile_key_is_browser_and_an_id() {
     assert!(is_browser_tile("browser:t1"));
-    assert!(is_browser_tile("browser:a-b_9"));
+    assert!(is_browser_tile("browser:a-b_9.x"));
     assert!(!is_browser_tile("browser:"));
     assert!(!is_browser_tile("browser:../x"));
+    assert!(!is_browser_tile("browser:.."));
     assert!(!is_browser_tile("app:gmail"));
 }
 
