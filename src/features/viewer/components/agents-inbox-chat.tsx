@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { SquareTerminal, WifiOff } from "lucide-react";
 
 import { goToSession } from "@/features/inbox/actions";
@@ -49,6 +49,8 @@ export interface InboxChatProps {
   onOpenInCli: (() => void) | null;
   /** The popover's Chat | CLI switch (this is its chat); absent, the popup shows no switch. */
   view?: PopupHeadProps["view"];
+  /** What sits under the header: the facts line and the agent's question. */
+  details?: ReactNode;
   /** The popover was just switched here from its CLI: it shows in place, no entrance. */
   switched?: boolean;
 }
@@ -93,6 +95,7 @@ export function InboxChatPopover({
   onOpenInCli,
   view: popoverView,
   switched = false,
+  details,
 }: InboxChatProps): React.JSX.Element {
   const {
     dialogRef,
@@ -263,6 +266,7 @@ export function InboxChatPopover({
         workspace={workspace}
         ask={ask}
         view={popoverView}
+        details={details}
       >
         {onOpenInCli && (
           <button

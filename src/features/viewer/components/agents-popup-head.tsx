@@ -31,6 +31,8 @@ export interface PopupHeadProps {
   view?: { shown: AgentPopoverView; onChange: (view: AgentPopoverView) => void };
   /** Actions drawn after the switch, at the end of the header. */
   children?: ReactNode;
+  /** What sits under the header: the facts line, the agent's question. */
+  details?: ReactNode;
 }
 
 const VIEWS: readonly { view: AgentPopoverView; label: string; Icon: typeof MessageSquare }[] = [
@@ -99,7 +101,8 @@ export function usePopupViewKey(
 /**
  * The head of the Agents pane's row popover, in its chat and its CLI alike: the question the agent
  * waits on, then its name, its status (its subagents part of it), its workspace and the Chat | CLI
- * switch, so both views name the agent the same way. It has no close button: a click outside the
+ * switch, so both views name the agent the same way; under it, its details (the facts line and
+ * the agent's question). It has no close button: a click outside the
  * popover closes it, and so does Escape, giving focus back to its row.
  */
 export function PopupHead({
@@ -112,6 +115,7 @@ export function PopupHead({
   ask,
   view,
   children,
+  details,
 }: PopupHeadProps): React.JSX.Element {
   return (
     <>
@@ -140,6 +144,7 @@ export function PopupHead({
         {view && <PopupViewSwitch shown={view.shown} onChange={view.onChange} />}
         {children}
       </div>
+      {details}
     </>
   );
 }
