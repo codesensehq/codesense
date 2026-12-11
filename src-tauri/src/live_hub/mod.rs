@@ -1617,7 +1617,7 @@ fn retry_rebuild(app: &tauri::AppHandle, wait: Duration) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(wait).await;
         QUEUED.store(false, Ordering::SeqCst);
-        app.state::<LiveHub>().invalidate(REBUILD);
+        LiveHub::invalidate(&app.state::<LiveHub>(), REBUILD);
     });
 }
 
