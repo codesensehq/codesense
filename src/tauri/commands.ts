@@ -4559,9 +4559,9 @@ export interface BrowserPointerView {
   faded: boolean;
 }
 
-/** Shows an agent's cursor over a Browser tab's page, or takes it off (`null`). */
-export const browserPointer = (tile: string, view: BrowserPointerView | null) =>
-  invoke<void>("browser_pointer", { tile, view });
+/** Shows `session`'s cursor over a Browser tab's page, or takes it off (`null`). */
+export const browserPointer = (tile: string, session: string, view: BrowserPointerView | null) =>
+  invoke<void>("browser_pointer", { tile, session, view });
 
 /** The agent's cursor reached its target over a Browser tab: the act waiting on it goes ahead. */
 export const browserCursorArrived = (tile: string) =>

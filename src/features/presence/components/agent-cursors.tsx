@@ -417,6 +417,11 @@ function AgentMark({
     presence.step === "acting" &&
     presence.what === "click" &&
     now - presence.at < PRESS_MS + SETTLE_MS;
+  // Settled at its target: the agent's latest message, beside the cursor.
+  const targetBubble =
+    dest?.kind === "target" && talking && !moving && latest
+      ? bubbleText(latest, item.persona.name)
+      : null;
   // Over a Browser tab the page is a native view this cursor is drawn under: its overlay draws
   // the same cursor, sent from here (`browser-pointer-mirror.ts`).
   useBrowserPointerMirror(
@@ -434,7 +439,7 @@ function AgentMark({
       name: item.persona.name,
       color: colorOf(item),
       face: item.persona.face,
-      bubble: dest?.kind === "target" && talking && !moving && latest ? bubbleText(latest) : null,
+      bubble: targetBubble,
       pressing,
       faded: idle,
       stepAt: presence.at,
@@ -537,10 +542,7 @@ function AgentMark({
   // At home, a done agent keeps its last line in a quiet bubble that opens the chat (C10).
   const homeLine =
     dest.kind === "home" && CURSOR_CHAT_SWITCHES.lastLineAtHome && !moving && !!latest;
-  const bubble =
-    (dest.kind === "target" && talking && !moving && latest) || homeLine
-      ? bubbleText(latest!, item.persona.name)
-      : null;
+  const bubble = targetBubble ?? (homeLine ? bubbleText(latest!, item.persona.name) : null);
   return (
     <>
       {pillFace}

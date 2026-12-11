@@ -10,7 +10,7 @@
  * move takes, the agent's name, colour and face (as an image), and the bubble's text once the
  * cursor settles. `null` takes the cursor off the page: the web cursor goes on from there.
  */
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo } from "react";
 
 import type { AgentFace } from "@/features/viewer/lib/agent-list-view";
 import { browserCursorArrived, browserPointer, type BrowserPointerView } from "@/tauri/commands";
@@ -129,7 +129,6 @@ export function browserCursorOf(input: {
 
 /** Sends `cursor` to its Browser tab's overlay while it is set, and takes it off when it goes. */
 export function useBrowserPointerMirror(session: string, cursor: MirroredCursor | null): void {
-  const sent = useRef<string | null>(null);
   const faceKey = cursor ? JSON.stringify(cursor.face) : null;
   const face = useMemo(
     () => (cursor ? faceImage(cursor.face, cursor.color) : Promise.resolve(null)),
@@ -180,8 +179,7 @@ export function useBrowserPointerMirror(session: string, cursor: MirroredCursor 
         pressing: cursor.pressing,
         faded: cursor.faded,
       };
-      sent.current = cursor.tile;
-      void browserPointer(cursor.tile, view).catch(() => {});
+      void browserPointer(cursor.tile, session, view).catch(() => {});
     });
     return () => {
       live = false;
@@ -189,19 +187,11 @@ export function useBrowserPointerMirror(session: string, cursor: MirroredCursor 
     // `key` stands for the cursor's fields.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, face, session]);
-  // Off the page: the tab it was on loses it.
+  // Off the page, onto another tab, or gone: the tab it was on loses it.
   useEffect(() => {
-    if (tile) return;
-    const was = sent.current;
-    if (!was) return;
-    sent.current = null;
-    void browserPointer(was, null).catch(() => {});
-  }, [tile]);
-  useEffect(
-    () => () => {
-      const was = sent.current;
-      if (was) void browserPointer(was, null).catch(() => {});
-    },
-    [],
-  );
+    if (!tile) return;
+    return () => {
+      void browserPointer(tile, session, null).catch(() => {});
+    };
+  }, [tile, session]);
 }

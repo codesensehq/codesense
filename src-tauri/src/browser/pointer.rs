@@ -215,6 +215,11 @@ pub fn show(key: &str, session: &str, view: Option<PointerView>) -> bool {
             }
         }
     }
+    // The tab's last cursor left: its view goes with it.
+    if pointer.ivars().drawn.borrow().is_empty() {
+        forget(key);
+        return false;
+    }
     pointer.setNeedsDisplay(true);
     tick(key)
 }
@@ -235,8 +240,8 @@ pub fn tick(key: &str) -> bool {
     animating
 }
 
-/// Forgets `key`'s cursors: its tab closed.
-pub fn forget(key: &str) {
+/// Takes `key`'s cursor view off its overlay.
+fn forget(key: &str) {
     if let Some(view) = VIEWS.with(|v| v.borrow_mut().remove(key)) {
         view.removeFromSuperview();
     }

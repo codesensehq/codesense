@@ -9,7 +9,7 @@ import { renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const calls = vi.hoisted(() => ({
-  pointer: vi.fn(async (_tile: string, _view: unknown) => {}),
+  pointer: vi.fn(async (_tile: string, _session: string, _view: unknown) => {}),
   arrived: vi.fn(async (_tile: string) => {}),
 }));
 vi.mock("@/tauri/commands", async (orig) => ({
@@ -112,7 +112,8 @@ describe("useBrowserPointerMirror", () => {
     );
     await waitFor(() => expect(calls.pointer).toHaveBeenCalled());
     expect(calls.pointer.mock.calls[0]![0]).toBe("browser:t1");
-    expect(calls.pointer.mock.calls[0]![1]).toMatchObject({
+    expect(calls.pointer.mock.calls[0]![1]).toBe("tab-ada");
+    expect(calls.pointer.mock.calls[0]![2]).toMatchObject({
       session: "tab-ada",
       x: 60,
       y: 40,
@@ -121,7 +122,9 @@ describe("useBrowserPointerMirror", () => {
     });
     await waitFor(() => expect(calls.arrived).toHaveBeenCalledWith("browser:t1"));
     rerender({ c: null });
-    await waitFor(() => expect(calls.pointer).toHaveBeenLastCalledWith("browser:t1", null));
+    await waitFor(() =>
+      expect(calls.pointer).toHaveBeenLastCalledWith("browser:t1", "tab-ada", null),
+    );
     unmount();
   });
 });
