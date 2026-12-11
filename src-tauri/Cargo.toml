@@ -22,11 +22,16 @@ serde_json = "1"
 sha2 = "0.10"
 
 [features]
-default = []
+# The Browser tab's engine ships in every build. To build without it (where CEF can't be fetched or
+# built): `pnpm tauri build --config src-tauri/tauri.no-browser-engine.conf.json -- --no-default-features`,
+# or plain `cargo ... --no-default-features` (plus any other features the job needs).
+default = ["browser-engine"]
 e2e-webdriver = ["dep:tauri-plugin-wdio", "dep:tauri-plugin-wdio-webdriver"]
-# The Browser tab's engine (CEF via cef-rs), macOS only. Needs the engine at build time (`CEF_PATH`)
-# and in the app bundle at run time (`scripts/browser-engine-dev-bundle.sh`); off, a Browser tab
-# says the engine isn't in this build.
+# The Browser tab's engine (CEF via cef-rs), macOS only (a no-op elsewhere). cef-dll-sys builds
+# against `CEF_PATH`: the pinned, hash-checked engine scripts/fetch-cef.sh links at
+# src-tauri/resources/fetched/cef, which the package.json `tauri` script and the macOS CI jobs set
+# (unset, cef-dll-sys downloads the same version itself). `tauri build` bundles and signs it
+# (tauri.macos.conf.json); without the feature, a Browser tab says the engine isn't in this build.
 browser-engine = ["dep:cef"]
 dhat-heap = ["dep:dhat", "codesense-pty-core/leak-gate"]
 # Compiles the in-crate perf fixture builders (`perf_support`) that the
