@@ -20,6 +20,8 @@ export interface BrowserState {
   loading: boolean;
   canBack: boolean;
   canForward: boolean;
+  /** The profile's cookies wait on macOS Keychain access: no web page loads until it's answered. */
+  waitingForKeychain?: boolean;
 }
 
 /** A rect of this window's page, in CSS pixels. */

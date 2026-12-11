@@ -31,7 +31,8 @@ export function addressToUrl(text: string): string | null {
 export function splitUrl(url: string): { host: string; rest: string; secure: boolean | null } {
   try {
     const u = new URL(url);
-    if (u.protocol !== "http:" && u.protocol !== "https:") return { host: url, rest: "", secure: null };
+    if (u.protocol !== "http:" && u.protocol !== "https:")
+      return { host: url, rest: "", secure: null };
     const rest = `${u.pathname === "/" ? "" : u.pathname}${u.search}${u.hash}`;
     return { host: u.host, rest, secure: u.protocol === "https:" };
   } catch {
@@ -39,9 +40,23 @@ export function splitUrl(url: string): { host: string; rest: string; secure: boo
   }
 }
 
-/** A page's name on its tab: its title, else its host, else "New tab". */
-export function pageTabName(page: { url: string; title: string } | undefined): string {
+/** A loading page held by the Keychain, as its tab says it. */
+export const KEYCHAIN_WAIT = "Waiting for Keychain access…";
+/** Why, on the tab's tooltip: the prompt is easy to miss. */
+export const KEYCHAIN_HINT = "macOS may be showing a prompt behind other windows.";
+
+/** Whether a page is loading but held until macOS Keychain access is answered. */
+export const waitsForKeychain = (
+  page: { loading?: boolean; waitingForKeychain?: boolean } | undefined,
+) => !!page?.loading && !!page.waitingForKeychain;
+
+/** A page's name on its tab: its title, else its host, else "New tab"; while the Keychain holds
+ *  it, that wait. */
+export function pageTabName(
+  page: { url: string; title: string; loading?: boolean; waitingForKeychain?: boolean } | undefined,
+): string {
   if (!page) return "New tab";
+  if (waitsForKeychain(page)) return KEYCHAIN_WAIT;
   const title = page.title.trim();
   // The engine reports the URL as the title until the page names itself.
   if (title && title !== page.url) return title;
