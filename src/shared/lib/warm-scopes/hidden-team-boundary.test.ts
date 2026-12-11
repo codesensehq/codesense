@@ -51,6 +51,11 @@ const SITES: Record<string, { count: number; reason: string }> = {
     reason:
       "the person's own click or Esc ends following; mounted once in App with the cursors, only while they follow an agent.",
   },
+  "src/features/browser/lib/browser-shortcuts.ts": {
+    count: 1,
+    reason:
+      "finds the stage of the one Browser tile showing tab `key` (a tab's own unique key, not a repeating id) to replay a press on its page; a press comes only from a page on screen, since a hidden team's native page view is hidden.",
+  },
   "src/features/dashboard/components/hosted-menu-rect.ts": {
     count: 1,
     reason:
