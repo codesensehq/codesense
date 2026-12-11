@@ -8,6 +8,8 @@ fn main() {
     if codesense_pty_core::activity::run_helper() {
         return;
     }
+    // Before any thread starts: the Browser tab's engine loads here (see `prepare_browser`).
+    codesense_lib::prepare_browser();
     codesense_pty_core::nofile::raise(10_240);
     codesense_pty_core::nofile::serve_child_limit();
     // AC2's monitor runs here and in the session server only. The bridge is
