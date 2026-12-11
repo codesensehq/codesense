@@ -119,6 +119,8 @@ struct TileState {
     listening: bool,
     /// How many times the agent's cursor has reached a target here, and the wake for a waiter.
     arrivals: Arc<(std::sync::atomic::AtomicU64, tokio::sync::Notify)>,
+    /// Held for the length of an op, so one tab runs one op at a time.
+    turn: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl BrowserDrives {
@@ -141,6 +143,12 @@ impl BrowserDrives {
 
     fn node_of(&self, tile: &str, r: &str) -> Option<i64> {
         self.with(tile, |t| t.refs.get(r).copied())
+    }
+
+    /// Waits for the tab's turn: an op holds it from start to answer, so two ops on one tab (an
+    /// agent's parallel calls, or two agents) never interleave their input or their refs.
+    pub(crate) async fn turn(&self, tile: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        self.with(tile, |t| t.turn.clone()).lock_owned().await
     }
 
     /// The person took the tile back: the op in flight stops at its next step.
