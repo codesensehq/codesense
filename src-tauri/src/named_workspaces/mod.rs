@@ -120,16 +120,14 @@ fn store_in(dir: &Path) -> PathBuf {
 /// The file a workspace is kept in: its id with every character but a letter, a digit, `-` and
 /// `_` written as `~` and its hex code, so any id is one safe file name and two ids never share one.
 fn record_path(dir: &Path, id: &str) -> PathBuf {
-    let mut name = String::with_capacity(str::len(id) + 5);
-    for c in str::chars(id) {
+    let name: String = Iterator::collect(Iterator::map(str::chars(id), |c| {
         if char::is_ascii_alphanumeric(&c) || c == '-' || c == '_' {
-            String::push(&mut name, c);
+            format!("{c}")
         } else {
-            String::push_str(&mut name, &format!("~{:x}", u32::from(c)));
+            format!("~{:x}", u32::from(c))
         }
-    }
-    String::push_str(&mut name, ".json");
-    Path::join(&store_in(dir), name)
+    }));
+    Path::join(&store_in(dir), format!("{name}.json"))
 }
 
 fn not_found(e: &JsonIoError) -> bool {
@@ -182,7 +180,7 @@ pub fn list_in(dir: &Path) -> Result<Vec<SavedWorkspace>, String> {
         }
         match read_json::<SavedWorkspace>(&path) {
             Ok(record) => Vec::push(&mut workspaces, record),
-            Err(e) => log::warn!("{DIR_NAME}: skipping {}: {e}", path.display()),
+            Err(e) => log::warn!("{DIR_NAME}: skipping {path:?}: {e}"),
         }
     }
     <[SavedWorkspace]>::sort_by(&mut workspaces, |a, b| {
