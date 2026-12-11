@@ -113,14 +113,15 @@ const scrolls = (page: Page) =>
       .map((el) => `${el.tagName}.${el.className}:${el.scrollTop},${el.scrollLeft}`),
   );
 
-const cursor = (page: Page, cell: string, agent: { session: string }) =>
-  shownFrame(page, cell).locator(`[data-agent-cursor="${agent.session}"]`);
+/** An agent's cursor, in the one layer over the window (it travels between tiles and its home). */
+const cursor = (page: Page, _cell: string, agent: { session: string }) =>
+  page.locator(`.cs-agent-float [data-agent-cursor="${agent.session}"]`);
 
 test.beforeEach(async ({ page }) => {
   await open(page);
 });
 
-test("a driving agent's pointer shows its face and name at its target, and goes when it stops", async ({
+test("a driving agent's pointer shows its face and name at its target, and stays, resting, when it stops", async ({
   page,
 }) => {
   await expect(async () => {
@@ -129,8 +130,9 @@ test("a driving agent's pointer shows its face and name at its target, and goes 
     await expect(cursor(page, A, MIRA)).toBeVisible({ timeout: 1_000 });
   }).toPass({ timeout: 15_000 });
   await expect(cursor(page, A, MIRA)).toHaveText("Mira");
-  // It stopped driving: the pointer goes.
-  await expect(cursor(page, A, MIRA)).toHaveCount(0, { timeout: 5_000 });
+  // It stopped driving: online, the pointer never goes; it rests, quieter (D69).
+  await expect(cursor(page, A, MIRA)).toHaveAttribute("data-agent-parked", "", { timeout: 5_000 });
+  await expect(cursor(page, A, MIRA)).toBeVisible();
 });
 
 test("while the person types, two agents acting move nothing: no focus, tab, scroll or workspace", async ({
