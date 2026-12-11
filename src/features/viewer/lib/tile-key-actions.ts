@@ -184,8 +184,11 @@ interface KeyScope {
   /** The key layout undo and the closed list hold the layout by. */
   layoutKey: string;
   layout: TileLayout;
-  /** The workspace leaves: their tabs are the workspace's own, not the tile's. */
+  /** The workspace leaves: their terminals are the workspace's own. */
   workspaces: ReadonlySet<string>;
+  /** The groups an open with no target never lands in (`takesOpens` false): a workspace's own
+   *  tile by default, so an open never covers its terminals unless aimed there. */
+  noOpens: ReadonlySet<string>;
   /** The focused tile, or null when focus is not on one of the tree. */
   focused: string | null;
 }
@@ -246,8 +249,15 @@ function scopeOf(
     layoutKey: undoKeyOf(s, scopeId),
     layout: { tree, cells },
     workspaces,
+    noOpens: groupsTakingNoOpens(workspaces),
     focused: candidates.find((c): c is string => !!c && leaves.includes(c)) ?? null,
   };
+}
+
+/** The groups of a tree whose `takesOpens` is false: an open with no target passes them over.
+ *  A workspace's own tile defaults to false; every other group takes opens. */
+function groupsTakingNoOpens(workspaces: ReadonlySet<string>): ReadonlySet<string> {
+  return workspaces;
 }
 
 /** The tile the keys act on in `scopeId` (the active team by default): the one holding keyboard
@@ -772,7 +782,7 @@ export function tileForNewTab(scopeId: TileScopeId, key: string): string | null 
   const { recent } = focusOfTeam(useTileFocus.getState().byTeam, scopeId);
   const lastFocused = recent.find((c) => leaves.includes(c) && !scope.workspaces.has(c)) ?? null;
   const focus = { focused: focusedTile(scope), lastFocused };
-  return placeKey(scope.layout, key, focus, scope.workspaces)?.cell ?? null;
+  return placeKey(scope.layout, key, focus, scope.noOpens)?.cell ?? null;
 }
 
 /** What `tryOpenKeyInTiles` did: opened it, focused the window that holds it, found every tile
@@ -824,7 +834,7 @@ export function tryOpenKeyInTiles(
   // A workspace there keeps the tab it shows, as a join does, for an open nobody asked to see.
   const held = scopeHoldingKey(scopeId, key);
   if (held && held.scope.id !== scopeId) {
-    const shown = placeKey(held.scope.layout, key, { focused: null }, held.scope.workspaces, null, {
+    const shown = placeKey(held.scope.layout, key, { focused: null }, held.scope.noOpens, null, {
       showJoin: takeFocus || !onScreenOnly,
       activate,
     });
@@ -864,10 +874,10 @@ export function tryOpenKeyInTiles(
       quietlyAway = true;
     }
   }
-  const { layout, workspaces } = scope;
+  const { layout, workspaces, noOpens } = scope;
   const leaves = leafWorkspaceIds(layout.tree);
-  // The last tile that takes tabs: a workspace focused since is passed over.
-  const lastFocused = recent.find((c) => leaves.includes(c) && !workspaces.has(c)) ?? null;
+  // The last tile that takes opens: one that takes none (a workspace's, by default) is passed over.
+  const lastFocused = recent.find((c) => leaves.includes(c) && !noOpens.has(c)) ?? null;
   const focus = { focused: focusedTile(scope), lastFocused };
   const open = leaves.some((cell) => tabsOf(layout.cells, cell).keys.includes(key));
   const replaceCell = replace && !open ? cellHoldingKey(layout, replace) : null;
@@ -890,8 +900,8 @@ export function tryOpenKeyInTiles(
   const asPreview = preview && !open;
   const placed: { layout: TileLayout; cell: string; replaced?: string | null } | null =
     asPreview && leaves.length > 0
-      ? previewPlacement(layout, key, focus, workspaces, join)
-      : placeKey(layout, key, focus, workspaces, join, {
+      ? previewPlacement(layout, key, focus, noOpens, join)
+      : placeKey(layout, key, focus, noOpens, join, {
           showJoin: takeFocus || !onScreenOnly,
           activate,
         });
@@ -980,7 +990,7 @@ function tileTakes(scope: KeyScope, key: string, recent: readonly string[]): boo
   const leaves = leafWorkspaceIds(scope.layout.tree);
   const lastFocused = recent.find((c) => leaves.includes(c) && !scope.workspaces.has(c)) ?? null;
   const focus = { focused: focusedTile(scope), lastFocused };
-  return placeKey(scope.layout, key, focus, scope.workspaces) !== null;
+  return placeKey(scope.layout, key, focus, scope.noOpens) !== null;
 }
 
 /** For a person's open that would join the Foreman's workspace `foreman`: shows the other open
@@ -1061,13 +1071,13 @@ function previewPlacement(
   layout: TileLayout,
   key: string,
   focus: { focused: string | null; lastFocused: string | null },
-  workspaces: ReadonlySet<string>,
+  noOpens: ReadonlySet<string>,
   join: string | null,
 ): { layout: TileLayout; cell: string; replaced: string | null } | null {
   const leaves = leafWorkspaceIds(layout.tree);
   const order = [focus.focused, focus.lastFocused, ...leaves].filter(
     (c, i, all): c is string =>
-      !!c && leaves.includes(c) && !workspaces.has(c) && all.indexOf(c) === i,
+      !!c && leaves.includes(c) && !noOpens.has(c) && all.indexOf(c) === i,
   );
   if (join && leaves.includes(join)) order.push(join);
   const placed = placePreviewKey(layout.cells, tilePreviews(), key, order);
@@ -1468,9 +1478,9 @@ export function moveFocusedTabToward(direction: TileDirection): boolean {
   const cell = focusedTile(scope);
   if (!scope || !cell) return false;
   const key = tabsOf(scope.layout.cells, cell).active;
+  // Into the tile beside, a workspace's too (after its terminals), as into any group.
   const moved = moveTabToward(scope.layout, cell, key, direction);
-  // A move into a workspace would put a tile tab among a workspace's own terminals.
-  if (!moved || scope.workspaces.has(moved.cell)) return true;
+  if (!moved) return true;
   commit(scope, moved.layout, { gesture: "tile.joinSplit" });
   focusCell({ ...scope, layout: moved.layout }, moved.cell);
   return true;
@@ -1709,7 +1719,7 @@ export function placeKeysInTiles(
       held.push(key);
       continue;
     }
-    const next = placeKey(layout, key, { focused: null }, scope.workspaces, join);
+    const next = placeKey(layout, key, { focused: null }, scope.noOpens, join);
     if (!next) {
       full.push(key);
       continue;
@@ -1818,7 +1828,7 @@ export function letTileTabGo(scopeId: TileScopeId, key: string): LetGoTab | null
  *  or the tiles are off). */
 export function takeTileTabBack({ scopeId, entry }: LetGoTab): boolean {
   const scope = scopeOf(scopeId, { anyTree: true });
-  const reopened = scope && reopenClosed(scope.layout, entry, null, scope.workspaces);
+  const reopened = scope && reopenClosed(scope.layout, entry, null, scope.noOpens);
   if (!scope || !reopened) return false;
   const leafId = entry.kind === "tab" ? entry.tab : reopened.cell;
   const moves = reopened.layout.tree !== scope.layout.tree;
@@ -1858,7 +1868,8 @@ export function moveTabToScope(key: string, to: TabHome): string | null {
     next = drop?.layout ?? null;
     cell = drop?.cell ?? to.cell;
   } else {
-    const cells = openTab(layout.cells, to.cell, key, { activate: !workspaces.has(to.cell) });
+    // Shown where it was moved, as in any group.
+    const cells = openTab(layout.cells, to.cell, key);
     next = cells === layout.cells ? null : { ...layout, cells };
   }
   if (
@@ -2134,7 +2145,7 @@ function reopenEntry(
   { record = true, focus = true } = {},
 ): string | null {
   const cause: LayoutCause = { gesture: "tile.reopen" };
-  const reopened = reopenClosed(scope.layout, entry, focusedTile(scope), scope.workspaces);
+  const reopened = reopenClosed(scope.layout, entry, focusedTile(scope), scope.noOpens);
   if (!reopened) return null;
   // What comes back starts clean, however it closed; a tab open again elsewhere keeps its state.
   const back =

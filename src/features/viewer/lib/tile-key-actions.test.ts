@@ -551,13 +551,12 @@ describe("tabs move", () => {
     expect(client.saveLayout.mock.calls.at(-1)?.[2]).toEqual({ gesture: "tile.joinSplit" });
   });
 
-  it("never into a workspace", () => {
-    seed();
-    expect(focusTileToward("left")).toBe(true);
+  it("into a workspace's tile as into any group, after its terminals", () => {
     seed();
     expect(moveFocusedTabToward("left")).toBe(true);
-    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
-    expect(nextLayoutUndo(KEY)).toBeNull();
+    expect(tabsOf(cells(), "w1").keys).toEqual(["w1", NOTES]);
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD]);
+    expect(nextLayoutUndo(KEY)).not.toBeNull();
   });
 });
 
