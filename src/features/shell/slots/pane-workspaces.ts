@@ -16,8 +16,11 @@ import { namedWorkspaceById, namedWorkspaceByName } from "@/shared/stores/named-
 import { setPanelVisible } from "@/shared/stores/panel-behaviour";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { getActiveTeamKey } from "@/shared/lib/team-key";
-import type { LayoutActor } from "@/shared/tiling/layout-undo";
-import { recordPaneChange, setPaneBindings } from "@/features/viewer/lib/tile-key-actions";
+import {
+  recordPaneChange,
+  setPaneBindings,
+  type LayoutActor,
+} from "@/features/viewer/lib/tile-key-actions";
 import { parseWorkspaceKey, workspaceKey } from "@/shared/lib/workspace-key";
 
 import { sendWorkspaceToArea, unbindArea, useSlotAreas, workspaceScopeOf } from "./slot-areas";

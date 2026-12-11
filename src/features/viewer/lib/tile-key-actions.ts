@@ -337,6 +337,9 @@ export function setPaneBindings(bindings: PaneBindings | null): void {
   paneBindings = bindings;
 }
 
+/** Who made a layout change, for the slot code that records a pane's opening through here. */
+export type { LayoutActor };
+
 /** Runs `change` (a pane opened or closed) as one layout undo step of `teamKey`'s foreground,
  *  by `by`. Returns what `change` returned. */
 export function recordPaneChange<T>(teamKey: string, change: () => T, by: LayoutActor = PERSON): T {
