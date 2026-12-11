@@ -32,6 +32,8 @@ import {
   closeQuickView,
   openQuickView,
   peekFile,
+  peekTeamFile,
+  followPeek,
   quickViewTarget,
 } from "../lib/quick-view-store";
 import { QuickView } from "./quick-view";
@@ -76,6 +78,28 @@ describe("peek", () => {
     peekFile(plan);
     peekFile({ ...plan, hash: "#goals" });
     expect(quickViewTarget()).toBeNull();
+  });
+});
+
+describe("a nav file", () => {
+  it("peeks at a path in a team's tiles, and at nothing for a key with no team", () => {
+    expect(peekTeamFile("acme:core", plan.path)).toBe(true);
+    expect(quickViewTarget()).toEqual({ kind: "file", ...plan });
+    closeQuickView();
+    expect(peekTeamFile("acme", plan.path)).toBe(false);
+    expect(quickViewTarget()).toBeNull();
+  });
+});
+
+describe("following the selection", () => {
+  it("moves a shown file peek to the selected file, and peeks nothing when none is shown", () => {
+    followPeek("acme:core", notes.path);
+    expect(quickViewTarget()).toBeNull();
+    peekFile(plan);
+    followPeek("acme:core", notes.path);
+    expect(quickViewTarget()).toEqual({ kind: "file", ...notes });
+    followPeek("acme:core", notes.path);
+    expect(quickViewTarget()).toEqual({ kind: "file", ...notes });
   });
 });
 

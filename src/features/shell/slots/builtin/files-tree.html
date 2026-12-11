@@ -863,8 +863,8 @@
             });
         }
         // A click peeks at a file in the quick view; Enter or a double click goes to it (its tile,
-        // else a new tile in the focused group). A click with Alt held puts its path in the active
-        // session's prompt. A click with the platform key held peeks too, kept for multi-select.
+        // else a new tile in the focused group). A click with the platform key held puts its path
+        // in the active session's prompt, as the nav's own rows do.
         function open(row, go = false, event) {
           if (row.kind === "error") {
             subscriptions.get(row.dir)?.retry();
@@ -872,7 +872,7 @@
             return;
           }
           if (row.kind === "loading" || row.kind === "empty" || row.gitState === "deleted") return;
-          if (event?.altKey) {
+          if (event?.metaKey || event?.ctrlKey) {
             cs.invoke("sendPrompt", { handle: "active", text: row.path, submit: false }).catch(
               report,
             );

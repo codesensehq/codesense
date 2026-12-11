@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { create } from "zustand";
 
-import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
+import { buildTeamKey, getActiveTeamKey, parseTeamKey } from "@/shared/lib/team-key";
 
 import { openTargetInTiles } from "./open-target-in-tiles";
 import { fileTileKeyOf, liveCopyOf } from "./tile-key-actions";
@@ -46,6 +46,23 @@ export function peek(target: QuickViewTarget): void {
 /** {@link peek} for a resolved file. */
 export function peekFile(file: Omit<QuickViewFile, "kind">): void {
   peek({ kind: "file", ...file });
+}
+
+/** {@link peekFile} for a path in team `teamKey`'s tiles (the nav's Files); false, peeking
+ *  nothing, for a key with no team. */
+export function peekTeamFile(teamKey: string, path: string): boolean {
+  const { orgSlug: org, teamName: team } = parseTeamKey(teamKey);
+  if (!team) return false;
+  peekFile({ org, team, path });
+  return true;
+}
+
+/** The nav's selection moved to `path`: while the quick view shows a file it shows this one
+ *  instead (Finder's Quick Look follows the selection); with nothing peeked it does nothing. */
+export function followPeek(teamKey: string, path: string): void {
+  const shown = useStore.getState().target;
+  if (shown?.kind !== "file" || shown.path === path) return;
+  peekTeamFile(teamKey, path);
 }
 
 export function closeQuickView(): void {

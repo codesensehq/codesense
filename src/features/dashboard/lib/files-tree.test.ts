@@ -329,7 +329,7 @@ it("R3 loads unopened ancestors when same-team slot selection changes", async ()
     ).toBeTruthy(),
   );
 });
-it("a click peeks at a file, a double click opens it, ⌥-click pastes its path", async () => {
+it("a click peeks at a file, a double click opens it, ⌘-click pastes its path", async () => {
   const pane = await boot();
   document.querySelector<HTMLElement>('[data-path="/content/folder"]')!.click();
   await waitFor(() =>
@@ -339,13 +339,10 @@ it("a click peeks at a file, a double click opens it, ⌥-click pastes its path"
   const path = "/content/folder/a.md";
   row().dispatchEvent(new MouseEvent("click", { bubbles: true }));
   expect(pane.openFile).toHaveBeenLastCalledWith({ path, peek: true });
-  // ⌘-click stays a peek, kept free for multi-select.
-  row().dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true }));
-  expect(pane.openFile).toHaveBeenLastCalledWith({ path, peek: true });
   row().dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
   expect(pane.openFile).toHaveBeenLastCalledWith({ path, preview: false });
   pane.openFile.mockClear();
-  row().dispatchEvent(new MouseEvent("click", { bubbles: true, altKey: true }));
+  row().dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true }));
   expect(pane.invoke).toHaveBeenCalledWith("sendPrompt", {
     handle: "active",
     text: path,
