@@ -269,14 +269,26 @@ pub(crate) fn history(
     Ok(history_impl(&path, limit))
 }
 
-/// The payload of the viewer's `file.renamed` request: an open tab follows the file.
-pub(crate) fn renamed_request(moved: &FileMove) -> serde_json::Value {
-    serde_json::json!({ "from": moved.from, "to": moved.to })
+/// The payload of the viewer's `file.renamed` request: in `team_key`'s tiles, a tab of
+/// `from_key` moves onto `to_key`. The keys come from Rust, the one place a path's tile is named.
+pub(crate) fn renamed_request(
+    moved: &FileMove,
+    team_key: &str,
+    from_key: &str,
+    to_key: &str,
+) -> serde_json::Value {
+    serde_json::json!({
+        "from": moved.from,
+        "to": moved.to,
+        "teamKey": team_key,
+        "fromKey": from_key,
+        "toKey": to_key,
+    })
 }
 
 /// The payload of the viewer's `file.writer` request: who wrote `path`, for its footer.
-pub(crate) fn writer_request(path: &str, name: &str) -> serde_json::Value {
-    serde_json::json!({ "path": path, "name": name })
+pub(crate) fn writer_request(paths: &[&str], name: &str) -> serde_json::Value {
+    serde_json::json!({ "path": paths, "name": name })
 }
 
 #[tauri::command]
@@ -509,8 +521,14 @@ mod tests {
         let wire: serde_json::Value =
             serde_json::from_str(include_str!("../../../tests/fixtures/file-requests.json"))
                 .unwrap();
-        assert_eq!(renamed_request(&moved), wire["renamed"]["args"]);
-        assert_eq!(writer_request("/w/b.md", "Ada"), wire["writer"]["args"]);
+        assert_eq!(
+            renamed_request(&moved, "o:t", "doc:o:t/a.md", "doc:o:t/b.md"),
+            wire["renamed"]["args"]
+        );
+        assert_eq!(
+            writer_request(&["/w/a.md", "/w/b.md"], "Ada"),
+            wire["writer"]["args"]
+        );
     }
 
     #[test]

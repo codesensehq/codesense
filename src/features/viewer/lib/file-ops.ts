@@ -48,8 +48,15 @@ const teamOfTiles = (): string => getActiveTeamKey();
  *  does; its Source mode goes with it. False when no tile held `from`. */
 export function followFileRename(from: string, to: string): boolean {
   const teamKey = teamOfTiles();
-  const oldKey = fileTileKeyOf(teamKey, from);
-  const newKey = fileTileKeyOf(teamKey, to);
+  return followTileRename(teamKey, fileTileKeyOf(teamKey, from), fileTileKeyOf(teamKey, to));
+}
+
+/** Moves `teamKey`'s tab of `oldKey` onto `newKey`, as a renamed file's tab follows it. */
+export function followTileRename(
+  teamKey: string,
+  oldKey: string | null,
+  newKey: string | null,
+): boolean {
   if (!oldKey || !newKey || oldKey === newKey) return false;
   const source = isTileFileEditing(oldKey);
   const moved = showInGonePlace(teamKey, oldKey, newKey);
@@ -177,9 +184,12 @@ export async function handleFileRequest(
       return { ok: true };
     }
     case "file.renamed": {
-      const from = text(args.from);
-      const to = text(args.to);
-      return { followed: !!from && !!to && followFileRename(from, to) };
+      // The tiles are named by Rust, in the team that owns the file, whatever team is active.
+      const teamKey = text(args.teamKey);
+      const followed =
+        !!teamKey &&
+        followTileRename(teamKey, text(args.fromKey) ?? null, text(args.toKey) ?? null);
+      return { followed };
     }
     case "file.show": {
       const key = text(args.tileKey);
@@ -196,7 +206,8 @@ export async function handleFileRequest(
       const path = text(args.path);
       if (!path) throw new Error("file.changed needs path");
       bumpFileVersion(path);
-      const key = fileTileKeyOf(teamOfTiles(), path);
+      // The file's tile, as Rust names it in the team that owns the file.
+      const key = text(args.tileKey);
       // A block's first cell: `'Notes'!C2:D3` shows C2.
       const at = text(args.at)?.replace(/:[^!:]*$/, "");
       const target = at ? parseReveal(at) : null;
