@@ -66,7 +66,13 @@
     transform: scale(1);
   }
 }
-/* No action for a while: the resting cursor fades out until the agent's next step. */
+/* Over a Browser tab's page the tab's native overlay draws this cursor (`browser-pointer-mirror.ts`):
+   this one keeps its place for the motion and the chat's tether, never seen, so there is one. */
+.cs-agent-cursor[data-agent-mirrored] {
+  visibility: hidden;
+}
+/* No action for a while (the agent no longer attached to the tile): the resting cursor fades out
+   until the agent's next step. */
 .cs-agent-cursor[data-agent-idle] {
   opacity: 0;
   transition: opacity 0.6s ease;

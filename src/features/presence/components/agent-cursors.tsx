@@ -8,9 +8,11 @@
  *   and name) goes to each target as a hand would (D70): along a gentle curve, eased, at a pace set
  *   by the distance, landing inside the target, never on its corner. When the agent scrolls, the
  *   cursor stays where it is and the page moves under it.
- * - Once the agent is done, it glides home and rests there, still shown (D72), like a robot vacuum
- *   on its dock: home is where `cursorHomeOf` says (the agent's own tab, where its face shows,
- *   while the person views its workspace). With no home in view it rests where it stopped.
+ * - Between steps it parks where it stopped in the tile, quieter, while the agent stays attached
+ *   there (`ATTACHED_MS` since its last step); its next step glides from there. After that it
+ *   glides home and rests there, still shown (D72), like a robot vacuum on its dock: home is where
+ *   `cursorHomeOf` says (the agent's own tab, where its face shows, while the person views its
+ *   workspace). With no home in view it rests where it stopped.
  * - An agent working in a workspace the person isn't viewing, with no home in view, docks at the
  *   window's edge with its face; clicking it follows the agent there (D73, the same Follow its face menu offers).
  * - An agent working in a tile behind another tab also shows its face on that tab's pill.
@@ -22,7 +24,7 @@
  * - A click reads as a person's: the cursor arrives, settles, then presses (a slight squeeze and a
  *   ring from the tip); the page changes after the press shows (the frame waits for
  *   `reportArrival`).
- * - A cursor with no action for a while fades out; its next step brings it back.
+ * - A cursor no longer attached to its tile fades out; its next step brings it back.
  * - Once the cursor settles at a target, a bubble beside it shows the agent's latest message to the
  *   person, in the app's own surface colours and type (D71). It never shows while the cursor moves
  *   or rests.
@@ -69,8 +71,10 @@ import type { FaceSource } from "@/shared/lib/avatar-packs";
 
 /** How long after the agent's last step it still counts as driving; after that it goes home. */
 const DRIVING_MS = 2_000;
-/** With no action for this long, a cursor resting where it stopped fades out. */
-const IDLE_MS = 10_000;
+/** How long after an agent's last step in a tile it stays attached there: its cursor parks at its
+ *  last spot in the tile (quieter), never leaving for home, then fades out (the same fade as ever)
+ *  and goes home. Its next step brings it back and it glides from where it parked. */
+const ATTACHED_MS = 60_000;
 /** A move that only follows its target (the tile's layout changed, the page scrolled). */
 const FOLLOW_MS = 90;
 /** How long a click's press shows at the cursor. */
@@ -377,6 +381,7 @@ function AgentMark({
   const talking =
     !!latest && latest.createdAtMs >= presence.at && now - latest.createdAtMs < BUBBLE_MS;
   const driving = now - presence.at < DRIVING_MS || talking;
+  const attached = now - presence.at < ATTACHED_MS;
   // Where the cursor last was, for a scroll (it stays) and for resting where it stopped.
   const [last, setLast] = useState<Point | null>(null);
   // A scroll's rect is its container's, and it lingers until a step names the next target: the
@@ -387,7 +392,7 @@ function AgentMark({
   const holds = presence.what === "scroll" || (rectKey !== null && rectKey === scrolledRect);
   const moved: Destination = hidden
     ? null
-    : destinationOf(item, presence, place, driving, last, holds);
+    : destinationOf(item, presence, place, driving, last, holds, attached);
   // Paused by the person: the cursor freezes exactly where it is until Resume (C11).
   const dest: Destination =
     presence.paused && last && moved?.kind !== "dock" && moved !== null
@@ -413,12 +418,12 @@ function AgentMark({
     item.session,
   );
   // While it may be seen at work, its tile's layout is followed frame by frame.
-  useLayoutFrames(presence.tile, !hidden && now - presence.at < IDLE_MS);
+  useLayoutFrames(presence.tile, !hidden && now - presence.at < ATTACHED_MS);
   // The person opened the chat, from the bubble or a face: it stays where it opened, still,
   // while the cursor works.
   const opened = useOpenCursorChat(item.session);
   // Resting where it stopped with nothing done for a while: it fades, until its next step.
-  const idle = dest?.kind === "rest" && !presence.paused && now - presence.at > IDLE_MS;
+  const idle = dest?.kind === "rest" && !presence.paused && now - presence.at > ATTACHED_MS;
   // A click's press, once the cursor is there: keyed by its step, so each click shows its own.
   const pressing =
     dest?.kind === "target" &&
@@ -432,26 +437,24 @@ function AgentMark({
       : null;
   // Over a Browser tab the page is a native view this cursor is drawn under: its overlay draws
   // the same cursor, sent from here (`browser-pointer-mirror.ts`).
-  useBrowserPointerMirror(
-    item.session,
-    browserCursorOf({
-      tile: item.tile,
-      dest,
-      frame:
-        dest?.kind === "target"
-          ? dest.frame
-          : place?.kind === "tile"
-            ? place.frame.getBoundingClientRect()
-            : null,
-      ms: moveMs,
-      name: item.persona.name,
-      color: colorOf(item),
-      face: item.persona.face,
-      bubble: targetBubble,
-      pressing,
-      faded: idle,
-    }),
-  );
+  const mirrored = browserCursorOf({
+    tile: item.tile,
+    dest,
+    frame:
+      dest?.kind === "target"
+        ? dest.frame
+        : place?.kind === "tile"
+          ? place.frame.getBoundingClientRect()
+          : null,
+    ms: moveMs,
+    name: item.persona.name,
+    color: colorOf(item),
+    face: item.persona.face,
+    bubble: targetBubble,
+    pressing,
+    faded: idle,
+  });
+  useBrowserPointerMirror(item.session, mirrored);
   useBrowserArrivals(item.session, item.tile, presence.at);
   if (hidden) return null;
   const color = { "--cs-agent-c": colorOf(item) } as CSSProperties;
@@ -569,6 +572,7 @@ function AgentMark({
             data-agent-home={dest.kind === "home" ? "" : undefined}
             data-agent-idle={idle ? "" : undefined}
             data-agent-paused={presence.paused ? "" : undefined}
+            data-agent-mirrored={mirrored ? "" : undefined}
             data-agent-move-ms={moveMs}
             style={{ ...color, transform: translate(dest.at) }}
           >
@@ -633,6 +637,7 @@ function destinationOf(
   driving: boolean,
   last: Point | null,
   holds = false,
+  attached = false,
 ): Destination {
   // Its tile, while the person can see it: the cursor is drawn only there.
   const frame =
@@ -642,6 +647,8 @@ function destinationOf(
     const at = holds || !target ? last : target;
     if (at) return { kind: "target", at: clampIn(frame, at), frame };
   }
+  // Done for now but still attached to the tile: it parks where it stopped, in the tile.
+  if (attached && frame && last) return { kind: "rest", at: clampIn(frame, last) };
   const home = cursorHomeOf(item);
   if (home) return { kind: "home", at: home };
   if (target) return { kind: "rest", at: target };

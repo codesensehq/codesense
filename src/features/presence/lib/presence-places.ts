@@ -28,7 +28,11 @@ function tileOf(tile: string, root: ParentNode): { body: HTMLElement; frame: HTM
   const frame = iframe
     ? iframe.closest<HTMLElement>("[data-tile-frame]")
     : (body?.querySelector<HTMLElement>("[data-tile-frame]") ?? null);
-  return body && frame ? { body, frame } : null;
+  // A Browser tab's step rects are its page's, below the tile's tab bar and address row.
+  const page = tile.startsWith("browser:")
+    ? body?.querySelector<HTMLElement>("[data-browser-stage]")
+    : null;
+  return body && frame ? { body, frame: page ?? frame } : null;
 }
 
 /** `key`'s pill where the person sees it: in the shown tab's bar, never a hidden body's. */
