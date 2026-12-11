@@ -135,6 +135,8 @@ export function useBrowserPointerMirror(session: string, cursor: MirroredCursor 
   const tile = cursor?.tile ?? null;
   const key = cursor
     ? JSON.stringify([
+        cursor.tile,
+        cursor.color,
         cursor.x,
         cursor.y,
         cursor.ms,
