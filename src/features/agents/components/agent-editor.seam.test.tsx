@@ -243,22 +243,14 @@ describe("Agent editor", () => {
     await waitFor(() => expect(useAgentsStore.getState().selectedKey).toBe("acme/backend/helper"));
   });
 
-  it("with no team open, a New agent defaults only to a team of the open org — else asks", async () => {
+  it("with no team open, a New agent can only be kept to you, and says so", async () => {
     useOrgStore.setState({ activeOrgSlug: "acme", activeTeamName: null });
     await loaded();
     await clickNewAgentBlank();
-    let form = await screen.findByTestId("agent-create");
-    expect(within(form).getByRole("combobox", { name: "Who can use it" })).toHaveValue(
-      "acme/backend",
-    );
-    fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
-
-    useOrgStore.setState({ activeOrgSlug: "other/org", activeTeamName: null });
-    await clickNewAgentBlank();
-    form = await screen.findByTestId("agent-create");
-    expect(within(form).getByRole("combobox", { name: "Who can use it" })).toHaveValue("");
-    fireEvent.change(within(form).getByLabelText("Name"), { target: { value: "Nobody" } });
-    expect(within(form).getByRole("button", { name: "Create agent" })).toBeDisabled();
+    const form = await screen.findByTestId("agent-create");
+    const who = within(form).getByRole("combobox", { name: "Who can use it" });
+    expect(who).toHaveValue("only-me");
+    expect(within(who).getAllByRole("option").map((o) => o.textContent)).toEqual(["Personal"]);
   });
 
   it("SW-AGR-19 PR-6: turns on resuming after a terminal server update, and saves it", async () => {

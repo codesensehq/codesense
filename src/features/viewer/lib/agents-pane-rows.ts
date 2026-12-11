@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
  * The agents pane as one flat list of rows, in the order the pane draws them: the Pinned group,
- * then each team's header, its workspace cards and their agents (or the status sections). The
- * list virtualizes over these rows.
+ * then the workspace cards and their agents (or the status sections, the manager trees or the
+ * work groups). No team is drawn: every team's rows are listed together. The list virtualizes
+ * over these rows.
  */
 
 import {
@@ -20,7 +21,6 @@ import { closedWorkKey } from "@/features/viewer/lib/closed-work-groups";
 import {
   NO_WORKSPACE_ID,
   managerFoldKey,
-  teamFoldKey,
   workspaceFoldKey,
   workspaceGroupKey,
 } from "@/shared/lib/workspace-key";
@@ -41,13 +41,6 @@ export type PaneRow =
       /** Rows past the visible limit, folded under "+n more pinned". */
       more: number;
       expanded: boolean;
-    }
-  | {
-      kind: "team";
-      key: string;
-      teamKey: string;
-      folded: boolean;
-      needCount: number;
     }
   | {
       kind: "ws";
@@ -114,10 +107,6 @@ export interface PaneRowsInput {
   /** How many pinned rows show before "+n more pinned". */
   pinnedVisibleMax: number;
   teams: readonly PlannedTeam[];
-  /** False draws no team head or team fold; By manager then lists every team's manager trees, then
-   *  one "No manager" group, and By workspace lists the workspace cards with no team above them.
-   *  Omitted, team heads show. */
-  teamHeads?: boolean;
   arrange: AgentListArrange;
   /** Agents for the status arrangement, sorted by attention, with their rank and team. */
   statusRows: readonly { node: AgentTreeNode; teamKey: string; rank: 0 | 1 | 2 | 3 }[];
@@ -128,9 +117,6 @@ export interface PaneRowsInput {
   filtering: boolean;
   /** The agents that need a person, by `agentRowKey`. */
   needs: ReadonlySet<string>;
-  /** Each team's need count over its whole tree, by team key: a folded team says it whatever a
-   *  filter leaves in view. A team missing here counts its rows in view. */
-  teamNeedCounts?: Readonly<Record<string, number>>;
   arrowFilter: { teamKey: string; workspaceId: string } | null;
   /** Each team's shared workspace order (the tray's pills), by team key. */
   groupedTeams?: Readonly<Record<string, string>>;
@@ -277,43 +263,18 @@ export function buildPaneRows(input: PaneRowsInput): PaneRow[] {
     return rows;
   }
 
-  if (input.arrange === "manager" && input.teamHeads === false) {
-    const lone: ReturnType<typeof pushManagerTrees>[] = [];
-    for (const team of input.teams) lone.push(pushManagerTrees(team));
-    if (lone.some((t) => t.unmanaged.length > 0)) {
+  if (input.arrange === "manager") {
+    // Every team's manager trees, then one "No manager" group.
+    const trees = input.teams.map(pushManagerTrees);
+    if (trees.some((t) => t.unmanaged.length > 0)) {
       rows.push({ kind: "manager-head", key: "unmanaged", label: "No manager" });
-      for (const t of lone) for (const root of t.unmanaged) t.walk(root, 0, null);
+      for (const t of trees) for (const root of t.unmanaged) t.walk(root, 0, null);
     }
     return rows;
   }
 
   for (const team of input.teams) {
     const teamKey = team.teamKey;
-    // Without team heads there is no team fold either: the team's cards are the top level.
-    const heads = input.teamHeads !== false;
-    const folded = heads && !input.filtering && input.collapsed?.[teamFoldKey(teamKey)] === true;
-    const needCount =
-      input.teamNeedCounts?.[teamKey] ??
-      team.rows.filter((r) => input.needs.has(agentRowKey(r.teamKey ?? teamKey, r.row.handle)))
-        .length;
-    if (heads) {
-      rows.push({
-        kind: "team",
-        key: `team:${teamKey}`,
-        teamKey,
-        folded,
-        needCount,
-      });
-    }
-    if (folded) continue;
-    if (input.arrange === "manager") {
-      const { unmanaged, walk } = pushManagerTrees(team);
-      if (unmanaged.length) {
-        rows.push({ kind: "manager-head", key: `unmanaged:${teamKey}`, label: "No manager" });
-        for (const root of unmanaged) walk(root, 0, null);
-      }
-      continue;
-    }
     let previousRail: string | undefined;
     for (const group of groupByWorkspace(team.rows, input.workspaceOrder?.[teamKey])) {
       const railKey = input.workspaceRails?.[teamKey]?.[group.workspaceId];
@@ -513,16 +474,16 @@ export interface PaneRowSemantics {
   /** The row's place in the whole list, 1-based, and the list's length. */
   posInSet: number;
   setSize: number;
-  /** A header row's heading level: the Pinned group, a team and a status section are level 3,
-   *  a workspace card under its team is level 4. Null for an agent row. */
+  /** A header row's heading level: the Pinned group, a status section and the No manager group
+   *  are level 3, a workspace card is level 4. Null for an agent row. */
   headingLevel: 3 | 4 | null;
   /** An agent row's place. The Pinned row holds several agents: one place per entry. */
   places: readonly PaneRowPlace[];
 }
 
-/** The heading level a team header and a status section take: the pane's own groups. */
+/** The heading level the pane's own groups take (Pinned, a status section, No manager). */
 export const PANE_GROUP_HEADING_LEVEL = 3;
-/** A workspace card's heading level, one under its team. */
+/** A workspace card's heading level. */
 export const PANE_CARD_HEADING_LEVEL = 4;
 
 /** The workspace an agent's node names, as its card would: none for the No workspace bucket. */
@@ -533,7 +494,6 @@ function nodeWorkspace(node: AgentTreeNode): string | null {
 /** Every row's screen-reader semantics, in row order. */
 export function paneRowSemantics(rows: readonly PaneRow[]): PaneRowSemantics[] {
   const setSize = rows.length;
-  const teamHeads = rows.some((row) => row.kind === "team");
   // The card an agent row is listed under: the last card above it, in its team.
   let card: Extract<PaneRow, { kind: "ws" }> | null = null;
   let section: string | null = null;
@@ -551,9 +511,6 @@ export function paneRowSemantics(rows: readonly PaneRow[]): PaneRowSemantics[] {
             group: "Pinned",
           })),
         };
-      case "team":
-        card = null;
-        return { ...at, headingLevel: PANE_GROUP_HEADING_LEVEL, places: [] };
       case "ws":
         card = row;
         return { ...at, headingLevel: PANE_CARD_HEADING_LEVEL, places: [] };
@@ -562,12 +519,7 @@ export function paneRowSemantics(rows: readonly PaneRow[]): PaneRowSemantics[] {
         return { ...at, headingLevel: PANE_CARD_HEADING_LEVEL, places: [] };
       case "manager-head":
         card = null;
-        // With no team head above it, it takes the team head's level.
-        return {
-          ...at,
-          headingLevel: teamHeads ? PANE_CARD_HEADING_LEVEL : PANE_GROUP_HEADING_LEVEL,
-          places: [],
-        };
+        return { ...at, headingLevel: PANE_GROUP_HEADING_LEVEL, places: [] };
       case "status-head":
         section = row.label;
         return { ...at, headingLevel: PANE_GROUP_HEADING_LEVEL, places: [] };

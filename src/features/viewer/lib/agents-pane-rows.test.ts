@@ -71,7 +71,7 @@ function input(over: Partial<PaneRowsInput> = {}): PaneRowsInput {
 }
 
 describe("buildPaneRows", () => {
-  it("lists each team, then its workspaces, then their agents, in tree order", () => {
+  it("lists the workspaces, then their agents, in tree order, with no team header", () => {
     const team = teamOf(
       "team-1",
       [row("lead"), row("worker", { launchedBy: "lead" }), row("solo")],
@@ -79,7 +79,6 @@ describe("buildPaneRows", () => {
     );
     const keys = buildPaneRows(input({ teams: [team] })).map((r) => r.key);
     expect(keys).toEqual([
-      "team:team-1",
       "ws:team-1|ws-a",
       `agent:${agentRowKey("team-1", "lead")}`,
       `agent:${agentRowKey("team-1", "worker")}`,
@@ -131,31 +130,22 @@ describe("buildPaneRows", () => {
     ]);
   });
 
-  it("drops a folded team's and a folded workspace's rows, but keeps their headers", () => {
+  it("drops a folded workspace's rows but keeps its header, and ignores a saved team fold", () => {
     const team = teamOf("team-1", [row("a"), row("b")], { a: "ws-a", b: "ws-b" });
-    const folded = buildPaneRows(
-      input({ teams: [team], collapsed: { [teamFoldKey("team-1")]: true } }),
-    );
-    expect(folded.map((r) => r.key)).toEqual(["team:team-1"]);
-
     const wsFolded = buildPaneRows(
-      input({ teams: [team], collapsed: { [workspaceFoldKey("team-1", "ws-a")]: true } }),
+      input({
+        teams: [team],
+        collapsed: {
+          [teamFoldKey("team-1")]: true,
+          [workspaceFoldKey("team-1", "ws-a")]: true,
+        },
+      }),
     );
     expect(wsFolded.map((r) => r.key)).toEqual([
-      "team:team-1",
       "ws:team-1|ws-a",
       "ws:team-1|ws-b",
       `agent:${agentRowKey("team-1", "b")}`,
     ]);
-  });
-
-  it("opens a folded team during a search, and leaves its saved fold alone", () => {
-    const team = teamOf("team-1", [row("a"), row("b")], { a: "ws-a", b: "ws-a" });
-    const rows = buildPaneRows(
-      input({ teams: [team], filtering: true, collapsed: { [teamFoldKey("team-1")]: true } }),
-    );
-    expect(rows[0]).toMatchObject({ kind: "team", folded: false });
-    expect(rows.some((r) => r.key === `agent:${agentRowKey("team-1", "a")}`)).toBe(true);
   });
 
   it("with the status arrangement, lists sections and their agents with no team headers", () => {
@@ -294,11 +284,9 @@ describe("paneRowSemantics", () => {
       rows.map((_, i) => [i + 1, rows.length]),
     );
     expect(rows.map((r, i) => [r.kind, sem[i]!.headingLevel])).toEqual([
-      ["team", 3],
       ["ws", 4],
       ["agent", null],
       ["agent", null],
-      ["team", 3],
       ["ws", 4],
       ["agent", null],
       ["ws", 4],
@@ -306,10 +294,8 @@ describe("paneRowSemantics", () => {
     ]);
     expect(sem.map((s) => s.places)).toEqual([
       [],
-      [],
       [{ teamKey: "team-1", workspace: "ws-a", underHandle: null, group: null }],
       [{ teamKey: "team-1", workspace: "ws-a", underHandle: "lead", group: null }],
-      [],
       [],
       [{ teamKey: "acme:ops", workspace: "ws-x", underHandle: null, group: null }],
       [],
@@ -327,18 +313,18 @@ describe("paneRowSemantics", () => {
     );
     const rows = buildPaneRows(input({ teams: [team] }));
     const sem = paneRowSemantics(rows);
-    // Team, card, 75 agents, card, 75 agents.
-    expect(rows).toHaveLength(153);
+    // Card, 75 agents, card, 75 agents.
+    expect(rows).toHaveLength(152);
     const last = rows.length - 1;
     expect(rows[last]!.kind).toBe("agent");
     expect(sem[last]).toEqual({
-      posInSet: 153,
-      setSize: 153,
+      posInSet: 152,
+      setSize: 152,
       headingLevel: null,
       places: [{ teamKey: "team-1", workspace: "ws-b", underHandle: null, group: null }],
     });
     const secondCard = rows.findIndex((r) => r.key === "ws:team-1|ws-b");
-    expect(sem[secondCard]).toMatchObject({ posInSet: 78, headingLevel: 4 });
+    expect(sem[secondCard]).toMatchObject({ posInSet: 77, headingLevel: 4 });
   });
 
   it("names a status row's section and a pinned row's group, with each one's own team", () => {
@@ -467,7 +453,7 @@ describe("manager arrangement", () => {
   });
 });
 
-describe("manager arrangement with no team heads", () => {
+describe("manager arrangement across teams", () => {
   const crew = (teamKey: string) =>
     teamOf(teamKey, [row("lead"), row("worker", { launchedBy: "lead" }), row("solo")], {
       lead: "ws-a",
@@ -477,8 +463,7 @@ describe("manager arrangement with no team heads", () => {
   const teams = [crew("team-1"), crew("acme:ops")];
 
   it("draws every team's manager trees, then one No manager group holding every unmanaged agent", () => {
-    const rows = buildPaneRows(input({ teams, arrange: "manager", teamHeads: false }));
-    expect(rows.some((r) => r.kind === "team")).toBe(false);
+    const rows = buildPaneRows(input({ teams, arrange: "manager" }));
     expect(
       rows.map((r) => (r.kind === "agent" ? `${r.teamKey}/${r.node.row.handle}` : r.kind)),
     ).toEqual([
@@ -500,7 +485,7 @@ describe("manager arrangement with no team heads", () => {
       [managerFoldKey("acme:ops", "lead")]: true,
     };
     const handles = buildPaneRows(
-      input({ teams, arrange: "manager", teamHeads: false, collapsed }),
+      input({ teams, arrange: "manager", collapsed }),
     ).flatMap((r) => (r.kind === "agent" ? [`${r.teamKey}/${r.node.row.handle}`] : []));
     expect(handles).toEqual([
       "team-1/lead",
@@ -516,25 +501,16 @@ describe("manager arrangement with no team heads", () => {
       lead: "ws-a",
       worker: "ws-a",
     });
-    const rows = buildPaneRows(input({ teams: [managed], arrange: "manager", teamHeads: false }));
+    const rows = buildPaneRows(input({ teams: [managed], arrange: "manager" }));
     expect(rows.some((r) => r.kind === "manager-head")).toBe(false);
   });
 
-  it("names the No manager group as a level 3 heading, a level 4 one under a team head", () => {
-    const level = (over: Partial<PaneRowsInput>) => {
-      const rows = buildPaneRows(input({ teams, arrange: "manager", ...over }));
-      const at = rows.findIndex((r) => r.kind === "manager-head");
-      return paneRowSemantics(rows)[at]!.headingLevel;
-    };
-    expect(level({ teamHeads: false })).toBe(3);
-    expect(level({})).toBe(4);
+  it("names the No manager group as a level 3 heading", () => {
+    const rows = buildPaneRows(input({ teams, arrange: "manager" }));
+    const at = rows.findIndex((r) => r.kind === "manager-head");
+    expect(paneRowSemantics(rows)[at]!.headingLevel).toBe(3);
   });
 
-  it("keeps team heads and one No manager group per team when heads are on", () => {
-    const rows = buildPaneRows(input({ teams, arrange: "manager", teamHeads: true }));
-    expect(rows.filter((r) => r.kind === "team")).toHaveLength(2);
-    expect(rows.filter((r) => r.kind === "manager-head")).toHaveLength(2);
-  });
 });
 
 describe("buildPaneRows by work", () => {
@@ -555,7 +531,7 @@ describe("buildPaneRows by work", () => {
       ],
       { atlas: "ws-a", "helper-a": "ws-a", "helper-b": "ws-b" },
     );
-    const rows = buildPaneRows(input({ teams: [team], arrange: "work", teamHeads: false }));
+    const rows = buildPaneRows(input({ teams: [team], arrange: "work" }));
     expect(rows.every((r) => r.kind === "agent")).toBe(true);
     expect(work(rows)).toEqual([
       ["atlas", 0, "Q4 invoices", false],
@@ -570,7 +546,7 @@ describe("buildPaneRows by work", () => {
       [row("late", { startedAtMs: 900 }), row("early", { startedAtMs: 100, workGroup: " " })],
       { late: "ws-a", early: "ws-b" },
     );
-    const rows = buildPaneRows(input({ teams: [team], arrange: "work", teamHeads: false }));
+    const rows = buildPaneRows(input({ teams: [team], arrange: "work" }));
     expect(work(rows)).toEqual([
       ["early", 0, null, false],
       ["late", 0, null, false],
@@ -584,7 +560,7 @@ describe("buildPaneRows by work", () => {
       {},
     );
     const needs = new Set([agentRowKey("team-1", "second")]);
-    const rows = buildPaneRows(input({ teams: [team], arrange: "work", teamHeads: false, needs }));
+    const rows = buildPaneRows(input({ teams: [team], arrange: "work", needs }));
     expect(work(rows).map((r) => r[0])).toEqual(["first", "second"]);
   });
 
@@ -601,7 +577,7 @@ describe("buildPaneRows by work", () => {
     );
     const collapsed = { [managerFoldKey("team-1", "lead")]: true };
     const folded = buildPaneRows(
-      input({ teams: [team], arrange: "work", teamHeads: false, collapsed }),
+      input({ teams: [team], arrange: "work", collapsed }),
     );
     expect(work(folded)).toEqual([["lead", 0, null, true]]);
     const lead = folded[0]!;
@@ -610,7 +586,6 @@ describe("buildPaneRows by work", () => {
       input({
         teams: [team],
         arrange: "work",
-        teamHeads: false,
         collapsed,
         needs: new Set([agentRowKey("team-1", "h2")]),
       }),
@@ -629,7 +604,7 @@ describe("buildPaneRows by work", () => {
       teamKey: "team-1",
       workspaceId: "SV-1",
     } as never;
-    const rows = buildPaneRows(input({ teams: [team], arrange: "work", teamHeads: false }));
+    const rows = buildPaneRows(input({ teams: [team], arrange: "work" }));
     expect(Object.fromEntries(work(rows).map((r) => [r[0], r[2]]))).toEqual({
       lead: "Q4 invoices",
       named: "Venue",
@@ -648,7 +623,7 @@ describe("buildPaneRows by work", () => {
     );
     const closedWork = new Set([closedWorkKey("team-1", { handle: "closed-here" }, "Old work")]);
     const rows = buildPaneRows(
-      input({ teams: [team], arrange: "work", teamHeads: false, closedWork }),
+      input({ teams: [team], arrange: "work", closedWork }),
     );
     expect(work(rows).map((r) => r[0])).toEqual(["open"]);
   });
@@ -669,7 +644,7 @@ describe("buildPaneRows by work", () => {
       ],
       {},
     );
-    const rows = buildPaneRows(input({ teams: [team], arrange: "work", teamHeads: false }));
+    const rows = buildPaneRows(input({ teams: [team], arrange: "work" }));
     expect(work(rows).map((r) => r[0])).toEqual(["person-led", "helper-of-person"]);
   });
 
@@ -679,7 +654,7 @@ describe("buildPaneRows by work", () => {
       [row("lead"), row("mid", { launchedBy: "lead" }), row("leaf", { launchedBy: "mid" })],
       {},
     );
-    const rows = buildPaneRows(input({ teams: [team], arrange: "work", teamHeads: false }));
+    const rows = buildPaneRows(input({ teams: [team], arrange: "work" }));
     const canFold = rows.flatMap((r) =>
       r.kind === "agent" ? [[r.node.row.handle, r.managerCanFold] as const] : [],
     );
@@ -708,7 +683,6 @@ describe("buildPaneRows by work search", () => {
       input({
         teams: [team],
         arrange: "work",
-        teamHeads: false,
         workQuery,
         collapsed,
         doingOf: (r) => r.startedWith ?? "",

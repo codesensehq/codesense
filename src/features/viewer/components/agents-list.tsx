@@ -31,8 +31,8 @@ interface AgentsListProps {
 }
 
 /**
- * The left of the bottom CLI workspace: every visible team's live agents, as team ›
- * workspace › agent, with the header count, the find field and its filter menu, and `+`.
+ * The left of the bottom CLI workspace: every open team's live agents in one list, by status or
+ * by manager, with the header count, the find field and its filter menu, and `+`.
  * Selecting an agent shows its tab in the CLI and focuses its terminal; nothing here starts a
  * process. The dock that holds it (`DockSlotHost`) owns its fold, width and border.
  */
@@ -43,7 +43,7 @@ export function AgentsList({
 }: AgentsListProps): React.JSX.Element | null {
   const collapsed = useViewerStore((s) => s.workspacePanelCollapsed);
   const open = visible && !collapsed;
-  const teamless = useTilesFlag() === true;
+  const tiles = useTilesFlag() === true;
   const {
     identity,
     navRef,
@@ -61,7 +61,7 @@ export function AgentsList({
   // A Show that finds only a finished run opens the history here. The opener goes through the
   // pane's store, so it works while this list is unmounted too, and no list that goes away
   // takes it from another. With tiles on, Live's history is the one it opens.
-  useEffect(() => (teamless ? undefined : setRunHistoryOpener(openPaneRunHistory)), [teamless]);
+  useEffect(() => (tiles ? undefined : setRunHistoryOpener(openPaneRunHistory)), [tiles]);
   // Adjusted while rendering, so the agents never draw once more first; the request is spent once
   // drawn.
   const runsAsked = usePaneRunsRequest((s) => s.pending);
@@ -115,24 +115,6 @@ export function AgentsList({
             </span>
           )}
           <span className="flex-1" />
-          {!showRuns && !teamless && (
-            <div className="ag-view-switch" role="group" aria-label="Agents view">
-              <button
-                type="button"
-                aria-pressed={treeProps.arrange === "teams"}
-                onClick={() => treeProps.onArrangeChange("teams")}
-              >
-                Workspace
-              </button>
-              <button
-                type="button"
-                aria-pressed={treeProps.arrange === "manager"}
-                onClick={() => treeProps.onArrangeChange("manager")}
-              >
-                Manager
-              </button>
-            </div>
-          )}
           <button
             type="button"
             aria-label={showRuns ? "Back to agents" : "Run history"}

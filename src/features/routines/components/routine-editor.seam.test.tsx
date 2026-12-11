@@ -603,7 +603,7 @@ describe("Routine editor over the mock backend", () => {
     // template first.
     expect(agentGroups()).toEqual([
       ["Mine", ["CodexDev"]],
-      ["Team · backend · acme", ["CodexReviewer", "ClaudeScribe", "ClaudeTriage"]],
+      ["Shared", ["CodexReviewer", "ClaudeScribe", "ClaudeTriage"]],
     ]);
     const badges = within(screen.getByRole("listbox")).getAllByTestId("agent-runtime");
     expect(badges.map((b) => b.dataset.runtime)).toEqual(["codex", "codex", "claude", "claude"]);
@@ -669,7 +669,7 @@ describe("Routine editor over the mock backend", () => {
     fireEvent.click(slot);
     await screen.findByRole("listbox");
     expect(agentGroups()).toEqual([
-      ["Team · backend · acme", ["CodexReviewer", "ClaudeScribe", "ClaudeTriage"]],
+      ["Shared", ["CodexReviewer", "ClaudeScribe", "ClaudeTriage"]],
     ]);
     // Picking another team agent writes its bare id.
     fireEvent.click(screen.getByRole("option", { name: /Triage$/ }));
@@ -688,7 +688,7 @@ describe("Routine editor over the mock backend", () => {
     // draft holds; the picker still won't offer templates.
     expect(agentGroups()).toEqual([
       ["Current", ["ClaudeWriter (archived)"]],
-      ["Team · backend · acme", ["CodexReviewer", "ClaudeScribe", "ClaudeTriage"]],
+      ["Shared", ["CodexReviewer", "ClaudeScribe", "ClaudeTriage"]],
     ]);
 
     // Picking an offered team agent switches to it.

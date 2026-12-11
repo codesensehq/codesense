@@ -27,7 +27,6 @@ import { fieldPatch, applyFieldPatch } from "@/shared/lib/field-patch";
 import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 import { isTileHosted } from "@/shared/tiling/hosted-frame";
 import { readPrefsState, usePrefsStore } from "@/features/dashboard/lib/prefs-client";
-import type { TeamFocusRestore } from "@/features/viewer/lib/agents-pane-team-focus";
 import {
   isBottomSlot,
   isRightSlot,
@@ -2693,6 +2692,12 @@ export const EMPTY_CONTEXT_HISTORY: ContextHistory = { back: [], forward: [] };
 
 export type FileHashRequest = { path: string; hash: string };
 
+/** What the agents pane hid when a team's funnel went on (the old team focus). */
+export interface TeamFocusRestore {
+  teamKey: string;
+  hidden: readonly string[];
+}
+
 export interface ViewerState {
   /** T.4: per-team open file tabs. Outer key = `teamKey`. */
   openTabs: Record<string, TabState[]>;
@@ -2764,10 +2769,10 @@ export interface ViewerState {
    *  team: a fold survives a team switch. Only folds are stored; absent = open. A mirror of
    *  `ui:dock.folds`, which owns and saves them (agent-list-inputs). */
   agentsPaneFolds: Record<string, boolean>;
-  /** Teams the agents pane hides (Teams checklist). Persisted; empty = every team shows. */
+  /** Teams the agents pane hid (the old Teams checklist). Persisted; the pane no longer reads it. */
   agentsPaneHiddenTeams: string[];
-  /** What the pane hid before a team header's funnel narrowed it to that team, so the funnel
-   *  turns off to exactly that. Not persisted: without it, turning the funnel off shows every team. */
+  /** What the pane hid before a team header's funnel narrowed it to that team. Not persisted. The
+   *  pane no longer draws team headers or the Teams checklist; kept for the saved dock state. */
   agentsPaneTeamFocusRestore: TeamFocusRestore | null;
   /** The pane's search and Show filter. One value for every team's list, so a team switch keeps it. */
   agentsPaneSearch: AgentsPaneSearch;

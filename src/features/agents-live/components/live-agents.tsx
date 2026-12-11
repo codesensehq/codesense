@@ -3,7 +3,7 @@
  * Live agents: the open context repo's running sessions. In the nav they are listed by work: one
  * group per lead and what it works on, its helpers folded inside, never a workspace (SV-APPS-37);
  * a tile lists them as workspace cards, each lead's seats nested under it. It is the agents tree (`AgentsTreeView`) over the agents pane's model
- * (`useAgentsPane`) in its teamless, Live scope, so a row is the dock's row: same status, needs-you
+ * (`useAgentsPane`) in its Live scope, so a row is the dock's row: same status, needs-you
  * mark, hover actions and menu. What Live changes is a cost cell on each row, no Pin or Hide tab,
  * and a click that goes to the session's tab where it is (never a dock, a pane or a new terminal).
  * A foot row swaps the list for the finished runs, grouped by day.
