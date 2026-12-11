@@ -53,6 +53,8 @@ import { ChatTether } from "./chat-tether";
 import {
   CURSOR_CHAT_SWITCHES,
   closeCursorChat,
+  minimizeCursorChat,
+  moveCursorChat,
   openCursorChat,
   underFace,
   useOpenCursorChat,
@@ -444,6 +446,10 @@ function AgentMark({
         color={color}
         open
         opener={opened.from}
+        at={opened.at ?? null}
+        minimized={opened.minimized ?? false}
+        onMove={(at) => moveCursorChat(item.session, at)}
+        onMinimize={(on) => minimizeCursorChat(item.session, on)}
         avoid={
           dest?.kind === "target" && presence.rect ? targetBox(dest.frame, presence.rect) : null
         }
