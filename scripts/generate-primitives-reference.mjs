@@ -1129,6 +1129,14 @@ const KIT = [
       'codesense.onInboxChanged(async () => {\n  const items = await codesense.inbox({ scope: "team" });\n  renderInbox(items);\n});',
   },
   {
+    name: "codesense.onPrefsChanged",
+    category: "data-read",
+    wraps: "codesense:prefs-changed listener",
+    description:
+      "Fires with the prefs another open frame of the same entry wrote (the same Inbox message shown in two places), never for the page's own `setPrefs`. Re-render from them, so a card answered in one place shows the answer in both.",
+    example: "codesense.onPrefsChanged((prefs) => render(prefs));",
+  },
+  {
     name: "codesense.routines",
     category: "data-read",
     wraps: "invoke('routines')",
@@ -1990,6 +1998,14 @@ const EVENT_META = {
     description:
       "Nudge for `watchInbox` / `onInboxChanged` listeners. Inbox changes only: a sessions change never fires it.",
     example: "codesense.onInboxChanged(() => codesense.inbox({}).then(render));",
+  },
+  "codesense:prefs-changed": {
+    direction: "parent-to-doc",
+    payload: "`{prefs}`: the prefs as the other frame wrote them.",
+    timing: "On another open frame's `setPrefs` to the same entry",
+    description:
+      "Nudge for `onPrefsChanged` listeners: another open frame of this page's prefs entry (the same Inbox message open in two places) wrote its prefs. Never sent for the page's own write.",
+    example: "codesense.onPrefsChanged((prefs) => render(prefs));",
   },
   "codesense:agent-activity-changed": {
     direction: "parent-to-doc",

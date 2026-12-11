@@ -142,7 +142,7 @@ import { isNotFound, openFromRemote } from "@/features/viewer/lib/remote-file-vi
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
 import { resolveOpenPath } from "@/shared/lib/resolve-open-path";
 import { basename, dirname, join } from "@/shared/lib/path";
-import { readDashboardPrefs, writeDashboardPrefs } from "../lib/dashboard-prefs";
+import { announcePrefs, readDashboardPrefs, writeDashboardPrefs } from "../lib/dashboard-prefs";
 import { setActiveDashboardCommands } from "../lib/dashboard-commands";
 import { FRAME_PRESENTATION_UNAVAILABLE } from "../lib/frame-presentation";
 import type { ContextQuery } from "@/shared/lib/context-query/types";
@@ -243,6 +243,8 @@ export type BridgeContext = {
    *  (a pane's own file, a centre dashboard's path, a message's id), built by the
    *  host from what it renders. Absent: the caller has no prefs. */
   prefsKey?: string;
+  /** The viewer that holds this page, as the writer of its prefs (`onPrefsWritten`). */
+  prefsWriter?: string;
   liveFrame?: () => Promise<HubFrame | null>;
   /** Runs a page verb for this caller through the same admission as a direct call; `mcp.call`
    *  uses it for the `codesense` server's tools, which are read verbs. */
@@ -930,8 +932,13 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
   // frame's localStorage is lost on restart). The entry is the host's `prefsKey`;
   // nothing the doc passes can name another dashboard's.
   prefs: async (_args, ctx) => readDashboardPrefs(ctx?.prefsKey, undefined, ctx?.prefsSource),
-  setPrefs: async (args, ctx) =>
-    writeDashboardPrefs(ctx?.prefsKey, args, undefined, ctx?.prefsSource),
+  // Every other open frame with the same entry (the same Inbox message open in two places)
+  // hears the write as `codesense:prefs-changed`, so a card answered in one shows it in both.
+  setPrefs: async (args, ctx) => {
+    const prefs = await writeDashboardPrefs(ctx?.prefsKey, args, undefined, ctx?.prefsSource);
+    announcePrefs(ctx?.prefsKey, prefs, ctx?.prefsWriter ?? null);
+    return prefs;
+  },
   // [set_model_rate] set a model's rate from a local day, and price the usage it covers:
   // {modelPrefix, effectiveFrom (YYYY-MM-DD), inputPerMtok, outputPerMtok, cacheReadPerMtok?,
   // long?: {fromTokens, inputPerMtok, outputPerMtok, cacheReadPerMtok?}} → the count of costs it changed.
