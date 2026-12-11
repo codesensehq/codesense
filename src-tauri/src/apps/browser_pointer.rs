@@ -135,8 +135,8 @@ pub fn rgba(css: &str) -> [f64; 4] {
     let Some(inner) = inner else { return FALLBACK };
     let parts: Vec<f64> = inner
         .split([',', ' ', '/'])
-        .filter(|p| !p.is_empty())
-        .filter_map(|p| p.trim().parse().ok())
+        .filter(|p| !str::is_empty(p))
+        .filter_map(|p| Result::ok(str::parse(str::trim(p))))
         .collect();
     match parts.as_slice() {
         [r, g, b] => [r / 255.0, g / 255.0, b / 255.0, 1.0],
@@ -158,7 +158,7 @@ pub fn bubble_box(tip: Point, w: f64, h: f64) -> (f64, f64, f64) {
 /// A face's PNG bytes from its data URL; none for anything but a base64 PNG.
 pub fn face_png(data_url: &str) -> Option<Vec<u8>> {
     let b64 = data_url.strip_prefix("data:image/png;base64,")?;
-    base64::engine::general_purpose::STANDARD.decode(b64).ok()
+    Result::ok(base64::engine::general_purpose::STANDARD.decode(b64))
 }
 
 #[cfg(test)]

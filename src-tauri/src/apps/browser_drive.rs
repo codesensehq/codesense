@@ -814,8 +814,7 @@ pub(crate) async fn act(
 async fn step_history(cdp: &dyn Cdp, by: i64) -> Result<(), String> {
     let history = cdp.call("Page.getNavigationHistory", json!({})).await?;
     let at = history["currentIndex"].as_i64().unwrap_or(0) + by;
-    let entry = usize::try_from(at)
-        .ok()
+    let entry = Result::ok(usize::try_from(at))
         .and_then(|i| history["entries"].get(i))
         .and_then(|e| e["id"].as_i64())
         .ok_or(if by < 0 { "back: this tab has no earlier page" } else { "forward: this tab has no later page" })?;
@@ -849,7 +848,7 @@ pub(crate) fn browser_action_op(action: &str, args: &Value) -> Result<Map<String
             None => Ok(op),
         };
     }
-    if let Some(extra) = given.iter().find(|k| *k != "url") {
+    if let Some(extra) = Iterator::find(&mut given.iter(), |k| *k != "url") {
         return Err(format!("navigate takes no argument {extra}; it takes url"));
     }
     let url = navigable(args["url"].as_str().unwrap_or_default())?;

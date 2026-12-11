@@ -2541,7 +2541,9 @@ fn the_retired_preview_has_no_writer_exception() {
 /// `records::browser::is_recordable` and `history_key`, `Actor::human` in
 /// `records::commands::records_native_call`, and the derived `BrowserDrives::default()` managed
 /// in `run` (lib.rs). Std, external and derived calls with no body here.
-const MAX_UNRESOLVED_PATHS: usize = 322;
+/// 323: one more from the browser work, measured locally after it moved on: `String::new()` for
+/// the blank URL in `BrowserRegistry::ensure_open` (browser/mod.rs), a std constructor with no body here.
+const MAX_UNRESOLVED_PATHS: usize = 323;
 /// The most method calls that several crate types define and that resolve to
 /// none of them, because the caller names none of those types (`.name()`, `.id()`
 /// on a value whose type is inferred). This is the walk's main blind spot; the
@@ -2683,7 +2685,10 @@ const MAX_UNRESOLVED_PATHS: usize = 322;
 /// resolves (`str::`, `Iterator::`, `Result::ok`, `&*`). The six left are `serde_json`'s
 /// `.as_str()` on a parsed accessibility node or entry, five in `browser_drive::snapshot` and one
 /// in `browser_drive::location`: rewritten as paths they would count as unresolved paths instead.
-const MAX_UNRESOLVED_METHODS: usize = 7_062;
+/// 7_063: the browser work's next changes added eight more; seven are rewritten the same way
+/// (`Result::ok`, `Iterator::find`, `str::`), and the one left is `serde_json`'s `.as_str()` on the
+/// URL argument in `browser_drive::browser_action_op`.
+const MAX_UNRESOLVED_METHODS: usize = 7_063;
 
 /// The most lines each census list prints on failure; the env vars print them all.
 const LISTING_CAP: usize = 100;

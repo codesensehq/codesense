@@ -202,12 +202,10 @@ impl BrowserRegistry {
         if shared().tabs.lock().unwrap().get(key).is_some_and(|tab| tab.created) {
             return Ok(());
         }
-        let window = self
-            .app
-            .webview_windows()
-            .into_iter()
-            .find(|(label, _)| crate::windows::is_main(label))
-            .map(|(_, window)| window)
+        let window = Iterator::find(&mut self.app.webview_windows().into_iter(), |(label, _)| {
+            crate::windows::is_main(label)
+        })
+        .map(|(_, window)| window)
             .ok_or(BrowserError::NotLoaded)?;
         open_in(&self.app, window, key, String::new())
             .await

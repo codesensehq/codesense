@@ -9910,8 +9910,7 @@ impl CodesenseHandler {
     async fn caller_role_key(&self) -> Option<String> {
         let session = self.connection_session()?;
         let (_, rows) = self.present_set_live().await?;
-        super::identity_tools::running_in(&rows, &session)
-            .ok()
+        Result::ok(super::identity_tools::running_in(&rows, &session))
             .map(super::session_list::role_key_of)
     }
 
