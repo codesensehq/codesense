@@ -579,7 +579,22 @@ enum LocalLayout<'a> {
     Absent,
 }
 
-fn local_layout(replies: &[crate::commands::machines::RuntimeLayoutReply]) -> LocalLayout<'_> {
+/// Whether this Mac's session server runs, connected or still being connected (on a busy Mac the
+/// connect can lag the webview's first layout read by seconds).
+fn server_runs(server: &crate::terminal::session_server::SessionServerState) -> bool {
+    !matches!(
+        server.presence(),
+        crate::terminal::session_server::Presence::Absent
+    )
+}
+
+/// `replies` as this Mac's session server's layout. With no row for it while it runs (`server_runs`),
+/// what it holds is unknown, not absent: settling then left every agent it holds out of the Agents
+/// list until the app restarted.
+fn local_layout(
+    replies: &[crate::commands::machines::RuntimeLayoutReply],
+    server_runs: bool,
+) -> LocalLayout<'_> {
     use crate::commands::machines::{RuntimeLayoutReply, RuntimeMemberSlot, LOCAL_MACHINE_ID};
     if let Some(snapshot) = local_sidecar_layout(replies) {
         return LocalLayout::Live(snapshot);
@@ -592,7 +607,7 @@ fn local_layout(replies: &[crate::commands::machines::RuntimeLayoutReply]) -> Lo
                     && member.slot == RuntimeMemberSlot::Sidecar
         )
     });
-    if unread {
+    if unread || server_runs {
         LocalLayout::Unread
     } else {
         LocalLayout::Absent
@@ -618,16 +633,16 @@ pub(crate) fn spawn_local_launch_restore(
         launches.local_restore.settle();
         return;
     }
-    let snapshot = match local_layout(replies) {
+    let snapshot = match local_layout(replies, server_runs(&server)) {
         LocalLayout::Live(snapshot) => Some(snapshot.clone()),
         // The server runs but its layout read failed: restore once a retry reads it. Settling
         // here left every agent it holds under its raw tab id, its launch handle unknown, until
         // the app restarted.
         LocalLayout::Unread => None,
         LocalLayout::Absent => {
-            // No layout of this Mac's session server: nothing it holds can be
-            // restored now. Settled; a wake does not launch over it either, since
-            // it treats an unreadable session server as unseen (SW-AGR-2).
+            // No session server runs on this Mac: nothing it holds can be restored.
+            // Settled; a wake does not launch over it either, since it treats an
+            // unreadable session server as unseen (SW-AGR-2).
             launches.local_restore.settle();
             return;
         }
@@ -661,12 +676,20 @@ pub(crate) fn spawn_local_launch_restore(
             tokio::time::sleep(retry_delay(pass)).await;
             // Read under the webview's boot again, so the read never prunes what it shows.
             let read_app = app.clone();
-            let replies = await_blocking("dashboard_launch.restore_layout", move || {
-                crate::commands::pty_layout::member_layout_snapshots_blocking(&read_app)
-                    .unwrap_or_else(|| Err("no webview layout read yet".into()))
+            let (replies, runs) = await_blocking("dashboard_launch.restore_layout", move || {
+                let runs = read_app
+                    .try_state::<crate::terminal::session_server::SessionServerState>()
+                    .is_some_and(|server| server_runs(&server));
+                let replies =
+                    crate::commands::pty_layout::member_layout_snapshots_blocking(&read_app)
+                        .unwrap_or_else(|| Err("no webview layout read yet".into()));
+                (replies, runs)
             })
             .await;
-            match replies.as_deref().map(local_layout) {
+            match replies
+                .as_deref()
+                .map(|replies| local_layout(replies, runs))
+            {
                 Ok(LocalLayout::Live(next)) => snapshot = Some(next.clone()),
                 // Its layout has not been read yet: read it again after the next wait.
                 Ok(LocalLayout::Unread) | Err(_) if snapshot.is_none() => {
