@@ -99,8 +99,6 @@ pub(crate) fn record_visit(
 /// The browser engine's call on each committed top-level navigation: records the visit in the
 /// active org's `history`, as the host, at the current time. Answers whether anything was
 /// recorded: nothing is with no active org, or for an address [`is_recordable`] refuses.
-// Called by the browser engine's load handler, which lands on top of this change.
-#[allow(dead_code)]
 pub(crate) async fn record_visit_now(
     app: &tauri::AppHandle,
     url: &str,
