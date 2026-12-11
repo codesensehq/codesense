@@ -126,6 +126,24 @@ export function builtInTileRows(
   ];
 }
 
+/** A web page (D65)'s row, opening a new one through `open`; dimmed, saying why, in a build
+ *  without the engine, and none while the engine is unknown. */
+export function browserRows(
+  engine: ReturnType<typeof useBrowserEngine>,
+  open: (key: string) => void,
+): NewTabRow[] {
+  return engine
+    ? [
+        {
+          label: "Browser",
+          sub: "A web page in this tile",
+          disabled: engine.available ? undefined : (engine.reason ?? "Not in this build"),
+          pick: () => open(newBrowserKey()),
+        },
+      ]
+    : [];
+}
+
 function keyOf(keystroke: string): NewTabKey | undefined {
   return keystroke
     ? { display: formatKeystrokeDisplay(keystroke), aria: ariaKeyshortcuts(keystroke) }
@@ -166,18 +184,7 @@ export function useTileNewTabRows(
     focusTile(openScope, cell);
     openKeyInTiles(openScope, key);
   };
-  const engine = useBrowserEngine();
-  // A web page (D65), with Terminal and File (B4); dimmed, saying why, in a build without the engine.
-  const browser: NewTabRow[] = engine
-    ? [
-        {
-          label: "Browser",
-          sub: "A web page in this tile",
-          disabled: engine.available ? undefined : (engine.reason ?? "Not in this build"),
-          pick: () => open(newBrowserKey())(),
-        },
-      ]
-    : [];
+  const browser = browserRows(useBrowserEngine(), (key) => open(key)());
   const { orgSlug } = parseTeamKey(teamKey);
   const focused = useViewerStore(
     (st) => st.workspaces[teamKey]?.find((w) => w.id === st.activeWorkspace?.[teamKey]) ?? null,
