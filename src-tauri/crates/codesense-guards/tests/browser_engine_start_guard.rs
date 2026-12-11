@@ -76,9 +76,11 @@ fn the_engine_starts_only_from_send_event() {
     let code = code_only(&fs::read_to_string(app_root().join(ENGINE)).expect("read the engine"));
     // `start` is reached once, from the start event.
     let calls = code.matches(" start(app").count() - code.matches("fn start(app").count();
-    let uses = code.matches("and_then(start)").count() + calls;
-    assert_eq!(uses, 1, "`start` is called only from `on_start_event`");
-    assert!(body(&code, "fn on_start_event(").contains("and_then(start)"));
+    assert_eq!(calls, 1, "`start` is called only from `on_start_event`");
+    assert!(body(&code, "fn on_start_event(").contains(" start(app"));
+    // A profile not chosen yet is no failure to keep: it is resolved before `start`, whose
+    // failures are kept for the app's life.
+    assert!(!body(&code, "fn start(").contains("root_for"), "`start` must not resolve the profile");
     // `on_start_event` runs only from `sendEvent:`, outside every run loop.
     assert_eq!(code.matches("on_start_event()").count(), 2, "defined once, called once");
     let send_event = &code[code.find("method(sendEvent:)").expect("the sendEvent: override")..];
