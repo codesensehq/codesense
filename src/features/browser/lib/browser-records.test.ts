@@ -29,7 +29,15 @@ vi.mock("@/tauri/commands", () => ({
   }),
 }));
 
-import { createRecordsBookmarkStore, deleteHistory, fromHistoryRecord, listHistory } from "./browser-records";
+import { useOrgStore } from "@/shared/stores/org-store";
+
+import {
+  clearBrowserHistory,
+  createRecordsBookmarkStore,
+  deleteHistory,
+  fromHistoryRecord,
+  listHistory,
+} from "./browser-records";
 
 beforeEach(() => {
   rows.clear();
@@ -66,6 +74,14 @@ describe("history", () => {
     ]);
     expect(await deleteHistory("acme", ["h-1", "h-2"])).toBe(2);
     expect(await listHistory("acme")).toEqual([]);
+  });
+
+  it("clears the active org's history, all of it", async () => {
+    rows.set("h-1", { url: "https://a.example", lastVisitedAt: 1 });
+    rows.set("h-2", { url: "https://b.example", lastVisitedAt: 2 });
+    useOrgStore.setState({ activeOrgSlug: "acme" });
+    expect(await clearBrowserHistory()).toBe(2);
+    expect(rows.size).toBe(0);
   });
 
   it("maps a bare row", () => {

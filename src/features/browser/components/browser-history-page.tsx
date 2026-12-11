@@ -5,7 +5,7 @@
  * the tab History came from. The person deletes one entry, the last hour, today, the last 7 days or
  * everything; agents only read it (records gate), and a page an agent drove shows that agent.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Bot, Globe, Search, Trash2, X } from "lucide-react";
 
 import {
@@ -14,6 +14,10 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+
+import { usePresenceRoster } from "@/features/presence/hooks/use-presence-roster";
+import type { Roster } from "@/features/presence/lib/presence-roster";
+import { AgentFaceView } from "@/features/viewer/components/agent-identity";
 
 import {
   DELETE_RANGE_LABELS,
@@ -28,11 +32,48 @@ import { shownUrl } from "../lib/browser-suggest";
 
 const RANGES: DeleteRange[] = ["hour", "today", "week", "all"];
 
+type Persona = Roster["presence"][number]["item"]["persona"];
+
+/** Every role's persona in the roster, by role key: the agent a history entry names. */
+function personasOf(roster: Roster): Map<string, Persona> {
+  const out = new Map<string, Persona>();
+  type Node = { role: { key: string }; item: { persona: Persona }; children?: Node[] };
+  const walk = (node: Node) => {
+    out.set(node.role.key, node.item.persona);
+    for (const child of node.children ?? []) walk(child);
+  };
+  for (const group of roster.groups) for (const lead of group.leads) walk(lead as Node);
+  for (const entry of roster.presence) out.set(entry.role.key, entry.item.persona);
+  return out;
+}
+
+/** The mark of who opened an entry: the agent's face (or a robot when it has gone), else a globe. */
+function VisitMark({ by, personas }: { by: string | null; personas: Map<string, Persona> }): ReactNode {
+  if (!by) return <Globe size={13} className="shrink-0 text-muted-foreground" />;
+  const persona = personas.get(by);
+  return (
+    <span
+      data-history-by={by}
+      title={`Opened by ${persona?.name ?? by}`}
+      aria-label={`Opened by ${persona?.name ?? by}`}
+      className="flex shrink-0"
+    >
+      {persona ? (
+        <AgentFaceView face={persona.face} size={14} />
+      ) : (
+        <Bot size={13} className="text-muted-foreground" />
+      )}
+    </span>
+  );
+}
+
 export function BrowserHistoryPage() {
   useBrowserLibrarySync();
   const org = useBrowserLibrary((s) => s.org);
   const history = useBrowserLibrary((s) => s.history);
   const [query, setQuery] = useState("");
+  const { roster } = usePresenceRoster();
+  const personas = useMemo(() => personasOf(roster), [roster]);
   useEffect(() => {
     void refreshHistory();
   }, [org]);
@@ -102,11 +143,7 @@ export function BrowserHistoryPage() {
                     <span className="w-14 shrink-0 text-[11px] tabular-nums text-muted-foreground">
                       {time(entry.lastVisitedAt)}
                     </span>
-                    {entry.by ? (
-                      <Bot size={13} aria-label={`Opened by ${entry.by}`} className="shrink-0 text-muted-foreground" />
-                    ) : (
-                      <Globe size={13} className="shrink-0 text-muted-foreground" />
-                    )}
+                    <VisitMark by={entry.by} personas={personas} />
                     <button
                       type="button"
                       title={entry.url}
