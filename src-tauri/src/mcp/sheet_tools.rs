@@ -317,6 +317,41 @@ mod tests {
     }
 
     #[test]
+    fn a_workbook_reads_computed_values_and_a_write_recomputes() {
+        let wb = br#"<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Q1" sheetId="1" r:id="rId1"/></sheets></workbook>"#;
+        let rels = br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#;
+        let sheet = br#"<worksheet><sheetData><row r="1"><c r="A1"><v>2</v></c><c r="B1"><f>A1*10</f><v>0</v></c><c r="C1"><f>NOSUCHFN(A1)</f><v>0</v></c></row></sheetData></worksheet>"#;
+        let bytes = codesense_office::testutil::package_bytes(&[
+            ("xl/workbook.xml", &wb[..]),
+            ("xl/_rels/workbook.xml.rels", &rels[..]),
+            ("xl/worksheets/sheet1.xml", &sheet[..]),
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("q1.xlsx");
+        std::fs::write(&path, bytes).unwrap();
+        let read_back = read(&path, "A1:C1").unwrap();
+        assert_eq!(
+            read_back["rows"],
+            json!([[2.0, 20.0, {"unsupported": "NOSUCHFN"}]])
+        );
+        assert_eq!(
+            read_back["formulas"],
+            json!({"B1": "=A1*10", "C1": "=NOSUCHFN(A1)"})
+        );
+        assert_eq!(read_back["computed"], json!(true));
+        let edits = edits_of(&cells(&[("A1", json!(5))])).unwrap();
+        let out = write(&path, None, &edits, |_, _| {
+            unreachable!("a workbook is not a table")
+        })
+        .unwrap();
+        assert_eq!(
+            out,
+            json!({"sheet": "Q1", "range": "A1:A1", "recomputed": 1})
+        );
+        assert_eq!(read(&path, "B1").unwrap()["rows"], json!([[50.0]]));
+    }
+
+    #[test]
     fn only_spreadsheets_and_bounded_reads() {
         assert!(kind_of("/t/notes.md").is_err());
         assert_eq!(kind_of("/t/a.TSV").unwrap(), SheetKind::Delimited('\t'));
