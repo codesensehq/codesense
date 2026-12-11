@@ -1632,6 +1632,7 @@ pub fn run() {
             commands::files::check_path_exists,
             commands::files::read_file,
             commands::person_opens::grant_person_open,
+            commands::files::file_in_context,
             commands::files::read_image_file,
             commands::file_surface::file_surface_call,
             live_hub::files::file_surface_prepare_view,

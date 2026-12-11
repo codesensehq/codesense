@@ -970,6 +970,14 @@ pub async fn read_file<R: tauri::Runtime>(
     .await
 }
 
+/// Whether `path` is in a context the app reads (a context root or a registered worktree): a file
+/// tile of a path that isn't says so, and offers to add it.
+#[tauri::command]
+pub async fn file_in_context<R: tauri::Runtime>(app: tauri::AppHandle<R>, path: String) -> bool {
+    let path = Path::new(&path);
+    path_in_context_roots(path, &app) || path_in_worktree_roots(path)
+}
+
 /// One raster image's bytes for a team edit's rendered diff (the team's copy, or a
 /// workspace's copy on This Mac): a PNG, JPEG, GIF or WebP path the repo read gate
 /// admits as given and as it resolves (so a linked directory can't lead outside every
