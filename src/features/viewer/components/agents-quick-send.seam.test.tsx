@@ -164,7 +164,7 @@ describe("the quick view and the CLI's tiles share one display", () => {
     const { rerender } = await mount(false);
     tileTakesFocus = false;
     try {
-      screen.getByRole("button", { name: "Close" }).focus();
+      screen.getByRole("button", { name: "Open tab" }).focus();
       act(() => rerender(true));
       const show = screen.getByRole("button", { name: "Show in CLI" });
       // Not at once: a key on its way to the terminal must not press the button.

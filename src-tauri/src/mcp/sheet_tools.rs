@@ -212,6 +212,17 @@ pub fn write(
         SheetKind::Delimited(delimiter) => {
             let before = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
             let mut table = delimited::parse(&before, delimiter);
+            let at = edits
+                .iter()
+                .map(|e| (e.at.row as usize - 1, e.at.col as usize - 1));
+            let now: usize = table.iter().map(Vec::len).sum();
+            let grown = delimited::grown_cells(&table, at);
+            if grown > now && grown > calc::MAX_CELLS {
+                return Err(format!(
+                    "this write would grow the table to {grown} cells, past {}; write nearer the data",
+                    calc::MAX_CELLS
+                ));
+            }
             for edit in edits {
                 let (r, c) = (edit.at.row as usize - 1, edit.at.col as usize - 1);
                 delimited::set(&mut table, r, c, delimited_text(edit));
@@ -349,6 +360,23 @@ mod tests {
             json!({"sheet": "Q1", "range": "A1:A1", "recomputed": 1})
         );
         assert_eq!(read(&path, "B1").unwrap()["rows"], json!([[50.0]]));
+    }
+
+    #[test]
+    fn a_write_that_would_grow_a_table_past_the_size_gate_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.csv");
+        std::fs::write(&path, "a,b\n").unwrap();
+        // 100 cells in the last column: each row would pad to 16,384 cells.
+        let far: Vec<(String, Json)> = (1..=100).map(|r| (format!("XFD{r}"), json!(1))).collect();
+        let far: Vec<(&str, Json)> = far.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+        let edits = edits_of(&cells(&far)).unwrap();
+        let error = write(&path, None, &edits, |_, _| {
+            unreachable!("nothing is written")
+        })
+        .unwrap_err();
+        assert!(error.contains("past 1000000"), "{error}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "a,b\n");
     }
 
     #[test]

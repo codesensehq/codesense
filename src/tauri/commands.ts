@@ -6437,6 +6437,11 @@ export type WindowPinsRefusal = "full" | "flag-off" | "no-org";
 /** The calling window's pins, from the active org's group folder. The host keys them by the
  *  window that calls, never by a label the page passes. */
 export const windowPinsRead = () => invoke<string[]>("window_pins_read");
+/** The older Notes tile (`notes:scratch`) in `org`'s group files names the note `id` now: tile
+ *  trees and closed entries, never a window's pins. How many groups it wrote; 0 once nothing
+ *  holds the old key, and with the tiles flag off. */
+export const notesTileFollow = (org: string, id: string) =>
+  invoke<number>("notes_tile_follow", { org, id });
 /** Replaces the calling window's pins with `keys`, in one write. */
 export const windowPinsWrite = (keys: string[]) =>
   invoke<{ ok: true } | { refused: WindowPinsRefusal }>("window_pins_write", { keys });

@@ -19,6 +19,7 @@ vi.mock("@/features/dashboard/lib/live-hub", () => ({
   },
 }));
 import {
+  agentListUpdate,
   joinAgentList,
   watchAgentList,
   useAgentListProjectionStore,
@@ -237,4 +238,31 @@ it("uses a session map when reconciling large owner snapshots", () => {
   useAgentListProjectionStore.setState({ sessions: previous });
   expect(() => useAgentListProjectionStore.setState({ sessions: rows })).not.toThrow();
   useAgentListProjectionStore.setState({ sessions: null });
+});
+
+describe("an agent-list change keeps what it did not change", () => {
+  const state = { rowType: "state", ready: true, homeTeam: "acme:dev", teamOrder: ["acme:dev"] };
+  const ref = { sessionRef: "s1", teamKey: "acme:dev" };
+  const spend = { rowType: "spend", scopeKind: "team", key: "acme:dev", spend: { capUsd: 5 } };
+  const cost = (costUsd: number) => ({ rowType: "sessionCost", sessionRef: "s1", costUsd });
+  const empty = { spend: {}, sessionCost: {}, homeTeam: null, teamOrder: [], references: [] };
+
+  it("a new cost leaves the references, order and spend as they were", () => {
+    const first = agentListUpdate(empty, [state, ref, spend, cost(1)] as never);
+    // The hub keeps the rows a change did not touch: only the cost row is new.
+    const second = agentListUpdate(first as never, [state, ref, spend, cost(2)] as never);
+    expect(second.references).toBe(first.references);
+    expect(second.teamOrder).toBe(first.teamOrder);
+    expect(second.spend).toBe(first.spend);
+    expect(second.sessionCost).not.toBe(first.sessionCost);
+    expect(second.sessionCost).toEqual({ s1: { costUsd: 2, unpricedModels: undefined } });
+  });
+
+  it("the same rows again keep every fact as it was", () => {
+    const rows = [state, ref, spend, cost(1)] as never;
+    const first = agentListUpdate(empty, rows);
+    const second = agentListUpdate(first as never, rows);
+    for (const key of ["spend", "sessionCost", "teamOrder", "references"] as const)
+      expect(second[key]).toBe(first[key]);
+  });
 });

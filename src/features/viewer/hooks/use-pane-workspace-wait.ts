@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { useMemo } from "react";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { useMachinesStore } from "@/features/machines/stores/machines-store";
 import {
@@ -21,9 +22,27 @@ export function useWorkspaceFilterFate() {
   const hidden = useViewerStore((s) => s.agentsPaneHiddenTeams);
   const layout = useViewerStore((s) => s.terminalLayout);
   const restored = useViewerStore((s) => s.persistedStateRestored);
-  const projection = useAgentListProjectionStore();
-  const machines = useMachinesStore();
   const waitOver = useWaitOver(REMOTE_LAYOUT_WAIT_MS);
+  // Only what the fate reads: the roster changes many times a second while agents stream.
+  const roster = useAgentListProjectionStore((s) =>
+    s.sessions !== null && s.error === null && !s.partial
+      ? "done"
+      : s.sessions === null && s.error === null && !waitOver
+        ? "loading"
+        : "stalled",
+  );
+  const holdsAgent = useAgentListProjectionStore(
+    (s) =>
+      !!filter &&
+      s.references.some(
+        (r) =>
+          r.teamKey === filter.teamKey &&
+          (r.workspaceRef ?? NO_WORKSPACE_ID) === filter.workspaceId,
+      ),
+  );
+  const byTeam = useMachinesStore((s) => s.byTeam);
+  const failedTeams = useMachinesStore((s) => s.failedTeams);
+  const machines = useMemo(() => ({ byTeam, failedTeams }), [byTeam, failedTeams]);
   const remote = useRemoteLayoutsLoading();
 
   const record = filter
@@ -36,20 +55,11 @@ export function useWorkspaceFilterFate() {
         record,
         teamHidden: hidden.includes(filter.teamKey),
         local: restored && layout.hydrated ? "done" : waitOver ? "stalled" : "loading",
-        roster:
-          projection.sessions !== null && projection.error === null && !projection.partial
-            ? "done"
-            : projection.sessions === null && projection.error === null && !waitOver
-              ? "loading"
-              : "stalled",
+        roster,
         remoteLoading: remote.loading,
         machineLoading: remote.loadingFor,
         ...machineFactsOf(layout, machines, filter.teamKey),
-        holdsAgent: projection.references.some(
-          (r) =>
-            r.teamKey === filter.teamKey &&
-            (r.workspaceRef ?? NO_WORKSPACE_ID) === filter.workspaceId,
-        ),
+        holdsAgent,
       })
     : null;
   return { filter, record, fate, machines };

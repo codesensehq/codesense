@@ -463,6 +463,28 @@ pub async fn window_move_tile(
     .await
 }
 
+/// The older Notes tile (`notes:scratch`) in `org`'s group files names the note `id` now
+/// (`notes:<id>`): tile trees and closed entries, never a window's pins. The front end runs it at
+/// every launch with the note that tile showed; once nothing holds the old key it writes nothing.
+/// Returns how many groups it wrote: 0 with the tiles flag off.
+#[tauri::command]
+pub async fn notes_tile_follow(
+    app: tauri::AppHandle,
+    flag: tauri::State<'_, crate::flags::TilesFlag>,
+    org: String,
+    id: String,
+) -> Result<usize, String> {
+    if !crate::records::notes::is_valid_note_id(&id) {
+        return Err(String::from("A notes id is a local id."));
+    }
+    let tiles = crate::flags::TilesFlag::is_on(&flag);
+    await_blocking("notes_tile_follow", move || {
+        let store = store_for(&app, tiles, &org)?;
+        super::rewrite_refs::follow_notes_tile(&app, &store, &id)
+    })
+    .await
+}
+
 /// The calling window's pins, from the active org's group folder: none when no org is active.
 /// Refused with tiles off.
 #[tauri::command]

@@ -801,7 +801,13 @@ mod tests {
             Some("acme/ctx".into()),
             None,
         );
-        assert_eq!(roots.len(), 2);
+        // The person's built-in collections (Notes, the Browser's bookmarks and history), and the
+        // declared journal.
+        assert_eq!(
+            roots.len(),
+            crate::records::Collection::built_in_private().len() + 1
+        );
+        assert!(roots.iter().any(|r| r.dir.ends_with("journal")));
         assert!(roots
             .iter()
             .all(|r| r.layer == Layer::Private && r.org.as_deref() == Some("acme/ctx")));

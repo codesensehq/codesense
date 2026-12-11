@@ -199,6 +199,31 @@ describe("CursorChat", () => {
     expect(chat().style.top).toBe("168px");
   });
 
+  it("measures itself only when where it goes changes, never on a render that moves nothing", () => {
+    const at = (tip: { x: number; y: number }) => (
+      <CursorChat
+        item={ITEM}
+        tip={tip}
+        color={{}}
+        open
+        avoid={new DOMRect(0, 60, 400, 100)}
+        onOpen={() => {}}
+        onClose={() => {}}
+      />
+    );
+    const reads = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get");
+    const { rerender } = render(at({ x: 20, y: 40 }));
+    const first = reads.mock.calls.length;
+    expect(first).toBeGreaterThan(0);
+    // A presence update re-renders it with equal values (new objects): no layout read.
+    for (let i = 0; i < 5; i++) rerender(at({ x: 20, y: 40 }));
+    expect(reads.mock.calls.length).toBe(first);
+    // The cursor moves: it is placed again.
+    rerender(at({ x: 60, y: 40 }));
+    expect(reads.mock.calls.length).toBeGreaterThan(first);
+    reads.mockRestore();
+  });
+
   it("an HTML card shows as the Inbox shows it when open, and as its preview when collapsed", () => {
     thread.conversation = [
       message(1, "team/mira", "Morning."),

@@ -1821,9 +1821,55 @@ html[data-ag-card-drag="refused"] * {
   background: var(--ag-bg);
   border: 1px solid var(--ag-control);
 }
-.ag-quick-send-close {
-  width: 26px;
-  padding: 0;
+/* The popover's Chat | CLI switch: two icons in a segmented control, the shown view raised. */
+.ag-popup-views {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--cs-radius);
+  background: color-mix(in srgb, var(--ag-text) 7%, var(--ag-bg));
+}
+.ag-popup-views > button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 22px;
+  border-radius: calc(var(--cs-radius) - 2px);
+  color: var(--ag-muted);
+}
+.ag-popup-views > button:hover {
+  color: var(--ag-text);
+}
+.ag-popup-views > button[aria-pressed="true"] {
+  background: var(--ag-bg);
+  color: var(--ag-text);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ag-text) 18%, transparent);
+}
+/* The popover's facts line: story, workspace, last active, the app it is using. */
+.ag-popup-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--ag-line);
+  font-size: var(--cs-text-xs);
+  color: var(--ag-muted);
+}
+.ag-popup-facts b {
+  font-weight: 500;
+  color: color-mix(in srgb, var(--ag-text) 84%, var(--ag-bg));
+}
+.ag-popup-using {
+  color: var(--ag-text);
+}
+/* The agent's question, answered in place, under the facts. */
+.ag-popup-ask {
+  margin: 8px 8px 0;
+}
+/* A switch between the popover's views redraws it in place: no entrance again. */
+.ag-quick-send[data-switched] {
+  animation: none;
 }
 .ag-quick-send-terminal {
   position: relative;

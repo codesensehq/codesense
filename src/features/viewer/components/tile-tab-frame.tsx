@@ -281,6 +281,7 @@ function CellFrame({
         view.onSelect(cell, key);
       }}
       onClose={(key) => view.onClose(cell, key)}
+      groupCloses={!!header && !!view.onCloseGroup}
       onNewTab={onNewTab && (() => onNewTab(cell))}
       newTabMenu={view.newTabMenuOf?.(cell, () => setNewTabOpen(false))}
       newTabOpen={newTabOpen}

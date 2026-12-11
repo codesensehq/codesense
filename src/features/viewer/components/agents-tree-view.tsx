@@ -22,6 +22,13 @@ import { ContextRepoMark } from "@/features/shell/components/context-repo-mark";
 import { InboxChatPopover } from "@/features/viewer/components/agents-inbox-chat";
 import { rowInView } from "@/features/viewer/components/agents-popover";
 import { QuickSendPopover } from "@/features/viewer/components/agents-quick-send";
+import { PopupFacts } from "@/features/viewer/components/agents-popup-facts";
+import { ManagedQuestionPanel } from "@/shared/components/managed-question-panel";
+import {
+  agentPopoverView,
+  rememberAgentPopoverView,
+  type AgentPopoverView,
+} from "@/features/viewer/lib/agent-popover-view";
 import { useWorkspaceCardDrag } from "@/features/viewer/hooks/use-workspace-card-drag";
 import {
   CARD_MOVE_REFUSED,
@@ -1005,9 +1012,11 @@ export function AgentsTreeView({
   useLayoutEffect(() => {
     identityRef.current = identityNow;
   });
-  // One row popup at a time: the quick view (the agent's CLI) or the inbox chat.
+  // One row popover at a time, on the agent's chat or its CLI (its view, switched in place).
   const [quickSend, setQuickSend] = useState<{
-    kind: "cli" | "chat";
+    kind: AgentPopoverView;
+    /** Switched to this view in the open popover: it redraws in place, with no entrance. */
+    switched?: boolean;
     row: AgentSessionRow;
     /** The agent's own team: one handle can run in two. */
     teamKey: string;
@@ -1063,7 +1072,9 @@ export function AgentsTreeView({
       onShowInManagement: offers.showInManagement
         ? (row) => now().onShowInManagement?.(row)
         : undefined,
-      onQuickSend: (row, rowTeam, anchor, ask) => openPopup("cli", row, rowTeam, anchor, ask),
+      // The quick view opens on the view the person last left this agent on, else its chat.
+      onQuickSend: (row, rowTeam, anchor, ask) =>
+        openPopup(agentPopoverView(rowTeam, row.handle), row, rowTeam, anchor, ask),
       onChat: (row, rowTeam, anchor, ask) => openPopup("chat", row, rowTeam, anchor, ask),
     };
   }, [
@@ -1095,6 +1106,19 @@ export function AgentsTreeView({
   // The popup's header says the status as the row does (the same read), with the subagent mark.
   const quickStatus: AgentStatus = quickRow ? statusOf(quickRow) : "unknown";
   const quickSubagents = shownSubagents(quickStatus, useSubagentsOpen(quickRow?.sessionId));
+  // Under the popover's head, in its chat and its CLI alike: the facts line, then the agent's
+  // question with its answers when it waits on one.
+  const quickDetails = quickRow ? (
+    <>
+      <PopupFacts
+        row={quickRow}
+        workspace={quickNode?.workspace?.label ?? quickSend?.workspace ?? null}
+      />
+      {quickRow.sessionId && (
+        <ManagedQuestionPanel sessionId={quickRow.sessionId} className="ag-popup-ask" />
+      )}
+    </>
+  ) : null;
   // Only the agent leaving its team's tree (it ended, or moved team) closes it.
   useEffect(() => {
     if (
@@ -1125,6 +1149,13 @@ export function AgentsTreeView({
   useLayoutEffect(() => {
     quickSendRef.current = quickSend;
   });
+  // The popover's Chat | CLI switch: the same popover, the other view, remembered for this agent.
+  const switchQuickSendView = useCallback((view: AgentPopoverView) => {
+    const open = quickSendRef.current;
+    if (!open || open.kind === view) return;
+    rememberAgentPopoverView(open.teamKey, open.row.handle, view);
+    setQuickSend({ ...open, kind: view, switched: true });
+  }, []);
   const closeQuickSend = useCallback((restoreFocus: boolean) => {
     const open = quickSendRef.current;
     quickSendRef.current = null;
@@ -1384,6 +1415,9 @@ export function AgentsTreeView({
           offlineMachine={identityNow.offlineMachineOf(quickRow ?? quickSend.row)}
           anchor={quickSend.anchor}
           onClose={closeQuickSend}
+          view={{ shown: "chat", onChange: switchQuickSendView }}
+          details={quickDetails}
+          switched={quickSend.switched}
           onOpenInCli={
             (quickRow?.sessionId ?? quickSend.row.sessionId)
               ? () => {
@@ -1425,6 +1459,9 @@ export function AgentsTreeView({
           }
           anchor={quickSend.anchor}
           onClose={closeQuickSend}
+          view={{ shown: "cli", onChange: switchQuickSendView }}
+          details={quickDetails}
+          switched={quickSend.switched}
           onShowInCli={() => {
             // Close the popup first, so its terminal is given back before the CLI takes the tab.
             closeQuickSend(false);
@@ -2957,7 +2994,7 @@ const AgentListRow = memo(function AgentListRow({
   const usingApp = usePresenceStore((s) =>
     presenceControl.present && row.sessionId ? (s.bySession[row.sessionId]?.app ?? null) : null,
   );
-  const quickViewHint = `Quick view: ${label}'s terminal in a popup (Q)`;
+  const quickViewHint = `Quick view: ${label}'s chat or CLI in a popup (Q)`;
   const chatHint = `Messages with ${label}: its inbox, without leaving your tab (M)`;
   const rowEl = useRef<HTMLDivElement>(null);
   const ctxAnchor = (): HTMLElement | null =>

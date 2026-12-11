@@ -112,6 +112,7 @@ import {
   terminalSessionReference,
   type TerminalDisplayReference,
 } from "./terminal-display-reference";
+import { createOrderedWriter } from "@/shared/lib/ordered-writer";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { useMachinesStore } from "@/features/machines/stores/machines-store";
 export type {
@@ -468,6 +469,8 @@ interface Lender {
 
 interface SessionEntry {
   reference: TerminalDisplayReference;
+  /** The person's input to the session, one write at a time in the order typed. */
+  input?: (data: string) => void;
   readonly sessionId: string;
   life: number;
   created: number;
@@ -980,6 +983,24 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
     return shown(entry);
   }
 
+  // The page shown again (the main window stays hidden until boot is done, and a minimized or
+  // covered window hides it too) redraws every shown display once. WebKit can drop a canvas it
+  // never put on screen, and no slot changed size or visibility, so an idle display would stay
+  // black until its next output.
+  if (typeof document !== "undefined") {
+    const redrawShown = () => {
+      if (document.visibilityState !== "visible") return;
+      requestAnimationFrame(() => {
+        for (const entry of sessions.values()) {
+          const d = entry.display;
+          if (d && !d.disposed && holdsVisible(entry)) d.term.refresh(0, d.term.rows - 1);
+        }
+      });
+    };
+    document.addEventListener("visibilitychange", redrawShown);
+    window.addEventListener("pageshow", redrawShown);
+  }
+
   /** Write what a parked display held, in order, through the normal pipeline. */
   function writeParked(entry: SessionEntry, d: Display): void {
     const parked = d.parkedOutput.drain();
@@ -1117,7 +1138,10 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
     if (!currentTerminalDisplay(entry.reference)) return;
     notePersonInput(entry.sessionId, data);
     if (entry.route && typeof entry.reference === "string") entry.route(data);
-    else writePty(terminalSessionReference(entry.reference), data).catch(() => {});
+    else
+      (entry.input ??= createOrderedWriter((d) =>
+        writePty(terminalSessionReference(entry.reference), d),
+      ))(data);
   }
 
   /** The one place a display's xterm is constructed: at the snapshot's size

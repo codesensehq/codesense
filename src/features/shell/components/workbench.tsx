@@ -16,6 +16,7 @@ import {
   useSwitchCommitMark,
 } from "@/shared/lib/switch-profile";
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -36,6 +37,7 @@ import {
 
 import { useTeamRenderGate } from "@/app/hooks/use-team-render-gate";
 import { TeamWorkspaceEmptyState } from "@/features/dashboard/components/team-workspace-empty-state";
+import { followOlderNotesTile } from "@/features/notes/lib/notes-tile-migration";
 import {
   resolveMainTreeSurfaces,
   teamPaneVisible,
@@ -157,7 +159,8 @@ const FILE_AREA_SPLIT_VAR = "--cs-file-area-split";
  * edits) keep their view mounted, hidden while another team is active (RF-perf-10); the rest
  * unmount to reclaim renderer memory.
  */
-export function Workbench() {
+/** Takes no props, so App's own re-renders (a boot gate, a team switch) never redo it. */
+export const Workbench = memo(function Workbench() {
   // Debug builds only: time each team switch (store write, commit, effects, reveal) into
   // window.__csDebug.
   useEffect(() => startSwitchProfile(), []);
@@ -310,6 +313,10 @@ export function Workbench() {
       );
     });
   }, [edgeShown, activeOrgSlug]);
+  // The older Notes tile follows the note it showed: at every launch, and for each org shown.
+  useEffect(() => {
+    if (activeOrgSlug !== null) void followOlderNotesTile(activeOrgSlug);
+  }, [activeOrgSlug]);
   // With the tiles flag on, the right bar docks in the main row: the row's width decides its
   // fold, and every tile body is drawn in one layer here, so a body moving between a tile and the
   // bar keeps its parent.
@@ -854,7 +861,7 @@ export function Workbench() {
       </CliDragStaleContext>
     </DndContext>
   );
-}
+});
 
 /** Reports where a column lies (its left edge and width) to the title bar, which sets its cells
  *  over it, through `set`, while the returned ref's element (main's slot) is mounted. Measured again when it resizes (a nav or slot drag) and when the window does. */

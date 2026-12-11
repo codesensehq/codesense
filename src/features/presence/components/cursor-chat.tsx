@@ -81,7 +81,6 @@ export function CursorChat({
   tip,
   color,
   open,
-  quiet = false,
   opener = "cursor",
   avoid = null,
   at = null,
@@ -99,8 +98,6 @@ export function CursorChat({
   color: CSSProperties;
   /** Open: the whole chat, docked. Collapsed: the latest line and a reply box. */
   open: boolean;
-  /** At home, done: a quieter bubble (C10). */
-  quiet?: boolean;
   /** What opened it: from the edge face (its cursor elsewhere), its header offers Follow. */
   opener?: ChatOpener;
   /** The box the agent is working on, on screen: the chat keeps clear of it. */
@@ -209,7 +206,6 @@ export function CursorChat({
       tip={tip}
       color={color}
       open={open}
-      quiet={quiet}
       avoid={avoid}
       pinned={at}
       minimized={minimized}
@@ -243,7 +239,6 @@ export function CursorChatView({
   tip,
   color,
   open,
-  quiet = false,
   avoid = null,
   pinned = null,
   minimized = false,
@@ -273,7 +268,6 @@ export function CursorChatView({
   tip: Point;
   color: CSSProperties;
   open: boolean;
-  quiet?: boolean;
   avoid?: DOMRect | null;
   /** Where the person dragged it: it sits there, kept in the window. */
   pinned?: ChatAt | null;
@@ -308,38 +302,53 @@ export function CursorChatView({
   // In the window's layer, never a tile's: below and right of the tip, kept whole in the window.
   // Measured once drawn: near the bottom it flips above the cursor, near the right edge it slides
   // left; opening it (taller, wider) measures it again.
+  // Placed again only when where it goes changes, or when its own size does (a line arrives, the
+  // reply box grows): never on every render, which measured it at each presence update.
+  const avoidKey = avoid ? `${avoid.left},${avoid.top},${avoid.right},${avoid.bottom}` : "";
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
-    // Dragged: where the person put it, whole in the window.
-    if (pinned) {
-      placeInWindow(el, pinned.left, pinned.top);
-      return;
-    }
-    const w = el.offsetWidth;
-    const h = el.offsetHeight;
-    const right = window.innerWidth - GAP;
-    const bottom = window.innerHeight - GAP;
-    const below = tip.y + 36;
-    const top = below + h <= bottom ? below : tip.y - h - GAP;
-    const left = Math.max(GAP, Math.min(tip.x + 14, right - w));
-    let y = Math.max(GAP, Math.min(top, bottom - h));
-    // Clear of the box the agent works on (C8): below it when that fits, else above it.
-    if (
-      avoid &&
-      left < avoid.right &&
-      left + w > avoid.left &&
-      y < avoid.bottom &&
-      y + h > avoid.top
-    ) {
-      const under = avoid.bottom + GAP;
-      const over = avoid.top - h - GAP;
-      y = under + h <= bottom ? under : over >= GAP ? over : y;
-    }
-    el.style.left = `${left}px`;
-    el.style.top = `${y}px`;
-    el.dataset.flipped = top < below ? "true" : "false";
-  });
+    const place = () => {
+      // Dragged: where the person put it, whole in the window.
+      if (pinned) {
+        placeInWindow(el, pinned.left, pinned.top);
+        return;
+      }
+      const w = el.offsetWidth;
+      const h = el.offsetHeight;
+      const right = window.innerWidth - GAP;
+      const bottom = window.innerHeight - GAP;
+      const below = tip.y + 36;
+      const top = below + h <= bottom ? below : tip.y - h - GAP;
+      const left = Math.max(GAP, Math.min(tip.x + 14, right - w));
+      let y = Math.max(GAP, Math.min(top, bottom - h));
+      // Clear of the box the agent works on (C8): below it when that fits, else above it.
+      if (
+        avoid &&
+        left < avoid.right &&
+        left + w > avoid.left &&
+        y < avoid.bottom &&
+        y + h > avoid.top
+      ) {
+        const under = avoid.bottom + GAP;
+        const over = avoid.top - h - GAP;
+        y = under + h <= bottom ? under : over >= GAP ? over : y;
+      }
+      el.style.left = `${left}px`;
+      el.style.top = `${y}px`;
+      el.dataset.flipped = top < below ? "true" : "false";
+    };
+    place();
+    window.addEventListener("resize", place);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+    observer?.observe(el);
+    return () => {
+      window.removeEventListener("resize", place);
+      observer?.disconnect();
+    };
+    // `avoidKey` stands for `avoid`'s box; `pinned` for its two numbers.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tip.x, tip.y, avoidKey, pinned?.left, pinned?.top, open, minimized]);
   // Dragged by its header (or its strip): it follows the pointer, kept in the window, and stays
   // where it is let go. A press on a header button is that button's; a strip pressed without a
   // move restores the chat. A drag cut short by unmounting removes its listeners too.
@@ -387,7 +396,6 @@ export function CursorChatView({
       data-cursor-chat={session}
       data-open={open ? "" : undefined}
       data-minimized={minimized ? "" : undefined}
-      data-quiet={quiet ? "" : undefined}
       ref={box}
       style={{ ...color, left: tip.x + 14, top: tip.y + 36 }}
       // Collapsed, a click anywhere on it opens it; the box's own focus does too.

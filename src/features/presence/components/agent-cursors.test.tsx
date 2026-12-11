@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { act, fireEvent, render, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
@@ -11,7 +11,7 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
 import { usePresenceFollow } from "../lib/presence-follow";
 import { awaitArrival, resetArrivalsForTests } from "../lib/cursor-arrivals";
 import { CURSOR_CHAT_SWITCHES, resetCursorChatsForTests } from "../lib/cursor-chat-open";
-import { aimAt, AgentCursors, reachMs } from "./agent-cursors";
+import { aimAt, AgentCursors, reachMs, resetCursorSpotsForTests } from "./agent-cursors";
 
 /** The agents' chat threads, as their chat tabs read them (the bubble mirrors the latest). */
 const chats = vi.hoisted(() => ({
@@ -34,6 +34,8 @@ vi.mock("@/shared/hooks/use-avatar-packs", async (actual) => {
   };
   return { ...real, useTeamFaces: () => faces };
 });
+/** What the Browser tabs' overlays are told to draw: (tile, session, view or null). */
+const pointer = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => {}));
 const pauses = vi.hoisted(() => ({
   pause: vi.fn(async () => true),
   resume: vi.fn(async () => true),
@@ -42,6 +44,8 @@ vi.mock("@/tauri/commands", async (actual) => ({
   ...(await actual<typeof import("@/tauri/commands")>()),
   presencePause: pauses.pause,
   presenceResume: pauses.resume,
+  browserPointer: pointer,
+  browserCursorArrived: vi.fn(async () => {}),
   markInboxMessageRead: vi.fn(async () => {}),
 }));
 vi.mock("@/features/inbox/hooks/use-agent-chat", () => ({
@@ -140,16 +144,43 @@ function withHome() {
   return { x: 314, y: 22 };
 }
 
+/** A Browser tab beside them: its tab bar and address row, then its page (the stage) 80 px down. */
+function browserTile() {
+  document.body.insertAdjacentHTML(
+    "beforeend",
+    `<div data-tile-body="browser:t1" data-tile-shown="true">
+      <div data-tile-frame="cell-2" class="cs-tile-frame">
+        <div data-tile-bar><div data-tile-tab="browser:t1"><button role="tab" aria-selected="true">Videos</button></div></div>
+        <div>address row</div>
+        <div data-browser-stage=""></div>
+      </div>
+    </div>`,
+  );
+  const body = document.querySelector<HTMLElement>('[data-tile-body="browser:t1"]')!;
+  body.querySelector<HTMLElement>("[data-tile-frame]")!.getBoundingClientRect = () =>
+    new DOMRect(0, 0, 800, 600);
+  body.querySelector<HTMLElement>("[data-browser-stage]")!.getBoundingClientRect = () =>
+    new DOMRect(0, 80, 800, 520);
+}
+const lastPointer = () => pointer.mock.calls.at(-1);
+
 beforeEach(() => {
+  pointer.mockClear();
   chats.messages = [];
-  vi.useFakeTimers({ now: Date.parse("2026-12-10T09:05:07"), toFake: ["Date", "setInterval"] });
+  vi.useFakeTimers({
+    now: Date.parse("2026-12-10T09:05:07"),
+    toFake: ["Date", "setInterval", "clearInterval", "setTimeout", "clearTimeout"],
+  });
   usePresenceStore.setState({ bySession: {} });
   usePresenceFollow.setState({ session: null });
   resetPresenceControlsForTests();
   resetArrivalsForTests();
   resetCursorChatsForTests();
+  resetCursorSpotsForTests();
 });
 afterEach(() => {
+  // Unmount first: a cursor fading out is portalled into the body this clears.
+  cleanup();
   vi.useRealTimers();
   useAgentListProjectionStore.setState({ sessions: null });
   document.body.innerHTML = "";
@@ -282,18 +313,6 @@ describe("an agent's cursor", () => {
     expect(parked()).toBe(false);
   });
 
-  it("done, it glides home to the agent's own tab and rests there, still shown", () => {
-    const { send } = setup([WORKER]);
-    const home = withHome();
-    send(step({ by: { agent: "_worker/acme/default/mira", session: "tab-1" } }));
-    expect(cursor()!.style.transform).toBe(at(landing()));
-    act(() => vi.advanceTimersByTime(2_100));
-    expect(cursor()!.style.transform).toBe(at(home));
-    expect(cursor()!.hasAttribute("data-agent-home")).toBe(true);
-    expect(parked()).toBe(true);
-    expect(cursor()!.dataset.agentMoveMs).toBe(String(reachMs(landing(), home)));
-  });
-
   it("stays while the agent waits for the person or idles, however long", () => {
     const { send } = setup([
       { ...MIRA, effectiveStatus: "awaiting-answer" } as unknown as AgentSessionRow,
@@ -380,6 +399,23 @@ describe("an agent's cursor", () => {
     expect(document.querySelector('[data-agent-pill="tab-1"]')).toBeNull();
     send(step({ tile: "doc:elsewhere" }));
     expect(document.querySelector('[data-agent-dock="tab-1"]')).toBeNull();
+  });
+
+  it("at rest, costs nothing: no clock ticks and no layout is read until something changes", () => {
+    const { send } = setup();
+    send(step());
+    // It acts, then rests past the idle time; its own timer fades it.
+    act(() => vi.advanceTimersByTime(12_000));
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(cursor()).not.toBeNull();
+    const reads = vi.spyOn(Element.prototype, "getBoundingClientRect");
+    // Half a minute at rest, a second at a time as the window lives it: nothing is measured.
+    for (let i = 0; i < 30; i++) act(() => vi.advanceTimersByTime(1_000));
+    expect(reads).not.toHaveBeenCalled();
+    reads.mockRestore();
+    // Its next step wakes it again.
+    send(step());
+    expect(cursor()!.hasAttribute("data-agent-faded")).toBe(false);
   });
 
   it("draws one cursor per session: an ended session's presence never joins the agent's next", () => {
@@ -520,6 +556,89 @@ describe("an agent's cursor", () => {
   });
 });
 
+describe("one cursor per agent per tile, parked between steps", () => {
+  const PAGE_RECT = { x: 100, y: 20, w: 120, h: 24 };
+
+  it("over a Browser tab's page there is one cursor: the tab draws it, at the page's own point", async () => {
+    const { send } = setup();
+    browserTile();
+    send(step({ tile: "browser:t1", rect: PAGE_RECT }));
+    await act(async () => {});
+    const aim = aimAt(PAGE_RECT);
+    // The web cursor keeps its place on the page (below the tab bar and address row), never seen.
+    expect(cursor()!.style.transform).toBe(at({ x: aim.x, y: 80 + aim.y }));
+    expect(cursor()!.hasAttribute("data-agent-mirrored")).toBe(true);
+    // The tab's overlay draws it at the same point, relative to the page.
+    expect(lastPointer()![0]).toBe("browser:t1");
+    expect(lastPointer()![2]).toMatchObject({ x: Math.round(aim.x), y: Math.round(aim.y) });
+  });
+
+  it("parks where it stopped for as long as the agent is online: no timer, never travelling home", () => {
+    const { send } = setup([WORKER]);
+    withHome();
+    send(step({ by: { agent: "_worker/acme/default/mira", session: "tab-1" } }));
+    act(() => vi.advanceTimersByTime(60 * 60_000));
+    expect(cursor()!.style.transform).toBe(at(landing()));
+    expect(parked()).toBe(true);
+    expect(cursor()!.hasAttribute("data-agent-home")).toBe(false);
+  });
+
+  it("its presence there ending, it fades out in place; coming back it fades in there, then glides on", () => {
+    const { send } = setup();
+    send(step());
+    act(() => vi.advanceTimersByTime(600));
+    const body = document.querySelector<HTMLElement>('[data-tile-body="doc:a"]')!;
+    // The tile hides (another tab shown): the cursor fades out exactly where it was.
+    act(() => {
+      body.dataset.tileShown = "false";
+      vi.advanceTimersByTime(500);
+    });
+    expect(cursor()).toBeNull();
+    const leaving = document.querySelector<HTMLElement>('[data-agent-leaving="tab-1"]')!;
+    expect(leaving.style.transform).toBe(at(landing()));
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(document.querySelector('[data-agent-leaving="tab-1"]')).toBeNull();
+    // Shown again, and the agent acts elsewhere in it: it fades in at its old spot first ...
+    const next = { x: 300, y: 200, w: 80, h: 20 };
+    act(() => {
+      body.dataset.tileShown = "true";
+      vi.advanceTimersByTime(500);
+    });
+    send(step({ rect: next }));
+    expect(cursor()!.hasAttribute("data-agent-appearing")).toBe(true);
+    expect(cursor()!.style.transform).toBe(at(landing()));
+    // ... then glides to the new target from there.
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(cursor()!.hasAttribute("data-agent-appearing")).toBe(false);
+    expect(cursor()!.style.transform).toBe(at(landing(next)));
+    expect(cursor()!.dataset.agentMoveMs).toBe(String(reachMs(landing(), landing(next))));
+  });
+
+  it("its session ending, it fades out where it was", () => {
+    const { send } = setup();
+    send(step());
+    act(() => vi.advanceTimersByTime(600));
+    act(() => useAgentListProjectionStore.setState({ sessions: [] }));
+    expect(cursor()).toBeNull();
+    expect(
+      document.querySelector<HTMLElement>('[data-agent-leaving="tab-1"]')!.style.transform,
+    ).toBe(at(landing()));
+  });
+
+  it("stays drawn over the page after a click that navigates: parked, not faded, never taken off", async () => {
+    const { send } = setup();
+    browserTile();
+    send(step({ tile: "browser:t1", rect: PAGE_RECT }));
+    await act(async () => {});
+    // The click loaded another page; the agent hasn't acted since.
+    act(() => vi.advanceTimersByTime(20_000));
+    await act(async () => {});
+    expect(cursor()!.hasAttribute("data-agent-idle")).toBe(false);
+    expect(lastPointer()![2]).toMatchObject({ faded: false });
+    expect(pointer.mock.calls.some((c) => c[2] === null)).toBe(false);
+  });
+});
+
 describe("a cursor pinned to its tile", () => {
   it("never stays over another tile when its own is hidden behind an expanded group", () => {
     const { send } = setup();
@@ -539,17 +658,6 @@ describe("a cursor pinned to its tile", () => {
       vi.advanceTimersByTime(600);
     });
     expect(cursor()!.style.transform).toBe(at(landing()));
-  });
-
-  it("fades out resting with nothing done for a while, and its next step brings it back", () => {
-    const { send } = setup();
-    send(step());
-    act(() => vi.advanceTimersByTime(3_000));
-    expect(cursor()!.hasAttribute("data-agent-idle")).toBe(false);
-    act(() => vi.advanceTimersByTime(8_000));
-    expect(cursor()!.hasAttribute("data-agent-idle")).toBe(true);
-    send(step());
-    expect(cursor()!.hasAttribute("data-agent-idle")).toBe(false);
   });
 
   it("a click presses at the tip once there: a ring centred on the tip's pixel", () => {
@@ -709,34 +817,26 @@ describe("the chat docked at the cursor, opened from a face, and Pause", () => {
     expect([chat.style.left, chat.style.top]).toEqual(["200px", "30px"]);
   });
 
-  it("at home, done, keeps its last line in a quiet bubble that opens the chat", () => {
-    const { send } = setup([WORKER]);
-    const home = withHome();
+  it("opening from the reply box keeps the box, so nothing typed as it opens is lost", () => {
+    const { send } = setup();
     act(() => useViewerStore.getState().updateSettings({ agentCursor: "jump" }));
-    send(step({ by: { agent: "_worker/acme/default/mira", session: "tab-1" } }));
-    say("All done: the offsite doc is tidy.");
-    act(() => vi.advanceTimersByTime(12_000));
-    expect(cursor()!.style.transform).toBe(at(home));
-    const quiet = document.querySelector<HTMLElement>('[data-cursor-chat="tab-1"][data-quiet]')!;
-    expect(quiet.textContent).toContain("All done: the offsite doc is tidy.");
-    fireEvent.click(quiet);
-    expect(openChat()).not.toBeNull();
-    act(() => useViewerStore.getState().updateSettings({ agentCursor: "glide" }));
-  });
-
-  it("with the home line switched off, a done agent rests at home with no bubble", () => {
-    CURSOR_CHAT_SWITCHES.lastLineAtHome = false;
-    try {
-      const { send } = setup([WORKER]);
-      withHome();
-      send(step({ by: { agent: "_worker/acme/default/mira", session: "tab-1" } }));
-      say("All done.");
-      act(() => vi.advanceTimersByTime(12_000));
-      expect(cursor()!.hasAttribute("data-agent-home")).toBe(true);
-      expect(document.querySelector('[data-cursor-chat="tab-1"]')).toBeNull();
-    } finally {
-      CURSOR_CHAT_SWITCHES.lastLineAtHome = true;
+    send(step());
+    say("Working on the dates.");
+    act(() => vi.advanceTimersByTime(600));
+    const box = within(chatBox()!.closest<HTMLElement>("[data-cursor-chat]")!).getByRole(
+      "textbox",
+    ) as HTMLTextAreaElement;
+    // Focusing the collapsed reply box opens the chat; the person types straight on.
+    act(() => box.focus());
+    let typed = "";
+    for (const key of "fast reply") {
+      typed += key;
+      fireEvent.change(box, { target: { value: typed } });
     }
+    const reply = within(openChat()!).getByRole("textbox", { name: "Reply to Mira" });
+    expect(reply).toBe(box);
+    expect((reply as HTMLTextAreaElement).value).toBe("fast reply");
+    act(() => useViewerStore.getState().updateSettings({ agentCursor: "glide" }));
   });
 
   it("Pause freezes the cursor where it is, grey and tagged paused, until Resume", async () => {

@@ -21,6 +21,8 @@ vi.mock("@/tauri/commands", async (original) => ({
   writeDashboardProfile: vi.fn(async (_org, profile) => profile),
 }));
 const tiles = vi.hoisted(() => ({ open: vi.fn((_scope: string, _key: string) => true) }));
+const { openNoteTile } = vi.hoisted(() => ({ openNoteTile: vi.fn(async () => null) }));
+vi.mock("@/features/notes/lib/open-note", () => ({ openNoteTile }));
 vi.mock("@/features/viewer/lib/tile-key-actions", async (original) => ({
   ...(await original<typeof import("@/features/viewer/lib/tile-key-actions")>()),
   openKeyInTiles: tiles.open,
@@ -554,12 +556,13 @@ describe("with the right slot on, the right pane's surfaces open as tiles", () =
     expect(useViewerStore.getState().rightPaneOpen).toBe(false);
   });
 
-  it("Notes opens as its notes tile, with the intent passed on", () => {
-    revealSlot("right-pane", { surface: "notes", intent: { noteId: "n-1" } });
-    expect(tiles.open).toHaveBeenCalledWith("acme:dev", "notes:scratch");
-    expect(usePaneStore.getState().pendingIntents["tile:notes:scratch"]).toEqual({
-      noteId: "n-1",
-    });
+  it("Notes opens the note the intent names as its own tab, with its heading", () => {
+    revealSlot("right-pane", { surface: "notes", intent: { noteId: "n-1", heading: "plan" } });
+    expect(openNoteTile).toHaveBeenCalledWith("acme:dev", { id: "n-1", heading: "plan" });
+    revealSlot("right-pane", { surface: "notes" });
+    expect(openNoteTile).toHaveBeenLastCalledWith("acme:dev", {});
+    expect(tiles.open).not.toHaveBeenCalled();
+    expect(usePaneStore.getState().pendingIntents["tile:notes:scratch"]).toBeUndefined();
     expect(useViewerStore.getState().rightPaneOpen).toBe(false);
   });
 

@@ -117,6 +117,12 @@ const tabs = () =>
   within(screen.getByRole("tablist", { name: "Tabs in this tile" })).getAllByRole("tab");
 const activeTab = () => selectActiveTerminalTab(s(), TEAM, W);
 
+/** A tab's own ✕: the strip draws none of its own. */
+const ownClose = (name: string) =>
+  screen
+    .getByRole("tab", { name })
+    .parentElement!.querySelector<HTMLElement>("[data-tile-tab-close]")!;
+
 describe("WorkspaceTileTabBar", () => {
   it("draws one tab per terminal of the workspace, in strip order", () => {
     renderBar();
@@ -197,7 +203,7 @@ describe("WorkspaceTileTabBar", () => {
 
   it("closes a terminal with its ✕", async () => {
     renderBar();
-    fireEvent.click(screen.getByRole("button", { name: "Close Beta" }));
+    fireEvent.click(ownClose("Beta"));
     await waitFor(() => expect(tabs()).toHaveLength(2));
     expect(tabs().map((t) => t.getAttribute("aria-label"))).toEqual(["Alpha", "Gamma"]);
   });
@@ -207,7 +213,7 @@ describe("WorkspaceTileTabBar", () => {
       ids.map((id) => ({ foreground: id === "sid-b" ? "claude" : null, background: [] })),
     );
     renderBar();
-    fireEvent.click(screen.getByRole("button", { name: "Close Beta" }));
+    fireEvent.click(ownClose("Beta"));
     await waitFor(() => expect(tabs()).toHaveLength(2));
     expect(selectHiddenTerminalTabs(s(), TEAM, W).map((t) => t.id)).toEqual(["sid-b"]);
   });

@@ -20,6 +20,19 @@ import { restorePlatform, setPlatform } from "@/test/platform";
 import { REGISTERED_AGENT_CLIS } from "@/shared/lib/agent-runtimes";
 import { agentCliLabel } from "@/shared/lib/agent-clis";
 import { LiveAgents } from "@/features/agents-live/components/live-agents";
+import { resetAgentPopoverViews } from "@/features/viewer/lib/agent-popover-view";
+
+// Most of these tests are about the popover's CLI (the quick view's terminal): they start from a
+// person who last left every agent on CLI. The chat default has its own tests below.
+const popoverStart = vi.hoisted(() => ({ view: "cli" as "chat" | "cli" }));
+vi.mock("@/features/viewer/lib/agent-popover-view", async (actual) => {
+  const real = await actual<typeof import("@/features/viewer/lib/agent-popover-view")>();
+  return {
+    ...real,
+    agentPopoverView: (teamKey: string, handle: string) =>
+      popoverStart.view === "cli" ? "cli" : real.agentPopoverView(teamKey, handle),
+  };
+});
 import { NEW_WORKSPACE_TERMINAL_EVENT } from "../lib/new-workspace-terminal";
 import { resetPresenceControlsForTests } from "@/features/presence/lib/presence-control";
 import { usePresenceStore } from "@/features/presence/lib/presence-store";
@@ -488,6 +501,7 @@ const storeState = () => ({
   activeWorkspace: activeWorkspaceMock,
   workspacePanelCollapsed: dockCollapsed,
   setWorkspacePanelCollapsed,
+  navCollapsed: {},
   agentsPaneFolds: paneFolds,
   setAgentsPaneFold,
   openedTeams: openedTeamsMock,
@@ -1817,6 +1831,80 @@ describe("AgentsList", () => {
       fireEvent.click(asker);
       expect(activateTrayWorkspace).toHaveBeenCalledWith("team-1", "ws-a");
       expect(setActiveTerminalTab).toHaveBeenCalledWith("team-1", "tab-a", "ws-a");
+    });
+
+    it("Q opens the popover on chat by default; the switch or ⌘I flips to CLI, remembered per agent", async () => {
+      popoverStart.view = "chat";
+      resetAgentPopoverViews();
+      try {
+        listResult = [row({ handle: "pinger" }), row({ handle: "other" })];
+        renderList();
+        const pinger = await screen.findByRole("button", { name: /pinger/ });
+        pinger.focus();
+        fireEvent.keyDown(pinger, { key: "q" });
+        const chat = screen.getByRole("dialog", { name: "Messages with pinger" });
+        expect(within(chat).queryByRole("button", { name: "Close" })).toBeNull();
+        expect(within(chat).getByRole("button", { name: "Chat" })).toHaveAttribute(
+          "aria-pressed",
+          "true",
+        );
+        fireEvent.click(within(chat).getByRole("button", { name: "CLI" }));
+        const cli = screen.getByRole("dialog", { name: "Quick view of pinger" });
+        expect(cli).toHaveAttribute("data-switched");
+        expect(within(cli).getByRole("button", { name: "CLI" })).toHaveAttribute(
+          "aria-pressed",
+          "true",
+        );
+        fireEvent.keyDown(document, { key: "Escape" });
+        expect(screen.queryByRole("dialog", { name: "Quick view of pinger" })).toBeNull();
+        expect(pinger).toHaveFocus();
+        // Opened again, it is where it was left; another agent is still on chat.
+        fireEvent.keyDown(pinger, { key: "q" });
+        expect(screen.getByRole("dialog", { name: "Quick view of pinger" })).not.toHaveAttribute(
+          "data-switched",
+        );
+        fireEvent.keyDown(document, { key: "Escape" });
+        const other = screen.getByRole("button", { name: /other/ });
+        other.focus();
+        fireEvent.keyDown(other, { key: "q" });
+        expect(screen.getByRole("dialog", { name: "Messages with other" })).toBeInTheDocument();
+      } finally {
+        popoverStart.view = "cli";
+        resetAgentPopoverViews();
+      }
+    });
+
+    it("the popover shows the agent's facts and its question, answered in place", async () => {
+      listResult = [row({ handle: "asker", story: "FIN-12" })];
+      useManagedSessionStore.setState({
+        states: { "sid-asker": "awaiting-answer" },
+        pendingAsks: {
+          q1: {
+            correlationId: "q1",
+            sessionId: "sid-asker",
+            question: "Carry the region through Q4?",
+            options: ["Yes, through Q4", "Only Q2–Q3"],
+          },
+        },
+      } as never);
+      projectSessionStatus("sid-asker", "awaiting-answer");
+      try {
+        renderList();
+        const asker = await screen.findByRole("button", { name: agentRow(/asker/) });
+        asker.focus();
+        fireEvent.keyDown(asker, { key: "q" });
+        const dialog = screen.getByRole("dialog", { name: "Quick view of asker" });
+        expect(within(dialog).getByTestId("agent-popup-facts")).toHaveTextContent("Story FIN-12");
+        const question = within(dialog).getByTestId("managed-question-panel");
+        expect(question).toHaveTextContent("Carry the region through Q4?");
+        expect(
+          within(question)
+            .getAllByTestId("ask-option")
+            .map((b) => b.textContent),
+        ).toEqual(["Yes, through Q4", "Only Q2–Q3"]);
+      } finally {
+        useManagedSessionStore.setState({ states: {}, pendingAsks: {} } as never);
+      }
     });
 
     it("Q on a focused row opens the quick-send popup for that agent", async () => {
@@ -7484,7 +7572,9 @@ describe("the Agents pane, round four", () => {
     });
     await waitFor(() => expect(rowOf("other")).not.toBeNull());
     const dialog = screen.getByRole("dialog", { name: "Quick view of mover" });
-    fireEvent.click(within(dialog).getByRole("button", { name: /close/i }));
+    // No close button: Escape with focus in it closes it and gives focus back.
+    act(() => dialog.focus());
+    fireEvent.keyDown(dialog, { key: "Escape" });
     await act(async () => {});
     expect(document.activeElement?.closest(".ag-row")).not.toBeNull();
   });

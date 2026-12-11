@@ -8634,6 +8634,9 @@ async fn an_agents_read_of_a_provider_gif_writes_nothing() {
         inbox::inbox_insert(&store, HUMAN, "H1", "look", None, None, None, None, None).unwrap();
     inbox::inbox_set_attachments(&store, id, std::slice::from_ref(&a)).unwrap();
     fake.note_media(&launch_team("default"), id, &[a]).await;
+    // The team indexed, as the app has it by a read: the first index of a team notes each
+    // message at its stored time, which is not a write of the read's own.
+    crate::media::index_new_teams(&media, &*fake, &[launch_team("default")]).await;
     let cache = fake.dir().join("media-cache");
     let marker = fake.dir().join(crate::media::purge::MARKER);
     let before = (

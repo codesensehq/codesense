@@ -100,6 +100,17 @@ export function reuseMessages<T extends { messages: ConversationMessage[] }>(
     }
     return m;
   });
+  // Every message as it was, and the rest of the read as well: the read before, whole. (A
+  // loader that hands back the very list it had is read as changed: it may have grown in place.)
+  const { messages: _prevMessages, ...prevRest } = prev;
+  const { messages: _nextMessages, ...nextRest } = next;
+  if (
+    next.messages !== prev.messages &&
+    messages.length === prev.messages.length &&
+    messages.every((m, i) => m === prev.messages[i]) &&
+    JSON.stringify(prevRest) === JSON.stringify(nextRest)
+  )
+    return prev;
   return changed ? { ...next, messages } : next;
 }
 

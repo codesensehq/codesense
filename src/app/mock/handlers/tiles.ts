@@ -133,6 +133,7 @@ export function tilesHandlers(search: string, events: MockEventBus) {
       setHead(key, { rev: head.rev + 1, tree: serializeMosaicNode(tree), closed });
       return { rev: head.rev + 1 };
     },
+    notes_tile_follow: () => 0,
     window_pins_read: () => pins,
     window_pins_write: (args) => {
       if (!on) return { refused: "flag-off" };

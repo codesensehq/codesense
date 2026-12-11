@@ -92,6 +92,7 @@ import { scrollToHeadingBySlug } from "../lib/note-headings";
 import { formatKeystrokeDisplay, hasMod } from "@/shared/lib/shortcuts/keystroke";
 import { join } from "@/shared/lib/path";
 import { ActionKbd } from "@/features/notes/components/action-kbd";
+import { takeNoteHandoff } from "@/features/notes/lib/note-tile-handoff";
 import { localMachinePhrase } from "@/shared/lib/local-machine";
 
 const lowlight = createLowlight(all);
@@ -374,6 +375,17 @@ function NotesPane() {
     editor.setEditable(false);
     const t = setTimeout(() => editor.setEditable(true), 3000);
     return () => clearTimeout(t);
+  }, [editor, scratchNoteLoadStatus, activeNoteId]);
+
+  // A click or keystroke on this note's tile while it showed read-only: the editor takes focus,
+  // and the keys typed while it opened land at the end of the note, after its body loaded above.
+  useEffect(() => {
+    if (!editor || activeNoteId == null || scratchNoteLoadStatus === "pending") return;
+    const typed = takeNoteHandoff(activeNoteId);
+    if (typed === null) return;
+    editor.setEditable(true);
+    const chain = editor.chain().focus("end");
+    (typed ? chain.insertContent({ type: "text", text: typed }) : chain).run();
   }, [editor, scratchNoteLoadStatus, activeNoteId]);
 
   // SW-SN-12 AC-4: commit the editor's latest content the instant focus leaves.

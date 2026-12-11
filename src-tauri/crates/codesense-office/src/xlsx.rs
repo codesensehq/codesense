@@ -499,6 +499,17 @@ fn write_new_cells(w: &mut Writer<Vec<u8>>, cells: &BTreeMap<u32, &CellEdit>) ->
     Ok(())
 }
 
+/// `text` without the characters XML 1.0 cannot hold (control characters other than tab, line
+/// feed and carriage return, and U+FFFE/U+FFFF): Excel refuses a file that has one.
+fn xml_text(text: &str) -> std::borrow::Cow<'_, str> {
+    let illegal = |c: char| matches!(c, '\u{0}'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}');
+    if text.contains(illegal) {
+        text.replace(illegal, "").into()
+    } else {
+        text.into()
+    }
+}
+
 /// One cell's element for `edit`, keeping style `s`.
 fn write_cell(w: &mut Writer<Vec<u8>>, edit: &CellEdit, s: Option<String>) -> XmlResult<()> {
     let name = edit.at.name();
@@ -514,7 +525,7 @@ fn write_cell(w: &mut Writer<Vec<u8>>, edit: &CellEdit, s: Option<String>) -> Xm
             start.push_attribute(("xml:space", "preserve"));
         }
         put(w, Event::Start(start))?;
-        put(w, Event::Text(BytesText::new(text)))?;
+        put(w, Event::Text(BytesText::new(&xml_text(text))))?;
         put(w, Event::End(BytesEnd::new(tag)))
     };
     // A formula is written alone: the workbook computes its value.
@@ -605,7 +616,7 @@ pub fn refresh_cached(sheet: &[u8], values: &BTreeMap<CellRef, Value>) -> XmlRes
             Event::End(ref e) if pending.is_some() && e.local_name().as_ref() == "c" => {
                 if let Some(text) = pending.take().and_then(cached_text) {
                     put(&mut w, Event::Start(BytesStart::new("v")))?;
-                    put(&mut w, Event::Text(BytesText::new(&text)))?;
+                    put(&mut w, Event::Text(BytesText::new(&xml_text(&text))))?;
                     put(&mut w, Event::End(BytesEnd::new("v")))?;
                 }
                 put(&mut w, event.borrow())?;
@@ -820,6 +831,62 @@ pub struct Written {
     pub computed: bool,
 }
 
+/// `edits`, plus each member of a shared formula group whose master an edit replaces, written
+/// with its own formula: a member holds no formula of its own (`<f t="shared" si="0"/>`), so
+/// without its master it would name nothing and Excel would refuse the file. The members' formulas
+/// come from the engine, so a workbook too large to compute cannot have a master replaced.
+fn with_shared_members(
+    part: &str,
+    source: &[u8],
+    sheet: &str,
+    book: Option<&crate::calc::Book>,
+    edits: &[CellEdit],
+) -> Result<Vec<CellEdit>, XlsxError> {
+    let cells = xml(
+        part,
+        cells_in_xml(source, &[], &Range::parse("A1:XFD1048576").expect("range")),
+    )?;
+    let edited = |at: CellRef| edits.iter().any(|e| e.at == at);
+    let orphaned: Vec<u32> = cells
+        .iter()
+        .filter(|c| c.formula.is_some() && edited(c.at))
+        .filter_map(|c| c.shared)
+        .collect();
+    let members: Vec<CellRef> = cells
+        .iter()
+        .filter(|c| c.formula.is_none() && c.shared.is_some_and(|g| orphaned.contains(&g)))
+        .map(|c| c.at)
+        .filter(|at| !edited(*at))
+        .collect();
+    let mut out = Vec::with_capacity(edits.len() + members.len());
+    if !members.is_empty() {
+        let book = book.ok_or_else(|| {
+            XlsxError::TooLarge(
+                "this cell starts a shared formula, and the workbook is too large to rewrite the \
+                 cells that share it"
+                    .into(),
+            )
+        })?;
+        let index = book.sheet_index(Some(sheet)).unwrap_or(0);
+        for at in members {
+            let formula = book.formula(index, at).ok_or_else(|| {
+                XlsxError::Calc(format!(
+                    "{}: no formula for a shared formula's cell",
+                    at.name()
+                ))
+            })?;
+            out.push(CellEdit {
+                at,
+                value: Value::Empty,
+                formula: Some(formula),
+            });
+        }
+    }
+    // The edits last, so a later edit to the same cell still wins.
+    out.extend(edits.iter().cloned());
+    Ok(out)
+}
+
 /// Writes `edits` to the sheet `sheet` names (or the first sheet), and computes the workbook: every
 /// formula whose value the edits changed, on any sheet, gets its new value cached, so a read after
 /// the write is never stale. The workbook is also marked to recalculate on open. Only the
@@ -831,14 +898,18 @@ pub fn write_cells(
     edits: &[CellEdit],
 ) -> Result<Written, XlsxError> {
     let (name, part) = sheet_part(pkg, sheet)?;
+    let source = need(pkg, &part)?;
+    let book = match crate::calc::Book::load(pkg) {
+        Ok(book) => Some(book),
+        Err(XlsxError::TooLarge(_)) => None,
+        Err(e) => return Err(e),
+    };
+    let edits = &with_shared_members(&part, &source, &name, book.as_ref(), edits)?;
     let mut changes = BTreeMap::new();
-    changes.insert(
-        part.clone(),
-        xml(&part, edit_sheet_xml(&need(pkg, &part)?, edits))?,
-    );
+    changes.insert(part.clone(), xml(&part, edit_sheet_xml(&source, edits))?);
     let mut recomputed = 0;
-    let computed = match crate::calc::Book::load(pkg) {
-        Ok(mut book) => {
+    let computed = match book {
+        Some(mut book) => {
             let written = book.sheet_index(Some(&name)).unwrap_or(0) as usize;
             let before = book.formula_values();
             book.apply(written as u32, edits)?;
@@ -876,8 +947,7 @@ pub fn write_cells(
             }
             true
         }
-        Err(XlsxError::TooLarge(_)) => false,
-        Err(e) => return Err(e),
+        None => false,
     };
     changes.insert(
         WORKBOOK.to_string(),
@@ -914,6 +984,34 @@ mod tests {
     }
     fn read(xml: &[u8]) -> Vec<Cell> {
         cells_in_xml(xml, &["Name".to_string()], &all()).unwrap()
+    }
+
+    #[test]
+    fn characters_xml_cannot_hold_are_left_out_of_a_written_cell() {
+        let out = edit_sheet_xml(
+            SHEET.as_bytes(),
+            &[
+                edit(
+                    "A5",
+                    Value::Text("tab\there\u{1}\u{1f}bell\u{7}\nok\u{fffe}".into()),
+                ),
+                CellEdit {
+                    at: at("B5"),
+                    value: Value::Empty,
+                    formula: Some("=\"a\u{0}\"&A1".into()),
+                },
+            ],
+        )
+        .unwrap();
+        let text = String::from_utf8(out.clone()).unwrap();
+        assert!(!text.contains(|c: char| ('\u{0}'..='\u{8}').contains(&c)
+            || c == '\u{1f}'
+            || c == '\u{fffe}'));
+        let cells = read(&out);
+        let a5 = cells.iter().find(|c| c.at == at("A5")).unwrap();
+        assert_eq!(a5.value, Value::Text("tab\therebell\nok".into()));
+        let b5 = cells.iter().find(|c| c.at == at("B5")).unwrap();
+        assert_eq!(b5.formula.as_deref(), Some("\"a\"&A1"));
     }
 
     #[test]
