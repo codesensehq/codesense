@@ -95,6 +95,24 @@ describe("snapshot", () => {
     expect(names).toEqual(["Shown"]);
   });
 
+  it("returns the tree so far, truncated, when the walk runs past its time budget", () => {
+    const root = document.createElement("div");
+    for (let i = 0; i < 300; i++) {
+      const b = document.createElement("button");
+      b.textContent = `b${i}`;
+      root.append(b);
+    }
+    document.body.append(root);
+    // A clock that jumps a second each time it is read: the budget runs out at the first check.
+    let t = 0;
+    const out = snapshot(root, new RefRegistry(), { budgetMs: 1_500, now: () => (t += 1_000) });
+    expect(out.truncated).toBe(true);
+    expect(out.elements.length).toBeGreaterThan(0);
+    expect(out.elements.length).toBeLessThan(300);
+    // With time to spare, the same page is read whole.
+    expect(snapshot(root, new RefRegistry()).truncated).toBeUndefined();
+  });
+
   it("caps text and the node count", () => {
     const long = "x".repeat(500);
     const root = mount(
