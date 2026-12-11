@@ -50,6 +50,7 @@ import {
   nextLayoutUndo,
   recordLayoutChange,
   redoLayoutChange,
+  sameAreas,
   sameView,
   undoLayoutChange,
   type LayoutActor,
@@ -317,7 +318,34 @@ function snapshot(scope: KeyScope, layout: TileLayout): LayoutSnapshot {
   const shown = view && tileViewZoomOf(layout.tree, view.cell, view.mode) ? { view } : {};
   const renamed = renamesOf(scope.id, Object.keys(tabs));
   const names = Object.keys(renamed).length > 0 ? { names: renamed } : {};
-  return { key: scope.layoutKey, tree: layout.tree, tabs, ...names, ...shown };
+  // A team's foreground holds which workspace each pane shows, so a pane change is a step too.
+  const panes = scope.id === scope.teamKey ? paneBindings?.read(scope.teamKey) : undefined;
+  const areas = panes && Object.keys(panes).length > 0 ? { areas: panes } : {};
+  return { key: scope.layoutKey, tree: layout.tree, tabs, ...names, ...shown, ...areas };
+}
+
+/** What each pane shows, read and put back by the panes (`pane-workspaces`), which register it:
+ *  this module imports none of them. */
+interface PaneBindings {
+  read(teamKey: string): Record<string, string>;
+  apply(teamKey: string, areas: Readonly<Record<string, string>>): void;
+}
+let paneBindings: PaneBindings | null = null;
+
+/** Registers what reads and puts back each pane's workspace for the layout undo. */
+export function setPaneBindings(bindings: PaneBindings | null): void {
+  paneBindings = bindings;
+}
+
+/** Runs `change` (a pane opened or closed) as one layout undo step of `teamKey`'s foreground,
+ *  by `by`. Returns what `change` returned. */
+export function recordPaneChange<T>(teamKey: string, change: () => T, by: LayoutActor = PERSON): T {
+  const scope = scopeOf(teamKey, { anyTree: true, empty: true });
+  const before = scope ? snapshot(scope, scope.layout) : null;
+  const result = change();
+  const after = scopeOf(teamKey, { anyTree: true, empty: true });
+  if (before && after) recordLayoutChange(before, snapshot(after, after.layout), by);
+  return result;
 }
 
 const PERSON: LayoutActor = { kind: "person" };
@@ -461,6 +489,8 @@ export function undoTileLayout(
   }
   // Expand, full width and full height are steps too: their view comes back with the tree.
   if (!sameView(now.view, to.view)) useTileExpand.getState().show(scope.id, to.view ?? null);
+  // A pane opened or closed is a step too: each pane's workspace comes back.
+  if (!sameAreas(now.areas, to.areas)) paneBindings?.apply(scope.teamKey, to.areas ?? {});
   return true;
 }
 
