@@ -110,7 +110,7 @@ export function useOpenItemOf(sessionId: string): {
 }
 
 /** Every session's need, for a reader that joins many sessions (the roster). */
-export function useNeedsBySession(): ReadonlyMap<string, SessionNeed> {
+export function useWaitingBySession(): ReadonlyMap<string, SessionNeed> {
   useEffect(retainNeedsYouSet, []);
   const items = openItemsStore((s) => s.items);
   return useMemo(() => needsBySession(items), [items]);
