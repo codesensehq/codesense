@@ -167,6 +167,15 @@
   font-weight: 400;
   color: var(--ag-muted);
 }
+/* By work's line two: one quiet line, what the agent is doing or the app it is using. */
+.ag-doing {
+  font-size: 11px;
+  line-height: var(--ag-line2-lh, 15px);
+  color: var(--ag-muted);
+}
+.ag-doing .ag-folded-count {
+  margin-left: 0;
+}
 /* By work: a lead's work, muted after its name ("Atlas · Q4 invoices"). */
 .ag-work {
   font-weight: 400;

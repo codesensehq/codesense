@@ -13,6 +13,8 @@ import { useCallback, useEffect } from "react";
 import { openAgentsTab } from "@/features/agents/agents-virtual-tab";
 import { showAgent as showDefinition } from "@/features/agents/components/agents-tab-nav";
 import { openLaunchSheet } from "@/features/agents/lib/launch-sheet";
+import { openNewAgent } from "@/features/agents/lib/new-agent-request";
+import { AppButton } from "@/shared/components/app-button";
 import { AgentsTreeView, Identity } from "@/features/viewer/components/agents-tree-view";
 import { RunsView, useRunHistory } from "@/features/viewer/components/runs-view";
 import { useAgentsPane } from "@/features/viewer/hooks/use-agents-pane";
@@ -112,15 +114,30 @@ function LiveAgentsTree({
             </span>
           )}
           <span className="flex-1" />
-          <button
-            type="button"
-            aria-label="Launch agent"
-            title="Launch agent"
-            className="ag-icon-btn"
-            onClick={() => openLaunchSheet({ teamKey })}
-          >
-            <Plus className="size-3.5" />
-          </button>
+          {density === "nav" ? (
+            // The view's one entry for agents: the Agents app, beside the current work, with
+            // New agent ready (it also manages agents).
+            <AppButton
+              size="xs"
+              variant="outline"
+              data-testid="nav-new-agent"
+              title="Opens the Agents app beside your current work"
+              onClick={() => openNewAgent()}
+            >
+              <Plus />
+              New agent
+            </AppButton>
+          ) : (
+            <button
+              type="button"
+              aria-label="Launch agent"
+              title="Launch agent"
+              className="ag-icon-btn"
+              onClick={() => openLaunchSheet({ teamKey })}
+            >
+              <Plus className="size-3.5" />
+            </button>
+          )}
         </div>
         {showRuns ? (
           <RunsView teamKey={teamKey} runs={runs} byDay />

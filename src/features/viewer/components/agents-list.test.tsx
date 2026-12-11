@@ -9452,6 +9452,13 @@ describe("with tiles on, the list names no team", () => {
     expect(document.querySelector(".ag-pane-title")).toBeNull();
     // The React tree, not the agent-list pane's frame.
     expect(document.querySelector("iframe")).toBeNull();
+    // By work's quiet rows: the ring says the state, line two what it is doing; no cost, no
+    // status word, and the header's one entry is New agent.
+    expect(document.querySelectorAll("[data-testid='agent-cost']")).toHaveLength(0);
+    expect(document.querySelectorAll("[data-testid='agent-doing']")).toHaveLength(3);
+    expect(document.querySelector(".ag-title-word, .ag-sub")).toBeNull();
+    expect(screen.getByTestId("nav-new-agent")).toHaveTextContent("New agent");
+    expect(screen.queryByRole("button", { name: "Launch agent" })).toBeNull();
   });
 
   it("a saved By team arrange shows as By status and stays saved; tiles off brings By team back", async () => {
