@@ -13,10 +13,8 @@ import {
   liveHubReleaseOwner,
   liveHubViewKey,
   type FrameRecord,
-  agentReadSessions,
   sessionTextUnwatch,
   sessionTextWatch,
-  type SessionListRow,
 } from "@/tauri/commands";
 import { ORG_REGISTRY_CHANGED_EVENT, SOURCE_REPO_ATTACHMENTS_CHANGED_EVENT } from "@/tauri/events";
 import { logger } from "@/shared/lib/logger";
@@ -104,7 +102,6 @@ export type HubDelta = {
 };
 type Post = (message: Record<string, unknown>) => void;
 type Dependencies = {
-  readSessions?: () => Promise<SessionListRow[]>;
   read: (
     topic: string,
     viewKey: string,
@@ -423,7 +420,6 @@ export class LiveHub {
   private reads = new Map<string, Promise<HubSnapshot>>();
   private unlisteners: Promise<UnlistenFn>[] = [];
   private ready: Promise<void> | null = null;
-  private joinedSessionsRead?: Promise<SessionListRow[]>;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private setupTimer: ReturnType<typeof setTimeout> | null = null;
   private setupFirstAt: number | null = null;
@@ -487,8 +483,6 @@ export class LiveHub {
     if (generation === undefined) return;
     this.hostHolds.delete(key);
     const [topic, viewKey] = JSON.parse(key) as [string, string];
-    // Unheld, the host stops sending sessions deltas, which are what drop the joined read.
-    if (topic === "sessions") this.joinedSessionsRead = undefined;
     void this.deps.release?.(topic, viewKey, generation).catch((error) => {
       logger.info("live-hub", `Cannot release ${topic}: ${String(error)}`);
     });
@@ -707,7 +701,6 @@ export class LiveHub {
   /** Posts a payloadless (or context/inbox) change nudge to every frame; a hidden frame
    *  holds it until shown, since consumers must reread. */
   private invalidate(type: string, payload?: unknown) {
-    if (type === "inbox-changed") this.joinedSessionsRead = undefined;
     const message = {
       type: `codesense:${type}`,
       ...(type === "context-changed"
@@ -768,17 +761,6 @@ export class LiveHub {
       frame.seeded.add(key);
       this.syncHolds(frame);
     } else this.keepUnheld(key);
-  }
-  async joinSessions(rows: HubRow[]): Promise<Array<HubRow | SessionListRow>> {
-    if (!this.joinedSessionsRead) {
-      const read = this.deps.readSessions!().catch((error) => {
-        if (this.joinedSessionsRead === read) this.joinedSessionsRead = undefined;
-        throw error;
-      });
-      this.joinedSessionsRead = read;
-    }
-    const joined = new Map((await this.joinedSessionsRead).map((row) => [row.handle, row]));
-    return rows.map((row) => joined.get(String(row.handle ?? row.id)) ?? row);
   }
   /** Recover one cached view through the same read/delta ordering as a subscription. */
   resync(topic: string, viewKey: string): Promise<HubSnapshot> {
@@ -1297,7 +1279,6 @@ export class LiveHub {
     if (frame.visible && frame.behind.size === 0) this.setStaleSince(frame, undefined);
   }
   receive(delta: HubDelta) {
-    if (delta.topic === "sessions") this.joinedSessionsRead = undefined;
     const key = keyOf(delta.topic, delta.viewKey);
     const current = this.views.get(key);
     if (!current && this.reads.has(key)) {
@@ -1602,7 +1583,6 @@ export class LiveHub {
     this.scoped.clear();
     this.unlisteners = [];
     this.ready = null;
-    this.joinedSessionsRead = undefined;
     this.views.clear();
     this.reads.clear();
     this.pendingReads.clear();
@@ -1617,7 +1597,6 @@ export class LiveHub {
   }
 }
 export const liveHub = new LiveHub({
-  readSessions: async () => agentReadSessions(),
   read: async (...args) => liveHubSubscribe(...args),
   page: async (...args) => liveHubPage(...args),
   window: async (...args) => liveHubWindow(...args),
