@@ -73,6 +73,8 @@ import {
   placeOpenedTerminalInTile,
   splitFocusedTileWithShell,
 } from "./tile-new-shell";
+import { openSessionHere } from "./open-session-here";
+import { handleTileGroupRequest } from "./tile-group-requests";
 import { moveStripSession } from "./tile-strip-session";
 
 installTerminalLayoutHarness();
@@ -508,6 +510,68 @@ describe("tile_move's sessionId: a strip session into the tiles", () => {
     moveStripSession("t2", { group: null, side: null }, AGENT);
     expect(() => moveStripSession("t2", { group: null, side: null }, AGENT)).toThrow(
       /tile tab already/,
+    );
+  });
+});
+
+describe("Open chat here: a running session as a tab of the tile the person works in", () => {
+  const row = (fields: Partial<SessionListRow>): SessionListRow =>
+    ({
+      handle: "term-tab-2",
+      displayName: "dev",
+      state: "idle",
+      sessionId: "t2",
+      launchedBy: null,
+      unread: 0,
+      oldestUnreadAt: null,
+      ...fields,
+    }) as SessionListRow;
+  function seedLive(focus: string = BOARD) {
+    seed(focus);
+    seedTerminalTabs(TEAM, "w1", ["t2"], { active: "t2" });
+    useInboxSessionsStore.setState({ sessions: [row({})] });
+  }
+
+  it("moves the same session from its strip into the focused tile, by its handle", () => {
+    seedLive();
+    expect(openSessionHere("term-tab-2")).toEqual({
+      status: "opened",
+      tab: "t2",
+      tileId: BOARD,
+      group: expect.any(String),
+    });
+    expect([...tabsOf(cells(), BOARD).keys].sort()).toEqual([BOARD, NOTES, "t2"].sort());
+    expect(selectWorkspaceTabs(s(), TEAM, "w1").map((t) => t.id)).toEqual(["t1"]);
+    expect(opened()).not.toContain("t2");
+    expect(undo.record).toHaveBeenCalledTimes(1);
+  });
+
+  it("moves it from the tile that shows it, so it is never in two", () => {
+    seedLive();
+    useTileCellTabs
+      .getState()
+      .update(TEAM, (c) => new Map([...c, ["w1", { keys: ["w1", "t2"], active: "t2" }]]));
+    expect(openSessionHere("t2")).toMatchObject({ status: "opened", tileId: BOARD });
+    expect(tabsOf(cells(), BOARD).keys).toContain("t2");
+    expect(tabsOf(cells(), "w1").keys).not.toContain("t2");
+  });
+
+  it("refuses a session that is not running, and changes nothing", () => {
+    seedLive();
+    useInboxSessionsStore.setState({ sessions: [row({ state: "exited" })] });
+    expect(openSessionHere("term-tab-2")).toMatchObject({ status: "refused" });
+    expect(openSessionHere("nobody")).toMatchObject({ status: "refused" });
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
+    expect(undo.record).not.toHaveBeenCalled();
+  });
+
+  it("is what tile_open's session: ref runs, by the agent that asked", () => {
+    seedLive();
+    expect(
+      handleTileGroupRequest("tile.openSession", { handle: "term-tab-2", session: "dev" }),
+    ).toMatchObject({ tileKey: "t2", tileId: BOARD });
+    expect(() => handleTileGroupRequest("tile.openSession", { handle: "nobody" })).toThrow(
+      /isn't running/,
     );
   });
 });

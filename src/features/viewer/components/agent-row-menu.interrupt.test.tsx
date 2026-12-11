@@ -103,6 +103,7 @@ describe("RowMenu Interrupt", () => {
     const today = (reveal: string, tab: boolean) => [
       "Quick view",
       reveal,
+      "Open chat here",
       "Go to Lead",
       ...(tab ? ["Hide tab"] : []),
       "Pin",

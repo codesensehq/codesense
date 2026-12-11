@@ -10,6 +10,7 @@ import {
   Check,
   List,
   MessageSquare,
+  PanelRightOpen,
   Reply,
   RotateCw,
   Terminal,
@@ -20,6 +21,7 @@ import { isLiveInboxMessage } from "@/features/weft/lib/live-inbox-message";
 import { InboxMessageContent } from "@/features/weft/components/inbox-message-content";
 import type { InboxLens } from "@/features/viewer/stores/agent-inbox-rail-store";
 import { openTargetInTiles } from "@/features/viewer/lib/open-target-in-tiles";
+import { openChatHere } from "@/features/viewer/lib/open-session-here";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
 import { isNotFound, openFromRemote } from "@/features/viewer/lib/remote-file-view";
 import { join } from "@/shared/lib/path";
@@ -224,8 +226,9 @@ export function goBlockedReason(k: string, dir: Directory): string | null {
 }
 
 /**
- * The row hover cluster: Reply and Go to session (disabled with its reason when it cannot),
- * plus Archive where the human reads their own mail.
+ * The row hover cluster: Reply, Go to session and Open chat here (both disabled with their reason
+ * when the session cannot be opened), plus Archive where the human reads their own mail. Open
+ * chat here shows the sender's session as a tab of the tile the person works in.
  */
 export function HoverActions({
   k,
@@ -278,6 +281,18 @@ export function HoverActions({
         })}
       >
         <Ico icon={ArrowUpRight} sm />
+      </button>
+      <button
+        type="button"
+        title={blocked ?? "Open chat here"}
+        aria-label={blocked ? `Open ${name}'s chat here: ${blocked}` : `Open ${name}'s chat here`}
+        aria-disabled={blocked ? true : undefined}
+        data-testid="inbox-open-chat-here"
+        onClick={stop(() => {
+          if (!blocked) openChatHere(k);
+        })}
+      >
+        <Ico icon={PanelRightOpen} sm />
       </button>
       {onArchive && (
         <button
