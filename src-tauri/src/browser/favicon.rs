@@ -92,7 +92,7 @@ fn evict(root: &Path) {
             Some((Result::ok(meta.modified())?, meta.len(), e.path()))
         }));
     // An icon too old to show is never read again: it goes, so nothing stale stays on disk.
-    files.retain(|(at, _, path)| {
+    Vec::retain(&mut files, |(at, _, path)| {
         let expired = now.duration_since(*at).is_ok_and(|age| age > MAX_AGE);
         !(expired && std::fs::remove_file(path).is_ok())
     });
@@ -251,7 +251,12 @@ mod tests {
         store(dir.path(), "old.example", "image/png", b"\x89PNG").unwrap();
         let old = file(dir.path(), "old.example");
         let long_ago = SystemTime::now() - MAX_AGE - Duration::from_secs(60);
-        std::fs::File::options().write(true).open(&old).unwrap().set_modified(long_ago).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
         store(dir.path(), "new.example", "image/png", b"\x89PNG").unwrap();
         assert!(!old.exists());
         assert!(file(dir.path(), "new.example").exists());
