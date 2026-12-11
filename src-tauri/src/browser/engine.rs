@@ -47,7 +47,8 @@ const FRAMEWORK: &str = "Chromium Embedded Framework.framework";
 /// A new page's size until its tab places it: a laptop window's page, so a page an agent drives
 /// before its tab shows lays out as a person would see it.
 const INITIAL_SIZE: (i32, i32) = (1280, 800);
-/// How often the engine's work runs on the main thread.
+/// How often the engine's work runs while the closing pages finish, at quit (the running pump's
+/// interval is `pump_interval`).
 const PUMP_EVERY: Duration = Duration::from_millis(10);
 
 /// The shared `NSApplication` is ours: set once, before the event loop.
@@ -334,7 +335,7 @@ fn start_pump(app: AppHandle) {
                     do_message_loop_work();
                 }
             });
-            std::thread::sleep(PUMP_EVERY);
+            std::thread::sleep(super::pump_interval());
         }
     });
 }

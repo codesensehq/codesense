@@ -657,6 +657,23 @@ pub async fn browser_clear_data(
 
 /// Forgets a destroyed tab: its state, and the callbacks an agent registered on it.
 #[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+/// How often the engine's work runs on the main thread: often while a Browser tab exists, rarely
+/// when none does (the engine's background work only), so an idle app isn't woken 100 times a
+/// second.
+fn pump_every(has_tabs: bool) -> Duration {
+    if has_tabs {
+        Duration::from_millis(10)
+    } else {
+        Duration::from_millis(100)
+    }
+}
+
+/// The engine's pump interval now: whether any Browser tab exists, read from the tabs' states.
+#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+fn pump_interval() -> Duration {
+    pump_every(!HashMap::is_empty(&*Result::unwrap(Mutex::lock(&shared().tabs))))
+}
+
 fn forget(key: &str) {
     shared().tabs.lock().unwrap().remove(key);
     shared().person_input.lock().unwrap().remove(key);
@@ -676,6 +693,12 @@ pub fn shutdown() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_pump_slows_when_no_tab_exists() {
+        assert!(super::pump_every(false) > super::pump_every(true));
+        assert_eq!(super::pump_every(true), std::time::Duration::from_millis(10));
+    }
+
     use super::*;
 
     #[test]
