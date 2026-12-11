@@ -56,3 +56,8 @@ export const browserSnapshot = (key: string) => invoke<string | null>("browser_s
 
 /** The tab closed: its page goes, unless it opens again in a moment (a move to another window). */
 export const browserClose = (key: string) => invoke<void>("browser_close", { key });
+
+/** Clear browsing data (All time) in the browser engine: cookies and site data (for `origins` at
+ *  once, every site at the next start) and/or cached images and files. */
+export const browserClearData = (cookies: boolean, cache: boolean, origins: readonly string[]) =>
+  invoke<void>("browser_clear_data", { cookies, cache, origins });

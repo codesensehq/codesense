@@ -1961,6 +1961,7 @@ pub fn run() {
             browser::browser_go,
             browser::browser_snapshot,
             browser::browser_close,
+            browser::browser_clear_data,
             commands::app_tile::app_read,
             commands::app_tile::app_view,
             commands::app_tile::app_call,
