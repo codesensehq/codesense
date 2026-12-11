@@ -9,16 +9,15 @@ import { AgentsList } from "./agents-list";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
 /**
- * The dock with tiles on reads the saved team state past, never writes it, on the real viewer
- * store (`agents-list.test.tsx` mocks the store and spies its setters). The store holds a saved
- * By team arrange, a hidden team, a team focus and a team fold; rendering with tiles on shows
- * By status with every team's agents, and the store keeps all four. Tiles off reads them again.
+ * The dock reads the saved team state past, never writes it, on the real viewer store
+ * (`agents-list.test.tsx` mocks the store and spies its setters). The store holds a saved By team
+ * arrange, a hidden team, a team focus and a team fold; the dock shows By status with every team's
+ * agents, and the store keeps all four. Tiles off, where the dock used to read them.
  */
 
-let tilesOn: boolean | null = true;
 vi.mock("@/features/shell/lib/use-tiles-flag", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/features/shell/lib/use-tiles-flag")>()),
-  useTilesFlag: () => tilesOn,
+  useTilesFlag: () => false,
 }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: () => Promise.resolve(() => {}),
@@ -80,7 +79,6 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
-  tilesOn = true;
   seedAgentListFixture(
     [session("lead"), session("elsewhere")],
     new Map([
@@ -120,29 +118,18 @@ const saved = () => {
 describe("the dock on the real viewer store", () => {
   it("reads a saved team arrange, hidden team, focus and fold as By status and writes none of them", async () => {
     const before = saved();
-    const { rerender, container } = render(<AgentsList teamKey={HOME} visible />);
+    const { container } = render(<AgentsList teamKey={HOME} visible />);
     await waitFor(() =>
       expect(container.querySelector('[data-agent-handle="elsewhere"]')).not.toBeNull(),
     );
     expect(container.querySelector('[data-agent-handle="lead"]')).not.toBeNull();
-    expect(screen.queryAllByTestId("agents-team-group")).toHaveLength(0);
     expect(container.querySelectorAll(".ag-status-head").length).toBeGreaterThan(0);
-    expect(screen.queryByTestId("agents-hidden-teams")).toBeNull();
     expect(saved()).toEqual(before);
 
     // The no-match clear action clears the search and filters, not the saved teams.
     fireEvent.change(screen.getByLabelText("Find agents"), { target: { value: "nowhere-at-all" } });
     fireEvent.click(screen.getByRole("button", { name: "Clear search and filters" }));
     expect(screen.getByLabelText("Find agents")).toHaveValue("");
-    expect(saved()).toEqual(before);
-
-    // Tiles off reads the same saved values again: By team, the other team hidden.
-    tilesOn = false;
-    rerender(<AgentsList teamKey={HOME} visible />);
-    await waitFor(() =>
-      expect(container.querySelector('[data-agent-handle="elsewhere"]')).toBeNull(),
-    );
-    expect(container.querySelector('[data-agent-handle="lead"]')).not.toBeNull();
     expect(saved()).toEqual(before);
   });
 });

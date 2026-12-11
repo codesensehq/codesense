@@ -509,18 +509,16 @@ export function AgentEditor({
 
 const EMPTY = emptyDraft();
 
-/** The New agent form: the same fields, who can use it (a team, which everyone in it can
- *  use and edit — the default — or only you, kept in your scratch space), and a way to
- *  describe it to an agent instead. */
+/** The New agent form: the same fields, who can use it (Shared, with the open context repo,
+ *  which everyone with it can use and edit — the default — or only you, kept in your scratch
+ *  space), and a way to describe it to an agent instead. */
 export function AgentCreateForm({ contentRoot }: { contentRoot: string }) {
   const saveAgent = useAgentsStore((s) => s.saveAgent);
   const cancel = useAgentsStore((s) => s.cancelCreate);
   const describe = useAgentsStore((s) => s.describeToAgent);
   const describing = useAgentsStore((s) => s.pending.describe === true);
-  const rows = useAgentsStore((s) => s.rows);
   const activeTeam = useActiveTeam();
-  const activeOrg = useOrgStore((s) => s.activeOrgSlug);
-  // Tiles on, the form offers Personal and one shared choice, with no team name.
+  // Tiles on, the footer names no team.
   const teamless = useTilesFlag() === true;
   const [draft, setDraft] = useState<AgentDraft>(emptyDraft);
   const [choice, setChoice] = useState<string | null>(null);
@@ -529,26 +527,12 @@ export function AgentCreateForm({ contentRoot }: { contentRoot: string }) {
   const [saving, setSaving] = useState(false);
   useReportDirty(isChanged(EMPTY, draft) || choice !== null);
 
-  // The teams a new agent can go to: the active one and every team that has agents here.
-  const teams = new Map<string, AgentTeamRef>();
-  if (activeTeam) teams.set(`${activeTeam.org}/${activeTeam.team}`, activeTeam);
-  for (const row of teamless ? [] : (rows ?? [])) {
-    if (row.scope === "team") teams.set(`${row.org}/${row.team}`, { org: row.org, team: row.team });
-  }
-  // Name each team with its org only when the list spans more than one org.
-  const manyOrgs = new Set([...teams.values()].map((t) => t.org)).size > 1;
-  const audience = [...teams.entries()].map(([id, t]) => ({
-    value: id,
-    label: teamless ? "Shared" : manyOrgs ? `${t.team} · ${t.org}` : t.team,
-  }));
-  // Default to the open team, else a team of the open org; with neither, ask for a pick
-  // (never a team of another org).
-  const fallback =
-    (activeTeam && `${activeTeam.org}/${activeTeam.team}`) ??
-    audience.find((a) => teams.get(a.value)?.org === activeOrg)?.value ??
-    (teamless ? ONLY_ME : null);
-  const where = resolveAudience(choice, audience, fallback);
-  const team = where === ONLY_ME ? undefined : teams.get(where);
+  // Who can use it: Shared (the open team, never named) by default, or only you.
+  const audience = activeTeam
+    ? [{ value: `${activeTeam.org}/${activeTeam.team}`, label: "Shared" }]
+    : [];
+  const where = resolveAudience(choice, audience);
+  const team = where === ONLY_ME ? undefined : activeTeam;
   const placement: AgentPlacement = team ? { scope: "team", ...team } : { scope: "personal" };
   const form = formFromDraft(draft, { placement });
   const ready = draft.name.trim() !== "" && where !== "";
@@ -583,7 +567,7 @@ export function AgentCreateForm({ contentRoot }: { contentRoot: string }) {
           Describe it to an agent
         </Button>
       </header>
-      <WhoCanUseItField value={where} onChange={setChoice} teams={audience} teamless={teamless} />
+      <WhoCanUseItField value={where} onChange={setChoice} teams={audience} teamless />
       <AgentFormBody
         draft={draft}
         onChange={setDraft}

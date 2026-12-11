@@ -207,8 +207,8 @@ pub(crate) fn history_impl(path: &Path, limit: Option<usize>) -> Vec<FileRevisio
     out
 }
 
-/// The text of the file at `path` as commit `sha` held it.
-pub(crate) fn revision_text_impl(path: &Path, sha: &str) -> Result<String, String> {
+/// The bytes of the file at `path` as commit `sha` held it, text or not.
+pub(crate) fn revision_bytes_impl(path: &Path, sha: &str) -> Result<Vec<u8>, String> {
     let (repo, rel) =
         repo_of(path).ok_or_else(|| "this file is not in a repository".to_string())?;
     let commit = repo
@@ -222,10 +222,16 @@ pub(crate) fn revision_text_impl(path: &Path, sha: &str) -> Result<String, Strin
     let blob = repo
         .find_blob(entry.id())
         .map_err(|_| "the file is not in that revision".to_string())?;
-    if blob.is_binary() {
+    Ok(blob.content().to_vec())
+}
+
+/// The text of the file at `path` as commit `sha` held it, for the history's preview.
+pub(crate) fn revision_text_impl(path: &Path, sha: &str) -> Result<String, String> {
+    let bytes = revision_bytes_impl(path, sha)?;
+    if <[u8]>::contains(&bytes, &0) {
         return Err("that revision of the file is binary".into());
     }
-    String::from_utf8(blob.content().to_vec()).map_err(|_| "that revision is not UTF-8 text".into())
+    String::from_utf8(bytes).map_err(|_| "that revision is not UTF-8 text".into())
 }
 
 /// The history of the file at `path`, after the read gate.
@@ -287,7 +293,7 @@ pub async fn file_revision_text(
     .await
 }
 
-/// Writes revision `sha` of the file at `path` over it.
+/// Writes revision `sha` of the file at `path` over it, byte for byte: a Word or Excel file too.
 #[tauri::command]
 pub async fn file_restore_revision(
     app: tauri::AppHandle,
@@ -297,8 +303,8 @@ pub async fn file_restore_revision(
     crate::commands::await_blocking("file_restore_revision", move || {
         let path = PathBuf::from(path);
         let zone = files::file_zone(&path, &app)?;
-        let text = revision_text_impl(&path, &sha)?;
-        files::write_file_any(&app, zone, &path, text.as_bytes())
+        let bytes = revision_bytes_impl(&path, &sha)?;
+        files::write_file_any(&app, zone, &path, &bytes)
     })
     .await
 }

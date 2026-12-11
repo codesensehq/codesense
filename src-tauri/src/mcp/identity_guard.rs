@@ -79,6 +79,7 @@ const NO_IDENTITY_TOOLS: &[&str] = &[
     "connect_machine",
     "copy_between_contexts",
     "create_content_file",
+    "doc_edit",
     "create_dashboard",
     "create_local_organization",
     "create_team",
@@ -261,7 +262,10 @@ const CONNECTION_ONLY_IDENTITY_TOOLS: &[(&str, &[&str])] = &[
     ("mcp_approve", &["id"]),
     ("mcp_import", &["source", "dry_run", "ids"]),
     ("tile_list", &["workspace"]),
-    ("tile_read", &["tile", "app"]),
+    (
+        "tile_read",
+        &["tile", "app", "views", "view", "offset", "limit"],
+    ),
     ("tile_act", &["tile", "action", "args", "why"]),
     ("tile_settings", &["tile", "patch"]),
     ("app_list", &["app", "org", "team"]),
@@ -288,6 +292,11 @@ const CONNECTION_ONLY_IDENTITY_TOOLS: &[(&str, &[&str])] = &[
             "to.index",
             "to.direction",
             "workspace",
+            // A session in the active team's terminal strip to show as a tile tab: layout only.
+            // It names no caller, reads or writes nothing of the session (its scrollback and
+            // input stay where they are), and reaches no other window or org; `tab` already moves
+            // any tile tab the same way.
+            "sessionId",
         ],
     ),
     ("tile_close", &["tab", "group", "workspace"]),

@@ -97,6 +97,7 @@ import { useViewerStore, whenTileLayoutsRestored } from "@/shared/stores/viewer-
 import { useFileAreaExpand } from "@/shared/stores/file-area-expand";
 import { FILE_AREA_DEFAULT_SPLIT, isFileAreaShown } from "@/shared/stores/file-area-state";
 import { migrateNotesToTile, returnPinnedTiles } from "@/features/shell/lib/pinned-edge-store";
+import { useFinderOpens } from "@/features/shell/hooks/use-finder-opens";
 import { useTileAreaFileDrop } from "@/features/shell/hooks/use-tile-area-file-drop";
 import { useRightBarDock } from "@/features/shell/lib/right-bar-dock";
 import {
@@ -355,6 +356,8 @@ export function Workbench() {
   }, []);
   // Files dropped from Finder on the tiles open as tiles, wherever they live on disk.
   useTileAreaFileDrop();
+  // So do files Finder opens with the app (Open With).
+  useFinderOpens();
   // The one terminal section, registered so surfaces laid out against the split (the full-screen
   // inbox) find it and follow it.
   const registerSection = useCallback(

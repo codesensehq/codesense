@@ -4,9 +4,9 @@ import { describe, expect, it } from "vitest";
 import { agentFilter } from "./agent-filter";
 
 const rows = [
-  { name: "Reviewer", description: "Reads diffs", scope: "team", org: "acme", team: "web" },
-  { name: "Planner", description: "Writes stories", scope: "team", org: "acme", team: "api" },
-  { name: "Scratch", description: "My own", scope: "personal", org: "acme", team: "" },
+  { name: "Reviewer", description: "Reads diffs" },
+  { name: "Planner", description: "Writes stories" },
+  { name: "Scratch", description: "My own" },
 ] as const;
 
 const names = (query: string) => {
@@ -19,19 +19,14 @@ describe("agentFilter", () => {
     expect(agentFilter("  ")).toBeUndefined();
   });
 
-  it("matches name and description, and team: on the team", () => {
+  it("matches name and description, case-insensitively", () => {
     expect(names("diffs")).toEqual(["Reviewer"]);
-    expect(names("team:api")).toEqual(["Planner"]);
-    expect(names("team:acme")).toEqual(["Reviewer", "Planner"]);
-    expect(names("team:web stories")).toEqual([]);
+    expect(names("PLANNER")).toEqual(["Planner"]);
+    expect(names("reads   diffs")).toEqual(["Reviewer"]);
   });
 
-  it("with tiles on (teamless), team: is plain text and matches no agent", () => {
-    const keep = agentFilter("team:api", true)!;
-    expect(rows.filter((r) => keep(r))).toEqual([]);
-    const text = agentFilter("diffs team:web", true)!;
-    expect(rows.filter((r) => text(r))).toEqual([]);
-    const plain = agentFilter("reads diffs", true)!;
-    expect(rows.filter((r) => plain(r)).map((r) => r.name)).toEqual(["Reviewer"]);
+  it("has no team token: team: is plain text and matches no agent", () => {
+    expect(names("team:api")).toEqual([]);
+    expect(names("diffs team:web")).toEqual([]);
   });
 });

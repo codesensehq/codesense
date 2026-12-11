@@ -89,6 +89,10 @@ pub struct FrameRecord {
     /// (`crate::apps::settings::instance_of`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance: Option<String>,
+    /// The app's own viewer for a file the person opened outside every context
+    /// ([`crate::commands::person_opens`]): it holds no capability and reads that file alone.
+    #[serde(skip)]
+    pub person_open: bool,
 }
 
 pub struct FrameStore {
@@ -171,6 +175,7 @@ impl FrameStore {
             message,
             declared: Vec::new(),
             instance: None,
+            person_open: false,
         };
         self.records
             .lock()
@@ -202,6 +207,16 @@ impl FrameStore {
             .unwrap_or_default()
     }
     /// Names the app tile instance frame `id` shows.
+    /// Makes frame `id` the app's viewer of a file the person opened: no capability, and its
+    /// route reads only its own document. Answers the record as it now stands.
+    pub fn confine_to_person_open(&self, id: &str) -> Option<FrameRecord> {
+        let mut records = Result::ok(self.records.lock())?;
+        let record = records.get_mut(id)?;
+        record.person_open = true;
+        record.effective_grant.clear();
+        record.declared.clear();
+        Some(record.clone())
+    }
     pub fn set_instance(&self, id: &str, instance: &str) {
         if let Some(record) = Result::ok(self.records.lock())
             .as_mut()

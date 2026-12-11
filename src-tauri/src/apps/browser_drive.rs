@@ -77,6 +77,21 @@ async fn settle(cdp: &dyn Cdp) {
     }
 }
 
+/// Whether an act can start a new page, so its answer waits for that page: a click, Enter, or
+/// text typed with `submit`. Typing alone and other keys change the page in place, and answer at
+/// once rather than wait for a load that never starts.
+fn may_load(action: &str, op: &Map<String, Value>) -> bool {
+    match action {
+        "click" => true,
+        "type" => op.get("submit") == Some(&json!(true)),
+        "press" => op
+            .get("key")
+            .and_then(Value::as_str)
+            .is_some_and(|k| k.rsplit('+').next() == Some("Enter")),
+        _ => false,
+    }
+}
+
 /// The actions only a Browser tab takes, besides the generic ones.
 pub(crate) fn is_browser_action(action: &str) -> bool {
     matches!(action, "navigate" | "back" | "forward")
@@ -118,6 +133,12 @@ impl BrowserDrives {
     /// The person took the tile back: the op in flight stops at its next step.
     pub(crate) fn take_over(&self, tile: &str) {
         self.with(tile, |t| t.yielded.store(true, Ordering::SeqCst));
+    }
+
+    /// The tab closed: its refs, its yield flag and its person-input wiring go with it, so a tab
+    /// opened again under the same key (an Undo) is wired afresh.
+    pub(crate) fn forget(&self, tile: &str) {
+        self.tiles.lock().unwrap_or_else(|p| p.into_inner()).remove(tile);
     }
 
     /// The agent's cursor reached its target over `tile`.
@@ -242,7 +263,7 @@ fn ax_value(node: &Value, key: &str) -> Option<String> {
 
 fn role_of(node: &Value) -> String {
     let role = ax_value(node, "role").unwrap_or_default();
-    match role.as_str() {
+    match &*role {
         "RootWebArea" | "WebArea" => "document".into(),
         "StaticText" | "InlineTextBox" => "text".into(),
         "image" => "img".into(),
@@ -265,7 +286,7 @@ pub(crate) fn snapshot(ax: &Value) -> Snapshot {
         .iter()
         .filter_map(|n| n["nodeId"].as_str().map(|id| (id.to_string(), n)))
         .collect();
-    let root = nodes.iter().find(|n| n["parentId"].is_null());
+    let root = Iterator::find(&mut nodes.iter(), |n| n["parentId"].is_null());
     let mut out = Snapshot {
         elements: Vec::new(),
         refs: HashMap::new(),
@@ -293,12 +314,12 @@ pub(crate) fn snapshot(ax: &Value) -> Snapshot {
         }
         let role = role_of(node);
         if role == "text" {
-            if let Some(words) = ax_value(node, "name").filter(|w| !w.trim().is_empty()) {
+            if let Some(words) = ax_value(node, "name").filter(|w| !str::is_empty(str::trim(w))) {
                 text.push(words);
             }
             return;
         }
-        let kept = KEPT_ROLES.contains(&role.as_str());
+        let kept = KEPT_ROLES.contains(&&*role);
         if !kept {
             for child in node["childIds"].as_array().into_iter().flatten() {
                 if let Some(c) = child.as_str().and_then(|id| by_id.get(id)) {
@@ -319,7 +340,7 @@ pub(crate) fn snapshot(ax: &Value) -> Snapshot {
         let mut element = Map::new();
         element.insert("ref".into(), json!(r));
         element.insert("role".into(), json!(role));
-        let name = ax_value(node, "name").filter(|n| !n.trim().is_empty());
+        let name = ax_value(node, "name").filter(|n| !str::is_empty(str::trim(n)));
         if let Some(name) = &name {
             element.insert("name".into(), json!(cap(name)));
         }
@@ -352,7 +373,7 @@ pub(crate) fn snapshot(ax: &Value) -> Snapshot {
                 password = true;
             }
         }
-        if let Some(value) = ax_value(node, "value").filter(|v| !v.is_empty()) {
+        if let Some(value) = ax_value(node, "value").filter(|v| !str::is_empty(v)) {
             element.insert(
                 "value".into(),
                 json!(if password {
@@ -371,10 +392,10 @@ pub(crate) fn snapshot(ax: &Value) -> Snapshot {
             }
         }
         let own = words.join(" ");
-        if name.is_none() && !own.trim().is_empty() {
+        if name.is_none() && !str::is_empty(str::trim(&own)) {
             element.insert("text".into(), json!(cap(&own)));
         }
-        if !children.is_empty() {
+        if !Vec::is_empty(&children) {
             element.insert("children".into(), json!(children));
         }
         into.push(Value::Object(element));
@@ -449,7 +470,7 @@ pub(crate) fn key_of(spec: &str) -> Result<Key, String> {
     let parts: Vec<&str> = spec.split('+').map(str::trim).collect();
     let (last, mods) = parts.split_last().ok_or("press needs a key")?;
     for m in mods {
-        modifiers |= match m.to_ascii_lowercase().as_str() {
+        modifiers |= match &*m.to_ascii_lowercase() {
             "alt" | "option" => 1,
             "ctrl" | "control" => 2,
             "meta" | "cmd" | "command" => 4,
@@ -531,7 +552,7 @@ pub(crate) fn navigable(url: &str) -> Result<String, String> {
         .strip_prefix('[')
         .map_or(host, |h| h.split(']').next().unwrap_or(h));
     let host = host.split(':').next().unwrap_or_default();
-    if host.is_empty() {
+    if str::is_empty(host) {
         return Err("navigate: the URL names no site".into());
     }
     let local = host == "localhost"
@@ -592,6 +613,15 @@ async fn location(cdp: &dyn Cdp) -> (Value, Value) {
 
 /// Where the agent is, for its pointer: called with the target's box before the op touches it.
 pub(crate) type OnStep<'a> = &'a (dyn Fn(Rect) + Send + Sync);
+
+/// A ref whose element has no box on the page now.
+fn no_box() -> Value {
+    json!({
+        "status": "stale",
+        "reason": "no-box",
+        "message": "that element isn't on the page now (hidden, closed or replaced): read the tab again",
+    })
+}
 
 fn yielded(typed: Option<&str>) -> Value {
     let mut v = json!({
@@ -689,7 +719,11 @@ pub(crate) async fn act(
         None => None,
     };
     let rect = match &target {
-        Some((_, node)) => Some(target_rect(cdp, *node).await?),
+        Some((_, node)) => match target_rect(cdp, *node).await {
+            Ok(rect) => Some(rect),
+            // Hidden, closed or replaced since the read: the agent reads again, as for a stale ref.
+            Err(_) => return Ok(no_box()),
+        },
         None => None,
     };
     if let Some(rect) = rect {
@@ -788,7 +822,7 @@ pub(crate) async fn act(
         other => return Err(format!("{other} is not an action a Browser tab takes")),
     }
     // A link, a button or Enter may have started a new page: read that one, not the old.
-    if matches!(action, "click" | "press" | "type") {
+    if may_load(action, op) {
         settle(cdp).await;
     }
     let mut answer = json!({"status": "ok"});
@@ -814,11 +848,14 @@ pub(crate) async fn act(
 async fn step_history(cdp: &dyn Cdp, by: i64) -> Result<(), String> {
     let history = cdp.call("Page.getNavigationHistory", json!({})).await?;
     let at = history["currentIndex"].as_i64().unwrap_or(0) + by;
-    let entry = usize::try_from(at)
-        .ok()
+    let entry = Result::ok(usize::try_from(at))
         .and_then(|i| history["entries"].get(i))
         .and_then(|e| e["id"].as_i64())
-        .ok_or(if by < 0 { "back: this tab has no earlier page" } else { "forward: this tab has no later page" })?;
+        .ok_or(if by < 0 {
+            "back: this tab has no earlier page"
+        } else {
+            "forward: this tab has no later page"
+        })?;
     cdp.call("Page.navigateToHistoryEntry", json!({"entryId": entry}))
         .await
         .map(|_| ())
@@ -842,14 +879,17 @@ pub(crate) fn browser_action_op(action: &str, args: &Value) -> Result<Map<String
     let mut op = Map::new();
     op.insert("kind".into(), json!("act"));
     op.insert("action".into(), json!(action));
-    let given = args.as_object().map(|a| a.keys().cloned().collect::<Vec<_>>()).unwrap_or_default();
+    let given = args
+        .as_object()
+        .map(|a| a.keys().cloned().collect::<Vec<_>>())
+        .unwrap_or_default();
     if action != "navigate" {
         return match given.first() {
             Some(extra) => Err(format!("{action} takes no arguments, not {extra}")),
             None => Ok(op),
         };
     }
-    if let Some(extra) = given.iter().find(|k| *k != "url") {
+    if let Some(extra) = Iterator::find(&mut given.iter(), |k| *k != "url") {
         return Err(format!("navigate takes no argument {extra}; it takes url"));
     }
     let url = navigable(args["url"].as_str().unwrap_or_default())?;
@@ -883,7 +923,7 @@ impl Cdp for RegistryCdp {
         registry
             .cdp(&self.key, method, params)
             .await
-            .map_err(|e| e.to_string())
+            .map_err(|e| next_step(&e))
     }
 
     fn page(&self) -> Option<(String, String)> {
@@ -897,6 +937,21 @@ impl Cdp for RegistryCdp {
         self.app
             .try_state::<crate::browser::BrowserRegistry>()?
             .loading(&self.key)
+    }
+}
+
+/// What an agent can do about an engine error: reopen a closed tab, or read again.
+fn next_step(error: &crate::browser::BrowserError) -> String {
+    use crate::browser::BrowserError;
+    match error {
+        BrowserError::NoSuchTile => {
+            "this Browser tab is closed: open it again with tile_open, then read it".into()
+        }
+        BrowserError::NotLoaded => {
+            "the Browser tab's page hasn't loaded yet: read the tab again in a moment".into()
+        }
+        BrowserError::Timeout => "the page didn't answer in time: read the tab again".into(),
+        BrowserError::Cdp(_) => error.to_string(),
     }
 }
 

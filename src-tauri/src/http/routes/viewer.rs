@@ -3036,6 +3036,16 @@ fn validate_frame_path<R: tauri::Runtime>(
     frame: &FrameRecord,
     path: &std::path::Path,
 ) -> Result<(), StatusCode> {
+    // The app's viewer of a file the person opened outside every context reads that file, as it
+    // resolves now and while it stays granted, and nothing else: not its neighbours.
+    if frame.person_open {
+        let own = std::fs::canonicalize(&frame.document_path).ok();
+        let real = std::fs::canonicalize(path).ok();
+        let it = own.is_some() && real == own;
+        return (it && crate::commands::person_opens::is_granted(path))
+            .then_some(())
+            .ok_or(StatusCode::FORBIDDEN);
+    }
     // A frame rooted in a registered story worktree (the worktree editor's
     // Rendered view) reads that worktree's hydrated story files only, and is
     // refused everything else rather than falling to the context gate.
@@ -3522,5 +3532,141 @@ mod caller_scope_tests {
                 "{rel}"
             );
         }
+    }
+    const PNG: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
+
+    /// A folder outside every context and worktree (as Downloads is), holding `names`.
+    fn outside_folder(f: &AppFixture, names: &[&str]) -> std::path::PathBuf {
+        f.app.manage(crate::http::HttpApiPort(9321));
+        let dir = f
+            .fixture
+            .temp
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join("Downloads");
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in names {
+            std::fs::write(dir.join(name), PNG).unwrap();
+        }
+        dir
+    }
+
+    /// The app's viewer frame for `document` in `slot`, minted as the image and PDF viewers do.
+    fn mint_viewer(
+        f: &AppFixture,
+        document: &std::path::Path,
+        slot: &str,
+    ) -> Result<FrameRecord, String> {
+        let root = f.fixture.path("child", "content");
+        tauri::async_runtime::block_on(crate::commands::frames::mint_frame(
+            f.app.handle().clone(),
+            crate::commands::frames::tests::document_args(document, &root, slot),
+        ))
+    }
+
+    #[test]
+    fn a_person_opened_file_mints_a_viewer_that_reads_only_that_file() {
+        let f = AppFixture::new();
+        let dir = outside_folder(&f, &["opened.png", "also-opened.png", "neighbour.png"]);
+        let (opened, also) = (dir.join("opened.png"), dir.join("also-opened.png"));
+        // Not opened by the person: no frame.
+        assert!(mint_viewer(&f, &opened, "image").is_err());
+        crate::commands::person_opens::grant(&opened).unwrap();
+        crate::commands::person_opens::grant(&also).unwrap();
+        let frame = mint_viewer(&f, &opened, "image").unwrap();
+        assert!(frame.person_open);
+        assert!(
+            frame.effective_grant.is_empty(),
+            "{:?}",
+            frame.effective_grant
+        );
+        assert!(frame.grant.team.is_none());
+        assert!(frame.policy.no_outside_network && frame.policy.own_folder_only);
+        assert_eq!(worktree_get(&f, &frame, &dir, "opened.png"), StatusCode::OK);
+        // Another opened file, and a file beside it, are refused.
+        for rel in ["also-opened.png", "neighbour.png"] {
+            assert_eq!(
+                worktree_get(&f, &frame, &dir, rel),
+                StatusCode::FORBIDDEN,
+                "{rel}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_apps_own_image_or_pdf_viewer_mints_for_a_person_opened_file() {
+        let f = AppFixture::new();
+        let dir = outside_folder(&f, &["shot.png", "page.html", "art.svg"]);
+        for name in ["shot.png", "page.html", "art.svg"] {
+            crate::commands::person_opens::grant(&dir.join(name)).unwrap();
+        }
+        // A page's slot, or a viewer under a parent frame, gets none.
+        for slot in ["right-pane", "dock", "centre", "message"] {
+            assert!(
+                mint_viewer(&f, &dir.join("shot.png"), slot).is_err(),
+                "{slot}"
+            );
+        }
+        let mut args = crate::commands::frames::tests::document_args(
+            &dir.join("shot.png"),
+            &f.fixture.path("child", "content"),
+            "image",
+        );
+        args.parent_frame = Some("f-parent".into());
+        assert!(
+            tauri::async_runtime::block_on(crate::commands::frames::mint_frame(
+                f.app.handle().clone(),
+                args
+            ))
+            .is_err()
+        );
+        // A type that can run script never mints, opened or not.
+        for name in ["page.html", "art.svg"] {
+            assert!(
+                mint_viewer(&f, &dir.join(name), "document").is_err(),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_page_frame_never_reads_a_person_opened_file() {
+        let f = AppFixture::new();
+        let dir = outside_folder(&f, &["opened.png"]);
+        crate::commands::person_opens::grant(&dir.join("opened.png")).unwrap();
+        // An agent's pane, even one whose own document names the opened file.
+        let page = f.fixture.write("child", "panes/board.html", "<p>board</p>");
+        for frame in [
+            f.frame(&page, "workspace"),
+            f.frame(&dir.join("opened.png"), "workspace"),
+        ] {
+            assert!(!frame.person_open);
+            assert_ne!(
+                worktree_get(&f, &frame, &dir, "opened.png"),
+                StatusCode::OK,
+                "{}",
+                frame.document_path
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_person_opened_viewer_follows_its_file_as_it_resolves_now() {
+        let f = AppFixture::new();
+        let dir = outside_folder(&f, &["opened.png", "other.png"]);
+        let link = dir.join("link.png");
+        std::os::unix::fs::symlink(dir.join("opened.png"), &link).unwrap();
+        crate::commands::person_opens::grant(&link).unwrap();
+        let frame = mint_viewer(&f, &link, "image").unwrap();
+        assert_eq!(worktree_get(&f, &frame, &dir, "link.png"), StatusCode::OK);
+        // Pointed at a file the person never opened, the same name reads nothing.
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(dir.join("other.png"), &link).unwrap();
+        assert_eq!(
+            worktree_get(&f, &frame, &dir, "link.png"),
+            StatusCode::FORBIDDEN
+        );
     }
 }

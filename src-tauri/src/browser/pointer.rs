@@ -240,8 +240,8 @@ pub fn tick(key: &str) -> bool {
     animating
 }
 
-/// Takes `key`'s cursor view off its overlay.
-fn forget(key: &str) {
+/// Takes `key`'s cursor view off its overlay, and lets it go.
+pub(super) fn forget(key: &str) {
     if let Some(view) = VIEWS.with(|v| v.borrow_mut().remove(key)) {
         view.removeFromSuperview();
     }

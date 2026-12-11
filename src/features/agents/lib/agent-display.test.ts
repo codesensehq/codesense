@@ -235,23 +235,22 @@ describe("inOpenContextRepo", () => {
     );
   });
 
-  it("leaves today's grouping alone: groupAgents still splits by team", () => {
+  it("groupAgents puts every team agent in one Shared group, by name", () => {
     const rows = [
-      { name: "A", key: "a", scope: "team", org: "o", team: "x" },
       { name: "B", key: "b", scope: "team", org: "o", team: "y" },
+      { name: "A", key: "a", scope: "team", org: "o", team: "x" },
+      { name: "M", key: "m", scope: "personal", org: "o", team: "" },
     ] as never;
-    expect(groupAgents(rows).teams.map((t) => t.id)).toEqual(["o/x", "o/y"]);
+    const groups = groupAgents(rows);
+    expect(groups.shared.map((r) => r.key)).toEqual(["a", "b"]);
+    expect(groups.mine.map((r) => r.key)).toEqual(["m"]);
   });
 });
 
 describe("placeLabel", () => {
-  const row = (scope: "personal" | "team" | "builtin") =>
-    ({ scope, org: "acme/widgets", team: "backend" }) as const;
-
-  it("names a team agent's team, or with tiles on just Shared", () => {
-    expect(placeLabel(row("team"))).toBe("backend · acme/widgets");
-    expect(placeLabel(row("team"), true)).toBe("Shared");
-    expect(placeLabel(row("personal"), true)).toBe("Only me");
-    expect(placeLabel(row("builtin"), true)).toBe("Built-in");
+  it("names no team: a team agent is Shared", () => {
+    expect(placeLabel({ scope: "team" })).toBe("Shared");
+    expect(placeLabel({ scope: "personal" })).toBe("Only me");
+    expect(placeLabel({ scope: "builtin" })).toBe("Built-in");
   });
 });

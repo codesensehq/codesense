@@ -36,6 +36,21 @@ const SITES: Record<string, { count: number; reason: string }> = {
     reason:
       "window resize re-measures the agents' cursors; mounted once in App, never in a team subtree.",
   },
+  "src/features/presence/components/chat-tether.tsx": {
+    count: 2,
+    reason:
+      "the tether finds its agent's cursor and open chat by their session data attribute, read-only, to draw the line between them; mounted once per agent in App, never in a team subtree.",
+  },
+  "src/features/presence/components/cursor-chat.tsx": {
+    count: 2,
+    reason:
+      "a drag of the chat by its header follows pointermove and ends on pointerup, both removed when the drag ends or the chat unmounts; the chat is App's, never in a team subtree.",
+  },
+  "src/features/presence/lib/cursor-arrivals.ts": {
+    count: 1,
+    reason:
+      "reads whether an agent's cursor is drawn (its session data attribute), read-only, before waiting for it to arrive; a hidden team draws no cursor.",
+  },
   "src/features/presence/lib/presence-follow.ts": {
     count: 2,
     reason:
@@ -483,9 +498,14 @@ const PORTAL_SITE = /\bcreatePortal\s*(?:<[^>(]*>)?\(/g;
 
 const PORTAL_SITES: Record<string, { count: number; reason: string }> = {
   "src/features/presence/components/agent-cursors.tsx": {
-    count: 3,
+    count: 5,
     reason:
-      "an agent's cursor, bubble and tab-pill face portal into the shown tile or pill they point at, found through queryShown; a hidden team's tiles are never a target.",
+      "an agent's cursor, its dock button, bubble chat, open chat and tab-pill face portal into the shown tile or pill they point at (found through queryShown) or into App's layer; a hidden team's tiles are never a target.",
+  },
+  "src/features/presence/components/chat-tether.tsx": {
+    count: 1,
+    reason:
+      "the tether line between an agent's cursor and its chat is one SVG over the whole window, in document.body; App's, never in a team subtree.",
   },
   "src/shared/lib/warm-scopes/owning-scope.tsx": {
     count: 1,

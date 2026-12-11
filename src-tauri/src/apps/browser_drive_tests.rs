@@ -86,7 +86,11 @@ impl Cdp for FakeBrowser {
     fn loading(&self) -> Option<bool> {
         let loads = self.loads.as_ref()?;
         let mut loads = loads.lock().unwrap();
-        Some(if loads.is_empty() { false } else { loads.remove(0) })
+        Some(if loads.is_empty() {
+            false
+        } else {
+            loads.remove(0)
+        })
     }
 }
 
@@ -314,15 +318,31 @@ async fn back_and_forward_step_through_the_tabs_history() {
         ..Default::default()
     };
     let drives = BrowserDrives::default();
-    let out = act(&fake, &drives, TILE, &op("back", json!({})), Duration::ZERO, &|_| {})
-        .await
-        .unwrap();
+    let out = act(
+        &fake,
+        &drives,
+        TILE,
+        &op("back", json!({})),
+        Duration::ZERO,
+        Duration::ZERO,
+        &|_| {},
+    )
+    .await
+    .unwrap();
     assert_eq!(out["status"], "ok");
     let calls = fake.calls.lock().unwrap().clone();
     assert!(calls.contains(&("Page.navigateToHistoryEntry".into(), json!({"entryId": 7}))));
-    let err = act(&fake, &drives, TILE, &op("forward", json!({})), Duration::ZERO, &|_| {})
-        .await
-        .unwrap_err();
+    let err = act(
+        &fake,
+        &drives,
+        TILE,
+        &op("forward", json!({})),
+        Duration::ZERO,
+        Duration::ZERO,
+        &|_| {},
+    )
+    .await
+    .unwrap_err();
     assert!(err.contains("no later page"), "{err}");
 }
 
@@ -335,15 +355,32 @@ async fn a_click_that_starts_a_page_reads_it_once_it_has_loaded() {
     };
     let drives = BrowserDrives::default();
     read(&fake, &drives, TILE).await.unwrap();
-    let out = act(&fake, &drives, TILE, &op("click", json!({"ref": "e4"})), Duration::ZERO, &|_| {})
-        .await
-        .unwrap();
+    let out = act(
+        &fake,
+        &drives,
+        TILE,
+        &op("click", json!({"ref": "e4"})),
+        Duration::ZERO,
+        Duration::ZERO,
+        &|_| {},
+    )
+    .await
+    .unwrap();
     assert_eq!(out["status"], "ok");
-    assert!(fake.loads.as_ref().unwrap().lock().unwrap().is_empty(), "waited for the load");
+    assert!(
+        fake.loads.as_ref().unwrap().lock().unwrap().is_empty(),
+        "waited for the load"
+    );
     // The page read after the click comes after the press and release.
     let methods = fake.methods();
-    let released = methods.iter().rposition(|m| m == "Input.dispatchMouseEvent").unwrap();
-    let reread = methods.iter().rposition(|m| m == "Accessibility.getFullAXTree").unwrap();
+    let released = methods
+        .iter()
+        .rposition(|m| m == "Input.dispatchMouseEvent")
+        .unwrap();
+    let reread = methods
+        .iter()
+        .rposition(|m| m == "Accessibility.getFullAXTree")
+        .unwrap();
     assert!(reread > released);
 }
 
@@ -356,6 +393,20 @@ fn browser_actions_take_their_own_args() {
         "https://a.example/"
     );
     assert!(browser_action_op("navigate", &json!({"url": "file:///etc/hosts"})).is_err());
+}
+
+#[tokio::test]
+async fn a_closed_tab_forgets_its_refs_and_its_yield() {
+    let fake = FakeBrowser::default();
+    let drives = BrowserDrives::default();
+    read(&fake, &drives, TILE).await.unwrap();
+    drives.take_over(TILE);
+    drives.forget(TILE);
+    // Opened again under the same key: the old refs are stale, nothing is yielded.
+    let out = act(&fake, &drives, TILE, &op("click", json!({"ref": "e4"})), Duration::ZERO, Duration::ZERO, &|_| {})
+        .await
+        .unwrap();
+    assert_eq!(out["status"], "stale");
 }
 
 #[test]
@@ -419,4 +470,112 @@ async fn an_act_waits_for_the_cursor_to_arrive_but_never_past_the_cap() {
     .await
     .unwrap();
     assert!(started.elapsed() < Duration::from_secs(1));
+}
+
+#[tokio::test]
+async fn typing_and_plain_keys_answer_without_waiting_for_a_page_load() {
+    // A page that would report loading if asked: no load wait may run for these acts.
+    let fake = FakeBrowser {
+        loads: Some(Mutex::new(vec![true, true, true, true])),
+        ..Default::default()
+    };
+    let drives = BrowserDrives::default();
+    read(&fake, &drives, TILE).await.unwrap();
+    for (action, args) in [
+        (
+            "type",
+            json!({"ref": "e2", "text": "ada", "pace": "instant"}),
+        ),
+        ("press", json!({"key": "ArrowDown"})),
+        ("press", json!({"key": "Shift+Tab"})),
+    ] {
+        act(
+            &fake,
+            &drives,
+            TILE,
+            &op(action, args),
+            Duration::ZERO,
+            Duration::ZERO,
+            &|_| {},
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(
+        fake.loads.as_ref().unwrap().lock().unwrap().len(),
+        4,
+        "no load was waited for"
+    );
+}
+
+#[tokio::test]
+async fn enter_and_a_submitted_type_wait_for_the_page_they_start() {
+    for (action, args) in [
+        ("press", json!({"key": "Enter"})),
+        (
+            "type",
+            json!({"ref": "e2", "text": "a", "submit": true, "pace": "instant"}),
+        ),
+    ] {
+        let fake = FakeBrowser {
+            loads: Some(Mutex::new(vec![false, true, true, false])),
+            ..Default::default()
+        };
+        let drives = BrowserDrives::default();
+        read(&fake, &drives, TILE).await.unwrap();
+        act(
+            &fake,
+            &drives,
+            TILE,
+            &op(action, args),
+            Duration::ZERO,
+            Duration::ZERO,
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        assert!(
+            fake.loads.as_ref().unwrap().lock().unwrap().is_empty(),
+            "{action} waited for the load"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_target_with_no_box_on_the_page_asks_for_a_new_read() {
+    struct NoBox(FakeBrowser);
+    #[async_trait::async_trait]
+    impl Cdp for NoBox {
+        async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
+            if method == "DOM.getBoxModel" {
+                return Err("Could not compute box model.".into());
+            }
+            self.0.call(method, params).await
+        }
+    }
+    let fake = NoBox(FakeBrowser::default());
+    let drives = BrowserDrives::default();
+    read(&fake, &drives, TILE).await.unwrap();
+    let out = act(
+        &fake,
+        &drives,
+        TILE,
+        &op("click", json!({"ref": "e4"})),
+        Duration::ZERO,
+        Duration::ZERO,
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        (out["status"].as_str(), out["reason"].as_str()),
+        (Some("stale"), Some("no-box"))
+    );
+    assert!(
+        !fake
+            .0
+            .methods()
+            .contains(&"Input.dispatchMouseEvent".to_string()),
+        "nothing was clicked"
+    );
 }

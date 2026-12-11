@@ -754,10 +754,21 @@ pub fn file_show_request(tile_key: &str, view: &FileView) -> Value {
 /// The tile ref of the `file:` ref `tile`'s path: the `doc:` ref of a file in the content of the
 /// first of `teams` (`<org>:<team>` with its org's root) that holds it, else the `docpath:` ref of
 /// the first team, which opens the file from outside the team's content.
-pub fn file_tile_ref(path: &str, teams: &[(String, std::path::PathBuf)]) -> Result<String, String> {
+pub fn file_tile_ref(
+    path: &str,
+    teams: &[(String, std::path::PathBuf)],
+    readable: impl Fn(&std::path::Path) -> bool,
+) -> Result<String, String> {
     let file = std::path::Path::new(path);
     if !file.is_absolute() {
         return Err("a `file:` ref takes an absolute path".into());
+    }
+    // Refused up front, not opened as a tile that can't show it.
+    if !readable(file) {
+        return Err(format!(
+            "CodeSense can't open {path}: it is outside every context, attached repo and \
+             worktree, and the person hasn't opened it. Add it to a context first."
+        ));
     }
     let tile = teams
         .iter()
@@ -1333,9 +1344,9 @@ mod file_tool_tests {
         let org = tempfile::tempdir().unwrap();
         let teams = vec![("acme:docs".to_string(), org.path().to_path_buf())];
         let inside = org.path().join("docs/content/notes/a.md");
-        let doc = file_tile_ref(inside.to_str().unwrap(), &teams).unwrap();
+        let doc = file_tile_ref(inside.to_str().unwrap(), &teams, |_| true).unwrap();
         assert!(doc.starts_with("doc:acme:docs/"), "{doc}");
-        let outside = file_tile_ref("/work/repo/src/lib.rs", &teams).unwrap();
+        let outside = file_tile_ref("/work/repo/src/lib.rs", &teams, |_| true).unwrap();
         assert_eq!(outside, "docpath:acme:docs//work/repo/src/lib.rs");
     }
 
@@ -1347,12 +1358,12 @@ mod file_tool_tests {
             .path()
             .join("docs/content/apps/starter/tiles/items.html");
         assert_eq!(
-            file_tile_ref(team_page.to_str().unwrap(), &teams).unwrap(),
+            file_tile_ref(team_page.to_str().unwrap(), &teams, |_| true).unwrap(),
             "app:team:acme:docs/starter/items"
         );
         let private = "/h/users/42/scratch/orgs/acme/content/apps/gmail/tiles/inbox.html";
         assert_eq!(
-            file_tile_ref(private, &teams).unwrap(),
+            file_tile_ref(private, &teams, |_| true).unwrap(),
             "app:private:acme/gmail/inbox"
         );
         // A `file:` open and an `app:` open name one tile.
@@ -1366,8 +1377,20 @@ mod file_tool_tests {
     #[test]
     fn a_file_ref_needs_an_absolute_path_and_a_team() {
         let teams = vec![("acme:docs".to_string(), std::path::PathBuf::from("/x"))];
-        assert!(file_tile_ref("rel/a.md", &teams).is_err());
-        assert!(file_tile_ref("/a/b.md", &[]).is_err());
+        assert!(file_tile_ref("rel/a.md", &teams, |_| true).is_err());
+        assert!(file_tile_ref("/a/b.md", &[], |_| true).is_err());
+    }
+
+    #[test]
+    fn a_file_the_app_cant_read_is_refused_up_front() {
+        let teams = vec![("acme:docs".to_string(), std::path::PathBuf::from("/x"))];
+        let why = file_tile_ref("/Volumes/Shared/page.html", &teams, |_| false).unwrap_err();
+        assert!(why.contains("outside every context"), "{why}");
+        let readable = |p: &std::path::Path| p.starts_with("/Volumes/Shared");
+        assert_eq!(
+            file_tile_ref("/Volumes/Shared/page.html", &teams, readable).unwrap(),
+            "docpath:acme:docs//Volumes/Shared/page.html"
+        );
     }
 
     fn export(path: &str, format: &str, dest: &str) -> FileExportParams {

@@ -36,19 +36,21 @@ type WsRow = Extract<PaneRow, { kind: "ws" }>;
  *  keyboard step read the team's cards through this one rule. */
 function teamCardRowIndexes(rows: readonly PaneRow[], teamKey: string): number[] {
   const out: number[] = [];
-  const teamAt = rows.findIndex((r) => r.kind === "team" && r.teamKey === teamKey);
-  if (teamAt < 0) return out;
-  for (let i = teamAt + 1; i < rows.length; i++) {
-    const row = rows[i]!;
-    if (row.kind === "team") break;
-    if (row.kind === "ws" && row.group.workspaceId !== NO_WORKSPACE_ID) out.push(i);
-  }
+  rows.forEach((row, i) => {
+    if (row.kind === "ws" && row.teamKey === teamKey && row.group.workspaceId !== NO_WORKSPACE_ID)
+      out.push(i);
+  });
   return out;
 }
 
+/** Whether a row is one of the team's cards or their agents. */
+function ofTeam(row: PaneRow, teamKey: string): boolean {
+  return (row.kind === "ws" || row.kind === "agent") && row.teamKey === teamKey;
+}
+
 /** A team's workspace cards (the No workspace bucket left out) with their blocks. A card's block
- *  runs to the next card or team header, whatever rows sit under it (its agents, or any other
- *  row the pane draws inside a card). */
+ *  runs to the next card, whatever rows sit under it (its agents, or any other row the pane
+ *  draws inside a card). */
 export function teamCardBlocks(
   rows: readonly PaneRow[],
   boxes: readonly (RowBox | undefined)[],
@@ -60,12 +62,7 @@ export function teamCardBlocks(
     const head = boxes[i];
     if (!head) continue;
     let last = i;
-    while (
-      last + 1 < rows.length &&
-      rows[last + 1]!.kind !== "ws" &&
-      rows[last + 1]!.kind !== "team"
-    )
-      last += 1;
+    while (last + 1 < rows.length && rows[last + 1]!.kind !== "ws") last += 1;
     const next = boxes[last + 1]?.start;
     out.push({
       id: row.group.workspaceId,
@@ -78,27 +75,27 @@ export function teamCardBlocks(
   return out;
 }
 
-/** The team's list range: from its header's start to the end of its last row. `before` and
- *  `after` are where the rows around it end and start (another team, the Pinned group), when there
- *  are any: a drop's slack never reaches into them. */
+/** The team's list range: from its first card's start to the end of its last row. `before` and
+ *  `after` are where the rows around it end and start (another team's, the Pinned group), when
+ *  there are any: a drop's slack never reaches into them. */
 export function teamRange(
   rows: readonly PaneRow[],
   boxes: readonly (RowBox | undefined)[],
   teamKey: string,
 ): (RowBox & { before?: number; after?: number }) | null {
-  const teamAt = rows.findIndex((r) => r.kind === "team" && r.teamKey === teamKey);
-  if (teamAt < 0 || !boxes[teamAt]) return null;
-  let last = teamAt;
-  while (last + 1 < rows.length && rows[last + 1]!.kind !== "team") last += 1;
+  const first = rows.findIndex((r) => ofTeam(r, teamKey));
+  if (first < 0 || !boxes[first]) return null;
+  let last = first;
+  for (let i = first + 1; i < rows.length; i++) if (ofTeam(rows[i]!, teamKey)) last = i;
   return {
-    start: boxes[teamAt]!.start,
-    end: boxes[last]?.end ?? boxes[teamAt]!.end,
-    before: boxes[teamAt - 1]?.end,
+    start: boxes[first]!.start,
+    end: boxes[last]?.end ?? boxes[first]!.end,
+    before: boxes[first - 1]?.end,
     after: boxes[last + 1]?.start,
   };
 }
 
-/** How far above the team's header a drag still counts as in the team, in list px. */
+/** How far above the team's first card a drag still counts as in the team, in list px. */
 export const CARD_DROP_SLACK_ABOVE_PX = 8;
 /** How far below the team's last row a drag still counts as in the team (a drop after its last
  *  card), in list px. */
@@ -110,7 +107,7 @@ export const CARD_DROP_SLACK_X_PX = 48;
 /** The words for a card press dragged that cannot move it, said in the pane's live region. */
 export const CARD_MOVE_REFUSED = {
   filtered: "Cards can't move while a search or filter is on. Clear them to move it.",
-  byStatus: "Cards move in the By team arrangement. Switch to it to move this one.",
+  byStatus: "Cards move only while the agents are listed by workspace.",
   noPill: "This card has no pill in the tray, so it has no place in the order to move.",
   nowhere: "This card has no other card in its team to move past.",
 } as const;
@@ -184,7 +181,7 @@ export function cardDropTarget(
 
 /** Where the drop line for `slot` is drawn: in the top air of the card it lands before, or after
  *  the last card. After the last card it never reaches into the row that follows (the No
- *  workspace bucket, the next team): it stops at that row's top edge. */
+ *  workspace bucket, another team's card): it stops at that row's top edge. */
 function lineYForSlot(blocks: readonly PaneCardBlock[], slot: number): number {
   if (slot < blocks.length) return blocks[slot]!.start + DROP_LINE_INSET_PX;
   const last = blocks[blocks.length - 1]!;

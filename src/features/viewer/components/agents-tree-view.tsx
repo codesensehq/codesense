@@ -7,10 +7,9 @@ import { activityLine } from "../lib/agent-list-search";
 import { ringWithRollUp, tabRingOf } from "../lib/tab-status-ring";
 export { searchTextOf, activityLine, type SearchIdentity } from "../lib/agent-list-search";
 import { RowMenu } from "./agent-row-menu";
-import { Identity, teamNameOf, type IdentityContext } from "./agent-row-identity-context";
+import { Identity, type IdentityContext } from "./agent-row-identity-context";
 export { Identity, teamNameOf, type IdentityContext } from "./agent-row-identity-context";
 import {
-  useAgentListProjectionStore,
   useAgentStatusOrder,
   projectedStatusNodes,
 } from "@/features/viewer/lib/agent-list-projection";
@@ -48,11 +47,9 @@ import { getManagedTreeAccent } from "@/shared/lib/pipeline-graph/epic-colors";
 import { useIsLightViewerTheme } from "@/shared/lib/viewer-theme";
 import {
   managerFoldKey,
-  teamFoldKey,
   workspaceFoldKey,
   workspaceGroupKey,
 } from "@/shared/lib/workspace-key";
-import { useOrgStore } from "@/shared/stores/org-store";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   memo,
@@ -193,7 +190,6 @@ import {
   topMark,
   type StatusMarkKind,
 } from "@/shared/lib/status-mark";
-import { NO_TEAM_SENTINEL, parseTeamKey } from "@/shared/lib/team-key";
 import {
   agentStatusWord,
   agentStatusWords,
@@ -322,9 +318,10 @@ function WorkspaceWaitNote({
 }
 
 /**
- * The agents pane's list: the filter field, then every visible team as team › workspace
- * › agent, or by status. `planAgentsPane` decides what shows; this view draws it and owns only
- * row selection, explicit workspace reveal and the list's arrow-key movement.
+ * The agents pane's list: the filter field, then every team's agents together, by workspace,
+ * status, manager or work, with no team layer. `planAgentsPane` decides what shows; this view
+ * draws it and owns only row selection, explicit workspace reveal and the list's arrow-key
+ * movement.
  */
 export interface AgentsTreeViewProps extends RowActions {
   /** The team a node that names none belongs to (the pane's home team): the default place a row's
@@ -333,25 +330,11 @@ export interface AgentsTreeViewProps extends RowActions {
   /** The team the empty state's Launch agent opens the sheet in (the viewer's); defaults to
    *  `teamKey`. */
   launchTeamKey?: string;
-  /** Every team with live agents, in the pane's fixed team order, hidden ones too: the whole,
-   *  unfiltered trees (the plan says what shows). */
+  /** Every team with live agents, in the pane's fixed team order: the whole, unfiltered trees
+   *  (the plan says what shows). */
   teams: readonly PaneTeam[];
-  /** Every team the user has open (for the Teams checklist, which lists them all). */
-  openTeamKeys: readonly string[];
   /** What shows, from `planAgentsPane`. */
   plan: PanePlan;
-  hiddenTeams: readonly string[];
-  onSetTeamHidden: (teamKey: string, hidden: boolean) => void;
-  onShowAllTeams: () => void;
-  /** Team headers offer a funnel (more than one team can show). */
-  teamFunnel?: boolean;
-  /** Tiles on: the list names no team, so the pane draws none of the team controls and words. */
-  teamless?: boolean;
-  /** The team the hide list narrows the pane to, if it leaves only one showing. */
-  focusedTeam?: string | null;
-  /** A team header's funnel: show only that team, or (when it is the one shown) put back what was
-   *  hidden before. */
-  onToggleTeamFocus?: (teamKey: string) => void;
   query: string;
   onQueryChange: (query: string) => void;
   status: AgentStatusFilter;
@@ -363,19 +346,18 @@ export interface AgentsTreeViewProps extends RowActions {
    *  a machine whose layout isn't read. An empty list says so rather than that nothing matches. */
   workspaceWait?: WorkspaceWait | null;
   onWorkspaceChange: (workspace: PaneWorkspaceFilter | null) => void;
-  /** Clears the search, the Show filter, the workspace arrow filter and the agent chip, and shows
-   *  every team. */
+  /** Clears the search, the Show filter, the workspace arrow filter and the agent chip. */
   onClearAll: () => void;
   arrange: AgentListArrange;
   arrangeAnchor?: { key: string; within: number; offset: number } | null;
   onArrangeAnchorConsumed?: () => void;
   onArrangeChange: (arrange: AgentListArrange) => void;
-  /** The arrangements its menu offers; omitted, the team, status and manager ones. */
+  /** The arrangements its menu offers; omitted, the status and manager ones. */
   arrangeChoices?: readonly AgentListArrange[];
   statusOf: (row: AgentSessionRow) => AgentStatus;
   /** The agents that need a person, by `agentRowKey` (one handle can run in two teams). */
   needs: ReadonlySet<string>;
-  /** Folded teams and workspaces, by fold key. */
+  /** Folded workspaces and managers, by fold key. */
   collapsed: Readonly<Record<string, boolean>> | undefined;
   onToggleChildren: (key: string, collapse: boolean) => void;
   nowMs: number;
@@ -444,18 +426,14 @@ const SHOW_EMPTY_WORDS: Record<Exclude<AgentStatusFilter, "all">, string> = {
   idle: "No agents ready",
 };
 
-const ARRANGE_OPTIONS: readonly { id: AgentListArrange; label: string }[] = [
-  { id: "teams", label: "By team" },
-  { id: "status", label: "By status" },
-  { id: "manager", label: "By manager" },
-];
 const ARRANGE_LABELS: Record<AgentListArrange, string> = {
   work: "By work",
-  teams: "By team",
+  teams: "By workspace",
   status: "By status",
   manager: "By manager",
 };
-const TEAMLESS_ARRANGE_OPTIONS = ARRANGE_OPTIONS.filter((o) => o.id !== "teams");
+/** The dock's arrangements. */
+const ARRANGE_CHOICES: readonly AgentListArrange[] = ["status", "manager"];
 
 export function AgentsTreeView({
   pinning = true,
@@ -464,15 +442,7 @@ export function AgentsTreeView({
   teamKey,
   launchTeamKey,
   teams,
-  openTeamKeys,
   plan,
-  hiddenTeams,
-  onSetTeamHidden,
-  onShowAllTeams,
-  teamFunnel = false,
-  teamless = false,
-  focusedTeam = null,
-  onToggleTeamFocus,
   query,
   onQueryChange,
   status,
@@ -486,7 +456,7 @@ export function AgentsTreeView({
   arrangeAnchor,
   onArrangeAnchorConsumed,
   onArrangeChange,
-  arrangeChoices,
+  arrangeChoices = ARRANGE_CHOICES,
   workQuery = "",
   statusOf,
   needs,
@@ -570,7 +540,7 @@ export function AgentsTreeView({
     }
     return out;
   }, [plan.teams, baseOrders, allWorkspaces, softClosed, storedOrders, railKeys]);
-  // Cards move only in the team arrangement with nothing narrowing the list: a search, Show
+  // Cards move only in the workspace arrangement with nothing narrowing the list: a search, Show
   // filter, workspace chip or agent chip hides cards, which would make a drop's place ambiguous.
   const canReorder = arrange === "teams" && !plan.filtering;
   const rowsRef = useRef<readonly PaneRow[]>([]);
@@ -652,20 +622,6 @@ export function AgentsTreeView({
     : null;
   const draggingTeam = draggingCard?.teamKey ?? null;
   const draggingId = draggingCard?.workspaceId ?? null;
-  // A folded team's count says how many of its agents need you, whatever a Show filter, search or
-  // chip leaves in view: it is read from the team's whole tree.
-  const teamNeedCounts = useMemo(
-    () =>
-      Object.fromEntries(
-        teams.map((t) => [
-          t.teamKey,
-          flattenNodes(t.nodes).filter((n) =>
-            needs.has(agentRowKey(n.teamKey ?? t.teamKey, n.row.handle)),
-          ).length,
-        ]),
-      ),
-    [teams, needs],
-  );
   const [revealUnfolded, setRevealUnfolded] = useState<string[]>([]);
   const effectiveCollapsed = useMemo(() => {
     const folds = { ...collapsed };
@@ -696,12 +652,10 @@ export function AgentsTreeView({
         pinnedExpanded,
         pinnedVisibleMax: PINNED_VISIBLE_MAX,
         teams: plan.teams,
-        teamHeads: !teamless,
         arrange,
         statusRows,
         collapsed: effectiveCollapsed,
         needs,
-        teamNeedCounts,
         arrowFilter: workspace,
         filtering: plan.freezesFolds,
         workspaceOrder: orderIdsByTeam,
@@ -720,7 +674,6 @@ export function AgentsTreeView({
       statusRows,
       effectiveCollapsed,
       needs,
-      teamNeedCounts,
       workspace,
       orderIdsByTeam,
       railKeys,
@@ -861,10 +814,7 @@ export function AgentsTreeView({
       onWorkspaceRevealDone();
       return;
     }
-    setRevealUnfolded([
-      teamFoldKey(workspaceReveal.teamKey),
-      workspaceFoldKey(workspaceReveal.teamKey, workspaceReveal.workspaceId),
-    ]);
+    setRevealUnfolded([workspaceFoldKey(workspaceReveal.teamKey, workspaceReveal.workspaceId)]);
     revealReq.request({
       kind: "workspace",
       teamKey: workspaceReveal.teamKey,
@@ -885,14 +835,7 @@ export function AgentsTreeView({
       const name = agentNameOf(teams, managerTeam, handle);
       if (filtering) {
         toast(`${name} is hidden by the current search or filter.`, {
-          action: {
-            label: teamless ? "Clear search and filters" : "Clear search, filters and teams",
-            onClick: onClearAll,
-          },
-        });
-      } else if (hiddenTeams.includes(managerTeam)) {
-        toast(`${name} is in a team the pane hides.`, {
-          action: { label: "Show team", onClick: () => onSetTeamHidden(managerTeam, false) },
+          action: { label: "Clear search and filters", onClick: onClearAll },
         });
       } else {
         toast(`${name} is not listed right now.`);
@@ -905,7 +848,6 @@ export function AgentsTreeView({
       ancestors.push(managerFoldKey(hit.teamKey, parent));
     setRevealUnfolded([
       ...ancestors,
-      teamFoldKey(hit.teamKey),
       workspaceFoldKey(hit.teamKey, hit.node.workspace?.id ?? NO_WORKSPACE_ID),
     ]);
     // The chip picks the manager the way a row click does: its CLI comes up.
@@ -986,13 +928,11 @@ export function AgentsTreeView({
       );
       const row = focused ? paneRows[Number(focused.dataset.rowIndex)] : undefined;
       const key =
-        row?.kind === "team"
-          ? teamFoldKey(row.teamKey)
-          : row?.kind === "ws"
-            ? workspaceFoldKey(row.teamKey, row.group.workspaceId)
-            : row?.kind === "agent" && row.managerCanFold
-              ? managerFoldKey(row.teamKey, row.node.row.handle)
-              : null;
+        row?.kind === "ws"
+          ? workspaceFoldKey(row.teamKey, row.group.workspaceId)
+          : row?.kind === "agent" && row.managerCanFold
+            ? managerFoldKey(row.teamKey, row.node.row.handle)
+            : null;
       if (key && !plan.freezesFolds) {
         e.preventDefault();
         if (!e.repeat) toggleFold(key, e.key === "ArrowLeft");
@@ -1225,40 +1165,22 @@ export function AgentsTreeView({
     nameOf: (rowTeam, handle) =>
       agentNames.get(`${rowTeam ?? ""}|${handle}`) ?? agentNames.get(`|${handle}`),
     nodeOf: (teamKey, handle) => (handle ? teamNode(teams, teamKey, handle) : null),
-    multiTeam: teams.length > 1 && !teamless,
   };
 
   const anyAgents = teams.some((t) => t.nodes.length > 0);
-  // The agent chip's agent has nothing running in the teams in view, and no other filter is on:
-  // the list says so, as it does with no agents at all, or that it runs only in a hidden team.
+  // The agent chip's agent has nothing running, and no other filter is on: the list says so, as
+  // it does with no agents at all.
   const chipEmpty =
     agentFilterName !== null &&
     plan.visible === 0 &&
     query.trim() === "" &&
     status === "all" &&
     workspace === null;
-  // Every team the Teams checklist lists is unchecked. An empty open team still checked shows
-  // the pane's usual empty state instead.
-  const checklistTeams = [...new Set([...openTeamKeys, ...teams.map((t) => t.teamKey)])].filter(
-    (k) => k !== NO_TEAM_SENTINEL,
-  );
-  const everyTeamHidden =
-    checklistTeams.length > 0 && checklistTeams.every((k) => hiddenTeams.includes(k));
-  // Nothing in view and nothing narrows it: the teams shown have no agents (theirs run in teams
-  // the checklist hides).
+  // Nothing in view and nothing narrows it.
   const noAgentsShown = plan.visible === 0 && !plan.filtering && shownPinned.length === 0;
-  // The hidden teams that have agents: with none shown, the empty state offers to show them.
-  const hiddenTeamsWithAgents = noAgentsShown
-    ? teams
-        .filter((t) => t.nodes.length > 0 && hiddenTeams.includes(t.teamKey))
-        .map((t) => t.teamKey)
-    : [];
   // Only the Show filter narrows the list: an empty list says which bucket is empty.
   const showFilterOnly =
     status !== "all" && query.trim() === "" && workspace === null && agentFilterName === null;
-  // The chip's agent runs only in hidden teams: its note and its Clear agent filter win over
-  // "Every team is hidden", which offers neither.
-  const chipInHiddenTeams = chipEmpty && plan.chipHiddenTeams.length > 0;
 
   return (
     <>
@@ -1268,14 +1190,6 @@ export function AgentsTreeView({
         status={status}
         onStatusChange={onStatusChange}
         plan={plan}
-        teams={teams}
-        openTeamKeys={openTeamKeys}
-        hiddenTeams={hiddenTeams}
-        onSetTeamHidden={onSetTeamHidden}
-        onShowAllTeams={onShowAllTeams}
-        teamless={teamless}
-        focusedTeam={focusedTeam}
-        onToggleTeamFocus={onToggleTeamFocus}
         workspace={workspace}
         workspaceLabel={workspaceLabel}
         onWorkspaceChange={onWorkspaceChange}
@@ -1300,8 +1214,7 @@ export function AgentsTreeView({
         status === "all" &&
         agentFilterName === null ? (
           <WorkspaceWaitNote wait={workspaceWait} onClear={() => onWorkspaceChange(null)} />
-        ) : (!anyAgents || chipEmpty || noAgentsShown) &&
-          (!everyTeamHidden || chipInHiddenTeams) ? (
+        ) : !anyAgents || chipEmpty || noAgentsShown ? (
           <>
             {paneRows.map((row, index) =>
               row.kind === "pinned" ? (
@@ -1327,23 +1240,10 @@ export function AgentsTreeView({
             )}
             <EmptyState
               filtered={chipEmpty ? agentFilterName : null}
-              hiddenTeams={chipEmpty ? plan.chipHiddenTeams : hiddenTeamsWithAgents}
-              onShowTeam={(team) => onSetTeamHidden(team, false)}
-              onClearAgentFilter={onClearAgentFilter}
-              teamless={teamless}
               onLaunch={() => openLaunchSheet({ teamKey: launchTeamKey ?? teamKey })}
             />
           </>
-        ) : plan.visible === 0 && everyTeamHidden ? (
-          <div className="px-[15px] py-3" data-testid="agents-all-hidden">
-            <p className="text-[12px] font-medium text-[var(--ag-text)]">Every team is hidden</p>
-            <p className="mt-1 text-[11px] leading-[15px] text-[var(--ag-faint)]">
-              Show a team from the Teams checklist.
-            </p>
-            <button type="button" className="ag-link mt-1.5" onClick={onShowAllTeams}>
-              Show all teams
-            </button>
-          </div>
+
         ) : plan.visible === 0 && shownPinned.length === 0 && showFilterOnly ? (
           <div className="px-[15px] py-3" data-testid="agents-show-empty">
             <p className="text-[12px] font-medium text-[var(--ag-text)]">
@@ -1360,12 +1260,10 @@ export function AgentsTreeView({
           <div className="px-[15px] py-3" data-testid="agents-no-match">
             <p className="text-[12px] font-medium text-[var(--ag-text)]">Nothing matches</p>
             <p className="mt-1 text-[11px] leading-[15px] text-[var(--ag-faint)]">
-              {teamless
-                ? "No agent matches the current search and filters."
-                : "No agent in these teams matches the current search and filters."}
+              No agent matches the current search and filters.
             </p>
             <button type="button" className="ag-link mt-1.5" onClick={onClearAll}>
-              {teamless ? "Clear search and filters" : "Clear search, filters and teams"}
+              Clear search and filters
             </button>
           </div>
         ) : (
@@ -1429,20 +1327,6 @@ export function AgentsTreeView({
                       ...(row.kind === "ws"
                         ? { paddingBlock: `${WS_GAP_PX}px ${WS_GAP_BELOW_PX}px` }
                         : null),
-                      // A team header gets air above it, so it does not sit against the team above.
-                      // The first header sits just under the find field.
-                      ...(row.kind === "team"
-                        ? {
-                            paddingTop:
-                              virtualRow.index === 0
-                                ? FIRST_TEAM_GAP_PX
-                                : paneRows[virtualRow.index - 1]?.kind === "pinned"
-                                  ? PINNED_TEAM_GAP_PX
-                                  : paneRows[virtualRow.index - 1]?.kind === "team"
-                                    ? FOLDED_TEAM_GAP_PX
-                                    : TEAM_GAP_PX,
-                          }
-                        : null),
                       // A status section after the first opens with air, like a card does.
                       ...(row.kind === "status-head" && virtualRow.index > 0
                         ? { paddingTop: STATUS_GAP_PX }
@@ -1454,11 +1338,6 @@ export function AgentsTreeView({
                       semantics={semantics}
                       tree={tree}
                       needs={needs}
-                      teamFocus={
-                        teamFunnel && onToggleTeamFocus
-                          ? { focused: focusedTeam, onToggle: onToggleTeamFocus }
-                          : undefined
-                      }
                       filtering={plan.freezesFolds}
                       reorder={
                         row.kind === "ws" && row.group.workspaceId !== NO_WORKSPACE_ID
@@ -1676,7 +1555,6 @@ function launcherNameOf(tree: TreeProps, node: AgentTreeNode): string | undefine
 /** Each row kind's height before it is measured, in px. */
 const ROW_ESTIMATE_PX: Record<PaneRow["kind"], number> = {
   pinned: 120,
-  team: 30,
   ws: 34,
   agent: 52,
   "manager-head": 26,
@@ -1689,14 +1567,6 @@ const ROW_ESTIMATE_PX: Record<PaneRow["kind"], number> = {
 const WS_GAP_PX = 10;
 /** The air below a workspace card, a little less than above it. */
 const WS_GAP_BELOW_PX = 6;
-/** The air above a team header: more than above a card, so teams read as the larger break. */
-const TEAM_GAP_PX = 18;
-/** The air above the list's first team header, under the find field. */
-const FIRST_TEAM_GAP_PX = 4;
-/** The air above the first team header under the Pinned group, whose rows already end in air. */
-const PINNED_TEAM_GAP_PX = 12;
-/** The air above a team header right under a folded one: folded teams stack as a short list. */
-const FOLDED_TEAM_GAP_PX = 4;
 /** The air above a status section's heading, after the first. */
 const STATUS_GAP_PX = 8;
 
@@ -1723,15 +1593,12 @@ function PaneRowView({
   onWorkspaceChange,
   onToggleChildren,
   onTogglePinnedExpanded,
-  teamFocus,
 }: {
   row: PaneRow;
   /** The row's heading level and its agents' places, from {@link paneRowSemantics}. */
   semantics: PaneRowSemantics | undefined;
   tree: TreeProps;
   needs: ReadonlySet<string>;
-  /** Team headers' funnel, when the pane offers one. */
-  teamFocus?: { focused: string | null; onToggle: (teamKey: string) => void };
   /** Folds are frozen (a search or the workspace chip): headers cannot fold now. */
   filtering: boolean;
   /** A workspace card that can be dragged to a new place: starts the press on its head row. */
@@ -1793,19 +1660,6 @@ function PaneRowView({
             </button>
           )}
         </div>
-      );
-    case "team":
-      return (
-        <TeamHead
-          headingLevel={level}
-          teamKey={row.teamKey}
-          needCount={row.needCount}
-          folded={row.folded}
-          frozen={filtering}
-          onToggleFold={(folded) => onToggleChildren(teamFoldKey(row.teamKey), folded)}
-          funnelOn={teamFocus?.focused === row.teamKey}
-          onFunnel={teamFocus ? () => teamFocus.onToggle(row.teamKey) : undefined}
-        />
       );
     case "ws":
       return (
@@ -1938,7 +1792,6 @@ function PaneRowView({
           node={row.node}
           facts={rowFactsOf(identity, row.node, row.teamKey)}
           status={statusOf(row.node.row)}
-          showTeam={tree.multiTeam}
           depth={0}
           elapsed={formatElapsed(row.node.row.startedAtMs, nowMs)}
           nowMs={statusOf(row.node.row) === "stalled" ? nowMs : 0}
@@ -1997,18 +1850,11 @@ function fadeFoot(region: HTMLElement | null) {
 
 /** The find field: search, the chips that name each active filter, and the filter menu. */
 function FilterField({
-  openTeamKeys,
   query,
   onQueryChange,
   status,
   onStatusChange,
   plan,
-  teams,
-  hiddenTeams,
-  onSetTeamHidden,
-  onShowAllTeams,
-  focusedTeam,
-  onToggleTeamFocus,
   workspace,
   workspaceLabel,
   onWorkspaceChange,
@@ -2017,45 +1863,29 @@ function FilterField({
   arrangeChoices,
   agentFilterName,
   onClearAgentFilter,
-  teamless,
 }: {
   query: string;
   onQueryChange: (query: string) => void;
   status: AgentStatusFilter;
   onStatusChange: (status: AgentStatusFilter) => void;
   plan: PanePlan;
-  teams: readonly PaneTeam[];
-  /** Every team the user has open, so the checklist lists them even with no agents yet. */
-  openTeamKeys: readonly string[];
-  hiddenTeams: readonly string[];
-  onSetTeamHidden: (teamKey: string, hidden: boolean) => void;
-  onShowAllTeams: () => void;
-  /** The team a header's funnel (or the checklist) narrows the pane to: its chip names it. */
-  focusedTeam: string | null;
-  onToggleTeamFocus?: (teamKey: string) => void;
   workspace: PaneWorkspaceFilter | null;
   workspaceLabel: string | null;
   onWorkspaceChange: (workspace: PaneWorkspaceFilter | null) => void;
   arrange: AgentListArrange;
   onArrangeChange: (arrange: AgentListArrange) => void;
-  /** The arrangements its menu offers; omitted, the team, status and manager ones. */
-  arrangeChoices?: readonly AgentListArrange[];
+  /** The arrangements its menu offers. */
+  arrangeChoices: readonly AgentListArrange[];
   agentFilterName: string | null;
   onClearAgentFilter: () => void;
-  teamless: boolean;
 }): React.JSX.Element {
   const [menuOpen, setMenuOpen] = useState(false);
-  const { teamLabelOf } = useContext(Identity);
   const fieldRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const regionRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
-  const arrangeOptions = arrangeChoices
-    ? arrangeChoices.map((id) => ({ id, label: ARRANGE_LABELS[id] }))
-    : teamless
-      ? TEAMLESS_ARRANGE_OPTIONS
-      : ARRANGE_OPTIONS;
+  const arrangeOptions = arrangeChoices.map((id) => ({ id, label: ARRANGE_LABELS[id] }));
 
   // Opening the menu moves focus into it, onto its first control.
   useEffect(() => {
@@ -2096,47 +1926,15 @@ function FilterField({
   }, [menuOpen]);
   useLayoutEffect(() => fadeFoot(regionRef.current), [place]);
 
-  // Hidden teams that still have agents: a hidden team with none left is not on the pane.
-  const pickedHidden = hiddenTeams.filter((key) => teams.some((t) => t.teamKey === key));
   const wsLabel = workspace ? (workspaceLabel ?? "No workspace") : "";
   const showOption = SHOW_OPTIONS.find((o) => o.id === status);
   const chips: { key: string; label: string; clearLabel: string; onClear: () => void }[] = [];
-  if (focusedTeam && onToggleTeamFocus) {
-    // Only one team shows: the chip names it, as the menu does, and its × shows the others again.
-    const focusName = teamLabelOf(focusedTeam);
-    chips.push({
-      key: "team",
-      label: `Team: ${focusName}`,
-      clearLabel: "Show the other teams",
-      onClear: () => onToggleTeamFocus(focusedTeam),
-    });
-  } else if (pickedHidden.length > 0) {
-    chips.push({
-      key: "teams",
-      // The chip names what is hidden (its × shows them again), not what is shown.
-      label:
-        pickedHidden.length === 1
-          ? `${teamLabelOf(pickedHidden[0]!)} hidden`
-          : `${pickedHidden.length} teams hidden`,
-      clearLabel: pickedHidden.length === 1 ? "Show the hidden team" : "Show the hidden teams",
-      onClear: onShowAllTeams,
-    });
-  }
   if (showOption && status !== "all") {
     chips.push({
       key: "show",
       label: showOption.label,
       clearLabel: `Clear the ${showOption.label} filter`,
       onClear: () => onStatusChange("all"),
-    });
-  }
-  if (arrange === "status" && !teamless) {
-    // The Arrange choice shows as a chip too, so a list that is not drawn by team says so.
-    chips.push({
-      key: "arrange",
-      label: "By status",
-      clearLabel: "Arrange by team",
-      onClear: () => onArrangeChange("teams"),
     });
   }
   if (workspace) {
@@ -2156,58 +1954,6 @@ function FilterField({
     });
   }
 
-  // Teams checklist: every open team, grouped by organisation, in the pane's order. A team with
-  // no agents yet is listed with 0, so opening a context repo is never invisible here.
-  const orgNames = useOrgStore((s) => s.orgs);
-  const orgNameOf = useMemo(
-    () => new Map(orgNames.map((o) => [o.slug, o.display_name])),
-    [orgNames],
-  );
-  const orgs = new Map<string, { teamKey: string; count: number }[]>();
-  const countOf = new Map(teams.map((t) => [t.teamKey, countNodes(t.nodes)]));
-  const projectedTeamOrder = useAgentListProjectionStore((state) => state.teamOrder);
-  const checklistKeys = [...new Set([...openTeamKeys, ...teams.map((team) => team.teamKey)])]
-    .filter((key) => key !== NO_TEAM_SENTINEL)
-    .sort((a, b) => projectedTeamOrder.indexOf(a) - projectedTeamOrder.indexOf(b))
-    .map((teamKey) => ({ teamKey }));
-  // The pane always keeps one team in view: the last team the checklist shows checked cannot be
-  // unchecked. Every listed team counts, one with no agents yet included.
-  const lastShown = (teamKey: string) =>
-    !hiddenTeams.includes(teamKey) &&
-    !checklistKeys.some((t) => t.teamKey !== teamKey && !hiddenTeams.includes(t.teamKey));
-  for (const { teamKey } of checklistKeys) {
-    const { orgSlug } = parseTeamKey(teamKey);
-    const list = orgs.get(orgSlug) ?? [];
-    list.push({ teamKey, count: countOf.get(teamKey) ?? 0 });
-    orgs.set(orgSlug, list);
-  }
-
-  const teamsSection = (
-    <>
-      <div className="ag-fm-sec">Teams</div>
-      {[...orgs.entries()].map(([orgSlug, list]) => (
-        <div key={orgSlug} className="ag-fm-org">
-          <div className="ag-fm-orgname">{orgNameOf.get(orgSlug) || orgSlug}</div>
-          {list.map((t) => (
-            <label
-              key={t.teamKey}
-              className="ag-fm-team"
-              title={lastShown(t.teamKey) ? "The pane always shows at least one team" : undefined}
-            >
-              <input
-                type="checkbox"
-                checked={!hiddenTeams.includes(t.teamKey)}
-                disabled={lastShown(t.teamKey)}
-                onChange={(e) => onSetTeamHidden(t.teamKey, !e.target.checked)}
-              />
-              <span className="truncate">{teamNameOf(t.teamKey)}</span>
-              <span className="ag-fm-n">{t.count}</span>
-            </label>
-          ))}
-        </div>
-      ))}
-    </>
-  );
   const showSection = (
     <>
       <div className="ag-fm-sec" id={`${menuId}-show`}>
@@ -2332,18 +2078,16 @@ function FilterField({
               setMenuOpen(false);
             }}
           >
-            {/* With too little room, the long section scrolls (Teams, or Show when there are no
-                teams) and what follows it stays in view. */}
+            {/* With too little room, the Show section scrolls and what follows it stays in view. */}
             <div
               ref={regionRef}
               className="ag-fm-scroll"
               data-testid="agents-filter-scroll"
-              data-section={teamless ? "Show" : "Teams"}
+              data-section="Show"
               onScroll={(e) => fadeFoot(e.currentTarget)}
             >
-              {teamless ? showSection : teamsSection}
+              {showSection}
             </div>
-            {!teamless && showSection}
             <div className="ag-fm-sec" aria-hidden>
               Arrange
             </div>
@@ -2395,102 +2139,6 @@ function radioGroupKeys<T extends string>(
     at < 0 ? (step > 0 ? 0 : options.length - 1) : (at + step + options.length) % options.length;
   choose(options[next]!.id);
   e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')[next]?.focus();
-}
-
-/** One team's header (`org › team`). It folds on click; its funnel (shown on hover or focus, and
- *  while on) shows only this team. The agents under it are separate rows of the list. */
-function TeamHead({
-  headingLevel = 3,
-  teamKey,
-  needCount,
-  folded,
-  frozen,
-  onToggleFold,
-  funnelOn = false,
-  onFunnel,
-}: {
-  /** The header's heading level in the list. */
-  headingLevel?: 3 | 4 | null;
-  teamKey: string;
-  needCount: number;
-  folded: boolean;
-  /** A search or the workspace chip is on: every group is open, so the fold cannot change now. */
-  frozen: boolean;
-  onToggleFold: (folded: boolean) => void;
-  /** Only this team shows, by the funnel or the Teams checklist. */
-  funnelOn?: boolean;
-  /** The funnel's click; no funnel when the pane has one team to show. */
-  onFunnel?: () => void;
-}): React.JSX.Element {
-  const { orgSlug } = parseTeamKey(teamKey);
-  // The org's saved name ("Codesense"), not its context repo's path.
-  const orgName = useOrgStore((s) => s.orgs.find((o) => o.slug === orgSlug)?.display_name);
-  // A team reads by its name and its rule, in the pane's own ink: colour in the pane means status
-  // and machine, so a team does not take a hue of its own. Its controls name it as "org › team"
-  // where another open team shares the name.
-  const name = teamNameOf(teamKey);
-  const label = useContext(Identity).teamLabelOf(teamKey);
-  return (
-    <div
-      className="ag-team"
-      data-testid="agents-team-group"
-      data-team-key={teamKey}
-      data-funnel={onFunnel ? (funnelOn ? "on" : "off") : undefined}
-    >
-      {/* The heading holds only the fold button, so the funnel beside it stays out of its name. */}
-      <PaneHeading level={headingLevel ?? 3} className="ag-team-title">
-        <button
-          type="button"
-          className="ag-team-head"
-          aria-expanded={!folded}
-          aria-disabled={frozen || undefined}
-          title={
-            frozen
-              ? "Clear the search or the workspace chip to fold this team"
-              : folded
-                ? `Show ${label}`
-                : `Fold ${label}`
-          }
-          onClick={() => {
-            if (!frozen) onToggleFold(!folded);
-          }}
-        >
-          <span className="ag-team-org" title={orgSlug}>
-            {orgName || orgSlug}
-          </span>
-          <span className="ag-team-sep" aria-hidden>
-            ›
-          </span>
-          <span className="ag-team-name truncate">{name}</span>
-          {folded && needCount > 0 && (
-            <span role="img" className="ag-team-need" aria-label={`${needCount} need you`}>
-              <StatusMark mark="question" size={6} />
-              {needCount}
-            </span>
-          )}
-          <ChevronDown
-            className={cn("ag-team-chevron size-3 shrink-0", folded && "-rotate-90")}
-            aria-hidden
-          />
-        </button>
-      </PaneHeading>
-      {onFunnel && (
-        // Beside the header, not inside it (no nested buttons): it takes the chevron's place on
-        // hover or focus, as a workspace card's filter does, and stays while it is on.
-        <button
-          type="button"
-          className="ag-team-funnel"
-          data-testid="agents-team-funnel"
-          aria-label={`Filter to ${label}`}
-          aria-pressed={funnelOn}
-          title={funnelOn ? "Show the other teams again" : `Show only ${label}`}
-          onClick={onFunnel}
-        >
-          <Filter className="size-3" aria-hidden />
-        </button>
-      )}
-    </div>
-  );
 }
 
 /** One workspace's header: its name folds it, its arrow filters the list to it (shown on hover or
@@ -2696,7 +2344,7 @@ function WorkspaceHead({
             />
           </span>
         )}
-        {/* One slot at the card's end: at rest the fold chevron (as on a team header); on hover or
+        {/* One slot at the card's end: at rest the fold chevron; on hover or
             focus the filter button takes its place; while the filter is on, the filter button stays. */}
         <span className="ag-ws-end">
           <ChevronDown className={cn("ag-ws-chevron size-3", folded && "-rotate-90")} aria-hidden />
@@ -2800,8 +2448,6 @@ interface TreeProps {
   nameOf: (teamKey: string | null | undefined, handle: string) => string | undefined;
   /** The node of a team's agent, for reading a row's launcher (a handoff). */
   nodeOf?: (teamKey: string, handle: string | null) => AgentTreeNode | null;
-  /** The list spans more than one team, so a Status row names its team. */
-  multiTeam: boolean;
 }
 
 /** What an agent is doing, for the end of its first line. `markApart`: a subagent mark beside the
@@ -3214,8 +2860,6 @@ type AgentListRowProps = {
   nowMs: number;
   /** The row is the Pinned group's copy, not its place in the workspace list. */
   inPinned?: boolean;
-  /** The row names its team on line two (Status view, where the sections span teams). */
-  showTeam?: boolean;
   /** A worker row names the agent that launched it on line two. */
   showManagerPill?: boolean;
   /** That launcher's name, when it is listed. */
@@ -3270,7 +2914,6 @@ const AgentListRow = memo(function AgentListRow({
   onQuickSend,
   onChat,
   inPinned = false,
-  showTeam = false,
   showManagerPill = false,
   launcherName,
   onSelectHandle,
@@ -3344,14 +2987,11 @@ const AgentListRow = memo(function AgentListRow({
   const viaName = launcherName ?? row.launchedBy ?? "";
   const place = rowWorkspace(node, { routine: facts.routine, tabless: facts.tabless });
   // Line two keeps the role and workspace even when the machine is offline; the Offline tag and
-  // the hint say the rest. A Status row names the team first, since its sections span teams.
+  // the hint say the rest.
   const machine = facts.machine;
   const local = !isRemoteMachineId(facts.machineId);
   const roleWord = role.label.split(" · ")[0] ?? "";
-  const teamWord = showTeam ? facts.teamLabel : null;
-  const detail = [teamWord, agentDetailLine({ role: roleWord, workspace: place, machine, model })]
-    .filter(Boolean)
-    .join(" · ");
+  const detail = agentDetailLine({ role: roleWord, workspace: place, machine, model });
   // Line two leaves out what goes without saying; the tooltip keeps the full line. A manager's or
   // a worker's role is the tooltip's (the face wears the mood, not the role), an agent on This Mac says nothing about its machine (a remote
   // one names its machine and shows its mark), and under its workspace card the row leaves the
@@ -3361,7 +3001,6 @@ const AgentListRow = memo(function AgentListRow({
   const stoppedWord =
     rowMark === "ended" || rowMark === "crashed" ? AGENT_STATUS_WORDS[status] : null;
   const { lead: detailHead, tail: detailTail } = agentRowLine({
-    team: teamWord,
     role: names.secondary ?? roleWord,
     pieceShowsRole: !names.secondary && role.piece !== "custom",
     workspace:
@@ -4131,71 +3770,14 @@ export function askLeadsWithWord(ask: string, word: string | null | undefined): 
 }
 
 /** Nothing running yet: say what will appear here, and where agents come from. Under the agent
- *  chip, say its agent has nothing running, or that it runs only in a team the pane hides.
- *  Without the chip, `hiddenTeams` are the hidden teams whose agents are all there is: say so,
- *  and offer to show each. */
+ *  chip, say its agent has nothing running. */
 function EmptyState({
   filtered,
-  hiddenTeams = [],
-  onShowTeam,
-  onClearAgentFilter,
-  teamless = false,
   onLaunch,
 }: {
   filtered: string | null;
-  /** The hidden teams the chip's agent runs in or, with no chip, the hidden teams with agents. */
-  hiddenTeams?: readonly string[];
-  onShowTeam?: (teamKey: string) => void;
-  onClearAgentFilter?: () => void;
-  teamless?: boolean;
   onLaunch: () => void;
 }): React.JSX.Element {
-  // A name two open teams share reads as "org › team".
-  const { teamLabelOf } = useContext(Identity);
-  const names = hiddenTeams.map(teamLabelOf);
-  if (!filtered && hiddenTeams.length > 0) {
-    return (
-      <div className="px-[15px] py-3" data-testid="agents-hidden-teams">
-        <p className="text-[12px] font-medium text-[var(--ag-text)]">Agents run in hidden teams</p>
-        <p className="mt-1 text-[11px] leading-[15px] text-[var(--ag-faint)]">
-          The teams shown have no agents running.
-        </p>
-        {onShowTeam && (
-          <div className="mt-1.5 flex flex-wrap gap-x-3">
-            {hiddenTeams.map((team, i) => (
-              <button key={team} type="button" className="ag-link" onClick={() => onShowTeam(team)}>
-                Show {names[i]}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-    );
-  }
-  if (filtered && hiddenTeams.length > 0) {
-    return (
-      <div className="px-[15px] py-3" data-testid="agents-chip-hidden">
-        <p className="text-[12px] font-medium text-[var(--ag-text)]">
-          {hiddenTeams.length === 1
-            ? `${filtered} runs in ${names[0]}, a hidden team`
-            : `${filtered} runs only in hidden teams`}
-        </p>
-        <div className="mt-1.5 flex flex-wrap gap-x-3">
-          {onShowTeam &&
-            hiddenTeams.map((team, i) => (
-              <button key={team} type="button" className="ag-link" onClick={() => onShowTeam(team)}>
-                Show {names[i]}
-              </button>
-            ))}
-          {onClearAgentFilter && (
-            <button type="button" className="ag-link" onClick={onClearAgentFilter}>
-              Clear agent filter
-            </button>
-          )}
-        </div>
-      </div>
-    );
-  }
   return (
     <div className="px-[15px] py-3">
       <p className="text-[12px] font-medium text-[var(--ag-text)]">
@@ -4203,9 +3785,7 @@ function EmptyState({
       </p>
       {!filtered && (
         <p className="mt-1 text-[11px] leading-[15px] text-[var(--ag-faint)]">
-          {teamless
-            ? "Agents you or other agents launch show here."
-            : "Agents you or other agents launch show here, grouped by team and workspace."}
+          Agents you or other agents launch show here.
         </p>
       )}
       {!filtered && (

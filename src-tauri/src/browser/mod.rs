@@ -23,9 +23,11 @@
 
 #[cfg(all(target_os = "macos", feature = "browser-engine"))]
 mod engine;
+pub(crate) mod favicon;
 /// An agent's cursor over a tab's page, drawn natively in its overlay.
 #[cfg(all(target_os = "macos", feature = "browser-engine"))]
 pub(crate) mod pointer;
+pub(crate) mod profile;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -202,12 +204,10 @@ impl BrowserRegistry {
         if shared().tabs.lock().unwrap().get(key).is_some_and(|tab| tab.created) {
             return Ok(());
         }
-        let window = self
-            .app
-            .webview_windows()
-            .into_iter()
-            .find(|(label, _)| crate::windows::is_main(label))
-            .map(|(_, window)| window)
+        let window = Iterator::find(&mut self.app.webview_windows().into_iter(), |(label, _)| {
+            crate::windows::is_main(label)
+        })
+        .map(|(_, window)| window)
             .ok_or(BrowserError::NotLoaded)?;
         open_in(&self.app, window, key, String::new())
             .await
@@ -350,8 +350,10 @@ pub fn is_browser_key(key: &str) -> bool {
     // The leaf-id grammar's local id: letters, digits, `.`, `_` and `-`, not only dots.
     key.strip_prefix("browser:").is_some_and(|id| {
         (1..=128).contains(&id.len())
-            && id.bytes().any(|b| b != b'.')
-            && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            && Iterator::any(&mut str::bytes(id), |b| b != b'.')
+            && Iterator::all(&mut str::bytes(id), |b| {
+                b.is_ascii_alphanumeric() || b"._-".contains(&b)
+            })
     })
 }
 
@@ -379,7 +381,10 @@ async fn on_main<R: Runtime, T: Send + 'static>(
 // The engine's side of each command. Without it, every one answers `ENGINE_MISSING`.
 
 #[cfg(all(target_os = "macos", feature = "browser-engine"))]
-use engine::{close, go, navigate, open, place, release, send_cdp, snapshot_ready, status, suspend};
+use engine::{
+    clear_cookies, close, go, navigate, open, place, release, send_cdp, snapshot_ready, status,
+    suspend,
+};
 
 #[cfg(not(all(target_os = "macos", feature = "browser-engine")))]
 mod no_engine {
@@ -407,10 +412,12 @@ mod no_engine {
     pub fn send_cdp(_: &str, _: &str) -> Result<(), String> {
         Err(ENGINE_MISSING.into())
     }
+    pub fn clear_cookies() {}
 }
 #[cfg(not(all(target_os = "macos", feature = "browser-engine")))]
 use no_engine::{
-    close, go, navigate, open, place, release, send_cdp, snapshot_ready, status, suspend,
+    clear_cookies, close, go, navigate, open, place, release, send_cdp, snapshot_ready, status,
+    suspend,
 };
 
 /// Whether a Browser tab can open in this build.
@@ -494,11 +501,12 @@ pub async fn browser_snapshot(
         on_main(&app, move || snapshot_ready(&k)).await?
     };
     let picture = if ready {
-        registry
-            .cdp(&key, "Page.captureScreenshot", serde_json::json!({ "format": "jpeg", "quality": 70 }))
-            .await
-            .ok()
-            .and_then(|r| r["data"].as_str().map(|d| format!("data:image/jpeg;base64,{d}")))
+        Result::ok(
+            registry
+                .cdp(&key, "Page.captureScreenshot", serde_json::json!({ "format": "jpeg", "quality": 70 }))
+                .await,
+        )
+        .and_then(|r| r["data"].as_str().map(|d| format!("data:image/jpeg;base64,{d}")))
     } else {
         None
     };
@@ -519,6 +527,54 @@ pub async fn browser_close(app: AppHandle, key: String) -> Result<(), String> {
     });
     // Hidden at once: the grace is for the page, not for the view.
     app.run_on_main_thread(move || release(&key)).map_err(|e| e.to_string())
+}
+
+/// Clear browsing data (All time): cookies and site data, and/or cached images and files. What
+/// the running engine can clear goes at once (cookies, the HTTP cache, the storage of `origins`:
+/// the open tabs' and the history's); what only the profile's files hold is cleared at the next
+/// start ([`profile::owe`]). Bookmarks and history are not touched here.
+#[tauri::command]
+pub async fn browser_clear_data(
+    app: AppHandle,
+    registry: tauri::State<'_, BrowserRegistry>,
+    cookies: bool,
+    cache: bool,
+    origins: Vec<String>,
+) -> Result<(), String> {
+    let kinds = profile::ClearKinds { cookies, cache };
+    if !cookies && !cache {
+        return Ok(());
+    }
+    let root = profile::root_for(&app)?;
+    profile::owe(&root, kinds)?;
+    if cache {
+        favicon::clear(&root);
+    }
+    if !status().available {
+        return Ok(());
+    }
+    if cookies {
+        let _ = on_main(&app, clear_cookies).await;
+    }
+    // A live tab carries the CDP calls; with none open, the next start clears the files.
+    let tab = shared().tabs.lock().unwrap().keys().next().cloned();
+    if let Some(tab) = tab {
+        if cache {
+            let _ = registry.cdp(&tab, "Network.clearBrowserCache", serde_json::json!({})).await;
+        }
+        if cookies {
+            for origin in origins.iter().filter(|o| o.starts_with("https://") || o.starts_with("http://")) {
+                let _ = registry
+                    .cdp(
+                        &tab,
+                        "Storage.clearDataForOrigin",
+                        serde_json::json!({ "origin": origin, "storageTypes": "all" }),
+                    )
+                    .await;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Forgets a destroyed tab: its state, and the callbacks an agent registered on it.

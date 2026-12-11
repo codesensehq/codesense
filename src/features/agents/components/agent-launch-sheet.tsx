@@ -833,7 +833,7 @@ export function AgentLaunchSheet({
               {agent && (
                 <p className="truncate text-[13px] text-muted-foreground">
                   {agent.description ||
-                    `${placeLabel(agent, teamless)} · ${runtimeLabel(agent.runtime)}`}
+                    `${placeLabel(agent)} · ${runtimeLabel(agent.runtime)}`}
                 </p>
               )}
               <DialogDescription className="mt-1 text-[13px]">
@@ -1431,15 +1431,15 @@ function AgentPicker({
   onChange: (key: string) => void;
 }): React.JSX.Element {
   const noteId = useId();
-  const { mine, teams, builtin } = groupAgents(agents);
+  const { mine, shared, builtin } = groupAgents(agents);
   // One-off launches still reach the templates, grouped at the bottom under "Templates".
   // A saved agent (Mine / Team) is always what you'd pick first.
   const groups: { id: string; label: string | null; rows: AgentRow[] }[] = [
     ...(teamless
-      ? [{ id: "saved", label: null, rows: [...mine, ...teams.flatMap((t) => t.rows)] }]
+      ? [{ id: "saved", label: null, rows: [...mine, ...shared] }]
       : [
           { id: "mine", label: "Mine", rows: mine },
-          ...teams.map((t) => ({ id: t.id, label: t.label, rows: t.rows })),
+          { id: "shared", label: "Shared", rows: shared },
         ]),
     { id: "builtin", label: "Templates", rows: builtin },
   ].filter((g) => g.rows.length > 0);

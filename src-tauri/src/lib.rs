@@ -1639,6 +1639,7 @@ pub fn run() {
             commands::files::read_file,
             commands::person_opens::grant_person_open,
             commands::files::file_in_context,
+            windows::finder_open::take_finder_opens,
             commands::files::read_image_file,
             commands::file_surface::file_surface_call,
             live_hub::files::file_surface_prepare_view,
@@ -1960,6 +1961,8 @@ pub fn run() {
             browser::browser_go,
             browser::browser_snapshot,
             browser::browser_close,
+            browser::browser_clear_data,
+            browser::favicon::browser_favicon,
             commands::app_tile::app_read,
             commands::app_tile::app_view,
             commands::app_tile::app_call,
@@ -2208,7 +2211,8 @@ pub fn run() {
                 // the app stuck hidden (AC-2 restore fails).
                 windows::lifecycle::show_main(app);
             }
-            _ => {}
+            // Files Finder opens with the app become tiles (`windows::finder_open`).
+            other => windows::finder_open::on_run_event(app, &other),
         });
 }
 

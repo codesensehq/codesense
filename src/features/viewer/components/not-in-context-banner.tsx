@@ -4,8 +4,8 @@
  * viewer shows the same banner over it, "Not in your context", with one action, **Add to context**.
  * That copies the file into a team's content folder the person picks (`ingestFileUnique`, a
  * `-2` suffix on a name clash), says where it went, and turns the tile into the copy, so the file
- * then lives in one place. A type the app can't preview from outside yet says so in place of a
- * viewer, instead of drawing a broken one.
+ * then lives in one place. HTML shows as source until it's added, so none of its scripts run; a
+ * type the app can't show from outside says so in place of a viewer, instead of a broken one.
  */
 import { useEffect, useState, type ReactNode } from "react";
 import { FileWarning } from "lucide-react";
@@ -22,15 +22,33 @@ import { openFileInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { basename, relative } from "@/shared/lib/path";
 import { buildTeamKey } from "@/shared/lib/team-key";
 import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
-import { getViewerFileType, type ViewerFileType } from "@/shared/lib/viewer-file-type";
+import { CodeFileViewer } from "@/features/viewer/components/code-file-viewer";
+import { extensionOf, getViewerFileType } from "@/shared/lib/viewer-file-type";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { postStatusLine } from "@/shared/stores/status-line-store";
 import { fileInContext } from "@/tauri/commands";
 
 const NO_TEAMS: readonly string[] = [];
 
-/** Types the app reads from outside a context today; the others need their own viewer route. */
-const PREVIEWS_OUTSIDE: ReadonlySet<ViewerFileType> = new Set(["markdown", "code", "excalidraw"]);
+/** How a file outside every context shows: in its own viewer (text, and images and PDF, which run
+ *  nothing), as source (HTML, whose scripts never run until it's added), or not until it's added
+ *  (SVG, which can run script, Word and Excel). The backend serves images and PDF to the app's
+ *  own viewer alone (`PERSON_OPEN_TYPES` in `commands/frames.rs`). */
+export function outsideView(path: string): "viewer" | "source" | "none" {
+  switch (getViewerFileType(path)) {
+    case "markdown":
+    case "code":
+    case "excalidraw":
+    case "pdf":
+      return "viewer";
+    case "image":
+      return extensionOf(path) === "svg" ? "none" : "viewer";
+    case "html":
+      return "source";
+    default:
+      return "none";
+  }
+}
 
 /** Whether `path` is in a context: null while it is being checked. */
 export function useFileInContext(path: string | null): boolean | null {
@@ -69,10 +87,13 @@ export function NotInContextBanner({
   filePath,
   tileKey,
   scopeId,
+  note,
 }: {
   filePath: string;
   tileKey?: string;
   scopeId?: string;
+  /** Why the file shows as it does, after the path. */
+  note?: string;
 }) {
   const org = useOrgStore((s) => s.orgs.find((o) => o.slug === s.activeOrgSlug) ?? null);
   const shown = useOrgStore((s) =>
@@ -110,6 +131,7 @@ export function NotInContextBanner({
       <span className="min-w-0 truncate text-muted-foreground" title={filePath}>
         {filePath}
       </span>
+      {note && <span className="shrink-0 text-muted-foreground">{note}</span>}
       <span className="ml-auto" />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -149,12 +171,21 @@ export function OutsideContextFrame({
 }) {
   const inside = useFileInContext(filePath);
   if (inside !== false) return <>{children}</>;
-  const previews = PREVIEWS_OUTSIDE.has(getViewerFileType(filePath));
+  const view = outsideView(filePath);
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <NotInContextBanner filePath={filePath} tileKey={tileKey} scopeId={scopeId} />
-      {previews ? (
+      <NotInContextBanner
+        filePath={filePath}
+        tileKey={tileKey}
+        scopeId={scopeId}
+        note={view === "source" ? "Add to context to render" : undefined}
+      />
+      {view === "viewer" ? (
         <div className="relative min-h-0 flex-1">{children}</div>
+      ) : view === "source" ? (
+        <div data-not-in-context-source="" className="relative min-h-0 flex-1">
+          <CodeFileViewer filePath={filePath} teamContentPath="" />
+        </div>
       ) : (
         <div
           data-not-in-context-no-preview=""

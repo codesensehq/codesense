@@ -2,7 +2,6 @@
 import { expect, test, type Page } from "./fixtures/terminal-renderer";
 
 import { activeTeamKey, skipForemanLanding } from "./fixtures/app-layout";
-import { TEAM_KEY } from "./fixtures/file-tiles";
 
 /**
  * A file outside every context, opened by the person (here from the mock's pretend Downloads):
@@ -40,7 +39,10 @@ test("a file outside every context opens under the banner, and Add to context mo
   });
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto("/?tiles=on");
-  await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
+  // Any team: the outside file opens in the active one.
+  await expect
+    .poll(() => activeTeamKey(page), { timeout: 60_000 })
+    .toMatch(/^[^:]+\/[^:]+:(?!undefined$|null$)./);
   const shot = async (name: string) => {
     const path = testInfo.outputPath(`${name}.png`);
     await page.screenshot({ path });
@@ -49,13 +51,22 @@ test("a file outside every context opens under the banner, and Add to context mo
   const banner = page.locator("[data-not-in-context]:visible");
   const notes = () => page.locator("li:visible", { hasText: "Ship the browser bookmarks" });
 
-  // An image has no preview from outside yet: it says why, with no broken viewer.
-  await openOutside(page, `${DOWNLOADS}/whiteboard.png`);
+  // A spreadsheet has no preview from outside: it says why, with no broken viewer.
+  await openOutside(page, `${DOWNLOADS}/budget.xlsx`);
   await expect(banner, errors.join("\n")).toHaveCount(1);
   await expect(page.locator("[data-not-in-context-no-preview]:visible")).toContainText(
-    "Add to context to view whiteboard.png",
+    "Add to context to view budget.xlsx",
   );
   await shot("banner-no-preview");
+
+  // HTML shows as source, and its script never runs.
+  await openOutside(page, `${DOWNLOADS}/landing.html`);
+  await expect(banner).toContainText("Add to context to render");
+  await expect(page.locator("[data-not-in-context-source]:visible")).toContainText(
+    '<h1 id="title">Landing page</h1>',
+  );
+  await expect(page.locator("iframe:visible")).toHaveCount(0);
+  await shot("banner-html-source");
 
   // A Markdown file previews under the banner.
   await openOutside(page, `${DOWNLOADS}/meeting-notes.md`);

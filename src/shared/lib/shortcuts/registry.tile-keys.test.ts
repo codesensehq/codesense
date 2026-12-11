@@ -34,6 +34,9 @@ vi.mock("@/features/viewer/lib/tile-key-actions", () => {
     shiftFocusedTab: handled(tile.shiftFocusedTab),
     stepFocusedTab: handled(tile.stepFocusedTab),
     tileKeysOn: () => tile.handles,
+    // The panes' undo step, which the registry's pane code imports; no pane changes here.
+    recordPaneChange: vi.fn(),
+    setPaneBindings: vi.fn(),
   };
 });
 

@@ -2,6 +2,7 @@
 import {
   basename,
   dirname,
+  isAbsolute,
   join,
   normalize,
   relative,
@@ -541,12 +542,16 @@ export function buildViewerUrl(
   filePath: string,
   params?: { v?: number; origin?: string; theme?: string },
 ): string {
-  // The `/`-joined path within the root. A file outside it falls back to its
+  // An absolute file outside the root (one the person opened from elsewhere) is served from its
+  // own folder.
+  const servedFrom =
+    relative(rootPath, filePath) === null && isAbsolute(filePath) ? dirname(filePath) : rootPath;
+  // The `/`-joined path within the root. A relative file falls back to its
   // own segments, never a leading separator, so Rust's PathBuf::join doesn't
   // discard the root.
-  const relPath = relative(rootPath, filePath) ?? split(filePath).join("/");
+  const relPath = relative(servedFrom, filePath) ?? split(filePath).join("/");
 
-  let url = `${params?.origin ?? `http://localhost:${port}`}/viewer/${encodeViewerRoot(rootPath)}/${encodeViewerRelPath(relPath)}`;
+  let url = `${params?.origin ?? `http://localhost:${port}`}/viewer/${encodeViewerRoot(servedFrom)}/${encodeViewerRelPath(relPath)}`;
   const query: string[] = [];
   if (params?.v != null) query.push(`v=${params.v}`);
   appendThemeQuery(query, params?.theme);

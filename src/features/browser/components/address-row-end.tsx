@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT
 /**
  * The address row's right end: the bookmark star (filled when the page is bookmarked; a click adds
- * it, or removes it when it is) and the tab's ⋯ menu (History, ⌘Y, and Bookmarks).
+ * it, or removes it when it is) and the tab's ⋯ menu (History, ⌘Y; Bookmarks; Clear browsing
+ * data…).
  */
-import { History, MoreHorizontal, Star } from "lucide-react";
+import { Eraser, History, MoreHorizontal, Star } from "lucide-react";
+import { useState } from "react";
+import { ClearBrowsingDataDialog } from "./clear-browsing-data-dialog";
 
 import {
   DropdownMenu,
@@ -13,6 +16,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { logger } from "@/shared/lib/logger";
+import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 
 import { bookmarkKey, pressStar } from "../lib/bookmark-store";
 import { bookmarkStoreOf, useBrowserLibrary, useBrowserLibrarySync } from "../lib/browser-library";
@@ -40,6 +44,7 @@ export function AddressRowEnd({ tile }: { tile: string }) {
       logger.warn("browser", `The bookmark wasn't saved: ${String(e)}`);
     }
   };
+  const [clearing, setClearing] = useState(false);
   return (
     <>
       <button
@@ -64,14 +69,19 @@ export function AddressRowEnd({ tile }: { tile: string }) {
           <DropdownMenuItem onSelect={() => openHistoryBeside(tile)}>
             <History size={13} />
             History
-            <DropdownMenuShortcut>⌘Y</DropdownMenuShortcut>
+            <DropdownMenuShortcut>{formatKeystrokeDisplay("CmdOrCtrl+Y")}</DropdownMenuShortcut>
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => openBookmarksBeside(tile)}>
             <Star size={13} />
             Bookmarks
           </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setClearing(true)}>
+            <Eraser size={13} />
+            Clear browsing data…
+          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      <ClearBrowsingDataDialog open={clearing} onOpenChange={setClearing} />
     </>
   );
 }

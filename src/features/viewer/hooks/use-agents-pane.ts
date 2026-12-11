@@ -3,8 +3,8 @@
  * The agents list's model: everything the list reads from the stores and hands to
  * `AgentsTreeView` and its rows (the identity, the plan, the needs-you set, the row actions).
  * The dock's `AgentsList` and the nav's Live agents both build their list from it, so a row is
- * the same row in both. The dock lists every open team; Live lists the open context repo only,
- * with no team words, its own search and Show filter, and its own click.
+ * the same row in both. The dock lists every open team's agents together, with no team layer;
+ * Live lists the open context repo only, with its own search and Show filter, and its own click.
  */
 // SPDX-License-Identifier: MIT
 import { useRemoteLayoutsLoading } from "./use-agent-layout-loading";
@@ -76,7 +76,6 @@ import {
 } from "@/features/viewer/lib/agent-list-view";
 import { makePaneWorkspaceSources } from "@/features/viewer/lib/agent-list-workspaces";
 import { planAgentsPane, type PaneTeam } from "@/features/viewer/lib/agents-pane-plan";
-import { focusedTeam, toggleTeamFocus } from "@/features/viewer/lib/agents-pane-team-focus";
 import { useWorkspaceFilterFate } from "./use-pane-workspace-wait";
 import {
   useMinimizedTerminalTabIndex,
@@ -92,8 +91,7 @@ import { agentPinId, agentRowKey, type AgentPin } from "@/shared/lib/agent-pins"
 import type { AgentStatus } from "@/shared/lib/agent-status-config";
 import { parseSyntheticRepoKey, workspaceReposForTeam } from "@/shared/lib/build-synthetic-repo";
 import { markOfAgentStatus } from "@/shared/lib/status-mark";
-import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
-import { computeTeamGlyphMap, NO_TEAM_SENTINEL } from "@/shared/lib/team-key";
+import { computeTeamGlyphMap } from "@/shared/lib/team-key";
 import { isRemoteWorkspace } from "@/shared/lib/workspace-location";
 import { workspaceDisplayLabel } from "@/shared/lib/worktree";
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
@@ -114,7 +112,6 @@ const NO_CHOICES: Readonly<Record<string, AgentIdentityChoice>> = {};
 const NO_FACE_TAGS: ReadonlyMap<string, number> = new Map();
 const NO_CREWS: ReadonlyMap<string, PillCrew> = new Map();
 const NO_OPEN_TEAMS: readonly string[] = [];
-const NO_TEAMS: readonly string[] = [];
 const NO_ACTIVITY: Readonly<Record<string, string | null>> = {};
 
 /** A team's repo glyphs: only a team with two or more source repos marks its repos. */
@@ -144,7 +141,7 @@ export interface AgentsPaneOptions {
   /** Narrow layout, decided by the host. */
   narrow?: boolean;
   /** `dock`: every open team, as the bottom dock draws it. `live`: the open context repo only,
-   *  teamless, with Pin and Hide tab left out. */
+   *  with Pin and Hide tab left out. */
   scope?: "dock" | "live";
   /** A row click (Live goes to the tab in place); the dock's default shows it in its column. */
   onReveal?: (row: AgentSessionRow) => void;
@@ -161,18 +158,9 @@ export function useAgentsPane({
   initialArrange = "teams",
 }: AgentsPaneOptions) {
   const settled = useSettled(open);
-  // Tiles on, the list shows no team: the saved hidden teams, team focus and "By team" arrange are
-  // read past, never written, so tiles off returns to them.
   const live = scope === "live";
-  const tiles = useTilesFlag() === true;
-  const teamless = live || tiles;
-  const storedHiddenTeams = useViewerStore((s) => s.agentsPaneHiddenTeams);
-  const hiddenTeams = teamless ? NO_TEAMS : storedHiddenTeams;
   const workspaceFilter = useViewerStore((s) => s.agentsWorkspaceFilter);
   const setWorkspaceFilter = useViewerStore((s) => s.setAgentsWorkspaceFilter);
-  const setTeamHidden = useViewerStore((s) => s.setAgentsPaneTeamHidden);
-  const teamFocusRestore = useViewerStore((s) => s.agentsPaneTeamFocusRestore);
-  const setTeamScope = useViewerStore((s) => s.setAgentsPaneTeamScope);
   const workspaceReveal = useViewerStore((s) => s.agentsWorkspaceReveal);
   const clearWorkspaceReveal = useViewerStore((s) => s.clearAgentsWorkspaceReveal);
   // The list covers every team, so its search, Show filter, arrangement, arrow filter and folds are
@@ -191,12 +179,12 @@ export function useAgentsPane({
   const arrowFilter = workspaceFilter;
   const storedArrange = useViewerStore((s) => s.agentsPaneArrange);
   const setStoredArrange = useViewerStore((s) => s.setAgentsPaneArrange);
-  // Live groups by workspace card unless its host opens it by work (the team layer is never
-  // drawn, `teamless`).
+  // Live groups by workspace card unless its host opens it by work. The dock has no team layer: a
+  // saved "By team" reads as By status (the saved value is left as it is).
   const [ownArrange, setOwnArrange] = useState<AgentListArrange>(initialArrange);
   const arrange: AgentListArrange = live
     ? ownArrange
-    : teamless && storedArrange === "teams"
+    : storedArrange === "teams"
       ? "status"
       : storedArrange;
   const setArrange = (next: AgentListArrange) =>
@@ -311,9 +299,9 @@ export function useAgentsPane({
     return arrowWorkspace ? refOf(arrowWorkspace).label : "Workspace";
   }, [arrowFilter, arrowWorkspace, refOf]);
 
-  // Every team the user has open: the filter menu lists them all, even ones with no agents yet.
+  // Every team the user has open: a team's name is told apart from theirs.
   const openTeamKeys = useViewerStore((s) => s.openedTeams ?? NO_OPEN_TEAMS);
-  // Each org's display name, as the team headers show it.
+  // Each org's display name, which tells two open teams of the same name apart.
   const orgList = useOrgStore((s) => s.orgs);
   const orgNameOf = useMemo(() => {
     const names = new Map(orgList.map((o) => [o.slug, o.display_name]));
@@ -352,21 +340,6 @@ export function useAgentsPane({
   );
   const projectedTrees = useAgentListTrees();
   const projectedReferences = useAgentListProjectionStore((state) => state.references);
-  const placementOf = useCallback(
-    (row: AgentSessionRow) =>
-      projectedReferences.find((ref) => ref.sessionRef === (row.id ?? row.sessionId ?? row.handle))
-        ?.placementTeamRef ?? null,
-    [projectedReferences],
-  );
-  const tabTeamOf = useCallback(
-    (sessionId: string) =>
-      (
-        findTabLocationBySessionId(tabIndex, sessionId) ??
-        findTabLocationBySessionId(minimizedTabs, sessionId) ??
-        findTabLocationBySessionId(allHiddenTabs, sessionId)
-      )?.teamKey ?? null,
-    [tabIndex, minimizedTabs, allHiddenTabs],
-  );
   const nodes = projectedTrees.get(homeTeam) ?? NO_PROJECTED_NODES;
   const otherTeams = useMemo(
     () =>
@@ -771,23 +744,9 @@ export function useAgentsPane({
     (row: AgentSessionRow, rowTeam: string) => launchUnderAgent(row, rowTeam),
     [],
   );
-  // A row click shows the agent's tab and focuses its terminal, so the user can type straight away.
-  const dockReveal = useCallback(
-    (row: AgentSessionRow) => {
-      // A row whose team the pane hid shows that team again: the team the pane places it in (by
-      // its story, else its tab, as its node is), and the team whose tab Show brings up (a hidden
-      // tab's too).
-      const tabTeam = row.sessionId ? tabTeamOf(row.sessionId) : null;
-      const placed = placementOf(row) ?? homeTeam;
-      for (const home of new Set([placed, tabTeam ?? placed])) {
-        if (hiddenTeams.includes(home)) setTeamHidden(home, false);
-      }
-      onLocate(row);
-    },
-    [onLocate, hiddenTeams, setTeamHidden, placementOf, tabTeamOf, homeTeam],
-  );
-  // Live goes to a session's tab in place; the dock shows it in its terminal column.
-  const reveal = onReveal ?? dockReveal;
+  // A row click: Live goes to a session's tab in place; the dock shows the agent's tab in its
+  // terminal column and focuses its terminal, so the user can type straight away.
+  const reveal = onReveal ?? onLocate;
   const locate = live ? reveal : onLocate;
   const openInbox = useCallback(
     (row: AgentSessionRow) => {
@@ -846,14 +805,13 @@ export function useAgentsPane({
     }),
     [identity, activityForSearch],
   );
-  // The pane's plan: which teams and agents show, under the search, Show filter, team scope,
-  // workspace arrow and agent chip. The view draws exactly this.
+  // The pane's plan: which agents show, under the search, Show filter, workspace arrow and agent
+  // chip. The view draws exactly this.
   const agentChipKey = agentFilter?.agentKey ?? null;
   const plan = useMemo(
     () =>
       planAgentsPane(
         paneTeams,
-        hiddenTeams,
         {
           query: filter.query,
           status: filter.status,
@@ -868,7 +826,6 @@ export function useAgentsPane({
       ),
     [
       paneTeams,
-      hiddenTeams,
       filter.query,
       filter.status,
       arrowFilter,
@@ -878,49 +835,12 @@ export function useAgentsPane({
       searchIdentity,
     ],
   );
-  // Clears the search, the Show filter, the arrow filter and the agent chip, and shows every team
-  // again.
+  // Clears the search, the Show filter, the arrow filter and the agent chip.
   const clearPaneFilters = useCallback(() => {
     setFilter({ query: "", status: "all" });
     setWorkspaceFilter(null);
     clearAgentFilter();
-    if (!teamless) setTeamScope([], null);
-  }, [teamless, setTeamScope, setFilter, setWorkspaceFilter, clearAgentFilter]);
-  // The last team the Teams checklist shows checked cannot be unchecked: the pane always keeps one
-  // team in view. The checklist lists every open team and every team with agents.
-  const hideTeam = useCallback(
-    (team: string, hidden: boolean) => {
-      if (hidden) {
-        const listed = new Set([...openTeamKeys, ...paneTeams.map((t) => t.teamKey)]);
-        listed.delete(NO_TEAM_SENTINEL);
-        const left = [...listed].filter((k) => k !== team && !hiddenTeams.includes(k));
-        if (left.length === 0) return;
-      }
-      setTeamHidden(team, hidden);
-    },
-    [openTeamKeys, paneTeams, hiddenTeams, setTeamHidden],
-  );
-  const showAllTeams = useCallback(() => {
-    if (!teamless) setTeamScope([], null);
-  }, [teamless, setTeamScope]);
-  // A team header's funnel reads the teams on the pane (whether it is on) and hides every team
-  // the Teams checklist lists but its own.
-  const funnelTeams = useMemo(
-    () => ({
-      shownTeams: paneTeams.map((t) => t.teamKey).filter((k) => k !== NO_TEAM_SENTINEL),
-      allTeams: openTeamKeys.filter((k) => k !== NO_TEAM_SENTINEL),
-    }),
-    [openTeamKeys, paneTeams],
-  );
-  const teamInFocus = teamless ? null : focusedTeam(funnelTeams.shownTeams, hiddenTeams);
-  const toggleTeamInFocus = useCallback(
-    (team: string) => {
-      const next = toggleTeamFocus(team, funnelTeams, hiddenTeams, teamFocusRestore);
-      setTeamScope(next.hidden, next.restore);
-    },
-    [funnelTeams, hiddenTeams, teamFocusRestore, setTeamScope],
-  );
-
+  }, [setFilter, setWorkspaceFilter, clearAgentFilter]);
   // Looks chosen for sessions that are gone are dropped once the roster, the tabs and every remote
   // layout have loaded, once per team that keeps choices (each team's agents wear that team's): a
   // team whose choices arrive later is pruned when they do.
@@ -983,26 +903,14 @@ export function useAgentsPane({
     pruneAgentIdentity,
   ]);
 
-  // A filter or a hidden team leaves some agents out of view: the count says how many show of all.
-  const countText =
-    plan.filtering || plan.everyTotal > plan.total
-      ? `${plan.visible}/${plan.everyTotal}`
-      : `${plan.total}`;
+  // A filter leaves some agents out of view: the count says how many show of all.
+  const countText = plan.filtering ? `${plan.visible}/${plan.total}` : `${plan.total}`;
 
   const treeProps: AgentsTreeViewProps = {
     teamKey: homeTeam,
     launchTeamKey: teamKey,
     teams: paneTeams,
-    openTeamKeys,
     plan,
-    hiddenTeams,
-    onSetTeamHidden: hideTeam,
-    onShowAllTeams: showAllTeams,
-    // Offered while more than one team has agents on the pane.
-    teamFunnel: !teamless && funnelTeams.shownTeams.length > 1,
-    teamless,
-    focusedTeam: teamInFocus,
-    onToggleTeamFocus: toggleTeamInFocus,
     query: filter.query,
     onQueryChange: (query) => setFilter({ query }),
     status: filter.status,

@@ -8,7 +8,8 @@ import { CARD_MOVE_REFUSED, type RowBox } from "../lib/agents-pane-drag";
 import { useWorkspaceCardDrag } from "./use-workspace-card-drag";
 
 const T = "acme:default";
-const team: PaneRow = { kind: "team", key: "team", teamKey: T, folded: false, needCount: 0 };
+/** A row above the cards that is no team's (the Pinned group). */
+const pinned: PaneRow = { kind: "pinned", key: "pinned", entries: [], more: 0, expanded: false };
 const ws = (workspaceId: string): PaneRow =>
   ({
     kind: "ws",
@@ -80,7 +81,7 @@ function setup(
 describe("useWorkspaceCardDrag", () => {
   it("a mouse moving with no button down ends the drag and moves nothing (its release was lost)", () => {
     const { getByTestId, onDrop, dragging } = setup(
-      [team, ws("ws-a"), ws("ws-b")],
+      [pinned, ws("ws-a"), ws("ws-b")],
       ["ws-a", "ws-b"],
     );
     fireEvent.pointerDown(getByTestId("head-a"), { ...P, clientY: 60 });
@@ -99,7 +100,7 @@ describe("useWorkspaceCardDrag", () => {
   });
 
   it("a mouse moving with no button down ends a press below the threshold too", () => {
-    const { getByTestId, dragging } = setup([team, ws("ws-a"), ws("ws-b")], ["ws-a", "ws-b"]);
+    const { getByTestId, dragging } = setup([pinned, ws("ws-a"), ws("ws-b")], ["ws-a", "ws-b"]);
     fireEvent.pointerDown(getByTestId("head-a"), { ...P, clientY: 60 });
     act(() => {
       // Its release was lost before the press became a drag.
@@ -113,7 +114,7 @@ describe("useWorkspaceCardDrag", () => {
   });
 
   it("a card alone in its team starts no drag: the press stays a click", () => {
-    const { getByTestId, dragging } = setup([team, ws("ws-a")], ["ws-a"]);
+    const { getByTestId, dragging } = setup([pinned, ws("ws-a")], ["ws-a"]);
     fireEvent.pointerDown(getByTestId("head-a"), { ...P, clientY: 60 });
     act(() => {
       fireEvent.pointerMove(window, { ...P, pointerType: "mouse", buttons: 1, clientY: 110 });
@@ -122,7 +123,7 @@ describe("useWorkspaceCardDrag", () => {
   });
 
   it("Escape on a press below the threshold ends the press but keeps its own meaning", () => {
-    const { getByTestId, dragging } = setup([team, ws("ws-a"), ws("ws-b")], ["ws-a", "ws-b"]);
+    const { getByTestId, dragging } = setup([pinned, ws("ws-a"), ws("ws-b")], ["ws-a", "ws-b"]);
     const outer = vi.fn();
     window.addEventListener("keydown", outer);
     try {
@@ -145,7 +146,7 @@ describe("useWorkspaceCardDrag", () => {
 
   it("Escape mid-drag cancels it and is taken", () => {
     const { getByTestId, dragging, onDrop } = setup(
-      [team, ws("ws-a"), ws("ws-b")],
+      [pinned, ws("ws-a"), ws("ws-b")],
       ["ws-a", "ws-b"],
     );
     fireEvent.pointerDown(getByTestId("head-a"), { ...P, clientY: 60 });
@@ -163,7 +164,7 @@ describe("useWorkspaceCardDrag", () => {
 
   it("a refused press says why once it is dragged, starts no drag, and its release is no click", () => {
     const onRefused = vi.fn();
-    const { getByTestId, dragging } = setup([team, ws("ws-a"), ws("ws-b")], ["ws-a", "ws-b"], {
+    const { getByTestId, dragging } = setup([pinned, ws("ws-a"), ws("ws-b")], ["ws-a", "ws-b"], {
       refusal: () => "Cards can't move while a search or filter is on.",
       onRefused,
     });
@@ -192,7 +193,7 @@ describe("useWorkspaceCardDrag", () => {
 
   it("a card with nowhere to go says so when dragged, if the pane listens", () => {
     const onRefused = vi.fn();
-    const { getByTestId } = setup([team, ws("ws-a")], ["ws-a"], { onRefused });
+    const { getByTestId } = setup([pinned, ws("ws-a")], ["ws-a"], { onRefused });
     fireEvent.pointerDown(getByTestId("head-a"), { ...P, clientY: 60 });
     act(() => {
       fireEvent.pointerMove(window, { ...P, pointerType: "mouse", buttons: 1, clientY: 110 });
