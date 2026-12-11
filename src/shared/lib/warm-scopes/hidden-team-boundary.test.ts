@@ -26,6 +26,11 @@ const GLOBAL_SITE =
   /\b(?:document|window)\.(?:addEventListener|querySelectorAll|querySelector|getElementById)\s*(?:<[^>(]*>)?\(/g;
 
 const SITES: Record<string, { count: number; reason: string }> = {
+  "src/features/notes/lib/note-tile-handoff.ts": {
+    count: 1,
+    reason:
+      "while a clicked note's viewer hands over to its editor, keys typed are kept for the editor; the capture starts on that click in a shown note tile and is removed when the editor takes them or a moment passes.",
+  },
   "src/features/presence/components/agent-cursors.tsx": {
     count: 1,
     reason:
