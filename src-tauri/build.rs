@@ -186,7 +186,8 @@ fn run_docs_generator_with_args(script_rel: &str, args: &[&str]) {
 }
 
 /// The build id an agent reads to know exactly which build runs (`build_info`): the commit
-/// (9 hex), its branch, the UTC build time, the enabled cargo features and the profile. Each
+/// (9 hex), its branch, the UTC build time (when this script ran, not the commit's time), the
+/// enabled cargo features and the profile. Each
 /// part is `unknown` when it can't be read (a build outside git). `CODESENSE_BUILD_SHA` and
 /// `CODESENSE_BUILD_BRANCH` override git, and `SOURCE_DATE_EPOCH` the time, for reproducible
 /// builds. The script reruns when HEAD moves, so a new commit gets a new id.
@@ -204,10 +205,19 @@ fn configure_build_id() {
         let text = text.trim();
         (out.status.success() && !text.is_empty()).then(|| text.to_string())
     };
-    // HEAD and its reflog move with every commit and checkout, in a worktree too.
-    for path in ["HEAD", "logs/HEAD"] {
+    // Re-stamp on every commit and checkout, so a build never shows a stale sha: HEAD, its
+    // reflog, the branch ref HEAD points to and packed-refs, as git resolves them for this
+    // checkout (a worktree's own HEAD, the shared refs). Only paths that exist: cargo reruns
+    // a script on every build while a rerun path is missing.
+    let mut watched = vec!["HEAD".to_string(), "logs/HEAD".into(), "packed-refs".into()];
+    if let Some(head_ref) = git(&["symbolic-ref", "-q", "HEAD"]) {
+        watched.push(head_ref);
+    }
+    for path in &watched {
         if let Some(file) = git(&["rev-parse", "--git-path", path]) {
-            println!("cargo:rerun-if-changed={file}");
+            if std::path::Path::new(&file).exists() {
+                println!("cargo:rerun-if-changed={file}");
+            }
         }
     }
     let sha = std::env::var("CODESENSE_BUILD_SHA")
@@ -235,6 +245,8 @@ fn configure_build_id() {
             key.strip_prefix("CARGO_FEATURE_")
                 .map(|name| name.to_lowercase().replace('_', "-"))
         })
+        // Cargo names the implicit `default` too; it says nothing about the build.
+        .filter(|name| name != "default")
         .collect();
     features.sort();
     let profile = std::env::var("PROFILE").unwrap_or_else(|_| "unknown".into());
