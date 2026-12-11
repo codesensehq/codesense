@@ -7,7 +7,8 @@
 import { useEffect } from "react";
 
 import { openPersonFile } from "@/features/viewer/lib/open-person-file";
-import { currentWebviewWindow } from "@/shared/lib/current-window";
+import { safeUnlisten } from "@/shared/lib/tauri-listeners";
+import { listenScoped } from "@/shared/windows/listen-scoped";
 import { takeFinderOpens } from "@/tauri/commands";
 
 export const FINDER_OPENS_EVENT = "files:finder-opened";
@@ -21,11 +22,11 @@ export async function openFinderOpens(): Promise<void> {
 export function useFinderOpens(): void {
   useEffect(() => {
     void openFinderOpens().catch(() => {});
-    const unlisten = currentWebviewWindow().listen(FINDER_OPENS_EVENT, () => {
+    const unlisten = listenScoped(FINDER_OPENS_EVENT, "main-only", () => {
       void openFinderOpens().catch(() => {});
     });
     return () => {
-      void unlisten.then((stop) => stop());
+      void unlisten.then(safeUnlisten).catch(() => {});
     };
   }, []);
 }
