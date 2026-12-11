@@ -61,11 +61,17 @@ import {
 } from "@/features/shell/slots/slot-registry";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { toast } from "sonner";
-import { bridgeResolveOpenTarget, getHttpApiPort, writeContentFile } from "@/tauri/commands";
+import {
+  bridgeOpenTargetUpstream,
+  bridgeResolveOpenTarget,
+  getHttpApiPort,
+  writeContentFile,
+} from "@/tauri/commands";
 import { switchContext } from "@/features/viewer/lib/context-switch";
 import { docsPageHistory, stepDocsPage } from "@/features/viewer/lib/docs-page-nav";
 import { subscribePageHistory } from "@/features/viewer/lib/tile-page-history";
 import { tileLinkNavigate } from "@/features/viewer/lib/tile-link-navigate";
+import { isNotFound, openFromRemote } from "@/features/viewer/lib/remote-file-view";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
 import { isMainWindow } from "@/shared/lib/current-window";
 import { dispatchSatelliteMenuAction } from "@/shared/windows/menu-listener";
@@ -2447,6 +2453,12 @@ export function HtmlViewer({
             ...(openInNewTab ? { openInNewTab: true } : {}),
             ...(fragment ? { hash: `#${fragment}` } : {}),
           });
+        // A file on the team's remote but not on this Mac yet shows from there, read-only
+        // (D74); when the remote lacks it too, the link opens as before and says it is gone.
+        const fromRemote = (path: string) =>
+          openFromRemote(path, (p) => bridgeOpenTargetUpstream(queryAnchor ?? filePath, p)).catch(
+            () => navigate(resolved),
+          );
         // A full filesystem path outside this doc's own root (a row's `path` in
         // another team) opens in that team when it is inside a known team content
         // root; anything else resolves against this doc's root as before.
@@ -2474,7 +2486,15 @@ export function HtmlViewer({
                 });
               }
             })
-            .catch(() => navigate(resolved));
+            .catch((e: unknown) => (isNotFound(e) ? fromRemote(hrefPath) : navigate(resolved)));
+          return;
+        }
+        if (live) {
+          // Checked first, so a file not on this Mac yet opens from the remote.
+          bridgeResolveOpenTarget(queryAnchor ?? filePath, resolved).then(
+            () => navigate(resolved),
+            (e: unknown) => (isNotFound(e) ? fromRemote(resolved) : navigate(resolved)),
+          );
           return;
         }
         navigate(resolved);
