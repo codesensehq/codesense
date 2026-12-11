@@ -745,9 +745,21 @@ pub fn close(key: &str) {
     });
     if let Some(tab) = tab {
         destroy(tab);
-        forget(key);
+        gone(key);
         log::info!(target: "browser", "closed {key}");
     }
+}
+
+/// Lets go of everything a destroyed tab held beyond its views: its state, the callbacks agents
+/// registered on it, its agents' cursor view and their drive state.
+fn gone(key: &str) {
+    forget(key);
+    super::pointer::forget(key);
+    with_app(|app| {
+        if let Some(drives) = app.try_state::<std::sync::Arc<crate::apps::browser_drive::BrowserDrives>>() {
+            drives.forget(key);
+        }
+    });
 }
 
 fn destroy(tab: Tab) {
@@ -767,7 +779,7 @@ pub fn shutdown() {
     let tabs: Vec<(String, Tab)> = TABS.with(|tabs| tabs.borrow_mut().drain().collect());
     for (key, tab) in tabs {
         destroy(tab);
-        forget(&key);
+        gone(&key);
     }
     // Let the pages finish closing before the engine goes.
     for _ in 0..30 {

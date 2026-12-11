@@ -135,6 +135,12 @@ impl BrowserDrives {
         self.with(tile, |t| t.yielded.store(true, Ordering::SeqCst));
     }
 
+    /// The tab closed: its refs, its yield flag and its person-input wiring go with it, so a tab
+    /// opened again under the same key (an Undo) is wired afresh.
+    pub(crate) fn forget(&self, tile: &str) {
+        self.tiles.lock().unwrap_or_else(|p| p.into_inner()).remove(tile);
+    }
+
     /// The agent's cursor reached its target over `tile`.
     pub(crate) fn arrived(&self, tile: &str) {
         let arrivals = self.with(tile, |t| t.arrivals.clone());
