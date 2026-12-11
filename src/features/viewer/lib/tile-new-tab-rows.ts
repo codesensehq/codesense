@@ -15,7 +15,8 @@
  * In a shown workspace's own tree (a slot area's) the rows are the ones that open into that tree,
  * Inbox and Notes, and Party for a workspace tile (`own`), and Terminal, which starts a shell in
  * that workspace (`own.onNewShell`); an agent and a file still open into the team's tiles, so
- * they have no row there yet.
+ * they have no row there yet. In the team's own tiles, a workspace tile's Terminal row opens the
+ * shell as a tab of that tile, as every other tile's does.
  */
 import { useAgentRows } from "@/features/agents/lib/agent-names";
 import { newBrowserKey, useBrowserEngine } from "@/features/browser/lib/browser-engine";
@@ -185,7 +186,10 @@ export function useTileNewTabRows(
     label: "Terminal",
     key: terminalKey,
     pick: () => {
-      if (own) return own.onNewShell();
+      // Once tiles are up there is no strip: a shell opens as a tab of this tile, in front and
+      // focused, a workspace tile's too. Only a workspace tile in an area's own tree still opens
+      // it in the workspace, as tiles there take no new shell yet.
+      if (own && scopeId !== teamKey) return own.onNewShell();
       focusTile(teamKey, cell);
       void openNewShellInTile(teamKey, { cell });
     },
