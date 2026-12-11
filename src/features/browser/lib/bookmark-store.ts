@@ -21,14 +21,14 @@ export interface Bookmark {
 }
 
 /** A new bookmark: the page's address and title, and a folder when the person picked one. */
-export interface NewBookmark {
+interface NewBookmark {
   url: string;
   title: string;
   folder?: string | null;
 }
 
 /** What a second click on the star edits. */
-export interface BookmarkEdit {
+interface BookmarkEdit {
   title?: string;
   folder?: string | null;
 }
