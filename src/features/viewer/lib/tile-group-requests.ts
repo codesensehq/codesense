@@ -40,11 +40,14 @@ function listOf(scope: string) {
   const rects = leafRects(layout.tree);
   const groups = (tileGroupsOf(scope) ?? []).map((group) => {
     const open = tabsOf(layout.cells, group.tileId);
-    const tabs = open.keys.map((key) => ({
-      key,
-      title: tileNameOf(scope, key),
-      active: key === open.active,
-    }));
+    // A workspace's own key stands for its terminals, listed as `terminals`: not a tab.
+    const tabs = open.keys
+      .filter((key) => key !== group.tileId || !group.kind)
+      .map((key) => ({
+        key,
+        title: tileNameOf(scope, key),
+        active: key === open.active,
+      }));
     const rect = rects.get(group.tileId);
     return { ...group, ...(rect ? { rect: percentOf(rect) } : {}), tabs };
   });

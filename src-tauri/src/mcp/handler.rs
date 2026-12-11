@@ -4405,9 +4405,24 @@ impl CodesenseHandler {
     )]
     async fn tile_move(
         &self,
-        Parameters(params): Parameters<super::tile_tools::TileMoveParams>,
+        Parameters(mut params): Parameters<super::tile_tools::TileMoveParams>,
     ) -> Result<CallToolResult, ErrorData> {
         crate::commands::interactive_gate::InteractiveGate::admit("tile_move").map_err(gate_err)?;
+        // A terminal by handle moves as by its session: a tool-opened terminal's handle resolves
+        // through the launch registry; any other handle is its session, as list_sessions has it.
+        if let Some(handle) = params.handle.take().filter(|h| !h.trim().is_empty()) {
+            if params.session_id.is_some() {
+                return ok_json(super::tile_tools::group_reply(Err(
+                    "give a terminal's handle or its sessionId, not both".into(),
+                )));
+            }
+            let session = self
+                .app_handle
+                .try_state::<commands::dashboard_launch::DashboardLaunchState>()
+                .and_then(|state| state.resolve(&handle))
+                .unwrap_or(handle);
+            params.session_id = Some(session);
+        }
         // The session names the agent whose undo step a move is.
         let session = self.connection_session().unwrap_or_default();
         self.tile_bridge_call(
@@ -9699,9 +9714,18 @@ impl CodesenseHandler {
         workspace: Option<&str>,
     ) -> Result<CallToolResult, ErrorData> {
         let session = self.connection_session().unwrap_or_default();
-        self.tile_bridge_call(super::tile_tools::group_request(
-            tool, tile_id, name, workspace, &session,
-        ))
+        let built = super::tile_tools::group_request(tool, tile_id, name, workspace, &session);
+        if tool != "tile_list" {
+            return self.tile_bridge_call(built).await;
+        }
+        // A workspace group's terminals are named by handle, as list_sessions names them.
+        let app = self.app_handle.clone();
+        self.tile_bridge_call_then(built, move |reply| {
+            super::tile_tools::terminals_by_handle(reply, |session| {
+                app.try_state::<commands::dashboard_launch::DashboardLaunchState>()
+                    .and_then(|state| state.handle_for_session(session))
+            })
+        })
         .await
     }
 
@@ -9710,6 +9734,15 @@ impl CodesenseHandler {
     async fn tile_bridge_call(
         &self,
         built: Result<(&'static str, serde_json::Value), String>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.tile_bridge_call_then(built, |reply| reply).await
+    }
+
+    /// [`Self::tile_bridge_call`], with `then` shaping a reply the viewer gave.
+    async fn tile_bridge_call_then(
+        &self,
+        built: Result<(&'static str, serde_json::Value), String>,
+        then: impl FnOnce(serde_json::Value) -> serde_json::Value,
     ) -> Result<CallToolResult, ErrorData> {
         if !self.tiles_on() {
             return ok_json(serde_json::json!({
@@ -9724,7 +9757,7 @@ impl CodesenseHandler {
             }
             Err(message) => Err(message),
         };
-        ok_json(super::tile_tools::group_reply(reply))
+        ok_json(super::tile_tools::group_reply(reply.map(then)))
     }
 
     /// The tile ref of the file at `path` for this connection's session, as `tile_open`'s `file:`

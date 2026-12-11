@@ -81,7 +81,8 @@ export function groupSeedOf(cell: string, tabs: readonly string[] = []): string 
 /**
  * The names of `cells`, in order, for scope `scopeId`: a rename, else the default made unique
  * among the renames, the names `taken` (the minimized groups') and the defaults before it.
- * `tabsOf` gives a cell's tabs, whose first terminal seeds its default.
+ * `tabsOf` gives a cell's tabs, whose first terminal seeds its default; `defaultOf` gives a group
+ * a default of its own (a workspace's tile: its workspace's name), used as it is.
  */
 export function groupNamesOf(
   scopeId: string,
@@ -89,13 +90,14 @@ export function groupNamesOf(
   taken: Iterable<string> = [],
   byScope: NamesByScope = useTileGroupNames.getState().byScope,
   tabsOf: (cell: string) => readonly string[] | undefined = () => undefined,
+  defaultOf: (cell: string) => string | undefined = () => undefined,
 ): Map<string, string> {
   const own = byScope[scopeId] ?? {};
   const used = new Set<string>(taken);
   for (const cell of cells) if (own[cell] !== undefined) used.add(own[cell]);
   const names = new Map<string, string>();
   for (const cell of cells) {
-    let name = own[cell];
+    let name = own[cell] ?? defaultOf(cell);
     if (name === undefined) {
       name = defaultGroupName(groupSeedOf(cell, tabsOf(cell)), used);
       used.add(name);

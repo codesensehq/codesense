@@ -83,12 +83,15 @@ export function StoryWorkspaceHeader({
   workspaceId,
   focusedWorkspace = null,
   controls = {},
+  naming,
   onDragPress,
 }: {
   teamKey: string | null;
   workspaceId: string;
   focusedWorkspace?: string | null;
   controls?: GroupControls;
+  /** The tile group's name and its rename, as every group's header has them. */
+  naming?: GroupNaming;
   onDragPress?: DragPress;
 }) {
   const landmark = useIsHeaderStop(teamKey, workspaceId, focusedWorkspace);
@@ -128,31 +131,43 @@ export function StoryWorkspaceHeader({
       workspace={workspace}
       landmark={landmark}
       controls={controls}
+      naming={naming}
       onDragPress={onDragPress}
     />
   );
 }
 
-/** Any other workspace's header: the group header with the workspace's label, –, the box and ×,
- *  which closes the workspace (its tile goes with it; nothing is deleted). */
+/** A tile group's name (null: its default, the workspace's label) and its rename, which answers
+ *  why a name is refused. */
+export interface GroupNaming {
+  name: string | null;
+  onRename?: (name: string) => string | null;
+}
+
+/** Any other workspace's header: the group header with its group's name (the workspace's label
+ *  until renamed, as any group renames), –, the box and ×, which closes the workspace (its tile
+ *  goes with it; nothing is deleted). */
 function PlainWorkspaceHeader({
   teamKey,
   workspace,
   landmark,
   controls,
+  naming,
   onDragPress,
 }: {
   teamKey: string;
   workspace: Workspace;
   landmark: boolean;
   controls: GroupControls;
+  naming?: GroupNaming;
   onDragPress?: DragPress;
 }) {
   const landmarkRef = useLandmark("workspace-header", landmark);
   const label = useWorkspaceLabel(workspace);
   return (
     <TileGroupHeader
-      name={label}
+      name={naming?.name ?? label}
+      onRename={naming?.onRename}
       headerRef={landmarkRef}
       testId="workspace-header"
       onClose={() => void closeWorkspace(teamKey, workspace.id)}

@@ -184,11 +184,12 @@ describe("a tab's Move to ▸ an existing tile", () => {
     ]);
   });
 
-  it("never puts a tab among a workspace's own tabs", () => {
+  it("puts a tab in a workspace's tile as in any group, after its terminals", () => {
     seed();
-    expect(moveTileTab(TEAM, BOARD, NOTES, { tileId: "w1", side: "center" })).toBe(false);
-    expect(undo.record).not.toHaveBeenCalled();
-    expect(status.post).not.toHaveBeenCalled();
+    expect(moveTileTab(TEAM, BOARD, NOTES, { tileId: "w1", side: "center" })).toBe(true);
+    expect(tabsOf(cells(), "w1").keys).toEqual(["w1", NOTES]);
+    expect(tabsOf(cells(), BOARD).keys).not.toContain(NOTES);
+    expect(undo.record).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -290,12 +291,19 @@ describe("a tile's Move to ▸", () => {
     expect(undo.record).toHaveBeenCalledTimes(1);
   });
 
-  it("records nothing for a move onto itself or into a workspace", () => {
+  it("records nothing for a move onto itself, and a workspace's tile joins no other group", () => {
     seed();
     expect(moveWholeTile(TEAM, PLAN, { tileId: PLAN, side: "left" })).toBe(false);
-    expect(moveWholeTile(TEAM, PLAN, { tileId: "w1", side: "center" })).toBe(false);
+    // Its terminals stay its own: a workspace's whole tile moves beside, never into, another.
+    expect(moveWholeTile(TEAM, "w1", { tileId: PLAN, side: "center" })).toBe(false);
     expect(undo.record).not.toHaveBeenCalled();
     expect(status.post).not.toHaveBeenCalled();
+  });
+
+  it("joins a group's tabs into a workspace's tile, as into any group", () => {
+    seed();
+    expect(moveWholeTile(TEAM, PLAN, { tileId: "w1", side: "center" })).toBe(true);
+    expect(tabsOf(cells(), "w1").keys).toEqual(["w1", PLAN]);
   });
 });
 
@@ -474,8 +482,18 @@ describe("naming a tile group", () => {
     renameTileGroup(TEAM, PLAN, "Plans");
     expect(renameTileGroup(TEAM, BOARD, "Plans")).toMatchObject({ ok: false });
     expect(renameTileGroup(TEAM, BOARD, "x".repeat(201))).toMatchObject({ ok: false });
-    expect(renameTileGroup(TEAM, "w1", "W")).toMatchObject({ ok: false });
+    expect(renameTileGroup(TEAM, "no-such-tile", "W")).toMatchObject({ ok: false });
     expect(groupNameOfTile(TEAM, BOARD)).not.toBe("Plans");
+  });
+
+  it("names a workspace's tile for its workspace, and renames it as any group", () => {
+    seed();
+    const dflt = groupNameOfTile(TEAM, "w1");
+    expect(dflt).toBeTruthy();
+    expect(renameTileGroup(TEAM, "w1", "Home")).toMatchObject({ ok: true });
+    expect(groupNameOfTile(TEAM, "w1")).toBe("Home");
+    expect(renameTileGroup(TEAM, "w1", "")).toMatchObject({ ok: true });
+    expect(groupNameOfTile(TEAM, "w1")).toBe(dflt);
   });
 
   it("is one undo step, and an undo gives the previous name back", () => {

@@ -714,6 +714,11 @@ function WorkspaceLeafHeader({
         maximized: view.maximizedOf?.(workspaceId),
         canMaximize: view.canMaximize?.(workspaceId),
       }}
+      // Its group's name and rename, from the same view every group's header reads.
+      naming={{
+        name: view.groupNameOf?.(workspaceId) ?? null,
+        onRename: view.onRenameGroup && ((name) => view.onRenameGroup?.(workspaceId, name) ?? null),
+      }}
       // The header drags the workspace's whole tile, as its bar's empty part does.
       onDragPress={(e) =>
         void startTileDrag({
