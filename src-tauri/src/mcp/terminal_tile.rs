@@ -100,10 +100,7 @@ pub async fn place_in_tile(
 /// launch, a background worker, an unfocused routine) it is added behind and takes no focus. A
 /// headless run has no terminal and is left alone.
 pub fn place_launch_in_tile(app: &tauri::AppHandle, handle: &str, focus: bool) {
-    let tiles = app
-        .try_state::<crate::flags::TilesFlag>()
-        .is_some_and(|flag| flag.is_on());
-    if !tiles {
+    if !app.state::<crate::flags::TilesFlag>().is_on() {
         return;
     }
     let app = tauri::AppHandle::clone(app);

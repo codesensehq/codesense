@@ -70,6 +70,11 @@
     "what": "asks the window to place open_terminal_tab's new shell in a tile"
   },
   {
+    "file": "src-tauri/src/mcp/terminal_tile.rs",
+    "fn": "place_launch_in_tile",
+    "what": "places a launch's new terminal session in a tile tab of its workspace"
+  },
+  {
     "file": "src-tauri/src/context_repo/scratch_space.rs",
     "fn": "exclude_group_files",
     "what": "writes the group exclude lines into the scratch repo"
