@@ -2011,7 +2011,8 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
 
   // `gotoAgent({agentId})` — equivalent to clicking the agent in the Agents
   // panel: the one Show (its tab, restored or adopted into one, its run output,
-  // or a stated reason). Resolves `{located, outcome}`.
+  // or a stated reason), in the workspace it belongs to and never the bottom
+  // slot (D67). Resolves `{located, outcome}`.
   gotoAgent: async (args) => {
     const { agentId, preserveFocus } = (args ?? {}) as {
       agentId?: unknown;
@@ -2026,7 +2027,10 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
     if (await goToSenderInStoryWorkspace(agentId.trim())) {
       return { located: true, outcome: { shown: "tab" } };
     }
-    return locateAgentByAgentId(agentId.trim(), { preserveFocus: preserveFocus === true });
+    return locateAgentByAgentId(agentId.trim(), {
+      preserveFocus: preserveFocus === true,
+      inWorkspace: true,
+    });
   },
 
   moveWorkspace: async (args) => {
