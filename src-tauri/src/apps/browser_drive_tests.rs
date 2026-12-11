@@ -892,3 +892,15 @@ async fn an_op_out_of_time_stops_between_keys_never_holding_one_down() {
         assert_eq!(keys(false), keys(true), "cut at {cut} ms left a key down");
     }
 }
+
+#[tokio::test]
+async fn events_after_a_tab_closed_do_not_bring_its_state_back() {
+    let fake = FakeBrowser::default();
+    let drives = BrowserDrives::default();
+    read(&fake, &drives, TILE).await.unwrap();
+    drives.forget(TILE);
+    // The cursor's last arrival and a Take over land after the close.
+    drives.arrived(TILE);
+    drives.take_over(TILE);
+    assert_eq!(drives.tabs(), 0);
+}
