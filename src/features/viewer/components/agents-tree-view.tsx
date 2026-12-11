@@ -299,7 +299,7 @@ function WorkspaceWaitNote({
         <p className="text-[12px] font-medium text-[var(--ag-text)]">
           {wait.bucket ? "Loading agents" : "Loading this workspace"}
         </p>
-        <p className="mt-1 text-[11px] leading-[15px] text-[var(--ag-faint)]">
+        <p className="mt-1 text-2xs leading-[15px] text-[var(--ag-faint)]">
           {wait.bucket ? "They show" : "Its agents show"} once they have loaded.
         </p>
       </div>
@@ -308,7 +308,7 @@ function WorkspaceWaitNote({
   return (
     <div className="px-[15px] py-3" data-testid="agents-workspace-waiting" role="status">
       <p className="text-[12px] font-medium text-[var(--ag-text)]">Waiting for {wait.machine}</p>
-      <p className="mt-1 text-[11px] leading-[15px] text-[var(--ag-faint)]">
+      <p className="mt-1 text-2xs leading-[15px] text-[var(--ag-faint)]">
         {wait.offline
           ? `This workspace runs on ${wait.machine}, which is offline. Its agents show once it reconnects.`
           : `This workspace runs on ${wait.machine}. Its agents show once its terminals can be read.`}
@@ -1288,7 +1288,7 @@ export function AgentsTreeView({
             <p className="text-[12px] font-medium text-[var(--ag-text)]">
               {SHOW_EMPTY_WORDS[status as Exclude<AgentStatusFilter, "all">]}
             </p>
-            <p className="mt-1 text-[11px] leading-[15px] text-[var(--ag-faint)]">
+            <p className="mt-1 text-2xs leading-[15px] text-[var(--ag-faint)]">
               The Show filter lists only these agents.
             </p>
             <button type="button" className="ag-link mt-1.5" onClick={() => onStatusChange("all")}>
@@ -1298,7 +1298,7 @@ export function AgentsTreeView({
         ) : plan.visible === 0 && shownPinned.length === 0 ? (
           <div className="px-[15px] py-3" data-testid="agents-no-match">
             <p className="text-[12px] font-medium text-[var(--ag-text)]">Nothing matches</p>
-            <p className="mt-1 text-[11px] leading-[15px] text-[var(--ag-faint)]">
+            <p className="mt-1 text-2xs leading-[15px] text-[var(--ag-faint)]">
               No agent matches the current search and filters.
             </p>
             <button type="button" className="ag-link mt-1.5" onClick={onClearAll}>
@@ -3829,7 +3829,7 @@ function EmptyState({
         {filtered ? `No ${filtered} sessions running` : "No agents running"}
       </p>
       {!filtered && (
-        <p className="mt-1 text-[11px] leading-[15px] text-[var(--ag-faint)]">
+        <p className="mt-1 text-2xs leading-[15px] text-[var(--ag-faint)]">
           Agents you or other agents launch show here.
         </p>
       )}

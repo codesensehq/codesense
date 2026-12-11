@@ -100,7 +100,7 @@ export function ContextLandingChip({
       data-testid="context-landing-chip"
       data-phase={phase}
       className={cn(
-        "pointer-events-none absolute right-2 top-2 z-20 flex items-center gap-1.5 rounded-full border bg-[var(--popover)] px-2 py-0.5 text-[11px] font-medium shadow-sm",
+        "pointer-events-none absolute right-2 top-2 z-20 flex items-center gap-1.5 rounded-full border bg-[var(--popover)] px-2 py-0.5 text-2xs font-medium shadow-sm",
         phase === "landing" && "border-sky-500/40 text-sky-700 dark:text-sky-300",
         phase === "ready" && "border-emerald-500/40 text-emerald-700 dark:text-emerald-300",
         phase === "not-ready" && "border-amber-500/50 text-amber-700 dark:text-amber-300",

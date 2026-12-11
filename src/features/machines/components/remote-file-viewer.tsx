@@ -123,7 +123,7 @@ export function RemoteFileViewer({ file }: { file: MachineFileRef }) {
         </span>
         <span
           data-testid="remote-file-readonly"
-          className="shrink-0 rounded border border-border px-1 text-[11px] text-muted-foreground"
+          className="shrink-0 rounded border border-border px-1 text-2xs text-muted-foreground"
         >
           Read-only
         </span>
@@ -168,7 +168,7 @@ export function RemoteFileViewer({ file }: { file: MachineFileRef }) {
       {ready && !online && (
         <p
           data-testid="remote-file-stale"
-          className="border-b border-border bg-amber-500/10 px-3 py-1 text-[11px] text-amber-700 dark:text-amber-300"
+          className="border-b border-border bg-amber-500/10 px-3 py-1 text-2xs text-amber-700 dark:text-amber-300"
         >
           Last loaded {clockTime(ready.at)}, may be out of date — {label} isn't connected.
         </p>

@@ -287,7 +287,7 @@ function SectionHeader({ label, hint }: { label: string; hint: string }) {
       style={{ color: "var(--muted-foreground)" }}
     >
       <span className="text-[10.5px] font-semibold uppercase tracking-[0.08em]">{label}</span>
-      <span className="text-[11px] font-normal normal-case tracking-normal">{hint}</span>
+      <span className="text-2xs font-normal normal-case tracking-normal">{hint}</span>
     </div>
   );
 }

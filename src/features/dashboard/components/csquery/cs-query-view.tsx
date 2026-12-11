@@ -256,7 +256,7 @@ function CsQueryView({
  *  connectivity view. */
 function FreshBadge({ fresh }: { fresh: boolean }) {
   return (
-    <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+    <span className="flex items-center gap-1 text-2xs text-muted-foreground">
       <span
         aria-hidden
         className={

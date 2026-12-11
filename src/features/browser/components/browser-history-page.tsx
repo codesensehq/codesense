@@ -141,7 +141,7 @@ export function BrowserHistoryPage() {
         ) : (
           days.map((day) => (
             <section key={day.day} className="mb-3">
-              <h3 className="sticky top-0 bg-background py-1 text-[11px] font-semibold text-muted-foreground">
+              <h3 className="sticky top-0 bg-background py-1 text-2xs font-semibold text-muted-foreground">
                 {day.label}
               </h3>
               <ul>
@@ -151,7 +151,7 @@ export function BrowserHistoryPage() {
                     data-history-entry={entry.id}
                     className="group flex items-center gap-2 rounded-md px-1.5 py-1 hover:bg-foreground/[0.05]"
                   >
-                    <span className="w-14 shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                    <span className="w-14 shrink-0 text-2xs tabular-nums text-muted-foreground">
                       {time(entry.lastVisitedAt)}
                     </span>
                     <VisitMark by={entry.by} personas={personas} />
@@ -162,7 +162,7 @@ export function BrowserHistoryPage() {
                       onClick={() => openFromHistory(entry.url)}
                     >
                       <span className="truncate">{entry.title || shownUrl(entry.url)}</span>
-                      <span className="truncate text-[11px] text-muted-foreground">
+                      <span className="truncate text-2xs text-muted-foreground">
                         {shownUrl(entry.url)}
                       </span>
                     </button>

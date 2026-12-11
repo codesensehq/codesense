@@ -95,7 +95,7 @@ export function OpenCliMenuItem({
           />
           <span className="min-w-0 flex-1 truncate">{choice.label}</span>
           {choice.note && (
-            <span className="shrink-0 text-[11px] text-muted-foreground">{choice.note}</span>
+            <span className="shrink-0 text-2xs text-muted-foreground">{choice.note}</span>
           )}
         </DropdownMenuItem>
       ))}

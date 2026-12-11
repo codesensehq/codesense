@@ -192,7 +192,7 @@ export function OperationDetails({
             <h4 className="text-[var(--muted-foreground)]">
               {title} <span className="tabular-nums">({n})</span>
             </h4>
-            <ul className="mt-0.5 max-h-24 overflow-auto font-mono text-[11px]">
+            <ul className="mt-0.5 max-h-24 overflow-auto font-mono text-2xs">
               {paths.map((p) => (
                 <li key={p} className="truncate select-text" title={p}>
                   {p}
@@ -222,7 +222,7 @@ export function OperationDetails({
           <h4 className="text-[var(--cs-status-failed)]">
             Not written <span className="tabular-nums">({s.failedCount})</span>
           </h4>
-          <ul className="mt-0.5 max-h-24 overflow-auto text-[11px]">
+          <ul className="mt-0.5 max-h-24 overflow-auto text-2xs">
             {s.failed.map(([p, why]) => (
               <li key={p} className="break-words select-text">
                 <span className="font-mono">{p}</span>
@@ -242,7 +242,7 @@ export function OperationDetails({
             type="button"
             disabled={stopping || op.stopping}
             onClick={stop}
-            className="inline-flex min-h-6 items-center rounded border border-[var(--border)] px-2 text-[11px] text-[var(--foreground)] hover:bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)] disabled:opacity-50"
+            className="inline-flex min-h-6 items-center rounded border border-[var(--border)] px-2 text-2xs text-[var(--foreground)] hover:bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)] disabled:opacity-50"
             data-testid="operation-stop"
           >
             {stopping || op.stopping ? "Stopping…" : "Stop"}
@@ -251,7 +251,7 @@ export function OperationDetails({
           <button
             type="button"
             onClick={() => useContextOperationsStore.getState().dismiss(op.id)}
-            className="inline-flex min-h-6 items-center rounded border border-[var(--border)] px-2 text-[11px] text-[var(--muted-foreground)] hover:text-[var(--foreground)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+            className="inline-flex min-h-6 items-center rounded border border-[var(--border)] px-2 text-2xs text-[var(--muted-foreground)] hover:text-[var(--foreground)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
             data-testid="operation-dismiss"
           >
             Dismiss

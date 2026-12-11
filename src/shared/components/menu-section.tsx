@@ -36,7 +36,7 @@ export function MenuSection({
         <span
           id={headingId}
           aria-label={heading ? label : undefined}
-          className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-muted-foreground"
+          className="flex min-w-0 items-center gap-1.5 text-2xs font-medium text-muted-foreground"
         >
           {heading ?? label}
         </span>
@@ -113,7 +113,7 @@ export function MenuNeedsCount({
     <span
       data-testid={testId}
       aria-hidden="true"
-      className={cn("ml-auto shrink-0 text-[11px] font-medium", NEEDS_TEXT)}
+      className={cn("ml-auto shrink-0 text-2xs font-medium", NEEDS_TEXT)}
     >
       {text(count)}
     </span>

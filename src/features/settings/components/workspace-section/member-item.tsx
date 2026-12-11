@@ -174,12 +174,12 @@ export const MemberItem = memo(function MemberItem({
         ))}
         {!presentation.linked && (
           <>
-            <span className="text-[11px] text-muted-foreground">No code host linked</span>
+            <span className="text-2xs text-muted-foreground">No code host linked</span>
             <PermissionGate required="any-writer">
               <button
                 type="button"
                 aria-label={`Link a code host for ${presentation.label}`}
-                className="rounded px-1 text-[11px] font-medium hover:bg-accent focus-visible:outline focus-visible:outline-2"
+                className="rounded px-1 text-2xs font-medium hover:bg-accent focus-visible:outline focus-visible:outline-2"
                 onClick={() => {
                   setLinkError(null);
                   setLinkOpen(true);

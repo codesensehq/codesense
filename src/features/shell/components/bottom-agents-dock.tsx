@@ -43,7 +43,7 @@ export function BottomAgentsDock({ teamKey }: { teamKey: string }) {
           <p
             role="note"
             data-testid="agents-dock-page-not-here"
-            className="shrink-0 px-3 py-1.5 text-[11px] text-muted-foreground"
+            className="shrink-0 px-3 py-1.5 text-2xs text-muted-foreground"
           >
             <span aria-hidden="true">ⓘ </span>
             Not yet available: your org&apos;s dock page shows in the classic layout.

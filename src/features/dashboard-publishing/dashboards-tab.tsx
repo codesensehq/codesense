@@ -1032,7 +1032,7 @@ export function DashboardsTab() {
                       <span className="font-semibold">{group.team}</span>
                       <span className="font-mono text-xs text-muted-foreground">{group.org}</span>
                       {group.active && (
-                        <span className="rounded border border-border px-1.5 text-[11px] leading-4 text-muted-foreground">
+                        <span className="rounded border border-border px-1.5 text-2xs leading-4 text-muted-foreground">
                           Active team
                         </span>
                       )}

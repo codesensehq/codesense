@@ -75,7 +75,7 @@ export function BrowserBookmarksPage() {
               data-bookmark-folder={group.folder ?? ""}
               className="mb-3"
             >
-              <h3 className="sticky top-0 bg-background py-1 text-[11px] font-semibold text-muted-foreground">
+              <h3 className="sticky top-0 bg-background py-1 text-2xs font-semibold text-muted-foreground">
                 {group.label}
               </h3>
               <ul>
@@ -102,7 +102,7 @@ export function BrowserBookmarksPage() {
                         onClick={() => openFromHistory(b.url)}
                       >
                         <span className="truncate">{b.title || shownUrl(b.url)}</span>
-                        <span className="truncate text-[11px] text-muted-foreground">
+                        <span className="truncate text-2xs text-muted-foreground">
                           {shownUrl(b.url)}
                         </span>
                       </button>

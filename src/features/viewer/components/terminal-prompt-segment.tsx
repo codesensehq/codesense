@@ -74,7 +74,7 @@ export function MachineChip({ label }: { label: string }) {
   return (
     <span
       data-testid="prompt-machine"
-      className="inline-flex h-[18px] max-w-[14ch] shrink-0 items-center truncate rounded-[4px] px-1.5 text-[11px] font-medium leading-none bg-[color-mix(in_srgb,currentColor_12%,transparent)]"
+      className="inline-flex h-[18px] max-w-[14ch] shrink-0 items-center truncate rounded-[4px] px-1.5 text-2xs font-medium leading-none bg-[color-mix(in_srgb,currentColor_12%,transparent)]"
     >
       <span className="truncate">{label}</span>
     </span>

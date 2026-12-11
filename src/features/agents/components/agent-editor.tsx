@@ -260,7 +260,7 @@ function SectionNav({
           <Icon aria-hidden="true" className="size-3.5 shrink-0" />
           <span className="min-w-0">
             {label}
-            {sub && <small className="block text-[11px] font-normal leading-tight">{sub}</small>}
+            {sub && <small className="block text-2xs font-normal leading-tight">{sub}</small>}
           </span>
           {dirty.has(id) && (
             <span

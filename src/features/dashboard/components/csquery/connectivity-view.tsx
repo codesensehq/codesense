@@ -142,7 +142,7 @@ function StoryRow({
         )}
         <span
           className={cn(
-            "ml-auto flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[11px]",
+            "ml-auto flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-2xs",
             health.badgeClass,
           )}
           title={`${row.forwardCount} forward · ${row.backlinkCount} backlinks`}

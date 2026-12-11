@@ -159,7 +159,7 @@ function NavFilterMenuItems({
     <>
       {(hasProfile || sourceChip || sources.length > 0) && (
         <>
-          <DropdownMenuLabel className="px-2 pt-1.5 pb-[3px] text-[11px] font-semibold">
+          <DropdownMenuLabel className="px-2 pt-1.5 pb-[3px] text-2xs font-semibold">
             Source
           </DropdownMenuLabel>
           {(
@@ -216,7 +216,7 @@ function NavFilterMenuItems({
                     <span className="min-w-0 flex-1 truncate" title={row.branch ?? undefined}>
                       {row.name}
                       {row.branch && (
-                        <span className="ml-1 text-[11px] text-muted-foreground">{row.branch}</span>
+                        <span className="ml-1 text-2xs text-muted-foreground">{row.branch}</span>
                       )}
                     </span>
                     {row.count !== undefined && (
@@ -232,7 +232,7 @@ function NavFilterMenuItems({
           <DropdownMenuSeparator className="mx-0.5 my-1" />
         </>
       )}
-      <DropdownMenuLabel className="px-2 pt-1.5 pb-[3px] text-[11px] font-semibold">
+      <DropdownMenuLabel className="px-2 pt-1.5 pb-[3px] text-2xs font-semibold">
         View
       </DropdownMenuLabel>
       {(
@@ -260,7 +260,7 @@ function NavFilterMenuItems({
       ))}
       {filesView && <DropdownMenuSeparator className="mx-0.5 my-1" />}
       {filesView && (
-        <DropdownMenuLabel className="px-2 pt-1.5 pb-[3px] text-[11px] font-semibold">
+        <DropdownMenuLabel className="px-2 pt-1.5 pb-[3px] text-2xs font-semibold">
           Show stories
         </DropdownMenuLabel>
       )}
@@ -287,7 +287,7 @@ function NavFilterMenuItems({
       {filesView && (
         <>
           <DropdownMenuSeparator className="mx-0.5 my-1" />
-          <DropdownMenuLabel className="px-2 pt-1.5 pb-[3px] text-[11px] font-semibold">
+          <DropdownMenuLabel className="px-2 pt-1.5 pb-[3px] text-2xs font-semibold">
             Arrange
           </DropdownMenuLabel>
           <div
@@ -573,7 +573,7 @@ export function NavFilterField({
       {needs > 0 && view.lens !== "needs" && (
         <button
           type="button"
-          className="inline-flex h-[18px] flex-none items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--cs-status-needs)_13%,transparent)] pl-1 pr-[5px] text-[11px] font-semibold tabular-nums text-[var(--cs-status-needs)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring"
+          className="inline-flex h-[18px] flex-none items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--cs-status-needs)_13%,transparent)] pl-1 pr-[5px] text-2xs font-semibold tabular-nums text-[var(--cs-status-needs)] focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring"
           title={`${needs} ${needs === 1 ? "story needs" : "stories need"} you`}
           aria-label={`${needs} ${needs === 1 ? "story needs" : "stories need"} you: show ${needs === 1 ? "it" : "them"}`}
           data-testid="left-nav-needs-badge"

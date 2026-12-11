@@ -154,7 +154,7 @@ function StrayRow({ stray, onStopped }: { stray: StrayServer; onStopped: () => v
         </p>
         <p
           data-testid={`machine-stray-exe-${id}`}
-          className="truncate font-mono text-[11px] text-muted-foreground"
+          className="truncate font-mono text-2xs text-muted-foreground"
           title={stray.exe}
         >
           {stray.exe}

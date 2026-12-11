@@ -658,7 +658,7 @@ function HiddenRailRow({
       <span id={`${id}-name`} className="truncate">
         {rail.title}
       </span>
-      <span className="ml-auto text-[11px] tabular-nums opacity-60">{rail.members.length}</span>
+      <span className="ml-auto text-2xs tabular-nums opacity-60">{rail.members.length}</span>
     </button>
   );
 }
@@ -831,7 +831,7 @@ function EpicRailPill({
         data-testid={`epic-rail-status-${rail.railKey}`}
       />
       <span className="max-w-[12rem] truncate text-xs">{rail.title}</span>
-      <span className="text-[11px] tabular-nums opacity-60">{rail.members.length}</span>
+      <span className="text-2xs tabular-nums opacity-60">{rail.members.length}</span>
     </button>
   );
 }
@@ -1278,7 +1278,7 @@ export function WorkspaceTray({
         <Fragment key={ws.id}>
           {grouped && i === 0 && (
             <span
-              className="self-center max-w-32 truncate px-1 text-[11px] text-muted-foreground"
+              className="self-center max-w-32 truncate px-1 text-2xs text-muted-foreground"
               data-tray-group-label={railKeyOf(entry)}
               title={group.title}
             >
@@ -1664,7 +1664,7 @@ export function WorkspaceTray({
           <div role="group" aria-label="Hidden tabs">
             <div
               aria-hidden="true"
-              className="px-2 py-1 text-[11px] uppercase tracking-wide text-muted-foreground"
+              className="px-2 py-1 text-2xs uppercase tracking-wide text-muted-foreground"
             >
               Hidden tabs
             </div>

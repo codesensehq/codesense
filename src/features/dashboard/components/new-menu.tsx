@@ -155,7 +155,7 @@ function NewMenuBody({ teamKey, onDone }: { teamKey: string; onDone: () => void 
             <p.icon size={14} className="flex-none text-muted-foreground" aria-hidden />
             <span className="min-w-0 flex-1 truncate">{p.label}</span>
             {"extension" in p && (
-              <span className="flex-none text-[11px] text-muted-foreground">{p.extension}</span>
+              <span className="flex-none text-2xs text-muted-foreground">{p.extension}</span>
             )}
             {disabled && <Lock size={11} className="flex-none text-muted-foreground" aria-hidden />}
           </button>
@@ -188,7 +188,7 @@ function NewMenuBody({ teamKey, onDone }: { teamKey: string; onDone: () => void 
             </span>
           )}
           {onlyMe && host.onlyMeOffFor && (
-            <span className="block text-[11px]">
+            <span className="block text-2xs">
               Private items are off for {host.onlyMeOffFor}, so it won't apply there.
             </span>
           )}

@@ -145,7 +145,7 @@ function ReadyEvidence({
         </div>
       )}
       {authority === "currentStoreFallback" && (
-        <div data-testid="run-evidence-authority-cue" className="text-[11px] text-muted-foreground">
+        <div data-testid="run-evidence-authority-cue" className="text-2xs text-muted-foreground">
           durable authority: unavailable — showing current-store record
         </div>
       )}
@@ -195,7 +195,7 @@ function AuditHeaderView({ header }: { header: RunAuditHeader }): React.JSX.Elem
       <div className="flex items-center gap-2">
         <span
           data-testid="run-evidence-status"
-          className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium uppercase tracking-wide"
+          className="rounded bg-muted px-1.5 py-0.5 text-2xs font-medium uppercase tracking-wide"
         >
           {/* A live durable Run has no terminal status yet — render it honestly (AC-6/AC-12). */}
           {header.status ?? "in progress"}
@@ -205,7 +205,7 @@ function AuditHeaderView({ header }: { header: RunAuditHeader }): React.JSX.Elem
         </span>
       </div>
       <TriggerStep trigger={header.trigger} />
-      <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
+      <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-2xs text-muted-foreground">
         {header.automationId && (
           <>
             <dt>Automation</dt>
@@ -262,7 +262,7 @@ function StartedByLane({ parentRunId }: { parentRunId: string }): React.JSX.Elem
     >
       <h3
         id="run-evidence-started-by-heading"
-        className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground"
+        className="text-2xs font-medium uppercase tracking-wide text-muted-foreground"
       >
         Started by
       </h3>
@@ -328,7 +328,7 @@ export function StepExecutionRow({
         ) : (
           <span
             data-testid="step-no-attempts"
-            className="mt-1 block text-[11px] text-muted-foreground"
+            className="mt-1 block text-2xs text-muted-foreground"
           >
             No attempt evidence recorded.
           </span>
@@ -354,7 +354,7 @@ function TranscriptDisclosure({
       data-testid="transcript-disclosure"
       onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
     >
-      <summary className="cursor-pointer select-none px-2 py-0.5 text-[11px] text-muted-foreground">
+      <summary className="cursor-pointer select-none px-2 py-0.5 text-2xs text-muted-foreground">
         Raw transcript
       </summary>
       <div className="p-1">
@@ -380,7 +380,7 @@ const LARGE_VALUE_CHARS = 200;
 function PerNodeResultView({ result }: { result?: PerNodeResult }): React.JSX.Element {
   if (!hasReportedResult(result)) {
     return (
-      <p data-testid="node-result-none" className="mt-1 text-[11px] text-muted-foreground">
+      <p data-testid="node-result-none" className="mt-1 text-2xs text-muted-foreground">
         No structured results reported for this step.
       </p>
     );
@@ -423,7 +423,7 @@ function MoreNotice({ hidden, noun }: { hidden: number; noun: string }): React.J
   if (hidden <= 0) return null;
   const plural = noun.endsWith("y") ? `${noun.slice(0, -1)}ies` : `${noun}s`;
   return (
-    <div data-testid="result-more-notice" className="text-[11px] italic text-muted-foreground">
+    <div data-testid="result-more-notice" className="text-2xs italic text-muted-foreground">
       {hidden} more {hidden === 1 ? noun : plural} not shown.
     </div>
   );
@@ -455,10 +455,10 @@ function stringifyValue(value: unknown): string {
 function JsonDisclosure({ value, testid }: { value: unknown; testid: string }): React.JSX.Element {
   return (
     <details className="rounded border border-border bg-muted/30" data-testid={testid}>
-      <summary className="cursor-pointer select-none px-2 py-0.5 text-[11px] text-muted-foreground">
+      <summary className="cursor-pointer select-none px-2 py-0.5 text-2xs text-muted-foreground">
         Show value
       </summary>
-      <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-background/60 p-1.5 font-mono text-[11px]">
+      <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-background/60 p-1.5 font-mono text-2xs">
         {stringifyValue(value)}
       </pre>
     </details>
@@ -502,7 +502,7 @@ function JsonOutputsView({ outputs }: { outputs: StepOutput[] }): React.JSX.Elem
   return (
     <pre
       data-testid="outputs-json"
-      className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-muted/40 p-2 font-mono text-[11px]"
+      className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-muted/40 p-2 font-mono text-2xs"
     >
       {stringifyValue(outputs)}
     </pre>
@@ -542,7 +542,7 @@ function ResultOutputs({ outputs }: { outputs: StepOutput[] }): React.JSX.Elemen
         </span>
       </div>
       {mode === "table" ? (
-        <table className="w-full text-[11px]" data-testid="outputs-table">
+        <table className="w-full text-2xs" data-testid="outputs-table">
           <tbody>
             {shown.map((output, i) => (
               <tr key={i} className="border-t border-border/60 align-top">
@@ -615,7 +615,7 @@ function ResultArtifacts({ artifacts }: { artifacts: StepArtifact[] }): React.JS
       <ChannelLabel>Artifacts</ChannelLabel>
       <ul className="flex flex-col gap-0.5">
         {shown.map((artifact, i) => (
-          <li key={i} data-testid="artifact-row" data-kind={artifact.kind} className="text-[11px]">
+          <li key={i} data-testid="artifact-row" data-kind={artifact.kind} className="text-2xs">
             <ReferenceAffordance
               kind={artifact.kind}
               reference={artifact.reference}
@@ -654,7 +654,7 @@ function ResultFootprint({ footprint }: { footprint: FootprintEntry[] }): React.
             data-testid="footprint-row"
             data-kind={entry.kind}
             data-change={entry.change}
-            className="flex items-center gap-1.5 text-[11px]"
+            className="flex items-center gap-1.5 text-2xs"
           >
             <ChangeBadge change={entry.change} />
             <ReferenceAffordance kind={entry.kind} reference={entry.reference} />
@@ -680,7 +680,7 @@ function AttemptSelector({
       role="group"
       aria-label="Select attempt"
       data-testid="attempt-selector"
-      className="ml-auto flex items-center gap-1 text-[11px]"
+      className="ml-auto flex items-center gap-1 text-2xs"
     >
       <button
         type="button"
@@ -724,7 +724,7 @@ function AttemptEvidence({
       data-attempt-id={attempt.attemptId}
       className="mt-1 flex flex-col gap-1"
     >
-      <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+      <div className="flex items-center gap-2 text-2xs text-muted-foreground">
         {/* aria-live so a bounded-truncated / redacted completeness is announced to AT (AC-8/AC-10). */}
         <span data-testid="attempt-completeness" role="status" aria-live="polite">
           {completenessLabel(body)}
@@ -740,12 +740,10 @@ function AttemptEvidence({
         )}
         {redacted && <RedactedBadge scope="attempt" />}
       </div>
-      {body.kind === "loading" && (
-        <span className="text-[11px] text-muted-foreground">Loading…</span>
-      )}
+      {body.kind === "loading" && <span className="text-2xs text-muted-foreground">Loading…</span>}
       {body.kind === "turns" && <TranscriptTurns transcript={body.transcript} />}
       {body.kind === "text" && (
-        <pre className="max-h-64 overflow-auto rounded bg-muted/40 p-2 text-[11px] whitespace-pre-wrap">
+        <pre className="max-h-64 overflow-auto rounded bg-muted/40 p-2 text-2xs whitespace-pre-wrap">
           {body.text}
         </pre>
       )}

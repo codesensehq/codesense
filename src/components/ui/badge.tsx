@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 
 /** A small count or state pill. The tone is one of the app's status tokens, or neutral. */
 const badgeVariants = cva(
-  "inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full px-1.5 text-[11px] leading-none font-semibold tabular-nums",
+  "inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full px-1.5 text-2xs leading-none font-semibold tabular-nums",
   {
     variants: {
       tone: {

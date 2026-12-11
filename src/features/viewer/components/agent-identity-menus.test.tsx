@@ -73,7 +73,7 @@ for (const [name, open] of Object.entries(MENUS)) {
     fireEvent.click(await screen.findByRole("menuitem", { name: "Team default pack" }));
     const hint = await screen.findByText(/Agents nobody gave a face/);
     expect(hint).toHaveClass("text-muted-foreground");
-    expect(hint.className.match(/(?:^|\s)text-(?!\[11px\]|muted-foreground)\S+/g)).toBeNull();
+    expect(hint.className.match(/(?:^|\s)text-(?!2xs|muted-foreground)\S+/g)).toBeNull();
     expect(hint.className).not.toContain("--ag-faint");
   });
 

@@ -290,7 +290,7 @@ export function NavContextMenu({
             menu &&
             isStoryFilePath(menu.path) && (
               <div role="group" aria-label="Launch agent" data-testid="nav-launch-agent">
-                <div className="px-2 pb-0.5 pt-1.5 text-[11px] font-medium text-muted-foreground">
+                <div className="px-2 pb-0.5 pt-1.5 text-2xs font-medium text-muted-foreground">
                   Launch agent
                 </div>
                 <LaunchAgentButtonList

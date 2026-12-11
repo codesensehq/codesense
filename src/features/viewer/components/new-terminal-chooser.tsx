@@ -429,7 +429,7 @@ function ChooserDialog({
             {agentError}
           </p>
         )}
-        <p className="mt-3 text-[11px] font-medium uppercase tracking-wide text-[#8b949e]">Where</p>
+        <p className="mt-3 text-2xs font-medium uppercase tracking-wide text-[#8b949e]">Where</p>
         <ul role="list" aria-label="Where" className="mt-1.5 flex flex-col gap-1">
           <li>
             <button

@@ -25,7 +25,7 @@ export function TileCoverChip({ scopeId, cell }: { scopeId: string; cell: string
       data-tile-cover-chip=""
       title={`Uncover ${first.name}`}
       aria-label={`${text}. Uncover ${first.name}`}
-      className="flex h-5 min-w-0 items-center rounded-full border border-border px-2 text-[11px] text-muted-foreground hover:bg-foreground/[0.07]"
+      className="flex h-5 min-w-0 items-center rounded-full border border-border px-2 text-2xs text-muted-foreground hover:bg-foreground/[0.07]"
       onClick={() => uncoverGroup(scopeId, cell, first.cell)}
     >
       <span className="truncate">{text}</span>

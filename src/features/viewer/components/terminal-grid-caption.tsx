@@ -653,7 +653,7 @@ function CaptionIconButton({
   const tooltipContent = shortcut ? (
     <span className="flex flex-col items-start gap-0.5 text-left">
       <span>{label}</span>
-      <span className="text-[11px] opacity-60">{shortcut}</span>
+      <span className="text-2xs opacity-60">{shortcut}</span>
     </span>
   ) : (
     label

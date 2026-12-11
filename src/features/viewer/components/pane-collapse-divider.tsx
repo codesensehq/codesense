@@ -431,7 +431,7 @@ export function PaneCollapseDivider({
             <span
               aria-hidden="true"
               data-drag-hint=""
-              className={`pointer-events-none absolute z-10 whitespace-nowrap rounded-md border border-border bg-popover px-2 py-0.5 text-[11px] font-medium text-popover-foreground shadow-sm ${
+              className={`pointer-events-none absolute z-10 whitespace-nowrap rounded-md border border-border bg-popover px-2 py-0.5 text-2xs font-medium text-popover-foreground shadow-sm ${
                 isVertical
                   ? "top-1/2 left-full ml-1.5 -translate-y-1/2"
                   : "left-1/2 bottom-full mb-1.5 -translate-x-1/2"

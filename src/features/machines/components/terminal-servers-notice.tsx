@@ -25,7 +25,7 @@ export function TerminalServersNotice({ machines }: { machines: MachineSummary[]
   return (
     <div
       data-testid="terminal-servers-out-of-date"
-      className={cn("flex min-w-0 items-center gap-1.5 text-[11px]", TONE_CLASS.warn)}
+      className={cn("flex min-w-0 items-center gap-1.5 text-2xs", TONE_CLASS.warn)}
     >
       <CircleArrowUp size={12} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
       <span className="truncate">{label}</span>

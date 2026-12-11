@@ -58,7 +58,7 @@ function ToolCallDisclosure({ call }: { call: ToolCall }) {
         {call.input != null && call.input.length > 0 && (
           <div>
             <div className="text-[10px] uppercase tracking-wide text-muted-foreground">Input</div>
-            <pre className="text-[11px] font-mono whitespace-pre-wrap break-words bg-background/60 rounded p-1.5 max-h-64 overflow-auto">
+            <pre className="text-2xs font-mono whitespace-pre-wrap break-words bg-background/60 rounded p-1.5 max-h-64 overflow-auto">
               {call.input}
             </pre>
           </div>
@@ -66,7 +66,7 @@ function ToolCallDisclosure({ call }: { call: ToolCall }) {
         {call.result != null && call.result.length > 0 && (
           <div>
             <div className="text-[10px] uppercase tracking-wide text-muted-foreground">Result</div>
-            <pre className="text-[11px] font-mono whitespace-pre-wrap break-words bg-background/60 rounded p-1.5 max-h-64 overflow-auto">
+            <pre className="text-2xs font-mono whitespace-pre-wrap break-words bg-background/60 rounded p-1.5 max-h-64 overflow-auto">
               {call.result}
             </pre>
           </div>
@@ -116,7 +116,7 @@ export function TranscriptTurns({ transcript }: { transcript: SessionTranscript 
     <div className="flex flex-col gap-2 bg-muted/40 rounded p-2" data-testid="agent-result-turns">
       {hiddenCount > 0 && (
         <div
-          className="text-[11px] italic text-muted-foreground"
+          className="text-2xs italic text-muted-foreground"
           data-testid="transcript-windowed-notice"
         >
           {hiddenCount} earlier {hiddenCount === 1 ? "turn" : "turns"} hidden — showing the latest{" "}

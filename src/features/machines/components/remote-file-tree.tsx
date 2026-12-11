@@ -129,7 +129,7 @@ export function RemoteFileTree({
         <p
           role="status"
           data-testid="remote-tree-offline"
-          className="flex items-start gap-1 text-[11px] text-muted-foreground"
+          className="flex items-start gap-1 text-2xs text-muted-foreground"
         >
           <span aria-hidden="true">{view.glyph}</span>
           <span className="min-w-0">{offlineLine}</span>
@@ -137,7 +137,7 @@ export function RemoteFileTree({
       )}
 
       {online && loadedAt !== null && phase === "idle" && (
-        <p data-testid="remote-tree-updated" className="text-[11px] text-muted-foreground">
+        <p data-testid="remote-tree-updated" className="text-2xs text-muted-foreground">
           Updated {formatAgo(loadedAt, now)}
         </p>
       )}

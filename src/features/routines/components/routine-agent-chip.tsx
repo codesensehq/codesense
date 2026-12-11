@@ -11,7 +11,7 @@ export function UnresolvableAgentChip({ row }: { row: Pick<RoutineRow, "agent_di
     <span
       data-testid="routine-agent-unavailable"
       title={`No agent on ${localMachinePhrase()} answers to this: it was deleted, or it lives in a team ${localMachinePhrase()} doesn't have. Its runs fail until the routine names another agent.`}
-      className="shrink-0 rounded-full bg-warning-wash px-1.5 text-[11px] font-semibold text-warning-ink"
+      className="shrink-0 rounded-full bg-warning-wash px-1.5 text-2xs font-semibold text-warning-ink"
     >
       Agent unavailable: {row.def.agent}
     </span>

@@ -148,7 +148,7 @@ export function PanelMaximizeBoundary({
           {badge}
           {scopeLabel && (
             <span
-              className="inline-flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border bg-muted px-[7px] text-[11px] text-muted-foreground"
+              className="inline-flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border bg-muted px-[7px] text-2xs text-muted-foreground"
               data-testid="slot-scope-chip"
             >
               {ScopeIcon && <ScopeIcon size={12} aria-hidden="true" />}

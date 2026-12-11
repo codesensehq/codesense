@@ -578,13 +578,13 @@ function ChangeTrail({ change }: { change: NavChange | undefined }) {
   if (!change) return null;
   if (change.kind === "conflict")
     return (
-      <span className="flex-none text-[11px] font-semibold text-[var(--cs-git-conflict)]">
+      <span className="flex-none text-2xs font-semibold text-[var(--cs-git-conflict)]">
         conflict
       </span>
     );
   if (change.kind === "renamed" && change.renamedFrom)
     return (
-      <span className="min-w-0 flex-shrink truncate text-[11px] text-muted-foreground">
+      <span className="min-w-0 flex-shrink truncate text-2xs text-muted-foreground">
         ← {stripViewerExtension(change.renamedFrom.split("/").pop() ?? change.renamedFrom)}
       </span>
     );
@@ -602,7 +602,7 @@ function ChangeLines({ change }: { change: NavChange | undefined }) {
   if (parts.length === 0) return null;
   return (
     <span
-      className="flex-none text-[11px] tabular-nums text-muted-foreground @max-[15rem]:hidden"
+      className="flex-none text-2xs tabular-nums text-muted-foreground @max-[15rem]:hidden"
       data-testid="nav-change-lines"
       aria-label={`${change.added ?? 0} lines added, ${change.removed ?? 0} removed`}
     >
@@ -633,7 +633,7 @@ function SectionNoteRow({
       <div
         role="heading"
         aria-level={3}
-        className="flex min-w-0 items-center gap-1.5 text-[11px] font-semibold text-muted-foreground select-none"
+        className="flex min-w-0 items-center gap-1.5 text-2xs font-semibold text-muted-foreground select-none"
         data-testid="nav-section-heading"
       >
         <span className="truncate">{text}</span>
@@ -643,7 +643,7 @@ function SectionNoteRow({
     </div>
   ) : (
     <p
-      className="px-2 pt-2 pb-1 text-[11px] leading-normal text-muted-foreground"
+      className="px-2 pt-2 pb-1 text-2xs leading-normal text-muted-foreground"
       data-testid="nav-section-note"
     >
       {text}
@@ -685,7 +685,7 @@ function StageGroupHeader({
     </>
   );
   const cls =
-    "flex h-[26px] w-full items-end gap-1.5 px-2 pb-1 text-[11px] font-semibold tracking-[.01em] text-muted-foreground select-none";
+    "flex h-[26px] w-full items-end gap-1.5 px-2 pb-1 text-2xs font-semibold tracking-[.01em] text-muted-foreground select-none";
   return groupKey === "done" && onToggle ? (
     <button
       type="button"
@@ -724,7 +724,7 @@ function PinnedSectionHeader({
       onClick={onToggle}
       aria-expanded={!collapsed}
       data-testid="pinned-section-header"
-      className="flex w-full items-center gap-1 px-1 py-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground"
+      className="flex w-full items-center gap-1 px-1 py-1 text-2xs font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground"
     >
       {collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
       <Pin size={11} className="flex-shrink-0" aria-hidden />

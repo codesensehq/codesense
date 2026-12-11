@@ -379,7 +379,7 @@ function MachineHead({
   return (
     <div
       data-testid="schedule-machine"
-      className="flex items-center gap-1.5 px-1 pt-2 pb-1 text-[11px] font-medium whitespace-nowrap text-muted-foreground"
+      className="flex items-center gap-1.5 px-1 pt-2 pb-1 text-2xs font-medium whitespace-nowrap text-muted-foreground"
     >
       <span className="relative inline-flex">
         <Icon aria-hidden="true" className="size-3" style={remote ? { color } : undefined} />
@@ -401,7 +401,7 @@ function TimeColumn({ top, bottom }: { top: string; bottom: string }) {
   return (
     <div className="w-[4.75rem] shrink-0 text-right whitespace-nowrap tabular-nums">
       <div className="text-sm font-medium">{top}</div>
-      <div className="text-[11px] text-muted-foreground">{bottom}</div>
+      <div className="text-2xs text-muted-foreground">{bottom}</div>
     </div>
   );
 }

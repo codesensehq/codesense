@@ -29,7 +29,7 @@ export function SheetStatusLine({ tileKey }: FileAppSlotProps) {
   return (
     <div
       data-testid="sheet-status-line"
-      className="h-[22px] shrink-0 border-t border-border bg-background text-[11px] text-muted-foreground [container-type:inline-size]"
+      className="h-[22px] shrink-0 border-t border-border bg-background text-2xs text-muted-foreground [container-type:inline-size]"
     >
       <div className="flex h-full items-center gap-2.5 px-2.5 whitespace-nowrap">
         <div

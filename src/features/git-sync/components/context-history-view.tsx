@@ -549,7 +549,7 @@ export function ContextHistoryView({
 
   const bar = (
     <div
-      className="flex flex-shrink-0 items-center gap-1.5 border-b px-2 py-1 text-[11px] text-muted-foreground"
+      className="flex flex-shrink-0 items-center gap-1.5 border-b px-2 py-1 text-2xs text-muted-foreground"
       style={{ borderColor: "var(--cs-sidebar-border, var(--border))" }}
     >
       <DropdownMenu>
@@ -569,7 +569,7 @@ export function ContextHistoryView({
           className="w-[210px] rounded-lg border border-border p-1"
           data-testid="history-branch-menu"
         >
-          <DropdownMenuLabel className="px-2 pt-1.5 pb-[3px] text-[11px] font-semibold">
+          <DropdownMenuLabel className="px-2 pt-1.5 pb-[3px] text-2xs font-semibold">
             Branches
           </DropdownMenuLabel>
           <BranchOption
@@ -586,7 +586,7 @@ export function ContextHistoryView({
           {otherBranches.length > 0 && (
             <>
               <DropdownMenuSeparator className="mx-0.5 my-1" />
-              <DropdownMenuLabel className="px-2 pt-1.5 pb-[3px] text-[11px] font-semibold">
+              <DropdownMenuLabel className="px-2 pt-1.5 pb-[3px] text-2xs font-semibold">
                 One branch
               </DropdownMenuLabel>
               {[...synced.filter((b) => openPrOf(b)), ...named].map((b) => {
@@ -619,7 +619,7 @@ export function ContextHistoryView({
 
   const header = wide ? (
     <div
-      className="flex flex-shrink-0 items-center gap-2.5 border-b px-2 py-1 text-[11px] font-semibold text-muted-foreground"
+      className="flex flex-shrink-0 items-center gap-2.5 border-b px-2 py-1 text-2xs font-semibold text-muted-foreground"
       style={{ borderColor: "var(--cs-sidebar-border, var(--border))" }}
       aria-hidden
     >
@@ -708,13 +708,13 @@ export function ContextHistoryView({
                     <span className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 pl-1">
                       <span className="truncate text-[12.5px] text-foreground">
                         {c.pr && (
-                          <span className="mr-[5px] text-[11px] font-semibold tabular-nums text-muted-foreground">
+                          <span className="mr-[5px] text-2xs font-semibold tabular-nums text-muted-foreground">
                             #{c.pr}
                           </span>
                         )}
                         {c.subject}
                       </span>
-                      <span className="flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap text-[11px] text-muted-foreground">
+                      <span className="flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap text-2xs text-muted-foreground">
                         <span className="flex-none">
                           <b className="font-medium text-foreground">{who.who}</b>
                           {who.forWhom && ` for ${who.forWhom}`} · {when}
@@ -730,19 +730,19 @@ export function ContextHistoryView({
                   <div role="group" id={`history-files-${c.shortSha}`}>
                     {files?.kind === "loading" && (
                       <FileLine row={row} g={g}>
-                        <span className="text-[11px] text-muted-foreground">Reading files…</span>
+                        <span className="text-2xs text-muted-foreground">Reading files…</span>
                       </FileLine>
                     )}
                     {files?.kind === "error" && (
                       <FileLine row={row} g={g}>
-                        <span className="truncate text-[11px] text-muted-foreground">
+                        <span className="truncate text-2xs text-muted-foreground">
                           Its files can't be read: {files.message}
                         </span>
                       </FileLine>
                     )}
                     {files?.kind === "ready" && readyFiles.length === 0 && (
                       <FileLine row={row} g={g}>
-                        <span className="text-[11px] text-muted-foreground">
+                        <span className="text-2xs text-muted-foreground">
                           {agentScope
                             ? `Nothing ${agentScope.agentName} gets changed here.`
                             : "No team file changed here."}
@@ -797,12 +797,12 @@ export function ContextHistoryView({
                             </span>
                             <span className="flex-1" />
                             {tierOf(f) && (
-                              <span className="flex-none text-[11px] text-muted-foreground">
+                              <span className="flex-none text-2xs text-muted-foreground">
                                 {tierOf(f)}
                               </span>
                             )}
                             {lines && (
-                              <span className="flex-none text-[11px] tabular-nums text-muted-foreground">
+                              <span className="flex-none text-2xs tabular-nums text-muted-foreground">
                                 {lines}
                               </span>
                             )}
@@ -814,7 +814,7 @@ export function ContextHistoryView({
                       <FileLine row={row} g={g}>
                         <button
                           type="button"
-                          className="rounded px-1 text-[11px] text-muted-foreground hover:text-foreground focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring"
+                          className="rounded px-1 text-2xs text-muted-foreground hover:text-foreground focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring"
                           data-testid="history-all-files"
                           onClick={() => setAllFiles(true)}
                         >
@@ -830,7 +830,7 @@ export function ContextHistoryView({
           {page.nextCursor && (
             <button
               type="button"
-              className="mx-2 mt-1 rounded px-1 text-[11px] text-muted-foreground hover:text-foreground focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring"
+              className="mx-2 mt-1 rounded px-1 text-2xs text-muted-foreground hover:text-foreground focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring"
               disabled={loadingMore}
               onClick={loadMore}
               data-testid="history-older"
@@ -878,7 +878,7 @@ function WideColumns({
     <>
       <span className="min-w-0 flex-1 truncate text-[12.5px] text-foreground">
         {c.pr && (
-          <span className="mr-[5px] text-[11px] font-semibold tabular-nums text-muted-foreground">
+          <span className="mr-[5px] text-2xs font-semibold tabular-nums text-muted-foreground">
             #{c.pr}
           </span>
         )}
@@ -904,7 +904,7 @@ function WideColumns({
         <span className="text-foreground">{who.who}</span>
         {who.forWhom && <span className="text-muted-foreground"> for {who.forWhom}</span>}
       </span>
-      <span className="w-[46px] flex-none text-right text-[11px] tabular-nums text-muted-foreground">
+      <span className="w-[46px] flex-none text-right text-2xs tabular-nums text-muted-foreground">
         {when}
       </span>
       <span className="w-[56px] flex-none font-mono text-[10.5px] text-muted-foreground">

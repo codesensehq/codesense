@@ -29,7 +29,7 @@ export function RuntimeBadge({ runtime }: { runtime: AgentRuntime }) {
       data-testid="agent-runtime"
       data-runtime={runtime}
       title={runtimeLabel(runtime)}
-      className="cs-runtime-badge inline-flex shrink-0 items-center gap-1 rounded px-1 py-px text-[11px] font-semibold"
+      className="cs-runtime-badge inline-flex shrink-0 items-center gap-1 rounded px-1 py-px text-2xs font-semibold"
     >
       <Icon aria-hidden="true" className="size-3" />
       {runtimeLabel(runtime)}
@@ -44,7 +44,7 @@ export function AutoApprovesBadge() {
     <span
       data-testid="agent-auto-approves"
       title="A launch runs tools without asking"
-      className="inline-flex items-center gap-1 rounded-full bg-warning-wash px-1.5 text-[11px] font-medium leading-5 text-warning-ink"
+      className="inline-flex items-center gap-1 rounded-full bg-warning-wash px-1.5 text-2xs font-medium leading-5 text-warning-ink"
     >
       <ShieldAlert aria-hidden="true" className="size-3" />
       auto-approves tools
@@ -58,7 +58,7 @@ export function BuiltinBadge() {
     <span
       data-testid="agent-builtin-badge"
       title={BUILTIN_READ_ONLY}
-      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted px-1.5 text-[11px] font-medium leading-5 text-muted-foreground"
+      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted px-1.5 text-2xs font-medium leading-5 text-muted-foreground"
     >
       <Lock aria-hidden="true" className="size-3" />
       Built-in

@@ -204,7 +204,7 @@ function PhaseRow({
 
       {isTerminal && (
         <label
-          className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground"
+          className="flex shrink-0 items-center gap-1 text-2xs text-muted-foreground"
           data-testid={`settings-phase-dropped-${state.id}`}
         >
           <input

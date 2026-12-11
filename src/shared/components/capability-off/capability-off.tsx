@@ -50,7 +50,7 @@ export function CapabilityOffNote({
       id={id}
       role="note"
       data-capability-off={cap}
-      className={cn("text-[11px] text-muted-foreground", className)}
+      className={cn("text-2xs text-muted-foreground", className)}
     >
       <span aria-hidden="true">ⓘ </span>
       {notYetAvailableSentence(capability)}

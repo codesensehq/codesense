@@ -83,7 +83,7 @@ export function WorkspaceWhereDialog() {
             />
           ))}
         </ul>
-        <p className="mt-3 text-[11px] text-[#8b949e]">
+        <p className="mt-3 text-2xs text-[#8b949e]">
           A workspace stays where it is created. Its terminals and agents run there.
         </p>
         <div className="mt-3 flex justify-end">

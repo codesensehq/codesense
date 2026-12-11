@@ -358,7 +358,7 @@ export function AgentPermissionsSection({
           Effective settings each launch gets
         </summary>
         {current ? (
-          <pre className="mt-1 max-h-60 overflow-auto rounded bg-muted p-2 font-mono text-[11px] text-foreground">
+          <pre className="mt-1 max-h-60 overflow-auto rounded bg-muted p-2 font-mono text-2xs text-foreground">
             {JSON.stringify(
               draft.runtime === "opencode"
                 ? effectiveOpenCodeRules(current.content, draft.mcpBridgeTools)

@@ -226,7 +226,7 @@ export function FaceChoices({
           <Sub>
             <SubTrigger>Team default pack</SubTrigger>
             <SubContent>
-              <Label className="max-w-56 text-[11px] font-normal">
+              <Label className="max-w-56 text-2xs font-normal">
                 Agents nobody gave a face get one from this pack, for the whole team.
               </Label>
               <RadioGroup value={teamDefault} onValueChange={setDefault}>
@@ -282,7 +282,7 @@ export function ManagerChoices({
       <RadioItem value={AS_LAUNCHED}>
         <span className="flex min-w-0 flex-col">
           <span>As launched</span>
-          <span className="truncate text-[11px] text-muted-foreground">
+          <span className="truncate text-2xs text-muted-foreground">
             {launcher ? `Under ${launcher.label}` : "At the top level"}
           </span>
         </span>

@@ -66,7 +66,7 @@ function InstallCommand({ open }: { open: PendingRemoteOpen }) {
     <span className="flex min-w-0 items-center gap-2">
       <code
         data-testid="pending-remote-open-install"
-        className="min-w-0 truncate rounded bg-[#0d1117] px-1.5 py-0.5 font-mono text-[11px] text-[#e6edf3]"
+        className="min-w-0 truncate rounded bg-[#0d1117] px-1.5 py-0.5 font-mono text-2xs text-[#e6edf3]"
         title={command}
       >
         {command}

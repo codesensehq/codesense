@@ -483,7 +483,7 @@ export function MetadataBand({
     >
       {/* header */}
       <div
-        className="flex items-center gap-2.5 border-b px-3.5 py-2 text-[11px]"
+        className="flex items-center gap-2.5 border-b px-3.5 py-2 text-2xs"
         style={{
           backgroundColor: "var(--band-header, var(--muted))",
           borderColor: "var(--border)",
@@ -1145,7 +1145,7 @@ function StructuredForm({
                   <>
                     {addable.length === 0 && declarableAddable.length === 0 ? (
                       <div
-                        className="px-2 py-1 text-[11px]"
+                        className="px-2 py-1 text-2xs"
                         style={{ color: "var(--muted-foreground)" }}
                       >
                         All fields present.

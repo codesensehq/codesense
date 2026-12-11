@@ -117,7 +117,7 @@ function OpenRunOutput({
                 >
                   {name}
                 </span>
-                <span className="shrink-0 text-[11px] text-muted-foreground">Run output</span>
+                <span className="shrink-0 text-2xs text-muted-foreground">Run output</span>
                 <span
                   className="hidden min-w-0 truncate font-mono text-[10.5px] text-muted-foreground/80 md:inline"
                   title={runId}

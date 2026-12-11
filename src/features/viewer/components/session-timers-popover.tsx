@@ -620,7 +620,7 @@ export function SessionTimerChip({
           aria-expanded={open}
           aria-label={`Timers: ${rows.length}, ${nextWords}`}
           className={cn(
-            "cs-timer-chip inline-flex h-5 shrink-0 items-center gap-1 rounded-[var(--ib-radius-sm)] px-1.5 text-[11px] leading-none font-medium tabular-nums transition-[background-color,opacity] duration-[var(--ib-motion-tap)]",
+            "cs-timer-chip inline-flex h-5 shrink-0 items-center gap-1 rounded-[var(--ib-radius-sm)] px-1.5 text-2xs leading-none font-medium tabular-nums transition-[background-color,opacity] duration-[var(--ib-motion-tap)]",
             "focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
             open
               ? "bg-[color-mix(in_srgb,var(--accent)_85%,transparent)] text-[var(--accent-foreground)] opacity-100"

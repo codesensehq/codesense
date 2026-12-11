@@ -602,12 +602,12 @@ export function QuickAddMachine({ teamKey, onClose }: { teamKey: string; onClose
             </datalist>
           )}
           {address.trim() && !target && (
-            <p className="text-[11px] text-destructive">
+            <p className="text-2xs text-destructive">
               Use host, user@host, user@host:port, or a host from ~/.ssh/config.
             </p>
           )}
           {target?.alias && (
-            <p data-testid="machine-alias-summary" className="text-[11px] text-muted-foreground">
+            <p data-testid="machine-alias-summary" className="text-2xs text-muted-foreground">
               {formatMachineAddress(target)}
               {target.alias.proxyJump ? ` via ${target.alias.proxyJump}` : ""}
               {proxyCommand ? ` through ${proxyCommand}` : ""}
@@ -618,7 +618,7 @@ export function QuickAddMachine({ teamKey, onClose }: { teamKey: string; onClose
                 : ""}
             </p>
           )}
-          <p data-testid="machine-signin-summary" className="text-[11px] text-muted-foreground">
+          <p data-testid="machine-signin-summary" className="text-2xs text-muted-foreground">
             {method === "agent"
               ? agentKey
                 ? `Signs in with your ssh-agent key ${agentKey.keyType} ${agentKey.fingerprint}${agentKey.comment ? ` (${agentKey.comment})` : ""}${agentKey.identityFile ? ", offering no other key" : ""}.`
@@ -715,7 +715,7 @@ export function QuickAddMachine({ teamKey, onClose }: { teamKey: string; onClose
                   }}
                 />
                 {!keyPathOk && (
-                  <p className="text-[11px] text-destructive">
+                  <p className="text-2xs text-destructive">
                     Use a path to the key file, like ~/.ssh/id_ed25519.
                   </p>
                 )}
@@ -747,7 +747,7 @@ export function QuickAddMachine({ teamKey, onClose }: { teamKey: string; onClose
                     </span>
                   )}
                 </div>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-2xs text-muted-foreground">
                   {passphraseDialogHint()} {CREDENTIALS_IN_KEYCHAIN}, never shown or sent anywhere
                   else.
                 </p>
@@ -774,9 +774,7 @@ export function QuickAddMachine({ teamKey, onClose }: { teamKey: string; onClose
                   edited();
                 }}
               />
-              {!jumpOk && (
-                <p className="text-[11px] text-destructive">Use host or user@host:port.</p>
-              )}
+              {!jumpOk && <p className="text-2xs text-destructive">Use host or user@host:port.</p>}
             </div>
             {team && (
               <div role="radiogroup" aria-label="Who sees this machine" className="flex gap-4">
@@ -809,7 +807,7 @@ export function QuickAddMachine({ teamKey, onClose }: { teamKey: string; onClose
               />
               Connect when CodeSense opens
             </label>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-2xs text-muted-foreground">
               {passphraseMachine
                 ? "A machine whose key needs a passphrase connects when you pick it, never at launch."
                 : "Machines with open tabs always reconnect when CodeSense opens. Reconnecting never asks for a password or trusts a new key."}
@@ -817,7 +815,7 @@ export function QuickAddMachine({ teamKey, onClose }: { teamKey: string; onClose
             {method === "agent" && !passphraseMachine && (
               <p
                 data-testid="machine-agent-confirm-hint"
-                className="text-[11px] text-muted-foreground"
+                className="text-2xs text-muted-foreground"
               >
                 If your SSH agent asks you to approve each use, CodeSense never reconnects through
                 1Password at launch, but it can't tell when an agent with ssh-add -c will ask: turn
@@ -842,9 +840,9 @@ export function QuickAddMachine({ teamKey, onClose }: { teamKey: string; onClose
         >
           <p>
             First time connecting to {where}. Its fingerprint is{" "}
-            <code className="rounded bg-muted px-1 text-[11px]">{phase.fingerprint}</code>.
+            <code className="rounded bg-muted px-1 text-2xs">{phase.fingerprint}</code>.
           </p>
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-2xs text-muted-foreground">
             If your cloud console shows the machine's SSH fingerprint, check it matches. Trust &amp;
             connect pins this key: CodeSense refuses the machine if it ever changes.
           </p>

@@ -12,7 +12,7 @@ export const PREVIEW_WORD = "Preview";
  *  4.5:1 in every bundled theme. A surface with its own ink overrides `--cs-preview-ink` and
  *  `--cs-preview-line`. */
 const PREVIEW_CLASS =
-  "cs-preview-badge inline-flex h-[18px] shrink-0 items-center rounded-full border px-1.5 text-[11px] leading-none font-medium";
+  "cs-preview-badge inline-flex h-[18px] shrink-0 items-center rounded-full border px-1.5 text-2xs leading-none font-medium";
 
 /** The note a control naming a Preview `cli` points `aria-describedby` at, so the badge inside
  *  it needs no focus of its own; nothing for any other CLI. */

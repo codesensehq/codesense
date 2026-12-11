@@ -77,7 +77,7 @@ export function TileNewTabMenu({
           focusAgents={view === "back"}
         />
       )}
-      <p className="mt-0.5 border-t border-border px-2 pt-1.5 pb-0.5 text-[11px] text-muted-foreground">
+      <p className="mt-0.5 border-t border-border px-2 pt-1.5 pb-0.5 text-2xs text-muted-foreground">
         {NEW_TAB_FOOTER}
         <span className="block" data-new-group-footer="">
           {NEW_GROUP_FOOTER}
@@ -133,7 +133,7 @@ function KindRows({
           data-new-tab-group="new"
           className="mb-0.5 flex flex-col gap-0.5 border-b border-border pb-1"
         >
-          <p className="flex items-center gap-1.5 px-2 pt-0.5 text-[11px] text-muted-foreground">
+          <p className="flex items-center gap-1.5 px-2 pt-0.5 text-2xs text-muted-foreground">
             {target.readOnly ? (
               <>
                 <Lock size={11} aria-hidden /> {target.readOnly}
@@ -194,10 +194,10 @@ function OpenAsTabRows({
           {row.icon && <img src={row.icon} alt="" aria-hidden className="size-3.5 flex-shrink-0" />}
           <span className="flex min-w-0 flex-1 flex-col">
             <span>{row.label}</span>
-            {row.sub && <span className="text-[11px] text-muted-foreground">{row.sub}</span>}
+            {row.sub && <span className="text-2xs text-muted-foreground">{row.sub}</span>}
           </span>
           {row.key && (
-            <span aria-hidden className="flex-shrink-0 text-[11px] text-muted-foreground">
+            <span aria-hidden className="flex-shrink-0 text-2xs text-muted-foreground">
               {row.key.display}
             </span>
           )}
@@ -240,7 +240,7 @@ function AgentRows({
         >
           <span className="min-w-0 flex-1 truncate">{agent.name}</span>
           {agent.place && (
-            <span className="flex-shrink-0 text-[11px] text-muted-foreground">{agent.place}</span>
+            <span className="flex-shrink-0 text-2xs text-muted-foreground">{agent.place}</span>
           )}
         </button>
       ))}
