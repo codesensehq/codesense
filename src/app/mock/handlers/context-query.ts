@@ -336,6 +336,36 @@ function resolveOpen(page: string, path: string, team: string | null) {
   return { path: abs, org: MOCK_ORG_SLUG, team: root.split("/")[2], contentRoot: root };
 }
 
+/** Files merged on the team's remote but not in this Mac's clone, by absolute path: a test
+ *  puts one with `window.__mockContextRemote.put(path, text)`. */
+const remoteFiles = new Map<string, string>();
+Object.assign(globalThis, {
+  __mockContextRemote: { put: (path: string, text: string) => remoteFiles.set(path, text) },
+});
+
+/** `bridge_open_target_upstream`: the file the open found missing, as the remote has it. */
+function resolveUpstream(page: string, path: string, team: string | null) {
+  try {
+    resolveOpen(page, path, team);
+    throw new Error(`refused: ${path} is on this Mac; open it there`);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!message.startsWith("not-found: ")) throw error;
+    const abs = message.slice("not-found: ".length);
+    const text = remoteFiles.get(abs);
+    if (text === undefined) throw error;
+    const root = abs.slice(0, abs.indexOf("/content/") + "/content".length);
+    return {
+      path: abs,
+      org: MOCK_ORG_SLUG,
+      team: root.split("/")[2],
+      contentRoot: root,
+      branch: "origin/main",
+      text,
+    };
+  }
+}
+
 export function contextQueryHandlers(events: MockEventBus): HandlerRegistry {
   const changed = (path: string) =>
     setTimeout(() =>
@@ -365,6 +395,12 @@ export function contextQueryHandlers(events: MockEventBus): HandlerRegistry {
     bridge_doc_context: (args) => location(String(args.page ?? "")),
     bridge_resolve_open_target: (args) =>
       resolveOpen(
+        String(args.page ?? ""),
+        String(args.path ?? ""),
+        typeof args.team === "string" ? args.team : null,
+      ),
+    bridge_open_target_upstream: (args) =>
+      resolveUpstream(
         String(args.page ?? ""),
         String(args.path ?? ""),
         typeof args.team === "string" ? args.team : null,

@@ -5,11 +5,13 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 const readInboxMedia = vi.hoisted(() => vi.fn());
 const loadInboxMedia = vi.hoisted(() => vi.fn());
 const bridgeResolveOpenTarget = vi.hoisted(() => vi.fn());
+const bridgeOpenTargetUpstream = vi.hoisted(() => vi.fn());
 vi.mock("@/tauri/commands", async (original) => ({
   ...(await original<typeof import("@/tauri/commands")>()),
   readInboxMedia,
   loadInboxMedia,
   bridgeResolveOpenTarget,
+  bridgeOpenTargetUpstream,
 }));
 const openFileInTeam = vi.hoisted(() => vi.fn());
 vi.mock("@/shared/lib/open-file-in-team", () => ({ openFileInTeam }));
@@ -34,6 +36,7 @@ import { GIF_PROVIDERS } from "@/shared/lib/gif-providers";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { fixtureMessages } from "../fixtures";
 import { MessageBody } from "./primitives";
+import { useRemoteFileView } from "@/features/viewer/lib/remote-file-view";
 
 const SHA = "a".repeat(64);
 const base = { ...fixtureMessages()[0]!, via: null, id: 7, text: "" };
@@ -58,6 +61,7 @@ beforeEach(() => {
   readInboxMedia.mockReset().mockResolvedValue(new Blob(["GIF89a"], { type: "image/gif" }));
   loadInboxMedia.mockReset().mockResolvedValue(undefined);
   bridgeResolveOpenTarget.mockReset();
+  bridgeOpenTargetUpstream.mockReset();
   openFileInTeam.mockReset();
   URL.createObjectURL = vi.fn(() => "blob:cat");
   URL.revokeObjectURL = vi.fn();
@@ -400,6 +404,34 @@ describe("MessageBody Open chip", () => {
     fireEvent.click(screen.getByRole("button", { name: "reports/today.html" }));
     expect((await screen.findByRole("alert")).textContent).toBe("refused: outside the team");
     expect(openFileInTeam).not.toHaveBeenCalled();
+  });
+
+  it("shows a file merged on the team's remote but not on this Mac yet, read-only", async () => {
+    bridgeResolveOpenTarget.mockRejectedValue(
+      new Error("not-found: /orgs/x/default/content/d/m.html"),
+    );
+    const remote = { ...target, path: "d/m.html", branch: "origin/main", text: "<h1>m</h1>" };
+    bridgeOpenTargetUpstream.mockResolvedValue(remote);
+    render(<MessageBody m={{ ...base, onClick: { type: "open-file", path: "d/m.html" } }} />);
+    fireEvent.click(screen.getByRole("button", { name: "d/m.html" }));
+    await waitFor(() => expect(useRemoteFileView.getState().file).toEqual(remote));
+    expect(bridgeOpenTargetUpstream).toHaveBeenCalledWith(
+      `/orgs/x/${team.team}/content/inbox.html`,
+      "d/m.html",
+      team.team,
+    );
+    expect(openFileInTeam).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).toBeNull();
+    useRemoteFileView.setState({ file: null });
+  });
+
+  it("gives the real error when the remote lacks the file too", async () => {
+    bridgeResolveOpenTarget.mockRejectedValue(new Error("not-found: d/gone.html"));
+    bridgeOpenTargetUpstream.mockRejectedValue(new Error("not-found: d/gone.html"));
+    render(<MessageBody m={{ ...base, onClick: { type: "open-file", path: "d/gone.html" } }} />);
+    fireEvent.click(screen.getByRole("button", { name: "d/gone.html" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("not-found: d/gone.html");
+    expect(useRemoteFileView.getState().file).toBeNull();
   });
 
   it("says so when the message's team isn't synced here", async () => {
