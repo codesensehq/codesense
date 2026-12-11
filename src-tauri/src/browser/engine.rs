@@ -32,7 +32,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObjectProtocol};
 use objc2::{define_class, msg_send, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSApp, NSApplication, NSEvent, NSEventMask, NSEventType, NSView, NSWindowOrderingMode,
+    NSApp, NSApplication, NSAutoresizingMaskOptions, NSEvent, NSEventMask, NSEventType, NSView,
+    NSWindowOrderingMode, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
@@ -73,6 +74,10 @@ struct Tab {
     content: Retained<NSView>,
     frame: NSRect,
     shown: bool,
+    /// The page is fullscreen: its views cover the window ([`cover`]).
+    fullscreen: bool,
+    /// The window went fullscreen for the page, so it leaves fullscreen with it.
+    window_fullscreen: bool,
     /// Closed, waiting out the grace before it is destroyed.
     released: bool,
     _devtools: Option<Registration>,
@@ -370,6 +375,15 @@ wrap_display_handler! {
             with_app(|app| update_state(app, &self.key, |s| s.url = url));
         }
 
+        /// A page entered or left fullscreen (a video's fullscreen button, `requestFullscreen`).
+        fn on_fullscreen_mode_change(&self, _browser: Option<&mut Browser>, fullscreen: c_int) {
+            TABS.with(|tabs| {
+                if let Some(tab) = tabs.borrow_mut().get_mut(&self.key) {
+                    cover(tab, fullscreen != 0);
+                }
+            });
+        }
+
         fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
             let title = title.map(|t| t.to_string()).unwrap_or_default();
             with_app(|app| update_state(app, &self.key, |s| s.title = title));
@@ -461,12 +475,20 @@ wrap_life_span_handler! {
 /// Command-key shortcuts the page would otherwise swallow, for the tab's own UI: ⌘Y opens its
 /// History, ⌘L puts the cursor in its address field.
 const COMMAND_DOWN: u32 = 128;
+const ESCAPE: c_int = 0x1B;
 
 wrap_keyboard_handler! {
     struct TabKeys { key: String }
     impl KeyboardHandler {
-        fn on_pre_key_event(&self, _browser: Option<&mut Browser>, event: Option<&KeyEvent>, _os_event: *mut u8, _is_keyboard_shortcut: Option<&mut c_int>) -> c_int {
+        fn on_pre_key_event(&self, browser: Option<&mut Browser>, event: Option<&KeyEvent>, _os_event: *mut u8, _is_keyboard_shortcut: Option<&mut c_int>) -> c_int {
             let Some(event) = event else { return 0 };
+            // Esc leaves a page's fullscreen, as in a browser.
+            if event.type_ == KeyEventType::RAWKEYDOWN && event.windows_key_code == ESCAPE {
+                if let Some(host) = browser.and_then(|b| b.host()).filter(|h| h.is_fullscreen() != 0) {
+                    host.exit_fullscreen(1);
+                    return 1;
+                }
+            }
             if event.type_ != KeyEventType::RAWKEYDOWN || event.modifiers & COMMAND_DOWN == 0 {
                 return 0;
             }
@@ -577,6 +599,47 @@ fn reparent(tab: &mut Tab, content: &Retained<NSView>) {
     tab.content = content.clone();
 }
 
+/// Makes a tab's views cover its window while its page is fullscreen, above the app's own page and
+/// other tabs, following the window's size; the window goes fullscreen too unless it already is.
+/// Leaving puts the views back on the tab's rect and the window as it was.
+fn cover(tab: &mut Tab, on: bool) {
+    if tab.fullscreen == on {
+        return;
+    }
+    tab.fullscreen = on;
+    let (frame, mask) = if on {
+        (
+            tab.content.bounds(),
+            NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+        )
+    } else {
+        (tab.frame, NSAutoresizingMaskOptions::ViewNotSizable)
+    };
+    if on {
+        tab.content.addSubview_positioned_relativeTo(&tab.cef_view, NSWindowOrderingMode::Above, None);
+        tab.content.addSubview_positioned_relativeTo(&tab.overlay, NSWindowOrderingMode::Above, Some(&tab.cef_view));
+    }
+    for view in [&*tab.cef_view, &**tab.overlay] {
+        view.setAutoresizingMask(mask);
+        view.setFrame(frame);
+    }
+    if let Some(window) = tab.content.window() {
+        let is_fullscreen = window.styleMask().contains(NSWindowStyleMask::FullScreen);
+        if on && !is_fullscreen {
+            window.toggleFullScreen(None);
+            tab.window_fullscreen = true;
+        } else if !on && tab.window_fullscreen {
+            if is_fullscreen {
+                window.toggleFullScreen(None);
+            }
+            tab.window_fullscreen = false;
+        }
+    }
+    if let Some(host) = tab.browser.host() {
+        host.was_resized();
+    }
+}
+
 /// Shows or hides a tab's page and overlay.
 fn show(key: &str, tab: &mut Tab, on: bool) {
     if tab.shown == on {
@@ -645,6 +708,8 @@ pub fn open(app: &AppHandle, window: &WebviewWindow, key: &str, url: &str) -> Re
                 content,
                 frame: NSRect::ZERO,
                 shown: false,
+                fullscreen: false,
+                window_fullscreen: false,
                 released: false,
                 _devtools: devtools,
             },
@@ -665,6 +730,11 @@ pub fn place(window: &WebviewWindow, key: &str, rect: [f64; 4], visible: bool) {
         }
         reparent(tab, &content);
         let frame = content_frame(&content, rect);
+        if tab.fullscreen {
+            // Kept for when the page leaves fullscreen; meanwhile it covers the window.
+            tab.frame = frame;
+            return;
+        }
         let moved = frame != tab.frame;
         if moved {
             tab.cef_view.setFrame(frame);
@@ -737,6 +807,7 @@ pub fn suspend(key: &str) {
 pub fn release(key: &str) {
     TABS.with(|tabs| {
         if let Some(tab) = tabs.borrow_mut().get_mut(key) {
+            cover(tab, false);
             show(key, tab, false);
             tab.released = true;
         }
