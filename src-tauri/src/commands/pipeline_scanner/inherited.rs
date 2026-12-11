@@ -380,10 +380,7 @@ mod tests {
             let [main] = &docs[..] else {
                 panic!("one row: {docs:#?}");
             };
-            assert_eq!(
-                (main.file_name.as_str(), main.pending),
-                ("README.md", pending)
-            );
+            assert_eq!((main.file_name.as_str(), main.pending), ("README.md", pending));
             assert_eq!(main.source_team.as_deref(), Some("parent"));
         }
     }
