@@ -36,7 +36,7 @@ pub(crate) fn shape(mut snapshot: Value, ask: &ViewAsk) -> Value {
             let Some(view) = Map::get_mut(views, &name) else {
                 continue;
             };
-            let windowed = Option::as_deref(&ask.view) == Some(String::as_str(&name));
+            let windowed = Option::as_deref(&ask.view) == Some(&*name);
             *view = if windowed {
                 window(view, ask)
             } else {

@@ -32,7 +32,7 @@ pub struct UpstreamStory {
 }
 
 fn path_str(p: &Path) -> String {
-    p.to_string_lossy().replace('\\', "/")
+    str::replace(&p.to_string_lossy(), '\\', "/")
 }
 
 /// The story `story_id` as the remote's default branch has it, for the org checked out at
@@ -76,7 +76,7 @@ pub(crate) fn find_upstream_story(
         crate::attribution::history::default_branch_ref(&repo).ok_or_else(unreachable)?;
     let commit = git2::Repository::find_commit(&repo, oid).map_err(|_| unreachable())?;
     let root = git2::Commit::tree(&commit).map_err(|_| unreachable())?;
-    let org_tree = if Path::as_os_str(&org_in_repo).is_empty() {
+    let org_tree = if *Path::as_os_str(&org_in_repo) == *"" {
         root
     } else {
         let entry = git2::Tree::get_path(&root, &org_in_repo).map_err(|_| unreachable())?;
