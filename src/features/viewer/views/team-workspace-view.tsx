@@ -113,6 +113,7 @@ import {
 } from "../lib/focus-cascade";
 import { buildWorkspacePickerItems, decodePickerId } from "../lib/workspace-picker-items";
 import { NoteSwitcherMount } from "../components/note-switcher-mount";
+import { QuickView } from "../components/quick-view";
 import { HeadingJumpMount } from "../components/heading-jump-mount";
 import { openGenericWorkspace } from "../lib/open-generic-workspace";
 import { getActivePaneType, isRowPopupFocused } from "@/shared/lib/focus-utils";
@@ -2079,6 +2080,8 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
             and isActiveView gate; the panel (which owns the editor) performs the
             scroll via the store jump signal. */}
       <HeadingJumpMount isActiveView={isActiveView} />
+      {/* The quick view: a click on a file peeks at it here before it opens as a tile. */}
+      {isActiveView && <QuickView />}
       <WorktreeSetupApprovalModal
         request={setupApprovalRequest}
         onApprove={() => resolveWorktreeSetupApproval(true)}

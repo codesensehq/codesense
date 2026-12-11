@@ -7,7 +7,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { closeQuickView, quickViewTarget } from "@/features/viewer/lib/quick-view-store";
 import { fileTileKeyOf } from "@/features/viewer/lib/tile-key-actions";
+import { resetTilesEnabledForTests } from "@/shared/lib/tiles-enabled";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { Org } from "@/shared/types/domain";
@@ -17,10 +19,12 @@ const calls = vi.hoisted(() => ({
   open: vi.fn(),
   tiles: vi.fn((..._: unknown[]) => false),
   key: vi.fn((..._: unknown[]) => false),
+  tilesOn: false,
 }));
 vi.mock("@/tauri/commands", async (original) => ({
   ...(await original<typeof import("@/tauri/commands")>()),
   bridgeResolveOpenTarget: calls.resolve,
+  getTilesEnabled: async () => calls.tilesOn,
 }));
 vi.mock("@/shared/lib/open-file-in-team", () => ({ openFileInTeam: calls.open }));
 vi.mock("@/features/viewer/lib/tile-key-actions", async (actual) => ({
@@ -57,6 +61,9 @@ beforeEach(() => {
   calls.open.mockReset();
   calls.tiles.mockReset().mockReturnValue(false);
   calls.key.mockReset().mockReturnValue(false);
+  calls.tilesOn = false;
+  resetTilesEnabledForTests();
+  closeQuickView();
   useViewerStore.setState({ fileHashRequests: {} });
   useOrgStore.setState({ orgs: [org], activeOrgSlug: "acme", activeTeamName: "core" });
 });
@@ -123,5 +130,36 @@ describe("a message's file chip", () => {
     await waitFor(() => expect(calls.key).toHaveBeenCalledWith("acme:web", key, { preview: true }));
     expect(calls.tiles).not.toHaveBeenCalled();
     expect(calls.open).not.toHaveBeenCalled();
+  });
+
+  it("peeks at the file in the quick view with tiles on, opening nothing", async () => {
+    calls.tilesOn = true;
+    render(<OpenFileChip m={message({ primaryFile: "plan.md#goals" })} />);
+    fireEvent.click(screen.getByRole("button", { name: "plan.md#goals" }));
+    await waitFor(() =>
+      expect(quickViewTarget()).toEqual({
+        kind: "file",
+        org: "acme",
+        team: "core",
+        path,
+        hash: "#goals",
+      }),
+    );
+    expect(calls.tiles).not.toHaveBeenCalled();
+    expect(calls.open).not.toHaveBeenCalled();
+  });
+
+  it("opens the file as a kept tile at once on ⌘-click, with no peek", async () => {
+    calls.tilesOn = true;
+    calls.tiles.mockReturnValue(true);
+    render(<OpenFileChip m={message({ primaryFile: "plan.md" })} />);
+    fireEvent.click(screen.getByRole("button", { name: "plan.md" }), { metaKey: true });
+    await waitFor(() =>
+      expect(calls.tiles).toHaveBeenCalledWith("acme:core", path, undefined, {
+        preview: false,
+        focus: true,
+      }),
+    );
+    expect(quickViewTarget()).toBeNull();
   });
 });

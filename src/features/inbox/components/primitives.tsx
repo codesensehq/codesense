@@ -20,6 +20,13 @@ import { isLiveInboxMessage } from "@/features/weft/lib/live-inbox-message";
 import { InboxMessageContent } from "@/features/weft/components/inbox-message-content";
 import type { InboxLens } from "@/features/viewer/stores/agent-inbox-rail-store";
 import { openTargetInTiles } from "@/features/viewer/lib/open-target-in-tiles";
+import {
+  QUICK_VIEW_TRIGGER_ATTR,
+  closeQuickViewOf,
+  peekFile,
+} from "@/features/viewer/lib/quick-view-store";
+import { hasMod } from "@/shared/lib/shortcuts/keystroke";
+import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
 import { isNotFound, openFromRemote } from "@/features/viewer/lib/remote-file-view";
 import { join } from "@/shared/lib/path";
@@ -401,15 +408,15 @@ export function inboxMediaLoader(m: ConversationMessage): MediaLoader {
   };
 }
 
-/** The file a message names (its primary file, else its open-file click) as a chip that opens
- *  it in a viewer tab, or in the tiles with tiles on. The path is resolved inside the message's
- *  team, as the Inbox pane's chip resolves it, and opened as the person's own open (it may switch
- *  team). */
+/** The file a message names (its primary file, else its open-file click) as a chip. With tiles
+ *  on, a click peeks at it in the quick view and ⌘-click opens it as a tile at once; with tiles
+ *  off it opens in a viewer tab. The path is resolved inside the message's team, as the Inbox
+ *  pane's chip resolves it, and opened as the person's own open (it may switch team). */
 export function OpenFileChip({ m }: { m: ConversationMessage }) {
   const [error, setError] = useState<string | null>(null);
   const file = m.primaryFile || (m.onClick?.type === "open-file" ? m.onClick.path : null);
   if (!file) return null;
-  const open = () => {
+  const open = (direct: boolean) => {
     setError(null);
     const { org, team } = m.team;
     const known = useOrgStore
@@ -421,9 +428,16 @@ export function OpenFileChip({ m }: { m: ConversationMessage }) {
     }
     const page = join(pathToTeamContentDirSync(known.org_root, team), "inbox.html");
     resolveOpenPath(file, (path) => bridgeResolveOpenTarget(page, path, team))
-      .then(({ target, hash }) => {
+      .then(async ({ target, hash }) => {
+        if (!direct && (await tilesEnabled())) {
+          peekFile({ ...target, ...(hash ? { hash } : {}) });
+          return;
+        }
         // With tiles on, the file opens in the tiles on screen, another team's too.
-        if (openTargetInTiles(target, hash ? { hash } : {})) return;
+        if (openTargetInTiles(target, { preview: !direct, ...(hash ? { hash } : {}) })) {
+          closeQuickViewOf(target);
+          return;
+        }
         openFileInTeam(target, hash ? { hash } : {});
       })
       .catch(async (e: unknown) => {
@@ -435,7 +449,13 @@ export function OpenFileChip({ m }: { m: ConversationMessage }) {
   };
   return (
     <div className="ibx-files">
-      <button type="button" className="ibx-chip" title={`Open ${file}`} onClick={open}>
+      <button
+        type="button"
+        className="ibx-chip"
+        title={`Open ${file}`}
+        {...{ [QUICK_VIEW_TRIGGER_ATTR]: "" }}
+        onClick={(e) => open(hasMod(e))}
+      >
         {file}
       </button>
       {error && (
