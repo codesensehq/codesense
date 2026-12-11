@@ -23,7 +23,7 @@
     "bridgeMethods": 137,
     "actionVerbs": 69,
     "readVerbs": 68,
-    "surfaceMembers": 73
+    "surfaceMembers": 74
   },
   "sdk": [
     {
@@ -527,6 +527,14 @@
       "owner": "Surface",
       "signature": "onInboxChanged(\n      cb: (change?: {\n        changes?: Array<{\n          team: { org: string; team: string };\n          messageIds: number[];\n        }>;\n      }) => void,\n    ): Unsubscribe;",
       "description": "The change, when the host knows it: `changes` names, per team, the messages a committed\ninbox update re-read (stored, read, archived, reacted to). It names only the frame's own\nteam when the frame is team-scoped. A session refresh passes an empty `changes`, which\nnames no inbox rows.",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "feature": null
+    },
+    {
+      "name": "onPrefsChanged",
+      "owner": "Surface",
+      "signature": "onPrefsChanged(cb: (prefs: Record<string, unknown>) => void): Unsubscribe;",
+      "description": "Another open frame of this page's prefs entry wrote its prefs (the same Inbox message shown\nin two places, say): `cb` gets the prefs as written. Never fires for the page's own\n`setPrefs`. A card that keeps its answer in prefs re-renders from them, so answering it in\none place shows the answer in both.",
       "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
       "feature": null
     },
@@ -1281,6 +1289,14 @@
       "owner": "Surface",
       "signature": "onInboxChanged(\n      cb: (change?: {\n        changes?: Array<{\n          team: { org: string; team: string };\n          messageIds: number[];\n        }>;\n      }) => void,\n    ): Unsubscribe;",
       "description": "The change, when the host knows it: `changes` names, per team, the messages a committed\ninbox update re-read (stored, read, archived, reacted to). It names only the frame's own\nteam when the frame is team-scoped. A session refresh passes an empty `changes`, which\nnames no inbox rows.",
+      "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
+      "feature": null
+    },
+    {
+      "name": "onPrefsChanged",
+      "owner": "Surface",
+      "signature": "onPrefsChanged(cb: (prefs: Record<string, unknown>) => void): Unsubscribe;",
+      "description": "Another open frame of this page's prefs entry wrote its prefs (the same Inbox message shown\nin two places, say): `cb` gets the prefs as written. Never fires for the page's own\n`setPrefs`. A card that keeps its answer in prefs re-renders from them, so answering it in\none place shows the answer in both.",
       "sourceRef": "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts",
       "feature": null
     },
@@ -28371,12 +28387,12 @@
     }
   ],
   "sources": {
-    "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts": "dadc9943ef8794e2222ba0ecbe06e8f35c08d067a613677364c7ff5cfcc4b785",
+    "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts": "c5a9b81bbfda8e4ce23adcb5793b7f9d8bcdeedb02f99c3776ec12c825f52b1e",
     "src-tauri/src/verbs/registry.generated.json": "281da58dc6661f0eed914b620c2f638745f8d0a05bccef019350957cfabca7c3",
     "src-tauri/src/verbs/registry.rs": "687ebaab60b95f3ffd55653c38bd9405f417dd3c43276efb60767fc2be7cd86b",
     "src-tauri/src/records/binding.rs": "35ae79f6dcba7a9f58835f2ee553a54a1eeb774e6716dfcc184adf459a14788f",
     "src-tauri/src/records/schema.rs": "b1cbeb5f2d07f27fd46f099af5d496d45a1d1af5ee6d19b175993e771c95cc09",
-    "src-tauri/src/http/routes/viewer.rs": "bc0fbd55ad71804a86a77f88cb373ec82f9a0d753bc391464f4f4d986c2f2940",
+    "src-tauri/src/http/routes/viewer.rs": "80df37a42e8af79646f00d12b35580a5a07fcc9229495ba558c6b7a346f9a243",
     "src-tauri/src/context_query/model.rs": "4e81c3eaa7ed4ea0dc93fe5017c7defe77655b124f0d5bc447557b646f42d345"
   }
 }

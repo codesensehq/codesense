@@ -113,6 +113,9 @@ off();</code></pre>
 codesense.onInboxChanged(() =&gt;
   codesense.inbox({}).then(renderThreads));
 
+// Another open frame of this page's prefs wrote them (the same Inbox card open in two places).
+codesense.onPrefsChanged((prefs) =&gt; renderAnswer(prefs.answer));
+
 codesense.onRoutineResult(() =&gt;
   codesense.routineResult({ key: "acme/web/rt-nightly" }).then(renderStatus));
 

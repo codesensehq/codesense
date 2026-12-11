@@ -48,6 +48,7 @@ import {
   useEffect,
   useLayoutEffect,
   useCallback,
+  useId,
   useMemo,
   useRef,
   type ReactNode,
@@ -115,7 +116,7 @@ import { useRegisterDashboardLaunchController } from "./dashboard-launch-control
 import { type DocTheme } from "./doc-theme";
 import { usePaneFirstPaint } from "./pane-startup-surface";
 import { useNavSelectionPush, type NavSelection } from "./nav-selection";
-import { dashboardPrefsKey, paneEntryPrefsKey } from "../lib/dashboard-prefs";
+import { dashboardPrefsKey, onPrefsWritten, paneEntryPrefsKey } from "../lib/dashboard-prefs";
 import { pageSdk } from "../lib/page-sdk";
 import { FRAME_PRESENTATION_UNAVAILABLE } from "../lib/frame-presentation";
 import { READ_VERBS, resolveFrameCall, type BridgeMessageIdentity } from "./html-bridge";
@@ -1207,6 +1208,8 @@ export function HtmlViewer({
   // SW-DNS-2: which dashboard instance this is, for its own `prefs`: a pane's own
   // file (a team and a private pane of one id differ), a message's id, else the
   // doc's path. Never something the doc names.
+  // This viewer, as the writer of its page's prefs: its own write is never pushed back to it.
+  const viewerId = useId();
   const prefsKey = useMemo(
     () =>
       !live
@@ -1246,7 +1249,7 @@ export function HtmlViewer({
       controller: launchController,
       liveFrame,
       prefsSource: pane?.dashboardRef?.installedFrom,
-      ...(prefsKey ? { prefsKey } : {}),
+      ...(prefsKey ? { prefsKey, prefsWriter: viewerId } : {}),
       ...(queryAnchor ? { docPath: queryAnchor } : {}),
       ...(onNavigate ? { navigate: onNavigate } : {}),
       ...(frameRecord?.message
@@ -1264,6 +1267,7 @@ export function HtmlViewer({
       liveFrame,
       pane?.dashboardRef?.installedFrom,
       prefsKey,
+      viewerId,
       queryAnchor,
       onNavigate,
     ],
@@ -1287,6 +1291,19 @@ export function HtmlViewer({
   // The doc's theme, read where its frame sits, and whether it is on screen. Both
   // are pushed on change and answered when the shim announces itself, so a doc
   // that reloads hears them again.
+  // Another open frame of this entry wrote its prefs (the same Inbox message shown in two
+  // places): this page hears them as `codesense:prefs-changed` (`onPrefsChanged`), never its own.
+  useEffect(() => {
+    if (!live || !frameRecord || !prefsKey) return;
+    return onPrefsWritten(prefsKey, (prefs, writer) => {
+      if (writer === viewerId || !docReadyRef.current) return;
+      endpoint()?.contentWindow?.postMessage(
+        { type: "codesense:prefs-changed", prefs, token: frameRecord.token },
+        frameRecord.origin,
+      );
+    });
+  }, [live, frameRecord, prefsKey, viewerId, endpoint]);
+
   // Every live doc gets the theme's tokens and the server sets its initial UA
   // scheme before content. Later bridge updates only apply that scheme to panes
   // and centre docs marked theme-aware, preserving authored looks.
