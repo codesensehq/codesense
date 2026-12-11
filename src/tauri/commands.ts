@@ -10397,6 +10397,29 @@ export const bridgeResolveOpenTarget = (
     frameId,
   });
 
+/** A file a page's open found missing on this Mac, as the team's remote has it: read from
+ *  origin's default branch after a fetch (the clone itself is never changed). */
+export interface BridgeUpstreamFile extends BridgeOpenTarget {
+  /** The remote branch it was read from, e.g. `origin/main`. */
+  branch: string;
+  text: string;
+}
+
+/** `bridgeResolveOpenTarget` for a path it found missing: fetch the team's remote and read the
+ *  file from there (rejects `refused:` / `not-found:`, the latter when it is missing there too). */
+export const bridgeOpenTargetUpstream = (
+  page: string,
+  path: string,
+  team?: string,
+  frameId?: string,
+) =>
+  invoke<BridgeUpstreamFile>("bridge_open_target_upstream", {
+    page,
+    path,
+    team: team ?? null,
+    frameId,
+  });
+
 /** A frontmatter value `updateFrontmatter` can write; `null` removes the key. */
 export type FrontmatterValue = string | number | boolean | null | Array<string | number | boolean>;
 

@@ -67,6 +67,7 @@ import {
   queryContext,
   bridgeDocContext,
   checkPathExists,
+  bridgeOpenTargetUpstream,
   bridgeResolveOpenTarget,
   updateFrontmatter,
   agentDefinitionsPrepare,
@@ -137,6 +138,7 @@ import {
 } from "@/tauri/commands";
 import { switchContext } from "@/features/viewer/lib/context-switch";
 import { openTargetInTiles } from "@/features/viewer/lib/open-target-in-tiles";
+import { isNotFound, openFromRemote } from "@/features/viewer/lib/remote-file-view";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
 import { resolveOpenPath } from "@/shared/lib/resolve-open-path";
 import { basename, dirname, join } from "@/shared/lib/path";
@@ -2610,7 +2612,18 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
           })
         : await bridgeResolveOpenTarget(page, path, team, frame?.frameId);
     };
-    const { target, hash } = await resolveOpenPath(a.path, resolvePath);
+    let resolved: { target: { path: string; org: string; team: string }; hash?: string };
+    try {
+      resolved = await resolveOpenPath(a.path, resolvePath);
+    } catch (e) {
+      // On the team's remote but not on this Mac yet: shown from there, read-only (D74).
+      if (!isNotFound(e)) throw e;
+      const remote = await openFromRemote(a.path, (path) =>
+        bridgeOpenTargetUpstream(page, path, team, frame?.frameId),
+      );
+      return { path: remote.path, org: remote.org, team: remote.team };
+    }
+    const { target, hash } = resolved;
     // A one-item satellite's open goes to `main`; a shell window opens it in itself.
     if (opensInMain()) {
       await openInMain({

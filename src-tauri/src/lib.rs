@@ -1771,6 +1771,7 @@ pub fn run() {
             commands::frontmatter_editor::update_frontmatter,
             commands::pane_bridge::bridge_doc_context,
             commands::pane_bridge::bridge_resolve_open_target,
+            commands::pane_bridge::bridge_open_target_upstream,
             commands::guest_session::set_guest_session,
             commands::guest_session::get_guest_session,
             commands::story_create::preview_new_story,
