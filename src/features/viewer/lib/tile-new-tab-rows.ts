@@ -21,6 +21,7 @@
 import { useAgentRows } from "@/features/agents/lib/agent-names";
 import { newBrowserKey, useBrowserEngine } from "@/features/browser/lib/browser-engine";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import { openNoteTile } from "@/features/notes/lib/open-note";
 import { orderStoryLaunchAgents } from "@/features/story-launch/story-agent-launch";
 import { ariaKeyshortcuts, formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { parseTeamKey } from "@/shared/lib/team-key";
@@ -96,9 +97,21 @@ function builtInTileRows(
       openCodesenseDocs();
     },
   };
+  // Notes opens a note as its own tab: the one being edited, else the most recently changed.
+  const notes: NewTabRow = {
+    label: "Notes",
+    pick: () => {
+      focusTile(scopeId, cell);
+      void openNoteTile(scopeId);
+    },
+    pickNew: () => {
+      focusTile(scopeId, cell);
+      void openNoteTile(scopeId, { newTile: true });
+    },
+  };
   return [
     row("Inbox", tileKeyOf({ kind: "inbox", org: orgSlug })),
-    row("Notes", tileKeyOf({ kind: "notes" })),
+    notes,
     ...BUILT_IN_PAGES.map((page) => row(page.label, pageTileKey(`virtual://${page.name}`) ?? "")),
     docs,
     // Every installed app's tiles, after the built-ins: one row per tile.

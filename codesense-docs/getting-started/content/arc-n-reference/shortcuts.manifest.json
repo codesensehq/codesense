@@ -471,6 +471,13 @@
           "menu": "View → Send to Workspace…"
         },
         {
+          "id": "viewer.new-note",
+          "label": "New Note",
+          "mac": "⌘N",
+          "winLinux": "Ctrl+N",
+          "menu": "View → New Note"
+        },
+        {
           "id": "viewer.toggle-file-area",
           "label": "Hide File Area",
           "mac": "⌥⌘B",

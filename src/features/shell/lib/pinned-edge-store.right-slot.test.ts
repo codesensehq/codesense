@@ -362,21 +362,29 @@ describe("openNotesWherever with the right slot on", () => {
     cellsOfTeam(useTileCellTabs.getState().byTeam, TEAM).get(RIGHT_DOC)?.keys.includes(scope) ??
     false;
 
+  // Notes opens a note as its own tab: the active one here.
+  const NOTE = "notes:n1";
+  beforeEach(() =>
+    useViewerStore.setState({
+      notes: [{ id: "n1", title: "One", pinned: false, lastOpenedAt: 1 }],
+      activeNoteId: "n1",
+    }),
+  );
   afterEach(() => {
     useSlotAreas.setState({ bindings: {} });
-    useViewerStore.setState({ workspaceTileLayout: {} });
+    useViewerStore.setState({ workspaceTileLayout: {}, notes: [], activeNoteId: null });
   });
 
   it("opens Notes in the right area's tiles when a workspace is shown there", () => {
     bindRight();
     openNotesWherever(TEAM);
-    expect(heldIn(SCRATCH)).toBe(true);
-    expect(count(SCRATCH)).toBe(0);
+    expect(heldIn(NOTE)).toBe(true);
+    expect(count(NOTE)).toBe(0);
   });
 
   it("opens Notes in the team's tiles while the right area shows no workspace", () => {
     openNotesWherever(TEAM);
-    expect(count(SCRATCH)).toBe(1);
+    expect(count(NOTE)).toBe(1);
   });
 
   it("focuses an open Notes where it is, and opens no second one", () => {
@@ -384,16 +392,16 @@ describe("openNotesWherever with the right slot on", () => {
     openNotesWherever(TEAM);
     openNotesWherever(TEAM);
     const tabs = cellsOfTeam(useTileCellTabs.getState().byTeam, TEAM).get(RIGHT_DOC)?.keys ?? [];
-    expect(tabs.filter((k) => k === SCRATCH)).toHaveLength(1);
-    expect(count(SCRATCH)).toBe(0);
+    expect(tabs.filter((k) => k === NOTE)).toHaveLength(1);
+    expect(count(NOTE)).toBe(0);
   });
 
   it("focuses a Notes open in main instead of opening one in the right area", () => {
     openNotesWherever(TEAM);
     bindRight();
     openNotesWherever(TEAM);
-    expect(count(SCRATCH)).toBe(1);
-    expect(heldIn(SCRATCH)).toBe(false);
+    expect(count(NOTE)).toBe(1);
+    expect(heldIn(NOTE)).toBe(false);
   });
 
   it("shows the right area when the Notes it holds is hidden with it", () => {
@@ -407,11 +415,11 @@ describe("openNotesWherever with the right slot on", () => {
   it("the button closes a focused Notes, and opens or focuses it otherwise", async () => {
     bindRight();
     pressNotesButton(TEAM, "closed");
-    expect(heldIn(SCRATCH)).toBe(true);
+    expect(heldIn(NOTE)).toBe(true);
     pressNotesButton(TEAM, "elsewhere");
-    expect(heldIn(SCRATCH)).toBe(true);
+    expect(heldIn(NOTE)).toBe(true);
     pressNotesButton(TEAM, "focused");
-    await vi.waitFor(() => expect(heldIn(SCRATCH)).toBe(false));
+    await vi.waitFor(() => expect(heldIn(NOTE)).toBe(false));
   });
 });
 

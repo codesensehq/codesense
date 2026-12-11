@@ -2081,7 +2081,7 @@ describe("notes commands", () => {
     setDynamicShortcutActions([]);
   });
 
-  it("registers four commands with only New note bound and command access enabled", () => {
+  it("registers four unbound commands with command access enabled: ⌘N is New Note's", () => {
     const actions = allShortcutActions().filter((a) => a.command?.dashboardTitle === "Notes");
     expect(actions.map((a) => a.label)).toEqual([
       "New note",
@@ -2094,8 +2094,10 @@ describe("notes commands", () => {
     );
     expect(actions.every((a) => !a.command?.humanOnly)).toBe(true);
     const bindings = resolveBindings({});
-    expect(bindings.get(commandId("new"))?.keystroke).toBe("CmdOrCtrl+N");
-    for (const id of ["find", "goto-heading", "toggle-list"])
+    // ⌘N belongs to the app's New Note, which opens a note as its own tab; the pane's New note
+    // keeps its button.
+    expect(bindings.get("viewer.new-note")?.keystroke).toBe("CmdOrCtrl+N");
+    for (const id of ["new", "find", "goto-heading", "toggle-list"])
       expect(bindings.get(commandId(id))).toMatchObject({
         keystroke: "",
         unbound: { kind: "none" },

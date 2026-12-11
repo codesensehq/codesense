@@ -4,6 +4,7 @@ import { usePanelRegistry } from "@/features/shell/right-pane/panel-registry";
 import { selectRenderableLayout } from "@/features/shell/right-pane/right-pane-layout";
 import { runDashboardCommand } from "@/features/dashboard/lib/dashboard-commands";
 import { dashboardRefKey } from "@/features/dashboard/lib/dashboard-ref";
+import { openNewNote } from "@/features/notes/lib/open-note";
 import { hasLiveFrames } from "@/features/dashboard/lib/frame-lifecycle";
 import { resolveSlot, revealSlot } from "@/features/shell/slots/reveal-slot";
 import { isRunningAgent } from "@/features/viewer/lib/hand-agents";
@@ -369,6 +370,10 @@ export interface ShortcutAction {
   /** On macOS, match ⌘ only for `CmdOrCtrl` — never the Control chord, which is
    *  shell input when the key comes from a terminal (⌃T, ⌃F, ⌃K…). */
   macCmdOnly?: boolean;
+  /** `false`: no key in a terminal off macOS. The shell keeps the Ctrl chord, and the action is
+   *  not lifted onto Ctrl+Shift, so a binding of its own there (⌃⇧N, New Terminal On…) keeps
+   *  it. */
+  terminal?: false;
   /** The command palette lists the action under this group name while `available` allows it.
    *  Unset, the palette does not list it (a dashboard command lists by its own `command`). */
   palette?: string;
@@ -1822,6 +1827,25 @@ const shortcutActions: readonly ShortcutAction[] = [
     },
   },
   {
+    // ⌘N with tiles on: a new empty note, opened as its own tab in the Notes app.
+    id: "viewer.new-note",
+    label: "New Note",
+    menuPath: ["View", "New Note"],
+    defaultKeystroke: "CmdOrCtrl+N",
+    // In a terminal off macOS, Ctrl+N is the shell's and ⌃⇧N stays New Terminal On….
+    terminal: false,
+    scope: "team",
+    windowScope: "main",
+    available: tileKeysOn,
+    run: () => {
+      const { teamKey } = getActiveWorkspaceContext();
+      if (teamKey === NO_TEAM_SENTINEL) return;
+      void tilesEnabled().then((on) => {
+        if (on) void openNewNote(teamKey);
+      });
+    },
+  },
+  {
     // ⌥⌘B: hides the file area, keeping its tabs, or shows it again. With no workspace open there
     // is nothing beside it to give the room to, so it does nothing.
     id: "viewer.toggle-file-area",
@@ -2251,16 +2275,17 @@ export function resolveBindings(shortcuts: Record<string, string>): Map<string, 
   const commands: string[] = [];
   for (const action of actions) {
     const bound = drafts.get(action.id)?.keystroke;
-    if (bound) (action.command ? commands : builtIns).push(bound);
+    // Off macOS, an action with no key in a terminal lifts onto nothing there.
+    if (bound && (mac || action.terminal !== false))
+      (action.command ? commands : builtIns).push(bound);
   }
   const bindings = new Map<string, ResolvedBinding>();
   for (const action of actions) {
     const draft = drafts.get(action.id)!;
-    const terminalKeystroke = terminalChord(
-      draft.keystroke,
-      { builtIns, commands },
-      !!action.command,
-    );
+    const terminalKeystroke =
+      action.terminal === false && !mac
+        ? ""
+        : terminalChord(draft.keystroke, { builtIns, commands }, !!action.command);
     bindings.set(action.id, { ...draft, terminalKeystroke });
   }
   resolvedCache = { shortcuts, actions, mac, caps, unlisted, bindings };
