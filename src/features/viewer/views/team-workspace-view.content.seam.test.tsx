@@ -568,7 +568,7 @@ describe("team content with no source repository", () => {
         <TeamWorkspaceView teamKey={key} />
       </TooltipProvider>,
     );
-    expect(screen.queryByText("Loading team context…")).toBeNull();
+    expect(screen.queryByText("Reading team context…")).toBeNull();
     await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
     expect(screen.queryByText("Reading team context…")).toBeNull();
     expect(screen.getAllByText("team-handbook").length).toBeGreaterThan(0);
@@ -1524,7 +1524,7 @@ describe("the file list during a streaming scan", () => {
     expect(screen.getByText("unread-plan")).toBeInTheDocument();
     // The nav's loading row gives way; the empty centre pane still says the scan is loading.
     const navLoading = screen
-      .queryAllByText("Loading team context…")
+      .queryAllByText("Reading team context…")
       .filter((el) => el.getAttribute("role") === "status");
     expect(navLoading).toEqual([]);
     expect(spies.published).toEqual([]);

@@ -1979,7 +1979,8 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
                   {!activeTabPath && teamContent.kind !== "no-teams" && (
                     <div className="absolute inset-0 flex items-center justify-center px-8 text-center text-sm text-muted-foreground">
                       {(fullTreeLoading && !fullPartialTree) || teamContent.kind === "loading"
-                        ? "Loading team context…"
+                        ? // The nav's words for the same wait (read-state-copy): one phrase, not two.
+                          "Reading team context…"
                         : (fullTreeError && !fullPartialTree) || teamContent.kind === "unavailable"
                           ? "Your context is unavailable. See the sidebar for recovery."
                           : "Open a file from the sidebar, or create a document to build your team context."}

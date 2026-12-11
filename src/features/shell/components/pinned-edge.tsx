@@ -416,7 +416,9 @@ export function InboxTitleCount() {
   const inboxKeys = useMemo(() => (inbox === null || !shown ? [] : [inbox]), [inbox, shown]);
   const placed = usePlacedAmong(teamKey, inboxKeys);
   const pinned = usePinnedEdge((s) => edge !== "slot" && inbox !== null && s.pins.includes(inbox));
-  const away = shown && inbox !== null && !pinned && !placed.has(inbox);
+  // Until the pins are read, a pinned Inbox would look away and draw here, then move to the bar.
+  const pinsKnown = usePinnedEdge((s) => edge === "slot" || s.loaded);
+  const away = shown && pinsKnown && inbox !== null && !pinned && !placed.has(inbox);
   const waiting = useInboxWaiting(away);
   if (!away || !waiting) return null;
   return (

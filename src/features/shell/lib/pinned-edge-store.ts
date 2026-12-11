@@ -63,6 +63,8 @@ export const BAR_OVERLAY_LINE = "Right bar open over your tiles. Esc or a click 
 interface PinnedEdgeState {
   /** This window's pins, in order, as the store last kept them. */
   pins: string[];
+  /** The pins have been read once: before that, where a pin sits is not known yet. */
+  loaded: boolean;
   /** The pin the bar shows, or null. */
   open: string | null;
   /** The pin the bar showed last. */
@@ -77,6 +79,7 @@ interface PinnedEdgeState {
 
 export const usePinnedEdge = create<PinnedEdgeState>(() => ({
   pins: [],
+  loaded: false,
   open: null,
   lastUsed: null,
   folded: false,
@@ -109,6 +112,7 @@ function recordEmptied(keys: string[]) {
 export async function loadPins(): Promise<string[]> {
   const pins = await readWindowPins();
   keep(pins);
+  usePinnedEdge.setState({ loaded: true });
   return pins;
 }
 
