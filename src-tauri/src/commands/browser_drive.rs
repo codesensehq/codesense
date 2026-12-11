@@ -24,8 +24,9 @@ pub fn browser_pointer(
     #[cfg(all(target_os = "macos", feature = "browser-engine"))]
     {
         let key = tile.clone();
-        let shown =
-            app.run_on_main_thread(move || crate::browser::pointer::show(&key, &session, view));
+        let shown = app.run_on_main_thread(move || {
+            crate::browser::pointer::show(&key, &session, view);
+        });
         if shown.is_ok() {
             redraw_while_animating(app, tile);
         }
