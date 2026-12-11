@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-12-10T20:24:41.733Z",
+  "generatedAt": "2026-12-11T19:12:17.094Z",
   "source": "arc-n-reference/shortcuts.manifest.json",
-  "totalCount": 104,
+  "totalCount": 105,
   "groups": [
     {
       "slug": "global",
@@ -471,6 +471,13 @@
           "mac": "⌘⇧S",
           "winLinux": "Ctrl+Shift+S",
           "menu": "View → Send to Workspace…"
+        },
+        {
+          "id": "viewer.new-note",
+          "label": "New Note",
+          "mac": "⌘N",
+          "winLinux": "Ctrl+N",
+          "menu": "View → New Note"
         },
         {
           "id": "viewer.toggle-file-area",

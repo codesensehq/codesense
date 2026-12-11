@@ -119,6 +119,7 @@ const TABLE: ReadonlyArray<[string, string, string]> = [
   ["viewer.split-terminal", "CmdOrCtrl+D", "CmdOrCtrl+Shift+D"],
   ["viewer.reopen-closed-tab", "CmdOrCtrl+Shift+T", ""],
   ["viewer.send-to-workspace", "CmdOrCtrl+Shift+S", "CmdOrCtrl+Shift+S"],
+  ["viewer.new-note", "CmdOrCtrl+N", ""],
   ["viewer.toggle-file-area", "CmdOrCtrl+Alt+B", "CmdOrCtrl+Alt+B"],
   ["viewer.toggle-file-metadata", "CmdOrCtrl+Alt+P", "CmdOrCtrl+Alt+P"],
   ["viewer.rename-terminal-tab", "F2", "F2"],
@@ -168,6 +169,18 @@ describe("default bindings", () => {
     for (const [id, , chord] of TABLE) expect(bindings.get(id)?.terminalKeystroke, id).toBe(chord);
   });
 
+  it("off macOS in a terminal, New Note has no key and New Terminal On… keeps ⌃⇧N", () => {
+    for (const platform of ["Win32", "Linux x86_64"]) {
+      setPlatform(platform);
+      const bindings = resolveBindings({});
+      expect(bindings.get("viewer.new-note")?.keystroke, platform).toBe("CmdOrCtrl+N");
+      expect(bindings.get("viewer.new-note")?.terminalKeystroke, platform).toBe("");
+      expect(bindings.get("viewer.new-terminal-on-machine")?.terminalKeystroke, platform).toBe(
+        "CmdOrCtrl+Shift+N",
+      );
+    }
+  });
+
   it("off macOS the actions with no key in a terminal are the ones the shell or the terminal keeps", () => {
     setPlatform("Win32");
     const bindings = resolveBindings({});
@@ -184,6 +197,7 @@ describe("default bindings", () => {
         "viewer.clear-terminal",
         "viewer.export-pdf",
         "viewer.focus-tile-question",
+        "viewer.new-note",
         "viewer.reopen-closed-tab",
         "viewer.toggle-code-editor",
         "viewer.toggle-console",

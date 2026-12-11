@@ -97,6 +97,8 @@ pub const MENU_ITEMS: &[(&str, &str, &str)] = &[
         "Send to Workspace…",
         "CmdOrCtrl+Shift+S",
     ),
+    // ⌘N with tiles on: a new empty note, opened as its own tab.
+    ("viewer.new-note", "New Note", "CmdOrCtrl+N"),
     ("viewer.focus-landmark-next", "Next Region", "F6"),
     ("viewer.focus-landmark-prev", "Previous Region", "Shift+F6"),
     ("viewer.toggle-pane-full-screen", "Toggle Pane Full Screen", ""),
@@ -284,6 +286,7 @@ const VIEW_ITEM_IDS: &[&str] = &[
     "viewer.toggle-right-pane",
     "viewer.toggle-file-area",
     "viewer.send-to-workspace",
+    "viewer.new-note",
     "viewer.focus-landmark-next",
     "viewer.focus-landmark-prev",
     "viewer.toggle-pane-full-screen",
@@ -302,6 +305,7 @@ const FILE_ITEM_IDS: &[&str] = &["viewer.send-to-workspace"];
 const TILES_ONLY_ITEM_IDS: &[&str] = &[
     "viewer.toggle-file-area",
     "viewer.send-to-workspace",
+    "viewer.new-note",
     "viewer.focus-landmark-next",
     "viewer.focus-landmark-prev",
 ];
@@ -600,6 +604,7 @@ mod items {
                 "viewer.toggle-right-pane",
                 "viewer.toggle-file-area",
                 "viewer.send-to-workspace",
+                "viewer.new-note",
                 "viewer.focus-landmark-next",
                 "viewer.focus-landmark-prev",
                 "viewer.toggle-pane-full-screen",
@@ -637,6 +642,7 @@ mod items {
                 "viewer.toggle-right-pane",
                 "viewer.toggle-file-area",
                 "viewer.send-to-workspace",
+                "viewer.new-note",
                 "viewer.focus-landmark-next",
                 "viewer.focus-landmark-prev",
                 "viewer.toggle-console",

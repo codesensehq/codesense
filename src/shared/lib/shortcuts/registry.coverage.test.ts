@@ -136,7 +136,8 @@ describe("SHORTCUT_ACTIONS", () => {
     // Nav tabs: + 3 (nav.show-context / nav.show-agents / nav.show-workspaces — ⌥⌘X, ⌥⌘I, ⌥⌘S).
     // The right area's full screen: + 1 (viewer.toggle-right-full-screen — ⌥⌘J).
     // − 1 (viewer.toggle-story-hud — ⌘⇧H, Toggle Story in Chat, went with the chat's story pin).
-    expect(SHORTCUT_ACTIONS).toHaveLength(120);
+    // New Note: + 1 (viewer.new-note — a new note as its own tab).
+    expect(SHORTCUT_ACTIONS).toHaveLength(121);
   });
 
   it("keeps ⌘0 as Jump to Root Workspace beside the group keys", () => {

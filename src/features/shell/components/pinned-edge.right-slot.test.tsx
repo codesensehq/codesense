@@ -115,13 +115,19 @@ describe("with the right slot on", () => {
   });
 
   it("the Notes button opens Notes wherever it goes, and names the right area whatever its state", async () => {
+    // It opens the note it would show as its own tab: the active one here.
+    useViewerStore.setState({
+      notes: [{ id: "n1", title: "One", pinned: false, lastOpenedAt: 1 }],
+      activeNoteId: "n1",
+    });
     render(<PinnedEdge />);
     const button = await screen.findByRole("button", { name: "Notes, open in right area" });
     expect(button).toHaveAttribute("data-notes-state", "closed");
     expect(button).toHaveAttribute("aria-pressed", "false");
     expect(button).toHaveAttribute("aria-description", "Not open");
     fireEvent.click(button);
-    expect(openKeyInTiles).toHaveBeenCalledWith(TEAM, "notes:scratch");
+    expect(openKeyInTiles).toHaveBeenCalledWith(TEAM, "notes:n1");
+    useViewerStore.setState({ notes: [], activeNoteId: null });
   });
 
   it("the Inbox button opens the Inbox in the tiles, and the Foreman button asks for the Foreman in the right area", async () => {

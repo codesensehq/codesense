@@ -6,6 +6,7 @@
  */
 import { FOREMAN_WORKSPACE_ID } from "@/shared/lib/foreman-workspace";
 import { workspaceKey } from "@/shared/lib/workspace-key";
+import { noteTileKey, noteToShowIn } from "@/features/notes/lib/open-note";
 import { teamOfScope } from "@/features/viewer/lib/tile-scope";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useTileFocus } from "@/shared/stores/tile-focus";
@@ -52,8 +53,15 @@ export function useKeyState(teamKey: string, key: string): RailState {
   return tileFocused && areaFocused && shown !== "" ? "focused" : "elsewhere";
 }
 
-/** Where Notes is among `teamKey`'s tiles. */
-export const useNotesState = (teamKey: string): RailState => useKeyState(teamKey, NOTES_KEY);
+/** Where Notes is among `teamKey`'s tiles: the tab of the note the button would show, else the
+ *  Notes app's own key. */
+export function useNotesState(teamKey: string): RailState {
+  const key = useViewerStore((s) => {
+    const id = noteToShowIn(s.notes, s.activeNoteId);
+    return id === null ? NOTES_KEY : noteTileKey(id);
+  });
+  return useKeyState(teamKey, key);
+}
 
 /** Where the Foreman workspace is: "closed" while no area shows it, "elsewhere" while one does but
  *  the window's focus is in another, "focused" while the area showing it holds focus. The

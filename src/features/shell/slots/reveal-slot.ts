@@ -21,6 +21,7 @@ import {
   isTerminalColumnShown,
 } from "@/features/viewer/lib/terminal-column";
 import { openLiveAgents } from "@/features/workspaces-nav/lib/agents-nav-tab";
+import { openNoteTile } from "@/features/notes/lib/open-note";
 import { openKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
@@ -357,18 +358,17 @@ function revealAsTile(options: RevealSlotOptions): void {
   const { activeOrgSlug: org, activeTeamName: team } = useOrgStore.getState();
   if (!org || !team) return;
   const surface = options.dashboard ? undefined : canonicalSurface(options.surface);
-  const ref =
-    surface === "inbox" || surface === "notes"
-      ? undefined
-      : resolveSlot("right-pane", options).dashboard?.dashboardRef;
-  const key =
-    surface === "inbox"
-      ? `inbox:${org}`
-      : surface === "notes"
-        ? "notes:scratch"
-        : ref
-          ? dashboardRefKey(ref)
-          : null;
+  // Notes opens a note as its own tab: the one the intent names, else the one to show.
+  if (surface === "notes") {
+    const { noteId, heading } = options.intent ?? {};
+    void openNoteTile(buildTeamKey(org, team), {
+      ...(typeof noteId === "string" ? { id: noteId } : {}),
+      ...(typeof heading === "string" ? { heading } : {}),
+    });
+    return;
+  }
+  const ref = surface === "inbox" ? undefined : resolveSlot("right-pane", options).dashboard?.dashboardRef;
+  const key = surface === "inbox" ? `inbox:${org}` : ref ? dashboardRefKey(ref) : null;
   if (!key) return;
   const intent = surface === "inbox" ? inboxIntent(options.intent) : options.intent;
   if (intent) usePaneStore.getState().setIntent(`tile:${key}`, intent);

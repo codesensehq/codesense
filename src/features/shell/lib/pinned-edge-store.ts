@@ -17,6 +17,7 @@ import { create } from "zustand";
 
 import { openForemanIn } from "@/features/foreman/open-foreman";
 import { orgOfTileKey } from "@/features/groups/landing";
+import { noteTileKey, noteToShow, openNoteTile } from "@/features/notes/lib/open-note";
 import { isRightSlot } from "@/features/viewer/lib/terminal-column";
 import {
   closeKeyInTiles,
@@ -283,8 +284,15 @@ export function openInboxWherever(teamKey: string) {
   else showPin(inbox);
 }
 
-/** The Notes tile's key: the one scratch note every window shares. */
+/** The Notes app's own key: the right edge's Notes pin, and the older tile that showed whichever
+ *  note was active. A note opens as its own tab (`notes:<id>`, `noteTileKey`). */
 export const NOTES_KEY = tileKeyOf({ kind: "notes" });
+
+/** The tab the Notes button opens, focuses and closes: the note it would show, else the app's. */
+export function notesButtonKey(): string {
+  const id = noteToShow();
+  return id === null ? NOTES_KEY : noteTileKey(id);
+}
 
 /** Where a rail button's tile is, for the right edge's Notes, Inbox and Foreman buttons: not open,
  *  open in a tile other than the focused one, or open in the focused tile. */
@@ -312,14 +320,16 @@ function openInTilesOrRightArea(teamKey: string, key: string): boolean {
 }
 
 /**
- * The right edge's Notes button, and anything else that asks for Notes: the Notes tile wherever
- * it is. An open Notes is focused in its tile; one that is not open opens in the right area. With
- * the right slot off there is no right area, so Notes follows the Inbox's rules: placed, pinned or
- * neither.
+ * The right edge's Notes button, and anything else that asks for Notes: the note it would show,
+ * as its own tab, wherever it is. An open one is focused in its tile; one that is not open opens
+ * in the right area. With the right slot off there is no right area, so Notes follows the Inbox's
+ * rules: placed, pinned (the pin shows the Notes app) or neither. With no note yet, a new one
+ * opens.
  */
 export function openNotesWherever(teamKey: string) {
-  if (openInTilesOrRightArea(teamKey, NOTES_KEY)) return;
-  if (!usePinnedEdge.getState().pins.includes(NOTES_KEY)) openKeyInTiles(teamKey, NOTES_KEY);
+  const id = noteToShow();
+  if (id !== null && openInTilesOrRightArea(teamKey, noteTileKey(id))) return;
+  if (!usePinnedEdge.getState().pins.includes(NOTES_KEY)) void openNoteTile(teamKey);
   else if (usePinnedEdge.getState().folded) openPinOverlay(NOTES_KEY);
   else showPin(NOTES_KEY);
 }
@@ -333,7 +343,7 @@ export function openForemanWherever(): Promise<void> {
 /** The right-edge Notes button's press: it opens Notes, focuses it where it is open elsewhere, and
  *  closes it while it is the focused tile. */
 export function pressNotesButton(teamKey: string, state: NotesState) {
-  if (state === "focused") closeKeyInTiles(teamKey, NOTES_KEY);
+  if (state === "focused") closeKeyInTiles(teamKey, notesButtonKey());
   else openNotesWherever(teamKey);
 }
 
