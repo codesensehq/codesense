@@ -57,14 +57,8 @@ export function useAgentChat(sessionId: string, teamKey: string) {
   // run), which no send can reach.
   const sendTo = row?.handle || handle;
 
-  // The chat is the role's: its key is the role's first session, kept across each handoff (the
-  // tile's session changes; its draft, scroll and team stay). With no role chain, the session's.
   const roleSessions = data?.roleSessions ?? NO_ROLE_SESSIONS;
-  const [roleAnchor, setRoleAnchor] = useState(sessionId);
-  const anchor = roleSessions.some((s) => s.sessionId === roleAnchor)
-    ? roleAnchor
-    : (roleSessions[0]?.sessionId ?? sessionId);
-  if (anchor !== roleAnchor) setRoleAnchor(anchor);
+  const { anchor, threadKey } = useChatThread(sessionId, roleSessions, handle);
   const chatKey = JSON.stringify([teamKey, anchor]);
   const {
     messages,
@@ -82,9 +76,6 @@ export function useAgentChat(sessionId: string, teamKey: string) {
     teamKey,
     chatKey,
   });
-  // Pending sends and the stuck-to-bottom thread are keyed by this: the role's anchor, else the
-  // agent's handle.
-  const threadKey = roleSessions.length > 0 ? anchor : handle;
   return {
     row,
     launched,
@@ -111,4 +102,31 @@ export function useAgentChat(sessionId: string, teamKey: string) {
     roles,
     peers,
   };
+}
+
+/**
+ * The chat's anchor and thread key. The chat is the role's: its anchor is the role's first
+ * session, kept across each handoff (the tile's session changes; its draft, scroll and team stay).
+ * Its thread key, which pending sends, the stuck-to-bottom thread and the composer's draft are
+ * keyed by, is that anchor, else (no role chain) the agent's handle.
+ *
+ * Both hold while a re-read comes back without the role's sessions (a busy agent's row or role
+ * read churning): a key that flipped to the handle and back swapped the composer's draft under
+ * the person's typing, and keys typed fast in between were lost.
+ */
+export function useChatThread(
+  sessionId: string,
+  roleSessions: readonly { sessionId: string }[],
+  handle: string,
+): { anchor: string; threadKey: string } {
+  const [roleAnchor, setRoleAnchor] = useState(sessionId);
+  const [roleChat, setRoleChat] = useState(false);
+  const known = roleSessions.length > 0;
+  const anchor =
+    !known || roleSessions.some((s) => s.sessionId === roleAnchor)
+      ? roleAnchor
+      : (roleSessions[0]?.sessionId ?? roleAnchor);
+  if (anchor !== roleAnchor) setRoleAnchor(anchor);
+  if (known && !roleChat) setRoleChat(true);
+  return { anchor, threadKey: known || roleChat ? anchor : handle };
 }
