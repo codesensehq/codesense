@@ -612,3 +612,26 @@ async fn the_needs_you_set_is_loading_until_the_inbox_has_read_every_team() {
         assert_eq!(hub.needs_you_rows(view), Ok(vec![]), "no mail: {view}");
     }
 }
+
+#[test]
+fn a_repeated_inbox_failure_is_logged_once_and_its_end_once() {
+    let mut last = None;
+    let failed: Result<(), String> = Err("no inbox to read".into());
+    assert_eq!(
+        Option::as_deref(&inbox_failure_line(&mut last, &failed)),
+        Some("no inbox to read")
+    );
+    for _ in 0..30 {
+        assert_eq!(inbox_failure_line(&mut last, &failed), None);
+    }
+    let other: Result<(), String> = Err("store unreadable".into());
+    assert_eq!(
+        Option::as_deref(&inbox_failure_line(&mut last, &other)),
+        Some("store unreadable")
+    );
+    assert_eq!(
+        Option::as_deref(&inbox_failure_line(&mut last, &Ok(()))),
+        Some("recovered from \"store unreadable\"")
+    );
+    assert_eq!(inbox_failure_line(&mut last, &Ok(())), None);
+}
