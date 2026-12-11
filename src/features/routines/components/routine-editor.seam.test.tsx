@@ -668,9 +668,7 @@ describe("Routine editor over the mock backend", () => {
     await waitFor(() => expect(slot).toHaveTextContent("Scribe"));
     fireEvent.click(slot);
     await screen.findByRole("listbox");
-    expect(agentGroups()).toEqual([
-      ["Shared", ["CodexReviewer", "ClaudeScribe", "ClaudeTriage"]],
-    ]);
+    expect(agentGroups()).toEqual([["Shared", ["CodexReviewer", "ClaudeScribe", "ClaudeTriage"]]]);
     // Picking another team agent writes its bare id.
     fireEvent.click(screen.getByRole("option", { name: /Triage$/ }));
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));

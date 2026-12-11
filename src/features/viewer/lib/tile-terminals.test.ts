@@ -52,10 +52,11 @@ vi.mock("@/shared/lib/logger", () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
   initLogging: vi.fn().mockResolvedValue(undefined),
 }));
-const client = vi.hoisted(() => ({ saveLayout: vi.fn() }));
+const client = vi.hoisted(() => ({ saveLayout: vi.fn(), hydrating: false }));
 vi.mock("@/shared/stores/layout-store-client", async (actual) => ({
   ...(await actual<typeof import("@/shared/stores/layout-store-client")>()),
   saveLayout: client.saveLayout,
+  layoutsHydrating: () => client.hydrating,
 }));
 const win = vi.hoisted(() => ({ main: true }));
 vi.mock("@/shared/lib/current-window", async (importOriginal) => ({
@@ -157,6 +158,21 @@ describe("the orphan reconcile", () => {
     expect(tray("w1")).toEqual(["t"]);
     expect(tagsOf("t")).toEqual({ [USER_HIDDEN_TAG]: "tab" });
     expect(terminalHost().contains("t")).toBe(true);
+  });
+
+  it("waits for the group files: while a launch reads them nothing is an orphan", async () => {
+    seed({ w1: ["a", tiled("w1")] });
+    client.hydrating = true;
+    try {
+      reconcileTiledTerminals([]);
+      await settle();
+      expect(tagsOf("t")).toEqual({ [TILE_TAG]: "w1" });
+    } finally {
+      client.hydrating = false;
+    }
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(tray("w1")).toEqual(["t"]);
   });
 
   it("waits for the saved trees: before they load nothing is an orphan", async () => {

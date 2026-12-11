@@ -56,7 +56,7 @@ function joinAgentOpen(
 ): void {
   const by = { kind: "agent", id: agent } as const;
   if (cell === null) {
-    tryOpenKeyInTiles(teamKey, tileKey, { focus: false, by });
+    tryOpenKeyInTiles(teamKey, tileKey, { focus: false, by, activate });
     return;
   }
   const before = tileLayoutOf(teamKey);

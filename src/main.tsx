@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { showMainWindowEventually } from "@/shared/windows/show-window";
 import { AppThemeProvider } from "@/themes/theme-provider";
 import { HostMenuLayer } from "@/features/shell/host-menu-layer";
 import React, { type ReactNode } from "react";
@@ -106,6 +107,10 @@ if (import.meta.env.DEV) {
 // devtools console. Fire-and-forget: the handlers themselves don't await it.
 void initLogging();
 installGlobalErrorHandlers();
+
+// The main window is never left hidden: if launch doesn't reach the point that shows it, it is
+// shown anyway after a while.
+showMainWindowEventually();
 
 // SW-FX-64 Layer 1: start the renderer-liveness heartbeat at module scope,
 // OUTSIDE the React tree, so a wedged/crashed subtree can't starve the ack. If
