@@ -329,6 +329,13 @@ describe("WorkspaceTray (SW-EW-33)", () => {
     });
   });
 
+  it("with no workspace active (its last tile closed), every chip stays listed and none is selected", () => {
+    useViewerStore.setState({ activeWorkspace: {} });
+    renderTray();
+    const chips = [A, B].map((id) => document.querySelector(`[data-tray-chip="${id}"]`)!);
+    for (const chip of chips) expect(chip.getAttribute("data-active")).toBe("false");
+  });
+
   it("SW-CW-2 AC-2/AC-3: the selected chip is structural, not an accent ring", () => {
     renderTray(); // A is the active workspace
     const active = document.querySelector(`[data-tray-chip="${A}"]`)!;

@@ -326,6 +326,16 @@ describe("CommandPaletteMount", () => {
     ]);
   });
 
+  it("works with no workspace active (the last workspace tile closed): it lists and opens", () => {
+    useOrgStore.setState({ activeTeamName: "shown" });
+    useViewerStore.setState({ contextHistory: EMPTY_CONTEXT_HISTORY, activeWorkspace: {} });
+    render(<CommandPaletteMount />);
+    expect(screen.getByText("epic")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "hidden" } });
+    fireEvent.click(screen.getByText("hidden"));
+    expect(useOrgStore.getState().activeTeamName).toBe("hidden");
+  });
+
   it("offers no team with tiles on: no Create team, no team rows, no team in the placeholder", () => {
     tiles.on = true;
     render(<CommandPaletteMount />);

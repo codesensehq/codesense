@@ -1033,12 +1033,15 @@ describe("a tile closes", () => {
     setTileFileDirty(NOTES, false);
   });
 
-  it("closes the focused tile by key, never a workspace", async () => {
+  it("closes the focused tile by key, and a workspace's by its group close", async () => {
     seed(TREE, PLAN);
     expect(closeFocusedTile()).toBe(true);
     await settle();
     expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD]);
-    expect(await closeTileIn(TEAM, "w1")).toBe(false);
+    // The last workspace tile closes too: the workspace stays listed, and none is active.
+    expect(await closeTileIn(TEAM, "w1")).toBe(true);
+    expect(leafWorkspaceIds(tree())).toEqual([BOARD]);
+    expect(useViewerStore.getState().activeWorkspace[TEAM]).toBeUndefined();
     seed(TREE, "w1");
     expect(closeFocusedTile()).toBe(false);
   });
@@ -2708,5 +2711,16 @@ describe("the keys act on the focused slot area's tree", () => {
     const main = focusOfTeam(useTileFocus.getState().byTeam, TEAM);
     expect(main.focused ?? main.last).toBe(PLAN);
     expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN]);
+  });
+});
+
+describe("with no workspace active (the last workspace tile closed)", () => {
+  it("an agent's open lands in the tiles on screen by the default rule, and activates none", () => {
+    seed(leaf(BOARD), null);
+    useViewerStore.setState({ activeWorkspace: {} });
+    const by = { kind: "agent", id: "dev" } as const;
+    expect(tryOpenKeyInTiles(TEAM, SPEC, { focus: false, by })).toBe("opened");
+    expect([...cells().values()].flatMap((c) => c.keys)).toContain(SPEC);
+    expect(useViewerStore.getState().activeWorkspace[TEAM]).toBeUndefined();
   });
 });

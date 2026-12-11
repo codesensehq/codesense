@@ -20,7 +20,7 @@ import {
 } from "../lib/cli-workspace/store/viewer-access";
 import { endEndedTab } from "../lib/terminal-close";
 import { setTileClosing } from "../lib/tile-closing";
-import { canCloseWorkspaceTile, closeWorkspaceTile } from "../lib/tile-key-actions";
+import { closesWhenEmptied, closeWorkspaceTile } from "../lib/tile-key-actions";
 
 /**
  * How long a tab gone from every host layout, with no close this viewer asked for, is waited on
@@ -220,7 +220,9 @@ function closeLeaf(
   const s = getViewerState();
   const focus = holdsFocus(s, teamKey, leaf, doc);
   const keeps = selectWorkspaceTabs(s, teamKey, leaf).some(exitedClean);
-  if (!closeWorkspaceTile(teamKey, leaf, { focus })) return false;
+  if (!closesWhenEmptied(teamKey, leaf) || !closeWorkspaceTile(teamKey, leaf, { focus })) {
+    return false;
+  }
   if (!keeps && last) foldClosedTab(teamKey, leaf, last);
   return true;
 }
@@ -295,7 +297,7 @@ function check(state: RuleState, teamKey: string, doc: Document | undefined): vo
     }
     // A tile that cannot close (the only one, or beside only docs) is never marked closing: it
     // stays, on its empty body.
-    if (!canCloseWorkspaceTile(teamKey, leaf)) continue;
+    if (!closesWhenEmptied(teamKey, leaf)) continue;
     // Gone with no close asked here: an end only once it stays gone past the settle window.
     setTileClosing(teamKey, leaf, true);
     const timer = setTimeout(() => {
