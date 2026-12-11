@@ -49,6 +49,19 @@ pub(crate) struct CheckpointWatcher {
     #[cfg(test)]
     passes: Mutex<BTreeMap<PathBuf, usize>>,
 }
+/// The names of `git`'s live linked worktrees (`<git>/worktrees/<name>`): git removes a
+/// worktree's entry when the worktree goes (`git worktree remove`, or `prune` once it is gone).
+fn live_worktrees(git: &Path) -> BTreeSet<OsString> {
+    std::fs::read_dir(git.join("worktrees"))
+        .map(|entries| entries.flatten().map(|e| e.file_name()).collect())
+        .unwrap_or_default()
+}
+
+/// Whether git-ai's folder `child` (`<admin>/ai/worktrees/<name>`) belongs to a live worktree.
+fn is_live_worktree(child: &Path, live: &BTreeSet<OsString>) -> bool {
+    child.file_name().is_some_and(|name| live.contains(name))
+}
+
 impl CheckpointWatcher {
     fn new(home: PathBuf, path: Option<OsString>, clock: Clock, native: bool) -> Arc<Self> {
         let mut watches = WatcherState::default();
@@ -278,6 +291,7 @@ impl CheckpointWatcher {
         // lazily, so each container and ancestor is a sentinel watched before it is listed,
         // and a directory created mid-enumeration queues another reconciliation.
         for (git, clones) in common {
+            let live = live_worktrees(&git);
             let roots = {
                 let mut list = |container: &Path| {
                     if container == git.join("worktrees") {
@@ -304,7 +318,13 @@ impl CheckpointWatcher {
                         );
                     }
                     self.attach_checkpoint_dir(container, &clones, Some(&[]), &mut plan);
-                    self.child_directories(container)
+                    let mut children = self.child_directories(container);
+                    // git-ai keeps a folder per worktree it ever saw, long after the worktree is
+                    // removed: only the live worktrees' are watched (their data stays on disk).
+                    if container.ends_with("ai/worktrees") {
+                        children.retain(|child| is_live_worktree(child, &live));
+                    }
+                    children
                 };
                 super::checkpoints::working_log_roots(&git, &mut list)
             };
