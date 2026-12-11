@@ -72,6 +72,17 @@ pub struct TileReadParams {
     /// An app id: list its open tiles. With neither, every open app tile and HTML page is listed.
     #[serde(default)]
     pub app: Option<String>,
+    /// `true`: every published view with all its rows, and each read's answer. Without it, each
+    /// view is a summary (`query`, `count`, `selected`, `state`) and reads keep no answer.
+    #[serde(default)]
+    pub views: Option<bool>,
+    /// One collection's rows: a window from `offset`, at most `limit` (default 50, max 200).
+    #[serde(default)]
+    pub view: Option<String>,
+    #[serde(default)]
+    pub offset: Option<usize>,
+    #[serde(default)]
+    pub limit: Option<usize>,
 }
 
 /// `tile_rename` inputs.

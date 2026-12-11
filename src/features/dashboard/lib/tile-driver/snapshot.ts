@@ -59,9 +59,14 @@ type SnapshotOptions = {
   untrustedByDefault?: boolean;
   /** The fields the person has taken in this tile, tagged `owner: "person"`. */
   owners?: FieldOwners;
+  /** Most milliseconds the walk may take; past it, the tree so far is returned, truncated. */
+  budgetMs?: number;
+  /** The clock the budget is measured on (tests). */
+  now?: () => number;
 };
 
-const SNAPSHOT_LIMITS = { maxNodes: 400, maxText: 100, maxWalk: 20_000 } as const;
+/** `budgetMs` keeps a slow page under the host's 5 s wait: a capped tree beats none. */
+const SNAPSHOT_LIMITS = { maxNodes: 400, maxText: 100, maxWalk: 20_000, budgetMs: 2_000 } as const;
 export const REDACTED = "[redacted]";
 /** Marks the highlight the driver draws: never part of what the agent sees. */
 export const OVERLAY_ATTR = "data-cs-agent-overlay";
@@ -280,13 +285,21 @@ export function snapshot(
     maxText: options.maxText ?? SNAPSHOT_LIMITS.maxText,
     untrustedByDefault: options.untrustedByDefault ?? true,
     owners: options.owners ?? NO_OWNERS,
+    budgetMs: options.budgetMs ?? SNAPSHOT_LIMITS.budgetMs,
+    now: options.now ?? (() => performance.now()),
   };
+  const deadline = opts.now() + opts.budgetMs;
   let count = 0;
   let walked = 0;
   let truncated = false;
   const visit = (element: Element, out: SnapshotNode[]) => {
     if (truncated) return;
     if (++walked > SNAPSHOT_LIMITS.maxWalk) {
+      truncated = true;
+      return;
+    }
+    // The clock is read every 64 elements: cheap, and a slow page still stops near its budget.
+    if ((walked & 63) === 0 && opts.now() > deadline) {
       truncated = true;
       return;
     }
