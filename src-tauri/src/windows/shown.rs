@@ -108,7 +108,7 @@ mod tests {
         /// Lines that hide or show something other than one window: the app (`app.hide()`,
         /// `app.show()`), the app menu's Hide item, a live frame, the e2e driver's hide-and-resume,
         /// and calls whose receiver is not a window.
-        const ALLOWED: [(&str, &str); 9] = [
+        const ALLOWED: [(&str, &str); 10] = [
             ("src-tauri/src/lib.rs", "app.show() } else { app.hide()"),
             // The focus surface's own `show`, which goes through `shown::show`.
             ("src-tauri/src/windows/focus_cmd.rs", "WindowSurface::show("),
@@ -119,6 +119,8 @@ mod tests {
                 concat!("agent_media", "::show("),
             ),
             ("src-tauri/src/groups/commands.rs", "shown_in::show("),
+            // An agent's cursor drawn over a Browser tab, not a window.
+            ("src-tauri/src/commands/browser_drive.rs", "pointer::show("),
             ("src-tauri/src/session_usage/story_changes/git.rs", "Revwalk::hide("),
             ("src/features/dashboard/lib/frame-lifecycle.ts", "e.frame.hide()"),
             // e2e-only: the CLI workspace driver's hide-and-resume.
