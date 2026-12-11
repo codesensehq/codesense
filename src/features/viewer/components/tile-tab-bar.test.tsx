@@ -47,8 +47,12 @@ function bar(props: Partial<Parameters<typeof TileTabBar>[0]> = {}) {
   );
 }
 
+/** A tab's own ×, drawn beside its pill inside the tab's wrapper. */
+const ownClose = (key: string) =>
+  document.querySelector<HTMLElement>(`[data-tile-tab="${key}"] [data-tile-tab-close]`)!;
+
 describe("TileTabBar", () => {
-  it("shows the bar for one tab: its tab, + New tab, the controls, ⋯ and ✕", () => {
+  it("shows the bar for one tab: its tab with its own ✕, + New tab, the controls and ⋯", () => {
     bar({
       onNewTab: vi.fn(),
       controls: <button type="button">Edit</button>,
@@ -62,7 +66,9 @@ describe("TileTabBar", () => {
     expect(screen.getByRole("button", { name: "New tab" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "More for team-handbook.md" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Close team-handbook.md" })).toBeTruthy();
+    // The tab's own ✕ shows at rest; the strip draws no second one.
+    expect(screen.queryByRole("button", { name: "Close team-handbook.md" })).toBeNull();
+    expect(ownClose(DOC.key).className).toContain("opacity-100");
   });
 
   it("draws no + New tab and no ⋯ without them", () => {
@@ -101,7 +107,7 @@ describe("TileTabBar", () => {
     bar({ tabs: [DOC, shell], onSelect, onClose });
     fireEvent.click(screen.getByRole("tab", { name: "zsh" }));
     expect(onSelect).toHaveBeenCalledWith("tab_7F3e");
-    fireEvent.click(screen.getByRole("button", { name: "Close team-handbook.md" }));
+    fireEvent.click(ownClose(DOC.key));
     expect(onClose).toHaveBeenLastCalledWith(DOC.key);
     fireEvent.pointerDown(screen.getByRole("tab", { name: "zsh" }), { button: 1 });
     expect(onClose).toHaveBeenLastCalledWith("tab_7F3e");
@@ -203,27 +209,42 @@ describe("TileTabBar", () => {
 });
 
 describe("TileTabBar on a file tab", () => {
-  it("draws the 6 px dot as the close control while unsaved, named Unsaved, close", () => {
+  it("draws the 6 px dot as the tab's close while unsaved, and the tab says unsaved", () => {
     const onClose = vi.fn();
     bar({ tabs: [{ ...DOC, dirty: true }], onClose });
-    const close = screen.getByRole("button", { name: "Unsaved, close" });
-    expect(screen.queryByRole("button", { name: "Close team-handbook.md" })).toBeNull();
-    const dot = close.querySelector("[data-tile-tab-dot]");
+    expect(screen.getByRole("tab", { name: /^team-handbook\.md.*, unsaved$/ })).toBeTruthy();
+    const own = ownClose(DOC.key);
+    const dot = own.querySelector("[data-tile-tab-dot]");
     expect(dot?.className).toContain("h-1.5");
     expect(dot?.className).toContain("w-1.5");
-    // The tab's own close shows the dot always, not only on hover, and closes the same way.
-    const own = document.querySelector<HTMLElement>("[data-tile-tab-close]")!;
-    expect(own.querySelector("[data-tile-tab-dot]")).not.toBeNull();
+    // The dot shows always, not only on hover, and closes the tab.
     expect(own.className).toContain("opacity-100");
-    fireEvent.click(close);
     fireEvent.click(own);
-    expect(onClose.mock.calls).toEqual([[DOC.key], [DOC.key]]);
+    expect(onClose.mock.calls).toEqual([[DOC.key]]);
   });
 
-  it("draws ✕ again once saved", () => {
+  it("draws ✕ again once saved, and the tab no longer says unsaved", () => {
     bar({ tabs: [{ ...DOC, dirty: false }] });
-    expect(screen.getByRole("button", { name: "Close team-handbook.md" })).toBeTruthy();
+    expect(ownClose(DOC.key).querySelector("svg")).not.toBeNull();
     expect(document.querySelector("[data-tile-tab-dot]")).toBeNull();
+    expect(
+      screen.getByRole("tab", { name: /^team-handbook\.md/ }).getAttribute("aria-label"),
+    ).not.toMatch(/unsaved/);
+  });
+
+  it("leaves a sole tab's close to its group's ×: one tile, one close", () => {
+    const close = () => document.querySelector("[data-tile-tab-close]");
+    const { unmount } = bar({ tabs: [DOC], groupCloses: true });
+    expect(close()).toBeNull();
+    unmount();
+    // Unsaved, its dot stays: it says so and closes from the tab.
+    const dirty = bar({ tabs: [{ ...DOC, dirty: true }], groupCloses: true });
+    expect(close()?.querySelector("[data-tile-tab-dot]")).not.toBeNull();
+    dirty.unmount();
+    // Two tabs, each closes on its own.
+    const shell: TileTab = { key: "tab_7F3e", kind: "shell", name: "zsh" };
+    bar({ tabs: [DOC, shell], groupCloses: true });
+    expect(document.querySelectorAll("[data-tile-tab-close]")).toHaveLength(2);
   });
 
   it("dims an unloaded tab's icon and says it was unloaded in its name", () => {
@@ -273,7 +294,7 @@ describe("TileTabBar under the tiles' drag", () => {
     fireEvent.pointerDown(screen.getByTestId("tile-tab-bar"), { button: 0 });
     expect(onDragPress).toHaveBeenLastCalledWith(expect.anything(), null);
     fireEvent.pointerDown(screen.getByRole("button", { name: "New tab" }), { button: 0 });
-    fireEvent.pointerDown(screen.getByRole("button", { name: "Close team-handbook.md" }), {
+    fireEvent.pointerDown(ownClose(DOC.key), {
       button: 0,
     });
     fireEvent.pointerDown(screen.getByTestId("tile-tab-bar"), { button: 2 });
@@ -445,7 +466,8 @@ describe("TileTabBar in a narrow tile", () => {
   it("× closes the active tab", () => {
     const onClose = vi.fn();
     narrow(420, { onClose });
-    fireEvent.click(screen.getByRole("button", { name: /^Close docs/ }));
+    const active = screen.getByRole("tab", { selected: true });
+    fireEvent.click(active.parentElement!.querySelector<HTMLElement>("[data-tile-tab-close]")!);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 

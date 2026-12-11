@@ -161,6 +161,9 @@ export interface TileTabBarProps {
   activeKey: string;
   onSelect: (key: string) => void;
   onClose: (key: string) => void;
+  /** The group's header draws a × that closes this group: a sole tab then draws none of its own
+   *  (unless unsaved, whose dot it carries), so one tile has one close. */
+  groupCloses?: boolean;
   /** + New tab. Unset, with no `newTabMenu`, the button is not drawn. With `newTabMenu` it asks
    *  for that menu, which opens through `newTabOpen`. */
   onNewTab?: () => void;
@@ -267,6 +270,7 @@ export function TileTabBar({
   activeKey,
   onSelect,
   onClose,
+  groupCloses = false,
   onNewTab,
   newTabMenu,
   newTabOpen = false,
@@ -625,7 +629,9 @@ export function TileTabBar({
             const own = tab.fullName ?? tab.name;
             const described = details[idx] ? `${own} · ${details[idx]}` : own;
             const detailed = tab.unloaded ? `${described} · unloaded to save memory` : described;
-            const full = tab.addedBy ? `${detailed}, added by ${tab.addedBy.agent}` : detailed;
+            const added = tab.addedBy ? `${detailed}, added by ${tab.addedBy.agent}` : detailed;
+            // Unsaved is said by the tab itself: its close dot is a pointer's.
+            const full = tab.dirty ? `${added}, unsaved` : added;
             const Icon = KIND_ICONS[tab.kind];
             const ids = idsOf?.(tab.key);
             const lifted = idx === dragFrom;
@@ -772,23 +778,28 @@ export function TileTabBar({
                     </span>
                   )}
                 </button>
-                <button
-                  type="button"
-                  aria-hidden
-                  tabIndex={-1}
-                  data-tile-tab-close=""
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => onClose(tab.key)}
-                  className={`absolute right-1 z-20 flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-opacity hover:text-foreground ${
-                    column ? (isActive ? "bottom-[5px]" : "bottom-1.5") : "top-0.5"
-                  } ${
-                    tab.dirty || (column && isActive)
-                      ? "opacity-100"
-                      : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
-                  }`}
-                >
-                  {tab.dirty ? column ? columnDot : unsavedDot : <X size={11} />}
-                </button>
+                {!(groupCloses && tabs.length === 1 && !tab.dirty) && (
+                  <button
+                    type="button"
+                    // The shown tab's × shows at rest, the strip draws no second one; the
+                    // others show theirs on hover. Like a column bar's, it is a pointer's: the
+                    // tab list holds only tabs, and Go › Close Tile closes from the keyboard.
+                    aria-hidden
+                    tabIndex={-1}
+                    data-tile-tab-close=""
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => onClose(tab.key)}
+                    className={`absolute right-1 z-20 flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-opacity hover:text-foreground ${
+                      column ? (isActive ? "bottom-[5px]" : "bottom-1.5") : "top-0.5"
+                    } ${
+                      tab.dirty || isActive
+                        ? "opacity-100"
+                        : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                    }`}
+                  >
+                    {tab.dirty ? column ? columnDot : unsavedDot : <X size={11} />}
+                  </button>
+                )}
               </div>
             );
           })}
@@ -958,17 +969,6 @@ export function TileTabBar({
               )}
             </button>
           </InfoTip>
-        )}
-        {/* A column bar's active pill carries its own ✕. */}
-        {active && !column && (
-          <button
-            type="button"
-            aria-label={active.dirty ? "Unsaved, close" : `Close ${activeName}`}
-            onClick={() => onClose(active.key)}
-            className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
-          >
-            {active.dirty ? unsavedDot : <X size={ICON_SIZE} />}
-          </button>
         )}
       </div>
     </div>
