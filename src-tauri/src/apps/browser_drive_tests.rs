@@ -694,3 +694,98 @@ async fn navigate_gives_its_page_longer_to_start() {
         [("navigation", WILL_START_WAIT), ("loaded", LOAD_WAIT)]
     );
 }
+
+#[tokio::test]
+async fn an_act_on_the_same_page_answers_what_changed_not_the_whole_page() {
+    let fake = FakeBrowser::default();
+    let drives = BrowserDrives::default();
+    read(&fake, &drives, TILE).await.unwrap();
+    let out = act(
+        &fake,
+        &drives,
+        TILE,
+        &op("hover", json!({"ref": "e4"})),
+        Duration::ZERO,
+        Duration::ZERO,
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(out["elementsOmitted"], true);
+    assert!(out.get("elements").is_none());
+    assert_eq!(
+        out["changes"],
+        json!({"added": [], "changed": [], "removed": []})
+    );
+    // The target still says what it is.
+    assert_eq!(out["target"]["role"], "button");
+}
+
+#[tokio::test]
+async fn an_act_that_loads_a_page_answers_the_whole_new_page() {
+    let fake = FakeBrowser {
+        starts_page: Some(true),
+        ..Default::default()
+    };
+    let drives = BrowserDrives::default();
+    read(&fake, &drives, TILE).await.unwrap();
+    let out = act(
+        &fake,
+        &drives,
+        TILE,
+        &op("click", json!({"ref": "e4"})),
+        Duration::ZERO,
+        Duration::ZERO,
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(out["elements"].as_array().unwrap().len(), 4);
+    assert!(out.get("changes").is_none());
+}
+
+#[tokio::test]
+async fn a_typed_value_shows_as_a_changed_element_with_its_ref() {
+    /// The page's email field holds what was typed once the first read is done.
+    struct Typing {
+        inner: FakeBrowser,
+        reads: std::sync::atomic::AtomicUsize,
+    }
+    #[async_trait::async_trait]
+    impl Cdp for Typing {
+        async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
+            if method == "Accessibility.getFullAXTree"
+                && self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0
+            {
+                let mut tree = form_tree();
+                tree["nodes"][4]["value"]["value"] = json!("grace@example.com");
+                return Ok(tree);
+            }
+            self.inner.call(method, params).await
+        }
+    }
+    let fake = Typing {
+        inner: FakeBrowser::default(),
+        reads: Default::default(),
+    };
+    let drives = BrowserDrives::default();
+    read(&fake, &drives, TILE).await.unwrap();
+    let out = act(
+        &fake,
+        &drives,
+        TILE,
+        &op(
+            "type",
+            json!({"ref": "e2", "text": "grace@example.com", "pace": "instant"}),
+        ),
+        Duration::ZERO,
+        Duration::ZERO,
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    let changed = out["changes"]["changed"].as_array().unwrap();
+    assert_eq!(changed.len(), 1);
+    assert_eq!(changed[0]["ref"], "e2");
+    assert_eq!(changed[0]["value"], "grace@example.com");
+}
