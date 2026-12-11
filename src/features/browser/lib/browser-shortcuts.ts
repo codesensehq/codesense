@@ -5,7 +5,7 @@
  */
 import { listenScoped } from "@/shared/windows/listen-scoped";
 
-export const BROWSER_SHORTCUT_EVENT = "browser:shortcut";
+const BROWSER_SHORTCUT_EVENT = "browser:shortcut";
 
 export type BrowserShortcut = "history" | "address";
 

@@ -148,7 +148,7 @@ export interface PaneRowsInput {
 }
 
 /** Whether `text` holds the search `query`, case-insensitively. */
-export function workMatches(text: string | null | undefined, query: string): boolean {
+function workMatches(text: string | null | undefined, query: string): boolean {
   return !!text && text.toLowerCase().includes(query.toLowerCase());
 }
 
@@ -376,14 +376,14 @@ export function buildPaneRows(input: PaneRowsInput): PaneRow[] {
 
 /** A lead's work: the group it set (`work_group_set`), else the title of the story it was launched
  *  for, else none (it leads a group named by itself). */
-export function workOfLead(node: AgentTreeNode): string | null {
+function workOfLead(node: AgentTreeNode): string | null {
   return node.row.workGroup?.trim() || node.story?.title?.trim() || null;
 }
 
 /** A session an automation started (a routine's run, an automation, or a scheduled fire), by its
  *  launch provenance: the By work list leaves it out, with all it launched, since automations
  *  get their own app. */
-export function isAutomationRun(row: AgentSessionRow): boolean {
+function isAutomationRun(row: AgentSessionRow): boolean {
   const p = row.provenance;
   return !!(p?.routineKey?.trim() || p?.automationId?.trim() || p?.scheduledAt || p?.firedAt);
 }

@@ -73,6 +73,8 @@ export const LISTENER_INVENTORY: readonly ListenerRow[] = [
   { file: "features/agent-context/hooks/use-agent-context-union.ts", event: "CONTEXT_FILE_CHANGE_EVENT", scope: "main-only", why: "Rust routes every change to main, which refreshes for the app" },
   { file: "features/agents/lib/agent-names.ts", event: "AGENTS_CHANGED_EVENT", scope: "every-window", why: "re-reads agent names" },
   { file: "features/agents/lib/agent-names.ts", event: "CONTEXT_INDEX_CHANGED_EVENT", scope: "every-window", why: "re-reads agent names" },
+  { file: "features/viewer/lib/installed-app-tiles.ts", event: "CONTEXT_INDEX_CHANGED_EVENT", scope: "every-window", why: "an open + menu re-reads its installed app tiles when an app package changes" },
+  { file: "features/viewer/lib/installed-app-tiles.ts", event: "CONTEXT_FILE_CHANGE_EVENT", scope: "every-window", why: "an open + menu re-reads its installed app tiles when a file under apps/ changes" },
   { file: "features/agents/lib/agent-names.ts", event: "SESSION_STATE_CHANGED_EVENT", scope: "every-window", why: "re-reads agent names" },
   { file: "features/agents/lib/agent-names.ts", event: "PTY_EXIT_EVENT", scope: "every-window", why: "re-reads agent names" },
   { file: "features/agents/lib/agent-prepare-progress.ts", event: "AGENT_PREPARE_PROGRESS_EVENT", scope: "every-window", why: "progress for the window that asked" },

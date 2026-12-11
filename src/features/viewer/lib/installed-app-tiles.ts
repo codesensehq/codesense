@@ -28,7 +28,7 @@ function changed(): void {
 }
 
 /** Reads `teamKey`'s app tiles; a read that fails keeps the last list. */
-export function readInstalledAppTiles(teamKey: string): Promise<void> {
+function readInstalledAppTiles(teamKey: string): Promise<void> {
   const { orgSlug, teamName } = parseTeamKey(teamKey);
   if (!orgSlug) return Promise.resolve();
   return listAppTiles(orgSlug, teamName || null).then(
