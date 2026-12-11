@@ -21,6 +21,17 @@ const chats = vi.hoisted(() => ({
     createdAtMs: number;
   }>,
 }));
+/** The team's avatar packs: "pack:mira-photo" is Mira's own uploaded image. */
+vi.mock("@/shared/hooks/use-avatar-packs", async (actual) => {
+  const real = await actual<typeof import("@/shared/hooks/use-avatar-packs")>();
+  const { BUILTIN_FACE_SOURCE } = await import("@/shared/lib/avatar-packs");
+  const faces = {
+    ...BUILTIN_FACE_SOURCE,
+    resolve: (ref: string) =>
+      ref === "pack:mira-photo" ? "https://faces.test/mira.png" : BUILTIN_FACE_SOURCE.resolve(ref),
+  };
+  return { ...real, useTeamFaces: () => faces };
+});
 vi.mock("@/features/inbox/hooks/use-agent-chat", () => ({
   useAgentChat: () => ({ messages: chats.messages, handle: "team/mira" }),
 }));
@@ -277,6 +288,19 @@ describe("an agent's cursor", () => {
     expect(cursor()).not.toBeNull();
     act(() => useAgentListProjectionStore.setState({ sessions: [] }));
     expect(cursor()).toBeNull();
+  });
+
+  it("draws a 22 px face by the cursor, and an agent's own image as its face everywhere (C13)", () => {
+    const { send } = setup([{ ...MIRA, avatar: "pack:mira-photo" } as unknown as AgentSessionRow]);
+    send(step());
+    const face = cursor()!.querySelector<HTMLElement>(".cs-agent-tag .ag-face")!;
+    expect(face.style.width).toBe("22px");
+    expect(face.querySelector("img")?.getAttribute("src")).toBe("https://faces.test/mira.png");
+    // The same image on the edge face, when it works elsewhere.
+    send(step({ tile: "doc:elsewhere" }));
+    expect(
+      document.querySelector('[data-agent-dock="tab-1"] .ag-face img')?.getAttribute("src"),
+    ).toBe("https://faces.test/mira.png");
   });
 
   it("an agent in a background tab shows its face on that tab's pill", () => {
