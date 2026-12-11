@@ -9,6 +9,9 @@
 //! validation declares nothing and never runs; `app_validate` says why. A package's tiles read
 //! live through [`view`], which keeps what they show for agents and writes [`file_cache`].
 pub(crate) mod actions;
+pub(crate) mod browser_drive;
+#[cfg(test)]
+mod browser_drive_tests;
 pub(crate) mod describe;
 #[cfg(test)]
 mod describe_tests;

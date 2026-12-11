@@ -4544,6 +4544,9 @@ export const appCall = (verb: string, args: unknown, why?: string, frameId?: str
 export const appCancel = (verb: string, frameId?: string) =>
   invoke<unknown>("app_cancel", { verb, ...(frameId !== undefined ? { frameId } : {}) });
 
+/** The person takes a Browser tab back from the agent driving it: its op in flight stops. */
+export const browserTakeOver = (tile: string) => invoke<void>("browser_take_over", { tile });
+
 /** `app.read` for an app tile: the tool's result, or an MCP call error value. */
 export const appRead = (tool: string, args: unknown, frameId?: string) =>
   invoke<unknown>("app_read", { tool, args, ...(frameId !== undefined ? { frameId } : {}) });
