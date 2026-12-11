@@ -10,9 +10,12 @@
  * place (`tile-tab-rename.ts`). + New tab asks for its tile's menu (`tile-new-tab-request.ts`), the
  * same request ⌥⇧⌘N makes, and the tile's bar opens it.
  */
-import { createContext, useCallback, useEffect, useMemo, useState } from "react";
+import { createContext, createElement, useCallback, useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { Loader2 } from "lucide-react";
 
+import { pageTabName } from "@/features/browser/lib/browser-address";
+import { useBrowserPages } from "@/features/browser/lib/browser-pages";
 import type { DocBadge } from "@/features/dashboard/components/html-viewer";
 import { useDashboardTabTitles } from "@/features/dashboard/lib/use-dashboard-titles";
 import { tabFaceOfKey, withPrivateOverride } from "@/features/viewer/components/tile-tab-faces";
@@ -123,6 +126,8 @@ export function useCellTabs(
   const dashboardTitles = useDashboardTabTitles(
     useMemo(() => [...cells.values()].flatMap(({ keys }) => keys), [cells]),
   );
+  // A Browser tab is named by its page's title, with a spinner while it loads.
+  const browserPages = useBrowserPages((s) => s.pages);
   // An app's tile is named by its manifest ("Gmail Inbox", not its file): named again once read.
   const appTitles = useAppTileTitles();
   // An app's page held by a file's key (a layout saved before app tiles had their own key, or a
@@ -175,7 +180,17 @@ export function useCellTabs(
       });
       // A dashboard's page is named by its title; its tooltip still names the file.
       const dashboard = dashboardTitles.get(key);
-      const face = dashboard ? { ...base, name: dashboard } : base;
+      const page = base.kind === "browser" ? browserPages[key] : undefined;
+      const face = dashboard
+        ? { ...base, name: dashboard }
+        : page
+          ? {
+              ...base,
+              name: pageTabName(page),
+              fullName: page.url ? `${pageTabName(page)} · ${page.url}` : undefined,
+              ...(page.loading ? { icon: createElement(Loader2, { size: 12, className: "animate-spin opacity-70" }) } : {}),
+            }
+          : base;
       // A shell tab never shows its session id: its terminal's name, else "Terminal". A bare id
       // that is a workspace's keeps its own face.
       const unnamedShell =
@@ -279,6 +294,7 @@ export function useCellTabs(
     evicted,
     privateShown,
     dashboardTitles,
+    browserPages,
     appTitles,
     previews,
     labels,

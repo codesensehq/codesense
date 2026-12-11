@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
  * The rows of a tile's + New tab menu, with the tiles flag on: exactly Agent…, Terminal, File…
- * (Markdown or HTML), Diff, then the built-ins Inbox, Notes, Agents, Settings and Machines
+ * (Markdown or HTML), Browser (a web page), Diff, then the built-ins Inbox, Notes, Agents, Settings and Machines
  * (`builtInTileRows`), in that order, each with the key
  * that already does the same where there is one. A built-in joins the tile as a tab, or with ⌥
  * held opens as a new group beside it (`pickNew`, SV-TW-331). Diff shows the workspace's folder, and has no row
@@ -18,6 +18,7 @@
  * they have no row there yet.
  */
 import { useAgentRows } from "@/features/agents/lib/agent-names";
+import { newBrowserKey, useBrowserEngine } from "@/features/browser/lib/browser-engine";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { orderStoryLaunchAgents } from "@/features/story-launch/story-agent-launch";
 import { ariaKeyshortcuts, formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
@@ -147,6 +148,18 @@ export function useTileNewTabRows(
     focusTile(openScope, cell);
     openKeyInTiles(openScope, key);
   };
+  const engine = useBrowserEngine();
+  // A web page (D65), with Terminal and File (B4); dimmed, saying why, in a build without the engine.
+  const browser: NewTabRow[] = engine
+    ? [
+        {
+          label: "Browser",
+          sub: "A web page in this tile",
+          disabled: engine.available ? undefined : (engine.reason ?? "Not in this build"),
+          pick: () => open(newBrowserKey())(),
+        },
+      ]
+    : [];
   const { orgSlug } = parseTeamKey(teamKey);
   const focused = useViewerStore(
     (st) => st.workspaces[teamKey]?.find((w) => w.id === st.activeWorkspace?.[teamKey]) ?? null,
@@ -177,7 +190,7 @@ export function useTileNewTabRows(
       void openNewShellInTile(teamKey, { cell });
     },
   };
-  if (scopeId !== teamKey) return [...(own ? [terminal] : []), ...party, ...intoTree];
+  if (scopeId !== teamKey) return [...(own ? [terminal] : []), ...party, ...browser, ...intoTree];
   const agent: NewTabRow = { label: "Agent…", pick: "agents" };
   return [
     // A workspace tile leads with its terminal.
@@ -192,6 +205,7 @@ export function useTileNewTabRows(
         useUiStore.getState().setFileQuickOpenOpen(true);
       },
     },
+    ...browser,
     ...(diffKey ? [{ label: "Diff", sub: "This workspace's folder", pick: open(diffKey) }] : []),
     ...intoTree,
   ];

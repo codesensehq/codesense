@@ -31,7 +31,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewWindow};
+use tauri::{AppHandle, Emitter, Runtime, WebviewWindow};
 use tokio::sync::oneshot;
 
 /// What the UI says when the engine can't run here.
@@ -45,6 +45,8 @@ const CDP_TIMEOUT: Duration = Duration::from_secs(5);
 const RELEASE_GRACE: Duration = Duration::from_millis(1500);
 
 /// The page a Browser tab shows.
+// The agents' drive target reads it; nothing in this crate does yet.
+#[allow(dead_code)]
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PageInfo {
@@ -129,6 +131,8 @@ pub struct BrowserRegistry {
     app: AppHandle,
 }
 
+// `page`, `shown`, `overlay` and `on_person_input` are the agents' side (the drive target).
+#[allow(dead_code)]
 impl BrowserRegistry {
     pub fn new(app: AppHandle) -> Self {
         Self { app }
@@ -247,9 +251,11 @@ fn set_tab(key: &str, change: impl FnOnce(&mut TabState)) {
 
 /// A Browser tab's key: `browser:` and a local id.
 pub fn is_browser_key(key: &str) -> bool {
+    // The leaf-id grammar's local id: letters, digits, `.`, `_` and `-`, not only dots.
     key.strip_prefix("browser:").is_some_and(|id| {
         (1..=128).contains(&id.len())
-            && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            && id.bytes().any(|b| b != b'.')
+            && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
     })
 }
 
@@ -402,10 +408,10 @@ pub async fn browser_snapshot(
 pub async fn browser_close(app: AppHandle, key: String) -> Result<(), String> {
     check_key(&key)?;
     let closing = key.clone();
-    let release = app.clone();
+    let later = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(RELEASE_GRACE).await;
-        let _ = release.run_on_main_thread(move || close(&closing));
+        let _ = later.run_on_main_thread(move || close(&closing));
     });
     // Hidden at once: the grace is for the page, not for the view.
     app.run_on_main_thread(move || release(&key)).map_err(|e| e.to_string())
@@ -438,7 +444,7 @@ mod tests {
     fn a_browser_key_is_browser_and_a_local_id() {
         assert!(is_browser_key("browser:k3x9q2"));
         assert!(is_browser_key("browser:a-b_C9"));
-        for key in ["browser:", "browser:a/b", "browser:a b", "notes:x", "browser:a:b"] {
+        for key in ["browser:", "browser:a/b", "browser:a b", "notes:x", "browser:a:b", "browser:.."] {
             assert!(!is_browser_key(key), "{key}");
         }
         assert!(!is_browser_key(&format!("browser:{}", "a".repeat(129))));

@@ -11,8 +11,8 @@
 //!   observer: no debugging port.
 //!
 //! A tab dragged to another window moves its two views there (`reparent`). A closed tab is hidden
-//! at once and destroyed after a grace ([`release`], then [`close`]). The engine isn't
-//! sandboxed yet and keeps no profile (both come later): its cache is in memory.
+//! at once and destroyed after a grace ([`release`], then [`close`]). The helpers run sandboxed.
+//! The engine keeps no profile yet: its cache is in memory, so a relaunch starts signed out.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -23,14 +23,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use cef::{
-    api_hash, browser_host_create_browser_sync, do_message_loop_work, initialize,
-    library_loader::LibraryLoader, sys, wrap_client, wrap_dev_tools_message_observer,
-    wrap_display_handler, wrap_life_span_handler, wrap_load_handler, Browser, BrowserSettings,
-    CefString, Client, DevToolsMessageObserver, DictionaryValue, DisplayHandler, Frame,
-    ImplBrowser, ImplBrowserHost, ImplFrame, LifeSpanHandler, LoadHandler, PopupFeatures, Rect,
-    Registration, RuntimeStyle, Settings, WindowInfo, WindowOpenDisposition,
-};
+// The handler macros name cef's traits unqualified, so they come in with everything else.
+use cef::library_loader::LibraryLoader;
+use cef::*;
 use cef::application_mac::{CefAppProtocol, CrAppControlProtocol, CrAppProtocol};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObjectProtocol};
@@ -152,6 +147,7 @@ impl OverlayView {
 }
 
 /// A tab's overlay, for an agent to draw in. Main thread only.
+#[allow(dead_code)]
 pub struct OverlayHandle {
     /// The view, layer-backed: draw with sublayers of its `layer()`, or add subviews.
     pub view: Retained<NSView>,
@@ -160,6 +156,7 @@ pub struct OverlayHandle {
 }
 
 /// The overlay over `key`'s page.
+#[allow(dead_code)]
 pub fn overlay(key: &str) -> Option<OverlayHandle> {
     MainThreadMarker::new()?;
     TABS.with(|tabs| {
@@ -238,8 +235,8 @@ fn start(app: &AppHandle) -> Result<(), String> {
         .join("browser-engine");
     std::fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
     let settings = Settings {
-        // The helpers aren't sandboxed yet; signing and the sandbox come with the release bundle.
-        no_sandbox: 1,
+        // The helpers enter CEF's sandbox first thing (`codesense-browser-helper`).
+        no_sandbox: 0,
         external_message_pump: 1,
         // No `cache_path`: the profile is in memory, so a relaunch starts signed out.
         root_cache_path: CefString::from(cache.to_string_lossy().as_ref()),
@@ -298,7 +295,7 @@ fn watch_person_input() {
 /// The tab whose shown page an event is in: under the pointer for a click or scroll, holding the
 /// keyboard for a key.
 fn tab_of_event(e: &NSEvent) -> Option<String> {
-    let window = e.window()?;
+    let window = e.window(MainThreadMarker::new()?)?;
     let is_key = e.r#type() == NSEventType::KeyDown;
     let first_responder = if is_key { window.firstResponder() } else { None };
     TABS.with(|tabs| {

@@ -215,6 +215,9 @@ export function tabFaceOfKey(
       return { key, kind, name: terminalTabNameOf(key) ?? key };
     case "party":
       return partyTabFace({ key, room: key.slice("party:".length) });
+    case "browser":
+      // The page's title once it names itself; the window passes it in (`use-cell-tabs`).
+      return { key, kind, name: "New tab" };
     case "page": {
       // A page faces as its viewer tab did: the title its registration gives.
       const ref = tileRefOfKey(key);

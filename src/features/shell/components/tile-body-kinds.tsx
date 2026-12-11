@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 /**
  * The bodies of the tab kinds a tile renders by key: a dashboard, a story page, a diff, Notes, the
- * Inbox, an agent, a workspace's Party room and a page. A file's body and a shell's are not here: an HTML
+ * Inbox, an agent, a workspace's Party room, a page and a Browser tab. A file's body and a shell's are not here: an HTML
  * file is the host's own doc body, other files come later, and a shell is the host's own terminal
  * body.
  */
 import type { ReactNode } from "react";
 
+import { BrowserTileBody } from "@/features/browser/components/browser-tile-body";
 import { PartyTileBody } from "@/features/inbox/components/party-tile-body";
 import { AgentProblemGate } from "@/features/viewer/components/agent-problem-gate";
 import { DiffTileBody } from "@/features/viewer/components/diff-tile-body";
@@ -67,4 +68,6 @@ export const tileBodyKinds: readonly TileBodyKind[] = [
   { kind: "party", matches: ofKind("party"), Body: PartyTileBody, skeleton: skeleton("party") },
   // A page the viewer drew as a tab (Settings, Agents, …), by its virtual path.
   { kind: "page", matches: ofKind("page"), Body: PageTileBody, skeleton: skeleton("page") },
+  // A web page, drawn by the browser engine over the body's stage.
+  { kind: "browser", matches: ofKind("browser"), Body: BrowserTileBody, skeleton: skeleton("browser") },
 ];
