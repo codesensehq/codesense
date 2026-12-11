@@ -41,6 +41,8 @@ pub const STATE_EVENT: &str = "browser:state";
 /// A command-key shortcut pressed in a page (`{key, action}`, action `history` or `address`).
 #[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
 pub const SHORTCUT_EVENT: &str = "browser:shortcut";
+/// How long after an agent stops a page its op started still counts as its visit.
+const DRIVER_GRACE: Duration = Duration::from_secs(5);
 /// How long a DevTools call may take.
 const CDP_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a closed browser waits before it is destroyed: a tab dragged to another window closes
@@ -113,6 +115,14 @@ struct TabState {
     created: bool,
     /// On screen: placed visible and not suspended for a snapshot.
     shown: bool,
+    /// The agent driving the page (its role key), until it stops or the person takes over: the
+    /// pages that load meanwhile are recorded in history as that agent's.
+    driver: Option<String>,
+    /// When the driver stops counting: set when the agent says it stopped, so a page its last op
+    /// started still loads as its visit (`DRIVER_GRACE`). None while it drives.
+    driver_until: Option<std::time::Instant>,
+    /// Who the loading page is: the driver when the main frame started loading it.
+    loading_by: Option<String>,
 }
 
 #[derive(Default)]
@@ -194,6 +204,23 @@ impl BrowserRegistry {
         shared().tabs.lock().unwrap().get(key).is_some_and(|tab| tab.shown)
     }
 
+    /// Marks the agent driving the tab (`Some(role key)`) or none: while one drives, each page the
+    /// tab loads goes in history as that agent's visit (`by`). The person's own click, scroll or key
+    /// in the page ends it, as does `None`.
+    pub fn set_driver(&self, key: &str, agent: Option<&str>) {
+        set_tab(key, |tab| match agent {
+            Some(agent) => {
+                tab.driver = Some(agent.to_owned());
+                tab.driver_until = None;
+            }
+            // Not cleared at once: the load its last op started usually ends after the op does.
+            None if tab.driver.is_some() => {
+                tab.driver_until = Some(std::time::Instant::now() + DRIVER_GRACE);
+            }
+            None => {}
+        });
+    }
+
     /// Calls `f` with the key of the tab whenever the person clicks, scrolls or types in its page
     /// themselves. Input sent over the DevTools protocol never calls it.
     pub fn on_person_input(&self, key: &str, f: impl Fn(&str) + Send + Sync + 'static) {
@@ -227,6 +254,12 @@ fn cdp_answered(id: i32, result: Result<Value, String>) {
 /// The person used the page themselves.
 #[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
 fn person_input(key: &str) {
+    // The person took over: what loads now is theirs.
+    set_tab(key, |tab| {
+        tab.driver = None;
+        tab.driver_until = None;
+        tab.loading_by = None;
+    });
     let callbacks = shared().person_input.lock().unwrap().get(key).cloned().unwrap_or_default();
     for f in callbacks {
         f(key);
@@ -250,6 +283,31 @@ fn set_tab(key: &str, change: impl FnOnce(&mut TabState)) {
     if let Some(tab) = shared().tabs.lock().unwrap().get_mut(key) {
         change(tab);
     }
+}
+
+/// The agent driving the tab now, if one is (within the grace after it stopped).
+#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+fn driver_of(key: &str) -> Option<String> {
+    let tabs = shared().tabs.lock().unwrap();
+    let tab = tabs.get(key)?;
+    match tab.driver_until {
+        Some(until) if std::time::Instant::now() >= until => None,
+        _ => tab.driver.clone(),
+    }
+}
+
+/// The main frame started loading a page: it is the driver's visit, if an agent drives.
+#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+fn load_started(key: &str) {
+    let by = driver_of(key);
+    set_tab(key, |tab| tab.loading_by = by);
+}
+
+/// Who the page that just loaded is: the agent driving when it started loading, else the person.
+#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+fn loaded_by(key: &str) -> Option<String> {
+    let mut tabs = shared().tabs.lock().unwrap();
+    tabs.get_mut(key).and_then(|tab| tab.loading_by.take())
 }
 
 /// The title the engine last gave the tab's page, empty when none.
@@ -485,5 +543,34 @@ mod tests {
         forget("browser:t1");
         person_input("browser:t1");
         assert_eq!(hits.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_driver_holds_until_the_person_takes_over() {
+        shared().tabs.lock().unwrap().insert("browser:d1".into(), TabState::default());
+        set_tab("browser:d1", |tab| tab.driver = Some("scout".into()));
+        assert_eq!(driver_of("browser:d1").as_deref(), Some("scout"));
+        load_started("browser:d1");
+        person_input("browser:d1");
+        assert_eq!(driver_of("browser:d1"), None);
+        assert_eq!(loaded_by("browser:d1"), None);
+        forget("browser:d1");
+    }
+
+    #[test]
+    fn a_page_an_agent_started_loading_is_its_visit_after_it_stops() {
+        let registry_key = "browser:d2";
+        shared().tabs.lock().unwrap().insert(registry_key.into(), TabState::default());
+        set_tab(registry_key, |tab| tab.driver = Some("scout".into()));
+        load_started(registry_key);
+        // The op ends before the page does: the grace keeps it the agent's.
+        set_tab(registry_key, |tab| tab.driver_until = Some(std::time::Instant::now() + DRIVER_GRACE));
+        assert_eq!(loaded_by(registry_key).as_deref(), Some("scout"));
+        assert_eq!(loaded_by(registry_key), None, "taken once");
+        // After the grace, a new load is the person's.
+        set_tab(registry_key, |tab| tab.driver_until = Some(std::time::Instant::now()));
+        load_started(registry_key);
+        assert_eq!(loaded_by(registry_key), None);
+        forget(registry_key);
     }
 }
