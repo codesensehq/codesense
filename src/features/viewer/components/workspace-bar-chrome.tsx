@@ -31,6 +31,12 @@ function useWorkspaceSlotsPublisher(teamKey: string): void {
   }, [teamKey, slots]);
 }
 
+/** Keeps ⌘1…9 working with no strip drawn: the window's workspace numbers, and nothing on screen. */
+export function WorkspaceSlotsPublisher({ teamKey }: { teamKey: string }) {
+  useWorkspaceSlotsPublisher(teamKey);
+  return null;
+}
+
 export interface WorkspaceBarChromeProps {
   teamKey: string;
   /** A control pinned to the bar's left end (the Agents control). */

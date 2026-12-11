@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-import { useNoTopBar } from "@/features/shell/lib/no-top-bar";
 import { useMemo } from "react";
 import { createPortal } from "react-dom";
 
@@ -14,10 +13,10 @@ import { useTilesFlag } from "@/features/shell/components/tile-host-mount";
 import { useIsConsole } from "@/shared/hooks/use-is-console";
 import { useWorkspaceBarCallbacks } from "../hooks/use-workspace-bar-callbacks";
 import { useTeamTree } from "../lib/team-surface-store";
-import { isBottomSlot, isMainSlot } from "../lib/terminal-column";
+import { isBottomSlot } from "../lib/terminal-column";
 import { AgentsDockToggle } from "./agents-dock-toggle";
 import { CliBottomChrome } from "./cli-bottom-chrome";
-import { WorkspaceBarChrome } from "./workspace-bar-chrome";
+import { WorkspaceBarChrome, WorkspaceSlotsPublisher } from "./workspace-bar-chrome";
 import { WorkspaceTray } from "./workspace-tray";
 
 /**
@@ -52,26 +51,20 @@ export function SharedWorkspaceTray({ teamKey }: { teamKey: string }) {
   const isConsole = useIsConsole();
   // SW-EW-34/38: the title bar's switcher slot, which the tray fills in full screen.
   const consoleSwitcherSlot = useUiStore((s) => s.consoleSwitcherSlot);
-  // With main a slot, the title bar's cell over main's column, which main's pills fill.
-  const topRowSlot = useUiStore((s) => s.topRowWorkspaceSlot);
-  const mainSlot = useViewerStore(isMainSlot);
   const tiles = useTilesFlag();
   const bottomSlot = useViewerStore((s) => isBottomSlot(s));
-  // With no top bar the strip is main's own, at its foot (`SlotFrame`'s `stripAtFoot`).
-  const noTopBar = useNoTopBar();
 
   if (tiles) {
-    const topRow = mainSlot && !isConsole && !noTopBar;
+    // No strip with tiles on (D79): "New workspace" is in the left nav's Workspaces list, and
+    // only ⌘1…9's numbering stays mounted. Full screen keeps its title-bar portal, which still
+    // carries the bar's controls there.
+    if (!isConsole) return <WorkspaceSlotsPublisher teamKey={teamKey} />;
     const strip = (
       <WorkspaceBarChrome
         teamKey={teamKey}
-        topRow={topRow}
-        trailing={isConsole ? undefined : <CliBottomChrome leadingDivider />}
         leading={!bottomSlot ? <AgentsDockToggle teamKey={teamKey} /> : undefined}
       />
     );
-    if (topRow) return topRowSlot ? createPortal(strip, topRowSlot) : null;
-    if (!isConsole) return strip;
     return consoleSwitcherSlot ? createPortal(strip, consoleSwitcherSlot) : null;
   }
 
