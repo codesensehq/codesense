@@ -399,6 +399,10 @@ wrap_load_handler! {
         }
 
         fn on_loading_state_change(&self, _browser: Option<&mut Browser>, is_loading: c_int, can_go_back: c_int, can_go_forward: c_int) {
+            // The flip to loading is the earliest sign a page started: before any network.
+            if is_loading != 0 {
+                super::navigation_started(&self.key);
+            }
             with_app(|app| {
                 update_state(app, &self.key, |s| {
                     s.loading = is_loading != 0;
