@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use codesense_office::xlsx::{self, CellEdit, CellRef, Range, Value};
-use codesense_office::{delimited, Guard, Package};
+use codesense_office::{calc, delimited, Guard, Package};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value as Json};
@@ -73,9 +73,11 @@ fn json_of(value: &Value) -> Json {
     }
 }
 
-/// Reads `range` of the spreadsheet at `path` (already checked): `{sheet, range, rows, formulas}`,
-/// `rows` the range's values row by row (null for an empty cell), `formulas` each formula cell's
-/// formula by address.
+/// Reads `range` of the spreadsheet at `path` (already checked): `{sheet, range, rows, formulas,
+/// computed}`, `rows` the range's values row by row (null for an empty cell; a formula's computed
+/// value, or `{"unsupported": "FUNC"}` when it uses a function the engine does not have),
+/// `formulas` each formula cell's formula by address, `computed` false for a workbook too large to
+/// compute (its formulas then show their cached values).
 pub fn read(path: &Path, range: &str) -> Result<Json, String> {
     let range = Range::parse(range)?;
     if size(&range) > MAX_CELLS {
@@ -87,18 +89,23 @@ pub fn read(path: &Path, range: &str) -> Result<Json, String> {
     let height = (range.end.row - range.start.row + 1) as usize;
     let mut rows = vec![vec![Json::Null; width]; height];
     let mut formulas = serde_json::Map::new();
+    let mut computed = true;
     let sheet = match kind_of(&path.to_string_lossy())? {
         SheetKind::Workbook => {
             let pkg = Package::open(path, &Guard::DEFAULT).map_err(|e| e.to_string())?;
-            let (sheet, cells) = xlsx::read_range(&pkg, &range).map_err(|e| e.to_string())?;
-            for cell in cells {
+            let read = calc::read(&pkg, &range).map_err(|e| e.to_string())?;
+            computed = read.computed;
+            for cell in read.cells {
                 let (r, c) = (cell.at.row - range.start.row, cell.at.col - range.start.col);
-                rows[r as usize][c as usize] = json_of(&cell.value);
+                rows[r as usize][c as usize] = match read.unsupported.get(&cell.at) {
+                    Some(name) => json!({ "unsupported": name }),
+                    None => json_of(&cell.value),
+                };
                 if let Some(f) = cell.formula {
                     formulas.insert(cell.at.name(), json!(format!("={f}")));
                 }
             }
-            Some(sheet)
+            Some(read.sheet)
         }
         SheetKind::Delimited(delimiter) => {
             let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
@@ -123,6 +130,7 @@ pub fn read(path: &Path, range: &str) -> Result<Json, String> {
         "range": format!("{}:{}", name(range.start), name(range.end)),
         "rows": rows,
         "formulas": formulas,
+        "computed": computed,
     }))
 }
 
@@ -186,18 +194,20 @@ fn span(edits: &[CellEdit]) -> String {
 
 /// Writes `edits` to the spreadsheet at `path` (already checked), refusing when the file changed
 /// since it was read. `write_text` writes a delimited table's new text (the app's content writer).
-/// Returns `{sheet, range}`: the sheet written (null for a table) and the block the edits span.
+/// Returns `{sheet, range, recomputed}`: the sheet written (null for a table), the block the edits
+/// span, and how many formula cells got a new value (`recomputed: null` for a workbook too large
+/// to compute, whose formulas Excel recomputes on open).
 pub fn write(
     path: &Path,
     sheet: Option<&str>,
     edits: &[CellEdit],
     write_text: impl FnOnce(&str, &str) -> Result<(), String>,
 ) -> Result<Json, String> {
-    let written = match kind_of(&path.to_string_lossy())? {
+    let (written, recomputed) = match kind_of(&path.to_string_lossy())? {
         SheetKind::Workbook => {
             let pkg = Package::open(path, &Guard::DEFAULT).map_err(|e| e.to_string())?;
-            let (name, _sha) = xlsx::write_cells(&pkg, sheet, edits).map_err(|e| e.to_string())?;
-            Some(name)
+            let w = xlsx::write_cells(&pkg, sheet, edits).map_err(|e| e.to_string())?;
+            (Some(w.sheet), w.computed.then_some(w.recomputed))
         }
         SheetKind::Delimited(delimiter) => {
             let before = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
@@ -208,10 +218,11 @@ pub fn write(
             }
             let after = delimited::write(&table, delimiter, delimited::line_ending(&before));
             write_text(&before, &after)?;
-            None
+            // A table holds no formulas to compute.
+            (None, Some(0))
         }
     };
-    Ok(json!({ "sheet": written, "range": span(edits) }))
+    Ok(json!({ "sheet": written, "range": span(edits), "recomputed": recomputed }))
 }
 
 /// The window's `file.changed` request after a write: `path` and the block written, on its sheet
@@ -280,7 +291,10 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        assert_eq!(out, json!({"sheet": null, "range": "B1:C2"}));
+        assert_eq!(
+            out,
+            json!({"sheet": null, "range": "B1:C2", "recomputed": 0})
+        );
         let (before, after) = seen.unwrap();
         assert_eq!(before, "item,cost\r\nrent,1200\r\n");
         assert_eq!(after, "item,cost,\"paid, in full\"\r\nrent,1250\r\n");

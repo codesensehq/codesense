@@ -125,6 +125,9 @@ pub struct Cell {
     pub at: CellRef,
     pub value: Value,
     pub formula: Option<String>,
+    /// A shared formula's group (`si`): its master holds the formula, the rest of the group
+    /// only point at it and take it shifted to their own place.
+    pub shared: Option<u32>,
 }
 
 /// A change to one cell: a value, or a formula (written without a value, so the workbook computes
@@ -257,6 +260,7 @@ pub fn cells_in_xml(sheet: &[u8], shared: &[String], range: &Range) -> XmlResult
     let mut next_col = 1u32;
     let mut cell: Option<(CellRef, String)> = None;
     let (mut v, mut f, mut is) = (None::<String>, None::<String>, None::<String>);
+    let mut group: Option<u32> = None;
     let mut into: Option<&'static str> = None;
     loop {
         match r.read_event_into(&mut buf).map_err(|e| e.to_string())? {
@@ -272,15 +276,22 @@ pub fn cells_in_xml(sheet: &[u8], shared: &[String], range: &Range) -> XmlResult
                     .unwrap_or(CellRef { row, col: next_col });
                 next_col = at.col + 1;
                 cell = Some((at, attr(&e, "t").unwrap_or_default()));
-                (v, f, is) = (None, None, None);
+                (v, f, is, group) = (None, None, None, None);
             }
             Event::Empty(e) if e.local_name().as_ref() == "c" => {
                 let at = attr(&e, "r").and_then(|n| CellRef::parse(&n));
                 next_col = at.map_or(next_col, |a| a.col) + 1;
             }
+            // A shared formula's member with no text of its own: `<f t="shared" si="0"/>`.
+            Event::Empty(e) if cell.is_some() && e.local_name().as_ref() == "f" => {
+                group = shared_group(&e);
+            }
             Event::Start(e) if cell.is_some() => match e.local_name().as_ref() {
                 "v" => into = Some("v"),
-                "f" => into = Some("f"),
+                "f" => {
+                    into = Some("f");
+                    group = shared_group(&e);
+                }
                 "t" if is.is_some() => into = Some("is"),
                 "is" => is = Some(String::new()),
                 _ => {}
@@ -293,11 +304,12 @@ pub fn cells_in_xml(sheet: &[u8], shared: &[String], range: &Range) -> XmlResult
                     if let Some((at, kind)) = cell.take() {
                         if range.contains(at) {
                             let value = value_of(&kind, v.take(), is.take(), shared);
-                            if value != Value::Empty || f.is_some() {
+                            if value != Value::Empty || f.is_some() || group.is_some() {
                                 out.push(Cell {
                                     at,
                                     value,
                                     formula: f.take(),
+                                    shared: group.take(),
                                 });
                             }
                         }
@@ -312,6 +324,13 @@ pub fn cells_in_xml(sheet: &[u8], shared: &[String], range: &Range) -> XmlResult
     }
     out.sort_by_key(|c| c.at);
     Ok(out)
+}
+
+/// A `<f>`'s shared group (`t="shared" si="N"`), if it is one.
+fn shared_group(f: &BytesStart) -> Option<u32> {
+    (attr(f, "t").as_deref() == Some("shared"))
+        .then(|| attr(f, "si").and_then(|n| n.parse().ok()))
+        .flatten()
 }
 
 fn push_into(
@@ -539,6 +558,86 @@ fn write_cell(w: &mut Writer<Vec<u8>>, edit: &CellEdit, s: Option<String>) -> Xm
     }
 }
 
+/// A worksheet part with the cached value of each cell in `values` replaced: its `<v>` and its
+/// type (`t`) change, its formula (`<f>`, shared group and all) and style pass through as they
+/// were. For formula cells whose result changed; cells not named pass through untouched.
+pub fn refresh_cached(sheet: &[u8], values: &BTreeMap<CellRef, Value>) -> XmlResult<Vec<u8>> {
+    if values.is_empty() {
+        return Ok(sheet.to_vec());
+    }
+    let mut r = reader(sheet);
+    let mut w = Writer::new(Vec::with_capacity(sheet.len() + 64));
+    let mut buf = Vec::new();
+    let put = |w: &mut Writer<Vec<u8>>, e: Event| w.write_event(e).map_err(|e| e.to_string());
+    // The value going into the cell being passed through, and whether its old <v> is skipped.
+    let mut pending: Option<&Value> = None;
+    let mut in_v = false;
+    loop {
+        let event = r.read_event_into(&mut buf).map_err(|e| e.to_string())?;
+        match event {
+            Event::Start(ref e) if e.local_name().as_ref() == "c" => {
+                let value = attr(e, "r")
+                    .and_then(|n| CellRef::parse(&n))
+                    .and_then(|at| values.get(&at));
+                match value {
+                    Some(value) => {
+                        let mut c = BytesStart::new("c");
+                        for a in e.attributes().flatten() {
+                            if a.key.as_ref() != "t" {
+                                c.push_attribute(a);
+                            }
+                        }
+                        if let Some(t) = cached_type(value) {
+                            c.push_attribute(("t", t));
+                        }
+                        put(&mut w, Event::Start(c))?;
+                        pending = Some(value);
+                    }
+                    None => put(&mut w, event.borrow())?,
+                }
+            }
+            Event::Start(ref e) if pending.is_some() && e.local_name().as_ref() == "v" => {
+                in_v = true
+            }
+            Event::End(ref e) if in_v && e.local_name().as_ref() == "v" => in_v = false,
+            _ if in_v => {}
+            Event::Empty(ref e) if pending.is_some() && e.local_name().as_ref() == "v" => {}
+            Event::End(ref e) if pending.is_some() && e.local_name().as_ref() == "c" => {
+                if let Some(text) = pending.take().and_then(cached_text) {
+                    put(&mut w, Event::Start(BytesStart::new("v")))?;
+                    put(&mut w, Event::Text(BytesText::new(&text)))?;
+                    put(&mut w, Event::End(BytesEnd::new("v")))?;
+                }
+                put(&mut w, event.borrow())?;
+            }
+            Event::Eof => break,
+            _ => put(&mut w, event.borrow())?,
+        }
+        buf.clear();
+    }
+    Ok(w.into_inner())
+}
+
+/// A formula result's cell type: `str`, `b` or `e`; none for a number.
+fn cached_type(value: &Value) -> Option<&'static str> {
+    match value {
+        Value::Text(_) => Some("str"),
+        Value::Bool(_) => Some("b"),
+        Value::Error(_) => Some("e"),
+        Value::Number(_) | Value::Empty => None,
+    }
+}
+
+/// A formula result as a `<v>`'s text; none for an empty result.
+fn cached_text(value: &Value) -> Option<String> {
+    match value {
+        Value::Empty => None,
+        Value::Number(n) => Some(n.to_string()),
+        Value::Text(t) | Value::Error(t) => Some(t.clone()),
+        Value::Bool(b) => Some(if *b { "1" } else { "0" }.to_string()),
+    }
+}
+
 /// The workbook children the schema (CT_Workbook) puts after `<calcPr>`.
 const AFTER_CALC_PR: &[&str] = &[
     "oleSize",
@@ -615,6 +714,10 @@ pub enum XlsxError {
     NoSheet { name: String, sheets: Vec<String> },
     /// A part is not the XML the format says it is.
     BadXml { part: String, why: String },
+    /// Too many cells to compute (`calc::MAX_CELLS`).
+    TooLarge(String),
+    /// The formula engine refused the workbook.
+    Calc(String),
 }
 
 impl std::fmt::Display for XlsxError {
@@ -629,6 +732,7 @@ impl std::fmt::Display for XlsxError {
                 )
             }
             XlsxError::BadXml { part, why } => write!(f, "{part} is not valid workbook XML: {why}"),
+            XlsxError::TooLarge(why) | XlsxError::Calc(why) => f.write_str(why),
         }
     }
 }
@@ -689,35 +793,103 @@ fn sheet_part(pkg: &Package, name: Option<&str>) -> Result<(String, String), Xls
 /// cells in row then column order.
 pub fn read_range(pkg: &Package, range: &Range) -> Result<(String, Vec<Cell>), XlsxError> {
     let (sheet, part) = sheet_part(pkg, range.sheet.as_deref())?;
-    let shared = match pkg.part(SHARED_STRINGS)? {
-        Some(bytes) => xml(SHARED_STRINGS, shared_strings(&bytes))?,
-        None => Vec::new(),
-    };
+    let shared = shared_strings_of(pkg)?;
     let cells = xml(&part, cells_in_xml(&need(pkg, &part)?, &shared, range))?;
     Ok((sheet, cells))
 }
 
-/// Writes `edits` to the sheet `sheet` names (or the first sheet) and marks the workbook to
-/// recalculate on open. Only that worksheet part and `xl/workbook.xml` change; the package refuses
-/// with `Changed` if the file moved on since `pkg` was read. Returns the sheet's name and the new
-/// file's sha256.
+/// The workbook's shared strings; none when it has no such part.
+pub fn shared_strings_of(pkg: &Package) -> Result<Vec<String>, XlsxError> {
+    match pkg.part(SHARED_STRINGS)? {
+        Some(bytes) => xml(SHARED_STRINGS, shared_strings(&bytes)),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// What a write did.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Written {
+    /// The sheet written.
+    pub sheet: String,
+    /// The file's sha256 after the write.
+    pub sha256: String,
+    /// How many formula cells (on any sheet) got a new value from the edits.
+    pub recomputed: usize,
+    /// False when the workbook was too large to compute: its formulas keep their old values
+    /// until Excel opens it.
+    pub computed: bool,
+}
+
+/// Writes `edits` to the sheet `sheet` names (or the first sheet), and computes the workbook: every
+/// formula whose value the edits changed, on any sheet, gets its new value cached, so a read after
+/// the write is never stale. The workbook is also marked to recalculate on open. Only the
+/// worksheets that changed and `xl/workbook.xml` are rewritten; the package refuses with `Changed`
+/// if the file moved on since `pkg` was read.
 pub fn write_cells(
     pkg: &Package,
     sheet: Option<&str>,
     edits: &[CellEdit],
-) -> Result<(String, String), XlsxError> {
+) -> Result<Written, XlsxError> {
     let (name, part) = sheet_part(pkg, sheet)?;
     let mut changes = BTreeMap::new();
     changes.insert(
         part.clone(),
         xml(&part, edit_sheet_xml(&need(pkg, &part)?, edits))?,
     );
+    let mut recomputed = 0;
+    let computed = match crate::calc::Book::load(pkg) {
+        Ok(mut book) => {
+            let written = book.sheet_index(Some(&name)).unwrap_or(0) as usize;
+            let before = book.formula_values();
+            book.apply(written as u32, edits)?;
+            let after = book.formula_values();
+            let edited: Vec<CellRef> = edits
+                .iter()
+                .filter(|e| e.formula.is_some())
+                .map(|e| e.at)
+                .collect();
+            for (index, (_, sheet_part)) in workbook_sheets(pkg)?.iter().enumerate() {
+                let values: BTreeMap<CellRef, Value> = after[index]
+                    .iter()
+                    .filter(|(at, now)| {
+                        before[index].get(at) != Some(now)
+                            || (index == written && edited.contains(at))
+                    })
+                    .filter_map(|(at, now)| match now {
+                        crate::calc::Computed::Value(v) => Some((*at, v.clone())),
+                        // An unsupported formula keeps the value it had.
+                        crate::calc::Computed::Unsupported(_) => None,
+                    })
+                    .collect();
+                if values.is_empty() {
+                    continue;
+                }
+                recomputed += values.len();
+                let base = match changes.get(sheet_part) {
+                    Some(edited) => edited.clone(),
+                    None => need(pkg, sheet_part)?,
+                };
+                changes.insert(
+                    sheet_part.clone(),
+                    xml(sheet_part, refresh_cached(&base, &values))?,
+                );
+            }
+            true
+        }
+        Err(XlsxError::TooLarge(_)) => false,
+        Err(e) => return Err(e),
+    };
     changes.insert(
         WORKBOOK.to_string(),
         xml(WORKBOOK, recalc_on_load(&need(pkg, WORKBOOK)?))?,
     );
-    let sha = pkg.write(&changes)?;
-    Ok((name, sha))
+    let sha256 = pkg.write(&changes)?;
+    Ok(Written {
+        sheet: name,
+        sha256,
+        recomputed,
+        computed,
+    })
 }
 
 #[cfg(test)]
@@ -786,27 +958,32 @@ mod tests {
                 Cell {
                     at: at("A1"),
                     value: Value::Text("Name".into()),
-                    formula: None
+                    formula: None,
+                    shared: None
                 },
                 Cell {
                     at: at("B1"),
                     value: Value::Number(12.5),
-                    formula: None
+                    formula: None,
+                    shared: None
                 },
                 Cell {
                     at: at("C1"),
                     value: Value::Number(25.0),
-                    formula: Some("B1*2".into())
+                    formula: Some("B1*2".into()),
+                    shared: None
                 },
                 Cell {
                     at: at("A3"),
                     value: Value::Text("Tom & Jerry".into()),
-                    formula: None
+                    formula: None,
+                    shared: None
                 },
                 Cell {
                     at: at("B3"),
                     value: Value::Bool(true),
-                    formula: None
+                    formula: None,
+                    shared: None
                 },
             ]
         );
@@ -923,7 +1100,7 @@ mod tests {
     fn workbook_file() -> (tempfile::TempDir, std::path::PathBuf) {
         let wb = br#"<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sales" sheetId="1" r:id="rId1"/><sheet name="Notes" sheetId="2" r:id="rId2"/></sheets></workbook>"#;
         let rels = br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>"#;
-        let bytes = crate::package::tests::package_bytes(&[
+        let bytes = crate::testutil::package_bytes(&[
             ("xl/workbook.xml", &wb[..]),
             ("xl/_rels/workbook.xml.rels", &rels[..]),
             (
@@ -954,13 +1131,13 @@ mod tests {
         assert_eq!(sheet, "Sales");
         assert_eq!(cells[0].value, Value::Text("Name".into()));
         let styles = pkg.part("xl/styles.xml").unwrap();
-        let (name, _sha) = write_cells(
+        let written = write_cells(
             &pkg,
             Some("notes"),
             &[edit("C2", Value::Text("hello".into()))],
         )
         .unwrap();
-        assert_eq!(name, "Notes");
+        assert_eq!(written.sheet, "Notes");
         let again = Package::open(&path, &crate::Guard::DEFAULT).unwrap();
         let (_, cells) = read_range(&again, &Range::parse("Notes!A1:D9").unwrap()).unwrap();
         assert_eq!(
@@ -968,7 +1145,8 @@ mod tests {
             vec![Cell {
                 at: at("C2"),
                 value: Value::Text("hello".into()),
-                formula: None
+                formula: None,
+                shared: None
             }]
         );
         assert_eq!(again.part("xl/styles.xml").unwrap(), styles);

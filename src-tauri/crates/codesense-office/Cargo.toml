@@ -11,6 +11,8 @@ publish = false
 name = "codesense_office"
 
 [dependencies]
+# The spreadsheet engine: its in-memory model and evaluator only (MIT OR Apache-2.0).
+ironcalc_base = "0.9"
 quick-xml = "0.42"
 sha2 = "0.10"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
