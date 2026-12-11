@@ -318,6 +318,20 @@ describe("tile.close", () => {
     expect(leafWorkspaceIds(tree())).not.toContain(BOARD);
   });
 
+  it("closes a workspace's tile as any group: its workspace stays open in the strip", async () => {
+    // Another workspace is the active one: the active workspace is always drawn.
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [ws("w1"), ws("w2")] },
+      activeWorkspace: { [TEAM]: "w2" },
+    });
+    expect(await call("tile.close", { group: "w1" })).toMatchObject({
+      closed: "group",
+      tileId: "w1",
+    });
+    expect(leafWorkspaceIds(tree())).not.toContain("w1");
+    expect(s().workspaces[TEAM].map((w) => w.id)).toContain("w1");
+  });
+
   it("is declined with the reason a close check gives", async () => {
     const { registerBeforeClose } = await import("@/shared/tiling/tile-before-close");
     const off = registerBeforeClose(() => ({

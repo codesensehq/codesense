@@ -417,7 +417,6 @@ function claimSession(id: string, agent: NamedWorkspaceAgent, sessionId: string)
  * its agents keep running.
  */
 export async function closeNamedWorkspaceTile(teamKey: string, id: string): Promise<void> {
-  if (isForemanWorkspaceId(id)) return;
   if (!(await tilesEnabled())) return;
   if (!namedWorkspaceById(id)) {
     viewer().requestCloseWorkspace(teamKey, id);

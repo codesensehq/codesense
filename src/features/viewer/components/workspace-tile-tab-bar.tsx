@@ -81,7 +81,6 @@ import { TileNewTabMenu } from "./tile-new-tab-menu";
 import { TileTabBar, type TileTab } from "./tile-tab-bar";
 import { TileTabsContext } from "./tile-tab-frame";
 import { RemindPopover } from "./remind-popover";
-import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 import { workspaceTileClosable, closeWorkspaceTile } from "@/features/viewer/lib/tile-key-actions";
 import { startTileDrag } from "@/features/shell/components/tile-drop-handler";
 import { revealWorkspaceInNav } from "@/features/workspaces-nav/lib/workspace-reveal-request";
@@ -178,7 +177,7 @@ function TerminalTabSwitch({ tab }: { tab: TerminalTab }) {
  *  leaves (one undo step, ⇧⌘T reopens it). Not drawn while it is the only tile. */
 function EmptyTileClose({ teamKey, leaf }: { teamKey: string; leaf: string }) {
   const closable = useViewerStore((s) => workspaceTileClosable(s, teamKey, leaf));
-  if (!closable || isForemanWorkspaceId(leaf)) return null;
+  if (!closable) return null;
   return (
     <button
       type="button"

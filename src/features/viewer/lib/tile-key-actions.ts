@@ -1546,7 +1546,7 @@ export function closeFocusedTab(): boolean {
 function closeFocusedEmptyWorkspaceTile(): boolean {
   const scope = scopeOf(focusedScopeId(), { workspacesOnly: true });
   const cell = scope?.focused;
-  if (!scope || !cell || !scope.workspaces.has(cell) || isForemanWorkspaceId(cell)) return false;
+  if (!scope || !cell || !scope.workspaces.has(cell)) return false;
   if (focusedCellInDom(scope.layout.cells) !== cell) return false;
   const s = useViewerStore.getState();
   if (selectWorkspaceTabs(s, scope.teamKey, cell).length > 0) return false;
@@ -1611,15 +1611,20 @@ export function closeFocusedTile(): boolean {
  * Close tile: every tab of `scopeId`'s tile `cell` closes as ⌘W closes one, after one ask for
  * them all (a cancel keeps the whole tile), and the tile beside takes its space and the focus.
  * One undo step, unless a shell ended with it (an ended shell has no terminal to bring back).
- * Resolves false when the tiles don't hold `cell`, it is a workspace, or the close was declined.
+ * A workspace's own tile closes the same way from every place (its ×, Close tile, tile_close):
+ * its tabs fold into the workspace, which stays open in the strip (`closeWorkspaceTile`).
+ * Resolves false when the tiles don't hold `cell`, or the close was declined.
  */
 export async function closeTileIn(
   scopeId: TileScopeId,
   cell: string,
   { asked: alreadyAsked = false, keepFocus = false }: { asked?: boolean } & KeepFocus = {},
 ): Promise<boolean> {
+  if (scopeOf(scopeId, { workspacesOnly: true })?.workspaces.has(cell)) {
+    return closeWorkspaceTile(scopeId, cell, { focus: !keepFocus });
+  }
   const scope = scopeOf(scopeId);
-  if (!scope || scope.workspaces.has(cell)) return false;
+  if (!scope) return false;
   if (!leafWorkspaceIds(scope.layout.tree).includes(cell)) return false;
   // An agent's close moves focus only when the person was in this tile.
   const mayRefocus = !keepFocus || holdsKeyboard(scope, cell);
