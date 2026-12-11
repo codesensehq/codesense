@@ -2316,7 +2316,12 @@ impl CodesenseHandler {
             ));
         }
         let inputs = super::overview::gather(&self.app_handle, self.caller_scope().await).await;
-        ok_json(super::overview::compose(&inputs))
+        let mut overview = super::overview::compose(&inputs);
+        // Exactly which build answers, so a report names it.
+        if let Some(fields) = serde_json::Value::as_object_mut(&mut overview) {
+            serde_json::Map::insert(fields, "build".into(), crate::build_info::json());
+        }
+        ok_json(overview)
     }
 
     #[tool(
@@ -2524,7 +2529,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Get CodeSense viewer state and app status. Returns app_version, repos_registered, localProfile, dependencies, and full viewer state (tabs, terminal, settings, etc.) from live in-memory state. With the tiles flag on, `group` is the focused window's arrangement as group_get returns it (null otherwise). Optional sections: [names] returns only those parts: localProfile, dependencies, group, or viewer fields listed below (e.g. [\"navLens\",\"openTabs\"]); names that match nothing are listed in missingSections."
+        description = "Get CodeSense viewer state and app status. Returns app_version, build (exactly which build runs: {version, sha, branch, builtAt, features, profile}), repos_registered, localProfile, dependencies, and full viewer state (tabs, terminal, settings, etc.) from live in-memory state. With the tiles flag on, `group` is the focused window's arrangement as group_get returns it (null otherwise). Optional sections: [names] returns only those parts: localProfile, dependencies, group, or viewer fields listed below (e.g. [\"navLens\",\"openTabs\"]); names that match nothing are listed in missingSections."
     )]
     async fn get_viewer_state(
         &self,
@@ -2580,6 +2585,7 @@ impl CodesenseHandler {
         };
         let top = serde_json::json!({
             "app_version": env!("CARGO_PKG_VERSION"),
+            "build": crate::build_info::json(),
             "repos_registered": self.repo_count(),
             "localProfile": local_profile,
             "dependencies": deps,
@@ -8473,7 +8479,12 @@ impl CodesenseHandler {
         let me = super::identity_tools::who_am_i(&self.app_handle, &session_id)
             .await
             .map_err(|e| ErrorData::invalid_params(e, None))?;
-        ok_json(serde_json::json!(me))
+        let mut me = serde_json::json!(me);
+        // The build your CodeSense runs, beside your machine.
+        if let Some(fields) = serde_json::Value::as_object_mut(&mut me) {
+            serde_json::Map::insert(fields, "build".into(), crate::build_info::json());
+        }
+        ok_json(me)
     }
 
     #[tool(
@@ -15691,7 +15702,7 @@ fn viewer_state_answer(
     mut response: serde_json::Value,
     sections: Option<&[String]>,
 ) -> serde_json::Value {
-    const ALWAYS: [&str; 2] = ["app_version", "repos_registered"];
+    const ALWAYS: [&str; 3] = ["app_version", "build", "repos_registered"];
     const TOP: [&str; 3] = ["localProfile", "dependencies", "group"];
     let Some(sections) = sections else {
         return response;

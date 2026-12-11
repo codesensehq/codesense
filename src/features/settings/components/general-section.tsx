@@ -18,6 +18,7 @@ import { dashboardSelected, resolveSlot, servesSurface } from "@/features/shell/
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { buildCopy, buildLine } from "@/features/settings/lib/build-line";
 import { getVersion } from "@tauri-apps/api/app";
 import { listenScoped } from "@/shared/windows/listen-scoped";
 
@@ -49,6 +50,8 @@ import {
 } from "@/shared/lib/worktree/background-setup-fanout";
 import { useDetectedEditors } from "@/shared/hooks/use-detected-editors";
 import {
+  getBuildInfo,
+  type BuildInfo,
   checkForUpdate,
   getDependencyStatus,
   recheckDependencies,
@@ -2123,6 +2126,7 @@ function BackgroundAgentLimitRow() {
 function AboutRow() {
   const [appVersion, setAppVersion] = useState<string>("");
   const [versionError, setVersionError] = useState(false);
+  const [build, setBuild] = useState<BuildInfo | null>(null);
   const [updateChecking, setUpdateChecking] = useState(false);
   const manualToastIdRef = useRef<string | number | null>(null);
   // The GitHub update path exists only in the internal channel; beta builds update
@@ -2138,6 +2142,13 @@ function AboutRow() {
       .catch(() => {
         if (!cancelled) setVersionError(true);
       });
+    // A build id that can't be read leaves the line out; About still works.
+    Promise.resolve()
+      .then(() => getBuildInfo())
+      .then((id) => {
+        if (!cancelled) setBuild(id);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
       if (manualToastIdRef.current !== null) {
@@ -2185,9 +2196,26 @@ function AboutRow() {
   return (
     <SettingRow label={GENERAL_ROW_SPECS.about.label}>
       <div className="flex items-center gap-3">
-        <span className="text-xs text-muted-foreground" data-testid="settings-about-version">
-          CodeSense {versionText}
-        </span>
+        <div className="flex flex-col items-start gap-0.5">
+          <span className="text-xs text-muted-foreground" data-testid="settings-about-version">
+            CodeSense {versionText}
+          </span>
+          {build && (
+            <button
+              type="button"
+              data-testid="settings-about-build"
+              title="Copy the build id"
+              onClick={() => {
+                void navigator.clipboard
+                  ?.writeText(buildCopy(build))
+                  .then(() => toast("Build id copied", { duration: 2000 }));
+              }}
+              className="whitespace-nowrap rounded px-1 font-mono text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {buildLine(build)}
+            </button>
+          )}
+        </div>
         {!beta && (
           <button
             type="button"
