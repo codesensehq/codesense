@@ -1727,7 +1727,10 @@
           if (at < 0) return none;
           let last = at;
           while (last + 1 < rows.length && rows[last + 1].kind !== "team") last++;
-          const top = Math.max(boxes[at].start - 8, boxes[at - 1]?.end ?? -Infinity),
+          // The team's range starts at its first card, as the native list draws no team header.
+          const first = at + 1;
+          if (first > last) return none;
+          const top = Math.max(boxes[first].start - 8, boxes[first - 1]?.end ?? -Infinity),
             bottom = Math.min(boxes[last].end + 24, boxes[last + 1]?.start ?? Infinity);
           if (
             y < top ||
@@ -1737,8 +1740,8 @@
             return none;
           const blocks = teamIndexes(rows, team).map((i) => {
             let last = i;
-            while (last + 1 < rows.length && !["workspace", "team"].includes(rows[last + 1].kind))
-              last++;
+            // A card's block runs to the next card, as the native list's does.
+            while (last + 1 < rows.length && rows[last + 1].kind !== "workspace") last++;
             return {
               id: rows[i].workspace,
               start: boxes[i].start,

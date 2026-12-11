@@ -17,11 +17,12 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::ffi::c_void;
 use std::os::raw::c_int;
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 // The handler macros name cef's traits unqualified, so they come in with everything else.
@@ -32,11 +33,12 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObjectProtocol};
 use objc2::{define_class, msg_send, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSApp, NSApplication, NSAutoresizingMaskOptions, NSEvent, NSEventMask, NSEventType, NSView,
-    NSWindowOrderingMode, NSWindowStyleMask,
+    NSApp, NSApplication, NSAutoresizingMaskOptions, NSEvent, NSEventMask, NSEventModifierFlags,
+    NSEventType, NSView, NSWindowOrderingMode, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+use tokio::sync::oneshot;
 
 use super::{cdp_answered, favicon, forget, person_input, set_tab, update_state, EngineStatus, ENGINE_MISSING};
 
@@ -59,10 +61,20 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 /// The app is quitting: the pump stops.
 static STOPPING: AtomicBool = AtomicBool::new(false);
 static APP: OnceLock<AppHandle> = OnceLock::new();
+/// Why the engine can't start, once a start failed: it isn't tried again.
+static FAILED: Mutex<Option<String>> = Mutex::new(None);
+/// A start is asked for and hasn't run yet ([`started`]).
+static START_PENDING: AtomicBool = AtomicBool::new(false);
+/// Who waits for the start, answered when it has run.
+static START_WAITERS: Mutex<Vec<oneshot::Sender<Result<(), String>>>> = Mutex::new(Vec::new());
+/// The subtype of the application-defined event that runs the start (`sendEvent:`).
+const START_EVENT: i16 = 0x5EF;
+/// How often the start event is posted again until the start has run.
+const START_RETRY: Duration = Duration::from_millis(250);
+/// How long a tab waits for the start before saying so (the start itself keeps trying).
+const START_WAIT: Duration = Duration::from_secs(15);
 
 thread_local! {
-    /// Why the engine can't start, once a start failed: it isn't tried again.
-    static FAILED: RefCell<Option<String>> = const { RefCell::new(None) };
     static TABS: RefCell<HashMap<String, Tab>> = RefCell::new(HashMap::new());
 }
 
@@ -98,6 +110,10 @@ define_class!(
     impl BrowserApplication {
         #[unsafe(method(sendEvent:))]
         unsafe fn send_event(&self, event: &NSEvent) {
+            if event.r#type() == NSEventType::ApplicationDefined && event.subtype().0 == START_EVENT {
+                on_start_event();
+                return;
+            }
             let was = self.ivars().handling_send_event.get();
             self.ivars().handling_send_event.set(Bool::YES);
             let _: () = msg_send![super(self), sendEvent: event];
@@ -217,24 +233,109 @@ fn missing() -> Option<String> {
 }
 
 pub fn status() -> EngineStatus {
-    let reason = FAILED.with(|f| f.borrow().clone()).or_else(missing);
+    let reason = failed().or_else(missing);
     EngineStatus { available: reason.is_none(), reason }
 }
 
-/// Starts the engine once. A failure is kept, so every later tab says the same.
-fn ensure_started(app: &AppHandle) -> Result<(), String> {
+fn failed() -> Option<String> {
+    FAILED.lock().unwrap().clone()
+}
+
+// ---- The one start --------------------------------------------------------------------------
+//
+// CEF must not initialize inside a run loop's callout (a timer, a source, a modal loop): its
+// message pump adds run-loop observers as it starts, which then see that loop's exit without its
+// entry, and Chromium's pump CHECKs, crashing the app. A main-thread closure can run inside a
+// callout, so the start is posted as an application-defined event instead, and runs from
+// `sendEvent:` when no run loop is running on the main thread (`[NSApp run]` between events).
+
+/// Waits until the engine has started, asking for the start the first time. A failure is kept, so
+/// every later tab says the same. Gives up waiting after [`START_WAIT`] (a modal dialog holds the
+/// main thread's run loop); the start keeps trying, so the next tab finds it done.
+pub async fn started(app: &AppHandle) -> Result<(), String> {
     if STARTED.load(Ordering::SeqCst) {
         return Ok(());
     }
-    if let Some(why) = FAILED.with(|f| f.borrow().clone()) {
+    if let Some(why) = failed() {
         return Err(why);
     }
-    let result = start(app);
-    if let Err(why) = &result {
-        log::warn!(target: "browser", "the browser engine didn't start: {why}");
-        FAILED.with(|f| *f.borrow_mut() = Some(why.clone()));
+    let (tx, rx) = oneshot::channel();
+    START_WAITERS.lock().unwrap().push(tx);
+    let _ = APP.set(app.clone());
+    if !START_PENDING.swap(true, Ordering::SeqCst) {
+        let _ = std::thread::Builder::new().name("browser-engine-start".into()).spawn(|| {
+            while START_PENDING.load(Ordering::SeqCst) {
+                post_start_event();
+                std::thread::sleep(START_RETRY);
+            }
+        });
     }
-    result
+    match tokio::time::timeout(START_WAIT, rx).await {
+        Ok(Ok(result)) => result,
+        Ok(Err(_)) => Err("The browser engine didn't start.".into()),
+        Err(_) => Err("The browser is still starting. Close any open dialog in CodeSense, then try again.".into()),
+    }
+}
+
+/// Posts the start event to the app (safe from any thread).
+fn post_start_event() {
+    let event = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
+        NSEventType::ApplicationDefined,
+        NSPoint::new(0.0, 0.0),
+        NSEventModifierFlags::empty(),
+        0.0,
+        0,
+        None,
+        START_EVENT,
+        0,
+        0,
+    );
+    if let Some(event) = event {
+        let app: Retained<AnyObject> = unsafe { msg_send![NSApplication::class(), sharedApplication] };
+        let _: () = unsafe { msg_send![&*app, postEvent: &*event, atStart: true] };
+    }
+}
+
+/// Whether a run loop is running on the main thread (this is inside its callout).
+fn in_run_loop() -> bool {
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFRunLoopGetMain() -> *mut c_void;
+        fn CFRunLoopCopyCurrentMode(run_loop: *mut c_void) -> *const c_void;
+        fn CFRelease(object: *const c_void);
+    }
+    unsafe {
+        let mode = CFRunLoopCopyCurrentMode(CFRunLoopGetMain());
+        if mode.is_null() {
+            return false;
+        }
+        CFRelease(mode);
+        true
+    }
+}
+
+/// The start event arrived (main thread): starts the engine unless a run loop is running, in
+/// which case a later event does. Answers everyone waiting.
+fn on_start_event() {
+    if !START_PENDING.load(Ordering::SeqCst) || in_run_loop() {
+        return;
+    }
+    START_PENDING.store(false, Ordering::SeqCst);
+    let result = if STARTED.load(Ordering::SeqCst) {
+        Ok(())
+    } else if let Some(why) = failed() {
+        Err(why)
+    } else {
+        let result = APP.get().ok_or_else(|| "the app isn't ready".to_string()).and_then(start);
+        if let Err(why) = &result {
+            log::warn!(target: "browser", "the browser engine didn't start: {why}");
+            *FAILED.lock().unwrap() = Some(why.clone());
+        }
+        result
+    };
+    for waiter in START_WAITERS.lock().unwrap().drain(..) {
+        let _ = waiter.send(result.clone());
+    }
 }
 
 fn start(app: &AppHandle) -> Result<(), String> {
@@ -253,6 +354,9 @@ fn start(app: &AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .join("browser-engine");
     std::fs::create_dir_all(&logs).map_err(|e| e.to_string())?;
+    // The engine rewrites its log at each start: the last one is kept, so a crash leaves its log.
+    let log = logs.join("engine.log");
+    let _ = std::fs::rename(&log, logs.join("engine.previous.log"));
     let root = super::profile::root_for(app)?;
     let profile = super::profile::prepare(&root)?;
     let settings = Settings {
@@ -263,7 +367,8 @@ fn start(app: &AppHandle) -> Result<(), String> {
         root_cache_path: CefString::from(root.to_string_lossy().as_ref()),
         cache_path: CefString::from(profile.to_string_lossy().as_ref()),
         persist_session_cookies: 1,
-        log_file: CefString::from(logs.join("engine.log").to_string_lossy().as_ref()),
+        log_file: CefString::from(log.to_string_lossy().as_ref()),
+        log_severity: LogSeverity::INFO,
         browser_subprocess_path: CefString::from(helper_exe(&contents).to_string_lossy().as_ref()),
         ..Default::default()
     };
@@ -693,8 +798,10 @@ fn show(key: &str, tab: &mut Tab, on: bool) {
     set_tab(key, |t| t.shown = on);
 }
 
-pub fn open(app: &AppHandle, window: &WebviewWindow, key: &str, url: &str) -> Result<(), String> {
-    ensure_started(app)?;
+pub fn open(window: &WebviewWindow, key: &str, url: &str) -> Result<(), String> {
+    if !STARTED.load(Ordering::SeqCst) {
+        return Err(failed().unwrap_or_else(|| "The browser engine isn't running.".into()));
+    }
     let mtm = MainThreadMarker::new().ok_or("not on the main thread")?;
     let content = content_view(window)?;
     let reopened = TABS.with(|tabs| {

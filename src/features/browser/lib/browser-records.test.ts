@@ -52,7 +52,12 @@ describe("the records-backed bookmark store", () => {
     const first = await store.add({ url: "https://example.com/a#top", title: "A" });
     const again = await store.add({ url: "https://example.com/a", title: "A again" });
     expect(again.id).toBe(first.id);
-    expect(rows.get(first.id)).toEqual({ url: "https://example.com/a", title: "A", folder: null, created: 1000 });
+    expect(rows.get(first.id)).toEqual({
+      url: "https://example.com/a",
+      title: "A",
+      folder: null,
+      created: 1000,
+    });
     expect(await store.byUrl("https://example.com/a#other")).toMatchObject({ id: first.id });
     await store.update(first.id, { title: "Renamed" });
     expect((await store.list())[0]?.title).toBe("Renamed");
@@ -64,7 +69,13 @@ describe("the records-backed bookmark store", () => {
 
 describe("history", () => {
   it("reads entries newest first, skipping rows with no address", async () => {
-    rows.set("h-1", { url: "https://a.example", title: "A", visitCount: 2, lastVisitedAt: 5, by: null });
+    rows.set("h-1", {
+      url: "https://a.example",
+      title: "A",
+      visitCount: 2,
+      lastVisitedAt: 5,
+      by: null,
+    });
     rows.set("h-2", { url: "https://b.example", title: "B", visitedAt: 9, by: "scout" });
     rows.set("h-3", { title: "no url" });
     const history = await listHistory("acme");
