@@ -13,6 +13,12 @@ const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
 export default defineConfig(async () => ({
+  // The pre-bundled deps live in this worktree, not in `node_modules/.vite`. Worktrees share one
+  // symlinked `node_modules`, and Vite keys that cache on its config hash, which includes `root`:
+  // a dev server started from another worktree re-bundles the shared folder, and every page another
+  // server has open then asks for outdated deps and reloads, mid-test. Removing the worktree removes
+  // its cache.
+  cacheDir: path.resolve(__dirname, ".vite"),
   plugins: [
     react(),
     tailwindcss(),
@@ -39,15 +45,10 @@ export default defineConfig(async () => ({
     format: "es",
   },
   optimizeDeps: {
-    // Scan the lazy worker up front so its imports cannot trigger a mid-session reload.
+    // Scan every lazy worker up front: a dependency only a worker imports (the Word viewer's
+    // mammoth) is otherwise found on first use, and Vite reloads every open page to add it.
     // Explicit entries replace HTML inference, including its test/coverage exclusions.
-    entries: [
-      "**/*.html",
-      "src/shared/lib/markdown-worker/parse.worker.ts",
-      "src/features/viewer/lib/sheet.worker.ts",
-      "!**/__tests__/**",
-      "!**/coverage/**",
-    ],
+    entries: ["**/*.html", "src/**/*.worker.ts", "!**/__tests__/**", "!**/coverage/**"],
   },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`

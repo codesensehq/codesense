@@ -10,6 +10,9 @@ target-doc-contract
 src-tauri/gen
 src-tauri/binaries
 
+# Vite's pre-bundled deps, per worktree (`cacheDir` in vite.config.ts)
+.vite/
+
 # Test artifacts
 test-results/
 playwright-report/
