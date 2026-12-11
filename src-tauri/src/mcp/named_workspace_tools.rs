@@ -19,7 +19,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 
 /// The viewer hears one named-workspace request: `{requestId, op, args}`.
@@ -106,9 +106,25 @@ pub(crate) async fn request<R: tauri::Runtime>(
     }
 }
 
-#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct WorkspaceListParams {}
+pub struct WorkspaceListParams {
+    /// Only open (`true`) or only closed (`false`) workspaces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<bool>,
+    /// Only the direct children of this workspace (an id or name); `""` for the top level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// Only workspaces whose name holds this, ignoring case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+    /// The most workspaces one reply holds; the reply's `nextCursor` gets the next page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+    /// A reply's `nextCursor`: the workspaces after it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]

@@ -138,7 +138,10 @@ impl BrowserDrives {
     /// The tab closed: its refs, its yield flag and its person-input wiring go with it, so a tab
     /// opened again under the same key (an Undo) is wired afresh.
     pub(crate) fn forget(&self, tile: &str) {
-        self.tiles.lock().unwrap_or_else(|p| p.into_inner()).remove(tile);
+        self.tiles
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(tile);
     }
 
     /// The agent's cursor reached its target over `tile`.
@@ -462,6 +465,55 @@ pub(crate) struct Key {
     pub(crate) vk: i64,
     pub(crate) modifiers: i64,
     pub(crate) text: Option<String>,
+    /// The editing commands the key runs. On macOS a synthesized key event isn't interpreted by
+    /// the text system, so a key that edits or moves the caret (Backspace, an arrow, select all)
+    /// does nothing in a field unless its command comes with it.
+    pub(crate) commands: Vec<&'static str>,
+}
+
+/// The editing command of a key that edits or moves the caret, with Shift extending the
+/// selection; none for keys that type or act (Enter, Tab, Escape, letters).
+fn commands_of(key: &str, modifiers: i64) -> Vec<&'static str> {
+    let shift = modifiers & 8 != 0;
+    let command = match (key, modifiers & !8) {
+        ("Backspace", 0) => "deleteBackward",
+        ("Delete", 0) => "deleteForward",
+        ("ArrowUp", 0) => {
+            if shift {
+                "moveUpAndModifySelection"
+            } else {
+                "moveUp"
+            }
+        }
+        ("ArrowDown", 0) => {
+            if shift {
+                "moveDownAndModifySelection"
+            } else {
+                "moveDown"
+            }
+        }
+        ("ArrowLeft", 0) => {
+            if shift {
+                "moveLeftAndModifySelection"
+            } else {
+                "moveLeft"
+            }
+        }
+        ("ArrowRight", 0) => {
+            if shift {
+                "moveRightAndModifySelection"
+            } else {
+                "moveRight"
+            }
+        }
+        ("Home", 0) => "scrollToBeginningOfDocument",
+        ("End", 0) => "scrollToEndOfDocument",
+        ("PageUp", 0) => "scrollPageUp",
+        ("PageDown", 0) => "scrollPageDown",
+        ("a", 4) if !shift => "selectAll",
+        _ => return Vec::new(),
+    };
+    vec![command]
 }
 
 /// `press`'s key (like `Enter`, `ArrowDown`, `Shift+Tab`, `a`), or why it isn't one.
@@ -484,6 +536,7 @@ pub(crate) fn key_of(spec: &str) -> Result<Key, String> {
         vk,
         modifiers,
         text: text.map(str::to_string),
+        commands: commands_of(key, modifiers),
     };
     Ok(match *last {
         "Enter" => named("Enter", "Enter", 13, Some("\r")),
@@ -523,6 +576,7 @@ pub(crate) fn key_of(spec: &str) -> Result<Key, String> {
                 vk,
                 modifiers,
                 text,
+                commands: commands_of(one, modifiers),
             }
         }
         other => return Err(format!("press: {other} is not a key this browser takes")),
@@ -657,6 +711,9 @@ async fn key_event(cdp: &dyn Cdp, key: &Key) -> Result<(), String> {
         down["text"] = json!(text);
         down["unmodifiedText"] = json!(text);
     }
+    if !key.commands.is_empty() {
+        down["commands"] = json!(key.commands);
+    }
     cdp.call("Input.dispatchKeyEvent", down).await?;
     cdp.call(
         "Input.dispatchKeyEvent",
@@ -752,13 +809,9 @@ pub(crate) async fn act(
             cdp.call("DOM.focus", json!({"backendNodeId": node}))
                 .await?;
             if op.get("append") != Some(&json!(true)) {
-                // Clear what the field holds, as select-all then delete.
-                cdp.call(
-                    "Input.dispatchKeyEvent",
-                    json!({"type": "rawKeyDown", "key": "a", "code": "KeyA",
-                           "windowsVirtualKeyCode": 65, "modifiers": 4, "commands": ["selectAll"]}),
-                )
-                .await?;
+                // Clear what the field holds, input or contenteditable: select all, then delete,
+                // each with its editing command.
+                key_event(cdp, &key_of("Meta+a")?).await?;
                 key_event(cdp, &key_of("Backspace")?).await?;
             }
             let value = text("text").unwrap_or_default();

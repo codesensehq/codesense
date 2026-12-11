@@ -1,4 +1,11 @@
 // SPDX-License-Identifier: MIT
+import { getActiveTeamKey } from "@/shared/lib/team-key";
+import {
+  filterWorkspaceRows,
+  isFiltered,
+  type WorkspaceListFilter,
+} from "@/shared/lib/workspace-list-filter";
+import { parentMapOf } from "@/features/workspaces-nav/lib/workspace-placement";
 import { handlePaneRequest } from "@/features/shell/slots/pane-workspaces";
 import { useEffect } from "react";
 import { listenScoped } from "@/shared/windows/listen-scoped";
@@ -64,8 +71,20 @@ export async function handleNamedWorkspaceRequest(
   args: Record<string, unknown>,
 ): Promise<unknown> {
   switch (op) {
-    case "list":
-      return namedWorkspaceRows().map(toWire);
+    case "list": {
+      const rows = namedWorkspaceRows().map(toWire);
+      const filter: WorkspaceListFilter = {
+        open: typeof args.open === "boolean" ? args.open : undefined,
+        parent: typeof args.parent === "string" ? args.parent.trim() : undefined,
+        query: text(args.query),
+        limit: typeof args.limit === "number" && args.limit > 0 ? args.limit : undefined,
+        cursor: text(args.cursor),
+      };
+      // No filter: the reply as it always was, every row.
+      if (!isFiltered(filter)) return rows;
+      const parents = parentMapOf(getActiveTeamKey());
+      return filterWorkspaceRows(rows, filter, (id) => parents[id]);
+    }
     case "ensure": {
       const name = text(args.name);
       if (!name) throw new Error("A workspace needs a name");

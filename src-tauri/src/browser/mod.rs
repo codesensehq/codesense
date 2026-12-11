@@ -606,9 +606,8 @@ pub async fn browser_clear_data(
     }
     let root = profile::root_for(&app)?;
     profile::owe(&root, kinds)?;
-    if cache {
-        favicon::clear(&root);
-    }
+    // The kept icons name the sites visited: either choice clears them, in every window too.
+    favicon::clear(&app, &root);
     if !status().available {
         return Ok(());
     }
