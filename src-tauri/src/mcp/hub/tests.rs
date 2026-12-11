@@ -1124,7 +1124,10 @@ async fn a_token_refused_on_a_call_is_refreshed_once_and_the_call_tried_again() 
 /// something plain on stderr, lists three tools (none marked read-only), notes each list in
 /// `argv[1].lists`, says its tools changed when `change` is called and exits with code 3 when
 /// `crash` is called. With `broken-once`, the first child to be called fails every `lookup` as a
-/// Python server whose install vanished under it does; the next child answers.
+/// Python server whose install vanished under it does; the next child answers. With
+/// `needs-sign-in`, `lookup` answers a sign-in error until `fixture_sign_in` is called (an unlisted
+/// tool, as servers that run their own login have), and `lookup` with `fail` answers an error that
+/// is not about signing in.
 #[cfg(unix)]
 const STDIO_FIXTURE: &str = r#"
 import json, os, pathlib, sys
@@ -1161,6 +1164,21 @@ for line in sys.stdin.buffer.raw:
             if broken.read_text() == str(os.getpid()):
                 print(json.dumps({'jsonrpc': '2.0', 'id': message['id'], 'error': {'code': -32603, 'message': "No module named 'rich.traceback'"}}), flush=True)
                 continue
+        if 'needs-sign-in' in sys.argv[2:]:
+            signed = pathlib.Path(sys.argv[1] + '.signed-in')
+            if name == 'fixture_sign_in':
+                signed.write_text('yes')
+                result = {'content': [{'type': 'text', 'text': 'ACTION REQUIRED: finish in the browser'}]}
+                print(json.dumps({'jsonrpc': '2.0', 'id': message['id'], 'result': result}), flush=True)
+                continue
+            if name == 'lookup' and (message['params'].get('arguments') or {}).get('fail'):
+                result = {'content': [{'type': 'text', 'text': 'quota exceeded'}], 'isError': True}
+                print(json.dumps({'jsonrpc': '2.0', 'id': message['id'], 'result': result}), flush=True)
+                continue
+            if name == 'lookup' and not signed.exists():
+                result = {'content': [{'type': 'text', 'text': 'Token expired: run fixture_sign_in'}], 'isError': True}
+                print(json.dumps({'jsonrpc': '2.0', 'id': message['id'], 'result': result}), flush=True)
+                continue
         if name == 'change':
             print(json.dumps({'jsonrpc': '2.0', 'method': 'notifications/tools/list_changed'}), flush=True)
         result = {'content': [{'type': 'text', 'text': 'called ' + name}]}
@@ -1189,6 +1207,18 @@ impl StdioHub {
     }
 
     fn write(&self, extra_args: &[&str]) {
+        self.write_entry(extra_args, None);
+    }
+
+    /// The fixture as a server that runs its own sign-in through `fixture_sign_in`.
+    fn write_sign_in(&self) {
+        self.write_entry(
+            &["needs-sign-in"],
+            Some(serde_json::json!({"tool": "fixture_sign_in", "args": {"service": "fixture"}})),
+        );
+    }
+
+    fn write_entry(&self, extra_args: &[&str], sign_in: Option<serde_json::Value>) {
         let mut args = vec![
             "-u".to_string(),
             "-c".to_string(),
@@ -1196,13 +1226,16 @@ impl StdioHub {
             self.pid_file().display().to_string(),
         ];
         args.extend(extra_args.iter().map(|a| a.to_string()));
-        let list = serde_json::json!({"servers": [{
+        let mut list = serde_json::json!({"servers": [{
             "id": "files",
             "command": "/usr/bin/python3",
             "args": args,
             "env": {"FIXTURE_MODE": "plain", "FIXTURE_TOKEN": "$FIXTURE_TOKEN_FROM_APP"},
             "read_tools": ["lookup"],
         }]});
+        if let Some(sign_in) = sign_in {
+            list["servers"][0]["sign_in"] = sign_in;
+        }
         std::fs::write(self.file(), serde_yaml::to_string(&list).unwrap()).unwrap();
     }
 
@@ -1584,6 +1617,87 @@ async fn an_agent_sees_the_import_error_once_and_the_next_call_reaches_a_new_chi
     let broken = fx.pid().unwrap();
     assert!(fx.call("lookup").await.contains("called lookup"));
     assert_ne!(fx.pid(), Some(broken));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_server_with_its_own_sign_in_asks_for_it_signs_in_through_mcp_login_and_answers() {
+    let fx = StdioHub::new(stdio::IDLE);
+    fx.write_sign_in();
+    fx.pre_approve();
+    let reader = app_caller("files", &["lookup"]);
+    let unknown = tools::status(&fx.hub, "files").await;
+    assert_eq!(unknown["result"]["sign_in"]["state"], "unknown");
+    assert!(unknown["result"]["sign_in"]["checked_at"].is_null());
+    let err = fx
+        .hub
+        .call(&reader, "files", "lookup", serde_json::Map::new())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "needs-login");
+    let asked = tools::status(&fx.hub, "files").await;
+    assert_eq!(asked["result"]["sign_in"]["state"], "needs-sign-in");
+    assert!(asked["result"]["sign_in"]["checked_at"].is_u64());
+    let started = tools::login(&fx.hub, "files").await;
+    assert_eq!(started["status"], "ok", "{started}");
+    assert_eq!(started["sign_in"]["started"], true);
+    // Starting the sign-in is not being signed in: the next answer shows that.
+    let pending = tools::status(&fx.hub, "files").await;
+    assert_eq!(pending["result"]["sign_in"]["state"], "needs-sign-in");
+    let answer = fx
+        .hub
+        .call(&reader, "files", "lookup", serde_json::Map::new())
+        .await
+        .unwrap();
+    assert!(text_of(&answer).contains("called lookup"));
+    let signed = tools::status(&fx.hub, "files").await;
+    assert_eq!(signed["result"]["sign_in"]["state"], "signed-in");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_error_that_is_not_about_signing_in_stays_the_servers_answer() {
+    let fx = StdioHub::new(stdio::IDLE);
+    fx.write_sign_in();
+    fx.pre_approve();
+    let mut args = serde_json::Map::new();
+    args.insert("fail".into(), serde_json::json!(true));
+    let answer = fx
+        .hub
+        .call(&agent(), "files", "lookup", args)
+        .await
+        .unwrap();
+    assert_eq!(answer.is_error, Some(true));
+    assert!(text_of(&answer).contains("quota exceeded"));
+    let row = tools::status(&fx.hub, "files").await;
+    assert_eq!(row["result"]["sign_in"]["state"], "unknown");
+}
+
+#[test]
+fn a_sign_in_entry_reads_its_tool_and_defaults_when_to_the_tool_name() {
+    let entries = list::parse(
+        "servers:\n  - id: g\n    command: /bin/g\n    sign_in: { tool: start_auth, args: { service_name: Mail } }\n",
+    )
+    .unwrap();
+    let sign_in = entries[0].sign_in.clone().unwrap();
+    assert_eq!(sign_in.tool, "start_auth");
+    assert_eq!(sign_in.args["service_name"], "Mail");
+    assert_eq!(sign_in.when, ["start_auth"]);
+    assert!(sign_in.asked_by("please run start_auth again"));
+    assert!(!sign_in.asked_by("quota exceeded"));
+}
+
+#[test]
+fn a_bad_sign_in_entry_says_why() {
+    let oauth = list::parse(
+        "servers:\n  - id: g\n    url: https://mcp.example.com/mcp\n    auth: oauth\n    sign_in: { tool: start_auth }\n",
+    )
+    .unwrap();
+    assert!(reason(&oauth[0].source).contains("not auth: oauth"));
+    let blank =
+        list::parse("servers:\n  - id: g\n    command: /bin/g\n    sign_in: { tool: \" \" }\n")
+            .unwrap();
+    assert!(reason(&blank[0].source).contains("sign_in needs the tool"));
 }
 
 #[cfg(unix)]

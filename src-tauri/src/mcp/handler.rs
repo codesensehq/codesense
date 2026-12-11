@@ -4182,7 +4182,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "List the MCP servers CodeSense holds for this team (`config/mcp-servers.yml`): `{status:\"ok\", result:{servers:[{id, name, url, auth, status, command?, env?, imported_from?}]}}`. `auth` is `none`, `bearer` or `oauth`; `status` is `Needs login`, `Needs approval`, `Starting`, `Connected · N tools` or `Error: <reason>`. A command (stdio) server also has `command` (its command line) and `env` (variable names only) and starts on first use once the person approves it with mcp_approve. `imported_from` names where mcp_import found a server (`claude` or `agents`). Not gated."
+        description = "List the MCP servers CodeSense holds for this team (`config/mcp-servers.yml`): `{status:\"ok\", result:{servers:[{id, name, url, auth, status, sign_in, command?, env?, imported_from?}]}}`. `auth` is `none`, `bearer` or `oauth`; `status` is `Needs login`, `Needs approval`, `Starting`, `Connected · N tools` or `Error: <reason>`. `sign_in` is `{state, checked_at}`: `signed-in`, `needs-sign-in` or `unknown` as the server's last call or login showed, and when (Unix ms, null before any). A command (stdio) server also has `command` (its command line) and `env` (variable names only) and starts on first use once the person approves it with mcp_approve. `imported_from` names where mcp_import found a server (`claude` or `agents`). Not gated."
     )]
     async fn mcp_list(&self) -> Result<CallToolResult, ErrorData> {
         let ctx = derive_active_context(&self.app_handle).await?;
@@ -4193,7 +4193,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "One MCP server's status, by `id` from mcp_list: `{status:\"ok\", result:{id, name, url, auth, status, command?, env?}}`, with `status` one of `Needs login`, `Needs approval`, `Starting`, `Connected · N tools` or `Error: <reason>`. A command (stdio) server also shows `command` (the exact command line it runs) and `env` (variable names only). Not gated."
+        description = "One MCP server's status, by `id` from mcp_list: `{status:\"ok\", result:{id, name, url, auth, status, sign_in, command?, env?}}` (`sign_in` as in mcp_list), with `status` one of `Needs login`, `Needs approval`, `Starting`, `Connected · N tools` or `Error: <reason>`. A command (stdio) server also shows `command` (the exact command line it runs) and `env` (variable names only). Not gated."
     )]
     async fn mcp_status(
         &self,
@@ -4207,7 +4207,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Log in to an OAuth MCP server from `mcp_list` (its `auth` is `oauth`), by `id`: opens the person's browser to the server's sign-in page and waits up to five minutes for them to finish, then stores the login in the Keychain. Returns `{status:\"ok\", result:{id, name, url, auth, status}}` with the server's status after the login, or `{status:\"error\", message}`. Never returns a token. Gated by the Interactive tier."
+        description = "Log in to an OAuth MCP server from `mcp_list` (its `auth` is `oauth`), by `id`: opens the person's browser to the server's sign-in page and waits up to five minutes for them to finish, then stores the login in the Keychain. Returns `{status:\"ok\", result:{id, name, url, auth, status}}` with the server's status after the login, or `{status:\"error\", message}`. Never returns a token. A server that runs its own login (its entry declares `sign_in`, e.g. workspace-mcp's start_google_auth) is signed in by calling that tool, which opens the browser itself: the answer adds `sign_in:{started, next, server_said}`, and the person finishes in the browser before the next call. Gated by the Interactive tier."
     )]
     async fn mcp_login(
         &self,

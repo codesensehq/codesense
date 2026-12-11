@@ -58,6 +58,11 @@
   - id: google-workspace
     command: /absolute/path/to/your/launcher-script
     read_tools: [search_gmail_messages, get_gmail_messages_content_batch]
+    # How to sign in again when its Google login expires (see step 2).
+    sign_in:
+      tool: start_google_auth
+      args: { service_name: Gmail }
+      when: [start_google_auth, "ACTION REQUIRED: Google Authentication"]
 
   # A remote server that you log in to with OAuth.
   - id: linear
@@ -85,11 +90,20 @@
             starts only after you approve it. A changed command needs approval again. The server
             handles its own login.
           </li>
+          <li>
+            <strong>A server that handles its own login</strong>: give it a
+            <code>sign_in</code> entry naming the tool that starts its sign-in, its
+            <code>args</code>, and the texts of its sign-in errors in <code>when</code> (by default
+            the tool's name). When the server answers with one, a call says
+            <code>needs-login</code>, and <code>mcp_login &lt;id&gt;</code> calls that tool. The
+            server opens your browser; finish there, then retry.
+          </li>
         </ul>
         <p>
           <code>mcp_list</code> shows where each server stands: <code>Needs login</code>,
           <code>Needs approval</code>, <code>Connected · N tools</code> or
-          <code>Error: &lt;reason&gt;</code>.
+          <code>Error: &lt;reason&gt;</code>. Its <code>sign_in</code> says whether the last call
+          or login found you signed in, signed out or not yet known, and when.
         </p>
       </section>
 

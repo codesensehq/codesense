@@ -15,7 +15,17 @@
 //!     args: [--root, /srv/data]
 //!     env: { GITHUB_TOKEN: "$GITHUB_TOKEN", LOG_LEVEL: info }
 //!     cwd: /srv/data
+//!   - id: google-workspace
+//!     command: /usr/local/bin/workspace-mcp
+//!     sign_in:
+//!       tool: start_google_auth
+//!       args: { service_name: Gmail }
+//!       when: [start_google_auth, "ACTION REQUIRED: Google Authentication"]
 //! ```
+//!
+//! `sign_in` is for a server that runs its own login (OAuth the hub never sees): `tool` starts
+//! it, with `args`, and an error from the server whose text holds any of `when` (by default the
+//! tool's name) means the person must sign in again. `mcp_login` then calls that tool.
 //!
 //! `env` values are `"$NAME"`, a variable of the app's own environment, or a plain value that is
 //! not a secret. A secret belongs in the person's environment or launcher script, never in this
@@ -157,6 +167,29 @@ pub(crate) struct Entry {
     pub(crate) read_tools: Vec<String>,
     /// Where `mcp_import` found the server (`claude`, `agents`); `None` for one added by hand.
     pub(crate) imported_from: Option<String>,
+    /// How a server that runs its own login is signed in to again.
+    pub(crate) sign_in: Option<SignIn>,
+}
+
+/// A server's own sign-in: the tool that starts it, its arguments, and the texts of the
+/// server's errors that mean the person must sign in again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SignIn {
+    pub(crate) tool: String,
+    pub(crate) args: serde_json::Map<String, serde_json::Value>,
+    pub(crate) when: Vec<String>,
+}
+
+impl SignIn {
+    /// Whether a server's error text asks the person to sign in again.
+    pub(crate) fn asked_by(&self, said: &str) -> bool {
+        for want in &self.when {
+            if str::contains(said, &want[..]) {
+                return true;
+            }
+        }
+        false
+    }
 }
 
 impl Entry {
@@ -194,6 +227,37 @@ struct Raw {
     client_id: Option<String>,
     read_tools: Option<Vec<String>>,
     imported_from: Option<String>,
+    sign_in: Option<RawSignIn>,
+}
+
+#[derive(Deserialize)]
+struct RawSignIn {
+    tool: String,
+    args: Option<serde_json::Map<String, serde_json::Value>>,
+    when: Option<Vec<String>>,
+}
+
+fn sign_in_of(raw: RawSignIn) -> Result<SignIn, String> {
+    let tool: String = str::to_string(str::trim(&raw.tool));
+    if str::is_empty(&tool) {
+        return Err(String::from(
+            "sign_in needs the tool that starts the server's sign-in",
+        ));
+    }
+    let when: Vec<String> = Option::unwrap_or_else(raw.when, || vec![tool.clone()]);
+    let blank = Iterator::any(&mut <[String]>::iter(&when), |w| {
+        str::is_empty(str::trim(w))
+    });
+    if Vec::is_empty(&when) || blank {
+        return Err(String::from(
+            "sign_in.when lists the texts of the server's sign-in errors",
+        ));
+    }
+    Ok(SignIn {
+        tool,
+        args: Option::unwrap_or_default(raw.args),
+        when,
+    })
 }
 
 fn valid_env_name(name: &str) -> bool {
@@ -262,6 +326,7 @@ fn entry(index: usize, value: serde_yaml::Value, seen: &mut Vec<String>) -> Entr
         client_id: None,
         read_tools: Vec::new(),
         imported_from: None,
+        sign_in: None,
     };
     let raw: Raw = match serde_yaml::from_value(value) {
         Ok(raw) => raw,
@@ -307,6 +372,16 @@ fn entry(index: usize, value: serde_yaml::Value, seen: &mut Vec<String>) -> Entr
         },
         (None, None) => Source::Invalid("entry has no url or command".into()),
     };
+    let sign_in = match Option::transpose(Option::map(raw.sign_in, sign_in_of)) {
+        Ok(Some(_)) if auth == AuthKind::Oauth => {
+            return bad(
+                id,
+                "sign_in is for a server that runs its own login, not auth: oauth",
+            )
+        }
+        Ok(sign_in) => sign_in,
+        Err(reason) => return bad(id, &reason),
+    };
     Entry {
         id,
         name,
@@ -315,6 +390,7 @@ fn entry(index: usize, value: serde_yaml::Value, seen: &mut Vec<String>) -> Entr
         client_id: raw.client_id.filter(|id| !id.trim().is_empty()),
         read_tools: raw.read_tools.unwrap_or_default(),
         imported_from: raw.imported_from,
+        sign_in,
     }
 }
 

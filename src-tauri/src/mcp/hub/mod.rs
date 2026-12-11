@@ -94,6 +94,22 @@ impl std::fmt::Display for Status {
     }
 }
 
+/// Whether the person is signed in to a server, as its last call or login showed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SignInState {
+    SignedIn,
+    NeedsSignIn,
+}
+
+impl SignInState {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::SignedIn => "signed-in",
+            Self::NeedsSignIn => "needs-sign-in",
+        }
+    }
+}
+
 /// One server as `mcp_list` shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ServerInfo {
@@ -114,6 +130,9 @@ pub(crate) struct ServerInfo {
     /// Where `mcp_import` found it; `None` for an entry added by hand.
     pub(crate) imported_from: Option<String>,
     pub(crate) status: Status,
+    /// The sign-in state the last call or login showed, and when (Unix ms); `None` before
+    /// any.
+    pub(crate) sign_in: Option<(SignInState, u64)>,
 }
 
 struct Loaded {
@@ -145,6 +164,8 @@ pub(crate) struct Hub {
     /// Per command server: its crashes, backoff and last use, across restarts.
     health: Mutex<HashMap<String, stdio::SharedHealth>>,
     idle: Duration,
+    /// Per server: its sign-in state as the last call or login showed it, and when.
+    sign_ins: Mutex<HashMap<String, (SignInState, u64)>>,
 }
 
 /// Kills every command server's child: the app is quitting.
@@ -164,6 +185,7 @@ impl Hub {
             approvals: Approvals::memory(),
             health: Mutex::new(HashMap::new()),
             idle: stdio::IDLE,
+            sign_ins: Mutex::new(HashMap::new()),
         }
     }
 
@@ -269,7 +291,27 @@ impl Hub {
             cwd: command.and_then(|c| c.cwd.clone()),
             imported_from: entry.imported_from.clone(),
             status,
+            sign_in: self.sign_in_state(&entry.id),
         }
+    }
+
+    /// Records what a call or a login showed about server `id`'s sign-in.
+    pub(crate) fn note_sign_in(&self, id: &str, state: SignInState) {
+        let now = crate::records::notes::now_millis();
+        HashMap::insert(&mut self.sign_ins(), str::to_string(id), (state, now));
+    }
+
+    fn sign_in_state(&self, id: &str) -> Option<(SignInState, u64)> {
+        let held = self.sign_ins();
+        let seen: Option<&(SignInState, u64)> = HashMap::get(&held, id);
+        seen.copied()
+    }
+
+    fn sign_ins(&self) -> std::sync::MutexGuard<'_, HashMap<String, (SignInState, u64)>> {
+        Result::unwrap_or_else(
+            Mutex::lock(&self.sign_ins),
+            std::sync::PoisonError::into_inner,
+        )
     }
 
     /// A command server's status, told without starting it or keeping it awake: not approved,
@@ -581,7 +623,30 @@ impl Hub {
             .write(id, &credential)
             .await
             .map_err(|_| LoginError("the secret store is unavailable"))?;
+        self.note_sign_in(id, SignInState::SignedIn);
         Ok(self.info(&entry).await)
+    }
+
+    /// Starts the own sign-in of server `id` (its entry's `sign_in`): calls the tool it names,
+    /// which opens the person's browser itself. The person finishes there; the server's next
+    /// answer shows whether they did. `None` when the entry declares no `sign_in`; otherwise
+    /// the server's status and the tool's text.
+    pub(crate) async fn own_sign_in(
+        &self,
+        id: &str,
+    ) -> Option<Result<(ServerInfo, String), LoginError>> {
+        let entry: Entry = Option::flatten(Result::ok(self.entry(id)))?;
+        let sign_in: list::SignIn = Option::clone(&entry.sign_in)?;
+        let caller = Caller::Agent {
+            session: String::from("mcp_login"),
+        };
+        let answer = self.call(&caller, id, &sign_in.tool, sign_in.args).await;
+        Some(match answer {
+            Ok(result) if result.is_error != Some(true) => {
+                Ok((self.info(&entry).await, call::text_of(&result)))
+            }
+            _ => Err(LoginError("the server's sign-in tool failed")),
+        })
     }
 }
 
