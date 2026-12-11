@@ -5270,7 +5270,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Join or start a work group for the work you are on, so the person's roster groups you with the agents doing the same work. The agents you launch are in your group unless they set their own. Call it when you start a piece of work, and again when you move to another; an empty `name` leaves your group. The group is your role's (the role you claimed, else your tab), so a later session in the same role keeps it. Inputs: `sessionId` ($CODESENSE_TAB_SESSION_ID), `name` (at most 60 characters). Returns `{workGroup}`, null when you left it."
+        description = "Join or start a work group for the work you are on, so the person's roster groups you with the agents doing the same work. The agents you launch are in your group unless they set their own. Without one, an agent launched for a story is grouped under the story's title. Call it when you start a piece of work, and again when you move to another; an empty `name` leaves your group. When the work is done, call it with `closed: true` (and no `name`, to keep the group's name): the person's list drops the group, and its agents' tabs and chats stay as they are. Naming a group again opens it. The group is your role's (the role you claimed, else your tab), so a later session in the same role keeps it. Inputs: `sessionId` ($CODESENSE_TAB_SESSION_ID), `name` (at most 60 characters), optional `closed`. Returns `{workGroup, closed}`; `workGroup` is null when you left it."
     )]
     async fn work_group_set(
         &self,
@@ -5285,20 +5285,28 @@ impl CodesenseHandler {
         let row = super::identity_tools::running_in(&rows, &params.session_id)
             .map_err(|e| ErrorData::invalid_params(e, None))?;
         let role = super::session_list::role_key_of(row);
+        let closed = params.closed == Some(true);
+        let mut kept = group.clone();
         if let Some(hub) = self
             .app_handle
             .try_state::<crate::dashboard_stream::DashboardStreamHub>()
         {
-            hub.set_work_group(&role, group.clone());
+            // Closing with no name keeps the group's name; anything else sets it.
+            if closed && Option::is_none(&group) {
+                kept = HashMap::remove(&mut hub.work_groups(), &role);
+            } else {
+                hub.set_work_group(&role, group.clone());
+            }
+            hub.set_work_group_closed(&role, closed);
         }
         // The sessions topic rebuilds on this event, so the roster sees the group.
         self.app_handle
             .emit(
                 "mcp:agent-work-group",
-                serde_json::json!({ "sessionId": params.session_id, "role": role, "workGroup": group }),
+                serde_json::json!({ "sessionId": params.session_id, "role": role, "workGroup": kept, "closed": closed }),
             )
             .map_err(|e| ErrorData::internal_error(format!("emit failed: {e}"), None))?;
-        ok_json(serde_json::json!({ "workGroup": group }))
+        ok_json(serde_json::json!({ "workGroup": kept, "closed": closed }))
     }
 
     #[tool(
@@ -17783,8 +17791,14 @@ pub struct WvWatchListParams {
 pub struct WorkGroupSetParams {
     /// The calling session's tab id — pass your `$CODESENSE_TAB_SESSION_ID`.
     pub session_id: String,
-    /// The group's name, at most 60 characters; an empty name leaves your group.
+    /// The group's name, at most 60 characters; an empty name leaves your group. With `closed`,
+    /// leave it empty to keep your group's name.
+    #[serde(default)]
     pub name: String,
+    /// True closes your group: its work is done, and the person's roster drops it. Naming a
+    /// group again opens it.
+    #[serde(default)]
+    pub closed: Option<bool>,
 }
 
 /// The work group `name` names: trimmed, at most [`WORK_GROUP_MAX_CHARS`] characters and no

@@ -1689,6 +1689,11 @@ async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<(), String> {
         .try_state::<crate::dashboard_stream::DashboardStreamHub>()
         .map(|stream| stream.work_groups())
         .unwrap_or_default();
+    // The roles whose lead closed its work group: the roster drops their group.
+    let closed_groups = app
+        .try_state::<crate::dashboard_stream::DashboardStreamHub>()
+        .map(|stream| stream.closed_work_groups())
+        .unwrap_or_default();
     let runtime: Vec<_> = {
         let model = hub.model.lock().unwrap();
         rows.iter()
@@ -1699,8 +1704,12 @@ async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<(), String> {
                 value["failed"] = row.failed.into();
                 value["model"] =
                     viewer["agentSessionModels"][row.session.as_deref().unwrap_or(&row.id)].clone();
-                if let Some(group) = work_groups.get(&session_list::role_key_of(row)) {
+                let role = session_list::role_key_of(row);
+                if let Some(group) = work_groups.get(&role) {
                     value["workGroup"] = group.as_str().into();
+                }
+                if closed_groups.contains(&role) {
+                    value["workGroupClosed"] = true.into();
                 }
                 if let Some(session) = row.session.as_deref() {
                     let observation = launch.turns().observation(session);

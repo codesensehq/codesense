@@ -37,6 +37,7 @@ import {
   type PaneRowPlace,
   type PaneRowSemantics,
 } from "@/features/viewer/lib/agents-pane-rows";
+import { closedWorkKey, useClosedWorkGroups } from "@/features/viewer/lib/closed-work-groups";
 import { useAgentChatEligible } from "@/features/viewer/lib/agent-inbox-actions";
 import {
   stepSlot,
@@ -653,9 +654,11 @@ export function AgentsTreeView({
     setRevealUnfolded((keys) => keys.filter((entry) => entry !== key));
     onToggleChildren(key, fold);
   };
+  const closedWork = useClosedWorkGroups((s) => s.closed);
   const paneRows = useMemo(
     () =>
       buildPaneRows({
+        closedWork,
         pinned: shownPinned,
         pinnedExpanded,
         pinnedVisibleMax: PINNED_VISIBLE_MAX,
@@ -691,6 +694,7 @@ export function AgentsTreeView({
       trayModes,
       draggingTeam,
       draggingId,
+      closedWork,
     ],
   );
   // What each row says to a screen reader (its place in the list, its heading level, an agent's
@@ -1832,6 +1836,9 @@ function PaneRowView({
           )}
           managerFolded={row.managerFolded}
           work={row.work}
+          closeGroupKey={
+            row.work === undefined ? undefined : closedWorkKey(row.teamKey, row.node.row, row.work)
+          }
           foldedNeeds={
             flattenRows(row.node.children).filter((child) =>
               needs.has(agentRowKey(row.teamKey, child.handle)),
@@ -3155,6 +3162,8 @@ type AgentListRowProps = {
   managerFolded?: boolean;
   /** By work: a lead's work, shown muted after its name. */
   work?: string | null;
+  /** By work: a lead's group key, for its menu's "Close group". */
+  closeGroupKey?: string;
   foldedNeeds?: number;
   managerFoldsFrozen?: boolean;
   onFoldManager?: () => void;
@@ -3199,6 +3208,7 @@ const AgentListRow = memo(function AgentListRow({
   freshContext = false,
   managerFolded,
   work,
+  closeGroupKey,
   foldedNeeds = 0,
   managerFoldsFrozen,
   onFoldManager,
@@ -3863,6 +3873,18 @@ const AgentListRow = memo(function AgentListRow({
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent>
+        {closeGroupKey !== undefined && (
+          <>
+            {/* The work is done: the group leaves the list; its agents' tabs and chats stay. */}
+            <ContextMenuItem
+              data-testid="agent-close-group"
+              onSelect={() => useClosedWorkGroups.getState().close(closeGroupKey)}
+            >
+              Close group
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+          </>
+        )}
         {/* The face menu's actions, for keys: the same as clicking the face. */}
         {presenceMenuActions(presenceItem, presenceControl).map((action) => [
           action.separated && <ContextMenuSeparator key={`${action.label}-sep`} />,
