@@ -25,6 +25,7 @@ const TAB: SessionPlace = {
   area: null,
   sessionId: "s-1",
   inBottom: false,
+  showArea: false,
   minimized: false,
 };
 const homes = (tile: string) => (tile === "frame-7" ? HOME : null);
