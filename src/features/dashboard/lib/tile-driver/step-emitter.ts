@@ -3,6 +3,8 @@
  * The host's side of the driver's steps (`step-events.ts`): each becomes an `app:action-event`
  * with `phase: "step"` over the op's own event from the engine. Steps are position, not a log:
  * one per animation frame per op, the newest winning, while `yielded` and `done` go out at once.
+ * A follow (the same target measured again as the page scrolls or reflows) goes out at most every
+ * `FOLLOW_EVERY_MS`, the newest winning: a smooth scroll is not 60 presence updates a second.
  */
 import { emit } from "@tauri-apps/api/event";
 
@@ -25,6 +27,9 @@ function relativeTo(
   };
 }
 
+/** The least time between two follows of one op. */
+export const FOLLOW_EVERY_MS = 100;
+
 const sendActionEvent = (event: Record<string, unknown>) =>
   void emit("app:action-event", event).catch(() => {});
 
@@ -36,13 +41,17 @@ export function stepEmitter(
   base: unknown,
   send: (event: Record<string, unknown>) => void = sendActionEvent,
   schedule: (flush: () => void) => void = (flush) => requestAnimationFrame(flush),
+  later: (flush: () => void, ms: number) => void = (flush, ms) => void setTimeout(flush, ms),
+  now: () => number = () => performance.now(),
 ): ((step: DriveStep) => void) | null {
   if (!base || typeof base !== "object") return null;
   const op = base as Record<string, unknown>;
   let pending: DriveStep | null = null;
-  let queued = false;
+  /** A flush is asked for: on the next frame, or later for a follow. */
+  let nextFrame = false;
+  let delayed = false;
+  let lastFollowAt = Number.NEGATIVE_INFINITY;
   const flush = () => {
-    queued = false;
     if (!pending) return;
     const step = pending;
     pending = null;
@@ -61,6 +70,15 @@ export function stepEmitter(
       ...(step.follow ? { follow: true } : {}),
       at: Date.now(),
     });
+    if (step.follow) lastFollowAt = now();
+  };
+  const onNextFrame = () => {
+    if (nextFrame) return;
+    nextFrame = true;
+    schedule(() => {
+      nextFrame = false;
+      flush();
+    });
   };
   return (step) => {
     pending = step;
@@ -68,10 +86,16 @@ export function stepEmitter(
       flush();
       return;
     }
-    if (!queued) {
-      queued = true;
-      schedule(flush);
-    }
+    // A new target goes on the next frame, even with a follow waiting.
+    if (!step.follow) return onNextFrame();
+    if (nextFrame || delayed) return;
+    const wait = lastFollowAt + FOLLOW_EVERY_MS - now();
+    if (wait <= 0) return onNextFrame();
+    delayed = true;
+    later(() => {
+      delayed = false;
+      flush();
+    }, wait);
   };
 }
 

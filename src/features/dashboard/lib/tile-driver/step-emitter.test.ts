@@ -22,13 +22,28 @@ const BASE = {
 function emitter() {
   const sent: Record<string, unknown>[] = [];
   const frames: (() => void)[] = [];
+  const timers: { at: number; f: () => void }[] = [];
+  let clock = 0;
   const emit = stepEmitter(
     BASE,
     (e) => sent.push(e),
     (f) => frames.push(f),
+    (f, ms) => timers.push({ at: clock + ms, f }),
+    () => clock,
   )!;
   const tick = () => frames.splice(0).forEach((f) => f());
-  return { emit, sent, tick };
+  /** Moves the clock on by `ms`, one 16 ms frame at a time, running frames and due timers. */
+  const pass = (ms: number) => {
+    for (let t = 0; t < ms; t += 16) {
+      clock += 16;
+      tick();
+      for (const due of timers.filter((d) => d.at <= clock)) {
+        timers.splice(timers.indexOf(due), 1);
+        due.f();
+      }
+    }
+  };
+  return { emit, sent, tick, pass };
 }
 
 describe("stepEmitter", () => {
@@ -70,6 +85,35 @@ describe("stepEmitter", () => {
     emit({ step: "done", progress: { typed: 12, total: 12 } });
     expect(sent.map((e) => e.step)).toEqual(["acting", "done"]);
     tick();
+    expect(sent).toHaveLength(2);
+  });
+
+  it("sends a follow at most every 100 ms during a smooth scroll, the newest, and never ends short", () => {
+    const { emit, sent, pass } = emitter();
+    const follow = (y: number) =>
+      emit({ step: "acting", follow: true, rect: { x: 0, y, w: 10, h: 10 } } as never);
+    // One frame of a 60 Hz scroll for a second: 60 follows measured.
+    for (let y = 0; y < 60; y++) {
+      follow(y);
+      pass(16);
+    }
+    pass(200);
+    const follows = sent.filter((e) => e.follow);
+    expect(follows.length).toBeLessThanOrEqual(11);
+    expect(follows.length).toBeGreaterThanOrEqual(8);
+    // The last place the element was measured is the last one sent.
+    expect((follows.at(-1)!.rect as { y: number }).y).toBe(59);
+  });
+
+  it("a new target goes on the next frame, even while a follow waits", () => {
+    const { emit, sent, pass, tick } = emitter();
+    emit({ step: "acting", follow: true, rect: { x: 0, y: 1, w: 10, h: 10 } } as never);
+    tick();
+    emit({ step: "acting", follow: true, rect: { x: 0, y: 2, w: 10, h: 10 } } as never);
+    emit({ step: "moving", rect: { x: 50, y: 50, w: 10, h: 10 } } as never);
+    tick();
+    expect(sent.map((e) => e.step)).toEqual(["acting", "moving"]);
+    pass(200);
     expect(sent).toHaveLength(2);
   });
 
