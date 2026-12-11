@@ -403,9 +403,17 @@ async fn a_closed_tab_forgets_its_refs_and_its_yield() {
     drives.take_over(TILE);
     drives.forget(TILE);
     // Opened again under the same key: the old refs are stale, nothing is yielded.
-    let out = act(&fake, &drives, TILE, &op("click", json!({"ref": "e4"})), Duration::ZERO, Duration::ZERO, &|_| {})
-        .await
-        .unwrap();
+    let out = act(
+        &fake,
+        &drives,
+        TILE,
+        &op("click", json!({"ref": "e4"})),
+        Duration::ZERO,
+        Duration::ZERO,
+        &|_| {},
+    )
+    .await
+    .unwrap();
     assert_eq!(out["status"], "stale");
 }
 
@@ -578,4 +586,57 @@ async fn a_target_with_no_box_on_the_page_asks_for_a_new_read() {
             .contains(&"Input.dispatchMouseEvent".to_string()),
         "nothing was clicked"
     );
+}
+
+#[test]
+fn keys_that_edit_carry_their_editing_command() {
+    assert_eq!(key_of("Backspace").unwrap().commands, ["deleteBackward"]);
+    assert_eq!(key_of("Delete").unwrap().commands, ["deleteForward"]);
+    assert_eq!(key_of("ArrowDown").unwrap().commands, ["moveDown"]);
+    assert_eq!(
+        key_of("Shift+ArrowLeft").unwrap().commands,
+        ["moveLeftAndModifySelection"]
+    );
+    assert_eq!(key_of("Meta+a").unwrap().commands, ["selectAll"]);
+    for typed in ["Enter", "Tab", "a", "Meta+c", "Ctrl+ArrowDown"] {
+        assert!(key_of(typed).unwrap().commands.is_empty(), "{typed}");
+    }
+}
+
+#[tokio::test]
+async fn type_clears_a_field_with_select_all_and_delete_commands() {
+    let fake = FakeBrowser::default();
+    let drives = BrowserDrives::default();
+    read(&fake, &drives, TILE).await.unwrap();
+    act(
+        &fake,
+        &drives,
+        TILE,
+        &op("type", json!({"ref": "e2", "text": "x", "pace": "instant"})),
+        Duration::ZERO,
+        Duration::ZERO,
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    let calls = fake.calls.lock().unwrap();
+    let commands: Vec<&Value> = calls
+        .iter()
+        .filter(|(m, p)| m == "Input.dispatchKeyEvent" && p.get("commands").is_some())
+        .map(|(_, p)| &p["commands"])
+        .collect();
+    assert_eq!(
+        commands,
+        [&json!(["selectAll"]), &json!(["deleteBackward"])]
+    );
+    // Each key that goes down comes up.
+    let downs = calls
+        .iter()
+        .filter(|(m, p)| m == "Input.dispatchKeyEvent" && p["type"] != "keyUp")
+        .count();
+    let ups = calls
+        .iter()
+        .filter(|(m, p)| m == "Input.dispatchKeyEvent" && p["type"] == "keyUp")
+        .count();
+    assert_eq!(downs, ups);
 }
