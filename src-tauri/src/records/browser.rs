@@ -96,6 +96,33 @@ pub(crate) fn record_visit(
     Ok(true)
 }
 
+/// The browser engine's call on each committed top-level navigation: records the visit in the
+/// active org's `history`, as the host, at the current time. Answers whether anything was
+/// recorded: nothing is with no active org, or for an address [`is_recordable`] refuses.
+pub(crate) async fn record_visit_now(
+    app: &tauri::AppHandle,
+    url: &str,
+    title: &str,
+    by: Option<&str>,
+) -> Result<bool, String> {
+    if !is_recordable(url) {
+        return Ok(false);
+    }
+    let Some(org) = crate::commands::move_between_contexts::active_org_slug(app).await else {
+        return Ok(false);
+    };
+    let (home, principal) = crate::commands::route_to_context::resolve_ambient(app).await?;
+    let (url, title) = (str::to_owned(url), str::to_owned(title));
+    let by = Option::map(by, str::to_owned);
+    let at = super::notes::now_millis();
+    crate::commands::await_blocking("browser.history", move || {
+        let binding = super::binding::Binding::from_context(&home, &principal.into(), &org, None)?;
+        let store = binding.resolve(super::schema::HISTORY)?;
+        record_visit(&store, &url, &title, Option::as_deref(&by), at)
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use tempfile::tempdir;
