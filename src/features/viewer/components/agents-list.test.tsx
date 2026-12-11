@@ -1561,6 +1561,19 @@ describe("AgentsList", () => {
       expect(screen.getByRole("menuitem", { name: "Face" })).toBeInTheDocument();
     });
 
+    it("says the agents are loading, with no count, until the roster's first full read", async () => {
+      listResult = [];
+      renderCards();
+      act(() => publishProjectionOwners({ sessions: [], partial: true }));
+      expect(await screen.findByTestId("agents-loading")).toHaveTextContent("Loading agents…");
+      expect(screen.queryByText("No agents running")).toBeNull();
+      expect(screen.getByTestId("agents-count").textContent).toBe("");
+      act(() => publishProjectionOwners({ sessions: [], partial: false }));
+      expect(await screen.findByText("No agents running")).toBeInTheDocument();
+      expect(screen.queryByTestId("agents-loading")).toBeNull();
+      expect(screen.getByTestId("agents-count")).toHaveTextContent(/^0$/);
+    });
+
     it("shows nothing for a team with no agents running but the empty state", async () => {
       listResult = [];
       renderList();
