@@ -225,15 +225,16 @@ pub fn write(
     Ok(json!({ "sheet": written, "range": span(edits), "recomputed": recomputed }))
 }
 
-/// The window's `file.changed` request after a write: `path` and the block written, on its sheet
-/// (`'Q1 ''24'!B2:C3`) or, for a table, alone (`B2:C3`).
-pub fn changed_request(path: &str, written: &Json) -> Json {
+/// The window's `file.changed` request after a write: `path`, its tile (`tile_key`, which shows
+/// the block), and the block written, on its sheet (`'Q1 ''24'!B2:C3`) or, for a table, alone
+/// (`B2:C3`).
+pub fn changed_request(path: &str, tile_key: Option<&str>, written: &Json) -> Json {
     let range = written["range"].as_str().unwrap_or("A1");
     let at = match written["sheet"].as_str() {
         Some(sheet) => format!("'{}'!{range}", str::replace(sheet, '\'', "''")),
         None => range.to_string(),
     };
-    json!({ "path": path, "at": at })
+    json!({ "path": path, "tileKey": tile_key, "at": at })
 }
 
 #[cfg(test)]
@@ -307,11 +308,15 @@ mod tests {
                 .unwrap();
         let written = json!({ "sheet": "Q1 '24", "range": "B2:C3" });
         assert_eq!(
-            changed_request("/w/budget.xlsx", &written),
+            changed_request("/w/budget.xlsx", Some("doc:o:t/budget.xlsx"), &written),
             wire["changed"]["args"]
         );
         assert_eq!(
-            changed_request("/w/t.csv", &json!({ "sheet": null, "range": "A1:A1" }))["at"],
+            changed_request(
+                "/w/t.csv",
+                None,
+                &json!({ "sheet": null, "range": "A1:A1" })
+            )["at"],
             "A1:A1"
         );
     }

@@ -146,9 +146,10 @@ describe("handleFileRequest", () => {
     await handleFileRequest(op, args);
     for (const path of args.path) expect(noteFileWriter).toHaveBeenCalledWith(path, args.name);
   });
-  it("file.renamed moves the open tab", async () => {
+  it("file.renamed moves the tab in the team that owns the file, as Rust names it", async () => {
     const { op, args } = requests.renamed;
     expect(await handleFileRequest(op, args)).toEqual({ followed: true });
+    expect(gone.showInGonePlace).toHaveBeenCalledWith(args.teamKey, args.fromKey, args.toKey);
   });
   it("file.show sets Source mode and queues the reveal", async () => {
     const { op, args } = requests.show;
@@ -164,9 +165,17 @@ describe("handleFileRequest", () => {
     const before = fileVersionOf(args.path);
     expect(await handleFileRequest(op, args)).toEqual({ shown: true });
     expect(fileVersionOf(args.path)).toBe(before + 1);
-    expect(requestReveal).toHaveBeenCalledWith("doc:o:t//w/budget.xlsx", {
+    // The tile Rust names, in the team that owns the file: never worked out here.
+    expect(requestReveal).toHaveBeenCalledWith(args.tileKey, {
       cell: { sheet: "Q1 '24", address: "B2" },
     });
+  });
+  it("file.changed with no tile reloads the file and shows nothing", async () => {
+    const { op, args } = requests.changed;
+    const before = fileVersionOf(args.path);
+    expect(await handleFileRequest(op, { path: args.path, at: args.at })).toEqual({ shown: false });
+    expect(fileVersionOf(args.path)).toBe(before + 1);
+    expect(requestReveal).not.toHaveBeenCalled();
   });
   it("file.export renders to the destination", async () => {
     const { op, args } = requests.export;

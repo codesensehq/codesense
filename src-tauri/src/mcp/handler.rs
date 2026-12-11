@@ -3799,15 +3799,18 @@ impl CodesenseHandler {
         // The window learns the writer first, so the footer is ready when the file's event lands.
         self.note_file_writer(&[&*params.path, &*to.to_string_lossy()])
             .await;
+        // Named while the file is still there: the owning team's tile of it.
+        let from = self.file_tile(&params.path).await;
         let moved =
             crate::commands::file_ops::rename(&self.app_handle, &params.path, &params.new_name)
                 .await;
-        if let Ok(moved) = &moved {
-            self.viewer_says(
-                "file.renamed",
-                crate::commands::file_ops::renamed_request(moved),
-            )
-            .await;
+        if let (Ok(moved), Ok((team, from_key))) = (&moved, &from) {
+            // The tab follows in the team that owns the file, whatever team is active.
+            if let Ok(to_key) = self.file_tile_ref(&moved.to).await {
+                let request =
+                    crate::commands::file_ops::renamed_request(moved, team, from_key, &to_key);
+                self.viewer_says("file.renamed", request).await;
+            }
         }
         ok_json(super::tile_tools::group_reply(
             moved.and_then(|m| serde_json::to_value(m).map_err(|e| e.to_string())),
@@ -3916,7 +3919,9 @@ impl CodesenseHandler {
         .await;
         if let Ok(result) = &written {
             // The open tile reloads and shows the block written.
-            let request = super::sheet_tools::changed_request(&params.path, result);
+            let tile = self.file_tile_ref(&params.path).await.ok();
+            let request =
+                super::sheet_tools::changed_request(&params.path, tile.as_deref(), result);
             self.viewer_says("file.changed", request).await;
         }
         ok_json(super::tile_tools::group_reply(written))
@@ -9734,6 +9739,12 @@ impl CodesenseHandler {
     /// The tile ref of the file at `path` for this connection's session, as `tile_open`'s `file:`
     /// ref names it.
     async fn file_tile_ref(&self, path: &str) -> Result<String, String> {
+        self.file_tile(path).await.map(|(_, tile)| tile)
+    }
+
+    /// The team that owns the file at `path`, and its tile ref there
+    /// ([`super::tile_tools::file_tile`]).
+    async fn file_tile(&self, path: &str) -> Result<(String, String), String> {
         let session = self.connection_session().unwrap_or_default();
         let ctx = derive_active_context(&self.app_handle)
             .await
@@ -9747,7 +9758,7 @@ impl CodesenseHandler {
                 &ctx.codesense_home,
                 &ActiveContext::principal(&ctx),
             );
-            super::tile_tools::file_tile_ref(&path, &teams, |file| {
+            super::tile_tools::file_tile(&path, &teams, |file| {
                 commands::files::main_window_reads(file, &app)
             })
         })

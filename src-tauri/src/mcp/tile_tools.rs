@@ -751,14 +751,25 @@ pub fn file_show_request(tile_key: &str, view: &FileView) -> Value {
     json!({ "tileKey": tile_key, "mode": view.mode, "at": view.at })
 }
 
-/// The tile ref of the `file:` ref `tile`'s path: the `doc:` ref of a file in the content of the
-/// first of `teams` (`<org>:<team>` with its org's root) that holds it, else the `docpath:` ref of
-/// the first team, which opens the file from outside the team's content.
+/// The tile ref of the `file:` ref `tile`'s path. See [`file_tile`].
 pub fn file_tile_ref(
     path: &str,
     teams: &[(String, std::path::PathBuf)],
     readable: impl Fn(&std::path::Path) -> bool,
 ) -> Result<String, String> {
+    file_tile(path, teams, readable).map(|(_, tile)| tile)
+}
+
+/// The team that owns the file at `path` and the file's tile ref there: the `doc:` ref of a file
+/// in the content of the first of `teams` (`<org>:<team>` with its org's root) that holds it, else
+/// the `docpath:` ref of the first team, which opens the file from outside the team's content.
+/// The window's tiles of the file are that team's: a rename or a change moves and shows them
+/// there, whatever team is active.
+pub fn file_tile(
+    path: &str,
+    teams: &[(String, std::path::PathBuf)],
+    readable: impl Fn(&std::path::Path) -> bool,
+) -> Result<(String, String), String> {
     let file = std::path::Path::new(path);
     if !file.is_absolute() {
         return Err("a `file:` ref takes an absolute path".into());
@@ -770,19 +781,24 @@ pub fn file_tile_ref(
              worktree, and the person hasn't opened it. Add it to a context first."
         ));
     }
-    let tile = teams
+    let (team, tile) = teams
         .iter()
-        .find_map(|(team_key, root)| doc_ref_of_path(root, team_key, file))
+        .find_map(|(team_key, root)| {
+            doc_ref_of_path(root, team_key, file).map(|tile| (team_key.clone(), tile))
+        })
         .or_else(|| {
             teams
                 .first()
-                .map(|(team_key, _)| format!("docpath:{team_key}/{path}"))
+                .map(|(team_key, _)| (team_key.clone(), format!("docpath:{team_key}/{path}")))
         })
         .ok_or_else(|| "no team is active to open the file from".to_string())?;
     match crate::groups::leaf_id::leaf_ref_problem(&tile, crate::groups::leaf_id::Layer::Private) {
         Some(why) => Err(why),
         // An app's page opens as its app's tile, never as a file's.
-        None => Ok(crate::apps::tile_key::canonical_key(&tile).unwrap_or(tile)),
+        None => Ok((
+            team,
+            crate::apps::tile_key::canonical_key(&tile).unwrap_or(tile),
+        )),
     }
 }
 
@@ -1348,6 +1364,24 @@ mod file_tool_tests {
         assert!(doc.starts_with("doc:acme:docs/"), "{doc}");
         let outside = file_tile_ref("/work/repo/src/lib.rs", &teams, |_| true).unwrap();
         assert_eq!(outside, "docpath:acme:docs//work/repo/src/lib.rs");
+    }
+
+    #[test]
+    fn a_file_is_named_with_the_team_that_owns_it_not_the_first_team() {
+        let first = tempfile::tempdir().unwrap();
+        let owner = tempfile::tempdir().unwrap();
+        // The active team comes first; the file is in the second team's content.
+        let teams = vec![
+            ("acme:web".to_string(), first.path().to_path_buf()),
+            ("beta:docs".to_string(), owner.path().to_path_buf()),
+        ];
+        let inside = owner.path().join("docs/content/notes/a.md");
+        let (team, tile) = file_tile(inside.to_str().unwrap(), &teams, |_| true).unwrap();
+        assert_eq!(team, "beta:docs");
+        assert!(tile.starts_with("doc:beta:docs/"), "{tile}");
+        // A file in no team's content opens from the first team.
+        let (team, _) = file_tile("/work/repo/src/lib.rs", &teams, |_| true).unwrap();
+        assert_eq!(team, "acme:web");
     }
 
     #[test]

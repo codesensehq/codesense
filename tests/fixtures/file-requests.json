@@ -1,13 +1,22 @@
 {
   "writer": { "op": "file.writer", "args": { "path": ["/w/a.md", "/w/b.md"], "name": "Ada" } },
-  "renamed": { "op": "file.renamed", "args": { "from": "/w/a.md", "to": "/w/b.md" } },
+  "renamed": {
+    "op": "file.renamed",
+    "args": {
+      "from": "/w/a.md",
+      "to": "/w/b.md",
+      "teamKey": "o:t",
+      "fromKey": "doc:o:t/a.md",
+      "toKey": "doc:o:t/b.md"
+    }
+  },
   "show": {
     "op": "file.show",
     "args": { "tileKey": "doc:o:t/b.md", "mode": "source", "at": "42" }
   },
   "changed": {
     "op": "file.changed",
-    "args": { "path": "/w/budget.xlsx", "at": "'Q1 ''24'!B2:C3" }
+    "args": { "path": "/w/budget.xlsx", "tileKey": "doc:o:t/budget.xlsx", "at": "'Q1 ''24'!B2:C3" }
   },
   "export": {
     "op": "file.export",
