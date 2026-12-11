@@ -203,9 +203,10 @@ impl Store {
         // Restore decides its own guard (it can rewrite fields or only the body);
         // a metadata update is guarded as a write even though only the UI sends it.
         let action = match kind {
+            ChangeKind::Create => Some(("create", "add")),
             ChangeKind::Delete => Some(("delete", "delete")),
             ChangeKind::Write | ChangeKind::Meta => Some(("write", "edit")),
-            ChangeKind::Create | ChangeKind::Restore => None,
+            ChangeKind::Restore => None,
         };
         if let Some((action, verb)) = action {
             self.refuse_agent(actor, action, verb)?;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Declared folders of Markdown records, shared by native and agent callers.
 pub mod binding;
+pub(crate) mod browser;
 pub(crate) mod commands;
 pub(crate) mod edit;
 pub(crate) mod history;

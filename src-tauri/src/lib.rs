@@ -1297,6 +1297,7 @@ pub fn run() {
             records::commands::records_call,
             records::commands::records_prepare_view,
             records::commands::records_prepare_native_view,
+            records::commands::records_native_call,
             verbs::commands::verb_dispatch,
             verbs::commands::verb_answer,
             verbs::commands::verb_settle,
