@@ -2276,15 +2276,22 @@ function drawnTreeToPin(
   teamKey: string,
   workspaceId: string,
 ): MosaicNode | undefined {
-  if (s.terminalLayout.tiles !== true || s.activeWorkspace[teamKey] === workspaceId) return;
+  if (s.activeWorkspace[teamKey] === workspaceId) return;
+  const drawn = unplacedDrawnTree(s, teamKey);
+  return drawn && leafWorkspaceIds(drawn).includes(workspaceId) ? drawn : undefined;
+}
+
+/** With tiles on, `teamKey`'s drawn tree when the stored one places less than it draws (the
+ *  active workspace drawn beside it, unplaced), else undefined. */
+function unplacedDrawnTree(s: ViewerState, teamKey: string): MosaicNode | undefined {
+  if (s.terminalLayout.tiles !== true) return;
   const slot = activeForegroundSlot(s, teamKey);
   const layout = defaultForegroundLayout(slot.layout);
   if (layout.root == null) return;
   const drawn = tileMosaicRoot(s, teamKey, layout, slot.tileIds);
-  const drawnIds = leafWorkspaceIds(drawn);
-  if (!drawn || !drawnIds.includes(workspaceId)) return;
+  if (!drawn) return;
   const stored = new Set(leafWorkspaceIds(layout.root));
-  return drawnIds.every((id) => stored.has(id)) ? undefined : drawn;
+  return leafWorkspaceIds(drawn).every((id) => stored.has(id)) ? undefined : drawn;
 }
 
 /** The store write that makes `root` `teamKey`'s active foreground tree, its preset kept. */
@@ -3951,6 +3958,10 @@ export interface ViewerState {
    *  across redundant ticks (only the subscribed row re-renders). */
   setSessionProgress: (sessionId: string, progress: SessionProgress | undefined) => void;
   switchWorkspace: (teamKey: string, workspaceId: string) => void;
+  /** Leaves `teamKey` with no active workspace, as closing the last workspace tile on screen
+   *  does: every workspace stays listed to reopen, and an action naming none takes the team's
+   *  first root, as with no workspace chosen yet. */
+  clearActiveWorkspace: (teamKey: string) => void;
   /** T.1: first arg re-keyed `repoPath` → `teamKey`. Closes the workspace
    *  identified by `workspaceId` in `workspaces[teamKey]`. T.2 D-11:
    *  `bypassRootGuard` is set only by `ensureRootWorkspaces`' remove
@@ -10351,6 +10362,19 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     });
   },
 
+  clearActiveWorkspace: (teamKey) => {
+    if (get().activeWorkspace[teamKey] === undefined) return;
+    // No tile on screen goes with it: the drawn tree is kept first, as a switch keeps it.
+    const pinned = unplacedDrawnTree(get(), teamKey);
+    set((s) => ({
+      activeWorkspace: removeTeamKeyed(s.activeWorkspace, teamKey),
+      ...(pinned ? pinActiveForeground(s, teamKey, pinned) : {}),
+    }));
+    get().persistState();
+    if (pinned)
+      saveActiveForeground(get(), teamKey, { system: "focus.keepTiles" }, undefined, pinned);
+  },
+
   switchWorkspace: (teamKey, workspaceId) => {
     const bound = boundKeyOf(get(), teamKey, workspaceId);
     if (bound) {
@@ -13811,7 +13835,10 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           // the sentinel "root:_no_repos" is written; ensureRootWorkspaces
           // overwrites it on activation. Sentinel is never user-visible
           // because the bar doesn't render until activation populates roots.
+          // A team saved with no active workspace (its last workspace tile closed) comes back
+          // with none.
           const savedActive = migratedActiveWorkspace[tk];
+          if (savedActive === undefined && restored.length > 0) continue;
           restoredActiveWorkspace[tk] =
             savedActive && restored.some((w) => w.id === savedActive)
               ? savedActive

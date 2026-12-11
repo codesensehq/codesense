@@ -35,6 +35,7 @@ import {
 import { popClosedTab, resetClosedTabHistoryForTests } from "../lib/closed-tab-history";
 import { endEndedTab, endTabs, endWorkspace } from "../lib/terminal-close";
 import {
+  closesWhenEmptied,
   closeWorkspaceTile,
   readTileKeysFlag,
   reopenLastClosed,
@@ -881,14 +882,29 @@ describe("the last tab's close through the store", () => {
 });
 
 describe("whether a workspace tile can close, read from the store's state alone", () => {
-  it("is true for each workspace tile of a split, as closing it is", () => {
+  it("is true for each workspace tile, the last one too: its close leaves none active", () => {
     seed(["w1", "w2"], row(leaf("w1"), leaf("w2")), {});
     expect(workspaceTileClosable(s(), TEAM, "w1")).toBe(true);
     expect(workspaceTileClosable(s(), TEAM, "w2")).toBe(true);
     expect(closeWorkspaceTile(TEAM, "w1")).toBe(true);
-    // One tile left: it can't close, and closing it changes nothing.
-    expect(workspaceTileClosable(s(), TEAM, "w2")).toBe(false);
-    expect(closeWorkspaceTile(TEAM, "w2")).toBe(false);
+    expect(s().activeWorkspace[TEAM]).toBe("w2");
+    expect(workspaceTileClosable(s(), TEAM, "w2")).toBe(true);
+    expect(closeWorkspaceTile(TEAM, "w2")).toBe(true);
+    expect(leaves()).toEqual([]);
+    expect(s().activeWorkspace[TEAM]).toBeUndefined();
+    // Both stay listed, to open again.
+    expect(openIds()).toEqual(["w1", "w2"]);
+  });
+
+  it("undo brings the last tile back and makes its workspace active again; redo clears it", () => {
+    seed(["w1"], row(leaf("w1"), leaf("inbox:acme")), {});
+    expect(closeWorkspaceTile(TEAM, "w1")).toBe(true);
+    expect(s().activeWorkspace[TEAM]).toBeUndefined();
+    expect(undoTileLayout(TEAM)).toBe(true);
+    expect(leaves()).toEqual(["w1", "inbox:acme"]);
+    expect(s().activeWorkspace[TEAM]).toBe("w1");
+    expect(undoTileLayout(TEAM, { redo: true })).toBe(true);
+    expect(s().activeWorkspace[TEAM]).toBeUndefined();
   });
 
   it("is false for a workspace the tiles don't draw, or an unknown scope", () => {
@@ -898,10 +914,22 @@ describe("whether a workspace tile can close, read from the store's state alone"
     expect(workspaceTileClosable(s(), "", "w1")).toBe(false);
   });
 
-  it("is false for the active workspace when no other workspace tile could take its place", () => {
+  it("is true for the active workspace beside only docs: its close leaves none active", () => {
+    seed(["w1"], row(leaf("w1"), leaf("inbox:acme")), {});
+    expect(workspaceTileClosable(s(), TEAM, "w1")).toBe(true);
+    expect(closeWorkspaceTile(TEAM, "w1")).toBe(true);
+    expect(leaves()).toEqual(["inbox:acme"]);
+    expect(s().activeWorkspace[TEAM]).toBeUndefined();
+    expect(openIds()).toEqual(["w1"]);
+  });
+
+  it("closes on its own once emptied only when another workspace tile can be the active one", () => {
+    seed(["w1", "w2"], row(leaf("w1"), leaf("w2")), {});
+    expect(closesWhenEmptied(TEAM, "w1")).toBe(true);
     seed(["w1"], row(leaf("w1"), leaf("tile:notes")), {});
-    expect(workspaceTileClosable(s(), TEAM, "w1")).toBe(false);
-    expect(closeWorkspaceTile(TEAM, "w1")).toBe(false);
+    expect(closesWhenEmptied(TEAM, "w1")).toBe(false);
+    seed(["w1"], leaf("w1"), {});
+    expect(closesWhenEmptied(TEAM, "w1")).toBe(false);
   });
 
   it("never reads the DOM", () => {

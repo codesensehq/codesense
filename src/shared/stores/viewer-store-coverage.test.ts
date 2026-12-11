@@ -963,6 +963,39 @@ describe("viewer-store coverage", () => {
       expect(useViewerStore.getState().activeWorkspace[REPO]).not.toBe("deleted-workspace-id");
     });
 
+    it("loadPersistedState keeps a team saved with no active workspace at none", async () => {
+      // Its last workspace tile was closed: the workspaces stay listed, and none is active.
+      const { loadAppState } = await import("@/tauri/commands");
+      seedConfig();
+      const persisted = {
+        viewer: {
+          schemaVersion: 4,
+          openTabs: {},
+          activeTab: {},
+          settings: {},
+          workspaces: {
+            [REPO]: [
+              {
+                id: "kept-story",
+                kind: "story",
+                cwd: "/wt/kept",
+                storyFilePath: "/stories/kept.md",
+                storyId: "kept",
+                status: "ready",
+              },
+            ],
+          },
+          activeWorkspace: {},
+        },
+      };
+      vi.mocked(loadAppState).mockResolvedValue(JSON.stringify(persisted));
+
+      await useViewerStore.getState().loadPersistedState();
+
+      expect(useViewerStore.getState().workspaces[REPO]?.map((w) => w.id)).toEqual(["kept-story"]);
+      expect(useViewerStore.getState().activeWorkspace[REPO]).toBeUndefined();
+    });
+
     it("upgrade path: first launch with no persisted workspaces leaves the team empty (8.2 edge)", async () => {
       // T.1 / Task 5.5.c: the legacy `restoredRepo`-based root seed was removed.
       // SW-EW-1c retired root workspaces and SW-WV-A6 deleted the no-op
