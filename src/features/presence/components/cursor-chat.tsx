@@ -24,9 +24,12 @@ import type { ConversationMessage } from "@/features/inbox/api";
 import { revealSlot } from "@/features/shell/slots/reveal-slot";
 import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { seenSends, usePendingSends, type PendingSend } from "@/shared/lib/pending-sends";
-import { markInboxMessageRead } from "@/tauri/commands";
+import { markInboxMessageRead, presencePause, presenceResume } from "@/tauri/commands";
 
 import { markAtCursor } from "../lib/at-cursor";
+import type { ChatOpener } from "../lib/cursor-chat-open";
+import { followAgent } from "../lib/presence-follow";
+import { usePresenceStore } from "../lib/presence-store";
 import type { PresenceItem } from "../lib/presence-item";
 
 type AgentFace = PresenceItem["persona"]["face"];
@@ -54,6 +57,9 @@ export function CursorChat({
   tip,
   color,
   open,
+  quiet = false,
+  opener = "cursor",
+  avoid = null,
   onOpen,
   onClose,
 }: {
@@ -65,10 +71,29 @@ export function CursorChat({
   color: CSSProperties;
   /** Open: the whole chat, docked. Collapsed: the latest line and a reply box. */
   open: boolean;
+  /** At home, done: a quieter bubble (C10). */
+  quiet?: boolean;
+  /** What opened it: from the edge face (its cursor elsewhere), its header offers Follow. */
+  opener?: ChatOpener;
+  /** The box the agent is working on, on screen: the chat keeps clear of it. */
+  avoid?: DOMRect | null;
   onOpen: () => void;
   onClose: () => void;
 }) {
   const chat = useAgentChat(item.session, getActiveTeamKey());
+  const paused = usePresenceStore((s) => s.bySession[item.session]?.paused ?? false);
+  // Only the person pauses or resumes (C11): the agent stops taking steps, and can still chat.
+  const setPaused = (pause: boolean) =>
+    void (pause ? presencePause(item.session) : presenceResume(item.session))
+      .then(() =>
+        usePresenceStore.getState().apply({
+          kind: "view-action",
+          phase: pause ? "paused" : "resumed",
+          by: { agent: item.persona.name, session: item.session },
+          at: Date.now(),
+        }),
+      )
+      .catch(() => {});
   const name = item.persona.name;
   const conversation = chat.conversation;
   const scope = chatPendingScope(chat.threadKey);
@@ -142,6 +167,12 @@ export function CursorChat({
       tip={tip}
       color={color}
       open={open}
+      quiet={quiet}
+      avoid={avoid}
+      paused={paused}
+      onPause={() => setPaused(true)}
+      onResume={() => setPaused(false)}
+      onFollow={opener === "edge" ? () => followAgent(item.session) : undefined}
       lines={lines}
       earlier={earlier}
       sent={sent}
@@ -164,6 +195,12 @@ export function CursorChatView({
   tip,
   color,
   open,
+  quiet = false,
+  avoid = null,
+  paused = false,
+  onPause,
+  onResume,
+  onFollow,
   lines,
   earlier,
   sent,
@@ -182,6 +219,14 @@ export function CursorChatView({
   tip: Point;
   color: CSSProperties;
   open: boolean;
+  quiet?: boolean;
+  avoid?: DOMRect | null;
+  /** The person paused this agent: the header offers Resume. */
+  paused?: boolean;
+  onPause?: () => void;
+  onResume?: () => void;
+  /** Its cursor is elsewhere: the header offers Follow. */
+  onFollow?: () => void;
   lines: readonly Line[];
   /** How many of the thread's messages it leaves to the Inbox. */
   earlier: number;
@@ -210,8 +255,22 @@ export function CursorChatView({
     const bottom = window.innerHeight - GAP;
     const below = tip.y + 36;
     const top = below + h <= bottom ? below : tip.y - h - GAP;
-    el.style.left = `${Math.max(GAP, Math.min(tip.x + 14, right - w))}px`;
-    el.style.top = `${Math.max(GAP, Math.min(top, bottom - h))}px`;
+    const left = Math.max(GAP, Math.min(tip.x + 14, right - w));
+    let y = Math.max(GAP, Math.min(top, bottom - h));
+    // Clear of the box the agent works on (C8): below it when that fits, else above it.
+    if (
+      avoid &&
+      left < avoid.right &&
+      left + w > avoid.left &&
+      y < avoid.bottom &&
+      y + h > avoid.top
+    ) {
+      const under = avoid.bottom + GAP;
+      const over = avoid.top - h - GAP;
+      y = under + h <= bottom ? under : over >= GAP ? over : y;
+    }
+    el.style.left = `${left}px`;
+    el.style.top = `${y}px`;
     el.dataset.flipped = top < below ? "true" : "false";
   });
   // Opened by the person's click: the input takes focus. Collapsed, nothing does.
@@ -225,6 +284,7 @@ export function CursorChatView({
       aria-label={`Chat with ${name}`}
       data-cursor-chat={session}
       data-open={open ? "" : undefined}
+      data-quiet={quiet ? "" : undefined}
       ref={box}
       style={{ ...color, left: tip.x + 14, top: tip.y + 36 }}
       // Collapsed, a click anywhere on it opens it; the box's own focus does too.
@@ -244,6 +304,23 @@ export function CursorChatView({
         <span className="sp" />
         {open && (
           <>
+            {onFollow && (
+              <button type="button" className="ib" onClick={onFollow}>
+                Follow
+              </button>
+            )}
+            {(paused ? onResume : onPause) && (
+              // The person's alone: the agent never pauses or resumes itself (C11).
+              <button
+                type="button"
+                className="ib"
+                data-chat-pause={paused ? "resume" : "pause"}
+                aria-pressed={paused}
+                onClick={paused ? onResume : onPause}
+              >
+                {paused ? "Resume" : "Pause"}
+              </button>
+            )}
             <button
               type="button"
               className="ib"

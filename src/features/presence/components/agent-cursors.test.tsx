@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { act, fireEvent, render } from "@testing-library/react";
+import { act, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
@@ -10,6 +10,7 @@ import { usePresenceStore } from "../lib/presence-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { usePresenceFollow } from "../lib/presence-follow";
 import { awaitArrival, resetArrivalsForTests } from "../lib/cursor-arrivals";
+import { CURSOR_CHAT_SWITCHES, resetCursorChatsForTests } from "../lib/cursor-chat-open";
 import { aimAt, AgentCursors, reachMs } from "./agent-cursors";
 
 /** The agents' chat threads, as their chat tabs read them (the bubble mirrors the latest). */
@@ -33,6 +34,16 @@ vi.mock("@/shared/hooks/use-avatar-packs", async (actual) => {
   };
   return { ...real, useTeamFaces: () => faces };
 });
+const pauses = vi.hoisted(() => ({
+  pause: vi.fn(async () => true),
+  resume: vi.fn(async () => true),
+}));
+vi.mock("@/tauri/commands", async (actual) => ({
+  ...(await actual<typeof import("@/tauri/commands")>()),
+  presencePause: pauses.pause,
+  presenceResume: pauses.resume,
+  markInboxMessageRead: vi.fn(async () => {}),
+}));
 vi.mock("@/features/inbox/hooks/use-agent-chat", () => ({
   useAgentChat: () => ({
     messages: chats.messages,
@@ -136,6 +147,7 @@ beforeEach(() => {
   usePresenceFollow.setState({ session: null });
   resetPresenceControlsForTests();
   resetArrivalsForTests();
+  resetCursorChatsForTests();
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -330,14 +342,32 @@ describe("an agent's cursor", () => {
     expect(document.querySelectorAll('[data-agent-pill="tab-1"]')).toHaveLength(1);
   });
 
-  it("an agent at work in a workspace the person isn't viewing docks at the edge; a click follows it", () => {
+  it("an agent at work in a workspace the person isn't viewing docks at the edge; a click opens its chat, which offers Follow", () => {
     const { send } = setup();
     send(step({ tile: "doc:elsewhere" }));
     expect(cursor()).toBeNull();
     const dock = document.querySelector<HTMLElement>('[data-agent-dock="tab-1"]')!;
-    expect(dock.getAttribute("aria-label")).toBe("Mira is working elsewhere. Follow Mira");
+    expect(dock.getAttribute("aria-label")).toBe("Mira is working elsewhere. Chat with Mira");
     fireEvent.click(dock);
+    const chat = document.querySelector<HTMLElement>('[data-cursor-chat="tab-1"][data-open]')!;
+    expect(chat).not.toBeNull();
+    fireEvent.click(within(chat).getByRole("button", { name: "Follow" }));
     expect(usePresenceFollow.getState().session).toBe("tab-1");
+  });
+
+  it("with the edge face set to follow (D73), a click on it follows the agent", () => {
+    CURSOR_CHAT_SWITCHES.edgeFaceOpensChat = false;
+    try {
+      const { send } = setup();
+      send(step({ tile: "doc:elsewhere" }));
+      const dock = document.querySelector<HTMLElement>('[data-agent-dock="tab-1"]')!;
+      expect(dock.getAttribute("aria-label")).toBe("Mira is working elsewhere. Follow Mira");
+      fireEvent.click(dock);
+      expect(usePresenceFollow.getState().session).toBe("tab-1");
+      expect(document.querySelector('[data-cursor-chat="tab-1"]')).toBeNull();
+    } finally {
+      CURSOR_CHAT_SWITCHES.edgeFaceOpensChat = true;
+    }
   });
 
   it("a hidden agent draws nothing", () => {
@@ -544,5 +574,119 @@ describe("a cursor pinned to its tile", () => {
     const now = usePresenceStore.getState().bySession["tab-1"]!;
     expect(now.at).toBe(before);
     expect(now.rect).toEqual({ x: 100, y: 90, w: 120, h: 24 });
+  });
+});
+
+describe("the chat docked at the cursor, opened from a face, and Pause", () => {
+  const say = (text: string) =>
+    act(() => {
+      chats.messages = [
+        ...chats.messages,
+        { from: "team/mira", to: "human", text, summary: null, createdAtMs: Date.now() },
+      ];
+      vi.advanceTimersByTime(0);
+    });
+  const openChat = () =>
+    document.querySelector<HTMLElement>('[data-cursor-chat="tab-1"][data-open]');
+
+  it("stays where it opened, tethered, while the cursor works on", () => {
+    const { send } = setup();
+    act(() => useViewerStore.getState().updateSettings({ agentCursor: "jump" }));
+    send(step());
+    say("Here: the venue line.");
+    act(() => vi.advanceTimersByTime(600));
+    fireEvent.click(document.querySelector<HTMLElement>('[data-cursor-chat="tab-1"]')!);
+    const chat = openChat()!;
+    const where = [chat.style.left, chat.style.top];
+    expect(document.querySelector('[data-chat-tether="tab-1"]')).not.toBeNull();
+    // The agent moves on: the cursor goes, the chat stays.
+    send(step({ rect: { x: 400, y: 300, w: 40, h: 20 }, target: { ref: "e7" } }));
+    expect(cursor()!.style.transform).toBe(at(landing({ x: 400, y: 300, w: 40, h: 20 })));
+    expect([openChat()!.style.left, openChat()!.style.top]).toEqual(where);
+    // Closing it changes nothing about the agent's work.
+    fireEvent.keyDown(openChat()!, { key: "Escape" });
+    expect(openChat()).toBeNull();
+    expect(document.querySelector('[data-chat-tether="tab-1"]')).toBeNull();
+    expect(cursor()).not.toBeNull();
+    act(() => useViewerStore.getState().updateSettings({ agentCursor: "glide" }));
+  });
+
+  it("opens from its face on the tab it works behind, docked under that face", () => {
+    const { send } = setup();
+    send(step({ tile: "frame-9" }));
+    const pill = document.querySelector<HTMLElement>('[data-agent-pill="tab-1"]')!;
+    pill.getBoundingClientRect = () =>
+      ({
+        left: 200,
+        top: 10,
+        width: 14,
+        height: 14,
+        right: 214,
+        bottom: 24,
+        x: 200,
+        y: 10,
+      }) as DOMRect;
+    fireEvent.click(pill);
+    const chat = openChat()!;
+    expect(chat).not.toBeNull();
+    // Just under the face: 6 px below its bottom, aligned to its left.
+    expect([chat.style.left, chat.style.top]).toEqual(["200px", "30px"]);
+  });
+
+  it("at home, done, keeps its last line in a quiet bubble that opens the chat", () => {
+    const { send } = setup([WORKER]);
+    const home = withHome();
+    act(() => useViewerStore.getState().updateSettings({ agentCursor: "jump" }));
+    send(step({ by: { agent: "_worker/acme/default/mira", session: "tab-1" } }));
+    say("All done: the offsite doc is tidy.");
+    act(() => vi.advanceTimersByTime(12_000));
+    expect(cursor()!.style.transform).toBe(at(home));
+    const quiet = document.querySelector<HTMLElement>('[data-cursor-chat="tab-1"][data-quiet]')!;
+    expect(quiet.textContent).toContain("All done: the offsite doc is tidy.");
+    fireEvent.click(quiet);
+    expect(openChat()).not.toBeNull();
+    act(() => useViewerStore.getState().updateSettings({ agentCursor: "glide" }));
+  });
+
+  it("with the home line switched off, a done agent rests at home with no bubble", () => {
+    CURSOR_CHAT_SWITCHES.lastLineAtHome = false;
+    try {
+      const { send } = setup([WORKER]);
+      withHome();
+      send(step({ by: { agent: "_worker/acme/default/mira", session: "tab-1" } }));
+      say("All done.");
+      act(() => vi.advanceTimersByTime(12_000));
+      expect(cursor()!.hasAttribute("data-agent-home")).toBe(true);
+      expect(document.querySelector('[data-cursor-chat="tab-1"]')).toBeNull();
+    } finally {
+      CURSOR_CHAT_SWITCHES.lastLineAtHome = true;
+    }
+  });
+
+  it("Pause freezes the cursor where it is, grey and tagged paused, until Resume", async () => {
+    const { send } = setup();
+    act(() => useViewerStore.getState().updateSettings({ agentCursor: "jump" }));
+    send(step());
+    say("Working on the dates.");
+    act(() => vi.advanceTimersByTime(600));
+    fireEvent.click(document.querySelector<HTMLElement>('[data-cursor-chat="tab-1"]')!);
+    const where = cursor()!.style.transform;
+    await act(async () => {
+      fireEvent.click(within(openChat()!).getByRole("button", { name: "Pause" }));
+    });
+    expect(pauses.pause).toHaveBeenCalledWith("tab-1");
+    expect(cursor()!.hasAttribute("data-agent-paused")).toBe(true);
+    expect(cursor()!.textContent).toContain("paused");
+    // A late step (already in flight) never moves it.
+    send(step({ rect: { x: 400, y: 300, w: 40, h: 20 }, target: { ref: "e7" } }));
+    expect(cursor()!.style.transform).toBe(where);
+    // It can still chat while paused.
+    expect(within(openChat()!).getByRole("textbox", { name: "Reply to Mira" })).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(within(openChat()!).getByRole("button", { name: "Resume" }));
+    });
+    expect(pauses.resume).toHaveBeenCalledWith("tab-1");
+    expect(cursor()!.hasAttribute("data-agent-paused")).toBe(false);
+    act(() => useViewerStore.getState().updateSettings({ agentCursor: "glide" }));
   });
 });

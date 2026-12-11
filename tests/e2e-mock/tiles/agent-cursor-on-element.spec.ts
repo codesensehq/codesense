@@ -397,3 +397,59 @@ test("an agent whose tile is behind an expanded group draws no cursor over it @p
   void frameA;
   await expect(page.locator(`[data-agent-cursor="${BO.session}"]`)).toHaveCount(1);
 });
+
+test("a docked chat stays still while the cursor works, tethered to its tip @p1", async ({
+  page,
+}, info) => {
+  const { frameA } = await openTiles(page);
+  const heading = await refOf(page, frameA, "heading", "Launch checklist");
+  const ship = await refOf(page, frameA, "checkbox", "Ship it");
+  expect(
+    await drive(page, frameA, MIRA, { kind: "act", action: "hover", ref: heading }),
+  ).toMatchObject({
+    status: "ok",
+  });
+  // The person opens Mira's chat beside the cursor, as a click on its bubble does.
+  await page.evaluate(
+    async ([path, session]) => {
+      const pointer = document
+        .querySelector(`[data-agent-cursor="${session}"] .cs-agent-pointer`)!
+        .getBoundingClientRect();
+      (await import(/* @vite-ignore */ path)).openCursorChat(
+        session,
+        { x: pointer.left + 1, y: pointer.top + 1 },
+        "cursor",
+      );
+    },
+    ["/src/features/presence/lib/cursor-chat-open.ts", MIRA.session] as const,
+  );
+  const chat = page.locator(`[data-cursor-chat="${MIRA.session}"][data-open]`);
+  await expect(chat).toBeVisible();
+  const docked = await chat.boundingBox();
+  // Mira works on: the chat stays, the tether follows the cursor's tip.
+  expect(
+    await drive(page, frameA, MIRA, { kind: "act", action: "click", ref: ship }),
+  ).toMatchObject({
+    status: "ok",
+  });
+  expect(await chat.boundingBox()).toEqual(docked);
+  const ends = async () =>
+    page.evaluate((session) => {
+      const line = document.querySelector(`[data-chat-tether="${session}"] line`)!;
+      const p = document
+        .querySelector(`[data-agent-cursor="${session}"] .cs-agent-pointer`)!
+        .getBoundingClientRect();
+      return {
+        visible: getComputedStyle(line).visibility === "visible",
+        end: { x: Number(line.getAttribute("x2")), y: Number(line.getAttribute("y2")) },
+        tip: { x: p.left + p.width / 14, y: p.top + p.height / 18 },
+      };
+    }, MIRA.session);
+  await expect
+    .poll(async () => {
+      const e = await ends();
+      return e.visible && near(e.end, e.tip);
+    })
+    .toBe(true);
+  await page.screenshot({ path: info.outputPath("docked-chat.png") });
+});

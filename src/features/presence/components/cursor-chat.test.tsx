@@ -182,4 +182,20 @@ describe("CursorChat", () => {
       intent: { ...TEAM, conversation: "team/mira", messageId: 6, focusComposer: false },
     });
   });
+
+  it("keeps clear of the box the agent works on: below it when that fits", () => {
+    render(
+      <CursorChat
+        item={ITEM}
+        tip={{ x: 20, y: 40 }}
+        color={{}}
+        open
+        avoid={new DOMRect(0, 60, 400, 100)}
+        onOpen={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    // Its own place (top 76) would cover the box (60–160): it sits 8 px under it.
+    expect(chat().style.top).toBe("168px");
+  });
 });
