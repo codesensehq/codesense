@@ -190,7 +190,9 @@ pub struct TileMoveParams {
     pub workspace: Option<String>,
     /// A live session (its `sessionId` from list_sessions, your own `$CODESENSE_TAB_SESSION_ID`
     /// to move yourself) that sits in a workspace's terminal strip: it moves into the tiles on
-    /// screen as a tab, the same session with no restart. Give no `tab` or `group`, only `to`.
+    /// screen as a tab, the same session with no restart. With `to.workspace` alone it moves into
+    /// that workspace as its shown terminal tab instead, from a strip or a tile. Give no `tab` or
+    /// `group`, only `to`.
     #[serde(default, rename = "sessionId", skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
 }
@@ -303,18 +305,28 @@ pub fn move_request(params: &TileMoveParams) -> Result<(&'static str, Value), St
 }
 
 /// The viewer's request for a `tile_move` with `sessionId`: a strip session into the tiles on
-/// screen, by `to.group` and `to.side`.
+/// screen, by `to.group` and `to.side`, or a session in a strip or a tile into another workspace,
+/// by `to.workspace` alone.
 fn strip_session_request(params: &TileMoveParams) -> Result<(&'static str, Value), String> {
     let has = |v: &Option<String>| v.as_deref().is_some_and(|v| !str::is_empty(str::trim(v)));
     if has(&params.tab) || has(&params.group) {
         return Err("sessionId moves a strip session: give no tab or group, only to".into());
     }
     let to = &params.to;
-    if has(&params.workspace) || has(&to.workspace) {
-        return Err("sessionId moves a session into the tiles on screen; give no workspace".into());
+    if has(&params.workspace) {
+        return Err(
+            "sessionId names the session itself; give no workspace, only to.workspace".into(),
+        );
     }
     if has(&to.direction) || has(&to.before) || has(&to.after) || Option::is_some(&to.index) {
-        return Err("sessionId takes only to.group and to.side".into());
+        return Err("sessionId takes only to.group and to.side, or to.workspace".into());
+    }
+    if has(&to.workspace) && (has(&to.group) || Option::is_some(&to.side)) {
+        return Err(
+            "sessionId with to.workspace moves the session into that workspace as its shown tab; \
+             give no to.group or to.side"
+                .into(),
+        );
     }
     let mut args = serde_json::to_value(params).map_err(|e| e.to_string())?;
     if let Some(map) = Value::as_object_mut(&mut args) {
@@ -460,12 +472,24 @@ mod group_tool_tests {
             json!({"sessionId": "s", "tab": "a.md", "to": {}}),
             json!({"sessionId": "s", "group": "g", "to": {}}),
             json!({"sessionId": "s", "workspace": "docs", "to": {}}),
-            json!({"sessionId": "s", "to": {"workspace": "docs"}}),
+            json!({"sessionId": "s", "to": {"workspace": "docs", "group": "g"}}),
+            json!({"sessionId": "s", "to": {"workspace": "docs", "side": "left"}}),
             json!({"sessionId": "s", "to": {"index": 0}}),
             json!({"sessionId": "s", "group": "g", "to": {"direction": "left"}}),
         ] {
             assert!(move_request(&move_params(bad.clone())).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_session_moves_to_another_workspace_by_to_workspace_alone() {
+        let (op, args) = move_request(&move_params(
+            json!({"sessionId": "s1", "to": {"workspace": "docs"}}),
+        ))
+        .expect("valid");
+        assert_eq!(op, "tile.move");
+        assert_eq!(args["stripSession"], "s1");
+        assert_eq!(args["to"]["workspace"], "docs");
     }
 
     #[test]

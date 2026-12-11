@@ -8,6 +8,7 @@
  * nothing, throws the message the tool returns.
  */
 import { isWorkspaceKey, workspaceKey } from "@/shared/lib/workspace-key";
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { namedWorkspaceById, namedWorkspaceByName } from "@/shared/stores/named-workspaces";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
@@ -36,6 +37,8 @@ import { sideDropOf, type MoveTarget } from "./tile-menu-drop";
 import { postMoveHint } from "./tile-move-hint";
 import { moveTileTab, moveWholeTile } from "./tile-menu-moves";
 import { moveStripSession } from "./tile-strip-session";
+import { runningSessionOfAgentKey } from "./session-of-agent-key";
+import { moveSessionToWorkspace } from "./session-to-workspace";
 import { focusedScopeId, teamOfScope, type TileScopeId } from "./tile-scope";
 
 const text = (value: unknown) =>
@@ -170,10 +173,13 @@ export function moveRequest(args: Record<string, unknown>): unknown {
   const side = sideOf(to.side);
   const strip = text(args.stripSession);
   if (strip) {
-    // A session in a workspace's terminal strip moves into the tiles on screen as a tab.
     if (text(args.tab) || text(args.group)) {
       throw new Error("sessionId moves a strip session: give no tab or group, only to");
     }
+    // To another workspace: the session moves there as its shown terminal tab.
+    const workspace = text(to.workspace);
+    if (workspace) return moveSessionToWorkspace(strip, workspace);
+    // A session in a workspace's terminal strip moves into the tiles on screen as a tab.
     const session = text(args.session);
     const by: LayoutActor = session ? { kind: "agent", id: session } : { kind: "person" };
     const target = text(to.group) ? openGroupOf(scopeId, to.group, "target group") : null;
@@ -219,6 +225,14 @@ export function moveRequest(args: Record<string, unknown>): unknown {
     throw new Error(refusedMove(scopeId, source, toTile));
   }
   return movedReply(scopeId, null, toTile.side === "center" ? toTile.tileId : source, toTile.side);
+}
+
+/** The running session a terminal's or an agent's tile tab shows, or null for any other tab. */
+function sessionOfTerminalTab(key: string): string | null {
+  const ref = tileRefOfKey(key);
+  if (ref?.kind === "shell") return ref.tabId;
+  if (ref?.kind !== "agent") return null;
+  return runningSessionOfAgentKey(key, useInboxSessionsStore.getState().sessions);
 }
 
 /** The target of a move to another workspace: the scope and tile it lands in. */
@@ -285,6 +299,9 @@ function moveAcrossRequest(
   const fromRef = text(args.group);
   const from = fromRef ? openGroupOf(scopeId, fromRef) : null;
   const tab = tabOf(scopeId, args.tab, from?.tileId);
+  // A terminal's tab: its session moves to that workspace as its shown terminal tab.
+  const session = sessionOfTerminalTab(tab.key);
+  if (session) return moveSessionToWorkspace(session, String(text(to.workspace)));
   const home = homeIn(scopeId, String(text(to.workspace)), text(to.group));
   if (!home) return null;
   if (side && side !== "center" && !home.scoped) {
