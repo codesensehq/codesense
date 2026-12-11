@@ -86,7 +86,11 @@ impl Cdp for FakeBrowser {
     fn loading(&self) -> Option<bool> {
         let loads = self.loads.as_ref()?;
         let mut loads = loads.lock().unwrap();
-        Some(if loads.is_empty() { false } else { loads.remove(0) })
+        Some(if loads.is_empty() {
+            false
+        } else {
+            loads.remove(0)
+        })
     }
 }
 
@@ -314,15 +318,31 @@ async fn back_and_forward_step_through_the_tabs_history() {
         ..Default::default()
     };
     let drives = BrowserDrives::default();
-    let out = act(&fake, &drives, TILE, &op("back", json!({})), Duration::ZERO, &|_| {})
-        .await
-        .unwrap();
+    let out = act(
+        &fake,
+        &drives,
+        TILE,
+        &op("back", json!({})),
+        Duration::ZERO,
+        Duration::ZERO,
+        &|_| {},
+    )
+    .await
+    .unwrap();
     assert_eq!(out["status"], "ok");
     let calls = fake.calls.lock().unwrap().clone();
     assert!(calls.contains(&("Page.navigateToHistoryEntry".into(), json!({"entryId": 7}))));
-    let err = act(&fake, &drives, TILE, &op("forward", json!({})), Duration::ZERO, &|_| {})
-        .await
-        .unwrap_err();
+    let err = act(
+        &fake,
+        &drives,
+        TILE,
+        &op("forward", json!({})),
+        Duration::ZERO,
+        Duration::ZERO,
+        &|_| {},
+    )
+    .await
+    .unwrap_err();
     assert!(err.contains("no later page"), "{err}");
 }
 
@@ -335,15 +355,32 @@ async fn a_click_that_starts_a_page_reads_it_once_it_has_loaded() {
     };
     let drives = BrowserDrives::default();
     read(&fake, &drives, TILE).await.unwrap();
-    let out = act(&fake, &drives, TILE, &op("click", json!({"ref": "e4"})), Duration::ZERO, &|_| {})
-        .await
-        .unwrap();
+    let out = act(
+        &fake,
+        &drives,
+        TILE,
+        &op("click", json!({"ref": "e4"})),
+        Duration::ZERO,
+        Duration::ZERO,
+        &|_| {},
+    )
+    .await
+    .unwrap();
     assert_eq!(out["status"], "ok");
-    assert!(fake.loads.as_ref().unwrap().lock().unwrap().is_empty(), "waited for the load");
+    assert!(
+        fake.loads.as_ref().unwrap().lock().unwrap().is_empty(),
+        "waited for the load"
+    );
     // The page read after the click comes after the press and release.
     let methods = fake.methods();
-    let released = methods.iter().rposition(|m| m == "Input.dispatchMouseEvent").unwrap();
-    let reread = methods.iter().rposition(|m| m == "Accessibility.getFullAXTree").unwrap();
+    let released = methods
+        .iter()
+        .rposition(|m| m == "Input.dispatchMouseEvent")
+        .unwrap();
+    let reread = methods
+        .iter()
+        .rposition(|m| m == "Accessibility.getFullAXTree")
+        .unwrap();
     assert!(reread > released);
 }
 
