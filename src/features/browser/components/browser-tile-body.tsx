@@ -56,6 +56,7 @@ import { registerVirtualTab } from "@/shared/lib/virtual-viewer-registry";
 import { AddressRowEnd } from "./address-row-end";
 import { appLayerOver, hideIfSlow } from "../lib/browser-cover";
 import { AddressSuggestions } from "./address-suggestions";
+import { GoogleSignInBar } from "./google-sign-in-bar";
 import { BrowserBookmarksPage } from "./browser-bookmarks-page";
 import { BrowserHistoryPage } from "./browser-history-page";
 import { BrowserDrivingSlot } from "./browser-driving-slot";
@@ -242,6 +243,7 @@ export function BrowserTileBody({
       }}
     >
       <AddressRow tileKey={tileKey} focusOnMount={start} onGo={go} />
+      <GoogleSignInBar url={start ? undefined : page?.url} />
       <div ref={stageRef} data-browser-stage="" className="relative min-h-0 flex-1 bg-background">
         {start ? (
           <StartPage onGo={go} />
