@@ -42,6 +42,10 @@ export interface InboxChatProps {
   teamKey: string;
   /** The machine it runs on, when that machine is offline: mail waits for it. */
   offlineMachine: string | null;
+  /** The row it was opened from: the view's arrow points at it. */
+  anchor?: HTMLElement | null;
+  /** Just switched here from its other view (Chat | CLI): it shows in place, no entrance. */
+  switched?: boolean;
   /** Close it. `restoreFocus` is true for Escape, ⌘W and the close button. */
   onClose: (restoreFocus: boolean) => void;
   /** Show the agent's CLI tab with its inbox open; null when it has no tab to show. */
@@ -84,6 +88,8 @@ export function InboxChatPopover({
   handle,
   teamKey,
   offlineMachine,
+  anchor,
+  switched = false,
   onClose,
   onOpenInCli,
   view: popoverView,
@@ -219,9 +225,13 @@ export function InboxChatPopover({
   return (
     <QuickViewFrame
       frameRef={dialogRef}
+      anchor={anchor}
+      // The agent's own overlay surface and entrance, as its row popover had.
+      className="ag-quick-send ag-chat"
       name={name}
       label={`Messages with ${name}`}
       testId="agent-inbox-chat"
+      frameAttrs={{ "data-switched": switched ? "" : undefined }}
       icon={<AgentHeadFace name={name} />}
       detail={<AgentHeadStatus statusWord={statusWord} workspace={workspace} />}
       banner={<AgentAsk name={name} ask={ask} />}

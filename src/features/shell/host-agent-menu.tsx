@@ -213,7 +213,15 @@ export function HostAgentRowMenu({
     </Identity.Provider>
   );
 }
-export function HostAgentPopover({ target, onClose }: { target: Target; onClose: () => void }) {
+export function HostAgentPopover({
+  target,
+  anchor,
+  onClose,
+}: {
+  target: Target;
+  anchor?: HTMLElement | null;
+  onClose: () => void;
+}) {
   const drill = useAgentDrill(target?.teamKey ?? null);
   const rows = target ? [target.row] : [];
   const statusOf = useAgentStatusOf(rows);
@@ -225,6 +233,7 @@ export function HostAgentPopover({ target, onClose }: { target: Target; onClose:
   return (
     <QuickSendPopover
       agent={{ kind: "agent", teamKey: target.teamKey, handle: target.row.handle }}
+      anchor={anchor}
       name={target.label}
       face={resolveAgentFace(target.row, {
         name: target.label,
@@ -248,7 +257,15 @@ export function HostAgentPopover({ target, onClose }: { target: Target; onClose:
 }
 
 /** The native row's M popup (the agent's inbox chat), opened for a dashboard row. */
-export function HostAgentInboxChat({ target, onClose }: { target: Target; onClose: () => void }) {
+export function HostAgentInboxChat({
+  target,
+  anchor,
+  onClose,
+}: {
+  target: Target;
+  anchor?: HTMLElement | null;
+  onClose: () => void;
+}) {
   const drill = useAgentDrill(target?.teamKey ?? null);
   const rows = target ? [target.row] : [];
   const statusOf = useAgentStatusOf(rows);
@@ -258,6 +275,7 @@ export function HostAgentInboxChat({ target, onClose }: { target: Target; onClos
   return (
     <InboxChatPopover
       agent={{ kind: "agent", teamKey: target.teamKey, handle: row.handle }}
+      anchor={anchor}
       name={target.label}
       statusWord={agentStatusWords(statusOf(row), subagentsOf(row))}
       workspace={target.node.workspace?.label ?? null}

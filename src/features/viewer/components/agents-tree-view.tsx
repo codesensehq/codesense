@@ -1017,6 +1017,8 @@ export function AgentsTreeView({
   // One row popover at a time, on the agent's chat or its CLI (its view, switched in place).
   const [quickSend, setQuickSend] = useState<{
     kind: AgentPopoverView;
+    /** Switched to this view in the open view: it redraws in place, with no entrance. */
+    switched?: boolean;
     row: AgentSessionRow;
     /** The agent's own team: one handle can run in two. */
     teamKey: string;
@@ -1154,7 +1156,7 @@ export function AgentsTreeView({
     const open = quickSendRef.current;
     if (!open || open.kind === view) return;
     rememberAgentPopoverView(open.teamKey, open.row.handle, view);
-    setQuickSend({ ...open, kind: view });
+    setQuickSend({ ...open, kind: view, switched: true });
   }, []);
   const closeQuickSend = useCallback((restoreFocus: boolean) => {
     const open = quickSendRef.current;
@@ -1416,6 +1418,8 @@ export function AgentsTreeView({
           onClose={closeQuickSend}
           view={{ shown: "chat", onChange: switchQuickSendView }}
           details={quickDetails}
+          anchor={quickSend.anchor}
+          switched={quickSend.switched}
           onOpenInCli={
             (quickRow?.sessionId ?? quickSend.row.sessionId)
               ? () => {
@@ -1458,6 +1462,8 @@ export function AgentsTreeView({
           onClose={closeQuickSend}
           view={{ shown: "cli", onChange: switchQuickSendView }}
           details={quickDetails}
+          anchor={quickSend.anchor}
+          switched={quickSend.switched}
           onShowInCli={() => {
             // Close the popup first, so its terminal is given back before the CLI takes the tab.
             closeQuickSend(false);

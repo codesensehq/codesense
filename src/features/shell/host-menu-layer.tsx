@@ -508,9 +508,9 @@ function RequestedMenu({ request, finish }: { request: ActiveRequest; finish: Fi
         <span ref={virtualAnchor} style={anchorStyle} aria-hidden />
         {anchor &&
           (request.kind === "agent-inbox-chat" ? (
-            <HostAgentInboxChat target={target} onClose={close} />
+            <HostAgentInboxChat target={target} anchor={anchor} onClose={close} />
           ) : (
-            <HostAgentPopover target={target} onClose={close} />
+            <HostAgentPopover target={target} anchor={anchor} onClose={close} />
           ))}
       </>,
       document.body,

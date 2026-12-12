@@ -52,6 +52,10 @@ export interface QuickSendProps {
   sessionId: string | null;
   /** The machine it runs on, when that machine is offline: the reason it has no live terminal. */
   offlineMachine?: string | null;
+  /** The row it was opened from: the view's arrow points at it. */
+  anchor?: HTMLElement | null;
+  /** Just switched here from its other view (Chat | CLI): it shows in place, no entrance. */
+  switched?: boolean;
   /** Close it. `restoreFocus` is true for Escape, ⌘W and the close button, false for a press
    *  outside, another peek replacing it, or the tab opening in the CLI. */
   onClose: (restoreFocus: boolean) => void;
@@ -88,6 +92,8 @@ export function QuickSendPopover({
   ask,
   sessionId,
   offlineMachine = null,
+  anchor,
+  switched = false,
   onClose,
   onShowInCli,
   view,
@@ -176,10 +182,13 @@ export function QuickSendPopover({
   return (
     <QuickViewFrame
       frameRef={dialogRef}
+      anchor={anchor}
+      // The agent's own overlay surface and entrance, as its row popover had.
+      className="ag-quick-send ag-quick-view"
       name={name}
       testId="agent-quick-send"
       // Its terminal is not a CLI tab: the CLI's terminal verbs leave it be.
-      frameAttrs={{ [TERMINAL_POPUP_ATTR]: "" }}
+      frameAttrs={{ [TERMINAL_POPUP_ATTR]: "", "data-switched": switched ? "" : undefined }}
       icon={<AgentHeadFace name={name} face={face} mark={mark} />}
       detail={
         <AgentHeadStatus

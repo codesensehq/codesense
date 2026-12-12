@@ -87,6 +87,8 @@ function FileSheet({ file }: { file: QuickViewFile }) {
   return (
     <QuickViewSheet
       target={file}
+      // Its Files row, when one shows it: the arrow points there.
+      anchor={queryShown(`[data-filepath="${CSS.escape(file.path)}"]`)}
       name={basename(file.path)}
       detail={shownPath}
       tileKey={fileTileKeyOf(buildTeamKey(file.org, file.team), file.path)}
@@ -112,7 +114,8 @@ function QuickViewSheet({
   detail,
   tileKey,
   body,
-}: Subject & { target: QuickViewFile | QuickViewTile }) {
+  anchor,
+}: Subject & { target: QuickViewFile | QuickViewTile; anchor?: HTMLElement | null }) {
   const full = useQuickViewFull();
   // Already in a tile: going there brings it forward rather than opening it.
   const open = quickViewTargetHeld(target) === true;
@@ -121,6 +124,7 @@ function QuickViewSheet({
   const primary = open ? "Go to tile" : "Open";
   return (
     <QuickViewFrame
+      anchor={anchor}
       name={name}
       detail={detail}
       icon={face?.icon ?? <Icon size={16} className="shrink-0 text-muted-foreground" />}
@@ -167,6 +171,8 @@ export function QuickViewFrame({
   frameRef,
   testId = "quick-view",
   frameAttrs,
+  className,
+  anchor,
   children,
 }: {
   name: string;
@@ -193,7 +199,11 @@ export function QuickViewFrame({
   frameRef?: RefObject<HTMLDivElement | null>;
   testId?: string;
   /** More attributes on the frame (a terminal popup's marker). */
-  frameAttrs?: Record<string, string>;
+  frameAttrs?: Record<string, string | undefined>;
+  /** The frame's own look on top of the shared one (an agent keeps its overlay surface). */
+  className?: string;
+  /** The row it was opened from: an arrow on the frame's edge points at it, as in the mockup. */
+  anchor?: HTMLElement | null;
   children: ReactNode;
 }) {
   const ownRef = useRef<HTMLDivElement>(null);
@@ -206,6 +216,11 @@ export function QuickViewFrame({
   });
   // Placed once, when it opens: beside the column as it is then.
   const [left] = useState(besideLeftColumn);
+  // The arrow's height: the row's middle, kept inside the frame's corners.
+  const [arrowTop] = useState(() => {
+    const row = anchor?.isConnected ? anchor.getBoundingClientRect() : null;
+    return row && row.height > 0 ? Math.max(24, row.top + row.height / 2 - 6) : null;
+  });
 
   useLayoutEffect(() => {
     ref.current?.focus({ preventScroll: true });
@@ -237,6 +252,14 @@ export function QuickViewFrame({
 
   return (
     <ScopedPortal container={document.body}>
+      {arrowTop !== null && (
+        <span
+          aria-hidden
+          data-testid="quick-view-arrow"
+          className="pointer-events-none fixed z-[61] size-3 rotate-45 border-b border-l border-border bg-background"
+          style={{ left: left - 6, top: arrowTop }}
+        />
+      )}
       <div
         ref={ref}
         role="dialog"
@@ -247,7 +270,7 @@ export function QuickViewFrame({
         // none reaches the tiles behind it.
         {...{ [ROW_POPUP_ATTR]: "" }}
         {...frameAttrs}
-        className="fixed z-40 flex flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl outline-none"
+        className={`fixed z-40 flex flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl outline-none ${className ?? ""}`}
         style={{
           left,
           top: 12,
