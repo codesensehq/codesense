@@ -341,6 +341,43 @@ pub(crate) fn on_window_focus_changed<R: tauri::Runtime>(
 ) {
 }
 
+/// The least time between two focus re-reads, however often windows trade focus.
+const OUTSIDE_RECHECK_GAP: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Whether a focus at `now` re-reads, given the last re-read.
+fn outside_recheck_due(last: Option<std::time::Instant>, now: std::time::Instant) -> bool {
+    last.is_none_or(|last| now.saturating_duration_since(last) >= OUTSIDE_RECHECK_GAP)
+}
+
+/// What a window's focus re-reads in place of a watch over `~/.codesense`: the
+/// machine registry, git, and the configuration files. On macOS such a watch
+/// is a stream over the whole folder, so every write under it went through
+/// fseventsd. Changes made outside CodeSense show on return; its own show at once.
+fn recheck_outside_changes(app: &tauri::AppHandle) {
+    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    let now = std::time::Instant::now();
+    {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if !outside_recheck_due(*last, now) {
+            return;
+        }
+        *last = Some(now);
+    }
+    commands::deps::recheck_on_focus(app);
+    let files = app.clone();
+    std::thread::spawn(move || {
+        if let Some(state) = tauri::Manager::try_state::<commands::watch::WatcherState>(&files) {
+            commands::scratch_watch::recheck_configuration_files(&state);
+        }
+    });
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = commands::machines::refresh_on_focus(&handle).await {
+            log::debug!(target: "machines", "re-read registry on focus: {error}");
+        }
+    });
+}
+
 /// The OSC-133 `CommandEnd` handler for a finished terminal command. SW-XS-4: a
 /// finished command adopts nothing — the per-command reverse claim (and the cwd
 /// read it needed) is gone (X1). Kept as the named stimulus seam the
@@ -458,6 +495,8 @@ pub fn prepare_browser() {
 }
 
 pub fn run() {
+    // The clock the boot timing in the log is measured from.
+    live_hub::boot::started();
     // A WebDriver build started outside the test harness (e.g. relaunched by
     // macOS after a crash) must not touch the real profile or default port.
     #[cfg(feature = "e2e-webdriver")]
@@ -543,6 +582,9 @@ pub fn run() {
         }
         if let tauri::WindowEvent::Focused(focused) = event {
             on_window_focus_changed(window.app_handle(), *focused);
+            if *focused {
+                recheck_outside_changes(window.app_handle());
+            }
             // The window a native menu click goes to (`windows::focus`).
             let focus = tauri::Manager::state::<windows::focus::FocusTracker>(window);
             windows::focus::FocusTracker::record_window_focus(&focus, window.label(), *focused);
@@ -1031,7 +1073,6 @@ pub fn run() {
             }
             app.manage(http::ProxyCapabilityState::new_random());
             app.manage(commands::deps::DependencyManager::resolve());
-            commands::deps::start_dep_watching(app.handle().clone());
             // SW-OB-12: if the cheap startup fast-path missed the bundled agent,
             // resolve it (and gh) via a login-shell PATH probe on a background thread so
             // `.setup()` (and first paint) never blocks. Emits `dep-status-changed`
@@ -1308,6 +1349,8 @@ pub fn run() {
             mcp::start_mcp_server(app.handle().clone());
 
             log::info!(target: "system", "startup complete — all managers initialized");
+            // Every state the live hub reads is registered: its first pass may run.
+            live_hub::setup_registered(app.handle());
             Ok(())
         })
         .append_invoke_initialization_script(app_channel::init_script())
@@ -2259,6 +2302,9 @@ fn install_staged_update(app: &tauri::AppHandle) -> bool {
 #[cfg(not(cs_channel = "internal"))]
 fn relaunch_after_update(app: &tauri::AppHandle) {
     graceful_exit_cleanup();
+    // As at `RunEvent::Exit`, which this restart skips: the Browser's pages close and its
+    // engine shuts down, writing the profile's cookies, so a login survives the update.
+    browser::shutdown();
     app.restart();
 }
 
@@ -2740,3 +2786,27 @@ mod license_channel_tests {
 
 #[cfg(test)]
 mod docs_schemas;
+
+#[cfg(test)]
+mod outside_recheck_tests {
+    use super::{outside_recheck_due, OUTSIDE_RECHECK_GAP};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn the_first_focus_re_reads_and_a_burst_of_focus_changes_re_reads_once() {
+        let start = Instant::now();
+        assert!(outside_recheck_due(None, start));
+        assert!(!outside_recheck_due(
+            Some(start),
+            start + Duration::from_millis(300)
+        ));
+        assert!(!outside_recheck_due(
+            Some(start),
+            start + OUTSIDE_RECHECK_GAP - Duration::from_millis(1)
+        ));
+        assert!(outside_recheck_due(
+            Some(start),
+            start + OUTSIDE_RECHECK_GAP
+        ));
+    }
+}

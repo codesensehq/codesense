@@ -152,6 +152,15 @@ pub fn prepare() {
     if missing().is_some() {
         return;
     }
+    // The framework swaps `malloc` as it loads: a block another thread allocated before the load
+    // and frees after it traps inside the framework. So it loads only while this is the one
+    // thread; with another already running, the Browser tab says why instead of the app crashing.
+    if let Some(threads) = codesense_platform::process::own_thread_count().filter(|n| *n > 1) {
+        *FAILED.lock().unwrap() = Some(format!(
+            "The browser engine didn't load: {threads} threads were already running at launch."
+        ));
+        return;
+    }
     let Ok(exe) = std::env::current_exe() else { return };
     let loader = LibraryLoader::new(&exe, false);
     if loader.load() {
@@ -346,19 +355,26 @@ fn on_start_event() {
     } else if let Some(why) = failed() {
         Err(why)
     } else {
-        let result = APP.get().ok_or_else(|| "the app isn't ready".to_string()).and_then(start);
-        if let Err(why) = &result {
-            log::warn!(target: "browser", "the browser engine didn't start: {why}");
-            *FAILED.lock().unwrap() = Some(why.clone());
+        match APP.get().map(|app| (app, super::profile::root_for(app))) {
+            None => Err("the app isn't ready".into()),
+            // No local profile chosen yet, so no profile to open: not kept, the next tab tries again.
+            Some((_, Err(why))) => Err(why),
+            Some((app, Ok(root))) => {
+                let result = start(app, &root);
+                if let Err(why) = &result {
+                    log::warn!(target: "browser", "the browser engine didn't start: {why}");
+                    *FAILED.lock().unwrap() = Some(why.clone());
+                }
+                result
+            }
         }
-        result
     };
     for waiter in START_WAITERS.lock().unwrap().drain(..) {
         let _ = waiter.send(result.clone());
     }
 }
 
-fn start(app: &AppHandle) -> Result<(), String> {
+fn start(app: &AppHandle, root: &Path) -> Result<(), String> {
     if let Some(why) = missing() {
         return Err(why);
     }
@@ -377,8 +393,7 @@ fn start(app: &AppHandle) -> Result<(), String> {
     // The engine rewrites its log at each start: the last one is kept, so a crash leaves its log.
     let log = logs.join("engine.log");
     let _ = std::fs::rename(&log, logs.join("engine.previous.log"));
-    let root = super::profile::root_for(app)?;
-    let profile = super::profile::prepare(&root)?;
+    let profile = super::profile::prepare(root)?;
     let settings = Settings {
         // The helpers enter CEF's sandbox first thing (`codesense-browser-helper`).
         no_sandbox: 0,
@@ -443,14 +458,28 @@ fn watch_keychain(app: &AppHandle) {
     }
 }
 
-/// Deletes every cookie in the profile, when the engine runs (main thread).
-pub fn clear_cookies() {
+/// Runs `f` on the profile's cookie store, when the engine runs.
+fn with_cookies(f: impl FnOnce(&CookieManager)) {
     if !STARTED.load(Ordering::SeqCst) {
         return;
     }
     if let Some(manager) = cookie_manager_get_global_manager(None) {
-        manager.delete_cookies(None, None, None);
+        f(&manager);
     }
+}
+
+/// Writes the profile's cookies to disk now (in the background).
+fn flush_cookies() {
+    with_cookies(|manager| {
+        manager.flush_store(None);
+    });
+}
+
+/// Deletes every cookie in the profile (main thread).
+pub fn clear_cookies() {
+    with_cookies(|manager| {
+        manager.delete_cookies(None, None, None);
+    });
 }
 
 // ---- The engine's work ------------------------------------------------------------------------
@@ -539,6 +568,16 @@ fn watch_person_input() {
         let e = unsafe { event.as_ref() };
         if let Some(key) = tab_of_event(e) {
             person_input(&key);
+            // A press on the page is a press in its tile: the window focuses the tile, as a press
+            // anywhere else in it does (the page keeps the keyboard).
+            if e.r#type() != NSEventType::KeyDown && e.r#type() != NSEventType::ScrollWheel {
+                with_app(|app| {
+                    let _ = app.emit(
+                        super::SHORTCUT_EVENT,
+                        serde_json::json!({ "key": key, "action": "pressed" }),
+                    );
+                });
+            }
         }
         event.as_ptr()
     });
@@ -643,6 +682,13 @@ wrap_load_handler! {
             }
         }
 
+        /// A main-frame page that failed stops its spinner (an aborted load is replaced by the next).
+        fn on_load_error(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, error_code: Errorcode, _error_text: Option<&CefString>, _failed_url: Option<&CefString>) {
+            if frame.is_some_and(|f| f.is_main() != 0) && error_code != Errorcode::ABORTED {
+                stop_spinner(&self.key);
+            }
+        }
+
         fn on_load_end(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, http_status_code: c_int) {
             let Some(frame) = frame else { return };
             if frame.is_main() == 0 || !(200..400).contains(&http_status_code) {
@@ -656,14 +702,36 @@ wrap_load_handler! {
             // The flip to loading is the earliest sign a page started: before any network.
             if is_loading != 0 {
                 super::navigation_started(&self.key);
+            } else {
+                // A page that finished loading may have just signed the person in: its cookies
+                // go to disk now, not at the engine's next timed write, so a quit or a crash
+                // right after a login keeps it.
+                flush_cookies();
             }
+            let loading = super::loading_now(&self.key, is_loading != 0);
             with_app(|app| {
                 update_state(app, &self.key, |s| {
-                    s.loading = is_loading != 0;
+                    s.loading = loading;
                     s.can_back = can_go_back != 0;
                     s.can_forward = can_go_forward != 0;
                 })
             });
+        }
+    }
+}
+
+/// Tab `key` is no longer loading: a failed page, or its renderer gone.
+fn stop_spinner(key: &str) {
+    let loading = super::loading_now(key, false);
+    with_app(|app| update_state(app, key, |s| s.loading = loading));
+}
+
+wrap_request_handler! {
+    struct TabRequests { key: String }
+    impl RequestHandler {
+        /// The page's renderer crashed or was killed: nothing is loading any more.
+        fn on_render_process_terminated(&self, _browser: Option<&mut Browser>, _status: TerminationStatus, _error_code: c_int, _error_string: Option<&CefString>) {
+            stop_spinner(&self.key);
         }
     }
 }
@@ -726,6 +794,14 @@ wrap_keyboard_handler! {
             if event.type_ != KeyEventType::RAWKEYDOWN || event.modifiers & COMMAND_DOWN == 0 {
                 return 0;
             }
+            // ⌘ with ⌥ or ⌃: the window's own shortcuts (tile focus, moves), never the page's.
+            if let Some(chord) = super::app_chord(event.modifiers, event.windows_key_code) {
+                let key = self.key.clone();
+                with_app(|app| {
+                    let _ = app.emit(super::SHORTCUT_EVENT, serde_json::json!({ "key": key, "action": "keys", "chord": chord }));
+                });
+                return 1;
+            }
             let action = match event.windows_key_code {
                 0x59 => "history",
                 0x4C => "address",
@@ -754,6 +830,9 @@ wrap_client! {
         }
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
             Some(TabLifeSpan::new(self.key.clone()))
+        }
+        fn request_handler(&self) -> Option<RequestHandler> {
+            Some(TabRequests::new(self.key.clone()))
         }
     }
 }
@@ -952,6 +1031,9 @@ pub fn open(window: &WebviewWindow, key: &str, url: &str) -> Result<(), String> 
         )
     });
     set_tab(key, |t| t.created = true);
+    if start != "about:blank" {
+        super::sent_somewhere(key);
+    }
     log::info!(target: "browser", "opened {key}");
     Ok(())
 }
@@ -992,6 +1074,7 @@ pub fn navigate(key: &str, url: &str) -> Result<(), String> {
         let tabs = tabs.borrow();
         let tab = tabs.get(key).ok_or("no such Browser tab")?;
         let frame = tab.browser.main_frame().ok_or("the page has no frame")?;
+        super::sent_somewhere(key);
         frame.load_url(Some(&CefString::from(url)));
         Ok(())
     })
@@ -1001,6 +1084,9 @@ pub fn go(key: &str, way: &str) -> Result<(), String> {
     TABS.with(|tabs| {
         let tabs = tabs.borrow();
         let browser = &tabs.get(key).ok_or("no such Browser tab")?.browser;
+        if way != "stop" {
+            super::sent_somewhere(key);
+        }
         match way {
             "back" => browser.go_back(),
             "forward" => browser.go_forward(),

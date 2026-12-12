@@ -43,6 +43,8 @@ export interface PaneFilter {
 export interface PaneRules {
   manager?: boolean;
   statusOf: (row: AgentSessionRow) => AgentStatus;
+  /** Whether a row's agent waits on the person (`waitsOn`): what Needs you counts. */
+  waits: (row: AgentSessionRow) => boolean;
   textOf: (node: AgentTreeNode) => string;
 }
 
@@ -109,6 +111,7 @@ export function planAgentsPane(
         team.teamKey,
         { query: filter.query, status: filter.status },
         rules.statusOf,
+        rules.waits,
         rules.textOf,
       );
       for (const key of kept) keep.add(key);
@@ -137,8 +140,9 @@ export function planAgentsPane(
     }
     for (const n of rows) {
       const status = rules.statusOf(n.row);
+      const waits = rules.waits(n.row);
       for (const id of Object.keys(counts) as AgentStatusFilter[]) {
-        if (passesStatusFilter(status, id)) counts[id] += 1;
+        if (passesStatusFilter(status, waits, id)) counts[id] += 1;
       }
     }
     if (keep) {

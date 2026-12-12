@@ -123,6 +123,41 @@ vi.mock("@tauri-apps/api/event", () => ({
     return Promise.resolve(() => set.delete(fn));
   },
 }));
+// The host's needs-you set over the projected rows, as `live_hub/needs_you.rs` takes it from each
+// live session's signal: an open question, a permission ask, a block, a failure or crash, or a stop
+// that asks the person to look. The list reads only this.
+vi.mock("@/features/viewer/hooks/use-waiting-set", async (importOriginal) => {
+  const { useMemo } = await import("react");
+  const { useShallow } = await import("zustand/react/shallow");
+  const { useAgentListProjectionStore } =
+    await import("@/features/viewer/lib/agent-list-projection");
+  const { useManagedSessionStore } = await import("@/shared/stores/use-managed-session-store");
+  const asks = new Set([
+    "awaiting-answer",
+    "paused",
+    "blocked",
+    "failed",
+    "crashed",
+    "errored",
+    "dropped",
+  ]);
+  return {
+    ...(await importOriginal<typeof import("@/features/viewer/hooks/use-waiting-set")>()),
+    useWaitingSessions: () => {
+      const rows = useAgentListProjectionStore(
+        useShallow((s) =>
+          (s.sessions ?? [])
+            .filter((r) => asks.has(String(r.effectiveStatus)))
+            .map((r) => r.sessionId ?? r.handle),
+        ),
+      );
+      const asked = useManagedSessionStore(
+        useShallow((s) => Object.values(s.pendingAsks ?? {}).map((a) => a.sessionId)),
+      );
+      return useMemo(() => new Set([...rows, ...asked]), [rows, asked]);
+    },
+  };
+});
 const emitTauriEvent = (name: string) =>
   eventListeners.get(name)?.forEach((fn) => fn({ event: name, payload: null }));
 // Each agent row reads its session's progress once per render: counting those reads counts the
@@ -2329,6 +2364,7 @@ describe("AgentsList", () => {
       const dot = within(r).getByTestId("needs-you-badge");
       expect(dot).toHaveAttribute("data-mark", "blocked");
       expect(dot).toHaveAccessibleName("Blocked");
+      // Blocked waits on the person: the host's needs-you set holds its item.
       expect(filterCount("Needs you")).toBe(1);
     });
 

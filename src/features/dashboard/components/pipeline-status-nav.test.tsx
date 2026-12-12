@@ -744,7 +744,7 @@ describe("PipelineStatusNav", () => {
     expect(onFileDoubleClick).toHaveBeenCalledWith("/repo/F-1-my-story.md");
   });
 
-  it("meta-click on a story row sends to terminal, not onFileSelect (SW-FX-10 AC-7)", () => {
+  it("⌥-click on a story row puts its path in the active session, not onFileSelect", () => {
     const tree = makeTree({
       stories: [makeStory("F-1-my-story.md", "todo", { title: "My Story" })],
     });
@@ -758,14 +758,15 @@ describe("PipelineStatusNav", () => {
       />,
     );
 
-    fireEvent.click(screen.getByText("My Story"), { metaKey: true });
+    fireEvent.click(screen.getByText("My Story"), { altKey: true });
     expect(mockSendTextToTerminal).toHaveBeenCalledWith("/repo/F-1-my-story.md");
     expect(onFileSelect).not.toHaveBeenCalled();
   });
 
-  it("off macOS, ctrl-click on a story row sends to terminal and meta-click does not", () => {
+  it("⌘-click on a story row goes there (ctrl-click off macOS), as a double click does", () => {
     setPlatform("Win32");
     onTestFinished(restorePlatform);
+    const onFileDoubleClick = vi.fn();
     const tree = makeTree({
       stories: [makeStory("F-1-my-story.md", "todo", { title: "My Story" })],
     });
@@ -775,13 +776,17 @@ describe("PipelineStatusNav", () => {
         repoPath="/repo"
         selectedPath={null}
         onFileSelect={onFileSelect}
+        onFileDoubleClick={onFileDoubleClick}
       />,
     );
 
-    fireEvent.click(screen.getByText("My Story"), { metaKey: true });
-    expect(mockSendTextToTerminal).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText("My Story"), { ctrlKey: true });
-    expect(mockSendTextToTerminal).toHaveBeenCalledWith("/repo/F-1-my-story.md");
+    expect(onFileDoubleClick).toHaveBeenCalledWith("/repo/F-1-my-story.md");
+    // Off macOS the Meta key isn't the platform key: the click peeks (selects).
+    fireEvent.click(screen.getByText("My Story"), { metaKey: true });
+    expect(onFileSelect).toHaveBeenCalledWith("/repo/F-1-my-story.md");
+    expect(onFileDoubleClick).toHaveBeenCalledTimes(1);
+    expect(mockSendTextToTerminal).not.toHaveBeenCalled();
   });
 
   it("highlights selected file", () => {

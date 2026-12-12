@@ -57,6 +57,8 @@ export interface NewTabRow {
   id?: string;
   /** An image beside the label: an installed app's icon, as a data URI. */
   icon?: string;
+  /** The tile key a pick opens, when it is one fixed key (a built-in page, the Inbox, an app). */
+  tileKey?: string;
   /** A second line under the label. */
   sub?: string;
   key?: NewTabKey;
@@ -71,15 +73,16 @@ export interface NewTabRow {
 /** The built-in pages' rows, for any + menu that opens into the tree of `scopeId` at tile `cell`
  *  (SV-TW-331): Inbox, Notes, Agents, Settings, Machines, Docs and every installed app's tiles, each a tab of the tile on a pick,
  *  or a new group beside it with ⌥ (when no room, a tab). One list, so a workspace-level + can
- *  offer the same. */
-function builtInTileRows(
+ *  offer the same, and ⌘P too: with `cell` null a pick opens into the focused tile. */
+export function builtInTileRows(
   scopeId: string,
-  cell: string,
+  cell: string | null,
   orgSlug: string,
   apps: readonly InstalledAppTile[] = [],
 ): NewTabRow[] {
   const row = (label: string, key: string): NewTabRow => ({
     label,
+    tileKey: key,
     pick: () => {
       focusTile(scopeId, cell);
       openKeyInTiles(scopeId, key);
@@ -123,15 +126,34 @@ function builtInTileRows(
   ];
 }
 
+/** A web page (D65)'s row, opening a new one through `open`; dimmed, saying why, in a build
+ *  without the engine, and none while the engine is unknown. */
+export function browserRows(
+  engine: ReturnType<typeof useBrowserEngine>,
+  open: (key: string) => void,
+): NewTabRow[] {
+  return engine
+    ? [
+        {
+          label: "Browser",
+          sub: "A web page in this tile",
+          disabled: engine.available ? undefined : (engine.reason ?? "Not in this build"),
+          pick: () => open(newBrowserKey()),
+        },
+      ]
+    : [];
+}
+
 function keyOf(keystroke: string): NewTabKey | undefined {
   return keystroke
     ? { display: formatKeystrokeDisplay(keystroke), aria: ariaKeyshortcuts(keystroke) }
     : undefined;
 }
 
-/** Focuses tile `cell` of tree `scopeId`, so whatever opens next lands there. */
-function focusTile(scopeId: string, cell: string): void {
-  useTileFocus.getState().focusTile(scopeId, cell);
+/** Focuses tile `cell` of tree `scopeId`, so whatever opens next lands there; null leaves the
+ *  focus where it is. */
+function focusTile(scopeId: string, cell: string | null): void {
+  if (cell) useTileFocus.getState().focusTile(scopeId, cell);
 }
 
 /** A workspace tile's own terminals and party chat: its Terminal row starts a shell in the
@@ -162,18 +184,7 @@ export function useTileNewTabRows(
     focusTile(openScope, cell);
     openKeyInTiles(openScope, key);
   };
-  const engine = useBrowserEngine();
-  // A web page (D65), with Terminal and File (B4); dimmed, saying why, in a build without the engine.
-  const browser: NewTabRow[] = engine
-    ? [
-        {
-          label: "Browser",
-          sub: "A web page in this tile",
-          disabled: engine.available ? undefined : (engine.reason ?? "Not in this build"),
-          pick: () => open(newBrowserKey())(),
-        },
-      ]
-    : [];
+  const browser = browserRows(useBrowserEngine(), (key) => open(key)());
   const { orgSlug } = parseTeamKey(teamKey);
   const focused = useViewerStore(
     (st) => st.workspaces[teamKey]?.find((w) => w.id === st.activeWorkspace?.[teamKey]) ?? null,

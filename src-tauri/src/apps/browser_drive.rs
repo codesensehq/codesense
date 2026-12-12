@@ -778,6 +778,7 @@ pub(crate) async fn act(
         match action {
             "navigate" => {
                 let url = navigable(text("url").unwrap_or_default())?;
+                crate::browser::sent_somewhere(tile);
                 cdp.call("Page.navigate", json!({"url": url})).await?;
             }
             way => step_history(cdp, if way == "back" { -1 } else { 1 }).await?,
@@ -910,7 +911,7 @@ pub(crate) async fn act(
     if let Ok(after) = read(cdp, drives, tile).await {
         // A new page is answered whole, as is a tab with no earlier read to compare with; an act
         // on the same page answers what it changed.
-        let same_page = !loaded && !before.is_empty();
+        let same_page = !loaded && !std::collections::HashMap::is_empty(&before);
         match same_page
             .then(|| changes(&before, &drives.seen(tile)))
             .flatten()
@@ -980,7 +981,10 @@ fn seen_of(elements: &[Value], refs: &HashMap<String, i64>) -> HashMap<i64, Valu
     let mut seen = HashMap::new();
     fn walk(elements: &[Value], refs: &HashMap<String, i64>, seen: &mut HashMap<i64, Value>) {
         for e in elements {
-            let node = e["ref"].as_str().and_then(|r| refs.get(r));
+            let node = match &e["ref"] {
+                Value::String(r) => refs.get(r),
+                _ => None,
+            };
             if let (Some(node), Some(map)) = (node, e.as_object()) {
                 let mut flat = map.clone();
                 flat.remove("children");
@@ -1027,11 +1031,9 @@ fn changes(before: &HashMap<i64, Value>, after: &HashMap<i64, Value>) -> Option<
         return None;
     }
     let by_ref = |v: &mut Vec<Value>| {
-        v.sort_by_key(|e| {
-            e["ref"]
-                .as_str()
-                .and_then(|r| r[1..].parse::<u32>().ok())
-                .unwrap_or(u32::MAX)
+        v.sort_by_key(|e| match &e["ref"] {
+            Value::String(r) => Result::ok(str::parse::<u32>(&r[1..])).unwrap_or(u32::MAX),
+            _ => u32::MAX,
         })
     };
     by_ref(&mut added);

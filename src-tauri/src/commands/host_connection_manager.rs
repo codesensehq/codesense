@@ -16,7 +16,6 @@ use std::time::Duration;
 use codesense_host_proto::Census;
 use codesense_pty_core::domain::{ClientBootId, TerminalDomain, ViewerId};
 use codesense_pty_core::layout::LayoutSnapshot;
-use notify::{Config, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
 use tauri::Manager;
 use tokio::sync::Notify;
@@ -322,49 +321,6 @@ pub struct ManagerEvent {
 
 type Observer = Arc<dyn Fn(ManagerEvent) + Send + Sync>;
 
-struct RegistryWatchObservation {
-    hinted_ids: std::collections::BTreeSet<String>,
-    broad: bool,
-    event_revisions: Vec<super::machines::registry::FileRevision>,
-}
-
-fn adapt_registry_event(event: &notify::Event) -> Option<RegistryWatchObservation> {
-    let relevant = event.paths.iter().any(|path| {
-        path.components()
-            .any(|part| part.as_os_str() == "machines.d")
-            || path
-                .file_name()
-                .is_some_and(|name| name == "machine-bindings.json")
-    });
-    if !relevant {
-        return None;
-    }
-    let hinted_ids: std::collections::BTreeSet<_> = event
-        .paths
-        .iter()
-        .filter_map(|path| {
-            let name = path.file_name()?.to_str()?;
-            let id = name.strip_suffix(".yaml")?;
-            super::machines::registry::is_machine_id(id).then(|| id.to_string())
-        })
-        .collect();
-    let broad = hinted_ids.is_empty();
-    let event_revisions = event
-        .paths
-        .iter()
-        .filter_map(|path| {
-            super::machines::registry::Registry::file_revision(path)
-                .ok()
-                .flatten()
-        })
-        .collect();
-    Some(RegistryWatchObservation {
-        hinted_ids,
-        broad,
-        event_revisions,
-    })
-}
-
 struct ActiveAttempt {
     generation: AttemptGeneration,
     token: CancellationToken,
@@ -519,7 +475,6 @@ pub struct HostConnectionManager {
     shutdown_submitted: Arc<AtomicBool>,
     operations_changed: Notify,
     publication_barrier: Mutex<()>,
-    registry_watcher: Mutex<Option<(std::path::PathBuf, RecommendedWatcher)>>,
     attempt_driver: Arc<dyn RemoteAttemptDriver>,
     scheduler: Arc<dyn ConnectionScheduler>,
     open_tabs_writer: Mutex<Option<OpenTabsWriter>>,
@@ -832,7 +787,6 @@ impl Default for HostConnectionManager {
             shutdown_submitted: shutdown_submitted.clone(),
             operations_changed: Notify::new(),
             publication_barrier: Mutex::new(()),
-            registry_watcher: Mutex::new(None),
             attempt_driver: Arc::new(ProductionRemoteAttemptDriver::default()),
             scheduler: Arc::new(TokioConnectionScheduler),
             open_tabs_writer: Mutex::new(None),
@@ -997,55 +951,6 @@ impl HostConnectionManager {
             .machines
             .get(machine_id)
             .is_some_and(|gate| gate.present)
-    }
-
-    /// Watch the registry under `root`. The root is per profile, so a profile
-    /// change replaces the watch rather than keeping the old one.
-    pub(crate) fn watch_registry(
-        &self,
-        app: tauri::AppHandle,
-        root: &std::path::Path,
-    ) -> Result<(), String> {
-        if lock(&self.registry_watcher)
-            .as_ref()
-            .is_some_and(|(watched, _)| watched == root)
-        {
-            return Ok(());
-        }
-        let callback_app = app.clone();
-        let mut watcher = RecommendedWatcher::new(
-            move |event: Result<notify::Event, notify::Error>| {
-                let Ok(event) = event else {
-                    return;
-                };
-                let Some(observation) = adapt_registry_event(&event) else {
-                    return;
-                };
-                let manager = callback_app.state::<HostConnectionManager>();
-                let seq = manager.reserve_observation();
-                let observation_app = callback_app.clone();
-                tauri::async_runtime::spawn(async move {
-                    if let Err(error) = machines::observe_external_registry(
-                        observation_app,
-                        seq,
-                        observation.hinted_ids,
-                        observation.broad,
-                        observation.event_revisions,
-                    )
-                    .await
-                    {
-                        log::warn!(target: "machines", "refresh connection registry: {error}");
-                    }
-                });
-            },
-            Config::default(),
-        )
-        .map_err(|error| format!("create machine registry watcher: {error}"))?;
-        watcher
-            .watch(root, RecursiveMode::Recursive)
-            .map_err(|error| format!("watch machine registry {root:?}: {error}"))?;
-        *lock(&self.registry_watcher) = Some((root.to_path_buf(), watcher));
-        Ok(())
     }
 
     pub(crate) async fn observe_mutation(
@@ -6965,31 +6870,6 @@ mod tests {
         assert!(manager
             .settle_self_write("box-123456", m3, &disabled_revision)
             .is_empty());
-    }
-
-    #[test]
-    fn notify_event_adapter_distinguishes_exact_machine_and_broad_scope_events() {
-        let root = tempfile::tempdir().unwrap();
-        let machines = root.path().join("machines.d");
-        std::fs::create_dir_all(&machines).unwrap();
-        let declaration = machines.join("box-123456.yaml");
-        std::fs::write(&declaration, b"saved").unwrap();
-        let exact = notify::Event::new(notify::EventKind::Modify(notify::event::ModifyKind::Data(
-            notify::event::DataChange::Any,
-        )))
-        .add_path(declaration);
-        let adapted = adapt_registry_event(&exact).unwrap();
-        assert_eq!(adapted.hinted_ids, BTreeSet::from(["box-123456".into()]));
-        assert!(!adapted.broad);
-        assert_eq!(adapted.event_revisions.len(), 1);
-
-        let broad = notify::Event::new(notify::EventKind::Modify(notify::event::ModifyKind::Name(
-            notify::event::RenameMode::Any,
-        )))
-        .add_path(machines);
-        let adapted = adapt_registry_event(&broad).unwrap();
-        assert!(adapted.hinted_ids.is_empty());
-        assert!(adapted.broad);
     }
 
     #[tokio::test]

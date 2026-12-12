@@ -1468,14 +1468,33 @@ pub(crate) fn write_locked_content(
 
 /// Run `write` only if disk still holds the version `expected` names (the
 /// editor's lock: a SHA-256 of the base text, or "absent"). Shared by the
-/// worktree and context-file save commands; `None` writes unconditionally.
+/// worktree and context-file save commands and an agent's whole-file write;
+/// `None` writes unconditionally. The check and the write are one step for
+/// every save of the file ([`save_lock`]), so two saves made from the same
+/// version never both land: the second is refused as a conflict.
 fn write_locked(
     file_path: &Path,
     expected: Option<&str>,
     write: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
+    let _one_save = save_lock(file_path);
     crate::commands::worktree_editor::check_save_baseline(file_path, expected)?;
     write()
+}
+
+/// The lock a save of `path` holds from its baseline check through its write. A bounded set,
+/// chosen by the file's real path, so one file's aliases share it and saves of other files
+/// rarely wait on each other.
+fn save_lock(path: &Path) -> std::sync::MutexGuard<'static, ()> {
+    use std::hash::{Hash, Hasher};
+    static LOCKS: std::sync::OnceLock<[std::sync::Mutex<()>; 32]> = std::sync::OnceLock::new();
+    let real = Path::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    real.hash(&mut hash);
+    let locks = LOCKS.get_or_init(|| std::array::from_fn(|_| std::sync::Mutex::new(())));
+    locks[(hash.finish() % 32) as usize]
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
 }
 
 /// The worktree save's write: atomic and unsuppressed, keeping an existing
@@ -1935,6 +1954,37 @@ pub async fn delete_path(app: tauri::AppHandle, path: String) -> Result<(), Stri
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn two_saves_from_the_same_version_never_both_land() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("plan.docx");
+        std::fs::write(&path, b"version 1").unwrap();
+        let base = crate::shared::hash::sha256_hex(b"version 1");
+        let landed = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for writer in 0..8 {
+                let (path, base, landed) = (&path, &base, &landed);
+                scope.spawn(move || {
+                    let result = super::write_locked(path, Some(base), || {
+                        // Wide enough that an unlocked check would let others through.
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                        std::fs::write(path, format!("writer {writer}")).map_err(|e| e.to_string())
+                    });
+                    if result.is_ok() {
+                        landed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    } else {
+                        assert!(result.unwrap_err().starts_with("conflict:"));
+                    }
+                });
+            }
+        });
+        assert_eq!(
+            landed.into_inner(),
+            1,
+            "exactly one save from version 1 lands"
+        );
+    }
 
     #[test]
     fn the_write_gate_refuses_the_codesense_docs_even_through_dot_dot() {

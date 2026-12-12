@@ -38,8 +38,11 @@ function teamOf(
 }
 
 const statuses: Record<string, AgentStatus> = {};
+/** The handles the host's needs-you set holds, as a test sets them. */
+const waiting = new Set<string>();
 const rules: PaneRules = {
   statusOf: (r) => statuses[r.handle] ?? "running",
+  waits: (r) => waiting.has(r.handle),
   textOf: (n: AgentTreeNode) => `${n.row.handle} ${n.workspace?.label ?? ""}`,
 };
 const NO_FILTER = { query: "", status: "all" as const, workspace: null };
@@ -79,6 +82,7 @@ describe("planAgentsPane", () => {
   it("counts each Show bucket after the chip and the arrow, so the bucket in use counts the rows shown", () => {
     statuses.worker = "awaiting-answer";
     statuses.elsewhere = "awaiting-answer";
+    waiting.add("worker").add("elsewhere");
     try {
       const arrow = { teamKey: "team-1", workspaceId: "ws-a" };
       const all = planAgentsPane(teams, { ...NO_FILTER, workspace: arrow }, rules);
@@ -98,6 +102,7 @@ describe("planAgentsPane", () => {
     } finally {
       delete statuses.worker;
       delete statuses.elsewhere;
+      waiting.clear();
     }
   });
 
@@ -155,6 +160,7 @@ describe("planAgentsPane", () => {
 
   it("applies the search and Show filter, and counts what is left", () => {
     statuses.worker = "awaiting-answer";
+    waiting.add("worker");
     try {
       const search = planAgentsPane(teams, { ...NO_FILTER, query: "elsewhere" }, rules);
       expect(search.visible).toBe(1);
@@ -165,6 +171,23 @@ describe("planAgentsPane", () => {
       expect(needs.counts.all).toBe(3);
     } finally {
       delete statuses.worker;
+      waiting.clear();
+    }
+  });
+
+  it("counts under Needs you what the host's set holds: a working agent with a card, not a status alone", () => {
+    // The worker works on with a merge card waiting on the person; the lead's status says it
+    // waits, but the set holds nothing from it.
+    statuses.lead = "awaiting-answer";
+    waiting.add("worker");
+    try {
+      const plan = planAgentsPane(teams, NO_FILTER, rules);
+      expect(plan.counts).toEqual({ all: 3, needs: 1, working: 1, idle: 1 });
+      const needs = planAgentsPane(teams, { ...NO_FILTER, status: "needs" }, rules);
+      expect(needs.keep).toEqual(new Set([agentRowKey("team-1", "worker")]));
+    } finally {
+      delete statuses.lead;
+      waiting.clear();
     }
   });
 
@@ -184,6 +207,7 @@ describe("planAgentsPane twin handles", () => {
     ];
     const byWs: PaneRules = {
       statusOf: (r) => (r.sessionId === "sid-twin-2" ? "awaiting-answer" : "running"),
+      waits: (r) => r.sessionId === "sid-twin-2",
       textOf: (n) => `${n.row.handle} ${n.workspace?.label ?? ""}`,
     };
     const search = planAgentsPane(twins, { ...NO_FILTER, query: "ws-x" }, byWs);

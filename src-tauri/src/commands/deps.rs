@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use log::{debug, info, warn};
-use notify::{Config, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
 use tauri::{Emitter, Manager};
 
@@ -156,6 +155,9 @@ struct AgentEntry {
 struct DependencyManagerInner {
     git_path: Option<PathBuf>,
     git_version: Option<String>,
+    /// Git is being found on the startup background thread (never on the main thread at launch);
+    /// its status says so meanwhile, so the splash waits instead of reporting it missing.
+    git_resolving: bool,
     /// The user's `gh`. Optional: only the setup guide reads it.
     gh: GhEntry,
     /// SW-AN-44: resolved agent binaries keyed by descriptor basename (was a single
@@ -190,6 +192,8 @@ pub struct GitStatus {
     pub available: bool,
     pub path: Option<String>,
     pub version: Option<String>,
+    /// Still being found at launch: neither available nor missing yet.
+    pub resolving: bool,
 }
 
 /// The GitHub CLI's detected state. Startup only stats the known locations (no spawn, no
@@ -330,6 +334,13 @@ impl DependencyManager {
             .git_path
             .clone()
     }
+    /// Whether git is still being found at launch.
+    pub fn git_resolving(&self) -> bool {
+        self.inner
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .git_resolving
+    }
     /// Resolve managed binary paths. Called once on startup.
     pub fn resolve() -> Self {
         let bin_dir = codesense_bin_dir();
@@ -339,7 +350,9 @@ impl DependencyManager {
             let _ = std::fs::create_dir_all(dir);
         }
 
-        let (git_path, git_version) = Self::resolve_git();
+        // Git is found on the startup background thread (`spawn_agent_background_resolve`): its
+        // `--version` probe and login-shell `$PATH` step can take seconds, never on first paint.
+        let (git_path, git_version) = (None, None);
         // gh starts resolving: a stat of its known locations only. The login-shell `$PATH`
         // and `gh --version` run on the background thread with the agents.
         let gh = GhEntry {
@@ -354,9 +367,7 @@ impl DependencyManager {
         // emits `dep-status-changed`.
         info!(
             target: "deps",
-            "resolve complete: git={} (version={}), agent=pending (resolving in background)",
-            git_path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "not found".into()),
-            git_version.as_deref().unwrap_or("unknown"),
+            "resolve started: git and agent pending (resolving in background)"
         );
 
         // SW-AN-44: seed the bundled (default) basename in the resolving state so
@@ -376,6 +387,7 @@ impl DependencyManager {
             inner: RwLock::new(DependencyManagerInner {
                 git_path,
                 git_version,
+                git_resolving: true,
                 gh,
                 agents,
             }),
@@ -420,7 +432,8 @@ impl DependencyManager {
     /// Used by the file watcher (git health at `~/.codesense/bin`) and the
     /// post-git-install refresh — neither of which should trigger the heavy
     /// login-shell agent probe. Cheap (filesystem stat + `git --version`).
-    pub fn re_resolve_git(&self) {
+    /// Returns whether git's path or version changed.
+    pub fn re_resolve_git(&self) -> bool {
         let (git_path, git_version) = Self::resolve_git();
 
         info!(
@@ -431,8 +444,11 @@ impl DependencyManager {
         );
 
         let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        let changed = inner.git_path != git_path || inner.git_version != git_version;
         inner.git_path = git_path;
+        inner.git_resolving = false;
         inner.git_version = git_version;
+        changed
     }
 
     /// Re-resolve the GitHub CLI only, against the process-wide login-shell `$PATH`
@@ -846,6 +862,7 @@ impl DependencyManager {
                 available: inner.git_path.is_some(),
                 path: inner.git_path.as_ref().map(|p| p.display().to_string()),
                 version: inner.git_version.clone(),
+                resolving: inner.git_resolving,
             },
             git_install: git_install_hint(std::env::consts::OS),
             gh: GhStatus {
@@ -960,6 +977,7 @@ impl DependencyManager {
             inner: RwLock::new(DependencyManagerInner {
                 git_path: None,
                 git_version: None,
+                git_resolving: false,
                 gh: GhEntry::default(),
                 agents: BTreeMap::new(),
             }),
@@ -996,6 +1014,7 @@ impl DependencyManager {
             inner: RwLock::new(DependencyManagerInner {
                 git_path: None,
                 git_version: None,
+                git_resolving: false,
                 gh: GhEntry::default(),
                 agents,
             }),
@@ -1921,14 +1940,20 @@ pub fn spawn_agent_background_resolve(app: tauri::AppHandle) {
     let basename = crate::agents::builtin::preferred_binary().to_owned();
     let agent_resolving = app.state::<DependencyManager>().agent_resolving(&basename);
     let gh_resolving = app.state::<DependencyManager>().gh_resolving();
-    if !agent_resolving && !gh_resolving {
+    let git_resolving = app.state::<DependencyManager>().git_resolving();
+    if !agent_resolving && !gh_resolving && !git_resolving {
         return;
     }
     tauri::async_runtime::spawn_blocking(move || {
+        let dm = app.state::<DependencyManager>();
+        // Git first: the app's one required dependency, and the splash waits on it.
+        if git_resolving {
+            dm.re_resolve_git();
+            let _ = app.emit("dep-status-changed", ());
+        }
         // One login-shell `$PATH` probe for the agent and gh; the agent goes first so
         // the splash clears before gh's version check.
         let login_path = cli::search_path(probe_login_path);
-        let dm = app.state::<DependencyManager>();
         if agent_resolving {
             dm.resolve_agent_with_login_path(&basename, login_path.as_deref(), || {
                 let _ = app.emit("dep-status-changed", ());
@@ -1977,110 +2002,20 @@ pub fn spawn_builtin_agents_warm<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
 }
 
 // ---------------------------------------------------------------------------
-// Dependency File Watcher
+// Dependency re-check on focus
 // ---------------------------------------------------------------------------
 
-/// Holds the dependency file watcher so it stays alive for the app lifetime.
-pub struct DepWatcherState {
-    _watcher: Mutex<Option<RecommendedWatcher>>,
-}
-
-/// Check if a file event is relevant to dependency health.
-/// Only reacts to changes on `git`, the agent binary, or `manifest.json`
-/// filenames. SW-AN-2: the agent binary name is descriptor data, not a literal.
-fn is_dep_relevant_file(path: &Path) -> bool {
-    let name = path.file_name().and_then(|n| n.to_str());
-    matches!(name, Some("git" | "manifest.json"))
-        || name == Some(crate::agents::builtin::preferred_binary())
-}
-
-/// Start watching dependency files for deletions or modifications.
-/// Watches `~/.codesense/bin/` and `~/.codesense/` (NonRecursive).
-/// On relevant events: calls `DependencyManager::re_resolve()` then emits `dep-status-changed`.
-/// Errors are logged but do not crash the app.
-pub fn start_dep_watching(app: tauri::AppHandle) {
-    let codesense_dir = match super::paths::codesense_home_dir() {
-        Some(d) => d,
-        None => {
-            warn!(target: "deps", "dep watcher: no home directory, skipping");
-            app.manage(DepWatcherState {
-                _watcher: Mutex::new(None),
-            });
-            return;
+/// Re-resolve git when a window gains focus and tell the windows only when it
+/// changed, so a git installed or removed outside CodeSense shows on return.
+/// Nothing watches `~/.codesense`: on macOS a watch there is a stream over the
+/// whole folder, which put every write under it through fseventsd.
+pub fn recheck_on_focus(app: &tauri::AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if app.state::<DependencyManager>().re_resolve_git() {
+            let _ = app.emit("dep-status-changed", ());
         }
-    };
-
-    let bin_dir = codesense_dir.join("bin");
-
-    // Ensure directories exist before watching
-    let _ = std::fs::create_dir_all(&bin_dir);
-
-    let app_handle = app.clone();
-    let last_emit: Arc<Mutex<Instant>> =
-        Arc::new(Mutex::new(Instant::now() - Duration::from_secs(10)));
-
-    let watcher_result = RecommendedWatcher::new(
-        move |res: Result<notify::Event, notify::Error>| {
-            let event = match res {
-                Ok(e) => e,
-                Err(e) => {
-                    debug!(target: "deps", "dep watcher error: {}", e);
-                    return;
-                }
-            };
-
-            // Check if any event path is a relevant dep file
-            let relevant = event.paths.iter().any(|p| is_dep_relevant_file(p));
-            if !relevant {
-                return;
-            }
-
-            // Debounce: skip if emitted within 500ms
-            if let Ok(mut last) = last_emit.lock() {
-                let now = Instant::now();
-                if now.duration_since(*last) < Duration::from_millis(500) {
-                    return;
-                }
-                *last = now;
-            }
-
-            // Re-resolve cached dependency state before notifying frontend.
-            // SW-OB-12: git-only — the watcher covers `~/.codesense/bin` (managed
-            // git); claude is detected elsewhere (re-check button / startup probe)
-            // and must not trigger a login-shell spawn on every bin write.
-            let deps = app_handle.state::<DependencyManager>();
-            deps.re_resolve_git();
-
-            info!(target: "deps", "dep watcher: file change detected, emitting dep-status-changed");
-            let _ = app_handle.emit("dep-status-changed", ());
-        },
-        Config::default(),
-    );
-
-    match watcher_result {
-        Ok(mut watcher) => {
-            if bin_dir.exists() {
-                if let Err(e) = watcher.watch(&bin_dir, RecursiveMode::NonRecursive) {
-                    warn!(target: "deps", "dep watcher: failed to watch bin dir: {}", e);
-                }
-            }
-            if codesense_dir.exists() {
-                if let Err(e) = watcher.watch(&codesense_dir, RecursiveMode::NonRecursive) {
-                    warn!(target: "deps", "dep watcher: failed to watch codesense dir: {}", e);
-                }
-            }
-            info!(target: "deps", "dep watcher: started (watching {:?} and {:?})", bin_dir, codesense_dir);
-            app.manage(DepWatcherState {
-                _watcher: Mutex::new(Some(watcher)),
-            });
-        }
-        Err(e) => {
-            warn!(target: "deps", "dep watcher: failed to create watcher: {}. App continues without dep watching.", e);
-            app.manage(DepWatcherState {
-                _watcher: Mutex::new(None),
-            });
-        }
-    }
+    });
 }
 
 // codesense-bridge symlink under ~/.codesense/bin/.
@@ -3073,6 +3008,29 @@ mod tests {
     }
 
     #[test]
+    fn git_says_resolving_until_the_background_resolve_has_run() {
+        let dm = DependencyManager {
+            inner: RwLock::new(DependencyManagerInner {
+                git_path: None,
+                git_version: None,
+                git_resolving: true,
+                gh: GhEntry::default(),
+                agents: BTreeMap::new(),
+            }),
+            stale_resolve: Mutex::new(()),
+            known_locations: Box::new(no_known_locations),
+        };
+        // At launch: neither available nor missing, so the splash waits.
+        let status = dm.status();
+        assert!(status.git.resolving && !status.git.available);
+        assert!(dm.git_resolving());
+        // The background thread's resolve settles it, whatever it finds.
+        dm.re_resolve_git();
+        assert!(!dm.git_resolving());
+        assert!(!dm.status().git.resolving);
+    }
+
+    #[test]
     fn test_dependency_status_serialization() {
         let mut agents = BTreeMap::new();
         agents.insert(
@@ -3087,6 +3045,7 @@ mod tests {
             inner: RwLock::new(DependencyManagerInner {
                 git_path: None,
                 git_version: None,
+                git_resolving: false,
                 gh: GhEntry::default(),
                 agents,
             }),
@@ -3126,6 +3085,7 @@ mod tests {
             inner: RwLock::new(DependencyManagerInner {
                 git_path: None,
                 git_version: None,
+                git_resolving: false,
                 gh: GhEntry::default(),
                 agents,
             }),
@@ -3204,6 +3164,7 @@ mod tests {
             inner: RwLock::new(DependencyManagerInner {
                 git_path: None,
                 git_version: None,
+                git_resolving: false,
                 gh: GhEntry::default(),
                 agents,
             }),
@@ -3411,19 +3372,23 @@ mod tests {
     fn test_dependency_manager_re_resolve() {
         use std::os::unix::fs::PermissionsExt;
 
-        // SW-OB-12: resolve() seeds the default agent as resolving (background
+        // SW-OB-12: resolve() seeds the default agent and git as resolving (background
         // probe pending); re_resolve() runs the FULL resolution synchronously
         // (login-shell PATH probe, then known locations as the fallback). So resolve() and re_resolve() may
         // legitimately differ. The invariants that must hold:
-        //   - git resolution is unchanged across re_resolve (same logic),
-        //   - re_resolve clears the resolving flag,
+        //   - re_resolve resolves git and clears its resolving flag (resolve leaves git to the
+        //     background probe),
+        //   - re_resolve clears the agent's resolving flag,
         //   - re_resolve is idempotent with itself.
         let basename = crate::agents::builtin::preferred_binary();
         let dm = DependencyManager::resolve();
-        let git_before = dm.git();
+        assert!(
+            dm.git_resolving(),
+            "resolve leaves git to the background probe"
+        );
 
         dm.re_resolve();
-        assert_eq!(dm.git(), git_before, "git resolution must be stable");
+        assert!(!dm.git_resolving(), "re_resolve resolves git");
         assert!(
             !dm.agent_resolving(basename),
             "re_resolve must clear resolving"
@@ -3504,46 +3469,6 @@ mod tests {
     }
 
     // ===== Dependency file watcher tests =====
-
-    #[test]
-    fn test_is_dep_relevant_file_git() {
-        assert!(is_dep_relevant_file(Path::new(
-            "/home/user/.codesense/bin/git"
-        )));
-    }
-
-    #[test]
-    fn test_is_dep_relevant_file_claude() {
-        assert!(is_dep_relevant_file(Path::new(
-            "/home/user/.codesense/bin/claude"
-        )));
-    }
-
-    #[test]
-    fn test_is_dep_relevant_file_manifest() {
-        assert!(is_dep_relevant_file(Path::new(
-            "/home/user/.codesense/manifest.json"
-        )));
-    }
-
-    #[test]
-    fn test_is_dep_relevant_file_rejects_unrelated() {
-        assert!(!is_dep_relevant_file(Path::new(
-            "/home/user/.codesense/bin/node"
-        )));
-        assert!(!is_dep_relevant_file(Path::new(
-            "/home/user/.codesense/config.json"
-        )));
-        assert!(!is_dep_relevant_file(Path::new(
-            "/home/user/.codesense/bin/"
-        )));
-        assert!(!is_dep_relevant_file(Path::new("/tmp/random.txt")));
-    }
-
-    #[test]
-    fn test_is_dep_relevant_file_empty_path() {
-        assert!(!is_dep_relevant_file(Path::new("")));
-    }
 
     /// known_git_locations includes the standard system + Homebrew bin paths the
     /// fast-path stats before the login-shell probe.
@@ -3778,6 +3703,7 @@ mod tests {
             inner: RwLock::new(DependencyManagerInner {
                 git_path: None,
                 git_version: None,
+                git_resolving: false,
                 gh: GhEntry::default(),
                 agents,
             }),

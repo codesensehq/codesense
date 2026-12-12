@@ -69,17 +69,17 @@ function renderNav() {
 }
 
 describe("PipelineStatusNav — installed groups are browse-only (SLW-NC-1)", () => {
-  it("cmd+click on a CONTEXT folder sends its path to the terminal", () => {
+  it("⌥-click on a CONTEXT folder sends its path to the terminal", () => {
     renderNav();
     const btn = screen.getByText("context-epic").closest("button")!;
-    fireEvent.click(btn, { metaKey: true });
+    fireEvent.click(btn, { altKey: true });
     expect(mockSend).toHaveBeenCalledWith("/ctx/pipe/in-progress/context-epic");
   });
 
-  it("cmd+click on an INSTALLED group does NOT send a (bogus) path to the terminal", () => {
+  it("⌥-click on an INSTALLED group does NOT send a (bogus) path to the terminal", () => {
     renderNav();
     const btn = screen.getByText("alderco/codesense").closest("button")!;
-    fireEvent.click(btn, { metaKey: true });
+    fireEvent.click(btn, { altKey: true });
     expect(mockSend).not.toHaveBeenCalled();
   });
 

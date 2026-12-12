@@ -14,6 +14,7 @@ import { StatusMark } from "@/shared/components/status-mark";
 import { fuzzyScore } from "@/shared/lib/fuzzy-match";
 import { stripViewerExtension } from "@/shared/lib/viewer-file-type";
 import { carryFocusOwner } from "@/shared/lib/focus-owner";
+import { hasMod } from "@/shared/lib/shortcuts/keystroke";
 import { ScopedPortal } from "@/shared/lib/warm-scopes";
 
 /**
@@ -49,12 +50,24 @@ export interface QuickPickerItem {
   chord?: string;
   /** Something waits behind this row: a dot before the chord, and the sublabel says so. */
   waiting?: boolean;
+  /** Shown only while this holds for the trimmed query (an app's + New row, for its name). */
+  when?: (query: string) => boolean;
+}
+
+/** How a row was picked: with ⌥ held, it opens in a group of the person's choosing. */
+export interface QuickPickHow {
+  alt: boolean;
 }
 
 interface QuickOpenDialogProps {
   open: boolean;
   onClose: () => void;
-  onSelect: (id: string) => void;
+  onSelect: (id: string, how: QuickPickHow) => void;
+  /** ⇧↵ or a click on a row: look at it in the quick view instead of opening it; ↵ and ⌘-click
+   *  still pick. Unset, ⇧↵ and a click pick. */
+  onPeek?: (id: string) => void;
+  /** A line under the results, such as the keys a pick takes. */
+  hint?: string;
   items: QuickPickerItem[];
   /** Search-input placeholder. Defaults to the file-open copy. */
   placeholder?: string;
@@ -97,6 +110,8 @@ export function QuickOpenDialog({
   open,
   onClose,
   onSelect,
+  onPeek,
+  hint,
   items,
   placeholder = "Search files...",
   emptyLabel = "No files found",
@@ -145,8 +160,9 @@ export function QuickOpenDialog({
   // sublabel — so an item is findable by the text on either line. (Epic picker
   // rows, for one, display their title as the label but carry a dir slug as the
   // sublabel; searching sublabel alone made them unfindable by name.)
+  const shown = items.filter((item) => !item.when || item.when(q));
   const filtered = q
-    ? items
+    ? shown
         .map((item) => ({
           item,
           score: Math.max(
@@ -160,7 +176,7 @@ export function QuickOpenDialog({
         // before.
         .sort((a, b) => (a.item.tier ?? 0) - (b.item.tier ?? 0) || b.score - a.score)
         .map((r) => r.item)
-    : items;
+    : shown;
 
   const visible = filtered.slice(0, MAX_VISIBLE);
   const iconGutter = visible.some((item) => item.icon);
@@ -209,16 +225,22 @@ export function QuickOpenDialog({
         moveSelection(-1);
       } else if (e.key === "Enter") {
         e.preventDefault();
-        if (visible[selectedIndex]) {
-          onSelect(visible[selectedIndex].id);
+        const item = visible[selectedIndex];
+        if (!item) return;
+        if (e.shiftKey && onPeek) {
+          // Closed first, so the peek shows beside the left column with nothing over it.
           onClose();
+          onPeek(item.id);
+          return;
         }
+        onSelect(item.id, { alt: e.altKey });
+        onClose();
       } else if (e.key === "Escape") {
         e.preventDefault();
         onClose();
       }
     },
-    [visible, selectedIndex, moveSelection, onSelect, onClose],
+    [visible, selectedIndex, moveSelection, onSelect, onPeek, onClose],
   );
 
   // The dialog is drawn from the body; an anchor where it opened gives it that tile and pane.
@@ -302,8 +324,14 @@ export function QuickOpenDialog({
                       className={`w-full text-left px-3 py-2 flex items-center gap-2 transition-colors ${
                         selected ? "bg-accent text-accent-foreground" : "hover:bg-muted/50"
                       }`}
-                      onClick={() => {
-                        onSelect(item.id);
+                      onClick={(e) => {
+                        // With a peek, a click looks (as a click does everywhere) and ⌘-click goes.
+                        if (onPeek && !hasMod(e)) {
+                          onClose();
+                          onPeek(item.id);
+                          return;
+                        }
+                        onSelect(item.id, { alt: e.altKey });
                         onClose();
                       }}
                       onMouseMove={() => setSelectedId(item.id)}
@@ -356,6 +384,9 @@ export function QuickOpenDialog({
                 </div>
               )}
             </div>
+            {hint && (
+              <div className="border-t px-3 py-1.5 text-xs text-muted-foreground">{hint}</div>
+            )}
           </div>
         </div>
       </ScopedPortal>

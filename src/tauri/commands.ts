@@ -6255,6 +6255,8 @@ export interface GitStatus {
   available: boolean;
   path: string | null;
   version: string | null;
+  /** Still being found at launch (off the main thread): neither available nor missing yet. */
+  resolving?: boolean;
 }
 
 /** The GitHub CLI, detected like git. Whether it is signed in is not part of this status.
