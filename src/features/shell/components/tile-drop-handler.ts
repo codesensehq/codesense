@@ -217,8 +217,9 @@ interface JoinBar {
 }
 
 /** The workspace tiles' bars `source` can join as drawn, in each of `layouts`: a terminal, a file,
- *  a chat or an agent tab joins any other workspace tile's bar; a workspace's own tile (the
- *  workspace itself) joins none. */
+ *  a chat or an agent tab joins any other workspace tile's bar that takes it (not a full one); a
+ *  workspace's own tile (the workspace itself) joins none. A bar that would refuse is never
+ *  offered, so its hint never says Join. */
 function joinBars(
   teamKey: string,
   layouts: ReadonlyMap<string, TileLayout>,
@@ -231,6 +232,8 @@ function joinBars(
   for (const [scope, layout] of layouts) {
     for (const cell of leafWorkspaceIds(layout.tree)) {
       if (cell === source.cell || !workspaces.has(cell)) continue;
+      const end = tabsOf(layout.cells, cell).keys.length;
+      if (source.kind !== "terminal" && !dropOnBar(layout, source, cell, end)) continue;
       const frame = queryShown(
         `[data-tile-body][data-tile-shown="true"] [data-tile-frame="${CSS.escape(cell)}"]`,
       );
@@ -677,7 +680,11 @@ function joinBar(
   name: string,
 ) {
   const dropped = dropOnBar(layoutOf(teamKey), source, cell, index);
-  if (!dropped) return;
+  // Refused after all (the bar filled while the drag hovered): say so, never nothing.
+  if (!dropped) {
+    postStatusLine({ kind: "info", text: `${name} can't join ${tileNameOf(teamKey, cell)}` });
+    return;
+  }
   const { renamed } = dropped;
   if (!commitTileLayout(teamKey, dropped.layout, { gesture: "tile.dragJoin" }, undefined, renamed))
     return;
