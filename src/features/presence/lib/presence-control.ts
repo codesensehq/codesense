@@ -53,12 +53,22 @@ const usePresenceControls = create<PresenceControlStore>(() => ({ byRole: {} }))
 
 /** The engine's snapshot replaces the mirror. */
 export function applyPresentSnapshot(snapshot: PresentSnapshot): void {
+  snapshotsApplied += 1;
   usePresenceControls.setState({ byRole: snapshot.byRole ?? {} });
 }
 
+/** How many snapshots were shown: a read that answers after a newer one keeps the newer one. */
+let snapshotsApplied = 0;
+
 /** Reads the engine's set again: after a change it refused, or on first use. */
 export function refreshPresentSet(): Promise<void> {
-  return presencePresentGet().then(applyPresentSnapshot, () => {});
+  const seen = snapshotsApplied;
+  return presencePresentGet().then(
+    (snapshot) => {
+      if (snapshotsApplied === seen) applyPresentSnapshot(snapshot);
+    },
+    () => {},
+  );
 }
 
 /** Shows `patch` at once, then takes the engine's answer; a refused change reads the set again.
