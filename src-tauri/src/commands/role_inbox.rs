@@ -576,27 +576,44 @@ pub(crate) const ROLE_RENEW_INTERVAL: std::time::Duration = std::time::Duration:
 
 /// The team stores holding role registrations that name a session, which the
 /// renewer visits each tick. A store is noted when a session registers (or claims)
-/// in it and dropped once a tick finds no live session registration there.
+/// in it and dropped once a tick finds no live session registration there, unless it
+/// was noted again since that tick read it: a registration committing while the tick ran.
 #[derive(Default)]
-pub(crate) struct RoleRenewalStores(std::sync::Mutex<std::collections::BTreeSet<PathBuf>>);
+pub(crate) struct RoleRenewalStores(std::sync::Mutex<RenewalNotes>);
+
+/// Each noted store, by the count of the note that last named it.
+#[derive(Default)]
+pub(crate) struct RenewalNotes {
+    notes: u64,
+    stores: std::collections::BTreeMap<PathBuf, u64>,
+}
 
 impl RoleRenewalStores {
     pub(crate) fn note(&self, path: PathBuf) {
-        if let Ok(mut stores) = self.0.lock() {
-            stores.insert(path);
+        if let Ok(mut noted) = self.0.lock() {
+            noted.notes += 1;
+            let note = noted.notes;
+            noted.stores.insert(path, note);
         }
     }
 
-    fn noted_paths(&self) -> Vec<PathBuf> {
+    /// Each noted store, with the note it was read under (see [`Self::forget`]).
+    fn noted_paths(&self) -> Vec<(PathBuf, u64)> {
         self.0
             .lock()
-            .map(|stores| stores.iter().cloned().collect())
+            .map(|noted| {
+                let stores = noted.stores.iter();
+                stores.map(|(path, note)| (path.clone(), *note)).collect()
+            })
             .unwrap_or_default()
     }
 
-    fn forget(&self, path: &PathBuf) {
-        if let Ok(mut stores) = self.0.lock() {
-            stores.remove(path);
+    /// Forget `path` as read under `note`, unless it was noted again since.
+    fn forget(&self, path: &PathBuf, note: u64) {
+        if let Ok(mut noted) = self.0.lock() {
+            if noted.stores.get(path) == Some(&note) {
+                noted.stores.remove(path);
+            }
         }
     }
 }
@@ -718,7 +735,7 @@ async fn renew_noted_stores(app: &tauri::AppHandle, liveness: Liveness) {
         return;
     };
     let mut changed = false;
-    for path in stores.noted_paths() {
+    for (path, note) in stores.noted_paths() {
         let (liveness, store_path) = (liveness.clone(), path.clone());
         let report = await_blocking("role_renewal", move || {
             // RI-2-ALLOW: inside await_blocking closure, off the async runtime.
@@ -752,7 +769,7 @@ async fn renew_noted_stores(app: &tauri::AppHandle, liveness: Liveness) {
                     super::workspace_chat::role_chat::sweep(app, path.clone()).await;
                 }
                 if report.remaining == 0 {
-                    stores.forget(&path);
+                    stores.forget(&path, note);
                 }
             }
             Err(error) => {
@@ -810,6 +827,26 @@ fn _types_used() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A store noted while a renewal tick ran (a registration committing then) outlives that
+    /// tick's finding the store empty: forgetting it left the new registration unrenewed, so its
+    /// role lapsed one TTL after launch.
+    #[test]
+    fn a_store_noted_during_a_tick_is_kept_when_that_tick_found_it_empty() {
+        let stores = RoleRenewalStores::default();
+        let path = PathBuf::from("/org/team/weft.sqlite3");
+        stores.note(path.clone());
+        let read = stores.noted_paths();
+        assert_eq!(read.len(), 1);
+        // A session registers in the store while the tick reads it as empty.
+        stores.note(path.clone());
+        stores.forget(&path, read[0].1);
+        assert_eq!(stores.noted_paths().len(), 1, "the new note is kept");
+        // A later tick that finds it empty, with no note since, forgets it.
+        let read = stores.noted_paths();
+        stores.forget(&path, read[0].1);
+        assert!(stores.noted_paths().is_empty());
+    }
     use crate::mcp::session_list::{SessionListRow, SessionState};
     use crate::weft::role_inbox::SessionLiveness;
 
