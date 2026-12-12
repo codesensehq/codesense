@@ -7,6 +7,7 @@ const m = vi.hoisted(() => ({
   panel: vi.fn(),
   aside: vi.fn(async () => "acme:default" as string | null),
   bindings: {} as Record<string, string>,
+  listener: null as null | ((s: { bindings: Record<string, string> }) => void),
 }));
 vi.mock("./slot-areas", () => ({
   sendWorkspaceToArea: m.send,
@@ -14,7 +15,10 @@ vi.mock("./slot-areas", () => ({
   workspaceScopeOf: (team: string, id: string) => `${team}|${id}`,
   useSlotAreas: {
     getState: () => ({ bindings: m.bindings, areas: [{ id: "right" }, { id: "bottom" }] }),
-    subscribe: () => () => {},
+    subscribe: (listener: (s: { bindings: Record<string, string> }) => void) => {
+      m.listener = listener;
+      return () => {};
+    },
   },
 }));
 vi.mock("./slot-defaults", () => ({ whenAreaRegistered: async () => true }));
@@ -135,9 +139,20 @@ describe("the pane tools in the window", () => {
   });
 
   it("puts back what each pane showed on the next start", async () => {
-    localStorage.setItem("codesense.pane-workspaces", JSON.stringify({ right: "ws-leads" }));
+    // The bottom pane's workspace can't be put back this start (gone, or not ready yet).
+    localStorage.setItem(
+      "codesense.pane-workspaces",
+      JSON.stringify({ right: "ws-leads", bottom: "ws-later" }),
+    );
     await restorePaneWorkspaces();
     expect(m.send).toHaveBeenCalledWith("acme:default|ws-leads", "right");
+    // A change to the right pane keeps the bottom's saved workspace for the next start.
+    m.bindings = { right: "acme:default|ws-leads" };
+    m.listener?.({ bindings: m.bindings });
+    expect(JSON.parse(localStorage.getItem("codesense.pane-workspaces")!)).toEqual({
+      right: "ws-leads",
+      bottom: "ws-later",
+    });
     // A start is no undo step, and leaves the pane shown or hidden as the person left it.
     expect(undo.record).not.toHaveBeenCalled();
     expect(m.panel).not.toHaveBeenCalled();
