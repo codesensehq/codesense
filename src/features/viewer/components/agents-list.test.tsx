@@ -36,6 +36,7 @@ vi.mock("@/features/viewer/lib/agent-popover-view", async (actual) => {
 import { NEW_WORKSPACE_TERMINAL_EVENT } from "../lib/new-workspace-terminal";
 import { resetPresenceControlsForTests } from "@/features/presence/lib/presence-control";
 import { usePresenceStore } from "@/features/presence/lib/presence-store";
+import { usePresenceFollow } from "@/features/presence/lib/presence-follow";
 
 let listResult: AgentSessionRow[] = [];
 let lateRoster: Promise<AgentSessionRow[]> | null = null;
@@ -9266,5 +9267,19 @@ describe("the person's control over an agent, on its face (D51)", () => {
     fireEvent.contextMenu(rowOf("atlas"));
     expect(await screen.findByRole("menuitem", { name: "Take back all" })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /^Let .* use my apps$/ })).toBeInTheDocument();
+  });
+
+  it("offers Follow for a running agent, from its face and its row menu, and Stop following once followed", async () => {
+    listResult = [row({ handle: "atlas" })];
+    renderList();
+    await waitFor(() =>
+      expect(document.querySelector('[data-agent-handle="atlas"]')).not.toBeNull(),
+    );
+    openFaceMenu("atlas");
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Follow / }));
+    expect(usePresenceFollow.getState().session).toBe("sid-atlas");
+    fireEvent.contextMenu(rowOf("atlas"));
+    expect(await screen.findByRole("menuitem", { name: "Stop following" })).toBeInTheDocument();
+    act(() => usePresenceFollow.setState({ session: null }));
   });
 });
