@@ -504,19 +504,25 @@ pub fn clear_cookies() {
 //
 // The engine says when it next has work (`OnScheduleMessagePumpWork`), and one timer on the main
 // run loop runs it then: no fixed poll, and nothing posted to the event loop between the person's
-// events. While a Browser tab exists a slow heartbeat (`heartbeat`) keeps it moving, as CEF's own
-// sample does; with none, the engine runs only when it asks.
+// events. A heartbeat (`heartbeat`) keeps it moving between asks, as CEF requires: about 30 a
+// second while a Browser tab exists, once a second without one.
 
 /// The pump's timer on the main run loop (a `CFRunLoopTimerRef`), once the engine starts.
 static PUMP_TIMER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 /// Inside the engine's work: a schedule asked for meanwhile runs after it, never inside it.
 static IN_WORK: AtomicBool = AtomicBool::new(false);
+/// The soonest delay (ms) the engine asked for during its work, `i64::MAX` for none.
+static ASKED_DURING_WORK: std::sync::atomic::AtomicI64 =
+    std::sync::atomic::AtomicI64::new(i64::MAX);
 
 wrap_browser_process_handler! {
     struct PumpScheduler;
     impl BrowserProcessHandler {
         /// The engine has work in `delay_ms` (0 or less: now). Any thread.
         fn on_schedule_message_pump_work(&self, delay_ms: i64) {
+            if IN_WORK.load(Ordering::SeqCst) {
+                ASKED_DURING_WORK.fetch_min(delay_ms, Ordering::SeqCst);
+            }
             schedule_work(delay_ms);
         }
     }
@@ -559,18 +565,18 @@ fn schedule_work(delay_ms: i64) {
     }
 }
 
-/// The pump's timer fired (main thread): the engine's work, then the heartbeat while a Browser
-/// tab exists.
+/// The pump's timer fired (main thread): the engine's work, then its next run: what it asked for
+/// meanwhile, or the heartbeat.
 extern "C" fn pump_fired(_timer: *mut c_void, _info: *mut c_void) {
     if STOPPING.load(Ordering::SeqCst) || IN_WORK.swap(true, Ordering::SeqCst) {
         return;
     }
     do_message_loop_work();
     IN_WORK.store(false, Ordering::SeqCst);
+    let asked =
+        Some(ASKED_DURING_WORK.swap(i64::MAX, Ordering::SeqCst)).filter(|ms| *ms != i64::MAX);
     let has_tabs = with_tabs(|tabs| !HashMap::is_empty(&tabs.borrow()));
-    if let Some(beat) = super::heartbeat(has_tabs) {
-        schedule_work(beat.as_millis() as i64);
-    }
+    schedule_work(super::next_run(asked, super::heartbeat(has_tabs)).as_millis() as i64);
 }
 
 // ---- The person's own input -------------------------------------------------------------------
@@ -1134,6 +1140,8 @@ fn adopt(mtm: MainThreadMarker, key: &str, browser: Browser, content: Retained<N
         )
     });
     set_tab(key, |t| t.created = true);
+    // The engine's work runs now, and at a tab's heartbeat from here on.
+    schedule_work(0);
     Ok(())
 }
 
