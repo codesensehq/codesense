@@ -105,6 +105,8 @@ const DOCK_FACE_PX = 16;
 const PILL_FACE_PX = 14;
 /** How often the marks are checked while agents have presence, beside the events that move them. */
 const SETTLE_MS = 500;
+/** How long a quick look's landing waits for the agent's cursor to be drawn and still. */
+const LANDING_MS = 5_000;
 /** The edge docks' spacing, from the window's top. */
 const DOCK_TOP = 96;
 const DOCK_STEP = 36;
@@ -808,9 +810,6 @@ function useGlides(): boolean {
     !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   return choice === "glide" && !reduced;
 }
-
-/** How long a quick look's landing waits for the agent's cursor to be drawn and still. */
-const LANDING_MS = 5_000;
 
 /** Every online agent's cursor. Mount once, in main. A render error in them stays in them: the
  *  cursors and their chats go, with one note, and the rest of the window keeps running. Under the

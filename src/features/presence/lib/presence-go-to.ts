@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 /**
- * What a click on a roster entry does. Only a click moves the person's view; nothing here runs on
- * its own.
+ * What going to an agent does: a click on a roster entry, or a quick look. Only the person's
+ * own gesture moves their view; nothing here runs on its own.
  *
  * - **Presence on, and the agent has acted in a tile:** switch to that tile's workspace, focus the
- *   tile, and ask the presence overlay to land on the agent ({@link requestPresenceLanding}). Until
- *   the overlay exists, landing is the focused tile.
+ *   tile, and ask the cursors to land on the agent ({@link requestPresenceLanding}): its chat opens
+ *   docked at its cursor once that is drawn.
  * - **Otherwise:** go to where its session is open, its chat or CLI tile, through the Live row's
  *   own path (`goToSession`), so a waiting agent's pinned ask is what the person lands on. When no
  *   tab holds it, the tile it last acted in, if any.
