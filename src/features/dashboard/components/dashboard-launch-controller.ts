@@ -66,6 +66,7 @@ import {
   useViewerStore,
 } from "@/shared/stores/viewer-store";
 import { focusTabKeepingPanes, revealKeepingPanes } from "@/features/viewer/lib/reveal-keeps-panes";
+import { isMainSlot } from "@/features/viewer/lib/terminal-column";
 import { readShowInputs, resolveAgentShow, runShowPlan } from "@/features/viewer/lib/show-agent";
 import { showNewTab, whereTheUserIs } from "@/features/viewer/lib/terminal-tab-keys";
 import { useManagedSessionStore } from "@/shared/stores/use-managed-session-store";
@@ -804,12 +805,18 @@ export function launchAgentInWorkspace(input: {
       connectNamedAgent({ teamKey, cwd: path, workspaceKey, role }, { agent, newInstance: true }),
     sendLine: sendLineToSession,
     focus: (sessionId) => {
-      focusTabKeepingPanes(teamKey, workspaceKey, sessionId);
+      useViewerStore.getState().setActiveTerminalTab(teamKey, sessionId, workspaceKey);
       // With tiles on, every launch is a tile tab, as an agent's own launches are. Loaded on use:
-      // the tile helpers reach the story launcher, which reaches this controller.
+      // the tile helpers reach the story launcher, which reaches this controller. The reveal waits
+      // for where the tab lands: a tile of the team's own tiles is in sight when main is a slot;
+      // one left in its workspace is judged there.
       void import("@/features/viewer/lib/tile-new-shell")
         .then(({ placeOpenedTerminalInTile }) => placeOpenedTerminalInTile(teamKey, sessionId))
-        .catch(() => {});
+        .catch(() => null)
+        .then((placement) => {
+          if (placement?.placed && isMainSlot(useViewerStore.getState())) return;
+          revealKeepingPanes(teamKey, workspaceKey);
+        });
       // Use the same grid placement and focus boundary as ordinary new tabs.
       void showNewTab(
         teamKey,
