@@ -63,17 +63,25 @@ function OpenRunOutput({
   const regionRef = useRef<HTMLElement>(null);
   // Jumping to the terminal moves focus there itself; restoring the old focus would undo it.
   const restoreFocus = useRef(true);
+  // What had focus when the output took it, given back once the output closes.
+  const previous = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
-    if (useAgentResultStore.getState().preserveFocus) return;
-    // Take focus so keystrokes never land in a terminal hidden underneath, and give it back to
-    // whatever had it (often that terminal) once the output closes.
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // Shown, take focus so keystrokes never land in a terminal hidden underneath. A column the
+    // output sits in while hidden takes none: it waits until the column shows.
+    if (!visible || useAgentResultStore.getState().preserveFocus) return;
     const region = regionRef.current;
-    region?.focus();
+    if (!region || region.contains(document.activeElement)) return;
+    previous.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    region.focus();
+  }, [visible]);
+  useLayoutEffect(() => {
+    const region = regionRef.current;
     return () => {
       // Check ownership before unmount removes the region and clears its focus.
-      if (restoreFocus.current && region?.contains(document.activeElement) && previous?.isConnected)
-        previous.focus();
+      const back = previous.current;
+      if (restoreFocus.current && region?.contains(document.activeElement) && back?.isConnected)
+        back.focus();
     };
   }, []);
   // A retained output stays mounted while its team is hidden: take focus again when it returns.

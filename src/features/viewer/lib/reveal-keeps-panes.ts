@@ -53,21 +53,28 @@ export function focusTabKeepingPanes(teamKey: string, workspaceId: string, tabId
   revealKeepingPanes(teamKey, workspaceId);
 }
 
-/** Says `what` is in the hidden bottom pane, and offers to open it. */
-export function offerBottomPane(teamKey: string, what: string): void {
+/** Says `what` is in the hidden bottom pane, and offers to open it. `focusTerminal: false` opens it
+ *  without focusing a terminal, for what takes focus itself once shown (a run's output). */
+export function offerBottomPane(
+  teamKey: string,
+  what: string,
+  { focusTerminal = true }: { focusTerminal?: boolean } = {},
+): void {
   toast(`${what} is in the bottom pane, which is hidden.`, {
     // One offer at a time: a repeated reveal replaces it.
     id: "reveal-bottom-pane-hidden",
-    action: { label: "Open bottom pane", onClick: () => openBottomPane(teamKey) },
+    action: { label: "Open bottom pane", onClick: () => openBottomPane(teamKey, focusTerminal) },
   });
 }
 
 /** The toast's action: the bottom pane opened through its own toggle, only while it is still
- *  hidden and its team is still on screen. */
-function openBottomPane(teamKey: string): void {
+ *  hidden and its team is still on screen; without `focusTerminal`, in its last mode, focus left to
+ *  what it shows. */
+function openBottomPane(teamKey: string, focusTerminal = true): void {
   const st = useViewerStore.getState();
   if (teamKey !== getActiveTeamKey() || isTerminalColumnShown(st)) return;
   // A column saved hidden in the shared layout reopens as the collapsed one does.
   if (st.layoutMode !== "viewer") st.setLayoutMode("viewer");
-  toggleTerminalWithFocus(teamKey);
+  if (focusTerminal) toggleTerminalWithFocus(teamKey);
+  else st.setLayoutMode(st.lastTerminalMode);
 }
