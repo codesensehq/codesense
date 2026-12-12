@@ -321,7 +321,7 @@ export function CreateContextRepoForm({
         <span>
           <span className="font-medium text-foreground">Start from the CodeSense example</span>
           <span className="block text-muted-foreground">
-            An editable copy of the CodeSense docs setup: a team, skills, a dashboard and a routine.
+            An editable copy of the CodeSense docs setup: skills, a dashboard and a routine.
           </span>
         </span>
       </label>

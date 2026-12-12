@@ -5,6 +5,7 @@ import { toast } from "sonner";
 
 import { discoverLocalOrgs } from "@/shared/api/org";
 import { loadOrg } from "@/shared/api/registry";
+import { scopeNameOf } from "@/shared/lib/scope-name";
 import { rendererPrincipal } from "@/shared/lib/local-profile-session";
 import { getCurrentUser } from "@/shared/lib/get-current-user";
 import { logger } from "@/shared/lib/logger";
@@ -115,11 +116,10 @@ function storeOrg(org: Org): void {
   useOrgStore.getState().setOrgs(next);
 }
 
-/** The backend moved to a team the UI can't show: say so, rather than let the
- *  UI quietly stay elsewhere (its next team activation would move the backend
- *  back). */
+/** The backend moved to a scope the UI can't show: say so, by its context repo, rather than
+ *  let the UI quietly stay elsewhere (its next activation would move the backend back). */
 function reportUnfollowedSwitch(switched: ActiveTeamSwitchPayload): void {
-  const message = `An agent switched to ${switched.orgSlug} · ${switched.team}, but this window can't show that team.`;
+  const message = `An agent switched to ${scopeNameOf(switched.orgSlug)}, but this window can't show it.`;
   logger.warn("org-registry", message);
   toast.warning(message);
 }

@@ -186,7 +186,7 @@ describe("AttachLocalCloneDialog — SW-OB-3 copy + confirmation", () => {
     render(<AttachLocalCloneDialog {...DEFAULT_PROPS} />);
     expect(
       screen.getByText(
-        /your local checkout is what codesense shows alongside the team's context\./i,
+        /your local checkout is what codesense shows alongside your context repo\./i,
       ),
     ).toBeInTheDocument();
   });
