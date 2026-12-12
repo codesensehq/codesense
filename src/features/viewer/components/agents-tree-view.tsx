@@ -101,8 +101,8 @@ import {
   presenceMenuActions,
 } from "@/features/presence/components/presence-face-menu";
 import { usePresenceControl } from "@/features/presence/lib/presence-control";
+import { useUsingApp } from "../hooks/use-using-app";
 import { roleKeyOf } from "@/features/presence/lib/presence-item";
-import { usePresenceStore } from "@/features/presence/lib/presence-store";
 import { appIdTitle } from "@/features/viewer/lib/app-tile-title";
 import {
   flattenNodes,
@@ -2982,14 +2982,13 @@ const AgentListRow = memo(function AgentListRow({
   const label = names.primary;
   const role = resolveAgentRole(row, { launched: facts.launched, choice: facts.choice });
   const face = resolveAgentFace(row, { name: label, choice: facts.choice, faces: facts.faces });
-  // Whether the person let this agent use their apps (its role's setting), and the app it last
-  // acted in while it does: the present ring and the "using" line.
+  // Whether the person let this agent use their apps (its role's setting), and the app it acts in
+  // while it does: the present ring, and the "using" line while it works there. Parked, done or
+  // waiting on the person, it uses nothing, so the line goes.
   const presenceRole = roleKeyOf(row);
   const presenceControl = usePresenceControl({ role: presenceRole });
   const presenceItem = { role: presenceRole, persona: { id: null, name: label, face } };
-  const usingApp = usePresenceStore((s) =>
-    presenceControl.present && row.sessionId ? (s.bySession[row.sessionId]?.app ?? null) : null,
-  );
+  const usingApp = useUsingApp(row, status);
   const quickViewHint = `Quick view: ${label}'s chat or CLI in a popup (Q)`;
   const chatHint = `Messages with ${label}: its inbox, without leaving your tab (M)`;
   const rowEl = useRef<HTMLDivElement>(null);

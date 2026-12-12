@@ -6,13 +6,12 @@
  * so opening the popover reads nothing more. A fact the agent has none of is left out; with none
  * at all the line is not drawn.
  */
-import { usePresenceControl } from "@/features/presence/lib/presence-control";
-import { roleKeyOf } from "@/features/presence/lib/presence-item";
-import { usePresenceStore } from "@/features/presence/lib/presence-store";
 import { appIdTitle } from "@/features/viewer/lib/app-tile-title";
 import { useNow } from "@/shared/hooks/use-now";
 import { formatAgo } from "@/shared/lib/format-updated-ago";
 import type { AgentSessionRow } from "@/tauri/commands";
+
+import { useUsingApp } from "../hooks/use-using-app";
 
 /** How often the "last active" fact is read again. */
 const TICK_MS = 15_000;
@@ -28,10 +27,7 @@ export function PopupFacts({
   const story = row.story || row.provenance?.storyId || null;
   const lastMs = row.activityAtMs ?? null;
   const now = useNow(lastMs !== null, TICK_MS);
-  const present = usePresenceControl({ role: roleKeyOf(row) }).present;
-  const app = usePresenceStore((s) =>
-    present && row.sessionId ? (s.bySession[row.sessionId]?.app ?? null) : null,
-  );
+  const app = useUsingApp(row);
   if (!story && !workspace && lastMs === null && !app) return null;
   return (
     <div className="ag-popup-facts" data-testid="agent-popup-facts">
