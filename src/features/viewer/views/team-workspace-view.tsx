@@ -102,7 +102,6 @@ import { QuickOpenDialog } from "../components/quick-open-dialog";
 import { handleQuickOpenFileSelect } from "../lib/quick-open-select";
 import { focusedTabTileOf, openFileInTiles } from "../lib/tile-key-actions";
 import { isBuiltInItem, useQuickOpenBuiltIns } from "../lib/quick-open-built-ins";
-import { peekFile, peekTeamFile } from "../lib/quick-view-store";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { openNavFileInFileArea } from "@/features/shell/file-area/file-area";
 import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
@@ -116,7 +115,6 @@ import {
 } from "../lib/focus-cascade";
 import { buildWorkspacePickerItems, decodePickerId } from "../lib/workspace-picker-items";
 import { NoteSwitcherMount } from "../components/note-switcher-mount";
-import { PeekedTileOutline, QuickView } from "../components/quick-view";
 import { QuickOpenGroupStep } from "../components/quick-open-group-step";
 import { HeadingJumpMount } from "../components/heading-jump-mount";
 import { openGenericWorkspace } from "../lib/open-generic-workspace";
@@ -194,7 +192,6 @@ interface TeamWorkspaceViewProps {
 /** ⌘P's footer with tiles on: the keys a pick takes, drawn through the keystroke formatter. */
 const QUICK_OPEN_HINT = [
   `${formatKeystrokeDisplay("Enter")} open`,
-  `${formatKeystrokeDisplay("Shift+Enter")} peek`,
   `${formatKeystrokeDisplay("Alt+Enter")} pick a group`,
 ].join(" · ");
 export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewProps) {
@@ -980,9 +977,8 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
     [navRepoPath, teamKey, privateFiles],
   );
 
-  // A nav file click peeks at the file in the quick view with tiles on (a double click opens it);
-  // else it opens the file in the file area beside main's workspace; where the area doesn't take
-  // it (or the click asks for an anchor, a new tab or the layout kept), as today.
+  // A nav file click opens the file in the file area beside main's workspace; where the area
+  // doesn't take it (or the click asks for an anchor, a new tab or the layout kept), as today.
   const handleNavFileSelect = useCallback(
     (
       filePath: string,
@@ -991,7 +987,6 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
       // The row clicked is already in view: it is selected, and the nav does not follow the focus
       // the open moves (which would expand a dashboard folder under the click).
       selectNavClick(teamKey, filePath, () => {
-        if (tilesOn && !options && peekTeamFile(teamKey, filePath)) return;
         if (
           !options?.hash &&
           !options?.keepLayout &&
@@ -1002,7 +997,7 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
         handleFileSelect(filePath, options);
       });
     },
-    [handleFileSelect, teamKey, privateFiles, tilesOn],
+    [handleFileSelect, teamKey, privateFiles],
   );
 
   // SLW-FX-22: ⌘P forwarded from a focused HTML iframe (which swallows the
@@ -1127,11 +1122,21 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
     : workspaceFolderOf(activeWorkspaceObj?.cwd, viewerRootAbsolute);
   const filesDrilled =
     !!drillPath && !samePath(drillPath, filesRoot) && isWithin(filesRoot, drillPath);
+  // A switch from one workspace to another goes to the new one's folder, or the root when it has
+  // none; the first one read, at launch, keeps the drill it was saved with while that is inside.
+  const seenWorkspaceId = useRef(activeWorkspaceId);
   useEffect(() => {
-    if (!filesRoot || samePath(filesRoot, viewerRootAbsolute)) return;
+    if (!filesRoot) return;
+    const switched = !!seenWorkspaceId.current && seenWorkspaceId.current !== activeWorkspaceId;
+    seenWorkspaceId.current = activeWorkspaceId;
     const at = useViewerStore.getState().drillPaths[teamKey];
+    if (switched) {
+      if (!at || !samePath(at, filesRoot)) handleDrillPathChange(filesRoot);
+      return;
+    }
+    if (samePath(filesRoot, viewerRootAbsolute)) return;
     if (!at || !isWithin(filesRoot, at)) handleDrillPathChange(filesRoot);
-  }, [filesRoot, viewerRootAbsolute, teamKey, handleDrillPathChange]);
+  }, [filesRoot, viewerRootAbsolute, teamKey, activeWorkspaceId, handleDrillPathChange]);
   // An empty root while nothing is read yet, or nothing could be: the filter row, the Source picker
   // and the status line stay mounted.
   const readStateKind = readState?.kind;
@@ -2085,16 +2090,6 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
         onClose={() => setQuickOpenVisible(false)}
         // ⌥↵ asks which group first (`groupFor`); with tiles off there are no groups to ask about.
         onSelect={(id, how) => (how.alt && tilesOn ? setGroupFor(id) : openQuickPick(id))}
-        // With tiles on, ⇧↵ or a click looks at a file or a built-in in the quick view first.
-        onPeek={
-          tilesOn
-            ? (id) => {
-                if (isBuiltInItem(id)) return void builtIns.peek(id);
-                const { orgSlug, teamName } = parseTeamKey(teamKey);
-                if (teamName) peekFile({ org: orgSlug, team: teamName, path: id });
-              }
-            : undefined
-        }
         hint={tilesOn ? QUICK_OPEN_HINT : undefined}
         items={[
           ...(tilesOn ? builtIns.items : []),
@@ -2135,9 +2130,6 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
             and isActiveView gate; the panel (which owns the editor) performs the
             scroll via the store jump signal. */}
       <HeadingJumpMount isActiveView={isActiveView} />
-      {/* The quick view: a click on a file peeks at it here before it opens as a tile. */}
-      {isActiveView && <QuickView />}
-      {isActiveView && <PeekedTileOutline />}
       <WorktreeSetupApprovalModal
         request={setupApprovalRequest}
         onApprove={() => resolveWorktreeSetupApproval(true)}

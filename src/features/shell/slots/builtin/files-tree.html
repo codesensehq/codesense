@@ -862,9 +862,9 @@
               return [value];
             });
         }
-        // A click peeks at a file in the quick view; Enter, a double click or a click with the
-        // platform key held goes to it (its tile, else a new tile in the focused group). A click
-        // with Alt held puts its path in the active session's prompt.
+        // A click opens a file in its file viewer tile as a preview; Enter, a double click or a
+        // click with the platform key held opens it kept (its tile, else a new tile in the focused
+        // group). A click with Alt held puts its path in the active session's prompt.
         function open(row, go = false, event) {
           if (row.kind === "error") {
             subscriptions.get(row.dir)?.retry();
@@ -883,9 +883,7 @@
             return;
           }
           const now = go || event?.metaKey || event?.ctrlKey;
-          cs.openFile(now ? { path: row.path, preview: false } : { path: row.path, peek: true }).catch(
-            report,
-          );
+          cs.openFile({ path: row.path, preview: !now }).catch(report);
         }
         function tagged(row) {
           return { kind: ["story", "epic"].includes(row.kind) ? row.kind : "file", path: row.path };

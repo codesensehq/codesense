@@ -7,7 +7,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { closeQuickView, quickViewTarget } from "@/features/viewer/lib/quick-view-store";
 import { fileTileKeyOf } from "@/features/viewer/lib/tile-key-actions";
 import { resetTilesEnabledForTests } from "@/shared/lib/tiles-enabled";
 import { useOrgStore } from "@/shared/stores/org-store";
@@ -66,7 +65,6 @@ beforeEach(() => {
   calls.tilesOn = false;
   calls.send.mockReset();
   resetTilesEnabledForTests();
-  closeQuickView();
   useViewerStore.setState({ fileHashRequests: {} });
   useOrgStore.setState({ orgs: [org], activeOrgSlug: "acme", activeTeamName: "core" });
 });
@@ -135,24 +133,21 @@ describe("a message's file chip", () => {
     expect(calls.open).not.toHaveBeenCalled();
   });
 
-  it("peeks at the file in the quick view with tiles on, opening nothing", async () => {
+  it("opens the file in its tile as a preview with tiles on: a file has no quick look", async () => {
     calls.tilesOn = true;
-    render(<OpenFileChip m={message({ primaryFile: "plan.md#goals" })} />);
-    fireEvent.click(screen.getByRole("button", { name: "plan.md#goals" }));
+    calls.tiles.mockReturnValue(true);
+    render(<OpenFileChip m={message({ primaryFile: "plan.md" })} />);
+    fireEvent.click(screen.getByRole("button", { name: "plan.md" }));
     await waitFor(() =>
-      expect(quickViewTarget()).toEqual({
-        kind: "file",
-        org: "acme",
-        team: "core",
-        path,
-        hash: "#goals",
+      expect(calls.tiles).toHaveBeenCalledWith("acme:core", path, undefined, {
+        preview: true,
+        focus: true,
       }),
     );
-    expect(calls.tiles).not.toHaveBeenCalled();
     expect(calls.open).not.toHaveBeenCalled();
   });
 
-  it("opens the file as a kept tile at once on ⌘-click, with no peek", async () => {
+  it("opens the file as a kept tile on ⌘-click", async () => {
     calls.tilesOn = true;
     calls.tiles.mockReturnValue(true);
     render(<OpenFileChip m={message({ primaryFile: "plan.md" })} />);
@@ -163,7 +158,6 @@ describe("a message's file chip", () => {
         focus: true,
       }),
     );
-    expect(quickViewTarget()).toBeNull();
   });
 
   it("goes to the file on ↵, as a double click does", async () => {
@@ -185,6 +179,5 @@ describe("a message's file chip", () => {
     fireEvent.click(screen.getByRole("button", { name: "plan.md" }), { altKey: true });
     await waitFor(() => expect(calls.send).toHaveBeenCalledWith(path));
     expect(calls.tiles).not.toHaveBeenCalled();
-    expect(quickViewTarget()).toBeNull();
   });
 });

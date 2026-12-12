@@ -35,11 +35,7 @@ import { useCopyToClipboard } from "@/shared/hooks/use-copy-to-clipboard";
 import { useRovingTabs } from "@/shared/hooks/use-roving-tabs";
 import { createListenerGroup } from "@/shared/lib/tauri-listeners";
 import { useNowClock } from "@/features/viewer/hooks/use-now-clock";
-import {
-  useAgentResultStore,
-  type RunDetailView,
-  type TerminalLayoutSnapshot,
-} from "@/shared/stores/use-agent-result-store";
+import { useAgentResultStore, type RunDetailView } from "@/shared/stores/use-agent-result-store";
 import { useManagedSessionStore } from "@/shared/stores/use-managed-session-store";
 import {
   hasRawTerminalSnapshot,
@@ -55,7 +51,8 @@ import { toast } from "sonner";
 
 import { getActiveTeamKey, teamKeyHasTeam } from "@/shared/lib/team-key";
 import { useViewerStore } from "@/shared/stores/viewer-store";
-import { isTerminalVisible } from "@/features/viewer/lib/terminal-column";
+import { offerBottomPane } from "@/features/viewer/lib/reveal-keeps-panes";
+import { isTerminalColumnShown } from "@/features/viewer/lib/terminal-column";
 
 /** SW-OR-13 (AC-1b): the live-tail render cap, mirroring the Rust `tail_bounded` budget
  *  (`run_artifact.rs`) — keep the LAST ~1 MiB (the end holds the outcome), prefixed with a
@@ -882,38 +879,6 @@ export function AgentRunOutputBody({
   );
 }
 
-/** The live watch on the revealed terminal column, while a restore is pending. */
-let stopWatchingLayout: (() => void) | null = null;
-
-function stopLayoutWatch(): void {
-  stopWatchingLayout?.();
-  stopWatchingLayout = null;
-}
-
-function terminalEntries(): TerminalLayoutSnapshot {
-  const viewer = useViewerStore.getState();
-  return { mode: viewer.layoutMode, visible: viewer.terminalVisible };
-}
-
-/** Put the terminal column back exactly as it was before the output revealed it. */
-function restoreTerminalLayout(prior: TerminalLayoutSnapshot): void {
-  stopLayoutWatch();
-  useViewerStore.setState({ layoutMode: prior.mode, terminalVisible: prior.visible });
-  useViewerStore.getState().persistState();
-}
-
-/** Any change to the terminal column after the reveal is the user's, so it forfeits the
- *  restore: closing the output must never undo a layout the user chose. */
-function watchRevealedLayout(): void {
-  stopLayoutWatch();
-  const revealed = terminalEntries();
-  stopWatchingLayout = useViewerStore.subscribe((s) => {
-    if (s.layoutMode === revealed.mode && s.terminalVisible === revealed.visible) return;
-    stopLayoutWatch();
-    useAgentResultStore.getState().forfeitRestore();
-  });
-}
-
 /**
  * Open a run's output in the bottom agent area of the active team. `run_id` is the durable key
  * (always present); `sessionId` is optional live enrichment while the run is in-flight. `story_id`
@@ -934,41 +899,24 @@ export function openAgentResult(target: {
     toast("Open a team to view this run's output.");
     return;
   }
-  const current = useAgentResultStore.getState();
-  const sameTeam = current.runId !== null && current.teamKey === teamKey;
-  const viewer = useViewerStore.getState();
-  const hidden = viewer.layoutMode === "viewer" || !isTerminalVisible(viewer);
-  // The column is one for every team (D39), so the output keeps the first open's pending restore
-  // when it switches runs or follows the active team: closing returns the column to how it was
-  // before any output opened.
-  const pending = current.teamKey ? current.restoreTerminal : null;
-  const restore = sameTeam || pending ? pending : hidden ? terminalEntries() : null;
-  current.setTarget(
-    target.run_id,
-    target.sessionId ?? null,
-    target.story_id ?? null,
-    target.defaultView,
-    teamKey,
-    restore,
-    target.preserveFocus,
-  );
-  // Show the terminal column without rewriting the user's saved terminal mode: the output takes the
-  // place of the CLI tiles there.
-  viewer.revealTerminalInPlace();
-  if (restore && !sameTeam) watchRevealedLayout();
+  useAgentResultStore
+    .getState()
+    .setTarget(
+      target.run_id,
+      target.sessionId ?? null,
+      target.story_id ?? null,
+      target.defaultView,
+      teamKey,
+      target.preserveFocus,
+    );
+  // The output takes the place of the CLI tiles in the bottom pane; a hidden pane stays hidden and
+  // is offered.
+  if (!isTerminalColumnShown(useViewerStore.getState()))
+    offerBottomPane(teamKey, "This run's output");
 }
 
-/** Close the open run output and hand the agent area back as it was: a terminal column the output
- *  had to reveal is hidden again, unless the user has changed the column since. */
+/** Close the open run output, handing the agent area back to the CLI tiles. The panes stay as
+ *  they are. */
 export function closeAgentResult(): void {
-  const { teamKey, restoreTerminal, close } = useAgentResultStore.getState();
-  close();
-  if (teamKey && restoreTerminal) restoreTerminalLayout(restoreTerminal);
-  else stopLayoutWatch();
-}
-
-/** Close the run output and keep the terminal column as it is now — for a jump into a terminal. */
-export function dismissAgentResult(): void {
-  stopLayoutWatch();
   useAgentResultStore.getState().close();
 }

@@ -1,38 +1,15 @@
 // SPDX-License-Identifier: MIT
 import { X } from "lucide-react";
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import { useLayoutEffect, type CSSProperties, type ReactNode, type RefObject } from "react";
 
 import { Button } from "@/components/ui/button";
 import { ROW_POPUP_ATTR, isCmdW } from "@/shared/lib/focus-utils";
 import { appPopoverBounds } from "@/shared/lib/popover-bounds";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { ScopedPortal } from "@/shared/lib/warm-scopes";
-import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
 
-import { QUICK_VIEW_TRIGGER_ATTR, closeQuickView } from "../lib/quick-view-store";
 import { useRowPopover, type PopoverSize } from "./agents-popover";
 import { Kbd } from "./worktree-editor/editor-states";
-
-const GAP = 8;
-const WIDTH = 620;
-/** Where the view sits with no left column on screen. */
-const FALLBACK_LEFT = 264;
-
-/** The view's left edge: just right of the left column, as the agent list's popover sits. */
-function besideLeftColumn(): number {
-  // The shown team's column: a warm team kept hidden has one too.
-  const column = queryShown('[data-slot-id="file-nav"]');
-  const right = column?.getBoundingClientRect().right ?? 0;
-  return right > 0 ? right + GAP : FALLBACK_LEFT;
-}
 
 /** A row popup's own size: where its resized size is remembered on this Mac, the size it opens
  *  at before any resize (its body's height), and the least a resize leaves it. */
@@ -67,9 +44,9 @@ interface QuickViewFrameProps {
   onPrimary?: () => void;
   /** The footer's line before the keys. */
   note?: ReactNode;
-  /** Closes it: default the store's, for a host that keeps no state of its own. `restoreFocus`
-   *  is true for Esc, ⌘W and Close, false for a press outside. */
-  onClose?: (restoreFocus: boolean) => void;
+  /** Closes it: the host's, which keeps the agent it shows. `restoreFocus` is true for Esc, ⌘W
+   *  and Close, false for a press outside, focus moving out or its row scrolling away. */
+  onClose: (restoreFocus: boolean) => void;
   /** True when this Esc belongs to what has focus inside (a draft, a terminal), not the frame. */
   keepEscape?: (frame: HTMLElement) => boolean;
   /** The frame's element, for a body that moves focus within it or listens on it. */
@@ -79,42 +56,30 @@ interface QuickViewFrameProps {
   frameAttrs?: Record<string, string | undefined>;
   /** The frame's own look on top of the shared one (an agent keeps its overlay surface). */
   className?: string;
-  /** The row it was opened from. With `size`, the frame is that row's popup (`useRowPopover`):
-   *  beside the row, following it as the list scrolls, with the arrow and the resize grip. */
-  anchor?: HTMLElement | null;
-  /** A row popup's own size, remembered across opens. */
-  size?: RowPopupSize;
+  /** The row it was opened from: the frame sits beside it, following it as the list scrolls,
+   *  with an arrow pointing back at it and a resize grip. */
+  anchor: HTMLElement;
+  /** Its own size, remembered across opens. */
+  size: RowPopupSize;
   children: ReactNode;
 }
 
 /**
- * The quick view's frame, the same for every kind of thing it shows: focused when it opens, with
- * a header (its icon, name and a line under it, `actions`, an optional pill, the primary button
- * and Close) over its body, and a footer naming the keys. ↵ on the frame runs the primary, Esc
- * anywhere not taken closes it, and a press outside closes it. A row's popup (`anchor` and
- * `size`, the Agents pane's chat and CLI) sits beside its row at its own size; anything else is a
- * sheet beside the left column. Its host renders it while the store's target is its thing.
+ * The quick look's frame (an agent's chat or CLI): beside the row it came from at its own size,
+ * with a header (its icon, name and a line under it, `actions`, an optional pill, the primary
+ * button and Close) over its body, and a footer naming the keys. ↵ on the frame runs the primary;
+ * Esc, ⌘W, a press outside, focus moving out or its row scrolling away close it. `useRowPopover`
+ * places, sizes, closes and resizes it: the one place that does it for a row. Its host focuses it.
  */
-export function QuickViewFrame(props: QuickViewFrameProps) {
-  const { anchor, size } = props;
-  return anchor && size ? (
-    <RowPopupFrame {...props} anchor={anchor} size={size} />
-  ) : (
-    <SheetFrame {...props} />
-  );
-}
-
-/** A row's popup: placed, sized, closed and resized by `useRowPopover`, the one place that does
- *  it for a row. */
-function RowPopupFrame({
+export function QuickViewFrame({
   anchor,
   size,
-  onClose = closeQuickView,
+  onClose,
   keepEscape,
   frameRef,
   sizedBody = true,
   ...parts
-}: QuickViewFrameProps & { anchor: HTMLElement; size: RowPopupSize }) {
+}: QuickViewFrameProps) {
   const { dialogRef, bodyRef, place, shown, gripProps, gripHint, arrowProps, onMouseDown } =
     useRowPopover({
       anchor,
@@ -158,85 +123,6 @@ function RowPopupFrame({
   );
 }
 
-/** A sheet beside the left column, the window's height. */
-function SheetFrame({
-  onClose = closeQuickView,
-  keepEscape,
-  frameRef,
-  anchor,
-  size: _size,
-  sizedBody: _sizedBody,
-  ...parts
-}: QuickViewFrameProps) {
-  const ownRef = useRef<HTMLDivElement>(null);
-  const ref = frameRef ?? ownRef;
-  const closeRef = useRef(onClose);
-  const keepRef = useRef(keepEscape);
-  useLayoutEffect(() => {
-    closeRef.current = onClose;
-    keepRef.current = keepEscape;
-  });
-  // Placed once, when it opens: beside the column as it is then.
-  const [left] = useState(besideLeftColumn);
-  // The arrow's height: the row's middle, kept inside the frame's corners.
-  const [arrowTop] = useState(() => {
-    const row = anchor?.isConnected ? anchor.getBoundingClientRect() : null;
-    return row && row.height > 0 ? Math.max(24, row.top + row.height / 2 - 6) : null;
-  });
-
-  useLayoutEffect(() => {
-    ref.current?.focus({ preventScroll: true });
-  }, [ref]);
-
-  // A press anywhere else closes it, as the agent popover does; a peek trigger decides itself.
-  useEffect(() => {
-    const onPointerDown = (e: PointerEvent) => {
-      const at = e.target instanceof Element ? e.target : null;
-      if (!at || ref.current?.contains(at) || at.closest(`[${QUICK_VIEW_TRIGGER_ATTR}]`)) return;
-      closeRef.current(false);
-    };
-    // A body that takes Esc for itself (a terminal) marks it handled, or says so (`keepEscape`);
-    // an Esc that ends an IME composition belongs to the composition.
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
-      const frame = ref.current;
-      if (frame && keepRef.current?.(frame)) return;
-      e.preventDefault();
-      closeRef.current(true);
-    };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [ref]);
-
-  return (
-    <ScopedPortal container={document.body}>
-      {arrowTop !== null && (
-        <span
-          aria-hidden
-          data-testid="quick-view-arrow"
-          className="pointer-events-none fixed z-[61] size-3 rotate-45 border-b border-l border-border bg-background"
-          style={{ left: left - 6, top: arrowTop }}
-        />
-      )}
-      <FrameParts
-        {...parts}
-        ref={ref}
-        style={{
-          left,
-          top: 12,
-          bottom: 12,
-          width: `min(${WIDTH}px, calc(100vw - ${left + 16}px))`,
-        }}
-        onClose={(restoreFocus) => closeRef.current(restoreFocus)}
-      />
-    </ScopedPortal>
-  );
-}
-
 /** The frame itself, wherever it is placed: the dialog, its header, body and footer. */
 function FrameParts({
   ref,
@@ -273,8 +159,8 @@ function FrameParts({
   onClose: (restoreFocus: boolean) => void;
   /** A row popup's press inside it, which its outside-press close reads (`useRowPopover`). */
   onMouseDown?: () => void;
-  arrow?: ReactNode;
-  grip?: ReactNode;
+  arrow: ReactNode;
+  grip: ReactNode;
 }) {
   return (
     <div
@@ -287,7 +173,7 @@ function FrameParts({
       // none reaches the tiles behind it.
       {...{ [ROW_POPUP_ATTR]: "" }}
       {...frameAttrs}
-      className={`fixed z-40 flex flex-col rounded-xl border border-border bg-background shadow-2xl outline-none ${grip ? "" : "overflow-hidden"} ${className ?? ""}`}
+      className={`fixed z-40 flex flex-col rounded-xl border border-border bg-background shadow-2xl outline-none ${className ?? ""}`}
       style={style}
       onMouseDown={onMouseDown}
       onKeyDown={(e) => {
@@ -353,9 +239,7 @@ function FrameParts({
       ) : (
         <div className="min-h-0 flex-1 overflow-auto">{children}</div>
       )}
-      <div
-        className={`flex items-center gap-2 border-t border-border py-2 pl-3 text-[11.5px] text-muted-foreground ${grip ? "pr-6" : "pr-3"}`}
-      >
+      <div className="flex items-center gap-2 border-t border-border py-2 pr-6 pl-3 text-[11.5px] text-muted-foreground">
         {typeof note === "string" ? <span>{note}</span> : note}
         <span className="ml-auto">
           {primary && onPrimary && (

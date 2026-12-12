@@ -14,7 +14,6 @@ import { StatusMark } from "@/shared/components/status-mark";
 import { fuzzyScore } from "@/shared/lib/fuzzy-match";
 import { stripViewerExtension } from "@/shared/lib/viewer-file-type";
 import { carryFocusOwner } from "@/shared/lib/focus-owner";
-import { hasMod } from "@/shared/lib/shortcuts/keystroke";
 import { ScopedPortal } from "@/shared/lib/warm-scopes";
 
 /**
@@ -63,9 +62,6 @@ interface QuickOpenDialogProps {
   open: boolean;
   onClose: () => void;
   onSelect: (id: string, how: QuickPickHow) => void;
-  /** ⇧↵ or a click on a row: look at it in the quick view instead of opening it; ↵ and ⌘-click
-   *  still pick. Unset, ⇧↵ and a click pick. */
-  onPeek?: (id: string) => void;
   /** A line under the results, such as the keys a pick takes. */
   hint?: string;
   items: QuickPickerItem[];
@@ -110,7 +106,6 @@ export function QuickOpenDialog({
   open,
   onClose,
   onSelect,
-  onPeek,
   hint,
   items,
   placeholder = "Search files...",
@@ -227,12 +222,6 @@ export function QuickOpenDialog({
         e.preventDefault();
         const item = visible[selectedIndex];
         if (!item) return;
-        if (e.shiftKey && onPeek) {
-          // Closed first, so the peek shows beside the left column with nothing over it.
-          onClose();
-          onPeek(item.id);
-          return;
-        }
         onSelect(item.id, { alt: e.altKey });
         onClose();
       } else if (e.key === "Escape") {
@@ -240,7 +229,7 @@ export function QuickOpenDialog({
         onClose();
       }
     },
-    [visible, selectedIndex, moveSelection, onSelect, onPeek, onClose],
+    [visible, selectedIndex, moveSelection, onSelect, onClose],
   );
 
   // The dialog is drawn from the body; an anchor where it opened gives it that tile and pane.
@@ -325,12 +314,6 @@ export function QuickOpenDialog({
                         selected ? "bg-accent text-accent-foreground" : "hover:bg-muted/50"
                       }`}
                       onClick={(e) => {
-                        // With a peek, a click looks (as a click does everywhere) and ⌘-click goes.
-                        if (onPeek && !hasMod(e)) {
-                          onClose();
-                          onPeek(item.id);
-                          return;
-                        }
                         onSelect(item.id, { alt: e.altKey });
                         onClose();
                       }}

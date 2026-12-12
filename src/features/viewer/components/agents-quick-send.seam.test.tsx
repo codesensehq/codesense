@@ -74,10 +74,14 @@ function Tile({ shown }: { shown: boolean }) {
   );
 }
 
+/** The row the popup opened from, made once for every render. */
+const ROW = document.createElement("button");
+
 function Popup({ open }: { open: boolean }) {
   return open ? (
     <QuickSendPopover
       agent={{ kind: "agent", teamKey: "acme:backend", handle: "worker" }}
+      anchor={ROW}
       name="Worker"
       statusWord="Working"
       workspace={null}

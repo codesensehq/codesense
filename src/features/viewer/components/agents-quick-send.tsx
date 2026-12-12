@@ -53,8 +53,8 @@ export interface QuickSendProps {
   sessionId: string | null;
   /** The machine it runs on, when that machine is offline: the reason it has no live terminal. */
   offlineMachine?: string | null;
-  /** The row it was opened from: the view's arrow points at it. */
-  anchor?: HTMLElement | null;
+  /** The row it was opened from: the popup sits beside it, its arrow pointing at it. */
+  anchor: HTMLElement;
   /** Just switched here from its other view (Chat | CLI): it shows in place, no entrance. */
   switched?: boolean;
   /** Close it. `restoreFocus` is true for Escape, ⌘W and the close button, false for a press
@@ -159,8 +159,12 @@ export function QuickSendPopover({
   useEffect(() => {
     const opening = wasLive.current === null;
     wasLive.current = live;
-    if (live) return;
     const dialog = dialogRef.current;
+    // A live terminal waits for a click: the popup itself has focus until then.
+    if (live) {
+      if (opening) dialog?.focus({ preventScroll: true });
+      return;
+    }
     // Its primary action, else its first control (the Chat | CLI switch), else the popup itself.
     const focusPrimary = () =>
       (

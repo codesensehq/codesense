@@ -221,6 +221,7 @@ describe("a file dropped where a popup covers a CLI tile", () => {
     await renderWith(() => (
       <QuickSendPopover
         agent={{ kind: "agent", teamKey: TEAM, handle: "worker" }}
+        anchor={document.body.appendChild(document.createElement("button"))}
         name="Worker"
         statusWord="Working"
         workspace={null}
@@ -245,6 +246,7 @@ describe("a file dropped where a popup covers a CLI tile", () => {
     await renderWith(() => (
       <InboxChatPopover
         agent={{ kind: "agent", teamKey: TEAM, handle: "worker" }}
+        anchor={document.body.appendChild(document.createElement("button"))}
         name="Worker"
         statusWord="Working"
         workspace={null}
@@ -317,6 +319,7 @@ describe("a file dropped on the one CLI across a team switch", () => {
     await renderCli(() => (
       <QuickSendPopover
         agent={{ kind: "agent", teamKey: TEAM, handle: "worker" }}
+        anchor={document.body.appendChild(document.createElement("button"))}
         name="Worker"
         statusWord="Working"
         workspace={null}

@@ -21,6 +21,17 @@ vi.mock("@/shared/lib/private-terminal-authority", async (importOriginal) => ({
   acceptsPrivateAuthority: () => true,
   currentPrivateAuthorityEpoch: () => "7",
 }));
+// A shell opened on a machine is placed by its host; only its reveal is under test. The machine
+// answers with `remote.settled`.
+const remote = vi.hoisted(() => ({
+  settled: { status: "opened", session: "s-new" } as
+    | { status: "opened"; session: string }
+    | { status: "refused"; message: string },
+}));
+vi.mock("@/features/viewer/lib/remote-tab-open", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/viewer/lib/remote-tab-open")>()),
+  openRemoteTabSettled: vi.fn(async () => remote.settled),
+}));
 vi.mock("@/tauri/commands", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/tauri/commands")>()),
   dashboardForegroundSession: vi.fn(async () => {}),
@@ -32,14 +43,18 @@ vi.mock("@/tauri/commands", async (importOriginal) => ({
 import { toast } from "sonner";
 
 import { goToSession as goToAgentsLiveSession } from "@/features/agents-live/lib/go-to-session";
+import { __test_revealAgentSession } from "@/features/dashboard/components/dashboard-launch-controller";
+import { openShellOn } from "@/features/machines/lib/machine-actions";
+import { openAgentResult } from "@/features/viewer/components/agent-result-panel";
+import { openPaneRunHistory } from "@/features/viewer/lib/agents-pane-runs";
 import { readPlaceInput, selectSessionPlace } from "@/features/agents-live/lib/session-place";
 import { goToSession } from "@/features/inbox/actions";
 import { registerMachineLookup } from "@/features/machines/lib/machine-offline";
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
 import { routeToAttention } from "@/features/viewer/lib/attention-alerts-controller";
-import { focusRemoteTab } from "@/features/viewer/lib/remote-tab-open";
-import { showAgent } from "@/features/viewer/lib/show-agent";
+import { setRunHistoryOpener, showAgent } from "@/features/viewer/lib/show-agent";
 import { showTab } from "@/features/viewer/lib/terminal-tab-keys";
+import { focusTabKeepingPanes } from "@/features/viewer/lib/reveal-keeps-panes";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { PANE_STATES, paneState } from "@/test/pane-state";
@@ -82,7 +97,17 @@ const reveals: [string, () => Promise<unknown>][] = [
     },
   ],
   ["an attention landing", () => showTab(TEAM, "w2", "s-b")],
-  ["a remote agent's second open", async () => focusRemoteTab(TEAM, "w2", "s-b")],
+  ["a remote agent's second open", async () => focusTabKeepingPanes(TEAM, "w2", "s-b")],
+  ["a headed launch's reveal", async () => __test_revealAgentSession(TEAM, "s-b")],
+  ["a run's output", async () => openAgentResult({ run_id: "run-1", sessionId: "s-b" })],
+  [
+    "a shell opened on a machine",
+    async () =>
+      openShellOn(
+        { machineId: "box", kind: "ssh", label: "Box" } as Parameters<typeof openShellOn>[0],
+        TEAM,
+      ),
+  ],
   [
     "a needs-you jump",
     () =>
@@ -202,6 +227,47 @@ describe.each([
       expect(s()).toMatchObject({ layoutMode: "shared", terminalVisible: true });
     },
   );
+
+  it("an agent's Show of an ended agent opens no pane; its Run history, clicked, does", async () => {
+    useViewerStore.setState({
+      layoutMode: "viewer",
+      terminalVisible: false,
+      lastTerminalMode: "shared",
+      workspacePanelCollapsed: true,
+    });
+    setRunHistoryOpener(openPaneRunHistory);
+    const before = paneState();
+    const ended = { ...row("s-gone"), alive: false };
+    await act(async () => {
+      await showAgent(ended, { teamKey: TEAM });
+    });
+    expect(paneState()).toEqual(before);
+    expect(s().workspacePanelCollapsed).toBe(true);
+    const [, data] = vi
+      .mocked(toast)
+      .mock.calls.find(
+        ([, d]) => (d?.action as { label?: string } | undefined)?.label === "Run history",
+      )!;
+    // The person's click is what opens it.
+    act(() => (data!.action as unknown as { onClick: () => void }).onClick());
+    expect(s().workspacePanelCollapsed).toBe(false);
+    setRunHistoryOpener(null);
+  });
+
+  it("a shell a machine refused to open moves nothing and offers nothing", async () => {
+    remote.settled = { status: "refused", message: "offline" };
+    useViewerStore.setState({ layoutMode: "viewer", terminalVisible: false });
+    const before = paneState();
+    await act(async () => {
+      openShellOn(
+        { machineId: "box", kind: "ssh", label: "Box" } as Parameters<typeof openShellOn>[0],
+        TEAM,
+      );
+    });
+    expect(paneState()).toEqual(before);
+    expect(vi.mocked(toast)).not.toHaveBeenCalled();
+    remote.settled = { status: "opened", session: "s-new" };
+  });
 
   it("the toast's action does nothing once its team is off screen", async () => {
     const open = await offered();

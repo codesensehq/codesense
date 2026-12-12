@@ -89,6 +89,12 @@ function requestPresenceLanding(session: string): void {
   usePresenceLanding.setState({ session, at: Date.now() });
 }
 
+/** Withdraws a landing still pending on `session`: the cursors no longer act on it. */
+export function cancelPresenceLanding(session: string): void {
+  if (usePresenceLanding.getState().session === session)
+    usePresenceLanding.setState({ session: null, at: 0 });
+}
+
 function openTile(plan: TilePlace) {
   if (plan.workspaceId) activateAndFocusTrayWorkspace(plan.teamKey, plan.workspaceId);
   focusTileCell(plan.scopeId, plan.cell);

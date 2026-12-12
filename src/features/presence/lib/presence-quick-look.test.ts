@@ -6,9 +6,13 @@ vi.mock("./presence-go-to", async (actual) => ({
   ...(await actual<typeof import("./presence-go-to")>()),
   goToRosterEntry: goTo,
 }));
+const engine = vi.hoisted(() => ({
+  set: vi.fn((..._args: unknown[]): Promise<unknown> => new Promise(() => {})),
+}));
 vi.mock("@/tauri/commands", async (actual) => ({
   ...(await actual<typeof import("@/tauri/commands")>()),
-  presenceControlSet: vi.fn(() => new Promise(() => {})),
+  presenceControlSet: engine.set,
+  presencePresentGet: vi.fn(async () => ({ byRole: {} })),
 }));
 
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
@@ -16,6 +20,7 @@ import type { AgentSessionRow } from "@/tauri/commands";
 
 import { openCursorChat, resetCursorChatsForTests, useOpenCursorChat } from "./cursor-chat-open";
 import { letUse, presenceControlOf, resetPresenceControlsForTests } from "./presence-control";
+import { usePresenceLanding } from "./presence-go-to";
 import {
   closeAgentQuickLook,
   openAgentQuickLook,
@@ -81,4 +86,18 @@ it("closing it takes the presence back and closes its chat", () => {
   closeAgentQuickLook(ATLAS);
   expect(presenceControlOf(ATLAS).present).toBe(false);
   expect(renderHook(() => useOpenCursorChat("tab-atlas")).result.current).toBeNull();
+});
+
+it("a grant the engine refuses withdraws the landing and goes to the agent's chat instead", async () => {
+  engine.set.mockImplementationOnce(() => Promise.reject(new Error("refused")));
+  usePresenceLanding.setState({ session: "tab-atlas", at: Date.now() });
+  openAgentQuickLook(ATLAS);
+  await vi.waitFor(() => expect(goTo).toHaveBeenCalledTimes(2));
+  expect(goTo.mock.calls[1]![0]).toMatchObject({ currentSession: "tab-atlas", presenceOn: false });
+  expect(usePresenceLanding.getState().session).toBeNull();
+  expect(presenceControlOf(ATLAS).present).toBe(false);
+  // Nothing of the quick look's is left to take back on close.
+  const sent = engine.set.mock.calls.length;
+  closeAgentQuickLook(ATLAS);
+  expect(engine.set.mock.calls.length).toBe(sent);
 });

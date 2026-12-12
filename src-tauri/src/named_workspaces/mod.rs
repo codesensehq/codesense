@@ -54,9 +54,10 @@ pub enum CreatedBy {
     Tag(String),
 }
 
-/// An agent tab a saved workspace relaunches on reopen.
+/// An agent tab a saved workspace relaunches on reopen. Read through [`SavedAgentOnDisk`], so a
+/// record saved before agents kept their resume args still resumes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", from = "SavedAgentOnDisk")]
 pub struct SavedAgent {
     pub agent_key: String,
     pub cwd: String,
@@ -74,6 +75,50 @@ pub struct SavedAgent {
     pub tile_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launched_here: Option<bool>,
+}
+
+/// A saved agent as its file holds it. A record saved before agents kept their resume args named
+/// a Claude agent's conversation as `cliSessionId`, which it relaunched with `--resume <id>`: it
+/// is read into those args, never written back.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedAgentOnDisk {
+    agent_key: String,
+    cwd: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    session_id: Option<String>,
+    #[serde(default)]
+    handle: Option<String>,
+    #[serde(default)]
+    resume_args: Option<Vec<String>>,
+    #[serde(default)]
+    tile_key: Option<String>,
+    #[serde(default)]
+    launched_here: Option<bool>,
+    #[serde(default)]
+    cli_session_id: Option<String>,
+}
+
+impl From<SavedAgentOnDisk> for SavedAgent {
+    fn from(on_disk: SavedAgentOnDisk) -> Self {
+        // Only Claude was resumed by that id; args the record already kept win.
+        let claude = Iterator::next(&mut str::rsplit(&on_disk.agent_key, '/')) == Some("claude");
+        let legacy = Option::map(Option::filter(on_disk.cli_session_id, |_| claude), |id| {
+            vec!["--resume".into(), id]
+        });
+        Self {
+            agent_key: on_disk.agent_key,
+            cwd: on_disk.cwd,
+            name: on_disk.name,
+            session_id: on_disk.session_id,
+            handle: on_disk.handle,
+            resume_args: Option::or(on_disk.resume_args, legacy),
+            tile_key: on_disk.tile_key,
+            launched_here: on_disk.launched_here,
+        }
+    }
 }
 
 /// The tile tabs joined to a saved workspace's tile, in order, and the one it shows.

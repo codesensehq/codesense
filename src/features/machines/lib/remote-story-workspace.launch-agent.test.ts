@@ -11,8 +11,8 @@ vi.mock("@/features/machines/stores/machines-store", () => ({
   getTeamMachines: () => [],
 }));
 
+vi.mock("@/features/viewer/lib/reveal-keeps-panes", () => ({ focusTabKeepingPanes: vi.fn() }));
 vi.mock("@/features/viewer/lib/remote-tab-open", () => ({
-  focusRemoteTab: vi.fn(),
   openRemoteTab: vi.fn(),
   openRemoteTabSettled: open.settled,
   pendingRemoteOpens: vi.fn(),

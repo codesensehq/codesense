@@ -2,11 +2,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => ({
-  send: vi.fn(() => true),
+  send: vi.fn((_key?: string, _area?: string) => true),
   unbind: vi.fn(),
   panel: vi.fn(),
   aside: vi.fn(async () => "acme:default" as string | null),
   bindings: {} as Record<string, string>,
+  areas: [{ id: "right" }, { id: "bottom" }] as Array<{ id: string }>,
   listener: null as null | ((s: { bindings: Record<string, string> }) => void),
 }));
 vi.mock("./slot-areas", () => ({
@@ -14,7 +15,7 @@ vi.mock("./slot-areas", () => ({
   unbindArea: m.unbind,
   workspaceScopeOf: (team: string, id: string) => `${team}|${id}`,
   useSlotAreas: {
-    getState: () => ({ bindings: m.bindings, areas: [{ id: "right" }, { id: "bottom" }] }),
+    getState: () => ({ bindings: m.bindings, areas: m.areas }),
     subscribe: (listener: (s: { bindings: Record<string, string> }) => void) => {
       m.listener = listener;
       return () => {};
@@ -64,6 +65,7 @@ describe("the pane tools in the window", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     m.bindings = {};
+    m.areas = [{ id: "right" }, { id: "bottom" }];
     viewer.layoutMode = "viewer";
   });
   afterEach(() => localStorage.clear());
@@ -129,6 +131,21 @@ describe("the pane tools in the window", () => {
     expect(m.panel).toHaveBeenCalledWith("right", false);
     expect(viewer.setLayoutMode).not.toHaveBeenCalled();
     expect(viewer.setTerminalVisible).not.toHaveBeenCalled();
+  });
+
+  it("an undo skips a pane whose area isn't mounted, and still applies the rest", () => {
+    // The bottom area's host is gone; showing a workspace there would throw.
+    m.areas = [{ id: "right" }];
+    m.send.mockImplementation((_key?: string, area?: string) => {
+      if (area === "bottom") throw new Error("slot area bottom is not registered");
+      return true;
+    });
+    m.bindings = { right: "acme:default|ws-leads" };
+    expect(() =>
+      undo.bindings?.apply("acme:default", { bottom: "acme:default|ws-leads" }),
+    ).not.toThrow();
+    expect(m.unbind).toHaveBeenCalledWith("right");
+    m.send.mockImplementation(() => true);
   });
 
   it("an undo leaves a pane showing another team's workspace as it is", () => {

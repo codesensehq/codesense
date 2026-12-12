@@ -11,26 +11,17 @@ import {
   useContextGitStore,
 } from "@/features/git-sync/store/use-context-git-store";
 
-// The Files list with tiles on peeks in the quick view: a changed file's Changes from the
-// Changes view, Space on a file row, and the peek following focus; and a typed search finds files
-// across every workspace, not only in the folder the list is drilled into.
+// The Files list has no quick look: a changed file's click opens its Changes in a tile, and Space
+// on a file row is the row's own press; and a typed search finds files across every workspace,
+// not only in the folder the list is drilled into.
 
 const TEAM = "acme:platform";
 
-const peeks = vi.hoisted(() => ({
-  change: vi.fn((..._: unknown[]) => true),
-  file: vi.fn((..._: unknown[]) => true),
-  follow: vi.fn(),
-}));
-vi.mock("@/features/viewer/lib/quick-view-store", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/features/viewer/lib/quick-view-store")>()),
-  peekTeamChange: peeks.change,
-  peekTeamFile: peeks.file,
-  followPeek: peeks.follow,
-}));
+const opens = vi.hoisted(() => ({ change: vi.fn((..._: unknown[]) => true) }));
 vi.mock("@/features/viewer/lib/tile-key-actions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/features/viewer/lib/tile-key-actions")>()),
   tileKeysOn: () => true,
+  openChangeInTiles: opens.change,
 }));
 vi.mock("@/shared/lib/send-to-terminal", () => ({ sendTextToTerminal: vi.fn() }));
 vi.mock("@/shared/lib/team-key", async (importOriginal) => {
@@ -78,15 +69,13 @@ const fileButton = (path: string) =>
   document.querySelector<HTMLElement>(`[data-filepath="${path}"] button`)!;
 
 beforeEach(() => {
-  peeks.change.mockClear();
-  peeks.file.mockClear();
-  peeks.follow.mockClear();
+  opens.change.mockClear();
   resetContextGitStoreForTests();
   useViewerStore.setState({ navLens: {}, statusNavExpandedPaths: { [TEAM]: ["/ctx/research"] } });
 });
 
-describe("peeking from the Files list", () => {
-  it("a click on a changed file in Changes peeks its Changes", () => {
+describe("a file in the Files list, with no quick look", () => {
+  it("a click on a changed file in Changes opens its Changes in a tile, as a preview", () => {
     const change = { absPath: "/ctx/decisions.md", relPath: "decisions.md", kind: "modified" };
     useContextGitStore.getState().put(TEAM, {
       orgRoot: "/org",
@@ -99,16 +88,16 @@ describe("peeking from the Files list", () => {
     useViewerStore.getState().setNavLens(TEAM, { view: "changes" });
     renderNav();
     fireEvent.click(screen.getByText("decisions"));
-    expect(peeks.change).toHaveBeenCalledWith(TEAM, "/ctx/decisions.md", "/ctx");
+    expect(opens.change).toHaveBeenCalledWith(TEAM, "/ctx", "/ctx/decisions.md", {
+      preview: true,
+    });
   });
 
-  it("Space on a file row toggles its peek, and focus moving to a row follows a shown peek", () => {
+  it("Space on a file row is the row's own press: nothing takes it away", () => {
     renderNav();
     const row = fileButton("/ctx/decisions.md");
     fireEvent.focus(row);
-    expect(peeks.follow).toHaveBeenCalledWith(TEAM, "/ctx/decisions.md");
-    fireEvent.keyDown(row, { key: " " });
-    expect(peeks.file).toHaveBeenCalledWith(TEAM, "/ctx/decisions.md");
+    expect(fireEvent.keyDown(row, { key: " " })).toBe(true);
   });
 });
 

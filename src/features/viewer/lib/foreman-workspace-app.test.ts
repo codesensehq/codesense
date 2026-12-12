@@ -492,6 +492,36 @@ describe("the Foreman's agent", () => {
   });
 });
 
+describe("the Foreman's resume args", () => {
+  it("a CLI that can't resume is asked once per conversation, not on every other agent's hook", async () => {
+    await showForemanWorkspace();
+    resumes.fn.mockClear();
+    resumes.fn.mockResolvedValue([{ handle: "s-foreman", cantResume: true }]);
+    useAgentStateStore.setState({
+      askBySession: { "s-foreman": { cliSession: null } },
+      launchBySession: { "s-foreman": { agent: "shell" } },
+    } as never);
+    foremanTabs("s-foreman");
+    await vi.waitFor(() => expect(resumes.fn).toHaveBeenCalledTimes(1));
+    // Another agent's hooks: nothing about the Foreman changed, so nothing is read again.
+    for (const turn of ["t1", "t2", "t3"])
+      useAgentStateStore.setState(
+        (s) =>
+          ({
+            askBySession: { ...s.askBySession, "s-other": { cliSession: turn } },
+          }) as never,
+      );
+    await Promise.resolve();
+    expect(resumes.fn).toHaveBeenCalledTimes(1);
+    // Its tab closed and came back under the same session: read afresh.
+    foremanTabs();
+    foremanTabs("s-foreman");
+    await vi.waitFor(() => expect(resumes.fn).toHaveBeenCalledTimes(2));
+    foremanTabs();
+    resumes.fn.mockResolvedValue([]);
+  });
+});
+
 describe("the Foreman's agent after it stops", () => {
   it("comes back, resuming its conversation, when its last tab has closed", async () => {
     await showForemanWorkspace();

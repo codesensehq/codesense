@@ -275,6 +275,20 @@ describe("viewer-store coverage", () => {
       const { useOrgStore } = await import("./org-store");
       const SYNTHETIC = "workspace:test-org:default:test-org/repo";
       useOrgStore.setState({
+        // Every team the org store knows keeps its state; REPO2's team is no team any more, so it
+        // is pruned. (With no org read at all, nothing would be.)
+        orgs: [
+          {
+            slug: "test-org",
+            display_name: "Test",
+            created_at: "2026-01-01T00:00:00Z",
+            remote_url: null,
+            config_flags: {},
+            people: [],
+            teams: [{ name: "default", source_repos: [] }],
+            org_root: "/orgs/test-org",
+          },
+        ] as never,
         workspaceRepos: {
           [SYNTHETIC]: {
             repoPath: SYNTHETIC,

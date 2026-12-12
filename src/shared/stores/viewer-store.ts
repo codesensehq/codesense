@@ -290,7 +290,7 @@ import {
 import type { LayoutCause } from "@/shared/tiling/gestures";
 import type { KitOp } from "@/shared/tiling/kit-op";
 import type { LayoutActor } from "@/shared/tiling/layout-undo";
-import { closeTab, openTab, tabsOf } from "@/shared/tiling/tile-tabs";
+import { closeTab, openTab, TABS_MAX, tabsOf } from "@/shared/tiling/tile-tabs";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { terminalTileRefusal } from "@/shared/tiling/terminal-tile-window";
@@ -2243,7 +2243,9 @@ async function flattenSavedTrees(
         const held = heldElsewhere(get(), key);
         useTileCellTabs
           .getState()
-          .update(teamKey, (cells) => flattenedCells(cells, head, ws.id, held, keepsTab));
+          .update(teamKey, (cells) =>
+            flattenedCells(cells, head, ws.id, held, keepsTab, sayTabsDropped),
+          );
         // The folded tabs reach their file before this one is emptied (`closeWorkspaceScope`).
         void flushGroupCommits();
         saveLayout(target, null, { system: "workspace.flatten" });
@@ -2252,6 +2254,14 @@ async function flattenSavedTrees(
     set({ boundWorkspaceKeys: get().boundWorkspaceKeys.filter((k) => k !== key) });
   }
   get().persistState();
+}
+
+/** Says that folding a workspace's tiles back into its own tile closed `keys`: the tile was full. */
+function sayTabsDropped(keys: readonly string[]): void {
+  const n = keys.length;
+  toast(
+    `${n} ${n === 1 ? "tab" : "tabs"} didn't fit in the workspace's tile (${TABS_MAX} at most) and closed.`,
+  );
 }
 
 /** The key of `teamKey`'s workspace `workspaceId` while a slot area shows it, else null. */
@@ -3735,17 +3745,18 @@ export interface ViewerState {
   toggleEpicReposOpen: (workspaceId: string) => void;
   setLayoutMode: (mode: LayoutMode) => void;
   toggleConsoleShared: () => void;
-  /** SW-LN-B38: show the terminal for a just-launched agent WITHOUT changing the
-   *  user's layout mode. `shared`/`console` stay as they are; a collapsed pane
-   *  (`viewer`) expands to the bottom pane (`shared`) — never jumps to console. */
+  /** SW-LN-B38: reopen the collapsed terminal column for an explicit pane request (Run history,
+   *  an agent's status word, the workspace bar while the panel is closed) WITHOUT changing the
+   *  user's layout mode. `shared`/`console` stay as they are; a collapsed pane (`viewer`)
+   *  expands to the bottom pane (`shared`) — never jumps to console. A launch or any other
+   *  reveal opens no pane (`revealKeepingPanes`). */
   revealTerminalInPlace: (teamKey?: string) => void;
   /** SW-LN-B37: settle the layout the first time a team's view becomes active.
    *  A layout already set (saved, or settled by another team's view) is kept as it is,
    *  visibility and last terminal mode too. With none, the terminal pane
    *  starts collapsed (`viewer`) unless it already has a foreground tile (the
    *  same predicate as the pane's empty state),
-   *  so a first run never spends the screen on an empty terminal pane. Opening a
-   *  workspace or launching an agent expands it later. */
+   *  so a first run never spends the screen on an empty terminal pane. */
   settleInitialLayout: (teamKey: string) => void;
   // SW-SN-1: plural scratch-notes actions. `setScratchNoteContent` writes the
   // active note; `setActiveNote` is the single programmatic switch entry point
@@ -9257,7 +9268,9 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       const held = heldElsewhere(get(), key);
       useTileCellTabs
         .getState()
-        .update(teamKey, (cells) => flattenedCells(cells, tree, ws.id, held));
+        .update(teamKey, (cells) =>
+          flattenedCells(cells, tree, ws.id, held, undefined, sayTabsDropped),
+        );
       // Its leaf stayed in the stored tree; one the foreground doesn't draw (it only drew the
       // active one then) joins it, so the tabs it took are on screen.
       let drawn = null as MosaicNode | null;
@@ -9371,7 +9384,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     const mode = s.layoutMode ?? "shared";
     if (mode !== "viewer" && s.terminalVisible) return;
     // Written directly (not via `setLayoutMode`) so the user's saved
-    // `lastTerminalMode` is not overwritten by a launch.
+    // `lastTerminalMode` is not overwritten by a reveal.
     set({ layoutMode: mode === "console" ? "console" : "shared", terminalVisible: true });
     get().persistState();
   },
