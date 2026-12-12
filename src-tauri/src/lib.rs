@@ -2302,6 +2302,9 @@ fn install_staged_update(app: &tauri::AppHandle) -> bool {
 #[cfg(not(cs_channel = "internal"))]
 fn relaunch_after_update(app: &tauri::AppHandle) {
     graceful_exit_cleanup();
+    // As at `RunEvent::Exit`, which this restart skips: the Browser's pages close and its
+    // engine shuts down, writing the profile's cookies, so a login survives the update.
+    browser::shutdown();
     app.restart();
 }
 

@@ -458,14 +458,28 @@ fn watch_keychain(app: &AppHandle) {
     }
 }
 
-/// Deletes every cookie in the profile, when the engine runs (main thread).
-pub fn clear_cookies() {
+/// Runs `f` on the profile's cookie store, when the engine runs.
+fn with_cookies(f: impl FnOnce(&CookieManager)) {
     if !STARTED.load(Ordering::SeqCst) {
         return;
     }
     if let Some(manager) = cookie_manager_get_global_manager(None) {
-        manager.delete_cookies(None, None, None);
+        f(&manager);
     }
+}
+
+/// Writes the profile's cookies to disk now (in the background).
+fn flush_cookies() {
+    with_cookies(|manager| {
+        manager.flush_store(None);
+    });
+}
+
+/// Deletes every cookie in the profile (main thread).
+pub fn clear_cookies() {
+    with_cookies(|manager| {
+        manager.delete_cookies(None, None, None);
+    });
 }
 
 // ---- The engine's work ------------------------------------------------------------------------
@@ -688,6 +702,11 @@ wrap_load_handler! {
             // The flip to loading is the earliest sign a page started: before any network.
             if is_loading != 0 {
                 super::navigation_started(&self.key);
+            } else {
+                // A page that finished loading may have just signed the person in: its cookies
+                // go to disk now, not at the engine's next timed write, so a quit or a crash
+                // right after a login keeps it.
+                flush_cookies();
             }
             let loading = super::loading_now(&self.key, is_loading != 0);
             with_app(|app| {
