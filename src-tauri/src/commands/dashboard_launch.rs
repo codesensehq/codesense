@@ -1262,9 +1262,8 @@ pub struct LaunchMeta {
     /// launch chose one. Display only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub persona: Option<String>,
-    /// Whether a person set the display name (typed in the launch sheet, or a tab rename):
-    /// a role claim then keeps it. A launcher-generated or suggested name is replaced by
-    /// the claimed role's label. Not on the wire.
+    /// Whether a person set the display name (typed in the launch sheet, or a tab rename).
+    /// A role claim never renames a session either way. Not on the wire.
     #[serde(skip)]
     pub name_set_by_person: bool,
 }
@@ -3861,7 +3860,7 @@ impl DashboardLaunchState {
                 }
             }
             // The retired holder's identity: the successor keeps its face,
-            // persona, role label and who named it, so the swap shows nothing new.
+            // persona, name and who named it, so the swap shows nothing new.
             let mut inherited = None;
             if let Some(stale) = inner.by_handle.remove(handle) {
                 if let Some(gone) = stale.session_id {
@@ -3895,7 +3894,7 @@ impl DashboardLaunchState {
     }
 
     /// A person named `session_id`'s tab `name` (the tab bar, `rename_terminal_tab`): the
-    /// name is recorded and kept through a later role claim. No-op for a
+    /// name is recorded as theirs. No-op for a
     /// session the registry does not know; the tab itself is renamed by its layout host.
     pub(crate) fn mark_name_set_by_person(&self, session_id: &str, name: &str) {
         let handle = {
@@ -3911,25 +3910,6 @@ impl DashboardLaunchState {
             handle
         };
         self.queue_persist(&handle);
-    }
-
-    /// `session_id` claimed a role whose readable label is `label`: its
-    /// displayed name becomes the label unless a person named it, in which case nothing
-    /// changes. Returns the handle whose name changed, so the caller renames its tab.
-    pub(crate) fn claim_role_identity(&self, session_id: &str, label: &str) -> Option<String> {
-        let label = launch_label(Some(label))?;
-        let handle = {
-            let mut inner = self.lock();
-            let handle = inner.by_session.get(session_id).cloned()?;
-            let entry = inner.by_handle.get_mut(&handle)?;
-            if entry.meta.name_set_by_person || entry.meta.display_name.as_deref() == Some(&label) {
-                return None;
-            }
-            entry.meta.display_name = Some(label);
-            handle
-        };
-        self.queue_persist(&handle);
-        Some(handle)
     }
 
     /// Stamp `name` as the display label on `handle`'s entry. No-op when the

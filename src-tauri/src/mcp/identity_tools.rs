@@ -118,7 +118,7 @@ pub(crate) async fn who_am_i(app: &tauri::AppHandle, session_id: &str) -> Result
     who_am_i_in(&rows, session_id)
 }
 
-pub(crate) const WHO_AM_I_DESCRIPTION: &str = "Who you are in CodeSense. {session_id} is optional: omitted, it is the tab this MCP connection runs in; pass your $CODESENSE_TAB_SESSION_ID to name a session (on a remote machine it is your remote tab's session id). Returns {handle, sessionId, displayName, machine, machineId?, workspaceHandle?, workspace, story?, role?, avatar?, persona?, agent?, launchedBy, state}: your own list_sessions row. `displayName` is your tab's current name — your inbox messages (send_message, reply) show as that name; when you claim a role (register_role, role_take) it becomes that role's readable label unless a person named your tab; rename yourself with rename_terminal_tab and the new name shows from then on. `persona` is the role whose persona (name and face) your launch chose, if any; `handle` never changes with the name. `workspace` is your workspace's id: open_terminal_tab accepts it for your own workspace. `handle` is how others address you (send_message {to}). `machine` is \"This Mac\" for a tab on this Mac. `machineId` is the id of a remote tab's machine (what machine tools address it by); it is absent on this Mac. Errors when the session is not running (exited, or its machine is not connected).";
+pub(crate) const WHO_AM_I_DESCRIPTION: &str = "Who you are in CodeSense. {session_id} is optional: omitted, it is the tab this MCP connection runs in; pass your $CODESENSE_TAB_SESSION_ID to name a session (on a remote machine it is your remote tab's session id). Returns {handle, sessionId, displayName, machine, machineId?, workspaceHandle?, workspace, story?, role?, avatar?, persona?, agent?, launchedBy, state}: your own list_sessions row. `displayName` is your tab's current name — your inbox messages (send_message, reply) show as that name; claiming a role (register_role, role_take) never changes it; rename yourself with rename_terminal_tab and the new name shows from then on. `persona` is the role whose persona (name and face) your launch chose, if any; `handle` never changes with the name. `workspace` is your workspace's id: open_terminal_tab accepts it for your own workspace. `handle` is how others address you (send_message {to}). `machine` is \"This Mac\" for a tab on this Mac. `machineId` is the id of a remote tab's machine (what machine tools address it by); it is absent on this Mac. Errors when the session is not running (exited, or its machine is not connected).";
 
 #[cfg(test)]
 mod tests {
@@ -204,6 +204,34 @@ mod tests {
         assert_eq!(super::super::session_list::role_key_of(&tab), "reviewer");
         tab.queue_role = Some("  ".into());
         assert_eq!(super::super::session_list::role_key_of(&tab), "team/dev");
+    }
+
+    /// One session, one name: claiming roles (a session may hold several) never renames it.
+    /// It keeps its launch name, or the one a person or the agent set; its roles show beside
+    /// that name. register_role and role_take both claim through `register_role_inner`; the
+    /// guard reads that method's own body, not the helpers it calls.
+    #[test]
+    fn claiming_a_role_never_renames_the_session() {
+        let handler = include_str!("handler.rs");
+        let start = handler
+            .find("async fn register_role_inner(")
+            .expect("register_role_inner");
+        // To the method's own closing brace: its body is indented deeper, so the first line
+        // that is four spaces and `}` ends it (it is the impl's last method).
+        let body = &handler[start..];
+        let body = &body[..body.find("\n    }\n").expect("its end")];
+        for rename in [
+            "role_identity",
+            "show_claimed_role",
+            "rename_tab",
+            "set_display_name",
+            "mark_name_set_by_person",
+        ] {
+            assert!(
+                !body.contains(rename),
+                "a role claim renames the session: {rename}"
+            );
+        }
     }
 
     #[test]
