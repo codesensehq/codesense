@@ -6,6 +6,7 @@
  * Installed into the viewer store as its remote-workspace driver.
  */
 
+import { focusTabKeepingPanes } from "@/features/viewer/lib/reveal-keeps-panes";
 import { listenScoped } from "@/shared/windows/listen-scoped";
 import { create } from "zustand";
 import { toast } from "sonner";
@@ -18,7 +19,6 @@ import {
 import { connectMachineFor } from "@/features/machines/lib/machine-actions";
 import { describeMachineStatus } from "@/features/machines/lib/machine-status";
 import {
-  focusRemoteTab,
   openRemoteTab,
   openRemoteTabSettled,
   pendingRemoteOpens,
@@ -279,7 +279,7 @@ const launchAgent: RemoteWorkspaceDriver["launchAgent"] = async (input) => {
     await refreshLayout().catch(() => {});
     const live = liveRemoteAgentTab(input);
     if (live) {
-      if (input.headed !== false) focusRemoteTab(teamKey, workspaceId, live);
+      if (input.headed !== false) focusTabKeepingPanes(teamKey, workspaceId, live);
       return { sessionId: live, fresh: false };
     }
   }

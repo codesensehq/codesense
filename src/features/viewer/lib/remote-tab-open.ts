@@ -28,7 +28,6 @@ import { getErrorMessage } from "@/shared/lib/error-message";
 import { onMachineTerminalServerReplaced } from "@/features/shell/lib/machine-terminal-server";
 import { workspaceKey } from "@/shared/lib/workspace-key";
 import { NATIVE_LAUNCHES } from "@/shared/lib/agent-runtimes";
-import { focusTabKeepingPanes } from "./reveal-keeps-panes";
 import { showNewTab, whereTheUserIs } from "./terminal-tab-keys";
 
 /** One remote open this viewer sent and has no tab for yet. */
@@ -351,9 +350,6 @@ export interface RemoteTabInput {
   /** `false`: open in the background, never taking the focus. */
   headed?: boolean;
 }
-
-/** Bring an already-open tab of a workspace forward, the panes left as they are. */
-export const focusRemoteTab = focusTabKeepingPanes;
 
 /** Open a new tab on `machineId` in the workspace: a shell (or Claude, Codex)
  *  in the remote account's home. The tab shows once its host places it and

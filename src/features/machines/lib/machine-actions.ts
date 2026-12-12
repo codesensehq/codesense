@@ -16,7 +16,10 @@ import {
   promptMachineTerminalServerUpdate,
   type PromptOutcome,
 } from "@/features/shell/lib/machine-terminal-server";
-import { openRemoteTab, relaunchRefusedRemoteOpen } from "@/features/viewer/lib/remote-tab-open";
+import {
+  openRemoteTabSettled,
+  relaunchRefusedRemoteOpen,
+} from "@/features/viewer/lib/remote-tab-open";
 import { revealKeepingPanes } from "@/features/viewer/lib/reveal-keeps-panes";
 
 import { reloadMachines, useMachinesStore } from "../stores/machines-store";
@@ -108,13 +111,15 @@ export function openShellOn(machine: MachineSummary, teamKey: string): void {
     toast.error("Open a workspace first, then open a shell on this machine.");
     return;
   }
-  revealKeepingPanes(teamKey, workspaceId);
-  openRemoteTab({
+  // Revealed once the machine opened it: a refused or lost open moves nothing and offers nothing.
+  void openRemoteTabSettled({
     teamKey,
     workspaceId,
     machineId: machine.machineId,
     label: machine.label,
     launch: "shell",
+  }).then((settled) => {
+    if (settled.status === "opened") revealKeepingPanes(teamKey, workspaceId);
   });
 }
 
