@@ -24,7 +24,7 @@ export type SearchIdentity = Pick<
   activityOf: (row: AgentSessionRow) => string | null;
 };
 
-/** An agent's searchable text: its name, task, activity, workspace (and story), team, role and
+/** An agent's searchable text: its name, task, activity, work group, workspace (and story), team, role and
  *  machine (its name, and its id, which no row shows), "offline" and "hidden" when its row says
  *  so, then its routine, handle and CLI. */
 export function searchTextOf(node: AgentTreeNode, identity: SearchIdentity): string {
@@ -38,6 +38,7 @@ export function searchTextOf(node: AgentTreeNode, identity: SearchIdentity): str
     agentRowNames(row).full,
     row.startedWith,
     identity.activityOf(row),
+    row.workGroup,
     node.workspace?.label,
     node.workspace?.storyTitle,
     node.story?.storyId,
