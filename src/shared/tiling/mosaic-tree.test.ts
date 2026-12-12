@@ -819,3 +819,22 @@ describe("placementChangesLayout — multiple rows / nested grid (SW-EW-33)", ()
     ).toBe(true);
   });
 });
+
+describe("setNodeSizes with sizes that aren't finite", () => {
+  const two: MosaicNode = {
+    kind: "split",
+    axis: "row",
+    children: [
+      { kind: "leaf", id: "a" },
+      { kind: "leaf", id: "b" },
+    ],
+    sizes: [50, 50],
+  };
+
+  it.each([[[Number.NaN, 50]], [[Number.POSITIVE_INFINITY, 50]], [[-10, 110]]])(
+    "refuses %j, keeping the tree as it was",
+    (sizes) => {
+      expect(setNodeSizes(two, [], sizes)).toBe(two);
+    },
+  );
+});
