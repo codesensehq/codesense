@@ -184,7 +184,7 @@ describe("CommandPaletteMount", () => {
     // The dialog strips the viewer extension from the label (".md" → ""), so the
     // row reads "epic"; the sublabel matches the ordinary file's path.
     expect(screen.getByText("epic")).toBeInTheDocument();
-    expect(screen.getByText("shown · e/epic.md")).toBeInTheDocument();
+    expect(screen.getByText("e/epic.md")).toBeInTheDocument();
   });
 
   it("Enter opens the stronger object match over a weak recent file, also on the next search", () => {

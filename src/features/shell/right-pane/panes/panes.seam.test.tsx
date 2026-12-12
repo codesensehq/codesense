@@ -1097,7 +1097,8 @@ describe("a pane is an HTML file (seam)", () => {
       </>,
     );
     const risks = `pane:${ORG}:${PARENT}/risks`;
-    await waitFor(() => expect(getPanel(risks)?.title).toBe(`Risks · ${PARENT}`));
+    // Listed for its child team, titled as its own: a pane never names a team.
+    await waitFor(() => expect(getPanel(risks)?.title).toBe("Risks"));
 
     await act(async () => useOrgStore.setState({ activeTeamName: "design" }));
     await waitFor(() => expect(getPanel(risks)).toBeUndefined());
