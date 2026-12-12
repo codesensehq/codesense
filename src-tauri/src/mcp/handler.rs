@@ -3756,9 +3756,22 @@ impl CodesenseHandler {
                 Ok(tile) => tile,
                 Err(message) => return ok_json(super::tile_tools::group_reply(Err(message))),
             },
-            // A `doc:` or `docpath:` ref of an app's page is that app's tile: one identity.
-            None => crate::apps::tile_key::canonical_key(&params.tile)
-                .unwrap_or_else(|| params.tile.clone()),
+            // A `docpath:` of a team's content file is that file's `doc:` tile, as its `file:`
+            // open is; and a `doc:` or `docpath:` ref of an app's page is that app's tile: one
+            // identity however the file is named.
+            None => {
+                let tile = params.tile.clone();
+                let tile = if tile.starts_with("docpath:") {
+                    self.with_open_teams("mcp.tile_open.docpath", move |_, teams| {
+                        Ok(super::tile_tools::docpath_as_doc(&tile, teams).unwrap_or(tile))
+                    })
+                    .await
+                    .unwrap_or_else(|_| params.tile.clone())
+                } else {
+                    tile
+                };
+                crate::apps::tile_key::canonical_key(&tile).unwrap_or(tile)
+            }
         };
         if in_group {
             let target = params.target.unwrap_or_default();
@@ -9758,24 +9771,37 @@ impl CodesenseHandler {
         ok_json(super::tile_tools::group_reply(reply.map(then)))
     }
 
-    /// The tile ref of the file at `path` for this connection's session, as `tile_open`'s `file:`
-    /// ref names it.
-    async fn file_tile_ref(&self, path: &str) -> Result<String, String> {
+    /// Runs `f`, off the async runtime, with the teams this connection's session opens a file in
+    /// (`tile_tools::open_teams`): what `tile_open`'s `file:` and `docpath:` refs resolve against.
+    async fn with_open_teams<T: Send + 'static>(
+        &self,
+        label: &'static str,
+        f: impl FnOnce(&AppHandle, &[(String, PathBuf)]) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, String> {
         let session = self.connection_session().unwrap_or_default();
         let ctx = derive_active_context(&self.app_handle)
             .await
             .map_err(|e| e.message.to_string())?;
         let app = self.app_handle.clone();
-        let path = path.to_owned();
-        commands::await_blocking("mcp.tile_open.file", move || {
+        commands::await_blocking(label, move || {
             let teams = super::tile_tools::open_teams(
                 &app,
                 &session,
                 &ctx.codesense_home,
                 &ActiveContext::principal(&ctx),
             );
-            super::tile_tools::file_tile_ref(&path, &teams, |file| {
-                commands::files::main_window_reads(file, &app)
+            f(&app, &teams)
+        })
+        .await
+    }
+
+    /// The tile ref of the file at `path` for this connection's session, as `tile_open`'s `file:`
+    /// ref names it.
+    async fn file_tile_ref(&self, path: &str) -> Result<String, String> {
+        let path = path.to_owned();
+        self.with_open_teams("mcp.tile_open.file", move |app, teams| {
+            super::tile_tools::file_tile_ref(&path, teams, |file| {
+                commands::files::main_window_reads(file, app)
             })
         })
         .await
