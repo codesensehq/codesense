@@ -233,3 +233,36 @@ describe("planAgentsPane launchers", () => {
     expect(plan.teams[0]!.launchers).toEqual({ worker: "lead" });
   });
 });
+
+describe("planAgentsPane: By work's one search", () => {
+  const team = teamOf("team-1", [
+    row("atlas", { workGroup: "Q4 invoices" }),
+    row("helper", { launchedBy: "atlas", startedWith: "Reconcile the ledger" }),
+    row("scribe", { launchedBy: "atlas", startedWith: "Draft the notes" }),
+    row("penny", { workGroup: "Venue booking" }),
+  ]);
+  // The search reads a row's name, task and work group, as `searchTextOf` does.
+  const byWork: PaneRules = {
+    ...rules,
+    manager: true,
+    wholeGroup: true,
+    textOf: (n) => [n.row.handle, n.row.startedWith, n.row.workGroup].filter(Boolean).join(" "),
+  };
+  const shown = (query: string, over: Partial<PaneRules> = {}) =>
+    planAgentsPane([team], { ...NO_FILTER, query }, { ...byWork, ...over }).teams.flatMap((t) =>
+      t.rows.map((r) => r.row.handle),
+    );
+
+  it("keeps the whole work group when what one member is doing matches", () => {
+    expect(shown("LEDGER")).toEqual(["atlas", "helper", "scribe"]);
+  });
+
+  it("finds a group by its work and an agent by its name", () => {
+    expect(shown("venue")).toEqual(["penny"]);
+    expect(shown("scribe")).toEqual(["atlas", "helper", "scribe"]);
+  });
+
+  it("keeps only a match's launchers in the other arrangements", () => {
+    expect(shown("ledger", { wholeGroup: false })).toEqual(["atlas", "helper"]);
+  });
+});
