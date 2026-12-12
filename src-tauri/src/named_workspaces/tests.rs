@@ -303,3 +303,54 @@ fn the_foreman_workspace_is_never_deleted() {
         vec![record("ws:foreman--home", "Foreman")]
     );
 }
+
+/// A record saved before agents kept their resume args names a Claude agent's conversation as
+/// `cliSessionId`: it loads resuming that conversation, and is saved in the new shape alone. Any
+/// other CLI gets no Claude args.
+#[test]
+fn an_old_record_resumes_its_claude_agents_conversation_and_is_saved_without_the_old_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = serde_json::json!({
+        "id": "ws:a", "name": "A", "createdAtMs": 1, "savedAtMs": 1, "lastOpenedAtMs": 1,
+        "createdBy": "person",
+        "agents": [
+            {"agentKey": "claude", "cwd": "/work", "cliSessionId": "c-1"},
+            {"agentKey": "/usr/local/bin/claude", "cwd": "/work", "cliSessionId": "c-2"},
+            {"agentKey": "codex", "cwd": "/work", "cliSessionId": "x-1"},
+            {"agentKey": "claude", "cwd": "/work", "cliSessionId": "c-3",
+             "resumeArgs": ["--resume", "c-4"]},
+        ],
+    });
+    std::fs::create_dir_all(store_in(dir.path())).unwrap();
+    std::fs::write(record_path(dir.path(), "ws:a"), old.to_string()).unwrap();
+
+    let loaded = list_in(dir.path()).unwrap();
+    let args: Vec<_> = loaded[0]
+        .agents
+        .iter()
+        .map(|a| a.resume_args.clone())
+        .collect();
+    assert_eq!(
+        args,
+        [
+            Some(vec!["--resume".to_string(), "c-1".to_string()]),
+            Some(vec!["--resume".to_string(), "c-2".to_string()]),
+            None,
+            // Args it already kept win over the old field.
+            Some(vec!["--resume".to_string(), "c-4".to_string()]),
+        ]
+    );
+
+    put_in(dir.path(), loaded[0].clone()).unwrap();
+    let saved = raw_record(dir.path(), "ws:a");
+    for agent in saved["agents"].as_array().unwrap() {
+        assert!(
+            agent.get("cliSessionId").is_none(),
+            "never written back: {agent}"
+        );
+    }
+    assert_eq!(
+        saved["agents"][0]["resumeArgs"],
+        serde_json::json!(["--resume", "c-1"])
+    );
+}
