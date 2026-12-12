@@ -105,7 +105,7 @@ import {
 import type { TileEdgeSide } from "@/shared/tiling/zones";
 import { itemKeyOfTileTab } from "@/shared/windows/tile-tab-item";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
-import { mayTakeFocus, unasked } from "@/shared/lib/unasked-focus";
+import { deferOrigin, mayTakeFocus, unasked } from "@/shared/lib/unasked-focus";
 
 import { switchContext } from "./context-switch";
 import {
@@ -1799,6 +1799,8 @@ async function closeTabOf(
   }: { cause?: LayoutCause; refocus?: boolean; confirm?: boolean; record?: boolean } = {},
 ): Promise<CloseResult> {
   if (!closeKey(scope.layout, cell, key)) return NOT_HELD;
+  // The focus move lands after the ask: still as an agent's when the close is one.
+  const asCloser = deferOrigin();
   // The ask may wait: the close reads the tiles again after it, and closes only a tab still there.
   let left = null as { scope: KeyScope; closed: TileClose } | null;
   const leave = (record: boolean) => {
@@ -1835,7 +1837,7 @@ async function closeTabOf(
   const { scope: now, closed } = left;
   // Focus stays in the tile, or passes to the one that took its space.
   const next = closed.entry.kind === "tile" ? closed.focus : closed.entry.tileKey;
-  if (next) focusCell({ ...now, layout: closed.layout }, next);
+  if (next) asCloser(() => focusCell({ ...now, layout: closed.layout }, next));
   return CLOSED;
 }
 
