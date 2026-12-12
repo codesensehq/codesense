@@ -137,23 +137,27 @@ describe("TerminalTabBody", () => {
     expect(container.querySelector('[data-slot="sid-only"]')).not.toBeNull();
   });
 
-  it("renders nothing for a tab its strip still shows, so it is never in two places", async () => {
+  it("says where a tab its strip still shows is, never drawing it in two places or nothing", async () => {
     const { container } = render(<TerminalTabBody teamKey={TEAM} tabId="sid-a" context={shown} />);
-    expect(container.querySelector("[data-slot]")).toBeNull();
-    // A move whose tag call fails leaves it on the strip, and the tile empty.
+    expect(container.querySelector('[data-slot="sid-a"]')).toBeNull();
+    expect(container.querySelector('[data-terminal-shown-elsewhere="sid-a"]')).not.toBeNull();
+    // A move whose tag call fails leaves it on the strip, and the tile saying so.
     vi.spyOn(host, "terminalSetTags").mockRejectedValueOnce(new Error("host gone"));
     s().moveTerminalTabToTile(TEAM, "sid-a", "sid-a");
     await settle();
-    expect(container.querySelector("[data-slot]")).toBeNull();
+    expect(container.querySelector('[data-slot="sid-a"]')).toBeNull();
+    expect(container.querySelector('[data-terminal-shown-elsewhere="sid-a"]')).not.toBeNull();
     await tileA();
     expect(container.querySelector('[data-slot="sid-a"]')).not.toBeNull();
+    expect(container.querySelector("[data-terminal-shown-elsewhere]")).toBeNull();
   });
 
-  it("renders nothing for a session no workspace holds", () => {
+  it("shows the terminal skeleton, never nothing, for a session the layout does not list", () => {
     const { container } = render(
       <TerminalTabBody teamKey={TEAM} tabId="sid-gone" context={shown} />,
     );
-    expect(container.querySelector("[data-slot]")).toBeNull();
+    expect(container.querySelector('[data-slot="sid-gone"]')).toBeNull();
+    expect(container.querySelector('[data-tile-skeleton="terminal"]')).not.toBeNull();
   });
 });
 

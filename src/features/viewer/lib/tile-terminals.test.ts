@@ -693,6 +693,18 @@ describe("a terminal or agent tab put back at launch", () => {
     expect(cellOf(CELL).keys).toEqual([CELL, AGENT]);
   });
 
+  it("claims a shell's Hidden tab for the tile holding its key, so the tile never stays blank", async () => {
+    seed({
+      w1: ["a", { session: "t", placement: "background", tags: { [USER_HIDDEN_TAG]: "tab" } }],
+    });
+    holdInCell("t");
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(tray("w1")).toEqual([]);
+    expect(tagsOf("t")).toMatchObject({ [TILE_TAG]: "w1" });
+    expect(cellOf(CELL).keys).toEqual([CELL, "t"]);
+  });
+
   it("leaves a later session of an agent on its strip: the tile says where it shows", async () => {
     seed({ w1: ["a", "t"] });
     holdInCell(AGENT);
