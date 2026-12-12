@@ -264,6 +264,21 @@ describe("saving a layout", () => {
     expect(commitOps(0)).toEqual([close]);
   });
 
+  it("saves a gesture that folds a tile into another's tabs, or moves its last tab out, as rebuilt", async () => {
+    // These remove a leaf with no close of their own: a guard on saves must never refuse them.
+    commands.groupRead.mockResolvedValue({ rev: 3, tree: wire(TREE) });
+    save(FG, TREE);
+    await flushGroupCommits();
+    const joined = split("row", [leaf("ws-a"), leaf("ws-b")], [40, 60]);
+    saveLayout(FG, joined, { gesture: "tile.dragJoin" });
+    await flushGroupCommits();
+    expect(commands.groupCommit).toHaveBeenCalledTimes(1);
+    expect(saved(applyAll(TREE, commitOps(0)))).toBe(saved(joined));
+    saveLayout(FG, leaf("ws-a"), { gesture: "tile.moveTo" });
+    await flushGroupCommits();
+    expect(commands.groupCommit).toHaveBeenCalledTimes(2);
+  });
+
   it("builds a layout with no group file yet from nothing", async () => {
     commands.groupRead.mockResolvedValue(null);
     commands.groupCommit.mockResolvedValue({ rev: 1 });

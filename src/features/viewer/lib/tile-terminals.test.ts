@@ -9,7 +9,12 @@ import {
   useViewerStore,
   type Workspace,
 } from "@/shared/stores/viewer-store";
-import { cellsOfTeam, restoredTerminalKeys, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import {
+  cellsOfTeam,
+  restoredShellKeys,
+  restoredTerminalKeys,
+  useTileCellTabs,
+} from "@/shared/stores/tile-cell-tabs";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { TILE_TAG, USER_HIDDEN_TAG } from "@/shared/lib/terminal-layout-projection";
 import { LIVE_ELSEWHERE_REASON } from "@/shared/tiling/tile-kinds";
@@ -628,6 +633,53 @@ describe("openTerminalInTile", () => {
     expect(leafWorkspaceIds(s().foregroundLayout[TEAM]?.root ?? null)).toEqual(["w1", "w2", "a"]);
     expect(strip("w1")).toEqual(["b"]);
     expect(tagsOf("a")).toEqual({ [TILE_TAG]: "w1" });
+  });
+});
+
+describe("a save of what the foreground draws", () => {
+  const row = (...ids: string[]): MosaicNode =>
+    ({
+      kind: "split",
+      axis: "row",
+      sizes: ids.map(() => 100 / ids.length),
+      children: ids.map((id) => ({ kind: "leaf", id })),
+    }) as MosaicNode;
+  const stored = () => leafWorkspaceIds(s().foregroundLayout[TEAM]?.root ?? null);
+
+  it("keeps the tiles it couldn't draw: a named workspace not open yet, a shell whose session is gone", () => {
+    // After a reload a named workspace loads closed and the dead sessions aren't read back: the
+    // foreground draws without them, and the first gesture saved that over the layout.
+    seed({ w1: ["a"] });
+    restoredShellKeys.add("gone");
+    useViewerStore.setState({
+      foregroundLayout: {
+        [TEAM]: { preset: "custom", root: row("w1", "ws:foreman--home", "gone") },
+      },
+    } as never);
+    expect(leafWorkspaceIds(selectForegroundTileRoot(s(), TEAM))).toEqual(["w1"]);
+    s().commitForegroundTileTree(TEAM, row("w1", AGENT), { gesture: "tile.splitRight" });
+    expect(stored()).toEqual(expect.arrayContaining(["w1", AGENT, "ws:foreman--home", "gone"]));
+    expect(stored()).toHaveLength(4);
+    restoredShellKeys.clear();
+  });
+
+  it("removes a shell tile it never put back, as a move that rolls back does", () => {
+    // A key placed for a move into a new tile, then refused: not a tile a reload hid.
+    seed({ w1: ["a"] });
+    useViewerStore.setState({
+      foregroundLayout: { [TEAM]: { preset: "custom", root: row("w1", "placed") } },
+    } as never);
+    s().commitForegroundTileTree(TEAM, { kind: "leaf", id: "w1" }, { system: "rollback.tileMove" });
+    expect(stored()).toEqual(["w1"]);
+  });
+
+  it("removes a tile the person removes, which it drew", () => {
+    seed({ w1: ["a"] });
+    useViewerStore.setState({
+      foregroundLayout: { [TEAM]: { preset: "custom", root: row("w1", AGENT) } },
+    } as never);
+    s().commitForegroundTileTree(TEAM, { kind: "leaf", id: "w1" }, { gesture: "tile.closeKey" });
+    expect(stored()).toEqual(["w1"]);
   });
 });
 
