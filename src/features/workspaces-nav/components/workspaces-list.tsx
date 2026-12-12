@@ -308,14 +308,14 @@ export interface WorkspacesTreePart {
 }
 
 export function WorkspacesList({ teamKey, part }: { teamKey: string; part: WorkspacesTreePart }) {
-  const { holds: inRepo, query } = part;
+  const { holds: inRepo, query, current } = part;
   const everyNamed = useNamedWorkspaces();
   const named = useMemo(() => everyNamed.filter((n) => inRepo(n.cwd)), [everyNamed, inRepo]);
   const workspaces = useTeamWorkspaces(teamKey);
   const parents = useParentMap(teamKey);
   const teamActiveId = useViewerStore((s) => s.activeWorkspace[teamKey]);
   // Only the repo the window shows has a current workspace.
-  const activeId = part.current ? teamActiveId : undefined;
+  const activeId = current ? teamActiveId : undefined;
   // One list: the open workspaces first, in their ⌘1…9 order, nested, then the closed ones.
   const sort: WorkspaceSort = "open";
   const slots = useViewerStore((s) => s.trayOrderByTeam[teamKey]);
@@ -551,7 +551,7 @@ export function WorkspacesList({ teamKey, part }: { teamKey: string; part: Works
   });
   const changesById = useMemo(
     () =>
-      part.current
+      current
         ? changesByWorkspace(
             new Map([
               ...named.map((n) => [n.id, n.cwd] as const),
@@ -561,7 +561,7 @@ export function WorkspacesList({ teamKey, part }: { teamKey: string; part: Works
             changedPaths.keys(),
           )
         : NO_CHANGES,
-    [part.current, named, openWorkspaces, contentRoot, changedPaths],
+    [current, named, openWorkspaces, contentRoot, changedPaths],
   );
   // The current workspace's parents carry the trail down to it.
   const trailIds = useMemo(

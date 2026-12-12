@@ -6,6 +6,8 @@
  */
 import { createContext, useContext, type KeyboardEvent } from "react";
 
+import { hasAnyModifier } from "@/shared/lib/shortcuts/keystroke";
+
 import { NO_OPEN_TILES, type OpenTilePaths } from "../../lib/open-tile-paths";
 
 export interface RowMarks {
@@ -28,7 +30,7 @@ export function usePeekRow(path: string): {
   if (!peek) return {};
   return {
     onKeyDown: (e) => {
-      if (e.key !== " " || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key !== " " || hasAnyModifier(e)) return;
       e.preventDefault();
       peek(path, false);
     },
