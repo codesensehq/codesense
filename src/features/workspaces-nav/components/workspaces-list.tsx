@@ -1620,11 +1620,14 @@ function RowMenu({
                 Duplicate
               </DropdownMenuItem>
             )}
-            {/* The folder it owns, which its Files list is rooted at; nothing on disk moves. */}
-            <DropdownMenuItem onSelect={() => void linkFolder(row.id)}>
-              {linked ? "Link another folder…" : "Link a folder…"}
-            </DropdownMenuItem>
-            {linked && (
+            {/* The folder a saved workspace owns, which its Files list is rooted at; nothing on
+                disk moves. */}
+            {row.named && (
+              <DropdownMenuItem onSelect={() => void linkFolder(row.id)}>
+                {linked ? "Link another folder…" : "Link a folder…"}
+              </DropdownMenuItem>
+            )}
+            {row.named && linked && (
               <DropdownMenuItem onSelect={() => setNamedWorkspaceFolder(row.id, null)}>
                 Unlink folder
               </DropdownMenuItem>

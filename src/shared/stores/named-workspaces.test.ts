@@ -381,6 +381,17 @@ describe("joined tabs", () => {
     }
   });
 
+  it("duplicate keeps the folder link, and an unlink", () => {
+    const linked = createNamedWorkspace({ name: "Linked", createdBy: "person" });
+    setNamedWorkspaceFolder(linked, "/ctx/core/invoice-app");
+    expect(namedWorkspaceById(duplicateNamedWorkspace(linked))?.folder).toBe(
+      "/ctx/core/invoice-app",
+    );
+    const unlinked = createNamedWorkspace({ name: "Unlinked", createdBy: "person" });
+    setNamedWorkspaceFolder(unlinked, null);
+    expect(namedWorkspaceById(duplicateNamedWorkspace(unlinked))?.folder).toBe("");
+  });
+
   it("duplicate copies the joined tabs", () => {
     const id = createNamedWorkspace({ name: "Source", createdBy: "person" });
     setNamedWorkspaceTabs(id, TABS);

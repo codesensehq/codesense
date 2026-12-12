@@ -881,6 +881,21 @@ describe("the folder a workspace owns", () => {
     linkMirroredFolders();
     expect(namedWorkspaceById(id)?.folder).toBe("");
   });
+
+  it("offers Link a folder… on saved workspaces only", async () => {
+    seedStrip([storyWs("story-9")]);
+    renderTree();
+    const more = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLElement>("[aria-label^='More for']");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    fireEvent.keyDown(more, { key: "Enter" });
+    await screen.findAllByRole("menuitem");
+    expect(
+      screen.queryByRole("menuitem", { name: /Link a folder|Link another folder/ }),
+    ).toBeNull();
+  });
 });
 
 describe("the Open section always settles", () => {

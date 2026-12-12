@@ -403,6 +403,7 @@ export function duplicateNamedWorkspace(id: string): string {
     ...copy.record,
     agents: record.agents.map((a) => ({ ...a })),
     ...(record.tabs ? { tabs: structuredClone(record.tabs) } : {}),
+    ...(record.folder !== undefined ? { folder: record.folder } : {}),
   };
   persistSoon(copy.record);
   emit();

@@ -754,8 +754,6 @@ function migrateOldGroups(): void {
   );
 }
 
-/** Installs the file backend and the Delete stopper, reads the saved workspaces and starts
- *  following tabs. Once per window; nothing with tiles off. */
 /** Links each workspace saved before folder links existed to the folder it already mirrors
  *  (`folderToLink`): once, since a link, or an unlink, is kept and never redone. */
 export function linkMirroredFolders(): void {
@@ -772,6 +770,8 @@ export function linkMirroredFolders(): void {
   );
 }
 
+/** Installs the file backend and the Delete stopper, reads the saved workspaces and starts
+ *  following tabs. Once per window; nothing with tiles off. */
 export function bootNamedWorkspaces(): Promise<void> {
   booted ??= (async () => {
     if (!(await tilesEnabled())) return;
