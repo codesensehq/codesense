@@ -8786,10 +8786,10 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       // return the same reference unchanged).
       if (nextRoot === current) return {};
       placed = nextRoot;
-      // A directional split makes the arrangement a user-owned custom mosaic, shown as the
-      // grid: it leaves expanded (a layout change, like a preset change).
+      // A directional split is a layout change, like a preset change: it leaves expanded. The
+      // stored preset is what the new tree is laid out as (`custom` unless it is a preset's).
       return {
-        ...slot.write({ ...base, root: nextRoot, preset: "custom" }),
+        ...slot.write({ ...base, root: nextRoot, preset: storedPresetOf(nextRoot, base.preset) }),
         ...(teamKey === getActiveTeamKey() ? { cliExpanded: false } : {}),
       };
     });
@@ -8862,9 +8862,10 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
         activeWorkspace: updateTeamKeyed(s.activeWorkspace, teamKey, incomingWorkspaceId),
         softClosedWorkspaces: updateTeamKeyed(displaced.softClosedWorkspaces, teamKey, teamSoft),
         // Pin the swapped leaf in place → reconcile is a no-op, pane count + slot
-        // preserved (preset→custom). Expanded stands: it now zooms the incoming tile, the
-        // focused one. SW-EW-40: write the active slot (flat, or the selected rail in grouped).
-        ...slot.write({ ...base, root: nextRoot, preset: "custom" }),
+        // preserved, and the arrangement with it (its stored preset still names it). Expanded
+        // stands: it now zooms the incoming tile, the focused one. SW-EW-40: write the active slot
+        // (flat, or the selected rail in grouped).
+        ...slot.write({ ...base, root: nextRoot, preset: storedPresetOf(nextRoot, base.preset) }),
       };
     });
 
