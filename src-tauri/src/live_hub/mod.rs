@@ -1207,6 +1207,7 @@ async fn refresh_hosts(app: &tauri::AppHandle) {
                 // A host removed while it was read stays removed.
                 let admitted = model.admits_host_read(&key);
                 if let (true, Ok((snapshot, activity))) = (admitted, result) {
+                    boot::mark("hub read a terminal host");
                     model.stall_warned.remove(&key);
                     if let Ok(current) = &activity {
                         for ended in current.iter().filter(|snapshot| snapshot.exit.is_some()) {
@@ -2014,6 +2015,9 @@ async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<bool, String> {
         let request_id = model.status_request_id.take();
         let mut deltas =
             TopicRegistry::replace(&mut model.projections, "sessions", wire.clone(), request_id)?;
+        if !wire.is_empty() {
+            boot::mark("agents listed");
+        }
         deltas.extend(project_agent_views(&mut model)?);
         let Model {
             agent_definitions,
