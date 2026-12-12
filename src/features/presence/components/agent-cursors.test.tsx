@@ -15,6 +15,7 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
 import { usePresenceFollow } from "../lib/presence-follow";
 import { awaitArrival, resetArrivalsForTests } from "../lib/cursor-arrivals";
 import { CURSOR_CHAT_SWITCHES, resetCursorChatsForTests } from "../lib/cursor-chat-open";
+import { usePresenceLanding } from "../lib/presence-go-to";
 import { aimAt, AgentCursors, reachMs, resetCursorSpotsForTests } from "./agent-cursors";
 
 /** The agents' chat threads, as their chat tabs read them (the bubble mirrors the latest). */
@@ -198,6 +199,7 @@ beforeEach(() => {
   resetArrivalsForTests();
   resetCursorChatsForTests();
   resetCursorSpotsForTests();
+  usePresenceLanding.setState({ session: null, at: 0 });
 });
 afterEach(() => {
   // Unmount first: a cursor fading out is portalled into the body this clears.
@@ -866,6 +868,24 @@ describe("the chat docked at the cursor, opened from a face, and Pause", () => {
     expect(openChat()).toBeNull();
     expect(document.querySelector('[data-chat-tether="tab-1"]')).toBeNull();
     expect(cursor()).not.toBeNull();
+    act(() => useViewerStore.getState().updateSettings({ agentCursor: "glide" }));
+  });
+
+  it("a quick look that lands on the agent opens its chat docked at its cursor, once", () => {
+    const { send } = setup();
+    act(() => useViewerStore.getState().updateSettings({ agentCursor: "jump" }));
+    send(step());
+    act(() => vi.advanceTimersByTime(600));
+    expect(openChat()).toBeNull();
+    act(() => usePresenceLanding.setState({ session: "tab-1", at: Date.now() }));
+    const chat = openChat()!;
+    expect(chat).not.toBeNull();
+    expect(chat.getAttribute("role")).toBe("dialog");
+    // Closed by the person, the same landing never opens it again.
+    fireEvent.click(within(chat).getByRole("button", { name: "Collapse (Esc)" }));
+    send(step({ rect: { x: 300, y: 200, w: 40, h: 20 }, target: { ref: "e9" } }));
+    act(() => vi.advanceTimersByTime(600));
+    expect(openChat()).toBeNull();
     act(() => useViewerStore.getState().updateSettings({ agentCursor: "glide" }));
   });
 

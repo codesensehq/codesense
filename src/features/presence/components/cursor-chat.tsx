@@ -29,6 +29,7 @@ import {
 import { ChevronUp, createLucideIcon } from "lucide-react";
 
 import { AgentFaceView } from "@/features/viewer/components/agent-identity";
+import { projectedAgentStatus } from "@/features/viewer/hooks/use-agent-status-of";
 import { useAgentTileInterrupt } from "@/features/viewer/components/agent-tile-body";
 import { useAgentWaiting } from "@/features/viewer/lib/agent-waiting";
 import { agentKeyOfHandle } from "@/features/viewer/lib/session-of-agent-key";
@@ -42,6 +43,8 @@ import type { ConversationMessage } from "@/features/inbox/api";
 import { ChromeIconButton } from "@/shared/components/chrome-icon-button";
 import { revealSlot } from "@/features/shell/slots/reveal-slot";
 import { getActiveTeamKey } from "@/shared/lib/team-key";
+import { agentStatusWords } from "@/shared/lib/terminal-dot-words";
+import { useSubagentsOpen } from "@/shared/stores/agent-state-store";
 import {
   markInboxMessageRead,
   presencePause,
@@ -178,6 +181,10 @@ export function CursorChat({
       .catch(() => {});
   const name = item.persona.name;
   const conversation = chat.conversation;
+  // What it is doing now, in the chat tile header's own words (one status source), and its task.
+  const subagents = useSubagentsOpen(item.session);
+  const status = chat.row ? projectedAgentStatus(chat.row) : "unknown";
+  const statusWord = status === "unknown" ? null : agentStatusWords(status, subagents);
   const onStored = useCallback((team: InboxTeam, id: number) => markAtCursor(team, id), []);
   const { view, marks } = useAgentChatView(chat, {
     drafts: `cursor:${chat.anchor}`,
@@ -229,7 +236,7 @@ export function CursorChat({
           session={item.session}
           role={item.role}
           name={name}
-          task={item.context.task}
+          task={[statusWord, item.context.task].filter(Boolean).join(" · ") || null}
           face={item.persona.face}
           tip={tip}
           color={color}

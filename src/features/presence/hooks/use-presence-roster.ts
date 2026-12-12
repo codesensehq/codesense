@@ -12,16 +12,12 @@
  */
 import { useCallback, useMemo } from "react";
 
-import { readPlaceInput, selectSessionPlace } from "@/features/agents-live/lib/session-place";
 import { flattenRows } from "@/features/viewer/lib/agent-list-view";
-import { projectedSession, useAgentListTrees } from "@/features/viewer/lib/agent-list-projection";
-import { getActiveTeamKey } from "@/shared/lib/team-key";
+import { useAgentListTrees } from "@/features/viewer/lib/agent-list-projection";
 import { useViewerStore } from "@/shared/stores/viewer-store";
-import type { AgentSessionRow, SessionProgress } from "@/tauri/commands";
+import type { SessionProgress } from "@/tauri/commands";
 
-import { goToRosterEntry } from "../lib/presence-go-to";
-import { locationOf, readTileHome } from "../lib/presence-location";
-import type { AgentPresence } from "../lib/presence-model";
+import { goToRosterEntry, locateAgent, sessionPlaceOf } from "../lib/presence-go-to";
 import { useWaitingBySession } from "@/features/weft/hooks/use-needs-you-set";
 import { buildRoster, type Roster, type RosterEntry } from "../lib/presence-roster";
 import { usePresenceStore } from "../lib/presence-store";
@@ -30,11 +26,6 @@ const NONE_ON = () => false;
 
 /** The first session this window saw for each role. */
 const firstSessions = new Map<string, string>();
-
-function locate(row: AgentSessionRow, presence: AgentPresence | null) {
-  const place = selectSessionPlace(readPlaceInput(row, getActiveTeamKey(), null));
-  return locationOf({ tile: presence?.tile ?? null, place, tileHome: readTileHome });
-}
 
 type Node = Roster["groups"][number]["leads"][number];
 function remember(node: Node) {
@@ -65,7 +56,7 @@ export function usePresenceRoster(presenceOn: (roleKey: string) => boolean = NON
         return p ? ({ ...p, atMs: 0 } as SessionProgress) : null;
       },
       presenceOn,
-      locate,
+      locate: locateAgent,
       waiting,
       firstSessionOf: (role) => firstSessions.get(role) ?? null,
     });
@@ -73,12 +64,7 @@ export function usePresenceRoster(presenceOn: (roleKey: string) => boolean = NON
     return built;
   }, [trees, presence, progress, presenceOn, waiting]);
   const goTo = useCallback((entry: RosterEntry) => {
-    goToRosterEntry(entry, (session) => {
-      const row = projectedSession(session);
-      return row
-        ? selectSessionPlace(readPlaceInput(row, getActiveTeamKey(), null))
-        : { kind: "no-tab" };
-    });
+    goToRosterEntry(entry, sessionPlaceOf);
   }, []);
   return { roster, goTo };
 }
