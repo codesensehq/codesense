@@ -105,7 +105,7 @@ import {
 import type { TileEdgeSide } from "@/shared/tiling/zones";
 import { itemKeyOfTileTab } from "@/shared/windows/tile-tab-item";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
-import { mayTakeFocus, unasked } from "@/shared/lib/unasked-focus";
+import { inAgentsOwnTile, mayTakeFocus, unasked } from "@/shared/lib/unasked-focus";
 
 import { switchContext } from "./context-switch";
 import {
@@ -1207,7 +1207,8 @@ const FOCUS_FRAMES = 3;
  *  tile-focus store its tile and the switch its current workspace. The open itself (the tab
  *  added and shown) is already committed. */
 function focusCell(scope: KeyScope, cell: string, { joined = false } = {}): void {
-  const asked = !unasked();
+  // Typing in the asking agent's own tile, the person is talking to it: the move is theirs too.
+  const asked = !unasked() || inAgentsOwnTile();
   const may = () => mayTakeFocus(() => holdsKeyboard(scope, cell), asked);
   if (!may()) return;
   if (scope.workspaces.has(cell)) {
