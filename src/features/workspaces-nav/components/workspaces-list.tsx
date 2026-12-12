@@ -90,8 +90,10 @@ import { withErrorToast } from "@/shared/lib/with-error-toast";
 import {
   agentsDeleteStops,
   namedWorkspaceById,
+  setNamedWorkspaceFolder,
   useNamedWorkspaces,
 } from "@/shared/stores/named-workspaces";
+import { chooseFolder } from "@/features/org/lib/context-repo-actions";
 import { useStatusState } from "@/shared/stores/status-taxonomy-store";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useTileFocus } from "@/shared/stores/tile-focus";
@@ -128,7 +130,7 @@ import {
   useParentMap,
 } from "../lib/workspace-placement";
 import { subscribeLegacyGroups } from "../lib/legacy-groups";
-import { changesByWorkspace } from "../lib/workspace-folder";
+import { changesByWorkspace, type WorkspaceFolders } from "../lib/workspace-folder";
 import {
   ancestors,
   childrenOf,
@@ -303,14 +305,14 @@ export interface WorkspacesTreePart {
   query: string;
   /** The repo the window shows: its active workspace is the current one. */
   current: boolean;
-  /** Whether a workspace with this folder belongs to this repo; keep it stable. */
-  holds: (cwd: string | undefined) => boolean;
+  /** Whether a workspace with these folders belongs to this repo; keep it stable. */
+  holds: (ws: WorkspaceFolders) => boolean;
 }
 
 export function WorkspacesList({ teamKey, part }: { teamKey: string; part: WorkspacesTreePart }) {
   const { holds: inRepo, query, current } = part;
   const everyNamed = useNamedWorkspaces();
-  const named = useMemo(() => everyNamed.filter((n) => inRepo(n.cwd)), [everyNamed, inRepo]);
+  const named = useMemo(() => everyNamed.filter((n) => inRepo(n)), [everyNamed, inRepo]);
   const workspaces = useTeamWorkspaces(teamKey);
   const parents = useParentMap(teamKey);
   const teamActiveId = useViewerStore((s) => s.activeWorkspace[teamKey]);
@@ -553,9 +555,10 @@ export function WorkspacesList({ teamKey, part }: { teamKey: string; part: Works
     () =>
       current
         ? changesByWorkspace(
-            new Map([
-              ...named.map((n) => [n.id, n.cwd] as const),
-              ...openWorkspaces.map((w) => [w.id, w.cwd] as const),
+            // An open named workspace is read by its record, which holds its link.
+            new Map<string, WorkspaceFolders>([
+              ...openWorkspaces.map((w) => [w.id, { cwd: w.cwd }] as const),
+              ...named.map((n) => [n.id, { cwd: n.cwd, folder: n.folder }] as const),
             ]),
             contentRoot,
             changedPaths.keys(),
@@ -1528,6 +1531,7 @@ function RowMenu({
   const workspace = useTeamWorkspaces(teamKey).find((ws) => ws.id === row.id);
   const openLabel = openWorkspaceLabel(useViewerStore(isMainSlot));
   if (!row.named && !workspace && !row.storyId) return null;
+  const linked = !!namedWorkspaceById(row.id)?.folder;
   // The Foreman workspace is never duplicated (a copy would run a second Foreman), closed or
   // deleted.
   const stays = isForemanWorkspaceId(row.id);
@@ -1588,6 +1592,15 @@ function RowMenu({
                 Duplicate
               </DropdownMenuItem>
             )}
+            {/* The folder it owns, which its Files list is rooted at; nothing on disk moves. */}
+            <DropdownMenuItem onSelect={() => void linkFolder(row.id)}>
+              {linked ? "Link another folder…" : "Link a folder…"}
+            </DropdownMenuItem>
+            {linked && (
+              <DropdownMenuItem onSelect={() => setNamedWorkspaceFolder(row.id, null)}>
+                Unlink folder
+              </DropdownMenuItem>
+            )}
             {!stays && (
               <>
                 <DropdownMenuSeparator />
@@ -1601,6 +1614,12 @@ function RowMenu({
       </DropdownMenuContent>
     </DropdownMenu>
   );
+}
+
+/** Links a named workspace to a folder the person picks; a cancel changes nothing. */
+async function linkFolder(id: string): Promise<void> {
+  const folder = await chooseFolder("Choose the folder this workspace owns");
+  if (folder) setNamedWorkspaceFolder(id, folder);
 }
 
 /** One running agent, the tile of its tab in a tile group, as the agents dock says it: face, name, status word

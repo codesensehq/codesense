@@ -90,6 +90,11 @@ pub struct SavedWorkspace {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
+    /// The folder the workspace owns, which its Files list is rooted at: an absolute path; ""
+    /// for one unlinked on purpose, which owns none; absent for one never linked. The link is
+    /// one-way: the folder holds nothing about the workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub story_id: Option<String>,
     pub created_at_ms: u64,

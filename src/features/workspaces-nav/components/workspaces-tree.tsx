@@ -8,7 +8,7 @@
  * are the Workspaces list's own, so they keep its marks, menus, renames and drags.
  */
 import { ChevronRight, Plus, Search, Users } from "lucide-react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -22,7 +22,14 @@ import { useOrgStore } from "@/shared/stores/org-store";
 import type { Org } from "@/shared/types/domain";
 
 import { repoKeyOf } from "../lib/workspace-group-migration";
-import { workspaceRepoOf, type RepoRoot } from "../lib/workspace-folder";
+import {
+  folderToLink,
+  workspaceRepoOf,
+  type RepoRoot,
+  type WorkspaceFolders,
+} from "../lib/workspace-folder";
+import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
+import { setNamedWorkspaceFolder, useNamedWorkspaces } from "@/shared/stores/named-workspaces";
 import { NAV_ROW } from "./nav-row";
 import {
   ChangeCount,
@@ -70,8 +77,28 @@ export function reposOf(
 /** The first letter of a repo's name, on its mark. */
 const initialOf = (name: string) => name.trim().charAt(0).toUpperCase() || "?";
 
+/** Links each workspace saved before folder links existed to the folder it already mirrors
+ *  (`folderToLink`): once, since a link, or an unlink, is kept and never redone. */
+function useLinkMirroredFolders(orgs: readonly Org[]): void {
+  const named = useNamedWorkspaces();
+  const teamRoots = useMemo(
+    () =>
+      orgs.flatMap((o) =>
+        o.org_root ? o.teams.map((t) => pathToTeamContentDirSync(o.org_root, t.name)) : [],
+      ),
+    [orgs],
+  );
+  useEffect(() => {
+    for (const n of named) {
+      const folder = folderToLink(n, teamRoots);
+      if (folder) setNamedWorkspaceFolder(n.id, folder);
+    }
+  }, [named, teamRoots]);
+}
+
 export function WorkspacesTree({ teamKey }: { teamKey: string }) {
   const orgs = useOrgStore((s) => s.orgs);
+  useLinkMirroredFolders(orgs);
   const disabled = useOrgStore((s) => s.disabledOrgSlugs);
   const lastTeam = useOrgStore((s) => s.lastTeamByOrgSlug);
   const repos = useMemo(
@@ -217,7 +244,7 @@ function RepoBranch({
   const searching = query.trim() !== "";
   const expanded = open || searching;
   const holds = useCallback(
-    (cwd: string | undefined) => workspaceRepoOf(cwd, roots, fallback) === repo.key,
+    (ws: WorkspaceFolders) => workspaceRepoOf(ws, roots, fallback) === repo.key,
     [roots, fallback, repo.key],
   );
   const part = useMemo(() => ({ query, current, holds }), [query, current, holds]);

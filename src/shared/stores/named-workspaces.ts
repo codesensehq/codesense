@@ -51,6 +51,10 @@ export interface SavedNamedWorkspace {
   id: string;
   name: string;
   cwd?: string;
+  /** The folder it owns, which its Files list is rooted at (an absolute path); "" for one
+   *  unlinked on purpose, which owns none; absent for one never linked. One-way: the folder holds
+   *  nothing about the workspace. */
+  folder?: string;
   storyId?: string;
   createdAtMs: number;
   savedAtMs: number;
@@ -68,6 +72,8 @@ export interface NamedWorkspaceRow {
   id: string;
   name: string;
   cwd?: string;
+  /** Its linked folder ({@link SavedNamedWorkspace.folder}). */
+  folder?: string;
   storyId?: string;
   open: boolean;
   createdBy: NamedWorkspaceCreator;
@@ -136,6 +142,7 @@ function toRow(e: Entry): NamedWorkspaceRow {
     id: record.id,
     name: record.name,
     ...(record.cwd !== undefined ? { cwd: record.cwd } : {}),
+    ...(record.folder !== undefined ? { folder: record.folder } : {}),
     ...(record.storyId !== undefined ? { storyId: record.storyId } : {}),
     open: e.open,
     createdBy: record.createdBy,
@@ -436,6 +443,17 @@ export function setNamedWorkspaceAgents(id: string, agents: NamedWorkspaceAgent[
   if (!entry) return;
   if (JSON.stringify(entry.record.agents) === JSON.stringify(agents)) return;
   entry.record = { ...entry.record, agents };
+  persistSoon(entry.record);
+  emit();
+}
+
+/** Links a workspace to the folder it owns, or unlinks it with null, after which it owns none
+ *  (saved as "", so a later migration never links it again); nothing on disk moves. */
+export function setNamedWorkspaceFolder(id: string, folder: string | null): void {
+  const entry = entries.get(id);
+  const next = folder ?? "";
+  if (!entry || entry.record.folder === next) return;
+  entry.record = { ...entry.record, folder: next };
   persistSoon(entry.record);
   emit();
 }

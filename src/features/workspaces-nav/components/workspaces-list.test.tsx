@@ -82,6 +82,7 @@ import { workspaceKey } from "@/shared/lib/workspace-key";
 import {
   closeNamedWorkspace,
   createNamedWorkspace,
+  namedWorkspaceById,
   resetNamedWorkspacesForTests,
 } from "@/shared/stores/named-workspaces";
 import { useViewerStore } from "@/shared/stores/viewer-store";
@@ -780,7 +781,7 @@ describe("one repo's part of the Workspaces tree", () => {
   const part = (over: Partial<{ query: string; current: boolean }> = {}) => ({
     query: "",
     current: true,
-    holds: (cwd: string | undefined) => !cwd?.startsWith("/elsewhere"),
+    holds: (ws: { cwd?: string }) => !ws.cwd?.startsWith("/elsewhere"),
     ...over,
   });
 
@@ -826,5 +827,41 @@ describe("one repo's part of the Workspaces tree", () => {
     render(<WorkspacesList teamKey={TEAM} part={part({ query: "hir" })} />);
     expect(screen.queryByText("Invoice app")).toBeNull();
     expect(screen.getByText("Hir")).toBeTruthy();
+  });
+});
+
+describe("the folder a workspace owns", () => {
+  beforeEach(() => {
+    resetNamedWorkspacesForTests();
+    useViewerStore.setState({ activeWorkspace: {}, workspaceParentsByRepo: {} });
+  });
+
+  it("links a workspace saved before links to the folder it mirrors, once; Unlink sticks", async () => {
+    const id = createNamedWorkspace({
+      name: "Invoice app",
+      cwd: "/ctx/acme/delivery/content/invoice-app",
+      createdBy: "person",
+    });
+    const home = createNamedWorkspace({
+      name: "Home",
+      cwd: "/ctx/acme/delivery/content",
+      createdBy: "person",
+    });
+    renderTree();
+    await vi.waitFor(() =>
+      expect(namedWorkspaceById(id)?.folder).toBe("/ctx/acme/delivery/content/invoice-app"),
+    );
+    // The team's root is everyone's: no one workspace is linked to it.
+    expect(namedWorkspaceById(home)?.folder).toBeUndefined();
+
+    fireEvent.keyDown(screen.getByRole("button", { name: "More for Invoice app" }), {
+      key: "Enter",
+    });
+    expect(await screen.findByRole("menuitem", { name: "Link another folder…" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Unlink folder" }));
+    expect(namedWorkspaceById(id)?.folder).toBe("");
+    // Nothing links it again.
+    await act(async () => {});
+    expect(namedWorkspaceById(id)?.folder).toBe("");
   });
 });
