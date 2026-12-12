@@ -47,6 +47,7 @@ import {
   cellsOfTeam,
   restoreCellTabs,
   restoredShellKeys,
+  restoredTerminalKeys,
   savesTab,
   useTileCellTabs,
 } from "@/shared/stores/tile-cell-tabs";
@@ -66,7 +67,7 @@ import {
 } from "@/shared/tiling/mosaic-tree";
 import { isMinimizedEntry, type ClosedEntry } from "@/shared/tiling/tile-keys";
 import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
-import { closeTab, TABS_MAX, tabsOf, type CellTabsMap } from "@/shared/tiling/tile-tabs";
+import { closeTab, TABS_MAX, tabsOf, withCell, type CellTabsMap } from "@/shared/tiling/tile-tabs";
 import { groupCommit, groupRead, type GroupFileRef, type GroupHead } from "@/tauri/commands";
 import { CONTEXT_INDEX_CHANGED_EVENT, type ContextIndexChangedPayload } from "@/tauri/events";
 import { listenScoped } from "@/shared/windows/listen-scoped";
@@ -342,7 +343,6 @@ function restoreTabs(f: LayoutFile): void {
   // A shell tile of its own is put back too: its place outlasts its session.
   for (const leaf of leafIds(f.tree))
     if (tileRefOfKey(leaf)?.kind === "shell") restoredShellKeys.add(leaf);
-  if (f.tabs.size === 0) return;
   const shown = new Set(leafIds(f.tree));
   useTileCellTabs.getState().update(teamKey, (cells) => {
     let next = cells;
@@ -350,6 +350,13 @@ function restoreTabs(f: LayoutFile): void {
       if (!shown.has(leaf)) continue;
       next = restoreCellTabs(next, leaf, { keys: saved.tabs, active: saved.active }, shown).cells;
     }
+    // An agent's tile saved with no tabs of its own is put back as its one tab, so its session
+    // settles into it.
+    for (const leaf of shown)
+      if (tileRefOfKey(leaf)?.kind === "agent" && !next.has(leaf)) {
+        next = withCell(next, leaf, { keys: [leaf], active: leaf });
+        restoredTerminalKeys.add(leaf);
+      }
     return next;
   });
 }

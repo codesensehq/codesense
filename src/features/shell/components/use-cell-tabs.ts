@@ -52,6 +52,7 @@ import {
   canRenameFileTab,
   canRenameTileTab,
   renameTileTab,
+  tileTabDisplayNamesOf,
   tileTabLabelsOf,
   tileTabSessionsOf,
 } from "@/features/viewer/lib/tile-tab-rename";
@@ -155,7 +156,10 @@ export function useCellTabs(
   const sessions = useInboxSessionsStore(
     useShallow((s) => tileTabSessionsOf(renamable, s.sessions)),
   );
-  const labels = useViewerStore(useShallow((s) => tileTabLabelsOf(s, renamable, sessions)));
+  const names = useInboxSessionsStore(
+    useShallow((s) => tileTabDisplayNamesOf(renamable, s.sessions)),
+  );
+  const labels = useViewerStore(useShallow((s) => tileTabLabelsOf(s, renamable, sessions, names)));
   const reportBadge = useCallback((key: string, badge: DocBadge | null) => {
     setBadges((current) => {
       if (badge === null ? !current.has(key) : sameBadge(current.get(key), badge)) return current;

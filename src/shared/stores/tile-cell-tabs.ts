@@ -139,9 +139,16 @@ export function restoreCellTabs(
     }
     keys.push(key);
   }
+  // An agent tile's own key is put back too when this restore makes its entry, so its session
+  // settles into it rather than the tile saying where it shows. (A bare own key may name a
+  // workspace as well as a shell, so only an agent's is.)
   for (const key of keys.slice(0, TABS_MAX)) {
     if (tileKindOf(key) === "shell") restoredShellKeys.add(key);
-    if (key !== cell && isTerminalTab(key) && !before.keys.includes(key))
+    if (
+      key === cell
+        ? tileKindOf(key) === "agent" && !cells.has(cell)
+        : isTerminalTab(key) && !before.keys.includes(key)
+    )
       restoredTerminalKeys.add(key);
   }
   if (!keys.includes(cell)) keys.unshift(cell);

@@ -44,6 +44,7 @@ import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import {
   canRenameTileTab,
   renameTileTab,
+  tileTabDisplayNamesOf,
   tileTabLabelsOf,
   tileTabSessionsOf,
 } from "./tile-tab-rename";
@@ -103,7 +104,9 @@ beforeEach(() => {
 
 /** The label of the tab `key`, as the tile host reads it, or null for none. */
 const labelOf = (key: string, rows: readonly SessionListRow[] | null): string | null =>
-  tileTabLabelsOf(s(), [key], tileTabSessionsOf([key], rows))[key] ?? null;
+  tileTabLabelsOf(s(), [key], tileTabSessionsOf([key], rows), tileTabDisplayNamesOf([key], rows))[
+    key
+  ] ?? null;
 
 describe("a tile tab's rename", () => {
   it("is for a shell's and an agent's tab only", () => {
@@ -125,8 +128,12 @@ describe("a tile tab's rename", () => {
     expect(undo.record).not.toHaveBeenCalled();
   });
 
-  it("an agent's label is unset until renamed, then the name chosen for its session", () => {
-    expect(labelOf(AGENT, ROWS)).toBeNull();
+  it("an agent's label is the name its session is listed under until renamed, then the name chosen", () => {
+    // Never the raw handle its key carries: the list's display name.
+    const listed = ROWS.map((r) =>
+      r.sessionId === AGENT_SESSION ? { ...r, displayName: "Coordinator" } : r,
+    );
+    expect(labelOf(AGENT, listed)).toBe("Coordinator");
     expect(renameTileTab(TEAM, AGENT, "reviewer", ROWS)).toBe(true);
     expect(labelOf(AGENT, ROWS)).toBe("reviewer");
     expect(undo.record).not.toHaveBeenCalled();
