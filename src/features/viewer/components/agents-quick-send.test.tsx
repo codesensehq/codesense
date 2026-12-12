@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { act, fireEvent, render, screen } from "@/test-utils";
+import { act, cleanup, fireEvent, render, screen } from "@/test-utils";
 
 import {
   QuickSendPopover,
@@ -164,7 +164,8 @@ describe("QuickSendPopover", () => {
     expect(screen.queryByTestId("quick-send-terminal")).toBeNull();
     expect(screen.getByText(/no live terminal/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Go to tile" })).toHaveFocus();
-    document.body.innerHTML = "";
+    // Its frame is portalled into the body: unmount it rather than clearing the body.
+    cleanup();
     setup({ sessionId: null, view: { shown: "cli", onChange: vi.fn() } });
     expect(screen.getByRole("button", { name: "Chat" })).toHaveFocus();
   });

@@ -147,6 +147,8 @@ function Pane({
 describe("the inbox chat of an agent that ended", () => {
   afterEach(() => {
     usePaneStore.setState({ pendingIntents: {} });
+    // Its frame is portalled into the body: unmount it before clearing what the test appended.
+    cleanup();
     document.body.innerHTML = "";
   });
 
@@ -178,6 +180,7 @@ describe("the inbox chat of an agent that ended", () => {
 describe("the inbox chat of an agent that ended, with no team to name", () => {
   afterEach(() => {
     usePaneStore.setState({ pendingIntents: {} });
+    cleanup();
     document.body.innerHTML = "";
   });
 
@@ -219,6 +222,7 @@ describe("the inbox chat's New line", () => {
   });
   afterEach(() => {
     h.readOf = null;
+    cleanup();
     document.body.innerHTML = "";
   });
 
@@ -267,6 +271,7 @@ describe("the inbox chat's New line", () => {
 describe("the inbox chat's conversation", () => {
   afterEach(() => {
     h.readError = null;
+    cleanup();
     document.body.innerHTML = "";
   });
   const inTeam = (id: number, team: string, at: number): ConversationMessage => ({
@@ -313,6 +318,7 @@ describe("the inbox chat's conversation", () => {
 describe("the inbox chat's team", () => {
   afterEach(() => {
     vi.mocked(sendInboxAsHuman).mockClear();
+    cleanup();
     document.body.innerHTML = "";
   });
   const inTeam = (id: number, team: string, at: number): ConversationMessage => ({
@@ -367,6 +373,7 @@ describe("the inbox chat's Queued and Delivered marks", () => {
     ({ ...ended, state, ...extra }) as unknown as SessionListRow;
   afterEach(() => {
     h.sessions = [];
+    cleanup();
     document.body.innerHTML = "";
   });
   const sendThenMark = (session: SessionListRow) => {
@@ -398,6 +405,7 @@ describe("the inbox chat's Queued and Delivered marks", () => {
 
 describe("the inbox chat with no messages yet", () => {
   afterEach(() => {
+    cleanup();
     document.body.innerHTML = "";
   });
   const empty = () => screen.getByTestId("agent-inbox-chat-empty");
@@ -448,11 +456,11 @@ describe("the inbox chat reading what the agent sent", () => {
   };
   beforeEach(() => vi.mocked(markInboxMessageRead).mockClear());
   afterEach(() => {
-    cleanup();
     h.source = "live";
     setVisibility("visible");
     vi.mocked(markInboxMessageRead).mockReset();
     vi.mocked(markInboxMessageRead).mockImplementation(() => Promise.resolve());
+    cleanup();
     document.body.innerHTML = "";
   });
   const open = () => {

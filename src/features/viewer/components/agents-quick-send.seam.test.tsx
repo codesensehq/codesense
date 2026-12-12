@@ -5,7 +5,7 @@
  * display and the popup mirrors it (both live); a terminal the CLI does not show, including every
  * terminal while the CLI column is hidden, the popup borrows and gives back.
  */
-import { act, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { QuickSendPopover } from "@/features/viewer/components/agents-quick-send";
@@ -54,6 +54,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // The popup is portalled into the body: unmount it before clearing the body.
+  cleanup();
   manager.dispose("s1");
   document.body.innerHTML = "";
 });

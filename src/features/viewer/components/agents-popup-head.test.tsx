@@ -33,7 +33,9 @@ describe("AgentHeadFace", () => {
   it("draws the agent's initials when it has no face, with its status mark", () => {
     const { container } = render(<AgentHeadFace name="Worker" mark="thinking" />);
     expect(container.querySelector(".ag-quick-send-face .ag-face")).toBeInTheDocument();
-    expect(container.querySelector('.ag-quick-send-face [data-mark="thinking"]')).toBeInTheDocument();
+    expect(
+      container.querySelector('.ag-quick-send-face [data-mark="thinking"]'),
+    ).toBeInTheDocument();
   });
 
   it("without a mark, draws the face alone", () => {
@@ -46,9 +48,7 @@ describe("AgentHeadFace", () => {
 describe("AgentHeadStatus", () => {
   it("names the agent's status and its workspace", () => {
     const { container } = render(<AgentHeadStatus statusWord="Working" workspace="Auth flow" />);
-    expect(container.querySelector(".ag-quick-send-meta")).toHaveTextContent(
-      "Working · Auth flow",
-    );
+    expect(container.querySelector(".ag-quick-send-meta")).toHaveTextContent("Working · Auth flow");
   });
 
   it("without a workspace, shows only the status", () => {

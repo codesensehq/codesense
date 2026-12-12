@@ -1688,7 +1688,9 @@ function AgentQuickView({
   anchor: HTMLElement;
   onClose: () => void;
 }) {
-  return <HostAgentPopover target={useHostAgentMenu(sessionId)} anchor={anchor} onClose={onClose} />;
+  return (
+    <HostAgentPopover target={useHostAgentMenu(sessionId)} anchor={anchor} onClose={onClose} />
+  );
 }
 
 /** The workspace view's Open section: the current workspace's tile groups and their tiles, its

@@ -88,7 +88,7 @@ function FileSheet({ file }: { file: QuickViewFile }) {
     <QuickViewSheet
       target={file}
       // Its Files row, when one shows it: the arrow points there.
-      anchor={queryShown(`[data-filepath="${CSS.escape(file.path)}"]`)}
+      anchor={queryShown<HTMLElement>(`[data-filepath="${CSS.escape(file.path)}"]`)}
       name={basename(file.path)}
       detail={shownPath}
       tileKey={fileTileKeyOf(buildTeamKey(file.org, file.team), file.path)}

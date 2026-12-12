@@ -1079,7 +1079,7 @@ describe("AgentsList", () => {
     listResult = [row({ handle: "SW-A-1" }), row({ handle: "SW-A-2" })];
     renderList();
     const first = await screen.findByRole("button", { name: /SW-A-1/ });
-    fireEvent.click(first);
+    fireEvent.doubleClick(first);
     expect(activateTrayWorkspace).toHaveBeenCalledWith("team-1", "ws-a");
     expect(setActiveTerminalTab).toHaveBeenCalledWith("team-1", "tab-a", "ws-a");
     // The right-click menu no longer carries the retired side-panel action.
@@ -1094,7 +1094,7 @@ describe("AgentsList", () => {
     listResult = [row({ handle: "SW-A-1" })];
     renderList();
     const button = await screen.findByRole("button", { name: /SW-A-1/ });
-    fireEvent.click(button);
+    fireEvent.doubleClick(button);
     expect(activateTrayWorkspace).toHaveBeenCalledWith("team-1", "ws-a");
     expect(setActiveTerminalTab).toHaveBeenCalledWith("team-1", "tab-a", "ws-a");
     expect(adoptTerminalSession).not.toHaveBeenCalled();
@@ -1113,7 +1113,7 @@ describe("AgentsList", () => {
       const other = await screen.findByRole("button", { name: agentRow(/elsewhere/) });
       // No team is named: the row's second line leads with its workspace.
       expect(within(other).getByTestId("agent-detail")).toHaveTextContent(/^ws-x/);
-      fireEvent.click(other);
+      fireEvent.doubleClick(other);
       expect(setActiveTeam).toHaveBeenCalledWith("ops");
       expect(setActiveTerminalTab).toHaveBeenCalledWith("acme:ops", "tab-x", "ws-x");
     });
@@ -1185,7 +1185,7 @@ describe("AgentsList", () => {
       const docs = await screen.findByRole("button", { name: agentRow(/docs/) });
       expect(within(docs).getByTestId("agent-detail")).toHaveTextContent("Headless · run output");
       expect(within(docs).getByTestId("agent-headless-mark")).toBeInTheDocument();
-      fireEvent.click(docs);
+      fireEvent.doubleClick(docs);
       await waitFor(() =>
         expect(openAgentResult).toHaveBeenCalledWith({
           run_id: "run-h1",
@@ -1207,7 +1207,7 @@ describe("AgentsList", () => {
       expect(await screen.findByRole("menuitem", { name: "Show" })).toBeInTheDocument();
       expect(screen.queryByRole("menuitem", { name: "Bring to foreground" })).toBeNull();
       expect(screen.queryByRole("menuitem", { name: "Hide tab" })).toBeNull();
-      fireEvent.click(bg);
+      fireEvent.doubleClick(bg);
       await waitFor(() =>
         expect(adoptTerminalSession).toHaveBeenCalledWith("team-1", "sid-bg-agent", undefined, {
           isCurrent: expect.any(Function),
@@ -1818,17 +1818,17 @@ describe("AgentsList", () => {
       expect(paneSearch.status).toBe("all");
     });
 
-    it("a click on a waiting row reveals its terminal tab; Enter opens the quick-send popup instead", async () => {
+    it("a click on a waiting row opens its quick view; Enter reveals its terminal tab", async () => {
       terminalTabIndex = { "team-1": { "ws-a": [{ id: "tab-a", sessionId: "sid-asker" }] } };
       workspaces = { "team-1": [{ id: "ws-a" }] };
       listResult = [row({ handle: "asker" })];
       awaitingAnswer("sid-asker");
       renderList();
       const asker = await screen.findByRole("button", { name: /asker/ });
-      fireEvent.keyDown(asker, { key: "Enter" });
+      fireEvent.click(asker);
       expect(screen.getByRole("dialog", { name: "Quick view of asker" })).toBeInTheDocument();
       expect(activateTrayWorkspace).not.toHaveBeenCalled();
-      fireEvent.click(asker);
+      fireEvent.keyDown(asker, { key: "Enter" });
       expect(activateTrayWorkspace).toHaveBeenCalledWith("team-1", "ws-a");
       expect(setActiveTerminalTab).toHaveBeenCalledWith("team-1", "tab-a", "ws-a");
     });
@@ -3170,9 +3170,9 @@ describe("AgentsList", () => {
         expect(await within(dialog).findByText("No messages yet")).toBeVisible();
       });
 
-      it("Open in CLI shows its tab and opens its inbox rail", async () => {
+      it("Go to tile shows its tab and opens its inbox rail", async () => {
         const dialog = await openChat();
-        fireEvent.click(within(dialog).getByTestId("agent-inbox-chat-open-cli"));
+        fireEvent.click(within(dialog).getByRole("button", { name: "Go to tile" }));
         expect(screen.queryByTestId("agent-inbox-chat")).toBeNull();
         expect(activateTrayWorkspace).toHaveBeenCalledWith("team-1", "ws-a");
         await waitFor(() =>
@@ -3195,7 +3195,7 @@ describe("AgentsList", () => {
 
       it("a click outside closes it; M on the row opens it", async () => {
         await openChat();
-        fireEvent.mouseDown(document.body);
+        fireEvent.pointerDown(document.body);
         expect(screen.queryByTestId("agent-inbox-chat")).toBeNull();
         fireEvent.keyDown(agentRowButton(/SW-1 · Triage/), { key: "m" });
         expect(screen.getByTestId("agent-inbox-chat")).toBeInTheDocument();
@@ -3212,7 +3212,7 @@ describe("AgentsList", () => {
       listResult = [row({ handle: "SW-1#triage", agentRevision: "acme/backend/triage@3" })];
       renderList();
       const row1 = agentRowButton(/SW-1 · Triage/);
-      fireEvent.click(row1);
+      fireEvent.doubleClick(row1);
       expect(useAgentInboxRailStore.getState().bySession["sid-SW-1#triage"]).toBeUndefined();
       expect(activateTrayWorkspace).toHaveBeenCalledWith("team-1", "ws-a");
     });
@@ -3668,7 +3668,7 @@ describe("AgentsList", () => {
       expect(bg).toHaveAttribute("title", expect.stringContaining("Tab hidden, still running"));
       expect(within(agentRowButton(/lead/)).queryByRole("img", { name: "Tab hidden" })).toBeNull();
 
-      fireEvent.click(bg);
+      fireEvent.doubleClick(bg);
       await waitFor(() =>
         expect(restoreHiddenTerminalTab).toHaveBeenCalledWith("team-1", "ws-login", "tab-bg"),
       );
@@ -3865,7 +3865,7 @@ describe("AgentsList", () => {
       await screen.findByRole("button", { name: agentRow(/worker/) });
       const row = screen.getByRole("button", { name: agentRow(/worker/) });
       row.focus();
-      fireEvent.click(row);
+      fireEvent.doubleClick(row);
       expect(setActiveTerminalTab).toHaveBeenCalledWith("team-1", "tab-w", "ws-a");
       // A row click focuses the terminal, so the user can type straight away.
       expect(focusActiveWorkspaceTerminal).toHaveBeenCalledWith("team-1");
@@ -5197,7 +5197,7 @@ describe("an agent on a remote machine in a workspace with no tile here", () => 
     const far = await screen.findByRole("button", { name: agentRow(/usage-claude/) });
     expect(cardOfEachAgent()["usage-claude"]).toBe("");
     expect(far.closest(".ag-row")).not.toHaveAttribute("data-offline");
-    fireEvent.click(far);
+    fireEvent.doubleClick(far);
     await waitFor(() =>
       expect(toast).toHaveBeenCalledWith(
         "usage-claude runs on Studio Box, in a workspace that isn't open on this Mac, so there is no tab to show.",
@@ -7963,7 +7963,7 @@ it("selects a bottom row in the rendered virtual list without resetting scroll",
     expect(document.querySelectorAll("[data-agent-handle]").length).toBeGreaterThan(0),
   );
   const first = document.querySelector<HTMLElement>("[data-agent-handle] .ag-main")!;
-  fireEvent.click(first);
+  fireEvent.doubleClick(first);
   const area = document.querySelector<HTMLElement>(".ag-scroll")!;
   act(() => {
     area.scrollTop = 1600;
@@ -7984,7 +7984,7 @@ it("selects a bottom row in the rendered virtual list without resetting scroll",
   const bottom = visibleRows.at(-1)!.querySelector<HTMLElement>("[data-agent-handle]")!;
   const selected = bottom.dataset.agentHandle!;
   const top = area.scrollTop;
-  fireEvent.click(rowOf(selected));
+  fireEvent.doubleClick(rowOf(selected));
   await act(async () => {});
   const selectedWorkspace = Number(selected.slice(-2)) >= 25 ? "ws-b" : "ws-a";
   expect(setActiveTerminalTab).toHaveBeenLastCalledWith(
@@ -8483,7 +8483,7 @@ describe("Manager view receiving fleet", () => {
       )!;
       const handle = anchor.querySelector<HTMLElement>("[data-agent-handle]")!.dataset.agentHandle!;
       const offset = area.scrollTop;
-      fireEvent.click(rowOf(handle));
+      fireEvent.doubleClick(rowOf(handle));
       expect(area.scrollTop).toBe(offset);
       expect(revealAgentsWorkspace).not.toHaveBeenCalled();
       expect(setActiveTerminalTab).toHaveBeenCalled();
