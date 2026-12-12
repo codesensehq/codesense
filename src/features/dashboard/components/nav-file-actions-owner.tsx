@@ -5,7 +5,15 @@ import { toast } from "sonner";
 import { getRepoColor } from "@/shared/lib/pipeline-graph/epic-colors";
 import { useNavModelProjection } from "../lib/use-nav-model-projection";
 import { fileSurfaceCall } from "@/tauri/commands";
-import { basename, dirname, isAbsolute, isWithin, join, relative } from "@/shared/lib/path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  isWithin,
+  join,
+  relative,
+  samePath,
+} from "@/shared/lib/path";
 import { useAgentRows } from "@/features/agents/lib/agent-names";
 import { liveHub } from "@/features/dashboard/lib/live-hub";
 import { registerNativeMenu, type NativeMenuRequest } from "@/features/shell/native-menu-openers";
@@ -534,8 +542,11 @@ export function NavFileActionsOwner({
   );
   const searchQuery = useDeferredValue(searchParts.text);
   // A typed search finds files across every workspace: it reads the team's whole tree, not
-  // only the folder the list is drilled into.
-  const searchesAll = searchQuery.trim() !== "" && !!fullTeamTree && !!isDrilledIn;
+  // only the folder the list shows (a drilled folder, or a workspace's own folder at its top).
+  const searchesAll =
+    searchQuery.trim() !== "" &&
+    !!fullTeamTree &&
+    !samePath(tree.absoluteDirPath, fullTeamTree.absoluteDirPath);
   const tokenAgent = useMemo(
     () =>
       searchParts.agent && contextAgents
