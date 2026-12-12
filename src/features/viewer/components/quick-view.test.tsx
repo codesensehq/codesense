@@ -265,6 +265,28 @@ describe("the peeked tile's outline", () => {
   });
 });
 
+describe("an agent", () => {
+  const agent = { kind: "agent" as const, teamKey: "acme:core", handle: "kit" };
+
+  it("is the one thing shown: a file peek replaces it, and its second peek closes it", () => {
+    peek(agent);
+    expect(quickViewTarget()).toEqual(agent);
+    peekFile(plan);
+    expect(quickViewTarget()).toEqual({ kind: "file", ...plan });
+    peek(agent);
+    peek(agent);
+    expect(quickViewTarget()).toBeNull();
+  });
+
+  it("has its frame drawn by the Agents list, not here, and opens there", () => {
+    render(<QuickView />);
+    act(() => peek(agent));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(openQuickView()).toBe(false);
+    expect(calls.open).not.toHaveBeenCalled();
+  });
+});
+
 describe("a changed file from the nav's Changes", () => {
   const repo = "/orgs/acme";
 

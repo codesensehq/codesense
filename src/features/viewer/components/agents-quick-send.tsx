@@ -4,18 +4,21 @@ import { DEFAULT_APP_THEME, themeTokens } from "@/themes";
 import { contrastRatio } from "@/shared/lib/color-contrast";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { CSSProperties } from "react";
-import { SquareArrowOutUpRight } from "lucide-react";
 import type { AgentFace } from "../lib/agent-list-view";
 import type { StatusMarkKind } from "@/shared/lib/status-mark";
 import { useTerminalThemeConfig } from "@/themes/use-terminal-theme";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import {
-  PopupHead,
+  AgentAsk,
+  AgentHeadFace,
+  AgentHeadStatus,
+  PopupViewSwitch,
   usePopupViewKey,
-  type PopupHeadProps,
+  type AgentViewProps,
 } from "@/features/viewer/components/agents-popup-head";
-import { useRowPopover, type PopoverBounds } from "@/features/viewer/components/agents-popover";
+import { QuickViewFrame } from "@/features/viewer/components/quick-view-frame";
+import { useHostedPeek, type QuickViewAgent } from "@/features/viewer/lib/quick-view-store";
 import { AgentLiveTerminal } from "@/features/viewer/components/agent-live-terminal";
 import {
   terminalManager,
@@ -32,11 +35,12 @@ import {
 import { formatMetaOnlyDisplay } from "@/shared/lib/shortcuts/keystroke";
 
 export interface QuickSendProps {
+  /** The agent as the quick view's target: its team and handle. */
+  agent: QuickViewAgent;
   /** The agent's name, for the header and the terminal's label. */
   name: string;
   face?: AgentFace;
   mark?: StatusMarkKind;
-  bounds?: () => PopoverBounds;
   /** The status word the row shows. */
   statusWord: string;
   nativeSubagents?: number;
@@ -48,30 +52,22 @@ export interface QuickSendProps {
   sessionId: string | null;
   /** The machine it runs on, when that machine is offline: the reason it has no live terminal. */
   offlineMachine?: string | null;
-  /** The row's button, which the popup is anchored to and returns focus to. */
-  anchor: HTMLElement;
-  /** Close the popup. `restoreFocus` is true for Escape, ⌘W and the close button, false for an
-   *  outside click, a scroll away, or the tab opening in the CLI. */
+  /** The row it was opened from: the view's arrow points at it. */
+  anchor?: HTMLElement | null;
+  /** Just switched here from its other view (Chat | CLI): it shows in place, no entrance. */
+  switched?: boolean;
+  /** Close it. `restoreFocus` is true for Escape, ⌘W and the close button, false for a press
+   *  outside, another peek replacing it, or the tab opening in the CLI. */
   onClose: (restoreFocus: boolean) => void;
   /** Show the agent in its CLI tab (the tab-visible state's link). */
   onShowInCli: () => void;
   /** The popover's Chat | CLI switch (this is its CLI); absent, the popup shows no switch. */
-  view?: PopupHeadProps["view"];
+  view?: AgentViewProps["view"];
   /** What sits under the header: the facts line and the agent's question. */
   details?: ReactNode;
-  /** The popover was just switched here from its chat: it shows in place, no entrance. */
-  switched?: boolean;
   /** Tests pass their own manager. */
   manager?: TerminalManager;
 }
-
-/** The popover's size before the user drags its corner, in its chat and its CLI alike (one size,
- *  so a switch never jumps): wide and tall enough to read the CLI's recent output, not only its
- *  prompt. `height` is the body's. */
-export const POPOVER_DEFAULT_SIZE = { width: 620, height: 460 };
-export const POPOVER_MIN_SIZE = { width: 380, height: 260 };
-/** Where the dragged size is remembered, on this Mac, for both views. */
-export const POPOVER_SIZE_KEY = "codesense.agents.popover.size";
 
 /** Typing into the agent's terminal: Escape belongs to the CLI, not the popup. */
 const inTerminal = (dialog: HTMLElement) =>
@@ -86,10 +82,10 @@ const inTerminal = (dialog: HTMLElement) =>
  * remembered.
  */
 export function QuickSendPopover({
+  agent,
   name,
   face,
   mark,
-  bounds,
   statusWord,
   nativeSubagents = 0,
   workspace,
@@ -97,33 +93,17 @@ export function QuickSendPopover({
   sessionId,
   offlineMachine = null,
   anchor,
+  switched = false,
   onClose,
   onShowInCli,
   view,
-  switched = false,
   details,
   manager = terminalManager,
 }: QuickSendProps): React.JSX.Element {
-  // Dragging the bottom-right corner resizes the popup; the size is remembered for next time.
-  const {
-    dialogRef,
-    bodyRef,
-    place,
-    shown,
-    gripProps,
-    gripHint,
-    arrowProps,
-    onMouseDown,
-    closeProps,
-  } = useRowPopover({
-    anchor,
-    onClose,
-    storageKey: POPOVER_SIZE_KEY,
-    defaultSize: POPOVER_DEFAULT_SIZE,
-    minSize: POPOVER_MIN_SIZE,
-    bounds,
-    keepEscape: inTerminal,
-  });
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  // The one thing the quick view shows while open; a file peek or another agent's replaces it.
+  useHostedPeek(agent, () => onClose(false));
   usePopupViewKey(dialogRef, view);
   const [terminalFocused, setTerminalFocused] = useState(false);
   const fontSize = useTerminalFontSize();
@@ -200,53 +180,44 @@ export function QuickSendPopover({
     return () => cancelAnimationFrame(frame);
   }, [live, dialogRef]);
   return (
-    <div
-      ref={dialogRef}
-      role="dialog"
-      aria-label={`Quick view of ${name}`}
-      // A click on its header or notes keeps focus inside it, where ⌘W and Escape still reach it.
-      tabIndex={-1}
-      data-testid="agent-quick-send"
-      {...{ [TERMINAL_POPUP_ATTR]: "" }}
-      // ⌘W anywhere in it closes it (Escape in its terminal is the CLI's).
-      {...closeProps}
-      data-surface="overlay"
-      data-switched={switched ? "" : undefined}
+    <QuickViewFrame
+      frameRef={dialogRef}
+      anchor={anchor}
+      // The agent's own overlay surface and entrance, as its row popover had.
       className="ag-quick-send ag-quick-view"
-      onMouseDown={onMouseDown}
-      style={{
-        position: "fixed",
-        top: place?.top ?? 0,
-        left: place?.left ?? 0,
-        width: shown.width,
-      }}
+      name={name}
+      testId="agent-quick-send"
+      // Its terminal is not a CLI tab: the CLI's terminal verbs leave it be.
+      frameAttrs={{ [TERMINAL_POPUP_ATTR]: "", "data-switched": switched ? "" : undefined }}
+      icon={<AgentHeadFace name={name} face={face} mark={mark} />}
+      detail={
+        <AgentHeadStatus
+          statusWord={statusWord}
+          subagents={nativeSubagents}
+          workspace={workspace}
+        />
+      }
+      banner={<AgentAsk name={name} ask={ask} />}
+      actions={view && <PopupViewSwitch shown={view.shown} onChange={view.onChange} />}
+      primary="Go to tile"
+      onPrimary={onShowInCli}
+      onClose={onClose}
+      keepEscape={inTerminal}
+      note={
+        live
+          ? terminalFocused
+            ? `Typing to ${name} · Esc goes to ${name}${closeHint}`
+            : `Click the terminal to type to ${name}${closeHint}`
+          : undefined
+      }
     >
-      <span {...arrowProps} />
-      <PopupHead
-        name={name}
-        face={face}
-        mark={mark}
-        subagents={nativeSubagents}
-        statusWord={statusWord}
-        workspace={workspace}
-        ask={ask}
-        view={view}
-        details={details}
-      >
-        {sessionId !== null && (
-          <button type="button" className="ag-quick-send-btn" onClick={onShowInCli}>
-            <SquareArrowOutUpRight className="size-3.5" aria-hidden />
-            Open tab
-          </button>
-        )}
-      </PopupHead>
+      {details}
       {live && (
         <div
           ref={bodyRef}
-          className={`ag-quick-send-terminal${isDragOver ? " terminal-drag-over" : ""}`}
+          className={`ag-quick-send-terminal h-full${isDragOver ? " terminal-drag-over" : ""}`}
           style={
             {
-              height: shown.height,
               background: themeName.theme.background,
               "--ag-terminal-focus-ring": terminalRing,
             } as CSSProperties
@@ -272,20 +243,6 @@ export function QuickSendPopover({
           </span>
         </div>
       )}
-      {live && (
-        <div className="ag-quick-send-foot">
-          <span className="ag-quick-send-hint">
-            {terminalFocused
-              ? `Typing to ${name} · Esc goes to ${name}${closeHint}`
-              : `Click the terminal to type to ${name}${closeHint}`}
-          </span>
-        </div>
-      )}
-      <div className="ag-quick-send-grip" data-testid="agent-quick-send-grip" {...gripProps}>
-        <span id={gripHint.id} hidden>
-          {gripHint.text}
-        </span>
-      </div>
-    </div>
+    </QuickViewFrame>
   );
 }

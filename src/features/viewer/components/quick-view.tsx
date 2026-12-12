@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
-import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { MarkdownRedlineViewer } from "@/features/git-sync/components/markdown-redline-viewer";
 import { ExcalidrawViewer } from "@/features/dashboard/components/excalidraw-viewer";
@@ -10,7 +8,6 @@ import { renderViewer } from "@/shared/lib/render-viewer";
 import { basename } from "@/shared/lib/path";
 import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
 import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
-import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { getViewerFileType } from "@/shared/lib/viewer-file-type";
 import { ScopedPortal } from "@/shared/lib/warm-scopes";
 import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
@@ -18,8 +15,6 @@ import { useOrgStore } from "@/shared/stores/org-store";
 import { tileBodyKinds } from "@/features/shell/components/tile-body-kinds";
 
 import {
-  QUICK_VIEW_TRIGGER_ATTR,
-  closeQuickView,
   openQuickView,
   quickViewTargetHeld,
   setQuickViewMode,
@@ -27,26 +22,12 @@ import {
   useQuickViewFull,
   useQuickViewTarget,
   type QuickViewFile,
-  type QuickViewTarget,
   type QuickViewTile,
 } from "../lib/quick-view-store";
 import { fileTileKeyOf, onScreenCellHolding } from "../lib/tile-key-actions";
 import { KIND_ICONS } from "./tile-tab-bar";
+import { QuickViewFrame } from "./quick-view-frame";
 import { tabFaceOfKey } from "./tile-tab-faces";
-import { Kbd } from "./worktree-editor/editor-states";
-
-const GAP = 8;
-const WIDTH = 620;
-/** Where the view sits with no left column on screen. */
-const FALLBACK_LEFT = 264;
-
-/** The view's left edge: just right of the left column, as the agent list's popover sits. */
-function besideLeftColumn(): number {
-  // The shown team's column: a warm team kept hidden has one too.
-  const column = queryShown('[data-slot-id="file-nav"]');
-  const right = column?.getBoundingClientRect().right ?? 0;
-  return right > 0 ? right + GAP : FALLBACK_LEFT;
-}
 
 /**
  * The quick view: one sheet beside the left column for looking at a thing without opening it.
@@ -55,7 +36,8 @@ function besideLeftColumn(): number {
  */
 export function QuickView() {
   const target = useQuickViewTarget();
-  if (!target) return null;
+  // An agent's frame is the Agents list's, which holds its live row.
+  if (!target || target.kind === "agent") return null;
   return target.kind === "tile" ? (
     <QuickViewSheet key={target.key} target={target} {...tileSubject(target)} />
   ) : (
@@ -90,6 +72,8 @@ function FileSheet({ file }: { file: QuickViewFile }) {
   return (
     <QuickViewSheet
       target={file}
+      // Its Files row, when one shows it: the arrow points there.
+      anchor={queryShown<HTMLElement>(`[data-filepath="${CSS.escape(file.path)}"]`)}
       name={basename(file.path)}
       detail={shownPath}
       tileKey={fileTileKeyOf(buildTeamKey(file.org, file.team), file.path)}
@@ -134,6 +118,7 @@ function tileSubject(tile: QuickViewTile): Subject {
   };
 }
 
+/** A file or a built-in in the frame: Open (or Go to tile) puts it in the focused group. */
 function QuickViewSheet({
   target,
   name,
@@ -141,109 +126,38 @@ function QuickViewSheet({
   tileKey,
   body,
   control,
-}: Subject & { target: QuickViewTarget }) {
-  const ref = useRef<HTMLDivElement>(null);
-  // Placed once, when it opens: beside the column as it is then.
-  const [left] = useState(besideLeftColumn);
+  anchor,
+}: Subject & { target: QuickViewFile | QuickViewTile; anchor?: HTMLElement | null }) {
   const full = useQuickViewFull();
   // Already in a tile: going there brings it forward rather than opening it.
   const open = quickViewTargetHeld(target) === true;
   const face = tileKey ? tabFaceOfKey(tileKey) : null;
   const Icon = KIND_ICONS[face?.kind ?? "file"];
-
-  useLayoutEffect(() => {
-    ref.current?.focus({ preventScroll: true });
-  }, []);
-
-  // A press anywhere else closes it, as the agent popover does; a peek trigger decides itself.
-  useEffect(() => {
-    const onPointerDown = (e: PointerEvent) => {
-      const at = e.target instanceof Element ? e.target : null;
-      if (!at || ref.current?.contains(at) || at.closest(`[${QUICK_VIEW_TRIGGER_ATTR}]`)) return;
-      closeQuickView();
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      e.preventDefault();
-      closeQuickView();
-    };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, []);
-
+  const primary = open ? "Go to tile" : "Open";
   return (
-    <ScopedPortal container={document.body}>
-      <div
-        ref={ref}
-        role="dialog"
-        aria-label={`Quick view of ${name}`}
-        tabIndex={-1}
-        data-testid="quick-view"
-        className="fixed z-40 flex flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl outline-none"
-        style={{
-          left,
-          top: 12,
-          bottom: 12,
-          width: `min(${WIDTH}px, calc(100vw - ${left + 16}px))`,
-        }}
-        onKeyDown={(e) => {
-          // ↵ or ⌘↵ on the sheet itself goes to it; a key inside the body is the body's. ⌥↵ is
-          // kept for picking a group.
-          if (e.key === "Enter" && !e.altKey && e.target === ref.current) {
-            e.preventDefault();
-            openQuickView();
-          }
-        }}
-      >
-        <div className="flex items-center gap-2 border-b border-border py-2 pr-2 pl-3.5">
-          {face?.icon ?? <Icon size={16} className="shrink-0 text-muted-foreground" />}
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-[13.5px] font-semibold">{name}</div>
-            <div className="truncate font-mono text-[11px] text-muted-foreground" title={detail}>
-              {detail}
-            </div>
-          </div>
-          {control}
-          <span className="rounded-full border border-border px-1.5 text-[10.5px] leading-[17px] font-semibold text-muted-foreground">
-            Preview
+    <QuickViewFrame
+      anchor={anchor}
+      name={name}
+      detail={detail}
+      actions={control}
+      icon={face?.icon ?? <Icon size={16} className="shrink-0 text-muted-foreground" />}
+      pill="Preview"
+      primary={primary}
+      onPrimary={() => openQuickView()}
+      note={
+        full ? (
+          <span role="alert" className="text-foreground">
+            Every group is full. Close a tab to open it.
           </span>
-          <Button size="sm" onClick={() => openQuickView()}>
-            {open ? "Go to tile" : "Open"}
-          </Button>
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Close (Esc)"
-            title="Close · Esc"
-            onClick={() => closeQuickView()}
-          >
-            <X />
-          </Button>
-        </div>
-        <div className="min-h-0 flex-1 overflow-auto">{body}</div>
-        <div className="flex items-center gap-2 border-t border-border px-3 py-2 text-[11.5px] text-muted-foreground">
-          {full ? (
-            <span role="alert" className="text-foreground">
-              Every group is full. Close a tab to open it.
-            </span>
-          ) : (
-            <span>
-              {open
-                ? "Go to tile brings its tile forward"
-                : "Open puts it in a tile in the focused group"}
-            </span>
-          )}
-          <span className="ml-auto">
-            <Kbd>{formatKeystrokeDisplay("Enter")}</Kbd> {open ? "Go to tile" : "Open"} ·{" "}
-            <Kbd>Esc</Kbd> Close
-          </span>
-        </div>
-      </div>
-    </ScopedPortal>
+        ) : open ? (
+          "Go to tile brings its tile forward"
+        ) : (
+          "Open puts it in a tile in the focused group"
+        )
+      }
+    >
+      {body}
+    </QuickViewFrame>
   );
 }
 
