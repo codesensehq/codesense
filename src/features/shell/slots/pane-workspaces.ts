@@ -117,14 +117,19 @@ export function handlePaneRequest(
   throw new Error(`Unknown pane request ${op}`);
 }
 
-/** Keeps what each pane shows, by saved workspace id. Returns the unsubscribe. */
-function keepPaneWorkspaces(): () => void {
+/** Keeps what each pane shows, by saved workspace id. A pane the start couldn't put back
+ *  (`unrestored`: its workspace not ready, gone or refused) keeps its saved one until the pane
+ *  shows another. Returns the unsubscribe. */
+function keepPaneWorkspaces(unrestored: Partial<Record<Pane, string>>): () => void {
   let last = "";
+  const kept = { ...unrestored };
   return useSlotAreas.subscribe(({ bindings }) => {
     const saved: Partial<Record<Pane, string>> = {};
     for (const pane of PANES) {
       const id = workspaceIdOf(bindings[AREA_OF[pane]]);
-      if (id) saved[pane] = id;
+      if (id) delete kept[pane];
+      const keep = id ?? kept[pane];
+      if (keep) saved[pane] = keep;
     }
     const text = JSON.stringify(saved);
     if (text === last) return;
@@ -177,5 +182,11 @@ export async function restorePaneWorkspaces(): Promise<void> {
       await showInPane(id, pane, null).catch(() => {});
     }
   }
-  keepPaneWorkspaces();
+  const { bindings } = useSlotAreas.getState();
+  const unrestored: Partial<Record<Pane, string>> = {};
+  for (const pane of PANES) {
+    const id = saved[pane];
+    if (id && workspaceIdOf(bindings[AREA_OF[pane]]) === null) unrestored[pane] = id;
+  }
+  keepPaneWorkspaces(unrestored);
 }
