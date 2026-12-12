@@ -258,6 +258,16 @@ describe("an agent-list change keeps what it did not change", () => {
     expect(second.sessionCost).toEqual({ s1: { costUsd: 2, unpricedModels: undefined } });
   });
 
+  it("carries why the roster couldn't be read, and clears it on a full read", () => {
+    const failed = { ...state, ready: false, rosterError: "team state is busy" };
+    const first = agentListUpdate(empty, [failed, ref] as never);
+    expect(first.error).toBe("team state is busy");
+    expect(first.partial).toBe(true);
+    const second = agentListUpdate(first as never, [state, ref] as never);
+    expect(second.error).toBeNull();
+    expect(second.partial).toBe(false);
+  });
+
   it("the same rows again keep every fact as it was", () => {
     const rows = [state, ref, spend, cost(1)] as never;
     const first = agentListUpdate(empty, rows);

@@ -1623,6 +1623,24 @@ describe("AgentsList", () => {
       expect(screen.getByTestId("agents-count")).toHaveTextContent(/^0$/);
     });
 
+    it("says why when the roster couldn't be read, never loading on, and Retry reads it again", async () => {
+      listResult = [];
+      renderCards();
+      // Once the list has settled, the next read fails.
+      expect(await screen.findByText("No agents running")).toBeInTheDocument();
+      // The failed read lands as the store's error (sessions unchanged, the roster not whole).
+      act(() => publishProjectionOwners({ partial: true, error: "team state is busy" }));
+      const alert = await screen.findByTestId("agents-roster-error");
+      expect(alert).toHaveTextContent("Couldn't load agents");
+      expect(alert).toHaveTextContent("team state is busy");
+      expect(screen.queryByTestId("agents-loading")).toBeNull();
+      expect(screen.queryByText("No agents running")).toBeNull();
+      // Retry reads again by the store's own reload (the fixture's refresh lands the roster).
+      fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+      expect(await screen.findByText("No agents running")).toBeInTheDocument();
+      expect(screen.queryByTestId("agents-roster-error")).toBeNull();
+    });
+
     it("shows nothing for a team with no agents running but the empty state", async () => {
       listResult = [];
       renderList();

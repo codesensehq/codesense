@@ -215,6 +215,9 @@ struct Model {
     needs_you_projected: bool,
     agent_views: BTreeSet<String>,
     agent_ready: bool,
+    /// Why the last rebuild couldn't read the durable roster, or `None`: the agent list shows it,
+    /// with a retry, instead of loading forever.
+    agent_roster_error: Option<String>,
     agent_home_team: String,
     agent_team_order: Vec<String>,
     agent_team_names: serde_json::Value,
@@ -1406,6 +1409,12 @@ fn project_registry(
     )
 }
 
+/// The agent list's state row: whether it is ready, why its roster couldn't be read, and the
+/// pane's layout facts.
+fn agent_meta(model: &Model) -> serde_json::Value {
+    serde_json::json!({"spendRows":model.spend_rows,"ready":model.agent_ready,"rosterError":model.agent_roster_error,"homeTeam":model.agent_home_team,"teamOrder":model.agent_team_order,"teamNames":model.agent_team_names,"pane":model.agent_pane,"workspaceRollups":model.agent_workspace_rollups})
+}
+
 fn project_agent_views(model: &mut Model) -> Result<Vec<projection::Delta>, String> {
     let mut deltas = Vec::new();
     let sessions = model.projections.snapshot("sessions", "all")?.snapshot;
@@ -1415,7 +1424,7 @@ fn project_agent_views(model: &mut Model) -> Result<Vec<projection::Delta>, Stri
         .iter()
         .map(|row| (row.handle.clone(), row.unread.unwrap_or(0)))
         .collect();
-    let meta = serde_json::json!({"spendRows":model.spend_rows,"ready":model.agent_ready,"homeTeam":model.agent_home_team,"teamOrder":model.agent_team_order,"teamNames":model.agent_team_names,"pane":model.agent_pane,"workspaceRollups":model.agent_workspace_rollups});
+    let meta = agent_meta(model);
     for key in model.agent_views.clone() {
         if key.ends_with("|status") {
             deltas.extend(agent_list::replace_status(
@@ -1684,6 +1693,7 @@ async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<bool, String> {
         })
         .await?;
     let mut durable_ready = false;
+    let mut roster_error = None;
     let durable = match crate::commands::weft_ledger::wv_list_roster(app.clone()).await {
         Ok(durable) => {
             durable_ready = true;
@@ -1695,6 +1705,7 @@ async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<bool, String> {
         }
         Err(error) => {
             log::warn!("agent-list roster: {error}");
+            roster_error = Some(error.to_string());
             Vec::new()
         }
     };
@@ -2005,6 +2016,7 @@ async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<bool, String> {
             && viewer["workspaces"].is_object()
             && viewer["openedTeams"].is_array()
             && launch.local_restore_state() == crate::routines::wake::Restore::Settled;
+        model.agent_roster_error = roster_error;
         model.agent_home_team = resolved.home_team;
         model.agent_team_order = resolved.team_order;
         model.agent_team_names = viewer["agentTeamNames"].clone();
