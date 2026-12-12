@@ -504,6 +504,20 @@ const targetKey = (t: LayoutTarget) =>
     ? `fg\n${t.teamKey}\n${t.railKey ?? "\0"}`
     : `${t.kind === "workspace" ? "wt" : "ws"}\n${t.workspaceKey}`;
 
+/** How many times this window took another writer's head, so a save knows which it was asked
+ *  before. */
+let headsShown = 0;
+
+/** Notes the leaves a head another writer wrote brought into `f` (`f.tree` now), against the
+ *  tree the window held at `held.rev`. A file's first read (rev 0) brings none: nothing the
+ *  window saved is older than it. */
+function noteArrived(f: LayoutFile, held: { rev: number; tree: MosaicNode | null }): void {
+  if (held.rev === 0) return;
+  headsShown += 1;
+  const had = new Set(held.tree ? leafIds(held.tree) : []);
+  for (const id of f.tree ? leafIds(f.tree) : []) if (!had.has(id)) f.arrived.set(id, headsShown);
+}
+
 /** The key `f`'s not-found rows are kept by. */
 function fileKey(f: LayoutFile): string {
   return `${f.org}:${f.file.id}`;
@@ -516,8 +530,10 @@ async function readHead(f: LayoutFile): Promise<void> {
 function takeHead(f: LayoutFile, head: GroupHead | null): void {
   headDocOrgs.set(fileKey(f), docOrgsOfSaved(head?.tree));
   const tabsBefore = f.tabs;
+  const held = { rev: f.rev, tree: f.tree };
   f.rev = head?.rev ?? 0;
   f.tree = parseMosaicNode(head?.tree ?? null);
+  noteArrived(f, held);
   f.unparsed = head?.tree != null && f.tree === null;
   f.shown = f.tree;
   f.closed = closedOfHead(head?.closed);
@@ -581,20 +597,10 @@ async function watchFile(f: LayoutFile): Promise<void> {
 
 /** Shows `f`'s head with its pending resizes on top, unless that is `before`, what the store
  *  already shows. */
-/** How many times another writer's head was shown, so a save knows which it was asked before. */
-let headsShown = 0;
-
 function reshow(f: LayoutFile, before: MosaicNode | null): void {
   const after = applyAll(f.tree, [...f.pending.values()]);
   f.shown = after === KIT_OP_FAILED ? f.tree : after;
-  if (sameTree(before, f.shown)) return;
-  // A file's first read is no other writer's: only a tile a later head brings is new.
-  if (before) {
-    headsShown += 1;
-    const had = new Set(leafIds(before));
-    for (const id of f.shown ? leafIds(f.shown) : []) if (!had.has(id)) f.arrived.set(id, headsShown);
-  }
-  show(f);
+  if (!sameTree(before, f.shown)) show(f);
 }
 
 /** Applies the `group` view's row for `f`: a newer file, or no file (re-read). A row the store
@@ -611,8 +617,10 @@ async function applyFile(f: LayoutFile, row: HubRow | undefined): Promise<void> 
     if (file.rev <= f.rev) return;
     headDocOrgs.set(fileKey(f), docOrgsOfSaved(file.root));
     const tabsBefore = f.tabs;
+    const held = { rev: f.rev, tree: f.tree };
     f.rev = file.rev;
     f.tree = parseMosaicNode(file.root);
+    noteArrived(f, held);
     f.unparsed = file.root != null && f.tree === null;
     f.closed = closedOfHead(file.closed);
     f.tabs = tabsOfSaved(file.root);
@@ -909,7 +917,7 @@ async function save(
   next: MosaicNode | null,
   gesture: KitOp | undefined,
   closes: KitOp[],
-  asked = headsShown,
+  asked: number,
 ): Promise<Placed> {
   const made = gesture ? applyAll(f.shown, [gesture]) : KIT_OP_FAILED;
   const resizes = gesture?.op === "resize" && closes.length === 0;
@@ -926,15 +934,9 @@ async function save(
   }
   const replays = gesture && made !== KIT_OP_FAILED && sameTree(made, next);
   // A rebuild keeps the tiles another writer added after this save was asked for: the gesture
-  // never saw them, so it can't have meant to close them.
-  if (!replays) {
-    const kept = withArrivedSince(f, next, asked);
-    if (kept !== next) {
-      next = kept;
-      f.shown = next;
-      show(f);
-    }
-  }
+  // never saw them, so it can't have meant to close them. (The screen shows them already, from
+  // that writer's head.)
+  if (!replays) next = withArrivedSince(f, next, asked);
   const ops = replays
     ? [gesture]
     : [
@@ -1199,6 +1201,7 @@ export function hydrateLayouts(
 
 /** Forgets every file, pending commit and watch, so a test starts clean. */
 export function resetLayoutClientForTests(): void {
+  headsShown = 0;
   for (const f of files.values()) if (f.timer !== null) clearTimeout(f.timer);
   for (const stop of watches) stop();
   watches = [];
