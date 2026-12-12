@@ -267,15 +267,26 @@ export interface SavedTabs {
 
 const ONE_TAB: SavedTabs = { tabs: [], active: "" };
 
-/** Each tile's tabs in the saved tree `root`, by leaf id. */
+/** Each tile's tabs in the saved tree `root`, by leaf id: the id `parseMosaicNode` reads the leaf
+ *  as (`workspaceId`, else `id`), so the tabs stay with the tile the tree shows. */
 function tabsOfSaved(root: unknown, into = new Map<string, SavedTabs>()): Map<string, SavedTabs> {
   if (!root || typeof root !== "object") return into;
-  const node = root as { id?: unknown; tabs?: unknown; active?: unknown; children?: unknown };
+  const node = root as {
+    id?: unknown;
+    workspaceId?: unknown;
+    tabs?: unknown;
+    active?: unknown;
+    children?: unknown;
+  };
+  const leaf =
+    typeof node.workspaceId === "string" && node.workspaceId.length > 0
+      ? node.workspaceId
+      : node.id;
   if (Array.isArray(node.children)) {
     for (const child of node.children) tabsOfSaved(child, into);
-  } else if (typeof node.id === "string" && Array.isArray(node.tabs) && node.tabs.length > 0) {
+  } else if (typeof leaf === "string" && Array.isArray(node.tabs) && node.tabs.length > 0) {
     const tabs = node.tabs.filter((tab): tab is string => typeof tab === "string");
-    into.set(node.id, { tabs, active: typeof node.active === "string" ? node.active : node.id });
+    into.set(leaf, { tabs, active: typeof node.active === "string" ? node.active : leaf });
   }
   return into;
 }
