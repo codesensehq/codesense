@@ -3032,6 +3032,13 @@ describe("AgentsList", () => {
       });
     });
 
+    it("Quick look on an ended agent opens its chat but does not make it present", async () => {
+      listResult = [row({ handle: "gone", effectiveStatus: "done" })];
+      renderCards();
+      fireEvent.click(await screen.findByTestId("agent-row-quick-look"));
+      expect(presenceControlOf({ role: "gone" }).present).toBe(false);
+    });
+
     it("the row's Quick look makes the agent present and opens its chat; the chat icon opens its inbox chat and leaves the CLI where it is", async () => {
       terminalTabIndex = {
         "team-1": { "ws-a": [{ id: "tab-a", sessionId: "sid-SW-1#triage" }] },
@@ -8388,6 +8395,21 @@ describe("Manager view receiving fleet", () => {
     const needsCount = screen.getByRole("img", { name: "1 agent folded, 1 needs you" });
     expect(needsCount).toHaveAttribute("data-needs", "true");
     expect(rowOf("mid").closest(".ag-row")).not.toHaveAttribute("data-needs");
+  });
+  it("a lead whose crew waits on the person reads in the needs tone, unfolded too", async () => {
+    fleet();
+    paneArrange = "manager";
+    renderList();
+    await waitFor(() => expect(rowOf("leaf")).not.toBeNull());
+    const toneOf = (h: string) =>
+      rowOf(h)
+        .querySelector("[data-testid=agent-status-line], [data-testid=agent-doing]")
+        ?.getAttribute("data-tone");
+    expect(toneOf("lead")).not.toBe("needs");
+    act(() => awaitingAnswer("sid-leaf"));
+    expect(toneOf("leaf")).toBe("needs");
+    expect(toneOf("mid")).toBe("needs");
+    expect(toneOf("lead")).toBe("needs");
   });
   it("remembers manager folds through arrangement switches and keeps selection", async () => {
     fleet();

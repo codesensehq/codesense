@@ -204,7 +204,7 @@ import { type AgentSessionRow, type RoutineRow } from "@/tauri/commands";
 import { isRemoteMachineId } from "@/features/machines/lib/machine-offline";
 
 /** The row's quick look: it goes to the agent, as the one present agent, with its chat. */
-const QUICK_LOOK_HINT = "Quick look: go to where it works, with its chat (Q)";
+const QUICK_LOOK_HINT = "Quick look: go to where it works, with its chat";
 
 /** Left inset of a row. */
 const ROW_INSET_PX = 2;
@@ -1772,6 +1772,9 @@ function PaneRowView({
               ? getManagedTreeAccent(`${row.teamKey}|${row.node.row.handle}`, isLight)
               : undefined
           }
+          needsBelow={flattenRows(row.node.children).some((child) =>
+            needs.has(agentRowKey(row.teamKey, child.handle)),
+          )}
           freshContext={isFreshHandoff(
             row.node,
             tree.nodeOf?.(row.teamKey, row.parentHandle),
@@ -2635,10 +2638,6 @@ function avatarStatusGroup(mark: StatusMarkKind): AvatarStatusGroup {
   }
 }
 
-/** The colour family of a mark that waits on the person; read from the mapping above so a row
- *  that asks "does the dot call for you" follows it instead of restating the predicate. */
-const CALLING_GROUP = avatarStatusGroup("question");
-
 function AvatarStatusDot({
   mark,
   sizePx,
@@ -2900,6 +2899,8 @@ type AgentListRowProps = {
   ownColour?: string;
   /** It waits on the person: the host's needs-you set holds an item from it (`waitsOn`). */
   needsYou?: boolean;
+  /** Something it launched waits on the person: its status dot rolls up to the needs tone. */
+  needsBelow?: boolean;
   /** A new session took this role over from an exited one (a handoff) a moment ago. */
   freshContext?: boolean;
   managerFolded?: boolean;
@@ -2949,6 +2950,7 @@ const AgentListRow = memo(function AgentListRow({
   railColours = [],
   ownColour,
   needsYou = false,
+  needsBelow = false,
   freshContext = false,
   managerFolded,
   work,
@@ -3012,7 +3014,9 @@ const AgentListRow = memo(function AgentListRow({
   // An agent on an offline machine has no live terminal, so it offers no quick view.
   const quickSendFn = offlineMachine ? undefined : onQuickSend;
   const rowMark = markWithAvailability(markOfAgentStatus(status), !!offlineMachine);
-  const tone = avatarStatusGroup(rowMark);
+  // The status dot's tone: its own mark's, or the needs tone while the needs-you set holds it or
+  // something it launched.
+  const tone = needsYou || needsBelow ? "needs" : avatarStatusGroup(rowMark);
   // A pinned agent stays in its place in its workspace, dimmed.
   const dimmed = pinned && !inPinned;
   const pinLabel = pinned ? "Unpin" : "Pin";
@@ -3095,7 +3099,6 @@ const AgentListRow = memo(function AgentListRow({
   // note of a block the agent reports; on the other waiting rows their own ask line wins.
   const progress = useSessionProgress(row.sessionId ?? "");
   const mood = readAgentMood(progress?.mood);
-  const dotIsNeeds = tone === CALLING_GROUP;
   // What it waits on, under the status word (which already says "Waiting on you"): the question
   // itself, or the approval it asks for; a question with no text adds no line.
   const waiting =
@@ -3108,7 +3111,7 @@ const AgentListRow = memo(function AgentListRow({
           : null;
   // Line one drops the bare status word only where something else on the row already says it:
   // an ask line that says the word itself ("Blocked: …"), or a stopped run whose line two says
-  // Ended. An ask line that shows only the question leaves "Input needed" on line one.
+  // Ended. An ask line that shows only the question leaves the status word in place.
   const statusWord = limited ? LIMITED_WORD : AGENT_STATUS_WORDS[status];
   const askSaysWord = waiting !== null && askLeadsWithWord(waiting, statusWord);
   const lineOneTask =
@@ -3116,7 +3119,7 @@ const AgentListRow = memo(function AgentListRow({
     (lineTask === statusWord || lineTask.startsWith(`${statusWord} · `))
       ? lineTask.slice(statusWord.length + 3)
       : lineTask;
-  // Line one's status word, which never truncates, and the launch prompt after it, which does.
+  // The status line's word, which never truncates, and the launch prompt after it, which does.
   // A line with no status word (an offline machine's row, or nothing reporting) is the prompt
   // alone.
   const prompt = row.startedWith;
@@ -3302,9 +3305,10 @@ const AgentListRow = memo(function AgentListRow({
                   onClick={(e) => e.stopPropagation()}
                 >
                   <AgentAvatar face={face} role={null} pieceTone={NEUTRAL_PIECE} size={AVATAR_PX} />
-                  {mood && <AgentMoodBadge mood={mood} topRight={dotIsNeeds} />}
-                  {/* A mood takes the dot's place; the amber ? keeps the bottom right. */}
-                  {(!mood || dotIsNeeds) && (
+                  {mood && <AgentMoodBadge mood={mood} topRight={false} />}
+                  {/* A mood takes the corner mark's place; the mark is for screen readers only,
+                      since the status line shows the state. */}
+                  {!mood && (
                     <AvatarStatusDot
                       mark={rowMark}
                       sizePx={STATUS_DOT_PX}
@@ -3429,7 +3433,7 @@ const AgentListRow = memo(function AgentListRow({
                       </span>
                     )}
                   </span>
-                  {(subsAfter || lineOneTask) && (
+                  {(subsAfter || lineOneTask || needsBelow) && (
                     // The status line: a still dot and the status word, then what it is doing.
                     // While subagents run, their mark follows the word and the prompt gives way.
                     <span
@@ -3624,7 +3628,9 @@ const AgentListRow = memo(function AgentListRow({
                     onClick={(e) => {
                       // Presence moves to this agent (one at a time), then its chat opens: the
                       // inbox chat where the row has one, else the quick view.
-                      letUse(presenceItem);
+                      if (rowMark !== "ended" && rowMark !== "crashed" && rowMark !== "offline") {
+                        letUse(presenceItem);
+                      }
                       quickLookOpen(row, rowTeam, e.currentTarget, waiting ?? undefined);
                     }}
                   >

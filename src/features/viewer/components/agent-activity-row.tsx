@@ -2,8 +2,8 @@
 /**
  * An agent tile's one activity row, above its chat's composer: the agent's mark and state in
  * words with its time in the state and what it is doing now, wrapping to two lines. Waiting on a
- * question it reads "Waiting for you · ‹question›"; an ask only its CLI can answer reads "Input
- * needed" with "Open its CLI", and for a while after a timer wakes it "Woken by ‹name›" stands in for
+ * question it reads "Waiting on you · ‹question›"; an ask only its CLI can answer reads "Waiting
+ * on you" with "Open its CLI", and for a while after a timer wakes it "Woken by ‹name›" stands in for
  * what it is doing, unless a permission card above the chat already shows the ask; a crash reads Crashed with Restart, and the composer gives way to
  * "‹agent› crashed: Restart to continue". An ended agent's chat (its history) has no composer: "‹agent›
  * ended." with Start a fresh session stands in its place. Only the focused tile's row is a live
@@ -77,7 +77,7 @@ function useAgentActivity(sessionId: string, cardShown: boolean) {
 }
 
 /** Whether `sessionId`'s CLI waits on the person, from the needs-you set: what the row says is
- *  Input needed (a permission ask, answered only in the CLI). */
+ *  Waiting on you (a permission ask, answered only in the CLI). */
 export function useCliInputNeeded(sessionId: string): boolean {
   const { kind } = useOpenItemOf(sessionId);
   return kind !== null && ROW_STATE_OF[kind] === "input-needed";

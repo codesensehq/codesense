@@ -263,9 +263,6 @@
 [data-tone="needs"] > .ag-status-dot {
   background: var(--cs-status-needs);
 }
-[data-tone="failed"] > .ag-status-dot {
-  background: var(--cs-status-failed);
-}
 .ag-status .ag-title-task {
   display: flex;
   min-width: 0;
@@ -377,7 +374,6 @@
 .ag-row[data-pinned="dim"]:where(:hover, :focus-within) .ag-avatar {
   opacity: 0.85;
 }
-/* Who holds a role, after the row's place on line two. */
 /* A session's roles: their own wrapping line under its name, in the text column. */
 .ag-holds {
   display: flex;
