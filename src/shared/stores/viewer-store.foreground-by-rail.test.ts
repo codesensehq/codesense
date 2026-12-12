@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { presetOfTree } from "@/shared/tiling/mosaic-tree";
 import "@/test/prefs-state-fixture";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
@@ -241,7 +242,7 @@ describe("setters route through the slot (AC-5)", () => {
     expect(useViewerStore.getState().foregroundLayout[TEAM]).toBeUndefined();
   });
 
-  it("grouped mode: placeWorkspaceTile (drag-split) writes the selected rail's custom root", () => {
+  it("grouped mode: placeWorkspaceTile (drag-split) writes the selected rail's root and its preset", () => {
     useViewerStore.setState({
       workspaces: { [TEAM]: ALL },
       trayMode: { [TEAM]: "grouped" },
@@ -253,8 +254,11 @@ describe("setters route through the slot (AC-5)", () => {
       .getState()
       .placeWorkspaceTile(TEAM, "A-2", { targetWorkspaceId: "A-1", axis: "column", side: "after" });
     const alpha = useViewerStore.getState().foregroundLayoutByRail[TEAM].alpha;
-    expect(alpha.preset).toBe("custom");
     expect(alpha.root).not.toBeNull();
+    // The stored preset is what the tree is laid out as (the Arrange menu reads the same): an even
+    // split of two below each other is "rows", not a blanket "custom".
+    expect(alpha.preset).toBe(presetOfTree(alpha.root!));
+    expect(alpha.preset).toBe("rows");
     expect(useViewerStore.getState().foregroundLayout[TEAM]).toBeUndefined();
   });
 
