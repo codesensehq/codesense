@@ -13,6 +13,7 @@ import type { Org } from "@/shared/types/domain";
 const calls = vi.hoisted(() => ({
   open: vi.fn((..._: unknown[]) => true),
   live: vi.fn((..._: unknown[]): string | null => "acme:core"),
+  cell: vi.fn((..._: unknown[]): string | null => null),
   body: vi.fn(),
   openKey: vi.fn((..._: unknown[]) => true),
 }));
@@ -20,6 +21,7 @@ vi.mock("../lib/open-target-in-tiles", () => ({ openTargetInTiles: calls.open })
 vi.mock("../lib/tile-key-actions", async (actual) => ({
   ...(await actual<typeof import("../lib/tile-key-actions")>()),
   liveCopyOf: calls.live,
+  onScreenCellHolding: calls.cell,
   openKeyInTiles: calls.openKey,
 }));
 vi.mock("@/features/shell/components/tile-body-kinds", () => ({
@@ -48,7 +50,7 @@ import {
   followPeek,
   quickViewTarget,
 } from "../lib/quick-view-store";
-import { QuickView } from "./quick-view";
+import { PeekedTileOutline, QuickView } from "./quick-view";
 
 const org: Org = {
   slug: "acme",
@@ -231,5 +233,25 @@ describe("a built-in", () => {
     expect(canPeekTileKey("inbox:acme")).toBe(true);
     expect(canPeekTileKey("browser:abc123")).toBe(false);
     expect(canPeekTileKey("notes:scratch")).toBe(false);
+  });
+});
+
+describe("the peeked tile's outline", () => {
+  it("outlines the group already holding the peeked file, and nothing for one no tile holds", () => {
+    const group = document.createElement("div");
+    group.setAttribute("data-tile-cell", "t1");
+    group.getBoundingClientRect = () =>
+      ({ left: 300, top: 40, width: 500, height: 400 }) as DOMRect;
+    document.body.append(group);
+    calls.cell.mockImplementation((_scope, key) => (String(key).includes("plan.md") ? "t1" : null));
+    render(<PeekedTileOutline />);
+    const outline = screen.getByTestId("peeked-tile-outline");
+    act(() => peekFile(plan));
+    expect(outline.style.opacity).toBe("1");
+    expect(outline.style.left).toBe("300px");
+    expect(outline.style.width).toBe("500px");
+    act(() => peekFile(notes));
+    expect(outline.style.opacity).toBe("0");
+    group.remove();
   });
 });

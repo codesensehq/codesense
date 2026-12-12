@@ -31,6 +31,11 @@ const SITES: Record<string, { count: number; reason: string }> = {
     reason:
       "while a clicked note's viewer hands over to its editor, keys typed are kept for the editor; the capture starts on that click in a shown note tile and is removed when the editor takes them or a moment passes.",
   },
+  "src/features/viewer/components/quick-view.tsx": {
+    count: 2,
+    reason:
+      "the quick view's Esc and press-outside close it; it renders only while its team view is the active one (isActiveView), so a hidden warm team installs neither.",
+  },
   "src/features/presence/components/agent-cursors.tsx": {
     count: 1,
     reason:
