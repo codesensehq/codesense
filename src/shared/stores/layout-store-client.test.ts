@@ -73,6 +73,8 @@ import {
   heldElsewhere,
   hydrateLayouts,
   layoutFileRef,
+  readLayout,
+  releaseLayout,
   resetLayoutClientForTests,
   savedRoot,
   saveLayout,
@@ -763,6 +765,29 @@ describe("hydrating a file whose tree this build can't read", () => {
     save(FG, split("row", [leaf("ws-a"), leaf("ws-b")]));
     await flushGroupCommits();
     expect(commands.groupCommit).not.toHaveBeenCalled();
+  });
+});
+
+describe("a workspace layout the window lets go of", () => {
+  const WT: LayoutTarget = { kind: "workspace", workspaceKey: `${TEAM}|ws-1` };
+  const fileWatch = () => hub.watches.find((w) => w.topic === "group");
+
+  it("stops hearing its file and forgets its head; the next read reads the file again", async () => {
+    await readLayout(WT);
+    expect(fileWatch()?.stopped).toBe(false);
+    const reads = commands.groupRead.mock.calls.length;
+    await releaseLayout(WT, () => true);
+    expect(fileWatch()?.stopped).toBe(true);
+    await readLayout(WT);
+    expect(commands.groupRead.mock.calls.length).toBe(reads + 1);
+    // Nothing is written: the file stays as it is.
+    expect(commands.groupCommit).not.toHaveBeenCalled();
+  });
+
+  it("keeps it while an area shows the workspace again", async () => {
+    await readLayout(WT);
+    await releaseLayout(WT, () => false);
+    expect(fileWatch()?.stopped).toBe(false);
   });
 });
 

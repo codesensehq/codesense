@@ -422,8 +422,10 @@ let indexTimer: ReturnType<typeof setTimeout> | null = null;
 let indexChange: IndexChange | null = null;
 /** The orgs of the doc refs in the head each file was read at, by `fileKey`. */
 let headDocOrgs = new Map<string, Set<string>>();
-/** Stops each live-hub watch the client holds. */
+/** Stops each org index watch the client holds. */
 let watches: Array<() => void> = [];
+/** Stops each file's own watch, by `fileKey`, so a file let go stops being heard. */
+let fileWatches = new Map<string, () => void>();
 /** Stops the cell tabs' listener, once it is made. */
 let stopTabs: (() => void) | null = null;
 let tabsTimer: ReturnType<typeof setTimeout> | null = null;
@@ -580,7 +582,8 @@ async function fileFor(target: LayoutTarget): Promise<LayoutFile> {
  *  loaded on first use: the window store reaches this module before the hub is built. */
 async function watchFile(f: LayoutFile): Promise<void> {
   const { liveHub } = await import("@/features/dashboard/lib/live-hub");
-  watches.push(
+  fileWatches.set(
+    fileKey(f),
     liveHub.watch("group", `${f.org}:${f.file.id}`, (view) => {
       void inLane(() => applyFile(f, view.snapshot[0]));
     }),
@@ -1199,12 +1202,37 @@ export function hydrateLayouts(
   });
 }
 
+/**
+ * Lets go of the window's copy of workspace layout `target`, once every commit before it is sent:
+ * its head, its watch and its notes, so a workspace that left its slot area holds nothing for the
+ * rest of the session. Its file stays as it is; showing the workspace in an area again reads it
+ * afresh. Only while `unbound` still holds when its turn comes: a workspace sent to an area again
+ * meanwhile keeps its copy.
+ */
+export function releaseLayout(target: LayoutTarget, unbound: () => boolean): Promise<void> {
+  return inLane(async () => {
+    if (target.kind !== "workspace") return;
+    const key = targetKey(target);
+    const f = files.get(key);
+    if (!f || !unbound()) return;
+    await sendPending(f);
+    if (f.timer !== null) clearTimeout(f.timer);
+    files.delete(key);
+    fileWatches.get(fileKey(f))?.();
+    fileWatches.delete(fileKey(f));
+    headDocOrgs.delete(fileKey(f));
+    closedChanged();
+  }).then(() => undefined);
+}
+
 /** Forgets every file, pending commit and watch, so a test starts clean. */
 export function resetLayoutClientForTests(): void {
   headsShown = 0;
   for (const f of files.values()) if (f.timer !== null) clearTimeout(f.timer);
   for (const stop of watches) stop();
   watches = [];
+  for (const stop of fileWatches.values()) stop();
+  fileWatches = new Map();
   watchedOrgs = new Set();
   void indexWatch?.then((stop) => stop());
   indexWatch = null;
