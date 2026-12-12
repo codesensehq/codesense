@@ -1061,8 +1061,7 @@ fn first_mark(marked: &Mutex<Vec<OpenMark>>, stage: OpenMark) -> bool {
 /// that only Browser users should pay.
 #[tauri::command]
 pub async fn browser_prewarm(app: AppHandle) {
-    let used =
-        profile::root_for(&app).is_ok_and(|root| std::path::Path::exists(&profile::profile(&root)));
+    let used = profile::root_for(&app).is_ok_and(|root| profile::used(&root));
     if !status().available || !worth_prewarming(used, low_power_mode(), memory_pressed()) {
         return;
     }
