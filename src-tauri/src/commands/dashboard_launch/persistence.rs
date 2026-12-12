@@ -162,20 +162,22 @@ pub(crate) fn registry_path(codesense_home: &Path, principal: &Principal) -> Pat
 /// still run.
 ///
 /// A schema version mismatch is logged and treated as empty: a format-breaking
-/// bump means an older reader cannot trust the newer file's shape, and
-/// discarding it just means launched-by rebind degrades back to the behaviour
-/// before this file existed.
+/// bump means an older reader cannot trust the newer file's shape.
+///
+/// Either way the file is set aside first ([`set_aside`]): it holds every agent tab's resume
+/// facts, and the store's next write would otherwise replace it.
 pub(crate) fn load_registry(path: &Path) -> PersistedRegistry {
     match read_json::<PersistedRegistry>(path) {
         Ok(registry) if registry.version == SCHEMA_VERSION => registry,
         Ok(other) => {
             log::warn!(
                 target: "agents",
-                "launch registry at {} has unsupported version {} (expected {}); ignoring",
+                "launch registry at {} has unsupported version {} (expected {}); set aside",
                 path.display(),
                 other.version,
                 SCHEMA_VERSION,
             );
+            set_aside(path);
             PersistedRegistry::default()
         }
         Err(JsonIoError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -184,11 +186,29 @@ pub(crate) fn load_registry(path: &Path) -> PersistedRegistry {
         Err(error) => {
             log::warn!(
                 target: "agents",
-                "launch registry at {} could not be read ({error}); starting empty",
+                "launch registry at {} could not be read ({error}); set aside, starting empty",
                 path.display(),
             );
+            set_aside(path);
             PersistedRegistry::default()
         }
+    }
+}
+
+/// Moves a registry this build can't read to `<file>.unreadable`, or `.unreadable.1`, `.2`…
+/// when that is taken, so an earlier one is kept too.
+fn set_aside(path: &Path) {
+    let mut name = std::ffi::OsString::from(path.as_os_str());
+    std::ffi::OsString::push(&mut name, ".unreadable");
+    let base = PathBuf::from(name);
+    let mut to = PathBuf::clone(&base);
+    let mut n = 0;
+    while Path::exists(&to) {
+        n += 1;
+        to = PathBuf::from(format!("{}.{n}", base.display()));
+    }
+    if let Err(error) = std::fs::rename(path, &to) {
+        log::warn!(target: "agents", "launch registry at {}: not set aside ({error})", path.display());
     }
 }
 
@@ -321,6 +341,34 @@ mod tests {
         .unwrap();
         let registry = load_registry(&path);
         assert!(registry.launches.is_empty());
+    }
+
+    /// A registry this build can't read (another version's, or a broken file) holds every agent
+    /// tab's resume facts: it is set aside before the store starts empty, so the next write
+    /// never replaces it, and a second one never replaces the first.
+    #[test]
+    fn an_unreadable_registry_is_set_aside_and_never_written_over() {
+        let (dir, path) = tmp_registry();
+        let newer = r#"{"version": 99, "launches": {"H": {"handle": "H"}}}"#;
+        std::fs::write(&path, newer).unwrap();
+        assert!(load_registry(&path).launches.is_empty());
+        let aside = |n: &str| {
+            dir.path()
+                .join(format!("{REGISTRY_FILENAME}.unreadable{n}"))
+        };
+        assert_eq!(std::fs::read_to_string(aside("")).unwrap(), newer);
+
+        let mut store = Store::new(path.clone(), PersistedRegistry::default());
+        store.upsert("seat", PersistedLaunch::default()).unwrap();
+        assert_eq!(std::fs::read_to_string(aside("")).unwrap(), newer);
+
+        std::fs::write(&path, "{this is not json").unwrap();
+        assert!(load_registry(&path).launches.is_empty());
+        assert_eq!(std::fs::read_to_string(aside("")).unwrap(), newer);
+        assert_eq!(
+            std::fs::read_to_string(aside(".1")).unwrap(),
+            "{this is not json"
+        );
     }
 
     #[test]
