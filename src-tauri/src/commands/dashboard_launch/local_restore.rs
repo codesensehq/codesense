@@ -676,19 +676,18 @@ pub(crate) fn spawn_local_launch_restore(
             tokio::time::sleep(retry_delay(pass)).await;
             // Read under the webview's boot again, so the read never prunes what it shows.
             let read_app = app.clone();
-            let (replies, runs) = await_blocking("dashboard_launch.restore_layout", move || {
+            let read = await_blocking("dashboard_launch.restore_layout", move || {
                 let runs = read_app
                     .try_state::<crate::terminal::session_server::SessionServerState>()
                     .is_some_and(|server| server_runs(&server));
-                let replies =
-                    crate::commands::pty_layout::member_layout_snapshots_blocking(&read_app)
-                        .unwrap_or_else(|| Err("no webview layout read yet".into()));
-                (replies, runs)
+                crate::commands::pty_layout::member_layout_snapshots_blocking(&read_app)
+                    .unwrap_or_else(|| Err("no webview layout read yet".into()))
+                    .map(|replies| (replies, runs))
             })
             .await;
-            match replies
-                .as_deref()
-                .map(|replies| local_layout(replies, runs))
+            match read
+                .as_ref()
+                .map(|(replies, runs)| local_layout(replies, *runs))
             {
                 Ok(LocalLayout::Live(next)) => snapshot = Some(next.clone()),
                 // Its layout has not been read yet: read it again after the next wait.
