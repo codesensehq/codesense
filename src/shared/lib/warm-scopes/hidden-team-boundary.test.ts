@@ -31,6 +31,11 @@ const SITES: Record<string, { count: number; reason: string }> = {
     reason:
       "while a clicked note's viewer hands over to its editor, keys typed are kept for the editor; the capture starts on that click in a shown note tile and is removed when the editor takes them or a moment passes.",
   },
+  "src/features/viewer/components/quick-view.tsx": {
+    count: 2,
+    reason:
+      "the quick view's Esc and press-outside close it; it renders only while its team view is the active one (isActiveView), so a hidden warm team installs neither.",
+  },
   "src/features/presence/components/agent-cursors.tsx": {
     count: 1,
     reason:
@@ -55,6 +60,11 @@ const SITES: Record<string, { count: number; reason: string }> = {
     count: 2,
     reason:
       "the person's own click or Esc ends following; mounted once in App with the cursors, only while they follow an agent.",
+  },
+  "src/features/browser/lib/browser-shortcuts.ts": {
+    count: 1,
+    reason:
+      "finds the stage of the one Browser tile showing tab `key` (a tab's own unique key, not a repeating id) to replay a press on its page; a press comes only from a page on screen, since a hidden team's native page view is hidden.",
   },
   "src/features/dashboard/components/hosted-menu-rect.ts": {
     count: 1,

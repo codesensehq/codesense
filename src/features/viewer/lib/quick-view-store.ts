@@ -155,6 +155,12 @@ export function useQuickViewFull(): boolean {
   return useStore((s) => s.full);
 }
 
+/** The tile key of what the quick view shows (a file's or a built-in's), or null: one read for
+ *  anything that marks the thing being peeked, such as its tile's outline. */
+export function usePeekedTileKey(): string | null {
+  return useStore((s) => (s.target ? tileKeyOfTarget(s.target) : null));
+}
+
 export function useQuickViewTarget(): QuickViewTarget | null {
   return useStore((s) => s.target);
 }

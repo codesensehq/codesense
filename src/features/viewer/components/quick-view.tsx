@@ -9,10 +9,11 @@ import { ExcalidrawViewer } from "@/features/dashboard/components/excalidraw-vie
 import { renderViewer } from "@/shared/lib/render-viewer";
 import { basename } from "@/shared/lib/path";
 import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
-import { buildTeamKey } from "@/shared/lib/team-key";
+import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { getViewerFileType } from "@/shared/lib/viewer-file-type";
 import { ScopedPortal } from "@/shared/lib/warm-scopes";
+import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { tileBodyKinds } from "@/features/shell/components/tile-body-kinds";
 
@@ -22,13 +23,14 @@ import {
   openQuickView,
   quickViewTargetHeld,
   setQuickViewMode,
+  usePeekedTileKey,
   useQuickViewFull,
   useQuickViewTarget,
   type QuickViewFile,
   type QuickViewTarget,
   type QuickViewTile,
 } from "../lib/quick-view-store";
-import { fileTileKeyOf } from "../lib/tile-key-actions";
+import { fileTileKeyOf, onScreenCellHolding } from "../lib/tile-key-actions";
 import { KIND_ICONS } from "./tile-tab-bar";
 import { tabFaceOfKey } from "./tile-tab-faces";
 import { Kbd } from "./worktree-editor/editor-states";
@@ -40,7 +42,8 @@ const FALLBACK_LEFT = 264;
 
 /** The view's left edge: just right of the left column, as the agent list's popover sits. */
 function besideLeftColumn(): number {
-  const column = document.querySelector('[data-slot-id="file-nav"]');
+  // The shown team's column: a warm team kept hidden has one too.
+  const column = queryShown('[data-slot-id="file-nav"]');
   const right = column?.getBoundingClientRect().right ?? 0;
   return right > 0 ? right + GAP : FALLBACK_LEFT;
 }
@@ -273,5 +276,50 @@ function TileBody({ tile }: { tile: QuickViewTile }) {
       context={{ visible: true, reportLoading: noLoadingReport }}
       place={{ orgRoot, team }}
     />
+  );
+}
+
+/** How long a peeked thing's tile keeps its outline. */
+const OUTLINE_MS = 1200;
+
+/**
+ * While the quick view shows a thing a tile here already holds, that tile's group gets a brief
+ * outline, so "Go to tile" has a place to point at. One overlay for every surface that peeks: it
+ * follows the store's target (`usePeekedTileKey`), not any one list.
+ */
+export function PeekedTileOutline() {
+  const key = usePeekedTileKey();
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const outline = ref.current;
+    if (!outline) return;
+    const scope = getActiveTeamKey();
+    const cell = key && scope ? onScreenCellHolding(scope, key) : null;
+    const group = cell ? queryShown(`[data-tile-cell="${CSS.escape(cell)}"]`) : null;
+    if (!group) {
+      outline.style.opacity = "0";
+      return;
+    }
+    const box = group.getBoundingClientRect();
+    Object.assign(outline.style, {
+      left: `${box.left}px`,
+      top: `${box.top}px`,
+      width: `${box.width}px`,
+      height: `${box.height}px`,
+      opacity: "1",
+    });
+    const fade = setTimeout(() => (outline.style.opacity = "0"), OUTLINE_MS);
+    return () => clearTimeout(fade);
+  }, [key]);
+  return (
+    <ScopedPortal container={document.body}>
+      <div
+        ref={ref}
+        aria-hidden
+        data-testid="peeked-tile-outline"
+        className="pointer-events-none fixed z-30 rounded-lg ring-2 ring-ring transition-opacity duration-300"
+        style={{ opacity: 0 }}
+      />
+    </ScopedPortal>
   );
 }

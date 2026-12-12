@@ -155,6 +155,9 @@ struct AgentEntry {
 struct DependencyManagerInner {
     git_path: Option<PathBuf>,
     git_version: Option<String>,
+    /// Git is being found on the startup background thread (never on the main thread at launch);
+    /// its status says so meanwhile, so the splash waits instead of reporting it missing.
+    git_resolving: bool,
     /// The user's `gh`. Optional: only the setup guide reads it.
     gh: GhEntry,
     /// SW-AN-44: resolved agent binaries keyed by descriptor basename (was a single
@@ -189,6 +192,8 @@ pub struct GitStatus {
     pub available: bool,
     pub path: Option<String>,
     pub version: Option<String>,
+    /// Still being found at launch: neither available nor missing yet.
+    pub resolving: bool,
 }
 
 /// The GitHub CLI's detected state. Startup only stats the known locations (no spawn, no
@@ -329,6 +334,13 @@ impl DependencyManager {
             .git_path
             .clone()
     }
+    /// Whether git is still being found at launch.
+    pub fn git_resolving(&self) -> bool {
+        self.inner
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .git_resolving
+    }
     /// Resolve managed binary paths. Called once on startup.
     pub fn resolve() -> Self {
         let bin_dir = codesense_bin_dir();
@@ -338,7 +350,9 @@ impl DependencyManager {
             let _ = std::fs::create_dir_all(dir);
         }
 
-        let (git_path, git_version) = Self::resolve_git();
+        // Git is found on the startup background thread (`spawn_agent_background_resolve`): its
+        // `--version` probe and login-shell `$PATH` step can take seconds, never on first paint.
+        let (git_path, git_version) = (None, None);
         // gh starts resolving: a stat of its known locations only. The login-shell `$PATH`
         // and `gh --version` run on the background thread with the agents.
         let gh = GhEntry {
@@ -353,9 +367,7 @@ impl DependencyManager {
         // emits `dep-status-changed`.
         info!(
             target: "deps",
-            "resolve complete: git={} (version={}), agent=pending (resolving in background)",
-            git_path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "not found".into()),
-            git_version.as_deref().unwrap_or("unknown"),
+            "resolve started: git and agent pending (resolving in background)"
         );
 
         // SW-AN-44: seed the bundled (default) basename in the resolving state so
@@ -375,6 +387,7 @@ impl DependencyManager {
             inner: RwLock::new(DependencyManagerInner {
                 git_path,
                 git_version,
+                git_resolving: true,
                 gh,
                 agents,
             }),
@@ -433,6 +446,7 @@ impl DependencyManager {
         let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
         let changed = inner.git_path != git_path || inner.git_version != git_version;
         inner.git_path = git_path;
+        inner.git_resolving = false;
         inner.git_version = git_version;
         changed
     }
@@ -848,6 +862,7 @@ impl DependencyManager {
                 available: inner.git_path.is_some(),
                 path: inner.git_path.as_ref().map(|p| p.display().to_string()),
                 version: inner.git_version.clone(),
+                resolving: inner.git_resolving,
             },
             git_install: git_install_hint(std::env::consts::OS),
             gh: GhStatus {
@@ -962,6 +977,7 @@ impl DependencyManager {
             inner: RwLock::new(DependencyManagerInner {
                 git_path: None,
                 git_version: None,
+                git_resolving: false,
                 gh: GhEntry::default(),
                 agents: BTreeMap::new(),
             }),
@@ -998,6 +1014,7 @@ impl DependencyManager {
             inner: RwLock::new(DependencyManagerInner {
                 git_path: None,
                 git_version: None,
+                git_resolving: false,
                 gh: GhEntry::default(),
                 agents,
             }),
@@ -1923,14 +1940,20 @@ pub fn spawn_agent_background_resolve(app: tauri::AppHandle) {
     let basename = crate::agents::builtin::preferred_binary().to_owned();
     let agent_resolving = app.state::<DependencyManager>().agent_resolving(&basename);
     let gh_resolving = app.state::<DependencyManager>().gh_resolving();
-    if !agent_resolving && !gh_resolving {
+    let git_resolving = app.state::<DependencyManager>().git_resolving();
+    if !agent_resolving && !gh_resolving && !git_resolving {
         return;
     }
     tauri::async_runtime::spawn_blocking(move || {
+        let dm = app.state::<DependencyManager>();
+        // Git first: the app's one required dependency, and the splash waits on it.
+        if git_resolving {
+            dm.re_resolve_git();
+            let _ = app.emit("dep-status-changed", ());
+        }
         // One login-shell `$PATH` probe for the agent and gh; the agent goes first so
         // the splash clears before gh's version check.
         let login_path = cli::search_path(probe_login_path);
-        let dm = app.state::<DependencyManager>();
         if agent_resolving {
             dm.resolve_agent_with_login_path(&basename, login_path.as_deref(), || {
                 let _ = app.emit("dep-status-changed", ());
@@ -2985,6 +3008,29 @@ mod tests {
     }
 
     #[test]
+    fn git_says_resolving_until_the_background_resolve_has_run() {
+        let dm = DependencyManager {
+            inner: RwLock::new(DependencyManagerInner {
+                git_path: None,
+                git_version: None,
+                git_resolving: true,
+                gh: GhEntry::default(),
+                agents: BTreeMap::new(),
+            }),
+            stale_resolve: Mutex::new(()),
+            known_locations: Box::new(no_known_locations),
+        };
+        // At launch: neither available nor missing, so the splash waits.
+        let status = dm.status();
+        assert!(status.git.resolving && !status.git.available);
+        assert!(dm.git_resolving());
+        // The background thread's resolve settles it, whatever it finds.
+        dm.re_resolve_git();
+        assert!(!dm.git_resolving());
+        assert!(!dm.status().git.resolving);
+    }
+
+    #[test]
     fn test_dependency_status_serialization() {
         let mut agents = BTreeMap::new();
         agents.insert(
@@ -2999,6 +3045,7 @@ mod tests {
             inner: RwLock::new(DependencyManagerInner {
                 git_path: None,
                 git_version: None,
+                git_resolving: false,
                 gh: GhEntry::default(),
                 agents,
             }),
@@ -3038,6 +3085,7 @@ mod tests {
             inner: RwLock::new(DependencyManagerInner {
                 git_path: None,
                 git_version: None,
+                git_resolving: false,
                 gh: GhEntry::default(),
                 agents,
             }),
@@ -3116,6 +3164,7 @@ mod tests {
             inner: RwLock::new(DependencyManagerInner {
                 git_path: None,
                 git_version: None,
+                git_resolving: false,
                 gh: GhEntry::default(),
                 agents,
             }),
@@ -3323,19 +3372,23 @@ mod tests {
     fn test_dependency_manager_re_resolve() {
         use std::os::unix::fs::PermissionsExt;
 
-        // SW-OB-12: resolve() seeds the default agent as resolving (background
+        // SW-OB-12: resolve() seeds the default agent and git as resolving (background
         // probe pending); re_resolve() runs the FULL resolution synchronously
         // (login-shell PATH probe, then known locations as the fallback). So resolve() and re_resolve() may
         // legitimately differ. The invariants that must hold:
-        //   - git resolution is unchanged across re_resolve (same logic),
-        //   - re_resolve clears the resolving flag,
+        //   - re_resolve resolves git and clears its resolving flag (resolve leaves git to the
+        //     background probe),
+        //   - re_resolve clears the agent's resolving flag,
         //   - re_resolve is idempotent with itself.
         let basename = crate::agents::builtin::preferred_binary();
         let dm = DependencyManager::resolve();
-        let git_before = dm.git();
+        assert!(
+            dm.git_resolving(),
+            "resolve leaves git to the background probe"
+        );
 
         dm.re_resolve();
-        assert_eq!(dm.git(), git_before, "git resolution must be stable");
+        assert!(!dm.git_resolving(), "re_resolve resolves git");
         assert!(
             !dm.agent_resolving(basename),
             "re_resolve must clear resolving"
@@ -3650,6 +3703,7 @@ mod tests {
             inner: RwLock::new(DependencyManagerInner {
                 git_path: None,
                 git_version: None,
+                git_resolving: false,
                 gh: GhEntry::default(),
                 agents,
             }),

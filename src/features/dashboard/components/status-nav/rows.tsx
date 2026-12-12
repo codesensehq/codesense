@@ -274,6 +274,7 @@ export function renderRow(item: FlatNavItem, cb: RowInteractionModel): React.Rea
             onFileDoubleClick={cb.onFileDoubleClick}
             onToggleExpand={cb.toggleGenericExpand}
             onContextMenu={cb.onContextMenu}
+            expanded={item.expanded}
           />
         );
       }
@@ -821,6 +822,30 @@ function isInstalledGroup(absPath: string): boolean {
   return absPath.slice("installed://".length).split("/").filter(Boolean).length === 3;
 }
 
+/** The nav's click grammar, one for every row: ⌥-click puts the row's path (when it has one) in
+ *  the active session's prompt, ⌘-click goes there (`go`, a file's open; a folder has none), and a
+ *  plain click selects (a file peeks, a folder opens). */
+function rowClick(
+  e: React.MouseEvent,
+  path: string | null,
+  select: () => void,
+  go?: () => void,
+): void {
+  if (e.altKey) {
+    if (path) sendTextToTerminal(path);
+    return;
+  }
+  if (go && hasPlatformMod(e)) return go();
+  select();
+}
+
+/** ↵ on a file row goes there, as a double click does; Space still selects (the button's click). */
+function goOnEnter(e: React.KeyboardEvent, go?: () => void): void {
+  if (!go || e.key !== "Enter" || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  go();
+}
+
 /** The disclosure chevron of a folder row. */
 function Disclosure({ expanded }: { expanded: boolean }) {
   const Chevron = expanded ? ChevronDown : ChevronRight;
@@ -880,13 +905,11 @@ const FolderHeaderRow = memo(function FolderHeaderRow({
           "text-left font-[450]",
           cameFrom && "cs-sidebar-item-selected",
         )}
-        onClick={(e) => {
-          if (hasPlatformMod(e)) {
-            if (!isInstalled) sendTextToTerminal(node.absoluteDirPath);
-            return;
-          }
-          onToggleExpand(node.absoluteDirPath);
-        }}
+        onClick={(e) =>
+          rowClick(e, isInstalled ? null : node.absoluteDirPath, () =>
+            onToggleExpand(node.absoluteDirPath),
+          )
+        }
         onContextMenu={(e) => {
           if (isInstalled) {
             e.preventDefault();
@@ -1078,6 +1101,8 @@ const StoryRow = memo(function StoryRow({
   );
   const openWorkspace = onOpenWorkspace ? () => onOpenWorkspace(story.filePath) : undefined;
 
+  // ⌘-click, ↵ and a double click go there; a plain click peeks.
+  const storyGo = onFileDoubleClick ? () => onFileDoubleClick(story.filePath) : undefined;
   return (
     <div
       role="listitem"
@@ -1115,14 +1140,9 @@ const StoryRow = memo(function StoryRow({
       <button
         type="button"
         className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer outline-none"
-        onClick={(e) => {
-          if (hasPlatformMod(e)) {
-            sendTextToTerminal(story.filePath);
-            return;
-          }
-          onFileSelect(story.filePath);
-        }}
-        onDoubleClick={onFileDoubleClick ? () => onFileDoubleClick(story.filePath) : undefined}
+        onClick={(e) => rowClick(e, story.filePath, () => onFileSelect(story.filePath), storyGo)}
+        onKeyDown={(e) => goOnEnter(e, storyGo)}
+        onDoubleClick={storyGo}
         title={tooltip}
       >
         <span
@@ -1269,7 +1289,7 @@ function FileRowBase({
   changeAction,
   starter,
   kind,
-  onAltClick,
+  disclosure,
 }: {
   filePath: string;
   label: string;
@@ -1279,8 +1299,9 @@ function FileRowBase({
   onContextMenu?: (e: React.MouseEvent, filePath: string) => void;
   /** The icon, when it isn't the one the file's name gives. */
   kind?: FileKind;
-  /** ⌥-click: instead of opening. */
-  onAltClick?: () => void;
+  /** A row that also lists its own files (a dashboard folder): its chevron, and → / ← on the row,
+   *  show or hide them. */
+  disclosure?: { expanded: boolean; onToggle: () => void };
   /** Right-aligned badges (scope / shadow / metadata). Omitted ⇒ no badge span. */
   rightSlot?: React.ReactNode;
   /** The file's change against GitHub, if any: tints the name. */
@@ -1294,6 +1315,7 @@ function FileRowBase({
   // A deleted file has nothing on disk for the file menu to act on.
   const menu = change?.kind === "deleted" ? undefined : onContextMenu;
   const peek = usePeekRow(filePath);
+  const go = onFileDoubleClick ? () => onFileDoubleClick(filePath) : undefined;
   return (
     <div
       role="listitem"
@@ -1301,21 +1323,31 @@ function FileRowBase({
       className={`group/row ${NAV_ROW_CLASS} ${isSelected ? "cs-sidebar-item-selected font-medium" : ""}`}
       onContextMenu={menu ? (e) => menu(e, filePath) : undefined}
     >
+      {disclosure && (
+        <button
+          type="button"
+          className="-mx-0.5 flex flex-none items-center"
+          aria-label={disclosure.expanded ? `Hide ${label}'s files` : `Show ${label}'s files`}
+          aria-expanded={disclosure.expanded}
+          tabIndex={-1}
+          onClick={disclosure.onToggle}
+        >
+          <Disclosure expanded={disclosure.expanded} />
+        </button>
+      )}
       <button
         type="button"
         className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer outline-none"
-        onClick={(e) => {
-          if (onAltClick && e.altKey) {
-            onAltClick();
+        onClick={(e) => rowClick(e, filePath, () => onSelect(filePath), go)}
+        onKeyDown={(e) => {
+          if (disclosure && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
+            if ((e.key === "ArrowRight") !== disclosure.expanded) disclosure.onToggle();
+            e.preventDefault();
             return;
           }
-          if (hasPlatformMod(e)) {
-            sendTextToTerminal(filePath);
-            return;
-          }
-          onSelect(filePath);
+          goOnEnter(e, go);
         }}
-        onDoubleClick={onFileDoubleClick ? () => onFileDoubleClick(filePath) : undefined}
+        onDoubleClick={go}
         onKeyDown={peek.onKeyDown}
         onFocus={peek.onFocus}
       >
@@ -1468,13 +1500,7 @@ const GenericDirRow = memo(function GenericDirRow({
           onDrillPathChange && "pr-6",
           cameFrom && "cs-sidebar-item-selected",
         )}
-        onClick={(e) => {
-          if (hasPlatformMod(e)) {
-            sendTextToTerminal(entry.path);
-            return;
-          }
-          onToggleExpand(entry.path);
-        }}
+        onClick={(e) => rowClick(e, entry.path, () => onToggleExpand(entry.path))}
         aria-expanded={expanded}
         onContextMenu={(e) => onContextMenu(e, entry.path)}
       >
@@ -1503,8 +1529,8 @@ const GenericDirRow = memo(function GenericDirRow({
 });
 
 /**
- * A folder carrying a manifest, as one dashboard file of the list (no chevron). A click opens its
- * entry page, as a file does; ⌥-click, or Show Contents in its menu, lists its files like a folder's.
+ * A folder carrying a manifest, as one dashboard file of the list. A click opens its entry page, as
+ * a file does; its chevron, → / ←, or Show Contents in its menu lists its files like a folder's.
  */
 const DashboardDirRow = memo(function DashboardDirRow({
   entry,
@@ -1513,6 +1539,7 @@ const DashboardDirRow = memo(function DashboardDirRow({
   onFileDoubleClick,
   onToggleExpand,
   onContextMenu,
+  expanded,
 }: {
   entry: FileEntry;
   isSelected: boolean;
@@ -1520,6 +1547,8 @@ const DashboardDirRow = memo(function DashboardDirRow({
   onFileDoubleClick?: (filePath: string) => void;
   onToggleExpand: (absolutePath: string) => void;
   onContextMenu: (e: React.MouseEvent, filePath: string) => void;
+  /** Its own files are listed under it. */
+  expanded: boolean;
 }) {
   const openEntry = (open?: (path: string) => void) => () =>
     void resolveDashboardEntry(entry.path).then((page) => open?.(page));
@@ -1534,7 +1563,7 @@ const DashboardDirRow = memo(function DashboardDirRow({
       // The path the row stands for is the folder (its menu, its drag); a click opens its entry.
       onSelect={openEntry(onFileSelect)}
       onFileDoubleClick={onFileDoubleClick ? openEntry(onFileDoubleClick) : undefined}
-      onAltClick={() => onToggleExpand(entry.path)}
+      disclosure={{ expanded, onToggle: () => onToggleExpand(entry.path) }}
       onContextMenu={onContextMenu}
     />
   );

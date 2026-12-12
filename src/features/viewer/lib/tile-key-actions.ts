@@ -1899,6 +1899,13 @@ export function moveTabToScope(key: string, to: TabHome): string | null {
 }
 
 /** The leaf of `layout` whose cell holds `key` as a tab, or null. */
+/** The cell of `scopeId`'s own tiles (not another scope's) that holds `key` as a tab, or null:
+ *  the group a peek of that thing outlines. */
+export function onScreenCellHolding(scopeId: TileScopeId, key: string): string | null {
+  const held = scopeHoldingKey(scopeId, key);
+  return held && held.scope.id === scopeId ? held.cell : null;
+}
+
 function cellHoldingKey(layout: TileLayout, key: string): string | null {
   return (
     leafWorkspaceIds(layout.tree).find((leaf) => tabsOf(layout.cells, leaf).keys.includes(key)) ??

@@ -127,8 +127,8 @@ pub(crate) async fn rename(
 /// Renames `from` to `to` unless `to` is taken, checked just before the rename on the blocking
 /// pool, never on the async runtime.
 fn rename_no_replace(from: &Path, to: &Path) -> Result<(), String> {
-    if to.exists() {
-        return Err(format!("{} already exists", to.display()));
+    if matches!(std::fs::exists(to), Ok(true)) {
+        return Err(format!("{} already exists", std::path::Path::display(to)));
     }
     std::fs::rename(from, to).map_err(|e| format!("failed to rename: {e}"))
 }
@@ -140,8 +140,9 @@ fn copy_beside(
     write: impl FnOnce(&Path, &[u8]) -> Result<(), String>,
 ) -> Result<PathBuf, String> {
     refuse_missing_file(from)?;
-    let bytes = std::fs::read(from).map_err(|e| format!("cannot read {}: {e}", from.display()))?;
-    let to = copy_target(from, |p| p.exists());
+    let bytes = std::fs::read(from)
+        .map_err(|e| format!("cannot read {}: {e}", std::path::Path::display(from)))?;
+    let to = copy_target(from, |p| matches!(std::fs::exists(p), Ok(true)));
     write(&to, &bytes)?;
     Ok(to)
 }
@@ -236,7 +237,9 @@ pub(crate) fn revision_bytes_impl(path: &Path, sha: &str) -> Result<Vec<u8>, Str
         repo_of(path).ok_or_else(|| "this file is not in a repository".to_string())?;
     // A commit id from the file's own history, never a revision expression (`HEAD~3`, a branch).
     let commit = Result::ok(git2::Oid::from_str(sha))
-        .filter(|_| sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+        .filter(|_| {
+            sha.len() == 40 && Iterator::all(&mut str::bytes(sha), |b| b.is_ascii_hexdigit())
+        })
         .and_then(|oid| Result::ok(repo.find_commit(oid)))
         .ok_or_else(|| format!("no revision {sha}"))?;
     let entry = commit

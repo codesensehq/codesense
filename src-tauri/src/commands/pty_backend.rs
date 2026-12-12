@@ -1940,6 +1940,16 @@ fn sidecar_presence<R: Runtime>(
     }
 }
 
+/// Where the session-server sidecar stands, without waiting on it: `Unknown` while it is still
+/// being reached (it may host sessions no read has seen yet, so a reader waits rather than take
+/// its absence as none), `Absent` with no sidecar at all.
+pub(crate) fn session_server_presence<R: Runtime>(app: &AppHandle<R>) -> Presence {
+    app.try_state::<SessionServerState>()
+        .map_or(Presence::Absent, |state| {
+            SessionServerState::presence(&state)
+        })
+}
+
 /// Reconnect in the background whenever the sidecar connection ends, so the
 /// panes viewing its sessions never freeze silently.
 pub fn reconnect_on_loss<R: Runtime>(app: &AppHandle<R>) {
@@ -3512,6 +3522,28 @@ mod tests {
         alive, registration, sh, sh_spec, wait_until, RecordingSink, TestServer,
     };
     use std::sync::Mutex;
+
+    /// The agent list waits while the sidecar is being reached: with no session server, or none
+    /// running, there is nothing to wait for; one that runs but isn't connected yet may hold
+    /// sessions no read has seen, so a reader waits rather than read it as none.
+    #[test]
+    fn a_reader_waits_while_the_session_server_is_still_being_reached() {
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        let pending = |app: &tauri::App<tauri::test::MockRuntime>| {
+            matches!(session_server_presence(app.handle()), Presence::Unknown(_))
+        };
+        assert!(!pending(&app), "no session server");
+        let root = codesense_session_server::testing::short_root();
+        tauri::Manager::manage(
+            &app,
+            SessionServerState::at(Some(root.path().to_path_buf())),
+        );
+        assert!(!pending(&app), "none runs");
+        let _sidecar = TestServer::start_at(root.path());
+        assert!(pending(&app), "it runs but isn't connected yet");
+    }
 
     #[test]
     fn private_multi_member_reply_retirement_drops_live_and_historical_without_hiding_local() {

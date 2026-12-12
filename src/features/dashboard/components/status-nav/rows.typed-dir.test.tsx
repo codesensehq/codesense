@@ -2,6 +2,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
+const send = vi.hoisted(() => ({ text: vi.fn() }));
+vi.mock("@/shared/lib/send-to-terminal", () => ({ sendTextToTerminal: send.text }));
 const entry = vi.hoisted(() => ({
   resolve: vi.fn(async (dir: string) => `${dir}/index.html`),
   title: vi.fn(async (_dir: string): Promise<string | null> => null),
@@ -55,16 +57,19 @@ function model(over: Partial<RowInteractionModel> = {}): RowInteractionModel {
 }
 
 beforeEach(() => {
+  send.text.mockReset();
   entry.resolve.mockClear();
   entry.title.mockReset().mockResolvedValue(null);
 });
 
 describe("a folder with a manifest, as a row", () => {
-  it("draws the dashboard file icon and no disclosure chevron, and is not a folder row", () => {
+  it("draws the dashboard file icon with its own chevron for its files, and is not a folder row", () => {
     const { container } = render(renderRow(dirItem(true), model()));
     expect(container.querySelector('[data-file-kind="dashboard"]')).not.toBeNull();
     expect(container.querySelector('[data-file-kind="folder"]')).toBeNull();
-    expect(container.querySelector("[aria-expanded]")).toBeNull();
+    // Its chevron shows or hides its files; the row itself still opens its entry.
+    const chevron = screen.getByRole("button", { name: "Show demo-board's files" });
+    expect(chevron.getAttribute("aria-expanded")).toBe("false");
     expect(screen.getByText("demo-board")).toBeInTheDocument();
   });
 
@@ -91,12 +96,26 @@ describe("a folder with a manifest, as a row", () => {
     await waitFor(() => expect(cb.onFileSelect).toHaveBeenCalledWith(`${DIR}/pages/main.html`));
   });
 
-  it("toggles its contents on ⌥-click without opening", () => {
+  it("toggles its contents from its chevron and → / ←, without opening", () => {
+    const cb = model();
+    render(renderRow(dirItem(true), cb));
+    fireEvent.click(screen.getByRole("button", { name: "Show demo-board's files" }));
+    expect(cb.toggleGenericExpand).toHaveBeenCalledWith(DIR);
+    fireEvent.keyDown(screen.getByText("demo-board"), { key: "ArrowRight" });
+    expect(cb.toggleGenericExpand).toHaveBeenCalledTimes(2);
+    // ← on a folded row has nothing to hide.
+    fireEvent.keyDown(screen.getByText("demo-board"), { key: "ArrowLeft" });
+    expect(cb.toggleGenericExpand).toHaveBeenCalledTimes(2);
+    expect(entry.resolve).not.toHaveBeenCalled();
+    expect(cb.onFileSelect).not.toHaveBeenCalled();
+  });
+
+  it("puts its path in the active session on ⌥-click, without opening", () => {
     const cb = model();
     render(renderRow(dirItem(true), cb));
     fireEvent.click(screen.getByText("demo-board"), { altKey: true });
-    expect(cb.toggleGenericExpand).toHaveBeenCalledWith(DIR);
-    expect(entry.resolve).not.toHaveBeenCalled();
+    expect(send.text).toHaveBeenCalledWith(DIR);
+    expect(cb.toggleGenericExpand).not.toHaveBeenCalled();
     expect(cb.onFileSelect).not.toHaveBeenCalled();
   });
 
@@ -114,5 +133,32 @@ describe("a folder with a manifest, as a row", () => {
     fireEvent.click(screen.getByText("demo-board"));
     expect(cb.toggleGenericExpand).toHaveBeenCalledWith(DIR);
     expect(cb.onFileSelect).not.toHaveBeenCalled();
+  });
+});
+
+describe("the nav's click grammar, on a file row", () => {
+  const FILE = "/ctx/content/notes/plan.md";
+  const fileItem: FlatNavItem = {
+    type: "generic-file",
+    entry: { name: "plan.md", path: FILE, is_dir: false, extension: "md", size: 10 },
+    depth: 0,
+  } as FlatNavItem;
+
+  it("a click peeks (selects); ⌘-click, ↵ and a double click go there; ⌥-click inserts the path", () => {
+    const onFileDoubleClick = vi.fn();
+    const cb = model({ onFileDoubleClick });
+    render(renderRow(fileItem, cb));
+    const row = screen.getByText("plan.md");
+    fireEvent.click(row);
+    expect(cb.onFileSelect).toHaveBeenCalledWith(FILE);
+    fireEvent.click(row, { metaKey: true });
+    expect(onFileDoubleClick).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(row, { key: "Enter" });
+    expect(onFileDoubleClick).toHaveBeenCalledTimes(2);
+    fireEvent.doubleClick(row);
+    expect(onFileDoubleClick).toHaveBeenCalledTimes(3);
+    fireEvent.click(row, { altKey: true });
+    expect(send.text).toHaveBeenCalledWith(FILE);
+    expect(cb.onFileSelect).toHaveBeenCalledTimes(1);
   });
 });
