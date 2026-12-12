@@ -1734,7 +1734,7 @@ export async function closeTileIn(
   const entries: ClosedEntry[] =
     gone && whole?.kind === "tile"
       ? left.length > 0
-        ? [{ ...whole, tabs: left }]
+        ? [{ ...whole, tabs: left, active: left.includes(whole.active) ? whole.active : left[0] }]
         : []
       : left.map((tab) => ({ kind: "tab", tileKey: cell, index: keys.indexOf(tab), tab }));
   if (now && entries.length > 0) {
