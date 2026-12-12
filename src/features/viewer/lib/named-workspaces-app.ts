@@ -503,11 +503,11 @@ export function expectAgentTab(sessionId: string): void {
 const resumeReadFor = new Map<string, string | null>();
 
 /** Reads the args that resume `sessionId`'s conversation (a named workspace's tab runs under its
- *  own session id) when its conversation changed or none are kept yet, and keeps them on the
- *  agent of workspace `id`. */
+ *  own session id) once per conversation, and keeps them on the agent of workspace `id`. A CLI
+ *  that can't resume answers none: it is not asked again until its hook names a conversation. */
 function refreshResumeArgs(id: string, sessionId: string, kept: string[] | undefined): void {
   const conversation = useAgentStateStore.getState().askBySession[sessionId]?.cliSession ?? null;
-  if (resumeReadFor.has(sessionId) && resumeReadFor.get(sessionId) === conversation && kept) return;
+  if (resumeReadFor.has(sessionId) && resumeReadFor.get(sessionId) === conversation) return;
   resumeReadFor.set(sessionId, conversation);
   void dashboardAgentTabResumes([sessionId])
     .then(([answer]) => {
@@ -545,11 +545,13 @@ function agentFor(tab: TerminalTab, cwd: string, prior?: NamedWorkspaceAgent): N
 /** Brings each open named workspace's agents in line with its running tabs. */
 function syncAgents(): void {
   const index = selectRunningTerminalTabIndex(viewer());
+  const running = new Set<string>();
   for (const row of namedWorkspaceRows()) {
     if (!row.open) continue;
     const tabs = Object.values(index).flatMap((byWs) => byWs[row.id] ?? []);
     const bySession = new Map(row.agents.flatMap((a) => (a.sessionId ? [[a.sessionId, a]] : [])));
     const live = new Set(tabs.map((t) => t.sessionId));
+    for (const sid of live) running.add(sid);
     for (const sid of live) seen.add(sid);
     // A record whose session ran here this run and has gone closed with its tab; one still
     // waiting to relaunch (never seen) stays, and so does the Foreman in its own workspace,
@@ -574,6 +576,8 @@ function syncAgents(): void {
         refreshResumeArgs(row.id, a.sessionId, a.resumeArgs);
     }
   }
+  // A tab gone from every open named workspace is forgotten: the memo holds running tabs only.
+  for (const sid of resumeReadFor.keys()) if (!running.has(sid)) resumeReadFor.delete(sid);
 }
 
 /** Whether `agent` is the Foreman running in its own workspace `id`. */
