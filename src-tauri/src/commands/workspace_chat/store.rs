@@ -801,8 +801,14 @@ impl WorkspaceChatStore {
         {
             let mut file = std::fs::OpenOptions::new()
                 .create(true)
+                .read(true)
                 .append(true)
                 .open(&path)?;
+            // A line a crash cut short has no newline: this one starts a line of its own, or
+            // the two would read as one corrupt line and this message would be lost.
+            if ends_mid_line(&mut file)? {
+                line.insert(0, b'\n');
+            }
             file.write_all(&line)?;
             file.sync_data()?;
         }
@@ -1129,6 +1135,19 @@ fn read_bounded_lines<R: BufRead>(mut reader: R, path: &Path) -> Vec<String> {
 /// Scan the tail of a log file for the last message's id and timestamp.
 /// Returns `None` for an empty / missing file. A corrupt last line (crash
 /// mid-append) is parse-skipped; the second-to-last valid line wins.
+/// Whether `file`'s last byte is not a newline: a write cut short by a crash or a full disk.
+fn ends_mid_line(file: &mut std::fs::File) -> std::io::Result<bool> {
+    use std::io::Read;
+    let len = file.metadata()?.len();
+    if len == 0 {
+        return Ok(false);
+    }
+    file.seek(SeekFrom::Start(len - 1))?;
+    let mut last = [0u8];
+    file.read_exact(&mut last)?;
+    Ok(last[0] != b'\n')
+}
+
 fn tail_scan(path: &Path) -> std::io::Result<Option<(i64, i64)>> {
     let mut file = match std::fs::File::open(path) {
         Ok(f) => f,
@@ -1592,6 +1611,39 @@ mod tests {
         }
         let (head, _) = tail_scan(&path).unwrap().unwrap();
         assert_eq!(head, 1); // partial line skipped
+    }
+
+    #[test]
+    fn a_post_after_a_torn_line_is_kept_and_its_id_is_never_reused() {
+        let tmp = TempDir::new().unwrap();
+        {
+            let store = WorkspaceChatStore::default();
+            store.install(tmp.path());
+            store.append(chat_append("story:a", "one", "h"), 1).unwrap();
+            // A crash cut the next write short: no newline after it.
+            let path = log_path(tmp.path(), &workspace_slug("story:a"));
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap();
+            f.write_all(b"{\"messageId\":2,\"te").unwrap();
+            let two = store.append(chat_append("story:a", "two", "h"), 2).unwrap();
+            let read = store.read("story:a", None, None).unwrap();
+            let texts: Vec<_> = read.messages.iter().map(|m| m.text.as_str()).collect();
+            assert_eq!(
+                texts,
+                ["one", "two"],
+                "the post after the torn line is kept"
+            );
+            assert_eq!(two.message_id, 2);
+        }
+        // After a restart the next post takes a new id, not the one already used.
+        let store = WorkspaceChatStore::default();
+        store.install(tmp.path());
+        let three = store
+            .append(chat_append("story:a", "three", "h"), 3)
+            .unwrap();
+        assert_eq!(three.message_id, 3);
     }
 
     #[test]
