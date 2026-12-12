@@ -698,7 +698,7 @@ export function TileTabBar({
                       ? { borderColor: "var(--cs-tab-border, var(--border))" }
                       : undefined
                   }
-                  className={`flex min-w-0 items-center gap-1.5 overflow-hidden text-xs transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 ${
+                  className={`cs-edge-bar-bottom flex min-w-0 items-center gap-1.5 overflow-hidden text-xs transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 ${
                     column
                       ? // Main's viewer tabs: the active one joins the file below it.
                         `pl-3 pr-7 ${

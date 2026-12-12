@@ -165,7 +165,7 @@ export function EditorTabStrip({
               }}
               title={rel}
               className={cn(
-                "group relative flex h-6 max-w-[15rem] shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-[6px] pl-2.5 pr-1 text-xs transition-colors duration-150",
+                "cs-edge-bar-bottom group flex h-6 max-w-[15rem] shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-[6px] pl-2.5 pr-1 text-xs transition-colors duration-150",
                 "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:[outline-color:var(--ring)]",
                 isActive
                   ? "font-medium text-foreground"
