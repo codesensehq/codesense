@@ -1181,6 +1181,9 @@ fn destroy(tab: Tab) {
 
 /// Closes every page and shuts the engine down, at quit.
 pub fn shutdown() {
+    // The cookies go to disk first, while the engine still counts as running; the write finishes
+    // as the pages close below, before the engine goes.
+    flush_cookies();
     if !STARTED.swap(false, Ordering::SeqCst) {
         return;
     }
