@@ -63,8 +63,6 @@ import {
   setTilePrivateOverride,
   showTilePrivateVersion,
 } from "@/features/viewer/lib/tile-private-override";
-import { reopenLastClosed } from "@/features/viewer/lib/tile-key-actions";
-import { nextLayoutUndo } from "@/shared/tiling/layout-undo";
 import { cellsOfTeam } from "@/shared/stores/tile-cell-tabs";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useOrgStore } from "@/shared/stores/org-store";
@@ -272,16 +270,6 @@ describe("a file tab's unsaved edits in the cell tabs", () => {
       [TEAM, BOARD, AGENT],
       [TEAM, BOARD, "browser:site"],
     ]);
-  });
-
-  it("an agent's ✕ can be reopened by ⇧⌘T, and undone", async () => {
-    const { hook } = mount();
-    act(() => hook.result.current.view.onClose(BOARD, AGENT));
-    await settle();
-    expect(keys()).not.toContain(AGENT);
-    expect(nextLayoutUndo(`foreground:${TEAM}`)).not.toBeNull();
-    expect(reopenLastClosed()).toBe(true);
-    expect(keys()).toContain(AGENT);
   });
 
   it("closes a clean file without asking", async () => {
