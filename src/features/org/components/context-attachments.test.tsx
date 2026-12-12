@@ -84,7 +84,7 @@ it("connects the chosen checkout after the inline confirm and selects its declar
   fireEvent.click(screen.getByRole("button", { name: "Connect a context repo…" }));
   await screen.findByText("Connect existing?");
   expect(api.open).toHaveBeenCalledWith(
-    expect.objectContaining({ title: "Choose your team's context repo folder", directory: true }),
+    expect.objectContaining({ title: "Choose your context repo folder", directory: true }),
   );
   expect(screen.getByTestId("context-repo-connect-confirm")).toHaveTextContent(
     "CodeSense will read and write files in /dirty/existing. It won't run git — you or your agents do.",

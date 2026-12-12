@@ -28,6 +28,7 @@
  * A key whose handle no session has had shows a live session of its agent (a worker runs under
  * `<name>-<date>`), and the tab takes that session's key (`agent-tab-retarget.ts`).
  */
+import { logger } from "@/shared/lib/logger";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
@@ -66,6 +67,7 @@ import { isHeadlessSession } from "../lib/agent-row-presentation";
 import { agentKeyOfRevision } from "../lib/agent-rows";
 import { useAgentWaiting, useKeepWaitingAgents } from "../lib/agent-waiting";
 import { retargetAgentTab } from "../lib/agent-tab-retarget";
+import { startAgentFresh, useCantResume } from "../lib/agent-tab-restore";
 import {
   handleOfAgentKey,
   liveKeyOfAgentKey,
@@ -338,6 +340,8 @@ function EndedAgentTile({ tileKey, teamKey }: { tileKey: string; teamKey: string
   const rosterRead = useWorktreeRosterStore((s) => s.rows !== null && s.error === null);
   const isGone = !!ended?.story && rosterRead && worktrees.rows.length === 0;
   const merged = useMergedFacts(ended?.story ?? "", isGone);
+  // A restart that couldn't bring it back with its conversation says why.
+  const cantResume = useCantResume((s) => (handle ? s.byHandle[handle] : undefined));
   if (!ended) return null;
   const gone = isGone ? { pr: merged.pr } : null;
   return (
@@ -347,6 +351,21 @@ function EndedAgentTile({ tileKey, teamKey }: { tileKey: string; teamKey: string
       storyId={ended.story}
       row={row}
       worktreeGone={gone}
+      {...(cantResume
+        ? {
+            cantResume: {
+              reason: cantResume.reason,
+              ...(cantResume.cwd
+                ? {
+                    startFresh: () =>
+                      void startAgentFresh(handle!).catch((error: unknown) =>
+                        logger.warn("viewer", `starting ${handle} fresh failed: ${String(error)}`),
+                      ),
+                  }
+                : {}),
+            },
+          }
+        : {})}
       onRemove={() => closeKeyInTiles(teamKey, tileKey)}
     />
   );

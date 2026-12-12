@@ -417,7 +417,7 @@ export function buildStaticItems(inputs: StaticIndexInputs): QuickPickerItem[] {
           repo: slug.repo,
         }),
         label: `${slug.owner}/${slug.repo}`,
-        sublabel: `repo · ${team.name}`,
+        sublabel: "repo",
         tier: CP_TIER.object,
       });
     }
@@ -459,7 +459,7 @@ function epicFileItem(e: EpicFileEntry): QuickPickerItem {
   return {
     id: encodeSelection({ kind: "epic", teamName: e.teamName, filePath: e.fullPath }),
     label: e.name,
-    sublabel: `${e.teamName} · ${e.relativePath}`,
+    sublabel: e.relativePath,
     tier: CP_TIER.object,
   };
 }

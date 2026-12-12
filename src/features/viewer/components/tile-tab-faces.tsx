@@ -37,6 +37,7 @@ import { BrowserTabIcon } from "@/features/browser/components/browser-tab-icon";
 import { useCopyToClipboard } from "@/shared/hooks/use-copy-to-clipboard";
 import { isExcalidrawFile, isImageFile } from "@/features/viewer/lib/tile-doc-file";
 import { basename, dirname } from "@/shared/lib/path";
+import { scopeNameOf } from "@/shared/lib/scope-name";
 import { resolveVirtualTabTitle } from "@/shared/lib/virtual-viewer-registry";
 import { pageNameOfKey, tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { revealPath, type FrameTeam } from "@/tauri/commands";
@@ -83,20 +84,21 @@ export function fileTabFace({ key, path }: { key: string; path: string }): TileT
   };
 }
 
-/** An HTML file: its title and where it comes from, its team's chip and its unread badge. */
+/** An HTML file: its title and where it comes from, its context repo's chip and its unread
+ *  badge. */
 export function htmlTabFace({
   key,
   name,
   source,
-  team,
+  scope,
   badge,
 }: {
   key: string;
   name: string;
-  /** Where the file comes from: its team's content, a pane folder, a pack. */
+  /** Where the file comes from: its context repo, a pane folder, a pack. */
   source: string;
-  /** Its team, for a file from another team than the one on screen. */
-  team?: string | null;
+  /** Its context repo's name, for a file of another context repo than the one on screen. */
+  scope?: string | null;
   badge?: DocBadge | null;
 }): TileTab {
   const unread = badge && badge.count > 0 ? unreadLabel(badge) : null;
@@ -104,9 +106,9 @@ export function htmlTabFace({
     key,
     kind: "file",
     name,
-    fullName: [`${name} · ${source}`, team, unread].filter(Boolean).join(" · "),
+    fullName: [`${name} · ${source}`, scope, unread].filter(Boolean).join(" · "),
     badge: badge && badge.count > 0 ? <UnreadBadge badge={badge} /> : undefined,
-    chip: team ? <TeamChip team={team} /> : undefined,
+    chip: scope ? <ScopeChip scope={scope} /> : undefined,
   };
 }
 
@@ -149,9 +151,9 @@ function PartyUnreadBadge({ room }: { room: string }) {
   );
 }
 
-/** A tab's face from its key, for a tab whose data the window has not read: with the team on
- *  screen, an HTML file from another team shows that team's chip, and with its frame's badge,
- *  its unread count. */
+/** A tab's face from its key, for a tab whose data the window has not read: an HTML file or an
+ *  agent of another context repo than the one on screen shows that repo's chip, and an HTML file
+ *  with its frame's badge, its unread count. */
 export function tabFaceOfKey(
   key: string,
   seen: { onScreen?: FrameTeam | null; badge?: DocBadge | null } = {},
@@ -164,20 +166,23 @@ export function tabFaceOfKey(
   switch (kind) {
     case "dashboard": {
       const ref = dashboardRefOfKey(key);
-      const owner = ref?.scope === "team" ? ref.team : ref?.org;
-      return { key, kind, name: ref?.id ?? key, fullName: ref ? `${ref.id} · ${owner}` : key };
+      return {
+        key,
+        kind,
+        name: ref?.id ?? key,
+        fullName: ref ? `${ref.id} · ${scopeNameOf(ref.org)}` : key,
+      };
     }
     case "file": {
       const ref = tileRefOfKey(key);
-      const { org = "", team = "", path = key } = ref?.kind === "file" ? ref : {};
-      const elsewhere =
-        !!seen.onScreen && (seen.onScreen.org !== org || seen.onScreen.team !== team);
+      const { org = "", path = key } = ref?.kind === "file" ? ref : {};
+      const elsewhere = !!seen.onScreen && seen.onScreen.org !== org;
       return /\.html?$/i.test(path)
         ? htmlTabFace({
             key,
             name: basename(path),
-            source: team,
-            team: elsewhere ? team : null,
+            source: scopeNameOf(org),
+            scope: elsewhere ? scopeNameOf(org) : null,
             badge: seen.badge,
           })
         : fileTabFace({ key, path });
@@ -199,16 +204,15 @@ export function tabFaceOfKey(
       return { key, kind, name: "Inbox", fullName: `Inbox · ${key.slice("inbox:".length)}` };
     case "agent": {
       const [, org = "", agent = key] = /^agent:([^:]+):(.+)$/.exec(key) ?? [];
-      const team = agent.slice(0, Math.max(0, agent.indexOf("/")));
-      // An agent of another team than the one on screen shows its team's chip.
-      const elsewhere =
-        !!seen.onScreen && !!team && (seen.onScreen.org !== org || seen.onScreen.team !== team);
+      const name = agent.slice(agent.indexOf("/") + 1);
+      // An agent of another context repo than the one on screen shows that repo's chip.
+      const elsewhere = !!seen.onScreen && !!org && seen.onScreen.org !== org;
       return {
         key,
         kind,
-        name: agent.slice(agent.indexOf("/") + 1),
-        fullName: org ? `${agent} · ${org}` : agent,
-        chip: elsewhere ? <TeamChip team={team} /> : undefined,
+        name,
+        fullName: org ? `${name} · ${scopeNameOf(org)}` : name,
+        chip: elsewhere ? <ScopeChip scope={scopeNameOf(org)} /> : undefined,
       };
     }
     case "shell":
@@ -290,10 +294,10 @@ export function withPrivateOverride(face: TileTab): TileTab {
   };
 }
 
-function TeamChip({ team }: { team: string }) {
+function ScopeChip({ scope }: { scope: string }) {
   return (
     <span aria-hidden className="rounded bg-foreground/5 px-1 text-[0.65rem] text-muted-foreground">
-      {team}
+      {scope}
     </span>
   );
 }

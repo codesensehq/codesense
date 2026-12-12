@@ -155,6 +155,9 @@ export interface InboxView {
   /** Open a role's inbox (`#role`) where mail to it can be written: the inbox chat's next step
    *  for an ended agent whose mail would go to its role. */
   openRoleInbox?: (roleKey: string) => void;
+  /** Told each message the composer sends, once stored, with the team it went to (the chat at an
+   *  agent's cursor marks it as written there). */
+  onStored?: (team: InboxTeam, id: number) => void;
 }
 
 /** The side `view` speaks for, as the model's helpers take it. */

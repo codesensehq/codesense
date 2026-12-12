@@ -65,25 +65,25 @@ describe("story page tab", () => {
 });
 
 describe("HTML tab", () => {
-  it("shows its source, team and unread badge", () => {
+  it("shows its source, its context repo and unread badge", () => {
     bar({
       tabs: [
         htmlTabFace({
-          key: "doc:acme:alpha/panes/board.html",
+          key: "doc:beta:alpha/panes/board.html",
           name: "Board",
           source: "alpha panes",
-          team: "alpha",
+          scope: "Beta Docs",
           badge: { count: 3, severity: "info" },
         }),
       ],
     });
-    const tab = screen.getByRole("tab", { name: "Board · alpha panes · alpha · 3 unread" });
-    expect(tab).toHaveAttribute("title", "Board · alpha panes · alpha · 3 unread");
-    expect(tab.querySelector("[data-tile-tab-chip]")).toHaveTextContent("alpha");
+    const tab = screen.getByRole("tab", { name: "Board · alpha panes · Beta Docs · 3 unread" });
+    expect(tab).toHaveAttribute("title", "Board · alpha panes · Beta Docs · 3 unread");
+    expect(tab.querySelector("[data-tile-tab-chip]")).toHaveTextContent("Beta Docs");
     expect(tab.querySelector("[data-tile-tab-badge]")).toHaveTextContent("3");
   });
 
-  it("draws no badge with nothing unread and no chip for the team on screen", () => {
+  it("draws no badge with nothing unread and no chip for the context repo on screen", () => {
     bar({
       tabs: [
         htmlTabFace({
@@ -244,17 +244,17 @@ describe("diff tab", () => {
 
 describe("a tab's face from its key", () => {
   it.each([
-    ["dashboard:team:acme:core/board", "dashboard", "board", "board · core"],
+    ["dashboard:team:acme:core/board", "dashboard", "board", "board · acme"],
     ["dashboard:built-in:acme/inbox", "dashboard", "inbox", "inbox · acme"],
     ["doc:acme:core/notes/plan.md", "file", "plan.md", "notes/plan.md"],
-    ["doc:acme:core/dashboards/status.html", "file", "status.html", "status.html · core"],
+    ["doc:acme:core/dashboards/status.html", "file", "status.html", "status.html · acme"],
     ["docpath:acme:core//home/me/app/src/main.ts", "file", "main.ts", "/home/me/app/src/main.ts"],
     ["story-page:DEMO-63", "story", "DEMO-63", "DEMO-63"],
     ["diff:context:ctx-demo", "diff", "Diff", undefined],
     ["notes:scratch", "notes", "Notes", undefined],
     ["inbox:acme", "inbox", "Inbox", "Inbox · acme"],
-    ["agent:acme:team-2/review.bot_1", "agent", "review.bot_1", "team-2/review.bot_1 · acme"],
-    ["agent:acme/app:core/dev", "agent", "dev", "core/dev · acme/app"],
+    ["agent:acme:team-2/review.bot_1", "agent", "review.bot_1", "review.bot_1 · acme"],
+    ["agent:acme/app:core/dev", "agent", "dev", "dev · acme/app"],
     ["tab_7F3e", "shell", "tab_7F3e", undefined],
   ])("%s is a %s tab named %s", (key, kind, name, fullName) => {
     const face = tabFaceOfKey(key);

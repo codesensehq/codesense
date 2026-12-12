@@ -19,8 +19,8 @@ export function OrgPicker({
     <section className={embedded ? "space-y-4 p-4" : "mx-auto max-w-xl space-y-4 p-8"}>
       <h1 className="text-lg font-semibold">Context repos</h1>
       <p className="text-sm text-muted-foreground">
-        A context repo holds your team's instructions, skills, plans and dashboards. Connect the one
-        your team cloned, or create a new one.
+        A context repo holds the instructions, skills, plans and dashboards you and your agents
+        share. Connect one you've cloned, or create a new one.
       </p>
       <ContextAttachments initialCreate={initialScreen === "create"} onAttached={onDismiss} />
       {canDismiss && (

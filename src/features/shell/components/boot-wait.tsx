@@ -19,8 +19,8 @@ export type BootWaitStage = "startup" | "discovery" | "workspace";
 
 const STALLED_COPY: Record<BootWaitStage, string> = {
   startup: "Still starting CodeSense",
-  discovery: "Still loading your teams",
-  workspace: "Still setting up your team",
+  discovery: "Still loading your context repos",
+  workspace: "Still setting up your context repo",
 };
 
 async function openLogs(): Promise<void> {

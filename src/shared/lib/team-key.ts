@@ -42,18 +42,6 @@ export function teamKeyOfOrg(orgSlug: string | null, teamName: string | null): s
   return orgSlug === null ? NO_TEAM_SENTINEL : buildTeamKey(orgSlug, teamName);
 }
 
-/** A team as text names it: its name, or `org › team` when another team of `among` (team keys)
- *  has the same name in another org. A key with no team reads as its org. */
-export function teamLabelAmong(teamKey: string, among: Iterable<string>): string {
-  const { orgSlug, teamName } = parseTeamKey(teamKey);
-  if (!teamName) return orgSlug;
-  for (const other of among) {
-    const o = parseTeamKey(other);
-    if (o.teamName === teamName && o.orgSlug !== orgSlug) return `${orgSlug} › ${teamName}`;
-  }
-  return teamName;
-}
-
 /** React hook returning the currently active team's teamKey. Reads
  *  `activeOrgSlug` + `activeTeamName` from `useOrgStore`. Returns the
  *  `NO_TEAM_SENTINEL` when no org is active (so consumers don't need a

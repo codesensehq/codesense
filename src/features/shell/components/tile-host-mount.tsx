@@ -102,6 +102,7 @@ import {
 import { isRightSlot } from "@/features/viewer/lib/terminal-column";
 import { useTileFileChange } from "@/features/viewer/lib/tile-file-change";
 import { MarkdownRedlineViewer } from "@/features/git-sync/components/markdown-redline-viewer";
+import { scopeNameOf } from "@/shared/lib/scope-name";
 import { renderViewer } from "@/shared/lib/render-viewer";
 import { getViewerFileType } from "@/shared/lib/viewer-file-type";
 import { renderFileAppViewer } from "@/features/viewer/components/lazy-file-viewers";
@@ -223,14 +224,14 @@ const isFindKey = (key: KeyboardEventInit & { key: string }) =>
 function HtmlSourceLine({ tileKey }: { tileKey: string }) {
   const fit = useTabBarFit();
   const ref = tileRefOfKey(tileKey);
-  // An app's tile is the app, not a file of a team: it shows no source line.
+  // An app's tile is the app, not a file of a context repo: it shows no source line.
   if (!fit.folders || ref?.kind !== "file" || appTileNameOfKey(tileKey)) return null;
   return (
     <div
       data-tile-source-line=""
       className="flex h-6 min-w-0 shrink-0 items-center border-b border-border px-2 text-xs text-muted-foreground"
     >
-      <HtmlSourceIdentity source={`${ref.team} · ${ref.org}`} />
+      <HtmlSourceIdentity source={scopeNameOf(ref.org)} />
     </div>
   );
 }

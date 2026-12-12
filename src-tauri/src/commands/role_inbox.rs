@@ -634,6 +634,22 @@ pub(crate) fn session_liveness(
     }
 }
 
+/// [`session_liveness`], with a session the list doesn't hold yet but a launch has staged
+/// (`starting`: between its prepare, where it joined its roles, and its bind) read as live, so
+/// a slow start, a restored tab's relaunch among them, never lets its roles lapse.
+pub(crate) fn starting_session_liveness(
+    rows: &[crate::mcp::session_list::SessionListRow],
+    starting: &std::collections::HashSet<String>,
+    id: &str,
+) -> role_inbox::SessionLiveness {
+    match session_liveness(rows, id) {
+        role_inbox::SessionLiveness::Unknown if starting.contains(id) => {
+            role_inbox::SessionLiveness::Live
+        }
+        liveness => liveness,
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn renew_store(
     store: &WeftStore,
@@ -683,9 +699,14 @@ async fn renew_roles_once(app: &tauri::AppHandle) {
             return;
         }
     };
+    let starting = std::sync::Arc::new(Option::map_or_else(
+        app.try_state::<super::dashboard_launch::DashboardLaunchState>(),
+        std::collections::HashSet::new,
+        |launch| super::dashboard_launch::DashboardLaunchState::staged_session_ids(&launch),
+    ));
     renew_noted_stores(
         app,
-        std::sync::Arc::new(move |id: &str| session_liveness(&rows, id)),
+        std::sync::Arc::new(move |id: &str| starting_session_liveness(&rows, &starting, id)),
     )
     .await;
 }
@@ -824,6 +845,22 @@ mod tests {
         assert_eq!(session_liveness(&rows, "s-gone"), SessionLiveness::Ended);
         assert_eq!(session_liveness(&rows, "s-off"), SessionLiveness::Unknown);
         assert_eq!(session_liveness(&rows, "nobody"), SessionLiveness::Unknown);
+
+        // A launch still starting (staged, not listed yet) keeps its roles; once listed, the
+        // list decides.
+        let starting = std::collections::HashSet::from(["s-new".to_string(), "s-gone".to_string()]);
+        assert_eq!(
+            starting_session_liveness(&rows, &starting, "s-new"),
+            SessionLiveness::Live
+        );
+        assert_eq!(
+            starting_session_liveness(&rows, &starting, "s-gone"),
+            SessionLiveness::Ended
+        );
+        assert_eq!(
+            starting_session_liveness(&rows, &starting, "nobody"),
+            SessionLiveness::Unknown
+        );
 
         // A headless run is listed while it runs; one the list no longer holds has ended.
         let rows = vec![row(

@@ -303,11 +303,17 @@ fn is_page_kept(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || b"._~/-".contains(&byte)
 }
 
-/// Where a `dashboard:` ref's rest may be stored, or `None` when it is not valid. An org may
-/// hold `/`; a pane id never does.
-fn dashboard_reach(rest: &str) -> Option<Reach> {
+/// A `dashboard:` ref's rest as its scope, its owner (an org, or `org:team` for a team's board)
+/// and its pane id. An org may hold `/`; a pane id never does.
+pub(crate) fn dashboard_parts(rest: &str) -> Option<(&str, &str, &str)> {
     let (scope, owner) = rest.split_once(':')?;
     let (owner, id) = owner.rsplit_once('/')?;
+    Some((scope, owner, id))
+}
+
+/// Where a `dashboard:` ref's rest may be stored, or `None` when it is not valid.
+fn dashboard_reach(rest: &str) -> Option<Reach> {
+    let (scope, owner, id) = dashboard_parts(rest)?;
     if !crate::panes::is_valid_pane_id(id) {
         return None;
     }

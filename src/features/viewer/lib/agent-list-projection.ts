@@ -298,6 +298,29 @@ export function agentListUpdate(
 let watchers = 0;
 let stops: (() => void)[] = [];
 let readyLogged = false;
+const firstLogged = new Set<string>();
+
+/** Logs `what` once per window, with its time since the page loaded: the stages between the
+ *  engine's roster read and the list's first rows, so a slow first paint says which one waits. */
+function logFirstOnce(what: string, detail = ""): void {
+  if (firstLogged.has(what)) return;
+  firstLogged.add(what);
+  logger.info(
+    "boot",
+    `agents list ${what}: ${Math.round(performance.now())} ms after the window loaded${detail}`,
+  );
+}
+
+/** The first agent-list snapshot with references: how many, the home team, and how many are its
+ *  (the Live list draws the home team's alone). */
+function logFirstReferences(state: { references: AgentListReference[]; homeTeam: string | null }) {
+  if (state.references.length === 0) return;
+  const home = state.references.filter((ref) => ref.teamKey === state.homeTeam).length;
+  logFirstOnce(
+    "first references",
+    ` (${state.references.length}, ${home} in home team ${state.homeTeam ?? "none"})`,
+  );
+}
 
 /** Logs, once per window, when the Agents list first has its whole roster: the boot timing the
  *  engine's log continues (`boot`, in ms since this window's page loaded). */
@@ -327,6 +350,7 @@ export function watchAgentList(): () => void {
     stops = [
       liveHub.watch("sessions", "all", (value) => {
         sessions = value.snapshot;
+        logFirstOnce("first sessions", ` (${value.snapshot.length})`);
         joinOwners();
       }),
       liveHub.watch("inbox", "all", (value) => {
@@ -336,6 +360,7 @@ export function watchAgentList(): () => void {
       liveHub.watch("agentList", "all", (value) => {
         logReadyOnce(!value.snapshot.find((row) => row.rowType === "state")?.ready);
         useAgentListProjectionStore.setState((state) => agentListUpdate(state, value.snapshot));
+        logFirstReferences(useAgentListProjectionStore.getState());
       }),
     ];
   }

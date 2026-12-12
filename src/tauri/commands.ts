@@ -954,19 +954,22 @@ export const dashboardRegisterSession = (
 export const dashboardResolveSession = (handle: string) =>
   invoke<string>("dashboard_resolve_session", { handle });
 
-/** How a restored agent tab picks its conversation up again (mirror of Rust `AgentTabResume`). */
+/** How a restored agent tab comes back: its conversation's resume, or why it can't have one
+ *  (mirror of Rust `AgentTabResume`). */
 export interface AgentTabResume {
   /** The launch the tab ran under, which its relaunch rebinds. */
   handle: string;
-  cli: string;
-  /** The args appended to the relaunch that resume its conversation. */
-  resumeArgs: string[];
-  /** Where the conversation ran, when its CLI said. */
+  /** The args appended to the relaunch that resume its conversation; absent when it can't. */
+  resumeArgs?: string[];
+  /** Why its conversation can't be resumed, when it can't. */
+  cantResume?: string;
+  /** The CLI binary the tab ran, when its launch named one. */
+  binary?: string;
+  /** Where it ran: where its conversation did, else where its launch did. */
   cwd?: string;
 }
 
-/** The resume of each of `handles` whose launch kept a conversation its CLI can resume; a
- *  handle missing from the answer can't resume. */
+/** How each of `handles` comes back: its resume, or why it can't have one. */
 export const dashboardAgentTabResumes = (handles: string[]) =>
   invoke<AgentTabResume[]>("dashboard_agent_tab_resumes", { handles });
 

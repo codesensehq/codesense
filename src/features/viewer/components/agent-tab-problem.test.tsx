@@ -70,9 +70,9 @@ describe("an agent tab's problem mark", () => {
     expect(result.current(dev)).toBe(dev);
     crash("dev");
     act(() => useInboxSessionsStore.setState({ sessions: [row("dev"), row("qa", "offline")] }));
-    await waitFor(() => expect(result.current(dev).fullName).toBe("default/dev · acme, crashed"));
+    await waitFor(() => expect(result.current(dev).fullName).toBe("dev · acme, crashed"));
     expect(result.current(dev).problem).toBe("crashed");
-    expect(result.current(tabFaceOfKey(QA)).fullName).toBe("default/qa · acme, machine offline");
+    expect(result.current(tabFaceOfKey(QA)).fullName).toBe("qa · acme, machine offline");
     const shell = tabFaceOfKey(SHELL);
     expect(result.current(shell)).toBe(shell);
   });
@@ -93,12 +93,12 @@ describe("an agent tab's problem mark", () => {
     const marks = (tab: HTMLElement) =>
       [...tab.querySelectorAll("[data-mark]")].map((el) => el.getAttribute("data-mark"));
     // A crashed agent whose session is still listed: its face says crashed, and the tab adds none.
-    const dev = await within(frame).findByRole("tab", { name: "default/dev · acme, crashed" });
+    const dev = await within(frame).findByRole("tab", { name: "dev · acme, crashed" });
     await waitFor(() => expect(marks(dev)).toEqual(["crashed"]));
     expect(dev.querySelector("[data-tile-tab-problem]")).toBeNull();
     // An offline machine's agent still has its session, so its face carries the mark; the tab
     // adds the words alone.
-    const qa = within(frame).getByRole("tab", { name: "default/qa · acme, machine offline" });
+    const qa = within(frame).getByRole("tab", { name: "qa · acme, machine offline" });
     expect(qa.querySelector("[data-tile-tab-problem]")).toBeNull();
     // Once the crashed agent's session has exited, its face has none to mark: the tab's says so.
     act(() =>
@@ -122,7 +122,7 @@ describe("an agent tab's problem mark", () => {
     );
     const frame = screen.getByTestId("body").closest("[data-tile-frame]") as HTMLElement;
     const tab = await within(frame).findByRole("tab", {
-      name: "default/qa · acme, machine offline, waiting for you",
+      name: "qa · acme, machine offline, waiting for you",
     });
     expect(tab.querySelector("[data-tile-tab-waiting]")).not.toBeNull();
   });

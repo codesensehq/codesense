@@ -59,7 +59,7 @@ describe("onOpenInMain", () => {
     onOpenInMain(open({ edit: true }));
     expect(spies.toastError).toHaveBeenCalledTimes(1);
     expect(spies.toastError).toHaveBeenCalledWith(
-      "Couldn’t open a.html: that team isn’t available",
+      "Couldn’t open a.html: its context repo isn’t available",
     );
     expect(spies.requestEdit).not.toHaveBeenCalled();
   });

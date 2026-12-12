@@ -1,33 +1,53 @@
 // SPDX-License-Identifier: MIT
 /**
- * The chat at an agent's cursor (C1–C4, C12): a small window onto the person's own Inbox thread
- * with that agent, never a second conversation. Collapsed, beside the cursor while the agent says
- * a line, it already reads as a chat: the agent's face and name, its latest line and a reply box,
- * taking no focus. A click, or typing in the box, opens it where it is, still (docked).
- * Open, it shows the thread's last few messages
- * (the rest as "N earlier messages in the Inbox"), says plainly that it is the Inbox thread, and
- * links to it. A reply goes out exactly as the Inbox composer sends it (`sendAgentChat`, the same
- * thread key, so it shows in both at once), and is marked "at the cursor" in the Inbox once
- * stored, as is each line shown here. Showing the agent's lines here reads them there too.
+ * The chat at an agent's cursor (C1–C4, C12): the person's one chat with that agent, shown at the
+ * cursor as well as in the chat tile, never a second conversation. Collapsed, beside the cursor
+ * while the agent says a line, it already reads as a chat: the agent's face and name, its latest
+ * line and a reply box, taking no focus. A click, or focusing the box, opens it where it is, still
+ * (docked).
+ *
+ * Open, it is the chat tile's own chat: the same `Conversation` (bubbles, media, GIFs, emoji) and
+ * `Composer` (a box that grows, image attach, GIF, emoji, and ■ Interrupt while a turn runs), read
+ * through the same view (`useAgentChatView`), in their compact form. A reply goes out exactly as
+ * the tile sends it, on the same thread, and is marked "at the cursor" once stored, as is each of
+ * the newest lines shown here. Showing the agent's lines here reads them in the tile too. Its CLI
+ * stays in the chat tile.
  *
  * Chatting never blocks the agent: a message reaches it at its next step, it answers without
- * stopping, and closing the chat changes nothing. Opened by a click, its input takes focus because
- * the person clicked; Esc collapses it.
+ * stopping, and closing the chat changes nothing. Opened by a click, its composer takes focus
+ * because the person clicked; Esc there leaves the box, and Esc on the chat collapses it.
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { ChevronUp } from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
+import { ChevronUp, createLucideIcon } from "lucide-react";
 
 import { AgentFaceView } from "@/features/viewer/components/agent-identity";
+import { useAgentTileInterrupt } from "@/features/viewer/components/agent-tile-body";
+import { useAgentWaiting } from "@/features/viewer/lib/agent-waiting";
+import { agentKeyOfHandle } from "@/features/viewer/lib/session-of-agent-key";
+import { AgentChatStateContext } from "@/features/inbox/components/agent-chat-state";
+import { InboxViewProvider } from "@/features/inbox/components/inbox-view-context";
+import { Conversation } from "@/features/inbox/components/threads-lens";
 import { useAgentChat } from "@/features/inbox/hooks/use-agent-chat";
-import { HUMAN, chatPendingScope } from "@/features/inbox/model";
-import { sendAgentChat } from "@/features/inbox/send-agent-chat";
+import { useAgentChatView } from "@/features/inbox/hooks/use-agent-chat-view";
+import { HUMAN } from "@/features/inbox/model";
 import type { ConversationMessage } from "@/features/inbox/api";
+import { ChromeIconButton } from "@/shared/components/chrome-icon-button";
 import { revealSlot } from "@/features/shell/slots/reveal-slot";
 import { getActiveTeamKey } from "@/shared/lib/team-key";
-import { seenSends, usePendingSends, type PendingSend } from "@/shared/lib/pending-sends";
-import { markInboxMessageRead, presencePause, presenceResume } from "@/tauri/commands";
-
-import { MessageBody } from "@/features/inbox/components/primitives";
+import {
+  markInboxMessageRead,
+  presencePause,
+  presenceResume,
+  type InboxTeam,
+} from "@/tauri/commands";
 
 import { markAtCursor } from "../lib/at-cursor";
 import type { ChatAt } from "../lib/cursor-chat-open";
@@ -38,27 +58,59 @@ import type { PresenceItem } from "../lib/presence-item";
 
 type AgentFace = PresenceItem["persona"]["face"];
 
-/** How many of the thread's newest messages the chat shows. */
+/** How many of the thread's newest messages an open chat shows at its foot, unscrolled: these are
+ *  read and marked "at the cursor" as it opens. */
 const SHOWN = 4;
 /** Its least gap to the window's edges. */
 const GAP = 8;
 
+/** The pointer with pause bars: Pause driving. */
+const PointerPause = createLucideIcon("pointer-pause", [
+  [
+    "path",
+    {
+      d: "M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z",
+      transform: "translate(-1.6 -1.6) scale(0.72)",
+      key: "pointer",
+    },
+  ],
+  ["path", { d: "M16 14v7", key: "bar-l" }],
+  ["path", { d: "M21 14v7", key: "bar-r" }],
+]);
+/** The pointer with a play mark: Resume driving. */
+const PointerPlay = createLucideIcon("pointer-play", [
+  [
+    "path",
+    {
+      d: "M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z",
+      transform: "translate(-1.6 -1.6) scale(0.72)",
+      key: "pointer",
+    },
+  ],
+  [
+    "path",
+    {
+      d: "M15.5 14.2v6.6a.5.5 0 0 0 .77.42l5.1-3.3a.5.5 0 0 0 0-.84l-5.1-3.3a.5.5 0 0 0-.77.42z",
+      key: "play",
+    },
+  ],
+]);
+
 /** Places `el` with its top-left at `left`, `top`, kept whole inside the window. */
+function clampInWindow(el: HTMLElement, left: number, top: number): { left: number; top: number } {
+  return {
+    left: Math.max(GAP, Math.min(left, window.innerWidth - GAP - el.offsetWidth)),
+    top: Math.max(GAP, Math.min(top, window.innerHeight - GAP - el.offsetHeight)),
+  };
+}
 function placeInWindow(el: HTMLElement, left: number, top: number): void {
-  el.style.left = `${Math.max(GAP, Math.min(left, window.innerWidth - GAP - el.offsetWidth))}px`;
-  el.style.top = `${Math.max(GAP, Math.min(top, window.innerHeight - GAP - el.offsetHeight))}px`;
+  const at = clampInWindow(el, left, top);
+  el.style.left = `${at.left}px`;
+  el.style.top = `${at.top}px`;
 }
 type Point = { x: number; y: number };
 /** The chat's face. */
 const FACE_PX = 26;
-
-const clockOf = (ms: number) =>
-  Number.isFinite(ms)
-    ? new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
-    : "";
-
-/** An HTML message: a card, never shown as its source. */
-const isCard = (m: ConversationMessage) => m.contentType === "html";
 
 /** A line's words as a short line shows them: a card's own preview, or that it is a card. */
 export function wordsOf(
@@ -70,11 +122,6 @@ export function wordsOf(
     return summary || `${name} sent you a card. Open the chat to answer it.`;
   return summary || m.text;
 }
-
-/** One line of the chat: a stored message, or the person's send not stored yet. */
-export type Line =
-  | { kind: "message"; m: ConversationMessage }
-  | { kind: "pending"; send: PendingSend };
 
 export function CursorChat({
   item,
@@ -115,7 +162,8 @@ export function CursorChat({
 }) {
   const chat = useAgentChat(item.session, getActiveTeamKey());
   const paused = usePresenceStore((s) => s.bySession[item.session]?.paused ?? false);
-  // Only the person pauses or resumes (C11): the agent stops taking steps, and can still chat.
+  // Only the person pauses or resumes driving (C11): the agent stops using their apps, and keeps
+  // working and chatting.
   const setPaused = (pause: boolean) =>
     void (pause ? presencePause(item.session) : presenceResume(item.session))
       .then(() =>
@@ -129,17 +177,16 @@ export function CursorChat({
       .catch(() => {});
   const name = item.persona.name;
   const conversation = chat.conversation;
-  const scope = chatPendingScope(chat.threadKey);
-  const seen = useMemo(
-    () =>
-      seenSends(
-        conversation,
-        (m) => m.id,
-        (m) => m.clientId,
-      ),
-    [conversation],
-  );
-  const pending = usePendingSends(scope, seen);
+  const onStored = useCallback((team: InboxTeam, id: number) => markAtCursor(team, id), []);
+  const { view, marks } = useAgentChatView(chat, {
+    drafts: `cursor:${chat.anchor}`,
+    onStored,
+  });
+  // The chat tile's state for its chat: ■ Interrupt while a turn runs, as Esc does in the CLI.
+  const waiting = useAgentWaiting(chat.row?.sessionId ?? item.session);
+  const interrupt = useAgentTileInterrupt(agentKeyOfHandle(chat.handle) ?? "", !!waiting);
+  const chatState = useMemo(() => ({ interrupt, waiting: null, lastMessages: null }), [interrupt]);
+
   // Minimised, it shows no lines (and reads none): its strip names the latest one.
   const shown = useMemo(
     () => (minimized ? [] : conversation.slice(open ? -SHOWN : -1)),
@@ -147,16 +194,9 @@ export function CursorChat({
   );
   const latestLine = conversation.at(-1);
   const unread = conversation.some((m) => m.unread && m.from !== HUMAN);
-  const earlier = conversation.length - shown.length;
-  const lines: Line[] = [
-    ...shown.map((m): Line => ({ kind: "message", m })),
-    ...(open ? pending.map((send): Line => ({ kind: "pending", send })) : []),
-  ];
-  const [text, setText] = useState("");
-  const [sent, setSent] = useState(false);
   const team = chat.team ?? chat.home;
 
-  // What shows here is read and marked as seen at the cursor, in the Inbox too: once each.
+  // What shows here is read and marked as seen at the cursor, in the chat tile too: once each.
   const marked = useRef(new Set<string>());
   useEffect(() => {
     for (const m of shown) {
@@ -168,23 +208,7 @@ export function CursorChat({
     }
   }, [shown]);
 
-  const send = () => {
-    const body = text.trim();
-    if (!body || !chat.sendTo) return;
-    setText("");
-    setSent(true);
-    sendAgentChat({
-      threadKey: chat.threadKey,
-      to: chat.sendTo,
-      text: body,
-      messages: chat.teamMessages,
-      fallbackTeam: team,
-      team: chat.team,
-      onStored: (id) => markAtCursor(team, id),
-    });
-  };
-
-  const openInbox = () => {
+  const openChat = () => {
     const last = conversation.at(-1);
     revealSlot("right-pane", {
       surface: "inbox",
@@ -198,39 +222,54 @@ export function CursorChat({
   };
 
   return (
-    <CursorChatView
-      session={item.session}
-      name={name}
-      task={item.context.task}
-      face={item.persona.face}
-      tip={tip}
-      color={color}
-      open={open}
-      avoid={avoid}
-      pinned={at}
-      minimized={minimized}
-      stripLine={latestLine ? wordsOf(latestLine, name) : null}
-      unread={unread}
-      onMove={onMove}
-      onMinimize={onMinimize}
-      paused={paused}
-      onPause={() => setPaused(true)}
-      onResume={() => setPaused(false)}
-      onFollow={opener === "edge" ? () => followAgent(item.session) : undefined}
-      lines={lines}
-      earlier={earlier}
-      sent={sent}
-      text={text}
-      onText={setText}
-      onSend={send}
-      onOpen={onOpen}
-      onClose={onClose}
-      onOpenInbox={openInbox}
-    />
+    <InboxViewProvider value={view}>
+      <AgentChatStateContext.Provider value={chatState}>
+        <CursorChatView
+          session={item.session}
+          name={name}
+          task={item.context.task}
+          face={item.persona.face}
+          tip={tip}
+          color={color}
+          open={open}
+          avoid={avoid}
+          pinned={at}
+          minimized={minimized}
+          stripLine={latestLine ? wordsOf(latestLine, name) : null}
+          latestLine={latestLine && latestLine.from !== HUMAN ? wordsOf(latestLine, name) : null}
+          unread={unread}
+          onMove={onMove}
+          onMinimize={onMinimize}
+          paused={paused}
+          onPause={() => setPaused(true)}
+          onResume={() => setPaused(false)}
+          onFollow={opener === "edge" ? () => followAgent(item.session) : undefined}
+          onOpen={onOpen}
+          onClose={onClose}
+          onOpenChat={openChat}
+        >
+          <Conversation
+            thread={{ key: chat.threadKey, messages: conversation }}
+            who={chat.handle}
+            sessions={chat.roleSessions}
+            request={null}
+            defaultTo={chat.sendTo}
+            quick
+            compact
+            marks={marks}
+            empty={
+              <div className="ibx-empty">
+                <strong>No messages yet</strong>
+              </div>
+            }
+          />
+        </CursorChatView>
+      </AgentChatStateContext.Provider>
+    </InboxViewProvider>
   );
 }
 
-/** The chat as drawn: what `CursorChat` gives it from the Inbox thread. */
+/** The chat as drawn: its header and placement around the chat tile's own chat (`children`). */
 export function CursorChatView({
   session,
   name,
@@ -243,6 +282,7 @@ export function CursorChatView({
   pinned = null,
   minimized = false,
   stripLine = null,
+  latestLine = null,
   unread = false,
   onMove,
   onMinimize,
@@ -250,16 +290,11 @@ export function CursorChatView({
   onPause,
   onResume,
   onFollow,
-  lines,
-  earlier,
-  sent,
-  text,
-  onText,
-  onSend,
   onOpen,
   onClose,
-  onOpenInbox,
+  onOpenChat,
   autoFocus = true,
+  children,
 }: {
   session: string;
   name: string;
@@ -274,41 +309,38 @@ export function CursorChatView({
   /** Shrunk to its header strip: face, name, the latest line and an unread dot. */
   minimized?: boolean;
   stripLine?: string | null;
+  /** Collapsed: the agent's latest line, beside its cursor. */
+  latestLine?: string | null;
   unread?: boolean;
   onMove?: (at: ChatAt) => void;
   onMinimize?: (minimized: boolean) => void;
-  /** The person paused this agent: the header offers Resume. */
+  /** The person paused this agent's driving: the header offers Resume driving. */
   paused?: boolean;
   onPause?: () => void;
   onResume?: () => void;
   /** Its cursor is elsewhere: the header offers Follow. */
   onFollow?: () => void;
-  lines: readonly Line[];
-  /** How many of the thread's messages it leaves to the Inbox. */
-  earlier: number;
-  /** The person sent from here: the status line shows. */
-  sent: boolean;
-  text: string;
-  onText: (text: string) => void;
-  onSend: () => void;
   onOpen: () => void;
   onClose: () => void;
-  onOpenInbox: () => void;
-  /** Opened, its input takes focus (the person clicked to open it); off for a still render. */
+  onOpenChat: () => void;
+  /** Opened, its composer takes focus (the person clicked to open it); off for a still render. */
   autoFocus?: boolean;
+  /** The open chat: the chat tile's conversation and composer. */
+  children: ReactNode;
 }) {
-  const input = useRef<HTMLTextAreaElement>(null);
   const box = useRef<HTMLDivElement>(null);
   // In the window's layer, never a tile's: below and right of the tip, kept whole in the window.
   // Measured once drawn: near the bottom it flips above the cursor, near the right edge it slides
   // left; opening it (taller, wider) measures it again.
   // Placed again only when where it goes changes, or when its own size does (a line arrives, the
-  // reply box grows): never on every render, which measured it at each presence update.
+  // reply box grows): never on every render, which measured it at each presence update. Never
+  // while the person drags it either: the drag moves it, and it settles where it is let go.
   const avoidKey = avoid ? `${avoid.left},${avoid.top},${avoid.right},${avoid.bottom}` : "";
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
     const place = () => {
+      if (el.dataset.dragging !== undefined) return;
       // Dragged: where the person put it, whole in the window.
       if (pinned) {
         placeInWindow(el, pinned.left, pinned.top);
@@ -349,9 +381,10 @@ export function CursorChatView({
     // `avoidKey` stands for `avoid`'s box; `pinned` for its two numbers.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tip.x, tip.y, avoidKey, pinned?.left, pinned?.top, open, minimized]);
-  // Dragged by its header (or its strip): it follows the pointer, kept in the window, and stays
-  // where it is let go. A press on a header button is that button's; a strip pressed without a
-  // move restores the chat. A drag cut short by unmounting removes its listeners too.
+  // Dragged by its header (or its strip): it follows the pointer by a transform alone, kept in the
+  // window, and settles where it is let go. A press on a header button is that button's; a strip
+  // pressed without a move restores the chat. A drag cut short by unmounting removes its
+  // listeners too.
   const endDrag = useRef<(() => void) | null>(null);
   useEffect(() => () => endDrag.current?.(), []);
   const drag = (e: React.PointerEvent<HTMLElement>) => {
@@ -360,6 +393,7 @@ export function CursorChatView({
     e.preventDefault();
     const from = { x: e.clientX, y: e.clientY };
     const start = { left: parseFloat(el.style.left) || 0, top: parseFloat(el.style.top) || 0 };
+    let to = start;
     let moved = false;
     const move = (ev: PointerEvent) => {
       const dx = ev.clientX - from.x;
@@ -367,26 +401,32 @@ export function CursorChatView({
       if (!moved && Math.hypot(dx, dy) < 3) return;
       moved = true;
       el.dataset.dragging = "";
-      placeInWindow(el, start.left + dx, start.top + dy);
+      to = clampInWindow(el, start.left + dx, start.top + dy);
+      el.style.transform = `translate(${to.left - start.left}px, ${to.top - start.top}px)`;
     };
     const stop = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      el.style.transform = "";
       delete el.dataset.dragging;
       endDrag.current = null;
     };
     const up = () => {
       stop();
-      if (moved) onMove({ left: parseFloat(el.style.left), top: parseFloat(el.style.top) });
-      else if (minimized) onMinimize?.(false);
+      if (moved) {
+        el.style.left = `${to.left}px`;
+        el.style.top = `${to.top}px`;
+        onMove(to);
+      } else if (minimized) onMinimize?.(false);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     endDrag.current = stop;
   };
-  // Opened by the person's click: the input takes focus. Collapsed, nothing does.
+  // Opened by the person's click: the composer takes focus. Collapsed, nothing does.
   useEffect(() => {
-    if (open && autoFocus) input.current?.focus();
+    if (open && autoFocus)
+      box.current?.querySelector<HTMLTextAreaElement>(".ibx-box textarea")?.focus();
   }, [open, autoFocus]);
   return (
     <div
@@ -401,6 +441,8 @@ export function CursorChatView({
       // Collapsed, a click anywhere on it opens it; the box's own focus does too.
       onClick={open ? undefined : onOpen}
       onKeyDown={(e) => {
+        // Esc collapses it, from its composer too (the draft is kept); while a turn runs, Esc in
+        // the composer interrupts it instead and goes no further.
         if (e.key !== "Escape" || !open) return;
         e.stopPropagation();
         onClose();
@@ -444,23 +486,25 @@ export function CursorChatView({
             )}
             {(paused ? onResume : onPause) && (
               // The person's alone: the agent never pauses or resumes itself (C11).
-              <button
-                type="button"
-                className="ib"
-                data-chat-pause={paused ? "resume" : "pause"}
-                aria-pressed={paused}
-                onClick={paused ? onResume : onPause}
-              >
-                {paused ? "Resume" : "Pause"}
-              </button>
+              <span className="ib-icon" data-chat-pause={paused ? "resume" : "pause"}>
+                <ChromeIconButton
+                  icon={paused ? PointerPlay : PointerPause}
+                  title={
+                    paused
+                      ? `Resume driving: ${name} uses your apps again`
+                      : `Pause driving: stops ${name} using your apps; ${name} keeps working`
+                  }
+                  onClick={() => (paused ? onResume : onPause)?.()}
+                />
+              </span>
             )}
             <button
               type="button"
               className="ib"
-              title="Open this thread in the Inbox"
-              onClick={onOpenInbox}
+              title="Open this chat in the right pane"
+              onClick={onOpenChat}
             >
-              Inbox
+              Chat
             </button>
             {onMinimize && (
               // Shrinks it to its strip, docked where it is, its tether still running.
@@ -490,70 +534,29 @@ export function CursorChatView({
           </>
         )}
       </div>
-      {open && (
-        <div className="cs-cursor-chat-chip">
-          Your Inbox thread with {name} · replies land in both
+      {open ? (
+        <div className="ibx ibx-ov cs-cursor-chat-body" hidden={minimized}>
+          {children}
         </div>
-      )}
-      <div className="cs-cursor-chat-msgs" aria-live="polite">
-        {open && earlier > 0 && (
-          <span className="earlier">
-            {earlier} earlier {earlier === 1 ? "message" : "messages"} in the Inbox
-          </span>
-        )}
-        {lines.map((line) =>
-          line.kind === "message" ? (
-            <div
-              key={`m:${line.m.team.org}:${line.m.id}`}
-              className={`m ${line.m.from === HUMAN ? "me" : "ag"}${isCard(line.m) && open ? " card" : ""}`}
-              data-mid={line.m.id}
-            >
-              {isCard(line.m) && open ? (
-                // An HTML card (C6, D86): drawn as the Inbox draws it, live and sandboxed, through
-                // the same bridge and action gate; it is the Inbox's own message, so an answer
-                // here is an answer there.
-                <MessageBody m={line.m} liveDashboards />
-              ) : (
-                wordsOf(line.m, name)
-              )}
-              <span className="t">{clockOf(line.m.createdAtMs)}</span>
+      ) : (
+        <>
+          {latestLine && (
+            <div className="cs-cursor-chat-msgs" aria-live="polite">
+              <div className="m ag">{latestLine}</div>
             </div>
-          ) : (
-            <div key={`p:${line.send.clientId}`} className="m me" data-send={line.send.status}>
-              {line.send.text}
-              <span className="t">
-                {line.send.status === "failed"
-                  ? `Not sent: ${line.send.error ?? "it did not go out"}`
-                  : "Sending…"}
-              </span>
-            </div>
-          ),
-        )}
-      </div>
-      {open && sent && (
-        <div className="cs-cursor-chat-sent">Sent · {name} reads it at its next step</div>
+          )}
+          <div className="cs-cursor-chat-compose">
+            <textarea
+              rows={1}
+              readOnly
+              aria-label={`Message ${name}`}
+              placeholder={`Message ${name}`}
+              // Focusing the collapsed box opens the chat, docked where it is.
+              onFocus={onOpen}
+            />
+          </div>
+        </>
       )}
-      <div className="cs-cursor-chat-compose">
-        <textarea
-          ref={input}
-          rows={1}
-          value={text}
-          aria-label={`Reply to ${name}`}
-          placeholder={`Reply to ${name}…`}
-          // Typing in the collapsed box opens the chat, docked where it is.
-          onFocus={open ? undefined : onOpen}
-          onChange={(e) => onText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              onSend();
-            }
-          }}
-        />
-        <button type="button" className="send" aria-label="Send" onClick={onSend}>
-          ➤
-        </button>
-      </div>
     </div>
   );
 }

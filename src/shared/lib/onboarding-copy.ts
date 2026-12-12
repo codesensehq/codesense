@@ -21,7 +21,7 @@ export const TEAM_EXPLAINER =
  * `NoLocalCloneModal` — so the consequence framing can't drift between them.
  */
 export const LOCAL_CLONE_EXPLAINER =
-  "Your local checkout is what codesense shows alongside the team's context.";
+  "Your local checkout is what codesense shows alongside your context repo.";
 
 /**
  * SW-LN-29 (AC-1): where the team context lands for a repo attached from the
