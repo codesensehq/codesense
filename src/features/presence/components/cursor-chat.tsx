@@ -447,8 +447,11 @@ export function CursorChatView({
       onClick={open ? undefined : onOpen}
       onKeyDown={(e) => {
         // Esc collapses it, from its composer too (the draft is kept); while a turn runs, Esc in
-        // the composer interrupts it instead and goes no further.
+        // the composer interrupts it instead and goes no further. An Esc a layer inside it already
+        // took (a reaction popover closing, portaled but bubbling here) is that layer's alone; the
+        // composer's own (it leaves the box) still collapses it, as the chat tile's does.
         if (e.key !== "Escape" || !open) return;
+        if (e.defaultPrevented && !(e.target as HTMLElement).matches("input, textarea")) return;
         e.stopPropagation();
         onClose();
       }}
