@@ -7,6 +7,8 @@ import { applyKitOp, KIT_OP_FAILED } from "@/shared/tiling/apply-kit-op";
 import type { KitOp } from "@/shared/tiling/kit-op";
 import type { ClosedEntry } from "@/shared/tiling/tile-keys";
 import {
+  leafPlace,
+  nodeAt,
   parseMosaicNode,
   presetOfTree,
   serializeMosaicNode,
@@ -958,6 +960,38 @@ describe("a group delta", () => {
     const built = JSON.stringify(ops.filter((op) => op.op !== "close"));
     expect(built).toContain(MOVED);
     expect(built).not.toContain('"ws-c"');
+  });
+
+  it("from another writer keeps its new tile beside the one it was beside, wherever a gesture moved it", async () => {
+    const { fg } = await hydrated();
+    // The agent's tile came in below ws-c; the person's swap (made before it showed) moved ws-c
+    // to where ws-a was. The tile goes with ws-c, not into ws-c's old slot beside ws-a.
+    const AGENT_TILE = "agent:acme:app/builder";
+    const withAgent = split(
+      "row",
+      [leaf("ws-a"), split("column", [leaf("ws-b"), leaf("ws-c"), leaf(AGENT_TILE)])],
+      [40, 60],
+    );
+    const swap: KitOp = { op: "swap", a: "ws-a", b: "ws-c" };
+    const live = hub.watches.find((w) => !w.stopped && w.viewKey === `acme:${fg}`)!;
+    live.callback({
+      topic: "group",
+      viewKey: `acme:${fg}`,
+      rev: 1,
+      snapshot: [groupRow(fg, 4, withAgent)],
+    });
+    save(FG, applyAll(TREE, [swap]), swap);
+    await flushGroupCommits();
+    const ops = commands.groupCommit.mock.calls.at(-1)?.[3] as KitOp[];
+    const rebuilt = applyAll(
+      null,
+      ops.filter((op) => op.op === "place" || op.op === "splitAt" || op.op === "resize"),
+    );
+    const place = leafPlace(rebuilt, AGENT_TILE)!;
+    const parent = nodeAt(rebuilt!, place.parent);
+    expect(
+      parent?.kind === "split" && parent.children.map((c) => c.kind === "leaf" && c.id),
+    ).toContain("ws-c");
   });
 
   it("from another writer brings what closed there", async () => {
