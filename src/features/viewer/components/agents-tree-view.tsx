@@ -380,12 +380,10 @@ export interface AgentsTreeViewProps extends RowActions {
   /** A plain click on a row with no tab of its own opens its quick view, which offers to open
    *  the tab, rather than showing the agent. */
   quickViewWhenTabless?: boolean;
-  /** By work: the header search over the work and what the agents are doing. */
-  workQuery?: string;
+  /** The count the search field shows at its trailing edge ("3", or "3/12" while filtered);
+   *  undefined for none. */
+  count?: string;
 }
-
-/** No progress to search while the By work search is off. */
-const NO_PROGRESS: Readonly<Record<string, SessionProgress | undefined>> = {};
 
 /** `text` with each case-insensitive match of `query` in bold. */
 function Marked({ text, query }: { text: string; query?: string }): React.JSX.Element {
@@ -462,7 +460,7 @@ export function AgentsTreeView({
   onArrangeAnchorConsumed,
   onArrangeChange,
   arrangeChoices = ARRANGE_CHOICES,
-  workQuery = "",
+  count,
   statusOf,
   waits,
   needs,
@@ -639,21 +637,11 @@ export function AgentsTreeView({
     onToggleChildren(key, fold);
   };
   const closedWork = useClosedWorkGroups((s) => s.closed);
-  // What each agent is doing, read only while the By work search is on.
-  const searchedProgress = useViewerStore((s) =>
-    workQuery.trim() ? s.progressBySession : NO_PROGRESS,
-  );
-  const doingOf = useCallback(
-    (row: AgentSessionRow) =>
-      activityLine(searchedProgress[row.sessionId ?? ""]) ?? row.startedWith ?? "",
-    [searchedProgress],
-  );
   const paneRows = useMemo(
     () =>
       buildPaneRows({
         closedWork,
-        workQuery,
-        doingOf,
+        highlight: arrange === "work" ? query : undefined,
         pinned: shownPinned,
         pinnedExpanded,
         pinnedVisibleMax: PINNED_VISIBLE_MAX,
@@ -687,8 +675,7 @@ export function AgentsTreeView({
       draggingTeam,
       draggingId,
       closedWork,
-      workQuery,
-      doingOf,
+      query,
     ],
   );
   // What each row says to a screen reader (its place in the list, its heading level, an agent's
@@ -1229,6 +1216,7 @@ export function AgentsTreeView({
         arrangeChoices={arrangeChoices}
         agentFilterName={agentFilterName}
         onClearAgentFilter={onClearAgentFilter}
+        count={count}
       />
       <div
         ref={scrollRef}
@@ -1911,6 +1899,7 @@ function FilterField({
   arrangeChoices,
   agentFilterName,
   onClearAgentFilter,
+  count,
 }: {
   query: string;
   onQueryChange: (query: string) => void;
@@ -1926,6 +1915,8 @@ function FilterField({
   arrangeChoices: readonly AgentListArrange[];
   agentFilterName: string | null;
   onClearAgentFilter: () => void;
+  /** Shown at the trailing edge: how many agents the list holds, or shows of them. */
+  count?: string;
 }): React.JSX.Element {
   const [menuOpen, setMenuOpen] = useState(false);
   const fieldRef = useRef<HTMLDivElement>(null);
@@ -2087,6 +2078,11 @@ function FilterField({
           >
             <X className="size-3" />
           </button>
+        )}
+        {count && (
+          <span className="ag-pane-count" data-testid="agents-count">
+            {count}
+          </span>
         )}
         <button
           ref={buttonRef}

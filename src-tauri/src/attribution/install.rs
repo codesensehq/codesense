@@ -578,9 +578,9 @@ impl Service {
                         explicit = true;
                         continue;
                     }
-                    // A finished install wakes the checkpoint watcher so its watches register
+                    // A finished install has the checkpoint capture re-apply git-ai's config
                     // without another user event; this only queues work (no IO or policy reads).
-                    super::watcher::refresh(&service.home);
+                    super::capture::refresh(&service.home);
                     state.running = false;
                     service.done.notify_all();
                     break;

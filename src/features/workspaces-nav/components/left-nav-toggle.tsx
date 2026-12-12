@@ -5,7 +5,9 @@ import { Badge } from "@/components/ui/badge";
 import { useTeamAgentCounts } from "@/features/viewer/hooks/use-team-agents";
 import { cn } from "@/lib/utils";
 
-import { LEFT_NAV_VIEWS, type LeftNavView } from "../lib/left-nav-view";
+import { useViewerStore } from "@/shared/stores/viewer-store";
+
+import { contextTabShown, navViewsOf, type LeftNavView } from "../lib/left-nav-view";
 
 /** The switch's track, and a segment on it, off and on: main's workspace pills in the title bar
  *  wear exactly these, so the two read as one kind of control. */
@@ -31,26 +33,34 @@ export function LeftNavToggle({
   onChange: (view: LeftNavView) => void;
 }) {
   const { needsYou } = useTeamAgentCounts(teamKey);
+  const views = navViewsOf(useViewerStore((s) => contextTabShown(s.settings)));
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const onKeyDown = (event: KeyboardEvent) => {
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
     if (!step) return;
     event.preventDefault();
-    const at = LEFT_NAV_VIEWS.findIndex((v) => v.id === view);
-    const next = (at + step + LEFT_NAV_VIEWS.length) % LEFT_NAV_VIEWS.length;
-    onChange(LEFT_NAV_VIEWS[next].id);
+    const at = views.findIndex((v) => v.id === view);
+    const next = (at + step + views.length) % views.length;
+    onChange(views[next].id);
     refs.current[next]?.focus();
   };
   return (
     <div className="shrink-0 px-2 pt-1.5 pb-1">
       <div
         role="radiogroup"
-        aria-label="Nav: Context, Agents or Workspaces"
+        aria-label={`Nav: ${views
+          .map((v) => v.label)
+          .join(", ")
+          .replace(/, (?=[^,]*$)/, " or ")}`}
         data-testid="left-nav-toggle"
-        className={cn("grid w-full grid-cols-3", SWITCH_TRACK)}
+        className={cn(
+          "grid w-full",
+          views.length === 3 ? "grid-cols-3" : "grid-cols-2",
+          SWITCH_TRACK,
+        )}
         onKeyDown={onKeyDown}
       >
-        {LEFT_NAV_VIEWS.map(({ id, label }, i) => {
+        {views.map(({ id, label }, i) => {
           const on = id === view;
           const count = id === "agents" ? needsYou : 0;
           return (

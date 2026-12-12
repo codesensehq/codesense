@@ -9,6 +9,8 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
 import {
   LEFT_NAV_VIEWS,
   leftNavViewNow,
+  navViewsOf,
+  showFileInNav,
   showNavViewOrCollapse,
   useLeftNavViewStore,
   useNavShowsAgents,
@@ -74,6 +76,64 @@ describe("showNavViewOrCollapse", () => {
   it("collapses on Workspaces, the default tab, with nothing chosen yet", () => {
     showNavViewOrCollapse(TEAM, "workspaces");
     expect(navCollapsed()).toBe(true);
+  });
+});
+
+describe("with the Context tab hidden (Settings)", () => {
+  const TEAM = "org:team";
+  const navCollapsed = () => useViewerStore.getState().navCollapsed[TEAM] ?? false;
+  const hide = (hidden: boolean) =>
+    useViewerStore.setState((s) => ({ settings: { ...s.settings, contextTab: !hidden } }));
+  const reveal = vi.fn(() => true);
+
+  beforeEach(() => {
+    useViewerStore.setState({ navCollapsed: {}, revealInNav: reveal });
+    useLeftNavViewStore.setState({ byProfile: {}, filesOpen: false });
+    reveal.mockClear();
+    hide(true);
+  });
+
+  it("offers Agents and Workspaces only; shown, every view, which is the default", () => {
+    expect(navViewsOf(false).map((v) => v.id)).toEqual(["agents", "workspaces"]);
+    expect(navViewsOf(true)).toBe(LEFT_NAV_VIEWS);
+  });
+
+  it("shows Workspaces for a Context choice", () => {
+    useLeftNavViewStore.getState().setView("", "context");
+    expect(leftNavViewNow()).toBe("workspaces");
+    hide(false);
+    expect(leftNavViewNow()).toBe("context");
+  });
+
+  it("the Context key opens the workspace view's Files section, and again collapses the nav", () => {
+    useViewerStore.getState().setNavCollapsed(TEAM, true);
+    showNavViewOrCollapse(TEAM, "context");
+    expect(navCollapsed()).toBe(false);
+    expect(leftNavViewNow()).toBe("workspaces");
+    expect(useLeftNavViewStore.getState().filesOpen).toBe(true);
+    showNavViewOrCollapse(TEAM, "context");
+    expect(navCollapsed()).toBe(true);
+  });
+
+  it("the Context key on Workspaces with Files folded unfolds Files, never collapses", () => {
+    useLeftNavViewStore.getState().setView("", "workspaces");
+    showNavViewOrCollapse(TEAM, "context");
+    expect(navCollapsed()).toBe(false);
+    expect(useLeftNavViewStore.getState().filesOpen).toBe(true);
+  });
+
+  it("a shown file is put on screen in Files; with the tab shown, the view stays as it is", () => {
+    useLeftNavViewStore.getState().setView("", "agents");
+    expect(showFileInNav(TEAM, "docs/a.md")).toBe(true);
+    expect(reveal).toHaveBeenCalledWith(TEAM, "docs/a.md", { expand: true });
+    expect(leftNavViewNow()).toBe("workspaces");
+    expect(useLeftNavViewStore.getState().filesOpen).toBe(true);
+
+    hide(false);
+    useLeftNavViewStore.setState({ byProfile: { "": "agents" }, filesOpen: false });
+    showFileInNav(TEAM, "docs/a.md");
+    expect(leftNavViewNow()).toBe("agents");
+    expect(useLeftNavViewStore.getState().filesOpen).toBe(false);
   });
 });
 

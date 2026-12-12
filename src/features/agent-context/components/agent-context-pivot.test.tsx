@@ -68,6 +68,14 @@ beforeEach(() => {
 });
 
 describe("AgentContextPivot (SW-XS-15)", () => {
+  it("fills its column, the chevron at the end, so no gap reads as a missing button", () => {
+    renderPivot(pivot());
+    const trigger = screen.getByTestId("agent-context-trigger");
+    expect(trigger.className).toContain("w-full");
+    expect(trigger.className).not.toContain("justify-self-start");
+    expect(trigger.lastElementChild?.getAttribute("class")).toContain("ml-auto");
+  });
+
   it("AC-1: the header reads 'For agent: Basil · in codesense — 1,214 files · 18.2 MB'", () => {
     renderPivot(pivot());
     const header = screen.getByTestId("agent-context-header");

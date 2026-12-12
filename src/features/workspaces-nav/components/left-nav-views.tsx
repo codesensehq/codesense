@@ -11,7 +11,7 @@
 import { useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
-import type { LeftNavView } from "../lib/left-nav-view";
+import { useLeftNavViewStore, type LeftNavView } from "../lib/left-nav-view";
 import { LeftNavToggle } from "./left-nav-toggle";
 import { NavAgentsSection } from "./nav-agents-section";
 import { HostSlot, WorkspaceView } from "./workspace-view";
@@ -35,7 +35,9 @@ export function LeftNavViews({
 }) {
   const [shown, setShown] = useState<ReadonlySet<LeftNavView>>(() => new Set([view]));
   if (!shown.has(view)) setShown(new Set([...shown, view]));
-  const [filesOpen, setFilesOpen] = useState(false);
+  // In the store, so a reveal or the Context key can unfold it with the Context tab hidden.
+  const filesOpen = useLeftNavViewStore((s) => s.filesOpen);
+  const setFilesOpen = useLeftNavViewStore((s) => s.setFilesOpen);
   const [host] = useState(() => {
     const el = document.createElement("div");
     el.className = "flex min-h-0 flex-1 flex-col";
