@@ -110,7 +110,7 @@ export function startAgentTabRestore(): void {
 }
 
 const realDeps: RestoreDeps = {
-  layoutsRestored: whenTileLayoutsRestored,
+  layoutsRestored: () => whenTileLayoutsRestored(),
   sessions: () =>
     new Promise((resolve) => {
       const read = useInboxSessionsStore.getState().sessions;
@@ -129,7 +129,7 @@ const realDeps: RestoreDeps = {
       ),
     );
   },
-  resumes: dashboardAgentTabResumes,
+  resumes: (handles) => dashboardAgentTabResumes(handles),
   relaunch: async ({ teamKey, row }, resume) => {
     if (!row.agent) throw new Error("its saved agent is unknown");
     const cwd = resume.cwd;
