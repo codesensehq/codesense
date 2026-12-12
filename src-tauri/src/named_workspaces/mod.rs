@@ -66,8 +66,10 @@ pub struct SavedAgent {
     pub session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handle: Option<String>,
+    /// The args that resume its CLI's conversation on relaunch, from its CLI's descriptor
+    /// (`dashboard_agent_tab_resumes`), so it resumes even after its tab closed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cli_session_id: Option<String>,
+    pub resume_args: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tile_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
