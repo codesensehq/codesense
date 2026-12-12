@@ -321,6 +321,13 @@ fn strings(tokens: &[&str]) -> Vec<String> {
     tokens.iter().map(|t| t.to_string()).collect()
 }
 
+/// The resume args for a saved workspace record from before records kept their own:
+/// only Claude was resumed by the old `cli_session_id`, so any other agent key has none.
+pub(crate) fn legacy_resume_args(agent_key: &str, cli_session_id: String) -> Option<Vec<String>> {
+    let claude = Iterator::next(&mut str::rsplit(agent_key, '/')) == Some("claude");
+    bool::then_some(claude, vec!["--resume".into(), cli_session_id])
+}
+
 /// Expand an interactive session-id argv template, refusing anything but exactly one
 /// standalone `{session_id}` token among plain ones.
 pub(crate) fn expand_session_id_argv(
