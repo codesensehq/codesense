@@ -167,18 +167,9 @@ export function CursorChat({
   const chat = useAgentChat(item.session, getActiveTeamKey());
   const paused = usePresenceStore((s) => s.bySession[item.session]?.paused ?? false);
   // Only the person pauses or resumes driving (C11): the agent stops using their apps, and keeps
-  // working and chatting.
+  // working and chatting. The engine sends the paused or resumed event, under this name.
   const setPaused = (pause: boolean) =>
-    void (pause ? presencePause(item.session) : presenceResume(item.session))
-      .then(() =>
-        usePresenceStore.getState().apply({
-          kind: "view-action",
-          phase: pause ? "paused" : "resumed",
-          by: { agent: item.persona.name, session: item.session },
-          at: Date.now(),
-        }),
-      )
-      .catch(() => {});
+    void (pause ? presencePause : presenceResume)(item.session, item.persona.name).catch(() => {});
   const name = item.persona.name;
   const conversation = chat.conversation;
   // What it is doing now, in the chat tile header's own words (one status source), and its task.

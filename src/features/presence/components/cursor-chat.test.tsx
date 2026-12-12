@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const sendAgentChat = vi.hoisted(() => vi.fn());
 const markInboxMessageRead = vi.hoisted(() => vi.fn(async () => {}));
 const revealSlot = vi.hoisted(() => vi.fn());
+const presencePause = vi.hoisted(() => vi.fn(async () => true));
 const thread = vi.hoisted(() => ({ conversation: [] as unknown[] }));
 
 vi.mock("@/features/inbox/send-agent-chat", () => ({ sendAgentChat }));
@@ -13,6 +14,7 @@ vi.mock("@/features/shell/slots/reveal-slot", () => ({ revealSlot }));
 vi.mock("@/tauri/commands", async (actual) => ({
   ...(await actual<typeof import("@/tauri/commands")>()),
   markInboxMessageRead,
+  presencePause,
 }));
 vi.mock("@/features/inbox/hooks/use-agent-chat", () => ({
   useAgentChat: () => ({
@@ -239,6 +241,22 @@ describe("CursorChat", () => {
     expect(
       screen.getByRole("button", { name: "Resume driving: Mira uses your apps again" }),
     ).toBeTruthy();
+  });
+
+  it("Pause asks the engine, named, and shows the engine's event alone, not one of its own", async () => {
+    usePresenceStore.setState({ bySession: {} });
+    const apply = vi.spyOn(usePresenceStore.getState(), "apply");
+    render(<Harness />);
+    fireEvent.click(chat());
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Pause driving: stops Mira using your apps; Mira keeps working",
+      }),
+    );
+    await act(async () => {});
+    expect(presencePause).toHaveBeenCalledWith("tab-1", "Mira");
+    expect(apply).not.toHaveBeenCalledWith(expect.objectContaining({ phase: "paused" }));
+    apply.mockRestore();
   });
 
   it("keeps clear of the box the agent works on: below it when that fits", () => {
