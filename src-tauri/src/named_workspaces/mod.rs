@@ -103,10 +103,9 @@ struct SavedAgentOnDisk {
 
 impl From<SavedAgentOnDisk> for SavedAgent {
     fn from(on_disk: SavedAgentOnDisk) -> Self {
-        // Only Claude was resumed by that id; args the record already kept win.
-        let claude = Iterator::next(&mut str::rsplit(&on_disk.agent_key, '/')) == Some("claude");
-        let legacy = Option::map(Option::filter(on_disk.cli_session_id, |_| claude), |id| {
-            vec!["--resume".into(), id]
+        // Args the record already kept win over the old session id.
+        let legacy = Option::and_then(on_disk.cli_session_id, |id| {
+            crate::agents::adapter::legacy_resume_args(&on_disk.agent_key, id)
         });
         Self {
             agent_key: on_disk.agent_key,
