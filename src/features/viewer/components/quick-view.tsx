@@ -11,6 +11,7 @@ import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { getViewerFileType } from "@/shared/lib/viewer-file-type";
 import { ScopedPortal } from "@/shared/lib/warm-scopes";
+import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { tileBodyKinds } from "@/features/shell/components/tile-body-kinds";
 
@@ -38,7 +39,8 @@ const FALLBACK_LEFT = 264;
 
 /** The view's left edge: just right of the left column, as the agent list's popover sits. */
 function besideLeftColumn(): number {
-  const column = document.querySelector('[data-slot-id="file-nav"]');
+  // The shown team's column: a warm team kept hidden has one too.
+  const column = queryShown('[data-slot-id="file-nav"]');
   const right = column?.getBoundingClientRect().right ?? 0;
   return right > 0 ? right + GAP : FALLBACK_LEFT;
 }
@@ -254,9 +256,7 @@ export function PeekedTileOutline() {
     if (!outline) return;
     const scope = getActiveTeamKey();
     const cell = key && scope ? onScreenCellHolding(scope, key) : null;
-    const group = cell
-      ? document.querySelector<HTMLElement>(`[data-tile-cell="${CSS.escape(cell)}"]`)
-      : null;
+    const group = cell ? queryShown(`[data-tile-cell="${CSS.escape(cell)}"]`) : null;
     if (!group) {
       outline.style.opacity = "0";
       return;
