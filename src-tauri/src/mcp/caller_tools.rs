@@ -48,9 +48,14 @@ pub(crate) async fn read_messages(
         agent_media::inbox_candidates(&team, &mut messages)
     });
     // Reactions are not mail: they ride alongside the messages and only when there are some.
+    // The messages are already taken (marked read), so nothing after this point may fail the
+    // call: an error here would lose them. Reactions that can't be read wait for the next read.
     let reactions = agent_inbox::take_reaction_notices(host, caller)
         .await
-        .map_err(|e| ErrorData::internal_error(e, None))?;
+        .unwrap_or_else(|error| {
+            log::warn!(target: "inbox", "reaction notices skipped on this read: {error}");
+            Vec::new()
+        });
     let value = if reactions.is_empty() {
         serde_json::json!({"messages":messages})
     } else {
