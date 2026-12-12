@@ -124,8 +124,8 @@ export function CommandPaletteMount() {
             .filter((p) => declaresSlot(p, "right-pane") && (!rightSlot || !!p.dashboardRef))
             .map((p) => ({
               panelId: p.panelId,
-              title: panePanelTitle(p, activeTeamName),
-              layer: p.scope === "private" ? "Private" : (p.team ?? ""),
+              title: panePanelTitle(p),
+              layer: p.scope === "private" ? "Private" : "Shared",
             }))
         : [],
     [paneListing, paneTeamKey, activeTeamKey, activeTeamName, rightSlot],
@@ -356,7 +356,7 @@ export function CommandPaletteMount() {
         if (failures.length > 0 && failures.length === settled.length) {
           const reason = failures.find(isNotIndexedError) ?? failures[0];
           toastError(
-            "Couldn't list team files: ",
+            "Couldn't list files: ",
             isNotIndexedError(reason) ? new Error(fileListErrorMessage(reason)) : reason,
           );
         }
