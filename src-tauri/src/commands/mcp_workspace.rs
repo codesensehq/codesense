@@ -1894,7 +1894,7 @@ pub(crate) async fn launch_managed_dir_session_typed(
             crate::commands::dashboard_launch::ResumeFacts {
                 cli: agent.runtime,
                 cli_session_id: String::clone(id),
-                cwd: Some(std::path::PathBuf::from(cwd)),
+                cwd: Some(std::path::PathBuf::from(&cwd)),
             },
         );
     }

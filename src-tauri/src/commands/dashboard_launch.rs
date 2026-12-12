@@ -2026,7 +2026,10 @@ impl DashboardLaunchState {
     /// export): the tab's record keeps it, so a relaunch after a restart can resume it. A
     /// session the registry doesn't know, or one whose conversation is unchanged, writes nothing.
     pub(crate) fn note_resume(&self, session_id: &str, facts: persistence::ResumeFacts) -> bool {
-        let handle = Option::cloned(HashMap::get(&self.lock().by_session, session_id));
+        let handle: Option<String> = Option::map(
+            HashMap::get(&self.lock().by_session, session_id),
+            String::clone,
+        );
         Option::is_some_and(handle, |handle| self.note_resume_of_handle(&handle, facts))
     }
 
