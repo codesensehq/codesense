@@ -129,6 +129,25 @@ impl BrowserDrives {
         f(tiles.entry(tile.to_string()).or_default())
     }
 
+    /// Runs `f` on the tab's state only if an op made it: an event that lands after the tab closed
+    /// (a late cursor arrival, a take-over) has nothing to stop and must not bring it back.
+    fn with_existing(&self, tile: &str, f: impl FnOnce(&TileState)) {
+        if let Some(t) = self
+            .tiles
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(tile)
+        {
+            f(t);
+        }
+    }
+
+    /// How many tabs have driving state.
+    #[cfg(test)]
+    pub(crate) fn tabs(&self) -> usize {
+        self.tiles.lock().unwrap().len()
+    }
+
     fn remember(&self, tile: &str, snap: &Snapshot) {
         let seen = seen_of(&snap.elements, &snap.refs);
         self.with(tile, |t| {
@@ -153,7 +172,7 @@ impl BrowserDrives {
 
     /// The person took the tile back: the op in flight stops at its next step.
     pub(crate) fn take_over(&self, tile: &str) {
-        self.with(tile, |t| t.yielded.store(true, Ordering::SeqCst));
+        self.with_existing(tile, |t| t.yielded.store(true, Ordering::SeqCst));
     }
 
     /// The tab closed: its refs, its yield flag and its person-input wiring go with it, so a tab
@@ -167,9 +186,10 @@ impl BrowserDrives {
 
     /// The agent's cursor reached its target over `tile`.
     pub(crate) fn arrived(&self, tile: &str) {
-        let arrivals = self.with(tile, |t| t.arrivals.clone());
-        arrivals.0.fetch_add(1, Ordering::SeqCst);
-        arrivals.1.notify_waiters();
+        self.with_existing(tile, |t| {
+            t.arrivals.0.fetch_add(1, Ordering::SeqCst);
+            t.arrivals.1.notify_waiters();
+        });
     }
 
     /// Waits until the cursor reaches the target it was sent to after `since` arrivals, up to `cap`:
