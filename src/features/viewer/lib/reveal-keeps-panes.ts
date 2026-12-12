@@ -5,8 +5,8 @@
  * presses the pane's own button or shortcut.
  *
  * A revealed workspace the hidden bottom pane draws goes where it is visible instead: to main, when
- * main is a workspace slot. When the bottom pane is the only place it can show, a toast says so and
- * offers the pane's own toggle.
+ * main is a workspace slot and the person asked for the reveal. When the bottom pane is the only
+ * place it can show, a toast says so and offers to open it; focus stays where it is.
  */
 import { toast } from "sonner";
 
@@ -21,24 +21,44 @@ import {
 import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
-/** After a reveal of `teamKey`'s workspace `workspaceId` (the active one when omitted): the
- *  workspace in sight with the panes as they were, or a toast that offers the bottom pane. */
-export function revealKeepingPanes(teamKey: string, workspaceId?: string, name?: string): void {
-  if (teamKey !== getActiveTeamKey()) return;
+/**
+ * After a reveal of `teamKey`'s workspace `workspaceId` (the active one when omitted): whether the
+ * workspace is in sight with the panes as they were. When it is not, a toast offers the bottom
+ * pane, and the caller moves no focus into it. `move: false` (a reveal nobody clicked) never moves a
+ * workspace out of the hidden bottom pane.
+ */
+export function revealKeepingPanes(
+  teamKey: string,
+  workspaceId?: string,
+  name?: string,
+  { move = true }: { move?: boolean } = {},
+): boolean {
+  if (teamKey !== getActiveTeamKey()) return false;
   const st = useViewerStore.getState();
-  if (isTerminalColumnShown(st)) return;
+  if (isTerminalColumnShown(st)) return true;
   const id = workspaceId ?? st.activeWorkspace?.[teamKey];
   if (isMainSlot(st)) {
     // Main draws every workspace no other area holds.
-    if (!id || areaOfWorkspace(teamKey, id) !== BOTTOM_AREA) return;
-    if (showInPrimaryArea(teamKey, id)) return;
+    if (!id || areaOfWorkspace(teamKey, id) !== BOTTOM_AREA) return true;
+    if (move && showInPrimaryArea(teamKey, id)) return true;
   }
   toast(
     `${name ? `${name}'s terminal` : "That terminal"} is in the bottom pane, which is hidden.`,
     {
       // One offer at a time: a repeated reveal replaces it.
       id: "reveal-bottom-pane-hidden",
-      action: { label: "Open bottom pane", onClick: () => toggleTerminalWithFocus(teamKey) },
+      action: { label: "Open bottom pane", onClick: () => openBottomPane(teamKey) },
     },
   );
+  return false;
+}
+
+/** The toast's action: the bottom pane opened through its own toggle, only while it is still
+ *  hidden and its team is still on screen. */
+function openBottomPane(teamKey: string): void {
+  const st = useViewerStore.getState();
+  if (teamKey !== getActiveTeamKey() || isTerminalColumnShown(st)) return;
+  // A column saved hidden in the shared layout reopens as the collapsed one does.
+  if (st.layoutMode !== "viewer") st.setLayoutMode("viewer");
+  toggleTerminalWithFocus(teamKey);
 }

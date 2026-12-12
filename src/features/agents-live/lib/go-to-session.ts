@@ -41,8 +41,8 @@ export function goToSession(place: SessionPlace): GoOutcome {
   if (place.minimized) store.reopenSoftClosedWorkspace(place.teamKey, place.workspaceId);
   // Activating a workspace does not select a tab in it, so the tab is selected first.
   store.setActiveTerminalTab(place.teamKey, place.tabId, place.workspaceId);
-  activateAndFocusTrayWorkspace(place.teamKey, place.workspaceId);
   revealKeepingPanes(place.teamKey, place.workspaceId);
+  activateAndFocusTrayWorkspace(place.teamKey, place.workspaceId);
   return "went";
 }
 

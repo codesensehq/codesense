@@ -259,15 +259,15 @@ export function useMcpActions() {
             useViewerStore.getState().applyLayout({ kind: "snapshot", replies });
             if (!isCurrent() || !revealedRemoteTab(payload)) return;
             // A reveal the user did not click switches or opens no team: it focuses the workspace and
-            // its tab in that team's memory, and opens no pane (in the active team, a hidden bottom
-            // pane is offered instead).
+            // its tab in that team's memory, and opens no pane or moves no workspace (in the active
+            // team, a hidden bottom pane is offered instead).
             activating = true;
             try {
               if (!accessible()) return;
               asAgent(() =>
                 useViewerStore.getState().switchWorkspace(payload.teamKey, payload.workspaceId),
               );
-              revealKeepingPanes(payload.teamKey, payload.workspaceId);
+              revealKeepingPanes(payload.teamKey, payload.workspaceId, undefined, { move: false });
             } finally {
               activating = false;
             }

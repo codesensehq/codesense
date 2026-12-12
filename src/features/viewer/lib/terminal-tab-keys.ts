@@ -150,8 +150,9 @@ type Landing = "terminal" | "question";
 /** Focus a tab just brought on screen: its tile's question banner (falling back
  *  to the terminal if the banner doesn't come up), or its terminal. */
 function land(teamKey: string, workspaceId: string, focus: Landing): void {
-  revealKeepingPanes(teamKey, workspaceId);
-  if (focus === "terminal") {
+  // Out of sight (only the hidden bottom pane draws it), no banner takes focus.
+  const inSight = revealKeepingPanes(teamKey, workspaceId);
+  if (focus === "terminal" || !inSight) {
     activateAndFocus({ teamKey, workspaceId });
     return;
   }
@@ -803,11 +804,12 @@ export function jumpToWhatNeedsYou(teamKey: string): boolean {
     !isFocusInTileQuestion(current.workspaceId)
   ) {
     // The banner of the tile you're in; a zoom-collapsed one is revealed first. A hidden
-    // bottom pane stays hidden: the reveal offers it instead.
-    revealKeepingPanes(teamKey, current.workspaceId);
-    void focusTileQuestion(current.workspaceId, (wsId) =>
-      getViewerState().switchWorkspace(teamKey, wsId),
-    );
+    // bottom pane stays hidden: the reveal offers it, and focus stays where it is.
+    if (revealKeepingPanes(teamKey, current.workspaceId)) {
+      void focusTileQuestion(current.workspaceId, (wsId) =>
+        getViewerState().switchWorkspace(teamKey, wsId),
+      );
+    }
     return true;
   }
 

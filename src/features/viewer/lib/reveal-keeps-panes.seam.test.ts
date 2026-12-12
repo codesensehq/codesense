@@ -164,4 +164,49 @@ describe.each([
     act(() => action.onClick());
     expect(s().layoutMode).toBe("shared");
   });
+
+  /** The toast's action, from Go to it with the bottom pane hidden. */
+  const offered = async () => {
+    useViewerStore.setState({
+      layoutMode: "viewer",
+      terminalVisible: false,
+      lastTerminalMode: "shared",
+    });
+    await act(async () => {
+      await goToSession("h-s-b");
+    });
+    const [, data] = vi.mocked(toast).mock.calls.at(-1)!;
+    return (data?.action as unknown as { onClick: () => void }).onClick;
+  };
+
+  it("the toast's action leaves a pane the person opened meanwhile open", async () => {
+    const open = await offered();
+    act(() => s().setLayoutMode("shared"));
+    act(() => open());
+    expect(s().layoutMode).toBe("shared");
+  });
+
+  it.skipIf(slot)(
+    "the toast's action opens a column saved hidden in the shared layout",
+    async () => {
+      useViewerStore.setState({
+        layoutMode: "shared",
+        terminalVisible: false,
+        lastTerminalMode: "shared",
+      });
+      await act(async () => {
+        await goToSession("h-s-b");
+      });
+      const [, data] = vi.mocked(toast).mock.calls.at(-1)!;
+      act(() => (data?.action as unknown as { onClick: () => void }).onClick());
+      expect(s()).toMatchObject({ layoutMode: "shared", terminalVisible: true });
+    },
+  );
+
+  it("the toast's action does nothing once its team is off screen", async () => {
+    const open = await offered();
+    useOrgStore.setState({ activeTeamName: "other" });
+    act(() => open());
+    expect(s().layoutMode).toBe("viewer");
+  });
 });
