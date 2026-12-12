@@ -14,7 +14,7 @@ pub(crate) mod authorship;
 #[cfg(cap_git_ai)]
 pub(crate) mod catch_up;
 #[cfg(cap_git_ai)]
-pub(crate) mod watcher;
+pub(crate) mod capture;
 #[cfg(cap_git_ai)]
 pub(crate) mod checkpoints;
 #[cfg(cap_git_ai)]

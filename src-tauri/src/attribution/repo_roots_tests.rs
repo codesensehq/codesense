@@ -8,7 +8,7 @@
 use super::launch::{prepare, reapply_config, Plan, Reapplied, Request};
 use super::managed;
 use super::testing::Launch;
-use super::watcher::tests::AppOwner;
+use super::capture::tests::AppOwner;
 use super::{AttributionStatus, OffReason};
 use crate::agents::resolve::tests::alice;
 use codesense_pty_core::agent_cli::AgentCli;

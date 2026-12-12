@@ -368,8 +368,6 @@ pub(crate) mod tests {
         let failed = tempfile::tempdir().unwrap();
         let idle = tempfile::tempdir().unwrap();
         catch_up::run_at(swept.path(), &swept.path().join("usage.sqlite"));
-        // A later watch reconciliation with registration errors keeps the sweep's numbers.
-        catch_up::record_watch_errors(swept.path(), 2);
         // A directory where the store file should be: it cannot be opened.
         catch_up::run_at(failed.path(), failed.path());
         let on = |home: &std::path::Path| {
@@ -382,8 +380,9 @@ pub(crate) mod tests {
         };
         let (swept, failed, idle) = (on(swept.path()), on(failed.path()), on(idle.path()));
         assert!(swept["lastSweepAt"].is_u64() && swept["trigger"] == "startup");
-        assert_eq!(swept["watchErrors"], 2);
-        assert_eq!(swept["lastError"], "checkpoint watch registration failed");
+        // Capture opens no watch, so it has no registration errors to report.
+        assert_eq!(swept["watchErrors"], 0);
+        assert_eq!(swept["lastError"], Value::Null);
         assert_eq!(failed["lastError"], "checkpoint store unavailable");
         assert_eq!(
             idle["lastSweepAt"],
