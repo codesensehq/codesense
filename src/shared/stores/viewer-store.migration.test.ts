@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import "@/test/prefs-state-fixture";
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { useViewerStore } from "./viewer-store";
+import { openViewerPastStuckLoad, useViewerStore } from "./viewer-store";
 import { useOrgStore } from "./org-store";
 import * as commands from "@/tauri/commands";
 
@@ -605,6 +605,37 @@ describe("T.4 migration — schemaVersion 1 → 2 slice re-bucketing", () => {
     expect(s.activeTab[TEAM_KEY]).toBe("a.md");
     expect(s.drillPaths[TEAM_KEY]).toBe("/drill");
     expect(s.layoutMode).toBe("console");
+  });
+
+  it("the boot watchdog shows the window, but no save writes until the load has finished", async () => {
+    // A slow load (a big prefs file on a loaded machine) outlasts the 12 s watchdog: a save then
+    // would write defaults over the saved state the load hasn't applied yet.
+    useViewerStore.setState({ stateLoaded: false });
+    let release!: (json: string) => void;
+    loadAppStateMock.mockReturnValueOnce(new Promise<string>((resolve) => (release = resolve)));
+    const loading = useViewerStore.getState().loadPersistedState();
+    openViewerPastStuckLoad();
+    expect(useViewerStore.getState().stateLoaded).toBe(true);
+    useViewerStore.getState().persistState();
+    await useViewerStore.getState().flushPersist();
+    expect(saveAppStateMock).not.toHaveBeenCalled();
+
+    release(
+      JSON.stringify({
+        viewer: {
+          schemaVersion: 4,
+          openedTeams: [TEAM_KEY],
+          openTabs: { [TEAM_KEY]: [{ path: "a.md", name: "a" }] },
+        },
+      }),
+    );
+    await loading;
+    expect(useViewerStore.getState().openTabs[TEAM_KEY]).toHaveLength(1);
+    await useViewerStore.getState().flushPersist();
+    const nulled = saveAppStateMock.mock.calls.some(
+      ([json]) => JSON.parse(String(json))?.viewer?.openTabs?.[TEAM_KEY] === null,
+    );
+    expect(nulled).toBe(false);
   });
 
   it("pruneTeamKeyed drops unknown outer keys when workspaceRepos is non-empty", async () => {

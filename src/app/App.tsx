@@ -3,7 +3,7 @@ import { onMainCloseRequested, useQuitRefusedListener } from "@/shared/windows/m
 import { installUserNavigationCapture } from "@/shared/lib/context-navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useConfigStore } from "@/shared/stores/config-store";
-import { useViewerStore } from "@/shared/stores/viewer-store";
+import { openViewerPastStuckLoad, useViewerStore } from "@/shared/stores/viewer-store";
 import { useWorkspaceArchiveStore } from "@/shared/stores/workspace-archive-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { buildTeamKey } from "@/shared/lib/team-key";
@@ -433,7 +433,8 @@ function App() {
 
       if (!useViewerStore.getState().stateLoaded) {
         stuck.push("viewer.stateLoaded");
-        useViewerStore.setState({ stateLoaded: true });
+        // The window shows; saves still wait for the load, so none writes defaults over it.
+        openViewerPastStuckLoad();
       }
       if (depsReadyRef.current === null) {
         // Fail OPEN, like the other three gates — never fail-closed to the
