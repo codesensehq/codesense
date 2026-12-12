@@ -80,6 +80,7 @@ const keyHandlers = vi.hoisted(() => ({
   options: [] as Array<
     import("@/shared/lib/terminal-key-handler").TerminalKeyHandlerOptions | undefined
   >,
+  made: [] as Array<import("@/shared/lib/terminal-key-handler").TerminalKeyHandler>,
 }));
 vi.mock("@/shared/lib/terminal-key-handler", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/shared/lib/terminal-key-handler")>();
@@ -87,7 +88,9 @@ vi.mock("@/shared/lib/terminal-key-handler", async (importOriginal) => {
     ...original,
     createTerminalKeyHandler: (...args: Parameters<typeof original.createTerminalKeyHandler>) => {
       keyHandlers.options.push(args[1]);
-      return original.createTerminalKeyHandler(...args);
+      const made = original.createTerminalKeyHandler(...args);
+      keyHandlers.made.push(made);
+      return made;
     },
   };
 });
@@ -211,6 +214,54 @@ describe("terminal clipboard keys", () => {
     expect(clipboard.copySelectionToClipboard).toHaveBeenCalledWith(term);
     options?.paste?.();
     expect(clipboard.pasteFromClipboard).toHaveBeenCalledWith(term);
+  });
+});
+
+describe("a held key's repeat", () => {
+  const backspace = () => new KeyboardEvent("keydown", { key: "Backspace", code: "Backspace" });
+  /** The writes a held Backspace makes over `ms`. */
+  async function writesOver(ms: number) {
+    transport.writePty.mockClear();
+    await vi.advanceTimersByTimeAsync(ms);
+    return transport.writePty.mock.calls.length;
+  }
+
+  it("stops when focus moves elsewhere in the app, with no keyup reaching the terminal", async () => {
+    keyHandlers.made.length = 0;
+    const m = newManager();
+    await open(m);
+    const where = slot();
+    m.attach("s1", where, { focus: false, visible: true });
+    keyHandlers.made.at(-1)!.handler(backspace());
+    expect(await writesOver(700)).toBeGreaterThan(0);
+    // A click on a note tile: focus leaves the terminal, and the keyup goes to the note.
+    const note = document.body.appendChild(document.createElement("textarea"));
+    where
+      .querySelector(".cs-terminal-display")!
+      .dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: note }));
+    expect(await writesOver(300)).toBe(0);
+    note.remove();
+  });
+
+  it("stops in a mirror too, on focus out and on the window's blur", async () => {
+    const m = newManager();
+    await open(m);
+    m.attach("s1", slot(), { focus: false, visible: true });
+    const where = slot();
+    keyHandlers.made.length = 0;
+    m.attach("s1", where, { focus: false, visible: true, mirror: true });
+    for (let i = 0; i < 200 && !m.terminal("s1", where); i++) await vi.advanceTimersByTimeAsync(10);
+    const mirror = keyHandlers.made.at(-1)!;
+    mirror.handler(backspace());
+    expect(await writesOver(700)).toBeGreaterThan(0);
+    where
+      .querySelector(".cs-terminal-mirror")!
+      .dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: document.body }));
+    expect(await writesOver(300)).toBe(0);
+    mirror.handler(backspace());
+    expect(await writesOver(700)).toBeGreaterThan(0);
+    window.dispatchEvent(new Event("blur"));
+    expect(await writesOver(300)).toBe(0);
   });
 });
 
