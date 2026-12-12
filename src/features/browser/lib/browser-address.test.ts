@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: MIT
 import { describe, expect, it } from "vitest";
 
-import { addressToUrl, KEYCHAIN_WAIT, pageTabName, SEARCH_URL, splitUrl } from "./browser-address";
+import {
+  addressToUrl,
+  KEYCHAIN_WAIT,
+  openingText,
+  pageTabName,
+  SEARCH_URL,
+  splitUrl,
+} from "./browser-address";
 
 describe("addressToUrl", () => {
   it("loads an address, adding https to a bare host", () => {
@@ -60,5 +67,19 @@ describe("the address as shown", () => {
     expect(pageTabName(held)).toBe(KEYCHAIN_WAIT);
     expect(pageTabName({ ...held, loading: false })).toBe("example.com");
     expect(pageTabName({ ...held, waitingForKeychain: false })).toBe("example.com");
+  });
+});
+
+describe("the stage while the engine starts", () => {
+  it("names the site a restored tab opens", () => {
+    expect(openingText("https://news.ycombinator.com/item?id=1")).toBe(
+      "Opening news.ycombinator.com…",
+    );
+    expect(openingText("http://localhost:3000/")).toBe("Opening localhost:3000…");
+  });
+
+  it("says the browser is starting when the tab has no site yet", () => {
+    expect(openingText(null)).toBe("Starting the browser…");
+    expect(openingText("")).toBe("Starting the browser…");
   });
 });
