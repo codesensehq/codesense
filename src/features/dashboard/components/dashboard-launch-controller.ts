@@ -65,7 +65,7 @@ import {
   selectRunningTerminalTabIndex,
   useViewerStore,
 } from "@/shared/stores/viewer-store";
-import { revealKeepingPanes } from "@/features/viewer/lib/reveal-keeps-panes";
+import { focusTabKeepingPanes, revealKeepingPanes } from "@/features/viewer/lib/reveal-keeps-panes";
 import { readShowInputs, resolveAgentShow, runShowPlan } from "@/features/viewer/lib/show-agent";
 import { showNewTab, whereTheUserIs } from "@/features/viewer/lib/terminal-tab-keys";
 import { useManagedSessionStore } from "@/shared/stores/use-managed-session-store";
@@ -241,13 +241,6 @@ function bindAndArm(
   scope?: LaunchBindScope,
 ): Promise<void> {
   return dashboardLaunchBind(handle, sessionId, launcher, scope);
-}
-
-/** Focus the launched terminal: make it the active tab, the panes left as they are (a workspace
- *  only the hidden bottom pane draws goes to main, else the pane is offered). */
-function focusLaunchedTab(teamKey: string, sessionId: string, workspaceId: string): void {
-  useViewerStore.getState().setActiveTerminalTab(teamKey, sessionId, workspaceId);
-  revealKeepingPanes(teamKey, workspaceId);
 }
 
 /** Open (or focus) `teamKey`'s generic workspace tile for `cwd` without a shell of its own,
@@ -811,7 +804,7 @@ export function launchAgentInWorkspace(input: {
       connectNamedAgent({ teamKey, cwd: path, workspaceKey, role }, { agent, newInstance: true }),
     sendLine: sendLineToSession,
     focus: (sessionId) => {
-      focusLaunchedTab(teamKey, sessionId, workspaceKey);
+      focusTabKeepingPanes(teamKey, workspaceKey, sessionId);
       // With tiles on, every launch is a tile tab, as an agent's own launches are. Loaded on use:
       // the tile helpers reach the story launcher, which reaches this controller.
       void import("@/features/viewer/lib/tile-new-shell")
@@ -1080,7 +1073,7 @@ export function makeRealDashboardLaunchDeps(
       return trackAgentLaunch(launchTracking(teamKey, workspaceKey, agent.agent), launch);
     },
     focus: (teamKey, sessionId, storyFilePath) =>
-      focusLaunchedTab(teamKey, sessionId, storyIdFromPath(storyFilePath)),
+      focusTabKeepingPanes(teamKey, storyIdFromPath(storyFilePath), sessionId),
     // Fire into the live agent (gate "none") with the reliable agent-aware
     // submit (the shared re-orient path).
     injectLine: async (sessionId, line) => {

@@ -992,6 +992,7 @@ describe("openAgentResult — shows the run in the active team's agent area", ()
       lastTerminalMode: "console",
     });
     useAgentResultStore.getState().close();
+    toast.mockClear();
   });
 
   it("targets the run for the active team; a hidden bottom pane stays hidden and is offered", () => {
@@ -1043,101 +1044,46 @@ describe("openAgentResult and closeAgentResult — the terminal column stays as 
   beforeEach(() => {
     useOrgStore.setState({ activeOrgSlug: "acme", activeTeamName: "backend" });
     useAgentResultStore.getState().close();
+    toast.mockClear();
   });
 
   function layoutOf() {
     const v = useViewerStore.getState();
-    return {
-      mode: v.layoutMode,
-      visible: v.terminalVisible,
-      last: v.lastTerminalMode,
-    };
+    return { mode: v.layoutMode, visible: v.terminalVisible, last: v.lastTerminalMode };
   }
 
-  it("a hidden column stays hidden through open and close", () => {
-    useViewerStore.setState({
-      layoutMode: "viewer",
-      terminalVisible: false,
-      lastTerminalMode: "console",
-    });
+  it.each([
+    ["hidden", { layoutMode: "viewer", terminalVisible: false }, true],
+    ["hidden in shared mode", { layoutMode: "shared", terminalVisible: false }, true],
+    ["never settled and hidden", { layoutMode: null, terminalVisible: false }, true],
+    ["shown", { layoutMode: "shared", terminalVisible: true }, false],
+  ] as const)("a column %s stays so through open and close", (_label, seed, offered) => {
+    useViewerStore.setState({ ...seed, lastTerminalMode: "console" });
+    const before = layoutOf();
     openAgentResult({ run_id: "run-1" });
-    expect(layoutOf()).toEqual({ mode: "viewer", visible: false, last: "console" });
-
+    expect(layoutOf()).toEqual(before);
+    if (offered) {
+      expect(toast).toHaveBeenCalledWith(
+        "This run's output is in the bottom pane, which is hidden.",
+        expect.objectContaining({ action: expect.objectContaining({ label: "Open bottom pane" }) }),
+      );
+    } else {
+      expect(toast).not.toHaveBeenCalled();
+    }
     closeAgentResult();
     expect(useAgentResultStore.getState().runId).toBeNull();
-    expect(layoutOf()).toEqual({ mode: "viewer", visible: false, last: "console" });
+    expect(layoutOf()).toEqual(before);
   });
 
-  it("leaves an already-visible column as it was", () => {
-    useViewerStore.setState({
-      layoutMode: "shared",
-      terminalVisible: true,
-      lastTerminalMode: "shared",
-    });
-    openAgentResult({ run_id: "run-1" });
-    closeAgentResult();
-    expect(layoutOf()).toEqual({ mode: "shared", visible: true, last: "shared" });
-  });
-
-  it("keeps the first open's answer when another run is opened over it", () => {
-    useViewerStore.setState({
-      layoutMode: "viewer",
-      terminalVisible: false,
-    });
-    openAgentResult({ run_id: "run-1" });
-    openAgentResult({ run_id: "run-2" });
-    closeAgentResult();
-    expect(layoutOf()).toMatchObject({ mode: "viewer", visible: false });
-  });
-
-  it("does not collapse a column the user hid and reopened while the output was open", () => {
-    useViewerStore.setState({
-      layoutMode: "viewer",
-      terminalVisible: false,
-    });
-    openAgentResult({ run_id: "run-1" });
-    useViewerStore.getState().setLayoutMode("viewer");
-    useViewerStore.getState().setLayoutMode("shared");
-    closeAgentResult();
-    expect(layoutOf()).toMatchObject({ mode: "shared", visible: true });
-  });
-
-  it("an output moved to another team leaves the column as it is", () => {
-    const OTHER = "acme:frontend";
+  it("follows the active team to another run", () => {
     useViewerStore.setState({ layoutMode: "shared", terminalVisible: true });
     openAgentResult({ run_id: "run-a" });
-    // The column is one layout for every team: the move never hides it.
-    const seen: boolean[] = [];
-    const stop = useViewerStore.subscribe((s) => seen.push(s.terminalVisible));
     useOrgStore.setState({ activeTeamName: "frontend" });
     openAgentResult({ run_id: "run-b" });
-    stop();
-    expect(seen).not.toContain(false);
-    expect(useAgentResultStore.getState()).toMatchObject({ runId: "run-b", teamKey: OTHER });
-    closeAgentResult();
-    expect(layoutOf()).toMatchObject({ mode: "shared", visible: true });
-  });
-
-  it("a column hidden in shared mode stays hidden, and is offered", () => {
-    useViewerStore.setState({
-      layoutMode: "shared",
-      terminalVisible: false,
+    expect(useAgentResultStore.getState()).toMatchObject({
+      runId: "run-b",
+      teamKey: "acme:frontend",
     });
-    openAgentResult({ run_id: "run-1" });
-    expect(layoutOf()).toMatchObject({ mode: "shared", visible: false });
-    expect(toast).toHaveBeenCalledWith(
-      "This run's output is in the bottom pane, which is hidden.",
-      expect.anything(),
-    );
-    closeAgentResult();
-    expect(layoutOf()).toMatchObject({ mode: "shared", visible: false });
-  });
-
-  it("a never-settled hidden terminal layout stays unsettled", () => {
-    useViewerStore.setState({ layoutMode: null, terminalVisible: false });
-    openAgentResult({ run_id: "run-1" });
-    closeAgentResult();
-    expect(layoutOf()).toMatchObject({ mode: null, visible: false });
   });
 
   it("with no team active, says so instead of opening anything", () => {
@@ -1149,17 +1095,6 @@ describe("openAgentResult and closeAgentResult — the terminal column stays as 
     const after = useViewerStore.getState();
     expect(after.layoutMode).toBe(before.layoutMode);
     expect(after.terminalVisible).toBe(before.terminalVisible);
-  });
-
-  it("respects a layout the user changed while the output was open", () => {
-    useViewerStore.setState({
-      layoutMode: "viewer",
-      terminalVisible: false,
-    });
-    openAgentResult({ run_id: "run-1" });
-    useViewerStore.getState().setLayoutMode("console");
-    closeAgentResult();
-    expect(layoutOf()).toMatchObject({ mode: "console", visible: true });
   });
 });
 

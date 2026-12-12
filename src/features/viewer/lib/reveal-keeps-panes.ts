@@ -46,6 +46,13 @@ export function revealKeepingPanes(
   return false;
 }
 
+/** Selects tab `tabId` of `teamKey`'s workspace `workspaceId`, the panes left as they are: a tab
+ *  just launched or already open there, brought forward. */
+export function focusTabKeepingPanes(teamKey: string, workspaceId: string, tabId: string): void {
+  useViewerStore.getState().setActiveTerminalTab(teamKey, tabId, workspaceId);
+  revealKeepingPanes(teamKey, workspaceId);
+}
+
 /** Says `what` is in the hidden bottom pane, and offers to open it. */
 export function offerBottomPane(teamKey: string, what: string): void {
   toast(`${what} is in the bottom pane, which is hidden.`, {

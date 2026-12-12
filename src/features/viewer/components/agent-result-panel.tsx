@@ -52,7 +52,7 @@ import { toast } from "sonner";
 import { getActiveTeamKey, teamKeyHasTeam } from "@/shared/lib/team-key";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { offerBottomPane } from "@/features/viewer/lib/reveal-keeps-panes";
-import { isTerminalVisible } from "@/features/viewer/lib/terminal-column";
+import { isTerminalColumnShown } from "@/features/viewer/lib/terminal-column";
 
 /** SW-OR-13 (AC-1b): the live-tail render cap, mirroring the Rust `tail_bounded` budget
  *  (`run_artifact.rs`) — keep the LAST ~1 MiB (the end holds the outcome), prefixed with a
@@ -911,8 +911,7 @@ export function openAgentResult(target: {
     );
   // The output takes the place of the CLI tiles in the bottom pane; a hidden pane stays hidden and
   // is offered.
-  const viewer = useViewerStore.getState();
-  if (viewer.layoutMode === "viewer" || !isTerminalVisible(viewer))
+  if (!isTerminalColumnShown(useViewerStore.getState()))
     offerBottomPane(teamKey, "This run's output");
 }
 

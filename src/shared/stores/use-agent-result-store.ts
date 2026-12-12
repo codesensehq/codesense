@@ -3,8 +3,9 @@
  * The run whose output the bottom agent area is showing.
  *
  * The exported `openAgentResult(…)` opener sets the target here, and the run-output host in the
- * terminal column reads it. Opening and closing it never moves a pane. `run_id` is the durable key (always present);
- * `sessionId` is optional live enrichment only while the run is still in-flight. `teamKey` pins the
+ * terminal column reads it. Opening and closing it never moves a pane.
+ *
+ * `run_id` is the durable key (always present); `sessionId` is optional live enrichment only while the run is still in-flight. `teamKey` pins the
  * view to the team that was active when it opened, so a backgrounded team's workspace never shows it.
  *
  * `storyId` is required alongside `runId` to resolve the Evidence view via `read_run_evidence`

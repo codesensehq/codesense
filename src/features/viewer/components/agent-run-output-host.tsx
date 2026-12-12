@@ -23,7 +23,7 @@ interface AgentRunOutputHostProps {
 /**
  * The open run's output, laid over the CLI tiles of the bottom agent area. It covers the tiles
  * rather than replacing them, so every live terminal keeps its PTY, scrollback and active tab, and
- * closing it hands the column back exactly as it was. Renders nothing unless a run was opened while
+ * closing it uncovers the tiles as they were. Renders nothing unless a run was opened while
  * this team was active.
  */
 export function AgentRunOutputHost({

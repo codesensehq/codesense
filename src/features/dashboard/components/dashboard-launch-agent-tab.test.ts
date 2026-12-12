@@ -149,7 +149,7 @@ describe("a named agent's terminal", () => {
     ]);
     expect(bindCalls).toEqual([{ handle: DIR, sessionId }]);
     // The tab lives in a tile, alone (no stray shell), focused; the hidden bottom pane stays
-    // hidden (the launch offers it instead).
+    // hidden.
     const state = useViewerStore.getState();
     expect(state.workspaces[TEAM]).toEqual([
       expect.objectContaining({ id: DIR_TILE, kind: "generic", cwd: DIR }),
