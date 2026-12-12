@@ -48,7 +48,10 @@ describe("edge marks", () => {
     const found: string[] = [];
     for (const abs of sourceFiles(join(REPO, "src"))) {
       const path = relative(REPO, abs);
+      // Comments may name the shadows they replace: only code is read, line numbers kept.
       readFileSync(abs, "utf8")
+        .replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "))
+        .replace(/^\s*\/\/.*$/gm, "")
         .split("\n")
         .forEach((line, i) => {
           const hit = line.match(EDGE_SHADOW);
