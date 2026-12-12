@@ -48,15 +48,10 @@ interface PrevWorkspace {
  *  F-19: when `suspend` is true and `workspaceKey` is provided, repos are
  *  suspended (team-keyed slices preserved on the viewer-store; the team's
  *  PTYs survive the F-16 guard) instead of fully closed. The non-suspend
- *  path is used only by org-removal teardown — a real removal — and calls
+ *  path is used by org-removal teardown and the cold-start edge — it calls
  *  `closeTeam(outgoingTeamKey)` to free team-keyed slices + kill PTYs.
  *  `outgoingTeamKey` is passed in by the caller (`null` for cold-start
- *  where no outgoing team exists).
- *
- *  Unmount and a null active org are not the person closing the team: a
- *  render error under the root boundary unmounts the shell, and a transient
- *  org read can come back empty. They suspend (`keepTeam`), so the team's
- *  sessions keep running and its layout stays for the next mount. */
+ *  where no outgoing team exists). Unmount and a null org use `keepTeam`. */
 function teardownWorkspaceRepos(opts?: {
   suspend?: boolean;
   workspaceKey?: string;
@@ -84,12 +79,19 @@ function teardownWorkspaceRepos(opts?: {
   }
 }
 
-/** Release the workspace repos without closing `teamKey`: its synthetics are
- *  suspended, so its sessions keep running and its layout is kept. */
-function keepTeam(teamKey: string | null): void {
-  teardownWorkspaceRepos(
-    teamKey === null ? { suspend: true } : { suspend: true, workspaceKey: teamKey },
-  );
+/** The team `prev` had active, or null before any team was. */
+const outgoingTeamKey = (prev: PrevWorkspace): string | null =>
+  prev.orgSlug !== null ? buildTeamKey(prev.orgSlug, prev.activeTeamName) : null;
+
+/** Release the workspace repos without closing `prev`'s team. Unmount and a null active org are
+ *  not the person closing it: a render error under the root boundary unmounts the shell, and a
+ *  transient org read can come back empty. Its synthetics are suspended, so its sessions keep
+ *  running and its layout stays for the next mount; anything else mid-mount is cleared. */
+function keepTeam(prev: PrevWorkspace): void {
+  const key = outgoingTeamKey(prev);
+  if (key !== null && prev.orgSlug !== null) suspendTeamSynthetics(key, prev.orgSlug, prev.team);
+  if (Object.keys(useOrgStore.getState().workspaceRepos).length > 0)
+    useOrgStore.getState().clearWorkspaceRepos();
 }
 
 /** SF-8: surgical suspend of a single team's synthetics. Unlike
@@ -437,11 +439,7 @@ export function useWorkspaceViewerSync(): void {
       ++runIdRef.current;
       // The shell going away (an unmount, a render error under the root
       // boundary) suspends the outgoing team: its sessions keep running.
-      const unmountOutgoingTeamKey =
-        prevRef.current.orgSlug !== null
-          ? buildTeamKey(prevRef.current.orgSlug, prevRef.current.activeTeamName)
-          : null;
-      keepTeam(unmountOutgoingTeamKey);
+      keepTeam(prevRef.current);
     };
   }, []);
 
@@ -506,11 +504,7 @@ export function useWorkspaceViewerSync(): void {
       ++runIdRef.current;
       // No active org is not a close: the outgoing team is suspended, its
       // sessions and layout kept.
-      keepTeam(
-        prevRef.current.orgSlug !== null
-          ? buildTeamKey(prevRef.current.orgSlug, prevRef.current.activeTeamName)
-          : null,
-      );
+      keepTeam(prevRef.current);
       prevRef.current = {
         orgSlug: null,
         team: "default",
@@ -545,11 +539,7 @@ export function useWorkspaceViewerSync(): void {
         return;
       }
       // T.1 AC-11: org-removal teardown frees the outgoing team's slices.
-      const removedOrgOutgoingTeamKey =
-        prevRef.current.orgSlug !== null
-          ? buildTeamKey(prevRef.current.orgSlug, prevRef.current.activeTeamName)
-          : null;
-      teardownWorkspaceRepos({ outgoingTeamKey: removedOrgOutgoingTeamKey });
+      teardownWorkspaceRepos({ outgoingTeamKey: outgoingTeamKey(prevRef.current) });
       prevRef.current = {
         orgSlug: null,
         team: "default",
