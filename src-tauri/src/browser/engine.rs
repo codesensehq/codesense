@@ -290,7 +290,7 @@ pub async fn started(app: &AppHandle) -> Result<(), String> {
     START_WAITERS.lock().unwrap().push(tx);
     let _ = APP.set(app.clone());
     if !START_PENDING.swap(true, Ordering::SeqCst) {
-        let _ = std::thread::Builder::new().name("browser-engine-start".into()).spawn(|| {
+        let _ = std::thread::Builder::name(std::thread::Builder::new(), "browser-engine-start".into()).spawn(|| {
             let started = || !START_PENDING.load(Ordering::SeqCst);
             if !super::post_until(started, post_start_event, START_TRIES, START_RETRY) {
                 // Not started in time: the ask ends, so the next tab's starts a new one.
@@ -567,7 +567,7 @@ extern "C" fn pump_fired(_timer: *mut c_void, _info: *mut c_void) {
     }
     do_message_loop_work();
     IN_WORK.store(false, Ordering::SeqCst);
-    let has_tabs = with_tabs(|tabs| !tabs.borrow().is_empty());
+    let has_tabs = with_tabs(|tabs| !HashMap::is_empty(&tabs.borrow()));
     if let Some(beat) = super::heartbeat(has_tabs) {
         schedule_work(beat.as_millis() as i64);
     }
@@ -627,7 +627,7 @@ fn tab_of_event(e: &NSEvent) -> Option<String> {
     }
     let first_responder = if is_key { window.firstResponder() } else { None };
     with_tabs(|tabs| {
-        tabs.try_borrow().ok()?.iter().find_map(|(key, tab)| {
+        Result::ok(tabs.try_borrow())?.iter().find_map(|(key, tab)| {
             if !tab.shown || tab.cef_view.window().as_deref().map(|w| w as *const _) != Some(&*window as *const _) {
                 return None;
             }

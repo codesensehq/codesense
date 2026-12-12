@@ -8,7 +8,10 @@
 //! cache, the storage of the origins it knows). What only the profile's files hold is cleared at
 //! the next start, before the engine opens them: a marker in the root records what is owed.
 // Only the engine opens the profile; without it, Clear browsing data only owes the clear.
-#![cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+#![cfg_attr(
+    not(all(target_os = "macos", feature = "browser-engine")),
+    allow(dead_code)
+)]
 use std::path::{Path, PathBuf};
 
 /// The root's name in the user's folder; `.noindex` keeps Spotlight out of it.

@@ -195,7 +195,10 @@ async fn fetch(url: &str) -> Result<(String, Vec<u8>), String> {
 
 /// The engine named `icon_urls` for the page of tab `key`: its host's icon is fetched (unless one
 /// is fresh) and kept, and the UI hears it.
-#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+#[cfg_attr(
+    not(all(target_os = "macos", feature = "browser-engine")),
+    allow(dead_code)
+)]
 pub(crate) fn page_icons<R: Runtime>(app: &AppHandle<R>, key: &str, icon_urls: Vec<String>) {
     let page = {
         let tabs = super::shared().tabs.lock().unwrap();
