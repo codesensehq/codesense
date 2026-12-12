@@ -551,7 +551,7 @@ pub(crate) fn open_event(
         driver,
         None,
         "finished",
-        Some(&Ok(String::new())),
+        Some(&Ok("".into())),
         at,
     ))
 }
