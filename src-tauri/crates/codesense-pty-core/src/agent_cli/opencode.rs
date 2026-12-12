@@ -106,7 +106,12 @@ static DESCRIPTOR: LazyLock<Descriptor> = LazyLock::new(|| Descriptor {
     }),
     usage_snapshot_timing: false,
     attribution_hook_trust: false,
-    conversation: None,
+    // Its `--session` opens the session of that id, and creates it when there is none.
+    conversation: Some(Conversation {
+        id_argv: Some(strings(&["--session", "{session_id}"])),
+        resume_argv: strings(&["--session", "{session_id}"]),
+        id_shape: IdShape::OpenCode,
+    }),
     project_hooks: None,
 });
 

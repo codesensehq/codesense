@@ -1302,17 +1302,18 @@ fn builtin_adapter_launches_match_the_recorded_golden() {
             let spawn = match mode {
                 LaunchMode::Interactive => {
                     let mut argv = launch_args.clone();
-                    if let Some(structured) = launch.launch.structured_interactive.clone() {
-                        crate::commands::mcp_workspace::prepare_interactive_capture(
-                            structured,
-                            Option::and_then(Option::as_ref(&launch.launch.conversation), |c| {
-                                Option::as_deref(&c.id_argv)
-                            }),
-                            true,
-                            &mut argv,
-                            || "SESSION_ID".to_string(),
-                        )
-                        .unwrap();
+                    // A synthetic id in place of the minted one, so the recorded argv is stable.
+                    if let Some(id) = crate::commands::mcp_workspace::mint_conversation(
+                        Option::as_ref(&launch.launch.conversation),
+                        true,
+                        &mut argv,
+                        0,
+                    )
+                    .unwrap()
+                    {
+                        for token in argv.iter_mut().filter(|token| **token == id) {
+                            *token = "SESSION_ID".to_string();
+                        }
                     }
                     json!({
                         "argv": mcp_scope::compose_args(argv, scope.extra_args.clone()),

@@ -97,7 +97,11 @@ pub(crate) struct PersistedLaunch {
     pub name_set_by_person: bool,
     /// What the tab's agent CLI needs to resume its own conversation after the app or the Mac
     /// restarts. Kept until the tab is closed, so the tab can come back by itself.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "resume_or_none"
+    )]
     pub resume: Option<ResumeFacts>,
 }
 
@@ -105,13 +109,24 @@ pub(crate) struct PersistedLaunch {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ResumeFacts {
-    /// The CLI the tab runs, by its adapter's name (`claude`).
-    pub cli: String,
+    /// The CLI the tab runs.
+    pub cli: codesense_pty_core::agent_cli::AgentCli,
     /// The CLI's own conversation id.
     pub cli_session_id: String,
     /// Where the conversation ran: the CLI keeps its transcripts by working directory.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<PathBuf>,
+}
+
+/// A record's conversation, or none when it names one this build can't resume (a CLI it does
+/// not know), so the rest of the record still loads.
+fn resume_or_none<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<ResumeFacts>, D::Error> {
+    let value = <Option<serde_json::Value> as Deserialize>::deserialize(deserializer)?;
+    Ok(Option::and_then(value, |value| {
+        Result::ok(serde_json::from_value(value))
+    }))
 }
 
 /// The full on-disk document. `launches` is keyed by handle to match the

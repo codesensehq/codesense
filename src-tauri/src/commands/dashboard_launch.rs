@@ -2020,23 +2020,52 @@ impl DashboardLaunchState {
             .or_else(|| self.persisted_work_item(handle, session_id))
     }
 
-    /// `session_id`'s agent CLI named its own conversation (`facts`, from its first hook): the
-    /// tab's record keeps it, so a relaunch after a restart can resume it. A session the registry
-    /// doesn't know, or one whose conversation is unchanged, writes nothing.
+    /// `session_id`'s agent CLI named its own conversation (`facts`, from a hook or its usage
+    /// export): the tab's record keeps it, so a relaunch after a restart can resume it. A
+    /// session the registry doesn't know, or one whose conversation is unchanged, writes nothing.
     pub(crate) fn note_resume(&self, session_id: &str, facts: persistence::ResumeFacts) -> bool {
+        let handle = Option::cloned(HashMap::get(&self.lock().by_session, session_id));
+        Option::is_some_and(handle, |handle| self.note_resume_of_handle(&handle, facts))
+    }
+
+    /// The conversation the tab of launch `handle` resumes: this run's entry's, else the one
+    /// the record a prior run saved holds.
+    pub(crate) fn resume_of_handle(&self, handle: &str) -> Option<persistence::ResumeFacts> {
+        let live = Option::and_then(HashMap::get(&self.lock().by_handle, handle), |entry| {
+            Option::clone(&entry.resume)
+        });
+        Option::or_else(live, || {
+            let guard = self.persistence.lock().unwrap_or_else(|e| e.into_inner());
+            let record = persistence::Store::get(Option::as_ref(&*guard)?, handle)?;
+            Option::clone(&record.resume)
+        })
+    }
+
+    /// [`Self::note_resume`] for the launch `handle`, as its launch gives the CLI an id.
+    pub(crate) fn note_resume_of_handle(
+        &self,
+        handle: &str,
+        facts: persistence::ResumeFacts,
+    ) -> bool {
         let mut inner = self.lock();
-        let Some(handle) = Option::cloned(HashMap::get(&inner.by_session, session_id)) else {
+        let Some(entry) = HashMap::get_mut(&mut inner.by_handle, handle) else {
             return false;
         };
-        let Some(entry) = HashMap::get_mut(&mut inner.by_handle, &handle) else {
-            return false;
+        // A source that doesn't say where the conversation runs keeps where it was last seen.
+        let facts = persistence::ResumeFacts {
+            cwd: Option::or_else(facts.cwd, || {
+                Option::and_then(Option::as_ref(&entry.resume), |kept| {
+                    Option::clone(&kept.cwd)
+                })
+            }),
+            ..facts
         };
         if Option::as_ref(&entry.resume) == Some(&facts) {
             return false;
         }
         entry.resume = Some(facts);
         drop(inner);
-        self.queue_persist(&handle);
+        self.queue_persist(handle);
         true
     }
 
@@ -5401,21 +5430,18 @@ pub(crate) async fn launch_headless_session(
     launch.stamp_provenance(&handle, provenance);
     // Give the run its agent session id up front, as interactive launches do. Its usage is
     // attributed to who ran it, including personal launches without an org.
-    let agent_session_id = match descriptor.session_id_argv.as_deref() {
-        Some(template) => {
-            let id = uuid::Uuid::new_v4().to_string();
-            let argv = match crate::agents::adapter::expand_session_id_argv(template, &id) {
-                Ok(argv) => argv,
-                Err(error) => {
-                    launch.abort(&handle);
-                    super::mcp_scope::remove_scope_config_async(&session_id).await;
-                    return Err(error);
-                }
-            };
-            launch_args.extend(argv);
-            Some(id)
+    let agent_session_id = match super::mcp_workspace::mint_conversation(
+        Option::as_ref(&descriptor.conversation),
+        true,
+        &mut launch_args,
+        crate::runtime::now_ms(),
+    ) {
+        Ok(id) => id,
+        Err(error) => {
+            launch.abort(&handle);
+            super::mcp_scope::remove_scope_config_async(&session_id).await;
+            return Err(error);
         }
-        None => None,
     };
     launch.set_profile_id_if_absent(&handle, profile_id.clone());
     if let Some(LaunchedIn { org, team }) = &launched_in {
@@ -6205,6 +6231,52 @@ pub fn dashboard_resolve_session(
     state
         .resolve(&handle)
         .ok_or_else(|| format!("unavailable: no live session for target '{handle}'"))
+}
+
+/// How a restored agent tab picks its conversation up again.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentTabResume {
+    /// The launch the tab ran under, which its relaunch rebinds.
+    pub handle: String,
+    /// The CLI the tab ran.
+    pub cli: codesense_pty_core::agent_cli::AgentCli,
+    /// The args appended to the relaunch that resume its conversation.
+    pub resume_args: Vec<String>,
+    /// Where the conversation ran, when its CLI said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<PathBuf>,
+}
+
+/// The resume of each of `handles` (the launches of the tabs a restored layout holds) that
+/// kept a conversation its CLI can resume. A tab missing here can't resume.
+#[tauri::command]
+pub fn dashboard_agent_tab_resumes(
+    state: tauri::State<'_, DashboardLaunchState>,
+    handles: Vec<String>,
+) -> Vec<AgentTabResume> {
+    agent_tab_resumes(&state, handles)
+}
+
+fn agent_tab_resumes(state: &DashboardLaunchState, handles: Vec<String>) -> Vec<AgentTabResume> {
+    Iterator::collect(Iterator::filter_map(
+        IntoIterator::into_iter(handles),
+        |handle| {
+            let facts = DashboardLaunchState::resume_of_handle(state, &handle)?;
+            let conversation =
+                Option::as_ref(&codesense_pty_core::agent_cli::descriptor(facts.cli).conversation)?;
+            let resume_args = Result::ok(crate::agents::adapter::expand_session_id_argv(
+                &conversation.resume_argv,
+                &facts.cli_session_id,
+            ))?;
+            Some(AgentTabResume {
+                handle,
+                cli: facts.cli,
+                resume_args,
+                cwd: facts.cwd,
+            })
+        },
+    ))
 }
 
 /// Whether `session_id` is a live CodeSense session: a live headless run (its
@@ -13466,7 +13538,7 @@ pub(crate) mod tests {
 
         fn conversation(id: &str) -> persistence::ResumeFacts {
             persistence::ResumeFacts {
-                cli: "claude".into(),
+                cli: codesense_pty_core::agent_cli::AgentCli::Claude,
                 cli_session_id: id.into(),
                 cwd: Some("/work/repo".into()),
             }
@@ -13504,6 +13576,36 @@ pub(crate) mod tests {
 
         /// An entry rebuilt in the next app run hasn't heard its agent's hook yet: its record
         /// keeps the conversation it had until a newer one is named.
+        #[test]
+        fn a_restored_tab_resumes_the_conversation_its_last_run_saved() {
+            let (state, _dir, path) = wired_state();
+            state.begin("seat").unwrap();
+            state.bind("seat", "session-a", None).unwrap();
+            state.note_resume("session-a", conversation("c-1"));
+            // A source that doesn't say where the conversation runs keeps the folder.
+            state.note_resume(
+                "session-a",
+                persistence::ResumeFacts {
+                    cwd: None,
+                    ..conversation("c-2")
+                },
+            );
+
+            let next_run = DashboardLaunchState::new(4);
+            next_run.install_persistence(path.clone());
+            let resumes =
+                agent_tab_resumes(&next_run, vec!["session-a".into(), "session-z".into()]);
+            assert_eq!(
+                resumes,
+                [AgentTabResume {
+                    handle: "seat".into(),
+                    cli: codesense_pty_core::agent_cli::AgentCli::Claude,
+                    resume_args: vec!["--resume".into(), "c-2".into()],
+                    cwd: Some("/work/repo".into()),
+                }],
+            );
+        }
+
         #[test]
         fn a_rebuilt_entry_keeps_the_conversation_until_a_newer_one() {
             let (state, _dir, path) = wired_state();

@@ -520,8 +520,8 @@ pub struct LaunchDescriptor {
     /// The headless structured-transcript mechanism, or `None` (the run stays on the text
     /// floor). The interactive arm is read at session end, not at launch.
     pub structured_headless: Option<HeadlessStructured>,
-    /// The argv that gives a freshly spawned interactive CLI a CodeSense-minted session id, or `None`.
-    pub session_id_argv: Option<Vec<String>>,
+    /// How the CLI's own conversation is named, for a launch to give it one, or `None`.
+    pub conversation: Option<codesense_pty_core::agent_cli::Conversation>,
     /// How the CLI's own telemetry is pointed at CodeSense's local receiver, or `None`.
     pub telemetry: Option<codesense_pty_core::agent_cli::TelemetryExport>,
 }
@@ -538,9 +538,7 @@ impl LaunchDescriptor {
                 .output()
                 .transcript
                 .and_then(|s| s.headless.clone()),
-            session_id_argv: Option::and_then(Option::as_ref(&descriptor.conversation), |c| {
-                Option::clone(&c.id_argv)
-            }),
+            conversation: Option::clone(&descriptor.conversation),
             telemetry: descriptor.telemetry.clone(),
         }
     }

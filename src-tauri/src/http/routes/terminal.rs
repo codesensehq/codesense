@@ -505,7 +505,7 @@ fn emit_hook_status<R: tauri::Runtime>(
                 &launch,
                 tab_session_id,
                 ResumeFacts {
-                    cli: String::from("claude"),
+                    cli: codesense_pty_core::agent_cli::AgentCli::Claude,
                     cli_session_id: String::from(conversation),
                     cwd: Option::map(Option::as_deref(&payload.cwd), std::path::PathBuf::from),
                 },
@@ -1319,7 +1319,7 @@ mod tests {
         launch.begin("seat").unwrap();
         launch.bind("seat", "shell-seat", None).unwrap();
         let facts = |id: &str| ResumeFacts {
-            cli: "claude".into(),
+            cli: codesense_pty_core::agent_cli::AgentCli::Claude,
             cli_session_id: id.into(),
             cwd: Some("/work/repo".into()),
         };

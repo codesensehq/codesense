@@ -41,7 +41,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use tauri::{AppHandle, Manager};
-use uuid::Uuid;
 
 use super::agent_audit::{self, AuditEvent};
 use super::dashboard_launch::prebind::{AppPreBindPort, PreBindReservation};
@@ -1874,20 +1873,36 @@ pub(crate) async fn launch_managed_dir_session_typed(
     // the session-END teardown choke (`record_signal_outcome`) can read the agent's own session log
     // into `{run_id}.turns.json` without re-reading the adapter. `None` = the runtime declares no
     // interactive capability, so the run stays on the neutral outcome+summary spine.
+    // A fresh launch of a CLI that takes its conversation's id is given one, and the launch's
+    // record keeps it, so a restart can resume that conversation.
+    let conversation = match mint_conversation(
+        Option::as_ref(&profile.conversation),
+        fresh,
+        &mut launch_args,
+        crate::runtime::now_ms(),
+    ) {
+        Ok(conversation) => conversation,
+        Err(error) => {
+            crate::commands::dashboard_launch::abort_and_notify(app, &state, handle);
+            return Err(LaunchError::Other(error));
+        }
+    };
+    if let Some(id) = &conversation {
+        DashboardLaunchState::note_resume_of_handle(
+            &state,
+            handle,
+            crate::commands::dashboard_launch::ResumeFacts {
+                cli: agent.runtime,
+                cli_session_id: String::clone(id),
+                cwd: Some(std::path::PathBuf::from(cwd)),
+            },
+        );
+    }
     if let Some(descriptor) = profile.structured_interactive.clone() {
-        let id_argv = Option::and_then(Option::as_ref(&profile.conversation), |c| {
-            Option::as_deref(&c.id_argv)
-        });
-        let capture =
-            match prepare_interactive_capture(descriptor, id_argv, fresh, &mut launch_args, || {
-                Uuid::new_v4().to_string()
-            }) {
-                Ok(capture) => capture,
-                Err(error) => {
-                    crate::commands::dashboard_launch::abort_and_notify(app, &state, handle);
-                    return Err(LaunchError::Other(error));
-                }
-            };
+        let capture = InteractiveCaptureContext {
+            descriptor,
+            agent_session_id: conversation,
+        };
         // Personal launches still count toward their saved agent's usage.
         if let (true, Some(agent_session)) = (fresh, capture.agent_session_id.clone()) {
             crate::session_usage::attribute_launch(
@@ -1983,25 +1998,25 @@ fn stamp_raw_capture_for_fresh_launch(
     }
 }
 
-pub(crate) fn prepare_interactive_capture(
-    descriptor: codesense_pty_core::agent_cli::InteractiveStructured,
-    id_argv: Option<&[String]>,
+/// The id a fresh launch gives its CLI's conversation, with `launch_args` extended by the
+/// argv that hands it over. `None` for a focus, or a CLI that takes no id at launch.
+pub(crate) fn mint_conversation(
+    conversation: Option<&codesense_pty_core::agent_cli::Conversation>,
     fresh: bool,
     launch_args: &mut Vec<String>,
-    mint_session_id: impl FnOnce() -> String,
-) -> Result<InteractiveCaptureContext, String> {
-    let agent_session_id = match (fresh, id_argv) {
-        (true, Some(template)) => {
-            let id = mint_session_id();
-            launch_args.extend(adapter::expand_session_id_argv(template, &id)?);
-            Some(id)
-        }
-        _ => None,
+    now_ms: u64,
+) -> Result<Option<String>, String> {
+    let Some((conversation, template)) = Option::and_then(conversation, |c| {
+        Option::map(Option::as_ref(&c.id_argv), |argv| (c, argv))
+    }) else {
+        return Ok(None);
     };
-    Ok(InteractiveCaptureContext {
-        descriptor,
-        agent_session_id,
-    })
+    if !fresh {
+        return Ok(None);
+    }
+    let id = codesense_pty_core::agent_cli::IdShape::mint(conversation.id_shape, now_ms);
+    Vec::extend(launch_args, adapter::expand_session_id_argv(template, &id)?);
+    Ok(Some(id))
 }
 
 /// The agent CLI `binary` a session spawns, resolved BEFORE the cap reservation so a missing
@@ -4387,52 +4402,40 @@ mod tests {
     }
 
     #[test]
-    fn interactive_capture_mints_only_for_fresh_opt_in_launches() {
-        use codesense_pty_core::agent_cli::InteractiveStructured;
-        let descriptor = InteractiveStructured {
-            session_log_glob: "~/logs/{session_id}.jsonl".into(),
-            format: codesense_pty_core::agent_cli::TranscriptFormat::AnthropicSessionJsonl,
+    fn a_conversation_id_is_minted_only_for_a_fresh_launch_of_a_cli_that_takes_one() {
+        use codesense_pty_core::agent_cli::{Conversation, IdShape};
+        let takes_one = Conversation {
+            id_argv: Some(vec!["--session-id".into(), "{session_id}".into()]),
+            resume_argv: vec!["--resume".into(), "{session_id}".into()],
+            id_shape: IdShape::OpenCode,
         };
-        let template: Vec<String> = vec!["--session-id".into(), "{session_id}".into()];
         let mut fresh_args = vec!["--existing".into()];
-        let fresh = prepare_interactive_capture(
-            descriptor.clone(),
-            Some(&template),
-            true,
-            &mut fresh_args,
-            || "uuid-1".into(),
-        )
-        .unwrap();
-        assert_eq!(fresh.agent_session_id.as_deref(), Some("uuid-1"));
-        assert_eq!(fresh_args, ["--existing", "--session-id", "uuid-1"]);
+        let id = mint_conversation(Some(&takes_one), true, &mut fresh_args, 1_765_000_000_000)
+            .unwrap()
+            .unwrap();
+        assert!(id.starts_with("ses_50dcd4dffffe"), "{id}");
+        assert_eq!(fresh_args, ["--existing", "--session-id", id.as_str()]);
 
         let mut focus_args = vec!["--existing".into()];
-        let focus = prepare_interactive_capture(
-            descriptor,
-            Some(&template),
-            false,
-            &mut focus_args,
-            || panic!("focus must not mint"),
-        )
-        .unwrap();
-        assert!(focus.agent_session_id.is_none());
+        assert_eq!(
+            mint_conversation(Some(&takes_one), false, &mut focus_args, 0),
+            Ok(None)
+        );
         assert_eq!(focus_args, ["--existing"]);
-    }
 
-    #[test]
-    fn legacy_interactive_capture_keeps_launch_argv_byte_identical() {
-        use codesense_pty_core::agent_cli::InteractiveStructured;
-        let descriptor = InteractiveStructured {
-            session_log_glob: "~/logs/{session_id}.jsonl".into(),
-            format: codesense_pty_core::agent_cli::TranscriptFormat::AnthropicSessionJsonl,
+        // Codex names its conversation itself; a CLI with no conversation has none to name.
+        let names_its_own = Conversation {
+            id_argv: None,
+            ..takes_one
         };
-        let mut args = vec!["--existing".into()];
-        let capture = prepare_interactive_capture(descriptor, None, true, &mut args, || {
-            panic!("a template-less capture must not mint")
-        })
-        .unwrap();
-        assert!(capture.agent_session_id.is_none());
-        assert_eq!(args, ["--existing"]);
+        for conversation in [Some(&names_its_own), None] {
+            let mut args = vec!["--existing".into()];
+            assert_eq!(
+                mint_conversation(conversation, true, &mut args, 0),
+                Ok(None)
+            );
+            assert_eq!(args, ["--existing"]);
+        }
     }
 
     #[test]

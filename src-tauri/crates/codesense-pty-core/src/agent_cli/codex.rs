@@ -145,7 +145,12 @@ static DESCRIPTOR: LazyLock<Descriptor> = LazyLock::new(|| {
         }),
         usage_snapshot_timing: true,
         attribution_hook_trust: true,
-        conversation: None,
+        // It takes no id at launch; its usage export names the conversation it opened.
+        conversation: Some(Conversation {
+            id_argv: None,
+            resume_argv: strings(&["resume", "{session_id}"]),
+            id_shape: IdShape::Uuid,
+        }),
         // Its status comes from its activity observer and the bridge, not status hooks.
         project_hooks: None,
         // Every role runs on one install in this range: its root hooks report its main
