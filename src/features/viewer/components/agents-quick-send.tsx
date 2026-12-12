@@ -65,13 +65,6 @@ export interface QuickSendProps {
   manager?: TerminalManager;
 }
 
-/** The popover's size before the user drags its corner, in its chat and its CLI alike (one size,
- *  so a switch never jumps): wide and tall enough to read the CLI's recent output, not only its
- *  prompt. `height` is the body's. */
-export const POPOVER_DEFAULT_SIZE = { width: 620, height: 460 };
-export const POPOVER_MIN_SIZE = { width: 380, height: 260 };
-/** Where the dragged size is remembered, on this Mac, for both views. */
-export const POPOVER_SIZE_KEY = "codesense.agents.popover.size";
 
 /** Typing into the agent's terminal: Escape belongs to the CLI, not the popup. */
 const inTerminal = (dialog: HTMLElement) =>

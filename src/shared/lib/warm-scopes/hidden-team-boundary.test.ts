@@ -176,11 +176,6 @@ const SITES: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: "window resize measurement; no input, no id lookup.",
   },
-  "src/features/viewer/components/agents-popover.ts": {
-    count: 7,
-    reason:
-      "an agents popover, anchored to the control the user opened; closes on its own outside press and acts on its own DOM, never by id.",
-  },
   "src/features/viewer/components/agents-tree-view.tsx": {
     count: 2,
     reason:

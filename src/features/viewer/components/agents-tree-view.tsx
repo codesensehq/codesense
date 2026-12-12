@@ -2,6 +2,11 @@
 import { questionFor } from "@/shared/lib/managed-session";
 export { questionFor } from "@/shared/lib/managed-session";
 import { appPopoverBounds } from "@/shared/lib/popover-bounds";
+import {
+  QUICK_VIEW_TRIGGER_ATTR,
+  closeQuickView,
+  quickViewTarget,
+} from "@/features/viewer/lib/quick-view-store";
 import { queryShown } from "@/shared/lib/warm-scopes";
 import { activityLine } from "../lib/agent-list-search";
 import { ringWithRollUp, tabRingWith } from "../lib/tab-status-ring";
@@ -178,6 +183,7 @@ import {
   hasAnyModifier,
   hasCommandModifier,
   hasMod,
+  hasPlatformMod,
   isMac,
 } from "@/shared/lib/shortcuts/keystroke";
 import {
@@ -1467,6 +1473,12 @@ export function AgentsTreeView({
       )}
     </>
   );
+}
+
+/** Whether the quick view shows `teamKey`'s agent `handle`. */
+function isPeeked(teamKey: string, handle: string): boolean {
+  const shown = quickViewTarget();
+  return shown?.kind === "agent" && shown.teamKey === teamKey && shown.handle === handle;
 }
 
 /** The name an agent of `teamKey` shows, found among the teams' nodes; the handle when it is not
@@ -3229,21 +3241,16 @@ const AgentListRow = memo(function AgentListRow({
             aria-description={where ? `${where}\n${tooltip}` : undefined}
             // The agent's own row is the current one; its Pinned copy only repeats it.
             aria-current={(current && !inPinned) || undefined}
+            // A click looks at the agent in the quick view (a second click on it closes it), as a
+            // click on a file does; ⌘-click or a double click goes to its tab. An agent with no
+            // quick view (offline) shows itself on a click.
+            {...{ [QUICK_VIEW_TRIGGER_ATTR]: "" }}
             onClick={(e) => {
-              // Option-click opens the quick-send popup; a plain click shows the agent. On an
-              // offline agent Option-click does nothing (no popup, no show).
-              if (e.altKey) {
-                quickSendFn?.(row, rowTeam, e.currentTarget, waiting ?? undefined);
-                return;
-              }
-              // Live: a session with no tab of its own shows its quick view, which offers to open
-              // the tab (Open tab), rather than adopting it on a plain click.
-              if (quickViewWhenTabless && quickSendFn && (facts.tabless || hidden)) {
-                quickSendFn(row, rowTeam, e.currentTarget, waiting ?? undefined);
-                return;
-              }
-              onReveal(row);
+              if (hasPlatformMod(e) || !quickSendFn) return onReveal(row);
+              if (isPeeked(rowTeam, row.handle)) return closeQuickView();
+              quickSendFn(row, rowTeam, e.currentTarget, waiting ?? undefined);
             }}
+            onDoubleClick={() => onReveal(row)}
             onKeyDown={(e) => {
               const plainKey = !hasCommandModifier(e);
               // M opens the inbox chat (offline agents too: their inbox keeps the mail).
@@ -3252,9 +3259,14 @@ const AgentListRow = memo(function AgentListRow({
                 if (!e.repeat) onChat(row, rowTeam, e.currentTarget, waiting ?? undefined);
                 return;
               }
-              // Enter, Space and Q open the quick view popup: the keyboard's way to the terminal
-              // without leaving the person's own tab.
-              const opens = e.key === "Enter" || e.key === " " || (/^q$/i.test(e.key) && plainKey);
+              // Enter goes to the agent's tab, as a double click does.
+              if (e.key === "Enter" && plainKey && !e.shiftKey) {
+                e.preventDefault();
+                if (!e.repeat) onReveal(row);
+                return;
+              }
+              // Space and Q look at it in the quick view, without leaving the person's own tab.
+              const opens = e.key === " " || (/^q$/i.test(e.key) && plainKey);
               if (quickSendFn && opens) {
                 e.preventDefault();
                 if (!e.repeat) quickSendFn(row, rowTeam, e.currentTarget, waiting ?? undefined);
