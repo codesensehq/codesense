@@ -668,6 +668,13 @@ wrap_load_handler! {
             }
         }
 
+        /// A main-frame page that failed stops its spinner (an aborted load is replaced by the next).
+        fn on_load_error(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, error_code: Errorcode, _error_text: Option<&CefString>, _failed_url: Option<&CefString>) {
+            if frame.is_some_and(|f| f.is_main() != 0) && error_code != Errorcode::ABORTED {
+                stop_spinner(&self.key);
+            }
+        }
+
         fn on_load_end(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, http_status_code: c_int) {
             let Some(frame) = frame else { return };
             if frame.is_main() == 0 || !(200..400).contains(&http_status_code) {
@@ -682,13 +689,30 @@ wrap_load_handler! {
             if is_loading != 0 {
                 super::navigation_started(&self.key);
             }
+            let loading = super::loading_now(&self.key, is_loading != 0);
             with_app(|app| {
                 update_state(app, &self.key, |s| {
-                    s.loading = is_loading != 0;
+                    s.loading = loading;
                     s.can_back = can_go_back != 0;
                     s.can_forward = can_go_forward != 0;
                 })
             });
+        }
+    }
+}
+
+/// Tab `key` is no longer loading: a failed page, or its renderer gone.
+fn stop_spinner(key: &str) {
+    let loading = super::loading_now(key, false);
+    with_app(|app| update_state(app, key, |s| s.loading = loading));
+}
+
+wrap_request_handler! {
+    struct TabRequests { key: String }
+    impl RequestHandler {
+        /// The page's renderer crashed or was killed: nothing is loading any more.
+        fn on_render_process_terminated(&self, _browser: Option<&mut Browser>, _status: TerminationStatus, _error_code: c_int, _error_string: Option<&CefString>) {
+            stop_spinner(&self.key);
         }
     }
 }
@@ -787,6 +811,9 @@ wrap_client! {
         }
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
             Some(TabLifeSpan::new(self.key.clone()))
+        }
+        fn request_handler(&self) -> Option<RequestHandler> {
+            Some(TabRequests::new(self.key.clone()))
         }
     }
 }
@@ -985,6 +1012,9 @@ pub fn open(window: &WebviewWindow, key: &str, url: &str) -> Result<(), String> 
         )
     });
     set_tab(key, |t| t.created = true);
+    if start != "about:blank" {
+        super::sent_somewhere(key);
+    }
     log::info!(target: "browser", "opened {key}");
     Ok(())
 }
@@ -1025,6 +1055,7 @@ pub fn navigate(key: &str, url: &str) -> Result<(), String> {
         let tabs = tabs.borrow();
         let tab = tabs.get(key).ok_or("no such Browser tab")?;
         let frame = tab.browser.main_frame().ok_or("the page has no frame")?;
+        super::sent_somewhere(key);
         frame.load_url(Some(&CefString::from(url)));
         Ok(())
     })
@@ -1034,6 +1065,9 @@ pub fn go(key: &str, way: &str) -> Result<(), String> {
     TABS.with(|tabs| {
         let tabs = tabs.borrow();
         let browser = &tabs.get(key).ok_or("no such Browser tab")?.browser;
+        if way != "stop" {
+            super::sent_somewhere(key);
+        }
         match way {
             "back" => browser.go_back(),
             "forward" => browser.go_forward(),

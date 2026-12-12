@@ -778,6 +778,7 @@ pub(crate) async fn act(
         match action {
             "navigate" => {
                 let url = navigable(text("url").unwrap_or_default())?;
+                crate::browser::sent_somewhere(tile);
                 cdp.call("Page.navigate", json!({"url": url})).await?;
             }
             way => step_history(cdp, if way == "back" { -1 } else { 1 }).await?,

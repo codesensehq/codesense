@@ -135,6 +135,9 @@ struct TabState {
     /// How many times the tab started loading a page: an act compares it before and after to learn,
     /// without polling, whether it started one.
     navigations: u64,
+    /// Sent somewhere (an address, an agent's navigate, back, forward, reload) and not done
+    /// loading yet: its spinner shows even while the page is still blank.
+    sent: bool,
     /// Woken on every change to the tab: a page starting, loading flipping, a new title.
     changed: Arc<tokio::sync::Notify>,
 }
@@ -380,6 +383,29 @@ fn set_tab(key: &str, change: impl FnOnce(&mut TabState)) {
     if let Some(tab) = shared().tabs.lock().unwrap().get_mut(key) {
         change(tab);
     }
+}
+
+/// Whether a tab's spinner shows: while its page loads, but not for a blank tab's own blank page
+/// (a new tab loads about:blank, which is nothing to wait for), unless the tab was sent somewhere.
+fn shows_loading(is_loading: bool, url: &str, sent: bool) -> bool {
+    is_loading && (sent || !(str::is_empty(url) || url == "about:blank"))
+}
+
+/// Tab `key` was sent somewhere: its spinner shows from the start, before the address changes.
+pub(crate) fn sent_somewhere(key: &str) {
+    set_tab(key, |tab| tab.sent = true);
+}
+
+/// The tab's loading flipped: whether it shows its spinner now. Done loading, it is no longer
+/// on its way anywhere.
+#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+fn loading_now(key: &str, is_loading: bool) -> bool {
+    let mut tabs = shared().tabs.lock().unwrap();
+    let Some(tab) = tabs.get_mut(key) else { return false };
+    if !is_loading {
+        tab.sent = false;
+    }
+    shows_loading(is_loading, &tab.state.url, tab.sent)
 }
 
 /// The agent driving the tab now, if one is (within the grace after it stopped).
@@ -807,6 +833,16 @@ mod tests {
         assert_eq!(app_chord(KEY_ALT, 0x25), None);
         assert_eq!(app_chord(0, 0x41), None);
         assert_eq!(app_chord(KEY_COMMAND | KEY_ALT, 0x70), None, "an unmapped key stays");
+    }
+
+    #[test]
+    fn a_blank_tab_shows_no_spinner_unless_it_was_sent_somewhere() {
+        use super::shows_loading;
+        assert!(!shows_loading(true, "about:blank", false), "a new tab's own blank page");
+        assert!(!shows_loading(true, "", false));
+        assert!(shows_loading(true, "about:blank", true), "a blank tab on its way to a page");
+        assert!(shows_loading(true, "https://example.com/", false), "a page loading");
+        assert!(!shows_loading(false, "https://example.com/", true), "done: never a spinner");
     }
 
     use super::*;
