@@ -292,7 +292,13 @@ function renderApp(): void {
     });
     return;
   }
-  void import("./app/App").then(({ default: App }) => mountRoot(rootEl, <App />));
+  void import("./app/App").then(({ default: App }) => {
+    mountRoot(rootEl, <App />);
+    // The Browser's engine starts ahead of a first Browser tab, after this window is up.
+    if (import.meta.env.MODE !== "mock") {
+      void import("@/features/browser/lib/browser-prewarm").then((m) => m.prewarmBrowserSoon());
+    }
+  });
 }
 
 /** Both roots render inside the same providers. */

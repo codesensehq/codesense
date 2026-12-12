@@ -2008,6 +2008,7 @@ pub fn run() {
             commands::app_tile::presence_take_back_all,
             browser::browser_engine_status,
             browser::browser_open,
+            browser::browser_prewarm,
             browser::browser_place,
             browser::browser_navigate,
             browser::browser_go,

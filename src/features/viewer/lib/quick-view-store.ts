@@ -6,7 +6,7 @@ import { buildTeamKey, getActiveTeamKey, parseTeamKey } from "@/shared/lib/team-
 import { tileKindOf, type TileKind } from "@/shared/tiling/tile-kinds";
 
 import { openTargetInTiles } from "./open-target-in-tiles";
-import { fileTileKeyOf, liveCopyOf, openKeyInTiles } from "./tile-key-actions";
+import { fileTileKeyOf, liveCopyOf, openChangeInTiles, openKeyInTiles } from "./tile-key-actions";
 
 /** A file a click resolved: its team and absolute path, with the anchor it was asked at. */
 export interface QuickViewFile {
@@ -15,6 +15,10 @@ export interface QuickViewFile {
   team: string;
   path: string;
   hash?: string;
+  /** A changed file peeked from the nav's Changes: the repo its Changes are read against. */
+  changes?: string;
+  /** With `changes`, what the sheet shows (its Changes | File control): its Changes first. */
+  mode?: "changes" | "file";
 }
 
 /** A tile that isn't a file, by its key (a built-in page such as Settings, the Inbox), drawn by
@@ -88,12 +92,29 @@ export function peekTeamFile(teamKey: string, path: string): boolean {
   return true;
 }
 
+/** {@link peekTeamFile} on the file's Changes against `repoPath`, as the nav's Changes list
+ *  peeks a changed file. */
+export function peekTeamChange(teamKey: string, path: string, repoPath: string): boolean {
+  const { orgSlug: org, teamName: team } = parseTeamKey(teamKey);
+  if (!team) return false;
+  peekFile({ org, team, path, changes: repoPath, mode: "changes" });
+  return true;
+}
+
+/** Switches a peeked changed file between its Changes and the file. */
+export function setQuickViewMode(mode: "changes" | "file"): void {
+  const shown = useStore.getState().target;
+  if (shown?.kind === "file" && shown.changes) useStore.setState({ target: { ...shown, mode } });
+}
+
 /** The nav's selection moved to `path`: while the quick view shows a file it shows this one
  *  instead (Finder's Quick Look follows the selection); with nothing peeked it does nothing. */
 export function followPeek(teamKey: string, path: string): void {
   const shown = useStore.getState().target;
   if (shown?.kind !== "file" || shown.path === path) return;
-  peekTeamFile(teamKey, path);
+  // Following through the Changes list keeps showing Changes.
+  if (shown.changes) peekTeamChange(teamKey, path, shown.changes);
+  else peekTeamFile(teamKey, path);
 }
 
 export function closeQuickView(): void {
@@ -108,6 +129,9 @@ export function openDirect(target: QuickViewFile | QuickViewTile): boolean {
     return !!onScreen && openKeyInTiles(onScreen, target.key);
   }
   const { org, team, path, hash } = target;
+  // A peek of a file's Changes opens its tile on them, as a click in the nav's Changes does.
+  if (target.changes && target.mode !== "file")
+    return openChangeInTiles(buildTeamKey(org, team), target.changes, path, { preview: false });
   return openTargetInTiles({ org, team, path }, { preview: false, ...(hash ? { hash } : {}) });
 }
 

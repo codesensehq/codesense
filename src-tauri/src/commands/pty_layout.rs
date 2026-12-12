@@ -641,6 +641,7 @@ pub async fn terminal_layout_snapshot(
     if !read.app_wide {
         return Ok(replies);
     }
+    crate::live_hub::boot::mark("main window read the layout");
     // Read under the webview's own boot, so the restore never prunes what it shows.
     super::dashboard_launch::spawn_local_launch_restore(&app, &replies);
     // SV-7: a read of the layout is the app settling what it hosts: claim it

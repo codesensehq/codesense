@@ -378,6 +378,7 @@ impl LocalRuntimeAdmission {
                     namespace: client.namespace().into(),
                 },
             )?;
+            crate::live_hub::boot::mark("session server connected");
             for (namespace, candidate) in &mut core.candidates {
                 candidate.phase = if namespace == client.namespace() {
                     LocalCandidatePhase::Installed

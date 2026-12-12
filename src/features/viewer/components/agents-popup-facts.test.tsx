@@ -33,15 +33,19 @@ describe("the agent popover's facts line", () => {
     expect(screen.queryByTestId("agent-popup-using")).toBeNull();
   });
 
-  it("says the app it is using only while the person lets it use their apps", () => {
+  it("says the app it is using only while the person lets it use their apps and it works", () => {
     usePresenceStore.setState({ bySession: { "s-kit": { app: "sheets" } } } as never);
-    const { rerender } = render(<PopupFacts row={row()} workspace="Q2 review" />);
+    const working = row({ effectiveStatus: "running" });
+    const { rerender } = render(<PopupFacts row={working} workspace="Q2 review" />);
     expect(screen.queryByTestId("agent-popup-using")).toBeNull();
     applyPresentSnapshot({
       byRole: { "_worker/acme/core/kit": { present: true, hidden: false } },
     } as never);
-    rerender(<PopupFacts row={row()} workspace="Q2 review" />);
+    rerender(<PopupFacts row={working} workspace="Q2 review" />);
     expect(screen.getByTestId("agent-popup-using")).toHaveTextContent(/^using /);
+    // Done, or waiting on the person, it uses nothing: the last app it acted in is not news.
+    rerender(<PopupFacts row={row({ effectiveStatus: "idle" })} workspace="Q2 review" />);
+    expect(screen.queryByTestId("agent-popup-using")).toBeNull();
   });
 
   it("leaves out what the agent has none of, and draws no line with nothing to say", () => {

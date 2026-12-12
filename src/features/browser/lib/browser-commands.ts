@@ -36,6 +36,9 @@ export const BROWSER_STATE_EVENT = "browser:state";
 
 export const browserEngineStatus = () => invoke<BrowserEngineStatus>("browser_engine_status");
 
+/** Starts the engine ahead of a first Browser tab, when Rust finds it worth it. */
+export const browserPrewarm = () => invoke<void>("browser_prewarm");
+
 /** Opens the tab's page in this window (none: a blank page under the start page). A tab that has
  *  one keeps it, and moves it here from another window. */
 export const browserOpen = (key: string, url?: string) =>

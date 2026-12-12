@@ -1255,3 +1255,57 @@ fn prepared_views_are_held() {
         .iter()
         .any(|delta| delta["viewKey"] == unheld.view_key.as_str()));
 }
+
+thread_local! {
+    /// Runs as a catalog scan starts reading files: a test checks what is held then.
+    static SCAN_HOOK: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+pub(super) fn scan_hook() {
+    SCAN_HOOK.with(|hook| {
+        if let Some(hook) = hook.borrow_mut().as_mut() {
+            hook();
+        }
+    });
+}
+
+#[test]
+fn the_catalog_scan_reads_its_files_with_the_hub_lock_released() {
+    use crate::routines::test_support::{launch_app, TempHome};
+    let home = TempHome::new();
+    let caller = Caller {
+        home: home.codesense_home(),
+        principal: alice(),
+    };
+    let key = save_team_agent(
+        &caller.home,
+        &caller.principal,
+        agent("scanned", AgentCli::Codex),
+    );
+    let app = launch_app(&caller.home);
+    app.manage(super::super::LiveHub::default());
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::<bool>::new()));
+    let (hook_app, hook_seen) = (app.handle().clone(), seen.clone());
+    SCAN_HOOK.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move || {
+            let hub = hook_app.state::<super::super::LiveHub>();
+            hook_seen.borrow_mut().push(hub.model.try_lock().is_ok());
+        }))
+    });
+    // The hub's first pass (the boot read), then a page opening its view.
+    refresh(app.handle(), &caller).unwrap();
+    prepare(app.handle(), &caller, "page", Scope::Native, None, true, 1).unwrap();
+    SCAN_HOOK.with(|hook| *hook.borrow_mut() = None);
+    let seen = seen.borrow();
+    assert!(!seen.is_empty(), "the scan ran");
+    assert!(
+        seen.iter().all(|free| *free),
+        "every scan read its files with the model lock free: {seen:?}"
+    );
+    // And it still landed: the definition is in the catalog.
+    let hub = app.state::<super::super::LiveHub>();
+    let model = hub.model.lock().unwrap();
+    assert!(model.agent_definitions.catalogs[caller.principal.as_str()]
+        .sources
+        .contains_key(&key.to_string()));
+}

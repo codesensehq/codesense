@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { useEffect, useRef, type ReactNode } from "react";
 
+import { Segmented } from "@/components/ui/segmented";
+import { MarkdownRedlineViewer } from "@/features/git-sync/components/markdown-redline-viewer";
 import { ExcalidrawViewer } from "@/features/dashboard/components/excalidraw-viewer";
 import { renderViewer } from "@/shared/lib/render-viewer";
 import { basename } from "@/shared/lib/path";
@@ -15,6 +17,7 @@ import { tileBodyKinds } from "@/features/shell/components/tile-body-kinds";
 import {
   openQuickView,
   quickViewTargetHeld,
+  setQuickViewMode,
   usePeekedTileKey,
   useQuickViewFull,
   useQuickViewTarget,
@@ -49,9 +52,17 @@ interface Subject {
   /** The tile key it opens as, for its tab's icon; null when no tile can hold it. */
   tileKey: string | null;
   body: ReactNode;
+  /** A control in the header, before Open: a changed file's Changes | File. */
+  control?: ReactNode;
 }
 
-/** A file, as its tile draws it, read-only, named by its path in its team. */
+const SHOW_OPTIONS = [
+  { value: "changes", label: "Changes" },
+  { value: "file", label: "File" },
+] as const;
+
+/** A file, as its tile draws it, read-only, named by its path in its team; a changed file from
+ *  the nav's Changes shows its Changes first. */
 function FileSheet({ file }: { file: QuickViewFile }) {
   const orgRoot = useOrgStore((s) => s.orgs.find((o) => o.slug === file.org)?.org_root);
   const teamContentPath = orgRoot ? pathToTeamContentDirSync(orgRoot, file.team) : "";
@@ -66,7 +77,33 @@ function FileSheet({ file }: { file: QuickViewFile }) {
       name={basename(file.path)}
       detail={shownPath}
       tileKey={fileTileKeyOf(buildTeamKey(file.org, file.team), file.path)}
-      body={teamContentPath && <FileBody file={file} teamContentPath={teamContentPath} />}
+      control={
+        file.changes && (
+          <Segmented
+            aria-label="Show"
+            value={file.mode ?? "changes"}
+            onValueChange={setQuickViewMode}
+            options={SHOW_OPTIONS}
+          />
+        )
+      }
+      body={
+        teamContentPath &&
+        orgRoot &&
+        (file.changes && file.mode !== "file" ? (
+          // The tile's own Changes, the redline its Changes draws, for a file of any type.
+          <MarkdownRedlineViewer
+            orgRoot={orgRoot}
+            absPath={file.path}
+            teamKey={buildTeamKey(file.org, file.team)}
+            teamContentPath={teamContentPath}
+            navRepoPath={file.changes}
+            active
+          />
+        ) : (
+          <FileBody file={file} teamContentPath={teamContentPath} />
+        ))
+      }
     />
   );
 }
@@ -88,6 +125,7 @@ function QuickViewSheet({
   detail,
   tileKey,
   body,
+  control,
   anchor,
 }: Subject & { target: QuickViewFile | QuickViewTile; anchor?: HTMLElement | null }) {
   const full = useQuickViewFull();
@@ -101,6 +139,7 @@ function QuickViewSheet({
       anchor={anchor}
       name={name}
       detail={detail}
+      actions={control}
       icon={face?.icon ?? <Icon size={16} className="shrink-0 text-muted-foreground" />}
       pill="Preview"
       primary={primary}

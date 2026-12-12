@@ -21,7 +21,13 @@ import { ArrowLeft, ArrowRight, Globe, Lock, RotateCw, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { TileBodyContext } from "@/shared/tiling/tile-host";
 
-import { addressToUrl, pageTabName, SEARCH_URL, splitUrl } from "../lib/browser-address";
+import {
+  addressToUrl,
+  openingText,
+  pageTabName,
+  SEARCH_URL,
+  splitUrl,
+} from "../lib/browser-address";
 import {
   browserClose,
   browserGo,
@@ -231,8 +237,11 @@ export function BrowserTileBody({
         {start ? (
           <StartPage onGo={go} />
         ) : starting ? (
-          <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-            Starting the browser…
+          <div
+            data-browser-opening=""
+            className="flex h-full items-center justify-center text-xs text-muted-foreground"
+          >
+            {openingText(lastAddressOf(tileKey))}
           </div>
         ) : snapshot ? (
           <img

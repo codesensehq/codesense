@@ -9218,7 +9218,8 @@ describe("the person's control over an agent, on its face (D51)", () => {
       expect(document.querySelector('[data-agent-handle="atlas"]')).not.toBeNull(),
     );
     expect(face("atlas")).not.toHaveAttribute("data-present");
-    // The agent last acted in the Gmail tile.
+    // The agent is at work, and last acted in the Gmail tile.
+    act(() => projectSessionStatus("sid-atlas", "running"));
     act(() =>
       usePresenceStore.setState({
         bySession: { "sid-atlas": { session: "sid-atlas", app: "gmail" } as never },
@@ -9228,6 +9229,12 @@ describe("the person's control over an agent, on its face (D51)", () => {
     openFaceMenu("atlas");
     fireEvent.click(await screen.findByRole("menuitem", { name: /^Let .* use my apps$/ }));
     expect(face("atlas")).toHaveAttribute("data-present", "true");
+    expect(within(rowOf("atlas")).getByTestId("agent-using")).toHaveTextContent("using Gmail");
+    // Done or parked, it uses nothing: the line goes while the ring stays; working again, it is back.
+    act(() => projectSessionStatus("sid-atlas", "idle"));
+    expect(within(rowOf("atlas")).queryByTestId("agent-using")).toBeNull();
+    expect(face("atlas")).toHaveAttribute("data-present", "true");
+    act(() => projectSessionStatus("sid-atlas", "running"));
     expect(within(rowOf("atlas")).getByTestId("agent-using")).toHaveTextContent("using Gmail");
     openFaceMenu("atlas");
     fireEvent.click(await screen.findByRole("menuitem", { name: "Take it back" }));

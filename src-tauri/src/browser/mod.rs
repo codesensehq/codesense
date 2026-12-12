@@ -556,8 +556,12 @@ async fn open_in(app: &AppHandle, window: WebviewWindow, key: &str, url: String)
         ..Default::default()
     });
     let owned = key.to_string();
+    mark_asked(true);
+    let asked = std::time::Instant::now();
     started(app).await?;
     on_main(app, move || open(&window, &owned, &url)).await??;
+    // One line per tab the person opens: how long each one (not only the first) took to get a page.
+    log::info!(target: "browser", "{key}'s page is up {} ms after it was asked for", asked.elapsed().as_millis());
     // Say where the page is now: a tab that shows a page an agent already drove fills its address
     // row from this, not from events sent before it listened.
     update_state(app, key, |_| {});
@@ -776,6 +780,119 @@ fn forget(key: &str) {
     shared().person_input.lock().unwrap().remove(key);
 }
 
+/// The stages of the run's first Browser tab, each logged once at INFO with the time since it was
+/// asked for, so a slow first tab says which stage took the time. The engine's stages count from
+/// the first ask of the run (a tab or the pre-warm), the page's from the first tab's.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum OpenMark {
+    StartRan,
+    EngineUp,
+    PageMade,
+    PageLoaded,
+}
+
+/// The run's first ask for the engine, and by whom; the first tab's ask.
+static ENGINE_ASKED: OnceLock<(std::time::Instant, &'static str)> = OnceLock::new();
+static TAB_ASKED: OnceLock<std::time::Instant> = OnceLock::new();
+/// The marks already logged this run.
+static MARKED: Mutex<Vec<OpenMark>> = Mutex::new(Vec::new());
+
+/// The engine was asked to start, by a tab or ahead of one.
+fn mark_asked(by_tab: bool) {
+    let by = if by_tab {
+        "for a tab"
+    } else {
+        "ahead of a tab"
+    };
+    if ENGINE_ASKED.set((std::time::Instant::now(), by)).is_ok() {
+        log::info!(target: "browser", "the browser engine was asked to start ({by})");
+    }
+    if by_tab {
+        let _ = TAB_ASKED.set(std::time::Instant::now());
+    }
+}
+
+/// Logs `stage` the first time it happens this run.
+#[cfg_attr(
+    not(all(target_os = "macos", feature = "browser-engine")),
+    allow(dead_code)
+)]
+pub(crate) fn mark(stage: OpenMark) {
+    let (asked, says) = match stage {
+        OpenMark::StartRan => (ENGINE_ASKED.get().map(|a| a.0), "the engine's start ran"),
+        OpenMark::EngineUp => (ENGINE_ASKED.get().map(|a| a.0), "the engine is up"),
+        OpenMark::PageMade => (TAB_ASKED.get().copied(), "the first tab's page was made"),
+        OpenMark::PageLoaded => (TAB_ASKED.get().copied(), "the first tab's page loaded"),
+    };
+    let Some(asked) = asked else { return };
+    if first_mark(&MARKED, stage) {
+        let by = ENGINE_ASKED.get().map_or("", |a| a.1);
+        log::info!(target: "browser", "{says} {} ms after it was asked for ({by})", asked.elapsed().as_millis());
+    }
+}
+
+/// Whether `stage` is marked for the first time (and so is now).
+fn first_mark(marked: &Mutex<Vec<OpenMark>>, stage: OpenMark) -> bool {
+    let mut marked = marked.lock().unwrap();
+    if marked.contains(&stage) {
+        return false;
+    }
+    marked.push(stage);
+    true
+}
+
+/// Starts the engine ahead of a first Browser tab, so that tab shows its page at once instead of
+/// waiting for the engine. The main window asks once it is up. Only for a profile that has used the
+/// Browser, and not in Low Power Mode or under memory pressure: the engine's processes cost memory
+/// that only Browser users should pay.
+#[tauri::command]
+pub async fn browser_prewarm(app: AppHandle) {
+    let used =
+        profile::root_for(&app).is_ok_and(|root| std::path::Path::exists(&profile::profile(&root)));
+    if !status().available || !worth_prewarming(used, low_power_mode(), memory_pressed()) {
+        return;
+    }
+    mark_asked(false);
+    if let Err(why) = started(&app).await {
+        log::info!(target: "browser", "the browser engine didn't start ahead of a tab: {why}");
+    }
+}
+
+/// Whether to start the engine ahead of a tab.
+fn worth_prewarming(used_before: bool, low_power: bool, memory_pressed: bool) -> bool {
+    used_before && !low_power && !memory_pressed
+}
+
+/// Whether Low Power Mode is on.
+fn low_power_mode() -> bool {
+    #[cfg(target_os = "macos")]
+    return objc2_foundation::NSProcessInfo::processInfo().isLowPowerModeEnabled();
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
+/// Whether the system reports memory pressure (its warning or critical level).
+fn memory_pressed() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let mut level: libc::c_int = 0;
+        let mut size = std::mem::size_of::<libc::c_int>();
+        // SAFETY: a valid name, and an out pointer and size for one c_int.
+        let read = unsafe {
+            libc::sysctlbyname(
+                c"kern.memorystatus_vm_pressure_level".as_ptr(),
+                (&mut level as *mut libc::c_int).cast(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        return read == 0 && level > 1;
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
 /// Readies the engine before the app starts any thread (`main`). A no-op without the engine.
 pub fn prepare() {
     #[cfg(all(target_os = "macos", feature = "browser-engine"))]
@@ -790,6 +907,38 @@ pub fn shutdown() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn each_first_tab_mark_is_logged_once_a_run() {
+        use super::{first_mark, OpenMark};
+        let marked = std::sync::Mutex::new(Vec::new());
+        assert!(first_mark(&marked, OpenMark::StartRan));
+        assert!(
+            first_mark(&marked, OpenMark::PageLoaded),
+            "marks are independent"
+        );
+        assert!(
+            !first_mark(&marked, OpenMark::StartRan),
+            "a second start says nothing"
+        );
+        assert!(
+            !first_mark(&marked, OpenMark::PageLoaded),
+            "every later page load says nothing"
+        );
+        assert!(first_mark(&marked, OpenMark::EngineUp));
+    }
+
+    #[test]
+    fn the_engine_starts_ahead_only_for_a_browser_user_with_room() {
+        use super::worth_prewarming;
+        assert!(worth_prewarming(true, false, false));
+        assert!(
+            !worth_prewarming(false, false, false),
+            "never used the Browser: nothing to pay for"
+        );
+        assert!(!worth_prewarming(true, true, false), "Low Power Mode");
+        assert!(!worth_prewarming(true, false, true), "memory pressure");
+    }
+
     #[test]
     fn the_start_is_posted_until_it_runs_and_never_forever() {
         use std::cell::Cell;

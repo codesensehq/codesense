@@ -87,7 +87,8 @@ import { openTilePaths } from "../lib/open-tile-paths";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { NavContextMenu, type NavSprintMenu } from "./status-nav/nav-context-menu";
 import { useActiveTeamStarterPage } from "@/features/viewer/hooks/use-team-starter-page";
-import { openChangeInTiles } from "@/features/viewer/lib/tile-key-actions";
+import { openChangeInTiles, tileKeysOn } from "@/features/viewer/lib/tile-key-actions";
+import { followPeek, peekTeamChange, peekTeamFile } from "@/features/viewer/lib/quick-view-store";
 import { isStarterPagePath } from "@/features/viewer/lib/team-starter-page";
 import { NavDialogs } from "./status-nav/nav-dialogs";
 import { InlineRenameRow } from "./status-nav/inline-rename-row";
@@ -532,6 +533,9 @@ export function NavFileActionsOwner({
     [contextAgents, rawSearchQuery],
   );
   const searchQuery = useDeferredValue(searchParts.text);
+  // A typed search finds files across every workspace: it reads the team's whole tree, not
+  // only the folder the list is drilled into.
+  const searchesAll = searchQuery.trim() !== "" && !!fullTeamTree && !!isDrilledIn;
   const tokenAgent = useMemo(
     () =>
       searchParts.agent && contextAgents
@@ -630,7 +634,15 @@ export function NavFileActionsOwner({
     },
     [teamKey, repoPath],
   );
-  const openChangePreview = useCallback((p: string) => openChange(p, false), [openChange]);
+  // A click on a changed file peeks its Changes in the quick view (Open puts them in a tile);
+  // with no tiles it opens a preview tab, as before.
+  const openChangePreview = useCallback(
+    (p: string) => {
+      if (tileKeysOn() && peekTeamChange(teamKey, p, repoPath)) return;
+      openChange(p, false);
+    },
+    [openChange, teamKey, repoPath],
+  );
   const openChangePinned = useCallback((p: string) => openChange(p, true), [openChange]);
 
   // A changed doc no story or epic claims can be attached to one, from its row.
@@ -691,13 +703,13 @@ export function NavFileActionsOwner({
     isSearching,
     lensCounts,
   } = useNavItems({
-    tree,
+    tree: (searchesAll && fullTeamTree) || tree,
     graphProp,
     expandedPaths,
     genericExpandedPaths,
     refreshKey,
     viewerRootPath,
-    isDrilledIn,
+    isDrilledIn: searchesAll ? false : isDrilledIn,
     teamKey,
     surface: navSurface,
     rootPath,
@@ -1185,9 +1197,24 @@ export function NavFileActionsOwner({
   );
   // The open-file dots read the tile registry the nav's Open section reads.
   const cells = useTileCellTabs((st) => cellsOfTeam(st.byTeam, teamKey));
+  // Space on a file row toggles its quick view (Finder's Quick Look); while one shows, moving to
+  // another file row shows that one. In Changes, both show a file's Changes.
+  const peekRow = useCallback(
+    (path: string, follow: boolean) => {
+      if (!tileKeysOn()) return;
+      if (follow) followPeek(teamKey, path);
+      else if (changesView) peekTeamChange(teamKey, path, repoPath);
+      else peekTeamFile(teamKey, path);
+    },
+    [teamKey, changesView, repoPath],
+  );
   const rowMarks = useMemo<RowMarks>(
-    () => ({ open: openTilePaths(cells, viewerRootPath ?? ""), cameFrom: shownCameFrom }),
-    [cells, viewerRootPath, shownCameFrom],
+    () => ({
+      open: openTilePaths(cells, viewerRootPath ?? ""),
+      cameFrom: shownCameFrom,
+      peek: peekRow,
+    }),
+    [cells, viewerRootPath, shownCameFrom, peekRow],
   );
   const rowCallbacks: RowInteractionModel = useMemo(
     () => ({
