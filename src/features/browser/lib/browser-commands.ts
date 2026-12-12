@@ -33,6 +33,16 @@ export interface PageRect {
 }
 
 export const BROWSER_STATE_EVENT = "browser:state";
+/** A page opened a popup as a Browser tab of its own, or the popup closed itself. */
+export const BROWSER_POPUP_EVENT = "browser:popup";
+
+/** {@link BROWSER_POPUP_EVENT}'s payload: the popup's tab, the tab whose page opened it, and
+ *  whether it closed itself. */
+export interface BrowserPopup {
+  key: string;
+  opener: string;
+  closed: boolean;
+}
 
 export const browserEngineStatus = () => invoke<BrowserEngineStatus>("browser_engine_status");
 

@@ -43,6 +43,19 @@ use tokio::sync::oneshot;
 pub const ENGINE_MISSING: &str = "The browser engine isn't in this build.";
 /// The event the address row reads.
 pub const STATE_EVENT: &str = "browser:state";
+/// A page opened a popup as a Browser tab of its own, or that popup closed itself
+/// ([`BrowserPopup`]): the UI opens it beside its opener, or closes it and shows the opener.
+#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+pub const POPUP_EVENT: &str = "browser:popup";
+
+/// [`POPUP_EVENT`]'s payload.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserPopup {
+    pub key: String,
+    pub opener: String,
+    pub closed: bool,
+}
 /// A shortcut pressed in a page (`{key, action}`): action `history` or `address` for the tab's
 /// own UI, or `keys` with a `chord` for the window's shortcuts (`app_chord`).
 #[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
@@ -140,6 +153,9 @@ struct TabState {
     sent: bool,
     /// Woken on every change to the tab: a page starting, loading flipping, a new title.
     changed: Arc<tokio::sync::Notify>,
+    /// The tab whose page opened this one as a popup (`window.open`, a sign-in window): the page
+    /// keeps it as `window.opener`, and closing itself, hands the person back to it.
+    opener: Option<String>,
 }
 
 #[derive(Default)]
@@ -379,6 +395,37 @@ async fn wait_for(key: &str, within: Duration, done: impl Fn(&TabState) -> bool)
 }
 
 #[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+/// Starts keeping tab `key`'s state, if it isn't kept yet.
+fn track_tab(key: &str) {
+    shared().tabs.lock().unwrap().entry(key.to_string()).or_insert_with(|| TabState {
+        state: BrowserState { key: key.to_string(), ..Default::default() },
+        ..Default::default()
+    });
+}
+
+/// A new Browser tab's key, as the app names them (`browser:<id>`).
+#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+fn new_tab_key() -> String {
+    format!("browser:{}", &uuid::Uuid::new_v4().simple().to_string()[..12])
+}
+
+/// A page in tab `opener` is opening a popup: the popup's tab key, kept with its opener.
+#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+fn popup_of(opener: &str) -> String {
+    let key = new_tab_key();
+    track_tab(&key);
+    set_tab(&key, |t| t.opener = Some(opener.to_string()));
+    key
+}
+
+/// Tab `key`'s popup event, when a page opened it: the UI opens it beside its opener, or
+/// (`closed`) closes it and shows the opener.
+#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+fn popup_event(key: &str, closed: bool) -> Option<BrowserPopup> {
+    let opener = shared().tabs.lock().unwrap().get(key)?.opener.clone()?;
+    Some(BrowserPopup { key: key.to_string(), opener, closed })
+}
+
 fn set_tab(key: &str, change: impl FnOnce(&mut TabState)) {
     if let Some(tab) = shared().tabs.lock().unwrap().get_mut(key) {
         change(tab);
@@ -551,10 +598,7 @@ pub async fn browser_open(
 /// new: the one way a page is made, for the tab's body and for an agent.
 async fn open_in(app: &AppHandle, window: WebviewWindow, key: &str, url: String) -> Result<(), String> {
     check_key(key)?;
-    shared().tabs.lock().unwrap().entry(key.to_string()).or_insert_with(|| TabState {
-        state: BrowserState { key: key.to_string(), ..Default::default() },
-        ..Default::default()
-    });
+    track_tab(key);
     let owned = key.to_string();
     mark_asked(true);
     let asked = std::time::Instant::now();
@@ -950,6 +994,24 @@ pub fn shutdown() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_popup_tab_keeps_its_opener_until_it_is_gone() {
+        use super::{forget, popup_event, popup_of, track_tab, BrowserPopup};
+        let popup = popup_of("browser:site");
+        assert!(popup.starts_with("browser:") && popup != "browser:site");
+        let opened = popup_event(&popup, false);
+        assert_eq!(
+            opened,
+            Some(BrowserPopup { key: popup.clone(), opener: "browser:site".into(), closed: false })
+        );
+        assert!(popup_event(&popup, true).unwrap().closed);
+        // A tab the person opened is no popup; a popup's tab, once gone, routes nowhere.
+        track_tab("browser:plain");
+        assert_eq!(popup_event("browser:plain", false), None);
+        forget(&popup);
+        assert_eq!(popup_event(&popup, true), None);
+    }
+
     #[test]
     fn a_page_takes_the_keyboard_only_when_the_person_asked() {
         use super::{focus_allowed, FOCUS_ASK_KEPT};

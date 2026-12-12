@@ -9,7 +9,13 @@ import { create } from "zustand";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 import { listenScoped } from "@/shared/windows/listen-scoped";
 
-import { BROWSER_STATE_EVENT, type BrowserState } from "./browser-commands";
+import {
+  BROWSER_POPUP_EVENT,
+  BROWSER_STATE_EVENT,
+  type BrowserPopup,
+  type BrowserState,
+} from "./browser-commands";
+import { routePopup } from "./browser-open";
 
 interface BrowserPagesState {
   pages: Readonly<Record<string, BrowserState>>;
@@ -28,21 +34,28 @@ export const useBrowserPages = create<BrowserPagesState>((set) => ({
     }),
 }));
 
-let listening: Promise<() => void> | null = null;
+let listening: Promise<() => void>[] | null = null;
 
-/** Starts this window's one listener for page changes; later calls do nothing. */
+/** Starts this window's listeners for its pages, once: their changes, and the popups they open
+ *  and close; later calls do nothing. */
 export function listenToBrowserPages(): void {
   if (listening) return;
-  listening = listenScoped<BrowserState>(BROWSER_STATE_EVENT, "every-window", (event) =>
-    useBrowserPages.getState().apply(event.payload),
-  );
-  listening.catch(() => {
-    listening = null;
+  const all = [
+    listenScoped<BrowserState>(BROWSER_STATE_EVENT, "every-window", (event) =>
+      useBrowserPages.getState().apply(event.payload),
+    ),
+    listenScoped<BrowserPopup>(BROWSER_POPUP_EVENT, "every-window", (event) =>
+      routePopup(event.payload),
+    ),
+  ];
+  listening = all;
+  Promise.all(all).catch(() => {
+    if (listening === all) listening = null;
   });
 }
 
-/** Stops the listener (tests). */
+/** Stops the listeners (tests). */
 export function stopListeningToBrowserPages(): void {
-  void listening?.then(safeUnlisten).catch(() => {});
+  for (const sub of listening ?? []) void sub.then(safeUnlisten).catch(() => {});
   listening = null;
 }
