@@ -10,8 +10,9 @@
  *   autosaves each change.
  * - Close keeps the workspace and every agent running (the tabs stay as a closed-but-running
  *   shadow). Delete is the only removal; it ends only the tabs launched there.
- * - Reopening a workspace after a restart relaunches its agents: Claude resumes its
- *   conversation, another CLI starts fresh in the same folder.
+ * - Reopening a workspace after a restart relaunches its agents, each resuming its CLI's
+ *   conversation with the args its launch's record names (`dashboardAgentTabResumes`), kept on
+ *   the workspace while the tab runs; one whose CLI can't resume starts fresh in the same folder.
  * - The file, dashboard and room tabs joined to its tile are saved with it and come back when
  *   it reopens; Delete drops them (`named-workspace-tabs.ts`).
  *
@@ -25,11 +26,7 @@ import {
   slotAreas,
   workspaceScopeOf,
 } from "@/features/shell/slots/slot-areas";
-import {
-  agentBasename,
-  connectAgentSession,
-  makeRealLaunchDeps,
-} from "@/shared/lib/agent-session-launcher";
+import { connectAgentSession, makeRealLaunchDeps } from "@/shared/lib/agent-session-launcher";
 import { CODESENSE_DOCS_SLUG, CODESENSE_DOCS_TEAM } from "@/shared/lib/codesense-docs";
 import {
   FOREMAN_AGENT_KEY,
@@ -37,6 +34,7 @@ import {
   isForemanWorkspaceId,
 } from "@/shared/lib/foreman-workspace";
 import { logger } from "@/shared/lib/logger";
+import { dashboardAgentTabResumes } from "@/tauri/commands";
 import { resolveTeamContentContext } from "@/shared/lib/team-content-context";
 import {
   buildTeamKey,
@@ -338,9 +336,8 @@ async function relaunch(
   i: number,
 ): Promise<void> {
   const role = `${id}#${i}`;
-  const resume = agent.cliSessionId
-    ? { resumeArgs: (agentPath: string) => resumeArgs(agentPath, agent.cliSessionId) }
-    : {};
+  const args = agent.resumeArgs;
+  const resume = args?.length ? { resumeArgs: () => args } : {};
   const name = agent.name ?? agent.agentKey;
   const title = agent.name ? { title: agent.name } : {};
   // A saved agent launches as itself, prepared by the backend; a CLI on the PATH by the name it
@@ -390,12 +387,6 @@ async function relaunch(
   await run()
     .catch(() => {})
     .finally(() => relaunching.delete(role));
-}
-
-/** The args that resume CLI conversation `cliSessionId` at `agentPath`: Claude's
- *  `--resume <id>`; none for another CLI or no conversation, so it starts fresh. */
-export function resumeArgs(agentPath: string, cliSessionId: string | undefined): string[] {
-  return cliSessionId && agentBasename(agentPath) === "claude" ? ["--resume", cliSessionId] : [];
 }
 
 /** Points `agent`'s record at the session that now runs it. Its tab can arrive first, and the
@@ -507,12 +498,36 @@ export function expectAgentTab(sessionId: string): void {
   seen.delete(sessionId);
 }
 
-/** The record for `tab`, keeping what its earlier record knew (its CLI session, adoption). The
- *  agent is the one CodeSense launched in the tab, and its CLI session the one its hooks name. */
+/** The conversation each running tab's resume args were last read for: the one its hook names
+ *  (`null` for a CLI that posts none), so they are read again only when it changes. */
+const resumeReadFor = new Map<string, string | null>();
+
+/** Reads the args that resume `sessionId`'s conversation (a named workspace's tab runs under its
+ *  own session id) when its conversation changed or none are kept yet, and keeps them on the
+ *  agent of workspace `id`. */
+function refreshResumeArgs(id: string, sessionId: string, kept: string[] | undefined): void {
+  const conversation = useAgentStateStore.getState().askBySession[sessionId]?.cliSession ?? null;
+  if (resumeReadFor.has(sessionId) && resumeReadFor.get(sessionId) === conversation && kept) return;
+  resumeReadFor.set(sessionId, conversation);
+  void dashboardAgentTabResumes([sessionId])
+    .then(([answer]) => {
+      const args = answer?.resumeArgs;
+      if (!args || args.join("\0") === kept?.join("\0")) return;
+      const row = namedWorkspaceById(id);
+      if (!row) return;
+      setNamedWorkspaceAgents(
+        id,
+        row.agents.map((a) => (a.sessionId === sessionId ? { ...a, resumeArgs: args } : a)),
+      );
+    })
+    .catch(() => resumeReadFor.delete(sessionId));
+}
+
+/** The record for `tab`, keeping what its earlier record knew (its resume args, adoption). The
+ *  agent is the one CodeSense launched in the tab. */
 function agentFor(tab: TerminalTab, cwd: string, prior?: NamedWorkspaceAgent): NamedWorkspaceAgent {
   const agents = useAgentStateStore.getState();
   const launched = agents.launchBySession[tab.sessionId]?.agent;
-  const cliSessionId = agents.askBySession[tab.sessionId]?.cliSession ?? prior?.cliSessionId;
   // A saved agent keeps its key: its launch records only the CLI it runs.
   const agentKey = isSavedAgentKey(prior?.agentKey) ? prior.agentKey : launched;
   return {
@@ -521,7 +536,7 @@ function agentFor(tab: TerminalTab, cwd: string, prior?: NamedWorkspaceAgent): N
     name: tab.name,
     sessionId: tab.sessionId,
     ...(prior?.handle ? { handle: prior.handle } : {}),
-    ...(cliSessionId ? { cliSessionId } : {}),
+    ...(prior?.resumeArgs ? { resumeArgs: prior.resumeArgs } : {}),
     ...(prior?.tileKey ? { tileKey: prior.tileKey } : {}),
     launchedHere: prior ? prior.launchedHere : true,
   };
@@ -554,6 +569,10 @@ function syncAgents(): void {
       if (!bySession.has(tab.sessionId)) next.push(agentFor(tab, row.cwd ?? ""));
     }
     setNamedWorkspaceAgents(row.id, next);
+    for (const a of next) {
+      if (a.sessionId && live.has(a.sessionId))
+        refreshResumeArgs(row.id, a.sessionId, a.resumeArgs);
+    }
   }
 }
 

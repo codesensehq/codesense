@@ -40,6 +40,13 @@ const launches = vi.hoisted(() => ({
 vi.mock("@/features/dashboard/components/dashboard-launch-controller", () => ({
   connectNamedAgent: launches.named,
 }));
+const resumes = vi.hoisted(() => ({
+  fn: vi.fn(async (_handles: string[]): Promise<unknown[]> => []),
+}));
+vi.mock("@/tauri/commands", async (actual) => ({
+  ...(await actual<typeof import("@/tauri/commands")>()),
+  dashboardAgentTabResumes: resumes.fn,
+}));
 const cli = vi.hoisted(() => ({
   connect: vi.fn(async (..._args: unknown[]) => ({ sessionId: "s-cli" })),
 }));
@@ -438,7 +445,7 @@ describe("the Foreman's agent", () => {
       FOREMAN_WORKSPACE_ID,
       saved(FOREMAN_WORKSPACE_ID, {
         cwd: "/docs",
-        agents: [{ agentKey: FOREMAN_AGENT_KEY, cwd: "/docs", cliSessionId: "c1" }],
+        agents: [{ agentKey: FOREMAN_AGENT_KEY, cwd: "/docs", resumeArgs: ["--resume", "c1"] }],
       }),
     );
     await showForemanWorkspace();
@@ -488,15 +495,24 @@ describe("the Foreman's agent", () => {
 describe("the Foreman's agent after it stops", () => {
   it("comes back, resuming its conversation, when its last tab has closed", async () => {
     await showForemanWorkspace();
-    foremanTabs("s-foreman");
+    // While its tab runs, the workspace keeps the args its launch's record names.
+    resumes.fn.mockResolvedValue([{ handle: "s-foreman", resumeArgs: ["--resume", "c9"] }]);
     useAgentStateStore.setState({
       askBySession: { "s-foreman": { cliSession: "c9" } },
       launchBySession: { "s-foreman": { agent: "claude" } },
     } as never);
+    foremanTabs("s-foreman");
+    await vi.waitFor(() =>
+      expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)?.agents[0]?.resumeArgs).toEqual([
+        "--resume",
+        "c9",
+      ]),
+    );
+    expect(resumes.fn).toHaveBeenCalledWith(["s-foreman"]);
     foremanTabs();
     // Its record stays, still the saved Foreman, not the CLI it ran.
     expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)?.agents).toEqual([
-      expect.objectContaining({ agentKey: FOREMAN_AGENT_KEY, cliSessionId: "c9" }),
+      expect.objectContaining({ agentKey: FOREMAN_AGENT_KEY, resumeArgs: ["--resume", "c9"] }),
     ]);
     launches.named.mockClear();
     launches.named.mockImplementation(async () => ({ sessionId: "s-again" }));
@@ -505,6 +521,7 @@ describe("the Foreman's agent after it stops", () => {
     const [p] = launches.named.mock.calls[0] as [{ resumeArgs?: (a: string) => string[] }];
     expect(p.resumeArgs?.("/bin/claude")).toEqual(["--resume", "c9"]);
     expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)?.agents[0].sessionId).toBe("s-again");
+    resumes.fn.mockResolvedValue([]);
   });
 
   it("is put back when the record has lost it, and started", async () => {
@@ -538,7 +555,12 @@ describe("a saved workspace's agents relaunch by their kind", () => {
       saved("ws:review", {
         cwd: "/acme",
         agents: [
-          { agentKey: "acme/default/reviewer", cwd: "/acme", name: "Reviewer", cliSessionId: "c1" },
+          {
+            agentKey: "acme/default/reviewer",
+            cwd: "/acme",
+            name: "Reviewer",
+            resumeArgs: ["--resume", "c1"],
+          },
           { agentKey: "codex", cwd: "/acme", name: "Codex" },
           { agentKey: "terminal", cwd: "/acme" },
         ],

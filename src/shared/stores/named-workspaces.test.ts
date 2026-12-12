@@ -58,7 +58,7 @@ beforeEach(() => {
   setNamedWorkspacesPersistence(captured);
 });
 
-const AGENT = { agentKey: "claude", cwd: "/repo", cliSessionId: "abc" };
+const AGENT = { agentKey: "claude", cwd: "/repo", resumeArgs: ["--resume", "abc"] };
 
 describe("createNamedWorkspace", () => {
   it("makes an open workspace with a default name and a slug id", () => {
@@ -415,7 +415,7 @@ describe("the Foreman workspace", () => {
   it("leaves an existing record running it exactly as it is", async () => {
     await ensureForemanWorkspace(FOREMAN);
     await renameNamedWorkspace(FOREMAN_WORKSPACE_ID, "Home");
-    setNamedWorkspaceAgents(FOREMAN_WORKSPACE_ID, [{ ...FOREMAN, cliSessionId: "c1" }]);
+    setNamedWorkspaceAgents(FOREMAN_WORKSPACE_ID, [{ ...FOREMAN, resumeArgs: ["--resume", "c1"] }]);
     const before = namedWorkspaceById(FOREMAN_WORKSPACE_ID);
     await ensureForemanWorkspace({ ...FOREMAN, cwd: "/elsewhere" });
     expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)).toEqual(before);
