@@ -152,6 +152,15 @@ pub fn prepare() {
     if missing().is_some() {
         return;
     }
+    // The framework swaps `malloc` as it loads: a block another thread allocated before the load
+    // and frees after it traps inside the framework. So it loads only while this is the one
+    // thread; with another already running, the Browser tab says why instead of the app crashing.
+    if let Some(threads) = codesense_platform::process::own_thread_count().filter(|n| *n > 1) {
+        *FAILED.lock().unwrap() = Some(format!(
+            "The browser engine didn't load: {threads} threads were already running at launch."
+        ));
+        return;
+    }
     let Ok(exe) = std::env::current_exe() else { return };
     let loader = LibraryLoader::new(&exe, false);
     if loader.load() {
