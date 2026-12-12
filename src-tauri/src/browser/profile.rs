@@ -184,16 +184,13 @@ mod tests {
     fn an_owed_clear_runs_at_the_next_start_and_only_once() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let profile = profile(root);
-        touch(&profile.join("Default").join("Network").join("Cookies"));
-        touch(
-            &profile
-                .join("Default")
-                .join("Local Storage")
-                .join("leveldb"),
-        );
-        touch(&profile.join("Default").join("Cache").join("data_0"));
-        touch(&profile.join("Default").join("Bookmarks-not-ours"));
+        // Where the engine really keeps them: its `Default` profile in the root.
+        let data = root.join("Default");
+        touch(&data.join("Cookies"));
+        touch(&data.join("Network").join("Cookies"));
+        touch(&data.join("Local Storage").join("leveldb"));
+        touch(&data.join("Cache").join("data_0"));
+        touch(&data.join("Bookmarks-not-ours"));
         owe(
             root,
             ClearKinds {
@@ -211,11 +208,12 @@ mod tests {
         )
         .unwrap();
         prepare(root).unwrap();
-        assert!(!profile.join("Default/Network/Cookies").exists());
-        assert!(!profile.join("Default/Local Storage").exists());
-        assert!(!profile.join("Default/Cache").exists());
+        assert!(!data.join("Cookies").exists());
+        assert!(!data.join("Network/Cookies").exists());
+        assert!(!data.join("Local Storage").exists());
+        assert!(!data.join("Cache").exists());
         // Only the listed kinds go.
-        assert!(profile.join("Default/Bookmarks-not-ours").exists());
+        assert!(data.join("Bookmarks-not-ours").exists());
         // The marker is gone: a later start clears nothing more.
         assert!(!root.join(PENDING).exists());
     }
