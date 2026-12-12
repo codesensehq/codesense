@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
- * The one place that says which context repo, and later which folder, a workspace belongs to.
- * The Workspaces tree and Files ask here and nowhere else. Today there is no saved link from a
+ * The one place that says which context repo and which folder a workspace belongs to. The
+ * Workspaces tree and Files ask here and nowhere else. Today there is no saved link from a
  * workspace to its folder, so the answer is read from the workspace's own folder (`cwd`): the
  * context repo whose root holds it, else the repo the window shows. When workspaces get a saved
  * folder link, only this file's bodies change; its callers stay as they are.
@@ -27,4 +27,10 @@ export function workspaceRepoOf(
     if (repo.root && isWithin(repo.root, cwd) && (!best || repo.root.length > best.root.length))
       best = repo;
   return best?.key ?? fallback;
+}
+
+/** The folder a workspace's Files list shows, rooted there: the workspace's own folder when it
+ *  sits inside the team's content, else the team's content root (Team home's folder). */
+export function workspaceFolderOf(cwd: string | undefined, contentRoot: string): string {
+  return cwd && contentRoot && isWithin(contentRoot, cwd) ? cwd : contentRoot;
 }

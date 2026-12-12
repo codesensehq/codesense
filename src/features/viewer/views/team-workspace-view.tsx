@@ -168,7 +168,8 @@ import { useTrailingDebounce } from "@/shared/lib/use-trailing-debounce";
 import { PaneCollapseDivider, type PaneSize } from "../components/pane-collapse-divider";
 import type { DragResizeOptions } from "./use-drag-resize";
 import { hasCmd } from "@/shared/lib/shortcuts/keystroke";
-import { basename } from "@/shared/lib/path";
+import { basename, isWithin, samePath } from "@/shared/lib/path";
+import { workspaceFolderOf } from "@/features/workspaces-nav/lib/workspace-folder";
 import { LeftNavViews } from "@/features/workspaces-nav/components/left-nav-views";
 import { useLeftNavView, useNavViewsOn } from "@/features/workspaces-nav/lib/left-nav-view";
 
@@ -177,6 +178,8 @@ const EMPTY_PATHS: string[] = [];
 /** The nav's width range: History reads as columns past 640px, so on a big
  *  enough window the nav may be dragged (or arrowed) that wide. */
 const NAV_MIN_WIDTH_PX = 150;
+/** Files' root crumb: the open workspace's own folder (the header already names the team). */
+const FILES_ROOT_LABEL = "Files";
 function navMaxWidthPx(): number {
   return Math.max(500, Math.round((typeof window !== "undefined" ? window.innerWidth : 0) * 0.6));
 }
@@ -241,8 +244,6 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
   // Built here (in the full app context) and handed to the nav as a render-prop,
   // so the nav stays decoupled from the pivot stores.
   const moveActionSlot = useContextMoveRowSlot(teamKey, navRepoPath);
-  const repoName = repo?.repoName;
-  const rootDisplayName = repoName;
 
   // T.4 Phase 5: file-tab slices are team-keyed; use `teamKey`.
   const activeViewerTab = useViewerStore((s) => s.activeTab[teamKey]) ?? "";
@@ -1118,6 +1119,19 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
   // re-firing when only render-scoped values change.
   const viewerRootAbsolute =
     (isPrivate ? navSource.content?.teamContentPath : repo?.teamContentPath) ?? "";
+  // Files is scoped to the open workspace: rooted at its folder, its breadcrumb starts at "Files".
+  // Drilling moves within that folder and never changes the workspace; switching workspace goes
+  // to the new one's folder.
+  const filesRoot = isPrivate
+    ? viewerRootAbsolute
+    : workspaceFolderOf(activeWorkspaceObj?.cwd, viewerRootAbsolute);
+  const filesDrilled =
+    !!drillPath && !samePath(drillPath, filesRoot) && isWithin(filesRoot, drillPath);
+  useEffect(() => {
+    if (!filesRoot || samePath(filesRoot, viewerRootAbsolute)) return;
+    const at = useViewerStore.getState().drillPaths[teamKey];
+    if (!at || !isWithin(filesRoot, at)) handleDrillPathChange(filesRoot);
+  }, [filesRoot, viewerRootAbsolute, teamKey, handleDrillPathChange]);
   // An empty root while nothing is read yet, or nothing could be: the filter row, the Source picker
   // and the status line stay mounted.
   const readStateKind = readState?.kind;
@@ -1724,9 +1738,9 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
                   onDrillPathChange={handleDrillPathChange}
                   onStatusChange={handleNavStatusChange}
                   repoName={repo?.repoName}
-                  rootDisplayName={isPrivate ? "Private" : rootDisplayName}
-                  isDrilledIn={!!drillPath && drillPath !== viewerRootAbsolute}
-                  rootPath={viewerRootAbsolute}
+                  rootDisplayName={isPrivate ? "Private" : FILES_ROOT_LABEL}
+                  isDrilledIn={filesDrilled}
+                  rootPath={filesRoot}
                   onOpenStoryWorkspace={openStoryWorkspaceByPath}
                   renderOpenCli={renderOpenCli}
                   onOpenEpicTerminal={handleOpenEpicTerminal}
