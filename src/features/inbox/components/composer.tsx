@@ -32,6 +32,7 @@ import {
   type ReplyRequest,
 } from "./inbox-view-context";
 import type { ConversationMessage } from "../api";
+import type { InboxTeam } from "@/tauri/commands";
 import { IMAGE_LIMIT, useStagedImages } from "@/shared/hooks/use-staged-images";
 import { useComposerFileDrop } from "@/shared/hooks/use-composer-file-drop";
 import { useAgentChatState } from "./agent-chat-state";
@@ -320,6 +321,10 @@ export function Composer({
     ? [{ kind: "refused", name: refused }]
     : images.map((image) => ({ kind: "image", image }));
 
+  /** Tells the view a sent message's id once stored, when the view asks. */
+  const storedTo = (team: InboxTeam | null) =>
+    view.onStored && team ? (id: number) => view.onStored?.(team, id) : undefined;
+
   /** Send `text` to `to` as a pending row of the chat thread: the box is cleared and free at once.
    *  A failure stays on the row, with its text and a Retry that sends it again under its id. */
   const sendPending = (to: string, thread: string) => {
@@ -339,6 +344,7 @@ export function Composer({
       fallbackTeam: view.fallbackTeam,
       team: recipientTeam,
       inReplyTo: sentPick?.inReplyTo ?? null,
+      onStored: storedTo(recipientTeam ?? view.fallbackTeam),
     });
     onSent?.(to);
   };
@@ -395,6 +401,7 @@ export function Composer({
         inReplyTo: current?.inReplyTo ?? null,
         media: sentGif,
         imageTokens: sentImages.map((image) => image.token),
+        onStored: storedTo(recipientTeam ?? view.fallbackTeam),
         // The chat says why under the box; elsewhere the toast does.
         onFailed: quick
           ? (reason, canRetry) => {

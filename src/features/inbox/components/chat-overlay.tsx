@@ -29,20 +29,20 @@ import { InboxMessageContent } from "@/features/weft/components/inbox-message-co
 import { markInboxMessageRead, type AgentPin, type AgentSessionRow } from "@/tauri/commands";
 
 import type { ConversationMessage } from "../api";
-import { goToSession, openStory } from "../actions";
+import { openStory } from "../actions";
 import { useAgentChat } from "../hooks/use-agent-chat";
 import { useAgentPins } from "../hooks/use-agent-pins";
 import { usePersonPins } from "../hooks/use-person-pins";
 import { capLabel, pinSaidOf, pinTitleOf, quoteOf, whoPinned } from "../lib/person-pins";
 import { useDocumentVisible } from "../hooks/use-document-visible";
 import { useInboxSessionOf, useInboxSessionsStore } from "../hooks/use-inbox-sessions";
-import { useDeliveryMarks } from "../hooks/use-delivery-marks";
+import { useAgentChatView } from "../hooks/use-agent-chat-view";
 import { formatCost, modelLabel, useSessionRecord } from "../hooks/use-session-record";
 import { openAgentFullView, teamAgentPage } from "../lib/agent-full-view";
 import { mayCoverTakeFocus } from "../lib/overlay-focus";
 import { overlayLayout, type OverlayRecordField } from "../lib/overlay-layout";
-import { HUMAN, formatClock, labelOf, msgKey, participant, sameTeam } from "../model";
-import { InboxViewProvider, type InboxView } from "./inbox-view-context";
+import { formatClock, labelOf, msgKey, participant, sameTeam } from "../model";
+import { InboxViewProvider } from "./inbox-view-context";
 import { ChatOverlayRooms } from "./chat-overlay-rooms";
 import { GroupChatPane, type GroupRoom } from "./group-chat";
 import { Ico, InboxLoading, MessageBody, ReadFailure, StaleNotice } from "./primitives";
@@ -97,6 +97,7 @@ export function ChatOverlay({
   activity?: React.ReactNode;
   composerClosed?: React.ReactNode;
 }) {
+  const chat = useAgentChat(sessionId, teamKey);
   const {
     row,
     pinAgent,
@@ -111,17 +112,14 @@ export function ChatOverlay({
     sendTo,
     roleSessions,
     anchor,
-    chatKey,
     threadKey,
     messages,
     home,
     team,
-    teamMessages,
     conversation,
     dir: rosterDir,
-    roles,
     peers,
-  } = useAgentChat(sessionId, teamKey);
+  } = chat;
   // A CLI started by hand is named as its CLI ("Claude"), never by its session id.
   const name = row?.displayName || (handCli ? cliLabel(handCli) : handle || sessionId);
   const statusRows = useMemo(() => (row ? [row] : NO_ROWS), [row]);
@@ -155,33 +153,8 @@ export function ChatOverlay({
       foreman && setupLive.some((h) => s.sessions?.some((r) => r.handle === h && r.alive) ?? false),
   );
   const pinTeam = foreman ? FOREMAN_TEAM : (team ?? home);
-  // What the chat opens on is history: marks read the thread only once it has loaded.
-  const marks = useDeliveryMarks({
-    chatKey,
-    handle: handle || null,
-    team,
-    home,
-    conversation,
-    loaded: data !== null,
-  });
-  const view: InboxView = useMemo(
-    () => ({
-      me: HUMAN,
-      targets: [handle],
-      dir,
-      messages: teamMessages,
-      roles,
-      held: [],
-      // Per tab and role: a handoff keeps the draft; another agent in the tab starts afresh.
-      drafts: `tab:${tabId}:${anchor}`,
-      fallbackTeam: team ?? home,
-      source,
-      // Everything here goes to this agent: no Reply chips to aim elsewhere.
-      replyTo: () => {},
-      goTo: (key) => void goToSession(key),
-    }),
-    [handle, dir, teamMessages, roles, tabId, anchor, team, home, source],
-  );
+  // Per tab and role: a handoff keeps the draft; another agent in the tab starts afresh.
+  const { view, marks } = useAgentChatView(chat, { dir, drafts: `tab:${tabId}:${anchor}` });
 
   // On screen, the chat reads what the agent sent you, as the rail did, its predecessors' mail
   // too (any address of the thread); nothing else is marked.

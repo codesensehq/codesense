@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, within } from "@/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
@@ -51,11 +51,19 @@ vi.mock("@/tauri/commands", async (actual) => ({
 vi.mock("@/features/inbox/hooks/use-agent-chat", () => ({
   useAgentChat: () => ({
     messages: chats.messages,
+    row: null,
     handle: "team/mira",
+    anchor: "team/mira",
+    chatKey: "team/mira",
     threadKey: "team/mira",
     sendTo: "team/mira",
     team: null,
     home: null,
+    data: {},
+    source: "live",
+    roles: [],
+    roleSessions: [],
+    dir: new Map(),
     teamMessages: [],
     conversation: chats.messages
       .filter((m) => m.to === "human")
@@ -772,7 +780,7 @@ describe("the chat docked at the cursor, opened from a face, and Pause", () => {
     const { send } = setup();
     const chat = openFromBubble(send);
     const where = [chat.style.left, chat.style.top];
-    dragBy(within(chat).getByRole("button", { name: "Inbox" }), 120, 60);
+    dragBy(within(chat).getByRole("button", { name: "Chat" }), 120, 60);
     expect([openChat()!.style.left, openChat()!.style.top]).toEqual(where);
     act(() => useViewerStore.getState().updateSettings({ agentCursor: "glide" }));
   });
@@ -841,7 +849,7 @@ describe("the chat docked at the cursor, opened from a face, and Pause", () => {
     expect([chat.style.left, chat.style.top]).toEqual(["200px", "30px"]);
   });
 
-  it("opening from the reply box keeps the box, so nothing typed as it opens is lost", () => {
+  it("focusing the reply box opens the chat with its composer focused, so the person types straight on", () => {
     const { send } = setup();
     act(() => useViewerStore.getState().updateSettings({ agentCursor: "jump" }));
     send(step());
@@ -850,15 +858,10 @@ describe("the chat docked at the cursor, opened from a face, and Pause", () => {
     const box = within(chatBox()!.closest<HTMLElement>("[data-cursor-chat]")!).getByRole(
       "textbox",
     ) as HTMLTextAreaElement;
-    // Focusing the collapsed reply box opens the chat; the person types straight on.
     act(() => box.focus());
-    let typed = "";
-    for (const key of "fast reply") {
-      typed += key;
-      fireEvent.change(box, { target: { value: typed } });
-    }
-    const reply = within(openChat()!).getByRole("textbox", { name: "Reply to Mira" });
-    expect(reply).toBe(box);
+    const reply = within(openChat()!).getByRole("textbox", { name: "Message" });
+    expect(document.activeElement).toBe(reply);
+    fireEvent.change(reply, { target: { value: "fast reply" } });
     expect((reply as HTMLTextAreaElement).value).toBe("fast reply");
     act(() => useViewerStore.getState().updateSettings({ agentCursor: "glide" }));
   });
@@ -872,7 +875,7 @@ describe("the chat docked at the cursor, opened from a face, and Pause", () => {
     fireEvent.click(document.querySelector<HTMLElement>('[data-cursor-chat="tab-1"]')!);
     const where = cursor()!.style.transform;
     await act(async () => {
-      fireEvent.click(within(openChat()!).getByRole("button", { name: "Pause" }));
+      fireEvent.click(within(openChat()!).getByRole("button", { name: /^Pause driving/ }));
     });
     expect(pauses.pause).toHaveBeenCalledWith("tab-1");
     expect(cursor()!.hasAttribute("data-agent-paused")).toBe(true);
@@ -881,9 +884,9 @@ describe("the chat docked at the cursor, opened from a face, and Pause", () => {
     send(step({ rect: { x: 400, y: 300, w: 40, h: 20 }, target: { ref: "e7" } }));
     expect(cursor()!.style.transform).toBe(where);
     // It can still chat while paused.
-    expect(within(openChat()!).getByRole("textbox", { name: "Reply to Mira" })).toBeTruthy();
+    expect(within(openChat()!).getByRole("textbox", { name: "Message" })).toBeTruthy();
     await act(async () => {
-      fireEvent.click(within(openChat()!).getByRole("button", { name: "Resume" }));
+      fireEvent.click(within(openChat()!).getByRole("button", { name: /^Resume driving/ }));
     });
     expect(pauses.resume).toHaveBeenCalledWith("tab-1");
     expect(cursor()!.hasAttribute("data-agent-paused")).toBe(false);

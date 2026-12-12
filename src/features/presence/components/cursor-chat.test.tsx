@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@/test-utils";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -16,11 +16,36 @@ vi.mock("@/tauri/commands", async (actual) => ({
 }));
 vi.mock("@/features/inbox/hooks/use-agent-chat", () => ({
   useAgentChat: () => ({
+    row: null,
+    handle: "team/mira",
+    anchor: "team/mira",
+    chatKey: "tab-1",
     threadKey: "tab-1",
     sendTo: "team/mira",
     team: TEAM,
     home: TEAM,
-    teamMessages: [],
+    data: {},
+    source: "live",
+    roles: [],
+    roleSessions: [],
+    dir: new Map([
+      [
+        "team/mira",
+        {
+          key: "team/mira",
+          name: "Mira",
+          kind: "session",
+          state: "running",
+          where: "local",
+          launchedBy: null,
+          roles: [],
+          agent: null,
+          color: "#888",
+          progress: null,
+        },
+      ],
+    ]),
+    teamMessages: thread.conversation,
     conversation: thread.conversation,
   }),
 }));
@@ -28,6 +53,7 @@ vi.mock("@/features/inbox/hooks/use-agent-chat", () => ({
 import { resetPendingSends } from "@/shared/lib/pending-sends";
 
 import { resetAtCursorForTests, useAtCursorStore } from "../lib/at-cursor";
+import { usePresenceStore } from "../lib/presence-store";
 import type { PresenceItem } from "../lib/presence-item";
 import { CursorChat } from "./cursor-chat";
 
@@ -77,7 +103,8 @@ function Harness() {
 }
 
 const chat = () => document.querySelector<HTMLElement>('[data-cursor-chat="tab-1"]')!;
-const input = () => screen.getByRole("textbox", { name: "Reply to Mira" });
+const collapsedBox = () => screen.getByRole("textbox", { name: "Message Mira" });
+const composer = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
 
 beforeEach(() => {
   thread.conversation = [
@@ -104,41 +131,41 @@ describe("CursorChat", () => {
     const lines = chat().querySelectorAll(".m");
     expect(lines).toHaveLength(1);
     expect(lines[0]!.textContent).toContain("Three invoices don't match the bank feed.");
-    expect(input().getAttribute("placeholder")).toBe("Reply to Mira…");
-    expect(document.activeElement).not.toBe(input());
-    expect(screen.queryByText(/replies land in both/)).toBeNull();
+    expect(collapsedBox().getAttribute("placeholder")).toBe("Message Mira");
+    expect(document.activeElement).not.toBe(collapsedBox());
   });
 
-  it("a click opens it where it is: the Inbox thread's last lines, the rest counted, input focused", () => {
+  it("a click opens it where it is: the chat tile's own thread and composer, composer focused", () => {
     render(<Harness />);
     fireEvent.click(chat());
     expect(chat().hasAttribute("data-open")).toBe(true);
     expect(chat().getAttribute("role")).toBe("dialog");
     expect(chat().style.left).toBe("34px");
-    expect(screen.getByText("Your Inbox thread with Mira · replies land in both")).toBeTruthy();
-    expect(chat().querySelectorAll(".m")).toHaveLength(4);
-    expect(screen.getByText("2 earlier messages in the Inbox")).toBeTruthy();
-    expect(document.activeElement).toBe(input());
+    // One thread in two places: no note saying so, and no "earlier messages" count.
+    expect(screen.queryByText(/replies land in both/)).toBeNull();
+    expect(screen.queryByText(/earlier messages/)).toBeNull();
+    expect(chat().querySelectorAll(".ibx-m")).toHaveLength(6);
+    expect(document.activeElement).toBe(composer());
   });
 
   it("focusing the collapsed reply box opens it, docked", () => {
     render(<Harness />);
-    fireEvent.focus(input());
+    fireEvent.focus(collapsedBox());
     expect(chat().hasAttribute("data-open")).toBe(true);
   });
 
   it("Esc collapses it", () => {
     render(<Harness />);
     fireEvent.click(chat());
-    fireEvent.keyDown(input(), { key: "Escape" });
+    fireEvent.keyDown(composer(), { key: "Escape" });
     expect(chat().hasAttribute("data-open")).toBe(false);
   });
 
-  it("a reply goes as Inbox mail on the same thread, and is marked at the cursor once stored", () => {
+  it("a reply goes out as the chat tile sends it, on the same thread, marked at the cursor once stored", () => {
     render(<Harness />);
     fireEvent.click(chat());
-    fireEvent.change(input(), { target: { value: "  Yes, chase them.  " } });
-    fireEvent.keyDown(input(), { key: "Enter" });
+    fireEvent.change(composer(), { target: { value: "Yes, chase them." } });
+    fireEvent.keyDown(composer(), { key: "Enter" });
     expect(sendAgentChat).toHaveBeenCalledTimes(1);
     const opts = sendAgentChat.mock.calls[0]![0];
     expect(opts).toMatchObject({
@@ -146,10 +173,8 @@ describe("CursorChat", () => {
       to: "team/mira",
       text: "Yes, chase them.",
       fallbackTeam: TEAM,
-      team: TEAM,
     });
-    expect((input() as HTMLTextAreaElement).value).toBe("");
-    expect(screen.getByText("Sent · Mira reads it at its next step")).toBeTruthy();
+    expect(composer().value).toBe("");
     act(() => opts.onStored(77));
     expect(useAtCursorStore.getState().byTeam["acme:web"]).toContain(77);
   });
@@ -157,30 +182,49 @@ describe("CursorChat", () => {
   it("Shift+Enter is a new line, never a send", () => {
     render(<Harness />);
     fireEvent.click(chat());
-    fireEvent.change(input(), { target: { value: "one" } });
-    fireEvent.keyDown(input(), { key: "Enter", shiftKey: true });
+    fireEvent.change(composer(), { target: { value: "one" } });
+    fireEvent.keyDown(composer(), { key: "Enter", shiftKey: true });
     expect(sendAgentChat).not.toHaveBeenCalled();
   });
 
-  it("the agent's lines shown here are read in the Inbox too, and marked at the cursor, once", () => {
+  it("the agent's lines shown here are read in the chat tile too, and marked at the cursor, once", () => {
     const { rerender } = render(<Harness />);
     expect(markInboxMessageRead).toHaveBeenCalledTimes(1);
     expect(markInboxMessageRead).toHaveBeenCalledWith(TEAM, 6);
     fireEvent.click(chat());
     rerender(<Harness />);
     expect(markInboxMessageRead).toHaveBeenCalledTimes(1);
-    // The agent's shown lines, never the person's own.
+    // The agent's newest lines, never the person's own.
     expect(useAtCursorStore.getState().byTeam["acme:web"]).toEqual([6, 3, 5]);
   });
 
-  it("the Inbox link opens the person's Inbox on this thread", () => {
+  it("Chat opens this thread in the right pane", () => {
     render(<Harness />);
     fireEvent.click(chat());
-    fireEvent.click(screen.getByRole("button", { name: "Inbox" }));
+    expect(screen.queryByRole("button", { name: "Inbox" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Chat" }));
     expect(revealSlot).toHaveBeenCalledWith("right-pane", {
       surface: "inbox",
       intent: { ...TEAM, conversation: "team/mira", messageId: 6, focusComposer: false },
     });
+  });
+
+  it("Pause driving is an icon with a tooltip saying the agent keeps working; paused, Resume driving", () => {
+    render(<Harness />);
+    fireEvent.click(chat());
+    const pause = screen.getByRole("button", {
+      name: "Pause driving: stops Mira using your apps; Mira keeps working",
+    });
+    expect(pause.querySelector("svg")).not.toBeNull();
+    expect(pause.textContent).toBe("");
+    act(() =>
+      usePresenceStore.setState((s) => ({
+        bySession: { ...s.bySession, "tab-1": { ...s.bySession["tab-1"], paused: true } as never },
+      })),
+    );
+    expect(
+      screen.getByRole("button", { name: "Resume driving: Mira uses your apps again" }),
+    ).toBeTruthy();
   });
 
   it("keeps clear of the box the agent works on: below it when that fits", () => {
@@ -224,7 +268,7 @@ describe("CursorChat", () => {
     reads.mockRestore();
   });
 
-  it("an HTML card shows as the Inbox shows it when open, and as its preview when collapsed", () => {
+  it("an HTML card shows as the chat tile shows it when open, and as its preview when collapsed", () => {
     thread.conversation = [
       message(1, "team/mira", "Morning."),
       {
@@ -238,9 +282,9 @@ describe("CursorChat", () => {
     expect(chat().textContent).toContain("Mira sent you a card. Open the chat to answer it.");
     expect(chat().textContent).not.toContain("<button>");
     fireEvent.click(chat());
-    // Open: the Inbox's own live message body, for the same message.
+    // Open: the chat tile's own live message body, for the same message.
     const card = chat().querySelector<HTMLElement>(
-      '[data-mid="2"] [data-testid="inbox-message-body"]',
+      '[data-mid="acme/web#2"] [data-testid="inbox-message-body"]',
     );
     expect(card).not.toBeNull();
     expect(card!.dataset.contentType).toBe("html");
