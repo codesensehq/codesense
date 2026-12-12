@@ -366,6 +366,9 @@ export function useAgentsPane({
   const rosterLoaded = useAgentListProjectionStore(
     (s) => s.sessions !== null && s.error === null && !s.partial,
   );
+  // A roster that couldn't be read says why, with a retry; only a read in flight is loading.
+  const rosterError = useAgentListProjectionStore((s) => s.error);
+  const retryRoster = useAgentListProjectionStore((s) => s.reload);
   const layoutMembers = useViewerStore((s) => s.terminalLayout.members);
   const filterMachines = useMachinesStore(
     useShallow((s) => ({ byTeam: s.byTeam, failedTeams: s.failedTeams })),
@@ -933,7 +936,9 @@ export function useAgentsPane({
     workspace: arrowFilter,
     workspaceLabel: arrowLabel,
     workspaceWait: arrowWait,
-    loading: !rosterLoaded,
+    loading: !rosterLoaded && rosterError === null,
+    rosterError,
+    onRetryRoster: retryRoster,
     onWorkspaceChange: setWorkspaceFilter,
     onClearAll: clearPaneFilters,
     arrange,

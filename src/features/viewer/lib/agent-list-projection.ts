@@ -120,6 +120,7 @@ export const useAgentListProjectionStore = create<{
   references: AgentListReference[];
   statusReferences: AgentListReference[];
   sessions: AgentSessionRow[] | null;
+  /** Why the last read couldn't load the roster, or null; set only while no read is in flight. */
   error: string | null;
   partial: boolean;
   homeTeam: string | null;
@@ -136,8 +137,15 @@ export const useAgentListProjectionStore = create<{
   partial: true,
   homeTeam: null,
   teamOrder: [],
+  // Reads again, by the same path every source change takes. A failed read left the roster not
+  // whole (partial), so clearing its error shows the list loading until the read lands.
   reload: async () => {
-    await agentListRefresh();
+    set({ error: null });
+    try {
+      await agentListRefresh();
+    } catch (e) {
+      set({ error: e instanceof Error ? e.message : String(e) });
+    }
   },
   setSessions: (next) =>
     set((state) => ({ sessions: typeof next === "function" ? next(state.sessions) : next })),
@@ -282,7 +290,8 @@ export function agentListUpdate(
     teamOrder: sameList(prev.teamOrder, teamOrder) ? prev.teamOrder : teamOrder,
     references: sameList(prev.references, references) ? prev.references : references,
     partial: !stateRow?.ready,
-    error: null,
+    // Why the roster couldn't be read: the list says so, with a retry, instead of loading on.
+    error: typeof stateRow?.rosterError === "string" ? stateRow.rosterError : null,
   };
 }
 

@@ -4067,3 +4067,16 @@ async fn a_failed_patch_keeps_the_queued_re_reads() {
     assert!(!hub.model.lock().unwrap().inbox_pending.contains_key(&key));
     assert_eq!(card().unwrap().text, "decide the release");
 }
+
+#[test]
+fn the_agent_list_state_row_says_why_its_roster_could_not_be_read() {
+    use super::*;
+    let mut model = Model::default();
+    // Read in full: no reason, so the list may be ready.
+    assert_eq!(agent_meta(&model)["rosterError"], serde_json::Value::Null);
+    // The durable roster failed to read: the row carries why, and stays not ready.
+    model.agent_roster_error = Some("team state is busy".into());
+    let meta = agent_meta(&model);
+    assert_eq!(meta["rosterError"], "team state is busy");
+    assert_eq!(meta["ready"], false);
+}

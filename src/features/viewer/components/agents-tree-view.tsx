@@ -353,6 +353,10 @@ export interface AgentsTreeViewProps extends RowActions {
   /** The roster has not loaded in full yet: an empty list says it is loading, never that there
    *  are no agents. */
   loading?: boolean;
+  /** Why the roster couldn't be read: an empty list says so, with Retry, instead of loading. */
+  rosterError?: string | null;
+  /** Reads the roster again, by the path every source change takes. */
+  onRetryRoster?: () => void;
   onWorkspaceChange: (workspace: PaneWorkspaceFilter | null) => void;
   /** Clears the search, the Show filter, the workspace arrow filter and the agent chip. */
   onClearAll: () => void;
@@ -455,6 +459,8 @@ export function AgentsTreeView({
   workspaceLabel,
   workspaceWait = null,
   loading = false,
+  rosterError = null,
+  onRetryRoster,
   onWorkspaceChange,
   onClearAll,
   arrange,
@@ -1234,6 +1240,17 @@ export function AgentsTreeView({
         status === "all" &&
         agentFilterName === null ? (
           <WorkspaceWaitNote wait={workspaceWait} onClear={() => onWorkspaceChange(null)} />
+        ) : rosterError !== null && !anyAgents ? (
+          // A roster that couldn't be read says why, never that it is still loading.
+          <div role="alert" data-testid="agents-roster-error" className="px-[15px] py-3">
+            <p className="text-[12px] font-medium text-[var(--ag-text)]">Couldn't load agents</p>
+            <p className="mt-1 text-[11px] leading-[15px] text-[var(--ag-faint)]">{rosterError}</p>
+            {onRetryRoster && (
+              <button type="button" className="ag-link mt-1.5" onClick={onRetryRoster}>
+                Retry
+              </button>
+            )}
+          </div>
         ) : loading && !anyAgents ? (
           // Until the roster's first full read, an empty list is a list still loading.
           <p
