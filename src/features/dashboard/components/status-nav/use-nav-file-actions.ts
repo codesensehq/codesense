@@ -30,6 +30,7 @@ import { parseTeamKey } from "@/shared/lib/team-key";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useScratchTeamUseState } from "@/shared/stores/scratch-team-use-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { showFileInNav } from "@/features/workspaces-nav/lib/left-nav-view";
 import { closeItem, remapItem } from "@/shared/windows/remap";
 import type { DerivedPipelineTree, StoryRef } from "@/shared/lib/pipeline-graph/types";
 import { canExportCanvas, createCanvasForDoc } from "@/features/dashboard/lib/create-canvas";
@@ -161,7 +162,7 @@ export function useNavFileActions({
             : `Saved to Private as '${saved}' — only you see it`,
         );
       }
-      useViewerStore.getState().revealInNav(teamKey, result.path, { expand: true });
+      showFileInNav(teamKey, result.path);
       const open = onlyMe ? openManagementTab : onFileSelect;
       if (!result.isDir) openNewDoc(teamKey, result.path, open);
       beginInlineRename({
