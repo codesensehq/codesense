@@ -66,7 +66,7 @@ describe("AgentStatusChip button mode (SW-BA-3 )", () => {
   it("fires onClick when the button chip is activated", () => {
     const onClick = vi.fn();
     render(<AgentStatusChip status="paused" onClick={onClick} label="SW-B" />);
-    fireEvent.click(screen.getByRole("button", { name: "Go to SW-B, needs approval" }));
+    fireEvent.click(screen.getByRole("button", { name: "Go to SW-B, waiting on you" }));
     expect(onClick).toHaveBeenCalledTimes(1);
   });
 
