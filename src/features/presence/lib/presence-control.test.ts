@@ -2,7 +2,8 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-// A fake engine: it keeps the set and answers each change with the whole snapshot.
+// A fake engine: it keeps the set (one agent present at a time) and answers each change with the
+// whole snapshot.
 const engine = vi.hoisted(() => ({
   byRole: {} as Record<string, { present: boolean; hidden: boolean }>,
   refuse: false,
@@ -12,6 +13,10 @@ vi.mock("@/tauri/commands", () => ({
   presenceControlSet: vi.fn(
     async (role: string, patch: { present?: boolean; hidden?: boolean }) => {
       if (engine.refuse) throw new Error("refused");
+      // One agent at a time, as the engine keeps it.
+      if (patch.present)
+        for (const other of Object.keys(engine.byRole))
+          engine.byRole[other] = { ...engine.byRole[other]!, present: false };
       const now = engine.byRole[role] ?? { present: false, hidden: false };
       engine.byRole[role] = { ...now, ...patch };
       return { byRole: { ...engine.byRole } };
@@ -58,9 +63,17 @@ it("no agent uses the person's apps until the person lets it, kept per role", ()
   expect(presenceControlOf(atlas).present).toBe(false);
 });
 
-it("Take back all ends every agent's use of the apps and keeps hidden faces hidden", () => {
+it("one agent at a time: letting another in takes the first back at once", async () => {
   letUse(atlas);
   letUse(lark);
+  expect(presenceControlOf(atlas).present).toBe(false);
+  expect(presenceControlOf(lark).present).toBe(true);
+  await waitFor(() => expect(engine.byRole["_worker/acme/default/lark"]?.present).toBe(true));
+  expect(presenceControlOf(atlas).present).toBe(false);
+});
+
+it("Take back all ends every agent's use of the apps and keeps hidden faces hidden", () => {
+  letUse(atlas);
   setHidden(lark, true);
   takeBackAll();
   expect(presenceControlOf(atlas)).toEqual({ present: false, hidden: false });

@@ -46,6 +46,8 @@ import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import {
   cellsOfTeam,
   restoreCellTabs,
+  restoredShellKeys,
+  restoredTerminalKeys,
   savesTab,
   useTileCellTabs,
 } from "@/shared/stores/tile-cell-tabs";
@@ -57,6 +59,7 @@ import { isLayoutCause, type LayoutCause } from "@/shared/tiling/gestures";
 import type { KitOp } from "@/shared/tiling/kit-op";
 import {
   parseMosaicNode,
+  presetOfTree,
   pruneLeaf,
   serializeMosaicNode,
   type MosaicNode,
@@ -64,7 +67,7 @@ import {
 } from "@/shared/tiling/mosaic-tree";
 import { isMinimizedEntry, type ClosedEntry } from "@/shared/tiling/tile-keys";
 import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
-import { TABS_MAX, tabsOf, type CellTabsMap } from "@/shared/tiling/tile-tabs";
+import { closeTab, TABS_MAX, tabsOf, withCell, type CellTabsMap } from "@/shared/tiling/tile-tabs";
 import { groupCommit, groupRead, type GroupFileRef, type GroupHead } from "@/tauri/commands";
 import { CONTEXT_INDEX_CHANGED_EVENT, type ContextIndexChangedPayload } from "@/tauri/events";
 import { listenScoped } from "@/shared/windows/listen-scoped";
@@ -237,6 +240,9 @@ interface LayoutFile {
   tabs: ReadonlyMap<string, SavedTabs>;
   /** Whether the window put the file's tabs back in its cells, so the cells are what to save. */
   restored: boolean;
+  /** The head holds a tree this build can't read (a newer build's, or damaged): the window shows
+   *  what it had and writes nothing over it. */
+  unparsed: boolean;
 }
 
 /** A tile's tabs as its leaf keeps them: in order, with the one it shows. */
@@ -333,13 +339,47 @@ function restoreTabs(f: LayoutFile): void {
   const teamKey = teamOfTarget(f.target);
   if (seed === null || teamKey === null) return;
   f.restored = true;
-  if (!f.tree || f.tabs.size === 0) return;
+  if (!f.tree) return;
+  // A shell tile of its own is put back too: its place outlasts its session.
+  for (const leaf of leafIds(f.tree))
+    if (tileRefOfKey(leaf)?.kind === "shell") restoredShellKeys.add(leaf);
   const shown = new Set(leafIds(f.tree));
   useTileCellTabs.getState().update(teamKey, (cells) => {
     let next = cells;
     for (const [leaf, saved] of f.tabs) {
       if (!shown.has(leaf)) continue;
       next = restoreCellTabs(next, leaf, { keys: saved.tabs, active: saved.active }, shown).cells;
+    }
+    // An agent's tile saved with no tabs of its own is put back as its one tab, so its session
+    // settles into it.
+    for (const leaf of shown)
+      if (tileRefOfKey(leaf)?.kind === "agent" && !next.has(leaf)) {
+        next = withCell(next, leaf, { keys: [leaf], active: leaf });
+        restoredTerminalKeys.add(leaf);
+      }
+    return next;
+  });
+}
+
+/** Takes into the cells of a window whose tabs were put back (`restored`) the tab changes between
+ *  the head `f` held (`before`) and the newer one it holds now, another writer's (an agent, another
+ *  window): a tab the head added joins its tile, one it dropped leaves it. A tab the cells hold
+ *  that neither head named, the person's own not saved yet, stays. Without this the next cell
+ *  save would write the cells back over the newer head's tabs. */
+function takeHeadTabs(f: LayoutFile, before: ReadonlyMap<string, SavedTabs>): void {
+  const teamKey = teamOfTarget(f.target);
+  if (!f.restored || teamKey === null || !f.tree) return;
+  const shown = new Set(leafIds(f.tree));
+  useTileCellTabs.getState().update(teamKey, (cells) => {
+    let next = cells;
+    for (const leaf of shown) {
+      const was = before.get(leaf) ?? ONE_TAB;
+      const now = f.tabs.get(leaf) ?? ONE_TAB;
+      if (sameTabs(was, now)) continue;
+      for (const key of was.tabs)
+        if (key !== leaf && !now.tabs.includes(key)) next = closeTab(next, leaf, key).cells;
+      if (now.tabs.length > 0)
+        next = restoreCellTabs(next, leaf, { keys: now.tabs, active: now.active }, shown).cells;
     }
     return next;
   });
@@ -367,6 +407,9 @@ let launchRoots: Map<string, unknown> | null = null;
  *  the store holds the trees `app-state.json` kept, so a save asked for then would write them
  *  over the files. A window that never hydrates (a satellite) saves as ever. */
 let hydrating = false;
+/** The layouts whose file the launch couldn't read: the store shows `app-state.json`'s tree for
+ *  them, so no save is made from it until the file is read and shown. */
+let unread = new Set<string>();
 /** Stops the context index listener, once it is made. */
 let indexWatch: Promise<() => void> | null = null;
 let indexTimer: ReturnType<typeof setTimeout> | null = null;
@@ -466,11 +509,14 @@ async function readHead(f: LayoutFile): Promise<void> {
 
 function takeHead(f: LayoutFile, head: GroupHead | null): void {
   headDocOrgs.set(fileKey(f), docOrgsOfSaved(head?.tree));
+  const tabsBefore = f.tabs;
   f.rev = head?.rev ?? 0;
   f.tree = parseMosaicNode(head?.tree ?? null);
+  f.unparsed = head?.tree != null && f.tree === null;
   f.shown = f.tree;
   f.closed = closedOfHead(head?.closed);
   f.tabs = tabsOfSaved(head?.tree);
+  takeHeadTabs(f, tabsBefore);
   setNotFound(fileKey(f), head?.notFound);
   closedChanged();
 }
@@ -496,6 +542,7 @@ async function fileFor(target: LayoutTarget): Promise<LayoutFile> {
     unsent: [],
     tabs: new Map(),
     restored: false,
+    unparsed: false,
   };
   await readHead(f);
   restoreTabs(f);
@@ -546,10 +593,13 @@ async function applyFile(f: LayoutFile, row: HubRow | undefined): Promise<void> 
   } else {
     if (file.rev <= f.rev) return;
     headDocOrgs.set(fileKey(f), docOrgsOfSaved(file.root));
+    const tabsBefore = f.tabs;
     f.rev = file.rev;
     f.tree = parseMosaicNode(file.root);
+    f.unparsed = file.root != null && f.tree === null;
     f.closed = closedOfHead(file.closed);
     f.tabs = tabsOfSaved(file.root);
+    takeHeadTabs(f, tabsBefore);
     closedChanged();
   }
   reshow(f, before);
@@ -686,7 +736,7 @@ function seeded(
   const layout = (prior: ViewerState["foregroundLayout"][string] | undefined) => ({
     sizes: prior?.sizes ?? [],
     direction: prior?.direction ?? ("row" as const),
-    preset: root && !keepPreset ? ("custom" as const) : (prior?.preset ?? ("columns" as const)),
+    preset: root && !keepPreset ? presetOfTree(root) : (prior?.preset ?? ("columns" as const)),
     root,
   });
   if (railKey === null) {
@@ -807,7 +857,16 @@ export function saveLayout(
       if (!(await tilesEnabled())) return "placed";
       // The file's own tree is about to show: writing this one over it would undo it.
       if (early) return "dropped";
-      return await save(await fileFor(target), next, gesture, [...closes]);
+      const f = await fileFor(target);
+      // Not read at launch, the store still shows `app-state.json`'s tree, which `next` is drawn
+      // from: the file shows in its place instead.
+      if (unread.delete(targetKey(target))) {
+        show(f);
+        return "dropped";
+      }
+      // Its file holds a tree this build can't read: any write would be built over nothing.
+      if (f.unparsed) return "dropped";
+      return await save(f, next, gesture, [...closes]);
     } finally {
       if (held) {
         held.unsent = held.unsent.filter((op) => !unsent.includes(op));
@@ -1040,8 +1099,16 @@ export function hydrateLayouts(
     const fresh: LayoutTarget[] = [];
     const filedGrids = new Set<string>();
     for (const target of targetsOf(state)) {
-      const f = await fileFor(target);
-      if (!f.tree) fresh.push(target);
+      // One file the store can't read leaves the rest to read; it is neither seeded nor saved
+      // over until it reads (`unread`).
+      const f = await fileFor(target).catch((error: unknown) => {
+        logger.warn("tiling", `Layout file not read at launch: ${String(error)}`);
+        unread.add(targetKey(target));
+        return null;
+      });
+      if (!f) continue;
+      if (f.unparsed) logger.warn("tiling", "A layout's file holds a tree this build can't read");
+      else if (!f.tree) fresh.push(target);
       else {
         show(f);
         if (target.kind === "tabGrid") filedGrids.add(target.workspaceKey);
@@ -1097,6 +1164,7 @@ export function resetLayoutClientForTests(): void {
   tabsTimer = null;
   tabTeams = new Set();
   files = new Map();
+  unread = new Set();
   lane = Promise.resolve();
   seed = null;
   launchRoots = null;

@@ -193,6 +193,9 @@ jobs:
       CARGO_INCREMENTAL: "0"
       RUST_BACKTRACE: "1"
       CARGO_TERM_COLOR: always
+      # cef-dll-sys builds the default browser-engine feature against the pinned engine that
+      # "Fetch git-ai" (scripts/fetch-bundled.sh) links there.
+      CEF_PATH: ${{ github.workspace }}/src-tauri/resources/fetched/cef
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -230,8 +233,24 @@ jobs:
           shared-key: nightly-load
           save-if: ${{ github.event_name == 'schedule' && github.ref == 'refs/heads/main' }}
           cache-on-failure: true
+      - name: Restore the browser engine
+        # The pinned CEF in its machine-wide store, which the fetch below links when it holds this pin.
+        id: cef-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/codesense/cef
+          key: cef-${{ hashFiles('src-tauri/pins/cef-macos-arm64.pin') }}
       - name: Fetch git-ai
         run: bash scripts/fetch-git-ai.sh
+      - name: Install Ninja
+        # cef-dll-sys builds CEF's wrapper with CMake and Ninja.
+        run: command -v ninja >/dev/null || brew install ninja
+      - name: Save the browser engine
+        if: github.event_name == 'schedule' && github.ref == 'refs/heads/main' && steps.cef-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/codesense/cef
+          key: cef-${{ hashFiles('src-tauri/pins/cef-macos-arm64.pin') }}
       - name: Build session-server sidecar
         # This also builds the bridge sidecar. Native host only.
         run: bash scripts/build-session-server.sh
@@ -266,6 +285,9 @@ jobs:
       CARGO_INCREMENTAL: "0"
       RUST_BACKTRACE: "1"
       CARGO_TERM_COLOR: always
+      # cef-dll-sys builds the default browser-engine feature against the pinned engine that
+      # "Fetch git-ai" (scripts/fetch-bundled.sh) links there.
+      CEF_PATH: ${{ github.workspace }}/src-tauri/resources/fetched/cef
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -291,8 +313,24 @@ jobs:
           shared-key: nightly-frame-media
           save-if: ${{ github.event_name == 'schedule' && github.ref == 'refs/heads/main' }}
           cache-on-failure: true
+      - name: Restore the browser engine
+        # The pinned CEF in its machine-wide store, which the fetch below links when it holds this pin.
+        id: cef-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/codesense/cef
+          key: cef-${{ hashFiles('src-tauri/pins/cef-macos-arm64.pin') }}
       - name: Fetch git-ai
         run: bash scripts/fetch-git-ai.sh
+      - name: Install Ninja
+        # cef-dll-sys builds CEF's wrapper with CMake and Ninja.
+        run: command -v ninja >/dev/null || brew install ninja
+      - name: Save the browser engine
+        if: github.event_name == 'schedule' && github.ref == 'refs/heads/main' && steps.cef-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/codesense/cef
+          key: cef-${{ hashFiles('src-tauri/pins/cef-macos-arm64.pin') }}
       - name: Build session-server sidecar
         # This also builds the bridge sidecar. Native host only.
         run: bash scripts/build-session-server.sh

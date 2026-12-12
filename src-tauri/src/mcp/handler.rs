@@ -3783,7 +3783,7 @@ impl CodesenseHandler {
                     self.show_file_tile(&tile, file_view.as_ref()).await;
                 }
                 if let Some(file) = &opened_file {
-                    self.tell_presence_opened(&session, handle.as_deref(), chat, &tile, file)
+                    self.tell_presence_opened(&session, handle.as_deref(), &tile, file)
                         .await;
                 }
             }
@@ -3795,7 +3795,7 @@ impl CodesenseHandler {
         if opened {
             self.show_file_tile(&tile, file_view.as_ref()).await;
             if let Some(file) = &opened_file {
-                self.tell_presence_opened(&session, handle.as_deref(), chat, &tile, file)
+                self.tell_presence_opened(&session, handle.as_deref(), &tile, file)
                     .await;
             }
         }
@@ -4517,7 +4517,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Set who may use the person's apps, at the person's word: \"you drive\" (your own role), \"only Kit\" (`mode: replace`), \"also Kit\" (`add`), \"hands off\" (`remove`). A present agent drives the person's tiles with tile_act; every other agent gets `{status:\"refused\", reason:\"not-present\"}` from tile_act and works through app verbs and files. Only the agent the person is talking to may call it (its workspace or agent tile is on their screen, or they last wrote to it); any other agent is refused `not-talking-to`. Never call it on your own initiative: if you are not present, use the app's verbs, and ask to be let in (ask_user) only when nothing else works. `roles`: each agent by its role key (its claimed role, else its handle), handle or session id, from list_sessions. The person also sets it from an agent's face (Let use my apps, Take back, Take back all). Present ends when the agent ends; a handoff in the same role keeps it. Gated by the Interactive tier. Returns `{status:\"ok\", result:{present:[role]}}`, `{status:\"refused\", reason, message}` or `{status:\"validation\", message}` (an agent that is not running)."
+        description = "Set who may use the person's apps, at the person's word: \"you drive\" (your own role), \"only Kit\" (`mode: replace`, or `add`), \"hands off\" (`remove`). Presence is one agent at a time: making one role present takes every other one back, and naming more than one role to make present is refused `one-at-a-time`. A present agent drives the person's tiles with tile_act; every other agent gets `{status:\"refused\", reason:\"not-present\"}` from tile_act and works through app verbs and files. Only the agent the person is talking to may call it (its workspace or agent tile is on their screen, or they last wrote to it); any other agent is refused `not-talking-to`. Never call it on your own initiative: if you are not present, use the app's verbs, and ask to be let in (ask_user) only when nothing else works. `roles`: each agent by its role key (its claimed role, else its handle), handle or session id, from list_sessions. The person also sets it from an agent's face (Let use my apps, Take back, Take back all). Present ends when the agent ends; a handoff in the same role keeps it. Gated by the Interactive tier. Returns `{status:\"ok\", result:{present:[role]}}`, `{status:\"refused\", reason, message}` or `{status:\"validation\", message}` (an agent that is not running)."
     )]
     async fn present_set(
         &self,
@@ -4556,8 +4556,16 @@ impl CodesenseHandler {
                 }
             }
         }
-        if present.apply(&roles, params.mode) {
-            crate::apps::present::emit_changed(&self.app_handle, &present);
+        match present.apply(&roles, params.mode) {
+            Ok(true) => crate::apps::present::emit_changed(&self.app_handle, &present),
+            Ok(false) => {}
+            Err(message) => {
+                return ok_json(serde_json::json!({
+                    "status": "refused",
+                    "reason": "one-at-a-time",
+                    "message": message,
+                }))
+            }
         }
         ok_json(serde_json::json!({
             "status": "ok",
@@ -8485,7 +8493,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "List every session CodeSense runs, local + remote. Returns `{sessions: [{handle, displayName, state, sessionId, effectiveStatus, crashId?, needsYouKind?, launchedBy, unread, oldestUnreadAt, mailNotice, notifiedAt, inboxWaiter, held?, subagents?, story?, workspace?, machine?, machineId?, workspaceHandle?, role?, avatar?, persona?, agent?, progress?, launchTelemetry?, deadlineAtMs?, expiring?}]}`. `effectiveStatus` is the display status; `crashId` names the current crash/failure mark for dismiss_agent_mark; `needsYouKind` says why it needs you (`startup`: stuck on a startup screen). `deadlineAtMs`: epoch-ms deadline of a bounded local launch (`open_workspace` `maxRuntime`), pushed back while someone types in its pane; else absent. `expiring: true` marks the ~30s between the sweep's `/exit` and its kill. `progress`: its latest signal_progress `{phase, step?, total?, note?, mood?, atMs}` (`atMs` epoch ms), kept while the app runs. `launchTelemetry`: the saved-agent launch's record once finalized, `{sessionId, agent, launchMode: \"shell\"|\"argv\", metricsVersion, startedAtMs, ptyFirstByteMs?, settleMs?, injectedAtMs?, agentLiveMs?, outcome: \"succeeded\"|\"settle_timeout\"|\"wait_live_elapsed\"|\"spawn_failed\"|\"canceled\", errorText?, binaryPath?, binaryVersion?}`; `binaryPath`/`binaryVersion` once it resolved the CLI (metricsVersion 3+); shell-only `settleMs`/`injectedAtMs` are null on argv launches; absent on older sessions. `releaseQualified: false` (+`releaseNote`): an unqualified CLI release; status, wake and usage may fail. Else absent. `agent`: the saved Agent it runs (an agent_list id); `role`, `avatar`: display labels from its launcher, not a role inbox; `persona`: the role whose persona its launch chose. `displayName`: live tab name, or a claimed role's label (register_role, role_take) unless a person named the tab; `handle` never changes. `state`: `running` | `idle` (turn finished) | `needs-you` (a real permission prompt, an open ask_user question, or blocked progress; never a completed needs-attention outcome) | `exited` | `offline` (machine disconnected; may still run there) | `unknown` (no observation). `subagents` counts running subagents (absent at 0); `state` stays the agent's own: a finished turn with subagents working is `idle` with `subagents: N` and gets mail as idle. `machine`: \"This Mac\" for local tabs; `launchedBy`: launcher handle, null if human-launched. `unread`: its unread inbox count (as read_messages sees it, excluding role-inbox mail; null when the team isn't synced here); `oldestUnreadAt`: the oldest unread's RFC 3339 time, null at 0. `mailNotice`: whether its inbox notice told the agent of that mail: `told` (all of it; told is not read, the agent decides when), `pending` (newer mail not announced yet), `held` (held back from its waiter for over one notice cycle), null with none unread; `notifiedAt`: when last told (RFC 3339) or null. `held` (only while held) is `{gate, sinceMs}`: `gate` is what holds it (`hold: <reason>` for a wake hold, `hold: undecided` before one is decided, `tools` while the agent lacks its CodeSense tools), `sinceMs` when that began (epoch ms). `inboxWaiter`: true when new mail reaches the agent at once (an idle agent starts a turn, a running one hears at its next step or turn); false when CodeSense can't tell it (no CLI wake path, an unnamed process, a gone waiter), so its mail stays held; \"unknown\" for a tab on a machine not connected now (its waiter may still wait there). An idle Claude with a dead waiter gets a one-line inbox notice only while its input is empty and nobody types; else wake it with send_to_session (say: call read_messages). A supported CLI can be inbox-ready before its first prompt once its engine and trusted observers say so; startup menus, approvals and unavailable engines keep it unready. Listing marks nothing read (inbox_list {sessionId: handle} peeks). Optional {launched_by} filters to sessions that launcher started."
+        description = "List every session CodeSense runs, local + remote. Returns `{sessions: [{handle, displayName, state, sessionId, effectiveStatus, crashId?, needsYouKind?, launchedBy, unread, oldestUnreadAt, mailNotice, notifiedAt, inboxWaiter, held?, subagents?, story?, workspace?, machine?, machineId?, workspaceHandle?, role?, avatar?, persona?, agent?, progress?, launchTelemetry?, deadlineAtMs?, expiring?}]}`. `effectiveStatus` is the display status; `crashId` names the current crash/failure mark for dismiss_agent_mark; `needsYouKind` says why it needs you (`startup`: stuck on a startup screen). `deadlineAtMs`: epoch-ms deadline of a bounded local launch (`open_workspace` `maxRuntime`), pushed back while someone types in its pane; else absent. `expiring: true` marks the ~30s between the sweep's `/exit` and its kill. `progress`: its latest signal_progress `{phase, step?, total?, note?, mood?, atMs}` (`atMs` epoch ms), kept while the app runs. `launchTelemetry`: the saved-agent launch's record once finalized, `{sessionId, agent, launchMode: \"shell\"|\"argv\", metricsVersion, startedAtMs, ptyFirstByteMs?, settleMs?, injectedAtMs?, agentLiveMs?, outcome: \"succeeded\"|\"settle_timeout\"|\"wait_live_elapsed\"|\"spawn_failed\"|\"canceled\", errorText?, binaryPath?, binaryVersion?}`; `binaryPath`/`binaryVersion` once it resolved the CLI (metricsVersion 3+); shell-only `settleMs`/`injectedAtMs` are null on argv launches; absent on older sessions. `releaseQualified: false` (+`releaseNote`): an unqualified CLI release; status, wake and usage may fail. Else absent. `agent`: the saved Agent it runs (an agent_list id); `role`, `avatar`: display labels from its launcher, not a role inbox; `persona`: the role whose persona its launch chose. `displayName`: live tab name (a claimed role never renames it); `handle` never changes. `state`: `running` | `idle` (turn finished) | `needs-you` (a real permission prompt, an open ask_user question, or blocked progress; never a completed needs-attention outcome) | `exited` | `offline` (machine disconnected; may still run there) | `unknown` (no observation). `subagents` counts running subagents (absent at 0); `state` stays the agent's own: a finished turn with subagents working is `idle` with `subagents: N` and gets mail as idle. `machine`: \"This Mac\" for local tabs; `launchedBy`: launcher handle, null if human-launched. `unread`: its unread inbox count (as read_messages sees it, excluding role-inbox mail; null when the team isn't synced here); `oldestUnreadAt`: the oldest unread's RFC 3339 time, null at 0. `mailNotice`: whether its inbox notice told the agent of that mail: `told` (all of it; told is not read, the agent decides when), `pending` (newer mail not announced yet), `held` (held back from its waiter for over one notice cycle), null with none unread; `notifiedAt`: when last told (RFC 3339) or null. `held` (only while held) is `{gate, sinceMs}`: `gate` is what holds it (`hold: <reason>` for a wake hold, `hold: undecided` before one is decided, `tools` while the agent lacks its CodeSense tools), `sinceMs` when that began (epoch ms). `inboxWaiter`: true when new mail reaches the agent at once (an idle agent starts a turn, a running one hears at its next step or turn); false when CodeSense can't tell it (no CLI wake path, an unnamed process, a gone waiter), so its mail stays held; \"unknown\" for a tab on a machine not connected now (its waiter may still wait there). An idle Claude with a dead waiter gets a one-line inbox notice only while its input is empty and nobody types; else wake it with send_to_session (say: call read_messages). A supported CLI can be inbox-ready before its first prompt once its engine and trusted observers say so; startup menus, approvals and unavailable engines keep it unready. Listing marks nothing read (inbox_list {sessionId: handle} peeks). Optional {launched_by} filters to sessions that launcher started."
     )]
     async fn list_sessions(
         &self,
@@ -10020,16 +10028,16 @@ impl CodesenseHandler {
     }
 
     /// After a present agent opened a file's tile: its cursor goes there, by the action event
-    /// its actions use. Not for the agent the person is talking to, nor one whose face is hidden.
+    /// its actions use. The cursor's own rule: present with its face shown, the agent the person
+    /// is talking to included; any other agent's open moves no cursor.
     async fn tell_presence_opened(
         &self,
         session: &str,
         handle: Option<&str>,
-        chat_agent: bool,
         tile: &str,
         file: &str,
     ) {
-        let drawn = !chat_agent && self.caller_drawn(session).await;
+        let drawn = self.caller_drawn(session).await;
         let driver = crate::apps::drive::Driver {
             session: session.to_string(),
             agent: super::tile_tools::agent_name(handle),
@@ -24557,30 +24565,23 @@ impl CodesenseHandler {
                     .await;
                 }
             }
-            let record = crate::commands::roles::role_get_for(
-                &self.app_handle,
-                &team_org,
-                &team_name,
-                &created_role,
-            )
-            .await
-            .ok()
-            .flatten();
-            let label = record
-                .as_ref()
-                .map(|r| r.label())
-                .unwrap_or_else(|| crate::queue_roles::role_label(&created_role, None, None));
-            // The tab now reads as the role: its readable label replaces a
-            // launcher-generated or suggested name, never one a person set.
-            if let Some(session) = session.as_deref() {
-                crate::commands::role_identity::show_claimed_role(
-                    &self.app_handle,
-                    session,
-                    &label,
-                )
-                .await;
-            }
+            // A claim never renames the session: it keeps its launch name, or the one a person
+            // or the agent set, and its roles show beside that name. The role's label only
+            // titles its chat lines, so it is read only when there are lines to write.
             if let Some(take) = take.filter(|t| !t.lines.is_empty()) {
+                let record = crate::commands::roles::role_get_for(
+                    &self.app_handle,
+                    &team_org,
+                    &team_name,
+                    &created_role,
+                )
+                .await
+                .ok()
+                .flatten();
+                let label = record
+                    .as_ref()
+                    .map(|r| r.label())
+                    .unwrap_or_else(|| crate::queue_roles::role_label(&created_role, None, None));
                 crate::commands::workspace_chat::role_chat::write_lines(
                     &self.app_handle,
                     &label,

@@ -9,9 +9,10 @@
  * children (one that already has a parent stays where the person put it) and its other tiles
  * (files, dashboards, rooms) its joined tabs, so they come back in that order when it opens.
  *
- * Each layout is dropped from the saved state only once its workspace is made, and a team is
- * flagged only once all of its layouts are: a run that fails keeps what is left for the next
- * launch, and a second run makes nothing twice.
+ * Each layout is dropped from the saved state, and saved, as soon as its workspace is made, and
+ * a team is flagged only once all of its layouts are: a run that fails before a workspace is made
+ * keeps what is left for the next launch, and nothing is made twice, even when a later step fails
+ * or the window closes. A member that can't be placed under it is logged and left where it is.
  */
 import { moveWorkspace, parentMapOf } from "@/features/workspaces-nav/lib/workspace-placement";
 import { parentOf } from "@/features/workspaces-nav/lib/workspace-parents";
@@ -93,13 +94,19 @@ async function migrateOne(teamKey: string, layout: WorkspaceGroup): Promise<stri
   const id = createNamedWorkspace({ name: layout.name, createdBy: "person" });
   setNamedWorkspaceTabs(id, plan.tabs.length > 0 ? { keys: plan.tabs } : undefined);
   closeNamedWorkspace(id);
-  for (const child of plan.children) {
-    if (parentOf(parentMapOf(teamKey), child) !== undefined) continue;
-    // A member gone from every list (closed for good) is no workspace to place.
-    moveWorkspace(teamKey, child, id);
-  }
+  // Made: the layout goes now, saved at once, so nothing after this makes it a second time.
   useViewerStore.getState().forgetLayout(teamKey, customRailKey(layout.id));
   dropSavedLayout(teamKey, layout.id);
+  useViewerStore.getState().persistState();
+  for (const child of plan.children) {
+    if (parentOf(parentMapOf(teamKey), child) !== undefined) continue;
+    try {
+      // A member gone from every list (closed for good) is no workspace to place.
+      moveWorkspace(teamKey, child, id);
+    } catch (error) {
+      logger.warn("viewer", `placing ${child} under the layout ${layout.name}: ${String(error)}`);
+    }
+  }
   return id;
 }
 

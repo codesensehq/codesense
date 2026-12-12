@@ -765,10 +765,32 @@ async fn renew_noted_stores(app: &tauri::AppHandle, liveness: Liveness) {
     }
 }
 
+/// Note every store a role registration can sit in, for the renewer: the repo store and each
+/// team store of every synced team. A relaunched app knows none of them, while the sessions
+/// holding roles outlive it, so without this their roles lapsed one TTL after the app came back
+/// and mail to them reached no one. A store with no session registration is forgotten again on
+/// the renewer's first tick.
+pub(crate) async fn note_role_stores_at_startup(host: &impl InboxHost) {
+    let Ok(teams) = host.synced_teams().await else {
+        return;
+    };
+    for team in teams {
+        let Ok(store) = host.team_store(&team).await else {
+            continue;
+        };
+        if let Ok(paths) = RoleStorePaths::from_team_store(store, &team.team) {
+            for path in paths.paths() {
+                host.note_role_store(path);
+            }
+        }
+    }
+}
+
 /// Start the app's role renewer: every [`ROLE_RENEW_INTERVAL`], keep each running
 /// session's role registrations alive and release those of sessions that ended.
 pub(crate) fn spawn_role_renewer(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
+        note_role_stores_at_startup(&AppInboxHost { app: app.clone() }).await;
         loop {
             tokio::time::sleep(ROLE_RENEW_INTERVAL).await;
             renew_roles_once(&app).await;

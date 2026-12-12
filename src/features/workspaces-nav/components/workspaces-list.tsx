@@ -900,10 +900,15 @@ const WorkspaceRow = memo(function WorkspaceRow({
     if (scrollTo) rowEl.current?.scrollIntoView?.({ block: "nearest" });
   }, [scrollTo]);
   const [renaming, setRenaming] = useState(false);
-  const expanded = open || forceOpen;
+  // A search opens the parents of its matches; folding one of them wins until the search changes.
+  const [foldedFor, setFoldedFor] = useState<string | null>(null);
+  const expanded = open || (forceOpen && foldedFor !== find);
   // A workspace with no child workspaces has nothing to open.
   const empty = !children;
-  const setExpanded = setOpen;
+  const setExpanded = (next: boolean) => {
+    setOpen(next);
+    setFoldedFor(!next && forceOpen ? find : null);
+  };
   const needs = agents.some((a) => !!a.sessionId && waiting.has(a.sessionId));
   const inside = roll?.count ?? 0;
   // What the row's agents say, in the shared mark vocabulary: its own tabs, and while it is
@@ -1050,7 +1055,8 @@ const WorkspaceRow = memo(function WorkspaceRow({
           dropZone === "before" && "before:top-0",
           dropZone === "after" && "before:bottom-0",
           current && "cs-workspace-card-selected",
-          onTrail && "cs-workspace-trail",
+          // On the trail: a bolder name and its left edge bar.
+          onTrail && "cs-workspace-trail cs-edge-bar-left",
           // A closed workspace under a parent reads muted.
           depth > 0 && !row.open && "text-muted-foreground",
         )}

@@ -128,8 +128,10 @@ export function useNavItems({
   // `generic-dir` / `generic-file`.
   const [listedRootEntries, setViewerRootEntries] = useState<FileEntry[]>([]);
   const viewerRootEntries = cold ? NO_ENTRIES : listedRootEntries;
+  // The list's own root: a workspace's own folder at the top of its Files, else the team's root.
+  const listedRoot = rootPath ?? viewerRootPath;
   useEffect(() => {
-    if (!viewerRootPath || isDrilledIn) {
+    if (!listedRoot || isDrilledIn) {
       // Synchronous reset on filter change so stale entries don't
       // flash before the async listDirectory below resolves. The
       // entries are populated from a side-effectful IPC call so they
@@ -140,7 +142,7 @@ export function useNavItems({
       return;
     }
     let stale = false;
-    listDirectory(viewerRootPath)
+    listDirectory(listedRoot)
       .then((entries) => {
         if (stale) return;
         const filtered = entries.filter((e) => {
@@ -180,7 +182,7 @@ export function useNavItems({
     return () => {
       stale = true;
     };
-  }, [viewerRootPath, isDrilledIn, refreshKey]);
+  }, [listedRoot, isDrilledIn, refreshKey]);
 
   // Lifted side effects: per-folder listDirectory calls live here now.
   // PTS-2 follow-up: useOrphanFilesByPath retired. Md/html files in expanded
@@ -347,18 +349,18 @@ export function useNavItems({
     ],
   );
 
-  // SLW-NC-7 — the "Pinned" section. Pins are stored repo-relative (to `rootAnchor`)
-  // so a git-shared TEAM pin resolves for every teammate regardless of their clone
-  // path; `toRel`/`toAbs` bridge that key space and the nav's absolute paths.
+  // SLW-NC-7 — the "Pinned" section. Pins are stored repo-relative so a git-shared TEAM pin
+  // resolves for every teammate regardless of their clone path; `toRel`/`toAbs` bridge that
+  // key space and the nav's absolute paths. They are relative to the team's root, not the
+  // list's (`rootAnchor`): Files rooted at a workspace's own folder keys pins and merge marks
+  // as every other workspace does.
   const rootAnchor = useMemo(
     () => trimTrailingSeparators(rootPath ?? tree.absoluteDirPath),
     [rootPath, tree.absoluteDirPath],
   );
-  const toRel = useCallback(
-    (abs: string): string | null => relative(rootAnchor, abs),
-    [rootAnchor],
-  );
-  const toAbs = useCallback((rel: string) => join(rootAnchor, rel), [rootAnchor]);
+  const keyAnchor = viewerRootPath ? trimTrailingSeparators(viewerRootPath) : rootAnchor;
+  const toRel = useCallback((abs: string): string | null => relative(keyAnchor, abs), [keyAnchor]);
+  const toAbs = useCallback((rel: string) => join(keyAnchor, rel), [keyAnchor]);
 
   // Personal pins: local per-team app-state (never committed). Team pins: git-shared
   // in `designations.yml`, re-fetched on the SLW-NC-5 composite-refresh nonce so a

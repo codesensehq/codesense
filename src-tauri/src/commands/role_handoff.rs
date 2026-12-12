@@ -925,12 +925,6 @@ mod tests {
         assert_eq!(holder.persona.as_deref(), Some("lead"));
         assert_eq!(holder.role.as_deref(), Some("lead"));
         assert!(!holder.display_name.contains('·'));
-        // Who named the holder carries too: a later claim keeps a person's name.
-        assert_eq!(state.claim_role_identity("s-new", "Lane W Lead"), None);
-        assert_eq!(
-            state.display_name("_worker/acme/web/lead").as_deref(),
-            Some("Lead")
-        );
     }
 
     #[test]

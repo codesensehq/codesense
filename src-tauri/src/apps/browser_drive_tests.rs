@@ -298,19 +298,15 @@ async fn navigate_opens_web_pages_only() {
     .unwrap();
     assert_eq!(out["status"], "ok");
     assert!(fake.methods().contains(&"Page.navigate".to_string()));
-    for refused in [
-        "file:///etc/hosts",
-        "http://localhost:1420",
-        "http://127.0.0.1/",
-        "https://f-abc.localhost/x",
-        "http://[::1]:80/",
-        "chrome://settings",
-        "tauri://localhost",
-        "javascript:alert(1)",
-        "https://user@localhost/",
-    ] {
-        assert!(navigable(refused).is_err(), "{refused}");
-    }
+    // The shared check's own test covers every address; here, that navigate says why.
+    assert_eq!(
+        navigable("file:///etc/hosts").unwrap_err(),
+        "navigate: only http and https pages"
+    );
+    assert_eq!(
+        navigable("http://localhost:1420").unwrap_err(),
+        "navigate: this Mac's own servers are not for agents"
+    );
 }
 
 #[tokio::test]

@@ -30,6 +30,10 @@ export interface LayoutSnapshot {
   /** Which workspace each pane shows (slot area id → workspace key), for a team's foreground:
    *  opening a workspace in a pane, or closing one, is a step too. */
   areas?: Readonly<Record<string, string>>;
+  /** On a step's `after`: the tile the step renamed (its namesake tab left), so undo and redo
+   *  move the group's name, lock and default back and forth with it. Not part of what makes two
+   *  snapshots the same layout. */
+  renamed?: { from: string; to: string };
 }
 
 /** A tile's view: the cell and how it is expanded, the tiles it hides still in the tree. */
@@ -135,7 +139,17 @@ function copySnapshot(s: LayoutSnapshot): LayoutSnapshot {
   const view = s.view ? { view: { cell: s.view.cell, mode: s.view.mode } } : {};
   const active = s.active !== undefined ? { active: s.active } : {};
   const areas = s.areas && Object.keys(s.areas).length > 0 ? { areas: { ...s.areas } } : {};
-  return { key: s.key, tree: copyTree(s.tree), tabs, ...names, ...view, ...active, ...areas };
+  const renamed = s.renamed ? { renamed: { ...s.renamed } } : {};
+  return {
+    key: s.key,
+    tree: copyTree(s.tree),
+    tabs,
+    ...names,
+    ...view,
+    ...active,
+    ...areas,
+    ...renamed,
+  };
 }
 
 /**

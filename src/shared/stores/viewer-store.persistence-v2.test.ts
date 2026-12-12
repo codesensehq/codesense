@@ -41,6 +41,7 @@ import {
   refetchTestLayout,
 } from "@/test/terminal-layout-harness";
 import { sessionPinId } from "@/shared/lib/agent-pins";
+import { FOREMAN_WORKSPACE_ID } from "@/shared/lib/foreman-workspace";
 
 describe("host-aware viewer identity", () => {
   const workspace = (sourceRepoSlug: string): Workspace => ({
@@ -2054,5 +2055,114 @@ describe("a workspace a slot area showed at quit", () => {
       vi.mocked(commands.groupRead).mockReset().mockResolvedValue(null);
       resetLayoutClientForTests();
     }
+  });
+
+  it("is left whole for the pane that showed it, which puts it back with its own tiles", async () => {
+    resetViewer();
+    seedOrg([SLUG_A]);
+    useViewerStore.setState({
+      workspaces: { [TEAM_KEY]: [ws("S-1"), ws("S-2")] },
+      activeWorkspace: { [TEAM_KEY]: "S-1" },
+      workspaceTileLayout: { [SHOWN]: ownTree },
+      boundWorkspaceKeys: [SHOWN],
+    } as never);
+    const parsed = await persisted();
+
+    resetViewer();
+    seedOrg([SLUG_A]);
+    useViewerStore.setState({ workspaceTileLayout: {}, boundWorkspaceKeys: [] } as never);
+    useTileCellTabs.setState({ byTeam: {} });
+    // The right pane showed it at quit, and the pane restore puts it back there.
+    localStorage.setItem("codesense.pane-workspaces", JSON.stringify({ right: "S-2" }));
+    vi.mocked(commands.groupCommit).mockClear();
+    tiles.on = true;
+    vi.mocked(commands.groupRead).mockImplementation((async (
+      _org: unknown,
+      file: { id: string },
+    ) =>
+      file.id.startsWith("wt-") ? { rev: 2, tree: serializeMosaicNode(ownTree) } : null) as never);
+    try {
+      loadAppStateMock.mockResolvedValue(JSON.stringify(parsed));
+      await useViewerStore.getState().loadPersistedState();
+      await vi.waitFor(() => expect(useViewerStore.getState().stateLoaded).toBe(true));
+      // The launch reads the layouts, then folds what a slot showed: let both run out.
+      for (let i = 0; i < 50; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+      await flushGroupCommits();
+      // Its tree stays in its file, unfolded, for the pane to show.
+      expect(useViewerStore.getState().boundWorkspaceKeys).toEqual([SHOWN]);
+      expect(tabsOf(cellsOfTeam(useTileCellTabs.getState().byTeam, TEAM_KEY), "S-2").keys).toEqual([
+        "S-2",
+      ]);
+      // Its own file is never emptied (the foreground's launch tile may be saved).
+      const emptied = vi
+        .mocked(commands.groupCommit)
+        .mock.calls.filter(([, file]) => (file as { id: string }).id.startsWith("wt-"));
+      expect(emptied).toEqual([]);
+    } finally {
+      localStorage.removeItem("codesense.pane-workspaces");
+      tiles.on = false;
+      vi.mocked(commands.groupRead).mockReset().mockResolvedValue(null);
+      resetLayoutClientForTests();
+    }
+  });
+});
+
+describe("a prefs echo's workspace list keeps the workspaces this window holds", () => {
+  const FOREMAN = FOREMAN_WORKSPACE_ID;
+  const foreman: Workspace = { id: FOREMAN, kind: "named", cwd: "/docs", status: "ready" };
+  const context: Workspace = {
+    id: "cw_one",
+    kind: "context",
+    cwd: "/ctx/one",
+    contextWorktreeId: "cw_one",
+    contextWorktreeName: "one",
+    status: "ready",
+  };
+  const other: Workspace = {
+    id: "cw_two",
+    kind: "context",
+    cwd: "/ctx/two",
+    contextWorktreeId: "cw_two",
+    contextWorktreeName: "two",
+    status: "ready",
+  };
+  function hold(workspaces: Workspace[]) {
+    resetViewer();
+    applyOwnedViewerPrefs({}, true);
+    useViewerStore.setState({
+      stateLoaded: true,
+      workspaces: { [TEAM_KEY]: workspaces },
+      activeWorkspace: { [TEAM_KEY]: FOREMAN },
+    });
+    // What the prefs hold now: this window's list, as its last save wrote it.
+    applyOwnedViewerPrefs({ workspaces: { [TEAM_KEY]: workspaces } });
+  }
+  const ids = () => (useViewerStore.getState().workspaces[TEAM_KEY] ?? []).map((w) => w.id);
+
+  it("keeps the Foreman's workspace, which a launch rebuilds and a saved record never brings back", () => {
+    hold([foreman, context]);
+    // Another writer's list: the same two, and one more.
+    applyOwnedViewerPrefs({ workspaces: { [TEAM_KEY]: [foreman, context, other] } });
+    expect(ids()).toEqual([FOREMAN, "cw_one", "cw_two"]);
+    expect(useViewerStore.getState().activeWorkspace[TEAM_KEY]).toBe(FOREMAN);
+    applyOwnedViewerPrefs({}, true);
+  });
+
+  it("keeps a workspace whose shells run in this Mac's host, though the list leaves it out", () => {
+    hold([foreman, context]);
+    seedTerminalTabs(TEAM_KEY, "cw_one", [
+      { session: "shell-1", placement: "background", tags: { tile: "cw_one" } },
+    ]);
+    refetchTestLayout();
+    applyOwnedViewerPrefs({ workspaces: { [TEAM_KEY]: [other] } });
+    expect(ids()).toEqual(["cw_two", FOREMAN, "cw_one"]);
+    applyOwnedViewerPrefs({}, true);
+  });
+
+  it("drops a workspace the list leaves out that runs nothing here, as another window closed it", () => {
+    hold([foreman, context]);
+    applyOwnedViewerPrefs({ workspaces: { [TEAM_KEY]: [foreman] } });
+    expect(ids()).toEqual([FOREMAN]);
+    applyOwnedViewerPrefs({}, true);
   });
 });

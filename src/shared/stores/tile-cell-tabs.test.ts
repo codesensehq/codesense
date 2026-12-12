@@ -57,6 +57,16 @@ describe("restoreCellTabs", () => {
     expect(cells.get("ws-b")).toBe(held.get("ws-b"));
   });
 
+  it("notes a terminal tile's own key when it makes the tile's entry, so its session settles in", () => {
+    restoreCellTabs(new Map(), AGENT, { keys: [AGENT, DOC] }, shown(AGENT));
+    expect(restoredTerminalKeys.has(AGENT)).toBe(true);
+    restoredTerminalKeys.clear();
+    // A tile whose entry is already there was settled before: nothing is noted again.
+    const held: CellTabsMap = new Map([[AGENT, { keys: [AGENT], active: AGENT }]]);
+    restoreCellTabs(held, AGENT, { keys: [AGENT, DOC] }, shown(AGENT));
+    expect(restoredTerminalKeys.has(AGENT)).toBe(false);
+  });
+
   it("changes nothing when the cell already holds what was saved", () => {
     const held: CellTabsMap = new Map([["ws-a", { keys: ["ws-a", STORY], active: STORY }]]);
     expect(restoreCellTabs(held, "ws-a", { keys: [STORY] }, shown("ws-a")).cells).toBe(held);

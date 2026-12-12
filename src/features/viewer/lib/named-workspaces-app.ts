@@ -124,12 +124,12 @@ function showInViewer(
 /**
  * Shows `teamKey`'s open workspace `id` in the window's primary area, whatever its id: one another
  * area shows moves to it (`sendWorkspaceToArea`), so it is never drawn twice. Nothing when it isn't
- * open, or before the primary area registers.
+ * open, or before the primary area registers. Whether it shows there now.
  */
-export function showInPrimaryArea(teamKey: string, id: string): void {
+export function showInPrimaryArea(teamKey: string, id: string): boolean {
   const primary = slotAreas().find((a) => a.primary);
   const key = workspaceScopeOf(teamKey, id);
-  if (primary && key) sendWorkspaceToArea(key, primary.id);
+  return !!primary && !!key && sendWorkspaceToArea(key, primary.id);
 }
 
 /**

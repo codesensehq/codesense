@@ -27,7 +27,7 @@ vi.mock("@/shared/hooks/use-active-workspace-context", async (importActual) => (
   ...(await importActual<typeof import("@/shared/hooks/use-active-workspace-context")>()),
   focusedWorkspaceOf: () => ({ id: "ws-1" }),
 }));
-vi.mock("sonner", () => ({ toast: { error: mocks.toastError } }));
+vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: mocks.toastError }) }));
 
 vi.mock("@tauri-apps/api/event", async (importActual) => ({
   ...(await importActual<typeof import("@tauri-apps/api/event")>()),

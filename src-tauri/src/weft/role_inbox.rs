@@ -603,9 +603,15 @@ pub fn claim_role_messages_with_ttl(
             continue;
         };
         let token = Uuid::new_v4().to_string();
+        // Work an earlier claim accepted comes back accepted: the new claimant adopts its
+        // receipt and acks it, and a release keeps it rather than requeue it. Reclaimed as
+        // `claimed`, it could never be acked and went round the queue again every lapse.
         let updated = tx.execute(
             "UPDATE wv_role_delivery \
-             SET state='claimed', claim_token=?2, claim_owner_instance=?3, \
+             SET state=CASE WHEN EXISTS (SELECT 1 FROM wv_role_acceptance_receipt r \
+                                         WHERE r.delivery_id=?1) \
+                            THEN 'accepted' ELSE 'claimed' END, \
+                 claim_token=?2, claim_owner_instance=?3, \
                  claim_owner_generation=?4, claim_expires_at=?5, \
                  first_claimed_at=COALESCE(first_claimed_at, ?6) \
              WHERE delivery_id=?1 AND state='pending'",
@@ -2247,6 +2253,57 @@ mod tests {
         let existing = cb[0].existing_receipt.as_ref().unwrap();
         assert_eq!(existing.receipt_id, receipt);
         assert_eq!(existing.kind, AcceptKind::Work);
+        // inst-b's release keeps the adopted work: it is accepted, not back in the queue.
+        release_role(&store, "triage", "inst-b", b.generation).unwrap();
+        let c = register_role(&store, "triage", "inst-c", later).unwrap();
+        assert!(
+            claim_role_messages(&store, "triage", "inst-c", c.generation, 10, later)
+                .unwrap()
+                .is_empty(),
+            "a release never requeues accepted work"
+        );
+    }
+
+    #[test]
+    fn a_later_holder_acks_the_work_it_adopted() {
+        let (store, _td) = open();
+        let now = 1_000_000;
+        let (_m, delivery_id) = insert_pending(&store, "triage", "x", now);
+        let a = register_role(&store, "triage", "inst-a", now).unwrap();
+        let ca = claim_role_messages(&store, "triage", "inst-a", a.generation, 10, now).unwrap();
+        let receipt = accept_role_message(
+            &store,
+            delivery_id,
+            &ca[0].claim_token,
+            "inst-a",
+            a.generation,
+            AcceptKind::Work,
+            "n",
+            now,
+        )
+        .unwrap();
+        // inst-a's claim lapses; inst-b reclaims and acks the receipt it adopted.
+        let later = now + DEFAULT_CLAIM_TTL_SECS + 1;
+        let b = register_role(&store, "triage", "inst-b", later).unwrap();
+        let cb = claim_role_messages(&store, "triage", "inst-b", b.generation, 10, later).unwrap();
+        ack_role_message(
+            &store,
+            delivery_id,
+            &cb[0].claim_token,
+            "inst-b",
+            b.generation,
+            &receipt,
+            later,
+        )
+        .expect("the adopted receipt acks");
+        // Done: past another lapse, nobody is handed it again.
+        let after = later + DEFAULT_CLAIM_TTL_SECS + 1;
+        let c = register_role(&store, "triage", "inst-c", after).unwrap();
+        assert!(
+            claim_role_messages(&store, "triage", "inst-c", c.generation, 10, after)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     // send_message role form.

@@ -43,6 +43,7 @@ import {
 import { terminalTileKeyOf } from "./session-of-agent-key";
 import { onceTerminalShown, onceTiles } from "./tile-shown-wait";
 import { openTerminalInTile, type TileTarget } from "./tile-terminals";
+import { asAgent } from "@/shared/lib/unasked-focus";
 
 /** How long a new terminal may take to start and get a home before it is given up; its tile then
  *  has the wait of any terminal opened into one (`onceTerminalShown`). */
@@ -160,7 +161,7 @@ async function moveStartedIntoTile(
   teamKey: string,
   session: string,
   targetOf: (key: string) => TileTarget | null,
-  { focus = true }: { focus?: boolean } = {},
+  { focus = true, byAgent = false }: { focus?: boolean; byAgent?: boolean } = {},
 ): Promise<StartedMove> {
   const homed = await new Promise<boolean>((done) =>
     onceTiles(() => !!selectSessionHome(useViewerStore.getState(), session), done, {
@@ -189,7 +190,9 @@ async function moveStartedIntoTile(
   if (!shown) return { status: "failed" };
   const cell = into ?? opened.key;
   recordTileLayoutChange(teamKey, before);
-  if (focus) focusTileCell(teamKey, cell);
+  // An agent's open moves focus only where the keyboard is free; the person's own ⌘D takes it.
+  if (focus && byAgent) asAgent(() => focusTileCell(teamKey, cell));
+  else if (focus) focusTileCell(teamKey, cell);
   else if (frontBefore && into)
     useTileCellTabs.getState().update(teamKey, (c) => openTab(c, into, frontBefore));
   return { status: "shown", cell };
@@ -222,7 +225,7 @@ export async function placeOpenedTerminalInTile(
       const cell = tileForNewTab(teamKey, key);
       return cell ? { cell } : null;
     },
-    { focus },
+    { focus, byAgent: true },
   );
   if (moved.status === "shown")
     return { placed: true, tile: moved.cell, tileName: tileNameOf(teamKey, moved.cell) };
@@ -253,6 +256,17 @@ export function newShellInFocusedAgentTile(teamKey = getActiveTeamKey()): boolea
     const { keys } = tabsOf(cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey), cell);
     return keys.some((key) => tileKindOf(key) === "agent") ? { cell } : null;
   });
+}
+
+/**
+ * ⌘T with tiles on and no workspace focused: a new shell as the front tab of the focused tile,
+ * as + New tab's Terminal row opens one; the status line says when it can't start. False, opening
+ * nothing, with the flag off, this window without focus, or no tile with tabs of its own focused.
+ */
+export function newShellInFocusedTile(teamKey = getActiveTeamKey()): boolean {
+  // A satellite's ⌘T forwarded here would act on this window's stale focused tile.
+  if (!document.hasFocus()) return false;
+  return newShellFromFocusedTile(teamKey, (cell) => ({ cell }));
 }
 
 /** Opens a new shell at `target` of the focused tile with tabs of its own. False, opening

@@ -227,7 +227,7 @@ describe("launch persona", () => {
     ).toBeNull();
   });
 
-  it("marks a name the person typed so a role claim keeps it", () => {
+  it("marks a name the person typed", () => {
     expect(toLaunchArgs(form({ nameSetByPerson: true }))).toHaveProperty("nameSetByPerson", true);
     expect(toLaunchArgs(form({ nameSetByPerson: false }))).not.toHaveProperty("nameSetByPerson");
   });

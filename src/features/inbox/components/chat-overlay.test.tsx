@@ -3117,3 +3117,13 @@ describe("ChatOverlay: tile pins and status updates", () => {
     expect(pin).not.toHaveAttribute("data-new");
   });
 });
+
+describe("the chat's presence toggle", () => {
+  it("offers the agent's presence in the chat's header, as its face menu does", async () => {
+    await renderOverlay(420, 640);
+    const head = screen.getByTestId("chat-overlay").querySelector<HTMLElement>(".ibx-ov-head")!;
+    const toggle = within(head).getByRole("button", { name: "Let Login timeout lead use my apps" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(toggle.getAttribute("data-presence-toggle")).toBe("off");
+  });
+});

@@ -4,6 +4,7 @@ import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { useCallback } from "react";
 
 import { focusActiveWorkspaceTerminal } from "@/features/viewer/lib/focus-cascade";
+import { revealKeepingPanes } from "@/features/viewer/lib/reveal-keeps-panes";
 import type { SessionStory } from "@/features/viewer/lib/session-story";
 import { showAgent } from "@/features/viewer/lib/show-agent";
 import type { PipelineStatus } from "@/shared/lib/pipeline-graph/types";
@@ -40,7 +41,6 @@ export function useAgentDrill(
   teamKey: string | null,
   onAfterForeground?: () => void,
 ): UseAgentDrill {
-  const expandTerminalOnOpen = useViewerStore((s) => s.expandTerminalOnOpen);
   const openStoryDocForTeam = useViewerStore((s) => s.openStoryDocForTeam);
   const changeStoryStatus = useViewerStore((s) => s.changeStoryStatus);
 
@@ -78,10 +78,10 @@ export function useAgentDrill(
       if (!teamKey) return;
       switchContext({ teamKey, workspaceId, tabId }, "agent");
       if (getActiveTeamKey() !== teamKey) return;
-      expandTerminalOnOpen(teamKey);
+      revealKeepingPanes(teamKey, workspaceId);
       focusActiveWorkspaceTerminal(teamKey);
     },
-    [teamKey, expandTerminalOnOpen],
+    [teamKey],
   );
 
   return {

@@ -11,7 +11,7 @@ import { useEffect } from "react";
 
 import { closeForCmdW } from "@/app/close-for-cmd-w";
 import { getViewerState } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
-import { closeFocusedTab } from "@/features/viewer/lib/tile-key-actions";
+import { closeFocusedTab, tilesOnScreen } from "@/features/viewer/lib/tile-key-actions";
 import { focusedWorkspaceOf } from "@/shared/hooks/use-active-workspace-context";
 import { handleShortcutKeydown } from "@/shared/hooks/handle-shortcut-keydown";
 import { closeCurrentWindow } from "@/shared/lib/current-window";
@@ -44,9 +44,11 @@ export function satelliteGate(): DispatchGateState {
  *  workspace, as `main`'s gate reads them. It has no Settings tab and no Agents row popup. */
 function shellGate(): DispatchGateState {
   const teamKey = getActiveTeamKey();
+  const hasActiveWorkspace = focusedWorkspaceOf(getViewerState(), teamKey) !== null;
   return {
     settingsPanelOpen: false,
-    hasActiveWorkspace: focusedWorkspaceOf(getViewerState(), teamKey) !== null,
+    hasActiveWorkspace,
+    tilesOnScreen: !hasActiveWorkspace && tilesOnScreen(),
     hasTeam: teamKey !== NO_TEAM_SENTINEL,
     rowPopupFocused: false,
   };

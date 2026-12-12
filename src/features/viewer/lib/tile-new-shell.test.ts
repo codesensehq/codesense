@@ -150,6 +150,21 @@ describe("⌘D with tiles on", () => {
     expect(undo.record).toHaveBeenCalledTimes(1);
   });
 
+  it("takes the keyboard from the tile the person pressed it in", async () => {
+    seed();
+    // The person's keyboard is in the board's frame, as when they press ⌘D there.
+    const frame = document.body.appendChild(document.createElement("div"));
+    frame.dataset.tileFrame = BOARD;
+    frame.appendChild(document.createElement("input")).focus();
+    try {
+      expect(splitFocusedTileWithShell(TEAM)).toBe(true);
+      await vi.waitFor(() => expect(undo.record).toHaveBeenCalledTimes(1));
+      expect(focused()).toBe(opened()[0]);
+    } finally {
+      frame.remove();
+    }
+  });
+
   it("says so on the status line when the shell fails to start", async () => {
     seed();
     const add = s().addTerminalTab;
@@ -444,6 +459,26 @@ describe("an agent's open_terminal_tab", () => {
     expect(tabsOf(cells(), BOARD).active).toBe(front);
     expect(focused()).toBe(before);
     expect(selectWorkspaceTabs(s(), TEAM, "w1").map((t) => t.id)).toEqual(["t1"]);
+  });
+
+  it("never takes the keyboard from the tile the person is typing in", async () => {
+    seedOpened();
+    // The person types in the workspace tile w1, beside the tile the shell lands in.
+    const frame = document.createElement("div");
+    frame.dataset.tileFrame = "w1";
+    const input = document.createElement("input");
+    frame.append(input);
+    document.body.append(frame);
+    input.focus();
+    useTileFocus.getState().focusTile(TEAM, "w1");
+    try {
+      await expect(placeOpenedTerminalInTile(TEAM, "t2")).resolves.toMatchObject({ placed: true });
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      expect(document.activeElement).toBe(input);
+      expect(focused()).toBe("w1");
+    } finally {
+      frame.remove();
+    }
   });
 
   it("with focus on a workspace goes to the tile focused last", async () => {

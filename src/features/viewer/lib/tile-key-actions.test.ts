@@ -22,6 +22,7 @@ import { TABS_MAX, tabsOf } from "@/shared/tiling/tile-tabs";
 import { dropAt } from "@/shared/tiling/tile-drops";
 import { registerBeforeClose } from "@/shared/tiling/tile-before-close";
 import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
+import { asAgent } from "@/shared/lib/unasked-focus";
 import { resetTilesEnabledForTests } from "@/shared/lib/tiles-enabled";
 import { installTerminalLayoutHarness, refetchTestLayout } from "@/test/terminal-layout-harness";
 import { applyClosed, CLOSED_KEPT, kitOpProblem } from "@/shared/tiling/apply-kit-op";
@@ -108,6 +109,7 @@ import {
   closeFocusedTile,
   closeTabIn,
   closeTabInTiles,
+  closeKeyInTiles,
   closeTileIn,
   arrangeTiles,
   cycleTileArrangement,
@@ -140,6 +142,7 @@ import {
   readTileKeysFlag,
   recordTileLayoutChange,
   redoTileLayout,
+  renameTileGroup,
   reopenLastClosed,
   restoreTileView,
   resetTileKeysForTests,
@@ -157,7 +160,7 @@ import {
   workspaceLeavesOf,
   setGroupLocked,
 } from "./tile-key-actions";
-import { useTileGroupNames } from "./tile-group-names";
+import { isGroupLocked, useTileGroupNames } from "./tile-group-names";
 import { isTileFileDirty, resetTileDirtyForTests, setTileFileDirty } from "./tile-dirty-guard";
 import { isTileFileEditing, setTileFileEditing, resetTileFileEditForTests } from "./tile-file-edit";
 import {
@@ -272,6 +275,8 @@ function seed(root: MosaicNode = TREE, focus: string | null = BOARD, workspaces 
     .update(TEAM, () => new Map([[BOARD, { keys: [BOARD, NOTES], active: NOTES }]]));
   useTileFocus.setState({ byTeam: {} });
   if (focus) useTileFocus.getState().focusTile(TEAM, focus);
+  // A group's kept default (a tile its namesake tab left) is the layout's, as its names are.
+  useTileGroupNames.setState({ seeds: {} });
   client.saveLayout.mockReset();
   client.saveLayout.mockImplementation(keepClosed);
   client.closed = [];
@@ -588,6 +593,83 @@ describe("a group an older file holds minimized", () => {
   });
 });
 
+describe("a tile group's name", () => {
+  const nameOf = (cell: string) => tileGroupsOf(TEAM)?.find((g) => g.tileId === cell);
+
+  it("holds as tabs open in front of the others: a new shell or Browser tab never renames it", () => {
+    seed();
+    const before = nameOf(BOARD)?.name;
+    expect(before).toBeDefined();
+    // A new shell, then a new Browser tab, open in front of the group's tabs.
+    for (const front of [SHELL, "browser:ur0wct"]) {
+      useTileCellTabs.getState().update(TEAM, (all) => {
+        const { keys } = tabsOf(all, BOARD);
+        return new Map(all).set(BOARD, { keys: [front, ...keys], active: front });
+      });
+      expect(nameOf(BOARD)).toMatchObject({ name: before, nameIsDefault: true });
+    }
+  });
+
+  it("is a person's rename above all, whatever its tabs", () => {
+    seed();
+    useTileGroupNames.setState({ byScope: {} });
+    expect(renameTileGroup(TEAM, BOARD, "Plans")).toMatchObject({ ok: true, name: "Plans" });
+    useTileCellTabs
+      .getState()
+      .update(TEAM, (all) => new Map(all).set(BOARD, { keys: [SHELL, BOARD], active: SHELL }));
+    expect(nameOf(BOARD)).toMatchObject({ name: "Plans", nameIsDefault: false });
+  });
+});
+
+describe("a group whose namesake tab leaves", () => {
+  // The board group shows its own tab, the board, with the notes behind it.
+  function seedBoardShown() {
+    seed(TREE, BOARD);
+    useTileGroupNames.setState({ byScope: {}, locked: {}, seeds: {} });
+    useTileCellTabs
+      .getState()
+      .update(TEAM, (all) => new Map(all).set(BOARD, { keys: [BOARD, NOTES], active: BOARD }));
+    focusIn(BOARD);
+  }
+  const groupName = (cell: string) => tileGroupsOf(TEAM)?.find((g) => g.tileId === cell)?.name;
+
+  it("keeps its name and lock; the tile the tab makes has neither", () => {
+    seedBoardShown();
+    expect(renameTileGroup(TEAM, BOARD, "Build")).toMatchObject({ ok: true });
+    useTileGroupNames.getState().lock(TEAM, BOARD, true);
+    expect(moveFocusedTabToward("down")).toBe(true);
+    // The group the board left is the notes' tile now; the board is a tile of its own.
+    expect(tabsOf(cells(), NOTES).keys).toEqual([NOTES]);
+    expect(groupName(NOTES)).toBe("Build");
+    expect(isGroupLocked(TEAM, NOTES)).toBe(true);
+    expect(groupName(BOARD)).not.toBe("Build");
+    expect(isGroupLocked(TEAM, BOARD)).toBe(false);
+  });
+
+  it("undo gives the name and lock back to the tile it renames back, and redo moves them again", () => {
+    seedBoardShown();
+    expect(renameTileGroup(TEAM, BOARD, "Build")).toMatchObject({ ok: true });
+    useTileGroupNames.getState().lock(TEAM, BOARD, true);
+    expect(moveFocusedTabToward("down")).toBe(true);
+    expect(undoTileLayout()).toBe(true);
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
+    expect(groupName(BOARD)).toBe("Build");
+    expect(isGroupLocked(TEAM, BOARD)).toBe(true);
+    expect(isGroupLocked(TEAM, NOTES)).toBe(false);
+    expect(redoTileLayout()).toBe(true);
+    expect(groupName(NOTES)).toBe("Build");
+    expect(isGroupLocked(TEAM, NOTES)).toBe(true);
+  });
+
+  it("keeps its default name, and the tile the tab makes gets another", () => {
+    seedBoardShown();
+    const before = groupName(BOARD);
+    expect(moveFocusedTabToward("down")).toBe(true);
+    expect(groupName(NOTES)).toBe(before);
+    expect(groupName(BOARD)).not.toBe(before);
+  });
+});
+
 describe("tile groups span", () => {
   // The board over the plan in col 1; the spec alone in col 2; the workspace in col 3.
   const COLS: MosaicNode = {
@@ -670,7 +752,7 @@ describe("tile groups span", () => {
       expect(group?.cell).toBe(NOTES);
       // Its shell tab is shown, but the name is the group's memorable default, as on screen.
       expect(group?.name).not.toBe(tileNameOf(TEAM, SHELL));
-      expect(group?.name).toBe(defaultGroupName(groupSeedOf(NOTES, [NOTES, SHELL]), new Set()));
+      expect(group?.name).toBe(defaultGroupName(groupSeedOf(NOTES), new Set()));
       expect(tileGroupsOf(TEAM)?.find((g) => g.tileId === NOTES)).toMatchObject({
         name: group?.name,
         nameIsDefault: true,
@@ -1219,6 +1301,99 @@ describe("layout undo and redo", () => {
       await vi.advanceTimersByTimeAsync(real.STATUS_LINE_UNDO_MS);
       expect(shown()).toBeNull();
     });
+  });
+});
+
+describe("a focus move nobody asked for", () => {
+  const agent = { kind: "agent", id: "dev" } as const;
+
+  it("an agent's open leaves the person typing in another tile, and the store with them", async () => {
+    seed(TREE, PLAN);
+    draw(PLAN);
+    const typing = document.activeElement;
+    // The notes are a tab of the board: the open shows them there.
+    expect(asAgent(() => tryOpenKeyInTiles(TEAM, NOTES, { by: agent }))).toBe("opened");
+    await frames();
+    expect(tabsOf(cells(), BOARD).active).toBe(NOTES);
+    expect(document.activeElement).toBe(typing);
+    expect(domFocus()[0]).toBe(PLAN);
+    expect(focused()).toBe(PLAN);
+  });
+
+  it("an open inside an agent's change leaves the person in a workspace's terminal", async () => {
+    seed(TREE, "w1");
+    draw();
+    terminalOf("w1")?.focus();
+    const typing = document.activeElement;
+    expect(asAgent(() => tryOpenKeyInTiles(TEAM, SPEC))).toBe("opened");
+    await frames();
+    expect(document.activeElement).toBe(typing);
+    expect(focused()).toBe("w1");
+  });
+
+  it("an agent's open lands when nothing holds the keyboard", async () => {
+    seed(TREE, PLAN);
+    draw();
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(asAgent(() => tryOpenKeyInTiles(TEAM, NOTES, { by: agent }))).toBe("opened");
+    await frames();
+    expect(domFocus()[0]).toBe(BOARD);
+    expect(focused()).toBe(BOARD);
+  });
+
+  it("an agent's open takes the keyboard from the agent's own tile, where the person talks to it", async () => {
+    seed(TREE, PLAN);
+    draw(PLAN);
+    // The person types in PLAN, standing in for the asking agent's own tile.
+    expect(asAgent(() => tryOpenKeyInTiles(TEAM, NOTES, { by: agent }), PLAN)).toBe("opened");
+    await frames();
+    expect(domFocus()[0]).toBe(BOARD);
+    expect(focused()).toBe(BOARD);
+  });
+
+  it("another agent's open still leaves the person in that tile", async () => {
+    seed(TREE, PLAN);
+    draw(PLAN);
+    const typing = document.activeElement;
+    expect(asAgent(() => tryOpenKeyInTiles(TEAM, NOTES, { by: agent }), AGENT)).toBe("opened");
+    await frames();
+    expect(document.activeElement).toBe(typing);
+    expect(focused()).toBe(PLAN);
+  });
+
+  it("an agent's close leaves the person typing in another tile, after the close's wait", async () => {
+    seed(TREE, PLAN);
+    draw(PLAN);
+    const typing = document.activeElement;
+    // The board shows the notes; the close asks first (it waits), then moves focus.
+    expect(asAgent(() => closeKeyInTiles(TEAM, NOTES))).toBe(true);
+    await settle();
+    await frames();
+    expect(tabsOf(cells(), BOARD).keys).not.toContain(NOTES);
+    expect(document.activeElement).toBe(typing);
+    expect(focused()).toBe(PLAN);
+  });
+
+  it("the person's own open still takes the keyboard from another tile", async () => {
+    seed(TREE, PLAN);
+    draw(PLAN);
+    expect(tryOpenKeyInTiles(TEAM, NOTES)).toBe("opened");
+    await frames();
+    expect(domFocus()[0]).toBe(BOARD);
+    expect(focused()).toBe(BOARD);
+  });
+});
+
+describe("a tab key with no other tab to show", () => {
+  it("shows the blocked cue on the focused tile, and changes nothing", () => {
+    seed(TREE, PLAN);
+    draw(PLAN);
+    const before = cells();
+    expect(stepFocusedTab("next")).toBe(true);
+    expect(pickFocusedTab(3)).toBe(true);
+    expect(cells()).toBe(before);
+    const frame = queryShown(`[data-tile-shown="true"] [data-tile-frame="${PLAN}"]`);
+    expect(frame?.classList.contains("blocked-nav-pulse")).toBe(true);
   });
 });
 
@@ -2399,6 +2574,30 @@ describe("a file tab closed with the tiles on", () => {
     expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, NOTES], active: NOTES });
   });
 
+  it("moves focus to the tile beside even when its last tab went away during the close", async () => {
+    seed(TREE, BOARD);
+    draw(BOARD);
+    // While the board's own tab asks, its notes tab goes (an agent closed it).
+    let once = true;
+    const off = registerBeforeClose((keys) => {
+      if (once && keys.length === 1 && keys[0] === BOARD) {
+        once = false;
+        useTileCellTabs
+          .getState()
+          .update(TEAM, (all) => new Map(all).set(BOARD, { keys: [BOARD], active: BOARD }));
+      }
+      return { closed: true };
+    });
+    try {
+      expect(await closeTileIn(TEAM, BOARD)).toBe(true);
+      await frames();
+      expect(leafWorkspaceIds(tree())).toEqual(["w1", PLAN]);
+      expect(domFocus()[0]).not.toBe(BOARD);
+    } finally {
+      off();
+    }
+  });
+
   it("resolves why its close didn't happen: a check that throws, or a declined discard", async () => {
     seed();
     const off = registerBeforeClose(() => {
@@ -2691,6 +2890,25 @@ describe("the keys act on the focused slot area's tree", () => {
       "moveFocusedTabToward (⌥⇧⌘+arrow)",
       () => expect(moveFocusedTabToward("right")).toBe(true),
       () => expect(shownLeaves()).toEqual(["w2", AGENT]),
+    ],
+    [
+      "undoTileLayout (⌥⌘Z) and redoTileLayout (⌥⇧⌘Z)",
+      () => {
+        expect(moveFocusedGroupToward("right")).toBe(true);
+        expect(undoTileLayout()).toBe(true);
+        expect(shownLeaves()).toEqual(["w2", SPEC, AGENT]);
+        expect(redoTileLayout()).toBe(true);
+      },
+      () => expect(shownLeaves()).toEqual(["w2", AGENT, SPEC]),
+    ],
+    [
+      "evenOutTiles (⌥⌘=)",
+      () => expect(evenOutTiles()).toBe(true),
+      () => {
+        const sizes = (selectScopeTileRoot(s(), W2) as { sizes: number[] }).sizes;
+        expect(new Set(sizes.map((n) => Math.round(n))).size).toBe(1);
+        expect((tree() as { sizes: number[] }).sizes).toEqual([40, 30, 30]);
+      },
     ],
     [
       "closeFocusedTab (⌘W), then reopenLastClosed (⇧⌘T)",

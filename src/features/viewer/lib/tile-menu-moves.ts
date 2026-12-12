@@ -92,7 +92,7 @@ function runMove(
   focus = true,
 ): boolean {
   if (!drop) return false;
-  if (!commitTileLayout(teamKey, drop.layout, cause, gesture)) return false;
+  if (!commitTileLayout(teamKey, drop.layout, cause, gesture, drop.renamed)) return false;
   if (focus) focusTileCell(teamKey, drop.cell);
   postMoveHint(movedText(name, tileNameOf(teamKey, droppedBeside(drop, to.tileId)), to.side));
   return true;

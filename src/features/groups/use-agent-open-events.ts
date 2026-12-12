@@ -40,6 +40,7 @@ import {
 } from "@/tauri/events";
 
 import { useAgentOpensStore } from "./agent-opens-store";
+import { asAgent } from "@/shared/lib/unasked-focus";
 
 /** The undo key the status line's Undo shows. */
 const UNDO_KEY_HINT = formatKeystrokeDisplay("CmdOrCtrl+Alt+Z");
@@ -79,14 +80,16 @@ const FOCUS_WAIT_MS = 2000;
 function focusOpened(
   teamKey: string,
   tileKey: string,
+  agentTile: string | null,
   deadline = Date.now() + FOCUS_WAIT_MS,
 ): void {
   if (holdsTileTab(teamKey, tileKey)) {
-    void openKeyInTiles(teamKey, tileKey);
+    // Asked for through the agent: it lands where the keyboard is free, or from the agent's tile.
+    asAgent(() => void openKeyInTiles(teamKey, tileKey), agentTile);
     return;
   }
   if (Date.now() > deadline) return;
-  requestAnimationFrame(() => focusOpened(teamKey, tileKey, deadline));
+  requestAnimationFrame(() => focusOpened(teamKey, tileKey, agentTile, deadline));
 }
 
 function onAgentOpened(opened: TilesAgentOpenedPayload): void {
@@ -102,7 +105,7 @@ function onAgentOpened(opened: TilesAgentOpenedPayload): void {
     );
   useAgentOpensStore.getState().mark(tileKey, { agent, landing });
   const teamKey = opened.teamKey ?? getActiveTeamKey();
-  if (opened.focus === true) focusOpened(teamKey, tileKey);
+  if (opened.focus === true) focusOpened(teamKey, tileKey, opened.agentTile ?? null);
   postStatusLine({
     kind: "offer",
     text: `${agent} opened ${tileNameOf(teamKey, tileKey)}`,

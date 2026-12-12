@@ -58,6 +58,8 @@ pub(crate) struct FakeHost {
     threads: Mutex<HashMap<String, (String, Option<String>)>>,
     /// Every `pins_changed` call: `(team, thread)`.
     pin_events: Mutex<Vec<(String, crate::weft::pins::ThreadKey)>>,
+    /// Every store noted for the role renewer.
+    noted_role_stores: Mutex<Vec<PathBuf>>,
     /// The reply reminder's record, this fake's own.
     owed: crate::commands::reply_owed::RepliesOwed,
     /// The app's media state, for tests of the memory-only media path; none by default.
@@ -208,6 +210,7 @@ impl FakeHost {
             queued: Mutex::default(),
             threads: Mutex::default(),
             pin_events: Mutex::default(),
+            noted_role_stores: Mutex::default(),
             owed: Default::default(),
             media: Mutex::default(),
             own_media: Mutex::default(),
@@ -702,6 +705,10 @@ impl InboxHost for FakeHost {
         let auto = self.media_state().is_some()
             && config.should_auto_fetch(attachment.source_host.as_deref().unwrap_or(""), own);
         Ok((crate::media::Attachment::claimed(attachment, input), auto))
+    }
+
+    fn note_role_store(&self, path: PathBuf) {
+        self.noted_role_stores.lock().unwrap().push(path);
     }
 
     async fn synced_teams(&self) -> Result<Vec<LaunchTeam>, String> {
@@ -7142,7 +7149,7 @@ fn inbox_changed_is_emitted_only_by_the_helper() {
 
 /// The default `inbox_event` notice names the event's team and messages, and the callers
 /// that can't take a test host keep their shape: the human's status is a broad nudge and the
-/// spend notice names its team and message.
+/// spend notice tells the hub its team and message (the hub tells the readers).
 #[test]
 fn event_and_source_shapes_name_their_teams() {
     let event = InboxEvent::new(InboxChange::Stored, &launch_team("web"), [7, 9]);
@@ -7158,9 +7165,8 @@ fn event_and_source_shapes_name_their_teams() {
     };
     // `set_human_status` takes a real app handle, so its shape is pinned in the source.
     assert!(source("src/commands/agent_inbox.rs").contains("host.inbox_changed(&[]);"));
-    assert!(
-        source("src/routines/wake_app.rs").contains("emit_inbox_changed(&app,&[(team,vec![id])])")
-    );
+    assert!(source("src/routines/wake_app.rs")
+        .contains("InboxEvent::new(InboxChange::Stored,team,[id])"));
 }
 
 // Provider media is held in memory only.
@@ -9267,4 +9273,25 @@ async fn session_addressed_messaging_still_works_beside_role_mail() {
     sent_id(reply(&host, Some("S2"), asked, "done", None).await.unwrap());
     assert_eq!(fake.queued.lock().unwrap().len(), 1);
     assert_eq!(take_and_claim(&fake, "manager", "S1"), vec!["done"]);
+}
+
+/// A relaunched app renews the roles its sessions already hold: those sessions outlive the
+/// app, so the renewer starts out knowing every store a registration can sit in, not none.
+#[tokio::test]
+async fn a_relaunched_app_renews_the_roles_its_sessions_already_hold() {
+    let fake = FakeHost::new();
+    crate::commands::role_inbox::note_role_stores_at_startup(fake.as_ref()).await;
+    let noted = fake.noted_role_stores.lock().unwrap().clone();
+    for team in ["default", "design"] {
+        assert!(
+            noted.contains(&fake.team_store(team)),
+            "{team}'s store is renewed"
+        );
+    }
+    let repo = |path: &PathBuf| {
+        path.parent()
+            .and_then(|dir| dir.file_name())
+            .is_some_and(|name| name == crate::weft::repo_roles::REPO_TEAM)
+    };
+    assert!(noted.iter().any(repo), "the repo store is renewed");
 }

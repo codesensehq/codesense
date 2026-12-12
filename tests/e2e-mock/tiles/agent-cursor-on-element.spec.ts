@@ -21,6 +21,7 @@ const BRIDGE = "/src/shared/hooks/use-app-action-bridge.ts";
 const HOST = "/src/features/dashboard/lib/tile-driver/host-driver.ts";
 const PRESENCE = "/src/features/presence/lib/presence-store.ts";
 const ROSTER = "/src/features/viewer/lib/agent-list-projection.ts";
+const CONTROL = "/src/features/presence/lib/presence-control.ts";
 const EXPAND = "/src/shared/stores/tile-expand.ts";
 const KIT = /^tile-driver\.js$/;
 const MIRA = { agent: "Mira", session: "cursor-mira", handle: "team/mira" };
@@ -133,6 +134,18 @@ async function listAgents(page: Page) {
       });
     },
     [ROSTER, [MIRA, BO]] as const,
+  );
+  // The person lets them use their apps: only a present agent draws a cursor.
+  await page.evaluate(
+    async ([path, agents]) => {
+      const { applyPresentSnapshot } = await import(/* @vite-ignore */ path);
+      applyPresentSnapshot({
+        byRole: Object.fromEntries(
+          agents.map((a) => [a.handle, { present: true, hidden: false }]),
+        ),
+      });
+    },
+    [CONTROL, [MIRA, BO]] as const,
   );
 }
 

@@ -1413,6 +1413,30 @@ fn project_registry(
     )
 }
 
+/// Why the roster can't be read once the restore settled with no context repo open.
+const NO_SCOPE: &str = "no context repo is open";
+
+/// Whether a rebuild reads the durable roster now.
+#[derive(Debug, PartialEq, Eq)]
+enum RosterRead {
+    Read,
+    /// The active scope isn't restored yet: wait for it, as a list still loading.
+    Pending,
+    /// The restore settled and no scope is open: say so.
+    NoScope,
+}
+
+/// Whether to read the durable roster, from whether the active scope is set and where the
+/// restore stands. A read before the scope is restored is the boot race, never an error.
+fn roster_read(scope_set: bool, restore: crate::routines::wake::Restore) -> RosterRead {
+    use crate::routines::wake::Restore;
+    match (scope_set, restore) {
+        (true, _) => RosterRead::Read,
+        (false, Restore::Settled) => RosterRead::NoScope,
+        (false, _) => RosterRead::Pending,
+    }
+}
+
 /// The agent list's state row: whether it is ready, why its roster couldn't be read, and the
 /// pane's layout facts.
 fn agent_meta(model: &Model) -> serde_json::Value {
@@ -1698,20 +1722,32 @@ async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<bool, String> {
         .await?;
     let mut durable_ready = false;
     let mut roster_error = None;
-    let durable = match crate::commands::weft_ledger::wv_list_roster(app.clone()).await {
-        Ok(durable) => {
-            durable_ready = true;
-            let durable: Vec<_> = durable
-                .into_iter()
-                .map(|row| agent_list::map_roster(&serde_json::to_value(row).unwrap()))
-                .collect();
-            durable
-        }
-        Err(error) => {
-            log::warn!("agent-list roster: {error}");
-            roster_error = Some(error.to_string());
+    let scope_set = app
+        .try_state::<crate::mcp::state::ActiveTeamState>()
+        .is_some_and(|state| state.get().is_some());
+    let durable = match roster_read(scope_set, launch.local_restore_state()) {
+        // The scope isn't restored yet: the list loads on and the read waits for it (the
+        // rebuild retries), never showing the boot race as an error.
+        RosterRead::Pending => Vec::new(),
+        RosterRead::NoScope => {
+            roster_error = Some(NO_SCOPE.to_owned());
             Vec::new()
         }
+        RosterRead::Read => match crate::commands::weft_ledger::wv_list_roster(app.clone()).await {
+            Ok(durable) => {
+                durable_ready = true;
+                let durable: Vec<_> = durable
+                    .into_iter()
+                    .map(|row| agent_list::map_roster(&serde_json::to_value(row).unwrap()))
+                    .collect();
+                durable
+            }
+            Err(error) => {
+                log::warn!("agent-list roster: {error}");
+                roster_error = Some(error.to_string());
+                Vec::new()
+            }
+        },
     };
     let roster = agent_list::union_roster(&durable, &registry_values);
     let viewer = app

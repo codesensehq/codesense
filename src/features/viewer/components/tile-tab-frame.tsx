@@ -35,7 +35,11 @@ import { clearAgentOpen } from "@/features/groups/agent-opens-store";
 import { useAgentOpenTabMark } from "./agent-tab-opened";
 import { useProblemTabMark } from "./agent-tab-problem";
 import { useWaitingTabMark } from "./agent-tab-waiting";
-import { groupRequestIdOf, useGroupLocked } from "@/features/viewer/lib/tile-group-names";
+import {
+  groupHeaderName,
+  groupRequestIdOf,
+  useGroupLocked,
+} from "@/features/viewer/lib/tile-group-names";
 import { TileCoverChip } from "./tile-cover-chip";
 import { TileLockBadge } from "./tile-lock-badge";
 import { TileGroupHeader } from "./tile-group-header";
@@ -256,12 +260,12 @@ function CellFrame({
   // A locked group keeps its name and has no ×, until the person unlocks it from ⋯.
   const locked = useGroupLocked(view.scopeId, cell);
   const renamesGroup = shown && !!view.onRenameGroup && !locked;
-  // The group's header: its readable name (its own, else its shown tab's), –, the one expand and
+  // The group's header: its readable name (never its shown tab's), –, the one expand and
   // ×. A bar of the frame's own (a workspace leaf's) draws its own; a column bar has none.
   const header =
     shown && !bar && !columnBar ? (
       <TileGroupHeader
-        name={view.groupNameOf?.(cell) ?? view.describe(tabs.active).name}
+        name={groupHeaderName(cell, view.groupNameOf?.(cell), view.scopeId)}
         onRename={renamesGroup ? (name) => view.onRenameGroup?.(cell, name) ?? null : undefined}
         editing={groupEditing}
         onEditingChange={setGroupEditing}

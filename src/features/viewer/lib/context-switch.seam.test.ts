@@ -1107,22 +1107,6 @@ it.each([
   }
 });
 
-it("automatic CLI revelation does not invalidate its own pending navigation", () => {
-  useViewerStore.setState({
-    layoutMode: "viewer",
-    terminalVisible: false,
-    lastTerminalMode: "console",
-  });
-  const revision = currentContextNavigationRevision();
-  s().expandTerminalOnOpen(A);
-  expect(currentContextNavigationRevision()).toBe(revision);
-  expect(cliChromeOf(s())).toMatchObject({
-    layoutMode: "console",
-    visible: true,
-    lastTerminalMode: "console",
-  });
-});
-
 it.each(["empty", "all-hidden"] as const)(
   "history skips an org with %s teams while preserving Back",
   (kind) => {

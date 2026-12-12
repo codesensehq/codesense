@@ -15,7 +15,7 @@ import { buildTeamKey } from "@/shared/lib/team-key";
 import { useViewerStore, type ViewerState } from "@/shared/stores/viewer-store";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
 
-import { runningSessionOfAgentKey } from "./session-of-agent-key";
+import { handleOfAgentKey, runningSessionOfAgentKey } from "./session-of-agent-key";
 import { requestTabRename } from "./terminal-tab-keys";
 import { terminalTabNames } from "./tab-names-by-session";
 import { tileKeysOn } from "./tile-key-actions";
@@ -46,13 +46,20 @@ function sessionOf(
 }
 
 /** The label of the tab `key` running `session`: a shell's terminal tab name, an agent's name
- *  chosen for its session once renamed. */
-function labelOf(s: ViewerState, key: string, session: string | null): string | null {
+ *  chosen for its session once renamed, else the name its session is listed under
+ *  (`displayName`), never its key's raw handle. */
+function labelOf(
+  s: ViewerState,
+  key: string,
+  session: string | null,
+  displayName: string | null,
+): string | null {
   const ref = tileRefOfKey(key);
-  if (!session) return null;
+  // An agent whose session isn't running still goes by the name it is listed under.
+  if (!session) return ref?.kind === "agent" ? displayName : null;
   if (ref?.kind === "shell") return terminalTabNames(s).get(session) ?? null;
   if (ref?.kind !== "agent") return null;
-  return s.agentIdentity[buildTeamKey(ref.org, ref.team)]?.[session]?.name ?? null;
+  return s.agentIdentity[buildTeamKey(ref.org, ref.team)]?.[session]?.name ?? displayName;
 }
 
 /** The session each of `keys` runs, in order, null for none: all a tab's label reads of the
@@ -64,16 +71,35 @@ export function tileTabSessionsOf(
   return keys.map((key) => sessionOf(key, rows)?.session ?? null);
 }
 
+/** The name each agent tab of `keys` runs its session under in the list (`displayName`), in
+ *  order, null for any other tab or none. */
+export function tileTabDisplayNamesOf(
+  keys: readonly string[],
+  rows: readonly SessionListRow[] | null,
+): (string | null)[] {
+  return keys.map((key) => {
+    if (tileRefOfKey(key)?.kind !== "agent") return null;
+    // Its running session's row, else the row its handle names, running or not.
+    const session = sessionOf(key, rows)?.session;
+    const handle = handleOfAgentKey(key);
+    const row =
+      (session && rows?.find((r) => r.sessionId === session)) ||
+      (handle && rows?.find((r) => r.handle === handle));
+    return row ? row.displayName || null : null;
+  });
+}
+
 /** The labels of `keys` running `sessions` (`tileTabSessionsOf`), by key, for those that have
- *  one. */
+ *  one; `names` (`tileTabDisplayNamesOf`) name an agent tab not renamed. */
 export function tileTabLabelsOf(
   s: ViewerState,
   keys: readonly string[],
   sessions: readonly (string | null)[],
+  names: readonly (string | null)[],
 ): Record<string, string> {
   const out: Record<string, string> = {};
   keys.forEach((key, i) => {
-    const label = labelOf(s, key, sessions[i] ?? null);
+    const label = labelOf(s, key, sessions[i] ?? null, names[i] ?? null);
     if (label) out[key] = label;
   });
   return out;

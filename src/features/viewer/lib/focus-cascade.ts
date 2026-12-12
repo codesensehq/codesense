@@ -21,6 +21,7 @@ import {
   isTerminalColumnShown,
   isTerminalVisible,
 } from "./terminal-column";
+import { areaOfWorkspace } from "@/features/shell/slots/slot-areas";
 import {
   pickMruResumeTarget,
   railsFromOrder,
@@ -266,8 +267,10 @@ export function activateAndFocus(request: ActivateAndFocusRequest): void {
     )
       return false; // a newer activation superseded this one
     const state = getViewerState();
-    if (!isTerminalVisible(state)) return false; // terminal not on screen
     if (!targetWorkspaceId) return false;
+    // Not on screen: the bottom pane hidden, and main (when a workspace slot) not drawing it.
+    const inMain = isMainSlot(state) && areaOfWorkspace(teamKey, targetWorkspaceId) === null;
+    if (!isTerminalVisible(state) && !inMain) return false;
     if (yieldToEditing && isEditingInTile(targetWorkspaceId)) return false;
     return !focusWorkspaceTerminal(targetWorkspaceId);
   };

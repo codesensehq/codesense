@@ -304,6 +304,19 @@ describe("nested workspaces", () => {
 
   const rowEl = (id: string) => document.querySelector(`[data-workspace-row="${id}"]`)!;
   const nameButton = (id: string) => rowEl(id).querySelector<HTMLElement>("[data-tree-nav]")!;
+
+  it("folds a row a search opened when Space asks, until the search changes", () => {
+    seedStrip([a, b, c]);
+    nest({ [b.id]: a.id });
+    renderTree();
+    const search = screen.getByRole("searchbox", { name: "Find a workspace" });
+    fireEvent.change(search, { target: { value: "payments" } });
+    expect(rowEl(b.id)).not.toBeNull();
+    fireEvent.keyDown(nameButton(a.id), { key: " " });
+    expect(document.querySelector(`[data-workspace-row="${b.id}"]`)).toBeNull();
+    fireEvent.change(search, { target: { value: "paym" } });
+    expect(document.querySelector(`[data-workspace-row="${b.id}"]`)).not.toBeNull();
+  });
   const dataTransfer = () => ({
     data: {} as Record<string, string>,
     effectAllowed: "",
@@ -810,8 +823,11 @@ describe("one repo's part of the Workspaces tree", () => {
     const show = screen.queryByRole("button", { name: "Show Invoice app's workspaces" });
     if (show) fireEvent.click(show);
     expect(rowOf(parent).classList.contains("cs-workspace-trail")).toBe(true);
+    // Its mark is the row's left edge bar.
+    expect(rowOf(parent).classList.contains("cs-edge-bar-left")).toBe(true);
     expect(rowOf(child).classList.contains("cs-workspace-card-selected")).toBe(true);
     expect(rowOf(child).classList.contains("cs-workspace-trail")).toBe(false);
+    expect(rowOf(child).classList.contains("cs-edge-bar-left")).toBe(false);
   });
 
   it("has no current workspace in a repo the window doesn't show", () => {

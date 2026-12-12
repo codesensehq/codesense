@@ -5,7 +5,15 @@ import { toast } from "sonner";
 import { getRepoColor } from "@/shared/lib/pipeline-graph/epic-colors";
 import { useNavModelProjection } from "../lib/use-nav-model-projection";
 import { fileSurfaceCall } from "@/tauri/commands";
-import { basename, dirname, isAbsolute, isWithin, join, relative } from "@/shared/lib/path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  isWithin,
+  join,
+  relative,
+  samePath,
+} from "@/shared/lib/path";
 import { useAgentRows } from "@/features/agents/lib/agent-names";
 import { liveHub } from "@/features/dashboard/lib/live-hub";
 import { registerNativeMenu, type NativeMenuRequest } from "@/features/shell/native-menu-openers";
@@ -120,6 +128,7 @@ import {
 } from "@/shared/lib/nav-lens";
 import { useContextGit } from "@/features/git-sync/store/use-context-git-store";
 import { scopeChanges } from "@/features/git-sync/lib/nav-changes";
+import { changePathInTree } from "../lib/flatten-changes";
 import { useTeamContentPrefix } from "@/features/git-sync/lib/scope-publish-set";
 import { ContextHistoryView } from "@/features/git-sync/components/context-history-view";
 import { deriveSyncNodes, nodeOwnedPaths } from "@/features/git-sync/lib/group-changes-by-node";
@@ -534,8 +543,11 @@ export function NavFileActionsOwner({
   );
   const searchQuery = useDeferredValue(searchParts.text);
   // A typed search finds files across every workspace: it reads the team's whole tree, not
-  // only the folder the list is drilled into.
-  const searchesAll = searchQuery.trim() !== "" && !!fullTeamTree && !!isDrilledIn;
+  // only the folder the list shows (a drilled folder, or a workspace's own folder at its top).
+  const searchesAll =
+    searchQuery.trim() !== "" &&
+    !!fullTeamTree &&
+    !samePath(tree.absoluteDirPath, fullTeamTree.absoluteDirPath);
   const tokenAgent = useMemo(
     () =>
       searchParts.agent && contextAgents
@@ -551,9 +563,13 @@ export function NavFileActionsOwner({
       store.setSelectedAgentContext(teamKey, { agentKey: tokenAgent.key });
   }, [teamKey, tokenAgent]);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  // The focus key asks by bumping a counter: only a bump after this nav mounted is an ask for
+  // it, as the HTML file nav's host reads it, so a nav mounting later never takes focus.
   const focusNonce = useUiStore((s) => s.leftNavSearchFocusNonce);
+  const seenFocusNonce = useRef(focusNonce);
   useEffect(() => {
-    if (focusNonce === 0) return;
+    if (seenFocusNonce.current === focusNonce) return;
+    seenFocusNonce.current = focusNonce;
     searchInputRef.current?.focus();
     searchInputRef.current?.select();
   }, [focusNonce]);
@@ -611,9 +627,18 @@ export function NavFileActionsOwner({
     (historyBranches: HistoryBranchFilter) => setView({ historyBranches }),
     [setView],
   );
-  const { inScope: changes, outside: changesOutside } = useMemo(
+  const { inScope: scopedChanges, outside: changesOutside } = useMemo(
     () => scopeChanges(allChanges, agentContext, contextStatus?.worktree ? cloneRoot : null),
     [allChanges, agentContext, contextStatus?.worktree, cloneRoot],
+  );
+  // Files rooted at a workspace's own folder counts and lists only that folder's changes.
+  const changesCloneRoot = view.source?.kind === "worktree" ? cloneRoot : null;
+  const changes = useMemo(
+    () =>
+      rootPath
+        ? scopedChanges.filter((c) => isWithin(rootPath, changePathInTree(c, changesCloneRoot)))
+        : scopedChanges,
+    [scopedChanges, rootPath, changesCloneRoot],
   );
   const [changesCollapsed, setChangesCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const toggleChangesFolder = useCallback((absolutePath: string) => {
@@ -721,7 +746,7 @@ export function NavFileActionsOwner({
     view,
     agentContext,
     changes,
-    changesCloneRoot: view.source?.kind === "worktree" ? cloneRoot : null,
+    changesCloneRoot,
     changesCollapsed,
     reading: !!readState?.reading,
     cold: readState?.kind === "cold",

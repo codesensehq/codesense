@@ -9,7 +9,7 @@
  * never switches to another.
  */
 import { areaShowing, useSlotAreas, workspaceScopeOf } from "@/features/shell/slots/slot-areas";
-import { BOTTOM_AREA, isBottomSlot, isMainSlot } from "@/features/viewer/lib/terminal-column";
+import { BOTTOM_AREA, isMainSlot } from "@/features/viewer/lib/terminal-column";
 import { agentKeyOfHandle } from "@/features/viewer/lib/session-of-agent-key";
 import { isHeadlessSession } from "@/features/viewer/lib/agent-row-presentation";
 import {
@@ -41,8 +41,6 @@ export interface PlaceInput {
   area: string | null;
   /** The label of the window holding the tab's body, when it is not this one. */
   ownerElsewhere: string | null;
-  /** The area's place is hidden (the bottom slot after ⌘\). */
-  areaHidden: boolean;
   /** Main's content area is a workspace slot, so a workspace has a place besides the bottom slot. */
   mainSlot: boolean;
   /** The tile key that holds the tab's body (its agent's key, else its id). */
@@ -61,9 +59,6 @@ export type SessionPlace =
       /** Its workspace is drawn in the bottom slot while main holds workspaces too: a click opens
        *  it in its own workspace, never in that slot (D67). */
       inBottom: boolean;
-      /** Its area is hidden, so a click shows it (through ⌘\) before focusing the tab: the bottom
-       *  slot when it is the only workspace slot. */
-      showArea: boolean;
       minimized: boolean;
     }
   | { kind: "window"; window: string; tileKey: string }
@@ -95,7 +90,6 @@ export function selectSessionPlace(input: PlaceInput): SessionPlace {
     area: input.area,
     sessionId: tab.sessionId,
     inBottom: input.mainSlot && input.area === BOTTOM_AREA,
-    showArea: !input.mainSlot && input.area !== null && input.areaHidden,
     minimized: tab.state === "minimized",
   };
 }
@@ -137,7 +131,6 @@ export function readPlaceInput(
       : false,
     area,
     ownerElsewhere: found ? tileOwnerElsewhere(found.tab.id) : null,
-    areaHidden: area === BOTTOM_AREA && isBottomSlot(st) && st.layoutMode === "viewer",
     mainSlot: isMainSlot(st),
     tileKey,
   };

@@ -4,7 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
 import type { AgentSessionRow } from "@/features/viewer/lib/cli-workspace/transport/terminal-launch-source";
-import { resetPresenceControlsForTests, setHidden } from "../lib/presence-control";
+import {
+  applyPresentSnapshot,
+  resetPresenceControlsForTests,
+  setHidden,
+} from "../lib/presence-control";
 import type { ActionEvent } from "../lib/presence-model";
 import { usePresenceStore } from "../lib/presence-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
@@ -172,6 +176,13 @@ function browserTile() {
 }
 const lastPointer = () => pointer.mock.calls.at(-1);
 
+/** The engine's present set: `roles` use the person's apps, faces shown. */
+function present(roles: string[]) {
+  applyPresentSnapshot({
+    byRole: Object.fromEntries(roles.map((role) => [role, { present: true, hidden: false }])),
+  });
+}
+
 beforeEach(() => {
   pointer.mockClear();
   chats.messages = [];
@@ -182,6 +193,8 @@ beforeEach(() => {
   usePresenceStore.setState({ bySession: {} });
   usePresenceFollow.setState({ session: null });
   resetPresenceControlsForTests();
+  // Mira (by her handle or as a team worker) uses the person's apps: presence draws her in full.
+  present(["team/mira", "_worker/acme/default/mira"]);
   resetArrivalsForTests();
   resetCursorChatsForTests();
   resetCursorSpotsForTests();
@@ -433,6 +446,34 @@ describe("an agent's cursor", () => {
     expect(document.querySelector('[data-agent-dock="tab-1"]')).toBeNull();
   });
 
+  it("an agent the person has not let use their apps draws no cursor, even as it acts", () => {
+    present([]);
+    const { send } = setup();
+    send(step());
+    expect(cursor()).toBeNull();
+    expect(document.querySelector('[data-agent-dock="tab-1"]')).toBeNull();
+    // Let in, its next step draws it.
+    act(() => present(["team/mira"]));
+    send(step());
+    expect(cursor()).not.toBeNull();
+  });
+
+  it("taken back, its cursor fades out in place, then is gone", () => {
+    const { send } = setup();
+    send(step());
+    expect(cursor()).not.toBeNull();
+    // The engine's answer to "Take it back": Mira is no longer present.
+    act(() => present([]));
+    const leaving = () => document.querySelector('[data-agent-leaving="tab-1"]');
+    expect(cursor()).toBeNull();
+    expect(leaving()).not.toBeNull();
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(leaving()).toBeNull();
+    // Taken back, its next step draws nothing over the tile.
+    send(step());
+    expect(cursor()).toBeNull();
+  });
+
   it("at rest, costs nothing: no clock ticks and no layout is read until something changes", () => {
     const { send } = setup();
     send(step());
@@ -451,6 +492,7 @@ describe("an agent's cursor", () => {
   });
 
   it("draws one cursor per session: an ended session's presence never joins the agent's next", () => {
+    present(["Mira"]);
     setup([{ ...MIRA, handle: "Mira" } as unknown as AgentSessionRow]);
     act(() => {
       usePresenceStore.getState().apply({ ...step(), by: { agent: "Mira", session: "tab-0" } });

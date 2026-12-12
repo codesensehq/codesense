@@ -666,6 +666,21 @@ mod open_step {
         assert!(open_event(false, tile, tile, &driver(), 7).is_none());
     }
 
+    /// `tile_open` draws an open by the cursor's own rule, present with its face shown, so the
+    /// agent the person is talking to moves its cursor too once they let it use their apps. The
+    /// handler reads the session list and the present set, so its rule is pinned in its source.
+    #[test]
+    fn an_open_is_drawn_by_the_cursors_rule_alone_the_chat_agent_included() {
+        let source: String = std::fs::read_to_string(
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/mcp/handler.rs"),
+        )
+        .unwrap()
+        .split_whitespace()
+        .collect();
+        assert!(source.contains("letdrawn=self.caller_drawn(session).await;"));
+        assert!(!source.contains("!chat_agent&&self.caller_drawn"));
+    }
+
     #[test]
     fn only_a_file_ref_is_a_file() {
         assert_eq!(opened_file("file:/tmp/a.md").as_deref(), Some("/tmp/a.md"));

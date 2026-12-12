@@ -17,7 +17,7 @@ import {
 } from "@/features/shell/right-pane/right-pane-layout";
 import { logger } from "@/shared/lib/logger";
 import { useOrgStore } from "@/shared/stores/org-store";
-import { getActiveTeamKey, parseTeamKey } from "@/shared/lib/team-key";
+import { parseTeamKey } from "@/shared/lib/team-key";
 import {
   currentPrivateAuthorityEpoch,
   onPrivateAuthorityRetired,
@@ -41,10 +41,12 @@ import {
   type RemoteTerminalRevealPayload,
 } from "@/tauri/events";
 import { openAppliedCanvas } from "@/features/viewer/lib/open-applied-canvas";
+import { revealKeepingPanes } from "@/features/viewer/lib/reveal-keeps-panes";
 import { workspaceKey } from "@/shared/lib/workspace-key";
 import { machineWorkspace } from "@/features/machines/stores/machine-projection-selectors";
 import { keepWorkspaceClosedInApp } from "@/features/viewer/lib/story-workspace-app";
 import { type RetiredWorkspace, retiredWorkspaceIds } from "./retired-workspace";
+import { asAgent } from "@/shared/lib/unasked-focus";
 
 /** The tab an MCP reveal names, revalidated against the authorized projection:
  *  its session id, or `null` when the evidence no longer holds. Never grants
@@ -115,10 +117,11 @@ export const AGENT_DOC_OPENER: LayoutActor = { kind: "agent", id: "post_agent_me
 
 /**
  * Opens an agent's DrillDoc as a person's open of the file does, nothing else lost: as a tile tab
- * with tiles on, else as one more viewer tab. Unless the person asked to be taken to it (`focus`),
- * it takes no focus, moves no panel and starts no workspace. With `beside`, the posting session,
- * it opens beside the tile holding that session's terminal, as Open to the side does; with no such
- * tile on screen it opens as without.
+ * with tiles on, else as one more viewer tab. It takes focus only when the person asked to be
+ * taken to it (`focus`) and holds the keyboard nowhere else (`asAgent`); otherwise it takes none,
+ * moves no panel and starts no workspace. With `beside`, the posting session, it opens beside the
+ * tile holding that session's terminal, as Open to the side does; with no such tile on screen it
+ * opens as without.
  */
 function openAgentDoc(teamKey: string, path: string, focus: boolean, beside: string | null): void {
   // Unasked, it never joins the Foreman's workspace, nor brings another on screen for it, and a
@@ -130,11 +133,15 @@ function openAgentDoc(teamKey: string, path: string, focus: boolean, beside: str
     : undefined;
   const open = () =>
     openFileInTiles(teamKey, path, undefined, { focus, by, onScreenOnly, besideKey });
-  // Unasked, what it adds is no focus of the person's, so the nav stays where it is.
-  if (focus ? open() : withoutNavFollow(open)) return;
-  useViewerStore
-    .getState()
-    .openStoryDocForTeam(teamKey, path, { keepLayout: !focus, by, onScreenOnly });
+  // Asked or not, it is the agent's open: focus moves only where the keyboard is free. Unasked,
+  // what it adds is no focus of the person's, so the nav stays where it is.
+  // Posted beside its own tile, the agent's tile is known: from there the move is the person's.
+  asAgent(() => {
+    if (focus ? open() : withoutNavFollow(open)) return;
+    useViewerStore
+      .getState()
+      .openStoryDocForTeam(teamKey, path, { keepLayout: !focus, by, onScreenOnly });
+  }, besideKey ?? null);
 }
 
 /**
@@ -253,14 +260,15 @@ export function useMcpActions() {
             useViewerStore.getState().applyLayout({ kind: "snapshot", replies });
             if (!isCurrent() || !revealedRemoteTab(payload)) return;
             // A reveal the user did not click switches or opens no team: it focuses the workspace and
-            // its tab in that team's memory, and shows the terminal only in the active team.
+            // its tab in that team's memory, and opens no pane or moves no workspace (in the active
+            // team, a hidden bottom pane is offered instead).
             activating = true;
             try {
               if (!accessible()) return;
-              useViewerStore.getState().switchWorkspace(payload.teamKey, payload.workspaceId);
-              if (getActiveTeamKey() === payload.teamKey) {
-                useViewerStore.getState().revealTerminalInPlace();
-              }
+              asAgent(() =>
+                useViewerStore.getState().switchWorkspace(payload.teamKey, payload.workspaceId),
+              );
+              revealKeepingPanes(payload.teamKey, payload.workspaceId, undefined, { move: false });
             } finally {
               activating = false;
             }

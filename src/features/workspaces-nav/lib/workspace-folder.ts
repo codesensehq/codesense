@@ -66,19 +66,23 @@ export function folderToLink(ws: WorkspaceFolders, roots: readonly string[]): st
 }
 
 /** How many changed files sit in each workspace's own folder, by workspace id; a workspace
- *  with no folder of its own, or no changes, has no entry. */
+ *  with no folder of its own, or no changes, has no entry. Each file counts once, for the
+ *  deepest folder holding it, so a parent rolled up with its children counts it once. */
 export function changesByWorkspace(
   byId: ReadonlyMap<string, WorkspaceFolders>,
   root: string,
   changedPaths: Iterable<string>,
 ): Map<string, number> {
-  const out = new Map<string, number>();
-  const paths = [...changedPaths];
-  for (const [id, ws] of byId) {
+  const folders = [...byId].flatMap(([id, ws]) => {
     const folder = ownFolderOf(ws, root);
-    if (!folder) continue;
-    const n = paths.filter((p) => isWithin(folder, p)).length;
-    if (n > 0) out.set(id, n);
+    return folder ? [{ id, folder }] : [];
+  });
+  const out = new Map<string, number>();
+  for (const path of changedPaths) {
+    let owner: { id: string; folder: string } | undefined;
+    for (const f of folders)
+      if (isWithin(f.folder, path) && (!owner || f.folder.length > owner.folder.length)) owner = f;
+    if (owner) out.set(owner.id, (out.get(owner.id) ?? 0) + 1);
   }
   return out;
 }

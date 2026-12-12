@@ -1,7 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # Fetch the pinned third-party binaries this host's app bundle ships, through scripts/fetch-pinned.sh.
-# The one place that maps a host to its pins: macOS bundles git-ai; Linux bundles git-ai and
+# The one place that maps a host to its pins: macOS bundles git-ai and the Browser tab's engine
+# (CEF, through scripts/fetch-cef.sh, to resources/fetched/cef); Linux bundles git-ai and
 # starship (the starship from resources/fetched/, which tauri.linux.conf.json ships as
 # resources/starship). Run it before any build or compile of the app, since the build reads
 # those resources.
@@ -29,6 +30,13 @@ esac
 os="$(uname -s)" arch="$(uname -m)"
 # One entry per binary: name, pin and destination, each relative to the repository root.
 case "$os:$arch" in
+  Darwin:arm64)
+    bundled=(
+      "git-ai src-tauri/pins/git-ai-macos-arm64.pin src-tauri/resources/git-ai"
+      "cef src-tauri/pins/cef-macos-arm64.pin src-tauri/resources/fetched/cef"
+    )
+    ;;
+  # The engine is pinned for Apple silicon only; an Intel Mac's build fetches its own (cef-dll-sys).
   Darwin:*) bundled=("git-ai src-tauri/pins/git-ai-macos-arm64.pin src-tauri/resources/git-ai") ;;
   Linux:x86_64|Linux:aarch64)
     bundled=(
@@ -60,6 +68,11 @@ if [[ "${1:-}" == --if-missing ]]; then
   export DOWNLOAD_RETRY_BUDGET="${DOWNLOAD_RETRY_BUDGET:-30}"
 fi
 for entry in "${bundled[@]}"; do
-  read -r _ pin dest <<<"$entry"
-  bash "$(dirname "$0")/fetch-pinned.sh" "$pin" "$dest" "$@"
+  read -r name pin dest <<<"$entry"
+  if [[ "$name" == cef ]]; then
+    # The Browser tab's engine is a directory, not one binary: its own fetcher, same pin checks.
+    bash "$(dirname "$0")/fetch-cef.sh" "$pin" "$dest" "$@"
+  else
+    bash "$(dirname "$0")/fetch-pinned.sh" "$pin" "$dest" "$@"
+  fi
 done
