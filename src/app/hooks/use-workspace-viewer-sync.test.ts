@@ -365,7 +365,6 @@ describe("useWorkspaceViewerSync", () => {
       unmount();
       kept();
       expect(useOrgStore.getState().workspaceRepos).toEqual({});
-      expect(useOrgStore.getState().suspendedWorkspaceRepos[TEAM_A]).toBeDefined();
     });
 
     it("a render error under the root boundary keeps the team's sessions and its layout", async () => {
@@ -401,6 +400,20 @@ describe("useWorkspaceViewerSync", () => {
       await teamWithTerminal(() => renderHook(() => useWorkspaceViewerSync()));
       act(() => useOrgStore.setState({ activeOrgSlug: null }));
       kept();
+    });
+
+    it("an org list read back empty keeps the team's sessions and its layout", async () => {
+      await teamWithTerminal(() => renderHook(() => useWorkspaceViewerSync()));
+      act(() => useOrgStore.getState().setOrgs([]));
+      kept();
+    });
+
+    it("disconnecting the active org still closes its team", async () => {
+      await teamWithTerminal(() => renderHook(() => useWorkspaceViewerSync()));
+      act(() => useOrgStore.getState().setOrgs([makeOrgSingle("orgB")]));
+      expect(useOrgStore.getState().activeOrgSlug).toBeNull();
+      expect(terminalHost().contains("sess-1")).toBe(false);
+      expect(useViewerStore.getState().openedTeams).not.toContain(TEAM_A);
     });
   });
 
