@@ -43,7 +43,7 @@ pub fn browser_pointer(
 fn redraw_while_animating(app: tauri::AppHandle, tile: String) {
     use std::collections::HashSet;
     use std::sync::Mutex;
-    static TICKING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+    static TICKING: Mutex<Option<HashSet<String>>> = std::sync::Mutex::new(None);
     let started = TICKING
         .lock()
         .unwrap_or_else(|p| p.into_inner())

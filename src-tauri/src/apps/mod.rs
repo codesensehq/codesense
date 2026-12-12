@@ -10,7 +10,7 @@
 //! live through [`view`], which keeps what they show for agents and writes [`file_cache`].
 pub(crate) mod actions;
 pub(crate) mod browser_drive;
-#[cfg_attr(not(feature = "browser-engine"), allow(dead_code))]
+#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
 pub(crate) mod browser_pointer;
 #[cfg(test)]
 mod browser_drive_tests;

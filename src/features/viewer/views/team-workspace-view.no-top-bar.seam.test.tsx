@@ -104,7 +104,7 @@ describe("TeamWorkspaceView with no app-wide top bar (frame 9)", () => {
     await waitFor(() => expect(screen.getByTestId("nav-window-bar")).toBeTruthy());
     expect(screen.queryByTestId("title-bar")).toBeNull();
     // Folded with the nav: no width, out of the tab order.
-    const nav = screen.getByRole("navigation", { name: "Team", hidden: true });
+    const nav = screen.getByRole("navigation", { name: "Context repo", hidden: true });
     expect(nav.hasAttribute("inert")).toBe(true);
     expect(nav.style.width).toBe("0px");
   });

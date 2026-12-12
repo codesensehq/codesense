@@ -63,13 +63,12 @@ import { PanePanelBody } from "./pane-panel-body";
 import { paneInView, paneListingCache, parsePanePanelId, usePaneStore } from "./pane-store";
 import { asAgent } from "@/shared/lib/unasked-focus";
 
-/** A pane's panel title: its `<title>`, with the layer it comes from unless it
- *  is the active team's own, so two panes of one id in two layers read apart. */
-export function panePanelTitle(entry: PaneEntry, activeTeam: string): string {
+/** A pane's panel title: its `<title>`, with "Private" on a private pane so it reads apart from
+ *  a shared one of the same id. A shared pane never names a team. */
+export function panePanelTitle(entry: PaneEntry): string {
   // A built-in lists in the private layer but is the app's own, not the user's private pane.
   if (entry.dashboardRef?.scope === "built-in") return entry.title;
-  if (entry.scope === "private") return `${entry.title} · Private`;
-  return entry.team && entry.team !== activeTeam ? `${entry.title} · ${entry.team}` : entry.title;
+  return entry.scope === "private" ? `${entry.title} · Private` : entry.title;
 }
 
 function paneDefinition(panelId: string, title: string, icon: LucideIcon): PanelDefinition {
@@ -109,7 +108,7 @@ export function paneDefinitions(
     .map((p) => ({
       ...paneDefinition(
         p.panelId,
-        isInboxDashboard(p) ? "Inbox" : panePanelTitle(p, team),
+        isInboxDashboard(p) ? "Inbox" : panePanelTitle(p),
         paneIcon(p.icon),
       ),
       ...(chosenBySurface(p) ? { offerable: false } : {}),
@@ -127,7 +126,7 @@ export function paneDefinitions(
         known && isInboxDashboard(known)
           ? "Inbox"
           : known
-            ? panePanelTitle(known, team)
+            ? panePanelTitle(known)
             : `${ref?.id ?? panelId} (missing)`,
         paneIcon(known?.icon),
       ),

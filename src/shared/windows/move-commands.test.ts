@@ -408,7 +408,7 @@ describe("openInMain", () => {
     await openInMain({ team: "acme:gone", path: "/elsewhere/a.md" });
     expect(openMain).not.toHaveBeenCalled();
     expect(toastError).toHaveBeenCalledExactlyOnceWith(
-      "Couldn’t open a.md: that team isn’t available",
+      "Couldn’t open a.md: its context repo isn’t available",
     );
   });
 

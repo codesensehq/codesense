@@ -7,6 +7,7 @@ import type { PillCrew } from "@/features/viewer/hooks/use-workspace-crews";
 import { BUILTIN_AVATARS, type AvatarPacks } from "@/shared/hooks/use-avatar-packs";
 import type { AgentIdentityChoice, AgentIdentityPatch } from "@/shared/lib/agent-identity-choice";
 import { BUILTIN_FACE_SOURCE, type FaceSource } from "@/shared/lib/avatar-packs";
+import { scopeNameOf } from "@/shared/lib/scope-name";
 import { parseTeamKey } from "@/shared/lib/team-key";
 import { LOCAL_MACHINE_ID, type AgentSessionRow } from "@/tauri/commands";
 import { localMachineLabel } from "@/shared/lib/local-machine";
@@ -91,7 +92,7 @@ export const Identity = createContext<IdentityContext>({
   currentSessionId: undefined,
   settled: false,
   homeTeamKey: "",
-  teamLabelOf: (teamKey) => teamNameOf(teamKey),
+  teamLabelOf: (teamKey) => scopeNameOf(teamKey),
   choicesOf: () => ({}),
   facesOf: () => BUILTIN_FACE_SOURCE,
   avatarsOf: () => BUILTIN_AVATARS,

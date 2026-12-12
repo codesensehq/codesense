@@ -240,6 +240,33 @@ it("uses a session map when reconciling large owner snapshots", () => {
   useAgentListProjectionStore.setState({ sessions: null });
 });
 
+it("logs, once, the first references and how many are the home team's", async () => {
+  const { logger } = await import("@/shared/lib/logger");
+  const info = vi.spyOn(logger, "info");
+  const stop = watchAgentList();
+  try {
+    const state = { rowType: "state", ready: false, homeTeam: "org:a", teamOrder: ["org:a"] };
+    const rows = [
+      state,
+      { sessionRef: "s1", teamKey: "org:a" },
+      { sessionRef: "s2", teamKey: "org:b" },
+    ];
+    transport.callbacks.get("agentList")!({ snapshot: rows });
+    transport.callbacks.get("agentList")!({ snapshot: rows });
+    const lines = info.mock.calls.filter(([, line]) => String(line).includes("first references"));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toEqual([
+      "boot",
+      expect.stringMatching(
+        /^agents list first references: \d+ ms after the window loaded \(2, 1 in home team org:a\)$/,
+      ),
+    ]);
+  } finally {
+    stop();
+    info.mockRestore();
+  }
+});
+
 describe("an agent-list change keeps what it did not change", () => {
   const state = { rowType: "state", ready: true, homeTeam: "acme:dev", teamOrder: ["acme:dev"] };
   const ref = { sessionRef: "s1", teamKey: "acme:dev" };

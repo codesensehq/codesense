@@ -136,7 +136,7 @@ describe("adoptedAgent", () => {
       cwd: "/a",
       name: "Mine",
       sessionId: "s1",
-      cliSessionId: "c1",
+      resumeArgs: ["--resume", "c1"],
       launchedHere: true,
     };
     expect(adoptedAgent(agent(), "s1", "/team", prior)).toEqual({

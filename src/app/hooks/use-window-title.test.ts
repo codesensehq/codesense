@@ -45,18 +45,18 @@ describe("useWindowTitle", () => {
     expect(setTitle).toHaveBeenCalledWith("CodeSense");
   });
 
-  it("includes org display_name + team in the title once active", () => {
+  it("names the open context repo, never a team", () => {
     const org = makeOrg("9north", "9North Studio");
     useOrgStore.setState({ orgs: [org], activeOrgSlug: "9north", activeTeamName: "default" });
 
     renderHook(() => useWindowTitle());
 
-    expect(setTitle).toHaveBeenLastCalledWith("CodeSense — 9North Studio / default");
+    expect(setTitle).toHaveBeenLastCalledWith("CodeSense — 9North Studio");
   });
 
-  it("updates synchronously when activeTeamName changes", () => {
-    const org = makeOrg("9north", "9North Studio");
-    useOrgStore.setState({ orgs: [org], activeOrgSlug: "9north", activeTeamName: "default" });
+  it("updates synchronously when the open context repo changes, not when its team does", () => {
+    const orgs = [makeOrg("9north", "9North Studio"), makeOrg("acme", "Acme")];
+    useOrgStore.setState({ orgs, activeOrgSlug: "9north", activeTeamName: "default" });
 
     const { rerender } = renderHook(() => useWindowTitle());
 
@@ -65,8 +65,13 @@ describe("useWindowTitle", () => {
       useOrgStore.setState({ activeTeamName: "beta" });
     });
     rerender();
+    expect(setTitle).not.toHaveBeenCalled();
 
-    expect(setTitle).toHaveBeenCalledWith("CodeSense — 9North Studio / beta");
+    act(() => {
+      useOrgStore.setState({ activeOrgSlug: "acme" });
+    });
+    rerender();
+    expect(setTitle).toHaveBeenCalledWith("CodeSense — Acme");
   });
 
   it("falls back to org slug when display_name is missing", () => {
@@ -76,15 +81,6 @@ describe("useWindowTitle", () => {
 
     renderHook(() => useWindowTitle());
 
-    expect(setTitle).toHaveBeenLastCalledWith("CodeSense — acme / default");
-  });
-
-  it("uses 'default' as team label when activeTeamName is null", () => {
-    const org = makeOrg("9north", "9North Studio");
-    useOrgStore.setState({ orgs: [org], activeOrgSlug: "9north", activeTeamName: null });
-
-    renderHook(() => useWindowTitle());
-
-    expect(setTitle).toHaveBeenLastCalledWith("CodeSense — 9North Studio / default");
+    expect(setTitle).toHaveBeenLastCalledWith("CodeSense — acme");
   });
 });

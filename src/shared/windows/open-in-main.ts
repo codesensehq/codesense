@@ -49,7 +49,7 @@ export function onOpenInMain(open: OpenInMain): void {
   } catch (e) {
     if (e instanceof Error && e.message.startsWith("unavailable:")) {
       const name = itemName(itemKeyForTab(open.team, open));
-      toast.error(`Couldn’t open ${name}: that team isn’t available`);
+      toast.error(`Couldn’t open ${name}: its context repo isn’t available`);
     } else {
       logger.warn("windows", `open from another window failed: ${String(e)}`);
     }

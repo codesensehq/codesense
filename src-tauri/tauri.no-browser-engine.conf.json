@@ -1,0 +1,17 @@
+{
+  "build": {
+    "beforeBundleCommand": null
+  },
+  "bundle": {
+    "macOS": {
+      "frameworks": [],
+      "files": {
+        "Frameworks/CodeSense Helper.app": null,
+        "Frameworks/CodeSense Helper (GPU).app": null,
+        "Frameworks/CodeSense Helper (Renderer).app": null,
+        "Frameworks/CodeSense Helper (Plugin).app": null,
+        "Frameworks/CodeSense Helper (Alerts).app": null
+      }
+    }
+  }
+}

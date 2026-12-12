@@ -298,8 +298,9 @@ const CONNECTION_ONLY_IDENTITY_TOOLS: &[(&str, &[&str])] = &[
             // A session in the active team's terminal strip to show as a tile tab: layout only.
             // It names no caller, reads or writes nothing of the session (its scrollback and
             // input stay where they are), and reaches no other window or org; `tab` already moves
-            // any tile tab the same way.
+            // any tile tab the same way. `handle` names that same session by its handle instead.
             "sessionId",
+            "handle",
         ],
     ),
     ("tile_close", &["tab", "group", "workspace"]),

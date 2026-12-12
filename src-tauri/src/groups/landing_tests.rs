@@ -68,6 +68,15 @@ fn ref_org_names_the_repo_of_portable_refs_only() {
     assert_eq!(ref_org("doc:owner/acme:core/a.md"), Some("owner/acme"));
     assert_eq!(ref_org("dashboard:team:acme:core/board"), Some("acme"));
     assert_eq!(ref_org("dashboard:private:acme/board"), Some("acme"));
+    // An org may hold `/`: the board's id is the last segment, as `leaf_id` reads it.
+    assert_eq!(
+        ref_org("dashboard:private:owner/acme/board"),
+        Some("owner/acme")
+    );
+    assert_eq!(
+        ref_org("dashboard:team:owner/acme:core/board"),
+        Some("owner/acme")
+    );
     assert_eq!(ref_org("inbox:acme"), Some("acme"));
     assert_eq!(ref_org("story-page:demo-1"), None);
     assert_eq!(ref_org("notes:n1"), None);

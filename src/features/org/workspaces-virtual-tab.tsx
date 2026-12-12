@@ -50,7 +50,7 @@ export function ManageWorkspacesTab() {
         <header className="flex flex-col gap-1">
           <h2 className="text-lg font-semibold">{YOUR_TEAMS_TITLE}</h2>
           <p className="text-sm text-muted-foreground">
-            Connect your team's context repo, or create a new one.
+            Connect your context repo, or create a new one.
           </p>
         </header>
 

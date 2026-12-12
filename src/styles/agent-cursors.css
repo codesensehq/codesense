@@ -241,6 +241,11 @@
 .cs-cursor-chat[data-open] {
   width: 330px;
 }
+/* Open, its body is the chat tile's own chat (inbox.css), in a column the thread scrolls in. */
+.cs-cursor-chat-body {
+  height: min(420px, calc(100vh - 120px));
+  border-radius: 0 0 12px 12px;
+}
 .cs-cursor-chat-head {
   display: flex;
   align-items: center;
@@ -284,17 +289,12 @@
   color: var(--muted-foreground);
   font-size: 11.5px;
 }
+.cs-cursor-chat-head .ib-icon {
+  display: inline-flex;
+}
 .cs-cursor-chat-head .ib:hover {
   background: var(--muted);
   color: var(--foreground);
-}
-.cs-cursor-chat-chip {
-  margin: 8px 12px 0;
-  padding: 4px 8px;
-  border-radius: 7px;
-  background: var(--muted);
-  color: var(--muted-foreground);
-  font-size: 11px;
 }
 .cs-cursor-chat-msgs {
   display: flex;
@@ -302,16 +302,6 @@
   justify-content: flex-end;
   gap: 8px;
   padding: 0 12px 8px;
-}
-.cs-cursor-chat[data-open] .cs-cursor-chat-msgs {
-  max-height: 260px;
-  padding: 10px 12px;
-  overflow-y: auto;
-}
-.cs-cursor-chat-msgs .earlier {
-  align-self: center;
-  color: var(--muted-foreground);
-  font-size: 11px;
 }
 .cs-cursor-chat-msgs .m {
   max-width: 88%;
@@ -333,36 +323,6 @@
   border-top-left-radius: 4px;
   background: var(--muted);
   color: var(--foreground);
-}
-.cs-cursor-chat-msgs .m.me {
-  align-self: flex-end;
-  border-top-right-radius: 4px;
-  background: var(--accent);
-  color: var(--accent-foreground);
-}
-.cs-cursor-chat-msgs .m[data-send="failed"] {
-  outline: 1px solid var(--destructive, var(--border));
-}
-.cs-cursor-chat-msgs .t {
-  display: block;
-  margin-top: 2px;
-  color: var(--muted-foreground);
-  font-size: 10.5px;
-}
-/* On the person's own (accent) bubble the time takes the bubble's own text colour: the muted one
-   is too faint there. */
-.cs-cursor-chat-msgs .m.me .t {
-  color: inherit;
-}
-/* Collapsed, the latest line is the agent's words alone, three lines at most: no time under the
-   clamp. */
-.cs-cursor-chat:not([data-open]) .m .t {
-  display: none;
-}
-.cs-cursor-chat-sent {
-  padding: 0 12px 6px;
-  color: var(--muted-foreground);
-  font-size: 11px;
 }
 .cs-cursor-chat-compose {
   display: flex;
@@ -386,21 +346,14 @@
 }
 .cs-cursor-chat-compose textarea::placeholder {
   color: var(--muted-foreground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .cs-cursor-chat-compose textarea:focus-visible,
 .cs-cursor-chat-compose textarea:focus {
   outline: 2px solid var(--ring);
   outline-offset: 1px;
-}
-.cs-cursor-chat-compose .send {
-  display: grid;
-  width: 30px;
-  height: 30px;
-  flex: none;
-  place-items: center;
-  border-radius: 8px;
-  background: var(--primary);
-  color: var(--primary-foreground);
 }
 .cs-cursor-chat button:focus-visible {
   outline: 2px solid var(--ring);
@@ -474,14 +427,6 @@
   pointer-events: auto;
 }
 
-/* An HTML card in the open chat (C6): the Inbox's own live frame, the bubble's full width. */
-.cs-cursor-chat-msgs .m.card {
-  width: 100%;
-  max-width: 100%;
-  padding: 6px;
-  white-space: normal;
-}
-
 /* The open chat's header is its handle: drag it anywhere in the window. */
 .cs-cursor-chat-head[data-drag-handle] {
   cursor: grab;
@@ -490,9 +435,6 @@
 }
 .cs-cursor-chat[data-dragging] .cs-cursor-chat-head {
   cursor: grabbing;
-}
-.cs-cursor-chat[data-dragging] {
-  animation: none;
 }
 
 /* Minimised: the header strip alone (face, name, latest line, unread dot), docked where it is,
@@ -504,10 +446,7 @@
   border-bottom: 0;
   cursor: pointer;
 }
-.cs-cursor-chat[data-minimized] .cs-cursor-chat-chip,
-.cs-cursor-chat[data-minimized] .cs-cursor-chat-msgs,
-.cs-cursor-chat[data-minimized] .cs-cursor-chat-sent,
-.cs-cursor-chat[data-minimized] .cs-cursor-chat-compose {
+.cs-cursor-chat-body[hidden] {
   display: none;
 }
 .cs-cursor-chat[data-minimized] [data-strip-line] {

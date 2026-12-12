@@ -570,7 +570,8 @@ describe("TileTabBar in a narrow tile", () => {
 });
 
 /** What `styles/tile-focus.css` declares for `prop` on `el`. */
-const focusCss = (el: Element, prop: string) => declared("src/styles/tile-focus.css", el, prop);
+const focusCss = (el: Element, prop: string, pseudo?: "after") =>
+  declared("src/styles/tile-focus.css", el, prop, pseudo);
 
 describe("TileTabFrame in the tile host", () => {
   const counts = bodyCounts();
@@ -769,8 +770,14 @@ describe("TileTabFrame in the tile host", () => {
     const shadow = (key: string) => focusCss(tab(key), "box-shadow")?.replace(/\s+/g, " ");
     for (const key of [NOTES, SHELL])
       expect(focusCss(tab(key), "background-color")).toBe("var(--cs-tab-fill)");
-    expect(shadow(NOTES)).toBe("var(--cs-tab-ring, 0 0 #0000), inset 0 -2px 0 var(--ring)");
+    // The focus line is a straight bar under the tab, clear of its 6 px corners, not a shadow.
+    expect(shadow(NOTES)).toBe("var(--cs-tab-ring)");
     expect(shadow(SHELL)).toBe("var(--cs-tab-ring)");
+    expect(focusCss(tab(NOTES), "background", "after")).toBe("var(--ring)");
+    expect(focusCss(tab(NOTES), "left", "after")).toBe("6px");
+    expect(focusCss(tab(NOTES), "right", "after")).toBe("6px");
+    expect(focusCss(tab(NOTES), "height", "after")).toBe("2px");
+    expect(focusCss(tab(SHELL), "background", "after")).toBeUndefined();
     // Light: the surfaces sit close together, so the ring carries the tab, focused or not.
     expect(focusCss(tab(NOTES), "--cs-tab-ring")).toBe(
       "inset 0 0 0 1px color-mix(in srgb, var(--foreground) 70%, transparent)",
@@ -804,9 +811,8 @@ describe("TileTabFrame in the tile host", () => {
         "inset 0 0 0 1px color-mix(in srgb, var(--foreground) 15%, transparent)",
       );
       expect(focusCss(tab(NOTES), "--cs-tab-fill")).toBe("var(--theme-surface-viewer-raised)");
-      expect(focusCss(tab(NOTES), "box-shadow")?.replace(/\s+/g, " ")).toBe(
-        "var(--cs-tab-ring, 0 0 #0000), inset 0 -2px 0 var(--ring)",
-      );
+      expect(focusCss(tab(NOTES), "box-shadow")).toBe("var(--cs-tab-ring)");
+      expect(focusCss(tab(NOTES), "background", "after")).toBe("var(--ring)");
       expect(focusCss(tab(SHELL), "--cs-tab-ring")).toBe(
         "inset 0 0 0 1px color-mix(in srgb, var(--foreground) 15%, transparent)",
       );
