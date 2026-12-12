@@ -4,6 +4,7 @@ import { PreviewBadge } from "@/shared/components/preview-badge";
 import { missingCliRow } from "@/shared/lib/agent-cli-names";
 import { buildTeamKey } from "@/shared/lib/team-key";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
+import { contextTabShown } from "@/features/workspaces-nav/lib/left-nav-view";
 import {
   PANEL_LABELS,
   PANEL_MODES,
@@ -392,6 +393,11 @@ const GENERAL_ROW_SPECS = {
     label: "Tiles (workspaces with tiles)",
     keywords: ["tiles", "tile", "workspace", "split", "window", "windows", "layout", "grid"],
   },
+  contextTab: {
+    key: "contextTab",
+    label: "Context tab",
+    keywords: ["context", "tab", "nav", "sidebar", "files", "hide", "workspace"],
+  },
   bottomPanelMode: {
     key: "bottomPanelMode",
     label: PANEL_LABELS.bottom,
@@ -545,6 +551,7 @@ export function GeneralSection({ query }: { query: string }) {
           )}
           {visibleSet.has("dockDashboard") && <AgentsListRow />}
           {visibleSet.has("tiles") && <TilesRow />}
+          {visibleSet.has("contextTab") && <ContextTabRow />}
           {visibleSet.has("bottomPanelMode") && (
             <PanelModeRow
               panel="bottom"
@@ -1916,6 +1923,34 @@ function TilesRow() {
         <p className="mt-1 text-[10px] text-muted-foreground">
           Splits a workspace into tiles you can move and tear off into other windows. Takes effect
           the next time you open CodeSense.
+        </p>
+      }
+    />
+  );
+}
+
+// ---------- The left nav's Context tab ----------
+
+function ContextTabRow() {
+  const shown = useViewerStore((s) => contextTabShown(s.settings));
+  const updateSettings = useViewerStore((s) => s.updateSettings);
+  return (
+    <RadioGroupRow
+      label={GENERAL_ROW_SPECS.contextTab.label}
+      ariaLabel={GENERAL_ROW_SPECS.contextTab.label}
+      testId="settings-context-tab"
+      value={shown ? "shown" : "hidden"}
+      options={[
+        { value: "shown", label: "Shown" },
+        { value: "hidden", label: "Hidden" },
+      ]}
+      onChange={(v) => updateSettings({ contextTab: v === "shown" })}
+      gridClassName="grid-cols-2"
+      buttonPaddingClassName="px-2 py-1.5"
+      footer={
+        <p className="mt-1 text-[10px] text-muted-foreground">
+          Hidden, the context files are in the workspace view&apos;s Files section, and Show Context
+          Tab opens them there. With tiles on.
         </p>
       }
     />

@@ -2,7 +2,9 @@
 /**
  * Which view the left nav shows: Context, Agents or Workspaces, in that order. Launch always
  * lands on Workspaces, the workspace view; a choice is kept per local profile until the app
- * quits. With tiles off the nav is today's nav, Context only.
+ * quits. With tiles off the nav is today's nav, Context only. The person can hide the Context
+ * tab (Settings): the file list then shows in the workspace view's Files section, and what
+ * would show it on Context (a reveal, the Context tab's key) opens that section instead.
  */
 import { useEffect, useState } from "react";
 import { create } from "zustand";
@@ -10,7 +12,7 @@ import { create } from "zustand";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { useLocalProfileStore } from "@/shared/stores/local-profile-store";
 import { navDrawnCollapsed } from "@/shared/stores/nav-drawn";
-import { useViewerStore } from "@/shared/stores/viewer-store";
+import { useViewerStore, type ViewerSettings } from "@/shared/stores/viewer-store";
 
 export type LeftNavView = "agents" | "context" | "workspaces";
 
@@ -24,12 +26,30 @@ export const LEFT_NAV_VIEWS: readonly { id: LeftNavView; label: string }[] = [
 /** Where launch lands: the workspace view, with the tree of every workspace. */
 const DEFAULT_VIEW: LeftNavView = "workspaces";
 
+/** Whether the nav offers its Context tab: unless the person hid it. */
+export const contextTabShown = (settings: Pick<ViewerSettings, "contextTab">): boolean =>
+  settings.contextTab !== false;
+
+/** The views the switch offers: every view, or all but Context while it is hidden. */
+export function navViewsOf(contextTab: boolean): readonly { id: LeftNavView; label: string }[] {
+  return contextTab ? LEFT_NAV_VIEWS : LEFT_NAV_VIEWS.filter((v) => v.id !== "context");
+}
+
+/** The view the nav shows for a choice: a Context choice shows Workspaces while it is hidden. */
+const shownView = (view: LeftNavView, contextTab: boolean): LeftNavView =>
+  view === "context" && !contextTab ? "workspaces" : view;
+
 export const useLeftNavViewStore = create<{
   byProfile: Record<string, LeftNavView>;
+  /** Whether the workspace view's Files section is unfolded. */
+  filesOpen: boolean;
   setView: (principal: string, view: LeftNavView) => void;
+  setFilesOpen: (open: boolean) => void;
 }>((set, get) => ({
   byProfile: {},
+  filesOpen: false,
   setView: (principal, view) => set({ byProfile: { ...get().byProfile, [principal]: view } }),
+  setFilesOpen: (filesOpen) => set({ filesOpen }),
 }));
 
 const NO_PROFILE = "";
@@ -37,9 +57,10 @@ const NO_PROFILE = "";
 /** The view the active profile chose, or Workspaces. */
 export function useLeftNavView(): [LeftNavView, (view: LeftNavView) => void] {
   const principal = useLocalProfileStore((s) => s.status?.active?.principal) ?? NO_PROFILE;
-  const view = useLeftNavViewStore((s) => s.byProfile[principal]) ?? DEFAULT_VIEW;
+  const chosen = useLeftNavViewStore((s) => s.byProfile[principal]) ?? DEFAULT_VIEW;
+  const contextTab = useViewerStore((s) => contextTabShown(s.settings));
   const setView = (next: LeftNavView) => useLeftNavViewStore.getState().setView(principal, next);
-  return [view, setView];
+  return [shownView(chosen, contextTab), setView];
 }
 
 /** Whether the nav offers its three views: tiles on, read once. Null until read. */
@@ -73,7 +94,8 @@ export function useNavShowsAgents(teamKey: string): boolean {
 /** The view the active profile's nav shows now, read outside React. */
 export function leftNavViewNow(): LeftNavView {
   const principal = useLocalProfileStore.getState().status?.active?.principal ?? NO_PROFILE;
-  return useLeftNavViewStore.getState().byProfile[principal] ?? DEFAULT_VIEW;
+  const chosen = useLeftNavViewStore.getState().byProfile[principal] ?? DEFAULT_VIEW;
+  return shownView(chosen, contextTabShown(useViewerStore.getState().settings));
 }
 
 /** Show `view` in the nav from outside it (a toast, a reveal path), for the active profile. */
@@ -82,25 +104,40 @@ export function showLeftNavView(view: LeftNavView): void {
   useLeftNavViewStore.getState().setView(principal, view);
 }
 
-/** Opens `teamKey`'s nav if it was collapsed and shows `view` in it. */
+/** Opens `teamKey`'s nav if it was collapsed and shows `view` in it. With the Context tab
+ *  hidden, Context is the workspace view's Files section, unfolded. */
 export function openNavOn(teamKey: string, view: LeftNavView): void {
   const viewer = useViewerStore.getState();
   if (navDrawnCollapsed(viewer, teamKey)) viewer.setNavCollapsed(teamKey, false);
-  showLeftNavView(view);
+  const contextTab = contextTabShown(viewer.settings);
+  if (view === "context" && !contextTab) useLeftNavViewStore.getState().setFilesOpen(true);
+  showLeftNavView(shownView(view, contextTab));
 }
 
 /**
  * The nav hotkeys' one move: `view` is already showing in an open nav, so collapse it (the ⌘B
- * path); otherwise open the nav if it was collapsed and show `view`.
+ * path); otherwise open the nav if it was collapsed and show `view`. With the Context tab hidden,
+ * Context's key does so for the workspace view's Files section.
  */
 export function showNavViewOrCollapse(teamKey: string, view: LeftNavView): void {
   const viewer = useViewerStore.getState();
-  const principal = useLocalProfileStore.getState().status?.active?.principal ?? NO_PROFILE;
-  const shown = useLeftNavViewStore.getState().byProfile[principal] ?? DEFAULT_VIEW;
-  const collapsed = navDrawnCollapsed(viewer, teamKey);
-  if (!collapsed && shown === view) {
+  const files = view === "context" && !contextTabShown(viewer.settings);
+  const showing =
+    leftNavViewNow() === shownView(view, !files) &&
+    (!files || useLeftNavViewStore.getState().filesOpen);
+  if (!navDrawnCollapsed(viewer, teamKey) && showing) {
     viewer.setNavCollapsed(teamKey, true);
     return;
   }
   openNavOn(teamKey, view);
+}
+
+/** Shows `filePath` in `teamKey`'s file list, opening a collapsed nav (`revealInNav`), and puts
+ *  the list on screen: on Context, or with the Context tab hidden, in the workspace view's
+ *  Files section. Returns whether it was revealed. */
+export function showFileInNav(teamKey: string, filePath: string): boolean {
+  const viewer = useViewerStore.getState();
+  if (!viewer.revealInNav(teamKey, filePath, { expand: true })) return false;
+  if (!contextTabShown(viewer.settings)) openNavOn(teamKey, "context");
+  return true;
 }
