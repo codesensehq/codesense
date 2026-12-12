@@ -275,6 +275,7 @@ import {
 } from "@/features/viewer/lib/workspace-order";
 import type { Heading } from "@/features/viewer/lib/note-headings";
 import {
+  flushGroupCommits,
   groupFilesOwnRoots,
   heldTabGrids,
   heldElsewhere,
@@ -2234,6 +2235,8 @@ async function flattenSavedTrees(
         useTileCellTabs
           .getState()
           .update(teamKey, (cells) => flattenedCells(cells, head, ws.id, held, keepsTab));
+        // The folded tabs reach their file before this one is emptied (`closeWorkspaceScope`).
+        void flushGroupCommits();
         saveLayout(target, null, { system: "workspace.flatten" });
       }
     }
@@ -9262,6 +9265,10 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
         saveActiveForeground(get(), teamKey, { system: "workspace.flatten" }, undefined, drawn);
     }
     get().persistState();
+    // The tabs folded into the cells are sent first, in the same lane: a crash between the two
+    // writes then leaves them in the foreground's file, never with the workspace's tiles in
+    // neither.
+    void flushGroupCommits();
     saveLayout({ kind: "workspace", workspaceKey: key }, null, { system: "workspace.flatten" });
   },
 
