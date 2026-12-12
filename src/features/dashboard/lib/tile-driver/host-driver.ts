@@ -14,6 +14,7 @@
  * its own chrome `data-cs-trusted`; a page (host UI) is trusted unless marked
  * `data-cs-untrusted`.
  */
+import { awaitArrival } from "@/features/presence/lib/cursor-arrivals";
 import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
 
@@ -120,11 +121,15 @@ export async function driveHostTile(
     const { event, ...action } = op;
     const emit = stepEmitter(event);
     const ref = action.ref ?? "";
+    // The agent whose cursor shows this action: it presses once the cursor is there.
+    const session = (event as { by?: { session?: unknown } } | undefined)?.by?.session;
+    const cursor = emit && typeof session === "string" && session !== "" ? session : null;
     const result = await act(root, refs, action, {
       timing: hostTiming,
       highlight: drawHighlight,
       paused: () => signal?.aborted === true,
       owners,
+      ...(cursor ? { arrived: () => awaitArrival(cursor, Date.now()) } : {}),
       onStep:
         emit === null
           ? undefined
