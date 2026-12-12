@@ -8,6 +8,7 @@ import {
 } from "@/shared/stores/named-workspaces";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
+import { rememberClosedStory, resetClosedStoriesForTests } from "./closed-stories";
 import { loadLegacyGroups, resetLegacyGroupsForTests } from "./legacy-groups";
 import {
   migrateAllWorkspaceGroups,
@@ -28,6 +29,7 @@ async function named(name: string): Promise<string> {
 beforeEach(() => {
   resetNamedWorkspacesForTests();
   resetLegacyGroupsForTests();
+  resetClosedStoriesForTests();
   useViewerStore.setState({
     workspaceParentsByRepo: {},
     workspaceParentsMigrated: {},
@@ -51,6 +53,14 @@ describe("moveWorkspace", () => {
     expect(moveWorkspace(TEAM, a, a)).toMatchObject({ ok: false });
     expect(moveWorkspace(TEAM, "ws:ghost", a)).toMatchObject({ ok: false });
     expect(parentMapOf(TEAM)).toEqual({ [b]: a });
+  });
+
+  it("nests a closed story workspace the tree still lists, as it nests an open one", () => {
+    rememberClosedStory(TEAM, { id: "story:S-2", name: "S-2", storyId: "S-2", closedAtMs: 1 });
+    return named("Project").then((p) => {
+      expect(moveWorkspace(TEAM, "story:S-2", p)).toMatchObject({ ok: true });
+      expect(parentMapOf(TEAM)).toEqual({ "story:S-2": p });
+    });
   });
 
   it("nests an open story workspace the strip holds, which has no named record", () => {
