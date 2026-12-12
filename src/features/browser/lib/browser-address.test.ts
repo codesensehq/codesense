@@ -28,6 +28,28 @@ describe("addressToUrl", () => {
     expect(addressToUrl("tiles")).toBe(`${SEARCH_URL}tiles`);
   });
 
+  it("opens no file, data or script address, and never searches for one", () => {
+    for (const typed of [
+      "file:///etc/hosts",
+      "data:text/html,<b>x</b>",
+      "javascript:alert(1)",
+      "tauri://localhost",
+      "chrome://settings",
+      "about:settings",
+    ]) {
+      expect(addressToUrl(typed), typed).toBeNull();
+    }
+  });
+
+  it("searches a word with a colon, and keeps a host with a port", () => {
+    expect(addressToUrl("re:invent")).toBe(`${SEARCH_URL}re%3Ainvent`);
+    expect(addressToUrl("about:blank")).toBe("about:blank");
+  });
+
+  it("does nothing for a web address that can't load", () => {
+    expect(addressToUrl("https://")).toBeNull();
+  });
+
   it("does nothing for nothing typed", () => {
     expect(addressToUrl("   ")).toBeNull();
   });

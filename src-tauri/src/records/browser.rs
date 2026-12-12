@@ -20,13 +20,7 @@ pub(crate) fn is_recordable(url: &str) -> bool {
     let Ok(parsed) = url::Url::parse(url) else {
         return false;
     };
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return false;
-    }
-    !matches!(
-        parsed.host_str(),
-        None | Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
-    )
+    matches!(parsed.scheme(), "http" | "https") && !crate::browser::is_this_mac(&parsed)
 }
 
 /// The address a page is recorded under: its URL without the fragment.
@@ -145,6 +139,8 @@ mod tests {
             "file:///Users/me/notes.md",
             "http://localhost:5173/",
             "http://127.0.0.1:8080/x",
+            "http://127.0.0.2/",
+            "http://dev.localhost/",
             "tauri://localhost/index.html",
             "about:blank",
             "not a url",

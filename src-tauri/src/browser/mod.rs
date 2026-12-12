@@ -591,7 +591,11 @@ pub async fn browser_open(
     key: String,
     url: Option<String>,
 ) -> Result<(), String> {
-    open_in(&app, window, &key, url.unwrap_or_default()).await
+    // A refused address (one a tab kept from before this check) opens a blank page, not none.
+    let url = url
+        .filter(|url| address_refusal(url, Asker::Person).is_none())
+        .unwrap_or_default();
+    open_in(&app, window, &key, url).await
 }
 
 /// Opens tab `key`'s page in `window` (or keeps the one it has, moved there), on `url` when it is
@@ -635,6 +639,9 @@ pub async fn browser_place(
 #[tauri::command]
 pub async fn browser_navigate(app: AppHandle, key: String, url: String) -> Result<(), String> {
     check_key(&key)?;
+    if address_refusal(&url, Asker::Person).is_some() {
+        return Err(REFUSED_ADDRESS.into());
+    }
     person_asked_focus(&key);
     on_main(&app, move || navigate(&key, &url)).await?
 }
@@ -749,6 +756,111 @@ fn post_until(started: impl Fn() -> bool, mut post: impl FnMut(), tries: u32, ev
         std::thread::sleep(every);
     }
     started()
+}
+
+/// Who asks for an address in a Browser tab. Only the person may open this Mac's own servers (a
+/// local dev server); an agent or a page may not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Asker {
+    Person,
+    Agent,
+    Page,
+}
+
+/// Why an address can't open in a Browser tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// Not a web page: a file, data, script, the engine's or the app's own pages.
+    NotWeb,
+    /// Not a valid address at all.
+    Invalid,
+    /// One of this Mac's own servers, for an agent or a page.
+    ThisMac,
+}
+
+impl Refusal {
+    /// Why, as an agent's navigate reads it.
+    pub(crate) fn for_agent(self) -> &'static str {
+        match self {
+            Self::NotWeb => "navigate: only http and https pages",
+            Self::Invalid => "navigate: that isn't a valid web address",
+            Self::ThisMac => "navigate: this Mac's own servers are not for agents",
+        }
+    }
+}
+
+/// What the person sees when an address is refused.
+pub(crate) const REFUSED_ADDRESS: &str = "This address can't open in the Browser.";
+
+/// Why `url` can't open in a Browser tab when `asker` asks, or `None` when it can. The one check
+/// for the ways a page is asked to open: the person's address row, an agent's navigate and a
+/// page's popup ([`popup_refused`]).
+pub(crate) fn address_refusal(url: &str, asker: Asker) -> Option<Refusal> {
+    let url = url.trim();
+    if str::is_empty(url) {
+        // A popup before its page sets an address; an agent always names one.
+        return (asker == Asker::Agent).then_some(Refusal::NotWeb);
+    }
+    let Ok(parsed) = str::parse::<url::Url>(url) else {
+        return Some(Refusal::Invalid);
+    };
+    match parsed.scheme() {
+        "http" | "https" => {
+            (is_this_mac(&parsed) && asker != Asker::Person).then_some(Refusal::ThisMac)
+        }
+        // A new tab's blank page, or a popup's its page fills in: never an agent's.
+        "about" if matches!(parsed.path(), "blank" | "srcdoc") && asker != Asker::Agent => None,
+        _ => Some(Refusal::NotWeb),
+    }
+}
+
+#[cfg_attr(
+    not(all(target_os = "macos", feature = "browser-engine")),
+    allow(dead_code)
+)]
+/// Whether a page on `opener` may not open `target` in a popup. A page on this Mac's own server
+/// (the person's dev server) may open its own pages; no other page may.
+pub(crate) fn popup_refused(target: &str, opener: &str) -> bool {
+    match address_refusal(target, Asker::Page) {
+        None => false,
+        Some(Refusal::ThisMac) => {
+            !str::parse::<url::Url>(opener).is_ok_and(|opener| is_this_mac(&opener))
+        }
+        Some(_) => true,
+    }
+}
+
+/// Where tab `key`'s page is now, as the engine last said.
+#[cfg_attr(
+    not(all(target_os = "macos", feature = "browser-engine")),
+    allow(dead_code)
+)]
+fn page_url(key: &str) -> String {
+    shared()
+        .tabs
+        .lock()
+        .unwrap()
+        .get(key)
+        .map(|tab| tab.state.url.clone())
+        .unwrap_or_default()
+}
+
+/// Whether `url` names one of this Mac's own servers: `localhost` (and its subdomains), a
+/// loopback address in any spelling, or the unspecified address.
+pub(crate) fn is_this_mac(url: &url::Url) -> bool {
+    let v4 = |ip: std::net::Ipv4Addr| ip.is_loopback() || ip.is_unspecified();
+    match url.host() {
+        Some(url::Host::Domain(name)) => {
+            // `localhost.` is the same host, spelled in full.
+            let name = name.trim_end_matches('.');
+            name == "localhost" || name.ends_with(".localhost")
+        }
+        Some(url::Host::Ipv4(ip)) => v4(ip),
+        Some(url::Host::Ipv6(ip)) => {
+            ip.is_loopback() || ip.is_unspecified() || ip.to_ipv4_mapped().is_some_and(v4)
+        }
+        None => false,
+    }
 }
 
 /// When to run the engine's work it asked for in `delay_ms`: now for 0 or less, at most a second
@@ -1009,6 +1121,103 @@ pub fn shutdown() {
 
 #[cfg(test)]
 mod tests {
+    /// Every way a page opens refuses the same addresses; only the person may open this Mac's
+    /// own servers.
+    #[test]
+    fn one_check_refuses_the_same_addresses_for_everyone() {
+        use super::{address_refusal, Asker, Refusal};
+        for url in [
+            "file:///etc/hosts",
+            "data:text/html,<b>x</b>",
+            "javascript:alert(1)",
+            "tauri://localhost",
+            "chrome://settings",
+            "about:settings",
+        ] {
+            for asker in [Asker::Person, Asker::Agent, Asker::Page] {
+                assert_eq!(
+                    address_refusal(url, asker),
+                    Some(Refusal::NotWeb),
+                    "{url} {asker:?}"
+                );
+            }
+        }
+        for url in [
+            "http://localhost:3000",
+            "http://127.0.0.1/",
+            "https://f-abc.localhost/x",
+            "http://[::1]:80/",
+            "https://user@localhost/",
+            "http://0.0.0.0:8080",
+            "http://127.1/",
+            "http://0x7f000001/",
+            "http://[::ffff:127.0.0.1]/",
+            "http://localhost.:1420/",
+        ] {
+            assert_eq!(
+                address_refusal(url, Asker::Person),
+                None,
+                "{url}: the person's dev server"
+            );
+            assert_eq!(
+                address_refusal(url, Asker::Agent),
+                Some(Refusal::ThisMac),
+                "{url}"
+            );
+            assert_eq!(
+                address_refusal(url, Asker::Page),
+                Some(Refusal::ThisMac),
+                "{url}"
+            );
+        }
+        for asker in [Asker::Person, Asker::Agent, Asker::Page] {
+            assert_eq!(address_refusal("https://example.com/a?b#c", asker), None);
+            assert_eq!(address_refusal("https://", asker), Some(Refusal::Invalid));
+        }
+        assert_eq!(
+            address_refusal("about:blank", Asker::Person),
+            None,
+            "a new tab"
+        );
+        assert_eq!(address_refusal("about:blank", Asker::Page), None);
+        assert_eq!(
+            address_refusal("", Asker::Page),
+            None,
+            "a popup its page fills in"
+        );
+        assert_eq!(
+            address_refusal("about:blank", Asker::Agent),
+            Some(Refusal::NotWeb)
+        );
+        for blank in ["about:blank#popup", "about:blank?x", "about:srcdoc"] {
+            assert_eq!(address_refusal(blank, Asker::Page), None, "{blank}");
+        }
+        assert_eq!(address_refusal("", Asker::Agent), Some(Refusal::NotWeb));
+        assert_eq!(
+            address_refusal("https://exa mple.com", Asker::Agent),
+            Some(Refusal::Invalid)
+        );
+    }
+
+    /// A page may not open this Mac's servers in a popup, unless it is on one itself (the
+    /// person's dev server opening its own sign-in page).
+    #[test]
+    fn a_popup_to_this_mac_opens_only_from_this_mac() {
+        use super::popup_refused;
+        let local = "http://localhost:3000/auth";
+        assert!(popup_refused(local, "https://example.com/"));
+        assert!(!popup_refused(local, "http://localhost:3000/"));
+        assert!(!popup_refused(
+            "https://accounts.example.com/",
+            "https://example.com/"
+        ));
+        assert!(popup_refused("file:///etc/hosts", "http://localhost:3000/"));
+        assert!(
+            !popup_refused("", "https://example.com/"),
+            "a popup its page fills in"
+        );
+    }
+
     #[test]
     fn a_popup_tab_keeps_its_opener_until_it_is_gone() {
         use super::{forget, popup_event, popup_of, track_tab, BrowserPopup};
