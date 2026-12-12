@@ -32,6 +32,12 @@ pub enum NeedsYouKind {
     Capped,
     /// An agent that failed or crashed.
     Failed,
+    /// An agent stopped for the person to look: stuck on a startup screen, or it ended its turn
+    /// saying it needs attention.
+    Attention,
+    /// An agent that reported itself blocked (`signal_progress` blocked): it waits on the
+    /// person to clear what blocks it.
+    Blocked,
 }
 
 /// One thing that waits on the person. `org`, `team` and `work_item` place it, so a
@@ -139,7 +145,10 @@ pub fn needs_you(inputs: &NeedsYouInputs) -> Vec<NeedsYouItem> {
             )),
             Some("permission") => Some(agent(NeedsYouKind::Permission, "permission", None)),
             Some("failed" | "crashed") => Some(agent(NeedsYouKind::Failed, "failed", None)),
-            // `blocked`, `attention` and `startup` are the agent's own state, not an ask.
+            Some("attention" | "startup") => {
+                Some(agent(NeedsYouKind::Attention, "attention", None))
+            }
+            Some("blocked") => Some(agent(NeedsYouKind::Blocked, "blocked", None)),
             _ => None,
         };
         let capped = session

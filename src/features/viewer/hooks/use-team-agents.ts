@@ -7,13 +7,16 @@ import {
   countNodes,
   flattenRows,
   needsYouHandles,
+  waitsOn,
   type AgentTreeNode,
 } from "@/features/viewer/lib/agent-list-view";
+import { useWaitingSessions } from "@/features/viewer/hooks/use-waiting-set";
 import type { AgentStatus } from "@/shared/lib/agent-status-config";
 import type { AgentSessionRow } from "@/tauri/commands";
 
 /**
- * Each listed agent's status ({@link useAgentStatusOf}) and which of them wait on a person.
+ * Each listed agent's status ({@link useAgentStatusOf}) and which of them wait on the person,
+ * from the host's needs-you set ({@link waitsOn}).
  */
 export function useNeedsYou(nodes: readonly AgentTreeNode[]): {
   needs: ReadonlySet<string>;
@@ -21,7 +24,12 @@ export function useNeedsYou(nodes: readonly AgentTreeNode[]): {
 } {
   const rows = useMemo(() => flattenRows(nodes), [nodes]);
   const statusOf = useAgentStatusOf(rows);
-  return useMemo(() => ({ needs: needsYouHandles(nodes, statusOf), statusOf }), [nodes, statusOf]);
+  // The host's needs-you set, read as the agents list reads it, so the two counts agree.
+  const waiting = useWaitingSessions("all");
+  return useMemo(
+    () => ({ needs: needsYouHandles(nodes, waitsOn(waiting)), statusOf }),
+    [nodes, waiting, statusOf],
+  );
 }
 
 /**
