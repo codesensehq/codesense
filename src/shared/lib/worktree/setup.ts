@@ -2,6 +2,7 @@
 import { listenScoped } from "@/shared/windows/listen-scoped";
 import {
   cancelWorktreeRun,
+  checkPathExists,
   evaluateSetupProvenance,
   fetchAndCreateWorktree,
   getWorktreeConfig,
@@ -126,6 +127,9 @@ export interface CreateWorktreeResult {
   /** True when git already had a matching worktree at the path (rehydrate) — the
    *  caller should treat the worktree as ready and SKIP the setup phase. */
   rehydrated: boolean;
+  /** The branch existed nowhere (deleted with its worktree, say), so it was cut fresh from its
+   *  start point: the caller says so. */
+  minted?: boolean;
 }
 
 /**
@@ -152,7 +156,11 @@ export async function createWorktree(
   // ── pre-flight: rehydrate or orphan-detect ─────────────────────────────
   const existing = await listWorktrees(repoPath).catch(() => []);
   // git for Windows lists `C:/…` where the front end builds `C:\…`.
-  const matching = existing.find((w) => samePath(w.path, worktreePath));
+  const listed = existing.find((w) => samePath(w.path, worktreePath));
+  // A worktree whose folder was deleted by hand is still listed until git prunes it: it is no
+  // worktree to rehydrate. `fetch_and_create_worktree` prunes it and makes the folder again.
+  const matching =
+    listed && (await checkPathExists(worktreePath).catch(() => true)) ? listed : undefined;
   if (matching) {
     const matchesBranch = branchRefMatches(matching.branch, branchName);
     if (matchesBranch) {
@@ -167,8 +175,9 @@ export async function createWorktree(
   }
 
   // ── local git worktree add ──────────────────────────────────────
+  let made: Awaited<ReturnType<typeof fetchAndCreateWorktree>> | undefined;
   try {
-    await fetchAndCreateWorktree(
+    made = await fetchAndCreateWorktree(
       repoPath,
       branchName,
       worktreePath,
@@ -186,7 +195,7 @@ export async function createWorktree(
     throw makeError("cancelled", "aborted after create_worktree", true);
   }
 
-  return { worktreePath, rehydrated: false };
+  return { worktreePath, rehydrated: false, ...(made?.minted ? { minted: true } : {}) };
 }
 
 export interface RunWorktreeSetupPhaseOptions extends WorktreeSetupOptions {
@@ -418,7 +427,8 @@ export async function setupWorktree(options: WorktreeSetupOptions): Promise<Work
     // Rehydrate: worktree already existed → skip setup replay (SW-WT-6).
     return { worktreePath: options.worktreePath, results: [] };
   }
-  return runWorktreeSetupPhase(options);
+  const result = await runWorktreeSetupPhase(options);
+  return created.minted ? { ...result, minted: true } : result;
 }
 
 function makeError(

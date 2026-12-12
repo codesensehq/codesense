@@ -971,6 +971,9 @@ pub async fn create_worktree(
 pub struct FetchAndCreateResult {
     pub worktree_path: String,
     pub from_remote: bool,
+    /// A story branch that existed nowhere (not locally, not on origin) was cut fresh from its
+    /// start point: a worktree re-created after its branch was deleted says so.
+    pub minted: bool,
 }
 
 /// Compare two filesystem paths by resolved (canonical) form, tolerating the
@@ -1092,6 +1095,7 @@ fn checkout_branch_worktree_inner(
                 return Ok(FetchAndCreateResult {
                     worktree_path: entry.path,
                     from_remote: true,
+                    minted: false,
                 });
             }
             // Past here we create a NEW worktree at `worktree_path` (no registered
@@ -1125,6 +1129,7 @@ fn checkout_branch_worktree_inner(
                 return Ok(FetchAndCreateResult {
                     worktree_path: worktree_path.to_string(),
                     from_remote: true,
+                    minted: false,
                 });
             }
             // No local branch — create a fresh named branch at the PR head.
@@ -1143,6 +1148,7 @@ fn checkout_branch_worktree_inner(
             return Ok(FetchAndCreateResult {
                 worktree_path: worktree_path.to_string(),
                 from_remote: true,
+                minted: false,
             });
         }
         let refspec = preparation_refspec.map(str::to_owned).unwrap_or_else(|| {
@@ -1156,6 +1162,16 @@ fn checkout_branch_worktree_inner(
 
     // ── STORY-WORKTREE MODE (start_point == Some): idempotent
     // local-branch-first adopt/attach, else remote tip, else mint at start_point.
+    // A managed worktree whose folder was deleted by hand stays registered with git, holding its
+    // path and its branch: prune those registrations, so the open re-creates it rather than
+    // adopting a folder that isn't there (or `git worktree add` refusing a registered path).
+    let porcelain = run_git(&["worktree", "list", "--porcelain"], repo)?;
+    if parse_worktree_porcelain(&porcelain).into_iter().any(|e| {
+        !Path::new(&e.path).exists()
+            && (paths_equal(&e.path, worktree_path) || e.branch.as_deref() == Some(branch_name))
+    }) {
+        run_git(&["worktree", "prune"], repo)?;
+    }
     if local_branch_exists {
         // Check if a worktree is already using this branch.
         let porcelain = run_git(&["worktree", "list", "--porcelain"], repo)?;
@@ -1164,6 +1180,7 @@ fn checkout_branch_worktree_inner(
                 return Ok(FetchAndCreateResult {
                     worktree_path: entry.path,
                     from_remote: false,
+                    minted: false,
                 });
             }
         }
@@ -1172,6 +1189,7 @@ fn checkout_branch_worktree_inner(
         Ok(FetchAndCreateResult {
             worktree_path: worktree_path.to_string(),
             from_remote: false,
+            minted: false,
         })
     } else if remote_exists {
         run_git(
@@ -1189,6 +1207,7 @@ fn checkout_branch_worktree_inner(
         Ok(FetchAndCreateResult {
             worktree_path: worktree_path.to_string(),
             from_remote: true,
+            minted: false,
         })
     } else {
         match start_point {
@@ -1200,6 +1219,7 @@ fn checkout_branch_worktree_inner(
                 Ok(FetchAndCreateResult {
                     worktree_path: worktree_path.to_string(),
                     from_remote: false,
+                    minted: false,
                 })
             }
             None => Err(format!(
@@ -1278,8 +1298,9 @@ fn story_branch_worktree_inner(
         (None, Some(configured)) => configured_start_point(repo, configured),
         (None, None) => resolve_story_start_point(repo)?,
     };
-    let opened =
+    let mut opened =
         checkout_branch_worktree_inner(repo, branch_name, worktree_path, Some(&start_point), None)?;
+    opened.minted = minted;
     // Git makes a branch started from a remote-tracking ref track it (unless the user's
     // `branch.autoSetupMerge` says otherwise); a new story branch must not push to it.
     let tracks = || {
@@ -1632,6 +1653,7 @@ fn switch_worktree_branch_inner(
         return Ok(FetchAndCreateResult {
             worktree_path: worktree_path.to_string(),
             from_remote: false,
+            minted: false,
         });
     }
 
@@ -1694,6 +1716,7 @@ fn switch_worktree_branch_inner(
     Ok(FetchAndCreateResult {
         worktree_path: worktree_path.to_string(),
         from_remote: remote_exists && !local_branch_exists,
+        minted: false,
     })
 }
 
@@ -8060,6 +8083,67 @@ detached
 
         assert!(!result.from_remote);
         assert!(wt_path.is_dir());
+    }
+
+    /// A story worktree opened on `branch`, then its folder deleted by hand: git still lists it.
+    async fn deleted_story_worktree(tmp: &Path, branch: &str) -> (PathBuf, PathBuf) {
+        let (_bare, clone) = setup_repo_with_remote(tmp);
+        let wt_path = tmp.join("wt-story");
+        let wt = wt_path.to_string_lossy().into_owned();
+        fetch_and_create_worktree(
+            clone.to_string_lossy().into_owned(),
+            branch.to_string(),
+            wt.clone(),
+            Some("main".to_string()),
+            None,
+        )
+        .await
+        .unwrap();
+        std::fs::remove_dir_all(&wt_path).unwrap();
+        let listed = run_git(&["worktree", "list", "--porcelain"], &clone).unwrap();
+        assert!(listed.contains("wt-story"), "{listed}");
+        (clone, wt_path)
+    }
+
+    #[tokio::test]
+    async fn a_story_worktree_deleted_by_hand_is_re_created_on_its_branch() {
+        let tmp = TempDir::new().unwrap();
+        let (clone, wt_path) = deleted_story_worktree(tmp.path(), "feat/kept").await;
+        let result = fetch_and_create_worktree(
+            clone.to_string_lossy().into_owned(),
+            "feat/kept".to_string(),
+            wt_path.to_string_lossy().into_owned(),
+            Some("main".to_string()),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(wt_path.is_dir(), "the folder is made again");
+        assert!(
+            !result.minted,
+            "the branch that still exists is checked out"
+        );
+        let head = run_git(&["rev-parse", "--abbrev-ref", "HEAD"], &wt_path).unwrap();
+        assert_eq!(head.trim(), "feat/kept");
+    }
+
+    #[tokio::test]
+    async fn a_story_worktree_whose_branch_was_deleted_too_is_cut_fresh_and_says_so() {
+        let tmp = TempDir::new().unwrap();
+        let (clone, wt_path) = deleted_story_worktree(tmp.path(), "feat/gone").await;
+        run_git(&["worktree", "prune"], &clone).unwrap();
+        run_git(&["branch", "-D", "feat/gone"], &clone).unwrap();
+        let result = fetch_and_create_worktree(
+            clone.to_string_lossy().into_owned(),
+            "feat/gone".to_string(),
+            wt_path.to_string_lossy().into_owned(),
+            Some("main".to_string()),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(wt_path.is_dir());
+        assert!(result.minted, "a branch that existed nowhere is cut fresh");
     }
 
     #[tokio::test]

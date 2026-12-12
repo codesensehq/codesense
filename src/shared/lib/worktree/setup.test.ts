@@ -9,7 +9,10 @@ import {
 } from "./setup";
 import type { WorktreeProgressEvent } from "./types";
 
+const disk = vi.hoisted(() => ({ exists: true }));
 vi.mock("@/tauri/commands", () => ({
+  // The worktree folder git lists is on disk unless a test deleted it.
+  checkPathExists: vi.fn(async () => disk.exists),
   fetchAndCreateWorktree: vi.fn(),
   removeWorktree: vi.fn().mockResolvedValue(undefined),
   listWorktrees: vi.fn().mockResolvedValue([]),
@@ -511,6 +514,30 @@ describe("createWorktree (RF-perf-14 Phase A)", () => {
     });
     expect(result).toEqual({ worktreePath: "/wt/a", rehydrated: true });
     expect(fetchAndCreateMock).not.toHaveBeenCalled();
+  });
+
+  it("makes a worktree git still lists but whose folder was deleted again, and says a fresh branch", async () => {
+    listWorktreesMock.mockResolvedValue([
+      { path: "/wt/a", head: "abc", branch: "refs/heads/feat/a" },
+    ]);
+    disk.exists = false;
+    fetchAndCreateMock.mockResolvedValue({
+      worktree_path: "/wt/a",
+      from_remote: false,
+      minted: true,
+    });
+    try {
+      const result = await createWorktree({
+        repoPath: "/repo",
+        branchName: "feat/a",
+        worktreePath: "/wt/a",
+        startPoint: "main",
+      });
+      expect(result).toEqual({ worktreePath: "/wt/a", rehydrated: false, minted: true });
+      expect(fetchAndCreateMock).toHaveBeenCalledWith("/repo", "feat/a", "/wt/a", "main", null);
+    } finally {
+      disk.exists = true;
+    }
   });
 
   it("throws 'orphan' when an existing worktree tracks a different branch", async () => {

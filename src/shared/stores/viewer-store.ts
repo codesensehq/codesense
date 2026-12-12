@@ -35,6 +35,7 @@ import {
 import { teamAllContextId } from "@/shared/lib/context-model";
 import { DEFAULT_NAV_LENS, normalizeNavLens, type NavLensState } from "@/shared/lib/nav-lens";
 import { navDrawnCollapsed } from "@/shared/stores/nav-drawn";
+import { postStatusLine } from "@/shared/stores/status-line-store";
 import { useMemo } from "react";
 import { create, type StateCreator, type StoreApi } from "zustand";
 import type { PaneType } from "@/shared/lib/focus-utils";
@@ -7203,15 +7204,51 @@ export function patchWorkspaceSetupList(
       return w;
     }
     changed = true;
-    const { setupState: _prev, ...rest } = w;
+    const { setupState: _prev, worktreeMissing, ...rest } = w;
     return {
       ...rest,
       status: nextStatus,
       statusError: nextStatusError,
       ...(nextSetupState ? { setupState: nextSetupState } : {}),
+      // A folder made again clears its missing mark; until it is ready the mark keeps the
+      // record saved, so a recreate that fails never loses the workspace's tabs.
+      ...(worktreeMissing && nextStatus !== "ready" ? { worktreeMissing } : {}),
     };
   });
   return changed ? next : list;
+}
+
+/** Says a story's branch was cut fresh: it existed nowhere when its worktree was made (deleted
+ *  along with its folder, say), so the work starts again from its start point. */
+function announceFreshBranch(branch: string, from: string | null | undefined): void {
+  postStatusLine({
+    text: `${branch} no longer existed, so it was cut fresh from ${from ?? "the default branch"}.`,
+    kind: "info",
+  });
+}
+
+/** Puts a local workspace that is not a worktree (a failed create, or a folder that went
+ *  missing) back to "creating" in place, so an open runs again into the same record and its tabs
+ *  stay with it: Recreate, Retry and reopening the story alike. */
+function reopenInPlace(
+  set: (fn: (s: ViewerState) => Partial<ViewerState> | ViewerState) => void,
+  teamKey: string,
+  workspaceId: string,
+): void {
+  set((s) => ({
+    workspaces: updateTeamKeyed(
+      s.workspaces,
+      teamKey,
+      readTeamKeyed(s.workspaces, teamKey, []).map((w) =>
+        w.id === workspaceId
+          ? withSlots(
+              { ...w, status: "creating" as const, statusError: undefined },
+              { base: { kind: "step1", phase: "starting" } },
+            )
+          : w,
+      ),
+    ),
+  }));
 }
 
 /** The Step 1 phase a failure stopped in: the one the line last showed. */
@@ -10557,26 +10594,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     if (!ws?.storyFilePath) return;
     const storyFilePath = ws.storyFilePath;
     const prior = ws;
-    if (!isRemoteWorkspace(ws)) {
-      // A failed local create left a record that is not a worktree: put it back
-      // to "creating" in place, so the open runs again into it (and its line
-      // shows the attempt) instead of the workspace vanishing. A machine's
-      // record carries its request id and is replayed by the open itself.
-      set((s) => ({
-        workspaces: updateTeamKeyed(
-          s.workspaces,
-          teamKey,
-          readTeamKeyed(s.workspaces, teamKey, []).map((w) =>
-            w.id === workspaceId
-              ? withSlots(
-                  { ...w, status: "creating" as const, statusError: undefined },
-                  { base: { kind: "step1", phase: "starting" } },
-                )
-              : w,
-          ),
-        ),
-      }));
-    }
+    // A machine's record carries its request id and is replayed by the open itself.
+    if (!isRemoteWorkspace(ws)) reopenInPlace(set, teamKey, workspaceId);
     try {
       await get().ensureWorktree(teamKey, storyFilePath, undefined, undefined, {
         onCreating: () => get().switchWorkspace(teamKey, workspaceId),
@@ -12377,12 +12396,12 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // refuses to render. Clear the errored record here so the retry re-creates
     // the workspace fresh (covers both the on-disk and creation paths below).
     // A machine's errored record is kept: its retry reconciles the same request.
+    // The record is put back to "creating" in place, never closed: its tabs (a live chat among
+    // them) stay with it, as Recreate and Retry keep them.
     const staleErrored = readTeamKeyed(get().workspaces, teamKey, []).find(
       (w) => w.id === workspaceId && w.status === "error" && !isRemoteWorkspace(w),
     );
-    if (staleErrored) {
-      get().closeWorkspace(teamKey, workspaceId);
-    }
+    if (staleErrored) reopenInPlace(set, teamKey, workspaceId);
 
     // Dedup: piggyback on an in-flight ensureWorktree for the same story.
     // Checked BEFORE any async work so concurrent callers (e.g. double-click)
@@ -13028,7 +13047,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           // SLW-RI-6: bound the git-create burst (the derive/materialize wave it
           // triggers stays unslotted). Phase B runs under its OWN low-cap gate so
           // a batch never launches a pile of heavy `setup:` subprocesses at once.
-          await withCreationSlot(() =>
+          const created = await withCreationSlot(() =>
             createWorktree({
               repoPath: resolvedSourceRepoPath,
               branchName,
@@ -13044,12 +13063,13 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           if (flipReadyAndMount()) {
             startBackgroundSetup();
           }
+          if (created?.minted) announceFreshBranch(branchName, startPoint);
           return worktreePath;
         }
 
         // ── BLOCKING path (agent launch / retry / explicit awaitSetup) ────────
         // Await registration, then setup, before resolving the agent launch path.
-        await withCreationSlot(() =>
+        const created = await withCreationSlot(() =>
           setupWorktree({
             repoPath: resolvedSourceRepoPath,
             orgRoot,
@@ -13073,6 +13093,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
         await establishOnce();
         throwIfCancelled();
         flipReadyAndMount();
+        if (created?.minted) announceFreshBranch(branchName, startPoint);
         return worktreePath;
       } catch (e) {
         const err = e as WorktreeSetupError;
@@ -13091,7 +13112,11 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           // destroy the live reopen's record. Only tear down while THIS attempt
           // still owns the open. (When the cancel came via `closeWorkspace` it
           // already deleted the controller + record, so this correctly skips.)
-          if (storyWorkspaceAborts.get(dedupKey) === controller && !opts?.keepRecordOnCancel) {
+          if (
+            storyWorkspaceAborts.get(dedupKey) === controller &&
+            !opts?.keepRecordOnCancel &&
+            !staleErrored
+          ) {
             get().closeWorkspace(teamKey, workspaceId);
           }
           throw err;

@@ -132,6 +132,7 @@ import {
   type Workspace,
 } from "./viewer-store";
 import { useOrgStore } from "./org-store";
+import { getStatusLineState } from "./status-line-store";
 import { installTerminalLayoutHarness } from "@/test/terminal-layout-harness";
 import {
   probeWorktreeConfig,
@@ -654,6 +655,48 @@ describe("ensureWorktree — creation flow", () => {
     expect(after).toHaveLength(1);
     expect(after[0].status).toBe("ready");
     expect(after[0].statusError).toBeUndefined();
+  });
+
+  it("reopens a story whose worktree folder went missing in place: same record, made ready again", async () => {
+    findOnDiskMock.mockResolvedValue(null);
+    probeMock.mockResolvedValue({ status: { kind: "present" }, config: baseConfig });
+    // The branch was deleted with the folder: it is cut fresh, and the status line says so.
+    setupMock.mockResolvedValue({
+      worktreePath: "/wt/feat-34-9-worktree-gate",
+      results: [],
+      minted: true,
+    });
+    useViewerStore.setState((s) => ({
+      workspaces: {
+        ...s.workspaces,
+        [repo]: [
+          {
+            id: storyId,
+            kind: "story",
+            cwd: "/wt/feat-34-9-worktree-gate",
+            storyFilePath: storyFile,
+            storyId,
+            // Only the record the person had carries this: a closed and re-added one would not.
+            storyTitle: "Kept through the reopen",
+            status: "error",
+            statusError: "Worktree no longer exists on disk",
+            worktreeMissing: true,
+          },
+        ],
+      },
+    }));
+
+    await useViewerStore.getState().ensureWorktree(repo, storyFile);
+
+    const after = useViewerStore.getState().workspaces[repo]?.filter((w) => w.id === storyId) ?? [];
+    expect(after).toHaveLength(1);
+    expect(after[0]).toMatchObject({ status: "ready", storyTitle: "Kept through the reopen" });
+    expect(after[0].worktreeMissing).toBeUndefined();
+    expect(after[0].statusError).toBeUndefined();
+    const { line, waiting } = getStatusLineState();
+    expect([line, ...waiting].map((e) => e?.text ?? "").join("\n")).toMatch(
+      /no longer existed, so it was cut fresh/,
+    );
   });
 
   it("isMidFlightClose guard: closeTeam during setupWorktree skips addStoryWorkspace (Round 4 Patch 1)", async () => {
