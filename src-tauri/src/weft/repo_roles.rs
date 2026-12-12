@@ -29,6 +29,15 @@ use super::store::WeftStore;
 /// The shim team whose store holds the repo's role registrations.
 pub const REPO_TEAM: &str = "_repo";
 
+/// A role's chat across its handoffs ([`RepoRoles::role_history`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoleHistory {
+    /// Every session that has held it, in the order each first took it.
+    pub sessions: Vec<String>,
+    /// `(team, local name)`: where its queued mail waits, each name in its own team's store only.
+    pub queues: Vec<(String, String)>,
+}
+
 mod events;
 pub mod swap;
 pub use events::{EventKind, LineKind, RoleEvent, ThreadLine, HANDOFF_WINDOW_SECS};
@@ -310,6 +319,30 @@ impl RepoRoles {
                 |r| r.get(0),
             )
             .optional()?)
+    }
+
+    /// What a role's chat is across its handoffs, for the role `session` took last: every
+    /// session that has held it (`session` among them: it took it) and where the role's queued
+    /// mail waits. `None` for a session that never took a role.
+    pub fn role_history(&self, session: &str) -> RoleInboxResult<Option<RoleHistory>> {
+        ensure_tables(&self.repo)?;
+        let Some(role) = events::last_taken_by(&self.repo, session)? else {
+            return Ok(None);
+        };
+        let conn = self.repo.conn()?;
+        let mut stmt =
+            conn.prepare("SELECT team, local_role FROM wv_role_repo_map WHERE repo_role=?1")?;
+        let mut queues = stmt
+            .query_map(params![role], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<(String, String)>>>()?;
+        if queues.is_empty() {
+            // Not yet mapped: the role is the caller's team's own.
+            queues.push((self.team.clone(), role.clone()));
+        }
+        Ok(Some(RoleHistory {
+            sessions: events::sessions(&self.repo, &role)?,
+            queues,
+        }))
     }
 
     /// The `(store, local name)` pairs whose mail belongs to `repo_role`.
