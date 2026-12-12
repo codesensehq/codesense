@@ -24,7 +24,14 @@ import type { Org } from "@/shared/types/domain";
 import { repoKeyOf } from "../lib/workspace-group-migration";
 import { workspaceRepoOf, type RepoRoot } from "../lib/workspace-folder";
 import { NAV_ROW } from "./nav-row";
-import { moveInTree, typesAhead, useRovingTree, WorkspacesList } from "./workspaces-list";
+import {
+  ChangeCount,
+  moveInTree,
+  typesAhead,
+  useRovingTree,
+  WorkspacesList,
+} from "./workspaces-list";
+import { useContextGit } from "@/features/git-sync/store/use-context-git-store";
 
 /** One context repo as the tree shows it. */
 interface RepoItem {
@@ -214,6 +221,8 @@ function RepoBranch({
     [roots, fallback, repo.key],
   );
   const part = useMemo(() => ({ query, current, holds }), [query, current, holds]);
+  // The team's changed files, rolled up on its row: only the repo the window shows has them read.
+  const changes = useContextGit(repo.teamKey).changes.length;
   return (
     <div role="treeitem" aria-expanded={expanded} aria-label={repo.name}>
       <div
@@ -249,6 +258,11 @@ function RepoBranch({
           </span>
           <span className="truncate">{repo.name}</span>
         </button>
+        {current && (
+          <span className="ml-auto shrink-0 text-xs">
+            <ChangeCount count={changes} />
+          </span>
+        )}
       </div>
       {expanded && (
         <div className="pl-3">

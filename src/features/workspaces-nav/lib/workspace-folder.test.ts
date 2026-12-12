@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { describe, expect, it } from "vitest";
 
-import { workspaceFolderOf, workspaceRepoOf } from "./workspace-folder";
+import { changesByWorkspace, workspaceFolderOf, workspaceRepoOf } from "./workspace-folder";
 
 const repos = [
   { key: "northwind", root: "/ctx/northwind" },
@@ -34,5 +34,33 @@ describe("workspaceFolderOf", () => {
   it("is the content root for a folder outside it, or none", () => {
     expect(workspaceFolderOf("/code/site", "/ctx/core")).toBe("/ctx/core");
     expect(workspaceFolderOf(undefined, "/ctx/core")).toBe("/ctx/core");
+  });
+});
+
+describe("changesByWorkspace", () => {
+  const changed = ["/ctx/core/invoice-app/a.md", "/ctx/core/invoice-app/r/b.md", "/ctx/core/c.md"];
+
+  it("counts the changed files in each workspace's own folder", () => {
+    const counts = changesByWorkspace(
+      new Map([
+        ["invoice", "/ctx/core/invoice-app"],
+        ["hiring", "/ctx/core/hiring"],
+      ]),
+      "/ctx/core",
+      changed,
+    );
+    expect([...counts]).toEqual([["invoice", 2]]);
+  });
+
+  it("counts nothing for a workspace with no folder of its own", () => {
+    const counts = changesByWorkspace(
+      new Map<string, string | undefined>([
+        ["home", undefined],
+        ["site", "/code/site"],
+      ]),
+      "/ctx/core",
+      changed,
+    );
+    expect(counts.size).toBe(0);
   });
 });

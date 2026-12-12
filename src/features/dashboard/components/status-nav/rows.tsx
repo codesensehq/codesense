@@ -5,7 +5,7 @@
 // (`renderRow` + `RowInteractionModel`), the stable-key helper, the drag-to-link
 // wrapper (`NavRowDnd`), and every memoized row variant + shared affordance.
 // ---------------------------------------------------------------------------
-import { OpenTileDot, useCameFrom } from "./open-tile-dot";
+import { OpenTileDot, useCameFrom, usePeekRow } from "./open-tile-dot";
 import { cn } from "@/lib/utils";
 import { memo, useCallback, useMemo, useState } from "react";
 import {
@@ -1314,6 +1314,7 @@ function FileRowBase({
 }) {
   // A deleted file has nothing on disk for the file menu to act on.
   const menu = change?.kind === "deleted" ? undefined : onContextMenu;
+  const peek = usePeekRow(filePath);
   const go = onFileDoubleClick ? () => onFileDoubleClick(filePath) : undefined;
   return (
     <div
@@ -1345,8 +1346,10 @@ function FileRowBase({
             return;
           }
           goOnEnter(e, go);
+          peek.onKeyDown?.(e);
         }}
         onDoubleClick={go}
+        onFocus={peek.onFocus}
       >
         <FileKindIcon kind={kind ?? fileKindOf(filePath)} className="cs-nav-ink" />
         <span className={cn("truncate", changeNameClass(change))} data-change={change?.kind}>
