@@ -1122,11 +1122,21 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
     : workspaceFolderOf(activeWorkspaceObj?.cwd, viewerRootAbsolute);
   const filesDrilled =
     !!drillPath && !samePath(drillPath, filesRoot) && isWithin(filesRoot, drillPath);
+  // A switch from one workspace to another goes to the new one's folder, or the root when it has
+  // none; the first one read, at launch, keeps the drill it was saved with while that is inside.
+  const seenWorkspaceId = useRef(activeWorkspaceId);
   useEffect(() => {
-    if (!filesRoot || samePath(filesRoot, viewerRootAbsolute)) return;
+    if (!filesRoot) return;
+    const switched = !!seenWorkspaceId.current && seenWorkspaceId.current !== activeWorkspaceId;
+    seenWorkspaceId.current = activeWorkspaceId;
     const at = useViewerStore.getState().drillPaths[teamKey];
+    if (switched) {
+      if (!at || !samePath(at, filesRoot)) handleDrillPathChange(filesRoot);
+      return;
+    }
+    if (samePath(filesRoot, viewerRootAbsolute)) return;
     if (!at || !isWithin(filesRoot, at)) handleDrillPathChange(filesRoot);
-  }, [filesRoot, viewerRootAbsolute, teamKey, handleDrillPathChange]);
+  }, [filesRoot, viewerRootAbsolute, teamKey, activeWorkspaceId, handleDrillPathChange]);
   // An empty root while nothing is read yet, or nothing could be: the filter row, the Source picker
   // and the status line stay mounted.
   const readStateKind = readState?.kind;
