@@ -360,10 +360,14 @@ fn on_start_event() {
             // No local profile chosen yet, so no profile to open: not kept, the next tab tries again.
             Some((_, Err(why))) => Err(why),
             Some((app, Ok(root))) => {
+                super::mark(super::OpenMark::StartRan);
                 let result = start(app, &root);
-                if let Err(why) = &result {
-                    log::warn!(target: "browser", "the browser engine didn't start: {why}");
-                    *FAILED.lock().unwrap() = Some(why.clone());
+                match &result {
+                    Ok(()) => super::mark(super::OpenMark::EngineUp),
+                    Err(why) => {
+                        log::warn!(target: "browser", "the browser engine didn't start: {why}");
+                        *FAILED.lock().unwrap() = Some(why.clone());
+                    }
                 }
                 result
             }
@@ -707,6 +711,7 @@ wrap_load_handler! {
                 // go to disk now, not at the engine's next timed write, so a quit or a crash
                 // right after a login keeps it.
                 flush_cookies();
+                super::mark(super::OpenMark::PageLoaded);
             }
             let loading = super::loading_now(&self.key, is_loading != 0);
             with_app(|app| {
@@ -1035,6 +1040,7 @@ pub fn open(window: &WebviewWindow, key: &str, url: &str) -> Result<(), String> 
         super::sent_somewhere(key);
     }
     log::info!(target: "browser", "opened {key}");
+    super::mark(super::OpenMark::PageMade);
     Ok(())
 }
 
