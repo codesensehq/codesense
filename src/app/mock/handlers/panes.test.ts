@@ -38,3 +38,16 @@ describe("mock pane discovery", () => {
     expect(listing.panes.find((p) => p.id === "plain")?.surface).toBeUndefined();
   });
 });
+
+describe("mock panes with no dev server", () => {
+  it("lists none under test, without a request the test page's origin would refuse", async () => {
+    const handlers = paneHandlers(new MockEventBus());
+    const listing = (await handlers.list_panes({ org: "acme", team: "default" })) as PaneListing;
+    expect(listing.panes).toEqual([]);
+    const builtin = (await handlers.list_builtin_panes({
+      org: "acme",
+      team: "default",
+    })) as PaneListing;
+    expect(builtin.panes).toEqual([]);
+  });
+});
