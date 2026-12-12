@@ -12,7 +12,12 @@ import type { AgentSessionRow } from "@/tauri/commands";
 
 import { closeCursorChat } from "./cursor-chat-open";
 import { letUse, presenceControlOf, takeBack } from "./presence-control";
-import { goToRosterEntry, locateAgent, sessionPlaceOf } from "./presence-go-to";
+import {
+  cancelPresenceLanding,
+  goToRosterEntry,
+  locateAgent,
+  sessionPlaceOf,
+} from "./presence-go-to";
 import { usePresenceStore } from "./presence-store";
 
 /** An agent by its role key (`roleKeyOf`) and its session (id, else handle). */
@@ -34,17 +39,21 @@ const rowOf = (session: string): AgentSessionRow | undefined =>
 export function openAgentQuickLook({ role, session }: QuickLookTarget): void {
   const row = rowOf(session);
   if (!row) return;
-  // Already present: it stays so, and there is no change to send (each one goes to the engine).
-  if (!presenceControlOf({ role }).present) {
-    letUse({ role });
-    granted.add(role);
-  }
   const current = row.sessionId ?? row.handle;
   const presence = usePresenceStore.getState().bySession[current] ?? null;
-  goToRosterEntry(
-    { currentSession: current, presenceOn: true, location: locateAgent(row, presence) },
-    sessionPlaceOf,
-  );
+  const location = locateAgent(row, presence);
+  // Already present: it stays so, and there is no change to send (each one goes to the engine).
+  if (!presenceControlOf({ role }).present) {
+    granted.add(role);
+    void letUse({ role }).then(() => {
+      if (presenceControlOf({ role }).present) return;
+      // The engine refused: no cursor will be drawn to land on, so go to its chat instead.
+      granted.delete(role);
+      cancelPresenceLanding(current);
+      goToRosterEntry({ currentSession: current, presenceOn: false, location }, sessionPlaceOf);
+    });
+  }
+  goToRosterEntry({ currentSession: current, presenceOn: true, location }, sessionPlaceOf);
 }
 
 /** Closes the quick look on `target`'s agent: its chat closes, and the presence the quick look

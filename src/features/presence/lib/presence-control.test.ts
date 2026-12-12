@@ -98,7 +98,9 @@ it("a change shows at once, and a change the engine refuses reads its set again"
 it("a surface reading the setting redraws at once", () => {
   const { result } = renderHook(() => usePresenceControl(atlas));
   expect(result.current.present).toBe(false);
-  act(() => letUse(atlas));
+  act(() => {
+    letUse(atlas);
+  });
   expect(result.current.present).toBe(true);
 });
 
