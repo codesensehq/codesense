@@ -158,7 +158,7 @@
           "label": "Inbox",
           "mac": "⇧⌘I",
           "winLinux": "Ctrl+Shift+I",
-          "menu": "View → Panels → Inbox"
+          "menu": "View → Chat"
         },
         {
           "id": "viewer.toggle-right-pane",
