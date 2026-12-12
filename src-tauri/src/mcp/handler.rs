@@ -3783,7 +3783,7 @@ impl CodesenseHandler {
                     self.show_file_tile(&tile, file_view.as_ref()).await;
                 }
                 if let Some(file) = &opened_file {
-                    self.tell_presence_opened(&session, handle.as_deref(), chat, &tile, file)
+                    self.tell_presence_opened(&session, handle.as_deref(), &tile, file)
                         .await;
                 }
             }
@@ -3795,7 +3795,7 @@ impl CodesenseHandler {
         if opened {
             self.show_file_tile(&tile, file_view.as_ref()).await;
             if let Some(file) = &opened_file {
-                self.tell_presence_opened(&session, handle.as_deref(), chat, &tile, file)
+                self.tell_presence_opened(&session, handle.as_deref(), &tile, file)
                     .await;
             }
         }
@@ -10020,16 +10020,16 @@ impl CodesenseHandler {
     }
 
     /// After a present agent opened a file's tile: its cursor goes there, by the action event
-    /// its actions use. Not for the agent the person is talking to, nor one whose face is hidden.
+    /// its actions use. The cursor's own rule: present with its face shown, the agent the person
+    /// is talking to included; any other agent's open moves no cursor.
     async fn tell_presence_opened(
         &self,
         session: &str,
         handle: Option<&str>,
-        chat_agent: bool,
         tile: &str,
         file: &str,
     ) {
-        let drawn = !chat_agent && self.caller_drawn(session).await;
+        let drawn = self.caller_drawn(session).await;
         let driver = crate::apps::drive::Driver {
             session: session.to_string(),
             agent: super::tile_tools::agent_name(handle),

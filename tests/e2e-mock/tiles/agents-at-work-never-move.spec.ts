@@ -27,6 +27,7 @@ const FILES = {
 };
 const PRESENCE = "/src/features/presence/lib/presence-store.ts";
 const ROSTER = "/src/features/viewer/lib/agent-list-projection.ts";
+const CONTROL = "/src/features/presence/lib/presence-control.ts";
 const MIRA = { agent: "Mira", session: "presence-tab-1", handle: "team/mira" };
 const BO = { agent: "Bo", session: "presence-tab-2", handle: "team/bo" };
 
@@ -78,6 +79,18 @@ const listAgents = (page: Page) =>
       });
     },
     [ROSTER, [MIRA, BO]] as const,
+  );
+  // The person lets them use their apps: only a present agent draws a cursor.
+  await page.evaluate(
+    async ([path, agents]) => {
+      const { applyPresentSnapshot } = await import(/* @vite-ignore */ path);
+      applyPresentSnapshot({
+        byRole: Object.fromEntries(
+          agents.map((a) => [a.handle, { present: true, hidden: false }]),
+        ),
+      });
+    },
+    [CONTROL, [MIRA, BO]] as const,
   );
 
 /** One driver step of `agent` on `tile`, at `rect` in the tile's frame. */
