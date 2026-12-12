@@ -719,13 +719,24 @@ where
             Err(Push::NotAccepted(e)) => {
                 log::warn!(target: "inbox", "pushing a notice for {session} failed: {e}");
                 agent_inbox::release_notice(host, session, &token).await;
-                (attempt + 1 < PUSH_ATTEMPTS).then_some((RETRY_PUSH, attempt + 1))
+                Some(retry_after_failure(session, attempt))
             }
         },
         Ok(Check::PendingFor(wait)) => Some((wait, 0)),
         Ok(Check::Nothing | Check::Held) => None,
-        Err(()) => (attempt + 1 < PUSH_ATTEMPTS).then_some((RETRY_PUSH, attempt + 1)),
+        Err(()) => Some(retry_after_failure(session, attempt)),
     }
+}
+
+/// When to offer `session`'s mail again after a failed push or check: soon, up to
+/// [`PUSH_ATTEMPTS`], then at the next notice cycle. Giving up left the mail untold until new
+/// mail came or the waiter armed again.
+fn retry_after_failure(session: &str, attempt: u32) -> (Duration, u32) {
+    if attempt + 1 < PUSH_ATTEMPTS {
+        return (RETRY_PUSH, attempt + 1);
+    }
+    log::warn!(target: "inbox", "session={session} notice failed {PUSH_ATTEMPTS} times; offering it again next cycle");
+    (ttl(), 0)
 }
 
 /// Since when each session's automatic input has been refused, and whether that was
