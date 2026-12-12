@@ -157,6 +157,81 @@ pub struct Registry {
     #[cfg(test)]
     scans: usize,
 }
+/// A catalog scan [`Registry::scan_wanted`] asked for.
+struct ScanWanted {
+    principal: String,
+    /// The roots the catalog was read from, if it was: the same roots read again skip the list.
+    known_roots: Option<BTreeSet<(String, String)>>,
+}
+
+/// What a catalog scan read: the team roots, and, when they changed (or no catalog was read
+/// yet), every definition's row with its file stamp.
+struct Scanned {
+    principal: String,
+    roots: BTreeSet<(String, String)>,
+    rows: Option<Vec<(AgentRow, Option<(SystemTime, u64)>)>>,
+}
+
+/// The catalog scan's file reads: the team roots, every agent definition (with its routines and
+/// account preview) and their stamps. Reads disk only, so it runs with the hub's lock released.
+fn scan(caller: &Caller, wanted: ScanWanted) -> Result<Scanned, String> {
+    #[cfg(test)]
+    tests::scan_hook();
+    let roots: BTreeSet<_> = agents::roots::team_roots(&caller.home, &caller.principal)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|(root, _)| (root.org, root.team))
+        .collect();
+    let rows = if wanted.known_roots.as_ref() == Some(&roots) {
+        None
+    } else {
+        let rows = crate::commands::agents::list(caller, true, &HashMap::new())?;
+        Some(
+            rows.into_iter()
+                .map(|row| {
+                    let stamp = stamp(caller, &AgentKey::parse(&row.key).unwrap());
+                    (row, stamp)
+                })
+                .collect(),
+        )
+    };
+    Ok(Scanned {
+        principal: wanted.principal,
+        roots,
+        rows,
+    })
+}
+
+/// Scan `caller`'s catalog with the hub's model lock released: decide under the lock, read the
+/// files without it, take the result in under it again. `discover` reads (and may clear) the
+/// registry's own reason to look for new team roots.
+fn seed_unlocked(
+    hub: &super::LiveHub,
+    caller: &Caller,
+    discover: impl FnOnce(&mut Registry) -> bool,
+) -> Result<(), String> {
+    let wanted = {
+        let mut model = hub.model.lock().unwrap();
+        let super::Model {
+            agent_definitions,
+            projections,
+            ..
+        } = &mut *model;
+        let discover = discover(agent_definitions);
+        agent_definitions.scan_wanted(projections, caller, discover)
+    };
+    let Some(wanted) = wanted else {
+        return Ok(());
+    };
+    let scanned = scan(caller, wanted)?;
+    hub.model
+        .lock()
+        .unwrap()
+        .agent_definitions
+        .deposit(caller, scanned);
+    Ok(())
+}
+
 fn stamp(caller: &Caller, key: &AgentKey) -> Option<(SystemTime, u64)> {
     let root = agents::roots::team_agents_dir(&caller.home, &caller.principal, &key.org, &key.team)
         .ok()??;
@@ -164,12 +239,29 @@ fn stamp(caller: &Caller, key: &AgentKey) -> Option<(SystemTime, u64)> {
     Some((metadata.modified().ok()?, metadata.len()))
 }
 impl Registry {
+    /// Scan `caller`'s catalog and take it in: [`Self::scan_wanted`], [`scan`] and
+    /// [`Self::deposit`] in one go. The hub scans with its model lock released instead
+    /// ([`seed_unlocked`]); this is for a registry used on its own.
     fn seed(
         &mut self,
         topics: &mut TopicRegistry,
         caller: &Caller,
         discover: bool,
     ) -> Result<(), String> {
+        if let Some(wanted) = self.scan_wanted(topics, caller, discover) {
+            let scanned = scan(caller, wanted)?;
+            self.deposit(caller, scanned);
+        }
+        Ok(())
+    }
+    /// Whether `caller`'s catalog needs a scan: none yet, or `discover` (its team roots may
+    /// have changed). A switch of principal drops the previous one's views and catalogs first.
+    fn scan_wanted(
+        &mut self,
+        topics: &mut TopicRegistry,
+        caller: &Caller,
+        discover: bool,
+    ) -> Option<ScanWanted> {
         let principal = caller.principal.to_string();
         if self.active != principal {
             for key in self.views.keys() {
@@ -180,26 +272,29 @@ impl Registry {
         }
         self.active = principal.clone();
         if !discover && self.catalogs.contains_key(&principal) {
-            return Ok(());
+            return None;
         }
-        let roots: BTreeSet<_> = agents::roots::team_roots(&caller.home, &caller.principal)
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .map(|(root, _)| (root.org, root.team))
-            .collect();
+        Some(ScanWanted {
+            known_roots: self.catalogs.get(&principal).map(|c| c.roots.clone()),
+            principal,
+        })
+    }
+    /// Take in a [`scan`]: the catalog it read replaces the previous one, keeping each
+    /// unchanged definition's loaded copy and running state. A scan for a principal no
+    /// longer active is dropped.
+    fn deposit(&mut self, caller: &Caller, scanned: Scanned) {
+        if self.active != scanned.principal {
+            return;
+        }
         self.membership_dirty = false;
-        if self
-            .catalogs
-            .get(&principal)
-            .is_some_and(|catalog| catalog.roots == roots)
-        {
-            return Ok(());
-        }
-        let rows = crate::commands::agents::list(caller, true, &HashMap::new())?;
+        let Some(rows) = scanned.rows else {
+            return;
+        };
         #[cfg(test)]
         {
             self.scans += 1;
         }
+        let principal = scanned.principal;
         let mut previous = self
             .catalogs
             .remove(&principal)
@@ -209,9 +304,7 @@ impl Registry {
         let sources = rows
             .into_iter()
             .enumerate()
-            .map(|(order, mut row)| {
-                let key = AgentKey::parse(&row.key).unwrap();
-                let stamp = stamp(caller, &key);
+            .map(|(order, (mut row, stamp))| {
                 let before = previous.remove(&row.key);
                 row.running_now = before
                     .as_ref()
@@ -240,10 +333,9 @@ impl Registry {
                 caller: caller.clone(),
                 sources,
                 next_order,
-                roots,
+                roots: scanned.roots,
             },
         );
-        Ok(())
     }
     pub(super) fn note(&mut self, key: &str, force: bool) {
         if let Some(key) = AgentKey::parse(key).filter(|k| !agents::builtin::is_starter(k)) {
@@ -543,6 +635,10 @@ impl Registry {
         }
         Ok(deltas)
     }
+    /// Open a view, discovering the catalog's team roots first: a registry used on its own. The
+    /// hub scans with its lock released and opens with [`Self::open_scanned`].
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
     fn open(
         &mut self,
         topics: &mut TopicRegistry,
@@ -554,6 +650,22 @@ impl Registry {
         sequence: u64,
     ) -> Result<(Snapshot, Vec<Delta>), String> {
         self.seed(topics, caller, true)?;
+        self.open_scanned(topics, caller, owner, scope, selected, visible, sequence)
+    }
+    /// [`Self::open`] over a catalog its caller already scanned (`seed_unlocked`). Only a
+    /// registry with none, a principal switched in between, scans here.
+    #[allow(clippy::too_many_arguments)]
+    fn open_scanned(
+        &mut self,
+        topics: &mut TopicRegistry,
+        caller: &Caller,
+        owner: &str,
+        scope: Scope,
+        selected: Option<String>,
+        visible: bool,
+        sequence: u64,
+    ) -> Result<(Snapshot, Vec<Delta>), String> {
+        self.seed(topics, caller, false)?;
         let suffix = match &scope {
             Scope::Native => "native".into(),
             Scope::Page(team) => format!("frame:{owner}:{}", serde_json::to_string(team).unwrap()),
@@ -690,6 +802,7 @@ pub(crate) fn prepare_held<R: tauri::Runtime>(
         return Err("unavailable: profile changed".into());
     }
     let hub = app.state::<super::LiveHub>();
+    seed_unlocked(&hub, caller, |_| true)?;
     let (snapshot, deltas) = {
         let mut model = hub.model.lock().unwrap();
         let super::Model {
@@ -697,7 +810,7 @@ pub(crate) fn prepare_held<R: tauri::Runtime>(
             projections,
             ..
         } = &mut *model;
-        let (snapshot, deltas) = agent_definitions.open(
+        let (snapshot, deltas) = agent_definitions.open_scanned(
             projections,
             caller,
             owner,
@@ -727,6 +840,9 @@ pub(super) fn refresh<R: tauri::Runtime>(
         return Err("unavailable: profile changed".into());
     }
     let hub = app.state::<super::LiveHub>();
+    seed_unlocked(&hub, caller, |registry| {
+        std::mem::take(&mut registry.membership_dirty)
+    })?;
     let deltas = {
         let mut model = hub.model.lock().unwrap();
         let super::Model {
@@ -734,15 +850,13 @@ pub(super) fn refresh<R: tauri::Runtime>(
             projections,
             ..
         } = &mut *model;
-        let discover = std::mem::take(&mut agent_definitions.membership_dirty);
-        agent_definitions.seed(projections, caller, discover)?;
         // The native catalog is also the source of saved names on running sessions.
         if !agent_definitions
             .views
             .contains_key(&format!("{TOPIC}:{}:native", caller.principal))
         {
             agent_definitions
-                .open(projections, caller, "native", Scope::Native, None, false, 0)?
+                .open_scanned(projections, caller, "native", Scope::Native, None, false, 0)?
                 .1
         } else {
             agent_definitions.refresh()?;
