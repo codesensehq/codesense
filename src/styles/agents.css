@@ -140,6 +140,12 @@
   line-height: var(--ag-line2-lh, 15px);
   color: var(--ag-muted);
 }
+/* By work's quiet line two leads with the status dot, the row's only state cue. */
+.ag-doing > .ag-status-dot {
+  display: inline-block;
+  margin-inline-end: 5px;
+  vertical-align: 1px;
+}
 .ag-doing .ag-folded-count {
   margin-left: 0;
 }
@@ -238,8 +244,10 @@
 .ag-status {
   margin-top: 1px;
   gap: 5px;
+  overflow: hidden;
   font-size: 11.5px;
   line-height: 15px;
+  white-space: nowrap;
 }
 .ag-status-dot {
   flex: none;
@@ -249,13 +257,13 @@
   border-radius: 999px;
   background: var(--ag-faint);
 }
-.ag-status[data-tone="working"] .ag-status-dot {
+[data-tone="working"] > .ag-status-dot {
   background: var(--cs-status-busy);
 }
-.ag-status[data-tone="needs"] .ag-status-dot {
+[data-tone="needs"] > .ag-status-dot {
   background: var(--cs-status-needs);
 }
-.ag-status[data-tone="failed"] .ag-status-dot {
+[data-tone="failed"] > .ag-status-dot {
   background: var(--cs-status-failed);
 }
 .ag-status .ag-title-task {
@@ -267,10 +275,6 @@
   font-weight: 600;
 }
 .ag-status .ag-title-more {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--ag-muted);
 }
 .ag-task[data-tone="working"] {
@@ -283,7 +287,7 @@
   color: color-mix(in oklab, var(--ag-text) 78%, var(--ag-bg));
 }
 /* Running subagents: a branch glyph and their count right after the status word, in that word's
-   ink, so line one stays "Working" and the name keeps its room. The words are its tooltip. */
+   ink, so the status line stays "Working". The words are its tooltip. */
 .ag-subs {
   display: inline-flex;
   align-items: center;
@@ -301,16 +305,9 @@
   width: 10px;
   height: 10px;
 }
-/* A row whose subagents run splits its title so the mark always shows: the name and "Working"
-   keep their width, the launch prompt after the mark takes what is left and truncates first. */
-.ag-title-split {
-  display: flex;
-  align-items: center;
-  white-space: nowrap;
-}
-/* Line one without subagents. The launch prompt gives way first (it takes only the room left),
-   then the name, down to a few characters; the status word never does. The task's parts sit in
-   the line itself (`display: contents`), so each shrinks on its own terms. */
+/* Line one is the name, which truncates down to a few characters. On the status line the prompt
+   gives way first (it takes only the room left); the status word never does. The task's parts
+   sit in the line itself (`display: contents`), so each shrinks on its own terms. */
 .ag-title-line {
   display: flex;
   align-items: baseline;
@@ -339,18 +336,12 @@
 .ag-title-sep {
   white-space: pre;
 }
-.ag-title-lead,
+/* With subagents running, the prompt after their mark takes what is left and truncates first. */
 .ag-title-rest {
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ag-title-lead {
-  flex: 0 1 auto;
-}
-.ag-title-rest {
-  flex: 1 1 0;
 }
 .ag-subs-slot {
   display: inline-flex;
@@ -865,11 +856,6 @@
 .ag-row[data-actions]:hover .ag-line1,
 .ag-row[data-actions]:focus-within .ag-line1 {
   padding-inline-end: calc(var(--ag-row-actions-n, 3) * 26px);
-}
-/* The Pin action says it while the actions show; the marker would only repeat it. */
-.ag-row[data-actions]:hover .ag-pin-mark,
-.ag-row[data-actions]:focus-within .ag-pin-mark {
-  display: none;
 }
 .ag-row-actions {
   position: absolute;

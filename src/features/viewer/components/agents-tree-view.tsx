@@ -1772,9 +1772,6 @@ function PaneRowView({
               ? getManagedTreeAccent(`${row.teamKey}|${row.node.row.handle}`, isLight)
               : undefined
           }
-          needsBelow={flattenRows(row.node.children).some((child) =>
-            needs.has(agentRowKey(row.teamKey, child.handle)),
-          )}
           freshContext={isFreshHandoff(
             row.node,
             tree.nodeOf?.(row.teamKey, row.parentHandle),
@@ -2767,7 +2764,6 @@ export interface RowFacts {
   launched: number;
   choice: AgentIdentityChoice | undefined;
   faces: FaceSource;
-  faceTag: number | undefined;
   current: boolean;
   workspaceCurrent?: boolean;
   hidden: boolean;
@@ -2804,7 +2800,6 @@ export function rowFactsOf(
     launched: identity.launched.get(agentRowKey(rowTeam, row.handle)) ?? 0,
     choice: identity.choicesOf(rowTeam)[row.handle],
     faces: identity.facesOf(rowTeam),
-    faceTag: identity.faceTagsOf(rowTeam).get(row.handle),
     current: row.sessionId !== null && row.sessionId === identity.currentSessionId,
     workspaceCurrent:
       !!node.workspace &&
@@ -2905,8 +2900,6 @@ type AgentListRowProps = {
   ownColour?: string;
   /** It waits on the person: the host's needs-you set holds an item from it (`waitsOn`). */
   needsYou?: boolean;
-  /** Something it launched waits on the person: its face rolls up to yellow. */
-  needsBelow?: boolean;
   /** A new session took this role over from an exited one (a handoff) a moment ago. */
   freshContext?: boolean;
   managerFolded?: boolean;
@@ -2956,7 +2949,6 @@ const AgentListRow = memo(function AgentListRow({
   railColours = [],
   ownColour,
   needsYou = false,
-  needsBelow = false,
   freshContext = false,
   managerFolded,
   work,
@@ -3020,6 +3012,7 @@ const AgentListRow = memo(function AgentListRow({
   // An agent on an offline machine has no live terminal, so it offers no quick view.
   const quickSendFn = offlineMachine ? undefined : onQuickSend;
   const rowMark = markWithAvailability(markOfAgentStatus(status), !!offlineMachine);
+  const tone = avatarStatusGroup(rowMark);
   // A pinned agent stays in its place in its workspace, dimmed.
   const dimmed = pinned && !inPinned;
   const pinLabel = pinned ? "Unpin" : "Pin";
@@ -3042,9 +3035,9 @@ const AgentListRow = memo(function AgentListRow({
   // The hover actions drawn: Messages (when the list offers the chat) and Quick look (it goes to
   // the agent with its chat, or its quick view where the list has no chat). Pin lives in the
   // row's menu.
-  const messagesAction = !!(inboxEligible && onChat);
-  const quickLookAction = messagesAction || !!quickSendFn;
-  const actionCount = showActions ? Number(quickLookAction) + Number(messagesAction) : 0;
+  const chatOpen = inboxEligible ? onChat : undefined;
+  const quickLookOpen = chatOpen ?? quickSendFn;
+  const actionCount = showActions ? Number(!!quickLookOpen) + Number(!!chatOpen) : 0;
   const subagents = useSubagentsOpen(row.sessionId);
   // An unreachable machine's row hides its status word; the prompt it was started with stays.
   const task = offlineMachine ? (row.startedWith ?? "") : rowTask(row, status, subagents);
@@ -3102,7 +3095,7 @@ const AgentListRow = memo(function AgentListRow({
   // note of a block the agent reports; on the other waiting rows their own ask line wins.
   const progress = useSessionProgress(row.sessionId ?? "");
   const mood = readAgentMood(progress?.mood);
-  const dotIsNeeds = avatarStatusGroup(rowMark) === CALLING_GROUP;
+  const dotIsNeeds = tone === CALLING_GROUP;
   // What it waits on, under the status word (which already says "Waiting on you"): the question
   // itself, or the approval it asks for; a question with no text adds no line.
   const waiting =
@@ -3185,7 +3178,6 @@ const AgentListRow = memo(function AgentListRow({
           ref={rowEl}
           className={cn("ag-row", arrivedLate && "ag-enter")}
           data-needs={needsYou || undefined}
-          data-needs-below={(!needsYou && needsBelow) || undefined}
           data-current={current || undefined}
           data-offline={rowMark === "offline" || undefined}
           data-dead={rowMark === "ended" || rowMark === "crashed" || undefined}
@@ -3299,7 +3291,7 @@ const AgentListRow = memo(function AgentListRow({
               <DropdownMenuTrigger asChild>
                 <span
                   className="ag-avatar-wrap mt-px"
-                  data-tone={avatarStatusGroup(rowMark)}
+                  data-tone={tone}
                   data-present={presenceControl.present || undefined}
                   data-testid="agent-face-menu"
                   style={
@@ -3333,8 +3325,8 @@ const AgentListRow = memo(function AgentListRow({
             <span className="ml-1 flex min-w-0 flex-1 flex-col">
               {quiet ? (
                 // By work (the nav): line one is the name and the lead's work, line two one quiet
-                // line, what it is doing or the app it is using. The ring says the state; the ask
-                // is in the row's tooltip; no status word, no cost.
+                // line: the status dot, then what it is doing or the app it is using. The ask is
+                // in the row's tooltip; no status word, no cost.
                 <>
                   <span className="ag-line1 flex min-w-0 items-baseline">
                     <span className="ag-title ag-title-line min-w-0 flex-1">
@@ -3353,7 +3345,8 @@ const AgentListRow = memo(function AgentListRow({
                       )}
                     </span>
                   </span>
-                  <span className="ag-doing truncate" data-testid="agent-doing">
+                  <span className="ag-doing truncate" data-tone={tone} data-testid="agent-doing">
+                    <span className="ag-status-dot" aria-hidden />
                     {managerView && onFoldManager && managerFolded && !managerFoldsFrozen && (
                       <span
                         className="ag-folded-count"
@@ -3441,19 +3434,16 @@ const AgentListRow = memo(function AgentListRow({
                     // While subagents run, their mark follows the word and the prompt gives way.
                     <span
                       className="ag-status flex min-w-0 items-baseline"
-                      data-tone={avatarStatusGroup(rowMark)}
+                      data-tone={tone}
                       data-testid="agent-status-line"
                     >
                       <span className="ag-status-dot" aria-hidden />
                       {subsAfter ? (
                         <>
-                          <span className="ag-task" data-tone={avatarStatusGroup(rowMark)}>
+                          <span className="ag-task" data-tone={tone}>
                             {subsAfter}
                           </span>
-                          <span
-                            className="ag-task ag-subs-slot"
-                            data-tone={avatarStatusGroup(rowMark)}
-                          >
+                          <span className="ag-task ag-subs-slot" data-tone={tone}>
                             <span
                               onClick={
                                 managerView && quickSendFn
@@ -3473,19 +3463,13 @@ const AgentListRow = memo(function AgentListRow({
                             </span>
                           </span>
                           {lineOneTask.length > subsAfter.length && (
-                            <span
-                              className="ag-task ag-title-rest"
-                              data-tone={avatarStatusGroup(rowMark)}
-                            >
+                            <span className="ag-task ag-title-rest" data-tone={tone}>
                               {lineOneTask.slice(subsAfter.length)}
                             </span>
                           )}
                         </>
                       ) : (
-                        <span
-                          className="ag-task ag-title-task"
-                          data-tone={avatarStatusGroup(rowMark)}
-                        >
+                        <span className="ag-task ag-title-task" data-tone={tone}>
                           {lineOneWord && <span className="ag-title-word">{lineOneWord}</span>}
                           {lineOnePrompt && (
                             <span className="ag-title-more">
@@ -3630,7 +3614,7 @@ const AgentListRow = memo(function AgentListRow({
           {/* Narrow, these live in the row's menu only. */}
           {showActions && (
             <span className="ag-row-actions">
-              {quickLookAction && (
+              {quickLookOpen && (
                 <span className="ag-row-action" title={QUICK_LOOK_HINT}>
                   <button
                     type="button"
@@ -3641,15 +3625,14 @@ const AgentListRow = memo(function AgentListRow({
                       // Presence moves to this agent (one at a time), then its chat opens: the
                       // inbox chat where the row has one, else the quick view.
                       letUse(presenceItem);
-                      const open = messagesAction ? onChat : quickSendFn;
-                      open?.(row, rowTeam, e.currentTarget, waiting ?? undefined);
+                      quickLookOpen(row, rowTeam, e.currentTarget, waiting ?? undefined);
                     }}
                   >
                     <Eye className="size-3.5" aria-hidden />
                   </button>
                 </span>
               )}
-              {messagesAction && onChat && (
+              {chatOpen && (
                 <span className="ag-row-action" title={chatHint}>
                   <button
                     type="button"
@@ -3658,7 +3641,7 @@ const AgentListRow = memo(function AgentListRow({
                     data-testid="agent-row-message"
                     onClick={(e) => {
                       // The chat popup only: the CLI stays on the user's current tab.
-                      onChat(row, rowTeam, e.currentTarget, waiting ?? undefined);
+                      chatOpen(row, rowTeam, e.currentTarget, waiting ?? undefined);
                     }}
                   >
                     <MessageSquare className="size-3.5" aria-hidden />

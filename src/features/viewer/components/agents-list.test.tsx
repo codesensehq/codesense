@@ -3535,6 +3535,11 @@ describe("AgentsList", () => {
       expect(mark!.getAttribute("data-mark")).toBe("tool");
     });
 
+    it("a pinned row keeps its pin mark on hover: the hover actions have no Pin to say it", () => {
+      const css = readFileSync(resolve(__dirname, "../../../styles/agents.css"), "utf-8");
+      expect(css).not.toMatch(/:hover \.ag-pin-mark[^{]*\{[^}]*display:\s*none/);
+    });
+
     it("needs-you reads in its section and status word: no side bar, no full-row wash", () => {
       const css = readFileSync(resolve(__dirname, "../../../styles/agents.css"), "utf-8");
       expect(css).not.toMatch(/\.ag-row\[data-needs(-below)?="true"\]::after/);
@@ -9114,10 +9119,15 @@ describe("the list names no team", () => {
     expect(document.querySelector(".ag-pane-title")).toBeNull();
     // The React tree, not the agent-list pane's frame.
     expect(document.querySelector("iframe")).toBeNull();
-    // By work's quiet rows: the ring says the state, line two what it is doing; no cost, no
-    // status word, and the header's one entry is New agent.
+    // By work's quiet rows: line two leads with the status dot, then what it is doing; no cost,
+    // no status word, and the header's one entry is New agent.
     expect(document.querySelectorAll("[data-testid='agent-cost']")).toHaveLength(0);
-    expect(document.querySelectorAll("[data-testid='agent-doing']")).toHaveLength(3);
+    const doing = document.querySelectorAll("[data-testid='agent-doing']");
+    expect(doing).toHaveLength(3);
+    for (const line of doing) {
+      expect(line.querySelector(".ag-status-dot")).not.toBeNull();
+      expect(line).toHaveAttribute("data-tone");
+    }
     expect(document.querySelector(".ag-title-word, .ag-sub")).toBeNull();
     expect(screen.getByTestId("nav-new-agent")).toHaveTextContent("New agent");
     expect(screen.queryByRole("button", { name: "Launch agent" })).toBeNull();
