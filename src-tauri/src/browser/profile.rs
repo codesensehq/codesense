@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! The Browser's profile: one per CodeSense user, kept across restarts, in the person's own
-//! CodeSense folder (`~/.codesense/users/<user>/browser.noindex/profile`), never in a repo, a temp
-//! dir or the app's cache folder (which macOS may purge). The folder is owner-only, `.noindex`
-//! keeps Spotlight out, and Time Machine is told to skip it: it holds cookies.
+//! CodeSense folder (`~/.codesense/users/<user>/browser.noindex`, the engine's data in its
+//! `Default`), never in a repo, a temp dir or the app's cache folder (which macOS may purge). The
+//! folder is owner-only, `.noindex` keeps Spotlight out, and Time Machine is told to skip it: it
+//! holds cookies.
 //!
 //! Clear browsing data clears what it can at once through the running engine (cookies, the HTTP
 //! cache, the storage of the origins it knows). What only the profile's files hold is cleared at
@@ -41,6 +42,17 @@ pub(crate) fn profile(root: &Path) -> PathBuf {
     root.join(PROFILE)
 }
 
+/// Where the engine keeps the person's data: its `Default` profile in `root` (the folder it is
+/// given as its cache path, [`profile`], stays empty).
+fn data(root: &Path) -> PathBuf {
+    root.join("Default")
+}
+
+/// Whether this user has used the Browser: the engine has kept data for them.
+pub(crate) fn used(root: &Path) -> bool {
+    data(root).is_dir()
+}
+
 /// The active CodeSense user's root, made owner-only.
 pub(crate) fn root_for<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
     let home = crate::commands::paths::codesense_home_dir()
@@ -60,7 +72,7 @@ pub(crate) fn prepare(root: &Path) -> Result<PathBuf, String> {
     crate::commands::paths::ensure_private_dir(&profile)?;
     exclude_from_backups(root);
     if let Some(kinds) = take_pending(root) {
-        clear_files(&profile, kinds);
+        clear_files(root, kinds);
     }
     Ok(profile)
 }
@@ -112,8 +124,8 @@ const CACHE_FILES: &[&str] = &[
     "GrShaderCache",
 ];
 
-/// Deletes the profile files of `kinds`. Only names from the lists above, only inside `profile`.
-pub(crate) fn clear_files(profile: &Path, kinds: ClearKinds) {
+/// Deletes the profile files of `kinds`. Only names from the lists above, only inside `root`.
+pub(crate) fn clear_files(root: &Path, kinds: ClearKinds) {
     let mut names: Vec<&str> = Vec::new();
     if kinds.cookies {
         names.extend_from_slice(COOKIE_FILES);
@@ -122,10 +134,10 @@ pub(crate) fn clear_files(profile: &Path, kinds: ClearKinds) {
         names.extend_from_slice(CACHE_FILES);
     }
     for base in [
-        profile.to_path_buf(),
-        profile.join("Default"),
-        profile.join("Network"),
-        profile.join("Default").join("Network"),
+        root.to_path_buf(),
+        data(root),
+        root.join("Network"),
+        data(root).join("Network"),
     ] {
         for name in &names {
             let path = base.join(name);
@@ -221,17 +233,30 @@ mod tests {
     #[test]
     fn cache_only_keeps_cookies() {
         let dir = tempfile::tempdir().unwrap();
-        let profile = profile(dir.path());
-        touch(&profile.join("Cookies"));
-        touch(&profile.join("Cache").join("x"));
+        let root = dir.path();
+        let data = root.join("Default");
+        touch(&data.join("Cookies"));
+        touch(&data.join("Cache").join("x"));
         clear_files(
-            &profile,
+            root,
             ClearKinds {
                 cookies: false,
                 cache: true,
             },
         );
-        assert!(profile.join("Cookies").exists());
-        assert!(!profile.join("Cache").exists());
+        assert!(data.join("Cookies").exists());
+        assert!(!data.join("Cache").exists());
+    }
+
+    /// Only the engine's own data counts as having used the Browser: the folders made before it
+    /// opens the profile don't.
+    #[test]
+    fn used_means_the_engine_kept_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        prepare(root).unwrap();
+        assert!(!used(root), "a prepared root alone is not a Browser user");
+        std::fs::create_dir_all(root.join("Default")).unwrap();
+        assert!(used(root));
     }
 }
