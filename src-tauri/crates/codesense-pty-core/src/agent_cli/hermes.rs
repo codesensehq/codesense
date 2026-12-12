@@ -99,6 +99,7 @@ static DESCRIPTOR: LazyLock<Descriptor> = LazyLock::new(|| {
     telemetry: None,
     usage_snapshot_timing: false,
     attribution_hook_trust: false,
+    conversation: None,
     project_hooks: None,
 }
 });

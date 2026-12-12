@@ -958,6 +958,7 @@ fn restore_falls_back_to_the_persisted_deadline() {
             avatar: None,
             persona: None,
             name_set_by_person: false,
+            resume: None,
         },
     );
     let mut store = Store::new(path.clone(), registry);
@@ -979,6 +980,7 @@ fn restore_falls_back_to_the_persisted_deadline() {
                 avatar: None,
                 persona: None,
                 name_set_by_person: false,
+                resume: None,
             },
         )
         .unwrap();

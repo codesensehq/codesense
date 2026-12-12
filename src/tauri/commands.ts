@@ -954,6 +954,22 @@ export const dashboardRegisterSession = (
 export const dashboardResolveSession = (handle: string) =>
   invoke<string>("dashboard_resolve_session", { handle });
 
+/** How a restored agent tab picks its conversation up again (mirror of Rust `AgentTabResume`). */
+export interface AgentTabResume {
+  /** The launch the tab ran under, which its relaunch rebinds. */
+  handle: string;
+  cli: string;
+  /** The args appended to the relaunch that resume its conversation. */
+  resumeArgs: string[];
+  /** Where the conversation ran, when its CLI said. */
+  cwd?: string;
+}
+
+/** The resume of each of `handles` whose launch kept a conversation its CLI can resume; a
+ *  handle missing from the answer can't resume. */
+export const dashboardAgentTabResumes = (handles: string[]) =>
+  invoke<AgentTabResume[]>("dashboard_agent_tab_resumes", { handles });
+
 /** SW-DX-17a: one live agent session in the "Running agents" panel (mirror of
  *  Rust `SessionRow`). `sessionId` is null in the brief `begin`→`bind` window;
  *  `kind` is `"dashboard-launched"` (cap-holding), `"registered"` (cap-free), or

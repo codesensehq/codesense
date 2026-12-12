@@ -1556,6 +1556,7 @@ pub fn run() {
             commands::dashboard_launch::dashboard_launch_abort,
             commands::dashboard_launch::dashboard_register_session,
             commands::dashboard_launch::dashboard_resolve_session,
+            commands::dashboard_launch::dashboard_agent_tab_resumes,
             commands::dashboard_launch::dashboard_list_sessions,
             commands::agent_inbox::list_inbox_messages,
             commands::agent_inbox::reply_as_human,

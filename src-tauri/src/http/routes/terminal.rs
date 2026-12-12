@@ -496,6 +496,22 @@ fn emit_hook_status<R: tauri::Runtime>(
         .as_deref()
         .filter(|id| !str::is_empty(id))
         .map(str::to_owned);
+    // The tab's own agent (a subagent's hook names its parent's) names the conversation a
+    // relaunch after a restart resumes. Only the project-hook CLI posts these hooks.
+    if let (Some(conversation), None) = (Option::as_deref(&event.cli_session), &payload.agent_id) {
+        use crate::commands::dashboard_launch::{DashboardLaunchState, ResumeFacts};
+        if let Some(launch) = tauri::Manager::try_state::<DashboardLaunchState>(app) {
+            DashboardLaunchState::note_resume(
+                &launch,
+                tab_session_id,
+                ResumeFacts {
+                    cli: codesense_pty_core::agent_cli::project_hook_cli(),
+                    cli_session_id: String::from(conversation),
+                    cwd: Option::map(Option::as_deref(&payload.cwd), std::path::PathBuf::from),
+                },
+            );
+        }
+    }
     let admitted =
         crate::mcp::agent_dot::admit_hook(app, ledger, tab_session_id, hook.event, || {
             // An admitted hook moves the held ask `permission_answer` reads as it moves the
@@ -1290,6 +1306,37 @@ mod tests {
                 .push(serde_json::from_str(e.payload()).unwrap());
         });
         (app, seen)
+    }
+
+    /// A Claude hook names the tab's conversation, which the launch registry keeps for a relaunch
+    /// to resume; a subagent's hook names its parent's and changes nothing.
+    #[test]
+    fn a_hook_names_the_conversation_a_relaunch_resumes() {
+        use crate::commands::dashboard_launch::{DashboardLaunchState, ResumeFacts};
+        let (app, _seen) = app_recording_status();
+        let ledger = crate::mcp::agent_dot::DotLedger::default();
+        let launch = tauri::Manager::state::<DashboardLaunchState>(&app);
+        launch.begin("seat").unwrap();
+        launch.bind("seat", "shell-seat", None).unwrap();
+        let facts = |id: &str| ResumeFacts {
+            cli: codesense_pty_core::agent_cli::AgentCli::Claude,
+            cli_session_id: id.into(),
+            cwd: Some("/work/repo".into()),
+        };
+
+        let hook = r#"{"hook_event_name":"Stop","session_id":"conv-1","cwd":"/work/repo"}"#;
+        assert_eq!(post_raw(&app, &ledger, "shell-seat", true, hook), "updated");
+        assert!(
+            !launch.note_resume("shell-seat", facts("conv-1")),
+            "already kept"
+        );
+
+        let subagent = r#"{"hook_event_name":"Stop","session_id":"conv-2","cwd":"/work/repo","agent_id":"sub"}"#;
+        post_raw(&app, &ledger, "shell-seat", true, subagent);
+        assert!(
+            !launch.note_resume("shell-seat", facts("conv-1")),
+            "still the tab's own"
+        );
     }
 
     /// Post `raw` through the route past its liveness probe.

@@ -78,6 +78,7 @@ static DESCRIPTOR: LazyLock<Descriptor> = LazyLock::new(|| Descriptor {
     telemetry: None,
     usage_snapshot_timing: false,
     attribution_hook_trust: false,
+    conversation: None,
     // Its status comes from its activity observer.
     project_hooks: None,
 });
