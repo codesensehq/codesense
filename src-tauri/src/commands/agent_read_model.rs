@@ -1522,14 +1522,16 @@ impl StoreReads {
     }
 }
 
-/// Everything `addresses` sent and received, and what waits in the role queues they hold,
-/// across every synced team (and `also`), oldest first: the roles held and the messages.
-/// One session's conversation and one thread's share it. A view: it marks nothing read.
+/// Everything `addresses` sent and received, and what waits in the role queues they hold (and
+/// in `queues`, a role's own), across every synced team (and `also`), oldest first: the roles
+/// held and the messages. One session's conversation, one thread's and one role's share it.
+/// A view: it marks nothing read.
 async fn conversation_of(
     host: &dyn InboxHost,
     sessions: &KnownSessions,
     addresses: Vec<String>,
     also: Option<LaunchTeam>,
+    queues: &[(String, String)],
 ) -> Result<(Vec<String>, Vec<ConversationMessage>), String> {
     let now = chrono::Utc::now().timestamp();
     let mut roles: Vec<String> = Vec::new();
@@ -1537,8 +1539,18 @@ async fn conversation_of(
     let mut reads = StoreReads::default();
     for (team, path) in team_stores(host, also, false).await? {
         let addresses = addresses.clone();
+        let queues: Vec<String> = queues
+            .iter()
+            .filter(|(of, _)| *of == team.team)
+            .map(|(_, local)| local.clone())
+            .collect();
         let read = with_store("list_session_inbox", path, move |store| {
-            let held = crate::weft::role_inbox::roles_held_by(store, &addresses, now)?;
+            let mut held = crate::weft::role_inbox::roles_held_by(store, &addresses, now)?;
+            for queue in queues {
+                if !held.contains(&queue) {
+                    held.push(queue);
+                }
+            }
             let rows = crate::weft::inbox::inbox_list_for_session(store, &addresses, &held)?;
             Ok((
                 held,
@@ -1601,7 +1613,7 @@ pub(crate) async fn session_inbox(
         }
     }
     let also = crate::commands::agent_inbox::handle_team(host, &handle).await;
-    let (roles, messages) = conversation_of(host, &sessions, addresses, also).await?;
+    let (roles, messages) = conversation_of(host, &sessions, addresses, also, &[]).await?;
     Ok(SessionInboxDto {
         handle,
         roles,
@@ -1762,7 +1774,7 @@ pub(crate) async fn thread_inbox(
     let (roles, messages) = if std::vec::Vec::is_empty(&addresses) {
         (Vec::new(), Vec::new())
     } else {
-        conversation_of(host, &sessions, addresses.clone(), also).await?
+        conversation_of(host, &sessions, addresses.clone(), also, &[]).await?
     };
     Ok(ThreadInboxDto {
         agent_id: thread.agent_id,
@@ -1788,7 +1800,7 @@ pub(crate) struct RoleChatSessionDto {
 }
 
 /// `list_role_chat`: one role's chat across its handoffs. The sessions of the role, oldest
-/// first ([`crate::session_usage::agent_record::role_sessions`]), and their mail in time order.
+/// first ([`role_chat_in`]), and their mail and the role's in time order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RoleChatDto {
@@ -1796,14 +1808,64 @@ pub(crate) struct RoleChatDto {
     pub messages: Vec<ConversationMessage>,
 }
 
-/// [`RoleChatDto`] for the role sessions `role` (oldest first) that `asked` holds. A handle a
-/// session of the role was launched under, which the roster now holds for a session outside
-/// it, is read by the role's tab session ids only. With no recorded session, it is `asked`'s
-/// own mail. A view: it marks nothing read.
+/// [`RoleChatDto`] for the role `asked` (a tab session id, or a handle) took last: every session
+/// that has held it, by its take events, across handoffs however long they took, and the mail
+/// queued for the role. A session that never took a role is its own chat. A view.
+pub(crate) async fn role_chat_in(
+    host: &dyn InboxHost,
+    home: &std::path::Path,
+    asked: &str,
+) -> Result<RoleChatDto, String> {
+    use crate::session_usage::agent_record::{recorded_session, role_sessions, with_usage_in};
+    let (usage_home, name) = (home.to_path_buf(), asked.to_string());
+    let (tab, handle) = await_blocking("role_chat.session", move || {
+        // RI-2-ALLOW: inside the await_blocking closure, off the async runtime.
+        with_usage_in(&usage_home, |store| recorded_session(store, &name))
+    })
+    .await?
+    .unwrap_or_else(|| (asked.trim().to_string(), None));
+    // The role's stores are its seat's team's: by its handle (the UI asks by tab session id),
+    // else the active team, as the seat's own inbox is.
+    let handle = handle.unwrap_or_else(|| asked.trim().to_string());
+    let history = match crate::commands::agent_inbox::session_store(host, &handle).await {
+        Ok(own) => match super::role_inbox::role_store_paths(host, &own.team).await {
+            Ok(paths) => {
+                let session = tab.clone();
+                super::role_inbox::with_repo_roles("role_chat.history", paths, move |roles| {
+                    roles.role_history(&session)
+                })
+                .await
+            }
+            Err(error) => Err(error),
+        },
+        Err(error) => Err(error),
+    }
+    .unwrap_or_else(|error| {
+        log::warn!(target: "inbox", "role history of {asked} unread: {error}");
+        None
+    });
+    let (ids, queues) = match history {
+        Some(history) => (history.sessions, history.queues),
+        None => (vec![tab], Vec::new()),
+    };
+    let usage_home = home.to_path_buf();
+    let role = await_blocking("role_chat.sessions", move || {
+        // RI-2-ALLOW: inside the await_blocking closure, off the async runtime.
+        with_usage_in(&usage_home, |store| role_sessions(store, &ids))
+    })
+    .await?;
+    role_chat(host, asked, role, queues).await
+}
+
+/// [`RoleChatDto`] for the role sessions `role` (oldest first) that `asked` holds, and the role's
+/// `queues`. A handle a session of the role was launched under, which the roster now holds for a
+/// session outside it, is read by the role's tab session ids only. With no recorded session, it
+/// is `asked`'s own mail. A view: it marks nothing read.
 pub(crate) async fn role_chat(
     host: &dyn InboxHost,
     asked: &str,
     role: Vec<crate::session_usage::agent_record::RoleSession>,
+    queues: Vec<(String, String)>,
 ) -> Result<RoleChatDto, String> {
     let roster = InboxHost::sessions(host).await?;
     let ids: Vec<&str> = role.iter().map(|s| String::as_str(&s.session_id)).collect();
@@ -1840,7 +1902,9 @@ pub(crate) async fn role_chat(
     let messages = if Vec::is_empty(&addresses) {
         Vec::new()
     } else {
-        conversation_of(host, &roster, addresses, also).await?.1
+        conversation_of(host, &roster, addresses, also, &queues)
+            .await?
+            .1
     };
     Ok(RoleChatDto {
         sessions: role
@@ -2358,22 +2422,16 @@ pub async fn list_thread_inbox(
     .await
 }
 
-/// One role's chat across its handoffs: the sessions of the saved agent `session_id` (a tab
-/// session id or a handle) runs that handed off to or from it, plus its agent + story thread,
-/// oldest first, and their mail in time order. Marks nothing read, claims nothing.
+/// One role's chat across its handoffs ([`role_chat_in`]): every session that held the role
+/// `session_id` (a tab session id or a handle) took last, oldest first, and their mail and the
+/// role's in time order. Marks nothing read, claims nothing.
 #[tauri::command]
 pub async fn list_role_chat(
     app: tauri::AppHandle,
     session_id: String,
 ) -> Result<RoleChatDto, String> {
     let home = super::paths::codesense_home_dir().ok_or("no CodeSense home directory")?;
-    let asked = session_id.clone();
-    let role = await_blocking("list_role_chat", move || {
-        // RI-2-ALLOW: inside the await_blocking closure, off the async runtime.
-        crate::session_usage::agent_record::role_sessions_in(&home, &asked)
-    })
-    .await?;
-    role_chat(&AppInboxHost { app }, &session_id, role).await
+    role_chat_in(&AppInboxHost { app }, &home, &session_id).await
 }
 
 /// Every synced team's messages and role queues (the full-screen inbox rollup).

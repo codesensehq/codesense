@@ -139,10 +139,6 @@ pub(crate) fn thread_sessions_in(
 /// The most sessions one role's chat holds: its newest ones.
 const ROLE_SESSIONS: usize = 10;
 
-/// How long after its successor starts a launcher may still run and hand off to it: a launcher
-/// that runs on past this launched a sibling, not its successor.
-const HANDOFF_GRACE_MS: i64 = 120_000;
-
 /// One recorded session of a role: its tab session, its handle, when it was recorded and when
 /// it ended (`None` while it runs).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,127 +149,63 @@ pub(crate) struct RoleSession {
     pub ended_at_ms: Option<i64>,
 }
 
-/// A `session_record` row of the saved agent a role runs, as the chain walk needs it.
-struct RoleRow {
-    session: RoleSession,
-    launched_by: Option<String>,
-    launched_by_session: Option<String>,
-    story: String,
-}
-
-impl RoleRow {
-    /// Whether this session took over from `from`: it runs the same saved agent (the rows
-    /// are that agent's), `from` launched it (by tab, else by handle on an older record), and
-    /// `from` has ended, at most [`HANDOFF_GRACE_MS`] after this one started.
-    fn succeeds(&self, from: &RoleRow) -> bool {
-        let launched = match self.launched_by_session.as_deref() {
-            Some(tab) => tab == from.session.session_id,
-            None => self.launched_by.is_some() && self.launched_by == from.session.handle,
+/// The recorded sessions of `ids` (a role's holders), oldest first by when each was recorded, at
+/// most the newest [`ROLE_SESSIONS`], each with its handle and the end `session_end` holds. An id
+/// with no record is left out.
+pub(crate) fn role_sessions(
+    store: &UsageStore,
+    ids: &[String],
+) -> Result<Vec<RoleSession>, String> {
+    let mut role = Vec::new();
+    for id in ids {
+        let Some(record) = UsageStore::read_session_record(store, id)? else {
+            continue;
         };
-        launched
-            && Option::is_some_and(from.session.ended_at_ms, |end| {
-                end <= self.session.started_at_ms + HANDOFF_GRACE_MS
-            })
-    }
-}
-
-/// The sessions of the role `asked` (a tab session id, or a handle) holds, oldest first, at
-/// most the newest [`ROLE_SESSIONS`]: the sessions of its saved agent (any revision) linked to
-/// it by handoff, back and forward ([`RoleRow::succeeds`]), and its agent + story thread. Its
-/// end is the one `session_end` holds. A session with no saved agent is its own role; one with
-/// no record has none.
-pub(crate) fn role_sessions(store: &UsageStore, asked: &str) -> Result<Vec<RoleSession>, String> {
-    let asked = str::trim(asked);
-    let record = match UsageStore::read_session_record(store, asked)? {
-        Some(record) => Some(record),
-        None => match session_for_handle(store, asked)? {
-            Some(id) => UsageStore::read_session_record(store, &id)?,
-            None => None,
-        },
-    };
-    let Some(record) = record else {
-        return Ok(vec![]);
-    };
-    let ended = |id: &str| -> Result<Option<i64>, String> {
-        store
+        let ended_at_ms = store
             .conn
             .query_row(
                 "SELECT ended_at_ms FROM session_end WHERE session_id = ?1",
-                [id],
+                [&record.session_id],
                 |row| row.get(0),
             )
             .optional()
-            .map_err(super::db_err)
-    };
-    let key = Option::map(record.agent.as_deref(), crate::weft::pins::saved_agent).unwrap_or("");
-    if str::is_empty(key) {
-        return Ok(vec![RoleSession {
-            ended_at_ms: ended(&record.session_id)?,
+            .map_err(super::db_err)?;
+        role.push(RoleSession {
             session_id: record.session_id,
             handle: record.handle,
             started_at_ms: record.recorded_at_ms,
-        }]);
+            ended_at_ms,
+        });
     }
-    let mut stmt = rusqlite::Connection::prepare(
-        &store.conn,
-        "SELECT r.session_id, r.handle, r.recorded_at_ms, e.ended_at_ms, r.launched_by,
-                r.launched_by_session, COALESCE(TRIM(r.story_id), '')
-         FROM session_record r LEFT JOIN session_end e ON e.session_id = r.session_id
-         WHERE r.agent = ?1 OR substr(r.agent, 1, length(?1) + 1) = ?1 || '@'
-         ORDER BY r.recorded_at_ms, r.session_id",
-    )
-    .map_err(super::db_err)?;
-    let rows: Vec<RoleRow> = stmt
-        .query_map([key], |row| {
-            Ok(RoleRow {
-                session: RoleSession {
-                    session_id: row.get(0)?,
-                    handle: row.get(1)?,
-                    started_at_ms: row.get(2)?,
-                    ended_at_ms: row.get(3)?,
-                },
-                launched_by: row.get(4)?,
-                launched_by_session: row.get(5)?,
-                story: row.get(6)?,
-            })
-        })
-        .map_err(super::db_err)?
-        .collect::<Result<_, _>>()
-        .map_err(super::db_err)?;
-    let story = Option::map(record.story_id.as_deref(), str::trim).unwrap_or("");
-    let mut member: Vec<bool> = rows
-        .iter()
-        .map(|r| {
-            r.session.session_id == record.session_id || (!str::is_empty(story) && r.story == story)
-        })
-        .collect();
-    // Grow the role by handoff, both ways: each session that joins brings in the ones it
-    // handed off to or took over from.
-    let mut next: Vec<usize> = (0..rows.len()).filter(|&i| member[i]).collect();
-    while let Some(j) = next.pop() {
-        for i in 0..rows.len() {
-            if !member[i] && (rows[i].succeeds(&rows[j]) || rows[j].succeeds(&rows[i])) {
-                member[i] = true;
-                next.push(i);
-            }
-        }
-    }
-    let mut role: Vec<RoleSession> = rows
-        .into_iter()
-        .zip(member)
-        .filter_map(|(row, member)| member.then_some(row.session))
-        .collect();
+    role.sort_by_key(|s| s.started_at_ms);
     let skip = role.len().saturating_sub(ROLE_SESSIONS);
     Ok(role.split_off(skip))
 }
 
-/// [`role_sessions`] from the usage store under `home`; a home with no store has none.
-pub(crate) fn role_sessions_in(home: &Path, asked: &str) -> Result<Vec<RoleSession>, String> {
+/// The tab session `asked` (a tab session id, or a handle) names, as the usage store records it,
+/// with its handle.
+pub(crate) fn recorded_session(
+    store: &UsageStore,
+    asked: &str,
+) -> Result<Option<(String, Option<String>)>, String> {
+    let asked = str::trim(asked);
+    let tab = match UsageStore::read_session_record(store, asked)? {
+        Some(record) => return Ok(Some((record.session_id, record.handle))),
+        None => session_for_handle(store, asked)?,
+    };
+    Ok(tab.map(|tab| (tab, Some(asked.to_string()))))
+}
+
+/// Run `read` on the usage store under `home`; a home with no store reads `T::default()`.
+pub(crate) fn with_usage_in<T: Default>(
+    home: &Path,
+    read: impl FnOnce(&UsageStore) -> Result<T, String>,
+) -> Result<T, String> {
     let path = home.join("usage.sqlite");
     if !Path::exists(&path) {
-        return Ok(vec![]);
+        return Ok(T::default());
     }
-    role_sessions(&UsageStore::open(&path)?, asked)
+    read(&UsageStore::open(&path)?)
 }
 
 /// The earlier sessions of the same saved agent and story as `record`, oldest first, less the

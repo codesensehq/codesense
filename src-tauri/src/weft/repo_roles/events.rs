@@ -205,17 +205,31 @@ pub(super) fn last_workspace(store: &WeftStore, role: &str) -> RoleInboxResult<O
         .flatten())
 }
 
-/// Every session that has taken `role`.
+/// Every session that has taken `role`, in the order each first took it.
 pub(super) fn sessions(store: &WeftStore, role: &str) -> RoleInboxResult<Vec<String>> {
     let conn = store.conn()?;
     let mut stmt = conn.prepare(
-        "SELECT DISTINCT session FROM wv_role_event \
-         WHERE role=?1 AND kind='taken' AND session IS NOT NULL ORDER BY id",
+        "SELECT session FROM wv_role_event \
+         WHERE role=?1 AND kind='taken' AND session IS NOT NULL \
+         GROUP BY session ORDER BY MIN(id)",
     )?;
     let rows = stmt
         .query_map(params![role], |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
+}
+
+/// The role `session` took last, if it ever took one.
+pub(super) fn last_taken_by(store: &WeftStore, session: &str) -> RoleInboxResult<Option<String>> {
+    Ok(store
+        .conn()?
+        .query_row(
+            "SELECT role FROM wv_role_event \
+             WHERE session=?1 AND kind='taken' ORDER BY id DESC LIMIT 1",
+            params![session],
+            |r| r.get(0),
+        )
+        .optional()?)
 }
 
 /// Roles whose last event is a take: the ones a lapse or a release may have ended.

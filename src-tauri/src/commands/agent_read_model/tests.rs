@@ -3227,7 +3227,7 @@ async fn a_role_chat_reads_every_session_of_the_role_in_time_order() {
         role_session("S-old", "H2", 20, Some(30)),
         role_session("S1", "H1", 30, None),
     ];
-    let view = role_chat(&*host, "S1", role).await.unwrap();
+    let view = role_chat(&*host, "S1", role, vec![]).await.unwrap();
     let ids: Vec<&str> = view
         .sessions
         .iter()
@@ -3260,7 +3260,7 @@ async fn a_role_chat_with_no_recorded_session_is_the_asked_sessions_own_mail() {
     let host = FakeHost::new();
     let default = host.store("default");
     insert(&default, "H2", HUMAN, "a hand-started tab", None);
-    let view = role_chat(&*host, "H2", vec![]).await.unwrap();
+    let view = role_chat(&*host, "H2", vec![], vec![]).await.unwrap();
     assert!(view.sessions.is_empty());
     assert_eq!(texts_of(&view.messages), vec!["a hand-started tab"]);
 }
@@ -4416,4 +4416,100 @@ async fn the_human_sends_a_team_named_role_to_the_team_that_settled_it() {
     let queues =
         crate::weft::role_state::role_state_read(&host.store("design"), Some("qa"), 0, 5).unwrap();
     assert_eq!(queues[0].counts.pending, 1);
+}
+
+/// A role's chat follows the role, not a saved agent: a session with no saved agent that took
+/// over the role minutes after the first holder started still reads the first holder's mail,
+/// and the mail queued for the role, oldest first.
+#[tokio::test]
+async fn a_role_chat_follows_the_role_across_a_slow_handoff() {
+    use crate::weft::role_inbox::{send_role_message_commit, RegisterOptions};
+    let host = FakeHost::new();
+    let home = tempfile::tempdir().unwrap();
+    let usage = crate::session_usage::UsageStore::open(&home.path().join("usage.sqlite")).unwrap();
+    for (session, handle, at) in [("S0", "H0", 0), ("S1", "H1", 60_000)] {
+        let mut record = crate::session_usage::record::SessionRecord::new(session);
+        record.handle = Some(handle.into());
+        record.recorded_at_ms = at;
+        usage.write_session_record(&record).unwrap();
+    }
+    // S0 took the role; S1 took it over three minutes later.
+    let roles = crate::weft::repo_roles::RepoRoles::new(
+        WeftStore::open(
+            host.dir
+                .path()
+                .join(crate::weft::repo_roles::REPO_TEAM)
+                .join("weft.sqlite3"),
+        )
+        .unwrap(),
+        "default",
+        vec![
+            ("default".into(), host.store("default")),
+            ("design".into(), host.store("design")),
+        ],
+    );
+    roles.migrate(0).unwrap();
+    let held_by = |session: &str| RegisterOptions {
+        session_id: Some(session.into()),
+        ..Default::default()
+    };
+    roles
+        .register("coordinator", "a", &held_by("S0"), 1)
+        .unwrap();
+    roles
+        .register("coordinator", "b", &held_by("S1"), 181)
+        .unwrap();
+    let default = host.store("default");
+    insert(&default, HUMAN, "H0", "before the handoff", None);
+    insert(&default, "H1", HUMAN, "after the handoff", None);
+    send_role_message_commit(
+        &default,
+        HUMAN,
+        "coordinator",
+        "for the role",
+        None,
+        None,
+        None,
+        "h",
+        200,
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+
+    // The UI asks by the seat's tab session id; a handle reads the same chat.
+    for asked in ["S1", "H1"] {
+        let view = role_chat_in(&*host, home.path(), asked).await.unwrap();
+        let ids: Vec<&str> = view
+            .sessions
+            .iter()
+            .map(|s| s.session_id.as_str())
+            .collect();
+        assert_eq!(ids, ["S0", "S1"], "asked {asked}");
+        let got = texts_of(&view.messages);
+        for want in ["before the handoff", "after the handoff", "for the role"] {
+            assert!(got.contains(&want), "{want:?} missing from {got:?}");
+        }
+    }
+}
+
+/// A session that never took a role is its own chat.
+#[tokio::test]
+async fn a_role_chat_of_a_session_that_took_no_role_is_its_own_mail() {
+    let host = FakeHost::new();
+    let home = tempfile::tempdir().unwrap();
+    let usage = crate::session_usage::UsageStore::open(&home.path().join("usage.sqlite")).unwrap();
+    let mut record = crate::session_usage::record::SessionRecord::new("S2");
+    record.handle = Some("H2".into());
+    usage.write_session_record(&record).unwrap();
+    insert(&host.store("default"), "H2", HUMAN, "a plain tab", None);
+    let view = role_chat_in(&*host, home.path(), "H2").await.unwrap();
+    let ids: Vec<&str> = view
+        .sessions
+        .iter()
+        .map(|s| s.session_id.as_str())
+        .collect();
+    assert_eq!(ids, ["S2"]);
+    assert_eq!(texts_of(&view.messages), ["a plain tab"]);
 }

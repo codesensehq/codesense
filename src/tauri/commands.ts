@@ -1917,9 +1917,10 @@ export type RoleChatDto = {
   messages: ConversationMessage[];
 };
 
-/** The chat of the role `sessionId` (a tab session id or a handle) holds: the sessions its saved
- *  agent's launch chain links before and after it, plus its agent + story thread. Marks nothing
- *  read, claims nothing. Refetch on `agent-inbox-changed`. */
+/** The chat of the role `sessionId` (a tab session id or a handle) took last: every session that
+ *  held it, across handoffs however long they took, and the mail queued for it. A session that
+ *  never took a role is its own chat. Marks nothing read, claims nothing. Refetch on
+ *  `agent-inbox-changed`. */
 export const listRoleChat = (sessionId: string) =>
   invoke<RoleChatDto>("list_role_chat", { sessionId });
 
