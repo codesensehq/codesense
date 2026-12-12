@@ -563,9 +563,13 @@ export function NavFileActionsOwner({
       store.setSelectedAgentContext(teamKey, { agentKey: tokenAgent.key });
   }, [teamKey, tokenAgent]);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  // The focus key asks by bumping a counter: only a bump after this nav mounted is an ask for
+  // it, as the HTML file nav's host reads it, so a nav mounting later never takes focus.
   const focusNonce = useUiStore((s) => s.leftNavSearchFocusNonce);
+  const seenFocusNonce = useRef(focusNonce);
   useEffect(() => {
-    if (focusNonce === 0) return;
+    if (seenFocusNonce.current === focusNonce) return;
+    seenFocusNonce.current = focusNonce;
     searchInputRef.current?.focus();
     searchInputRef.current?.select();
   }, [focusNonce]);
