@@ -270,6 +270,32 @@ describe("a workspace a slot area shows", () => {
     );
   });
 
+  it("unbound after its record is gone, its file keeps its tiles", () => {
+    sendWorkspaceToArea(W2, "probe-a");
+    state().commitWorkspaceTileTree(
+      W2,
+      {
+        kind: "split",
+        axis: "row",
+        children: [
+          { kind: "leaf", id: "w2" },
+          { kind: "leaf", id: DOC },
+        ],
+        sizes: [50, 50],
+      },
+      { gesture: "tile.drop" },
+    );
+    // The workspace's record leaves the store while its area still shows it.
+    useViewerStore.setState({ workspaces: { [TEAM]: [ws("w1")] } } as never);
+    vi.mocked(saveLayout).mockClear();
+    unbindArea("probe-a");
+    expect(vi.mocked(saveLayout)).not.toHaveBeenCalledWith(
+      { kind: "workspace", workspaceKey: W2 },
+      null,
+      expect.anything(),
+    );
+  });
+
   it("sending to an unregistered area is a programming error", () => {
     expect(() => sendWorkspaceToArea(W2, "nowhere")).toThrow("not registered");
     expect(sendWorkspaceToArea(workspaceKey(TEAM, ws("gone")), "probe-a")).toBe(false);
