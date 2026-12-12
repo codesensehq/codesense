@@ -21,7 +21,7 @@ import {
   usePopupViewKey,
   type AgentViewProps,
 } from "@/features/viewer/components/agents-popup-head";
-import { QuickViewFrame } from "@/features/viewer/components/quick-view";
+import { QuickViewFrame } from "@/features/viewer/components/quick-view-frame";
 import { useHostedPeek, type QuickViewAgent } from "@/features/viewer/lib/quick-view-store";
 import { markInboxMessageRead } from "@/tauri/commands";
 
