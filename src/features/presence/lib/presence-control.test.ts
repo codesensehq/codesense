@@ -29,6 +29,7 @@ vi.mock("@/tauri/commands", () => ({
   }),
 }));
 
+import { presencePresentGet } from "@/tauri/commands";
 import {
   type PresenceControl,
   type PresenceDraws,
@@ -36,6 +37,7 @@ import {
   letUse,
   presenceControlOf,
   presenceDraws,
+  refreshPresentSet,
   resetPresenceControlsForTests,
   setHidden,
   takeBack,
@@ -93,6 +95,22 @@ it("a change shows at once, and a change the engine refuses reads its set again"
   takeBack(atlas);
   expect(presenceControlOf(atlas).present).toBe(false);
   await waitFor(() => expect(presenceControlOf(atlas).present).toBe(true));
+});
+
+it("a read of the set that answers after a newer snapshot keeps the newer one", async () => {
+  let answer!: (snapshot: {
+    byRole: Record<string, { present: boolean; hidden: boolean }>;
+  }) => void;
+  vi.mocked(presencePresentGet).mockImplementationOnce(
+    () => new Promise((resolve) => (answer = resolve)),
+  );
+  const read = refreshPresentSet();
+  // The engine's event lands first: atlas was let in.
+  applyPresentSnapshot({ byRole: { [atlas.role]: { present: true, hidden: false } } });
+  // Then the read, taken before it, answers with the old set.
+  answer({ byRole: {} });
+  await read;
+  expect(presenceControlOf(atlas).present).toBe(true);
 });
 
 it("a surface reading the setting redraws at once", () => {
