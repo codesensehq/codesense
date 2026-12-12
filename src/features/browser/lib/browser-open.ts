@@ -3,14 +3,14 @@
  * Opening things beside a Browser tab: its History (⌘Y, the ⋯ menu) and its Bookmarks (the ⋯ menu)
  * in the same tile group, and a page from either back in the tab that opened it (or a new one).
  */
-import { openKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
+import { closeKeyInTiles, openKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { heldTileKeys } from "@/features/viewer/lib/tile-terminals";
 import { cellHoldingTab, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { useTileFocus } from "@/shared/stores/tile-focus";
 import { pageTileKey } from "@/shared/tiling/tile-kinds";
 
-import { browserNavigate } from "./browser-commands";
+import { browserNavigate, type BrowserPopup } from "./browser-commands";
 import { newBrowserKey } from "./browser-engine";
 import { rememberAddress } from "./browser-recent";
 
@@ -45,12 +45,34 @@ export function openBookmarksBeside(from: string): void {
   openPageBeside(from, BOOKMARKS_KEY);
 }
 
+/** Focuses the group holding tab `from`, so what opens next opens there; its place, or null. */
+function focusGroupOf(from: string): { scopeId: string; cell: string } | null {
+  const place = placeOfTab(from);
+  if (place) useTileFocus.getState().focusTile(place.scopeId, place.cell);
+  return place;
+}
+
 function openPageBeside(from: string, page: string): void {
   opener = from;
-  const place = placeOfTab(from);
-  if (!place) return;
-  useTileFocus.getState().focusTile(place.scopeId, place.cell);
-  openKeyInTiles(place.scopeId, page);
+  const place = focusGroupOf(from);
+  if (place) openKeyInTiles(place.scopeId, page);
+}
+
+/**
+ * A page in Browser tab `opener` opened tab `key` as a popup (a sign-in window, `window.open`):
+ * it opens in the opener's group and shows. Closing itself (a finished sign-in), its tab closes
+ * and the opener shows again. A window that holds no opener does nothing.
+ */
+export function routePopup({ key, opener, closed }: BrowserPopup): void {
+  if (!closed) {
+    const place = focusGroupOf(opener);
+    if (place) openKeyInTiles(place.scopeId, key);
+    return;
+  }
+  const popup = placeOfTab(key);
+  if (popup) closeKeyInTiles(popup.scopeId, key);
+  const back = placeOfTab(opener);
+  if (back) openKeyInTiles(back.scopeId, opener);
 }
 
 /** Opens `url` in the Browser tab History was opened from, else in a new one beside History. */

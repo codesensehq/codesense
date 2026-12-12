@@ -40,7 +40,10 @@ use objc2_foundation::{NSPoint, NSRect, NSSize};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use tokio::sync::oneshot;
 
-use super::{cdp_answered, favicon, forget, person_input, set_tab, update_state, EngineStatus, ENGINE_MISSING};
+use super::{
+    cdp_answered, favicon, forget, person_input, popup_event, popup_of, set_tab, update_state,
+    EngineStatus, ENGINE_MISSING, POPUP_EVENT,
+};
 
 /// The helper app CEF starts its subprocesses from; the GPU, renderer, plugin and alerts helpers
 /// are named after it with " (GPU)" and so on.
@@ -739,8 +742,10 @@ wrap_request_handler! {
 wrap_life_span_handler! {
     struct TabLifeSpan { key: String }
     impl LifeSpanHandler {
-        /// A link or script that opens a new window loads in this tab instead: the engine never
-        /// opens a window of its own.
+        /// A page that opens a window (`window.open`, a sign-in popup) gets it as a Browser tab of
+        /// its own, beside this one, made by the engine so the page keeps it as its
+        /// `window.opener`: a sign-in that answers its opener can. The engine never opens a window
+        /// of its own; without a view to put the page in, it loads in this tab instead.
         fn on_before_popup(
             &self,
             browser: Option<&mut Browser>,
@@ -751,12 +756,22 @@ wrap_life_span_handler! {
             _target_disposition: WindowOpenDisposition,
             _user_gesture: c_int,
             _popup_features: Option<&PopupFeatures>,
-            _window_info: Option<&mut WindowInfo>,
-            _client: Option<&mut Option<Client>>,
+            window_info: Option<&mut WindowInfo>,
+            client: Option<&mut Option<Client>>,
             _settings: Option<&mut BrowserSettings>,
             _extra_info: Option<&mut Option<DictionaryValue>>,
             _no_javascript_access: Option<&mut c_int>,
         ) -> c_int {
+            let content = TABS.with(|tabs| tabs.borrow().get(&self.key).map(|tab| tab.content.clone()));
+            if let (Some(content), Some(window_info), Some(client)) = (content, window_info, client) {
+                let popup = popup_of(&self.key);
+                *window_info = WindowInfo { runtime_style: RuntimeStyle::ALLOY, ..Default::default() }.set_as_child(
+                    (Retained::as_ptr(&content) as *mut NSView).cast(),
+                    &Rect { x: 0, y: 0, width: INITIAL_SIZE.0, height: INITIAL_SIZE.1 },
+                );
+                *client = Some(TabClient::new(popup));
+                return 0;
+            }
             if let (Some(browser), Some(url)) = (browser, target_url) {
                 if let Some(frame) = browser.main_frame() {
                     frame.load_url(Some(url));
@@ -765,10 +780,33 @@ wrap_life_span_handler! {
             1
         }
 
+        /// A popup's page exists: it joins the tabs in its opener's view, and the UI opens its
+        /// tab beside its opener.
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            let Some(event) = popup_event(&self.key, false) else { return };
+            if TABS.with(|tabs| tabs.borrow().contains_key(&self.key)) {
+                return;
+            }
+            let (Some(browser), Some(mtm)) = (browser, MainThreadMarker::new()) else { return };
+            let Some(content) = TABS.with(|tabs| tabs.borrow().get(&event.opener).map(|tab| tab.content.clone())) else {
+                return;
+            };
+            if adopt(mtm, &self.key, browser.clone(), content).is_ok() {
+                with_app(|app| {
+                    let _ = app.emit(POPUP_EVENT, &event);
+                });
+            }
+        }
+
         /// The page is a view in our window: closing it must never close the window, so we take
-        /// the close and remove the view ourselves.
+        /// the close and remove the view ourselves. A popup that closes itself (a finished
+        /// sign-in) has the UI close its tab and show its opener again.
         fn do_close(&self, _browser: Option<&mut Browser>) -> c_int {
-            let _ = &self.key;
+            if let Some(event) = popup_event(&self.key, true) {
+                with_app(|app| {
+                    let _ = app.emit(POPUP_EVENT, &event);
+                });
+            }
             1
         }
     }
@@ -1003,6 +1041,18 @@ pub fn open(window: &WebviewWindow, key: &str, url: &str) -> Result<(), String> 
         None,
     )
     .ok_or("The browser engine didn't open a page.")?;
+    adopt(mtm, key, browser, content)?;
+    if start != "about:blank" {
+        super::sent_somewhere(key);
+    }
+    log::info!(target: "browser", "opened {key}");
+    Ok(())
+}
+
+/// Keeps `browser` as tab `key`'s page in `content`, hidden until placed: its view, the overlay
+/// above it and its DevTools channel. The one way a page joins [`TABS`], whether the tab opened it
+/// or a page opened it as a popup.
+fn adopt(mtm: MainThreadMarker, key: &str, browser: Browser, content: Retained<NSView>) -> Result<(), String> {
     let host = browser.host().ok_or("The browser engine didn't open a page.")?;
     let cef_view: Retained<NSView> = unsafe { Retained::retain(host.window_handle() as *mut NSView) }
         .ok_or("The browser engine opened a page without a view.")?;
@@ -1031,10 +1081,6 @@ pub fn open(window: &WebviewWindow, key: &str, url: &str) -> Result<(), String> 
         )
     });
     set_tab(key, |t| t.created = true);
-    if start != "about:blank" {
-        super::sent_somewhere(key);
-    }
-    log::info!(target: "browser", "opened {key}");
     Ok(())
 }
 
