@@ -5603,12 +5603,12 @@ describe("the Agents pane, round two", () => {
     expect(cardName("lead")).toBe(cardName("worker"));
     expect(rowOf("lead")).toHaveAttribute(
       "aria-description",
-      expect.stringMatching(new RegExp(`^Team team-1 · Workspace ${cardName("lead")}\\n`)),
+      expect.stringMatching(new RegExp(`^team-1 · Workspace ${cardName("lead")}\\n`)),
     );
     expect(rowOf("worker")).toHaveAttribute(
       "aria-description",
       expect.stringMatching(
-        new RegExp(`^Team team-1 · Workspace ${cardName("worker")} · Under lead\\n`),
+        new RegExp(`^team-1 · Workspace ${cardName("worker")} · Under lead\\n`),
       ),
     );
     // The description goes on to the tooltip's words, which a set description would otherwise
@@ -5644,7 +5644,7 @@ describe("the Agents pane, round two", () => {
         expect(within(li).queryByRole("heading")).toBeNull();
         expect(li.querySelector(".ag-main")).toHaveAttribute(
           "aria-description",
-          expect.stringMatching(/^Team team-1 · Workspace ws-a\n/),
+          expect.stringMatching(/^team-1 · Workspace ws-a\n/),
         );
       }
     }
@@ -8209,7 +8209,8 @@ it.each(["story", "generic"])(
     expect(document.querySelector('[data-group-key="acme:b|b"]')).toBeTruthy();
     expect(rowOf("custom-worker")).toHaveAttribute(
       "aria-description",
-      expect.stringContaining("Team b"),
+      // Its place names the context repo, never the team: the group key above pins the team.
+      expect.stringMatching(/^acme · /),
     );
     unmount();
     renderCards("acme:a");

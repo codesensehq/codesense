@@ -266,7 +266,7 @@ export async function openInMain({ team, path, ...options }: OpenInMainOptions):
   try {
     root = await teamContentRoot(team);
   } catch {
-    toast.error(`Couldn’t open ${name}: that team isn’t available`);
+    toast.error(`Couldn’t open ${name}: its context repo isn’t available`);
     return;
   }
   const inside = relative(root, path);

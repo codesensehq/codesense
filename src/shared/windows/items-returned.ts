@@ -37,6 +37,7 @@ import { toast } from "sonner";
 import { tileKeysOn, tryOpenKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { logger } from "@/shared/lib/logger";
 import { parseTeamKey } from "@/shared/lib/parse-team-key";
+import { scopeNameOf } from "@/shared/lib/scope-name";
 import { resolveTeamContentContext } from "@/shared/lib/team-content-context";
 import { teamDeletionInFlight, useOrgStore } from "@/shared/stores/org-store";
 import { endTerminalSessions, useViewerStore } from "@/shared/stores/viewer-store";
@@ -162,25 +163,26 @@ function plural(n: number): string {
   return `${n} ${n === 1 ? "item" : "items"}`;
 }
 
-/** One notice per team of `keys`, worded by `say`. */
-function noticePerTeam(keys: readonly ItemKey[], say: (items: string, team: string) => string) {
-  const byTeam = new Map<string, number>();
-  for (const key of keys) byTeam.set(key.team, (byTeam.get(key.team) ?? 0) + 1);
-  for (const [team, n] of byTeam) {
-    toast.info(say(plural(n), parseTeamKey(team).teamName ?? team));
+/** One notice per context repo of `keys`, worded by `say` with the repo's name. */
+function noticePerScope(keys: readonly ItemKey[], say: (items: string, scope: string) => string) {
+  const byScope = new Map<string, number>();
+  for (const key of keys) {
+    const scope = scopeNameOf(key.team);
+    byScope.set(scope, (byScope.get(scope) ?? 0) + 1);
   }
+  for (const [scope, n] of byScope) toast.info(say(plural(n), scope));
 }
 
-/** The notice for items closed because their team was removed. */
+/** The notice for items closed because their context repo was removed. */
 function noticeRemoved(keys: readonly ItemKey[]): void {
-  noticePerTeam(keys, (items, team) => `Closed ${items} of ${team}: the team was removed`);
+  noticePerScope(keys, (items, scope) => `Closed ${items} of ${scope}: it was removed`);
 }
 
-/** The notice for items not reopened because their team is unavailable. */
+/** The notice for items not reopened because their context repo is unavailable. */
 function noticeUnavailable(keys: readonly ItemKey[]): void {
-  noticePerTeam(
+  noticePerScope(
     keys,
-    (items, team) => `Couldn't reopen ${items} of ${team}: the team isn't available`,
+    (items, scope) => `Couldn't reopen ${items} of ${scope}: it isn't available`,
   );
 }
 

@@ -200,7 +200,7 @@ describe("a tab item", () => {
 
   it("a team this app doesn't know shows that, and renders no viewer", async () => {
     render(<SatelliteTabItem item={{ ...FILE, team: "acme:gone" }} />);
-    await screen.findByText(/This team isn’t available/);
+    await screen.findByText(/This context repo isn’t available/);
     expect(h.renderViewer).not.toHaveBeenCalled();
   });
 
@@ -229,14 +229,14 @@ describe("a tab item", () => {
     });
   });
 
-  it("titles the window with the item's name and its team", async () => {
+  it("titles the window with the item's name and its context repo", async () => {
     expect(satelliteItemTitle(DASHBOARD, "docs")).toBe("mockups.html · docs");
     expect(satelliteItemTitle(STORY, "docs")).toBe("release.md · docs");
     expect(satelliteItemTitle(FILE, "docs")).toBe("plan.ts · docs");
     expect(tabItemName(MESSAGE)).toBe("Message from Ada");
     expect(satelliteItemTitle(MESSAGE, "")).toBe("Message from Ada");
     render(<SatelliteTabItem item={DASHBOARD} />);
-    expect(h.setTitle).toHaveBeenCalledWith("mockups.html · docs");
+    expect(h.setTitle).toHaveBeenCalledWith("mockups.html · acme");
     await screen.findByTestId("viewer");
   });
 });
@@ -247,7 +247,7 @@ describe("the caption bar", () => {
     const caption = document.querySelector("[data-satellite-caption]");
     expect(caption).toHaveAttribute("data-tauri-drag-region");
     expect(caption).toHaveTextContent("mockups.html");
-    expect(caption?.querySelector("[data-satellite-team]")).toHaveTextContent("docs");
+    expect(caption?.querySelector("[data-satellite-scope]")).toHaveTextContent("acme");
     const trigger = screen.getByRole("button", { name: "Actions for mockups.html" });
     fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
     return screen.findByRole("menu");

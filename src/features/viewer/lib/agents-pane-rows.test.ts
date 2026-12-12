@@ -386,25 +386,25 @@ describe("paneRowSemantics", () => {
 });
 
 describe("paneRowPlaceWords", () => {
-  it("says the group, the team, the workspace and the launcher, leaving out what is not there", () => {
+  it("says the group, the context repo, the workspace and the launcher, leaving out what is not there", () => {
     expect(
       paneRowPlaceWords(
         { teamKey: "team-1", workspace: "ws-a", underHandle: "lead", group: null },
         { teamLabel: "Alpha", underName: "Lead" },
       ),
-    ).toBe("Team Alpha · Workspace ws-a · Under Lead");
+    ).toBe("Alpha · Workspace ws-a · Under Lead");
     expect(
       paneRowPlaceWords(
         { teamKey: "team-1", workspace: null, underHandle: null, group: "Pinned" },
-        { teamLabel: "Acme › Ops" },
+        { teamLabel: "Acme Docs" },
       ),
-    ).toBe("Pinned · Team Acme › Ops · No workspace");
+    ).toBe("Pinned · Acme Docs · No workspace");
     expect(
       paneRowPlaceWords(
         { teamKey: "team-1", workspace: "ws-a", underHandle: "lead", group: null },
         { teamLabel: "Alpha" },
       ),
-    ).toBe("Team Alpha · Workspace ws-a · Under lead");
+    ).toBe("Alpha · Workspace ws-a · Under lead");
   });
 });
 

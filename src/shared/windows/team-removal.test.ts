@@ -159,7 +159,7 @@ describe("a team deletion in main @P1", () => {
     });
     await useOrgStore.getState().deleteTeam("docs");
     expect(tabs("acme:docs")).toEqual([]);
-    expect(notices.mock.calls).toEqual([["Closed 2 items of docs: the team was removed"]]);
+    expect(notices.mock.calls).toEqual([["Closed 2 items of acme: it was removed"]]);
   });
 
   it("deleting an org's last team confirms its removed_team seq", async () => {

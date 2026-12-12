@@ -24,7 +24,6 @@ import {
   matchesAgentSearch,
   needsYouHandles,
   needsYouKeys,
-  paneTeamLabel,
   pinForRow,
   pinnedEntries,
   pinOfRow,
@@ -663,21 +662,6 @@ describe("pins", () => {
     ]);
     expect(rowMarkers({ ...base, due: true, pinned: true }, true)).toEqual(["due"]);
     expect(rowMarkers({ ...base, due: true, hidden: true }, true)).toEqual(["due"]);
-  });
-});
-
-describe("paneTeamLabel", () => {
-  const orgName = (slug: string) => ({ acme: "Acme Inc" })[slug];
-  it("names a team by its name alone when no other team shares it", () => {
-    expect(paneTeamLabel("acme:ops", ["acme:ops", "acme:dev", "beta:qa"], orgName)).toBe("ops");
-  });
-  it("names it org › team (the org's display name, else its slug) when another org shares it", () => {
-    const among = ["acme:ops", "beta:ops"];
-    expect(paneTeamLabel("acme:ops", among, orgName)).toBe("Acme Inc › ops");
-    expect(paneTeamLabel("beta:ops", among, orgName)).toBe("beta › ops");
-  });
-  it("names a key with no team by its org", () => {
-    expect(paneTeamLabel("acme", ["acme:ops"], orgName)).toBe("Acme Inc");
   });
 });
 

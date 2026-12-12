@@ -15,7 +15,6 @@ import {
   type MarkCounts,
   type StatusMarkKind,
 } from "@/shared/lib/status-mark";
-import { parseTeamKey } from "@/shared/lib/team-key";
 import type { AgentSessionRow } from "@/tauri/commands";
 import { localMachineLabel } from "@/shared/lib/local-machine";
 
@@ -78,26 +77,6 @@ export function routineLabel(
 export interface OtherTeamGroup {
   teamKey: string;
   nodes: AgentTreeNode[];
-}
-
-/**
- * A team as the pane names it: its name, or `org › team` (the org's display name) when another
- * team of `among` (team keys) has the same name in another org. A key with no team reads as its
- * org.
- */
-export function paneTeamLabel(
-  teamKey: string,
-  among: Iterable<string>,
-  orgName: (orgSlug: string) => string | undefined,
-): string {
-  const { orgSlug, teamName } = parseTeamKey(teamKey);
-  const org = orgName(orgSlug) || orgSlug;
-  if (!teamName) return org;
-  for (const other of among) {
-    const o = parseTeamKey(other);
-    if (o.teamName === teamName && o.orgSlug !== orgSlug) return `${org} › ${teamName}`;
-  }
-  return teamName;
 }
 
 /** Every node of every other team's group. */
