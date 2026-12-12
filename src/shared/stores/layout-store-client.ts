@@ -58,6 +58,7 @@ import { isLayoutCause, type LayoutCause } from "@/shared/tiling/gestures";
 import type { KitOp } from "@/shared/tiling/kit-op";
 import {
   parseMosaicNode,
+  presetOfTree,
   pruneLeaf,
   serializeMosaicNode,
   type MosaicNode,
@@ -728,7 +729,7 @@ function seeded(
   const layout = (prior: ViewerState["foregroundLayout"][string] | undefined) => ({
     sizes: prior?.sizes ?? [],
     direction: prior?.direction ?? ("row" as const),
-    preset: root && !keepPreset ? ("custom" as const) : (prior?.preset ?? ("columns" as const)),
+    preset: root && !keepPreset ? presetOfTree(root) : (prior?.preset ?? ("columns" as const)),
     root,
   });
   if (railKey === null) {

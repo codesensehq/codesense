@@ -8,6 +8,7 @@ import type { KitOp } from "@/shared/tiling/kit-op";
 import type { ClosedEntry } from "@/shared/tiling/tile-keys";
 import {
   parseMosaicNode,
+  presetOfTree,
   serializeMosaicNode,
   setNodeSizes,
   type MosaicNode,
@@ -649,6 +650,21 @@ describe("hydrating", () => {
     // The tab grid has no group file, so what app-state restored for it is dropped.
     expect(state.tabGridLayout[`${TEAM}|ws-1`]).toBeUndefined();
   });
+  it("stores the preset its file's tree is laid out as, never a blanket custom", async () => {
+    const even = split("row", [leaf("ws-a"), leaf("ws-b")]);
+    commands.groupRead.mockResolvedValue({ rev: 3, tree: wire(even) });
+    const state = {
+      ...emptyState(),
+      foregroundLayout: { [TEAM]: { sizes: [], direction: "row", preset: "rows", root: null } },
+    } as unknown as LayoutSlices;
+    const set = vi.fn((update: (s: LayoutSlices) => Partial<LayoutSlices>) =>
+      Object.assign(state, update(state)),
+    );
+    await hydrateLayouts(state, set);
+    expect(state.foregroundLayout[TEAM].preset).toBe(presetOfTree(even));
+    expect(state.foregroundLayout[TEAM].preset).not.toBe("custom");
+  });
+
   it("drops a save asked for while the files are read: it carries the launch's stale tree", async () => {
     const stale = split("row", [leaf("ws-old-1"), leaf("ws-old-2")]);
     let read!: () => void;
