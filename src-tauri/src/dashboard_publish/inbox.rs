@@ -451,6 +451,11 @@ pub(crate) async fn deliver(
     } else if let Some(role) = to.strip_prefix("role:") {
         // This is the existing MCP role-send commit, including its queue state.
         let path = host.team_store(&launch_team).await.map_err(|_| "failed")?;
+        // A `<team>/<role>` name for a settled clash lands in that team's store.
+        let (_, path, role) =
+            crate::commands::role_inbox::route_send(launch_team.clone(), path, role.to_string())
+                .await
+                .map_err(|_| "failed")?;
         let send = crate::commands::role_inbox::RoleSend {
             sender: "human".into(),
             role: role.into(),

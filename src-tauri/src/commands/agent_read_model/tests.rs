@@ -4358,3 +4358,62 @@ fn the_single_image_token_joins_the_list_once() {
     assert_eq!(wanted_image_tokens(one, list), ["t2", "t1"]);
     assert!(wanted_image_tokens(None, None).is_empty());
 }
+
+/// A role named `<team>/<role>` for a settled clash lands in that team's store under its local
+/// name, from the person's composer as from every other role send: kept in the sender's own
+/// team, no claim of the role would ever find it.
+#[tokio::test]
+async fn the_human_sends_a_team_named_role_to_the_team_that_settled_it() {
+    let host = FakeHost::new();
+    let port: Arc<dyn InboxHost> = host.clone();
+    let repo = host
+        .dir
+        .path()
+        .join(crate::weft::repo_roles::REPO_TEAM)
+        .join("weft.sqlite3");
+    crate::weft::repo_roles::RepoRoles::new(
+        WeftStore::open(&repo).unwrap(),
+        "default",
+        vec![
+            ("default".into(), host.store("default")),
+            ("design".into(), host.store("design")),
+        ],
+    )
+    .migrate(0)
+    .unwrap();
+    WeftStore::open(&repo)
+        .unwrap()
+        .conn()
+        .unwrap()
+        .execute(
+            "INSERT OR REPLACE INTO wv_role_repo_map (team, local_role, repo_role, settled_at) \
+             VALUES ('design', 'qa', 'design/qa', 0)",
+            [],
+        )
+        .unwrap();
+
+    let sent = send_as_human(
+        &port,
+        &team("default"),
+        "design/qa",
+        "check this",
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let HumanSendResult::Sent { message_id, .. } = sent else {
+        panic!("expected a role delivery, got {sent:?}");
+    };
+    let stored = inbox::inbox_get(&host.store("design"), message_id)
+        .unwrap()
+        .expect("in design's store");
+    assert_eq!(stored.to, "qa");
+    let queues =
+        crate::weft::role_state::role_state_read(&host.store("design"), Some("qa"), 0, 5).unwrap();
+    assert_eq!(queues[0].counts.pending, 1);
+}
