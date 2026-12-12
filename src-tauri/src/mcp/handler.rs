@@ -3823,8 +3823,8 @@ impl CodesenseHandler {
             Err(message) => return ok_json(super::tile_tools::group_reply(Err(message))),
         };
         // The window learns the writer first, so the footer is ready when the file's event lands.
-        self.note_file_writer(&params.path).await;
-        self.note_file_writer(&to.to_string_lossy()).await;
+        self.note_file_writer(&[&*params.path, &*to.to_string_lossy()])
+            .await;
         let moved =
             crate::commands::file_ops::rename(&self.app_handle, &params.path, &params.new_name)
                 .await;
@@ -3851,7 +3851,7 @@ impl CodesenseHandler {
             .map_err(gate_err)?;
         let copied = crate::commands::file_ops::duplicate(&self.app_handle, &params.path).await;
         if let Ok(copied) = &copied {
-            self.note_file_writer(&copied.to).await;
+            self.note_file_writer(&[&*copied.to]).await;
         }
         ok_json(super::tile_tools::group_reply(
             copied.and_then(|m| serde_json::to_value(m).map_err(|e| e.to_string())),
@@ -3927,7 +3927,7 @@ impl CodesenseHandler {
             Ok(path) => path,
             Err(message) => return ok_json(super::tile_tools::group_reply(Err(message))),
         };
-        self.note_file_writer(&params.path).await;
+        self.note_file_writer(&[&*params.path]).await;
         let app = self.app_handle.clone();
         let sheet = params.sheet;
         let file = path.clone();
@@ -7853,7 +7853,7 @@ impl CodesenseHandler {
         })
         .await
         .map_err(|e| ErrorData::invalid_params(e, None))?;
-        self.note_file_writer(&path).await;
+        self.note_file_writer(&[&*path]).await;
         // The open document reloads: a Word file is redrawn from its bytes, not watched.
         self.viewer_says("file.changed", serde_json::json!({ "path": path })).await;
         ok_json(result)
@@ -9755,19 +9755,25 @@ impl CodesenseHandler {
         built: Result<(&'static str, serde_json::Value), String>,
         then: impl FnOnce(serde_json::Value) -> serde_json::Value,
     ) -> Result<CallToolResult, ErrorData> {
+        use crate::groups::verb::{RefusalReason, Reply};
         if !self.tiles_on() {
-            return ok_json(serde_json::json!({
-                "status": "refused",
-                "reason": "flagOff",
-                "message": "tiles are off",
-            }));
+            let refused = Reply::refused(RefusalReason::FlagOff, None);
+            return ok_json(serde_json::to_value(refused).map_err(|e| invalid_err("tiles", e))?);
         }
-        let reply = match built {
-            Ok((op, args)) => {
-                super::named_workspace_tools::request(&self.app_handle, op, args).await
-            }
-            Err(message) => Err(message),
+        let (op, args) = match built {
+            Ok(built) => built,
+            Err(message) => return ok_json(super::tile_tools::group_reply(Err(message))),
         };
+        // The viewer's own refusal (an unknown tab, a declined close) is the agent's to fix; a
+        // window that never took the request is not, so it is an error, not `validation`.
+        let reply = super::named_workspace_tools::request_reply(
+            &self.app_handle,
+            op,
+            args,
+            super::named_workspace_tools::REQUEST_TIMEOUT,
+        )
+        .await
+        .map_err(|error| ErrorData::internal_error(error, None))?;
         ok_json(super::tile_tools::group_reply(reply.map(then)))
     }
 
@@ -10355,21 +10361,30 @@ impl CodesenseHandler {
         ))
     }
 
-    async fn note_file_writer(&self, path: &str) {
+    async fn note_file_writer(&self, paths: &[&str]) {
         let session = self.connection_session().unwrap_or_default();
         let handle = self.verified_handle(&session);
         let name = super::tile_tools::agent_name(handle.as_deref());
         self.viewer_says(
             "file.writer",
-            crate::commands::file_ops::writer_request(path, &name),
+            crate::commands::file_ops::writer_request(paths, &name),
         )
         .await;
     }
 
-    /// One request to the window that a failure to answer must not fail the tool that sent it.
+    /// A notice to the window that the tool goes on without: a window that does not answer it
+    /// within [`NOTICE_TIMEOUT`](super::named_workspace_tools::NOTICE_TIMEOUT) is logged, never
+    /// the tool's failure.
     async fn viewer_says(&self, op: &str, args: serde_json::Value) {
-        if let Err(error) = super::named_workspace_tools::request(&self.app_handle, op, args).await
-        {
+        let reply = super::named_workspace_tools::request_reply(
+            &self.app_handle,
+            op,
+            args,
+            super::named_workspace_tools::NOTICE_TIMEOUT,
+        )
+        .await
+        .and_then(|reply| reply);
+        if let Err(error) = reply {
             log::warn!("{op}: the window did not take it: {error}");
         }
     }

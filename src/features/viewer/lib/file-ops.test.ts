@@ -141,11 +141,11 @@ describe("followFileRename", () => {
 });
 
 describe("handleFileRequest", () => {
-  it("file.writer names the agent for the path", async () => {
+  it("file.writer names the agent for each path, in one request", async () => {
     // The payload is the one the Rust side's tests pin (tests/fixtures/file-requests.json).
     const { op, args } = requests.writer;
     await handleFileRequest(op, args);
-    expect(noteFileWriter).toHaveBeenCalledWith(args.path, args.name);
+    for (const path of args.path) expect(noteFileWriter).toHaveBeenCalledWith(path, args.name);
   });
   it("file.renamed moves the open tab", async () => {
     const { op, args } = requests.renamed;

@@ -3713,12 +3713,18 @@ export const resolveOpenWorkspaceMachine = (requestId: string, error: string | n
 
 /** Reply leg of an MCP named-workspace tool (`workspace_list`, `workspace_save`,
  *  `workspace_close`, `open_workspace {target:"workspace"}`): the store's `result`, or the
- *  `error` it hit. Unanswered, the tool fails after 20 seconds. */
+ *  `error` it hit. Unanswered and not held, the tool fails after 20 seconds. */
 export const resolveNamedWorkspaceRequest = (
   requestId: string,
   result: unknown,
   error: string | null,
 ) => invoke<void>("resolve_named_workspace_request", { requestId, result, error });
+
+/** Holds an MCP named-workspace request whose op can outlast the 20 seconds while the window
+ *  works on it (a close that asks the person first, an export): its tool then waits for the reply
+ *  however long that takes. */
+export const holdNamedWorkspaceRequest = (requestId: string) =>
+  invoke<void>("hold_named_workspace_request", { requestId });
 
 /**
  * SW-AW-4: reply leg of the blocking `ask_user` MCP verb. The answer bridge
