@@ -24,6 +24,7 @@ import {
   hydrateLayouts,
   layoutFileRef,
   readLayout,
+  reloadLayout,
   resetLayoutClientForTests,
   saveLayout,
   type LayoutSlices,
@@ -373,5 +374,29 @@ describe("a file read before the launch", () => {
     setCells({ "ws-z": { keys: ["ws-z", PLAN, NOTES], active: NOTES } });
     await flushGroupCommits();
     expect(railFile.tabs.get("ws-z")).toEqual({ tabs: ["ws-z", PLAN, NOTES], active: NOTES });
+  });
+});
+
+describe("another writer's tab change to a tile", () => {
+  it("is taken into the cells, so the next cell save keeps it rather than writing it back", async () => {
+    store.tabs.set("ws-a", { tabs: ["ws-a", STORY, NOTES], active: STORY });
+    await launch();
+    vi.useFakeTimers();
+    // The person opens a tab in ws-a, not saved yet.
+    setCells({ "ws-a": { keys: ["ws-a", STORY, NOTES, PLAN], active: PLAN } });
+    // An agent's commit lands first: ws-a drops the notes and gains the agent's tab.
+    store.tabs.set("ws-a", { tabs: ["ws-a", STORY, AGENT], active: AGENT });
+    store.rev += 1;
+    await reloadLayout(FG);
+    const ws = cells().get("ws-a")!;
+    expect(ws.keys).toEqual(expect.arrayContaining(["ws-a", STORY, AGENT, PLAN]));
+    expect(ws.keys).not.toContain(NOTES);
+
+    // A cell change elsewhere saves the cells: the agent's change stays in the file.
+    setCells({ "ws-b": { keys: ["ws-b", NOTES], active: NOTES } });
+    await vi.advanceTimersByTimeAsync(300);
+    await flushGroupCommits();
+    expect(store.tabs.get("ws-a")?.tabs).toEqual(expect.arrayContaining([STORY, AGENT, PLAN]));
+    expect(store.tabs.get("ws-a")?.tabs).not.toContain(NOTES);
   });
 });

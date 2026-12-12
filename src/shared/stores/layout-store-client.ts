@@ -65,7 +65,7 @@ import {
 } from "@/shared/tiling/mosaic-tree";
 import { isMinimizedEntry, type ClosedEntry } from "@/shared/tiling/tile-keys";
 import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
-import { TABS_MAX, tabsOf, type CellTabsMap } from "@/shared/tiling/tile-tabs";
+import { closeTab, TABS_MAX, tabsOf, type CellTabsMap } from "@/shared/tiling/tile-tabs";
 import { groupCommit, groupRead, type GroupFileRef, type GroupHead } from "@/tauri/commands";
 import { CONTEXT_INDEX_CHANGED_EVENT, type ContextIndexChangedPayload } from "@/tauri/events";
 import { listenScoped } from "@/shared/windows/listen-scoped";
@@ -350,6 +350,30 @@ function restoreTabs(f: LayoutFile): void {
   });
 }
 
+/** Takes into the cells of a window whose tabs were put back (`restored`) the tab changes between
+ *  the head `f` held (`before`) and the newer one it holds now, another writer's (an agent, another
+ *  window): a tab the head added joins its tile, one it dropped leaves it. A tab the cells hold
+ *  that neither head named, the person's own not saved yet, stays. Without this the next cell
+ *  save would write the cells back over the newer head's tabs. */
+function takeHeadTabs(f: LayoutFile, before: ReadonlyMap<string, SavedTabs>): void {
+  const teamKey = teamOfTarget(f.target);
+  if (!f.restored || teamKey === null || !f.tree) return;
+  const shown = new Set(leafIds(f.tree));
+  useTileCellTabs.getState().update(teamKey, (cells) => {
+    let next = cells;
+    for (const leaf of shown) {
+      const was = before.get(leaf) ?? ONE_TAB;
+      const now = f.tabs.get(leaf) ?? ONE_TAB;
+      if (sameTabs(was, now)) continue;
+      for (const key of was.tabs)
+        if (key !== leaf && !now.tabs.includes(key)) next = closeTab(next, leaf, key).cells;
+      if (now.tabs.length > 0)
+        next = restoreCellTabs(next, leaf, { keys: now.tabs, active: now.active }, shown).cells;
+    }
+    return next;
+  });
+}
+
 const CLOSED_OPS: ReadonlySet<KitOp["op"]> = new Set(["remember", "forget", "reopen"]);
 
 /** The closed entries a head holds; one the window can't read is left out. */
@@ -474,11 +498,13 @@ async function readHead(f: LayoutFile): Promise<void> {
 
 function takeHead(f: LayoutFile, head: GroupHead | null): void {
   headDocOrgs.set(fileKey(f), docOrgsOfSaved(head?.tree));
+  const tabsBefore = f.tabs;
   f.rev = head?.rev ?? 0;
   f.tree = parseMosaicNode(head?.tree ?? null);
   f.shown = f.tree;
   f.closed = closedOfHead(head?.closed);
   f.tabs = tabsOfSaved(head?.tree);
+  takeHeadTabs(f, tabsBefore);
   setNotFound(fileKey(f), head?.notFound);
   closedChanged();
 }
@@ -554,10 +580,12 @@ async function applyFile(f: LayoutFile, row: HubRow | undefined): Promise<void> 
   } else {
     if (file.rev <= f.rev) return;
     headDocOrgs.set(fileKey(f), docOrgsOfSaved(file.root));
+    const tabsBefore = f.tabs;
     f.rev = file.rev;
     f.tree = parseMosaicNode(file.root);
     f.closed = closedOfHead(file.closed);
     f.tabs = tabsOfSaved(file.root);
+    takeHeadTabs(f, tabsBefore);
     closedChanged();
   }
   reshow(f, before);
