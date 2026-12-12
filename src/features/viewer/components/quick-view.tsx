@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: MIT
 import { X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import { ExcalidrawViewer } from "@/features/dashboard/components/excalidraw-viewer";
@@ -10,6 +17,7 @@ import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
 import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { getViewerFileType } from "@/shared/lib/viewer-file-type";
+import { ROW_POPUP_ATTR, isCmdW } from "@/shared/lib/focus-utils";
 import { ScopedPortal } from "@/shared/lib/warm-scopes";
 import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
 import { useOrgStore } from "@/shared/stores/org-store";
@@ -145,18 +153,29 @@ function QuickViewSheet({
  */
 export function QuickViewFrame({
   name,
+  label = `Quick view of ${name}`,
   detail,
   icon,
+  banner,
   actions,
   pill,
   primary,
   onPrimary,
   note,
+  onClose = closeQuickView,
+  keepEscape,
+  frameRef,
+  testId = "quick-view",
+  frameAttrs,
   children,
 }: {
   name: string;
-  detail: string;
+  /** Its accessible name; default "Quick view of ‹name›". */
+  label?: string;
+  detail: ReactNode;
   icon: ReactNode;
+  /** A line above the header (an agent's question). */
+  banner?: ReactNode;
   /** Controls of its own in the header, before the pill (an agent's Chat | CLI switch). */
   actions?: ReactNode;
   pill?: string;
@@ -165,9 +184,26 @@ export function QuickViewFrame({
   onPrimary: () => void;
   /** The footer's line before the keys. */
   note?: ReactNode;
+  /** Closes it: default the store's, for a host that keeps no state of its own. `restoreFocus`
+   *  is true for Esc, ⌘W and Close, false for a press outside. */
+  onClose?: (restoreFocus: boolean) => void;
+  /** True when this Esc belongs to what has focus inside (a draft, a terminal), not the frame. */
+  keepEscape?: (frame: HTMLElement) => boolean;
+  /** The frame's element, for a body that moves focus within it or listens on it. */
+  frameRef?: RefObject<HTMLDivElement | null>;
+  testId?: string;
+  /** More attributes on the frame (a terminal popup's marker). */
+  frameAttrs?: Record<string, string>;
   children: ReactNode;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
+  const ownRef = useRef<HTMLDivElement>(null);
+  const ref = frameRef ?? ownRef;
+  const closeRef = useRef(onClose);
+  const keepRef = useRef(keepEscape);
+  useLayoutEffect(() => {
+    closeRef.current = onClose;
+    keepRef.current = keepEscape;
+  });
   // Placed once, when it opens: beside the column as it is then.
   const [left] = useState(besideLeftColumn);
 
@@ -180,13 +216,16 @@ export function QuickViewFrame({
     const onPointerDown = (e: PointerEvent) => {
       const at = e.target instanceof Element ? e.target : null;
       if (!at || ref.current?.contains(at) || at.closest(`[${QUICK_VIEW_TRIGGER_ATTR}]`)) return;
-      closeQuickView();
+      closeRef.current(false);
     };
-    // A body that takes Esc for itself (a terminal) marks it handled.
+    // A body that takes Esc for itself (a terminal) marks it handled, or says so (`keepEscape`);
+    // an Esc that ends an IME composition belongs to the composition.
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+      const frame = ref.current;
+      if (frame && keepRef.current?.(frame)) return;
       e.preventDefault();
-      closeQuickView();
+      closeRef.current(true);
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown);
@@ -194,16 +233,20 @@ export function QuickViewFrame({
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, []);
+  }, [ref]);
 
   return (
     <ScopedPortal container={document.body}>
       <div
         ref={ref}
         role="dialog"
-        aria-label={`Quick view of ${name}`}
+        aria-label={label}
         tabIndex={-1}
-        data-testid="quick-view"
+        data-testid={testId}
+        // A row popup: ⌘W closes it, and while focus is inside only a few app shortcuts fire, so
+        // none reaches the tiles behind it.
+        {...{ [ROW_POPUP_ATTR]: "" }}
+        {...frameAttrs}
         className="fixed z-40 flex flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl outline-none"
         style={{
           left,
@@ -212,6 +255,12 @@ export function QuickViewFrame({
           width: `min(${WIDTH}px, calc(100vw - ${left + 16}px))`,
         }}
         onKeyDown={(e) => {
+          if (isCmdW(e)) {
+            e.preventDefault();
+            e.stopPropagation();
+            closeRef.current(true);
+            return;
+          }
           // ↵ or ⌘↵ on the sheet itself runs the primary; a key inside the body is the body's.
           // ⌥↵ is kept for picking a group.
           if (e.key === "Enter" && !e.altKey && e.target === ref.current) {
@@ -220,11 +269,15 @@ export function QuickViewFrame({
           }
         }}
       >
+        {banner}
         <div className="flex items-center gap-2 border-b border-border py-2 pr-2 pl-3.5">
           {icon}
           <div className="min-w-0 flex-1">
             <div className="truncate text-[13.5px] font-semibold">{name}</div>
-            <div className="truncate font-mono text-[11px] text-muted-foreground" title={detail}>
+            <div
+              className="truncate font-mono text-[11px] text-muted-foreground"
+              title={typeof detail === "string" ? detail : undefined}
+            >
               {detail}
             </div>
           </div>
@@ -242,7 +295,7 @@ export function QuickViewFrame({
             variant="ghost"
             aria-label="Close (Esc)"
             title="Close · Esc"
-            onClick={() => closeQuickView()}
+            onClick={() => closeRef.current(true)}
           >
             <X />
           </Button>
