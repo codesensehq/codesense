@@ -64,3 +64,17 @@ describe("changesByWorkspace", () => {
     expect(counts.size).toBe(0);
   });
 });
+
+describe("changesByWorkspace with nested folders", () => {
+  it("counts a changed file once, for the deepest workspace folder holding it", () => {
+    const counts = changesByWorkspace(
+      new Map([
+        ["app", "/ctx/core/app"],
+        ["backend", "/ctx/core/app/backend"],
+      ]),
+      "/ctx/core",
+      ["/ctx/core/app/backend/api.md", "/ctx/core/app/README.md"],
+    );
+    expect(Object.fromEntries(counts)).toEqual({ app: 1, backend: 1 });
+  });
+});
