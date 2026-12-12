@@ -23,6 +23,7 @@ import {
   commitTileLayout,
   focusTileCell,
   forgetFileTileState,
+  groupLockProblem,
   groupNameOfTile,
   liveCopyOf,
   moveGroup,
@@ -128,10 +129,13 @@ function tabOf(scopeId: TileScopeId, ref: unknown, cell?: string): { cell: strin
   if (!want) throw new Error("give the tab by key or title");
   const layout = tileLayoutOf(scopeId);
   const workspaces = workspaceLeavesOf(teamOfScope(scopeId));
-  const cells = cell
-    ? [cell]
-    : leafWorkspaceIds(layout.tree).filter((leaf) => !workspaces.has(leaf));
-  const held = cells.flatMap((c) => tabsOf(layout.cells, c).keys.map((key) => ({ cell: c, key })));
+  const cells = cell ? [cell] : leafWorkspaceIds(layout.tree);
+  // Every group's tabs, a workspace's tile's too; its own key stands for its terminals, no tab.
+  const held = cells.flatMap((c) =>
+    tabsOf(layout.cells, c)
+      .keys.filter((key) => !(workspaces.has(c) && key === c))
+      .map((key) => ({ cell: c, key })),
+  );
   const byKey = held.filter((t) => t.key === want);
   const hits = byKey.length > 0 ? byKey : held.filter((t) => tileNameOf(scopeId, t.key) === want);
   if (hits.length === 0) throw new Error(`no tab ${want}${cell ? " in that group" : ""}`);
@@ -190,6 +194,9 @@ export function moveRequest(args: Record<string, unknown>): unknown {
   const tab = tabRef ? tabOf(scopeId, tabRef, from?.tileId) : null;
   const source = tab?.cell ?? from?.tileId;
   if (!source) throw new Error("give a tab, or the group to move");
+  // A locked group keeps its place; its tabs still move out of it.
+  const locked = !tab && groupLockProblem(scopeId, source);
+  if (locked) throw new Error(locked);
   const way = directionOf(to.direction);
   if (way) {
     if (tab || !from) throw new Error("to.direction moves a whole group: give the group");
@@ -385,6 +392,8 @@ export async function closeRequest(args: Record<string, unknown>): Promise<unkno
   if (group.coveredBy) {
     throw new Error(`${group.name} is covered by ${group.coveredBy}; the person uncovers it first`);
   }
+  const locked = groupLockProblem(scopeId, group.tileId);
+  if (locked) throw new Error(locked);
   if (!(await closeTileIn(scopeId, group.tileId, { keepFocus: true }))) {
     throw new Error(`${group.name} was not closed: it was declined or has unsaved edits`);
   }

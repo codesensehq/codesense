@@ -67,7 +67,13 @@ import { createNamedWorkspace, namedWorkspaceById } from "@/shared/stores/named-
 import { workspaceKey } from "@/shared/lib/workspace-key";
 import { TABS_MAX } from "@/shared/tiling/tile-tabs";
 import { resetTileFileChangeForTests } from "./tile-file-change";
-import { readTileKeysFlag, resetTileKeysForTests, spanGroup } from "./tile-key-actions";
+import { useTileGroupNames } from "./tile-group-names";
+import {
+  readTileKeysFlag,
+  resetTileKeysForTests,
+  setGroupLocked,
+  spanGroup,
+} from "./tile-key-actions";
 import { resetTilePreviewsForTests } from "./tile-preview";
 import { handleTileGroupRequest } from "./tile-group-requests";
 import { resetTileSpanStackForTests } from "./tile-span-stack";
@@ -159,6 +165,39 @@ describe("tile.list", () => {
     const rectOf = (id: string) => groups.find((g) => g.tileId === id)?.rect;
     expect(rectOf(BOARD)).toEqual({ x: 40, y: 0, w: 30, h: 100 });
     expect(rectOf(PLAN)).toEqual({ x: 70, y: 0, w: 30, h: 100 });
+  });
+
+  it("lists a workspace's own tile as a group, named for its workspace, its terminals apart", () => {
+    useTileCellTabs
+      .getState()
+      .update(TEAM, (c) => new Map([...c, ["w1", { keys: ["w1", SPEC], active: "w1" }]]));
+    const { groups } = call("tile.list", {}) as {
+      groups: {
+        tileId: string;
+        name: string;
+        kind?: string;
+        terminals?: unknown[];
+        tabs: { key: string }[];
+      }[];
+    };
+    const home = groups.find((g) => g.tileId === "w1");
+    expect(home).toMatchObject({ kind: "workspace", name: "w1" });
+    expect(Array.isArray(home?.terminals)).toBe(true);
+    // Its own key stands for its terminals: the tabs are what joined it.
+    expect(home?.tabs.map((t) => t.key)).toEqual([SPEC]);
+    expect(groups.find((g) => g.tileId === BOARD)?.kind).toBeUndefined();
+  });
+
+  it("opens a ref into a workspace's tile by its name, after its terminals", () => {
+    const reply = call("tile.openIn", { key: SPEC, group: "w1" }) as { tileId: string };
+    expect(reply.tileId).toBe("w1");
+    expect(keysOf("w1")).toEqual(["w1", SPEC]);
+  });
+
+  it("moves a tab into a workspace's tile as into any group", () => {
+    call("tile.move", { tab: NOTES, to: { group: "w1" } });
+    expect(keysOf("w1")).toEqual(["w1", NOTES]);
+    expect(keysOf(BOARD)).not.toContain(NOTES);
   });
 
   it("names no workspace in the focused tiles, and refuses one it does not know", async () => {
@@ -283,6 +322,20 @@ describe("tile.close", () => {
       tileId: BOARD,
     });
     expect(leafWorkspaceIds(tree())).not.toContain(BOARD);
+  });
+
+  it("closes a workspace's tile as any group: its workspace stays open in the strip", async () => {
+    // Another workspace is the active one: the active workspace is always drawn.
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [ws("w1"), ws("w2")] },
+      activeWorkspace: { [TEAM]: "w2" },
+    });
+    expect(await call("tile.close", { group: "w1" })).toMatchObject({
+      closed: "group",
+      tileId: "w1",
+    });
+    expect(leafWorkspaceIds(tree())).not.toContain("w1");
+    expect(s().workspaces[TEAM].map((w) => w.id)).toContain("w1");
   });
 
   it("is declined with the reason a close check gives", async () => {
@@ -469,5 +522,46 @@ describe("tile.move to another workspace", () => {
     ).toMatch(/stays where it was/);
     expect(keysOf(BOARD)).toEqual([BOARD, NOTES]);
     expect(secondKeys()).not.toContain(NOTES);
+  });
+});
+
+describe("a locked group", () => {
+  beforeEach(() => useTileGroupNames.setState({ locked: {} }));
+  const lock = (cell: string, on = true) => expect(setGroupLocked(TEAM, cell, on)).toBe(true);
+
+  it("is listed as locked", () => {
+    lock(BOARD);
+    const groups = call("tile.list", {}) as { groups: Array<{ tileId: string; locked?: true }> };
+    expect(groups.groups.find((g) => g.tileId === BOARD)?.locked).toBe(true);
+    expect(groups.groups.find((g) => g.tileId === PLAN)?.locked).toBeUndefined();
+  });
+
+  it("refuses a close, a whole move and a rename, saying why, and changes nothing", async () => {
+    lock(BOARD);
+    lock("w1");
+    for (const group of [BOARD, "w1"]) {
+      expect(await failure("tile.close", { group })).toMatch(/is locked: unlock it/);
+    }
+    expect(await failure("tile.move", { group: BOARD, to: { direction: "right" } })).toMatch(
+      /is locked/,
+    );
+    expect(await failure("tile.move", { group: BOARD, to: { group: PLAN } })).toMatch(/is locked/);
+    expect(await failure("tile.rename", { tileId: BOARD, name: "Board" })).toMatch(/is locked/);
+    expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN]);
+    expect(undo.record).not.toHaveBeenCalled();
+  });
+
+  it("keeps the group, not its tabs: a tab moves out and closes as in any group", async () => {
+    lock(BOARD);
+    expect(call("tile.move", { tab: NOTES, to: { group: PLAN } })).toMatchObject({ tileId: PLAN });
+    expect(keysOf(PLAN)).toContain(NOTES);
+    expect(await call("tile.close", { tab: PLAN })).toMatchObject({ closed: "tab" });
+  });
+
+  it("closes again once unlocked", async () => {
+    lock(BOARD);
+    lock(BOARD, false);
+    expect(await call("tile.close", { group: BOARD })).toMatchObject({ closed: "group" });
+    expect(leafWorkspaceIds(tree())).not.toContain(BOARD);
   });
 });

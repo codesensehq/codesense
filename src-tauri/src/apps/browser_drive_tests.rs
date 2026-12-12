@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde_json::{json, Map, Value};
 
 use super::browser_drive::{
-    act, browser_action_op, is_browser_tile, key_of, navigable, read, rect_of_box, snapshot,
+    act, browser_action_op, is_browser_tile, key_of, navigable, read, rect_of_box, snapshot, until,
     BrowserDrives, Cdp, Rect, LOAD_WAIT, MAY_START_WAIT, REDACTED, WILL_START_WAIT,
 };
 
@@ -808,4 +808,87 @@ async fn an_act_with_no_earlier_read_answers_the_whole_page() {
     .unwrap();
     assert_eq!(out["elements"].as_array().unwrap().len(), 4);
     assert!(out.get("changes").is_none());
+}
+
+#[tokio::test]
+async fn a_tab_runs_one_op_at_a_time() {
+    let drives = std::sync::Arc::new(BrowserDrives::default());
+    let first = drives.turn(TILE).await;
+    let second = tokio::spawn({
+        let drives = drives.clone();
+        async move { drop(drives.turn(TILE).await) }
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(!second.is_finished(), "the second op waits for the first");
+    // Another tab is not held up.
+    drop(drives.turn("browser:other").await);
+    drop(first);
+    second.await.unwrap();
+}
+
+#[tokio::test]
+async fn waiting_ops_take_the_tab_in_the_order_they_came() {
+    let drives = std::sync::Arc::new(BrowserDrives::default());
+    let first = drives.turn(TILE).await;
+    let order = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let mut waiting = Vec::new();
+    for n in 0..3 {
+        let (drives, order) = (drives.clone(), order.clone());
+        waiting.push(tokio::spawn(async move {
+            let _turn = drives.turn(TILE).await;
+            order.lock().unwrap().push(n);
+        }));
+        // Each queues before the next is started.
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    drop(first);
+    for w in waiting {
+        w.await.unwrap();
+    }
+    assert_eq!(*order.lock().unwrap(), [0, 1, 2]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_op_out_of_time_stops_between_keys_never_holding_one_down() {
+    /// Each call takes 10 ms, so a deadline can land between a key's down and its up.
+    struct Slow(FakeBrowser);
+    #[async_trait::async_trait]
+    impl Cdp for Slow {
+        async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            self.0.call(method, params).await
+        }
+    }
+    for cut in (5..200).step_by(10) {
+        let fake = Slow(FakeBrowser::default());
+        let drives = BrowserDrives::default();
+        read(&fake, &drives, TILE).await.unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(cut);
+        let typing = op(
+            "type",
+            json!({"ref": "e2", "text": "hello world", "pace": "instant"}),
+        );
+        let no_step = |_: Rect| {};
+        let run = act(
+            &fake,
+            &drives,
+            TILE,
+            &typing,
+            Duration::ZERO,
+            Duration::ZERO,
+            &no_step,
+        );
+        assert!(
+            until(&drives, TILE, deadline, run).await.is_none(),
+            "cut at {cut} ms"
+        );
+        let calls = fake.0.calls.lock().unwrap();
+        let keys = |up: bool| {
+            calls
+                .iter()
+                .filter(|(m, p)| m == "Input.dispatchKeyEvent" && (p["type"] == "keyUp") == up)
+                .count()
+        };
+        assert_eq!(keys(false), keys(true), "cut at {cut} ms left a key down");
+    }
 }

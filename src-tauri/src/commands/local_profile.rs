@@ -89,6 +89,9 @@ pub struct LocalProfileState {
     // Runtime-only revocation; all accesses are serialized by `profiles`.
     machine_access_revoked: std::sync::atomic::AtomicBool,
     recovery_error: Mutex<Option<String>>,
+    /// Why the profiles file couldn't be read at startup, when CodeSense started without it
+    /// (`load_or_start_without`): shown with the profile status, never cleared by an import.
+    load_error: Mutex<Option<String>>,
 }
 #[derive(Default)]
 struct ProfilePublication {
@@ -175,9 +178,10 @@ impl LocalProfileState {
         }
         match std::fs::read_dir(home.join("users")) {
             Ok(entries) => {
-                for entry in entries {
-                    let entry = entry.map_err(|e| e.to_string())?;
-                    if !entry.file_type().map_err(|e| e.to_string())?.is_dir() {
+                // An entry that can't be read is only a profile that isn't found: never a reason
+                // not to start.
+                for entry in entries.flatten() {
+                    if !entry.file_type().is_ok_and(|t| t.is_dir()) {
                         continue;
                     }
                     let key = entry.file_name().to_string_lossy().into_owned();
@@ -195,7 +199,7 @@ impl LocalProfileState {
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.to_string()),
+            Err(e) => log::warn!(target: "auth", "local profiles: can't list users/: {e}"),
         }
         // A fresh install retains the existing local namespace. Historical discovery
         // never assigns machine ownership from a directory name.
@@ -232,9 +236,45 @@ impl LocalProfileState {
             authority: Default::default(),
             selection_unpinned: std::sync::atomic::AtomicBool::new(import_pending),
             recovery_error: Mutex::new(None),
+            load_error: Mutex::new(None),
             machine_access_revoked: std::sync::atomic::AtomicBool::new(false),
         };
         state.persist_publish()?;
+        Ok(state)
+    }
+    /// [`Self::load`], or, when the profiles file can't be read (damaged, or naming a profile that
+    /// isn't there), CodeSense starts without it: the file is kept beside it as
+    /// `local-profiles.yml.unreadable-<seconds>` (nothing is lost or overwritten), the profiles are
+    /// found again from `users/`, and the profile status says so, naming both files.
+    pub fn load_or_start_without(home: &Path) -> Result<Self, String> {
+        let why = match Self::load(home) {
+            Ok(state) => return Ok(state),
+            Err(why) => why,
+        };
+        let path = home.join("local-profiles.yml");
+        let seconds = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let kept = home.join(format!("local-profiles.yml.unreadable-{seconds}"));
+        std::fs::rename(&path, &kept).map_err(|e| {
+            format!(
+                "{} can't be read ({why}) or set aside ({e})",
+                Path::display(&path)
+            )
+        })?;
+        let message = format!(
+            "CodeSense couldn't read {} ({why}), so it started without a profile. The file is kept \
+             as {}.",
+            Path::display(&path),
+            Path::display(&kept)
+        );
+        log::error!(target: "auth", "{message}");
+        let state = Self::load(home)?;
+        *state
+            .load_error
+            .lock()
+            .map_err(|_| "Local profiles unavailable")? = Some(message);
         Ok(state)
     }
     fn persist_publish(&self) -> Result<(), String> {
@@ -308,11 +348,17 @@ impl LocalProfileState {
             private_authority: self.authority.presentation(),
             metadata_recovery: MetadataRecovery {
                 pending: !p.recovery_complete,
+                // Starting without the profiles file comes first: an import can't clear it.
                 error: self
-                    .recovery_error
+                    .load_error
                     .lock()
                     .map_err(|_| "Local profiles unavailable")?
-                    .clone(),
+                    .clone()
+                    .or(self
+                        .recovery_error
+                        .lock()
+                        .map_err(|_| "Local profiles unavailable")?
+                        .clone()),
             },
         })
     }
@@ -858,6 +904,41 @@ pub async fn set_local_identity(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_damaged_profiles_file_starts_without_it_kept_and_named() {
+        for damaged in ["profiles: [not, a, map", "active: \"9\"\nprofiles: {}\n"] {
+            let home = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(home.path().join("users/7")).unwrap();
+            std::fs::write(home.path().join("local-profiles.yml"), damaged).unwrap();
+            assert!(LocalProfileState::load(home.path()).is_err(), "{damaged}");
+            let state = LocalProfileState::load_or_start_without(home.path()).unwrap();
+            // The damaged file is kept beside, untouched.
+            let kept: Vec<_> = std::fs::read_dir(home.path())
+                .unwrap()
+                .flatten()
+                .filter(|e| {
+                    e.file_name()
+                        .to_string_lossy()
+                        .starts_with("local-profiles.yml.unreadable-")
+                })
+                .collect();
+            assert_eq!(kept.len(), 1);
+            assert_eq!(std::fs::read_to_string(kept[0].path()).unwrap(), damaged);
+            // The profile status names the file and says CodeSense started without it.
+            let error = state.status().unwrap().metadata_recovery.error.unwrap();
+            assert!(
+                error.contains("local-profiles.yml") && error.contains("started without a profile"),
+                "{error}"
+            );
+            // The profiles are found again from users/.
+            assert!(state
+                .status()
+                .unwrap()
+                .profiles
+                .iter()
+                .any(|p| p.principal.as_str() == "7"));
+        }
+    }
     #[test]
     fn an_unavailable_secret_store_has_nothing_to_import() {
         let store = crate::commands::credential_store::UnavailableStore;

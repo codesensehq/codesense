@@ -193,6 +193,10 @@ pub struct TileMoveParams {
     /// screen as a tab, the same session with no restart. Give no `tab` or `group`, only `to`.
     #[serde(default, rename = "sessionId", skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
+    /// A terminal by its handle (from list_sessions, or a workspace group's `terminals` in
+    /// tile_list), in place of `sessionId`: the same session moves, with no restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle: Option<String>,
 }
 
 /// `tile_close` inputs.
@@ -374,6 +378,31 @@ pub fn open_in_request(
 }
 
 /// A viewer failure as the tool's reply: `validation` with the viewer's message.
+/// `tile_list`'s reply with each workspace group's terminals named by their handle, never by a raw
+/// session: `handle_of` gives a tool-opened terminal's own handle, and any other is named by its
+/// session, as list_sessions names it.
+pub fn terminals_by_handle(mut reply: Value, handle_of: impl Fn(&str) -> Option<String>) -> Value {
+    let Some(groups) = reply.get_mut("groups").and_then(Value::as_array_mut) else {
+        return reply;
+    };
+    for group in groups {
+        let Some(terminals) = group.get_mut("terminals").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        for terminal in terminals {
+            let Some(fields) = terminal.as_object_mut() else {
+                continue;
+            };
+            let Some(Value::String(session)) = fields.remove("session") else {
+                continue;
+            };
+            let handle = handle_of(&session).unwrap_or(session);
+            fields.insert("handle".into(), Value::String(handle));
+        }
+    }
+    reply
+}
+
 pub fn group_reply(result: Result<Value, String>) -> Value {
     match result {
         Ok(result) => json!({ "status": "ok", "result": result }),
@@ -384,6 +413,31 @@ pub fn group_reply(result: Result<Value, String>) -> Value {
 #[cfg(test)]
 mod group_tool_tests {
     use super::*;
+
+    #[test]
+    fn a_workspace_groups_terminals_are_named_by_handle_never_by_session() {
+        let reply = json!({"groups": [
+            {"tileId": "ws:a", "kind": "workspace", "terminals": [
+                {"session": "pty-1", "name": "Coordinator"},
+                {"session": "shell-2", "name": "zsh"},
+            ]},
+            {"tileId": "doc:o:t/a.md", "tabs": []},
+        ]});
+        let named = terminals_by_handle(reply, |session| {
+            (session == "pty-1").then(|| "term-tab-1-0".to_string())
+        });
+        assert_eq!(
+            named["groups"][0]["terminals"],
+            json!([
+                {"handle": "term-tab-1-0", "name": "Coordinator"},
+                {"handle": "shell-2", "name": "zsh"},
+            ])
+        );
+        assert_eq!(
+            named["groups"][1],
+            json!({"tileId": "doc:o:t/a.md", "tabs": []})
+        );
+    }
 
     #[test]
     fn rename_needs_a_tile_id_and_passes_an_empty_name_through() {

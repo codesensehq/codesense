@@ -28,7 +28,8 @@ export function menuDropOf(
   what: MoveWhat,
   to: MoveTarget,
 ): TileDrop | null {
-  if (to.side === "center" && workspaces.has(to.tileId)) return null;
+  // A whole workspace tile joins no group: its terminals stay its own.
+  if (to.side === "center" && what.kind === "tile" && workspaces.has(cell)) return null;
   if (what.kind === "tab") return dropAt(layout, { kind: "tab", cell, key: what.key }, to);
   if (to.side === "center") return joinAll(layout, cell, to.tileId);
   return dropAt(layout, { kind: "tile", cell }, to);

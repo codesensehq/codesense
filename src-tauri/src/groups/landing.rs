@@ -8,11 +8,9 @@
 //! 1. a ref already in the tree, as a tile or a tab, is `existing` and nothing is written;
 //! 2. a ref the window has pinned is placed (`pinned`);
 //! 3. beside the calling agent's own tile, as a split after it (`besideAgent`);
-//! 4. with the agent's workspace in the tree as a tab of a tile group, a tab in that group
-//!    (`agentTile`, nothing written: the window adds the tab); with the workspace a tile of its
-//!    own (not a tile group: an agent in a pane, or its workspace's own tile), or the only tile,
-//!    a split after it (`besideAgent`), so the tile is a group of its own that the other tile
-//!    tools can name;
+//! 4. with the agent's workspace in the tree, a tab in its group, a workspace's own tile as any
+//!    group (`agentTile`, nothing written: the window adds the tab after its terminals); with
+//!    that group the only tile, a split after it instead (`besideAgent`);
 //! 5. with the current workspace in the tree, a tab in the window's focused tile (`focusedTile`,
 //!    nothing written);
 //! 6. else at the end of the arrangement, in the background (`backgroundTab`).
@@ -149,10 +147,10 @@ pub fn land(
         return Ok((Landing::BesideAgent, split_after(beside)));
     }
     if let Some(home) = caller.workspace.and_then(holding) {
-        // A workspace that is a tile of its own is not a tile group: a tab joined to it could
-        // not be named back by the other tile tools, so the ref opens as a group beside it.
-        let own_tile = caller.workspace == Some(home);
-        if own_tile || tree.is_some_and(|root| leaf_count(root) == 1) {
+        // The agent's workspace's group takes the tab, a workspace's own tile as any group (its
+        // terminals first). With that group the only tile, the ref opens beside it instead, so
+        // it never covers the whole window.
+        if tree.is_some_and(|root| leaf_count(root) == 1) {
             return Ok((Landing::BesideAgent, split_after(home)));
         }
         return Ok((Landing::AgentTile, vec![]));

@@ -485,8 +485,8 @@ function heldKeys(layout: TileLayout): Set<string> {
 
 /**
  * Reopens what closed. A tab goes back into its tile at its index, or, with that tile gone, into
- * the focused tile (else the first that is not one of `workspaces`, a workspace's tabs not being a
- * tile's). A tile goes back into the split it left, at its index and
+ * the focused tile (else the first not in `noOpens`, the groups that take no open with no target,
+ * a workspace's own tile by default). A tile goes back into the split it left, at its index and
  * size, while that split still fits; else beside the first tile. A key open since the close is
  * not reopened again (it is open once), and a tile none of whose tabs is left is not reopened.
  * Null when nothing reopens: every key already open, a full tile, or no tile for a tab.
@@ -495,7 +495,7 @@ export function reopenClosed(
   layout: TileLayout,
   entry: ClosedEntry,
   focused: string | null = null,
-  workspaces: ReadonlySet<string> = new Set(),
+  noOpens: ReadonlySet<string> = new Set(),
 ): TileReopen | null {
   const held = heldKeys(layout);
   const leaves = leafWorkspaceIds(layout.tree);
@@ -506,7 +506,7 @@ export function reopenClosed(
       return { layout: { ...layout, tree }, cell: entry.tab, exact: false, beside: [], side: null };
     }
     const exact = leaves.includes(entry.tileKey);
-    const tiles = leaves.filter((cell) => !workspaces.has(cell));
+    const tiles = leaves.filter((cell) => !noOpens.has(cell));
     const into = exact ? entry.tileKey : focused && tiles.includes(focused) ? focused : tiles[0];
     if (!into) return null;
     const opened = openTab(layout.cells, into, entry.tab, exact ? { index: entry.index } : {});
@@ -543,9 +543,10 @@ export function reopenClosed(
  * Places `key`: a key a tile already holds is shown where it is and never copied; any other opens
  * as a tab of the focused tile, else the last-focused one, else the first tile with room. With no
  * tree it is the one tile. Another view of a file (`?session=`) is another key, so another thing.
- * A cell in `workspaces` is a workspace and takes no tab, except `join`: the workspace the key
- * joins as a tab after its terminals' tabs when no tile takes it. With `showJoin` false a workspace
- * keeps the tab it shows: the key joins behind it, and one it already holds stays where it is.
+ * A cell in `noOpens` (a group whose `takesOpens` is false: a workspace's own tile by default)
+ * takes no open with no target, except `join`: the workspace the key joins as a tab after its
+ * terminals' tabs when no tile takes it. With `showJoin` false a group in `noOpens` keeps the tab
+ * it shows: the key joins behind it, and one it already holds stays where it is.
  * With `activate` false no tile changes the tab it shows (an agent's open the person isn't
  * watching): the key joins behind, and one already held stays as it is. Null when every tile is
  * full.
@@ -554,14 +555,14 @@ export function placeKey(
   layout: TileLayout,
   key: string,
   focus: { focused: string | null; lastFocused?: string | null },
-  workspaces: ReadonlySet<string> = new Set(),
+  noOpens: ReadonlySet<string> = new Set(),
   join: string | null = null,
   { showJoin = true, activate = true }: { showJoin?: boolean; activate?: boolean } = {},
 ): { layout: TileLayout; cell: string } | null {
   const leaves = leafWorkspaceIds(layout.tree);
   const holder = leaves.find((cell) => tabsOf(layout.cells, cell).keys.includes(key));
   if (holder) {
-    if (!activate || (!showJoin && workspaces.has(holder))) return { layout, cell: holder };
+    if (!activate || (!showJoin && noOpens.has(holder))) return { layout, cell: holder };
     const cells = activateTab(layout.cells, holder, key);
     return { layout: cells === layout.cells ? layout : { ...layout, cells }, cell: holder };
   }
@@ -569,7 +570,7 @@ export function placeKey(
     return { layout: { tree: { kind: "leaf", id: key }, cells: layout.cells }, cell: key };
   const order = [focus.focused, focus.lastFocused, ...leaves].filter(
     (c, i, all): c is string =>
-      !!c && leaves.includes(c) && !workspaces.has(c) && all.indexOf(c) === i,
+      !!c && leaves.includes(c) && !noOpens.has(c) && all.indexOf(c) === i,
   );
   if (join && leaves.includes(join)) order.push(join);
   for (const into of order) {

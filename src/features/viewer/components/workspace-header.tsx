@@ -52,6 +52,7 @@ import {
   TileGroupHeader,
   type GroupControls,
 } from "./tile-group-header";
+import { TileLockBadge } from "./tile-lock-badge";
 import { UndoLayoutItem } from "./tile-move-menu";
 import { useBreadcrumb, WorkspaceBreadcrumb, type Breadcrumb } from "./workspace-breadcrumb";
 import { StoryWorkspacePartyButton } from "./workspace-party-button";
@@ -83,12 +84,15 @@ export function StoryWorkspaceHeader({
   workspaceId,
   focusedWorkspace = null,
   controls = {},
+  naming,
   onDragPress,
 }: {
   teamKey: string | null;
   workspaceId: string;
   focusedWorkspace?: string | null;
   controls?: GroupControls;
+  /** The tile group's name and its rename, as every group's header has them. */
+  naming?: GroupNaming;
   onDragPress?: DragPress;
 }) {
   const landmark = useIsHeaderStop(teamKey, workspaceId, focusedWorkspace);
@@ -128,38 +132,55 @@ export function StoryWorkspaceHeader({
       workspace={workspace}
       landmark={landmark}
       controls={controls}
+      naming={naming}
       onDragPress={onDragPress}
     />
   );
 }
 
-/** Any other workspace's header: the group header with the workspace's label, –, the box and ×,
- *  which closes the workspace (its tile goes with it; nothing is deleted). */
+/** A tile group's name (null: its default, the workspace's label) and its rename, which answers
+ *  why a name is refused. */
+export interface GroupNaming {
+  name: string | null;
+  onRename?: (name: string) => string | null;
+  /** A person locked the group: no rename and no × until they unlock it, and a lock badge. */
+  locked?: boolean;
+}
+
+/** Any other workspace's header: the group header with its group's name (the workspace's label
+ *  until renamed, as any group renames), –, the box and ×, which closes the workspace (its tile
+ *  goes with it; nothing is deleted). */
 function PlainWorkspaceHeader({
   teamKey,
   workspace,
   landmark,
   controls,
+  naming,
   onDragPress,
 }: {
   teamKey: string;
   workspace: Workspace;
   landmark: boolean;
   controls: GroupControls;
+  naming?: GroupNaming;
   onDragPress?: DragPress;
 }) {
   const landmarkRef = useLandmark("workspace-header", landmark);
   const label = useWorkspaceLabel(workspace);
+  const locked = naming?.locked === true;
   return (
     <TileGroupHeader
-      name={label}
+      name={naming?.name ?? label}
+      onRename={locked ? undefined : naming?.onRename}
       headerRef={landmarkRef}
       testId="workspace-header"
-      onClose={() => void closeWorkspace(teamKey, workspace.id)}
+      onClose={locked ? undefined : () => void closeWorkspace(teamKey, workspace.id)}
       closeLabel="Close"
       onDragPress={onDragPress}
       {...controls}
-    />
+    >
+      {locked && <TileLockBadge />}
+    </TileGroupHeader>
   );
 }
 

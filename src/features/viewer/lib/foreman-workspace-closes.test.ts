@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
- * The Foreman workspace stays open: no Hide, End, Close or Delete reaches it, from a menu, a key,
- * an agent's request or an internal teardown, while any other named workspace still closes. Nor
- * is it duplicated.
+ * The Foreman workspace is the person's to organize: it closes, hides and ends like any workspace,
+ * from a menu, a key or the strip's ×, and stays listed to open again. Only Delete refuses it (the
+ * app needs its record), and it is never duplicated (a copy would run a second Foreman).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -23,7 +23,7 @@ import {
   deleteNamedWorkspaceTile,
   duplicateNamedWorkspaceTile,
 } from "./named-workspaces-app";
-import { closeWorkspace, endWorkspace, hideWorkspace } from "./terminal-close";
+import { endWorkspace } from "./terminal-close";
 
 const TEAM = "acme:default";
 const named = (id: string): Workspace =>
@@ -47,29 +47,30 @@ afterEach(() => {
   useViewerStore.setState(initial, true);
 });
 
-describe("the Foreman workspace stays open", () => {
-  it("through the viewer's close, even an internal teardown's", () => {
+describe("the Foreman workspace, like any workspace", () => {
+  it("closes through the viewer's close", () => {
     s().closeWorkspace(TEAM, FOREMAN_WORKSPACE_ID);
-    s().closeWorkspace(TEAM, FOREMAN_WORKSPACE_ID, { killTerminals: true, bypassRootGuard: true });
-    s().requestCloseWorkspace(TEAM, FOREMAN_WORKSPACE_ID);
-    expect(ids()).toContain(FOREMAN_WORKSPACE_ID);
-    expect(s().softClosedWorkspaces[TEAM]?.[FOREMAN_WORKSPACE_ID]).toBeUndefined();
+    expect(ids()).not.toContain(FOREMAN_WORKSPACE_ID);
   });
 
-  it("through Hide, End and the strip's ×", async () => {
-    hideWorkspace(TEAM, FOREMAN_WORKSPACE_ID);
-    expect(await endWorkspace(TEAM, FOREMAN_WORKSPACE_ID, new Map())).toBe(false);
-    await closeWorkspace(TEAM, FOREMAN_WORKSPACE_ID);
-    expect(ids()).toContain(FOREMAN_WORKSPACE_ID);
+  it("ends through End, as any workspace with nothing running", async () => {
+    expect(await endWorkspace(TEAM, FOREMAN_WORKSPACE_ID, new Map())).toBe(true);
   });
 
-  it("through a named workspace's Close and Delete", async () => {
+  it("closes through a named workspace's Close, and stays listed to open again", async () => {
     const hide = vi.fn();
     useViewerStore.setState({ requestCloseWorkspace: hide });
     await closeNamedWorkspaceTile(TEAM, FOREMAN_WORKSPACE_ID);
+    expect(hide).toHaveBeenCalledWith(TEAM, FOREMAN_WORKSPACE_ID);
+    expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)).toMatchObject({ open: false });
+  });
+
+  it("is never deleted: the app needs its record", async () => {
+    const hide = vi.fn();
+    useViewerStore.setState({ requestCloseWorkspace: hide });
     await deleteNamedWorkspaceTile(TEAM, FOREMAN_WORKSPACE_ID);
     expect(hide).not.toHaveBeenCalled();
-    expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)).toMatchObject({ open: true });
+    expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)).toBeDefined();
   });
 
   it("is never duplicated: a copy would run a second Foreman", async () => {

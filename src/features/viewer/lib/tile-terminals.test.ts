@@ -680,6 +680,29 @@ describe("a terminal or agent tab put back at launch", () => {
     expect(restoredTerminalKeys.size).toBe(0);
   });
 
+  it("claims a later session of an agent whose tab was opened on an earlier one, while it is Hidden", async () => {
+    // The agent relaunched under a new session, with a Hidden tab: the tile held its key, not it.
+    seed({
+      w1: ["a", { session: "t", placement: "background", tags: { [USER_HIDDEN_TAG]: "tab" } }],
+    });
+    holdInCell(AGENT);
+    reconcileTiledTerminals([agentRow("t")]);
+    await settle();
+    expect(tray("w1")).toEqual([]);
+    expect(tagsOf("t")).toMatchObject({ [TILE_TAG]: "w1" });
+    expect(cellOf(CELL).keys).toEqual([CELL, AGENT]);
+  });
+
+  it("leaves a later session of an agent on its strip: the tile says where it shows", async () => {
+    seed({ w1: ["a", "t"] });
+    holdInCell(AGENT);
+    reconcileTiledTerminals([agentRow("t")]);
+    await settle();
+    expect(strip("w1")).toEqual(["a", "t"]);
+    expect(tagsOf("t")).not.toHaveProperty(TILE_TAG);
+    expect(cellOf(CELL).keys).toEqual([CELL, AGENT]);
+  });
+
   it("brings an agent's running session back into its tile", async () => {
     seed({ w1: ["a", "t"] });
     holdInCell(AGENT);

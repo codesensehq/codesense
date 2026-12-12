@@ -34,6 +34,7 @@ import {
   focusedTabTileOf,
   focusTileCell,
   forgetFileTileState,
+  groupLockProblem,
   groupNameOfTile,
   openKeyInTiles,
   tileLayoutOf,
@@ -163,7 +164,8 @@ export function openToTheSide(teamKey: string, key: string): boolean {
 /**
  * Moves the whole tile `cell` to `to`: its tabs into another tile (`center`), the one it showed
  * shown there, or the tile itself to a side of another, as one `move` kit op that keeps its tabs
- * and sizes. False when the flag is off or the move is refused or changes nothing.
+ * and sizes. False when the flag is off, the group is locked, or the move is refused or changes
+ * nothing.
  */
 export function moveWholeTile(
   teamKey: string,
@@ -171,6 +173,7 @@ export function moveWholeTile(
   to: MoveTarget,
   focus = true,
 ): boolean {
+  if (groupLockProblem(teamKey, cell)) return false;
   const layout = tileLayoutOf(teamKey);
   const drop = menuDropOf(
     layout,

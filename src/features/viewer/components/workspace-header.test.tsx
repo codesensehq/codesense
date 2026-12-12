@@ -408,6 +408,53 @@ describe("StoryWorkspaceHeader on a workspace with no story of its own", () => {
     },
   );
 
+  it("names the group as its tile's view does, and renames it in place as any group", () => {
+    const foreman = { id: "ws:foreman--home", kind: "named", cwd: "/docs" } as Workspace;
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [foreman] },
+      activeWorkspace: { [TEAM]: foreman.id },
+    });
+    const onRename = vi.fn((_name: string) => null);
+    render(
+      <StoryWorkspaceHeader
+        teamKey={TEAM}
+        workspaceId={foreman.id}
+        naming={{ name: "Foreman", onRename }}
+      />,
+    );
+    const name = within(screen.getByTestId("workspace-header")).getByTestId(
+      "workspace-header-name",
+    );
+    expect(name.textContent).toBe("Foreman");
+    fireEvent.doubleClick(name);
+    const field = screen.getByRole("textbox");
+    fireEvent.change(field, { target: { value: "Home" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(onRename).toHaveBeenCalledWith("Home");
+  });
+
+  it("a locked group has no rename and no ×, and shows its lock badge", () => {
+    const foreman = { id: "ws:foreman--home", kind: "named", cwd: "/docs" } as Workspace;
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [foreman] },
+      activeWorkspace: { [TEAM]: foreman.id },
+    });
+    const onRename = vi.fn((_name: string) => null);
+    render(
+      <StoryWorkspaceHeader
+        teamKey={TEAM}
+        workspaceId={foreman.id}
+        naming={{ name: "Foreman", onRename, locked: true }}
+      />,
+    );
+    const header = screen.getByTestId("workspace-header");
+    expect(within(header).queryByRole("button", { name: "Close" })).toBeNull();
+    expect(header.querySelector("[data-tile-lock-badge]")).not.toBeNull();
+    fireEvent.doubleClick(within(header).getByTestId("workspace-header-name"));
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(onRename).not.toHaveBeenCalled();
+  });
+
   it("draws no header for the Foreman's workspace", () => {
     const root = { id: "root", kind: "root" } as Workspace;
     useViewerStore.setState({

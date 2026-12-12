@@ -119,6 +119,8 @@ struct TileState {
     listening: bool,
     /// How many times the agent's cursor has reached a target here, and the wake for a waiter.
     arrivals: Arc<(std::sync::atomic::AtomicU64, tokio::sync::Notify)>,
+    /// Held for the length of an op, so one tab runs one op at a time.
+    turn: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl BrowserDrives {
@@ -141,6 +143,12 @@ impl BrowserDrives {
 
     fn node_of(&self, tile: &str, r: &str) -> Option<i64> {
         self.with(tile, |t| t.refs.get(r).copied())
+    }
+
+    /// Waits for the tab's turn: an op holds it from start to answer, so two ops on one tab (an
+    /// agent's parallel calls, or two agents) never interleave their input or their refs.
+    pub(crate) async fn turn(&self, tile: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        self.with(tile, |t| t.turn.clone()).lock_owned().await
     }
 
     /// The person took the tile back: the op in flight stops at its next step.
@@ -924,6 +932,27 @@ pub(crate) async fn act(
         }
     }
     Ok(answer)
+}
+
+/// How long an op past its time is given to reach its next step.
+const FINISH_STEP: Duration = Duration::from_secs(1);
+
+/// Runs `op` on `tile` until `deadline`. At the deadline the op is told to stop, as a take-over
+/// tells it, and given a moment to reach its next step: a key or button that went down comes up,
+/// never left held in the page by an op cut between the two. `None` when it did not answer in time.
+pub(crate) async fn until<T>(
+    drives: &BrowserDrives,
+    tile: &str,
+    deadline: tokio::time::Instant,
+    op: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    tokio::pin!(op);
+    if let Ok(answer) = tokio::time::timeout_at(deadline, &mut op).await {
+        return Some(answer);
+    }
+    drives.take_over(tile);
+    let _ = tokio::time::timeout(FINISH_STEP, &mut op).await;
+    None
 }
 
 /// Goes `by` entries back (-1) or forward (1) in the tab's history, or says there is none.

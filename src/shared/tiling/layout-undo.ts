@@ -23,9 +23,10 @@ export interface LayoutSnapshot {
   /** The tile shown expanded, full width or full height, when one is. */
   view?: LayoutView | null;
   /** The workspace active over this layout, set only by a step that moved it (a workspace
-   *  tile's close moves it to the tile beside): undo and redo make it active again. Not part
-   *  of what makes two snapshots the same layout. */
-  active?: string;
+   *  tile's close moves it to the tile beside): undo and redo make it active again. Null for
+   *  none, as after the last workspace tile on screen closed. Not part of what makes two
+   *  snapshots the same layout. */
+  active?: string | null;
   /** Which workspace each pane shows (slot area id → workspace key), for a team's foreground:
    *  opening a workspace in a pane, or closing one, is a step too. */
   areas?: Readonly<Record<string, string>>;
