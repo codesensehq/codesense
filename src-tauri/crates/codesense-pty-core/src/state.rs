@@ -1024,16 +1024,14 @@ impl PtyState {
     }
 
     fn kill_non_persisting_where(&self, reapable: impl Fn(&str, bool, Instant) -> bool) {
-        let to_kill: Vec<(String, &'static str)> = {
+        let candidates: Vec<(String, bool, Instant)> = {
             let Ok(sessions) = self.sessions.lock() else {
                 return;
             };
             sessions
                 .values()
                 .filter(|s| !session_is_persisting(s))
-                .filter_map(|s| {
-                    let pool_member = s.runtime.is_pool_member.load(Ordering::Relaxed);
-                    let id = s.runtime.current_id();
+                .map(|s| {
                     // Non-persisting: no viewport is attached now.
                     let unviewed_since = s
                         .shared
@@ -1041,15 +1039,30 @@ impl PtyState {
                         .ok()
                         .and_then(|g| g.unviewed_since)
                         .unwrap_or(s.runtime.created);
-                    let reason = if pool_member {
-                        "an unhanded warm-pool member"
-                    } else {
-                        "not persisting: no story id and no viewport"
-                    };
-                    reapable(&id, pool_member, unviewed_since).then_some((id, reason))
+                    (
+                        s.runtime.current_id(),
+                        s.runtime.is_pool_member.load(Ordering::Relaxed),
+                        unviewed_since,
+                    )
                 })
                 .collect()
         };
+        // Outside the map lock, as `session_facts` reads it: an entry of the layout (a tab, a
+        // hidden one, or one being opened) is the person's, put back where it was at the next
+        // launch, so it outlives the quit like a viewed one. The leftover sweep spares the same.
+        let to_kill: Vec<(String, &'static str)> = candidates
+            .into_iter()
+            .filter(|(id, pool_member, _)| *pool_member || !self.layout.has_entry(id))
+            .filter(|(id, pool_member, unviewed_since)| reapable(id, *pool_member, *unviewed_since))
+            .map(|(id, pool_member, _)| {
+                let reason = if pool_member {
+                    "an unhanded warm-pool member"
+                } else {
+                    "not persisting: no story id, no viewport and no layout entry"
+                };
+                (id, reason)
+            })
+            .collect();
         for (id, reason) in to_kill {
             info!(target: "pty", "exit reap: killing session {id} ({reason})");
             self.teardown(&id, TeardownReason::Kill);
@@ -1385,7 +1398,8 @@ pub struct LeftoverReap {
 
 /// The persistence classifier rule, pure so it is unit-testable without a live PTY:
 /// a session is "persisting" — spared by the exit-time complement kill — iff it
-/// is not a warm-pool member AND (it has a story id OR a live viewport).
+/// is not a warm-pool member AND (it has a story id OR a live viewport). The kill
+/// also spares an entry of the layout, read outside the session map's lock.
 pub(crate) fn is_persisting(
     is_pool_member: bool,
     has_story_id: bool,
