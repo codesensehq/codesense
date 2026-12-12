@@ -154,10 +154,13 @@ setPaneBindings({
     return areas;
   },
   // Only a pane the step changed moves: one it never touched (empty in both snapshots, or
-  // showing another team's workspace) stays as it is, shown or hidden.
+  // showing another team's workspace) stays as it is, shown or hidden. A pane whose area isn't
+  // mounted now has nowhere to show a workspace: it is skipped, so the rest of the step still
+  // applies.
   apply: (teamKey, areas) => {
-    const { bindings } = useSlotAreas.getState();
+    const { bindings, areas: registered } = useSlotAreas.getState();
     for (const pane of PANES) {
+      if (!registered.some((a) => a.id === AREA_OF[pane])) continue;
       const now = bindings[AREA_OF[pane]];
       const want = areas[AREA_OF[pane]];
       if (now === want) continue;
