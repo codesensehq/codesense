@@ -1333,6 +1333,19 @@ describe("a focus move nobody asked for", () => {
   });
 });
 
+describe("a tab key with no other tab to show", () => {
+  it("shows the blocked cue on the focused tile, and changes nothing", () => {
+    seed(TREE, PLAN);
+    draw(PLAN);
+    const before = cells();
+    expect(stepFocusedTab("next")).toBe(true);
+    expect(pickFocusedTab(3)).toBe(true);
+    expect(cells()).toBe(before);
+    const frame = queryShown(`[data-tile-shown="true"] [data-tile-frame="${PLAN}"]`);
+    expect(frame?.classList.contains("blocked-nav-pulse")).toBe(true);
+  });
+});
+
 describe("keyboard focus", () => {
   it("lands on the shown tab's frame, not the tile's first one", async () => {
     seed(TREE, PLAN);
