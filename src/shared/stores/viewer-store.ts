@@ -282,6 +282,7 @@ import {
   heldElsewhere,
   hydrateLayouts,
   readLayout,
+  releaseLayout,
   savedRoot,
   saveLayout,
   workspaceTreeOfHead,
@@ -2249,6 +2250,7 @@ async function flattenSavedTrees(
         // The folded tabs reach their file before this one is emptied (`closeWorkspaceScope`).
         void flushGroupCommits();
         saveLayout(target, null, { system: "workspace.flatten" });
+        void releaseLayout(target, () => !Object.hasOwn(get().workspaceTileLayout, key));
       }
     }
     set({ boundWorkspaceKeys: get().boundWorkspaceKeys.filter((k) => k !== key) });
@@ -9292,6 +9294,11 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // neither.
     void flushGroupCommits();
     saveLayout({ kind: "workspace", workspaceKey: key }, null, { system: "workspace.flatten" });
+    // Its file emptied, the window lets go of its copy unless an area shows it again meanwhile.
+    void releaseLayout(
+      { kind: "workspace", workspaceKey: key },
+      () => !Object.hasOwn(get().workspaceTileLayout, key),
+    );
   },
 
   closeForegroundTile: (teamKey, leafId, cause) => {
