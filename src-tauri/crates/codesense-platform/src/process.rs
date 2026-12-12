@@ -305,6 +305,11 @@ pub fn exited_unreaped(child: &Child) -> io::Result<bool> {
 /// raw and signed as the OS reports them (a tpgid of -1: no terminal). Read
 /// from the process table on macOS and Linux; `None` when the process is gone
 /// and on other OSes, which have no such groups.
+/// How many threads this process runs now; `None` where the OS can't say.
+pub fn own_thread_count() -> Option<usize> {
+    sys::own_thread_count()
+}
+
 pub fn group_and_foreground(pid: Pid) -> Option<(i32, i32)> {
     sys::group_and_foreground(pid.0)
 }

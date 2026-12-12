@@ -1218,6 +1218,21 @@ fn store_spend_notice(store: &crate::weft::WeftStore, notice: &WakeNotice) -> Re
     .map_err(|e| e.to_string())
 }
 
+/// Tells the live hub a notice was stored. The hub reads it into its Inbox projection and only
+/// then tells the Inbox's readers (`inbox_committed`), so they never read before it is there,
+/// and hear it once.
+fn announce_stored<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    team: &crate::commands::dashboard_launch::LaunchTeam,
+    id: i64,
+) {
+    use crate::live_hub::inbox_events::{InboxChange, InboxEvent, INBOX_EVENT};
+    let _ = app.emit(
+        INBOX_EVENT,
+        InboxEvent::new(InboxChange::Stored, team, [id]),
+    );
+}
+
 async fn post_notice(app: AppHandle, notice: WakeNotice) -> Result<(), String> {
     let Ok((home, user_id)) = crate::commands::route_to_context::resolve_ambient(&app).await else {
         log::warn!(target: "routines", "wake notice for {} not posted: signed out", notice.run_id);
@@ -1273,13 +1288,11 @@ async fn post_notice(app: AppHandle, notice: WakeNotice) -> Result<(), String> {
             store_spend_notice(&store, &notice)
         })
         .await?;
-        use crate::live_hub::inbox_events::{InboxChange, InboxEvent, INBOX_EVENT};
-        let team = crate::commands::dashboard_launch::LaunchTeam { org, team };
-        let _ = app.emit(
-            INBOX_EVENT,
-            InboxEvent::new(InboxChange::Stored, &team, [id]),
+        announce_stored(
+            &app,
+            &crate::commands::dashboard_launch::LaunchTeam { org, team },
+            id,
         );
-        crate::commands::agent_inbox::emit_inbox_changed(&app, &[(team, vec![id])]);
         return Ok(());
     }
     let backlink = notice.backlink();
@@ -1306,6 +1319,31 @@ async fn post_notice(app: AppHandle, notice: WakeNotice) -> Result<(), String> {
 #[cfg(test)]
 mod spend_notice_seams {
     use super::*;
+    #[test]
+    fn a_stored_notice_goes_to_the_hub_alone_never_straight_to_the_inbox_readers() {
+        use crate::live_hub::inbox_events::INBOX_EVENT;
+        use std::sync::{Arc, Mutex};
+        use tauri::Listener;
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        for channel in [
+            INBOX_EVENT,
+            crate::commands::agent_inbox::AGENT_INBOX_CHANGED_EVENT,
+        ] {
+            let heard = heard.clone();
+            app.listen(channel, move |_| heard.lock().unwrap().push(channel));
+        }
+        let team = crate::commands::dashboard_launch::LaunchTeam {
+            org: "acme".into(),
+            team: "default".into(),
+        };
+        announce_stored(app.handle(), &team, 7);
+        // Readers hear it from the hub once it has committed, never before it is there.
+        assert_eq!(*heard.lock().unwrap(), [INBOX_EVENT]);
+    }
+
     #[test]
     fn threshold_and_pending_notices_reach_the_human_inbox_with_a_cap_destination() {
         use crate::routines::wake::NoticeKind;

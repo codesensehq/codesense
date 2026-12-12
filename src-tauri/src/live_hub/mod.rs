@@ -294,6 +294,31 @@ impl Model {
     fn host_read_returned(&mut self, key: &str) {
         self.stranded.remove(key);
     }
+    /// The hosts still admitted are `keys` (machine, slot and admission revision): every other
+    /// host's tabs, activity and read state go, so a host's old revisions never pile up.
+    fn retain_hosts(&mut self, keys: &HashSet<String>) {
+        self.hosts.retain(|key, _| keys.contains(key));
+        self.activity_captured_at
+            .retain(|key, _| keys.contains(key));
+        for state in [
+            &mut self.reading,
+            &mut self.refresh_again,
+            &mut self.stranded,
+            &mut self.stall_warned,
+        ] {
+            state.retain(|key| keys.contains(key));
+        }
+    }
+    /// Whether a finished read of host `key` may be stored: the host is still admitted and not
+    /// frozen as historical, so a slow read never brings back a host removed meanwhile.
+    fn admits_host_read(&self, key: &str) -> bool {
+        self.hosts.get(key).is_some_and(|(reply, _)| {
+            !matches!(
+                reply,
+                crate::commands::machines::RuntimeLayoutReply::Historical { .. }
+            )
+        })
+    }
 }
 
 /// How long the hub waits on one host's layout read before it keeps the old tabs and
@@ -891,6 +916,7 @@ pub fn start(app: &tauri::AppHandle) {
             app: handle.clone(),
         };
         let mut inbox_gate = InboxGate::default();
+        let mut inbox_failure = None;
         let mut sweeps = 0;
         let mut swept_at = tokio::time::Instant::now();
         loop {
@@ -915,8 +941,12 @@ pub fn start(app: &tauri::AppHandle) {
                     log::warn!("sessions projection: {e}");
                 }
             }
-            if let Err(e) = inbox_pass(&handle, &host, flags, &mut inbox_gate).await {
-                log::warn!("inbox projection: {e}");
+            let inbox = inbox_pass(&handle, &host, flags, &mut inbox_gate).await;
+            // A skipped pass, or one that read only some teams, still owes a retry: not recovered.
+            if Result::is_err(&inbox) || Option::is_none(&inbox_gate.retry_at) {
+                if let Some(line) = inbox_failure_line(&mut inbox_failure, &inbox) {
+                    log::warn!("inbox projection: {line}");
+                }
             }
             // Time-gated, so a burst of passes doesn't walk every view under the lock.
             if swept_at.elapsed() >= SWEEP_INTERVAL {
@@ -1042,10 +1072,7 @@ async fn refresh_hosts(app: &tauri::AppHandle) {
             )
         })
         .collect();
-    model.hosts.retain(|key, _| keys.contains(key));
-    model
-        .activity_captured_at
-        .retain(|key, _| keys.contains(key));
+    model.retain_hosts(&keys);
     for row in baseline.rows {
         let key = format!(
             "{}:{:?}:{:?}",
@@ -1154,7 +1181,9 @@ async fn refresh_hosts(app: &tauri::AppHandle) {
                 let hub = handle.state::<LiveHub>();
                 let mut model = hub.model.lock().unwrap();
                 let again = model.finish_refresh(&key);
-                if let Ok((snapshot, activity)) = result {
+                // A host removed while it was read stays removed.
+                let admitted = model.admits_host_read(&key);
+                if let (true, Ok((snapshot, activity))) = (admitted, result) {
                     model.stall_warned.remove(&key);
                     if let Ok(current) = &activity {
                         for ended in current.iter().filter(|snapshot| snapshot.exit.is_some()) {
@@ -2426,6 +2455,19 @@ fn inbox_inputs<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> InboxInputs {
     InboxInputs { active, rows }
 }
 
+/// What to log for an inbox pass's result: a failure once, not again on each pass while it
+/// repeats (a startup burst runs dozens before the profile is readable), and its end.
+fn inbox_failure_line(last: &mut Option<String>, result: &Result<(), String>) -> Option<String> {
+    match result {
+        Err(error) if Option::as_deref(last) == Some(String::as_str(error)) => None,
+        Err(error) => {
+            *last = Some(String::clone(error));
+            Some(String::clone(error))
+        }
+        Ok(()) => Option::take(last).map(|error| format!("recovered from \"{error}\"")),
+    }
+}
+
 /// How long after a failed or incomplete inbox pass it runs again; each further failure
 /// doubles the pause, up to `INBOX_RETRY_MAX`.
 const INBOX_RETRY: Duration = Duration::from_secs(5);
@@ -2484,8 +2526,8 @@ async fn inbox_pass<R: tauri::Runtime>(
     result.map(|_| ())
 }
 
-/// Returns whether the pass read everything it needed: `false` when a team lookup failed
-/// and was skipped, so the caller runs it again.
+/// Returns whether the pass read everything it needed: `false` when a team lookup or a store
+/// read failed and was skipped, so the caller runs it again.
 async fn refresh_inbox_with_host<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     host: &dyn crate::commands::agent_inbox::InboxHost,
@@ -2506,11 +2548,10 @@ async fn refresh_inbox_with_host<R: tauri::Runtime>(
     };
     let had_pending = !pending.is_empty();
     let active = host.active_team().await.ok();
-    let synced = host.synced_teams().await;
-    if let Err(error) = &synced {
-        log::warn!(target: "inbox", "synced teams unreadable, reading active/session teams: {error}");
-    }
-    let synced = synced.ok();
+    let (synced, synced_error) = match host.synced_teams().await {
+        Ok(teams) => (Some(teams), None),
+        Err(error) => (None, Some(error)),
+    };
     // No team selected is a state, not a failure; failed discovery is retried.
     let mut complete = synced.is_some();
     // Store resolution is best-effort; only successful discovery can retire a team.
@@ -2529,7 +2570,13 @@ async fn refresh_inbox_with_host<R: tauri::Runtime>(
     };
     if synced.is_none() && active.is_none() {
         restore_pending(&hub, pending);
-        return Err("no inbox to read: synced teams and active team unreadable".into());
+        let reason = synced_error.unwrap_or_default();
+        return Err(format!(
+            "no inbox to read: synced teams unreadable ({reason}) and no active team"
+        ));
+    }
+    if let Some(error) = synced_error {
+        log::warn!(target: "inbox", "synced teams unreadable, reading active/session teams: {error}");
     }
     // The synced teams and the active one, one store each: teams sharing a store read it once.
     let mut stores: Vec<(LaunchTeam, std::path::PathBuf)> = Vec::new();
@@ -2597,6 +2644,7 @@ async fn refresh_inbox_with_host<R: tauri::Runtime>(
             Err(error) => {
                 log::warn!("inbox projection read {}: {error}", inbox::team_key(&team));
                 pending.insert(inbox::team_key(&team), (team, asked.into_iter().collect()));
+                complete = false;
             }
         }
     }
@@ -2718,12 +2766,14 @@ async fn refresh_inbox_with_host<R: tauri::Runtime>(
     Ok(complete)
 }
 
+/// Puts back ids a pass could not read. It does not wake the hub: the pass reports itself
+/// incomplete, so the inbox gate's backoff retries them, and a store that keeps failing is not
+/// read in a loop.
 fn restore_pending(
     hub: &LiveHub,
     pending: BTreeMap<String, (crate::commands::dashboard_launch::LaunchTeam, BTreeSet<i64>)>,
 ) {
     queue_pending(&mut hub.model.lock().unwrap().inbox_pending, pending);
-    hub.invalidate(INBOX);
 }
 
 fn queue_pending(

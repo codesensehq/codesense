@@ -8,7 +8,7 @@ import type { HandlerRegistry } from "../mock-router";
 /** One row of the `needsYou` topic, as the host publishes it. */
 export type NeedsYouRow = {
   id: string;
-  kind: "question" | "permission" | "merge" | "capped" | "failed";
+  kind: "question" | "permission" | "merge" | "capped" | "failed" | "attention" | "blocked";
   session: string;
   org: string | null;
   team: string | null;
@@ -50,6 +50,9 @@ const AGENT_KINDS: Record<string, NeedsYouRow["kind"]> = {
   permission: "permission",
   failed: "failed",
   crashed: "failed",
+  attention: "attention",
+  startup: "attention",
+  blocked: "blocked",
 };
 
 /** The day's needs-you set as topic rows, derived from its agents and Inbox as the host derives

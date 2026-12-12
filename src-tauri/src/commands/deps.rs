@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use log::{debug, info, warn};
-use notify::{Config, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
 use tauri::{Emitter, Manager};
 
@@ -420,7 +419,8 @@ impl DependencyManager {
     /// Used by the file watcher (git health at `~/.codesense/bin`) and the
     /// post-git-install refresh — neither of which should trigger the heavy
     /// login-shell agent probe. Cheap (filesystem stat + `git --version`).
-    pub fn re_resolve_git(&self) {
+    /// Returns whether git's path or version changed.
+    pub fn re_resolve_git(&self) -> bool {
         let (git_path, git_version) = Self::resolve_git();
 
         info!(
@@ -431,8 +431,10 @@ impl DependencyManager {
         );
 
         let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        let changed = inner.git_path != git_path || inner.git_version != git_version;
         inner.git_path = git_path;
         inner.git_version = git_version;
+        changed
     }
 
     /// Re-resolve the GitHub CLI only, against the process-wide login-shell `$PATH`
@@ -1977,110 +1979,20 @@ pub fn spawn_builtin_agents_warm<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
 }
 
 // ---------------------------------------------------------------------------
-// Dependency File Watcher
+// Dependency re-check on focus
 // ---------------------------------------------------------------------------
 
-/// Holds the dependency file watcher so it stays alive for the app lifetime.
-pub struct DepWatcherState {
-    _watcher: Mutex<Option<RecommendedWatcher>>,
-}
-
-/// Check if a file event is relevant to dependency health.
-/// Only reacts to changes on `git`, the agent binary, or `manifest.json`
-/// filenames. SW-AN-2: the agent binary name is descriptor data, not a literal.
-fn is_dep_relevant_file(path: &Path) -> bool {
-    let name = path.file_name().and_then(|n| n.to_str());
-    matches!(name, Some("git" | "manifest.json"))
-        || name == Some(crate::agents::builtin::preferred_binary())
-}
-
-/// Start watching dependency files for deletions or modifications.
-/// Watches `~/.codesense/bin/` and `~/.codesense/` (NonRecursive).
-/// On relevant events: calls `DependencyManager::re_resolve()` then emits `dep-status-changed`.
-/// Errors are logged but do not crash the app.
-pub fn start_dep_watching(app: tauri::AppHandle) {
-    let codesense_dir = match super::paths::codesense_home_dir() {
-        Some(d) => d,
-        None => {
-            warn!(target: "deps", "dep watcher: no home directory, skipping");
-            app.manage(DepWatcherState {
-                _watcher: Mutex::new(None),
-            });
-            return;
+/// Re-resolve git when a window gains focus and tell the windows only when it
+/// changed, so a git installed or removed outside CodeSense shows on return.
+/// Nothing watches `~/.codesense`: on macOS a watch there is a stream over the
+/// whole folder, which put every write under it through fseventsd.
+pub fn recheck_on_focus(app: &tauri::AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if app.state::<DependencyManager>().re_resolve_git() {
+            let _ = app.emit("dep-status-changed", ());
         }
-    };
-
-    let bin_dir = codesense_dir.join("bin");
-
-    // Ensure directories exist before watching
-    let _ = std::fs::create_dir_all(&bin_dir);
-
-    let app_handle = app.clone();
-    let last_emit: Arc<Mutex<Instant>> =
-        Arc::new(Mutex::new(Instant::now() - Duration::from_secs(10)));
-
-    let watcher_result = RecommendedWatcher::new(
-        move |res: Result<notify::Event, notify::Error>| {
-            let event = match res {
-                Ok(e) => e,
-                Err(e) => {
-                    debug!(target: "deps", "dep watcher error: {}", e);
-                    return;
-                }
-            };
-
-            // Check if any event path is a relevant dep file
-            let relevant = event.paths.iter().any(|p| is_dep_relevant_file(p));
-            if !relevant {
-                return;
-            }
-
-            // Debounce: skip if emitted within 500ms
-            if let Ok(mut last) = last_emit.lock() {
-                let now = Instant::now();
-                if now.duration_since(*last) < Duration::from_millis(500) {
-                    return;
-                }
-                *last = now;
-            }
-
-            // Re-resolve cached dependency state before notifying frontend.
-            // SW-OB-12: git-only — the watcher covers `~/.codesense/bin` (managed
-            // git); claude is detected elsewhere (re-check button / startup probe)
-            // and must not trigger a login-shell spawn on every bin write.
-            let deps = app_handle.state::<DependencyManager>();
-            deps.re_resolve_git();
-
-            info!(target: "deps", "dep watcher: file change detected, emitting dep-status-changed");
-            let _ = app_handle.emit("dep-status-changed", ());
-        },
-        Config::default(),
-    );
-
-    match watcher_result {
-        Ok(mut watcher) => {
-            if bin_dir.exists() {
-                if let Err(e) = watcher.watch(&bin_dir, RecursiveMode::NonRecursive) {
-                    warn!(target: "deps", "dep watcher: failed to watch bin dir: {}", e);
-                }
-            }
-            if codesense_dir.exists() {
-                if let Err(e) = watcher.watch(&codesense_dir, RecursiveMode::NonRecursive) {
-                    warn!(target: "deps", "dep watcher: failed to watch codesense dir: {}", e);
-                }
-            }
-            info!(target: "deps", "dep watcher: started (watching {:?} and {:?})", bin_dir, codesense_dir);
-            app.manage(DepWatcherState {
-                _watcher: Mutex::new(Some(watcher)),
-            });
-        }
-        Err(e) => {
-            warn!(target: "deps", "dep watcher: failed to create watcher: {}. App continues without dep watching.", e);
-            app.manage(DepWatcherState {
-                _watcher: Mutex::new(None),
-            });
-        }
-    }
+    });
 }
 
 // codesense-bridge symlink under ~/.codesense/bin/.
@@ -3504,46 +3416,6 @@ mod tests {
     }
 
     // ===== Dependency file watcher tests =====
-
-    #[test]
-    fn test_is_dep_relevant_file_git() {
-        assert!(is_dep_relevant_file(Path::new(
-            "/home/user/.codesense/bin/git"
-        )));
-    }
-
-    #[test]
-    fn test_is_dep_relevant_file_claude() {
-        assert!(is_dep_relevant_file(Path::new(
-            "/home/user/.codesense/bin/claude"
-        )));
-    }
-
-    #[test]
-    fn test_is_dep_relevant_file_manifest() {
-        assert!(is_dep_relevant_file(Path::new(
-            "/home/user/.codesense/manifest.json"
-        )));
-    }
-
-    #[test]
-    fn test_is_dep_relevant_file_rejects_unrelated() {
-        assert!(!is_dep_relevant_file(Path::new(
-            "/home/user/.codesense/bin/node"
-        )));
-        assert!(!is_dep_relevant_file(Path::new(
-            "/home/user/.codesense/config.json"
-        )));
-        assert!(!is_dep_relevant_file(Path::new(
-            "/home/user/.codesense/bin/"
-        )));
-        assert!(!is_dep_relevant_file(Path::new("/tmp/random.txt")));
-    }
-
-    #[test]
-    fn test_is_dep_relevant_file_empty_path() {
-        assert!(!is_dep_relevant_file(Path::new("")));
-    }
 
     /// known_git_locations includes the standard system + Homebrew bin paths the
     /// fast-path stats before the login-shell probe.

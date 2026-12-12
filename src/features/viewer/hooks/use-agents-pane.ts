@@ -64,6 +64,7 @@ import {
   countNodes,
   launchedCountsOf,
   needsYouKeys,
+  waitsOn,
   otherTeamNodes,
   paneTeamLabel,
   pinForRow,
@@ -595,8 +596,14 @@ export function useAgentsPane({
     },
     [liveStatusOf, offlineMachineOf],
   );
+  // Who waits on the person: the host's needs-you set, the one rule every surface reads. An agent
+  // on an offline machine cannot be answered now, so, as above, it is not counted.
+  const waits = useMemo(() => {
+    const inSet = waitsOn(waiting);
+    return (row: AgentSessionRow) => offlineMachineOf(row) === null && inSet(row);
+  }, [waiting, offlineMachineOf]);
   // By team and handle: one handle can run in two teams, and only the one that waits needs you.
-  const needs = useMemo(() => needsYouKeys(paneTeams, statusOf), [paneTeams, statusOf]);
+  const needs = useMemo(() => needsYouKeys(paneTeams, waits), [paneTeams, waits]);
   const identity = useMemo((): Omit<IdentityContext, "offlineHandles"> => {
     // Each agent's role reads the agents under it in its own team's tree, as the Manager menu does.
     const launched = launchedCountsOf(paneTeams);
@@ -820,6 +827,7 @@ export function useAgentsPane({
         },
         {
           statusOf,
+          waits,
           textOf: (node) => searchTextOf(node, searchIdentity),
           manager: arrange === "manager" || arrange === "work",
         },
@@ -832,6 +840,7 @@ export function useAgentsPane({
       agentChipKey,
       arrange,
       statusOf,
+      waits,
       searchIdentity,
     ],
   );
@@ -933,6 +942,7 @@ export function useAgentsPane({
     arrangeAnchor,
     onArrangeAnchorConsumed: consumeArrangeAnchor,
     statusOf,
+    waits,
     needs,
     collapsed: folds,
     onToggleChildren: toggleChildren,

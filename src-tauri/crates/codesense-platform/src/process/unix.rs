@@ -159,6 +159,37 @@ pub(super) fn exited_unreaped(child: &Child) -> io::Result<bool> {
 }
 
 #[cfg(target_os = "macos")]
+pub(super) fn own_thread_count() -> Option<usize> {
+    let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
+    // SAFETY: `info` is a correctly sized, writable `proc_taskinfo`.
+    let n = unsafe {
+        libc::proc_pidinfo(
+            std::process::id() as libc::c_int,
+            libc::PROC_PIDTASKINFO,
+            0,
+            (&mut info as *mut libc::proc_taskinfo).cast(),
+            size,
+        )
+    };
+    (n == size).then_some(info.pti_threadnum as usize)
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn own_thread_count() -> Option<usize> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let threads = status
+        .lines()
+        .find_map(|line| line.strip_prefix("Threads:"))?;
+    threads.trim().parse().ok()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(super) fn own_thread_count() -> Option<usize> {
+    None
+}
+
+#[cfg(target_os = "macos")]
 pub(super) fn group_and_foreground(pid: u32) -> Option<(i32, i32)> {
     let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
     let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
@@ -388,6 +419,22 @@ mod tests {
 
     use super::super::{is_alive, kill_hard, terminate, Pid, ProcessTree};
     use std::time::Duration;
+
+    /// The browser engine loads only while this is the one thread, so the count has to see a
+    /// thread start and end.
+    #[test]
+    fn own_thread_count_sees_a_thread_start_and_end() {
+        let before = super::super::own_thread_count().expect("counted on unix");
+        let (started, hold) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
+        let worker = std::thread::spawn(move || {
+            started.0.send(()).unwrap();
+            let _ = hold.1.recv();
+        });
+        started.1.recv().unwrap();
+        assert!(super::super::own_thread_count().unwrap() > before);
+        hold.0.send(()).unwrap();
+        worker.join().unwrap();
+    }
 
     /// A process has a file open while it holds a descriptor to it, under any
     /// spelling of its path, and not a file it never opened.

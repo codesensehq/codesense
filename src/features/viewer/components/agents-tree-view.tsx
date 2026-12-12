@@ -4,7 +4,7 @@ export { questionFor } from "@/shared/lib/managed-session";
 import { appPopoverBounds } from "@/shared/lib/popover-bounds";
 import { queryShown } from "@/shared/lib/warm-scopes";
 import { activityLine } from "../lib/agent-list-search";
-import { ringWithRollUp, tabRingOf } from "../lib/tab-status-ring";
+import { ringWithRollUp, tabRingWith } from "../lib/tab-status-ring";
 export { searchTextOf, activityLine, type SearchIdentity } from "../lib/agent-list-search";
 import { RowMenu } from "./agent-row-menu";
 import { Identity, type IdentityContext } from "./agent-row-identity-context";
@@ -172,11 +172,7 @@ import { StatusSelectorPopover } from "@/shared/components/status-selector-popov
 import { activityQualifier, withActivityQualifiers } from "@/shared/lib/agent-activity-words";
 import { type AgentIdentityChoice } from "@/shared/lib/agent-identity-choice";
 import { agentRowKey } from "@/shared/lib/agent-pins";
-import {
-  AGENT_STATUS_WORDS,
-  isNeedsYouStatus,
-  type AgentStatus,
-} from "@/shared/lib/agent-status-config";
+import { AGENT_STATUS_WORDS, type AgentStatus } from "@/shared/lib/agent-status-config";
 import { type FaceSource } from "@/shared/lib/avatar-packs";
 import {
   hasAnyModifier,
@@ -361,6 +357,8 @@ export interface AgentsTreeViewProps extends RowActions {
   /** The arrangements its menu offers; omitted, the status and manager ones. */
   arrangeChoices?: readonly AgentListArrange[];
   statusOf: (row: AgentSessionRow) => AgentStatus;
+  /** Whether a row's agent waits on the person: the host's needs-you set (`waitsOn`). */
+  waits: (row: AgentSessionRow) => boolean;
   /** The agents that need a person, by `agentRowKey` (one handle can run in two teams). */
   needs: ReadonlySet<string>;
   /** Folded workspaces and managers, by fold key. */
@@ -466,6 +464,7 @@ export function AgentsTreeView({
   arrangeChoices = ARRANGE_CHOICES,
   workQuery = "",
   statusOf,
+  waits,
   needs,
   collapsed,
   onToggleChildren,
@@ -1188,6 +1187,7 @@ export function AgentsTreeView({
     nowMs,
     needs,
     statusOf,
+    waits,
     actions: rowActions,
     onSelectHandle: stableSelectHandle,
     onTogglePin: pinning ? togglePin : undefined,
@@ -1654,7 +1654,7 @@ function PaneRowView({
   onToggleChildren: (key: string, collapse: boolean) => void;
   onTogglePinnedExpanded: () => void;
 }): React.JSX.Element | null {
-  const { nowMs, statusOf } = tree;
+  const { nowMs, statusOf, waits } = tree;
   const identity = useContext(Identity);
   const pinnedLabelId = useId();
   const isLight = useIsLightViewerTheme();
@@ -1682,6 +1682,7 @@ function PaneRowView({
                   node={node}
                   facts={rowFactsOf(identity, node)}
                   status={statusOf(node.row)}
+                  needsYou={waits(node.row)}
                   depth={0}
                   elapsed={formatElapsed(node.row.startedAtMs, nowMs)}
                   nowMs={statusOf(node.row) === "stalled" ? nowMs : 0}
@@ -1739,6 +1740,7 @@ function PaneRowView({
           node={row.node}
           facts={rowFactsOf(identity, row.node, row.teamKey)}
           status={statusOf(row.node.row)}
+          needsYou={waits(row.node.row)}
           depth={row.depth}
           inWorkspace={row.managerCanFold === undefined && row.workspaceId !== null}
           managerView={row.managerCanFold !== undefined}
@@ -1837,6 +1839,7 @@ function PaneRowView({
           node={row.node}
           facts={rowFactsOf(identity, row.node, row.teamKey)}
           status={statusOf(row.node.row)}
+          needsYou={waits(row.node.row)}
           depth={0}
           elapsed={formatElapsed(row.node.row.startedAtMs, nowMs)}
           nowMs={statusOf(row.node.row) === "stalled" ? nowMs : 0}
@@ -2480,6 +2483,8 @@ interface TreeProps {
   needs: ReadonlySet<string>;
   /** Each agent's status: the one read its chip, its filter bucket and its tab dot share. */
   statusOf: (row: AgentSessionRow) => AgentStatus;
+  /** Whether a row's agent waits on the person (`waitsOn`): its Needs you mark and ring. */
+  waits: (row: AgentSessionRow) => boolean;
   /** The rows' actions: the same functions every render, so a memoised row keeps its render. */
   actions: RowActions;
   /** A via chip selects its manager row, in that row's team (scrolling only if it is off screen).
@@ -2883,6 +2888,8 @@ type AgentListRowProps = {
   /** Each rail level's colour, root first, and the row's own (for the rail under its face). */
   railColours?: string[];
   ownColour?: string;
+  /** It waits on the person: the host's needs-you set holds an item from it (`waitsOn`). */
+  needsYou?: boolean;
   /** Something it launched waits on the person: its face rolls up to yellow. */
   needsBelow?: boolean;
   /** A new session took this role over from an exited one (a handoff) a moment ago. */
@@ -2935,6 +2942,7 @@ const AgentListRow = memo(function AgentListRow({
   hasKids = false,
   railColours = [],
   ownColour,
+  needsYou = false,
   needsBelow = false,
   freshContext = false,
   managerFolded,
@@ -2974,7 +2982,6 @@ const AgentListRow = memo(function AgentListRow({
     row.sessionId ? questionFor(s.pendingAsks, row.sessionId) : undefined,
   );
   const model = useRowModel(row);
-  const needsYou = isNeedsYouStatus(status);
   const names = roleRowNames(agentRowNames(row), facts.holds);
   const label = names.primary;
   const role = resolveAgentRole(row, { launched: facts.launched, choice: facts.choice });
@@ -3275,7 +3282,9 @@ const AgentListRow = memo(function AgentListRow({
                 <span
                   className="ag-avatar-wrap mt-px"
                   data-tone={avatarStatusGroup(rowMark)}
-                  data-ring={ringWithRollUp(tabRingOf(rowMark), needsBelow) ?? undefined}
+                  data-ring={
+                    ringWithRollUp(tabRingWith(rowMark, needsYou), needsBelow) ?? undefined
+                  }
                   data-present={presenceControl.present || undefined}
                   data-testid="agent-face-menu"
                   style={
