@@ -128,8 +128,10 @@ export function useNavItems({
   // `generic-dir` / `generic-file`.
   const [listedRootEntries, setViewerRootEntries] = useState<FileEntry[]>([]);
   const viewerRootEntries = cold ? NO_ENTRIES : listedRootEntries;
+  // The list's own root: a workspace's own folder at the top of its Files, else the team's root.
+  const listedRoot = rootPath ?? viewerRootPath;
   useEffect(() => {
-    if (!viewerRootPath || isDrilledIn) {
+    if (!listedRoot || isDrilledIn) {
       // Synchronous reset on filter change so stale entries don't
       // flash before the async listDirectory below resolves. The
       // entries are populated from a side-effectful IPC call so they
@@ -140,7 +142,7 @@ export function useNavItems({
       return;
     }
     let stale = false;
-    listDirectory(viewerRootPath)
+    listDirectory(listedRoot)
       .then((entries) => {
         if (stale) return;
         const filtered = entries.filter((e) => {
@@ -180,7 +182,7 @@ export function useNavItems({
     return () => {
       stale = true;
     };
-  }, [viewerRootPath, isDrilledIn, refreshKey]);
+  }, [listedRoot, isDrilledIn, refreshKey]);
 
   // Lifted side effects: per-folder listDirectory calls live here now.
   // PTS-2 follow-up: useOrphanFilesByPath retired. Md/html files in expanded

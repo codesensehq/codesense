@@ -112,6 +112,20 @@ describe("useNavItems with the agent context hidden", () => {
   });
 });
 
+describe("useNavItems at the top of a workspace's own folder", () => {
+  it("lists that folder's own loose files, not the team root's", async () => {
+    renderHook(() =>
+      useItems(false, {
+        tree: buildTree("ws", { absoluteDirPath: "/ctx/pipe/ws" }),
+        rootPath: "/ctx/pipe/ws",
+      }),
+    );
+    await act(async () => {});
+    expect(listDirectory).toHaveBeenCalledWith("/ctx/pipe/ws");
+    expect(listDirectory).not.toHaveBeenCalledWith("/ctx/pipe");
+  });
+});
+
 describe("useNavItems rooted at a workspace's own folder", () => {
   const useAtWorkspace = () =>
     useItems(false, {
