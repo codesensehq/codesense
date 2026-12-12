@@ -934,6 +934,32 @@ describe("a group delta", () => {
     expect(JSON.stringify(built)).toContain(AGENT_TILE);
   });
 
+  it("from another writer that replaced a tile, keeps the new one in its place, not both", async () => {
+    const { fg } = await hydrated();
+    // Another writer put a moved doc in ws-c's place; the person's swap was made on the tree
+    // before that, so it still holds ws-c.
+    const MOVED = "doc:acme:core/moved.md";
+    const replaced = split(
+      "row",
+      [leaf("ws-a"), split("column", [leaf("ws-b"), leaf(MOVED)])],
+      [40, 60],
+    );
+    const swap: KitOp = { op: "swap", a: "ws-a", b: "ws-b" };
+    const live = hub.watches.find((w) => !w.stopped && w.viewKey === `acme:${fg}`)!;
+    live.callback({
+      topic: "group",
+      viewKey: `acme:${fg}`,
+      rev: 1,
+      snapshot: [groupRow(fg, 4, replaced)],
+    });
+    save(FG, applyAll(TREE, [swap]), swap);
+    await flushGroupCommits();
+    const ops = commands.groupCommit.mock.calls.at(-1)?.[3] as KitOp[];
+    const built = JSON.stringify(ops.filter((op) => op.op !== "close"));
+    expect(built).toContain(MOVED);
+    expect(built).not.toContain('"ws-c"');
+  });
+
   it("from another writer brings what closed there", async () => {
     const { fg } = await hydrated();
     const closed: ClosedEntry = {

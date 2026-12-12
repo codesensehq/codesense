@@ -60,6 +60,7 @@ import type { KitOp } from "@/shared/tiling/kit-op";
 import {
   appendLeaf,
   leafPlace,
+  replaceLeafWorkspaceId,
   parseMosaicNode,
   presetOfTree,
   pruneLeaf,
@@ -242,6 +243,9 @@ interface LayoutFile {
   /** The leaves another writer's head brought, with the count of heads shown when each came
    *  (`headsShown`): a save asked for before then never saw them. */
   arrived: Map<string, number>;
+  /** A leaf another writer's head put in another's place (one in, one out), by the new id: the
+   *  old id it replaced. */
+  replaced: Map<string, string>;
   /** Each tile's tabs as the head holds them, by leaf id; a tile with one tab has none. */
   tabs: ReadonlyMap<string, SavedTabs>;
   /** Whether the window put the file's tabs back in its cells, so the cells are what to save. */
@@ -517,7 +521,13 @@ function noteArrived(f: LayoutFile, held: { rev: number; tree: MosaicNode | null
   if (held.rev === 0) return;
   headsShown += 1;
   const had = new Set(held.tree ? leafIds(held.tree) : []);
-  for (const id of f.tree ? leafIds(f.tree) : []) if (!had.has(id)) f.arrived.set(id, headsShown);
+  const now = f.tree ? leafIds(f.tree) : [];
+  const came = now.filter((id) => !had.has(id));
+  for (const id of came) f.arrived.set(id, headsShown);
+  // One leaf in for one out is a replace (a doc ref that moved, say): a save that still holds
+  // the old id takes the new one in its place.
+  const went = [...had].filter((id) => !now.includes(id));
+  if (came.length === 1 && went.length === 1) f.replaced.set(came[0], went[0]);
 }
 
 /** The key `f`'s not-found rows are kept by. */
@@ -565,6 +575,7 @@ async function fileFor(target: LayoutTarget): Promise<LayoutFile> {
     closed: [],
     unsent: [],
     arrived: new Map(),
+    replaced: new Map(),
     tabs: new Map(),
     restored: false,
     unparsed: false,
@@ -966,6 +977,12 @@ function withArrivedSince(
   for (const id of leafIds(f.tree)) {
     if ((f.arrived.get(id) ?? 0) <= asked || has.has(id)) continue;
     has.add(id);
+    const old = f.replaced.get(id);
+    if (tree && old !== undefined && has.has(old)) {
+      tree = replaceLeafWorkspaceId(tree, old, id);
+      has.delete(old);
+      continue;
+    }
     const place = leafPlace(f.tree, id);
     tree = !tree
       ? { kind: "leaf", id }
