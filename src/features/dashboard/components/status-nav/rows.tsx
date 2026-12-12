@@ -1346,9 +1346,9 @@ function FileRowBase({
             return;
           }
           goOnEnter(e, go);
+          peek.onKeyDown?.(e);
         }}
         onDoubleClick={go}
-        onKeyDown={peek.onKeyDown}
         onFocus={peek.onFocus}
       >
         <FileKindIcon kind={kind ?? fileKindOf(filePath)} className="cs-nav-ink" />
