@@ -39,7 +39,7 @@ export interface KeystrokeParts {
  * `alnumCode`, but only for macOS ⌘⌥ chords (Option rewrites them too:
  * `Opt+1` → `¡`, `Opt+G` → `©`).
  */
-const SYMBOL_KEY_TO_CODE: Record<string, string> = {
+export const SYMBOL_KEY_TO_CODE: Record<string, string> = {
   "[": "BracketLeft",
   "]": "BracketRight",
   "{": "BracketLeft",

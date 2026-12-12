@@ -17,6 +17,9 @@ export interface DispatchGateState {
   settingsPanelOpen: boolean;
   /** A workspace is focused in the active team: what a `workspace`-scoped action needs. */
   hasActiveWorkspace: boolean;
+  /** Tiles are on and a tile group is on screen (`tilesOnScreen`): with no workspace focused, a
+   *  `workspace` action that acts on tiles (`tiles`) fires, and any other says it needs one. */
+  tilesOnScreen?: boolean;
   /** A team is open (even with an empty/minimized roster). */
   hasTeam: boolean;
   /** Keyboard focus is in a row popup of the Agents pane (`isRowPopupFocused`), read when the key
@@ -95,7 +98,8 @@ export const ROW_POPUP_ALLOWED: ReadonlySet<string> = new Set([
  * Whether `action` may fire right now. The single gate shared by the keyboard
  * handler and the native-menu dispatcher.
  *
- * - `workspace` scope needs a focused workspace in the active team. On the Settings tab only
+ * - `workspace` scope needs a focused workspace in the active team; one that acts on tiles
+ *   (`tiles`) fires with a tile group on screen (`tilesOnScreen`) too. On the Settings tab only
  *   `SETTINGS_TAB_WORKSPACE_ALLOWED` dispatches (the terminal-section actions);
  * - `team` scope needs an open team. On the Settings tab only `SETTINGS_TAB_BLOCKED`
  *   is suppressed;
@@ -111,15 +115,28 @@ export function isDispatchable(action: ShortcutAction, state: DispatchGateState)
   return !action.unavailableReason?.() && passesGate(action, state);
 }
 
+/** What a key that acts on a workspace says with tile groups alone on screen. */
+export const NEEDS_WORKSPACE = "Open a workspace first: this key acts on a workspace.";
+
 /** Why `action` can't act where focus is, when that alone stops it: every other gate (a row
  *  popup, the Settings tab, a team, `available`) lets it through, so its key and menu item say
- *  the reason. Undefined when it can act, or another gate skips it as it would any action. */
+ *  the reason. A `workspace` action that doesn't act on tiles, with tile groups on screen and no
+ *  workspace focused, says it needs one. Undefined when it can act, or another gate skips it as it
+ *  would any action. */
 export function unavailableHere(
   action: ShortcutAction,
   state: DispatchGateState,
 ): string | undefined {
   const reason = action.unavailableReason?.();
-  return reason && passesGate(action, state) ? reason : undefined;
+  if (reason) return passesGate(action, state) ? reason : undefined;
+  // It would pass with a workspace focused: only the workspace stops it.
+  const needsWorkspace =
+    action.scope === "workspace" &&
+    !action.tiles &&
+    !state.hasActiveWorkspace &&
+    !!state.tilesOnScreen &&
+    passesGate(action, { ...state, hasActiveWorkspace: true });
+  return needsWorkspace ? NEEDS_WORKSPACE : undefined;
 }
 
 function passesGate(action: ShortcutAction, state: DispatchGateState): boolean {
@@ -129,7 +146,7 @@ function passesGate(action: ShortcutAction, state: DispatchGateState): boolean {
   if (!ROW_POPUP_ALLOWED.has(action.id) && state.rowPopupFocused) return false;
   if (action.scope === "workspace") {
     return (
-      state.hasActiveWorkspace &&
+      (state.hasActiveWorkspace || (!!action.tiles && !!state.tilesOnScreen)) &&
       (!state.settingsPanelOpen || SETTINGS_TAB_WORKSPACE_ALLOWED.has(action.id))
     );
   }

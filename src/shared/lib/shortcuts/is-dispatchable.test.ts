@@ -8,6 +8,8 @@ import {
   SETTINGS_TAB_BLOCKED,
   SETTINGS_TAB_WORKSPACE_ALLOWED,
   isDispatchable,
+  NEEDS_WORKSPACE,
+  unavailableHere,
   type DispatchGateState,
 } from "./is-dispatchable";
 import { SHORTCUT_ACTIONS, resolveBindings, type ShortcutAction } from "./registry";
@@ -228,6 +230,36 @@ describe("isDispatchable", () => {
       for (const a of SHORTCUT_ACTIONS.filter((x) => x.scope === "workspace")) {
         expect(isDispatchable(a, state()), a.id).toBe(true);
         expect(isDispatchable(a, state({ hasActiveWorkspace: false })), a.id).toBe(false);
+      }
+    });
+  });
+
+  describe("with tile groups on screen and no workspace focused", () => {
+    const tilesAlone = () => state({ ...NO_WORKSPACE, tilesOnScreen: true });
+    const workspaceKeys = () => SHORTCUT_ACTIONS.filter((x) => x.scope === "workspace");
+
+    it("a workspace key that acts on tiles fires", () => {
+      const tileKeys = workspaceKeys().filter((x) => x.tiles);
+      expect(tileKeys.map((x) => x.id)).toContain("viewer.focus-pane-left");
+      for (const a of tileKeys) {
+        expect(isDispatchable(a, tilesAlone()), a.id).toBe(true);
+        expect(unavailableHere(a, tilesAlone()), a.id).toBeUndefined();
+      }
+    });
+
+    it("any other workspace key says it needs a workspace, and runs nothing", () => {
+      const others = workspaceKeys().filter((x) => !x.tiles);
+      expect(others.map((x) => x.id)).toContain("viewer.cycle-workspace-next");
+      for (const a of others) {
+        expect(isDispatchable(a, tilesAlone()), a.id).toBe(false);
+        expect(unavailableHere(a, tilesAlone()), a.id).toBe(NEEDS_WORKSPACE);
+      }
+    });
+
+    it("says nothing with no tile on screen either: the key is left alone", () => {
+      for (const a of workspaceKeys()) {
+        expect(isDispatchable(a, state(NO_WORKSPACE)), a.id).toBe(false);
+        expect(unavailableHere(a, state(NO_WORKSPACE)), a.id).toBeUndefined();
       }
     });
   });

@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: MIT
 import { useEffect } from "react";
 
-import { focusedWorkspaceOf } from "@/shared/hooks/use-active-workspace-context";
-import { isRowPopupFocused, editorOwnsShortcut } from "@/shared/lib/focus-utils";
-import { isDispatchable, type DispatchGateState } from "@/shared/lib/shortcuts/is-dispatchable";
+import { sayUnavailable, windowDispatchGate } from "@/shared/hooks/handle-shortcut-keydown";
+import { editorOwnsShortcut } from "@/shared/lib/focus-utils";
+import {
+  isDispatchable,
+  unavailableHere,
+  type DispatchGateState,
+} from "@/shared/lib/shortcuts/is-dispatchable";
 import { matchesKeystroke } from "@/shared/lib/shortcuts/keystroke";
 import {
   resolveBindings,
@@ -11,10 +15,7 @@ import {
   type ShortcutAction,
 } from "@/shared/lib/shortcuts/registry";
 import { isTerminalBracketKey } from "@/shared/lib/shortcuts/terminal-chord";
-import { getActiveTeamKey, NO_TEAM_SENTINEL } from "@/shared/lib/team-key";
 import { useShortcutsStore } from "@/shared/stores/shortcuts-store";
-import { useUiStore } from "@/shared/stores/ui-store";
-import { getViewerState } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
 
 import { CLI_HOST_SELECTOR, inTerminalArea } from "../lib/cli-host";
 
@@ -108,15 +109,7 @@ export interface WorkspaceCycleInterceptDeps {
 
 /** `main`'s: its stores' gate, and the action's own `run`. */
 const MAIN_DEPS: WorkspaceCycleInterceptDeps = {
-  gate: () => {
-    const teamKey = getActiveTeamKey();
-    return {
-      hasTeam: teamKey !== NO_TEAM_SENTINEL,
-      hasActiveWorkspace: focusedWorkspaceOf(getViewerState(), teamKey) !== null,
-      settingsPanelOpen: useUiStore.getState().settingsPanelOpen,
-      rowPopupFocused: isRowPopupFocused(),
-    };
-  },
+  gate: windowDispatchGate,
   run: (action) => action.run(),
 };
 
@@ -138,20 +131,24 @@ export function useWorkspaceCycleIntercept(
       const host = target.closest(CLI_HOST_SELECTOR);
       if (host && host.getAttribute("data-repo-path") !== repoPath) return;
 
-      const gate = deps.gate();
+      // The gate is read once a chord matches: every other key is typing for the shell.
+      let gate: DispatchGateState | undefined;
       const bindings = resolveBindings(useShortcutsStore.getState().shortcuts);
       for (const id of PTY_INTERCEPTED_ACTION_IDS) {
         const action = SHORTCUT_ACTIONS.find((a) => a.id === id);
-        if (!action || !isDispatchable(action, gate) || editorOwnsShortcut(id, event.target))
-          continue;
+        if (!action || editorOwnsShortcut(id, event.target)) continue;
         const keystroke = bindings.get(id)?.terminalKeystroke;
         // ⌘ only on macOS: a Control chord from the terminal is shell input.
-        if (keystroke && matchesKeystroke(event, keystroke, { macCmdOnly: true })) {
-          event.preventDefault();
-          event.stopPropagation();
-          deps.run(action);
-          return;
-        }
+        if (!keystroke || !matchesKeystroke(event, keystroke, { macCmdOnly: true })) continue;
+        gate ??= deps.gate();
+        // A key that can't act here still keeps the chord from the shell, and says why.
+        const reason = unavailableHere(action, gate);
+        if (!reason && !isDispatchable(action, gate)) continue;
+        event.preventDefault();
+        event.stopPropagation();
+        if (reason) sayUnavailable(action, reason);
+        else deps.run(action);
+        return;
       }
     };
 

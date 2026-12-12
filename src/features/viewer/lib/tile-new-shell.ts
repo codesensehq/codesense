@@ -258,6 +258,17 @@ export function newShellInFocusedAgentTile(teamKey = getActiveTeamKey()): boolea
   });
 }
 
+/**
+ * ⌘T with tiles on and no workspace focused: a new shell as the front tab of the focused tile,
+ * as + New tab's Terminal row opens one; the status line says when it can't start. False, opening
+ * nothing, with the flag off, this window without focus, or no tile with tabs of its own focused.
+ */
+export function newShellInFocusedTile(teamKey = getActiveTeamKey()): boolean {
+  // A satellite's ⌘T forwarded here would act on this window's stale focused tile.
+  if (!document.hasFocus()) return false;
+  return newShellFromFocusedTile(teamKey, (cell) => ({ cell }));
+}
+
 /** Opens a new shell at `target` of the focused tile with tabs of its own. False, opening
  *  nothing, with the flag off, no such tile focused, or no target for it. */
 function newShellFromFocusedTile(

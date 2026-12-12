@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { useEffect } from "react";
 
-import { isRowPopupFocused } from "@/shared/lib/focus-utils";
-import { handleShortcutKeydown } from "@/shared/hooks/handle-shortcut-keydown";
+import { handleShortcutKeydown, windowDispatchGate } from "@/shared/hooks/handle-shortcut-keydown";
 import { useShortcutsStore } from "@/shared/stores/shortcuts-store";
-import { useUiStore } from "@/shared/stores/ui-store";
-import { useViewerStore } from "@/shared/stores/viewer-store";
-import { focusedWorkspaceOf } from "@/shared/hooks/use-active-workspace-context";
-import { NO_TEAM_SENTINEL, useActiveTeamKey } from "@/shared/lib/team-key";
 
 /**
  * `main`'s keyboard handler (the keydown body is `handleShortcutKeydown`, which a satellite
@@ -18,7 +13,7 @@ import { NO_TEAM_SENTINEL, useActiveTeamKey } from "@/shared/lib/team-key";
  *
  * Mount ONCE at the app root. A workspace-scoped action (`scope:
  * "workspace"`) is skipped entirely when no workspace is focused in the
- * active team. The handler does not match, does not `preventDefault`, and the event falls
+ * active team and no tile group is on screen. The handler does not match, does not `preventDefault`, and the event falls
  * through to whatever would normally handle it (browser / OS). This is the
  * "suppress entirely" behavior: eating a key that couldn't do anything
  * meaningful is worse than leaving it alone.
@@ -48,33 +43,19 @@ import { NO_TEAM_SENTINEL, useActiveTeamKey } from "@/shared/lib/team-key";
  */
 export function useShortcutHandler(): void {
   const shortcuts = useShortcutsStore((s) => s.shortcuts);
-  // Workspace-scoped actions need a workspace focused in the active team, read the way the
-  // native menu reads it. Presence only, selected as booleans: the handler never reads workspace fields, so swapping the
-  // focused workspace for another re-renders nothing and re-subscribes nothing.
-  const teamKey = useActiveTeamKey();
-  const hasActiveWorkspace = useViewerStore((s) => focusedWorkspaceOf(s, teamKey) !== null);
-  // `team`-scoped actions (tray nav) fire whenever a team is open, even with no focused
-  // workspace (the empty/minimized-roster state).
-  const hasTeam = teamKey !== NO_TEAM_SENTINEL;
-  const settingsPanelOpen = useUiStore((s) => s.settingsPanelOpen);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) =>
       handleShortcutKeydown(e, {
         shortcuts,
-        // Shared dispatchability gate: a key blocked here matches what the native
-        // menu blocks — see `isDispatchable`. Where focus is is read as the key fires.
-        gate: () => ({
-          settingsPanelOpen,
-          hasActiveWorkspace,
-          hasTeam,
-          rowPopupFocused: isRowPopupFocused(),
-        }),
+        // Shared dispatchability gate, read as the key fires: a key blocked here matches what
+        // the native menu blocks — see `isDispatchable`.
+        gate: windowDispatchGate,
         run: (action) => action.run(),
       });
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
-  }, [shortcuts, hasActiveWorkspace, hasTeam, settingsPanelOpen]);
+  }, [shortcuts]);
 }
 
 export { matchShortcut } from "@/shared/hooks/handle-shortcut-keydown";

@@ -3,12 +3,10 @@ import { toast } from "sonner";
 
 import { beginContextNavigation } from "@/shared/lib/context-navigation";
 import { handlePanelMenuAction } from "@/features/shell/right-pane/panel-menu";
-import { isRowPopupFocused, editorOwnsShortcut } from "@/shared/lib/focus-utils";
+import { editorOwnsShortcut } from "@/shared/lib/focus-utils";
 import { isDispatchable, unavailableHere } from "@/shared/lib/shortcuts/is-dispatchable";
 import { findShortcutAction } from "@/shared/lib/shortcuts/registry";
-import { NO_TEAM_SENTINEL } from "@/shared/lib/team-key";
-import { getActiveWorkspaceContext } from "@/shared/hooks/use-active-workspace-context";
-import { useUiStore } from "@/shared/stores/ui-store";
+import { sayUnavailable, windowDispatchGate } from "@/shared/hooks/handle-shortcut-keydown";
 
 /** Where a dispatch came from: the native menu (`menu:action`) or a key a frame forwarded. */
 type DispatchSource = "menu" | "frame";
@@ -84,13 +82,10 @@ export function dispatchMenuAction(payload: string, source: DispatchSource = "me
   }
   // The active team's focused workspace (`focusedWorkspaceOf`), the same read the keyboard
   // handler gates on.
-  const gate = getMenuActionGate();
+  const gate = windowDispatchGate();
   // One that can't act where focus is, and only for that, says why, as its key does.
   const reason = unavailableHere(action, gate);
-  if (reason) {
-    toast(reason, { id: `unavailable:${action.id}` });
-    return;
-  }
+  if (reason) return sayUnavailable(action, reason);
   const dispatchable = isDispatchable(action, gate);
   if (!dispatchable) return;
 
@@ -102,15 +97,4 @@ export function dispatchMenuAction(payload: string, source: DispatchSource = "me
 /** Run an action for a key a frame forwarded; the other half of a keystroke the menu also saw. */
 export function dispatchFrameShortcut(payload: string): void {
   dispatchMenuAction(payload, "frame");
-}
-
-/** Read the current UI gate for imperative menu and iframe shortcut handlers. */
-export function getMenuActionGate() {
-  const { teamKey, workspace } = getActiveWorkspaceContext();
-  return {
-    settingsPanelOpen: useUiStore.getState().settingsPanelOpen,
-    hasActiveWorkspace: workspace !== null,
-    hasTeam: teamKey !== NO_TEAM_SENTINEL,
-    rowPopupFocused: isRowPopupFocused(),
-  };
 }
