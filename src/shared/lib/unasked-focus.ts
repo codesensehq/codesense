@@ -28,23 +28,18 @@ export function unasked(): boolean {
 }
 
 /** Whether nothing holds the keyboard: focus is on the page itself, or nowhere. */
-function keyboardFree(): boolean {
+export function nothingHasFocus(): boolean {
   if (typeof document === "undefined") return true;
   const active = document.activeElement;
-  return !active || active === document.body || active === document.documentElement;
+  return !active || active === document.body;
 }
 
 /**
  * Whether a focus move may land: always for the person's own (`asked`), and for one they did not
- * ask for only when the keyboard is free or already inside the place it moves to (`inside`, from
- * the focused element).
+ * ask for only when the keyboard is free or already inside the place it moves to (`inside`).
  */
-export function mayTakeFocus(
-  inside: (focused: Element) => boolean,
-  asked: boolean = !unasked(),
-): boolean {
-  if (asked || keyboardFree()) return true;
-  return inside(document.activeElement as Element);
+export function mayTakeFocus(inside: () => boolean, asked: boolean = !unasked()): boolean {
+  return asked || nothingHasFocus() || inside();
 }
 
 /** Captures whose change the code running now is, for the work it defers: the returned runner

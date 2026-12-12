@@ -24,11 +24,11 @@ import {
   setPanelVisible,
 } from "@/shared/stores/panel-behaviour";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { nothingHasFocus } from "@/shared/lib/unasked-focus";
 import { focusLandmarkStop, focusedLandmarkStop } from "@/shared/tiling/landmarks";
 
 import {
   areaLandmark,
-  onPage,
   sendWorkspaceToArea,
   slotAreas,
   useSlotAreas,
@@ -46,7 +46,7 @@ export function setRightAreaOpen(open: boolean): void {
   // After the commit: the tiles' bodies mount, or the area's go.
   requestAnimationFrame(() => {
     if (open && focusArea(RIGHT_AREA)) return;
-    if (hadFocus || onPage()) focusMain();
+    if (hadFocus || nothingHasFocus()) focusMain();
   });
 }
 

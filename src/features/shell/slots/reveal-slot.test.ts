@@ -15,6 +15,7 @@ import {
   INBOX_PANEL_ID,
   SCRATCH_PANEL_ID,
 } from "../right-pane/right-pane-layout";
+import { asAgent } from "@/shared/lib/unasked-focus";
 vi.mock("@/tauri/commands", async (original) => ({
   ...(await original<typeof import("@/tauri/commands")>()),
   readDashboardProfile: vi.fn(async () => null),
@@ -536,6 +537,24 @@ describe("with the right slot on, the right pane's surfaces open as tiles", () =
   afterEach(() => {
     useViewerStore.getState().applyLayout({ kind: "rightSlot", on: false });
     useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+  });
+
+  it("an agent's Inbox open leaves the person typing in a tile where they are", () => {
+    const typing = document.body.appendChild(document.createElement("input"));
+    typing.focus();
+    try {
+      asAgent(() =>
+        revealSlot("right-pane", { surface: "inbox", intent: { conversation: "#qa" } }),
+      );
+      expect(tiles.open).toHaveBeenCalledWith("acme:dev", "inbox:acme");
+      expect(usePaneStore.getState().pendingIntents["tile:inbox:acme"]).toEqual({
+        conversation: "#qa",
+        focusComposer: false,
+        focusList: false,
+      });
+    } finally {
+      typing.remove();
+    }
   });
 
   it("the Inbox opens as the org's Inbox tile, with the intent passed on", () => {

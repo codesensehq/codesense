@@ -24,7 +24,7 @@ import {
   type AreaStop,
 } from "@/shared/tiling/landmarks";
 import { setFocusedAreaScopeReader, type TileScopeId } from "@/features/viewer/lib/tile-scope";
-import { mayTakeFocus } from "@/shared/lib/unasked-focus";
+import { mayTakeFocus, nothingHasFocus } from "@/shared/lib/unasked-focus";
 
 /** A registered area: exactly these fields. */
 export interface SlotArea {
@@ -193,10 +193,9 @@ let heldBy: Element | null = null;
 let landing = false;
 
 /** Focus is on the page, on nothing: what held it went (an edge that hid, a tile that closed). */
-export const onPage = () => !document.activeElement || document.activeElement === document.body;
 
 /** Focus left the area with what held it: gone, with focus on the page. */
-const heldByGone = () => !!heldBy && !heldBy.isConnected && onPage();
+const heldByGone = () => !!heldBy && !heldBy.isConnected && nothingHasFocus();
 
 /** The area focus is in, or was last in (see `SlotAreasState.focused`); none once the element that
  *  held it is gone with focus left on the page (its tile closed under it), which no focus event
@@ -223,7 +222,7 @@ export function leaveAreaFocus(id: string): void {
 /** Follows a focus move into or out of a stop. Leaving a stop, focus is on the page until it
  *  lands, so where it went is read once it has (`settleFocus`). */
 function followFocus(): void {
-  if (!onPage()) return settleFocus();
+  if (!nothingHasFocus()) return settleFocus();
   if (landing) return;
   landing = true;
   setTimeout(() => {
@@ -237,7 +236,7 @@ function followFocus(): void {
 function settleFocus(): void {
   const active = document.activeElement;
   const stop = focusedLandmarkStop();
-  if (stop === null && !onPage() && active?.closest(POPUP)) return;
+  if (stop === null && !nothingHasFocus() && active?.closest(POPUP)) return;
   const focused =
     stop === null
       ? null

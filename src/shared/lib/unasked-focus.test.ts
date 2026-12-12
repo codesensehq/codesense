@@ -19,7 +19,7 @@ it("lets the person's own move land anywhere", () => {
 
 it("lets an agent's move land only where the keyboard is free or already is", () => {
   const chat = typingIn("chat");
-  const inside = (el: Element) => chat.contains(el);
+  const inside = () => chat.contains(document.activeElement);
   expect(asAgent(() => mayTakeFocus(() => false))).toBe(false);
   expect(asAgent(() => mayTakeFocus(inside))).toBe(true);
   (document.activeElement as HTMLElement).blur();

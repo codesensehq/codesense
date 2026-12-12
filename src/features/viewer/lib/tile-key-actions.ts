@@ -1203,7 +1203,9 @@ const FOCUS_FRAMES = 3;
  *  onto its shown tab. With `joined`, a key just opened among a workspace's tabs: the switch makes
  *  the workspace current and its tab, not its terminal, takes the keyboard. A move inside an
  *  agent's change (`asAgent`) lands only where the keyboard is free (`mayTakeFocus`), checked
- *  again when it lands: the person typing in another tile keeps it, and the tile-focus store too. */
+ *  again when it lands: refused, the person typing in another tile keeps the keyboard, the
+ *  tile-focus store its tile and the switch its current workspace. The open itself (the tab
+ *  added and shown) is already committed. */
 function focusCell(scope: KeyScope, cell: string, { joined = false } = {}): void {
   const asked = !unasked();
   const may = () => mayTakeFocus(() => holdsKeyboard(scope, cell), asked);

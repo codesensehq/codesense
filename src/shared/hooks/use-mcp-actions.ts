@@ -116,8 +116,8 @@ export const AGENT_DOC_OPENER: LayoutActor = { kind: "agent", id: "post_agent_me
 
 /**
  * Opens an agent's DrillDoc as a person's open of the file does, nothing else lost: as a tile tab
- * with tiles on, else as one more viewer tab. Unless the person asked to be taken to it (`focus`),
- * and then only while they hold the keyboard nowhere else, it takes no focus, moves no panel and starts no workspace. With `beside`, the posting session,
+ * with tiles on, else as one more viewer tab. It takes focus only when the person asked to be
+ * taken to it (`focus`) and holds the keyboard nowhere else (`asAgent`); otherwise it takes none, moves no panel and starts no workspace. With `beside`, the posting session,
  * it opens beside the tile holding that session's terminal, as Open to the side does; with no such
  * tile on screen it opens as without.
  */

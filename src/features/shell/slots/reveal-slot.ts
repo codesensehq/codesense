@@ -43,6 +43,7 @@ import {
   type SlotId,
   type SlotPresentation,
 } from "./slot-registry";
+import { mayTakeFocus } from "@/shared/lib/unasked-focus";
 
 export interface RevealSlotOptions {
   focus?: boolean;
@@ -343,8 +344,10 @@ function revealInTile(dashboard: string, options: RevealSlotOptions): boolean {
   return true;
 }
 /** The Inbox's intent as the right pane takes it: a conversation or message focuses the
- *  composer, anything else the list. */
+ *  composer, anything else the list. An agent's open (`asAgent`) while the person holds the
+ *  keyboard elsewhere shows the Inbox and focuses neither. */
 function inboxIntent(intent: PaneIntent | undefined): PaneIntent {
+  if (!mayTakeFocus(() => false)) return { ...intent, focusComposer: false, focusList: false };
   return {
     focusComposer: !!(intent?.conversation || intent?.messageId),
     ...intent,
@@ -367,7 +370,8 @@ function revealAsTile(options: RevealSlotOptions): void {
     });
     return;
   }
-  const ref = surface === "inbox" ? undefined : resolveSlot("right-pane", options).dashboard?.dashboardRef;
+  const ref =
+    surface === "inbox" ? undefined : resolveSlot("right-pane", options).dashboard?.dashboardRef;
   const key = surface === "inbox" ? `inbox:${org}` : ref ? dashboardRefKey(ref) : null;
   if (!key) return;
   const intent = surface === "inbox" ? inboxIntent(options.intent) : options.intent;
