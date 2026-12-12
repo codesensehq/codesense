@@ -434,6 +434,17 @@ function saveTabsSoon(id: string): void {
   );
 }
 
+/** Writes every tab change still settling now, for a quit: resolves once each write landed. */
+export async function flushNamedWorkspaceTabs(): Promise<void> {
+  const ids = [...tabSaves.keys()];
+  for (const id of ids) {
+    cancelTabsSave(id);
+    const entry = entries.get(id);
+    if (entry) persistSoon(entry.record);
+  }
+  await Promise.all(ids.flatMap((id) => writes.get(id) ?? []));
+}
+
 function cancelTabsSave(id: string): void {
   clearTimeout(tabSaves.get(id));
   tabSaves.delete(id);
