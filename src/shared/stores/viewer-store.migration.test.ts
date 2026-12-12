@@ -633,7 +633,8 @@ describe("T.4 migration — schemaVersion 1 → 2 slice re-bucketing", () => {
       viewer: {
         schemaVersion: 3,
         openTabs: {
-          [TEAM_KEY]: [{ path: "stale.md", name: "stale" }],
+          "acme:gone": [{ path: "stale.md", name: "stale" }],
+          [TEAM_KEY]: [{ path: "other.md", name: "other" }],
           [ANOTHER_TEAM_KEY]: [{ path: "kept.md", name: "kept" }],
           "_no_team:_none": [{ path: "sentinel.md", name: "sentinel" }],
         },
@@ -644,8 +645,17 @@ describe("T.4 migration — schemaVersion 1 → 2 slice re-bucketing", () => {
     await useViewerStore.getState().loadPersistedState();
 
     const s = useViewerStore.getState();
-    // TEAM_KEY ("acme:default") isn't in workspaceRepos → pruned.
-    expect(s.openTabs[TEAM_KEY]).toBeUndefined();
+    // A team no org has any more ("acme:gone") is pruned.
+    expect(s.openTabs["acme:gone"]).toBeUndefined();
+    // A team the org store knows that isn't the active one (only another team's repos are
+    // loaded) keeps its state: a relaunch must not drop it, nor the next save delete it.
+    expect(s.openTabs[TEAM_KEY]).toHaveLength(1);
+    // Nor does the first save delete it from disk (a patch's null removes a field).
+    await useViewerStore.getState().flushPersist();
+    const nulled = saveAppStateMock.mock.calls.some(
+      ([json]) => JSON.parse(String(json))?.viewer?.openTabs?.[TEAM_KEY] === null,
+    );
+    expect(nulled).toBe(false);
     // ANOTHER_TEAM_KEY matches the seeded workspaceRepo → preserved.
     expect(s.openTabs[ANOTHER_TEAM_KEY]).toHaveLength(1);
     // Sentinel bucket is always valid.
