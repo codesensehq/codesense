@@ -2,11 +2,15 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 
-const { listDirectory } = vi.hoisted(() => ({ listDirectory: vi.fn() }));
+const { listDirectory, setTeamNavPin } = vi.hoisted(() => ({
+  listDirectory: vi.fn(),
+  setTeamNavPin: vi.fn(async () => {}),
+}));
 vi.mock("@/tauri/commands", async () => ({
   ...(await vi.importActual<typeof import("@/tauri/commands")>("@/tauri/commands")),
   listDirectory,
   getTeamNavPins: vi.fn(async () => []),
+  setTeamNavPin,
 }));
 
 import { useNavItems } from "./use-nav-items";
@@ -105,5 +109,20 @@ describe("useNavItems with the agent context hidden", () => {
     );
     await act(async () => {});
     expect(docNames(result.current.flatItems)).toEqual(["CLAUDE.md"]);
+  });
+});
+
+describe("useNavItems rooted at a workspace's own folder", () => {
+  const useAtWorkspace = () =>
+    useItems(false, {
+      tree: buildTree("ws", { absoluteDirPath: "/ctx/pipe/ws" }),
+      rootPath: "/ctx/pipe/ws",
+      surface: { sourceRepoPath: "", orgRoot: "/org", team: "planning" },
+    });
+
+  it("keys a team pin to the team's root, so every workspace and teammate reads it the same", () => {
+    const { result } = renderHook(useAtWorkspace);
+    act(() => result.current.toggleTeamPin("/ctx/pipe/ws/plan.md", true));
+    expect(setTeamNavPin).toHaveBeenCalledWith("/org", "planning", "ws/plan.md", true);
   });
 });
