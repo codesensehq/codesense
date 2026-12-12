@@ -34,6 +34,17 @@ export function addressToUrl(text: string): string | null {
   return SEARCH_URL + encodeURIComponent(typed);
 }
 
+/** Why the Browser won't open what the person typed, or null when it will (or nothing was
+ *  typed): said in the tile, since a refused address otherwise does nothing. */
+export function refusedText(text: string): string | null {
+  const typed = text.trim();
+  const scheme = NOT_WEB.exec(typed)?.[1];
+  if (scheme) return `The Browser won't open ${scheme.toLowerCase()}: addresses.`;
+  if (/^https?:/i.test(typed) && !parses(typed))
+    return "That isn't a web address the Browser can open.";
+  return null;
+}
+
 const parses = (url: string) => {
   try {
     new URL(url);

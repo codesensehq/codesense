@@ -15,6 +15,7 @@
  *   Undo at its last address.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { toast } from "sonner";
 import { hasMod } from "@/shared/lib/shortcuts/keystroke";
 import { ArrowLeft, ArrowRight, Globe, Lock, RotateCw, X } from "lucide-react";
 
@@ -24,6 +25,7 @@ import type { TileBodyContext } from "@/shared/tiling/tile-host";
 import {
   addressToUrl,
   openingText,
+  refusedText,
   pageTabName,
   SEARCH_URL,
   splitUrl,
@@ -204,7 +206,12 @@ export function BrowserTileBody({
   const go = useCallback(
     (text: string, search = false) => {
       const url = search ? SEARCH_URL + encodeURIComponent(text.trim()) : addressToUrl(text);
-      if (!url) return;
+      if (!url) {
+        // A refused address would otherwise do nothing: the tile says why.
+        const why = refusedText(text);
+        if (why) toast(why);
+        return;
+      }
       setStart(false);
       rememberAddress(tileKey, url);
       void browserNavigate(tileKey, url).catch(() => {});

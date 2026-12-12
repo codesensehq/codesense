@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   addressToUrl,
   KEYCHAIN_WAIT,
+  refusedText,
   openingText,
   pageTabName,
   SEARCH_URL,
@@ -103,5 +104,21 @@ describe("the stage while the engine starts", () => {
   it("says the browser is starting when the tab has no site yet", () => {
     expect(openingText(null)).toBe("Starting the browser…");
     expect(openingText("")).toBe("Starting the browser…");
+  });
+});
+
+describe("refusedText", () => {
+  it("says which kind of address the Browser won't open", () => {
+    expect(refusedText("file:///etc/hosts")).toBe("The Browser won't open file: addresses.");
+    expect(refusedText("JavaScript:alert(1)")).toBe(
+      "The Browser won't open javascript: addresses.",
+    );
+    expect(refusedText("https://")).toBe("That isn't a web address the Browser can open.");
+  });
+
+  it("says nothing for an address it opens, a search or nothing typed", () => {
+    for (const typed of ["example.com", "https://example.com", "about:blank", "re:invent", " "]) {
+      expect(refusedText(typed), typed).toBeNull();
+    }
   });
 });
