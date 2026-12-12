@@ -319,17 +319,11 @@ describe("rebaseLayoutUndo: a change nobody recorded", () => {
   });
 
   it("clears them when a key that went names a tile of a step", () => {
-    recordMove();
     // "c"'s own tab goes: a step's tile "c" would lose the tab it is named for.
     const tabsC = { a: ["t1", "t2"], b: ["t3"], c: ["c", "t4"] };
-    resetLayoutUndoForTests();
     recordLayoutChange(snap(tree, tabsC), snap(swapLeaves(tree, "a", "c"), tabsC), PERSON);
     const now = snap(swapLeaves(tree, "a", "c"), tabsC);
     rebaseLayoutUndo(now, snap(now.tree, { ...tabsC, c: ["t4"] }));
-    expect(nextLayoutUndo("ws-1")).toBeNull();
-  });
-});
-    rebaseLayoutUndo(moved, emptied);
     expect(nextLayoutUndo("ws-1")).toBeNull();
   });
 });
