@@ -588,9 +588,12 @@ function reshow(f: LayoutFile, before: MosaicNode | null): void {
   const after = applyAll(f.tree, [...f.pending.values()]);
   f.shown = after === KIT_OP_FAILED ? f.tree : after;
   if (sameTree(before, f.shown)) return;
-  headsShown += 1;
-  const had = new Set(before ? leafIds(before) : []);
-  for (const id of f.shown ? leafIds(f.shown) : []) if (!had.has(id)) f.arrived.set(id, headsShown);
+  // A file's first read is no other writer's: only a tile a later head brings is new.
+  if (before) {
+    headsShown += 1;
+    const had = new Set(leafIds(before));
+    for (const id of f.shown ? leafIds(f.shown) : []) if (!had.has(id)) f.arrived.set(id, headsShown);
+  }
   show(f);
 }
 

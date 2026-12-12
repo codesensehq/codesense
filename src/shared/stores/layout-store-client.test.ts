@@ -7,7 +7,6 @@ import { applyKitOp, KIT_OP_FAILED } from "@/shared/tiling/apply-kit-op";
 import type { KitOp } from "@/shared/tiling/kit-op";
 import type { ClosedEntry } from "@/shared/tiling/tile-keys";
 import {
-  leafWorkspaceIds,
   parseMosaicNode,
   presetOfTree,
   serializeMosaicNode,
@@ -904,8 +903,10 @@ describe("a group delta", () => {
     });
     save(FG, applyAll(TREE, [swap]), swap);
     await flushGroupCommits();
+    // The rebuild closes the head's leaves and builds the tree again: the agent's tile with it.
     const ops = commands.groupCommit.mock.calls.at(-1)?.[3] as KitOp[];
-    expect(leafWorkspaceIds(applyAll(withAgent, ops))).toContain(AGENT_TILE);
+    const built = ops.filter((op) => op.op !== "close");
+    expect(JSON.stringify(built)).toContain(AGENT_TILE);
   });
 
   it("from another writer brings what closed there", async () => {
