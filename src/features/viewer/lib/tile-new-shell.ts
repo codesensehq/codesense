@@ -4,8 +4,8 @@
  * the focused tile, and + New tab's Terminal and Agent… rows open one as a tile's front tab. It
  * starts as a tab of the team's active workspace, as ⌘T's shell or the new terminal chooser's
  * agent does, then moves into the tile through the one open of a terminal into a tile
- * (`openTerminalInTile`), the same session. Once the tile shows it, the
- * change is recorded once for layout undo and keyboard focus goes to it.
+ * (`openTerminalInTile`), the same session. The open is recorded once for layout undo as it
+ * happens; once the tile shows it, keyboard focus goes to it.
  *
  * ⌘T over a focused tile that holds an agent opens a shell as that tile's front tab, on this Mac
  * even when the agent runs on another machine or that machine is offline. The tile's workspace
@@ -155,8 +155,8 @@ type StartedMove =
   | { status: "failed" };
 
 /** Waits for the started terminal `session` to get a home, then opens it in the tiles at the
- *  target `targetOf` picks for its tile key; once its tile shows it, the change is recorded once
- *  for layout undo and keyboard focus goes to it. */
+ *  target `targetOf` picks for its tile key, recorded once for layout undo as it opens; once its
+ *  tile shows it, keyboard focus goes to it. */
 async function moveStartedIntoTile(
   teamKey: string,
   session: string,

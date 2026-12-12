@@ -292,9 +292,43 @@ describe("rebaseLayoutUndo: a change nobody recorded", () => {
     expect(nextLayoutUndo("ws-1")).toBeNull();
   });
 
-  it("clears them when a step would be left with an empty tile", () => {
+  it("never gives a step a tab twice: a swap to a key a step holds is that key going", () => {
+    // A step whose before holds t9 beside t1; then t1's page goes to t9 in place.
+    recordLayoutChange(
+      snap(tree, { a: ["t1", "t9"], b: ["t3"], c: ["t4"] }),
+      snap(tree, { a: ["t1"], b: ["t3"], c: ["t4"] }),
+      PERSON,
+    );
+    const now = snap(tree, { a: ["t1"], b: ["t3"], c: ["t4"] });
+    const paged = snap(tree, { a: ["t9"], b: ["t3"], c: ["t4"] });
+    rebaseLayoutUndo(now, paged);
+    // The step would put t9 back beside itself: it is no step any more, so it goes.
+    expect(nextLayoutUndo("ws-1")).toBeNull();
+    expect(undoLayoutChange(paged)).toBeNull();
+  });
+
+  it("carries the redo steps too", () => {
     recordMove();
-    const emptied = snap(moved.tree, { a: ["t1", "t2"], b: [], c: ["t4"] });
+    expect(undoLayoutChange(moved)).not.toBeNull();
+    const back = snap(tree);
+    const paged = snap(tree, { a: ["t1", "t9"], b: ["t3"], c: ["t4"] });
+    rebaseLayoutUndo(back, paged);
+    expect(redoLayoutChange(paged)).toEqual(
+      snap(moved.tree, { a: ["t1", "t9"], b: ["t3"], c: ["t4"] }),
+    );
+  });
+
+  it("clears them when a key that went names a tile of a step", () => {
+    recordMove();
+    // "c"'s own tab goes: a step's tile "c" would lose the tab it is named for.
+    const tabsC = { a: ["t1", "t2"], b: ["t3"], c: ["c", "t4"] };
+    resetLayoutUndoForTests();
+    recordLayoutChange(snap(tree, tabsC), snap(swapLeaves(tree, "a", "c"), tabsC), PERSON);
+    const now = snap(swapLeaves(tree, "a", "c"), tabsC);
+    rebaseLayoutUndo(now, snap(now.tree, { ...tabsC, c: ["t4"] }));
+    expect(nextLayoutUndo("ws-1")).toBeNull();
+  });
+});
     rebaseLayoutUndo(moved, emptied);
     expect(nextLayoutUndo("ws-1")).toBeNull();
   });

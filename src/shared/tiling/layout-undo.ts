@@ -231,50 +231,57 @@ interface TabEdit {
 }
 
 /** `before` to `after` as a tab edit, or null for any other change: the tree, the names, the
- *  view or the panes changed, or a tile's tabs moved among themselves. */
+ *  view or the panes changed, or a tile's tabs moved among themselves. Tabs are kept by tile, so
+ *  the same tree means the same tiles. */
 function tabEditOf(before: LayoutSnapshot, after: LayoutSnapshot): TabEdit | null {
   if (!sameTree(before.tree, after.tree)) return null;
   if (!sameNames(before.names, after.names) || !sameView(before.view, after.view)) return null;
   if (!sameAreas(before.areas, after.areas)) return null;
-  const tiles = Object.keys(before.tabs);
-  if (tiles.length !== Object.keys(after.tabs).length) return null;
   const held = (snapshot: LayoutSnapshot) => new Set(Object.values(snapshot.tabs).flat());
   const was = held(before);
   const now = held(after);
   const gone = new Set<string>();
   const swapped = new Map<string, string>();
   const came: Array<{ tile: string; key: string; at: number }> = [];
-  for (const tile of tiles) {
-    const from = before.tabs[tile];
+  for (const [tile, from] of Object.entries(before.tabs)) {
     const to = after.tabs[tile];
-    if (!to) return null;
     // A key in its place that changed for one new to the tiles is that key's swap (a page change).
     if (from.length === to.length) {
       for (const [i, key] of from.entries())
         if (to[i] !== key && !now.has(key) && !was.has(to[i])) swapped.set(key, to[i]);
     }
     for (const key of from) if (!now.has(key) && !swapped.has(key)) gone.add(key);
-    to.forEach((key, at) => {
-      if (!was.has(key) && ![...swapped.values()].includes(key)) came.push({ tile, key, at });
-    });
   }
+  const swappedIn = new Set(swapped.values());
+  for (const [tile, to] of Object.entries(after.tabs))
+    to.forEach((key, at) => {
+      if (!was.has(key) && !swappedIn.has(key)) came.push({ tile, key, at });
+    });
   // What stayed keeps its order in each tile: anything else is a move among them.
-  for (const tile of tiles) {
-    const kept = (list: readonly string[]) =>
-      list.map((key) => swapped.get(key) ?? key).filter((key) => was.has(key) || now.has(key));
-    const a = kept(before.tabs[tile]).filter((key) => !gone.has(key));
-    const b = after.tabs[tile].filter((key) => !came.some((c) => c.key === key));
+  const cameIn = new Set(came.map((c) => c.key));
+  for (const [tile, from] of Object.entries(before.tabs)) {
+    const a = from.map((key) => swapped.get(key) ?? key).filter((key) => !gone.has(key));
+    const b = after.tabs[tile].filter((key) => !cameIn.has(key));
     if (a.length !== b.length || a.some((key, i) => key !== b[i])) return null;
   }
   return { gone, swapped, came: came.sort((x, y) => x.at - y.at) };
 }
 
-/** `snapshot` with `edit` made to its tabs, or null when it can't take it: a tile it would
- *  empty, or a tile it lacks for a key that came. */
+/** `snapshot` with `edit` made to its tabs, or null when it can't take it: a key that went
+ *  names one of its tiles (the tile would lose the tab it is named for), a tile it would empty,
+ *  or a tile it lacks for a key that came. A swap to a key it already holds is that key going. */
 function withTabEdit(snapshot: LayoutSnapshot, edit: TabEdit): LayoutSnapshot | null {
+  const tiles = Object.keys(snapshot.tabs);
+  if (tiles.some((tile) => edit.gone.has(tile))) return null;
+  const holds = new Set(Object.values(snapshot.tabs).flat());
   const tabs: Record<string, string[]> = {};
-  for (const [tile, list] of Object.entries(snapshot.tabs)) {
-    tabs[tile] = list.map((key) => edit.swapped.get(key) ?? key).filter((k) => !edit.gone.has(k));
+  for (const tile of tiles) {
+    tabs[tile] = snapshot.tabs[tile].flatMap((key) => {
+      if (edit.gone.has(key)) return [];
+      const to = edit.swapped.get(key);
+      if (to === undefined) return [key];
+      return holds.has(to) ? [] : [to];
+    });
     if (tabs[tile].length === 0) return null;
   }
   const held = new Set(Object.values(tabs).flat());

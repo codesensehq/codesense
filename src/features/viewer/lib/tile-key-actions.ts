@@ -441,7 +441,11 @@ function commit(
   }
   if (next.tree === layout.tree && next.cells === layout.cells) return false;
   // The step's before is the names as they were, before the rename moves them.
-  const before = record || rebase ? snapshot(scope, layout) : null;
+  // A change nobody records carries the steps over it only when there are steps to carry.
+  const carries =
+    rebase &&
+    (nextLayoutUndo(scope.layoutKey) !== null || nextLayoutRedo(scope.layoutKey) !== null);
+  const before = record || carries ? snapshot(scope, layout) : null;
   if (next.cells !== layout.cells) useTileCellTabs.getState().update(teamKey, () => next.cells);
   const names = useTileGroupNames.getState();
   if (renamed) names.rekey(scope.id, renamed.from, renamed.to);
