@@ -34,7 +34,7 @@ import {
   type CommandPaletteHandlers,
 } from "@/features/home-base/command-palette/command-palette-items";
 import { focusedWorkspaceOf } from "@/shared/hooks/use-active-workspace-context";
-import { WorkspacesList } from "@/features/workspaces-nav/components/workspaces-list";
+import { WorkspacesTree } from "@/features/workspaces-nav/components/workspaces-tree";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import { WorkspaceBarChrome } from "./workspace-bar-chrome";
@@ -98,12 +98,12 @@ describe("New workspace with the bottom slot", () => {
   });
 
   it("the Workspaces tab's +: it reads the slot as the slot, and opens a workspace", async () => {
-    const { unmount } = render(<WorkspacesList teamKey={TEAM} />);
+    const { unmount } = render(<WorkspacesTree teamKey={TEAM} />);
     expect(screen.getByRole("button", { name: "New workspace" })).toBeInTheDocument();
     unmount();
 
     slot(true);
-    render(<WorkspacesList teamKey={TEAM} />);
+    render(<WorkspacesTree teamKey={TEAM} />);
     const plus = screen.getByRole("button", { name: "New workspace in Bottom" });
     expect(plus).toHaveAttribute("title", "New workspace in Bottom");
     fireEvent.click(plus);

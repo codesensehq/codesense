@@ -116,7 +116,7 @@ import {
 } from "../lib/focus-cascade";
 import { buildWorkspacePickerItems, decodePickerId } from "../lib/workspace-picker-items";
 import { NoteSwitcherMount } from "../components/note-switcher-mount";
-import { QuickView } from "../components/quick-view";
+import { PeekedTileOutline, QuickView } from "../components/quick-view";
 import { QuickOpenGroupStep } from "../components/quick-open-group-step";
 import { HeadingJumpMount } from "../components/heading-jump-mount";
 import { openGenericWorkspace } from "../lib/open-generic-workspace";
@@ -2123,6 +2123,7 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
       <HeadingJumpMount isActiveView={isActiveView} />
       {/* The quick view: a click on a file peeks at it here before it opens as a tile. */}
       {isActiveView && <QuickView />}
+      {isActiveView && <PeekedTileOutline />}
       <WorktreeSetupApprovalModal
         request={setupApprovalRequest}
         onApprove={() => resolveWorktreeSetupApproval(true)}

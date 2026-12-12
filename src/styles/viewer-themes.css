@@ -493,6 +493,13 @@
   box-shadow: 0 2px 5px rgba(0, 0, 0, 0.28);
   font-weight: 600;
 }
+/* The Workspaces tree's trail: the rows above the current workspace (All workspaces, its context
+   repo, its parent workspaces) carry a faint bar and a bolder name, so where you are reads at a
+   glance. */
+.cs-workspace-trail {
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--primary) 38%, transparent);
+  font-weight: 600;
+}
 /* Tab utility classes */
 .cs-tab-item {
   color: var(--cs-tab-text, var(--muted-foreground));

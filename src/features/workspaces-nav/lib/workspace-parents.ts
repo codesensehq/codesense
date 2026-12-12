@@ -239,12 +239,3 @@ export function sanitizeParentsMigrated(raw: unknown): Record<string, true> {
     for (const [key, done] of Object.entries(raw)) if (done === true && key) out[key] = true;
   return out;
 }
-
-/** The saved drill by repo, kept to non-empty workspace ids. */
-export function sanitizeDrillByRepo(raw: unknown): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (isObject(raw))
-    for (const [repo, id] of Object.entries(raw))
-      if (repo && typeof id === "string" && id) out[repo] = id;
-  return out;
-}

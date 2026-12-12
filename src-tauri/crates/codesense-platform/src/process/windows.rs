@@ -324,3 +324,8 @@ pub(super) fn has_file_open(
 ) -> bool {
     false
 }
+
+/// Not read on Windows: only the macOS browser engine asks.
+pub(super) fn own_thread_count() -> Option<usize> {
+    None
+}

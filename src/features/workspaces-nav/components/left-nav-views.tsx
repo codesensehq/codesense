@@ -5,13 +5,16 @@
  * Workspaces mount on first show, so their watchers start only when someone looks. Off (tiles
  * off, or not yet read) it is today's nav alone, in the same place, so turning on keeps it mounted.
  * The docs are an app: they open from a + menu or Help › CodeSense Help, not from the nav.
+ * The file list is mounted once: it shows in the Context view, or in the workspace view's Files
+ * section while that is unfolded, moving between them without mounting again.
  */
 import { useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 import type { LeftNavView } from "../lib/left-nav-view";
 import { LeftNavToggle } from "./left-nav-toggle";
 import { NavAgentsSection } from "./nav-agents-section";
-import { WorkspacesList } from "./workspaces-list";
+import { HostSlot, WorkspaceView } from "./workspace-view";
 
 /** A view keeps room for its header and one row in a short nav. */
 const PANE = "flex min-h-18 flex-1 flex-col";
@@ -32,8 +35,17 @@ export function LeftNavViews({
 }) {
   const [shown, setShown] = useState<ReadonlySet<LeftNavView>>(() => new Set([view]));
   if (!shown.has(view)) setShown(new Set([...shown, view]));
+  const [filesOpen, setFilesOpen] = useState(false);
+  const [host] = useState(() => {
+    const el = document.createElement("div");
+    el.className = "flex min-h-0 flex-1 flex-col";
+    el.dataset.navFiles = "";
+    return el;
+  });
+  const filesInView = on && view === "workspaces" && filesOpen;
   return (
     <>
+      {createPortal(children, host)}
       {on && <LeftNavToggle teamKey={teamKey} view={view} onChange={onChange} />}
       {on && shown.has("agents") && (
         <div className={PANE} data-nav-pane="agents" hidden={view !== "agents"}>
@@ -41,11 +53,16 @@ export function LeftNavViews({
         </div>
       )}
       <div className={PANE} data-nav-pane="context" hidden={on && view !== "context"}>
-        {children}
+        {!filesInView && <HostSlot host={host} className="flex min-h-0 flex-1 flex-col" />}
       </div>
       {on && shown.has("workspaces") && (
         <div className={PANE} data-nav-pane="workspaces" hidden={view !== "workspaces"}>
-          <WorkspacesList teamKey={teamKey} />
+          <WorkspaceView
+            teamKey={teamKey}
+            filesOpen={filesOpen}
+            onFilesOpen={setFilesOpen}
+            files={filesInView && <HostSlot host={host} className="flex min-h-0 flex-1 flex-col" />}
+          />
         </div>
       )}
     </>

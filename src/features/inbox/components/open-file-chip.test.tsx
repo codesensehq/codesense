@@ -20,7 +20,9 @@ const calls = vi.hoisted(() => ({
   tiles: vi.fn((..._: unknown[]) => false),
   key: vi.fn((..._: unknown[]) => false),
   tilesOn: false,
+  send: vi.fn(),
 }));
+vi.mock("@/shared/lib/send-to-terminal", () => ({ sendTextToTerminal: calls.send }));
 vi.mock("@/tauri/commands", async (original) => ({
   ...(await original<typeof import("@/tauri/commands")>()),
   bridgeResolveOpenTarget: calls.resolve,
@@ -62,6 +64,7 @@ beforeEach(() => {
   calls.tiles.mockReset().mockReturnValue(false);
   calls.key.mockReset().mockReturnValue(false);
   calls.tilesOn = false;
+  calls.send.mockReset();
   resetTilesEnabledForTests();
   closeQuickView();
   useViewerStore.setState({ fileHashRequests: {} });
@@ -160,6 +163,28 @@ describe("a message's file chip", () => {
         focus: true,
       }),
     );
+    expect(quickViewTarget()).toBeNull();
+  });
+
+  it("goes to the file on ↵, as a double click does", async () => {
+    calls.tilesOn = true;
+    calls.tiles.mockReturnValue(true);
+    render(<OpenFileChip m={message({ primaryFile: "plan.md" })} />);
+    fireEvent.keyDown(screen.getByRole("button", { name: "plan.md" }), { key: "Enter" });
+    await waitFor(() =>
+      expect(calls.tiles).toHaveBeenCalledWith("acme:core", path, undefined, {
+        preview: false,
+        focus: true,
+      }),
+    );
+  });
+
+  it("puts the file's path in the active session on ⌥-click, opening nothing", async () => {
+    calls.tilesOn = true;
+    render(<OpenFileChip m={message({ primaryFile: "plan.md" })} />);
+    fireEvent.click(screen.getByRole("button", { name: "plan.md" }), { altKey: true });
+    await waitFor(() => expect(calls.send).toHaveBeenCalledWith(path));
+    expect(calls.tiles).not.toHaveBeenCalled();
     expect(quickViewTarget()).toBeNull();
   });
 });

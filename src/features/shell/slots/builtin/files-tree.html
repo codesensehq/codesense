@@ -862,9 +862,9 @@
               return [value];
             });
         }
-        // A click peeks at a file in the quick view; Enter or a double click goes to it (its tile,
-        // else a new tile in the focused group). A click with the platform key held puts its path
-        // in the active session's prompt, as the nav's own rows do.
+        // A click peeks at a file in the quick view; Enter, a double click or a click with the
+        // platform key held goes to it (its tile, else a new tile in the focused group). A click
+        // with Alt held puts its path in the active session's prompt.
         function open(row, go = false, event) {
           if (row.kind === "error") {
             subscriptions.get(row.dir)?.retry();
@@ -872,7 +872,7 @@
             return;
           }
           if (row.kind === "loading" || row.kind === "empty" || row.gitState === "deleted") return;
-          if (event?.metaKey || event?.ctrlKey) {
+          if (event?.altKey) {
             cs.invoke("sendPrompt", { handle: "active", text: row.path, submit: false }).catch(
               report,
             );
@@ -882,7 +882,8 @@
             tree?.toggle(row.id);
             return;
           }
-          cs.openFile(go ? { path: row.path, preview: false } : { path: row.path, peek: true }).catch(
+          const now = go || event?.metaKey || event?.ctrlKey;
+          cs.openFile(now ? { path: row.path, preview: false } : { path: row.path, peek: true }).catch(
             report,
           );
         }

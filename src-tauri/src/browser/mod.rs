@@ -43,7 +43,8 @@ use tokio::sync::oneshot;
 pub const ENGINE_MISSING: &str = "The browser engine isn't in this build.";
 /// The event the address row reads.
 pub const STATE_EVENT: &str = "browser:state";
-/// A command-key shortcut pressed in a page (`{key, action}`, action `history` or `address`).
+/// A shortcut pressed in a page (`{key, action}`): action `history` or `address` for the tab's
+/// own UI, or `keys` with a `chord` for the window's shortcuts (`app_chord`).
 #[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
 pub const SHORTCUT_EVENT: &str = "browser:shortcut";
 /// How long after an agent stops a page its op started still counts as its visit.
@@ -689,6 +690,61 @@ fn heartbeat(has_tabs: bool) -> Option<Duration> {
     has_tabs.then(|| Duration::from_millis(1_000 / 30))
 }
 
+/// A key pressed in a page, as the window's shortcuts read a `keydown`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Chord {
+    key: String,
+    code: String,
+    meta_key: bool,
+    alt_key: bool,
+    ctrl_key: bool,
+    shift_key: bool,
+}
+
+/// CEF's key modifier flags (`cef_event_flags_t`).
+const KEY_SHIFT: u32 = 1 << 1;
+const KEY_CONTROL: u32 = 1 << 2;
+const KEY_ALT: u32 = 1 << 3;
+const KEY_COMMAND: u32 = 1 << 7;
+
+/// The app's own chord in a key pressed in a page: ⌘ with ⌥ or ⌃ (tile focus, moves and spans
+/// by arrow, tab jumps by number), which no web page owns. It goes to the window's shortcuts, not
+/// the page, which would drop it with a beep. `None` for any other key: the page keeps it, and
+/// plain ⌘ keys reach the menu as before.
+#[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
+pub(crate) fn app_chord(modifiers: u32, windows_key_code: i32) -> Option<Chord> {
+    if modifiers & KEY_COMMAND == 0 || modifiers & (KEY_ALT | KEY_CONTROL) == 0 {
+        return None;
+    }
+    let (key, code) = match windows_key_code {
+        0x25 => ("ArrowLeft".to_string(), "ArrowLeft".to_string()),
+        0x26 => ("ArrowUp".to_string(), "ArrowUp".to_string()),
+        0x27 => ("ArrowRight".to_string(), "ArrowRight".to_string()),
+        0x28 => ("ArrowDown".to_string(), "ArrowDown".to_string()),
+        0x30..=0x39 => {
+            let digit = char::from(windows_key_code as u8);
+            (digit.to_string(), format!("Digit{digit}"))
+        }
+        0x41..=0x5A => {
+            let letter = char::from(windows_key_code as u8);
+            (letter.to_ascii_lowercase().to_string(), format!("Key{letter}"))
+        }
+        0xDB => ("[".to_string(), "BracketLeft".to_string()),
+        0xDD => ("]".to_string(), "BracketRight".to_string()),
+        0xDC => ("\\".to_string(), "Backslash".to_string()),
+        _ => return None,
+    };
+    Some(Chord {
+        key,
+        code,
+        meta_key: true,
+        alt_key: modifiers & KEY_ALT != 0,
+        ctrl_key: modifiers & KEY_CONTROL != 0,
+        shift_key: modifiers & KEY_SHIFT != 0,
+    })
+}
+
 fn forget(key: &str) {
     shared().tabs.lock().unwrap().remove(key);
     shared().person_input.lock().unwrap().remove(key);
@@ -732,6 +788,25 @@ mod tests {
         assert_eq!(super::work_delay(60_000), Duration::from_secs(1), "never far off");
         assert_eq!(super::heartbeat(false), None, "no Browser tab: no heartbeat");
         assert_eq!(super::heartbeat(true), Some(Duration::from_millis(33)));
+    }
+
+    #[test]
+    fn the_apps_own_chords_leave_the_page_and_every_other_key_stays() {
+        use super::{app_chord, KEY_ALT, KEY_COMMAND, KEY_CONTROL, KEY_SHIFT};
+        let left = app_chord(KEY_COMMAND | KEY_ALT, 0x25).expect("⌥⌘←: tile focus");
+        assert_eq!((left.key.as_str(), left.code.as_str()), ("ArrowLeft", "ArrowLeft"));
+        assert!(left.meta_key && left.alt_key && !left.ctrl_key && !left.shift_key);
+        let moved = app_chord(KEY_COMMAND | KEY_ALT | KEY_CONTROL, 0x27).expect("⌃⌥⌘→: group move");
+        assert!(moved.ctrl_key && moved.alt_key);
+        let tab = app_chord(KEY_COMMAND | KEY_ALT | KEY_SHIFT, 0x26).expect("⌥⇧⌘↑: tab move");
+        assert!(tab.shift_key);
+        let jump = app_chord(KEY_COMMAND | KEY_ALT, 0x33).expect("⌥⌘3");
+        assert_eq!((jump.key.as_str(), jump.code.as_str()), ("3", "Digit3"));
+        // The page keeps everything else: plain ⌘ (the menu's, as ⌘K), ⌥ alone, bare keys.
+        assert_eq!(app_chord(KEY_COMMAND, 0x4B), None);
+        assert_eq!(app_chord(KEY_ALT, 0x25), None);
+        assert_eq!(app_chord(0, 0x41), None);
+        assert_eq!(app_chord(KEY_COMMAND | KEY_ALT, 0x70), None, "an unmapped key stays");
     }
 
     use super::*;

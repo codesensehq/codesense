@@ -323,7 +323,7 @@ pub(crate) fn watch_prefs<R: tauri::Runtime>(app: &tauri::AppHandle<R>, resync: 
         .map(|source| source.path.clone())
         .collect();
     for path in paths {
-        crate::commands::scratch_watch::register_configuration_file_watch(app, &watch, &path);
+        crate::commands::scratch_watch::register_configuration_file(app, &watch, &path);
         if resync {
             if let Err(error) = path_changed(app, &path) {
                 log::warn!(target: "configuration", "prefs watcher startup: {error}");
@@ -458,9 +458,10 @@ pub async fn configuration_prepare(
     }
     let holder = owner_window.label().to_owned();
     crate::commands::await_blocking("configuration.prepare", move || {
-        app.state::<crate::commands::local_profile::LocalProfileState>()
+        let prepared = app
+            .state::<crate::commands::local_profile::LocalProfileState>()
             .with_expected(expected_principal.as_deref(), || {
-                let result = if topic == "prefs" {
+                if topic == "prefs" {
                     let path = crate::commands::system::app_state_path(&app)?;
                     prepare_held(
                         &app,
@@ -479,10 +480,12 @@ pub async fn configuration_prepare(
                         org.as_deref(),
                         Some(holder.as_str()),
                     )
-                };
-                watch_prefs(&app, false);
-                result
-            })
+                }
+            });
+        // Outside the profile gate: attaching a watch can wait on the file-event thread, whose
+        // app-state handler (`path_changed`) waits on that gate.
+        watch_prefs(&app, false);
+        prepared
     })
     .await
 }

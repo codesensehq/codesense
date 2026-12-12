@@ -152,6 +152,15 @@ pub fn prepare() {
     if missing().is_some() {
         return;
     }
+    // The framework swaps `malloc` as it loads: a block another thread allocated before the load
+    // and frees after it traps inside the framework. So it loads only while this is the one
+    // thread; with another already running, the Browser tab says why instead of the app crashing.
+    if let Some(threads) = codesense_platform::process::own_thread_count().filter(|n| *n > 1) {
+        *FAILED.lock().unwrap() = Some(format!(
+            "The browser engine didn't load: {threads} threads were already running at launch."
+        ));
+        return;
+    }
     let Ok(exe) = std::env::current_exe() else { return };
     let loader = LibraryLoader::new(&exe, false);
     if loader.load() {
@@ -346,19 +355,26 @@ fn on_start_event() {
     } else if let Some(why) = failed() {
         Err(why)
     } else {
-        let result = APP.get().ok_or_else(|| "the app isn't ready".to_string()).and_then(start);
-        if let Err(why) = &result {
-            log::warn!(target: "browser", "the browser engine didn't start: {why}");
-            *FAILED.lock().unwrap() = Some(why.clone());
+        match APP.get().map(|app| (app, super::profile::root_for(app))) {
+            None => Err("the app isn't ready".into()),
+            // No local profile chosen yet, so no profile to open: not kept, the next tab tries again.
+            Some((_, Err(why))) => Err(why),
+            Some((app, Ok(root))) => {
+                let result = start(app, &root);
+                if let Err(why) = &result {
+                    log::warn!(target: "browser", "the browser engine didn't start: {why}");
+                    *FAILED.lock().unwrap() = Some(why.clone());
+                }
+                result
+            }
         }
-        result
     };
     for waiter in START_WAITERS.lock().unwrap().drain(..) {
         let _ = waiter.send(result.clone());
     }
 }
 
-fn start(app: &AppHandle) -> Result<(), String> {
+fn start(app: &AppHandle, root: &Path) -> Result<(), String> {
     if let Some(why) = missing() {
         return Err(why);
     }
@@ -377,8 +393,7 @@ fn start(app: &AppHandle) -> Result<(), String> {
     // The engine rewrites its log at each start: the last one is kept, so a crash leaves its log.
     let log = logs.join("engine.log");
     let _ = std::fs::rename(&log, logs.join("engine.previous.log"));
-    let root = super::profile::root_for(app)?;
-    let profile = super::profile::prepare(&root)?;
+    let profile = super::profile::prepare(root)?;
     let settings = Settings {
         // The helpers enter CEF's sandbox first thing (`codesense-browser-helper`).
         no_sandbox: 0,
@@ -539,6 +554,16 @@ fn watch_person_input() {
         let e = unsafe { event.as_ref() };
         if let Some(key) = tab_of_event(e) {
             person_input(&key);
+            // A press on the page is a press in its tile: the window focuses the tile, as a press
+            // anywhere else in it does (the page keeps the keyboard).
+            if e.r#type() != NSEventType::KeyDown && e.r#type() != NSEventType::ScrollWheel {
+                with_app(|app| {
+                    let _ = app.emit(
+                        super::SHORTCUT_EVENT,
+                        serde_json::json!({ "key": key, "action": "pressed" }),
+                    );
+                });
+            }
         }
         event.as_ptr()
     });
@@ -725,6 +750,14 @@ wrap_keyboard_handler! {
             }
             if event.type_ != KeyEventType::RAWKEYDOWN || event.modifiers & COMMAND_DOWN == 0 {
                 return 0;
+            }
+            // ⌘ with ⌥ or ⌃: the window's own shortcuts (tile focus, moves), never the page's.
+            if let Some(chord) = super::app_chord(event.modifiers, event.windows_key_code) {
+                let key = self.key.clone();
+                with_app(|app| {
+                    let _ = app.emit(super::SHORTCUT_EVENT, serde_json::json!({ "key": key, "action": "keys", "chord": chord }));
+                });
+                return 1;
             }
             let action = match event.windows_key_code {
                 0x59 => "history",

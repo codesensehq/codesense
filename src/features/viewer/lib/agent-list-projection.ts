@@ -4,6 +4,7 @@ import { useDashboardStreamStore } from "@/shared/stores/dashboard-stream-store"
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { liveHub, type HubRow } from "@/features/dashboard/lib/live-hub";
 import { countRows } from "@/features/inbox/projection";
+import { logger } from "@/shared/lib/logger";
 import { workspaceDisplayLabel } from "@/shared/lib/worktree/resolve";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { agentListRefresh, type AgentSessionRow, type SpendCapView } from "@/tauri/commands";
@@ -287,6 +288,18 @@ export function agentListUpdate(
 
 let watchers = 0;
 let stops: (() => void)[] = [];
+let readyLogged = false;
+
+/** Logs, once per window, when the Agents list first has its whole roster: the boot timing the
+ *  engine's log continues (`boot`, in ms since this window's page loaded). */
+function logReadyOnce(partial: boolean): void {
+  if (partial || readyLogged) return;
+  readyLogged = true;
+  logger.info(
+    "boot",
+    `agents list ready: ${Math.round(performance.now())} ms after the window loaded`,
+  );
+}
 export function watchAgentList(): () => void {
   if (++watchers === 1) {
     let sessions: HubRow[] | null = null;
@@ -311,9 +324,10 @@ export function watchAgentList(): () => void {
         inbox = value.snapshot;
         joinOwners();
       }),
-      liveHub.watch("agentList", "all", (value) =>
-        useAgentListProjectionStore.setState((state) => agentListUpdate(state, value.snapshot)),
-      ),
+      liveHub.watch("agentList", "all", (value) => {
+        logReadyOnce(!value.snapshot.find((row) => row.rowType === "state")?.ready);
+        useAgentListProjectionStore.setState((state) => agentListUpdate(state, value.snapshot));
+      }),
     ];
   }
   return () => {

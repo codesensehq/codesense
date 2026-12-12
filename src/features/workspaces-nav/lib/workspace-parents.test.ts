@@ -12,7 +12,6 @@ import {
   removeWorkspace,
   rollUp,
   sameParents,
-  sanitizeDrillByRepo,
   sanitizeMigratedTeams,
   sanitizeParentsMigrated,
   sanitizeParentsByRepo,
@@ -156,12 +155,5 @@ describe("dropping a workspace on a row", () => {
   it("lists a subtree with its root first", () => {
     expect(subtreeOf(tree, "b")).toEqual(["b", "c"]);
     expect(subtreeOf(tree, "e")).toEqual(["e"]);
-  });
-
-  it("keeps a drill to non-empty ids per repo", () => {
-    expect(sanitizeDrillByRepo({ "acme/ctx": "a", other: "", bad: 4 })).toEqual({
-      "acme/ctx": "a",
-    });
-    expect(sanitizeDrillByRepo(null)).toEqual({});
   });
 });

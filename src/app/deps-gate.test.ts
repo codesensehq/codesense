@@ -121,4 +121,10 @@ describe("UNAVAILABLE_DEP_STATUS", () => {
     expect(computeDepsReady(UNAVAILABLE_DEP_STATUS, "claude")).toBe(false);
     expect(UNAVAILABLE_DEP_STATUS.agents).toEqual({});
   });
+
+  it("waits on the splash while git is still being found, then follows git", () => {
+    expect(computeDepsReady(status({ resolving: true }, {}), "claude")).toBeNull();
+    expect(computeDepsReady(status({ available: true, resolving: false }, {}), "claude")).toBe(true);
+    expect(computeDepsReady(status({ available: false, resolving: false }, {}), "claude")).toBe(false);
+  });
 });
