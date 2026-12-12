@@ -38,6 +38,12 @@ export async function flushTileFile(key: string, copy: FileCopy): Promise<string
   }
 }
 
+/** Saves every file tile's pending edit (quitting saves them all); each failure is logged by
+ *  its own save, so this never throws. */
+export async function flushAllTiles(): Promise<void> {
+  await Promise.allSettled([...flushes.values()].map((flush) => flush()));
+}
+
 /** Forgets every registration, so a test starts clean. */
 export function resetTileFlushesForTests(): void {
   flushes.clear();
