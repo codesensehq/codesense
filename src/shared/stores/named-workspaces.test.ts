@@ -23,6 +23,7 @@ import {
   setNamedWorkspaceTabs,
   setNamedWorkspacesPersistence,
   TABS_SAVE_DELAY_MS,
+  flushNamedWorkspaceTabs,
   touchNamedWorkspace,
   useNamedWorkspaces,
   type NamedWorkspacesPersistence,
@@ -356,6 +357,20 @@ describe("joined tabs", () => {
       setNamedWorkspaceTabs(id, { keys: [] });
       await vi.advanceTimersByTimeAsync(TABS_SAVE_DELAY_MS);
       expect((await captured.list())[0]).not.toHaveProperty("tabs");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a quit writes a tab change still settling, at once", async () => {
+    vi.useFakeTimers();
+    try {
+      const id = createNamedWorkspace({ name: "Quit", createdBy: "person" });
+      await vi.advanceTimersByTimeAsync(0);
+      setNamedWorkspaceTabs(id, TABS);
+      // Well inside the settle delay: the quit doesn't wait for it.
+      await flushNamedWorkspaceTabs();
+      expect((await captured.list())[0]?.tabs).toEqual(TABS);
     } finally {
       vi.useRealTimers();
     }
