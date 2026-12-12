@@ -286,6 +286,30 @@ describe("an agent's cursor", () => {
     });
   });
 
+  it("an agent that opens a file comes in at the tile's corner, not docked at the edge", () => {
+    const { frame, send } = setup();
+    frame.getBoundingClientRect = () =>
+      ({
+        left: 0,
+        top: 0,
+        width: 600,
+        height: 400,
+        right: 600,
+        bottom: 400,
+        x: 0,
+        y: 0,
+      }) as DOMRect;
+    // tile_open's step: the tile, no target and no box in it yet.
+    send({
+      ...step({ what: "open", target: undefined, rect: undefined }),
+      phase: "finished",
+      ok: true,
+    });
+    expect(cursor()).not.toBeNull();
+    expect(cursor()!.style.transform).toBe(at({ x: 24, y: 24 }));
+    expect(document.querySelector('[data-agent-dock="tab-1"]')).toBeNull();
+  });
+
   it("jumps when the person set Agent cursor: Jump, or under reduced motion", () => {
     const { send } = setup();
     act(() => useViewerStore.getState().updateSettings({ agentCursor: "jump" }));

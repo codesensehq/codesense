@@ -744,11 +744,18 @@ function destinationOf(
   // Done for now: it parks where it stopped, in the tile, for as long as its presence there lasts.
   if (frame && last) return { kind: "rest", at: clampIn(frame, last) };
   if (target) return { kind: "rest", at: target };
+  // In a shown tile with nothing to aim at yet (it just opened the file): just inside the tile's
+  // top-left corner, where it came in, never docked at the edge.
+  if (frame)
+    return { kind: "rest", at: clampIn(frame, { x: frame.left + ENTRY, y: frame.top + ENTRY }) };
   // Its tile out of sight: its face on its own tab's pill when that shows, else docked at the
   // edge, to follow it there; never a cursor left over another tile.
   if (presence.tile) return place?.kind === "pill" && isShown(place.pill) ? null : { kind: "dock" };
   return null;
 }
+
+/** How far inside a tile's top-left corner the cursor of an agent that just opened it rests. */
+const ENTRY = 24;
 
 /** Where the cursor lands on `rect` (relative to `frame`), on screen; null when the target is out
  *  of the tile's view (scrolled off, or a container larger than it), so the cursor keeps its place. */
