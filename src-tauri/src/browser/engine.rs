@@ -554,6 +554,16 @@ fn watch_person_input() {
         let e = unsafe { event.as_ref() };
         if let Some(key) = tab_of_event(e) {
             person_input(&key);
+            // A press on the page is a press in its tile: the window focuses the tile, as a press
+            // anywhere else in it does (the page keeps the keyboard).
+            if e.r#type() != NSEventType::KeyDown && e.r#type() != NSEventType::ScrollWheel {
+                with_app(|app| {
+                    let _ = app.emit(
+                        super::SHORTCUT_EVENT,
+                        serde_json::json!({ "key": key, "action": "pressed" }),
+                    );
+                });
+            }
         }
         event.as_ptr()
     });
@@ -740,6 +750,14 @@ wrap_keyboard_handler! {
             }
             if event.type_ != KeyEventType::RAWKEYDOWN || event.modifiers & COMMAND_DOWN == 0 {
                 return 0;
+            }
+            // ⌘ with ⌥ or ⌃: the window's own shortcuts (tile focus, moves), never the page's.
+            if let Some(chord) = super::app_chord(event.modifiers, event.windows_key_code) {
+                let key = self.key.clone();
+                with_app(|app| {
+                    let _ = app.emit(super::SHORTCUT_EVENT, serde_json::json!({ "key": key, "action": "keys", "chord": chord }));
+                });
+                return 1;
             }
             let action = match event.windows_key_code {
                 0x59 => "history",
