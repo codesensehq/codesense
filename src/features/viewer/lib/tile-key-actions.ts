@@ -2158,15 +2158,16 @@ export function renameTileGroup(
   const next = name.trim();
   const problem = tileGroupNameProblem(next);
   if (problem) return { ok: false, reason: problem };
+  // Read before the rename: a rename is placed ahead of the defaults, so read after it the group
+  // whose default it takes would show a `#2` of it, renamed without being asked.
+  const others = [...groupNamesIn(scope), ...coveredNamesIn(scope)].filter(([id]) => id !== cell);
+  if (next !== "" && others.some(([, label]) => label === next)) {
+    return { ok: false, reason: `another group is already named ${next}` };
+  }
   const names = useTileGroupNames.getState();
   const before = snapshot(scope, scope.layout);
   names.set(scope.id, cell, next === "" ? null : next);
-  const shown = groupNamesIn(scope);
-  const mine = shown.get(cell) ?? next;
-  if (next !== "" && [...shown].some(([other, label]) => other !== cell && label === mine)) {
-    names.set(scope.id, cell, before.names?.[cell] ?? null);
-    return { ok: false, reason: `another group is already named ${mine}` };
-  }
+  const mine = groupNamesIn(scope).get(cell) ?? next;
   recordLayoutChange(before, snapshot(scope, scope.layout), by);
   return { ok: true, name: mine, nameIsDefault: next === "" };
 }
