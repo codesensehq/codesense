@@ -412,6 +412,8 @@ vi.mock("@/shared/stores/viewer-store", () => {
   // SLW-WD-7: general-section's DefaultDiffLayoutRow imports this resolver.
   return {
     useViewerStore: store,
+    // The boot watchdog's way past a stuck load: shows the window, as its setState did.
+    openViewerPastStuckLoad: () => store.setState({ stateLoaded: true }),
     DEFAULT_SUMMARY_HEADINGS: ["Purpose", "Story"],
     defaultSourceDiffInline: (settings: { defaultSourceDiffLayout?: string } | undefined) =>
       settings?.defaultSourceDiffLayout !== "split",

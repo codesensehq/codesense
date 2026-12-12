@@ -103,6 +103,7 @@ import {
 } from "@/features/presence/components/presence-face-menu";
 import { usePresenceControl } from "@/features/presence/lib/presence-control";
 import { useUsingApp } from "../hooks/use-using-app";
+import { usePresenceFollow } from "@/features/presence/lib/presence-follow";
 import { roleKeyOf } from "@/features/presence/lib/presence-item";
 import { appIdTitle } from "@/features/viewer/lib/app-tile-title";
 import {
@@ -3001,7 +3002,13 @@ const AgentListRow = memo(function AgentListRow({
   // waiting on the person, it uses nothing, so the line goes.
   const presenceRole = roleKeyOf(row);
   const presenceControl = usePresenceControl({ role: presenceRole });
-  const presenceItem = { role: presenceRole, persona: { id: null, name: label, face } };
+  // A running agent's session, so its face menu and row menu offer Follow.
+  const presenceItem = {
+    role: presenceRole,
+    persona: { id: null, name: label, face },
+    ...(row.sessionId && row.alive !== false ? { session: row.sessionId } : {}),
+  };
+  const following = usePresenceFollow((s) => s.session);
   const usingApp = useUsingApp(row, status);
   const quickViewHint = `Quick view: ${label}'s chat or CLI in a popup (Q)`;
   const chatHint = `Messages with ${label}: its inbox, without leaving your tab (M)`;
@@ -3705,7 +3712,7 @@ const AgentListRow = memo(function AgentListRow({
           </>
         )}
         {/* The face menu's actions, for keys: the same as clicking the face. */}
-        {presenceMenuActions(presenceItem, presenceControl).map((action) => [
+        {presenceMenuActions(presenceItem, presenceControl, following).map((action) => [
           action.separated && <ContextMenuSeparator key={`${action.label}-sep`} />,
           <ContextMenuItem key={action.label} onSelect={action.run}>
             {action.label}

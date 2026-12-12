@@ -163,6 +163,31 @@ describe("PipelineStatusNav reveal scroll", () => {
     expect(options).toEqual({ align: "auto", behavior: "auto" });
   });
 
+  it("goes to the nearest listed folder of a file with no row, and doesn't jump when one lands later", async () => {
+    mockExpandedPaths = { "/repo": ["/repo/assets"] };
+    const tree = makeTree({ stories: [story("a.md")] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      renderNav(tree, "/repo/assets/missing.ts");
+      // The root's listing lands; the folder's stays pending (no clock moves while it does).
+      for (let i = 0; i < 5; i++) await act(async () => {});
+      expect(pendingListings.has("/repo/assets")).toBe(true);
+      act(() => vi.advanceTimersByTime(5_000));
+      flushFrames();
+      expect(scrollToIndex).toHaveBeenCalledTimes(1);
+      const [index] = scrollToIndex.mock.calls[0];
+      expect(JSON.stringify(listedItems()[index])).toContain("/repo/assets");
+      // The file's row lands long after: the list stays where the person is.
+      await act(async () =>
+        pendingListings.get("/repo/assets")!([fileEntry("/repo/assets/missing.ts")]),
+      );
+      flushFrames();
+      expect(scrollToIndex).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     ["story", "/repo/target.md", { stories: [story("target.md")] }],
     ["doc", "/repo/notes.md", { docs: [{ fileName: "notes.md", filePath: "/repo/notes.md" }] }],

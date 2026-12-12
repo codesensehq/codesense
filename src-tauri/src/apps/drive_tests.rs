@@ -244,6 +244,34 @@ fn an_agent_click_on_a_confirm_is_attributed_and_audited_either_way() {
     );
 }
 
+/// The event `tile_act` sends as it starts a click is the one the cursors are tested with
+/// (`agent-cursors.test.tsx` reads the same file): a change to its shape fails here first.
+#[test]
+fn a_tile_act_start_is_the_event_the_cursors_follow() {
+    let driver = Driver {
+        session: "tab-1".into(),
+        agent: "Mira".into(),
+    };
+    let click = generic_op("click", &json!({"ref": "e4"})).unwrap();
+    let started = generic_event(
+        "doc:a",
+        "doc.html",
+        None,
+        &click,
+        None,
+        &driver,
+        Some("Opening the venue thread"),
+        "started",
+        None,
+        5,
+    );
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../src/features/presence/lib/fixtures/tile-act-started.json"
+    ))
+    .unwrap();
+    assert_eq!(started, fixture);
+}
+
 #[test]
 fn a_generic_action_event_names_the_target_and_never_the_typed_text() {
     let driver = Driver {

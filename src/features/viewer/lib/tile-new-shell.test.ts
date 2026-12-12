@@ -159,7 +159,7 @@ describe("⌘D with tiles on", () => {
     try {
       expect(splitFocusedTileWithShell(TEAM)).toBe(true);
       await vi.waitFor(() => expect(undo.record).toHaveBeenCalledTimes(1));
-      expect(focused()).toBe(opened()[0]);
+      await vi.waitFor(() => expect(focused()).toBe(opened()[0]));
     } finally {
       frame.remove();
     }

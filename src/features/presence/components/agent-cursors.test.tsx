@@ -16,6 +16,7 @@ import { usePresenceFollow } from "../lib/presence-follow";
 import { awaitArrival, resetArrivalsForTests } from "../lib/cursor-arrivals";
 import { CURSOR_CHAT_SWITCHES, resetCursorChatsForTests } from "../lib/cursor-chat-open";
 import { usePresenceLanding } from "../lib/presence-go-to";
+import TILE_ACT_STARTED from "../lib/fixtures/tile-act-started.json";
 import { aimAt, AgentCursors, reachMs, resetCursorSpotsForTests } from "./agent-cursors";
 
 /** The agents' chat threads, as their chat tabs read them (the bubble mirrors the latest). */
@@ -446,6 +447,23 @@ describe("an agent's cursor", () => {
     expect(document.querySelector('[data-agent-pill="tab-1"]')).toBeNull();
     send(step({ tile: "doc:elsewhere" }));
     expect(document.querySelector('[data-agent-dock="tab-1"]')).toBeNull();
+  });
+
+  it("follows tile_act: the event the engine sends as an act starts brings the present agent's cursor to its tile", () => {
+    const { send } = setup();
+    act(() => useViewerStore.getState().updateSettings({ agentCursor: "jump" }));
+    // The engine's own event (its shape is checked against `generic_event` in drive_tests.rs).
+    send(TILE_ACT_STARTED as ActionEvent);
+    act(() => vi.advanceTimersByTime(600));
+    expect(cursor()).not.toBeNull();
+    expect(cursor()!.style.transform).not.toBe("");
+    // Taken back, the same event draws no cursor.
+    act(() => present([]));
+    act(() => vi.advanceTimersByTime(1_000));
+    send(TILE_ACT_STARTED as ActionEvent);
+    act(() => vi.advanceTimersByTime(600));
+    expect(cursor()).toBeNull();
+    act(() => useViewerStore.getState().updateSettings({ agentCursor: "glide" }));
   });
 
   it("an agent the person has not let use their apps draws no cursor, even as it acts", () => {

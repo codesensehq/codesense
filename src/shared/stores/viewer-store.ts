@@ -6448,6 +6448,19 @@ function restoreWorkspaceRecord(saved: Workspace): Workspace | null {
 
 /** SW-FU-B2: a `persistState` call arrived before the saved state loaded. */
 let persistHeldBeforeLoad = false;
+/** Whether `loadPersistedState` has finished, and whether the boot watchdog opened `stateLoaded`
+ *  before it did: saves then wait for the load, or they would write defaults over what it reads. */
+let persistedLoadDone = false;
+let persistedLoadRunning = false;
+let savesWaitForLoad = false;
+
+/** The boot watchdog's way past a stuck load: the window shows, but no save is written until
+ *  the load has finished. */
+export function openViewerPastStuckLoad(): void {
+  if (useViewerStore.getState().stateLoaded) return;
+  savesWaitForLoad = persistedLoadRunning || !persistedLoadDone;
+  useViewerStore.setState({ stateLoaded: true });
+}
 
 /** SW-FU-B2: the saved `openedTeams` (string entries only) followed by any
  *  live entry it lacks. Saved order wins; nothing live is dropped. */
@@ -13514,7 +13527,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // (the workspace sync opening a team) would otherwise schedule a save of
     // in-memory defaults over the saved viewer. The load persists afterwards
     // when a write was held back.
-    if (!get().stateLoaded) {
+    if (!get().stateLoaded || savesWaitForLoad) {
       persistHeldBeforeLoad = true;
       return;
     }
@@ -13522,7 +13535,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   },
 
   flushPersist: () => {
-    if (!get().stateLoaded) {
+    if (!get().stateLoaded || savesWaitForLoad) {
       persistHeldBeforeLoad = true;
       return Promise.resolve();
     }
@@ -13558,6 +13571,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
 
   loadPersistedState: async () => {
     logger.info("viewer", "loadPersistedState: loading");
+    persistedLoadRunning = true;
     // The saved orders replace the live ones: nothing computed or queued over them survives.
     tileOrderCache.clear();
     provisionalMoves.clear();
@@ -14297,6 +14311,9 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       // it. Drop it; the next real change persists normally.
       persistHeldBeforeLoad = false;
     }
+    persistedLoadDone = true;
+    persistedLoadRunning = false;
+    savesWaitForLoad = false;
     // SW-FU-B2: land the write held back while loading (e.g. a team opened
     // mid-load, now merged into `openedTeams`).
     if (persistHeldBeforeLoad && get().stateLoaded) {

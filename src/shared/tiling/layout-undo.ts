@@ -221,6 +221,108 @@ function walk(current: LayoutSnapshot, direction: "undo" | "redo"): LayoutSnapsh
   return copySnapshot(direction === "undo" ? step.before : step.after);
 }
 
+/** What a change nobody recorded did to the tabs, the tiles staying as they were: keys that went
+ *  (`gone`), keys that took another's place (`swapped`), keys that came, each into a tile at a
+ *  place (`came`, by place). */
+interface TabEdit {
+  gone: ReadonlySet<string>;
+  swapped: ReadonlyMap<string, string>;
+  came: ReadonlyArray<{ tile: string; key: string; at: number }>;
+}
+
+/** `before` to `after` as a tab edit, or null for any other change: the tree, the names, the
+ *  view or the panes changed, or a tile's tabs moved among themselves. Tabs are kept by tile, so
+ *  the same tree means the same tiles. */
+function tabEditOf(before: LayoutSnapshot, after: LayoutSnapshot): TabEdit | null {
+  if (!sameTree(before.tree, after.tree)) return null;
+  if (!sameNames(before.names, after.names) || !sameView(before.view, after.view)) return null;
+  if (!sameAreas(before.areas, after.areas)) return null;
+  const held = (snapshot: LayoutSnapshot) => new Set(Object.values(snapshot.tabs).flat());
+  const was = held(before);
+  const now = held(after);
+  const gone = new Set<string>();
+  const swapped = new Map<string, string>();
+  const came: Array<{ tile: string; key: string; at: number }> = [];
+  for (const [tile, from] of Object.entries(before.tabs)) {
+    const to = after.tabs[tile];
+    // A key in its place that changed for one new to the tiles is that key's swap (a page change).
+    if (from.length === to.length) {
+      for (const [i, key] of from.entries())
+        if (to[i] !== key && !now.has(key) && !was.has(to[i])) swapped.set(key, to[i]);
+    }
+    for (const key of from) if (!now.has(key) && !swapped.has(key)) gone.add(key);
+  }
+  const swappedIn = new Set(swapped.values());
+  for (const [tile, to] of Object.entries(after.tabs))
+    to.forEach((key, at) => {
+      if (!was.has(key) && !swappedIn.has(key)) came.push({ tile, key, at });
+    });
+  // What stayed keeps its order in each tile: anything else is a move among them.
+  const cameIn = new Set(came.map((c) => c.key));
+  for (const [tile, from] of Object.entries(before.tabs)) {
+    const a = from.map((key) => swapped.get(key) ?? key).filter((key) => !gone.has(key));
+    const b = after.tabs[tile].filter((key) => !cameIn.has(key));
+    if (a.length !== b.length || a.some((key, i) => key !== b[i])) return null;
+  }
+  return { gone, swapped, came: came.sort((x, y) => x.at - y.at) };
+}
+
+/** `snapshot` with `edit` made to its tabs, or null when it can't take it: a key that went
+ *  names one of its tiles (the tile would lose the tab it is named for), a tile it would empty,
+ *  or a tile it lacks for a key that came. A swap to a key it already holds is that key going. */
+function withTabEdit(snapshot: LayoutSnapshot, edit: TabEdit): LayoutSnapshot | null {
+  const tiles = Object.keys(snapshot.tabs);
+  if (tiles.some((tile) => edit.gone.has(tile))) return null;
+  const holds = new Set(Object.values(snapshot.tabs).flat());
+  const tabs: Record<string, string[]> = {};
+  for (const tile of tiles) {
+    tabs[tile] = snapshot.tabs[tile].flatMap((key) => {
+      if (edit.gone.has(key)) return [];
+      const to = edit.swapped.get(key);
+      if (to === undefined) return [key];
+      return holds.has(to) ? [] : [to];
+    });
+    if (tabs[tile].length === 0) return null;
+  }
+  const held = new Set(Object.values(tabs).flat());
+  for (const { tile, key, at } of edit.came) {
+    if (held.has(key)) continue;
+    const list = tabs[tile];
+    if (!list) return null;
+    list.splice(Math.min(at, list.length), 0, key);
+    held.add(key);
+  }
+  return { ...snapshot, tabs };
+}
+
+/**
+ * Carries `before.key`'s steps over a change nobody recorded, from `before` to `after` (a page
+ * changing in place, a shell's tab ending, a tab moving to another window or workspace): each
+ * step takes the same edit, so the next undo still finds the layout it left, and no undo brings
+ * back a tab that went or closes one that came. A change that is not only to the tabs (the tree,
+ * a name, the view moved), or one a step can't take, clears the key's steps as before.
+ */
+export function rebaseLayoutUndo(before: LayoutSnapshot, after: LayoutSnapshot): void {
+  const entry = steps.get(before.key);
+  if (!entry || sameLayout(before, after)) return;
+  const edit = tabEditOf(before, after);
+  const carry = (step: LayoutStep): LayoutStep | null => {
+    const b = edit && withTabEdit(step.before, edit);
+    const a = edit && withTabEdit(step.after, edit);
+    return b && a ? { ...step, before: b, after: a } : null;
+  };
+  const undo = entry.undo.map(carry);
+  const redo = entry.redo.map(carry);
+  if (undo.some((s) => s === null) || redo.some((s) => s === null)) {
+    steps.delete(before.key);
+    return;
+  }
+  // A step the edit made a no-op changes nothing to undo: it goes.
+  const real = (list: (LayoutStep | null)[]) =>
+    (list as LayoutStep[]).filter((step) => !sameLayout(step.before, step.after));
+  steps.set(before.key, { undo: real(undo), redo: real(redo) });
+}
+
 /** Forget every key's steps, so each test starts empty. */
 export function resetLayoutUndoForTests(): void {
   steps.clear();

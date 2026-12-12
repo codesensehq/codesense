@@ -1,0 +1,12 @@
+{
+  "kind": "view-action",
+  "generic": true,
+  "phase": "started",
+  "tile": "doc:a",
+  "app": null,
+  "target": { "file": "doc.html", "ref": "e4" },
+  "what": "click",
+  "why": "Opening the venue thread",
+  "by": { "agent": "Mira", "session": "tab-1" },
+  "at": 5
+}

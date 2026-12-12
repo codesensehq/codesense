@@ -51,6 +51,7 @@ import { restoreLayout } from "@/shared/tiling/layout-restore";
 import {
   nextLayoutRedo,
   nextLayoutUndo,
+  rebaseLayoutUndo,
   recordLayoutChange,
   redoLayoutChange,
   sameAreas,
@@ -411,6 +412,7 @@ function commit(
     by = PERSON,
     spans = false,
     renamed = null,
+    rebase = false,
   }: {
     record?: boolean;
     closes?: readonly KitOp[];
@@ -418,6 +420,9 @@ function commit(
     spans?: boolean;
     /** The change renamed a tile (its namesake tab left): its name, lock and default follow. */
     renamed?: TileRename | null;
+    /** Never recorded (a page changing in place, a shell's tab ending, a tab moved away): the
+     *  undo steps are carried over it rather than cleared by it (`rebaseLayoutUndo`). */
+    rebase?: boolean;
   } = {},
 ): boolean {
   const { layout, teamKey } = scope;
@@ -436,14 +441,19 @@ function commit(
   }
   if (next.tree === layout.tree && next.cells === layout.cells) return false;
   // The step's before is the names as they were, before the rename moves them.
-  const before = record ? snapshot(scope, layout) : null;
+  // A change nobody records carries the steps over it only when there are steps to carry.
+  const carries =
+    rebase &&
+    (nextLayoutUndo(scope.layoutKey) !== null || nextLayoutRedo(scope.layoutKey) !== null);
+  const before = record || carries ? snapshot(scope, layout) : null;
   if (next.cells !== layout.cells) useTileCellTabs.getState().update(teamKey, () => next.cells);
   const names = useTileGroupNames.getState();
   if (renamed) names.rekey(scope.id, renamed.from, renamed.to);
   names.keepSeeds(scope.id, leafWorkspaceIds(next.tree));
   if (before) {
     const after = { ...snapshot(scope, next), ...(renamed ? { renamed } : {}) };
-    recordLayoutChange(before, after, by);
+    if (record) recordLayoutChange(before, after, by);
+    else rebaseLayoutUndo(before, after);
   }
   return true;
 }
@@ -892,7 +902,11 @@ export function tryOpenKeyInTiles(
       activate,
     });
     if (shown)
-      commit(held.scope, shown.layout, { gesture: "tile.open" }, undefined, { record: false, by });
+      commit(held.scope, shown.layout, { gesture: "tile.open" }, undefined, {
+        record: false,
+        by,
+        rebase: true,
+      });
     if (!preview) pinTilePreview(key);
     // A key joined to a workspace's tile takes focus on its tab, not on the workspace's terminal.
     if (takeFocus)
@@ -943,7 +957,11 @@ export function tryOpenKeyInTiles(
       key,
     );
     const swapped = { ...layout, cells };
-    commit(scope, swapped, { gesture: "tile.open" }, undefined, { record: false, by });
+    commit(scope, swapped, { gesture: "tile.open" }, undefined, {
+      record: false,
+      by,
+      rebase: true,
+    });
     // The history goes with the tab once the key is on screen, so a kept-alive page redraws it.
     movePageHistory(replace, key);
     forgetFileTileState(replace);
@@ -1833,7 +1851,7 @@ export function placeKeysInTiles(
   // A key not yet open starts clean, as `tryOpenKeyInTiles` starts it.
   for (const key of placed) forgetFileTileState(key);
   if (placed.length > 0)
-    commit(scope, layout, { gesture: "tile.open" }, undefined, { record: false });
+    commit(scope, layout, { gesture: "tile.open" }, undefined, { record: false, rebase: true });
   return { placed, held, full };
 }
 
@@ -1879,7 +1897,10 @@ async function closeTabOf(
       closed.entry.kind === "tile" ? { op: "closeToNeighbour", leafId: cell } : undefined;
     const closes: KitOp[] =
       remember && reopenable(key) ? [{ op: "remember", entry: closed.entry }] : [];
-    commit(now, closed.layout, cause, gesture, { record, closes, renamed: closed.renamed });
+    // A close the caller records, of a tab no undo brings back (an ended shell): the steps carry
+    // over it. A caller recording the whole change itself (Close tile) asks for neither.
+    const rebase = recordAny && !record;
+    commit(now, closed.layout, cause, gesture, { record, closes, renamed: closed.renamed, rebase });
     // The ask discarded its edits: the mark goes once the tab has left, then its tab state.
     if (tileKindOf(key) === "file") setTileFileDirty(key, false);
     forgetFileTileState(key);
@@ -1936,6 +1957,7 @@ export function letTileTabGo(scopeId: TileScopeId, key: string): LetGoTab | null
   commit(held.scope, closed.layout, { gesture: "tab.close" }, gesture, {
     record: false,
     renamed: closed.renamed,
+    rebase: true,
   });
   return { scopeId: held.scope.id, entry: closed.entry };
 }
@@ -1950,7 +1972,10 @@ export function takeTileTabBack({ scopeId, entry }: LetGoTab): boolean {
   const leafId = entry.kind === "tab" ? entry.tab : reopened.cell;
   const moves = reopened.layout.tree !== scope.layout.tree;
   const gesture: KitOp | undefined = moves ? { op: "reopen", entry, leafId } : undefined;
-  commit(scope, reopened.layout, { gesture: "tile.reopen" }, gesture, { record: false });
+  commit(scope, reopened.layout, { gesture: "tile.reopen" }, gesture, {
+    record: false,
+    rebase: true,
+  });
   return true;
 }
 
@@ -1992,7 +2017,7 @@ export function moveTabToScope(key: string, to: TabHome): string | null {
   if (
     !now ||
     !next ||
-    !commit(now, next, { gesture: "tile.moveTo" }, undefined, { record: false })
+    !commit(now, next, { gesture: "tile.moveTo" }, undefined, { record: false, rebase: true })
   ) {
     takeTileTabBack(letGo);
     return null;

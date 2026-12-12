@@ -151,6 +151,8 @@ const NO_MERGE_MARKS: MergeMarks = {
   toggle: async () => {},
 };
 const ROW_HEIGHT = 24;
+/** How long a reveal waits for its file's row, while a folder's listing lands. */
+const REVEAL_WAIT_MS = 1_500;
 const INDENT_PX = 12;
 
 /** SW-SB-15: find a single story by its file path in the tree — an early-exit
@@ -768,21 +770,48 @@ export function NavFileActionsOwner({
   const inlineRenamePath = useInlineRename((s) =>
     s.current?.teamKey === teamKey ? s.current.path : null,
   );
+  const revealArmedAt = useRef(0);
   useEffect(() => {
     revealTargetRef.current = inlineRenamePath ?? selectedPath;
+    revealArmedAt.current = Date.now();
   }, [selectedPath, revealCount, inlineRenamePath]);
   useEffect(() => {
     const target = revealTargetRef.current;
     if (!target) return;
-    const idx = flatItems.findIndex((item) => rowPathOf(item) === target);
-    if (idx < 0) return;
     // The target stays set until the scroll runs: a `flatItems` change before the
     // frame cancels it via the cleanup, and the next run must still find the target.
-    const raf = requestAnimationFrame(() => {
+    const scrollTo = (idx: number) =>
+      requestAnimationFrame(() => {
+        revealTargetRef.current = null;
+        virtualListRef.current?.scrollToIndex(idx, { align: "auto", behavior: "auto" });
+      });
+    const idx = flatItems.findIndex((item) => rowPathOf(item) === target);
+    if (idx >= 0) {
+      const raf = scrollTo(idx);
+      return () => cancelAnimationFrame(raf);
+    }
+    // No row yet: a folder's listing may still land. Past a short wait the file has no row, so
+    // go to its nearest listed folder and stop waiting, rather than jump there later.
+    let raf = 0;
+    const settle = () => {
+      for (let dir = dirname(target); ; dir = dirname(dir)) {
+        const at = flatItems.findIndex((item) => rowPathOf(item) === dir);
+        if (at >= 0) {
+          raf = scrollTo(at);
+          return;
+        }
+        if (dirname(dir) === dir) break;
+      }
       revealTargetRef.current = null;
-      virtualListRef.current?.scrollToIndex(idx, { align: "auto", behavior: "auto" });
-    });
-    return () => cancelAnimationFrame(raf);
+    };
+    const timer = setTimeout(
+      settle,
+      Math.max(0, revealArmedAt.current + REVEAL_WAIT_MS - Date.now()),
+    );
+    return () => {
+      clearTimeout(timer);
+      cancelAnimationFrame(raf);
+    };
   }, [flatItems, selectedPath, revealCount, inlineRenamePath]);
   // SW-EW-36: breadcrumb model for the drilled scope. Each ancestor's absolute
   // path is reconstructed from `rootPath` + the leading segments of the drilled
