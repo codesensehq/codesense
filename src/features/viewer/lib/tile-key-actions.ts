@@ -1987,7 +1987,6 @@ function groupNamesIn(scope: KeyScope): Map<string, string> {
     leafWorkspaceIds(scope.layout.tree),
     parked,
     undefined,
-    (cell) => tabsOf(scope.layout.cells, cell).keys,
     // A workspace's own tile is named for its workspace until renamed.
     (cell) => (scope.workspaces.has(cell) ? nameOf(scope, cell) : undefined),
   );
@@ -2075,13 +2074,7 @@ function coveredNamesIn(scope: KeyScope): Map<string, string> {
   const covered = spanStepsOf(scope.id, scope.layout.tree).flatMap((step) =>
     (step.covered ?? []).map((group) => group.cell),
   );
-  return groupNamesOf(
-    scope.id,
-    covered,
-    groupNamesIn(scope).values(),
-    undefined,
-    (cell) => tabsOf(scope.layout.cells, cell).keys,
-  );
+  return groupNamesOf(scope.id, covered, groupNamesIn(scope).values());
 }
 
 /** The groups `cell` of `scopeId` covers now, newest first, by their group names, for its cover

@@ -142,6 +142,7 @@ import {
   readTileKeysFlag,
   recordTileLayoutChange,
   redoTileLayout,
+  renameTileGroup,
   reopenLastClosed,
   restoreTileView,
   resetTileKeysForTests,
@@ -590,6 +591,34 @@ describe("a group an older file holds minimized", () => {
   });
 });
 
+describe("a tile group's name", () => {
+  const nameOf = (cell: string) => tileGroupsOf(TEAM)?.find((g) => g.tileId === cell);
+
+  it("holds as tabs open in front of the others: a new shell or Browser tab never renames it", () => {
+    seed();
+    const before = nameOf(BOARD)?.name;
+    expect(before).toBeDefined();
+    // A new shell, then a new Browser tab, open in front of the group's tabs.
+    for (const front of [SHELL, "browser:ur0wct"]) {
+      useTileCellTabs.getState().update(TEAM, (all) => {
+        const { keys } = tabsOf(all, BOARD);
+        return new Map(all).set(BOARD, { keys: [front, ...keys], active: front });
+      });
+      expect(nameOf(BOARD)).toMatchObject({ name: before, nameIsDefault: true });
+    }
+  });
+
+  it("is a person's rename above all, whatever its tabs", () => {
+    seed();
+    useTileGroupNames.setState({ byScope: {} });
+    expect(renameTileGroup(TEAM, BOARD, "Plans")).toMatchObject({ ok: true, name: "Plans" });
+    useTileCellTabs
+      .getState()
+      .update(TEAM, (all) => new Map(all).set(BOARD, { keys: [SHELL, BOARD], active: SHELL }));
+    expect(nameOf(BOARD)).toMatchObject({ name: "Plans", nameIsDefault: false });
+  });
+});
+
 describe("tile groups span", () => {
   // The board over the plan in col 1; the spec alone in col 2; the workspace in col 3.
   const COLS: MosaicNode = {
@@ -672,7 +701,7 @@ describe("tile groups span", () => {
       expect(group?.cell).toBe(NOTES);
       // Its shell tab is shown, but the name is the group's memorable default, as on screen.
       expect(group?.name).not.toBe(tileNameOf(TEAM, SHELL));
-      expect(group?.name).toBe(defaultGroupName(groupSeedOf(NOTES, [NOTES, SHELL]), new Set()));
+      expect(group?.name).toBe(defaultGroupName(groupSeedOf(NOTES), new Set()));
       expect(tileGroupsOf(TEAM)?.find((g) => g.tileId === NOTES)).toMatchObject({
         name: group?.name,
         nameIsDefault: true,

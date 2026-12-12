@@ -189,13 +189,7 @@ export function useWorkspaceTrees(
           ? { keys: saved.tabs, active: saved.active }
           : { keys: [leaf], active: leaf };
       };
-      const names = groupNamesOf(
-        fileKey,
-        cellLeaves,
-        parkedNames,
-        undefined,
-        (leaf) => keysOf(leaf).keys,
-      );
+      const names = groupNamesOf(fileKey, cellLeaves, parkedNames);
       const groups: GroupNode[] = cellLeaves.map((leaf) => {
         const { keys, active } = keysOf(leaf);
         return {
@@ -208,7 +202,7 @@ export function useWorkspaceTrees(
       });
       const taken = new Set([...names.values(), ...parkedNames]);
       for (const g of read.minimized) {
-        const name = g.name || defaultGroupName(groupSeedOf(g.tileKey, g.tabs), taken);
+        const name = g.name || defaultGroupName(groupSeedOf(g.tileKey), taken);
         taken.add(name);
         groups.push({
           id: row.open ? g.tileKey : "",
