@@ -7142,7 +7142,7 @@ fn inbox_changed_is_emitted_only_by_the_helper() {
 
 /// The default `inbox_event` notice names the event's team and messages, and the callers
 /// that can't take a test host keep their shape: the human's status is a broad nudge and the
-/// spend notice names its team and message.
+/// spend notice tells the hub its team and message (the hub tells the readers).
 #[test]
 fn event_and_source_shapes_name_their_teams() {
     let event = InboxEvent::new(InboxChange::Stored, &launch_team("web"), [7, 9]);
@@ -7158,9 +7158,8 @@ fn event_and_source_shapes_name_their_teams() {
     };
     // `set_human_status` takes a real app handle, so its shape is pinned in the source.
     assert!(source("src/commands/agent_inbox.rs").contains("host.inbox_changed(&[]);"));
-    assert!(
-        source("src/routines/wake_app.rs").contains("emit_inbox_changed(&app,&[(team,vec![id])])")
-    );
+    assert!(source("src/routines/wake_app.rs")
+        .contains("InboxEvent::new(InboxChange::Stored,team,[id])"));
 }
 
 // Provider media is held in memory only.
