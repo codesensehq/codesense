@@ -1722,7 +1722,11 @@ export async function closeTileIn(
   if (!alreadyAsked && !(await beforeClose(keys, { ask: confirmEnd })).closed) return false;
   const before = tileLayoutOf(scopeId);
   const cause: LayoutCause = { gesture: "sizes.closeTile" };
+  // One ⇧⌘T entry for the whole tile, at its place now, with every tab a reopen can bring back
+  // (an ended shell has no terminal to): the tabs' own closes keep none.
+  const whole = closeTile(scope.layout, cell)?.entry;
   let closed = false;
+  const left: string[] = [];
   for (const key of keys) {
     // A tile is named for a tab of its own: with that tab gone it goes by another.
     const now = scopeOf(scopeId);
@@ -1731,8 +1735,29 @@ export async function closeTileIn(
     // Each close keeps focus in the tile, and the one that empties it, whichever tab that is (one
     // may go meanwhile), passes it to the tile that takes its space.
     const refocus = mayRefocus;
-    const one = await closeTabOf(now, at, key, { cause, confirm: true, record: false, refocus });
+    const one = await closeTabOf(now, at, key, {
+      cause,
+      confirm: true,
+      record: false,
+      refocus,
+      remember: false,
+    });
     closed ||= one.closed;
+    if (one.closed && reopenable(key)) left.push(key);
+  }
+  // The whole tile went: one entry brings it back. A tab that refused kept the tile: each tab that
+  // left comes back where it was, as its own close would have kept it.
+  const now = scopeOf(scopeId);
+  const gone = now && !keys.some((key) => cellHoldingKey(now.layout, key));
+  const entries: ClosedEntry[] =
+    gone && whole?.kind === "tile"
+      ? left.length > 0
+        ? [{ ...whole, tabs: left, active: left.includes(whole.active) ? whole.active : left[0] }]
+        : []
+      : left.map((tab) => ({ kind: "tab", tileKey: cell, index: keys.indexOf(tab), tab }));
+  if (now && entries.length > 0) {
+    const closes: KitOp[] = entries.map((entry) => ({ op: "remember", entry }));
+    commit(now, now.layout, cause, undefined, { record: false, closes });
   }
   if (closed && !keys.some((key) => tileKindOf(key) === "shell")) {
     recordTileLayoutChange(scopeId, before);
@@ -1848,7 +1873,15 @@ async function closeTabOf(
     refocus = true,
     confirm = false,
     record: recordAny = true,
-  }: { cause?: LayoutCause; refocus?: boolean; confirm?: boolean; record?: boolean } = {},
+    remember = true,
+  }: {
+    cause?: LayoutCause;
+    refocus?: boolean;
+    confirm?: boolean;
+    record?: boolean;
+    /** False: no ⇧⌘T entry of its own (Close tile keeps one for the whole tile). */
+    remember?: boolean;
+  } = {},
 ): Promise<CloseResult> {
   if (!closeKey(scope.layout, cell, key)) return NOT_HELD;
   // The focus move lands after the ask: still as an agent's when the close is one.
@@ -1862,7 +1895,8 @@ async function closeTabOf(
     if (!now || !closed) return false;
     const gesture: KitOp | undefined =
       closed.entry.kind === "tile" ? { op: "closeToNeighbour", leafId: cell } : undefined;
-    const closes: KitOp[] = reopenable(key) ? [{ op: "remember", entry: closed.entry }] : [];
+    const closes: KitOp[] =
+      remember && reopenable(key) ? [{ op: "remember", entry: closed.entry }] : [];
     // A close the caller records, of a tab no undo brings back (an ended shell): the steps carry
     // over it. A caller recording the whole change itself (Close tile) asks for neither.
     const rebase = recordAny && !record;
