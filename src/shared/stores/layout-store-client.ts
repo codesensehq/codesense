@@ -58,9 +58,12 @@ import { applyClosed, applyKitOp, KIT_OP_FAILED, kitOpProblem } from "@/shared/t
 import { isLayoutCause, type LayoutCause } from "@/shared/tiling/gestures";
 import type { KitOp } from "@/shared/tiling/kit-op";
 import {
+  appendLeaf,
+  leafPlace,
   parseMosaicNode,
   presetOfTree,
   pruneLeaf,
+  restoreLeaf,
   serializeMosaicNode,
   type MosaicNode,
   type SavedMosaicNode,
@@ -236,6 +239,9 @@ interface LayoutFile {
   closed: readonly ClosedEntry[];
   /** Closed-list ops saved but not yet settled, shown on top of `closed`. */
   unsent: KitOp[];
+  /** The leaves another writer's head brought, with the count of heads shown when each came
+   *  (`headsShown`): a save asked for before then never saw them. */
+  arrived: Map<string, number>;
   /** Each tile's tabs as the head holds them, by leaf id; a tile with one tab has none. */
   tabs: ReadonlyMap<string, SavedTabs>;
   /** Whether the window put the file's tabs back in its cells, so the cells are what to save. */
@@ -540,6 +546,7 @@ async function fileFor(target: LayoutTarget): Promise<LayoutFile> {
     timer: null,
     closed: [],
     unsent: [],
+    arrived: new Map(),
     tabs: new Map(),
     restored: false,
     unparsed: false,
@@ -574,10 +581,17 @@ async function watchFile(f: LayoutFile): Promise<void> {
 
 /** Shows `f`'s head with its pending resizes on top, unless that is `before`, what the store
  *  already shows. */
+/** How many times another writer's head was shown, so a save knows which it was asked before. */
+let headsShown = 0;
+
 function reshow(f: LayoutFile, before: MosaicNode | null): void {
   const after = applyAll(f.tree, [...f.pending.values()]);
   f.shown = after === KIT_OP_FAILED ? f.tree : after;
-  if (!sameTree(before, f.shown)) show(f);
+  if (sameTree(before, f.shown)) return;
+  headsShown += 1;
+  const had = new Set(before ? leafIds(before) : []);
+  for (const id of f.shown ? leafIds(f.shown) : []) if (!had.has(id)) f.arrived.set(id, headsShown);
+  show(f);
 }
 
 /** Applies the `group` view's row for `f`: a newer file, or no file (re-read). A row the store
@@ -851,6 +865,8 @@ export function saveLayout(
   if (held && unsent.length > 0) closedChanged();
   // Asked for while the files are being read, `next` is drawn from the launch's stale trees.
   const early = hydrating;
+  // The heads shown so far: a tile a later one brings is one `next` never saw.
+  const asked = headsShown;
   const placed = inLane(async (): Promise<Placed> => {
     try {
       // Nothing is saved, so nothing contradicts the screen.
@@ -866,7 +882,7 @@ export function saveLayout(
       }
       // Its file holds a tree this build can't read: any write would be built over nothing.
       if (f.unparsed) return "dropped";
-      return await save(f, next, gesture, [...closes]);
+      return await save(f, next, gesture, [...closes], asked);
     } finally {
       if (held) {
         held.unsent = held.unsent.filter((op) => !unsent.includes(op));
@@ -890,6 +906,7 @@ async function save(
   next: MosaicNode | null,
   gesture: KitOp | undefined,
   closes: KitOp[],
+  asked = headsShown,
 ): Promise<Placed> {
   const made = gesture ? applyAll(f.shown, [gesture]) : KIT_OP_FAILED;
   const resizes = gesture?.op === "resize" && closes.length === 0;
@@ -905,6 +922,16 @@ async function save(
     return rest.length > 0 ? commit(f, rest) : "placed";
   }
   const replays = gesture && made !== KIT_OP_FAILED && sameTree(made, next);
+  // A rebuild keeps the tiles another writer added after this save was asked for: the gesture
+  // never saw them, so it can't have meant to close them.
+  if (!replays) {
+    const kept = withArrivedSince(f, next, asked);
+    if (kept !== next) {
+      next = kept;
+      f.shown = next;
+      show(f);
+    }
+  }
   const ops = replays
     ? [gesture]
     : [
@@ -916,6 +943,27 @@ async function save(
   f.shown = next;
   const tabs = tabsOps(f, next, foldTabs(f.tabs, ops));
   return commit(f, [...ops, ...closes, ...tabs]);
+}
+
+/** `next` with each leaf the head holds that came after `asked` (`LayoutFile.arrived`), and
+ *  `next` lacks, put back where the head has it. */
+function withArrivedSince(
+  f: LayoutFile,
+  next: MosaicNode | null,
+  asked: number,
+): MosaicNode | null {
+  if (!f.tree) return next;
+  let tree = next;
+  const has = new Set(tree ? leafIds(tree) : []);
+  for (const id of leafIds(f.tree)) {
+    if ((f.arrived.get(id) ?? 0) <= asked || has.has(id)) continue;
+    has.add(id);
+    const place = leafPlace(f.tree, id);
+    tree = !tree
+      ? { kind: "leaf", id }
+      : ((place && restoreLeaf(tree, place, id)?.tree) ?? appendLeaf(tree, id));
+  }
+  return tree;
 }
 
 let closedVersion = 0;
