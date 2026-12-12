@@ -233,6 +233,46 @@
   font-weight: 500;
   color: var(--ag-needs-text);
 }
+/* The status line under the name: a still dot in the status tone, the word, then what it is doing
+   (the prompt or tool), which truncates first. */
+.ag-status {
+  margin-top: 1px;
+  gap: 5px;
+  font-size: 11.5px;
+  line-height: 15px;
+}
+.ag-status-dot {
+  flex: none;
+  align-self: center;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ag-faint);
+}
+.ag-status[data-tone="working"] .ag-status-dot {
+  background: var(--cs-status-busy);
+}
+.ag-status[data-tone="needs"] .ag-status-dot {
+  background: var(--cs-status-needs);
+}
+.ag-status[data-tone="failed"] .ag-status-dot {
+  background: var(--cs-status-failed);
+}
+.ag-status .ag-title-task {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+}
+.ag-status .ag-title-word {
+  font-weight: 600;
+}
+.ag-status .ag-title-more {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ag-muted);
+}
 .ag-task[data-tone="working"] {
   color: var(--cs-status-busy);
 }
@@ -985,10 +1025,8 @@
   display: inline-flex;
   flex: none;
 }
-/* The status ring on the face (D52): working pulses slightly, needs-you and ready hold steady.
-   Where a ring shows, it replaces the corner status mark, which stays for screen readers. */
 /* The present ring (D51): an agent the person let use their apps wears a bright ring in its own
-   colour, outside the status ring and its pulse, so both read at once. */
+   colour. It is the face's only ring: the status line under the name says what it is doing. */
 .ag-avatar-wrap[data-present]::after,
 .ag-tab-face[data-present]::after {
   content: "";
@@ -1005,35 +1043,6 @@
 /* The face opens the presence menu. */
 .ag-avatar-wrap[data-testid="agent-face-menu"] {
   cursor: pointer;
-}
-.ag-avatar-wrap[data-ring]::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: 999px;
-  pointer-events: none;
-  box-shadow: 0 0 0 2px var(--ag-ring);
-}
-.ag-avatar-wrap[data-ring="working"] {
-  --ag-ring: var(--cs-status-added);
-}
-.ag-avatar-wrap[data-ring="needs"] {
-  --ag-ring: var(--cs-status-needs);
-}
-.ag-avatar-wrap[data-ring="ready"] {
-  --ag-ring: var(--cs-status-added);
-}
-.ag-avatar-wrap[data-ring="failed"] {
-  --ag-ring: var(--cs-status-failed);
-}
-.ag-avatar-wrap[data-ring="stopped"] {
-  --ag-ring: var(--ag-faint);
-}
-/* The ring is still: the row's status word says what it is doing, no pulse. */
-@media (prefers-reduced-motion: reduce) {
-  .ag-avatar-wrap[data-ring="working"]::before {
-    animation: none;
-  }
 }
 /* A role's new session (a handoff): a small mark above the name that fades. */
 .ag-fresh {
@@ -1058,7 +1067,9 @@
     animation: none;
   }
 }
-.ag-avatar-wrap[data-ring] > .ag-avatar-dot {
+/* The face's corner status mark stays for screen readers only: the status line under the name
+   shows the dot and the word. */
+.ag-avatar-wrap > .ag-avatar-dot {
   opacity: 0;
   clip-path: inset(50%);
 }

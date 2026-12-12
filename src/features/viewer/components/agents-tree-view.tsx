@@ -5,7 +5,6 @@ import { appPopoverBounds } from "@/shared/lib/popover-bounds";
 import { closeQuickView, quickViewTarget } from "@/features/viewer/lib/quick-view-store";
 import { queryShown } from "@/shared/lib/warm-scopes";
 import { activityLine } from "../lib/agent-list-search";
-import { ringWithRollUp, tabRingWith } from "../lib/tab-status-ring";
 export { searchTextOf, activityLine, type SearchIdentity } from "../lib/agent-list-search";
 import { RowMenu } from "./agent-row-menu";
 import { Identity, type IdentityContext } from "./agent-row-identity-context";
@@ -3104,11 +3103,13 @@ const AgentListRow = memo(function AgentListRow({
   const progress = useSessionProgress(row.sessionId ?? "");
   const mood = readAgentMood(progress?.mood);
   const dotIsNeeds = avatarStatusGroup(rowMark) === CALLING_GROUP;
+  // What it waits on, under the status word (which already says "Waiting on you"): the question
+  // itself, or the approval it asks for; a question with no text adds no line.
   const waiting =
     status === "awaiting-answer"
-      ? (question ?? "Waiting for your answer")
+      ? (question ?? null)
       : status === "paused"
-        ? "Waiting for your approval"
+        ? "Approve a request"
         : status === "blocked"
           ? blockedLine(progress)
           : null;
@@ -3299,9 +3300,6 @@ const AgentListRow = memo(function AgentListRow({
                 <span
                   className="ag-avatar-wrap mt-px"
                   data-tone={avatarStatusGroup(rowMark)}
-                  data-ring={
-                    ringWithRollUp(tabRingWith(rowMark, needsYou), needsBelow) ?? undefined
-                  }
                   data-present={presenceControl.present || undefined}
                   data-testid="agent-face-menu"
                   style={
@@ -3388,98 +3386,29 @@ const AgentListRow = memo(function AgentListRow({
                     </span>
                   )}
                   <span className="ag-line1 flex min-w-0 items-baseline">
-                    {subsAfter ? (
-                      // While subagents run, the title splits so the mark never truncates away: the
-                      // launch prompt gives way first, then the name.
-                      <span className="ag-title ag-title-split min-w-0 flex-1">
-                        <span className="ag-title-lead">
-                          <span className="ag-name" title={names.full} aria-label={names.full}>
-                            {label}
-                          </span>
-                          {work && <span className="ag-work">{` · ${work}`}</span>}
-                          {remoteMachine && (
-                            <MachineMark
-                              identity={remoteMachine}
-                              size={10}
-                              testId="agent-row-machine"
-                            />
-                          )}
-                          <span className="ag-task" data-tone={avatarStatusGroup(rowMark)}>
-                            {` · ${subsAfter}`}
-                          </span>
-                        </span>
-                        <span
-                          className="ag-task ag-subs-slot"
-                          data-tone={avatarStatusGroup(rowMark)}
-                        >
-                          <span
-                            onClick={
-                              managerView && quickSendFn
-                                ? (e) => {
-                                    e.stopPropagation();
-                                    quickSendFn(
-                                      row,
-                                      rowTeam,
-                                      e.currentTarget,
-                                      waiting ?? undefined,
-                                    );
-                                  }
-                                : undefined
-                            }
-                          >
-                            <SubagentMark count={subagentsShown} />
-                          </span>
-                        </span>
-                        {lineOneTask.length > subsAfter.length && (
-                          <span
-                            className="ag-task ag-title-rest"
-                            data-tone={avatarStatusGroup(rowMark)}
-                          >
-                            {lineOneTask.slice(subsAfter.length)}
-                          </span>
-                        )}
+                    {/* Line one is the name alone (with what it works on and where it runs); the
+                        status sits on its own line below it. */}
+                    <span className="ag-title ag-title-line min-w-0 flex-1">
+                      <span
+                        className="ag-name ag-title-name"
+                        title={names.full}
+                        aria-label={names.full}
+                      >
+                        {label}
                       </span>
-                    ) : (
-                      // The name gives way before the status word, so the hover actions never cut
-                      // the word; a launch prompt after the word truncates.
-                      <span className="ag-title ag-title-line min-w-0 flex-1">
-                        <span
-                          className="ag-name ag-title-name"
-                          title={names.full}
-                          aria-label={names.full}
-                        >
-                          {label}
+                      {work && (
+                        <span className="ag-work" data-testid="agent-work">
+                          {` · ${work}`}
                         </span>
-                        {work && (
-                          <span className="ag-work" data-testid="agent-work">
-                            {` · ${work}`}
-                          </span>
-                        )}
-                        {remoteMachine && (
-                          <MachineMark
-                            identity={remoteMachine}
-                            size={10}
-                            testId="agent-row-machine"
-                          />
-                        )}
-                        {lineOneTask && (
-                          <span
-                            className="ag-task ag-title-task"
-                            data-tone={avatarStatusGroup(rowMark)}
-                          >
-                            {lineOneWord && (
-                              <span className="ag-title-word">{` · ${lineOneWord}`}</span>
-                            )}
-                            {lineOnePrompt && (
-                              <span className="ag-title-more">
-                                <span className="ag-title-sep"> · </span>
-                                {lineOnePrompt}
-                              </span>
-                            )}
-                          </span>
-                        )}
-                      </span>
-                    )}
+                      )}
+                      {remoteMachine && (
+                        <MachineMark
+                          identity={remoteMachine}
+                          size={10}
+                          testId="agent-row-machine"
+                        />
+                      )}
+                    </span>
                     {offlineMachine && (
                       <span className="ag-offline-tag" title={`${offlineMachine} can't be reached`}>
                         <WifiOff className="mr-0.5 inline size-2.5" aria-hidden />
@@ -3507,6 +3436,67 @@ const AgentListRow = memo(function AgentListRow({
                       </span>
                     )}
                   </span>
+                  {(subsAfter || lineOneTask) && (
+                    // The status line: a still dot and the status word, then what it is doing.
+                    // While subagents run, their mark follows the word and the prompt gives way.
+                    <span
+                      className="ag-status flex min-w-0 items-baseline"
+                      data-tone={avatarStatusGroup(rowMark)}
+                      data-testid="agent-status-line"
+                    >
+                      <span className="ag-status-dot" aria-hidden />
+                      {subsAfter ? (
+                        <>
+                          <span className="ag-task" data-tone={avatarStatusGroup(rowMark)}>
+                            {subsAfter}
+                          </span>
+                          <span
+                            className="ag-task ag-subs-slot"
+                            data-tone={avatarStatusGroup(rowMark)}
+                          >
+                            <span
+                              onClick={
+                                managerView && quickSendFn
+                                  ? (e) => {
+                                      e.stopPropagation();
+                                      quickSendFn(
+                                        row,
+                                        rowTeam,
+                                        e.currentTarget,
+                                        waiting ?? undefined,
+                                      );
+                                    }
+                                  : undefined
+                              }
+                            >
+                              <SubagentMark count={subagentsShown} />
+                            </span>
+                          </span>
+                          {lineOneTask.length > subsAfter.length && (
+                            <span
+                              className="ag-task ag-title-rest"
+                              data-tone={avatarStatusGroup(rowMark)}
+                            >
+                              {lineOneTask.slice(subsAfter.length)}
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <span
+                          className="ag-task ag-title-task"
+                          data-tone={avatarStatusGroup(rowMark)}
+                        >
+                          {lineOneWord && <span className="ag-title-word">{lineOneWord}</span>}
+                          {lineOnePrompt && (
+                            <span className="ag-title-more">
+                              {lineOneWord && <span className="ag-title-sep"> · </span>}
+                              {lineOnePrompt}
+                            </span>
+                          )}
+                        </span>
+                      )}
+                    </span>
+                  )}
                   {node.scopeContext && <span className="ag-chosen-manager">Manager context</span>}
                   {chosenManagerName && (
                     <span

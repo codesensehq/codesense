@@ -2,7 +2,7 @@
 /** An agent chat tab's status ring, from the agents list's status mark. */
 import { describe, expect, it } from "vitest";
 
-import { ringWithRollUp, tabRingOf, tabRingWith } from "./tab-status-ring";
+import { tabRingOf, tabRingWith } from "./tab-status-ring";
 
 describe("tabRingOf", () => {
   it("rings working green (the pulsing one), needs yellow, ready green, failed red, stopped grey", () => {
@@ -21,16 +21,6 @@ describe("tabRingOf", () => {
     for (const mark of ["stalled", "unknown", "offline", null, undefined] as const) {
       expect(tabRingOf(mark)).toBeNull();
     }
-  });
-});
-
-describe("ringWithRollUp", () => {
-  it("rings a lead yellow for a wait below it, unless it waits itself or failed", () => {
-    expect(ringWithRollUp("working", true)).toBe("needs");
-    expect(ringWithRollUp(null, true)).toBe("needs");
-    expect(ringWithRollUp("failed", true)).toBe("failed");
-    expect(ringWithRollUp("needs", true)).toBe("needs");
-    expect(ringWithRollUp("ready", false)).toBe("ready");
   });
 });
 

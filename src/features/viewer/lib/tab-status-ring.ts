@@ -46,18 +46,3 @@ export function tabRingWith(
   const ring = tabRingOf(mark);
   return ring && SET_RINGS.has(ring) ? null : ring;
 }
-
-/** Rings that a lead keeps over its launched agents' waiting: its own wait, and its failure. */
-const OWN_RING_HOLDS: Readonly<Record<TabRing, boolean>> = {
-  working: false,
-  needs: true,
-  ready: false,
-  failed: true,
-  stopped: false,
-};
-
-/** A lead's ring when an agent it launched waits on the person: that wait's ring, unless its own
- *  says more (it waits itself, or it failed). */
-export function ringWithRollUp(own: TabRing | null, waitingBelow: boolean): TabRing | null {
-  return waitingBelow && !(own && OWN_RING_HOLDS[own]) ? RING_OF_MARK.question : own;
-}

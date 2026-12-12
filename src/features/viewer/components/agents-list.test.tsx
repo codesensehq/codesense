@@ -1747,7 +1747,7 @@ describe("AgentsList", () => {
       expect(within(rowButton(/gated/)).getByTestId("needs-you-badge")).toHaveAccessibleName(
         "Waiting on you",
       );
-      expect(rowButton(/gated/)).toHaveTextContent("Waiting for your approval");
+      expect(rowButton(/gated/)).toHaveTextContent("Approve a request");
       expect(within(rowButton(/busy/)).queryByTestId("needs-you-badge")).toBeNull();
       expect(showCount("Needs you")).toBe(2);
     });
@@ -2361,9 +2361,9 @@ describe("AgentsList", () => {
       expect(filterCount("Working")).toBe(0);
     });
 
-    it("signal_progress blocked renders 'Blocked: {note}', NOT 'Waiting for your approval'", async () => {
+    it("signal_progress blocked renders 'Blocked: {note}', NOT 'Approve a request'", async () => {
       // The regression: `signal_progress {phase:"blocked"}` reused the
-      // permission dot and the row read "Waiting for your approval" — the
+      // permission dot and the row read "Approve a request" — the
       // permission copy, pinned on a session the operator never asked to
       // approve. carries blocked as its own needs-you kind.
       listResult = [row({ handle: "worker-b" })];
@@ -2384,7 +2384,7 @@ describe("AgentsList", () => {
       renderList();
       const r = await screen.findByRole("button", { name: rowName(/worker-b/) });
       expect(r).toHaveTextContent("Blocked: disk full — invoking bmad-build fails");
-      expect(r).not.toHaveTextContent("Waiting for your approval");
+      expect(r).not.toHaveTextContent("Approve a request");
       const dot = within(r).getByTestId("needs-you-badge");
       expect(dot).toHaveAttribute("data-mark", "blocked");
       expect(dot).toHaveAccessibleName("Blocked");
@@ -2521,14 +2521,17 @@ describe("AgentsList", () => {
       const mark = within(button).getByRole("img", { name: "3 subagents running" });
       expect(mark).toHaveAttribute("title", "3 subagents running");
       expect(mark).toHaveTextContent("3");
+      // Line one is the name; the status line says "Working", the mark, then the launch prompt
+      // (which truncates first).
       const title = button.querySelector(".ag-title")!;
-      expect(title).toHaveClass("ag-title-split");
-      // Line one: the name, "Working", the mark, then the launch prompt (which truncates first).
-      expect(title.querySelector(".ag-title-lead")).toHaveTextContent(/^parent · Working$/);
-      expect(title.querySelector(".ag-title-rest")).toHaveTextContent(
+      expect(title).toHaveClass("ag-title-line");
+      expect(title).toHaveTextContent(/^parent$/);
+      const status = button.querySelector("[data-testid=agent-status-line]")!;
+      expect(status).toHaveTextContent(/^Working/);
+      expect(status.querySelector(".ag-title-rest")).toHaveTextContent(
         "· Own the navigation story end to end",
       );
-      expect(title).not.toHaveTextContent("subagents");
+      expect(status).not.toHaveTextContent("subagents");
       // The tooltip keeps the full words.
       expect(button.getAttribute("title")).toContain("parent · Working · 3 subagents");
       // The quick view's header says it as the row does.
@@ -2558,13 +2561,13 @@ describe("AgentsList", () => {
       expect(r.getAttribute("title")).not.toContain("disk full");
     });
 
-    it("a real PermissionRequest still renders 'Waiting for your approval' (NOT blocked)", async () => {
+    it("a real PermissionRequest still renders 'Approve a request' (NOT blocked)", async () => {
       listResult = [row({ handle: "worker-c" })];
       await hookOn("sid-worker-c", "PermissionRequest");
       projectSessionStatus("sid-worker-c", "paused");
       renderList();
       const r = await screen.findByRole("button", { name: rowName(/worker-c/) });
-      expect(r).toHaveTextContent("Waiting for your approval");
+      expect(r).toHaveTextContent("Approve a request");
       expect(r).not.toHaveTextContent(/^Blocked/);
       const dot = within(r).getByTestId("needs-you-badge");
       expect(dot).toHaveAttribute("data-mark", "permission");
@@ -2690,7 +2693,7 @@ describe("AgentsList", () => {
       const agent = await screen.findByRole("button", { name: agentRow(/remote codesensemcp/) });
       expect(agent.querySelector(".ag-face img")).not.toBeNull();
       expectRoleInTooltip(agent, "Worker");
-      expect(agent).toHaveTextContent("Waiting for your approval");
+      expect(agent).toHaveTextContent("Approve a request");
       // The pawn says Worker; line two says what runs it.
       expect(within(agent).getByTestId("agent-detail")).toHaveTextContent(/^Claude/);
       expect(within(agent).getByTestId("needs-you-badge")).toBeInTheDocument();
@@ -2784,7 +2787,7 @@ describe("AgentsList", () => {
       projectSessionStatus("pty-hand", "paused");
       renderList();
       const agent = await screen.findByRole("button", { name: agentRow(/remote codesensemcp/) });
-      expect(agent).toHaveTextContent("Waiting for your approval");
+      expect(agent).toHaveTextContent("Approve a request");
       expect(within(agent).getByTestId("needs-you-badge")).toBeInTheDocument();
     });
 
@@ -4538,9 +4541,9 @@ describe("AgentsList", () => {
       renderList();
       const gate = await screen.findByRole("button", { name: agentRow(/gate/) });
       expect(gate.closest(".ag-row")!.querySelector(".ag-task")).toHaveTextContent(
-        "· Waiting on you",
+        "Waiting on you",
       );
-      expect(gate.querySelector(".ag-ask")).toHaveTextContent("Waiting for your approval");
+      expect(gate.querySelector(".ag-ask")).toHaveTextContent("Approve a request");
     });
 
     it("a row whose wait line shows only the question keeps Waiting on you on line one", async () => {
@@ -4553,7 +4556,7 @@ describe("AgentsList", () => {
       renderList();
       const asker = await screen.findByRole("button", { name: agentRow(/asker/) });
       expect(asker.querySelector(".ag-ask")).toHaveTextContent("Ship on Friday?");
-      expect(asker.querySelector(".ag-task")).toHaveTextContent("· Waiting on you");
+      expect(asker.querySelector(".ag-task")).toHaveTextContent("Waiting on you");
     });
 
     it("a blocked row whose wait line says Blocked does not say it again on line one", async () => {
@@ -7673,9 +7676,7 @@ describe("session names and actions", () => {
       );
       const name = rowOf("review").querySelector(".ag-name")!;
       expect(name.textContent).toBe("Review navigation");
-      expect(name.closest(subagentsOpen ? ".ag-title-lead" : ".ag-title")).toHaveClass(
-        subagentsOpen ? "ag-title-lead" : "ag-title-line",
-      );
+      expect(name.closest(".ag-title")).toHaveClass("ag-title-line");
       expect(name).toHaveAttribute(
         "title",
         "$bmad-code-review Review navigation Focus on: - Check labels",
@@ -8888,8 +8889,9 @@ describe("line one keeps its status word beside the hover actions", () => {
     ];
     renderList();
     await waitFor(() => expect(rowOf("a-rather-long-agent-name")).toBeTruthy());
-    const title = rowOf("a-rather-long-agent-name").querySelector(".ag-title-line")!;
-    const task = title.querySelector<HTMLElement>(".ag-title-task")!;
+    const task = rowOf("a-rather-long-agent-name").querySelector<HTMLElement>(
+      "[data-testid=agent-status-line] .ag-title-task",
+    )!;
     expect(task).toHaveTextContent("Activity unknown");
     // The word is its own part that never shrinks; only the name and a prompt truncate.
     expect(task.querySelector(".ag-title-word")).toHaveTextContent("Activity unknown");
