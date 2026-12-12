@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 import { useBackendActiveTeamStore } from "@/shared/lib/backend-active-team";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { renderHook, act, waitFor } from "@testing-library/react";
+import { renderHook, render, act, waitFor } from "@testing-library/react";
+import { createElement } from "react";
+import { ErrorBoundary } from "@/shared/components/error-boundary";
 import { setCodesenseHomeForTests } from "@/shared/lib/codesense-home";
 import { toast } from "sonner";
 import { applyWorkspaceConfig, resetWorkspaceConfigView } from "@/shared/stores/config-store";
@@ -340,6 +342,66 @@ describe("useWorkspaceViewerSync", () => {
     rerender();
 
     expect(Object.keys(useOrgStore.getState().workspaceRepos)).toHaveLength(0);
+  });
+
+  describe("the shell going away is not the person closing the team", () => {
+    /** orgA's team open with a running terminal, as the shell holds it. */
+    async function teamWithTerminal() {
+      useOrgStore.setState({ activeOrgSlug: "orgA", orgs: [makeOrgSingle("orgA")] });
+      const hook = renderHook(() => useWorkspaceViewerSync());
+      await vi.waitFor(() => expect(useViewerStore.getState().openedTeams).toContain(TEAM_A));
+      seedTerminalTabs(TEAM_A, "root", ["sess-1"]);
+      return hook;
+    }
+    const TEAM_A = "orgA:_none";
+    const kept = () => {
+      expect(terminalHost().contains("sess-1")).toBe(true);
+      expect(sessionsOf(TEAM_A, "root")).toEqual(["sess-1"]);
+      expect(useViewerStore.getState().openedTeams).toContain(TEAM_A);
+    };
+
+    it("an unmount keeps the team's sessions and its layout", async () => {
+      const { unmount } = await teamWithTerminal();
+      unmount();
+      kept();
+      expect(useOrgStore.getState().workspaceRepos).toEqual({});
+      expect(useOrgStore.getState().suspendedWorkspaceRepos[TEAM_A]).toBeDefined();
+    });
+
+    it("a render error under the root boundary keeps the team's sessions and its layout", async () => {
+      const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+      const boom = { on: false };
+      function Shell() {
+        useWorkspaceViewerSync();
+        return null;
+      }
+      function Chat() {
+        if (boom.on) throw new Error("chat render failed");
+        return null;
+      }
+      const ui = () =>
+        createElement(
+          ErrorBoundary,
+          { scope: "root", fallback: createElement("p", null, "Something went wrong") },
+          createElement(Shell),
+          createElement(Chat),
+        );
+      useOrgStore.setState({ activeOrgSlug: "orgA", orgs: [makeOrgSingle("orgA")] });
+      const view = render(ui());
+      await vi.waitFor(() => expect(useViewerStore.getState().openedTeams).toContain(TEAM_A));
+      seedTerminalTabs(TEAM_A, "root", ["sess-1"]);
+      boom.on = true;
+      view.rerender(ui());
+      expect(view.getByText("Something went wrong")).toBeTruthy();
+      kept();
+      errors.mockRestore();
+    });
+
+    it("no active org keeps the team's sessions and its layout", async () => {
+      await teamWithTerminal();
+      act(() => useOrgStore.setState({ activeOrgSlug: null }));
+      kept();
+    });
   });
 
   it("fires when orgs load after slug is already set (cold-start race)", async () => {
