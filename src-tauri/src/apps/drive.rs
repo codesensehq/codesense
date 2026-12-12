@@ -515,6 +515,47 @@ pub(crate) fn audit_confirm(ctx: &ConfirmCtx<'_>, why: Option<&str>, outcome: Re
     log::info!(target: "dashboard-action", "{}", line);
 }
 
+/// The file a `tile_open` ref names, for presence: a `file:` path, or a `doc:` or `docpath:`
+/// ref as given. Other tiles (an agent, the Inbox, a Browser tab) are not a file's.
+pub(crate) fn opened_file(tile_ref: &str) -> Option<String> {
+    if let Some(path) = tile_ref.strip_prefix("file:") {
+        return Some(path.to_string());
+    }
+    ["doc:", "docpath:"]
+        .iter()
+        .any(|p| tile_ref.starts_with(p))
+        .then(|| tile_ref.to_string())
+}
+
+/// The action event for an agent opening a file's tile: where its cursor goes, in that tile, as
+/// a step of the same kind its actions there are. Only an agent drawn for the person (present,
+/// its face shown) gets one; anyone else's open moves no cursor.
+pub(crate) fn open_event(
+    drawn: bool,
+    tile: &str,
+    file: &str,
+    driver: &Driver,
+    at: u64,
+) -> Option<Value> {
+    if !drawn {
+        return None;
+    }
+    let mut op = Map::new();
+    op.insert("action".into(), json!("open"));
+    Some(generic_event(
+        tile,
+        file,
+        None,
+        &op,
+        None,
+        driver,
+        None,
+        "finished",
+        Some(&Ok(String::new())),
+        at,
+    ))
+}
+
 /// One action event for a generic action, for follow mode: the tile, the target by ref and
 /// name, what was done and why, the agent, and once it ended its outcome. A typed text is never
 /// in the event, only its length.
