@@ -3735,17 +3735,18 @@ export interface ViewerState {
   toggleEpicReposOpen: (workspaceId: string) => void;
   setLayoutMode: (mode: LayoutMode) => void;
   toggleConsoleShared: () => void;
-  /** SW-LN-B38: show the terminal for a just-launched agent WITHOUT changing the
-   *  user's layout mode. `shared`/`console` stay as they are; a collapsed pane
-   *  (`viewer`) expands to the bottom pane (`shared`) — never jumps to console. */
+  /** SW-LN-B38: reopen the collapsed terminal column for an explicit pane request (Run history,
+   *  an agent's status word, the workspace bar while the panel is closed) WITHOUT changing the
+   *  user's layout mode. `shared`/`console` stay as they are; a collapsed pane (`viewer`)
+   *  expands to the bottom pane (`shared`) — never jumps to console. A launch or any other
+   *  reveal opens no pane (`revealKeepingPanes`). */
   revealTerminalInPlace: (teamKey?: string) => void;
   /** SW-LN-B37: settle the layout the first time a team's view becomes active.
    *  A layout already set (saved, or settled by another team's view) is kept as it is,
    *  visibility and last terminal mode too. With none, the terminal pane
    *  starts collapsed (`viewer`) unless it already has a foreground tile (the
    *  same predicate as the pane's empty state),
-   *  so a first run never spends the screen on an empty terminal pane. Opening a
-   *  workspace or launching an agent expands it later. */
+   *  so a first run never spends the screen on an empty terminal pane. */
   settleInitialLayout: (teamKey: string) => void;
   // SW-SN-1: plural scratch-notes actions. `setScratchNoteContent` writes the
   // active note; `setActiveNote` is the single programmatic switch entry point
@@ -9371,7 +9372,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     const mode = s.layoutMode ?? "shared";
     if (mode !== "viewer" && s.terminalVisible) return;
     // Written directly (not via `setLayoutMode`) so the user's saved
-    // `lastTerminalMode` is not overwritten by a launch.
+    // `lastTerminalMode` is not overwritten by a reveal.
     set({ layoutMode: mode === "console" ? "console" : "shared", terminalVisible: true });
     get().persistState();
   },
