@@ -27,15 +27,65 @@ impl<T> LockOrErr<T> for Mutex<T> {
     }
 }
 
-/// Wait on a blocking persistence lock and name it while a prolonged wait is ongoing.
+/// Wait on a blocking persistence lock and name it while a prolonged wait is ongoing: the
+/// warning says where the waiter asks and where the holder took it.
 /// Callers must already be off asynchronous workers when the holder can do I/O.
+#[track_caller]
 pub(crate) fn lock_named<'a, T>(
     mutex: &'a Mutex<T>,
     name: &'static str,
 ) -> std::sync::LockResult<MutexGuard<'a, T>> {
-    lock_named_observed(mutex, std::time::Duration::from_secs(5), move || {
-        log::warn!(target: "lock_wait", "waiting more than 5 s for {name} lock");
-    })
+    let site = std::panic::Location::caller();
+    let key = std::ptr::from_ref(mutex) as usize;
+    let result = lock_named_observed(mutex, std::time::Duration::from_secs(5), move || {
+        let holder = match holders::of(key) {
+            Some(site) => ToString::to_string(site),
+            None => "unknown".to_owned(),
+        };
+        log::warn!(
+            target: "lock_wait",
+            "waiting more than 5 s for {name} lock at {site}; held since {holder}"
+        );
+    });
+    holders::record(key, site);
+    result
+}
+
+/// Where each named lock was last taken. A waiter only warns while the lock is held, so the
+/// last taker is its holder.
+mod holders {
+    use std::panic::Location;
+    use std::sync::Mutex;
+
+    static TAKEN_AT: Mutex<Vec<(usize, &'static Location<'static>)>> = Mutex::new(Vec::new());
+
+    fn taken() -> std::sync::MutexGuard<'static, Vec<(usize, &'static Location<'static>)>> {
+        match Mutex::lock(&TAKEN_AT) {
+            Ok(taken) => taken,
+            Err(poisoned) => std::sync::PoisonError::into_inner(poisoned),
+        }
+    }
+
+    pub(super) fn record(key: usize, site: &'static Location<'static>) {
+        let mut taken = taken();
+        for entry in &mut *taken {
+            if entry.0 == key {
+                entry.1 = site;
+                return;
+            }
+        }
+        Vec::push(&mut taken, (key, site));
+    }
+
+    pub(super) fn of(key: usize) -> Option<&'static Location<'static>> {
+        let taken = taken();
+        for (k, site) in &*taken {
+            if *k == key {
+                return Some(*site);
+            }
+        }
+        None
+    }
 }
 
 /// Try the lock, otherwise park on the mutex itself (no polling) while a single
@@ -207,6 +257,18 @@ mod tests {
         assert_eq!(observed.unwrap(), "app-state I/O");
         assert!(!acquired_while_held);
         assert!(warning.try_recv().is_err());
+    }
+
+    #[test]
+    fn the_holder_is_named_by_where_it_took_the_lock() {
+        let lock = Mutex::new(());
+        let key = std::ptr::from_ref(&lock) as usize;
+        let taken_line = line!() + 1;
+        let guard = lock_named(&lock, "test").unwrap();
+        let holder = holders::of(key).expect("the taker is recorded");
+        assert_eq!(std::panic::Location::file(holder), file!());
+        assert_eq!(std::panic::Location::line(holder), taken_line);
+        drop(guard);
     }
 
     #[test]

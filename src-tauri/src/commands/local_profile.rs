@@ -408,6 +408,8 @@ impl LocalProfileState {
 
     /// Serialize profile-checked side effects with selection, off runtime workers.
     /// Readers keep using the last published snapshot while persistence is stalled.
+    /// A stalled wait on the lock names this function's caller as the holder.
+    #[track_caller]
     pub(crate) fn with_expected<T>(
         &self,
         expected: Option<&str>,
