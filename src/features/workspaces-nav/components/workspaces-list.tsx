@@ -99,6 +99,10 @@ import { useWorkspaceUse } from "@/shared/stores/workspace-use";
 import { activateTab, tabsOf } from "@/shared/tiling/tile-tabs";
 import { useManagedSessionStore } from "@/shared/stores/use-managed-session-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { useOrgStore } from "@/shared/stores/org-store";
+import { useContextGit } from "@/features/git-sync/store/use-context-git-store";
+import { parseTeamKey } from "@/shared/lib/team-key";
+import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
 import type { AgentSessionRow } from "@/tauri/commands";
 
 import {
@@ -124,6 +128,7 @@ import {
   useParentMap,
 } from "../lib/workspace-placement";
 import { subscribeLegacyGroups } from "../lib/legacy-groups";
+import { changesByWorkspace } from "../lib/workspace-folder";
 import {
   ancestors,
   childrenOf,
@@ -160,6 +165,7 @@ function Highlight({ text, find }: { text: string; find: string }) {
 }
 
 const NO_AGENTS: readonly AgentSessionRow[] = [];
+const NO_CHANGES: ReadonlyMap<string, number> = new Map();
 const NO_CLOSED: readonly ClosedStory[] = [];
 /** The activity icon's box on a workspace or agent row. */
 const ROW_ICON_PX = 8;
@@ -535,6 +541,28 @@ export function WorkspacesList({ teamKey, part }: { teamKey: string; part: Works
     }),
     [teamKey, show],
   );
+  // Each workspace's changed files, counted in its own folder; only the repo the window shows has
+  // its changes read.
+  const changedPaths = useContextGit(teamKey).byPath;
+  const contentRoot = useOrgStore((s) => {
+    const { orgSlug, teamName } = parseTeamKey(teamKey);
+    const root = s.orgs.find((o) => o.slug === orgSlug)?.org_root;
+    return root && teamName ? pathToTeamContentDirSync(root, teamName) : "";
+  });
+  const changesById = useMemo(
+    () =>
+      part.current
+        ? changesByWorkspace(
+            new Map([
+              ...named.map((n) => [n.id, n.cwd] as const),
+              ...openWorkspaces.map((w) => [w.id, w.cwd] as const),
+            ]),
+            contentRoot,
+            changedPaths.keys(),
+          )
+        : NO_CHANGES,
+    [part.current, named, openWorkspaces, contentRoot, changedPaths],
+  );
   // The current workspace's parents carry the trail down to it.
   const trailIds = useMemo(
     () => new Set(activeId ? ancestors(parents, activeId) : []),
@@ -559,6 +587,7 @@ export function WorkspacesList({ teamKey, part }: { teamKey: string; part: Works
     slot: row.open ? slotOf.get(row.id) : undefined,
     needsOwn: needsById.get(row.id) ?? 0,
     needsBelow: 0,
+    changesOwn: changesById.get(row.id) ?? 0,
   });
   /** A top-level or nested row with its child workspaces under it. */
   const renderNode = (node: WorkspaceNode, depth = 0): ReactNode => {
@@ -570,6 +599,7 @@ export function WorkspacesList({ teamKey, part }: { teamKey: string; part: Works
         depth={depth}
         roll={roll}
         needsBelow={roll.ids.reduce((sum, id) => sum + (needsById.get(id) ?? 0), 0)}
+        changesBelow={roll.ids.reduce((sum, id) => sum + (changesById.get(id) ?? 0), 0)}
       >
         {node.children.length > 0
           ? node.children.map((child) => renderNode(child, depth + 1))
@@ -797,6 +827,9 @@ interface WorkspaceRowProps {
   onClose: (row: WorkspaceListRow) => void;
   /** How many of its own agents are in the needs-you set. */
   needsOwn: number;
+  /** How many changed files sit in its own folder; collapsed, its children's too. */
+  changesOwn?: number;
+  changesBelow?: number;
   /** How many of its descendants' agents are, shown while it is collapsed. */
   needsBelow: number;
   /** Every workspace as a tree, for "Move into". */
@@ -836,6 +869,8 @@ const WorkspaceRow = memo(function WorkspaceRow({
   slot,
   needsOwn,
   needsBelow,
+  changesOwn = 0,
+  changesBelow = 0,
   onClose,
   moveTree,
   showing,
@@ -879,6 +914,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
   const slotKey = useJumpKeyText(slot ?? 0);
   // Its agents waiting on the person, by the needs-you set; collapsed, its descendants' too.
   const needsYou = needsOwn + (!expanded ? needsBelow : 0);
+  const changed = changesOwn + (!expanded ? changesBelow : 0);
   const name = [
     row.name,
     row.open ? "open" : "closed",
@@ -1086,6 +1122,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
               <StatusMark mark={mark!} size={ROW_ICON_PX} label={MARK_WORDS[mark!]} />
             )
           )}
+          <ChangeCount count={changed} />
           {needsYou > 0 && (
             <span
               data-needs-you={needsYou}
@@ -1156,6 +1193,22 @@ const WorkspaceRow = memo(function WorkspaceRow({
     </div>
   );
 });
+
+/** How many changed files a row counts, as "±3"; nothing at 0. */
+export function ChangeCount({ count }: { count: number }) {
+  if (count <= 0) return null;
+  const label = `${count} change${count === 1 ? "" : "s"}`;
+  return (
+    <span
+      data-change-count={count}
+      title={label}
+      aria-label={label}
+      className="tabular-nums text-[var(--cs-git-modified)]"
+    >
+      ±{count}
+    </span>
+  );
+}
 
 /** A collapsed workspace's roll-up: the most urgent mark among its own and its descendants'
  *  agents (a quiet one shows no mark), then how many workspaces sit under it. */

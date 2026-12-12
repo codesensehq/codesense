@@ -29,8 +29,32 @@ export function workspaceRepoOf(
   return best?.key ?? fallback;
 }
 
-/** The folder a workspace's Files list shows, rooted there: the workspace's own folder when it
- *  sits inside the team's content, else the team's content root (Team home's folder). */
+/** A workspace's own folder: its folder when it sits inside the team's content, else null (it
+ *  has none of its own, and shows the team's). */
+export function ownFolderOf(cwd: string | undefined, contentRoot: string): string | null {
+  return cwd && contentRoot && isWithin(contentRoot, cwd) ? cwd : null;
+}
+
+/** The folder a workspace's Files list shows, rooted there: its own folder, else the team's
+ *  content root (Team home's folder). */
 export function workspaceFolderOf(cwd: string | undefined, contentRoot: string): string {
-  return cwd && contentRoot && isWithin(contentRoot, cwd) ? cwd : contentRoot;
+  return ownFolderOf(cwd, contentRoot) ?? contentRoot;
+}
+
+/** How many changed files sit in each workspace's own folder, by workspace id; a workspace
+ *  with no folder of its own, or no changes, has no entry. */
+export function changesByWorkspace(
+  cwdById: ReadonlyMap<string, string | undefined>,
+  contentRoot: string,
+  changedPaths: Iterable<string>,
+): Map<string, number> {
+  const out = new Map<string, number>();
+  const paths = [...changedPaths];
+  for (const [id, cwd] of cwdById) {
+    const folder = ownFolderOf(cwd, contentRoot);
+    if (!folder) continue;
+    const n = paths.filter((p) => isWithin(folder, p)).length;
+    if (n > 0) out.set(id, n);
+  }
+  return out;
 }
