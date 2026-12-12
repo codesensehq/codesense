@@ -6,6 +6,7 @@ import { PipelineStatusNav } from "./pipeline-status-nav";
 import { buildStoryRef, buildTree } from "@/shared/lib/pipeline-graph/test-fixtures/derived-tree";
 import { installTerminalLayoutHarness } from "@/test/terminal-layout-harness";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { useUiStore } from "@/shared/stores/ui-store";
 import {
   resetContextGitStoreForTests,
   useContextGitStore,
@@ -419,5 +420,16 @@ describe("the Changes count in a workspace's own folder", () => {
     expect(
       within(screen.getByTestId("left-nav-lens-menu")).getByTestId("left-nav-view-changes"),
     ).toHaveTextContent(/Changes\s*3$/);
+  });
+});
+
+describe("the Files filter and its focus key", () => {
+  it("takes focus when the key asks, never just because a nav mounted after an earlier ask", () => {
+    act(() => useUiStore.getState().requestFocusLeftNavSearch());
+    renderNav();
+    const filter = screen.getByRole("textbox", { name: "Filter files in the nav" });
+    expect(document.activeElement).not.toBe(filter);
+    act(() => useUiStore.getState().requestFocusLeftNavSearch());
+    expect(document.activeElement).toBe(filter);
   });
 });
