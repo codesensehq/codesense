@@ -31,7 +31,12 @@ import { useTeamPipelineRepoPath } from "@/shared/hooks/use-team-pipeline-repo-p
 import { useInstanceCount } from "@/shared/hooks/use-instance-count";
 import { openEpicWorkspaceFor } from "../lib/epic-workspace-opener";
 import { buildSyntheticRepoPathFromPrompt } from "@/shared/lib/build-synthetic-repo";
-import { NO_TEAM_SENTINEL, useActiveTeamKey, parseTeamKey } from "@/shared/lib/team-key";
+import {
+  NO_TEAM_SENTINEL,
+  parseTeamKey,
+  teamLabelAmong,
+  useActiveTeamKey,
+} from "@/shared/lib/team-key";
 import { OwningScopeProvider, isScopeActive } from "@/shared/lib/warm-scopes";
 import { useOrgStore } from "@/shared/stores/org-store";
 // SW-VE-5 / SW-XS-20: resolve the active tab's scope from the loaded scans and
@@ -170,6 +175,7 @@ import type { DragResizeOptions } from "./use-drag-resize";
 import { hasCmd } from "@/shared/lib/shortcuts/keystroke";
 import { basename, isWithin, samePath } from "@/shared/lib/path";
 import { workspaceFolderOf } from "@/features/workspaces-nav/lib/workspace-folder";
+import { filesTreeOf } from "@/shared/lib/pipeline-graph/context-root";
 import { LeftNavViews } from "@/features/workspaces-nav/components/left-nav-views";
 import { useLeftNavView, useNavViewsOn } from "@/features/workspaces-nav/lib/left-nav-view";
 
@@ -1152,6 +1158,28 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
         : null),
     [navTree, readStateKind, viewerRootAbsolute],
   );
+  // At the top of a workspace's own folder, the team's whole context sits above it as one
+  // folder, so its files are one row away with no Context tab.
+  const filesNavTree = useMemo(
+    () =>
+      displayedNavTree &&
+      filesTreeOf(
+        displayedNavTree,
+        isPrivate ? null : fullPipelineTree,
+        filesRoot,
+        viewerRootAbsolute,
+        `Context: ${teamLabelAmong(teamKey, [])}`,
+      ),
+    [isPrivate, displayedNavTree, fullPipelineTree, filesRoot, viewerRootAbsolute, teamKey],
+  );
+  // Drilling stays inside the workspace's folder: the context row opens in place, never as the
+  // root, so Files never leaves the workspace.
+  const handleFilesDrill = useCallback(
+    (path: string) => {
+      if (isWithin(filesRoot, path)) handleDrillPathChange(path);
+    },
+    [filesRoot, handleDrillPathChange],
+  );
   // A team whose context isn't set up: the scan never runs, so this is the only line.
   const teamUnavailableError =
     !isPrivate && teamContent.kind === "unavailable" ? teamContent.error : null;
@@ -1710,12 +1738,12 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
             native={navViewsOn === true}
           >
             {
-              displayedNavTree ? (
+              filesNavTree ? (
                 <PipelineStatusNav
                   teamKey={teamKey}
                   scopeTree={fullPipelineTree ?? undefined}
                   fileProjectionTree={fileProjectionTree ?? undefined}
-                  tree={displayedNavTree}
+                  tree={filesNavTree}
                   // SF-8 review iter-1 (EC-2): the relaxed skeleton gate
                   // can land on this branch with `pipelineGraph === null`
                   // (loading=false, tree=null case). `navTree` being
@@ -1735,7 +1763,7 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
                   selectedPath={navSelectedPath}
                   onFileSelect={handleNavFileSelect}
                   onFileDoubleClick={handleFileDoubleClick}
-                  onDrillPathChange={handleDrillPathChange}
+                  onDrillPathChange={handleFilesDrill}
                   onStatusChange={handleNavStatusChange}
                   repoName={repo?.repoName}
                   rootDisplayName={isPrivate ? "Private" : FILES_ROOT_LABEL}
