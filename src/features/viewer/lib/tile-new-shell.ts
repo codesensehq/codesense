@@ -183,13 +183,15 @@ async function moveStartedIntoTile(
       : null;
   const opened = openTerminalInTile(teamKey, ref, target, rows);
   if (opened.status === "refused") return opened;
+  // The step is the open itself, recorded now: a change made while the terminal comes up is its
+  // own step, never folded into this one.
+  recordTileLayoutChange(teamKey, before);
   const into = "cell" in target ? target.cell : null;
   const shown = await new Promise<boolean>((done) =>
     onceTerminalShown(teamKey, opened.key, into, done),
   );
   if (!shown) return { status: "failed" };
   const cell = into ?? opened.key;
-  recordTileLayoutChange(teamKey, before);
   // An agent's open moves focus only where the keyboard is free; the person's own ⌘D takes it.
   if (focus && byAgent) asAgent(() => focusTileCell(teamKey, cell));
   else if (focus) focusTileCell(teamKey, cell);

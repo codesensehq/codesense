@@ -5,6 +5,7 @@ import {
   LAYOUT_UNDO_LIMIT,
   nextLayoutRedo,
   nextLayoutUndo,
+  rebaseLayoutUndo,
   recordLayoutChange,
   redoLayoutChange,
   resetLayoutUndoForTests,
@@ -251,5 +252,50 @@ describe("a step's snapshots", () => {
     (before.tabs.a as string[]).push("t9");
     if (before.tree?.kind === "split") before.tree.sizes[0] = 99;
     expect(undoLayoutChange(after)).toEqual(snap(tree, { a: ["t1"], b: ["t3"], c: ["t4"] }));
+  });
+});
+
+describe("rebaseLayoutUndo: a change nobody recorded", () => {
+  // A move recorded, then a change to the tabs alone that nobody records.
+  const moved = snap(swapLeaves(tree, "a", "c"));
+  function recordMove() {
+    recordLayoutChange(snap(tree), moved, PERSON);
+  }
+
+  it("carries the steps over a page changing in place: undo still undoes the move", () => {
+    recordMove();
+    const paged = snap(moved.tree, { a: ["t1", "t9"], b: ["t3"], c: ["t4"] });
+    rebaseLayoutUndo(moved, paged);
+    expect(undoLayoutChange(paged)).toEqual(snap(tree, { a: ["t1", "t9"], b: ["t3"], c: ["t4"] }));
+  });
+
+  it("carries them over a tab that went, and never brings it back", () => {
+    recordMove();
+    const ended = snap(moved.tree, { a: ["t1"], b: ["t3"], c: ["t4"] });
+    rebaseLayoutUndo(moved, ended);
+    expect(undoLayoutChange(ended)).toEqual(snap(tree, { a: ["t1"], b: ["t3"], c: ["t4"] }));
+  });
+
+  it("carries them over a tab that came, and never closes it", () => {
+    recordMove();
+    const came = snap(moved.tree, { a: ["t1", "t2"], b: ["t3", "t5"], c: ["t4"] });
+    rebaseLayoutUndo(moved, came);
+    expect(undoLayoutChange(came)).toEqual(
+      snap(tree, { a: ["t1", "t2"], b: ["t3", "t5"], c: ["t4"] }),
+    );
+  });
+
+  it("clears them for a change to the tree, as a drift does", () => {
+    recordMove();
+    const pruned = snap(pruneLeaf(moved.tree!, "b"), { a: ["t1", "t2"], c: ["t4"] });
+    rebaseLayoutUndo(moved, pruned);
+    expect(nextLayoutUndo("ws-1")).toBeNull();
+  });
+
+  it("clears them when a step would be left with an empty tile", () => {
+    recordMove();
+    const emptied = snap(moved.tree, { a: ["t1", "t2"], b: [], c: ["t4"] });
+    rebaseLayoutUndo(moved, emptied);
+    expect(nextLayoutUndo("ws-1")).toBeNull();
   });
 });
