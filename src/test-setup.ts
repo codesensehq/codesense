@@ -29,6 +29,23 @@ afterEach(() => {
   resetInboxReadsForTests();
 });
 
+// The dev server's mock routes (`/__mock-…`, `scripts/vite-plugin-mock-panes.ts`): unit tests
+// run no dev server, so a mock-backend fetch of one dialled the test page's own origin
+// (localhost:3000), refused and logged once per mount (every workbench seam lists the built-in
+// panes). Here they answer as an empty dev server would; a test that stubs `fetch` still wins.
+const pageFetch = globalThis.fetch;
+if (pageFetch && typeof location !== "undefined") {
+  globalThis.fetch = (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+    if (url.origin === location.origin && url.pathname.startsWith("/__mock-")) {
+      return Promise.resolve(
+        new Response("[]", { headers: { "content-type": "application/json" } }),
+      );
+    }
+    return pageFetch(input, init);
+  };
+}
+
 // The codebase's keyboard handling assumes macOS (the primary dev
 // platform) — `CmdOrCtrl` → `metaKey`. happy-dom's default
 // `navigator.platform` is platform-dependent and not reliably "Mac*",

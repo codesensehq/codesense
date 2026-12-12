@@ -99,17 +99,9 @@ vi.mock("../lib/agent-resume", async (orig) => ({
     return resume.value;
   },
 }));
-// The sessions whose tab shows on a workspace strip; any other is in its tile.
-const place = vi.hoisted(() => ({ onStrip: new Set<string>() }));
 vi.mock("../lib/cli-workspace/store/terminal-selectors", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/cli-workspace/store/terminal-selectors")>()),
   useSessionTeamKey: (tabId: string) => (tabId ? "acme:default" : null),
-  useSessionOnStrip: (tabId: string) => place.onStrip.has(tabId),
-}));
-const go = vi.hoisted(() => vi.fn(async (_handle: string) => true));
-vi.mock("@/features/inbox/actions", async (orig) => ({
-  ...(await orig<typeof import("@/features/inbox/actions")>()),
-  goToSession: go,
 }));
 
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
@@ -188,20 +180,6 @@ describe("an agent tile's body", () => {
     act(() => chooseAgentTileView(DEV, "sid-dev", "chat", "keep"));
     expect(screen.getByTestId("terminal").dataset.chat).toBe("true");
     expect(screen.queryByTestId("run-output")).toBeNull();
-  });
-
-  it("over a session shown on a workspace strip says where it shows, with Go, never a blank pane", () => {
-    seed(running);
-    place.onStrip.add("sid-dev");
-    try {
-      body();
-      expect(screen.queryByTestId("terminal")).toBeNull();
-      expect(screen.getByText(/terminal shows in/)).toBeInTheDocument();
-      fireEvent.click(screen.getByTestId("agent-shown-elsewhere-go"));
-      expect(go).toHaveBeenCalledWith(HANDLE);
-    } finally {
-      place.onStrip.clear();
-    }
   });
 
   it("offers the first new line over its CLI, not under its chat", () => {

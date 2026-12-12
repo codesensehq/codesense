@@ -5,7 +5,7 @@
  * display and the popup mirrors it (both live); a terminal the CLI does not show, including every
  * terminal while the CLI column is hidden, the popup borrows and gives back.
  */
-import { act, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { QuickSendPopover } from "@/features/viewer/components/agents-quick-send";
@@ -54,6 +54,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // The popup is portalled into the body: unmount it before clearing the body.
+  cleanup();
   manager.dispose("s1");
   document.body.innerHTML = "";
 });
@@ -73,14 +75,13 @@ function Tile({ shown }: { shown: boolean }) {
 }
 
 function Popup({ open }: { open: boolean }) {
-  const anchor = document.getElementById("row") as HTMLElement;
   return open ? (
     <QuickSendPopover
+      agent={{ kind: "agent", teamKey: "acme:backend", handle: "worker" }}
       name="Worker"
       statusWord="Working"
       workspace={null}
       sessionId="s1"
-      anchor={anchor}
       onClose={() => {}}
       onShowInCli={() => {}}
       manager={manager}
@@ -89,9 +90,6 @@ function Popup({ open }: { open: boolean }) {
 }
 
 async function mount(tileShown: boolean, popupOpen = true) {
-  const row = document.createElement("button");
-  row.id = "row";
-  document.body.appendChild(row);
   const view = render(
     <>
       <Tile shown={tileShown} />

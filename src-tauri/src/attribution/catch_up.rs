@@ -18,7 +18,6 @@ pub use super::facade::Capture;
 
 #[derive(Clone, PartialEq, Eq)]
 enum Source {
-    Watch,
     Catalog,
     Store,
     Clone(PathBuf),
@@ -72,20 +71,32 @@ pub(crate) fn retain_clone_errors(
         status.set_error(Source::Catalog, catalog_error);
     });
 }
-/// Watch reconciliation outcome: sets `watch_errors` in place, keeps the last pass's numbers.
-pub(crate) fn record_watch_errors(home: &Path, count: usize) {
-    update(home, |status| {
-        status.capture.watch_errors = count;
-        status.set_error(
-            Source::Watch,
-            (count > 0).then(|| "checkpoint watch registration failed".to_owned()),
-        );
-    });
-}
 
 pub(crate) fn run_at(home: &Path, path: &Path) {
+    sweep(home, path, "startup");
+}
+
+/// One import pass over every eligible clone, recorded under `trigger`.
+pub(crate) fn sweep(home: &Path, path: &Path, trigger: &'static str) {
     let (clones, error) = eligible_clones(home);
-    run_clones(home, path, &clones, "startup", error);
+    run_clones(home, path, &clones, trigger, error);
+}
+
+/// How long a gone worktree's git-ai folder must sit untouched before it is pruned, so a
+/// worktree being created as the sweep runs keeps its folder.
+const PRUNE_QUIET: std::time::Duration = std::time::Duration::from_secs(3600);
+
+fn prune(repo: &Path, key: &str, store: &mut crate::session_usage::UsageStore) {
+    let quiet_since = std::time::SystemTime::now() - PRUNE_QUIET;
+    match super::checkpoints::prune_gone_worktree_logs(repo, key, store, quiet_since) {
+        Ok(0) => {}
+        Ok(removed) => {
+            log::info!(target: "attribution", "pruned {removed} gone worktrees' git-ai logs in {}", Path::display(repo));
+        }
+        Err(error) => {
+            log::warn!(target: "attribution", "prune git-ai logs {}: {error}", Path::display(repo));
+        }
+    }
 }
 
 /// Shared startup/watch catalog: one attachment, identity and capture-choice rule.
@@ -194,6 +205,9 @@ pub(crate) fn run_clones(
                     Ok(stats) => (stats, None),
                     Err(failure) => (failure.stats, Some(failure.error)),
                 };
+                if error.is_none() {
+                    prune(repo, key, &mut store);
+                }
                 pass.logs_seen += stats.logs_seen;
                 pass.logs_new += stats.logs_new;
                 pass.trace_rows_stored += stats.rows_stored;
@@ -215,7 +229,6 @@ pub(crate) fn run_clones(
     };
     pass.last_sweep_at = Some(super::launch::now_ms());
     update(home, |status| {
-        pass.watch_errors = status.capture.watch_errors;
         status.capture = pass;
         status.set_error(Source::Catalog, catalog_error);
         status.set_error(Source::Store, store_error);

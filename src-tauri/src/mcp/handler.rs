@@ -3732,8 +3732,11 @@ impl CodesenseHandler {
         let session = self.connection_session().unwrap_or_default();
         let handle = self.verified_handle(&session);
         let signals = self.chat_signals(&session, handle.as_deref()).await;
-        let present = !signals.chat_agent() && self.caller_present(&session).await;
-        let may = crate::apps::drive::may_drive(signals.chat_agent(), present);
+        let chat = signals.chat_agent();
+        let present = !chat && self.caller_present(&session).await;
+        let may = crate::apps::drive::may_drive(chat, present);
+        // A file's tile (by path or by doc ref) moves a present agent's cursor there once open.
+        let opened_file = crate::apps::drive::opened_file(&params.tile);
         let in_group = params
             .target
             .as_ref()
@@ -3762,8 +3765,14 @@ impl CodesenseHandler {
             let reply = self
                 .tile_bridge_call(super::tile_tools::open_in_request(&tile, &target, view))
                 .await?;
-            if file_view.is_some() && tool_reply_is_ok(&reply) {
-                self.show_file_tile(&tile, file_view.as_ref()).await;
+            if tool_reply_is_ok(&reply) {
+                if file_view.is_some() {
+                    self.show_file_tile(&tile, file_view.as_ref()).await;
+                }
+                if let Some(file) = &opened_file {
+                    self.tell_presence_opened(&session, handle.as_deref(), chat, &tile, file)
+                        .await;
+                }
             }
             return Ok(reply);
         }
@@ -3772,6 +3781,10 @@ impl CodesenseHandler {
         let opened = matches!(reply, crate::groups::verb::Reply::Ok { .. });
         if opened {
             self.show_file_tile(&tile, file_view.as_ref()).await;
+            if let Some(file) = &opened_file {
+                self.tell_presence_opened(&session, handle.as_deref(), chat, &tile, file)
+                    .await;
+            }
         }
         let mut reply = serde_json::to_value(reply).map_err(|e| invalid_err("tile_open", e))?;
         if opened {
@@ -9950,6 +9963,22 @@ impl CodesenseHandler {
 
     /// Whether the person made the role `session` runs as present. Nobody present reads nothing.
     async fn caller_present(&self, session: &str) -> bool {
+        self.caller_reads(session, crate::apps::present::PresentSet::is_present)
+            .await
+    }
+
+    /// Whether the role `session` runs as is present with its face shown: drawn for the person.
+    async fn caller_drawn(&self, session: &str) -> bool {
+        self.caller_reads(session, crate::apps::present::PresentSet::is_drawn)
+            .await
+    }
+
+    /// `read` of the present set for the role `session` runs as. Nobody present reads nothing.
+    async fn caller_reads(
+        &self,
+        session: &str,
+        read: fn(&crate::apps::present::PresentSet, &str) -> bool,
+    ) -> bool {
         let anybody = self
             .app_handle
             .try_state::<Arc<crate::apps::present::PresentSet>>()
@@ -9961,7 +9990,28 @@ impl CodesenseHandler {
             return false;
         };
         super::identity_tools::running_in(&rows, session)
-            .is_ok_and(|row| present.is_present(&super::session_list::role_key_of(row)))
+            .is_ok_and(|row| read(&present, &super::session_list::role_key_of(row)))
+    }
+
+    /// After a present agent opened a file's tile: its cursor goes there, by the action event
+    /// its actions use. Not for the agent the person is talking to, nor one whose face is hidden.
+    async fn tell_presence_opened(
+        &self,
+        session: &str,
+        handle: Option<&str>,
+        chat_agent: bool,
+        tile: &str,
+        file: &str,
+    ) {
+        let drawn = !chat_agent && self.caller_drawn(session).await;
+        let driver = crate::apps::drive::Driver {
+            session: session.to_string(),
+            agent: super::tile_tools::agent_name(handle),
+        };
+        let at = crate::records::notes::now_millis();
+        if let Some(event) = crate::apps::drive::open_event(drawn, tile, file, &driver, at) {
+            crate::apps::actions::emit_action_event(&self.app_handle, event);
+        }
     }
 
     async fn target_op(

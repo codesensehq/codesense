@@ -574,6 +574,9 @@ pub fn run() {
             let focus = tauri::Manager::state::<windows::focus::FocusTracker>(window);
             windows::focus::FocusTracker::clear_window_focus(&focus, label);
         }
+        if let tauri::WindowEvent::Focused(true) = event {
+            attribution::facade::on_focus(&platform_caps::Caps::live());
+        }
         // The paths the OS dropped on this window: the only ones the chat composer may
         // ask the host to read (`media::ingest`).
         if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
@@ -1553,6 +1556,7 @@ pub fn run() {
             commands::dashboard_launch::dashboard_launch_abort,
             commands::dashboard_launch::dashboard_register_session,
             commands::dashboard_launch::dashboard_resolve_session,
+            commands::dashboard_launch::dashboard_agent_tab_resumes,
             commands::dashboard_launch::dashboard_list_sessions,
             commands::agent_inbox::list_inbox_messages,
             commands::agent_inbox::reply_as_human,
@@ -2005,6 +2009,7 @@ pub fn run() {
             commands::app_tile::presence_take_back_all,
             browser::browser_engine_status,
             browser::browser_open,
+            browser::browser_prewarm,
             browser::browser_place,
             browser::browser_navigate,
             browser::browser_go,

@@ -33,6 +33,8 @@ import { useReportTileTabDetail, useTabArrived } from "../lib/tile-tab-live";
 import { tabRingWith } from "../lib/tab-status-ring";
 import { openCursorChat, underFace } from "@/features/presence/lib/cursor-chat-open";
 import { usePresenceStore } from "@/features/presence/lib/presence-store";
+import { usePresenceControl } from "@/features/presence/lib/presence-control";
+import { roleKeyOf } from "@/features/presence/lib/presence-item";
 import { TabFace, TabStatusRing } from "./agent-tab-label";
 import { useTabFace } from "./terminal-tab-bar";
 
@@ -85,6 +87,12 @@ export function AgentTabIcon({ tileKey }: { tileKey: string }) {
   );
   const face = useTabFace(sessionId);
   const shown = useAgentTabShown(tileKey);
+  // Let use the person's apps: the present ring, read by its role as the agents list reads it.
+  const role = useInboxSessionsStore((s) => {
+    const row = s.sessions?.find((r) => r.sessionId === sessionId);
+    return row ? roleKeyOf(row) : "";
+  });
+  const present = usePresenceControl({ role }).present;
   // The one needs-you set, the host's, which every needs-you surface reads.
   const needs = useOpenItemOf(sessionId).kind !== null;
   const arrived = useTabArrived(tileKey);
@@ -117,7 +125,7 @@ export function AgentTabIcon({ tileKey }: { tileKey: string }) {
         }
       >
         {face ? (
-          <TabFace face={face.face} tag={face.tag} active={shown} ring={ring} />
+          <TabFace face={face.face} tag={face.tag} active={shown} ring={ring} present={present} />
         ) : (
           <span className="ag-tab-face" style={{ width: 22, height: 22 }}>
             <Bot size={14} className="opacity-70" />

@@ -16,14 +16,14 @@
     "src-tauri/crates/codesense-office/Cargo.toml": "0ff2ae639982637914ced7317a46f01831ef9b5810fea9349a7a68b5a7a4ec81",
     "src-tauri/crates/codesense-platform/Cargo.toml": "465ae8403ab69bfb3c165984c4a5efd1b4c57ee5ace47374946a0697357d3161",
     "src-tauri/crates/codesense-pty-core/Cargo.toml": "c7c5bbcc4bd52b803428db068e03715f6866b1c026d694a7786e82f899b9882a",
-    "src-tauri/crates/codesense-pty-core/src/agent_cli/claude.rs": "38ec6dc1d737daf2e52927e1b15e836ddd8bf0d5923912325e0416cb558ff206",
-    "src-tauri/crates/codesense-pty-core/src/agent_cli/codex.rs": "2646540079e414162622aa711796d436bdbd4b649be32a308a1951b3267e7f9a",
+    "src-tauri/crates/codesense-pty-core/src/agent_cli/claude.rs": "2aef78f4170feb66ffe200fbfc7ebf9f429d485d0951d5dc6e037baec0dd9e41",
+    "src-tauri/crates/codesense-pty-core/src/agent_cli/codex.rs": "9ce0dd5f26c7a7eeae699161dd7e3149e61e7fd77ddcd871ec032cd5d91674d2",
     "src-tauri/crates/codesense-pty-core/tests/architecture_guard_fixtures/e/Cargo.toml": "91b335ec68c7bff9980ec9933b01c126cb7dbf38ed76cf01dc264e3468a016b3",
     "src-tauri/crates/codesense-session-server/Cargo.toml": "dcb3d41748b6883d827507060560bde39a1f81b394ba265d57f3e2e3f7feaec7",
     "src-tauri/src/agents/model.rs": "98789496b4d372333441e1b094c7c33770f70c8ddd7e3a791757848ac53401c6",
-    "src-tauri/src/apps/present.rs": "958c48f580318e1e836be228cd7ef7120a14918505e1c06f72e0abfa003c34f1",
+    "src-tauri/src/apps/present.rs": "a8c50607c4a4b01df56d2103c4f360f432b2a8e9276ce762a12e87047e132512",
     "src-tauri/src/attribution/history.rs": "1bd053d7077a689d2e44b4df59fee2a8c3c68129e2ddfff44164646a931ab072",
-    "src-tauri/src/attribution/prefs.rs": "226ec57bdc4a03f886562e6d66607a5a43f3b9b13d6d183150b0bc24afe889c4",
+    "src-tauri/src/attribution/prefs.rs": "a54aabf7efcf36540a28ecf2cc2b375275f5ec1abc0acc6a76affe9e04917020",
     "src-tauri/src/attribution/why_line.rs": "04f39abbdf64057b28d115a2495fd887458334bbf0715b120768ce2403587cb7",
     "src-tauri/src/commands/agent_read_model.rs": "4bdb4f73aa4d2d5c6bed3ab139371882794eeabad699a7b0509604205f34642a",
     "src-tauri/src/commands/context_mobility.rs": "bcd0135eb96347a5126130a5258cfa64b06504a669231a7ac8b71b1d43c3cb5c",
@@ -70,7 +70,7 @@
     "src-tauri/src/mcp/feedback_tool.rs": "3bfd3c954ae0eae4b7f2d01cddd0e0f8076f40489c4dc84638052fc8c73e5cf5",
     "src-tauri/src/mcp/flat_params.rs": "e117e4759f6dfaf98256eaa76472960ca4227ccd459ceb751540a82d27de8e96",
     "src-tauri/src/mcp/gif_tools.rs": "d091c3bac83026f20fcf33d9aebf9d99be991ff84f365367a8dbdd1d49245686",
-    "src-tauri/src/mcp/handler.rs": "e9eb20d13353c0f0f42719a08600d4286a2520072add4faffc4149ed310cae22",
+    "src-tauri/src/mcp/handler.rs": "23d91f198c453af83329df8a5ed4ad6304230ab34501b3abb091cbdb9de585b8",
     "src-tauri/src/mcp/handler/caller_scope_tests.rs": "ce0f03a95842f39bcfe6822cc95aea654053c782d3769138b0e20a1b62708897",
     "src-tauri/src/mcp/handler/cp2_inventory_tests.rs": "82c5a3bf5e6f3a4f4cb79ce449ce5b98550982fb06a53114819632825869451a",
     "src-tauri/src/mcp/handler/cp2_mutation_tests.rs": "2a0cef8d12acabbdc81fc9aafd0294a35bc31a69cab9a848335187b560baf1e8",
@@ -164,7 +164,7 @@
     "src-tauri/src/mcp/terminal_tabs.rs": "c34c17edfcb11615841c0244448eff950af2ed5b83a3e0787703a4cec34dcacc",
     "src-tauri/src/mcp/terminal_tile.rs": "72fdda404a558de42cbb971207a8c95f5ccac6aab7148538f9c265ddd2610dc1",
     "src-tauri/src/mcp/tile_read_shape.rs": "7cfc92b992035d03d45badd0ac97982c9c44985c7ab84f3bcf216fbefd3213d8",
-    "src-tauri/src/mcp/tile_tools.rs": "d68df2f3708867009ccedb55d4e8a4b988c07eb2769ba43f65ce9e5b2f3d3027",
+    "src-tauri/src/mcp/tile_tools.rs": "b99bcf15bcad55a39f7a8df66bbaa0fef7bfe5ed9302556254578d6d78b602bc",
     "src-tauri/src/mcp/tool_envelope.rs": "d4ec1777733ea04b33937d84f1de069f6b9d7575c32874a05743249649c294e6",
     "src-tauri/src/mcp/viewer_tabs.rs": "8f42a653fad1cad4418d1a68d3ffd4197924f61df0ed2e97aa572407c3f50962",
     "src-tauri/src/mcp/workspace_base.rs": "9aad14b45070637e6b2ecfeb9e6614148e8a40bd2637eaeb729389fd06d8531e",
@@ -194,7 +194,7 @@
     "src-tauri/src/weft/tier_picker.rs": "0ae5e6eb9cad474060a923a2b501b07f5aa286f3a9eb029640edbf1b28d656a3"
   },
   "payloads": {
-    "default": "8752b9bc4aacc6044974a3c9b2457478c1801b1953585d5a37e4f39c3111e452",
-    "dashboard-publish": "a4acddd37b5c469df26c1a0333fa55cb2b208cb359d6be2b0e9d111aa8d6bbf7"
+    "default": "38ff324f957710df3d6b5a994ba4f8e303b9d901a26a647598823d4b9ea7e5fa",
+    "dashboard-publish": "d7982424e23dfe59dc6b2e4add5c1e1b89a786ec6c282c37af718b4c2fbe3058"
   }
 }

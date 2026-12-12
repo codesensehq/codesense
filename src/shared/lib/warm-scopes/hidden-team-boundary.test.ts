@@ -31,7 +31,7 @@ const SITES: Record<string, { count: number; reason: string }> = {
     reason:
       "while a clicked note's viewer hands over to its editor, keys typed are kept for the editor; the capture starts on that click in a shown note tile and is removed when the editor takes them or a moment passes.",
   },
-  "src/features/viewer/components/quick-view.tsx": {
+  "src/features/viewer/components/quick-view-frame.tsx": {
     count: 2,
     reason:
       "the quick view's Esc and press-outside close it; it renders only while its team view is the active one (isActiveView), so a hidden warm team installs neither.",
@@ -175,11 +175,6 @@ const SITES: Record<string, { count: number; reason: string }> = {
   "src/features/shell/slots/file-nav-slot-host.tsx": {
     count: 1,
     reason: "window resize measurement; no input, no id lookup.",
-  },
-  "src/features/viewer/components/agents-popover.ts": {
-    count: 7,
-    reason:
-      "an agents popover, anchored to the control the user opened; closes on its own outside press and acts on its own DOM, never by id.",
   },
   "src/features/viewer/components/agents-tree-view.tsx": {
     count: 2,

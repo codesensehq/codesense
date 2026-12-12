@@ -746,6 +746,43 @@ function sharedManagedSessionSeams(
   };
 }
 
+/** Relaunches saved agent `agent` under its earlier launch `handle`, so it comes back with the
+ *  same name, inbox thread and tile, its CLI given `resumeArgs` to pick its conversation up
+ *  again. Its tab opens unfocused; its tile takes it in (`settleRestoredTerminals`). */
+export function relaunchAgentUnderHandle(input: {
+  teamKey: string;
+  workspaceKey: string;
+  handle: string;
+  agent: string;
+  cwd: string;
+  title?: string;
+  resumeArgs: string[];
+}) {
+  const { teamKey, workspaceKey, handle, agent, cwd, title, resumeArgs } = input;
+  const role = `restore:${handle}`;
+  return launchAgentSession(handle, false, {
+    ...sharedManagedSessionSeams(askAgentPathPerLaunch, "restore"),
+    bind: (h, sessionId, agentRevision) =>
+      bindAndArm(h, sessionId, "restore", { teamKey, agentRevision }),
+    ensureCwd: async () => cwd,
+    connect: (path) =>
+      connectNamedAgent(
+        {
+          teamKey,
+          cwd: path,
+          workspaceKey,
+          role,
+          ...(title ? { title } : {}),
+          resumeArgs: () => resumeArgs,
+        },
+        { agent },
+      ),
+    sendLine: sendLineToSession,
+    focus: () => {},
+    emptyCwdError: "The agent's folder is unknown",
+  });
+}
+
 /** New terminal uses the shared managed spine while keeping the chosen workspace.
  * The directory launcher creates a generic tile, so it cannot serve this entry unchanged. */
 export function launchAgentInWorkspace(input: {

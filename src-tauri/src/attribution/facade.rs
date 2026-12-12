@@ -100,7 +100,7 @@ pub(crate) fn skipped(entry: &'static str) {
 }
 
 /// At app start: registers the bundled git-ai and starts its install, the metrics-db pruning
-/// and the checkpoint watcher.
+/// and the checkpoint capture.
 pub(crate) fn start(caps: &Caps<'_>, app: &tauri::AppHandle, home: PathBuf, path: Option<&OsStr>) {
     if !enabled(caps) {
         return skipped("startup");
@@ -110,7 +110,7 @@ pub(crate) fn start(caps: &Caps<'_>, app: &tauri::AppHandle, home: PathBuf, path
         super::install::initialize(app, &home, path);
         super::install::ensure_installed(&home, path, Trigger::Startup);
         super::metrics_db::start(&home);
-        super::watcher::start(app, home);
+        super::capture::start(app, home);
     }
     #[cfg(not(cap_git_ai))]
     let _ = (app, home, path);
@@ -137,24 +137,35 @@ pub(crate) fn ensure_installed(
     status
 }
 
-/// Stops the checkpoint watchers, at a graceful exit.
+/// Stops the checkpoint capture, at a graceful exit.
 pub(crate) fn shutdown(caps: &Caps<'_>) {
     if !enabled(caps) {
         return skipped("shutdown");
     }
     #[cfg(cap_git_ai)]
-    super::watcher::shutdown();
+    super::capture::shutdown();
 }
 
-/// Has the checkpoint watcher for `home` re-read which clones it watches.
-pub(crate) fn refresh_watcher(caps: &Caps<'_>, home: &Path) {
+/// Has the checkpoint capture for `home` re-apply git-ai's managed config (which clones its
+/// daemon tracks).
+pub(crate) fn refresh_capture(caps: &Caps<'_>, home: &Path) {
     if !enabled(caps) {
         return skipped("watcher refresh");
     }
     #[cfg(cap_git_ai)]
-    super::watcher::refresh(home);
+    super::capture::refresh(home);
     #[cfg(not(cap_git_ai))]
     let _ = home;
+}
+
+/// A window gained focus: the checkpoint capture sweeps, at most every ten minutes, so a log
+/// git-ai archives is imported before git-ai prunes it.
+pub(crate) fn on_focus(caps: &Caps<'_>) {
+    if !enabled(caps) {
+        return;
+    }
+    #[cfg(cap_git_ai)]
+    super::capture::on_focus();
 }
 
 /// The attachment identity checkpoints are kept under for `repo`; `None` without git-ai.
@@ -296,7 +307,7 @@ mod tests {
             launch::reapply_config_with_caps(&caps, home.path()),
             Reapplied::Pending
         );
-        refresh_watcher(&caps, home.path());
+        refresh_capture(&caps, home.path());
         shutdown(&caps);
         let usage = tempfile::tempdir().unwrap();
         let mut store = UsageStore::open(&usage.path().join("usage.sqlite")).unwrap();

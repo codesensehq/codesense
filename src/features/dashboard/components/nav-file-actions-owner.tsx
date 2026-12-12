@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { getRepoColor } from "@/shared/lib/pipeline-graph/epic-colors";
 import { useNavModelProjection } from "../lib/use-nav-model-projection";
 import { fileSurfaceCall } from "@/tauri/commands";
-import { basename, dirname, isAbsolute, isWithin, join } from "@/shared/lib/path";
+import { basename, dirname, isAbsolute, isWithin, join, relative } from "@/shared/lib/path";
 import { useAgentRows } from "@/features/agents/lib/agent-names";
 import { liveHub } from "@/features/dashboard/lib/live-hub";
 import { registerNativeMenu, type NativeMenuRequest } from "@/features/shell/native-menu-openers";
@@ -16,7 +16,7 @@ import { useScratchItemActions } from "@/features/scratch-space/components/scrat
 import { PositionedMenuItem } from "@/shared/components/positioned-context-menu";
 import { PrivateCommitButton } from "@/features/git-sync/components/git-status-button";
 import { useMemo, useCallback, useState, useEffect, useRef, useDeferredValue } from "react";
-import { ArrowLeft, ChevronRight, Link2, MoreHorizontal } from "lucide-react";
+import { ArrowUp, ChevronRight, Link2, MoreHorizontal } from "lucide-react";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { VirtualList, type VirtualListHandle } from "@/shared/components/virtual-list";
 import { useMapToggle } from "@/shared/hooks/use-map-toggle";
@@ -82,9 +82,13 @@ import { useOrgStore } from "@/shared/stores/org-store";
 // RF-12: the row layer (dispatch + row variants + drag-to-link wrapper) lives in
 // its own module now; the orchestrator just wires the interaction model into it.
 import { itemStableKey, renderRow, NavRowDnd, type RowInteractionModel } from "./status-nav/rows";
+import { RowMarksContext, type RowMarks } from "./status-nav/open-tile-dot";
+import { openTilePaths } from "../lib/open-tile-paths";
+import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { NavContextMenu, type NavSprintMenu } from "./status-nav/nav-context-menu";
 import { useActiveTeamStarterPage } from "@/features/viewer/hooks/use-team-starter-page";
-import { openChangeInTiles } from "@/features/viewer/lib/tile-key-actions";
+import { openChangeInTiles, tileKeysOn } from "@/features/viewer/lib/tile-key-actions";
+import { followPeek, peekTeamChange, peekTeamFile } from "@/features/viewer/lib/quick-view-store";
 import { isStarterPagePath } from "@/features/viewer/lib/team-starter-page";
 import { NavDialogs } from "./status-nav/nav-dialogs";
 import { InlineRenameRow } from "./status-nav/inline-rename-row";
@@ -529,6 +533,9 @@ export function NavFileActionsOwner({
     [contextAgents, rawSearchQuery],
   );
   const searchQuery = useDeferredValue(searchParts.text);
+  // A typed search finds files across every workspace: it reads the team's whole tree, not
+  // only the folder the list is drilled into.
+  const searchesAll = searchQuery.trim() !== "" && !!fullTeamTree && !!isDrilledIn;
   const tokenAgent = useMemo(
     () =>
       searchParts.agent && contextAgents
@@ -627,7 +634,15 @@ export function NavFileActionsOwner({
     },
     [teamKey, repoPath],
   );
-  const openChangePreview = useCallback((p: string) => openChange(p, false), [openChange]);
+  // A click on a changed file peeks its Changes in the quick view (Open puts them in a tile);
+  // with no tiles it opens a preview tab, as before.
+  const openChangePreview = useCallback(
+    (p: string) => {
+      if (tileKeysOn() && peekTeamChange(teamKey, p, repoPath)) return;
+      openChange(p, false);
+    },
+    [openChange, teamKey, repoPath],
+  );
   const openChangePinned = useCallback((p: string) => openChange(p, true), [openChange]);
 
   // A changed doc no story or epic claims can be attached to one, from its row.
@@ -688,13 +703,13 @@ export function NavFileActionsOwner({
     isSearching,
     lensCounts,
   } = useNavItems({
-    tree,
+    tree: (searchesAll && fullTeamTree) || tree,
     graphProp,
     expandedPaths,
     genericExpandedPaths,
     refreshKey,
     viewerRootPath,
-    isDrilledIn,
+    isDrilledIn: searchesAll ? false : isDrilledIn,
     teamKey,
     surface: navSurface,
     rootPath,
@@ -766,12 +781,13 @@ export function NavFileActionsOwner({
   const breadcrumbs = useMemo<PipelineCrumb[]>(
     () =>
       buildPipelineBreadcrumbs({
-        isDrilledIn: !!isDrilledIn,
+        // Rooted, the trail always shows: at the top it is the root crumb alone.
+        isDrilledIn: !!rootPath,
         rootPath,
         scopeAbsPath: tree.absoluteDirPath,
         rootLabel: rootDisplayName ?? repoName ?? "",
       }),
-    [isDrilledIn, rootPath, tree.absoluteDirPath, rootDisplayName, repoName],
+    [rootPath, tree.absoluteDirPath, rootDisplayName, repoName],
   );
 
   // AC-3 / D3: "up one level" is the second-to-last crumb; AC-5 / D2: collapse the
@@ -789,10 +805,40 @@ export function NavFileActionsOwner({
   // this label in the normal path (SW-EW-36), so no `drillFolderName` prop.
   const drillLeafLabel = basename(tree.absoluteDirPath);
 
-  // The breadcrumb row only exists while drilled in: at the root it would just restate the
-  // org name the title bar already shows. Drilled, it carries "up one level" + the crumbs.
+  // Going up (Up or a crumb) keeps the folder you came from selected, until something else is.
+  const [cameFrom, setCameFrom] = useState<{
+    path: string;
+    scope: string;
+    selected: string | null;
+  } | null>(null);
+  const drillUpTo = useCallback(
+    (target: string) => {
+      const rel = relative(target, tree.absoluteDirPath);
+      const first = rel ? rel.split("/")[0] : "";
+      setCameFrom(
+        first ? { path: join(target, first), scope: target, selected: selectedPath } : null,
+      );
+      onDrillPathChange?.(target);
+    },
+    [tree.absoluteDirPath, selectedPath, onDrillPathChange],
+  );
+  const shownCameFrom =
+    cameFrom && cameFrom.scope === tree.absoluteDirPath && cameFrom.selected === selectedPath
+      ? cameFrom.path
+      : null;
+  /** Up one folder; at the top of Files it does nothing. The one handler a key binds to. */
+  const goUp = useCallback(() => {
+    if (isDrilledIn) drillUpTo(parentAbsPath);
+  }, [isDrilledIn, drillUpTo, parentAbsPath]);
+  const parentLabel =
+    displayCrumbs.length >= 2
+      ? (breadcrumbs[breadcrumbs.length - 2]?.label ?? "")
+      : (rootDisplayName ?? repoName ?? "");
+
+  // The breadcrumb row shows whenever the list is rooted: Up, then the root crumb (Files), then
+  // the path. At the top, Up is dimmed and the root crumb is the current one.
   const toolbar =
-    repoName && isDrilledIn ? (
+    repoName && (isDrilledIn || breadcrumbs.length > 0) ? (
       <div
         className="flex items-center gap-1 px-2 pb-1 flex-shrink-0 select-none"
         data-testid="left-nav-breadcrumb-row"
@@ -800,12 +846,15 @@ export function NavFileActionsOwner({
         <AppButton
           variant="ghost"
           size="sm"
-          className="h-6 w-6 p-0 flex-shrink-0 text-muted-foreground hover:text-foreground"
-          onClick={() => onDrillPathChange?.(parentAbsPath)}
-          aria-label="Up one level"
-          title="Up one level"
+          className="h-6 w-6 p-0 flex-shrink-0 text-muted-foreground hover:text-foreground disabled:opacity-40"
+          onClick={goUp}
+          disabled={!isDrilledIn}
+          aria-label={isDrilledIn ? `Up to ${parentLabel}` : "Up: already at the top"}
+          title={
+            isDrilledIn ? `Up to ${parentLabel}` : `At the top of ${rootDisplayName ?? "Files"}`
+          }
         >
-          <ArrowLeft size={13} aria-hidden />
+          <ArrowUp size={13} aria-hidden />
         </AppButton>
         {breadcrumbs.length > 0 ? (
           <nav
@@ -861,7 +910,7 @@ export function NavFileActionsOwner({
                   <button
                     type="button"
                     className="truncate min-w-0 max-w-[120px] text-muted-foreground hover:text-foreground hover:underline"
-                    onClick={() => onDrillPathChange?.(crumb.absPath)}
+                    onClick={() => drillUpTo(crumb.absPath)}
                   >
                     {crumb.label}
                   </button>
@@ -1145,6 +1194,27 @@ export function NavFileActionsOwner({
           }
         : undefined,
     [readState],
+  );
+  // The open-file dots read the tile registry the nav's Open section reads.
+  const cells = useTileCellTabs((st) => cellsOfTeam(st.byTeam, teamKey));
+  // Space on a file row toggles its quick view (Finder's Quick Look); while one shows, moving to
+  // another file row shows that one. In Changes, both show a file's Changes.
+  const peekRow = useCallback(
+    (path: string, follow: boolean) => {
+      if (!tileKeysOn()) return;
+      if (follow) followPeek(teamKey, path);
+      else if (changesView) peekTeamChange(teamKey, path, repoPath);
+      else peekTeamFile(teamKey, path);
+    },
+    [teamKey, changesView, repoPath],
+  );
+  const rowMarks = useMemo<RowMarks>(
+    () => ({
+      open: openTilePaths(cells, viewerRootPath ?? ""),
+      cameFrom: shownCameFrom,
+      peek: peekRow,
+    }),
+    [cells, viewerRootPath, shownCameFrom, peekRow],
   );
   const rowCallbacks: RowInteractionModel = useMemo(
     () => ({
@@ -1599,7 +1669,7 @@ export function NavFileActionsOwner({
       : undefined;
 
   return (
-    <>
+    <RowMarksContext.Provider value={rowMarks}>
       {renderNative(
         nativeOverride ?? (
           <>
@@ -1804,7 +1874,7 @@ export function NavFileActionsOwner({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </>
+    </RowMarksContext.Provider>
   );
 }
 

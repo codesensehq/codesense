@@ -520,12 +520,14 @@ fn a_failed_read_of_the_local_servers_layout_is_unread_not_absent() {
         },
         admission_revision: RuntimeCounter::new(1),
     };
+    use crate::terminal::session_server::Presence;
+    let connecting = Presence::Unknown("still being connected".into());
     // A busy Mac: the session server runs, but its layout read timed out. The restore waits
     // for a later read rather than settling with every agent under its raw tab id.
     assert!(matches!(
         local_layout(
             &[unavailable(LOCAL_MACHINE_ID, RuntimeMemberSlot::Sidecar)],
-            true
+            &connecting
         ),
         LocalLayout::Unread
     ));
@@ -536,19 +538,19 @@ fn a_failed_read_of_the_local_servers_layout_is_unread_not_absent() {
                 unavailable("studio", RuntimeMemberSlot::Remote),
                 unavailable(LOCAL_MACHINE_ID, RuntimeMemberSlot::InProcess),
             ],
-            false
+            &Presence::Absent
         ),
         LocalLayout::Absent
     ));
-    assert!(matches!(local_layout(&[], false), LocalLayout::Absent));
+    assert!(matches!(local_layout(&[], &Presence::Absent), LocalLayout::Absent));
     // A busy relaunch: the read came back before the session server was connected, so it has no
     // row for it. With a server running that is unknown, not absent: the restore keeps retrying
     // instead of settling with its agents left out of the Agents list.
-    assert!(matches!(local_layout(&[], true), LocalLayout::Unread));
+    assert!(matches!(local_layout(&[], &connecting), LocalLayout::Unread));
     assert!(matches!(
         local_layout(
             &[unavailable(LOCAL_MACHINE_ID, RuntimeMemberSlot::InProcess)],
-            true
+            &connecting
         ),
         LocalLayout::Unread
     ));
@@ -956,6 +958,7 @@ fn restore_falls_back_to_the_persisted_deadline() {
             avatar: None,
             persona: None,
             name_set_by_person: false,
+            resume: None,
         },
     );
     let mut store = Store::new(path.clone(), registry);
@@ -977,6 +980,7 @@ fn restore_falls_back_to_the_persisted_deadline() {
                 avatar: None,
                 persona: None,
                 name_set_by_person: false,
+                resume: None,
             },
         )
         .unwrap();

@@ -2,6 +2,11 @@
 import { questionFor } from "@/shared/lib/managed-session";
 export { questionFor } from "@/shared/lib/managed-session";
 import { appPopoverBounds } from "@/shared/lib/popover-bounds";
+import {
+  QUICK_VIEW_TRIGGER_ATTR,
+  closeQuickView,
+  quickViewTarget,
+} from "@/features/viewer/lib/quick-view-store";
 import { queryShown } from "@/shared/lib/warm-scopes";
 import { activityLine } from "../lib/agent-list-search";
 import { ringWithRollUp, tabRingWith } from "../lib/tab-status-ring";
@@ -101,8 +106,8 @@ import {
   presenceMenuActions,
 } from "@/features/presence/components/presence-face-menu";
 import { usePresenceControl } from "@/features/presence/lib/presence-control";
+import { useUsingApp } from "../hooks/use-using-app";
 import { roleKeyOf } from "@/features/presence/lib/presence-item";
-import { usePresenceStore } from "@/features/presence/lib/presence-store";
 import { appIdTitle } from "@/features/viewer/lib/app-tile-title";
 import {
   flattenNodes,
@@ -178,6 +183,7 @@ import {
   hasAnyModifier,
   hasCommandModifier,
   hasMod,
+  hasPlatformMod,
   isMac,
 } from "@/shared/lib/shortcuts/keystroke";
 import {
@@ -377,9 +383,6 @@ export interface AgentsTreeViewProps extends RowActions {
   /** A session's cost cell on its second line: its text ("$2.05", or {@link UNPRICED_COST}), or
    *  undefined for none (the dock draws none). */
   costOf?: (row: AgentSessionRow) => string | undefined;
-  /** A plain click on a row with no tab of its own opens its quick view, which offers to open
-   *  the tab, rather than showing the agent. */
-  quickViewWhenTabless?: boolean;
   /** The count the search field shows at its trailing edge ("3", or "3/12" while filtered);
    *  undefined for none. */
   count?: string;
@@ -440,7 +443,6 @@ const ARRANGE_CHOICES: readonly AgentListArrange[] = ["status", "manager"];
 export function AgentsTreeView({
   pinning = true,
   costOf,
-  quickViewWhenTabless = false,
   teamKey,
   launchTeamKey,
   teams,
@@ -1002,7 +1004,7 @@ export function AgentsTreeView({
   // One row popover at a time, on the agent's chat or its CLI (its view, switched in place).
   const [quickSend, setQuickSend] = useState<{
     kind: AgentPopoverView;
-    /** Switched to this view in the open popover: it redraws in place, with no entrance. */
+    /** Switched to this view in the open view: it redraws in place, with no entrance. */
     switched?: boolean;
     row: AgentSessionRow;
     /** The agent's own team: one handle can run in two. */
@@ -1179,7 +1181,6 @@ export function AgentsTreeView({
     onSelectHandle: stableSelectHandle,
     onTogglePin: pinning ? togglePin : undefined,
     costOf,
-    quickViewWhenTabless,
     nameOf: (rowTeam, handle) =>
       agentNames.get(`${rowTeam ?? ""}|${handle}`) ?? agentNames.get(`|${handle}`),
     nodeOf: (teamKey, handle) => (handle ? teamNode(teams, teamKey, handle) : null),
@@ -1394,6 +1395,7 @@ export function AgentsTreeView({
         <InboxChatPopover
           // The pair as JSON: a team key or a handle can hold the separator a plain join uses.
           key={`chat:${JSON.stringify([quickSend.teamKey, quickSend.row.handle])}`}
+          agent={{ kind: "agent", teamKey: quickSend.teamKey, handle: quickSend.row.handle }}
           name={quickSend.label}
           statusWord={agentStatusWords(quickStatus, quickSubagents)}
           ask={quickSend.ask}
@@ -1401,10 +1403,10 @@ export function AgentsTreeView({
           handle={quickSend.row.handle}
           teamKey={quickSend.teamKey}
           offlineMachine={identityNow.offlineMachineOf(quickRow ?? quickSend.row)}
-          anchor={quickSend.anchor}
           onClose={closeQuickSend}
           view={{ shown: "chat", onChange: switchQuickSendView }}
           details={quickDetails}
+          anchor={quickSend.anchor}
           switched={quickSend.switched}
           onOpenInCli={
             (quickRow?.sessionId ?? quickSend.row.sessionId)
@@ -1422,6 +1424,7 @@ export function AgentsTreeView({
       {quickSend?.kind === "cli" && (
         <QuickSendPopover
           key={`cli:${JSON.stringify([quickSend.teamKey, quickSend.row.handle])}`}
+          agent={{ kind: "agent", teamKey: quickSend.teamKey, handle: quickSend.row.handle }}
           name={quickSend.label}
           face={resolveAgentFace(quickRow ?? quickSend.row, {
             name: quickSend.label,
@@ -1433,7 +1436,6 @@ export function AgentsTreeView({
               ? "offline"
               : markOfAgentStatus(quickStatus)
           }
-          bounds={appPopoverBounds}
           statusWord={agentStatusWord(quickStatus, quickSubagents)}
           nativeSubagents={quickSubagents}
           ask={quickSend.ask}
@@ -1445,10 +1447,10 @@ export function AgentsTreeView({
               ? null
               : (quickRow?.sessionId ?? quickSend.row.sessionId)
           }
-          anchor={quickSend.anchor}
           onClose={closeQuickSend}
           view={{ shown: "cli", onChange: switchQuickSendView }}
           details={quickDetails}
+          anchor={quickSend.anchor}
           switched={quickSend.switched}
           onShowInCli={() => {
             // Close the popup first, so its terminal is given back before the CLI takes the tab.
@@ -1460,6 +1462,12 @@ export function AgentsTreeView({
       )}
     </>
   );
+}
+
+/** Whether the quick view shows `teamKey`'s agent `handle`. */
+function isPeeked(teamKey: string, handle: string): boolean {
+  const shown = quickViewTarget();
+  return shown?.kind === "agent" && shown.teamKey === teamKey && shown.handle === handle;
 }
 
 /** The name an agent of `teamKey` shows, found among the teams' nodes; the handle when it is not
@@ -1678,7 +1686,6 @@ function PaneRowView({
                   onSelectHandle={tree.onSelectHandle}
                   onTogglePin={tree.onTogglePin}
                   cost={tree.costOf?.(node.row)}
-                  quickViewWhenTabless={tree.quickViewWhenTabless}
                   {...tree.actions}
                 />
               </li>
@@ -1797,7 +1804,6 @@ function PaneRowView({
           onSelectHandle={tree.onSelectHandle}
           onTogglePin={tree.onTogglePin}
           cost={tree.costOf?.(row.node.row)}
-          quickViewWhenTabless={tree.quickViewWhenTabless}
           {...tree.actions}
         />
       );
@@ -1836,7 +1842,6 @@ function PaneRowView({
           onSelectHandle={tree.onSelectHandle}
           onTogglePin={tree.onTogglePin}
           cost={tree.costOf?.(row.node.row)}
-          quickViewWhenTabless={tree.quickViewWhenTabless}
           {...tree.actions}
         />
       );
@@ -2489,7 +2494,6 @@ interface TreeProps {
   /** Pin a row's session, or unpin it. Stable; absent, rows offer no Pin. */
   onTogglePin?: (teamKey: string, row: AgentSessionRow, label: string) => void;
   costOf?: (row: AgentSessionRow) => string | undefined;
-  quickViewWhenTabless: boolean;
   /** A listed agent's name by team and handle, for the via chip. */
   nameOf: (teamKey: string | null | undefined, handle: string) => string | undefined;
   /** The node of a team's agent, for reading a row's launcher (a handoff). */
@@ -2918,8 +2922,6 @@ type AgentListRowProps = {
   onTogglePin?: (teamKey: string, row: AgentSessionRow, label: string) => void;
   /** The cost cell's text; absent, the row has none. */
   cost?: string;
-  /** A plain click on a tabless row opens its quick view. */
-  quickViewWhenTabless?: boolean;
 } & RowActions;
 
 // Non-stalled rows keep a stable clock prop and render on elapsed-string changes.
@@ -2968,7 +2970,6 @@ const AgentListRow = memo(function AgentListRow({
   onSelectHandle,
   onTogglePin,
   cost,
-  quickViewWhenTabless = false,
 }: AgentListRowProps): React.JSX.Element {
   const { row, story } = node;
   const inboxEligible = useAgentChatEligible(row);
@@ -2982,14 +2983,13 @@ const AgentListRow = memo(function AgentListRow({
   const label = names.primary;
   const role = resolveAgentRole(row, { launched: facts.launched, choice: facts.choice });
   const face = resolveAgentFace(row, { name: label, choice: facts.choice, faces: facts.faces });
-  // Whether the person let this agent use their apps (its role's setting), and the app it last
-  // acted in while it does: the present ring and the "using" line.
+  // Whether the person let this agent use their apps (its role's setting), and the app it acts in
+  // while it does: the present ring, and the "using" line while it works there. Parked, done or
+  // waiting on the person, it uses nothing, so the line goes.
   const presenceRole = roleKeyOf(row);
   const presenceControl = usePresenceControl({ role: presenceRole });
   const presenceItem = { role: presenceRole, persona: { id: null, name: label, face } };
-  const usingApp = usePresenceStore((s) =>
-    presenceControl.present && row.sessionId ? (s.bySession[row.sessionId]?.app ?? null) : null,
-  );
+  const usingApp = useUsingApp(row, status);
   const quickViewHint = `Quick view: ${label}'s chat or CLI in a popup (Q)`;
   const chatHint = `Messages with ${label}: its inbox, without leaving your tab (M)`;
   const rowEl = useRef<HTMLDivElement>(null);
@@ -3230,21 +3230,16 @@ const AgentListRow = memo(function AgentListRow({
             aria-description={where ? `${where}\n${tooltip}` : undefined}
             // The agent's own row is the current one; its Pinned copy only repeats it.
             aria-current={(current && !inPinned) || undefined}
+            // A click looks at the agent in the quick view (a second click on it closes it), as a
+            // click on a file does; ⌘-click or a double click goes to its tab. An agent with no
+            // quick view (offline) shows itself on a click.
+            {...{ [QUICK_VIEW_TRIGGER_ATTR]: "" }}
             onClick={(e) => {
-              // Option-click opens the quick-send popup; a plain click shows the agent. On an
-              // offline agent Option-click does nothing (no popup, no show).
-              if (e.altKey) {
-                quickSendFn?.(row, rowTeam, e.currentTarget, waiting ?? undefined);
-                return;
-              }
-              // Live: a session with no tab of its own shows its quick view, which offers to open
-              // the tab (Open tab), rather than adopting it on a plain click.
-              if (quickViewWhenTabless && quickSendFn && (facts.tabless || hidden)) {
-                quickSendFn(row, rowTeam, e.currentTarget, waiting ?? undefined);
-                return;
-              }
-              onReveal(row);
+              if (hasPlatformMod(e) || !quickSendFn) return onReveal(row);
+              if (isPeeked(rowTeam, row.handle)) return closeQuickView();
+              quickSendFn(row, rowTeam, e.currentTarget, waiting ?? undefined);
             }}
+            onDoubleClick={() => onReveal(row)}
             onKeyDown={(e) => {
               const plainKey = !hasCommandModifier(e);
               // M opens the inbox chat (offline agents too: their inbox keeps the mail).
@@ -3253,9 +3248,14 @@ const AgentListRow = memo(function AgentListRow({
                 if (!e.repeat) onChat(row, rowTeam, e.currentTarget, waiting ?? undefined);
                 return;
               }
-              // Enter, Space and Q open the quick view popup: the keyboard's way to the terminal
-              // without leaving the person's own tab.
-              const opens = e.key === "Enter" || e.key === " " || (/^q$/i.test(e.key) && plainKey);
+              // Enter goes to the agent's tab, as a double click does.
+              if (e.key === "Enter" && plainKey && !e.shiftKey) {
+                e.preventDefault();
+                if (!e.repeat) onReveal(row);
+                return;
+              }
+              // Space and Q look at it in the quick view, without leaving the person's own tab.
+              const opens = e.key === " " || (/^q$/i.test(e.key) && plainKey);
               if (quickSendFn && opens) {
                 e.preventDefault();
                 if (!e.repeat) quickSendFn(row, rowTeam, e.currentTarget, waiting ?? undefined);

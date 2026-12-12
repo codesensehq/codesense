@@ -34,7 +34,7 @@ use objc2::runtime::{AnyObject, Bool, NSObjectProtocol};
 use objc2::{define_class, msg_send, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSApp, NSApplication, NSAutoresizingMaskOptions, NSEvent, NSEventMask, NSEventModifierFlags,
-    NSEventType, NSView, NSWindowOrderingMode, NSWindowStyleMask,
+    NSEventType, NSResponder, NSView, NSWindowOrderingMode, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
@@ -363,10 +363,14 @@ fn on_start_event() {
             // No local profile chosen yet, so no profile to open: not kept, the next tab tries again.
             Some((_, Err(why))) => Err(why),
             Some((app, Ok(root))) => {
+                super::mark(super::OpenMark::StartRan);
                 let result = start(app, &root);
-                if let Err(why) = &result {
-                    log::warn!(target: "browser", "the browser engine didn't start: {why}");
-                    *FAILED.lock().unwrap() = Some(why.clone());
+                match &result {
+                    Ok(()) => super::mark(super::OpenMark::EngineUp),
+                    Err(why) => {
+                        log::warn!(target: "browser", "the browser engine didn't start: {why}");
+                        *FAILED.lock().unwrap() = Some(why.clone());
+                    }
                 }
                 result
             }
@@ -565,7 +569,10 @@ extern "C" fn pump_fired(_timer: *mut c_void, _info: *mut c_void) {
 fn watch_person_input() {
     let block = block2::RcBlock::new(|event: NonNull<NSEvent>| -> *mut NSEvent {
         // No Browser tab shown: the event is none of ours, at once (every key the person types).
-        if !TABS.with(|tabs| tabs.borrow().values().any(|tab| tab.shown)) {
+        // The tabs are only read: when something holding them pumped this event (a nested loop),
+        // the event passes through untouched rather than panic inside AppKit, which would abort.
+        let shown = TABS.with(|tabs| tabs.try_borrow().is_ok_and(|tabs| tabs.values().any(|tab| tab.shown)));
+        if !shown {
             return event.as_ptr();
         }
         let e = unsafe { event.as_ref() };
@@ -574,6 +581,7 @@ fn watch_person_input() {
             // A press on the page is a press in its tile: the window focuses the tile, as a press
             // anywhere else in it does (the page keeps the keyboard).
             if e.r#type() != NSEventType::KeyDown && e.r#type() != NSEventType::ScrollWheel {
+                super::person_asked_focus(&key);
                 with_app(|app| {
                     let _ = app.emit(
                         super::SHORTCUT_EVENT,
@@ -603,22 +611,17 @@ fn tab_of_event(e: &NSEvent) -> Option<String> {
     let in_window = |tab: &Tab| {
         tab.shown && tab.cef_view.window().as_deref().map(|w| w as *const _) == Some(&*window as *const _)
     };
-    if !TABS.with(|tabs| tabs.borrow().values().any(in_window)) {
+    if !TABS.with(|tabs| tabs.try_borrow().is_ok_and(|tabs| tabs.values().any(in_window))) {
         return None;
     }
     let first_responder = if is_key { window.firstResponder() } else { None };
     TABS.with(|tabs| {
-        tabs.borrow().iter().find_map(|(key, tab)| {
+        tabs.try_borrow().ok()?.iter().find_map(|(key, tab)| {
             if !tab.shown || tab.cef_view.window().as_deref().map(|w| w as *const _) != Some(&*window as *const _) {
                 return None;
             }
             let inside = if is_key {
-                first_responder.as_ref().is_some_and(|r| {
-                    r.isKindOfClass(NSView::class()) && {
-                        let view: &NSView = unsafe { &*(Retained::as_ptr(r) as *const NSView) };
-                        view.isDescendantOf(&tab.cef_view)
-                    }
-                })
+                first_responder.as_ref().is_some_and(|r| responder_in(r, &tab.cef_view))
             } else {
                 let at = tab.cef_view.convertPoint_fromView(e.locationInWindow(), None);
                 let b = tab.cef_view.bounds();
@@ -628,6 +631,27 @@ fn tab_of_event(e: &NSEvent) -> Option<String> {
                     && at.y < b.origin.y + b.size.height
             };
             inside.then(|| key.clone())
+        })
+    })
+}
+
+/// Whether a window's first responder is `view` or inside it.
+fn responder_in(responder: &NSResponder, view: &NSView) -> bool {
+    responder.isKindOfClass(NSView::class()) && {
+        let inner: &NSView = unsafe { &*(responder as *const NSResponder as *const NSView) };
+        inner.isDescendantOf(view)
+    }
+}
+
+/// Whether tab `key`'s page holds its window's keyboard already.
+fn holds_keyboard(key: &str) -> bool {
+    TABS.with(|tabs| {
+        tabs.try_borrow().is_ok_and(|tabs| {
+            tabs.get(key).is_some_and(|tab| {
+                let window = tab.cef_view.window();
+                let responder = window.as_ref().and_then(|w| w.firstResponder());
+                responder.is_some_and(|r| responder_in(&r, &tab.cef_view))
+            })
         })
     })
 }
@@ -710,6 +734,7 @@ wrap_load_handler! {
                 // go to disk now, not at the engine's next timed write, so a quit or a crash
                 // right after a login keeps it.
                 flush_cookies();
+                super::mark(super::OpenMark::PageLoaded);
             }
             let loading = super::loading_now(&self.key, is_loading != 0);
             with_app(|app| {
@@ -754,7 +779,7 @@ wrap_life_span_handler! {
             target_url: Option<&CefString>,
             _target_frame_name: Option<&CefString>,
             _target_disposition: WindowOpenDisposition,
-            _user_gesture: c_int,
+            user_gesture: c_int,
             _popup_features: Option<&PopupFeatures>,
             window_info: Option<&mut WindowInfo>,
             client: Option<&mut Option<Client>>,
@@ -765,6 +790,11 @@ wrap_life_span_handler! {
             let content = TABS.with(|tabs| tabs.borrow().get(&self.key).map(|tab| tab.content.clone()));
             if let (Some(content), Some(window_info), Some(client)) = (content, window_info, client) {
                 let popup = popup_of(&self.key);
+                // Opened by the person's own click (a "Sign in with" button), the popup is theirs to
+                // type in: it may take the keyboard as it loads.
+                if user_gesture != 0 {
+                    super::person_asked_focus(&popup);
+                }
                 *window_info = WindowInfo { runtime_style: RuntimeStyle::ALLOY, ..Default::default() }.set_as_child(
                     (Retained::as_ptr(&content) as *mut NSView).cast(),
                     &Rect { x: 0, y: 0, width: INITIAL_SIZE.0, height: INITIAL_SIZE.1 },
@@ -871,6 +901,20 @@ wrap_client! {
         }
         fn request_handler(&self) -> Option<RequestHandler> {
             Some(TabRequests::new(self.key.clone()))
+        }
+        fn focus_handler(&self) -> Option<FocusHandler> {
+            Some(TabFocus::new(self.key.clone()))
+        }
+    }
+}
+
+wrap_focus_handler! {
+    struct TabFocus { key: String }
+    impl FocusHandler {
+        /// The engine asks to give the page the keyboard (a load, or the system): refused unless
+        /// the person asked for it, so a load never takes typing from chat or a terminal.
+        fn on_set_focus(&self, _browser: Option<&mut Browser>, _source: FocusSource) -> c_int {
+            c_int::from(!super::may_take_focus(&self.key, holds_keyboard(&self.key)))
         }
     }
 }
@@ -1046,6 +1090,7 @@ pub fn open(window: &WebviewWindow, key: &str, url: &str) -> Result<(), String> 
         super::sent_somewhere(key);
     }
     log::info!(target: "browser", "opened {key}");
+    super::mark(super::OpenMark::PageMade);
     Ok(())
 }
 

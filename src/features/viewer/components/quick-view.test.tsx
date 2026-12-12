@@ -16,6 +16,7 @@ const calls = vi.hoisted(() => ({
   cell: vi.fn((..._: unknown[]): string | null => null),
   body: vi.fn(),
   openKey: vi.fn((..._: unknown[]) => true),
+  openChange: vi.fn((..._: unknown[]) => true),
 }));
 vi.mock("../lib/open-target-in-tiles", () => ({ openTargetInTiles: calls.open }));
 vi.mock("../lib/tile-key-actions", async (actual) => ({
@@ -23,6 +24,12 @@ vi.mock("../lib/tile-key-actions", async (actual) => ({
   liveCopyOf: calls.live,
   onScreenCellHolding: calls.cell,
   openKeyInTiles: calls.openKey,
+  openChangeInTiles: calls.openChange,
+}));
+vi.mock("@/features/git-sync/components/markdown-redline-viewer", () => ({
+  MarkdownRedlineViewer: ({ absPath, navRepoPath }: { absPath: string; navRepoPath: string }) => (
+    <div data-testid="quick-view-changes">{`${absPath} @ ${navRepoPath}`}</div>
+  ),
 }));
 vi.mock("@/features/shell/components/tile-body-kinds", () => ({
   tileBodyKinds: [
@@ -47,6 +54,7 @@ import {
   peek,
   peekFile,
   peekTeamFile,
+  peekTeamChange,
   followPeek,
   quickViewTarget,
 } from "../lib/quick-view-store";
@@ -71,6 +79,7 @@ beforeEach(() => {
   calls.live.mockReset().mockReturnValue("acme:core");
   calls.body.mockReset();
   calls.openKey.mockReset().mockReturnValue(true);
+  calls.openChange.mockReset().mockReturnValue(true);
   useOrgStore.setState({ orgs: [org], activeOrgSlug: "acme", activeTeamName: "core" });
   act(() => closeQuickView());
 });
@@ -253,5 +262,55 @@ describe("the peeked tile's outline", () => {
     act(() => peekFile(notes));
     expect(outline.style.opacity).toBe("0");
     group.remove();
+  });
+});
+
+describe("an agent", () => {
+  const agent = { kind: "agent" as const, teamKey: "acme:core", handle: "kit" };
+
+  it("is the one thing shown: a file peek replaces it, and its second peek closes it", () => {
+    peek(agent);
+    expect(quickViewTarget()).toEqual(agent);
+    peekFile(plan);
+    expect(quickViewTarget()).toEqual({ kind: "file", ...plan });
+    peek(agent);
+    peek(agent);
+    expect(quickViewTarget()).toBeNull();
+  });
+
+  it("has its frame drawn by the Agents list, not here, and opens there", () => {
+    render(<QuickView />);
+    act(() => peek(agent));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(openQuickView()).toBe(false);
+    expect(calls.open).not.toHaveBeenCalled();
+  });
+});
+
+describe("a changed file from the nav's Changes", () => {
+  const repo = "/orgs/acme";
+
+  it("shows its Changes first, and its Changes | File control switches to the file", () => {
+    calls.live.mockReturnValue(null);
+    render(<QuickView />);
+    act(() => void peekTeamChange("acme:core", plan.path, repo));
+    expect(screen.getByTestId("quick-view-changes").textContent).toBe(`${plan.path} @ ${repo}`);
+    fireEvent.click(screen.getByRole("radio", { name: "File" }));
+    expect(screen.queryByTestId("quick-view-changes")).toBeNull();
+    expect(screen.getByTestId("quick-view-body").textContent).toBe(plan.path);
+  });
+
+  it("opens its tile on its Changes, or on the file once switched", () => {
+    calls.live.mockReturnValue(null);
+    act(() => void peekTeamChange("acme:core", plan.path, repo));
+    openQuickView();
+    expect(calls.openChange).toHaveBeenCalledWith("acme:core", repo, plan.path, { preview: false });
+    expect(calls.open).not.toHaveBeenCalled();
+  });
+
+  it("keeps showing Changes as the selection moves", () => {
+    act(() => void peekTeamChange("acme:core", plan.path, repo));
+    followPeek("acme:core", notes.path);
+    expect(quickViewTarget()).toMatchObject({ path: notes.path, changes: repo, mode: "changes" });
   });
 });

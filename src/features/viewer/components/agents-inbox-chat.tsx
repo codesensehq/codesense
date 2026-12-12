@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { SquareTerminal, WifiOff } from "lucide-react";
+import { WifiOff } from "lucide-react";
 
 import { goToSession } from "@/features/inbox/actions";
 import { revealSlot } from "@/features/shell/slots/reveal-slot";
@@ -14,19 +14,20 @@ import { useSessionInbox } from "@/features/inbox/hooks/use-session-inbox";
 import { HUMAN, msgKey, participant, sendCheck } from "@/features/inbox/model";
 import { UNKNOWN_MACHINE_LABEL } from "@/features/machines/lib/machine-offline";
 import {
-  PopupHead,
+  AgentAsk,
+  AgentHeadFace,
+  AgentHeadStatus,
+  PopupViewSwitch,
   usePopupViewKey,
-  type PopupHeadProps,
+  type AgentViewProps,
 } from "@/features/viewer/components/agents-popup-head";
-import {
-  POPOVER_DEFAULT_SIZE,
-  POPOVER_MIN_SIZE,
-  POPOVER_SIZE_KEY,
-} from "@/features/viewer/components/agents-quick-send";
-import { useRowPopover } from "@/features/viewer/components/agents-popover";
+import { QuickViewFrame } from "@/features/viewer/components/quick-view-frame";
+import { useHostedPeek, type QuickViewAgent } from "@/features/viewer/lib/quick-view-store";
 import { markInboxMessageRead } from "@/tauri/commands";
 
 export interface InboxChatProps {
+  /** The agent as the quick view's target: its team and handle. */
+  agent: QuickViewAgent;
   /** The agent's name, for the header. */
   name: string;
   /** The status word the row shows. */
@@ -41,23 +42,19 @@ export interface InboxChatProps {
   teamKey: string;
   /** The machine it runs on, when that machine is offline: mail waits for it. */
   offlineMachine: string | null;
-  /** The row's button, which the popup is anchored to and returns focus to. */
-  anchor: HTMLElement;
-  /** Close the popup. `restoreFocus` is true for Escape, ⌘W and the close button. */
+  /** The row it was opened from: the view's arrow points at it. */
+  anchor?: HTMLElement | null;
+  /** Just switched here from its other view (Chat | CLI): it shows in place, no entrance. */
+  switched?: boolean;
+  /** Close it. `restoreFocus` is true for Escape, ⌘W and the close button. */
   onClose: (restoreFocus: boolean) => void;
   /** Show the agent's CLI tab with its inbox open; null when it has no tab to show. */
   onOpenInCli: (() => void) | null;
   /** The popover's Chat | CLI switch (this is its chat); absent, the popup shows no switch. */
-  view?: PopupHeadProps["view"];
+  view?: AgentViewProps["view"];
   /** What sits under the header: the facts line and the agent's question. */
   details?: ReactNode;
-  /** The popover was just switched here from its CLI: it shows in place, no entrance. */
-  switched?: boolean;
 }
-
-/** The popup's height past its conversation (the header, gaps and padding) until it is measured:
- *  an ask line or the offline note, wrapped or not, adds to it. */
-const CHROME_PX = 80;
 
 /** Escape in a composer holding a draft leaves the box (the draft stays); a second one closes. */
 const draftFocused = (dialog: HTMLElement) => {
@@ -83,6 +80,7 @@ function offlineNote(machine: string): string {
  * Opening it reads what the agent sent you, as the rail's conversation does.
  */
 export function InboxChatPopover({
+  agent,
   name,
   statusWord,
   workspace,
@@ -91,31 +89,15 @@ export function InboxChatPopover({
   teamKey,
   offlineMachine,
   anchor,
+  switched = false,
   onClose,
   onOpenInCli,
   view: popoverView,
-  switched = false,
   details,
 }: InboxChatProps): React.JSX.Element {
-  const {
-    dialogRef,
-    bodyRef,
-    place,
-    shown,
-    gripProps,
-    gripHint,
-    arrowProps,
-    onMouseDown,
-    closeProps,
-  } = useRowPopover({
-    anchor,
-    onClose,
-    storageKey: POPOVER_SIZE_KEY,
-    defaultSize: POPOVER_DEFAULT_SIZE,
-    minSize: POPOVER_MIN_SIZE,
-    chromePx: CHROME_PX,
-    keepEscape: draftFocused,
-  });
+  const dialogRef = useRef<HTMLDivElement>(null);
+  // The one thing the quick view shows while open; a file peek or another agent's replaces it.
+  useHostedPeek(agent, () => onClose(false));
   usePopupViewKey(dialogRef, popoverView);
   const read = useSessionInbox(handle);
   // Only this agent's inbox: a read still naming the agent shown before is not shown for it.
@@ -177,10 +159,10 @@ export function InboxChatPopover({
       ? dialog?.querySelector<HTMLElement>(".ibx-comp textarea")
       : dialog?.querySelector<HTMLElement>("[data-testid='ibx-read-retry']");
     const active = document.activeElement;
-    if (target && (active === dialog || active === document.body || active === anchor)) {
+    if (target && (active === dialog || active === document.body)) {
       target.focus({ preventScroll: true });
     }
-  }, [loaded, failedRead, dialogRef, anchor]);
+  }, [loaded, failedRead, dialogRef]);
 
   const closeRef = useRef(onClose);
   useLayoutEffect(() => {
@@ -241,53 +223,35 @@ export function InboxChatPopover({
         : `What you send lands in ${name}'s inbox.`;
 
   return (
-    <div
-      ref={dialogRef}
-      role="dialog"
-      aria-label={`Messages with ${name}`}
-      tabIndex={-1}
-      data-testid="agent-inbox-chat"
-      // ⌘W anywhere in it closes it, a draft kept, as the quick view's does.
-      {...closeProps}
-      data-switched={switched ? "" : undefined}
+    <QuickViewFrame
+      frameRef={dialogRef}
+      anchor={anchor}
+      // The agent's own overlay surface and entrance, as its row popover had.
       className="ag-quick-send ag-chat"
-      onMouseDown={onMouseDown}
-      style={{
-        position: "fixed",
-        top: place?.top ?? 0,
-        left: place?.left ?? 0,
-        width: shown.width,
-      }}
+      name={name}
+      label={`Messages with ${name}`}
+      testId="agent-inbox-chat"
+      frameAttrs={{ "data-switched": switched ? "" : undefined }}
+      icon={<AgentHeadFace name={name} />}
+      detail={<AgentHeadStatus statusWord={statusWord} workspace={workspace} />}
+      banner={<AgentAsk name={name} ask={ask} />}
+      actions={
+        popoverView && <PopupViewSwitch shown={popoverView.shown} onChange={popoverView.onChange} />
+      }
+      primary="Go to tile"
+      onPrimary={() => onOpenInCli?.()}
+      onClose={onClose}
+      // Esc in a composer holding a draft leaves the box (the draft stays); a second one closes.
+      keepEscape={draftFocused}
     >
-      <span {...arrowProps} />
-      <PopupHead
-        name={name}
-        statusWord={statusWord}
-        workspace={workspace}
-        ask={ask}
-        view={popoverView}
-        details={details}
-      >
-        {onOpenInCli && (
-          <button
-            type="button"
-            className="ag-quick-send-btn ag-chat-open"
-            title={`Show ${name}'s CLI tab with its inbox open`}
-            data-testid="agent-inbox-chat-open-cli"
-            onClick={onOpenInCli}
-          >
-            <SquareTerminal className="size-3.5" aria-hidden />
-            Open in CLI
-          </button>
-        )}
-      </PopupHead>
+      {details}
       {offlineMachine && (
         <div className="ag-chat-note" role="status">
           <WifiOff className="size-3" aria-hidden />
           <span>{offlineNote(offlineMachine)}</span>
         </div>
       )}
-      <div ref={bodyRef} className="ibx ag-chat-body" style={{ height: shown.height }}>
+      <div className="ibx ag-chat-body h-full">
         <InboxViewProvider value={view}>
           {error && data && <StaleNotice error={error} onRetry={() => void reload()} />}
           {error && !data ? (
@@ -312,11 +276,6 @@ export function InboxChatPopover({
           )}
         </InboxViewProvider>
       </div>
-      <div className="ag-quick-send-grip" data-testid="agent-inbox-chat-grip" {...gripProps}>
-        <span id={gripHint.id} hidden>
-          {gripHint.text}
-        </span>
-      </div>
-    </div>
+    </QuickViewFrame>
   );
 }

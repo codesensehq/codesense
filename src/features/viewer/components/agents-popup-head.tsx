@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { useCallback, useEffect, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, type RefObject } from "react";
 import { AgentFaceView } from "./agent-identity";
 import { SubagentMark } from "./subagent-mark";
 import { initialsOf, type AgentFace } from "../lib/agent-list-view";
@@ -15,24 +15,9 @@ import {
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 import type { AgentPopoverView } from "../lib/agent-popover-view";
 
-export interface PopupHeadProps {
-  /** The agent's name. */
-  name: string;
-  face?: AgentFace;
-  mark?: StatusMarkKind;
-  subagents?: number;
-  /** The row's status words, followed by the optional compact subagent mark. */
-  statusWord: string;
-  /** The workspace the agent works in, when it has one. */
-  workspace: string | null;
-  /** The question the agent is waiting on, shown above the header. */
-  ask?: string | null;
-  /** The view the popup shows, and the switch between its chat and its CLI; absent, no switch. */
+/** The quick view's Chat | CLI view and its switch; absent, the view shows no switch. */
+export interface AgentViewProps {
   view?: { shown: AgentPopoverView; onChange: (view: AgentPopoverView) => void };
-  /** Actions drawn after the switch, at the end of the header. */
-  children?: ReactNode;
-  /** What sits under the header: the facts line, the agent's question. */
-  details?: ReactNode;
 }
 
 const VIEWS: readonly { view: AgentPopoverView; label: string; Icon: typeof MessageSquare }[] = [
@@ -42,7 +27,7 @@ const VIEWS: readonly { view: AgentPopoverView; label: string; Icon: typeof Mess
 
 /** The popup's Chat | CLI switch: two icons, the shown one pressed, each naming its shortcut on
  *  hover (the tile's ⌘I, which toggles). */
-function PopupViewSwitch({
+export function PopupViewSwitch({
   shown,
   onChange,
 }: {
@@ -75,7 +60,7 @@ function PopupViewSwitch({
  *  the composer sees it: the app's own ⌘I does not reach into a popup. */
 export function usePopupViewKey(
   dialog: RefObject<HTMLElement | null>,
-  view: PopupHeadProps["view"],
+  view: AgentViewProps["view"],
 ): void {
   const key = useEffectiveShortcut("viewer.toggle-agent-inbox");
   const shown = view?.shown;
@@ -98,53 +83,55 @@ export function usePopupViewKey(
   }, [dialog, onKey, onChange]);
 }
 
-/**
- * The head of the Agents pane's row popover, in its chat and its CLI alike: the question the agent
- * waits on, then its name, its status (its subagents part of it), its workspace and the Chat | CLI
- * switch, so both views name the agent the same way; under it, its details (the facts line and
- * the agent's question). It has no close button: a click outside the
- * popover closes it, and so does Escape, giving focus back to its row.
- */
-export function PopupHead({
+/** The question the agent waits on, as a line above the quick view's header: named for what it
+ *  is, since read on its own the question alone does not say who asks it. */
+export function AgentAsk({ name, ask }: { name: string; ask?: string | null }) {
+  if (!ask) return null;
+  return (
+    <div className="ag-quick-send-ask" role="note" aria-label={`${name} asks`}>
+      Waiting on you · {ask}
+    </div>
+  );
+}
+
+/** The agent's face with its status mark, as the quick view's header icon. */
+export function AgentHeadFace({
   name,
   face,
   mark,
-  subagents = 0,
-  statusWord,
-  workspace,
-  ask,
-  view,
-  children,
-  details,
-}: PopupHeadProps): React.JSX.Element {
+}: {
+  name: string;
+  face?: AgentFace;
+  mark?: StatusMarkKind;
+}) {
   return (
-    <>
-      {ask && (
-        // Named for what it is: read on its own, the question alone does not say who asks it.
-        <div className="ag-quick-send-ask" role="note" aria-label={`${name} asks`}>
-          Waiting on you · {ask}
-        </div>
-      )}
-      <div className="ag-quick-send-head">
-        <span className="ag-quick-send-face">
-          <AgentFaceView
-            face={face ?? { kind: "mark", text: initialsOf(name), color: null }}
-            size={20}
-          />
-          {mark && <StatusMark mark={mark} size={7} />}
-        </span>
-        <span className="ag-quick-send-name">{name}</span>
-        <span className="ag-quick-send-meta">
-          <span className="ag-quick-send-state">
-            {statusWord}
-            <SubagentMark count={subagents} />
-          </span>
-          {workspace && <span className="ag-quick-send-workspace"> · {workspace}</span>}
-        </span>
-        {view && <PopupViewSwitch shown={view.shown} onChange={view.onChange} />}
-        {children}
-      </div>
-      {details}
-    </>
+    <span className="ag-quick-send-face">
+      <AgentFaceView
+        face={face ?? { kind: "mark", text: initialsOf(name), color: null }}
+        size={20}
+      />
+      {mark && <StatusMark mark={mark} size={7} />}
+    </span>
+  );
+}
+
+/** The agent's status (its subagents part of it) and its workspace, as the header's second line. */
+export function AgentHeadStatus({
+  statusWord,
+  subagents = 0,
+  workspace,
+}: {
+  statusWord: string;
+  subagents?: number;
+  workspace: string | null;
+}) {
+  return (
+    <span className="ag-quick-send-meta">
+      <span className="ag-quick-send-state">
+        {statusWord}
+        <SubagentMark count={subagents} />
+      </span>
+      {workspace && <span className="ag-quick-send-workspace"> · {workspace}</span>}
+    </span>
   );
 }

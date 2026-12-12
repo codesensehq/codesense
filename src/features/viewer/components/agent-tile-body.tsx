@@ -31,14 +31,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
-import { Button } from "@/components/ui/button";
 import { AgentChatStateContext } from "@/features/inbox/components/agent-chat-state";
 import { useAllAgentRowsStore } from "@/features/agents/lib/agent-names";
 import { useStoryWorktrees } from "@/features/git-sync/lib/use-story-worktrees";
-import { goToSession } from "@/features/inbox/actions";
 import { ChatOverlayExtrasContext } from "@/features/inbox/components/chat-overlay-extras";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
-import { workspaceLabel } from "@/features/weft/hooks/use-sessions-needing-you";
 import { namedRuntimeOf } from "@/shared/lib/agent-runtimes";
 import { hasInterrupt, interruptAgent } from "@/shared/lib/interrupt-agent";
 import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
@@ -54,11 +51,7 @@ import type { AgentSessionRow, FrameTeam } from "@/tauri/commands";
 
 import { useCliRepoPath } from "../hooks/use-cli-repo-path";
 import { useMergedFacts } from "../hooks/use-merged-facts";
-import {
-  useSessionHomeWorkspace,
-  useSessionOnStrip,
-  useSessionTeamKey,
-} from "../lib/cli-workspace/store/terminal-selectors";
+import { useSessionTeamKey } from "../lib/cli-workspace/store/terminal-selectors";
 import { useSessionAiStatus } from "../lib/cli-workspace/store/terminal-tab-selectors";
 import { useAgentListProjectionStore } from "../lib/agent-list-projection";
 import {
@@ -226,9 +219,6 @@ export function AgentTileBody({
   );
   useKeepWaitingAgents();
   const name = useAgentRowFields(tileKey, (row) => row?.displayName || row?.handle || "");
-  // The agent's session shows on a workspace strip, not in this tile: the tile says where it is
-  // rather than drawing nothing. A Hidden one moves in here (`settleRestoredTerminals`).
-  const shownElsewhere = useSessionOnStrip(tabId);
   const crashed = useAgentCrashed(tabId);
   const live = focused || focusWithin;
   const extras = useMemo(
@@ -273,47 +263,17 @@ export function AgentTileBody({
     >
       <AgentChatStateContext.Provider value={chatState}>
         <ChatOverlayExtrasContext.Provider value={extras}>
-          {shownElsewhere ? (
-            <AgentShownElsewhere name={name} sessionId={tabId} />
-          ) : (
-            <TerminalTabBody
-              teamKey={teamKey}
-              tabId={tabId}
-              context={context}
-              chatShown={view === "chat"}
-              chatSlot={chatSlot}
-            />
-          )}
+          <TerminalTabBody
+            teamKey={teamKey}
+            tabId={tabId}
+            context={context}
+            chatShown={view === "chat"}
+            chatSlot={chatSlot}
+          />
         </ChatOverlayExtrasContext.Provider>
       </AgentChatStateContext.Provider>
       <AgentCaughtUpPill sessionId={tabId} shown={view === "cli"} />
       {label}
-    </div>
-  );
-}
-
-/** An agent tile whose agent's session shows on a workspace strip: where it is, and a button that
- *  goes there. The session shows in one place at a time, so the tile never draws a second, blank
- *  copy. */
-function AgentShownElsewhere({ name, sessionId }: { name: string; sessionId: string }) {
-  const where = workspaceLabel(useSessionHomeWorkspace(sessionId));
-  const handle = useInboxSessionsStore(
-    (s) => s.sessions?.find((row) => row.sessionId === sessionId)?.handle,
-  );
-  return (
-    <div
-      data-agent-shown-elsewhere={sessionId}
-      className="flex h-full flex-col items-center justify-center gap-2 p-4 text-sm text-muted-foreground"
-    >
-      {`${name || "This agent"}'s terminal shows in ${where}.`}
-      <Button
-        size="sm"
-        variant="outline"
-        data-testid="agent-shown-elsewhere-go"
-        onClick={() => void goToSession(handle ?? sessionId)}
-      >
-        Go to it
-      </Button>
     </div>
   );
 }

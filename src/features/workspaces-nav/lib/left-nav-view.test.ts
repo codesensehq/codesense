@@ -8,6 +8,8 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import {
   LEFT_NAV_VIEWS,
+  filesOpenNow,
+  setFilesOpen,
   leftNavViewNow,
   navViewsOf,
   showFileInNav,
@@ -88,7 +90,8 @@ describe("with the Context tab hidden (Settings)", () => {
 
   beforeEach(() => {
     useViewerStore.setState({ navCollapsed: {}, revealInNav: reveal });
-    useLeftNavViewStore.setState({ byProfile: {}, filesOpen: false });
+    useLeftNavViewStore.setState({ byProfile: {} });
+    setFilesOpen(false);
     reveal.mockClear();
     hide(true);
   });
@@ -110,7 +113,7 @@ describe("with the Context tab hidden (Settings)", () => {
     showNavViewOrCollapse(TEAM, "context");
     expect(navCollapsed()).toBe(false);
     expect(leftNavViewNow()).toBe("workspaces");
-    expect(useLeftNavViewStore.getState().filesOpen).toBe(true);
+    expect(filesOpenNow()).toBe(true);
     showNavViewOrCollapse(TEAM, "context");
     expect(navCollapsed()).toBe(true);
   });
@@ -119,7 +122,7 @@ describe("with the Context tab hidden (Settings)", () => {
     useLeftNavViewStore.getState().setView("", "workspaces");
     showNavViewOrCollapse(TEAM, "context");
     expect(navCollapsed()).toBe(false);
-    expect(useLeftNavViewStore.getState().filesOpen).toBe(true);
+    expect(filesOpenNow()).toBe(true);
   });
 
   it("a shown file is put on screen in Files; with the tab shown, the view stays as it is", () => {
@@ -127,13 +130,14 @@ describe("with the Context tab hidden (Settings)", () => {
     expect(showFileInNav(TEAM, "docs/a.md")).toBe(true);
     expect(reveal).toHaveBeenCalledWith(TEAM, "docs/a.md", { expand: true });
     expect(leftNavViewNow()).toBe("workspaces");
-    expect(useLeftNavViewStore.getState().filesOpen).toBe(true);
+    expect(filesOpenNow()).toBe(true);
 
     hide(false);
-    useLeftNavViewStore.setState({ byProfile: { "": "agents" }, filesOpen: false });
+    useLeftNavViewStore.setState({ byProfile: { "": "agents" } });
+    setFilesOpen(false);
     showFileInNav(TEAM, "docs/a.md");
     expect(leftNavViewNow()).toBe("agents");
-    expect(useLeftNavViewStore.getState().filesOpen).toBe(false);
+    expect(filesOpenNow()).toBe(false);
   });
 });
 
@@ -158,5 +162,17 @@ describe("useNavShowsAgents: the dock steps aside while the nav shows the agents
     useLeftNavViewStore.setState({ byProfile: { "": "workspaces" } });
     hook.rerender();
     expect(hook.result.current).toBe(false);
+  });
+});
+
+describe("the workspace view's Files section", () => {
+  it("starts unfolded, then keeps the person's own fold in the saved fold state", () => {
+    useViewerStore.setState({ agentsPaneFolds: {} });
+    expect(filesOpenNow()).toBe(true);
+    setFilesOpen(false);
+    expect(filesOpenNow()).toBe(false);
+    expect(Object.values(useViewerStore.getState().agentsPaneFolds)).toEqual([true]);
+    setFilesOpen(true);
+    expect(useViewerStore.getState().agentsPaneFolds).toEqual({});
   });
 });

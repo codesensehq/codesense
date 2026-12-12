@@ -63,3 +63,10 @@ export function pageTabName(
   const { host } = splitUrl(page.url);
   return page.url && page.url !== "about:blank" ? host : "New tab";
 }
+
+/** What the stage says while the engine starts: the site the tab opens, so a restored tab reads as
+ *  opening its page rather than waiting on the engine. */
+export function openingText(address: string | null): string {
+  const host = address ? splitUrl(address).host : "";
+  return host ? `Opening ${host}…` : "Starting the browser…";
+}

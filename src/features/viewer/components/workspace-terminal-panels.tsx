@@ -67,9 +67,11 @@ import {
   useSessionHomeWorkspace,
   useSessionHomeWorkspaceId,
   useSessionTiled,
+  useSessionOnStrip,
 } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import type { PipelineStatus } from "@/shared/lib/pipeline-graph/types";
 import { ShellTerminalPanel } from "./shell-terminal-panel";
+import { TerminalShownElsewhere, terminalSkeleton } from "./terminal-shown-elsewhere";
 import { MIN_CELL_WIDTH_PX, MIN_CELL_HEIGHT_PX } from "../lib/tab-grid-layout";
 import { TerminalTileChrome } from "./terminal-tile-chrome";
 import type { SelectTabOptions } from "./terminal-tab-bar";
@@ -2236,8 +2238,10 @@ const NO_CONTEXT_HOLD = () => {};
  * One terminal tab's body in a tile: the same pane a strip tab shows, attached to the same PTY,
  * without its caption (the tile's tab bar names it) and without the workspace's chrome. The tab
  * keeps its home workspace, open or minimized, and still shows once that home's record is gone.
- * Nothing renders until the layout lists the tab as moved into a tile: a tab still on a strip or
- * in a tray shows there, never in two places.
+ * The pane mounts once the layout lists the tab as moved into a tile; a tab still on a strip shows
+ * there, never in two places, and the tile says where (`TerminalShownElsewhere`). Until the layout
+ * lists the tab, or while a Hidden one moves in (`settleRestoredTerminals`), the tile shows the
+ * terminal skeleton: never nothing.
  */
 export const TerminalTabBody = memo(function TerminalTabBody({
   teamKey,
@@ -2248,12 +2252,20 @@ export const TerminalTabBody = memo(function TerminalTabBody({
 }: TerminalTabBodyProps) {
   const tab = useSessionTab(tabId);
   const tiled = useSessionTiled(tabId);
+  const onStrip = useSessionOnStrip(tabId);
   const ws = useSessionHomeWorkspace(tabId);
   const workspaceId = useSessionHomeWorkspaceId(tabId);
   const terminalFontPx = getEffectiveTerminalFontPx(useTerminalFontSize(), useTerminalFontSizePx());
   const themeConfig = useTerminalThemeConfig();
   const lives = useTerminalLives();
-  if (!tab || !tiled || workspaceId === undefined) return null;
+  if (!tab || workspaceId === undefined) return terminalSkeleton;
+  if (!tiled) {
+    return onStrip ? (
+      <TerminalShownElsewhere sessionId={tabId} name={tab.name} />
+    ) : (
+      terminalSkeleton
+    );
+  }
   const view = paneViewOf(
     {
       workspace: ws,
