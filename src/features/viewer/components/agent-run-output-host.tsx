@@ -6,7 +6,6 @@ import { ScrollText, SquareTerminal, X } from "lucide-react";
 import {
   AgentRunOutputBody,
   closeAgentResult,
-  dismissAgentResult,
 } from "@/features/viewer/components/agent-result-panel";
 import { useAgentDrill } from "@/features/viewer/hooks/use-agent-drill";
 import { useCorrectedAgentRoster } from "@/features/viewer/hooks/use-corrected-agent-roster";
@@ -131,8 +130,7 @@ function OpenRunOutput({
                   className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   onClick={() => {
                     restoreFocus.current = false;
-                    // Jumping into the terminal keeps the column the output revealed.
-                    dismissAgentResult();
+                    closeAgentResult();
                     onLocate(liveRow);
                   }}
                 >

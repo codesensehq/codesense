@@ -148,14 +148,15 @@ describe("a named agent's terminal", () => {
       expect.objectContaining({ agentKey: "triage", cwd: DIR, sessionId, prompt: "/bmad-help" }),
     ]);
     expect(bindCalls).toEqual([{ handle: DIR, sessionId }]);
-    // The tab lives in a visible tile, alone (no stray shell), focused, terminal shown.
+    // The tab lives in a tile, alone (no stray shell), focused; the hidden bottom pane stays
+    // hidden (the launch offers it instead).
     const state = useViewerStore.getState();
     expect(state.workspaces[TEAM]).toEqual([
       expect.objectContaining({ id: DIR_TILE, kind: "generic", cwd: DIR }),
     ]);
     expect(tabsOf(DIR_TILE)).toEqual([sessionId]);
     expect(selectActiveTerminalTab(state, TEAM, DIR_TILE)).toBe(sessionId);
-    expect(state.terminalVisible).toBe(true);
+    expect(state.terminalVisible).toBe(false);
     expect(result.promptDelivered).toBe(true);
   });
 
@@ -211,7 +212,8 @@ describe("a named agent's terminal", () => {
     expect(prepareCalls).toEqual([]);
     await vi.waitFor(() => expect(tabsOf(DIR_TILE)).toEqual(["bg-1"]));
     expect(selectActiveTerminalTab(useViewerStore.getState(), TEAM, DIR_TILE)).toBe("bg-1");
-    expect(useViewerStore.getState().terminalVisible).toBe(true);
+    // The panes stay as the person left them.
+    expect(useViewerStore.getState().terminalVisible).toBe(false);
   });
 
   it("dir, headed: a re-open of an agent the user hid puts it back on its tile, focused", async () => {
@@ -258,7 +260,8 @@ describe("a named agent's terminal", () => {
     expect(tiles()).toEqual([tile]);
     expect(tabsOf(tile)).toEqual([sessionId]);
     expect(selectActiveTerminalTab(useViewerStore.getState(), TEAM, tile)).toBe(sessionId);
-    expect(useViewerStore.getState().terminalVisible).toBe(true);
+    // The panes stay as the person left them.
+    expect(useViewerStore.getState().terminalVisible).toBe(false);
   });
 
   it("branch, headless: runs the agent in the background with no tile", async () => {

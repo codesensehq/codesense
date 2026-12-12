@@ -42,15 +42,17 @@ export function revealKeepingPanes(
     if (!id || areaOfWorkspace(teamKey, id) !== BOTTOM_AREA) return true;
     if (move && showInPrimaryArea(teamKey, id)) return true;
   }
-  toast(
-    `${name ? `${name}'s terminal` : "That terminal"} is in the bottom pane, which is hidden.`,
-    {
-      // One offer at a time: a repeated reveal replaces it.
-      id: "reveal-bottom-pane-hidden",
-      action: { label: "Open bottom pane", onClick: () => openBottomPane(teamKey) },
-    },
-  );
+  offerBottomPane(teamKey, name ? `${name}'s terminal` : "That terminal");
   return false;
+}
+
+/** Says `what` is in the hidden bottom pane, and offers to open it. */
+export function offerBottomPane(teamKey: string, what: string): void {
+  toast(`${what} is in the bottom pane, which is hidden.`, {
+    // One offer at a time: a repeated reveal replaces it.
+    id: "reveal-bottom-pane-hidden",
+    action: { label: "Open bottom pane", onClick: () => openBottomPane(teamKey) },
+  });
 }
 
 /** The toast's action: the bottom pane opened through its own toggle, only while it is still

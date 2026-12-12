@@ -17,6 +17,7 @@ import {
   type PromptOutcome,
 } from "@/features/shell/lib/machine-terminal-server";
 import { openRemoteTab, relaunchRefusedRemoteOpen } from "@/features/viewer/lib/remote-tab-open";
+import { revealKeepingPanes } from "@/features/viewer/lib/reveal-keeps-panes";
 
 import { reloadMachines, useMachinesStore } from "../stores/machines-store";
 import { terminalServerUpdateAction, type MachineActionId } from "./machine-status";
@@ -107,7 +108,7 @@ export function openShellOn(machine: MachineSummary, teamKey: string): void {
     toast.error("Open a workspace first, then open a shell on this machine.");
     return;
   }
-  viewer.revealTerminalInPlace(teamKey);
+  revealKeepingPanes(teamKey, workspaceId);
   openRemoteTab({
     teamKey,
     workspaceId,

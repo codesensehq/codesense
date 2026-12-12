@@ -65,6 +65,7 @@ import {
   selectRunningTerminalTabIndex,
   useViewerStore,
 } from "@/shared/stores/viewer-store";
+import { revealKeepingPanes } from "@/features/viewer/lib/reveal-keeps-panes";
 import { readShowInputs, resolveAgentShow, runShowPlan } from "@/features/viewer/lib/show-agent";
 import { showNewTab, whereTheUserIs } from "@/features/viewer/lib/terminal-tab-keys";
 import { useManagedSessionStore } from "@/shared/stores/use-managed-session-store";
@@ -242,13 +243,11 @@ function bindAndArm(
   return dashboardLaunchBind(handle, sessionId, launcher, scope);
 }
 
-/** Focus the launched terminal: make it the active tab and put the terminal on
- *  screen WITHOUT changing the user's layout mode (SW-LN-B38) — a collapsed pane
- *  expands to the bottom pane; `shared`/`console` stay as they are. */
+/** Focus the launched terminal: make it the active tab, the panes left as they are (a workspace
+ *  only the hidden bottom pane draws goes to main, else the pane is offered). */
 function focusLaunchedTab(teamKey: string, sessionId: string, workspaceId: string): void {
-  const store = useViewerStore.getState();
-  store.revealTerminalInPlace(teamKey);
-  store.setActiveTerminalTab(teamKey, sessionId, workspaceId);
+  useViewerStore.getState().setActiveTerminalTab(teamKey, sessionId, workspaceId);
+  revealKeepingPanes(teamKey, workspaceId);
 }
 
 /** Open (or focus) `teamKey`'s generic workspace tile for `cwd` without a shell of its own,
@@ -296,10 +295,9 @@ async function connectInTile<T>(
 /** Put a headed launch's agent session on screen through the one Show: focus it where a tile
  *  shows it, put a Hidden one back on its tile, else move it from its out-of-sight launch
  *  workspace into the tile for its directory. A session no tab holds yet (its tab is still on
- *  its way) only reveals the terminal column of `teamKey`, the launch's team. */
+ *  its way) only reveals `teamKey`'s active workspace, the launch's team. No pane opens for it
+ *  (`revealKeepingPanes`). */
 function revealAgentSession(teamKey: string, sessionId: string): void {
-  // A headed launch asks to see the agent: that is a request for the pane, unlike a plain open.
-  useViewerStore.getState().revealTerminalInPlace(teamKey);
   const row = {
     handle: sessionId,
     sessionId,
@@ -313,11 +311,14 @@ function revealAgentSession(teamKey: string, sessionId: string): void {
   const inputs = { ...readShowInputs(row, teamKey), rosterAlive: undefined };
   const plan = resolveAgentShow(row, inputs);
   if (plan.kind === "adopt" && !plan.dir) {
-    useViewerStore.getState().revealTerminalInPlace(teamKey);
+    revealKeepingPanes(teamKey, undefined, "The agent");
     return;
   }
   void runShowPlan(plan, row, { name: "The agent", teamKey, stayInTeam: true });
 }
+
+// For tests: a headed launch's reveal, as the launch paths run it.
+export const __test_revealAgentSession = revealAgentSession;
 
 // ── SW-GW-5 shared liveness/reap seams (story + branch deps both consume) ─────
 
