@@ -20,6 +20,8 @@
  */
 import { placeInArea } from "@/features/shell/lib/right-area";
 import { subscribeLegacyGroups } from "@/features/workspaces-nav/lib/legacy-groups";
+import { folderToLink } from "@/features/workspaces-nav/lib/workspace-folder";
+import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
 import {
   areaOfWorkspace,
   sendWorkspaceToArea,
@@ -53,6 +55,7 @@ import {
   duplicateNamedWorkspace,
   ensureForemanWorkspace,
   FOREMAN_WORKSPACE_NAME,
+  linkNamedWorkspaceFolders,
   loadNamedWorkspaces,
   namedWorkspaceById,
   namedWorkspaceRows,
@@ -751,6 +754,22 @@ function migrateOldGroups(): void {
   );
 }
 
+/** Links each workspace saved before folder links existed to the folder it already mirrors
+ *  (`folderToLink`): once, since a link, or an unlink, is kept and never redone. */
+export function linkMirroredFolders(): void {
+  const teamRoots = useOrgStore
+    .getState()
+    .orgs.flatMap((o) =>
+      o.org_root ? o.teams.map((t) => pathToTeamContentDirSync(o.org_root, t.name)) : [],
+    );
+  linkNamedWorkspaceFolders(
+    namedWorkspaceRows().flatMap((n) => {
+      const folder = folderToLink(n, teamRoots);
+      return folder ? [[n.id, folder] as [string, string]] : [];
+    }),
+  );
+}
+
 /** Installs the file backend and the Delete stopper, reads the saved workspaces and starts
  *  following tabs. Once per window; nothing with tiles off. */
 export function bootNamedWorkspaces(): Promise<void> {
@@ -772,6 +791,12 @@ export function bootNamedWorkspaces(): Promise<void> {
       // drops them.
       subscribeLegacyGroups(migrateOldGroups);
       void whenLayoutRestored().then(migrateOldGroups);
+      // The workspaces saved before folder links existed link to the folders they mirror, once
+      // the team roots are known.
+      linkMirroredFolders();
+      useOrgStore.subscribe((s, prev) => {
+        if (s.orgs !== prev.orgs) linkMirroredFolders();
+      });
       // Only over a load that worked: a write now could replace a record it failed to read.
       foremanEnsured = whenDocsConnected().then(async (docsRoot) => {
         const agent: NamedWorkspaceAgent = {

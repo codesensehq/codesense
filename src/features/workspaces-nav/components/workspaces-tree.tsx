@@ -19,7 +19,7 @@ import { withErrorToast } from "@/shared/lib/with-error-toast";
 import { useOrgStore } from "@/shared/stores/org-store";
 
 import { repoKeyOf } from "../lib/workspace-group-migration";
-import { workspaceRepoOf, type RepoRoot } from "../lib/workspace-folder";
+import { workspaceRepoOf, type RepoRoot, type WorkspaceFolders } from "../lib/workspace-folder";
 import {
   ChangeCount,
   moveInTree,
@@ -38,7 +38,7 @@ export function WorkspacesTree({ teamKey }: { teamKey: string }) {
   const [query, setQuery] = useState("");
   // A workspace belongs here when its folder is in this context's repo, or in none.
   const holds = useCallback(
-    (cwd: string | undefined) => workspaceRepoOf(cwd, roots, current) === current,
+    (ws: WorkspaceFolders) => workspaceRepoOf(ws, roots, current) === current,
     [roots, current],
   );
   const part = useMemo(() => ({ query, current: true, holds }), [query, holds]);

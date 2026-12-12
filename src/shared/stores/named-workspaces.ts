@@ -53,6 +53,10 @@ export interface SavedNamedWorkspace {
   id: string;
   name: string;
   cwd?: string;
+  /** The folder it owns, which its Files list is rooted at (an absolute path); "" for one
+   *  unlinked on purpose, which owns none; absent for one never linked. One-way: the folder holds
+   *  nothing about the workspace. */
+  folder?: string;
   storyId?: string;
   createdAtMs: number;
   savedAtMs: number;
@@ -70,6 +74,8 @@ export interface NamedWorkspaceRow {
   id: string;
   name: string;
   cwd?: string;
+  /** Its linked folder ({@link SavedNamedWorkspace.folder}). */
+  folder?: string;
   storyId?: string;
   open: boolean;
   createdBy: NamedWorkspaceCreator;
@@ -140,6 +146,7 @@ function toRow(e: Entry): NamedWorkspaceRow {
     id: record.id,
     name: record.name,
     ...(record.cwd !== undefined ? { cwd: record.cwd } : {}),
+    ...(record.folder !== undefined ? { folder: record.folder } : {}),
     ...(record.storyId !== undefined ? { storyId: record.storyId } : {}),
     open: e.open,
     createdBy: record.createdBy,
@@ -396,6 +403,7 @@ export function duplicateNamedWorkspace(id: string): string {
     ...copy.record,
     agents: record.agents.map((a) => ({ ...a })),
     ...(record.tabs ? { tabs: structuredClone(record.tabs) } : {}),
+    ...(record.folder !== undefined ? { folder: record.folder } : {}),
   };
   persistSoon(copy.record);
   emit();
@@ -448,6 +456,31 @@ export function setNamedWorkspaceAgents(id: string, agents: NamedWorkspaceAgent[
   entry.record = { ...entry.record, agents };
   persistSoon(entry.record);
   emit();
+}
+
+/** Links a workspace to the folder it owns, or unlinks it with null, after which it owns none
+ *  (saved as "", so a later migration never links it again); nothing on disk moves. */
+export function setNamedWorkspaceFolder(id: string, folder: string | null): void {
+  linkNamedWorkspaceFolders([[id, folder]]);
+}
+
+/** {@link setNamedWorkspaceFolder} for several workspaces, with one change to the rows. */
+export function linkNamedWorkspaceFolders(links: Iterable<[string, string | null]>): void {
+  let changed = false;
+  for (const [id, folder] of links) {
+    const entry = entries.get(id);
+    const next = folder ?? "";
+    if (!entry || entry.record.folder === next) continue;
+    entry.record = { ...entry.record, folder: next };
+    persistSoon(entry.record);
+    changed = true;
+  }
+  if (changed) emit();
+}
+
+/** Workspace `id`'s linked folder, kept current: only a change to it redraws the reader. */
+export function useNamedWorkspaceFolder(id: string | undefined): string | undefined {
+  return useSyncExternalStore(subscribe, () => (id ? entries.get(id)?.record.folder : undefined));
 }
 
 /** Replaces the tile tabs joined to a workspace's tile (none for undefined or no keys); the

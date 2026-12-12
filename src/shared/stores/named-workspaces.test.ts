@@ -20,6 +20,7 @@ import {
   setNamedWorkspaceAgents,
   setDeletedAgentsStopper,
   setDeletedTabsDropper,
+  setNamedWorkspaceFolder,
   setNamedWorkspaceTabs,
   setNamedWorkspacesPersistence,
   TABS_SAVE_DELAY_MS,
@@ -380,6 +381,17 @@ describe("joined tabs", () => {
     }
   });
 
+  it("duplicate keeps the folder link, and an unlink", () => {
+    const linked = createNamedWorkspace({ name: "Linked", createdBy: "person" });
+    setNamedWorkspaceFolder(linked, "/ctx/core/invoice-app");
+    expect(namedWorkspaceById(duplicateNamedWorkspace(linked))?.folder).toBe(
+      "/ctx/core/invoice-app",
+    );
+    const unlinked = createNamedWorkspace({ name: "Unlinked", createdBy: "person" });
+    setNamedWorkspaceFolder(unlinked, null);
+    expect(namedWorkspaceById(duplicateNamedWorkspace(unlinked))?.folder).toBe("");
+  });
+
   it("duplicate copies the joined tabs", () => {
     const id = createNamedWorkspace({ name: "Source", createdBy: "person" });
     setNamedWorkspaceTabs(id, TABS);
@@ -518,5 +530,21 @@ describe("last use", () => {
 
   it("says no for a workspace with no record", () => {
     expect(touchNamedWorkspace("story-1")).toBe(false);
+  });
+});
+
+describe("the folder a workspace owns", () => {
+  it("saves a link, and an unlink as owning none, so a restart keeps either", async () => {
+    const id = createNamedWorkspace({ name: "Invoice app", createdBy: "person" });
+    setNamedWorkspaceFolder(id, "/ctx/core/invoice-app");
+    expect(namedWorkspaceById(id)?.folder).toBe("/ctx/core/invoice-app");
+    await settle();
+    expect((await captured.list())[0]?.folder).toBe("/ctx/core/invoice-app");
+
+    setNamedWorkspaceFolder(id, null);
+    await settle();
+    resetRowsKeepingBackend();
+    await loadNamedWorkspaces();
+    expect(namedWorkspaceById(id)?.folder).toBe("");
   });
 });

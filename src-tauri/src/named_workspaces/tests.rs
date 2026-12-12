@@ -6,6 +6,7 @@ fn record(id: &str, name: &str) -> SavedWorkspace {
         id: id.into(),
         name: name.into(),
         cwd: Some("/repo".into()),
+        folder: None,
         story_id: None,
         created_at_ms: 1,
         saved_at_ms: 2,
@@ -260,6 +261,24 @@ fn the_tiles_flag_never_touches_the_file() {
             vec![record("ws:kept", "Kept")]
         );
     }
+}
+
+#[test]
+fn a_folder_link_round_trips_and_an_old_record_loads_without_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut alpha = record("ws:alpha", "Alpha");
+    alpha.folder = Some("/ctx/acme/core/content/invoice-app".into());
+    put_in(dir.path(), alpha.clone()).unwrap();
+    put_in(dir.path(), record("ws:beta", "Beta")).unwrap();
+    assert_eq!(
+        list_in(dir.path()).unwrap(),
+        vec![alpha, record("ws:beta", "Beta")]
+    );
+    assert_eq!(
+        raw_record(dir.path(), "ws:alpha")["folder"],
+        "/ctx/acme/core/content/invoice-app"
+    );
+    assert!(raw_record(dir.path(), "ws:beta").get("folder").is_none());
 }
 
 #[test]

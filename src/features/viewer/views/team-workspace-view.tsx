@@ -168,6 +168,7 @@ import type { DragResizeOptions } from "./use-drag-resize";
 import { hasCmd } from "@/shared/lib/shortcuts/keystroke";
 import { basename, isWithin, samePath } from "@/shared/lib/path";
 import { workspaceFolderOf } from "@/features/workspaces-nav/lib/workspace-folder";
+import { useNamedWorkspaceFolder } from "@/shared/stores/named-workspaces";
 import { LeftNavViews } from "@/features/workspaces-nav/components/left-nav-views";
 import { useLeftNavView, useNavViewsOn } from "@/features/workspaces-nav/lib/left-nav-view";
 
@@ -212,6 +213,8 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
     () => workspaces.find((w) => w.id === activeWorkspaceId) ?? null,
     [workspaces, activeWorkspaceId],
   );
+  // A named workspace's saved folder link, which roots its Files.
+  const activeNamedFolder = useNamedWorkspaceFolder(activeWorkspaceId ?? undefined);
   const repoPath = useMemo(() => {
     const slug = activeWorkspaceObj?.sourceRepoSlug;
     if (!slug) return "";
@@ -1119,7 +1122,10 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
   // to the new one's folder.
   const filesRoot = isPrivate
     ? viewerRootAbsolute
-    : workspaceFolderOf(activeWorkspaceObj?.cwd, viewerRootAbsolute);
+    : workspaceFolderOf(
+        { cwd: activeWorkspaceObj?.cwd, folder: activeNamedFolder },
+        viewerRootAbsolute,
+      );
   const filesDrilled =
     !!drillPath && !samePath(drillPath, filesRoot) && isWithin(filesRoot, drillPath);
   useEffect(() => {

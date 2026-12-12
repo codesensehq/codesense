@@ -1,56 +1,80 @@
 // SPDX-License-Identifier: MIT
 /**
- * The one place that says which context repo and which folder a workspace belongs to. The
- * Workspaces tree and Files ask here and nowhere else. Today there is no saved link from a
- * workspace to its folder, so the answer is read from the workspace's own folder (`cwd`): the
- * context repo whose root holds it, else the repo the window shows. When workspaces get a saved
- * folder link, only this file's bodies change; its callers stay as they are.
+ * The one place that says which repo and which folder a workspace belongs to. The Workspaces
+ * tree and Files ask here and nowhere else. A workspace owns the folder it is linked to
+ * (`folder`, saved with it). One unlinked on purpose (`folder: ""`) owns none. One never
+ * linked owns its working folder when that sits inside the team's root, and otherwise owns none;
+ * a workspace that owns none shows the team's root.
  */
-import { isWithin } from "@/shared/lib/path";
+import { isStrictlyWithin, isWithin } from "@/shared/lib/path";
 
-/** A context repo as this file needs it: its key (the org's slug) and its root on disk. */
+/** A repo as this file needs it: its key (the org's slug) and its root on disk. */
 export interface RepoRoot {
   key: string;
   root: string;
 }
 
-/** The context repo whose root holds `cwd`, the deepest when roots nest; `fallback` when none
- *  does, or the workspace has no folder. */
+/** What this file reads of a workspace: its working folder and its linked folder ("" for
+ *  unlinked on purpose, absent for never linked). */
+export interface WorkspaceFolders {
+  cwd?: string;
+  folder?: string;
+}
+
+/** The repo whose root holds the workspace's folder (its link, else its working folder), the
+ *  deepest when roots nest; `fallback` when none does, or the workspace has no folder. */
 export function workspaceRepoOf(
-  cwd: string | undefined,
+  ws: WorkspaceFolders,
   repos: readonly RepoRoot[],
   fallback: string,
 ): string {
-  if (!cwd) return fallback;
+  const at = ws.folder || ws.cwd;
+  if (!at) return fallback;
   let best: RepoRoot | undefined;
   for (const repo of repos)
-    if (repo.root && isWithin(repo.root, cwd) && (!best || repo.root.length > best.root.length))
+    if (repo.root && isWithin(repo.root, at) && (!best || repo.root.length > best.root.length))
       best = repo;
   return best?.key ?? fallback;
 }
 
-/** A workspace's own folder: its folder when it sits inside the team's content, else null (it
- *  has none of its own, and shows the team's). */
-export function ownFolderOf(cwd: string | undefined, contentRoot: string): string | null {
-  return cwd && contentRoot && isWithin(contentRoot, cwd) ? cwd : null;
+/** A folder inside `root` and not `root` itself: the root is everyone's, so no one workspace
+ *  owns it. */
+function strictlyInside(root: string, path: string | undefined): path is string {
+  return !!path && !!root && isStrictlyWithin(root, path);
 }
 
-/** The folder a workspace's Files list shows, rooted there: its own folder, else the team's
- *  content root (Team home's folder). */
-export function workspaceFolderOf(cwd: string | undefined, contentRoot: string): string {
-  return ownFolderOf(cwd, contentRoot) ?? contentRoot;
+/** A workspace's own folder: its link; never linked, its working folder when that sits inside
+ *  `root`; null when it owns none (it shows the root). */
+export function ownFolderOf(ws: WorkspaceFolders, root: string): string | null {
+  if (ws.folder !== undefined) return ws.folder || null;
+  return strictlyInside(root, ws.cwd) ? ws.cwd : null;
+}
+
+/** The folder a workspace's Files list shows, rooted there: its own folder, else `root` (Team
+ *  home's). */
+export function workspaceFolderOf(ws: WorkspaceFolders, root: string): string {
+  return ownFolderOf(ws, root) ?? root;
+}
+
+/** The folder to link a workspace saved before links existed to: the one it already mirrors,
+ *  its working folder when that sits inside one of `roots`; null when it was ever linked or
+ *  unlinked, or owns no folder. Nothing on disk moves. */
+export function folderToLink(ws: WorkspaceFolders, roots: readonly string[]): string | null {
+  const { cwd } = ws;
+  if (ws.folder !== undefined) return null;
+  return roots.some((root) => strictlyInside(root, cwd)) ? (cwd ?? null) : null;
 }
 
 /** How many changed files sit in each workspace's own folder, by workspace id; a workspace
  *  with no folder of its own, or no changes, has no entry. Each file counts once, for the
  *  deepest folder holding it, so a parent rolled up with its children counts it once. */
 export function changesByWorkspace(
-  cwdById: ReadonlyMap<string, string | undefined>,
-  contentRoot: string,
+  byId: ReadonlyMap<string, WorkspaceFolders>,
+  root: string,
   changedPaths: Iterable<string>,
 ): Map<string, number> {
-  const folders = [...cwdById].flatMap(([id, cwd]) => {
-    const folder = ownFolderOf(cwd, contentRoot);
+  const folders = [...byId].flatMap(([id, ws]) => {
+    const folder = ownFolderOf(ws, root);
     return folder ? [{ id, folder }] : [];
   });
   const out = new Map<string, number>();

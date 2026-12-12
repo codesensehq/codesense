@@ -194,3 +194,8 @@ export function samePath(a: string, b: string): boolean {
 export function isWithin(dir: string, path: string): boolean {
   return relative(dir, path) !== null;
 }
+
+/** `path` is inside `dir` and is not `dir` itself. */
+export function isStrictlyWithin(dir: string, path: string): boolean {
+  return isWithin(dir, path) && !samePath(dir, path);
+}
