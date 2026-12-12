@@ -48,6 +48,13 @@ function toWire(row: NamedWorkspaceRow): NamedWorkspaceWireRow {
     : { ...row, running, createdBySession: row.createdBy.agentSession };
 }
 
+/** The workspace an agent names: by its `ws:` id, else by its name, ignoring case. The one
+ *  matcher the workspace tools use. */
+function rowNamed(name: string | undefined): NamedWorkspaceRow | undefined {
+  const key = name?.trim();
+  return key ? (namedWorkspaceById(key) ?? namedWorkspaceByName(key)) : undefined;
+}
+
 function rowOf(id: unknown): NamedWorkspaceRow {
   const row = typeof id === "string" ? namedWorkspaceById(id) : undefined;
   if (!row) throw new Error(`No workspace ${String(id)}`);
@@ -124,16 +131,22 @@ export async function handleNamedWorkspaceRequest(
       );
       return { id: row.id, agents: rowOf(row.id).agents.length };
     }
+    case "find": {
+      const row = rowNamed(text(args.name));
+      return row ? toWire(row) : null;
+    }
     case "close": {
-      const row = rowOf(args.id);
+      // `null`: no workspace has that name or id.
+      const row = rowNamed(text(args.name));
+      if (!row) return null;
       if (isForemanWorkspaceId(row.id)) throw new Error(FOREMAN_WORKSPACE_STAYS);
       // As the Workspaces list closes: a deliberate stop of its agents and terminals, never of a
       // working agent without the person's yes.
       const working = workingInNamedWorkspace(row.id);
       if (working.length > 0 && args.confirm !== true)
-        return { id: row.id, status: "confirmationNeeded", working };
+        return { id: row.id, name: row.name, status: "confirmationNeeded", working };
       stopNamedWorkspace(row.id);
-      return { id: row.id, status: "closed" };
+      return { id: row.id, name: row.name, status: "closed" };
     }
     case "delete": {
       const row = rowOf(args.id);

@@ -119,8 +119,23 @@ describe("handleNamedWorkspaceRequest", () => {
 
   it("a close with nothing working closes at once, keeping the workspace listed", async () => {
     const id = createNamedWorkspace({ name: "Keep", createdBy: "person" });
-    expect(await handleNamedWorkspaceRequest("close", { id })).toEqual({ id, status: "closed" });
+    expect(await handleNamedWorkspaceRequest("close", { name: "keep" })).toEqual({
+      id,
+      name: "Keep",
+      status: "closed",
+    });
     expect(namedWorkspaceById(id)).toMatchObject({ open: false });
+  });
+
+  it("finds a workspace by id or by name, ignoring case and spaces, as every tool does", async () => {
+    const id = createNamedWorkspace({ name: "Research", createdBy: "person" });
+    expect(await handleNamedWorkspaceRequest("find", { name: id })).toMatchObject({ id });
+    expect(await handleNamedWorkspaceRequest("find", { name: " research " })).toMatchObject({
+      id,
+      running: 0,
+    });
+    expect(await handleNamedWorkspaceRequest("find", { name: "nope" })).toBeNull();
+    expect(await handleNamedWorkspaceRequest("close", { name: "nope" })).toBeNull();
   });
 
   describe("a close stops its agents, as the Workspaces list's Close does", () => {
@@ -159,7 +174,7 @@ describe("handleNamedWorkspaceRequest", () => {
 
     it("asks first while an agent works: nothing closes or stops without confirm", async () => {
       const { id, kill } = seat("thinking");
-      expect(await handleNamedWorkspaceRequest("close", { id })).toEqual({
+      expect(await handleNamedWorkspaceRequest("close", { name: id })).toMatchObject({
         id,
         status: "confirmationNeeded",
         working: ["Dev"],
@@ -170,17 +185,19 @@ describe("handleNamedWorkspaceRequest", () => {
 
     it("with confirm, closes it and stops the working agent", async () => {
       const { id, kill } = seat("thinking");
-      expect(await handleNamedWorkspaceRequest("close", { id, confirm: true })).toEqual({
-        id,
-        status: "closed",
-      });
+      expect(await handleNamedWorkspaceRequest("close", { name: id, confirm: true })).toMatchObject(
+        { id, status: "closed" },
+      );
       expect(namedWorkspaceById(id)).toMatchObject({ open: false });
       expect(kill).toHaveBeenCalledWith("s-1", { kill: true });
     });
 
     it("stops an idle agent without asking", async () => {
       const { id, kill } = seat("idle");
-      expect(await handleNamedWorkspaceRequest("close", { id })).toEqual({ id, status: "closed" });
+      expect(await handleNamedWorkspaceRequest("close", { name: id })).toMatchObject({
+        id,
+        status: "closed",
+      });
       expect(kill).toHaveBeenCalledWith("s-1", { kill: true });
     });
   });
@@ -194,21 +211,20 @@ describe("handleNamedWorkspaceRequest", () => {
     await ensureForemanWorkspace({ agentKey: "docs/team/foreman", cwd: "/docs" });
     openNamedWorkspace(FOREMAN_WORKSPACE_ID);
     for (const op of ["close", "delete"]) {
-      await expect(handleNamedWorkspaceRequest(op, { id: FOREMAN_WORKSPACE_ID })).rejects.toThrow(
-        FOREMAN_WORKSPACE_STAYS,
-      );
+      const args = { id: FOREMAN_WORKSPACE_ID, name: FOREMAN_WORKSPACE_ID };
+      await expect(handleNamedWorkspaceRequest(op, args)).rejects.toThrow(FOREMAN_WORKSPACE_STAYS);
     }
     expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)).toMatchObject({ open: true });
     const reply = vi.fn().mockResolvedValue(undefined);
     await answerNamedWorkspaceRequest(
-      { requestId: "r9", op: "close", args: { id: FOREMAN_WORKSPACE_ID } },
+      { requestId: "r9", op: "close", args: { name: FOREMAN_WORKSPACE_ID } },
       reply,
     );
     expect(reply).toHaveBeenCalledWith("r9", null, FOREMAN_WORKSPACE_STAYS);
   });
 
   it("an unknown workspace or op is an error the tool reports", async () => {
-    await expect(handleNamedWorkspaceRequest("close", { id: "ws:nope" })).rejects.toThrow(
+    await expect(handleNamedWorkspaceRequest("delete", { id: "ws:nope" })).rejects.toThrow(
       "No workspace ws:nope",
     );
     await expect(handleNamedWorkspaceRequest("explode", {})).rejects.toThrow("Unknown");
@@ -221,7 +237,7 @@ describe("answerNamedWorkspaceRequest", () => {
     const id = createNamedWorkspace({ name: "Saved", createdBy: "person" });
     await answerNamedWorkspaceRequest({ requestId: "r1", op: "list" }, reply);
     expect(reply).toHaveBeenCalledWith("r1", [expect.objectContaining({ id })], null);
-    await answerNamedWorkspaceRequest({ requestId: "r2", op: "close", args: { id: "x" } }, reply);
+    await answerNamedWorkspaceRequest({ requestId: "r2", op: "delete", args: { id: "x" } }, reply);
     expect(reply).toHaveBeenLastCalledWith("r2", null, "No workspace x");
   });
 });
