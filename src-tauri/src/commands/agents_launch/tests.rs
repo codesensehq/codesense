@@ -295,6 +295,7 @@ fn two_claude_agents_in_one_folder_get_disjoint_files_that_live_with_their_sessi
         registry.stage_agent_launch(
             &id,
             StagedAgentLaunch {
+                resume: None,
                 queue_role: None,
                 agent_revision: prepared.agent.clone(),
                 settings,
@@ -354,6 +355,7 @@ fn two_claude_agents_in_one_folder_get_disjoint_files_that_live_with_their_sessi
     registry.stage_agent_launch(
         &id,
         StagedAgentLaunch {
+            resume: None,
             queue_role: None,
             agent_revision: prepared.agent.clone(),
             settings,
@@ -549,6 +551,7 @@ fn a_staged_binary_reaches_the_bind_telemetry_and_is_taken_with_the_launch() {
     registry.stage_agent_launch(
         "s1",
         StagedAgentLaunch {
+            resume: None,
             queue_role: None,
             agent_revision: "acme/api/backend/triage@1".into(),
             settings: None,
@@ -599,6 +602,7 @@ fn a_fresh_bind_clears_the_superseded_sessions_stamps_and_a_rebind_keeps_them() 
     registry.stage_agent_launch(
         "s1",
         StagedAgentLaunch {
+            resume: None,
             queue_role: None,
             agent_revision: "acme/api/backend/triage@1".into(),
             settings: Some(launch::LaunchSettingsFile::adopt(file.clone())),
@@ -653,6 +657,7 @@ fn a_consented_agent_launch_captures_its_raw_terminal_and_a_plain_successor_does
     registry.stage_agent_launch(
         "s1",
         StagedAgentLaunch {
+            resume: None,
             queue_role: None,
             agent_revision: "acme/api/backend/triage@1".into(),
             settings: None,
@@ -687,6 +692,7 @@ fn a_session_removed_before_its_bind_drops_its_staged_launch() {
     registry.stage_agent_launch(
         "unbound",
         StagedAgentLaunch {
+            resume: None,
             queue_role: None,
             agent_revision: "acme/api/backend/triage@1".into(),
             settings: Some(launch::LaunchSettingsFile::adopt(file.clone())),
@@ -1026,6 +1032,26 @@ fn files_under(dir: &Path) -> serde_json::Map<String, serde_json::Value> {
     files
 }
 
+/// `text` with each launch's hook token, minted fresh per launch, as `<HOOK_TOKEN>`.
+#[cfg(cap_agent_cli_sockets)]
+fn mask_hook_tokens(text: &str) -> String {
+    let flag = codesense_host_proto::hook::TOKEN_ARG;
+    let mut masked = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(flag) {
+        let after = at + flag.len() + 1;
+        masked.push_str(&rest[..after.min(rest.len())]);
+        rest = &rest[after.min(rest.len())..];
+        let end = rest
+            .find(|c: char| !c.is_ascii_alphanumeric())
+            .unwrap_or(rest.len());
+        masked.push_str("<HOOK_TOKEN>");
+        rest = &rest[end..];
+    }
+    masked.push_str(rest);
+    masked
+}
+
 /// The full launch of each runtime, interactive and headless, with and without an MCP
 /// allowlist, and of every shipped starter, matches the recorded golden: the adapter's
 /// recipe, the resolved launch, the argv and env each spawn site runs with, and every file
@@ -1282,14 +1308,18 @@ fn builtin_adapter_launches_match_the_recorded_golden() {
             let spawn = match mode {
                 LaunchMode::Interactive => {
                     let mut argv = launch_args.clone();
-                    if let Some(structured) = launch.launch.structured_interactive.clone() {
-                        crate::commands::mcp_workspace::prepare_interactive_capture(
-                            structured,
-                            true,
-                            &mut argv,
-                            || "SESSION_ID".to_string(),
-                        )
-                        .unwrap();
+                    // A synthetic id in place of the minted one, so the recorded argv is stable.
+                    if let Some(id) = crate::commands::mcp_workspace::mint_conversation(
+                        Option::as_ref(&launch.launch.conversation),
+                        true,
+                        &mut argv,
+                        0,
+                    )
+                    .unwrap()
+                    {
+                        for token in argv.iter_mut().filter(|token| **token == id) {
+                            *token = "SESSION_ID".to_string();
+                        }
                     }
                     json!({
                         "argv": mcp_scope::compose_args(argv, scope.extra_args.clone()),
@@ -1356,7 +1386,8 @@ fn builtin_adapter_launches_match_the_recorded_golden() {
                 json!({
                     "launch": profile,
                     "structured_interactive": profile.structured_interactive.as_ref().map(|s| {
-                        json!([s.session_log_glob, s.session_id_argv, s.format])
+                        let id_argv = profile.conversation.as_ref().and_then(|c| c.id_argv.as_ref());
+                        json!([s.session_log_glob, id_argv, s.format])
                     }),
                     "structured_headless": descriptor.structured_headless.as_ref().map(|s| {
                         json!([s.request_argv, s.format])
@@ -1422,6 +1453,7 @@ fn builtin_adapter_launches_match_the_recorded_golden() {
             for (from, to) in &tokens {
                 text = text.replace(from.as_str(), to);
             }
+            let text = mask_hook_tokens(&text);
             golden.insert(key, serde_json::from_str(&text).unwrap());
         }
     }
@@ -1481,6 +1513,7 @@ fn builtin_adapter_launches_match_the_recorded_golden() {
         for (from, to) in &tokens {
             text = text.replace(from.as_str(), to);
         }
+        let text = mask_hook_tokens(&text);
         golden.insert(
             format!("{runtime}-profile-open Interactive"),
             serde_json::from_str(&text).unwrap(),

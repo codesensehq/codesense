@@ -315,9 +315,10 @@ describe("Routine run output in the agent area", () => {
     expect(within(detail).getByText("No output.")).toBeInTheDocument();
   });
 
-  it("opens from the run detail in the bottom area and leaves the right pane alone", async () => {
+  it("opens from the run detail in the bottom area and leaves the panes alone", async () => {
     const before = useViewerStore.getState();
     const rightPane = { layout: before.rightPaneLayout, open: before.rightPaneOpen };
+    const bottomPane = { visible: before.terminalVisible, layout: before.layoutMode };
     renderApp();
 
     fireEvent.click(await screen.findByRole("button", { name: "Open Digest" }));
@@ -332,10 +333,10 @@ describe("Routine run output in the agent area", () => {
     expect(
       await within(output).findByText(/Three PRs merged overnight\./, { selector: "pre" }),
     ).toBeInTheDocument();
-    // The terminal column is revealed and its tile is covered, not removed.
+    // Opening a run's output keeps the panes as they are (#1481); its tile is covered, not removed.
     const viewer = useViewerStore.getState();
-    expect(viewer.terminalVisible).toBe(true);
-    expect(viewer.layoutMode).toBe("shared");
+    expect(viewer.terminalVisible).toBe(bottomPane.visible);
+    expect(viewer.layoutMode).toBe(bottomPane.layout);
     expect(within(area).getByTestId("cli-tile")).toBeInTheDocument();
     // The right pane is untouched.
     expect(viewer.rightPaneLayout).toBe(rightPane.layout);

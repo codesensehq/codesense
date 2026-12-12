@@ -9,7 +9,12 @@ import {
   useViewerStore,
   type Workspace,
 } from "@/shared/stores/viewer-store";
-import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import {
+  cellsOfTeam,
+  restoredShellKeys,
+  restoredTerminalKeys,
+  useTileCellTabs,
+} from "@/shared/stores/tile-cell-tabs";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { TILE_TAG, USER_HIDDEN_TAG } from "@/shared/lib/terminal-layout-projection";
 import { LIVE_ELSEWHERE_REASON } from "@/shared/tiling/tile-kinds";
@@ -20,6 +25,7 @@ import {
   TERMINAL_TILE_COVERED_REASON,
   TERMINAL_TILE_SATELLITE_REASON,
 } from "@/shared/tiling/terminal-tile-window";
+import { applyOwnerMap, resetOwnerMapForTests } from "@/shared/windows/owner-map";
 import {
   installTerminalLayoutHarness,
   refetchTestLayout,
@@ -51,10 +57,11 @@ vi.mock("@/shared/lib/logger", () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
   initLogging: vi.fn().mockResolvedValue(undefined),
 }));
-const client = vi.hoisted(() => ({ saveLayout: vi.fn() }));
+const client = vi.hoisted(() => ({ saveLayout: vi.fn(), hydrating: false }));
 vi.mock("@/shared/stores/layout-store-client", async (actual) => ({
   ...(await actual<typeof import("@/shared/stores/layout-store-client")>()),
   saveLayout: client.saveLayout,
+  layoutsHydrating: () => client.hydrating,
 }));
 const win = vi.hoisted(() => ({ main: true }));
 vi.mock("@/shared/lib/current-window", async (importOriginal) => ({
@@ -135,9 +142,12 @@ beforeEach(() => {
   __setHostDrawsWorkspaceLeavesForTest(true);
   useTileCellTabs.setState({ byTeam: {} });
   s().applyLayout({ kind: "tiles", on: true });
+  // Read, and empty: main owns every key.
+  applyOwnerMap({});
 });
 
 afterEach(() => {
+  resetOwnerMapForTests();
   __setHostDrawsWorkspaceLeavesForTest(false);
   setTileKeysHeldElsewhere("satellite-1", new Set());
   vi.restoreAllMocks();
@@ -153,6 +163,21 @@ describe("the orphan reconcile", () => {
     expect(tray("w1")).toEqual(["t"]);
     expect(tagsOf("t")).toEqual({ [USER_HIDDEN_TAG]: "tab" });
     expect(terminalHost().contains("t")).toBe(true);
+  });
+
+  it("waits for the group files: while a launch reads them nothing is an orphan", async () => {
+    seed({ w1: ["a", tiled("w1")] });
+    client.hydrating = true;
+    try {
+      reconcileTiledTerminals([]);
+      await settle();
+      expect(tagsOf("t")).toEqual({ [TILE_TAG]: "w1" });
+    } finally {
+      client.hydrating = false;
+    }
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(tray("w1")).toEqual(["t"]);
   });
 
   it("waits for the saved trees: before they load nothing is an orphan", async () => {
@@ -529,7 +554,17 @@ describe("openTerminalInTile", () => {
   it("a move refused after its tile is placed puts the layout back, preset and all", () => {
     seed({ w1: ["a", "b"], w2: ["c"] });
     // A preset's arrangement, expanded: placing a tile makes it custom and leaves expanded.
-    const layout = { preset: "rows", direction: "column", sizes: [], root: null };
+    // Both workspaces drawn, so the tile can go beside the second.
+    const root = {
+      kind: "split",
+      axis: "column",
+      sizes: [50, 50],
+      children: [
+        { kind: "leaf", id: "w1" },
+        { kind: "leaf", id: "w2" },
+      ],
+    };
+    const layout = { preset: "rows", direction: "column", sizes: [], root };
     useViewerStore.setState({
       foregroundLayout: { [TEAM]: layout } as never,
       cliExpanded: true,
@@ -598,5 +633,182 @@ describe("openTerminalInTile", () => {
     expect(leafWorkspaceIds(s().foregroundLayout[TEAM]?.root ?? null)).toEqual(["w1", "w2", "a"]);
     expect(strip("w1")).toEqual(["b"]);
     expect(tagsOf("a")).toEqual({ [TILE_TAG]: "w1" });
+  });
+});
+
+describe("a save of what the foreground draws", () => {
+  const row = (...ids: string[]): MosaicNode =>
+    ({
+      kind: "split",
+      axis: "row",
+      sizes: ids.map(() => 100 / ids.length),
+      children: ids.map((id) => ({ kind: "leaf", id })),
+    }) as MosaicNode;
+  const stored = () => leafWorkspaceIds(s().foregroundLayout[TEAM]?.root ?? null);
+
+  it("keeps the tiles it couldn't draw: a named workspace not open yet, a shell whose session is gone", () => {
+    // After a reload a named workspace loads closed and the dead sessions aren't read back: the
+    // foreground draws without them, and the first gesture saved that over the layout.
+    seed({ w1: ["a"] });
+    restoredShellKeys.add("gone");
+    useViewerStore.setState({
+      foregroundLayout: {
+        [TEAM]: { preset: "custom", root: row("w1", "ws:foreman--home", "gone") },
+      },
+    } as never);
+    expect(leafWorkspaceIds(selectForegroundTileRoot(s(), TEAM))).toEqual(["w1"]);
+    s().commitForegroundTileTree(TEAM, row("w1", AGENT), { gesture: "tile.splitRight" });
+    expect(stored()).toEqual(expect.arrayContaining(["w1", AGENT, "ws:foreman--home", "gone"]));
+    expect(stored()).toHaveLength(4);
+    restoredShellKeys.clear();
+  });
+
+  it("removes a shell tile it never put back, as a move that rolls back does", () => {
+    // A key placed for a move into a new tile, then refused: not a tile a reload hid.
+    seed({ w1: ["a"] });
+    useViewerStore.setState({
+      foregroundLayout: { [TEAM]: { preset: "custom", root: row("w1", "placed") } },
+    } as never);
+    s().commitForegroundTileTree(TEAM, { kind: "leaf", id: "w1" }, { system: "rollback.tileMove" });
+    expect(stored()).toEqual(["w1"]);
+  });
+
+  it("removes a tile the person removes, which it drew", () => {
+    seed({ w1: ["a"] });
+    useViewerStore.setState({
+      foregroundLayout: { [TEAM]: { preset: "custom", root: row("w1", AGENT) } },
+    } as never);
+    s().commitForegroundTileTree(TEAM, { kind: "leaf", id: "w1" }, { gesture: "tile.closeKey" });
+    expect(stored()).toEqual(["w1"]);
+  });
+});
+
+describe("a terminal or agent tab put back at launch", () => {
+  afterEach(() => restoredTerminalKeys.clear());
+
+  it("keeps one tab per session: its session-id tab gives way to the agent tab another tile holds", async () => {
+    // One agent session saved in two tile groups: under its session id (tiled before its row was
+    // listed) in one, under its agent key in the other.
+    seed({ w1: ["a", "t"] });
+    useTileCellTabs.setState({
+      byTeam: {
+        [TEAM]: new Map([
+          [CELL, { keys: [CELL, "t"], active: "t" }],
+          ["leaf-2", { keys: ["leaf-2", AGENT], active: AGENT }],
+        ]),
+      },
+    });
+    restoredTerminalKeys.add("t");
+    restoredTerminalKeys.add(AGENT);
+    reconcileTiledTerminals([agentRow("t")]);
+    await settle();
+    reconcileTiledTerminals([agentRow("t")]);
+    await settle();
+    // One tab, the agent's, showing the live session in its tile; nothing ends the session.
+    expect(cellOf(CELL).keys).toEqual([CELL]);
+    expect(cellOf("leaf-2").keys).toEqual(["leaf-2", AGENT]);
+    expect(strip("w1")).toEqual(["a"]);
+    expect(tagsOf("t")).toHaveProperty(TILE_TAG);
+  });
+
+  it("a session-id tab of an agent no other tile holds takes the agent's key in its place", async () => {
+    seed({ w1: ["a", "t"] });
+    holdInCell("t");
+    restoredTerminalKeys.add("t");
+    reconcileTiledTerminals([agentRow("t")]);
+    await settle();
+    expect(cellOf(CELL).keys).toEqual([CELL, AGENT]);
+  });
+
+  it("brings its session back into that tile, even after an early reconcile sent it to the tray", async () => {
+    seed({ w1: ["a", tiled("w1")] });
+    // The reconcile ran before the tabs came back: the session went to the tray.
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(tray("w1")).toEqual(["t"]);
+    holdInCell("t");
+    restoredTerminalKeys.add("t");
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(tray("w1")).toEqual([]);
+    expect(tagsOf("t")).toMatchObject({ [TILE_TAG]: "w1" });
+    expect(cellOf(CELL).keys).toEqual([CELL, "t"]);
+    expect(restoredTerminalKeys.has("t")).toBe(false);
+  });
+
+  it("waits for the session list before it settles anything", async () => {
+    seed({ w1: ["a"] });
+    holdInCell("gone");
+    restoredTerminalKeys.add("gone");
+    reconcileTiledTerminals(null);
+    await settle();
+    expect(cellOf(CELL).keys).toEqual([CELL, "gone"]);
+    expect(restoredTerminalKeys.has("gone")).toBe(true);
+  });
+
+  it("closes a shell whose session ended, once the session list is read", async () => {
+    seed({ w1: ["a"] });
+    holdInCell("gone");
+    restoredTerminalKeys.add("gone");
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(cellOf(CELL).keys).toEqual([CELL]);
+    expect(restoredTerminalKeys.size).toBe(0);
+  });
+
+  it("keeps an agent's tab whose session is not running, to say so with Resume or Launch", async () => {
+    seed({ w1: ["a"] });
+    holdInCell(AGENT);
+    restoredTerminalKeys.add(AGENT);
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(cellOf(CELL).keys).toEqual([CELL, AGENT]);
+    expect(restoredTerminalKeys.size).toBe(0);
+  });
+
+  it("claims a later session of an agent whose tab was opened on an earlier one, while it is Hidden", async () => {
+    // The agent relaunched under a new session, with a Hidden tab: the tile held its key, not it.
+    seed({
+      w1: ["a", { session: "t", placement: "background", tags: { [USER_HIDDEN_TAG]: "tab" } }],
+    });
+    holdInCell(AGENT);
+    reconcileTiledTerminals([agentRow("t")]);
+    await settle();
+    expect(tray("w1")).toEqual([]);
+    expect(tagsOf("t")).toMatchObject({ [TILE_TAG]: "w1" });
+    expect(cellOf(CELL).keys).toEqual([CELL, AGENT]);
+  });
+
+  it("claims a shell's Hidden tab for the tile holding its key, so the tile never stays blank", async () => {
+    seed({
+      w1: ["a", { session: "t", placement: "background", tags: { [USER_HIDDEN_TAG]: "tab" } }],
+    });
+    holdInCell("t");
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(tray("w1")).toEqual([]);
+    expect(tagsOf("t")).toMatchObject({ [TILE_TAG]: "w1" });
+    expect(cellOf(CELL).keys).toEqual([CELL, "t"]);
+  });
+
+  it("leaves a later session of an agent on its strip: the tile says where it shows", async () => {
+    seed({ w1: ["a", "t"] });
+    holdInCell(AGENT);
+    reconcileTiledTerminals([agentRow("t")]);
+    await settle();
+    expect(strip("w1")).toEqual(["a", "t"]);
+    expect(tagsOf("t")).not.toHaveProperty(TILE_TAG);
+    expect(cellOf(CELL).keys).toEqual([CELL, AGENT]);
+  });
+
+  it("brings an agent's running session back into its tile", async () => {
+    seed({ w1: ["a", "t"] });
+    holdInCell(AGENT);
+    restoredTerminalKeys.add(AGENT);
+    reconcileTiledTerminals([agentRow("t")]);
+    await settle();
+    expect(strip("w1")).toEqual(["a"]);
+    expect(tagsOf("t")).toMatchObject({ [TILE_TAG]: "w1" });
+    expect(restoredTerminalKeys.size).toBe(0);
   });
 });

@@ -62,10 +62,13 @@ export interface FlashController {
  * itself is a CSS animation (green → transparent) carried by a `baseTheme`, so no
  * external stylesheet is needed.
  */
-export function createFlashController(cm: CmModule): FlashController {
+export function createFlashController(
+  cm: CmModule,
+  { className = "cm-live-flash-line", fadeMs = 700 }: { className?: string; fadeMs?: number } = {},
+): FlashController {
   const addFlash = cm.StateEffect.define<{ from: number; to: number }>();
   const clearFlash = cm.StateEffect.define<null>();
-  const flashLine = cm.Decoration.line({ attributes: { class: "cm-live-flash-line" } });
+  const flashLine = cm.Decoration.line({ attributes: { class: className } });
 
   const field = cm.StateField.define<DecorationSet>({
     create: () => cm.Decoration.none,
@@ -91,10 +94,10 @@ export function createFlashController(cm: CmModule): FlashController {
   });
 
   const theme = cm.EditorView.baseTheme({
-    ".cm-live-flash-line": {
-      animation: "cm-live-flash-fade 700ms ease-out",
+    [`.${className}`]: {
+      animation: `${className}-fade ${fadeMs}ms ease-out`,
     },
-    "@keyframes cm-live-flash-fade": {
+    [`@keyframes ${className}-fade`]: {
       from: { backgroundColor: "var(--cm-live-flash, rgba(34, 197, 94, 0.35))" },
       to: { backgroundColor: "transparent" },
     },

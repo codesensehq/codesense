@@ -18,6 +18,10 @@ pub struct MintFrameArgs {
     pub builtin_team: Option<FrameTeam>,
     #[serde(default)]
     pub policy: FramePolicy,
+    /// The app tile instance the frame shows: the tile key and the stable id of the workspace
+    /// it was opened in (`crate::apps::settings::instance_of`). At most 512 characters.
+    #[serde(default)]
+    pub instance: Option<String>,
     /// The placed docs checkout, set natively (never from the caller) so a bundled page can
     /// earn `foreman.launch`.
     #[serde(skip)]
@@ -44,6 +48,7 @@ pub async fn mint_frame<R: tauri::Runtime>(
     let mut pane = None;
     let mut message_html = None;
     let mut caller_scope = "private";
+    let mut person_open = false;
     if let Some(message) = &args.message {
         caller_scope = "message";
         // Resolve the stored message once; its store and sender are the identity
@@ -71,6 +76,22 @@ pub async fn mint_frame<R: tauri::Runtime>(
         caller_scope = "built-in";
         pane = Some(entry);
         team = Some(binding);
+    } else if let Some(folder) = person_open_folder(&app, &args) {
+        // The app's own image or PDF viewer for a file the person opened outside every context:
+        // no team, no records, no network, and its route reads that one file.
+        person_open = true;
+        team = None;
+        args.docs_root = None;
+        args.content_root = folder.clone();
+        args.asset_folder = Some(folder);
+        args.policy = FramePolicy {
+            own_folder_only: true,
+            block_service_workers: true,
+            no_outside_network: true,
+            inbox_media: false,
+            allowed_hosts: Vec::new(),
+            team_safe: false,
+        };
     } else {
         let path = PathBuf::from(&args.document_path);
         // A story worktree's document, rooted at that registered worktree (the
@@ -101,6 +122,14 @@ pub async fn mint_frame<R: tauri::Runtime>(
         } else {
             crate::commands::files::validate_context_path(&target, &app)?;
             crate::commands::files::validate_context_path(&content_root, &app)?;
+            // An app's page is served from its own package's content, however it was opened (a
+            // Private package from a team's window too), so `apps::view::app_tile` finds it.
+            if let Some(own) = crate::apps::tile_key::content_root_of(&path)
+                .filter(|_| !path.starts_with(&content_root))
+            {
+                crate::commands::files::validate_context_path(&own, &app)?;
+                args.content_root = own.to_string_lossy().into_owned();
+            }
         }
         let roots = crate::context_query::known_roots(&app);
         let active = super::pane_bridge::doc_context(&roots, &args.content_root);
@@ -212,6 +241,11 @@ pub async fn mint_frame<R: tauri::Runtime>(
         .as_ref()
         .map(|t| t.org.clone())
         .or_else(|| location.and_then(|l| l.org));
+    if person_open {
+        return frames
+            .confine_to_person_open(&record.frame_id)
+            .ok_or_else(|| "frame was released".to_string());
+    }
     if let Some(org) = org {
         let binding = frame_records_binding(
             &records_home,
@@ -235,6 +269,40 @@ pub async fn mint_frame<R: tauri::Runtime>(
     } else {
         Ok(record)
     }
+}
+
+/// Files the person opened from outside every context that the app's viewers show: images and PDF,
+/// which run nothing. HTML and SVG can run script, so they show as source until added.
+const PERSON_OPEN_TYPES: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "ico", "pdf",
+];
+
+/// The folder of the mint's document when the mint is the app's own viewer of a file the person
+/// opened outside every context: an image or document slot, with no parent frame, app instance,
+/// message or built-in; a type that runs nothing; and a granted file the app reads no other way.
+fn person_open_folder<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    args: &MintFrameArgs,
+) -> Option<String> {
+    let viewer = matches!(&*args.slot, "image" | "document");
+    if !viewer
+        || args.parent_frame.is_some()
+        || args.instance.is_some()
+        || args.message.is_some()
+        || args.builtin_team.is_some()
+    {
+        return None;
+    }
+    let path = std::path::Path::new(&args.document_path);
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    if !PERSON_OPEN_TYPES.contains(&&*ext)
+        || crate::commands::files::app_reads(path, app)
+        || !crate::commands::person_opens::is_granted(path)
+    {
+        return None;
+    }
+    let real = Result::ok(std::fs::canonicalize(path))?;
+    Some(real.parent()?.to_string_lossy().into_owned())
 }
 
 /// Bind only the authenticated principal's bundled file; caller paths cannot supply its identity.
@@ -361,6 +429,8 @@ fn mint_record(
     }
     let scope = grant_scope(args.policy.team_safe, source_scope);
     let kind = if args.slot == "message" || args.message.is_some() {
+        // Whatever the declared source scope, a message frame never holds `mcp:call:*`.
+        effective_grant.retain(|cap| !cap.starts_with(crate::verbs::capabilities::MCP_CALL_PREFIX));
         FrameCallerKind::Message
     } else {
         match source_scope {
@@ -390,8 +460,15 @@ fn mint_record(
         kind,
     );
     frames.declare(&record.frame_id, declared);
+    let instance = args
+        .instance
+        .filter(|i| !str::is_empty(i) && str::len(i) <= 512);
+    if let Some(instance) = &instance {
+        frames.set_instance(&record.frame_id, instance);
+    }
     FrameRecord {
         declared: declared.to_vec(),
+        instance,
         ..record
     }
 }
@@ -563,6 +640,15 @@ fn frame_document_target(path: &std::path::Path, baseline: bool) -> Result<PathB
 pub fn release_frame(app: tauri::AppHandle, frame_id: String) {
     crate::live_hub::agent_definitions::release(&app, &frame_id);
     crate::live_hub::drop_frame(&app, &frame_id);
+    if let Some(views) = app.try_state::<std::sync::Arc<crate::apps::view::ViewStore>>() {
+        views.drop_frame(&frame_id);
+    }
+    if let Some(holds) = app.try_state::<std::sync::Arc<crate::apps::verbs::Holds>>() {
+        holds.drop_frame(&frame_id);
+    }
+    if let Some(driving) = app.try_state::<std::sync::Arc<crate::apps::drive::Driving>>() {
+        crate::apps::drive::Driving::drop_frame(&driving, &frame_id);
+    }
     FrameStore::release(&app.state::<std::sync::Arc<FrameStore>>(), &frame_id);
 }
 
@@ -731,18 +817,39 @@ pub(crate) mod tests {
     async fn tab_only_builtin_is_refused_by_mint_frame_but_slot_builtins_still_mint() {
         let fixture = crate::context_repo::caller_scope::tests::AppFixture::new();
         fixture.app.manage(crate::http::HttpApiPort(9400));
-        let listing = crate::panes::list_builtin_panes(&fixture.fixture.home, &crate::domain::Principal::from(1u64), "acme/ctx", "child").unwrap();
-        let args = |id: &str, slot: &str| serde_json::from_value(serde_json::json!({
-            "documentPath": listing.panes.iter().find(|pane| pane.id == id).unwrap().path,
-            "contentRoot": listing.content_root, "slot": slot,
-            "builtinTeam": {"org":"acme/ctx", "team":"child"},
-        })).unwrap();
+        let listing = crate::panes::list_builtin_panes(
+            &fixture.fixture.home,
+            &crate::domain::Principal::from(1u64),
+            "acme/ctx",
+            "child",
+        )
+        .unwrap();
+        let args = |id: &str, slot: &str| {
+            serde_json::from_value(serde_json::json!({
+                "documentPath": listing.panes.iter().find(|pane| pane.id == id).unwrap().path,
+                "contentRoot": listing.content_root, "slot": slot,
+                "builtinTeam": {"org":"acme/ctx", "team":"child"},
+            }))
+            .unwrap()
+        };
         for slot in ["right-pane", "dock", "file-nav"] {
-            let error = mint_frame(fixture.app.handle().clone(), args("story-trail", slot)).await.unwrap_err();
-            assert!(error.contains("Built-in pane does not belong to this principal or slot"), "{error}");
+            let error = mint_frame(fixture.app.handle().clone(), args("story-trail", slot))
+                .await
+                .unwrap_err();
+            assert!(
+                error.contains("Built-in pane does not belong to this principal or slot"),
+                "{error}"
+            );
         }
-        for (id, slot) in [("inbox", "right-pane"), ("agent-list", "dock"), ("files-tree", "file-nav"), ("files-tree", "right-pane")] {
-            let frame = mint_frame(fixture.app.handle().clone(), args(id, slot)).await.unwrap();
+        for (id, slot) in [
+            ("inbox", "right-pane"),
+            ("agent-list", "dock"),
+            ("files-tree", "file-nav"),
+            ("files-tree", "right-pane"),
+        ] {
+            let frame = mint_frame(fixture.app.handle().clone(), args(id, slot))
+                .await
+                .unwrap();
             assert_eq!(frame.kind, FrameCallerKind::Builtin);
             assert_eq!(frame.grant.slot, slot);
         }

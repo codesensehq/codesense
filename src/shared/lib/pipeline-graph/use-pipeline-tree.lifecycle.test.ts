@@ -162,6 +162,38 @@ describe("content scan lifecycle", () => {
     expect(result.current).toMatchObject({ loading: false, stalled: false, partialTree: null });
     expect(scan).toHaveBeenCalledTimes(1);
   });
+  it("loads at once when a Retry continues a stopped tree, before the new scan's first partial", async () => {
+    scan.mockImplementation(streamingRead);
+    const { result } = renderHook(() => usePipelineTree("team:acme:A", ""));
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+      await flush();
+    });
+    const stopped = {
+      ...partialTree(3),
+      progress: { filesSeen: 3, filesPending: 1, dirsPending: 0, stopped: true },
+    };
+    await act(async () => {
+      pending.shift()!(stopped);
+      await flush();
+    });
+    expect(result.current).toMatchObject({ loading: false, stopped: true, partialTree: stopped });
+    await act(async () => {
+      result.current.refetch();
+      await flush();
+    });
+    expect(result.current.loading).toBe(true);
+    expect(result.current.partialTree).toBe(stopped);
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+      await flush();
+    });
+    await act(async () => {
+      pending.shift()!(buildTree("final"));
+      await flush();
+    });
+    expect(result.current).toMatchObject({ loading: false, stopped: false, partialTree: null });
+  });
   it("keeps a watcher bump's running scan streaming until the follow-up starts", async () => {
     scan.mockImplementation(streamingRead);
     const { result } = renderHook(() => usePipelineTree("team:acme:A", ""));

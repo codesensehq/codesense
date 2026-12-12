@@ -91,8 +91,13 @@ fn stamp(home: &Path, user_id: u64, org: &str, team: &str) -> Stamp {
     // `team` is the caller's: it names a folder only as one plain path segment. Any
     // other name matches no registry team, so its folder can't change the answer.
     let one_segment = !matches!(team, "" | "." | "..") && !team.contains(['/', '\\']);
-    let content_dir =
-        one_segment && crate::context_repo::path_to_team_content_dir(&org_root, team).is_dir();
+    let content_dir = one_segment
+        && crate::context_repo::team_view_dir(
+            &org_root,
+            team,
+            crate::context_repo::DirKind::Content,
+        )
+        .is_dir();
     Stamp {
         registry,
         content_dir,

@@ -28,7 +28,7 @@ pub const PAGES: &[Page] = &[
     },
     Page {
         path: "getting-started/content/guide/index.html",
-        sha256: "fb6165d2c34836f87280fe21fd3101e50f6a69d8fcfcf56d15af629e3c5e6cd8",
+        sha256: "53aca3eaf2cf5b6400bed2a11e74c398ee48d7077793238c0c8e0407ca45f1bf",
     },
 ];
 

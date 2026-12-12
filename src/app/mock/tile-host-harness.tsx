@@ -12,9 +12,10 @@
  * each also sits in its tab frame, every key a file tab; `floor` turns the 250 px width floor on,
  * folding this harness's nav first.
  *
- * The pinned edge sits at the right, as in the app: `pin` adds a key to it, and a pin opens as
- * the host's overlay rect (`openPin`, or a click on the pin) and collapses (`closePin`, Esc or a
- * click outside).
+ * The right bar sits at the right, as in the app: `pin` adds a key to its rail, and a pin shows
+ * in the docked bar beside the tiles (`openPin`, or a click on the pin), which narrows them, until
+ * the bar closes (`closePin`). Bodies are drawn in one layer at the row, as the workbench draws
+ * them, so a pin's body keeps its element between a tile and the bar.
  *
  * `openStory` opens a story's workspace through the app's own open (`openStoryWorkspace`), its
  * workspace a leaf the spec names and its tiles laid out in the shown tree.
@@ -30,15 +31,16 @@ import {
 import { createPortal } from "react-dom";
 
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { HtmlViewer } from "@/features/dashboard/components/html-viewer";
 import { PinStrip } from "@/features/shell/components/pinned-edge";
+import { setBarOpen, showPin, usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
+import { BAR_RAIL_PX } from "@/features/shell/lib/right-bar-dock";
+import { BAR_DEFAULT_RATIO, barWidth } from "@/features/shell/lib/right-bar-width";
+import type { TileTab } from "@/features/viewer/components/tile-tab-bar";
 import {
-  closePinOverlay,
-  openPinOverlay,
-  usePinnedEdge,
-} from "@/features/shell/lib/pinned-edge-store";
-import { TileRailFace, type TileTab } from "@/features/viewer/components/tile-tab-bar";
-import {
+  CellRailFace,
+  CellRailName,
   TileTabFrame,
   TileTabsContext,
   type TileTabsView,
@@ -48,15 +50,19 @@ import { menuDropOf, type MoveTarget, type MoveWhat } from "@/features/viewer/li
 import {
   appendLeaf,
   dropAt,
+  evenSizes,
+  leafWorkspaceIds,
   moveLeaf,
   parseMosaicNode,
   pruneLeaf,
   serializeMosaicNode,
   setNodeSizes,
   splitAt,
+  moveGroupToward,
   type Axis,
   type MosaicNode,
   type SplitSide,
+  type TileDirection,
   type TileDragSource,
 } from "@/shared/tiling";
 import {
@@ -66,24 +72,33 @@ import {
   type TileWidthFloor,
 } from "@/shared/tiling/tile-host";
 import { registerKeepPredicate } from "@/shared/tiling/tile-keep-alive";
-import { moveTab } from "@/shared/tiling/tile-tabs";
+import {
+  recordLayoutChange,
+  redoLayoutChange,
+  undoLayoutChange,
+  type LayoutSnapshot,
+} from "@/shared/tiling/layout-undo";
+import { restoreLayout } from "@/shared/tiling/layout-restore";
+import { closeKey } from "@/shared/tiling/tile-keys";
+import { moveTab, tabsOf } from "@/shared/tiling/tile-tabs";
+import { tileViewZoomOf, type TileViewMode } from "@/shared/tiling/tile-view-zoom";
 import type { TileDropSide } from "@/shared/tiling/zones";
 import { TileSizeProvider, useTileSizeClass } from "@/shared/tiling/use-tile-size-class";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 
 const PANES_DIR = "/mock-ctx/default/panes";
 const CONTENT = "/mock-ctx/default/content";
 const params = new URLSearchParams(window.location.search);
 const run = params.get("run") ?? "tiles";
 const bars = params.get("bars") === "1";
-/** The harness nav's width (`w-48`). */
-const NAV_PX = 192;
-
 /** The probe pane a tile key's body shows. The spec names it the same way. */
 const paneOf = (key: string) => `${run}-${key.replace(/[^a-z0-9]+/gi, "-")}`;
 
 interface HarnessState {
   root: MosaicNode | null;
   zoomPath: number[] | null;
+  /** The depth of the first split that zooms: 0 for Expand, deeper for full width or height. */
+  zoomFrom: number;
   tabs: ReadonlyMap<string, CellTabs>;
   width: number;
   nav: boolean;
@@ -92,13 +107,14 @@ interface HarnessState {
   modal: boolean;
   dragLayer: boolean;
   floor: boolean;
-  /** The floor collapsed the nav, and has not given it back. */
-  navFolded: boolean;
+  /** The bar opens over the right of the tiles, as a window too narrow to dock it does. */
+  over: boolean;
 }
 
 let state: HarnessState = {
   root: null,
   zoomPath: null,
+  zoomFrom: 0,
   tabs: new Map(),
   width: 1000,
   nav: true,
@@ -107,7 +123,7 @@ let state: HarnessState = {
   modal: false,
   dragLayer: false,
   floor: false,
-  navFolded: false,
+  over: false,
 };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<HarnessState>) => {
@@ -122,6 +138,28 @@ const tree = () => {
   if (!state.root) throw new Error("seed the harness first");
   return state.root;
 };
+
+/** The harness's layout as the undo stack keeps it, under one key. */
+const snapshotOf = (): LayoutSnapshot => {
+  const tabs: Record<string, readonly string[]> = {};
+  for (const leaf of leafWorkspaceIds(state.root)) tabs[leaf] = tabsOf(state.tabs, leaf).keys;
+  return { key: "harness", tree: state.root, tabs };
+};
+/** Runs `change` as one step ⌥⌘Z undoes, as the app's commit records it. */
+const recorded = (change: () => void) => {
+  const before = snapshotOf();
+  change();
+  recordLayoutChange(before, snapshotOf(), { kind: "person" });
+};
+/** ⌥⌘Z (or ⌥⇧⌘Z with `redo`): the last step walks back through `restoreLayout`, as the app's. */
+const undoStep = (redo: boolean) => {
+  const to = (redo ? redoLayoutChange : undoLayoutChange)(snapshotOf());
+  if (!to) throw new Error(`nothing to ${redo ? "redo" : "undo"}`);
+  const back = restoreLayout(to, { tree: state.root, cells: state.tabs });
+  set({ root: back.tree, tabs: back.cells });
+};
+
+/** The team the harness's group switches run on. */
 
 const kept = new Set<string>();
 registerKeepPredicate((key) => kept.has(key));
@@ -156,7 +194,30 @@ const api = {
     });
     return opened?.laidOut ?? null;
   },
-  zoom: (path: number[] | null) => set({ zoomPath: path }),
+  zoom: (path: number[] | null) => set({ zoomPath: path, zoomFrom: 0 }),
+  /** Full width or full height for `cell`, as ⌃⇧⌘+arrow shows it (`tileViewZoomOf`); null
+   *  restores. */
+  view: (cell: string | null, mode: TileViewMode = "width") => {
+    const zoom = cell === null ? null : tileViewZoomOf(tree(), cell, mode);
+    if (cell !== null && !zoom) throw new Error(`${cell} has nothing to hide by ${mode}`);
+    set({ zoomPath: zoom?.path ?? null, zoomFrom: zoom?.from ?? 0 });
+  },
+  /** Close tile and ⌥⇧⌘W: every tab of `cell` closes as ⌘W closes one (`closeKey`), and the tile
+   *  beside takes its space. */
+  closeTile: (cell: string) =>
+    recorded(() => {
+      let layout = { tree: tree() as MosaicNode | null, cells: state.tabs };
+      for (const key of tabsOf(state.tabs, cell).keys) {
+        const at = [...layout.cells].find(([, tabs]) => tabs.keys.includes(key))?.[0] ?? cell;
+        const closed = closeKey(layout, at, key);
+        if (!closed) throw new Error(`the close of ${key} in ${at} closed nothing`);
+        layout = closed.layout;
+      }
+      set({ root: layout.tree, tabs: layout.cells });
+    }),
+  /** ⌥⌘Z and ⌥⇧⌘Z over the steps `recorded` kept. */
+  undo: () => undoStep(false),
+  redo: () => undoStep(true),
   /** A tab or a tile dropped on a tile's zone, through the drag's own op (`dropAt`). */
   drop: (source: TileDragSource, tileId: string, side: TileDropSide) => {
     const dropped = dropAt({ tree: tree(), cells: state.tabs }, source, { tileId, side });
@@ -171,6 +232,14 @@ const api = {
     if (!moved) throw new Error(`the menu move out of ${cell} to ${to.tileId} moved nothing`);
     set({ root: moved.layout.tree, tabs: moved.layout.cells });
   },
+  /** Move group ▸ and ⌃⌥⌘+arrow: tile group `cell` moves that way, through `moveGroupToward`. */
+  moveGroup: (cell: string, way: TileDirection) => {
+    const root = moveGroupToward(tree(), cell, way);
+    if (!root) throw new Error(`the move of ${cell} ${way} moved nothing`);
+    set({ root });
+  },
+  /** Even out sizes and ⌥⌘=: every split's sizes even, through `evenSizes`. */
+  evenOut: () => set({ root: evenSizes(tree()) }),
   /** A tab dragged along its bar to `index`, as the drag's reorder does (`moveTab`). */
   reorder: (cell: string, key: string, index: number) => {
     const tabs = moveTab(state.tabs, cell, key, index);
@@ -180,8 +249,9 @@ const api = {
   tabs: (cell: string, keys: string[], active: string) =>
     set({ tabs: new Map([...state.tabs, [cell, { keys, active }]]) }),
   width: (px: number) => set({ width: px }),
-  nav: (open: boolean) => set({ nav: open, navFolded: false }),
+  nav: (open: boolean) => set({ nav: open }),
   floor: (on: boolean) => set({ floor: on }),
+  over: (on: boolean) => set({ over: on }),
   cap: (n: number | undefined) => set({ cap: n }),
   keep: (key: string) => void kept.add(key),
   hold: (key: string) => set({ held: new Set([...state.held, key]) }),
@@ -190,9 +260,9 @@ const api = {
   dragLayer: (open: boolean) => set({ dragLayer: open }),
   /** Pins `key` on the edge, as `pinTile` does once the write is kept. */
   pin: (key: string) => usePinnedEdge.setState((s) => ({ pins: [...s.pins, key] })),
-  /** Opens a pin's overlay, as a click on the pin or ⌘J does. */
-  openPin: (key: string) => openPinOverlay(key),
-  closePin: () => closePinOverlay(),
+  /** Shows a pin in the docked bar, as a click on the pin or ⌘J does. */
+  openPin: (key: string) => showPin(key),
+  closePin: () => setBarOpen(false),
 };
 Object.assign(window, { __tileHost: api });
 
@@ -232,7 +302,8 @@ const renderBody = (key: string, context: TileBodyContext) => (
 const renderSkeleton = () => <div data-tile-skeleton="pane" className="h-full w-full bg-muted" />;
 
 const tabOf = (key: string): TileTab => ({ key, kind: "file", name: `docs/plans/${key}.md` });
-const renderRail = (key: string) => <TileRailFace tab={tabOf(key)} />;
+const renderRail = (cell: string) => <CellRailFace cell={cell} />;
+const renderRailName = (cell: string) => <CellRailName cell={cell} />;
 
 function HarnessFrame({ tileKey, children }: { tileKey: string; children: ReactNode }) {
   return (
@@ -242,24 +313,19 @@ function HarnessFrame({ tileKey, children }: { tileKey: string; children: ReactN
   );
 }
 
-/** The floor over this harness's nav: the host sits beside it, so a nav the floor folded is
- *  given back from the host's width. */
+/** The floor beside this harness's nav: the host sits beside it, and the nav, as the app's, never
+ *  folds for the tiles, so the floor offers none of its width. */
 function useHarnessFloor(s: HarnessState): TileWidthFloor | undefined {
-  const navGives = s.nav || s.navFolded ? NAV_PX : 0;
-  const folded = s.navFolded;
   return useMemo(
     () =>
       s.floor
         ? {
-            space: (width) => ({ width: width - (folded ? NAV_PX : 0), navWidth: navGives }),
-            onNavFold: (collapse) => {
-              if (collapse && state.nav) set({ nav: false, navFolded: true });
-              else if (!collapse && state.navFolded) set({ nav: true, navFolded: false });
-            },
+            space: (width) => ({ width }),
             renderRail,
+            renderRailName,
           }
         : undefined,
-    [s.floor, folded, navGives],
+    [s.floor],
   );
 }
 
@@ -270,7 +336,11 @@ export function TileHostHarness() {
   const widthFloor = useHarnessFloor(s);
   const pinKeys = usePinnedEdge((p) => p.pins);
   const pins = useMemo(() => new Set(pinKeys), [pinKeys]);
-  const overlay = usePinnedEdge((p) => p.open);
+  const selected = usePinnedEdge((p) => p.open);
+  const barOpen = useViewerStore((v) => v.rightPaneOpen);
+  const paneKey = barOpen ? selected : null;
+  const [layer, setLayer] = useState<HTMLDivElement | null>(null);
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   const tabsView = useMemo<TileTabsView>(
     () => ({
       cells: s.tabs,
@@ -281,39 +351,62 @@ export function TileHostHarness() {
     [s.tabs],
   );
   return (
-    <main className="flex h-screen" style={{ width: s.width }}>
-      {s.nav && <nav data-testid="harness-nav" className="w-48 shrink-0" />}
-      <section className="min-w-0 flex-1">
-        <TileTabsContext.Provider value={tabsView}>
-          <TileHost
-            node={s.root}
-            renderBody={renderBody}
-            renderSkeleton={renderSkeleton}
-            wrapBody={HarnessFrame}
-            onSizesCommit={api.sizes}
-            zoomPath={s.zoomPath}
-            cellTabs={s.tabs}
-            keepAliveCap={s.cap}
-            widthFloor={widthFloor}
-            pins={pins}
-            overlay={overlay}
+    <TooltipProvider>
+      <main className="relative flex h-screen" style={{ width: s.width }}>
+        {s.nav && <nav data-testid="harness-nav" className="w-48 shrink-0" />}
+        <section className="min-w-0 flex-1">
+          <TileTabsContext.Provider value={tabsView}>
+            <TileHost
+              node={s.root}
+              renderBody={renderBody}
+              renderSkeleton={renderSkeleton}
+              wrapBody={HarnessFrame}
+              onSizesCommit={api.sizes}
+              zoomPath={s.zoomPath}
+              zoomFrom={s.zoomFrom}
+              cellTabs={s.tabs}
+              keepAliveCap={s.cap}
+              widthFloor={widthFloor}
+              pins={pins}
+              paneKey={paneKey}
+              paneSlot={paneKey === null ? null : slot}
+              paneOver={s.over}
+              bodyLayer={layer}
+            />
+          </TileTabsContext.Provider>
+        </section>
+        {paneKey !== null && (
+          <div
+            ref={setSlot}
+            data-testid="right-bar"
+            className={s.over ? "pointer-events-none absolute inset-y-0 right-0" : "shrink-0"}
+            style={
+              s.over
+                ? { width: `${barWidth(BAR_DEFAULT_RATIO, s.width - BAR_RAIL_PX).px}px` }
+                : { flex: `0 0 ${barWidth(BAR_DEFAULT_RATIO, s.width - BAR_RAIL_PX).px}px` }
+            }
           />
-        </TileTabsContext.Provider>
-      </section>
-      {pinKeys.length > 0 && <PinStrip placed={NONE_PLACED} onFocusPlaced={() => {}} />}
-      <Dialog open={s.modal} onOpenChange={(open) => api.modal(open)}>
-        <DialogContent data-testid="harness-modal">
-          <DialogTitle>Modal</DialogTitle>
-          <button type="button" data-testid="harness-modal-button">
-            Modal button
-          </button>
-        </DialogContent>
-      </Dialog>
-      {s.dragLayer &&
-        createPortal(
-          <div data-testid="harness-drag-layer" className="fixed inset-0 z-50 cursor-grabbing" />,
-          document.body,
         )}
-    </main>
+        {pinKeys.length > 0 && <PinStrip placed={NONE_PLACED} onFocusPlaced={() => {}} />}
+        <div
+          ref={setLayer}
+          data-tile-body-layer=""
+          className="pointer-events-none absolute inset-0 z-0"
+        />
+        <Dialog open={s.modal} onOpenChange={(open) => api.modal(open)}>
+          <DialogContent data-testid="harness-modal">
+            <DialogTitle>Modal</DialogTitle>
+            <button type="button" data-testid="harness-modal-button">
+              Modal button
+            </button>
+          </DialogContent>
+        </Dialog>
+        {s.dragLayer &&
+          createPortal(
+            <div data-testid="harness-drag-layer" className="fixed inset-0 z-50 cursor-grabbing" />,
+            document.body,
+          )}
+      </main>
+    </TooltipProvider>
   );
 }

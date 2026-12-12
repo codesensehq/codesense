@@ -440,7 +440,7 @@ it("cold-boots the viewer while the document is hidden: stateLoaded flips on the
   boot.principal = "42";
   // Unrelated readiness the viewer loader waits on: orgs loaded, no active team repos pending.
   useOrgStore.setState({
-    orgs: [{ slug: "acme" }] as never,
+    orgs: [{ slug: "acme", teams: [] }] as never,
     workspaceRepos: {},
     activeOrgSlug: null,
   });

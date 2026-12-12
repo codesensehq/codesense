@@ -49,7 +49,7 @@ describe("tileSizeClass", () => {
   });
 
   it("a folded rect keeps its class: the host keeps its last width and height", () => {
-    const rect: TileRect = { x: 0, y: 0, width: 300, height: 340, folded: false };
+    const rect: TileRect = { x: 0, y: 0, width: 300, height: 340, foot: 0, folded: false };
     const folded: TileRect = { ...rect, folded: true };
     expect(tileSizeClass(folded)).toBe(tileSizeClass(rect));
   });

@@ -360,7 +360,7 @@ beforeEach(() => {
   useAgentListProjectionStore.setState({ sessions: null, error: null });
   useManagedSessionStore.setState({ states: {} });
   useOrgStore.setState({
-    orgs: [{ slug: ORG } as unknown as Org],
+    orgs: [{ slug: ORG, teams: [{ name: TEAM }] } as unknown as Org],
     activeOrgSlug: ORG,
     activeTeamName: TEAM,
   });

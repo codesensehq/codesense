@@ -374,6 +374,24 @@ fn adopt_finishes_a_move_interrupted_after_the_sidecars() {
 }
 
 #[test]
+fn a_new_layout_repo_has_no_in_clone_store_to_adopt() {
+    use crate::context_repo::path_to_org_root;
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let principal = store_principal();
+    let org_root = path_to_org_root(home, &principal, "acme/api").unwrap();
+    std::fs::create_dir_all(org_root.join("content")).unwrap();
+    std::fs::create_dir_all(org_root.join("agents")).unwrap();
+    crate::context_repo::invalidate_layout(&org_root);
+    let path = resolve_weft_store_path(home, &principal, "acme/api", "default").unwrap();
+    assert_eq!(
+        path,
+        weft_store_path(home, &principal, "acme/api", "default").unwrap()
+    );
+    assert!(!path.exists());
+}
+
+#[test]
 fn resolve_adopts_the_in_clone_store_with_its_rows() {
     use crate::context_repo::path_to_org_root;
     let tmp = tempfile::tempdir().unwrap();

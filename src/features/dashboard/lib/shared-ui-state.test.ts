@@ -76,6 +76,7 @@ it("mirrors every native lens field with no persisted second copy", async () => 
     lens: "ready" as const,
     arrange: "stage" as const,
     storiesOnly: true,
+    agentContext: true,
     doneOpen: true,
     historyBranches: { kind: "main" as const },
   };

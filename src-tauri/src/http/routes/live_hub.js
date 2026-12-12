@@ -4,6 +4,60 @@
   if (!c) return;
   c.files = {};
   ['list','read','move','delete','create'].forEach(function(operation){c.files[operation]=function(args){return c.invoke('files.'+operation,args||{});};});
+  c.mcp = {
+    tools: function(server){return c.invoke('mcp.tools',{server:server});},
+    call: function(server,tool,args){return c.invoke('mcp.call',{server:server,tool:tool,args:args||{}});}
+  };
+  c.app = {
+    read: function(tool,args){return c.invoke('app.read',{tool:tool,args:args||{}});},
+    view: function(view){return c.invoke('app.view',view||{});},
+    call: function(verb,args,why){var a={verb:verb,args:args||{}};if(why!==undefined)a.why=why;return c.invoke('app.call',a);},
+    cancel: function(verb){return c.invoke('app.cancel',{verb:verb});}
+  };
+  // View actions (tile_act): the engine checked the action and its args against the manifest;
+  // the tile's handler runs it, then republishes with app.view so tile_read shows the result.
+  // Instance settings (AD-23): this tile instance's own values, defaults included. A change from
+  // the tile, an agent or another frame of the instance arrives as codesense:app-settings.
+  c.app.settings = function () { return c.invoke('app.settings', {}); };
+  c.app.setSettings = function (patch) { return c.invoke('app.setSettings', {patch: patch || {}}); };
+  // Sign in again to the app's own server, after a needs-login answer (the person's click).
+  c.app.signIn = function (options) { return c.invoke('app.signIn', options && options.server ? {server: options.server} : {}); };
+  c.app.sources = function () { return c.invoke('app.sources', {}); };
+  var settingsListeners = [];
+  c.app.onSettings = function (cb) {
+    if (typeof cb !== 'function') throw new TypeError('app.onSettings(callback)');
+    settingsListeners.push(cb);
+    return function () { var i = settingsListeners.indexOf(cb); if (i >= 0) settingsListeners.splice(i, 1); };
+  };
+  window.addEventListener('message', function (event) {
+    var d = event.data;
+    if (event.source !== window.parent || !d || d.type !== 'codesense:app-settings') return;
+    settingsListeners.slice().forEach(function (cb) { try { cb(d.settings || {}); } catch (e) { console.error(e); } });
+  });
+  var appActions = new Map();
+  c.app.onAction = function (name, handler) {
+    if (typeof name !== 'string' || typeof handler !== 'function') throw new TypeError('app.onAction(name, handler)');
+    appActions.set(name, handler);
+    return function () { if (appActions.get(name) === handler) appActions.delete(name); };
+  };
+  window.addEventListener('message', function (event) {
+    var d = event.data;
+    if (event.source !== window.parent || !d || d.type !== 'codesense:app-action') return;
+    function reply(ok, error) {
+      window.parent.postMessage({token: window.__codesenseProxy && window.__codesenseProxy.token, type: 'codesense:app-action-result', id: d.id, ok: ok, error: error}, '*');
+    }
+    // The name comes from a message: only a string the tile registered with onAction selects a
+    // handler, and only a function is called.
+    var name = typeof d.action === 'string' ? d.action : '';
+    var handler = name && appActions.has(name) ? appActions.get(name) : undefined;
+    if (typeof handler !== 'function') { reply(false, 'this tile does not handle ' + String(d.action)); return; }
+    var timer;
+    var limit = new Promise(function (_, reject) { timer = setTimeout(function () { reject(new Error('timeout')); }, 5000); });
+    Promise.race([Promise.resolve().then(function () { return handler(d.args || {}, {action: name}); }), limit]).then(
+      function () { clearTimeout(timer); reply(true); },
+      function (err) { clearTimeout(timer); reply(false, String((err && err.message) || err || 'the tile refused the action')); }
+    );
+  });
   c.records = {};
   ['collections','list','read','search','history','readAt','create','write','setFields','delete','restore'].forEach(function(operation){c.records[operation]=function(args){return c.invoke('records.'+operation,args||{});};});
   var topics = new Map(), visible = false, visibilityKnown = false, badgeLive = false;

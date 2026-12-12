@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { sessionListRow } from "./session-list-row";
 import { hermesGolden, hermesGenerated, hermesAdmission } from "./hermes-golden";
 import { AGENT_PROVIDERS } from "@/tauri/commands";
 import { AGENT_RUNTIMES, isAgentRuntime } from "@/shared/lib/agent-runtimes";
@@ -6,6 +7,7 @@ import { readModelArg } from "@/shared/lib/model-arg";
 import type { HandlerRegistry } from "../mock-router";
 import { agentListHub, agentTeamListWorld } from "./agent-list-hub";
 import type { MockEventBus } from "../mock-events";
+import { CODESENSE_DOCS_SLUG, CODESENSE_DOCS_TEAM } from "@/shared/lib/codesense-docs";
 import { MOCK_ORG_SLUG, MOCK_TEAM_NAME } from "../fixtures";
 import type {
   AgentContextSuggestion,
@@ -42,6 +44,8 @@ import {
   agentTeamInboxHandlers,
   mockGifWorld,
   workerInboxRows,
+  roleChatInboxRows,
+  roleHolderInboxRows,
   agentTeamSessions,
   HAND_STARTED_STATUS,
   isAgentTeamWorld,
@@ -157,6 +161,10 @@ const LARGE_ENTRY_BYTES = 25 * 1024 * 1024;
 export interface MockAgentEntry {
   definition: AgentDefinition;
   scope: AgentScope;
+  /** The context repo a team agent lives in; the world's `teamOrg` when unset. */
+  org?: string;
+  /** The team a team agent lives in; the fixture team when unset. */
+  team?: string;
   created_by: string;
   /** Routine keys naming it; the mock's routines all run the agent they name, so these are
    *  also its own routines (SW-AGR-1), which archiving it archives. */
@@ -330,7 +338,7 @@ const ROOT_DOC: Record<AgentDefinition["runtime"], string> = {
 function builtins(): Record<string, MockAgentEntry> {
   const starter = (runtime: AgentDefinition["runtime"], name: string, cli: string) => ({
     definition: agent(runtime, name, runtime, {
-      description: `${cli} with its defaults and your own login. Starts with the team's ${ROOT_DOC[runtime]} when it has one.`,
+      description: `${cli} with its defaults and your own login. Starts with the repo's ${ROOT_DOC[runtime]} when it has one.`,
       created_by: "CodeSense",
       revision: BUILTIN_REVISION,
       startup: [ROOT_DOC[runtime]],
@@ -423,6 +431,8 @@ function seedAccounts(): AgentAccountView[] {
 }
 
 export interface MockAgentsOptions {
+  /** The context repo the seeded team agents live in (default: the fixture's own `acme`). */
+  teamOrg?: string;
   /** The assembled backend includes opt-in demo catalog extensions. */
   catalog?: () => AgentRow[];
   seed?: () => Record<string, MockAgentEntry>;
@@ -434,6 +444,10 @@ export interface MockAgentsOptions {
   running?: string[];
   /** Sessions already running, as the launch registry lists them; replaces `running`. */
   sessions?: AgentSessionRow[];
+  /** The live hub's `sessions` view has its own projector (`agentListHub`, the team world), which
+   *  numbers its deltas: the registry then sends that view none of its own, whose revisions
+   *  would race the projector's and drop its changes. */
+  sessionsHub?: boolean;
   /** When set, "Describe it to an agent" opens nothing and replies with this reason
    *  (no active team, the spawn cap, …). */
   authoringOpenError?: string;
@@ -454,6 +468,8 @@ export interface MockAgents {
   authoringOpened: () => number;
   /** Start a session as a launch would, announced like a real bind. */
   addSession: (row: AgentSessionRow) => void;
+  /** Change a running session's row (its projected status, say), announced as a state change. */
+  setSession: (sessionId: string, patch: Partial<AgentSessionRow>) => void;
   /** Put a question to the person from a session, as the real `mcp:ask-user` does. */
   ask: (req: AskUserRequest) => void;
 }
@@ -613,6 +629,20 @@ export function createMockAgents(
 
   const running = (key: string) =>
     sessions.filter((s) => s.alive && s.agentRevision?.startsWith(`${key}@`)).length;
+  // The live hub's `sessions` view moves with the registry, as the backend's does: a changed
+  // session reaches the roster as one upsert. Its first revision follows the mock's snapshot (0);
+  // a view read again since then takes it as a gap and reads the whole roster again.
+  let rosterRev = 0;
+  const rosterChanged = (row: AgentSessionRow) => {
+    if (options.sessionsHub) return;
+    events.emit("codesense:delta", {
+      topic: "sessions",
+      viewKey: "all",
+      rev: ++rosterRev,
+      upserts: [{ id: row.handle, ...sessionListRow(row) }],
+      removes: [],
+    });
+  };
 
   const row = (key: string, entry: MockAgentEntry): AgentRow => {
     const [org, team] =
@@ -620,7 +650,7 @@ export function createMockAgents(
         ? ["_personal", "personal"]
         : entry.scope === "builtin"
           ? ["builtin", ""]
-          : [TEAM_ORG, TEAM];
+          : [entry.org ?? options.teamOrg ?? TEAM_ORG, entry.team ?? TEAM];
     return {
       key,
       name: entry.definition.name,
@@ -1203,15 +1233,19 @@ export function createMockAgents(
     },
     agent_copy_to_mine: (args) => {
       const source = find(args.key);
+      // With a team, the copy is a shared agent of that team; else it is yours.
+      const target = args.team as { org: string; team: string } | undefined;
+      const prefix = target ? `${target.org}/${target.team}` : `_personal/${ME}/personal`;
       let id = `${source.definition.id}-copy`;
-      for (let n = 2; agents[`_personal/${ME}/personal/${id}`]; n += 1) {
+      for (let n = 2; agents[`${prefix}/${id}`]; n += 1) {
         id = `${source.definition.id}-copy-${n}`;
       }
-      const key = `_personal/${ME}/personal/${id}`;
+      const key = `${prefix}/${id}`;
       agents[key] = {
         ...source,
         definition: { ...source.definition, id, created_by: ME, revision: 1, archived_at: null },
-        scope: "personal",
+        scope: target ? "team" : "personal",
+        ...(target ? { org: target.org, team: target.team } : {}),
         created_by: "you",
         used_by: [],
         bound: undefined,
@@ -1356,6 +1390,10 @@ export function createMockAgents(
     // The launch registry, as far as an agent launch and the running counts need it.
     // A fresh array per call, as IPC delivers it, so a roster reload sees the change.
     dashboard_list_sessions: () => sessions.map((row) => ({ ...row })),
+    // The shared session roster, as the backend lists it: every session with the agent it runs, the
+    // same sessions an agent row's `running_now` counts. A world with an inbox read model of its
+    // own (`?agents=team`) answers it there instead.
+    agent_read_sessions: () => sessions.map((row) => sessionListRow(row)),
     // No durable roster: the live registry is the whole picture, and a read of both answers, so
     // the pane reads the roster as whole (a failed read would keep it from pruning looks and pins).
     wv_list_roster: () => [],
@@ -1411,6 +1449,16 @@ export function createMockAgents(
     },
     dashboard_launch_begin: () => true,
     dashboard_launch_abort: () => undefined,
+    // A click adopted a session into a named workspace: its row's room is that workspace's.
+    dashboard_adopt_session_workspace: (args) => {
+      const row = sessions.find((r) => r.sessionId === args.sessionId);
+      const workspaceId = String(args.workspaceId);
+      if (!row) throw new Error(`no session ${String(args.sessionId)} on this Mac`);
+      if (row.chatWorkspaceId === workspaceId) return undefined;
+      row.chatWorkspaceId = workspaceId;
+      events.emit(SESSION_STATE_CHANGED_EVENT, null);
+      return undefined;
+    },
     // A profile launch's per-session config: nothing to add without a real backend.
     project_mcp_scope_config: () => ({ extraArgs: [], environmentBinding: null }),
     dashboard_kill_by_handle: (args) => {
@@ -1448,6 +1496,14 @@ export function createMockAgents(
     addSession: (row) => {
       sessions.push(row);
       events.emit(SESSION_STATE_CHANGED_EVENT, null);
+      rosterChanged(row);
+    },
+    setSession: (sessionId, patch) => {
+      const row = sessions.find((r) => r.sessionId === sessionId);
+      if (!row) throw new Error(`no session ${sessionId}`);
+      Object.assign(row, patch);
+      events.emit(SESSION_STATE_CHANGED_EVENT, null);
+      rosterChanged(row);
     },
     ask: (req) => events.emit("mcp:ask-user", req),
   };
@@ -1473,6 +1529,34 @@ function sessionRow(
   };
 }
 
+/** The `?agents=repos` world: the seeded team agents live in the fixture repo `acme/widgets`
+ *  (as a real row's `org` is its context repo), with one agent in another repo and the
+ *  Foreman in the bundled docs repo, so the list shows what the open repo holds. */
+const REPOS_WORLD: Pick<MockAgentsOptions, "teamOrg" | "seed"> = {
+  teamOrg: MOCK_ORG_SLUG,
+  seed: () => ({
+    ...seed(),
+    "other/repo/ops/auditor": {
+      org: "other/repo",
+      definition: agent("auditor", "Auditor", "claude", {
+        description: "Audits another repo.",
+      }),
+      scope: "team",
+      created_by: "Sam",
+      used_by: [],
+    },
+    [`${CODESENSE_DOCS_SLUG}/${CODESENSE_DOCS_TEAM}/foreman-claude`]: {
+      org: CODESENSE_DOCS_SLUG,
+      definition: agent("foreman-claude", "Foreman", "claude", {
+        description: "Runs the docs repo's pipeline.",
+      }),
+      scope: "team",
+      created_by: "CodeSense",
+      used_by: [],
+    },
+  }),
+};
+
 /** The app's mock agents world: one session already runs Triage; under `?agents=team` a
  *  whole team is at work (see `agents-team.ts`), and under `?agents=none` nothing runs. A mock walk can reach it as
  *  `window.__mockAgents` to change an agent the way a teammate or an agent would. */
@@ -1485,9 +1569,10 @@ export function agentHandlers(
   const teamSessions = team ? agentTeamSessions(search) : [];
   const world = createMockAgents(events, {
     catalog,
+    ...(new URLSearchParams(search).get("agents") === "repos" ? REPOS_WORLD : {}),
     ...CONTEXT_DEMO,
     ...(team
-      ? { sessions: teamSessions }
+      ? { sessions: teamSessions, sessionsHub: true }
       : new URLSearchParams(search).get("agents") === "none"
         ? { sessions: [] }
         : { running: [`${TEAM_ORG}/${TEAM}/triage@3`] }),
@@ -1499,7 +1584,11 @@ export function agentHandlers(
     simulate: true,
     sessions: teamSessions,
     gif: mockGifWorld(search),
-    extraRows: workerInboxRows(search),
+    extraRows: [
+      ...workerInboxRows(search),
+      ...roleChatInboxRows(search),
+      ...roleHolderInboxRows(search),
+    ],
   });
   const hub = agentListHub(events, {
     ...agentTeamListWorld(search, () => teamSessions),

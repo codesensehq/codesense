@@ -513,8 +513,8 @@ describe("WorkspaceTray — one line at any width (bottom bar)", () => {
 });
 
 // ── CLI closed: the bar is the way back ──
-describe("WorkspaceTray — clicking a pill while the CLI is closed", () => {
-  it("reopens the panel to that workspace", async () => {
+describe("WorkspaceTray — clicking a pill while the CLI is closed leaves it closed", () => {
+  it("activates that workspace and leaves the panel closed", async () => {
     useViewerStore.setState({
       layoutMode: "viewer",
       terminalVisible: false,
@@ -525,11 +525,11 @@ describe("WorkspaceTray — clicking a pill while the CLI is closed", () => {
     await userEvent.click(screen.getByRole("button", { name: /^Workspace w-b/ }));
     // It waits out the double-click window first (see the doc test below).
     await waitFor(() => expect(mockActivate).toHaveBeenCalledWith(TEAM, "w-b"));
-    expect(useViewerStore.getState().layoutMode).toBe("shared");
-    expect(useViewerStore.getState().terminalVisible).toBe(true);
+    expect(useViewerStore.getState().layoutMode).toBe("viewer");
+    expect(useViewerStore.getState().terminalVisible).toBe(false);
   });
 
-  it("reopens in place even when the last mode was full-screen, so the viewer stays visible", async () => {
+  it("leaves the panel closed even when the last mode was full-screen", async () => {
     useViewerStore.setState({
       layoutMode: "viewer",
       terminalVisible: false,
@@ -539,10 +539,10 @@ describe("WorkspaceTray — clicking a pill while the CLI is closed", () => {
     renderTray(false);
     await userEvent.click(screen.getByRole("button", { name: /^Workspace w-b/ }));
     await waitFor(() => expect(mockActivate).toHaveBeenCalledWith(TEAM, "w-b"));
-    expect(useViewerStore.getState().layoutMode).toBe("shared");
+    expect(useViewerStore.getState().layoutMode).toBe("viewer");
   });
 
-  it("Enter/Space on a pill reopens at once: a keyboard press can't become a double-click", () => {
+  it("Enter/Space on a pill acts at once: a keyboard press can't become a double-click", () => {
     vi.useFakeTimers();
     try {
       useViewerStore.setState({
@@ -556,8 +556,8 @@ describe("WorkspaceTray — clicking a pill while the CLI is closed", () => {
       fireEvent.click(screen.getByRole("button", { name: /^Workspace w-b/ }), { detail: 0 });
       // No timer advanced: it acted synchronously.
       expect(mockActivate).toHaveBeenCalledWith(TEAM, "w-b");
-      expect(useViewerStore.getState().layoutMode).toBe("shared");
-      expect(useViewerStore.getState().terminalVisible).toBe(true);
+      expect(useViewerStore.getState().layoutMode).toBe("viewer");
+      expect(useViewerStore.getState().terminalVisible).toBe(false);
     } finally {
       vi.useRealTimers();
     }
@@ -609,7 +609,7 @@ describe("WorkspaceTray — clicking a pill while the CLI is closed", () => {
     }
   });
 
-  it("a hidden workspace picked from the '+N' reopens the panel too", async () => {
+  it("a hidden workspace picked from the '+N' leaves the panel closed too", async () => {
     useViewerStore.setState({
       layoutMode: "viewer",
       terminalVisible: false,
@@ -619,7 +619,7 @@ describe("WorkspaceTray — clicking a pill while the CLI is closed", () => {
     await userEvent.click(screen.getByTestId("workspace-tray-overflow"));
     const menu = await screen.findByTestId("workspace-tray-overflow-menu");
     await userEvent.click(within(menu).getByTestId("workspace-tray-hidden-row-w-e"));
-    expect(useViewerStore.getState().terminalVisible).toBe(true);
+    expect(useViewerStore.getState().terminalVisible).toBe(false);
     expect(mockActivate).toHaveBeenCalledWith(TEAM, "w-e");
   });
 

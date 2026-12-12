@@ -29,6 +29,6 @@ describe("gotoAgent", () => {
   it("keeps today's target for a sender with no story, or with tiles off", async () => {
     step.goTo.mockResolvedValue(false);
     await HTML_BRIDGE_ALLOWLIST.gotoAgent({ agentId: "foreman", preserveFocus: true });
-    expect(locate).toHaveBeenCalledWith("foreman", { preserveFocus: true });
+    expect(locate).toHaveBeenCalledWith("foreman", { preserveFocus: true, inWorkspace: true });
   });
 });

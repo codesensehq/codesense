@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import type { PaneFixtures } from "./harness";
 export { AGENT_LIST_PANE } from "../../scripts/lib/builtin-panes.mjs";
-export function agentListFixtures(count: number, arrange = "manager"): PaneFixtures {
+export function agentListFixtures(count: number): PaneFixtures {
   const sessions = Array.from({ length: count }, (_, i) => ({
     id: `s${i}`,
     sessionId: `s${i}`,
@@ -96,14 +96,14 @@ export function agentListFixtures(count: number, arrange = "manager"): PaneFixtu
           },
         },
       ],
-      "ui:dock": [{ id: "ui:dock", arrange, folds: {}, selected: null, pins: {} }],
+      "ui:dock": [{ id: "ui:dock", folds: {}, selected: null, pins: {} }],
     },
   };
 }
 
 /** The same explicitly named identities and neutral activity inputs for both capture paths. */
 export function agentListCaptureFixtures(): PaneFixtures {
-  const fixtures = agentListFixtures(8, "teams");
+  const fixtures = agentListFixtures(8);
   const faces = JSON.parse(readFileSync("src/assets/avatar-packs/builtin-funny/pack.json", "utf8"))
     .faces as { id: string }[];
   fixtures.sessions!.forEach((session, index) => {
@@ -116,4 +116,31 @@ export function agentListCaptureFixtures(): PaneFixtures {
   const state = fixtures.topics!.agentList.find((row) => row.rowType === "state")!;
   state.teamNames = { "fixture:dev": { org: "fixture", team: "dev" } };
   return fixtures;
+}
+
+/** Move one session into a second context of its own workspace, so the list shows two contexts. */
+export function addContext(
+  fixtures: PaneFixtures,
+  index: number,
+  org: string,
+  team: string,
+  orgName = org,
+) {
+  const key = `${org}:${team}`;
+  fixtures.sessions![index].team = { org, team };
+  const rows = fixtures.topics!.agentList;
+  const ref = rows.find((row) => row.id === `r${index}`)!;
+  Object.assign(ref, {
+    teamKey: key,
+    parentId: null,
+    crewParentId: null,
+    workspaceRef: "wsAlt",
+    workspaceRank: 99,
+    workspace: { ...(ref.workspace as object), id: "wsAlt", label: "Work Alt" },
+  });
+  const state = rows.find((row) => row.rowType === "state")!;
+  Object.assign(state, {
+    teamOrder: [...((state.teamOrder as string[]) ?? []), key],
+    teamNames: { ...(state.teamNames as object), [key]: { org: orgName, team } },
+  });
 }

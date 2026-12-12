@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-import { useViewerStore } from "@/shared/stores/viewer-store";
-import { customRailKey, customGroupId, type WorkspaceGroup } from "./workspace-groups";
 import type { SoftClosedWorkspace, Workspace } from "@/shared/stores/viewer-store";
 import { getKindCapabilities } from "@/shared/lib/workspace-kind-capabilities";
 import type { DerivedPipelineTree } from "@/shared/lib/pipeline-graph/types";
@@ -44,7 +42,6 @@ export interface TrayWorkspaceEntry {
   workspace: Workspace;
   minimized: boolean;
   epicDirName: string;
-  customGroupId?: string;
 }
 
 /** Stable per-workspace ordering key. SW-EW-35: the tray sorts by workspace id
@@ -93,7 +90,6 @@ export function trayWorkspaceOrder(
   openWorkspaces: readonly Workspace[],
   softClosed: Readonly<Record<string, SoftClosedWorkspace>>,
   tree: DerivedPipelineTree | null,
-  customGroups: readonly WorkspaceGroup[] = [],
 ): TrayWorkspaceEntry[] {
   const minimizedWs = Object.values(softClosed).map((s) => s.workspace);
   const minimizedIds = new Set(minimizedWs.map((w) => w.id));
@@ -121,17 +117,8 @@ export function trayWorkspaceOrder(
   if (tree) buildStoryEpicIndex(tree, storyEpics);
   const epicOf = (w: Workspace) =>
     w.kind === "epic" ? (w.epicDirPath ?? "") : (storyEpics.get(w.storyFilePath ?? "") ?? "");
-  const customMembers = new Set<string>();
-  for (const group of customGroups) {
-    for (const w of union) {
-      if (w.kind === "root" || !group.workspaceIds.includes(w.id) || customMembers.has(w.id))
-        continue;
-      customMembers.add(w.id);
-      out.push({ ...entry(w, epicOf(w)), customGroupId: group.id });
-    }
-  }
   const epicOrder = buildEpicOrderIndex(tree);
-  const remaining = union.filter((w) => w.kind !== "root" && !customMembers.has(w.id));
+  const remaining = union.filter((w) => w.kind !== "root");
   remaining.sort((a, b) => {
     const ak = epicOf(a),
       bk = epicOf(b);
@@ -157,9 +144,8 @@ export function buildWorkspaceGrouping(
   open: readonly Workspace[],
   minimized: Readonly<Record<string, SoftClosedWorkspace>>,
   tree: DerivedPipelineTree | null,
-  groups: readonly WorkspaceGroup[] = [],
 ): { railKeyIndex: Record<string, string>; baseOrder: string[] } {
-  const entries = trayWorkspaceOrder(open, minimized, tree, groups);
+  const entries = trayWorkspaceOrder(open, minimized, tree);
   return {
     railKeyIndex: Object.fromEntries(
       entries.map((entry) => [entry.workspace.id, railKeyOf(entry)]),
@@ -185,11 +171,7 @@ export const ROOTS_RAIL_KEY = " roots";
  * roots-`""` and Ungrouped-`""` never merge or shadow each other (R2).
  */
 export function railKeyOf(entry: TrayWorkspaceEntry): string {
-  return entry.workspace.kind === "root"
-    ? ROOTS_RAIL_KEY
-    : entry.customGroupId
-      ? customRailKey(entry.customGroupId)
-      : entry.epicDirName;
+  return entry.workspace.kind === "root" ? ROOTS_RAIL_KEY : entry.epicDirName;
 }
 
 /** SW-EW-38 — one epic-rail pill: its key, display title, member chips (in the
@@ -204,24 +186,11 @@ export interface EpicRailEntry {
 
 export interface RailInfo {
   title: string;
-  kind: "epic" | "roots" | "ungrouped" | "custom";
+  kind: "epic" | "roots" | "ungrouped";
 }
 
 /** Shared group identity for tray and pane. Team is reserved for team-owned groups. */
-export function railInfo(
-  teamKey: string,
-  railKey: string,
-  groups?: readonly WorkspaceGroup[],
-): RailInfo {
-  const id = customGroupId(railKey);
-  if (id !== null)
-    return {
-      title:
-        (groups ?? useViewerStore.getState().customGroupsByTeam[teamKey] ?? []).find(
-          (g) => g.id === id,
-        )?.name ?? "Custom group",
-      kind: "custom",
-    };
+export function railInfo(_teamKey: string, railKey: string): RailInfo {
   if (railKey === ROOTS_RAIL_KEY) return { title: "Repositories", kind: "roots" };
   if (railKey === "") return { title: "Ungrouped", kind: "ungrouped" };
   return { title: prettifyDirLeaf(railKey) || railKey, kind: "epic" };
@@ -230,16 +199,11 @@ export function railInfo(
 /** Display title for a rail pill from its key + members. Roots → the single
  *  root's repo slug (or `"~"`); Ungrouped → `"Ungrouped"`; epic → prettified
  *  `dirName`. Pure — safe in a render path. */
-function railTitle(
-  railKey: string,
-  members: TrayWorkspaceEntry[],
-  teamKey: string,
-  groups?: readonly WorkspaceGroup[],
-): string {
+function railTitle(railKey: string, members: TrayWorkspaceEntry[], teamKey: string): string {
   if (railKey === ROOTS_RAIL_KEY) {
     return members.length === 1 ? (members[0].workspace.sourceRepoSlug ?? "~") : "~";
   }
-  return railInfo(teamKey, railKey, groups).title;
+  return railInfo(teamKey, railKey).title;
 }
 
 /** Rail keys in first-encounter order, the roots pill always first: a person's order can put a
@@ -264,7 +228,6 @@ function rootsFirst(order: string[]): string[] {
 export function epicRailEntries(
   entries: readonly TrayWorkspaceEntry[],
   teamKey = "",
-  groups?: readonly WorkspaceGroup[],
 ): EpicRailEntry[] {
   const byKey = new Map<string, TrayWorkspaceEntry[]>();
   const order: string[] = [];
@@ -282,7 +245,7 @@ export function epicRailEntries(
     const members = byKey.get(railKey)!;
     return {
       railKey,
-      title: railTitle(railKey, members, teamKey, groups),
+      title: railTitle(railKey, members, teamKey),
       members,
       hasOpen: members.some((m) => !m.minimized),
     };

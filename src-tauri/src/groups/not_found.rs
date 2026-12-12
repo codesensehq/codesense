@@ -82,7 +82,11 @@ pub fn not_found_in(
         let Some(org_root) = org_root else {
             continue;
         };
-        let content = crate::context_repo::path_to_team_content_dir(&org_root, team);
+        let content = crate::context_repo::team_view_dir(
+            &org_root,
+            team,
+            crate::context_repo::DirKind::Content,
+        );
         let file = Path::join(&content, path);
         if Result::is_ok(&std::fs::symlink_metadata(&file)) {
             continue;

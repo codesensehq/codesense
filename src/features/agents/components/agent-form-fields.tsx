@@ -20,6 +20,7 @@ import { joinArgs, splitArgs } from "@/shared/lib/tokenize-args";
 import type { AgentDraft } from "../lib/agent-form";
 import { AutoApprovesBadge } from "./agent-bits";
 import { localMachinePhrase } from "@/shared/lib/local-machine";
+import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
 
 export const FIELD = "bg-background text-foreground placeholder:text-muted-foreground";
 /** The kit select's trigger, at the form fields' height and size. */
@@ -348,6 +349,9 @@ export function AgentToolsFields({
    *  resolved them; `null` until the first preview lands. */
   offered: readonly string[] | null;
 }) {
+  // Tiles on, a context repo has one team, so no team is named.
+  const teamless = useTilesFlag() === true;
+  const owner = teamless ? "repo" : "team";
   const set = <K extends keyof AgentDraft>(field: K, value: AgentDraft[K]) =>
     onChange({ ...draft, [field]: value });
   // The agent's own servers stay listed (and removable) even when the team config lacks them;
@@ -392,8 +396,8 @@ export function AgentToolsFields({
         {choices.length === 0 && (
           <span className="text-xs text-muted-foreground">
             {offered === null
-              ? "Reading the team's MCP config…"
-              : "The team's MCP config lists no other servers."}
+              ? `Reading the ${owner}'s MCP config…`
+              : `The ${owner}'s MCP config lists no other servers.`}
           </span>
         )}
       </div>
@@ -404,8 +408,8 @@ export function AgentToolsFields({
       {offered && offered.length > 0 && (
         <p data-testid="agent-offered-servers-hint" className="text-xs text-muted-foreground">
           {draft.mcpServers.length === 0
-            ? `Nothing checked, so this agent reaches only the CodeSense bridge. Check the servers it needs — the team offers: ${offered.join(", ")}.`
-            : `The team offers: ${offered.join(", ")}.`}{" "}
+            ? `Nothing checked, so this agent reaches only the CodeSense bridge. Check the servers it needs — the ${owner} offers: ${offered.join(", ")}.`
+            : `The ${owner} offers: ${offered.join(", ")}.`}{" "}
           See <em>Granting MCP servers per agent</em> in the CodeSense docs.
         </p>
       )}

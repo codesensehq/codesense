@@ -158,9 +158,20 @@ mod list {
             ("pane-x", "window_show_main", true),
             ("pane-x", "window_focus", true),
             ("pane-x", "window_list", true),
+            ("pane-x", "window_move_targets", true),
+            ("pane-x", "window_move_tile", true),
             ("pane-x", "window_close_self", true),
             ("pane-x", "window_return_check_ack", true),
             ("pane-x", "window_quit_flush_ack", true),
+            // A satellite moves a tile's body and finds its owner (the live tile move).
+            ("pane-x", "window_can_move_bodies", true),
+            ("pane-x", "window_can_move_check_ack", true),
+            ("pane-x", "window_bring_item", true),
+            ("pane-x", "window_claim_item", true),
+            ("pane-x", "window_claim_withdraw", true),
+            ("pane-x", "window_body_movable", true),
+            ("pane-x", "window_show_self", true),
+            ("pane-x", "window_focus_body_owner", true),
         ] {
             assert_eq!(allowed(label, command), expected, "{label} {command}");
         }
@@ -195,6 +206,12 @@ mod window_sync {
     fn the_item_close_is_not_main_only_its_command_checks_the_caller() {
         assert!(!MAIN_ONLY_COMMANDS.contains(&"window_close_item"));
         assert!(allowed("pane-x", "window_close_item"));
+    }
+
+    #[test]
+    fn open_in_new_window_is_satellite_callable() {
+        assert!(!MAIN_ONLY_COMMANDS.contains(&"window_open"));
+        assert!(allowed("pane-x", "window_open"));
     }
 }
 

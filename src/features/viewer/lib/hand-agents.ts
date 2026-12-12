@@ -74,14 +74,19 @@ export function detectSessionAgent(
 ): ReturnType<typeof detectedAgentCli> {
   if (state.exitBySession?.[sessionId]) return null;
   const activity = state.activityBySession?.[sessionId];
+  const snapshot = activity?.snapshot;
+  // The agent the last current snapshot named, unless it exited.
+  const named = snapshot?.observed && !snapshot.exit ? snapshot.provider : null;
   if (activity && activity.freshness !== "current") {
+    // A re-read keeps that agent until its snapshot lands, so its chat doesn't flash away.
+    if (activity.freshness === "recovering")
+      return named ? { cli: named, processOnly: false } : null;
     // Missing instrumentation on an admitted host is different from lost liveness.
     const process = state.processAgentBySession?.[sessionId];
-    if (activity.freshness === "recovering" || !process || !placed) return null;
+    if (!process || !placed) return null;
     return { cli: process, processOnly: true };
   }
-  const snapshot = activity?.snapshot;
-  if (snapshot?.observed && !snapshot.exit) return { cli: snapshot.provider, processOnly: false };
+  if (named) return { cli: named, processOnly: false };
   return detectedAgentCli(
     state.bySession[sessionId],
     state.launchBySession?.[sessionId]?.agent,

@@ -356,11 +356,15 @@ fn local_restores_keep_the_work_item_and_never_mint() {
         name: None,
         role: None,
         avatar: None,
+        persona: None,
+        name_set_by_person: false,
         story: None,
+        workspace: None,
         chat_workspace_id: None,
         routine_key: None,
         deadline_ms: None,
         work_item: work_item.map(wi),
+        hand_chat: Default::default(),
     };
     assert!(state.restore_launch(&tagged("s-tagged", "tagged", Some("wi_00000000000000c3")), None, None));
     assert_eq!(state.work_item("tagged"), Some(wi("wi_00000000000000c3")));

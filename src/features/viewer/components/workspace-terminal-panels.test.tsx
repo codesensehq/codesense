@@ -21,6 +21,10 @@ const rec = vi.hoisted(() => ({
   onContextHoldTimeout: {} as Record<string, (() => void) | undefined>,
 }));
 
+vi.mock("@/features/agents/lib/launch-sheet", () => ({ openLaunchSheet: vi.fn() }));
+vi.mock("@/features/story-launch/use-story-agent-launch", () => ({
+  useStoryAgentLaunch: () => null,
+}));
 vi.mock("./shell-terminal-panel", () => ({
   ShellTerminalPanel: ({
     sessionId,
@@ -123,18 +127,30 @@ vi.mock("@/shared/lib/logger", () => ({
   initLogging: vi.fn().mockResolvedValue(undefined),
 }));
 
-// SW-EW-28: the expanded HUD reuses the real markdown viewer; stub it so these
-// panel tests don't pull in the worker / mermaid / d2 render pipeline.
+// Stub the real markdown viewer so these panel tests don't pull in the worker /
+// mermaid / d2 render pipeline.
 vi.mock("@/features/dashboard/components/markdown-viewer", () => ({
   MarkdownViewer: ({ filePath }: { filePath: string }) => (
     <div data-testid="mock-markdown-viewer">{filePath}</div>
   ),
 }));
 
-// SW-EW-28: the compact card's story summary comes from this lazy hook; stub it
-// so it doesn't reach for the (mocked-out) get_story_details IPC.
+// A story's title is read from this lazy hook; stub it so it doesn't reach for the
+// (mocked-out) get_story_details IPC.
 vi.mock("@/shared/lib/pipeline-graph/use-story-details", () => ({
   useStoryDetails: vi.fn(() => ({ data: { title: null, storyText: "summary" }, loading: false })),
+}));
+
+// The agent chat is the inbox's: a marker says which session's chat is mounted, whether it
+// shows, and whether it was handed a story to pin (it never is: its pins are the agent's).
+vi.mock("@/features/inbox/components/chat-overlay", () => ({
+  ChatOverlay: (p: { sessionId: string; visible?: boolean }) => (
+    <div
+      data-testid={`mock-chat-${p.sessionId}`}
+      data-visible={String(p.visible ?? true)}
+      data-story={String("story" in p)}
+    />
+  ),
 }));
 
 import {
@@ -149,6 +165,10 @@ import { useShortcutsStore } from "@/shared/stores/shortcuts-store";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { useSurfaceSyncStore } from "@/features/shell/stores/surface-sync-store";
 import { useEpicAssemblyStore } from "@/features/shell/stores/epic-assembly-store";
+import { useAgentStateStore } from "@/shared/stores/agent-state-store";
+import { useAgentInboxRailStore } from "@/features/viewer/stores/agent-inbox-rail-store";
+import { openLaunchSheet } from "@/features/agents/lib/launch-sheet";
+import { storyLaunchPrompt } from "@/features/story-launch/story-agent-launch";
 import { WorkspaceTerminalPanels, WorkspaceInitOverlay } from "./workspace-terminal-panels";
 import { TERMINAL_THEMES } from "./terminal-constants";
 import {
@@ -522,64 +542,83 @@ describe("WorkspaceTerminalPanels — focus on body click (SW-EW-27)", () => {
   });
 });
 
-// SW-EW-28 — the per-tile story HUD: visibility + size are per-workspace, and
-// the show/hide toggle lives in the chrome's view-options kebab (OC-14). The
-// component-level matrix lives in story-hud.test.tsx; this guards the parent's
-// per-tile mount. The kebab-item → store wiring (view→store) is owned by
-// terminal-tile-chrome.test.tsx; store→card (store→view) is guarded below.
-describe("WorkspaceTerminalPanels — per-tile story HUD (SW-EW-28)", () => {
-  function seedStoryTiles() {
+// An agent tab's chat: mounted only while its workspace shows, and in any workspace, story or
+// generic, it is handed no story to pin.
+describe("WorkspaceTerminalPanels — agent chats", () => {
+  function seedAgents(kinds: { a: WorkspaceKind; b: WorkspaceKind } = { a: "story", b: "story" }) {
     useViewerStore.setState({
-      storyHudShown: {},
-      storyHudExpanded: {},
       workspaces: {
         [TEAM]: [
-          { id: A, kind: "story", cwd: "/a", status: "ready", storyFilePath: "/a/story.md" },
-          { id: B, kind: "story", cwd: "/b", status: "ready", storyFilePath: "/b/story.md" },
+          {
+            id: A,
+            kind: kinds.a,
+            cwd: "/a",
+            status: "ready",
+            storyFilePath: "/a/story.md",
+            sourceRepoSlug: "acme/app",
+          },
+          { id: B, kind: kinds.b, cwd: "/b", status: "ready", sourceRepoSlug: "acme/lib" },
         ],
       },
     });
+    useAgentStateStore.setState({
+      bySession: {},
+      activityBySession: {},
+      exitBySession: {},
+      processAgentBySession: { "sid-a": "claude", "sid-b": "claude" },
+    });
+    useAgentInboxRailStore.setState({ bySession: {}, pending: {} });
+    useAgentInboxRailStore.getState().open("sid-a");
+    useAgentInboxRailStore.getState().open("sid-b");
   }
-
-  it("hides the HUD by default; only the chrome toggle shows", () => {
-    seedStoryTiles();
-    const { container } = renderPanels();
-    expect(container.querySelector(`[data-testid="story-hud-${A}"]`)).toBeNull();
-    expect(container.querySelector(`[data-testid="story-hud-${B}"]`)).toBeNull();
-    expect(container.querySelector('[data-testid="mock-markdown-viewer"]')).toBeNull();
-    // The per-tile view-options kebab is present for both tiles — the HUD toggle
-    // now lives inside it (OC-14).
-    expect(container.querySelector(`[data-testid="tile-view-options-${A}"]`)).not.toBeNull();
-    expect(container.querySelector(`[data-testid="tile-view-options-${B}"]`)).not.toBeNull();
+  const chat = (container: HTMLElement, sid: string) =>
+    container.querySelector(`[data-testid="mock-chat-${sid}"]`);
+  // No agent outlives its test: a covered terminal takes no focus.
+  afterEach(() => {
+    cleanup();
+    useAgentStateStore.setState({ processAgentBySession: {} });
+    useAgentInboxRailStore.setState({ bySession: {}, pending: {} });
+    useViewerStore.setState({ cliExpanded: false });
   });
 
-  it("shows the compact card only for the shown tile", () => {
-    seedStoryTiles();
-    act(() => {
-      useViewerStore.setState({ storyHudShown: { [A]: true } });
-    });
-    const { container } = renderPanels();
-    expect(container.querySelector(`[data-testid="story-hud-${A}"]`)).not.toBeNull(); // shown
-    expect(container.querySelector(`[data-testid="story-hud-${B}"]`)).toBeNull(); // hidden
-    expect(container.querySelector('[data-testid="mock-markdown-viewer"]')).toBeNull(); // compact
+  it("mounts the shown workspace's chat only; a switch mounts the other's and keeps both", async () => {
+    seedAgents();
+    // Zoomed on A, B's tile is covered: not shown.
+    act(() => useViewerStore.setState({ cliExpanded: true }));
+    const { container, findByTestId } = renderPanels();
+    await findByTestId("mock-chat-sid-a");
+    expect(chat(container, "sid-b")).toBeNull();
+    act(() => useViewerStore.setState({ activeWorkspace: { [TEAM]: B } }));
+    await findByTestId("mock-chat-sid-b");
+    // A's chat showed once: it stays mounted, out of sight, so it comes back loaded.
+    expect(chat(container, "sid-a")).not.toBeVisible();
+    // Flipped to its CLI, a shown workspace's chat stays mounted out of sight.
+    act(() => useAgentInboxRailStore.getState().close("sid-b"));
+    expect(chat(container, "sid-b")).not.toBeNull();
   });
 
-  it("expands only the shown+expanded tile, over its own terminal", () => {
-    seedStoryTiles();
-    act(() => {
-      useViewerStore.setState({
-        storyHudShown: { [A]: true, [B]: true },
-        storyHudExpanded: { [A]: true },
-      });
-    });
-    const { container } = renderPanels();
-    // A is expanded → its own story renders once; B stays a compact card.
-    const viewers = container.querySelectorAll('[data-testid="mock-markdown-viewer"]');
-    expect(viewers).toHaveLength(1);
-    expect(viewers[0]).toHaveTextContent("/a/story.md");
-    expect(container.querySelector(`[data-testid="story-hud-expanded-${A}"]`)).not.toBeNull();
-    expect(container.querySelector(`[data-testid="story-hud-${A}"]`)).toBeNull(); // not compact
-    expect(container.querySelector(`[data-testid="story-hud-${B}"]`)).not.toBeNull(); // compact
+  it.each(["story", "epic", "generic"] as const)(
+    "a %s workspace's chat pins no story: nothing is pinned until the agent pins it",
+    async (kind) => {
+      seedAgents({ a: kind, b: "story" });
+      const { findByTestId } = renderPanels();
+      expect(await findByTestId("mock-chat-sid-a")).toHaveAttribute("data-story", "false");
+    },
+  );
+
+  it("two agent tabs in a story workspace each start with no story pinned", async () => {
+    seedAgents();
+    seedTerminalTabs(TEAM, A, ["sid-c"]);
+    useAgentStateStore.setState((s) => ({
+      processAgentBySession: { ...s.processAgentBySession, "sid-c": "claude" },
+    }));
+    useAgentInboxRailStore.getState().open("sid-c");
+    const { findByTestId } = renderPanels();
+    for (const sid of ["sid-a", "sid-c"]) {
+      act(() => void seedTerminalTabs(TEAM, A, [], { active: sid }));
+      const chat = await findByTestId(`mock-chat-${sid}`);
+      expect(chat).toHaveAttribute("data-story", "false");
+    }
   });
 });
 
@@ -1740,6 +1779,45 @@ describe("WorkspaceTerminalPanels — empty workspace", () => {
       formatKeystrokeDisplay("CmdOrCtrl+Shift+N"),
     );
     act(() => useShortcutsStore.setState({ shortcuts: {} }));
+  });
+
+  it("offers Start an agent: a story's opens the launch sheet on the story with its task", () => {
+    seedEmpty({ storyId: "S-7", storyFilePath: "/stories/S-7.md" });
+    const { getByTestId } = renderPanels();
+    fireEvent.click(getByTestId("workspace-terminal-empty-start-agent"));
+    expect(openLaunchSheet).toHaveBeenLastCalledWith({
+      teamKey: TEAM,
+      storyId: "S-7",
+      task: storyLaunchPrompt("/stories/S-7.md"),
+    });
+  });
+
+  it("a story with no story file still opens its launch sheet, with an empty path", () => {
+    seedEmpty({ storyId: "S-8" });
+    const { getByTestId } = renderPanels();
+    fireEvent.click(getByTestId("workspace-terminal-empty-start-agent"));
+    expect(openLaunchSheet).toHaveBeenLastCalledWith({
+      teamKey: TEAM,
+      storyId: "S-8",
+      task: storyLaunchPrompt(""),
+    });
+  });
+
+  it("the grid lets the empty state take clicks, and takes them again once a tab opens", async () => {
+    seedEmpty();
+    const { getByTestId } = renderPanels();
+    expect(getByTestId("workspace-terminal-grid")).toHaveClass("pointer-events-none");
+    await act(async () => {
+      fireEvent.click(getByTestId("workspace-terminal-empty-new"));
+    });
+    expect(getByTestId("workspace-terminal-grid")).not.toHaveClass("pointer-events-none");
+  });
+
+  it("Start an agent in any other workspace opens the team's launch sheet", () => {
+    seedEmpty({ kind: "generic" });
+    const { getByTestId } = renderPanels();
+    fireEvent.click(getByTestId("workspace-terminal-empty-start-agent"));
+    expect(openLaunchSheet).toHaveBeenLastCalledWith({ teamKey: TEAM, task: "" });
   });
 
   it("'New terminal' opens a tab through the host, which replaces the empty state", async () => {

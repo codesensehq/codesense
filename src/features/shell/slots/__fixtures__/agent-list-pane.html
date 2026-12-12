@@ -20,8 +20,7 @@
         {"id":"next-needs-you","label":"Next agent that needs you","scope":"slot-focused"},
         {"id":"previous-needs-you","label":"Previous agent that needs you","scope":"slot-focused"},
         {"id":"open-row-menu","label":"Open row menu","scope":"slot-focused"},
-        {"id":"focus-search","label":"Search agents","icon":"search","scope":"global"},
-        {"id":"switch-arrangement","label":"Switch arrangement","icon":"layers","scope":"slot-visible"}
+        {"id":"focus-search","label":"Search agents","icon":"search","scope":"global"}
       ]'
     />
     <title>Agents</title>
@@ -50,11 +49,8 @@
         --al-failed: var(--cs-danger);
         --al-face-ring: color-mix(in oklab, var(--al-fg) 14%, transparent);
         /* Crew connectors: the lowest neutral mix that keeps >=1.5:1 on plain, hover, current and
-           waiting rows in every bundled theme (36% light, 28% dark). Never a state hue. */
-        --al-tree: light-dark(
-          color-mix(in srgb, var(--al-fg) 36%, var(--al-bg)),
-          color-mix(in srgb, var(--al-fg) 28%, var(--al-bg))
-        );
+           waiting rows in every bundled theme (36%). Never a state hue. */
+        --al-tree: color-mix(in srgb, var(--al-fg) 36%, var(--al-bg));
         --al-l1: 20px;
         --al-l2: 16px;
         position: relative;
@@ -471,13 +467,6 @@
         white-space: nowrap;
         overflow: hidden;
       }
-      .al-l2-head {
-        flex: 0 1 auto;
-        min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: pre;
-      }
       .al-via {
         display: inline-flex;
         align-items: center;
@@ -487,9 +476,8 @@
         color: var(--al-muted);
         text-underline-offset: 2px;
       }
-      /* The via pill is a quiet glyph after the name (and on Manager line two); click reveals the launcher. */
-      .al-line-title > .al-via,
-      .al-l2 > .al-via {
+      /* The via pill is a quiet glyph after the name; click reveals the launcher. */
+      .al-line-title > .al-via {
         display: inline-flex;
         flex: none;
         margin-left: 4px;
@@ -511,51 +499,6 @@
       }
       .al-via[data-offline] {
         text-decoration: line-through;
-      }
-      .al-wchip {
-        flex: none;
-        max-width: 110px;
-        padding: 0 4px;
-        border-radius: 4px;
-        font: 500 11px/16px var(--cs-font-mono);
-        color: var(--al-faint);
-        background: color-mix(in oklab, var(--al-fg) 7%, var(--al-bg));
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-      .al-wchip[data-current] {
-        font-weight: 650;
-        color: var(--al-fg);
-        box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--al-fg) 45%, transparent);
-      }
-      .al-wchip[data-none] {
-        padding: 0;
-        font-family: var(--cs-font-sans);
-        background: none;
-      }
-      .al-row[data-manager-view] .al-l2 {
-        flex-wrap: nowrap;
-      }
-      .al-l2 > .al-l2-head {
-        flex: 0 1 auto;
-      }
-      .al-l3 {
-        display: block;
-        height: 16px;
-        font-size: 11px;
-        line-height: 16px;
-        color: var(--al-faint);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-      .al-l2-busy {
-        color: color-mix(in oklab, var(--al-busy) 85%, var(--al-fg));
-      }
-      .al-l2 > .al-via {
-        flex: 0 1 auto;
-        min-width: 14px;
       }
       .al-chosen {
         font-size: 11px;
@@ -600,7 +543,7 @@
         background: color-mix(in oklab, var(--al-fg) 12%, var(--al-bg));
         box-shadow: inset 0 0 0 1px var(--al-face-ring);
       }
-      /* Cut-out rings (dot, face tag, role piece) take the row's own fill. */
+      /* Cut-out rings (dot, face tag) take the row's own fill. */
       .al-row {
         --al-row-bg: var(--al-bg);
       }
@@ -651,32 +594,10 @@
           transform: rotate(360deg);
         }
       }
-      .al-fold:hover {
-        color: var(--al-fg);
-      }
       @media (prefers-reduced-motion: reduce) {
         .al-fchev {
           transition: none;
         }
-      }
-      .al-folded {
-        display: inline-flex;
-        align-items: center;
-        gap: 3px;
-        flex: none;
-        margin-left: auto;
-        padding-left: 6px;
-        font-size: 11px;
-        font-weight: 500;
-        color: var(--al-muted);
-        font-variant-numeric: tabular-nums;
-      }
-      .al-folded[data-needs] {
-        color: var(--al-needs-text);
-        font-weight: 600;
-      }
-      .al-row[data-current] .al-folded:not([data-needs]) {
-        color: color-mix(in oklab, var(--al-fg) 78%, var(--al-bg));
       }
 
       .al-title {
@@ -802,25 +723,57 @@
       .al-ws-head:hover {
         background: color-mix(in oklab, var(--al-fg) 8%, var(--al-bg));
       }
+      /* The name keeps priority: the stage word wraps out of sight (the title clips to one line)
+         rather than cut the name or show half a word. */
+      .al-ws-title {
+        display: flex;
+        flex-wrap: wrap;
+        align-content: flex-start;
+        column-gap: 6px;
+        flex: 1 1 0;
+        min-width: 14ch;
+        height: 28px;
+        overflow: hidden;
+      }
+      .al-ws-title > * {
+        line-height: 28px;
+      }
       .al-ws-name {
         flex: 0 1 auto;
-        font-weight: 650;
-        font-family: var(--cs-font-mono);
+        max-width: 100%;
+        font-weight: 600;
+        font-size: 12.5px;
+        font-family: var(--cs-font-sans);
         min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
       }
-      .al-ws-meta {
-        min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
+      .al-ws-stage {
+        flex: none;
+        font-size: 11px;
         white-space: nowrap;
-        flex: 0 1 auto;
-        font-size: 10px;
         color: var(--al-muted);
       }
-      /* Workspace tail: waiting and crashed counts, a state bar, the total. */
+      @container (max-width: 260px) {
+        .al-ws-stage {
+          display: none;
+        }
+      }
+      /* Open: the icon and name in the foreground. Closed: muted, with a dashed outline. */
+      .al-ws-head > svg.i {
+        color: var(--al-fg);
+      }
+      .al-ws-card[data-closed]:not([data-dragging]) {
+        outline: 1px dashed color-mix(in oklab, var(--al-fg) 30%, var(--al-bg));
+        outline-offset: -1px;
+        background: none;
+      }
+      .al-ws-card[data-closed] .al-ws-name,
+      .al-ws-card[data-closed] .al-ws-head > svg.i {
+        color: var(--al-muted);
+      }
+      /* Workspace tail: waiting and crashed counts, then the agent total. */
       .al-ws-tail {
         display: inline-flex;
         align-items: center;
@@ -840,30 +793,6 @@
       }
       .al-ws-tail .al-hot[data-needs] {
         color: var(--al-needs-text);
-      }
-      .al-bar {
-        display: flex;
-        gap: 1px;
-        width: 34px;
-        height: 4px;
-        border-radius: 2px;
-        overflow: hidden;
-        background: var(--al-hover);
-      }
-      .al-bar > i {
-        display: block;
-      }
-      .al-bar > [data-k="waiting"] {
-        background: var(--al-needs);
-      }
-      .al-bar > [data-k="failed"] {
-        background: var(--cs-state-failed);
-      }
-      .al-bar > [data-k="working"] {
-        background: var(--al-busy);
-      }
-      .al-bar > [data-k="other"] {
-        background: color-mix(in oklab, var(--al-idle) 45%, transparent);
       }
       /* Fold chevrons: the kit chevron, turned 90 degrees when open. */
       .al-fchev {
@@ -901,48 +830,85 @@
       .al-ws-head:focus-visible > .al-ws-grip {
         opacity: 1;
       }
-      @container (max-width: 259px) {
-        .al-ws-meta {
-          display: none;
-        }
+      /* A top agent's workspaces: at most two chips, then "+N" as a menu. */
+      .al-wchips {
+        display: flex;
+        align-items: flex-start;
+        flex: 0 0 100%;
+        gap: 4px;
+        min-width: 0;
+        height: 22px;
+        padding-right: 8px;
+        overflow: hidden;
       }
-      /* Another machine: always shown, with offline in the offline ink. */
-      .al-ws-machine {
+      .al-wchip {
         display: inline-flex;
         align-items: center;
-        gap: 3px;
+        gap: 4px;
         flex: 0 1 auto;
         min-width: 0;
+        max-width: 124px;
+        height: 18px;
+        padding: 0 6px;
+        border: 1px solid color-mix(in oklab, var(--al-fg) 28%, var(--al-bg));
+        border-radius: 999px;
         font-size: 11px;
-        font-weight: 500;
+        line-height: 16px;
         color: var(--al-faint);
+        background: var(--al-bg);
       }
-      .al-ws-head:has(.al-ws-machine) .al-ws-name {
-        flex-shrink: 0;
-        max-width: 55%;
+      .al-wchip:hover {
+        color: var(--al-fg);
+        background: var(--al-current);
       }
-      @container (max-width: 259px) {
-        .al-ws-head:has(.al-ws-machine) .al-bar {
-          display: none;
-        }
+      .al-wchip svg.i {
+        width: 11px;
+        height: 11px;
+        color: var(--al-fg);
       }
-      .al-ws-machine > span {
+      .al-wchip > span {
+        min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
       }
-      .al-ws-machine svg.i {
-        width: 12px;
-        height: 12px;
-      }
-      @container (max-width: 259px) {
-        .al-ws-machine > span {
-          display: none;
-        }
-      }
-      /* Colour means state: offline stays neutral and reads by its wifi-off glyph and words. */
-      .al-ws-machine[data-offline] {
+      .al-wchip[data-more] {
+        flex: none;
+        padding: 0 7px;
         font-weight: 600;
+        color: var(--al-muted);
+      }
+      .al-chip-menu {
+        position: fixed;
+        z-index: 30;
+        min-width: 140px;
+        max-width: calc(100cqw - 12px);
+        max-height: 240px;
+        overflow-y: auto;
+        padding: 4px;
+        border-radius: 9px;
+        color: var(--al-fg);
+        background: var(--al-bg);
+        box-shadow: var(--cs-shadow);
+      }
+      .al-chip-menu button {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        width: 100%;
+        height: 26px;
+        padding: 0 8px;
+        border-radius: 6px;
+        font-size: 11.5px;
+      }
+      .al-chip-menu button:hover {
+        background: var(--al-hover);
+      }
+      .al-chip-menu button > span {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
       /* Crew connectors (Soft guides): 1px rounded elbows from the parent's avatar centre.
          A trunk runs on while siblings follow and stops at the last child. */
@@ -969,29 +935,67 @@
         bottom: 0;
         border-left-width: 1px;
       }
-      .al-fold {
-        position: absolute;
-        top: 6px;
-        width: 16px;
-        height: 16px;
-        z-index: 1;
+      /* The "+N" row of a long launch tree: a text button on the tree, one line like an agent row. */
+      .al-crew-more {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        width: calc(100% - 12px);
+        height: 28px;
+        margin: 0 6px;
+        padding-right: 8px;
+        border-radius: 6px;
+        font-size: 11.5px;
+        font-weight: 500;
+        /* Muted ink reads faint at 11.5px: pull it toward the text colour, as the state words are. */
+        color: color-mix(in oklab, var(--al-muted) 70%, var(--al-fg));
+        text-align: left;
+      }
+      .al-crew-more:hover {
+        background: var(--al-hover);
+        color: var(--al-fg);
+      }
+      .al-crew-glyph {
+        flex: none;
         display: grid;
         place-items: center;
+        width: 20px;
+      }
+      .al-crew-more[aria-expanded="true"] .al-fchev {
+        rotate: 90deg;
+      }
+      .al-crew-text {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .al-crew-dot {
+        flex: none;
+        display: grid;
+        place-items: center;
+      }
+      .al-crew-dot[data-tone="needs"] {
+        color: var(--al-needs);
+      }
+      /* Below the third indent level the trunk is dashed and the row says which level it is. */
+      .al-tree[data-deep] {
+        border-style: dashed;
+      }
+      .al-lvl {
+        flex: none;
+        margin-right: 4px;
+        font-size: 10px;
+        font-weight: 500;
+        line-height: 1;
         color: var(--al-muted);
-        background: none;
-        border-radius: 3px;
+        font-variant-numeric: tabular-nums;
       }
-      .al-fold .al-fchev {
-        width: 16px;
-      }
-      /* Deeper managers show their fold on hover or focus, or while folded, so it never sits on the lines. */
-      .al-row[data-depth]:not([data-depth="0"]) > .al-fold:not([data-folded]) {
-        opacity: 0;
-        background: var(--al-hover);
-      }
-      .al-row[data-depth]:not([data-depth="0"]):hover > .al-fold,
-      .al-row[data-depth]:not([data-depth="0"]):focus-within > .al-fold {
-        opacity: 1;
+      /* The doing column gives way first; the status mark and the tooltip keep what it said. */
+      @container (max-width: 260px) {
+        .al-state:not([data-tone="offline"]) {
+          display: none;
+        }
       }
       .al-av .al-face {
         display: grid;
@@ -1032,18 +1036,12 @@
       .al-state[data-tone="offline"] {
         color: var(--al-faint);
       }
-      .al-row[data-manager-view] .al-state .al-subs {
-        display: none;
-      }
       .al-state .al-subs {
         margin-left: 3px;
         color: inherit;
         font-weight: 600;
       }
       /* Workspace view keeps one line; role, model and time are in the row's tooltip. */
-      .al-row[data-agent-id]:not([data-manager-view]) .al-l2 {
-        display: none;
-      }
       .al-ask,
       .al-chosen {
         display: block;
@@ -1056,26 +1054,9 @@
       .al-lines {
         overflow: hidden;
       }
-      .al-folded {
-        white-space: nowrap;
-      }
       .al-item > .al-section {
         height: 26px;
         margin: 0;
-      }
-      .al-stage-rail {
-        --cs-rail-fill: var(--al-fg);
-        --cs-rail-empty: var(--al-muted);
-        --cs-rail-done: var(--al-fg);
-        --cs-rail-wall: var(--al-fg);
-        display: inline-flex;
-        flex: none;
-      }
-      .al-ws-meta {
-        min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
       }
       .mark[data-mark="error"],
       .mark[data-mark="crashed"] {
@@ -1090,37 +1071,6 @@
         }
       }
 
-      .al-scope {
-        position: relative;
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        margin: 0 8px 6px;
-        font-size: 11px;
-        color: var(--al-muted);
-        flex: none;
-      }
-      .al-scope select {
-        appearance: none;
-        flex: 1;
-        min-width: 0;
-        padding: 3px 22px 3px 3px;
-        border-radius: 3px;
-        border: 0;
-        color: var(--al-fg);
-        background: var(--al-bg);
-        font-size: 11px;
-      }
-      #al-scope-chevron {
-        position: absolute;
-        right: 4px;
-        pointer-events: none;
-        color: var(--al-fg);
-      }
-      .al-scope select:focus-visible {
-        outline: 1px solid var(--al-fg);
-        outline-offset: 2px;
-      }
       /* The find field's wrapper (native "shrink-0 px-1.5 pb-2") and the field (.ag-find). */
       .al-findwrap {
         flex: none;
@@ -1223,7 +1173,7 @@
         color: var(--al-fg);
         background: var(--al-hover);
       }
-      /* Filter and arrange (.ag-fpop and .ag-fm-*). */
+      /* Filter (.ag-fpop and .ag-fm-*). */
       .al-fpop {
         position: fixed;
         z-index: 30;
@@ -1316,30 +1266,6 @@
         color: var(--al-muted);
         font-variant-numeric: tabular-nums;
       }
-      .al-seg {
-        display: flex;
-        gap: 2px;
-        padding: 2px;
-        border-radius: 7px;
-        background: color-mix(in oklab, var(--al-fg) 6%, transparent);
-      }
-      .al-seg button {
-        flex: 1 1 0;
-        height: 24px;
-        border-radius: 5px;
-        font-size: 11.5px;
-        color: var(--al-muted);
-        text-align: center;
-      }
-      .al-seg button:hover:not([aria-checked="true"]) {
-        color: var(--al-fg);
-      }
-      .al-seg button[aria-checked="true"] {
-        font-weight: 600;
-        color: var(--al-fg);
-        background: color-mix(in oklab, var(--al-fg) 13%, var(--al-bg));
-        box-shadow: var(--cs-shadow);
-      }
       /* The team funnel (.ag-team-funnel): on hover or focus while more than one team shows; pressed, it stays and takes the accent. */
       .al-team-funnel {
         z-index: 4;
@@ -1375,37 +1301,6 @@
       .al-marker[data-kind="due"] svg.i {
         width: 10px;
         height: 10px;
-      }
-      /* Role chips: up to two, then "+N", below Manager rows. Compact rows expose roles in
-         the tooltip and accessible label. */
-      .al-holds {
-        flex: none;
-        align-self: flex-start;
-        display: inline-flex;
-        gap: 4px;
-        align-items: center;
-        max-width: 65%;
-        margin: 24px 8px 0 0;
-        overflow: hidden;
-        white-space: nowrap;
-        font-size: 11px;
-        color: var(--al-muted);
-      }
-      .al-row[data-manager-view] .al-holds {
-        margin: 0 8px 6px calc(var(--indent, 18px) + 35px);
-      }
-      .al-role {
-        gap: 4px;
-        height: auto;
-        padding: 1px 5px 1px 2px;
-        border-radius: 9px;
-        font-size: 11px;
-        color: var(--al-fg);
-        background: color-mix(in oklab, var(--al-role-hue) 12%, transparent);
-        box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--al-role-hue) 30%, transparent);
-      }
-      .al {
-        --al-role-hue: var(--al-fg);
       }
       /* Empty and wait states, at native metrics ("px-[15px] py-3", 12px/500 title, 11px/15px faint sentence). */
       .al-empty {
@@ -1487,43 +1382,6 @@
       }
       .al-head .grow {
         flex: 1;
-      }
-      /* The arrangement as one compact select beside the title (writes ui:dock arrange). */
-      .al-view {
-        position: relative;
-        display: inline-flex;
-        align-items: center;
-        flex: 0 1 auto;
-        min-width: 0;
-        margin-left: 4px;
-      }
-      .al-view select {
-        appearance: none;
-        min-width: 0;
-        height: 22px;
-        padding: 0 18px 0 7px;
-        border: 0;
-        border-radius: 6px;
-        font-size: 11px;
-        font-weight: 500;
-        color: var(--al-fg);
-        background: var(--al-hover);
-        cursor: pointer;
-        text-overflow: ellipsis;
-      }
-      .al-view select:hover {
-        background: var(--al-current);
-      }
-      #al-arrange-chevron {
-        position: absolute;
-        right: 4px;
-        display: grid;
-        pointer-events: none;
-        color: var(--al-faint);
-      }
-      #al-arrange-chevron svg.i {
-        width: 12px;
-        height: 12px;
       }
       /* Tally under the find field: each count is a Show filter (search.status in ui:dock). */
       .al-tally {
@@ -1632,33 +1490,17 @@
       .al-row[data-pinned]:focus-within .al-face {
         opacity: 0.85;
       }
-      .al-marker,
-      .al-role {
+      .al-marker {
         display: inline-flex;
         align-items: center;
         flex: none;
       }
-      .al-role img {
-        width: 13px;
-        height: 13px;
-      }
-      .al-row[data-manager-view] .al-holds {
-        position: static;
-        margin: 0 8px 6px 35px;
-      }
-      .al-row:not([data-manager-view]) .al-holds {
-        display: none;
-      }
-      .al-tag,
-      .al-piece {
+      .al-tag {
         position: absolute;
-        left: -3px;
         display: grid;
         place-items: center;
         box-shadow: 0 0 0 1.5px var(--al-row-bg);
         background: var(--al-row-bg);
-      }
-      .al-tag {
         top: -4px;
         left: -4px;
         min-width: 9px;
@@ -1669,21 +1511,36 @@
         line-height: 9px;
         font-weight: 700;
       }
-      .al-piece {
-        left: -4px;
-        bottom: -3px;
-        width: 10px;
-        height: 10px;
-        border-radius: 3px;
-        color: var(--al-muted);
+      /* The mood on a face: a 14px disc with a 12px glyph, bottom right, or top right while the
+         amber ? holds the bottom corner. A steady agent has none; a mood takes the status dot's place. */
+      .al-mood {
+        position: absolute;
+        right: -5px;
+        bottom: -5px;
+        display: grid;
+        place-items: center;
+        width: 14px;
+        height: 14px;
+        z-index: 1;
+        border-radius: 50%;
+        color: var(--al-faint);
+        background: var(--al-row-bg);
+        box-shadow: inset 0 0 0 1px currentColor;
       }
-      .al-piece img {
-        width: 10px;
-        height: 10px;
+      .al-mood[data-corner="top-right"] {
+        top: -5px;
+        bottom: auto;
       }
-      /* The role piece reads as structure, so only the Manager tree shows it; the tooltip names the role. */
-      .al-row:not([data-manager-view]) .al-piece {
-        display: none;
+      .al-mood[data-mood="sunny"] {
+        color: var(--al-busy);
+      }
+      .al-mood[data-mood="struggling"],
+      .al-mood[data-mood="blocked"] {
+        color: var(--al-failed);
+      }
+      .al-mood svg {
+        width: 12px;
+        height: 12px;
       }
       .al-run {
         width: 100%;
@@ -1726,18 +1583,13 @@
         text-transform: uppercase;
       }
       .al-fitem,
-      .al-forg,
-      .al-seg {
+      .al-forg {
         text-transform: none;
         letter-spacing: normal;
         font-weight: 400;
       }
       .al-fpop .cs-mark-spin {
         animation: none;
-      }
-      .al-piece img {
-        filter: grayscale(1);
-        opacity: 0.8;
       }
       .al-run.al-main {
         padding: 6px 8px 6px 12px;
@@ -1761,13 +1613,6 @@
       <header class="al-head">
         <span class="al-title" id="al-title">Agents</span><span class="al-count" id="count">0</span>
         <span class="al-team-need" id="al-run-needs" hidden></span><span class="grow"></span>
-        <label class="al-view" id="al-arrange-wrap" title="Arrange: by workspace, manager or status"
-          ><select id="al-arrange" aria-label="Arrangement">
-            <option value="teams">Workspace</option>
-            <option value="manager">Manager</option>
-            <option value="status">By status</option></select
-          ><span id="al-arrange-chevron" aria-hidden="true"></span
-        ></label>
         <button
           type="button"
           class="al-icon"
@@ -1784,12 +1629,6 @@
           title="Launch agent"
         ></button>
       </header>
-      <label class="al-scope" id="al-scope-wrap"
-        ><span>Group</span
-        ><select id="al-scope" aria-label="Workspace group scope">
-          <option value="">All workspace groups</option></select
-        ><span id="al-scope-chevron" aria-hidden="true"></span
-      ></label>
       <div class="al-findwrap" id="al-find-wrap">
         <div class="al-find" id="al-find">
           <span id="al-search-icon"></span><span class="al-chips" id="al-chips"></span>
@@ -1811,7 +1650,7 @@
             type="button"
             class="al-icon"
             id="al-filter"
-            aria-label="Filter and arrange"
+            aria-label="Filter agents"
             aria-expanded="false"
           ></button>
         </div>
@@ -1837,7 +1676,6 @@
       window.agentListCardMath = (() => {
         const CARD_MOVE_REFUSED = {
           filtered: "Cards can't move while a search or filter is on. Clear them to move it.",
-          byStatus: "Cards move in the By team arrangement. Switch to it to move this one.",
           noPill: "This card has no pill in the tray, so it has no place in the order to move.",
           nowhere: "This card has no other card in its team to move past.",
         };
@@ -1889,7 +1727,10 @@
           if (at < 0) return none;
           let last = at;
           while (last + 1 < rows.length && rows[last + 1].kind !== "team") last++;
-          const top = Math.max(boxes[at].start - 8, boxes[at - 1]?.end ?? -Infinity),
+          // The team's range starts at its first card, as the native list draws no team header.
+          const first = at + 1;
+          if (first > last) return none;
+          const top = Math.max(boxes[first].start - 8, boxes[first - 1]?.end ?? -Infinity),
             bottom = Math.min(boxes[last].end + 24, boxes[last + 1]?.start ?? Infinity);
           if (
             y < top ||
@@ -1899,8 +1740,8 @@
             return none;
           const blocks = teamIndexes(rows, team).map((i) => {
             let last = i;
-            while (last + 1 < rows.length && !["workspace", "team"].includes(rows[last + 1].kind))
-              last++;
+            // A card's block runs to the next card, as the native list's does.
+            while (last + 1 < rows.length && rows[last + 1].kind !== "workspace") last++;
             return {
               id: rows[i].workspace,
               start: boxes[i].start,
@@ -1932,7 +1773,12 @@
         box = document.getElementById("list");
       // Geometry from src/features/viewer/components/agents-tree-view.tsx.
       const TREE_INDENT_PX = 18,
-        MAX_INDENT_LEVELS = 4;
+        MAX_INDENT_LEVELS = 3,
+        CHIPS_LINE_PX = 22,
+        MAX_CHIPS = 2,
+        // A lead with more than NESTED_SHOW + 1 launched agents shows the first NESTED_SHOW, then a
+        // "+N" row; one hidden agent is never worth a row, so it is shown.
+        NESTED_SHOW = 3;
       const WORDS = {
         running: "Working",
         thinking: "Thinking",
@@ -1965,6 +1811,8 @@
         STOPPED = new Set(["done", "completed", "crashed"]),
         CRASHED = new Set(["crashed"]);
       let references = [],
+        allReferences = [],
+        activeTeamKey = null,
         metadata = {},
         sessions = new Map(),
         inbox = new Map(),
@@ -1972,9 +1820,9 @@
         flat = [];
       let temporary = new Set(),
         pendingReveal = null,
+        pendingFocus = null,
         scheduled = 0,
-        visible = true,
-        currentWorkspace = null;
+        visible = true;
       function h(tag, attrs, ...children) {
         const el = document.createElement(tag);
         for (const [key, value] of Object.entries(attrs || {})) {
@@ -2121,8 +1969,9 @@
       }
       // Fold key shapes from src/shared/lib/workspace-key.ts.
       const teamKey = (t) => "#team-fold:" + t,
-        workspaceKey = (t, w) => "#ws-fold:" + t + (w ? "|" + w : "#no-workspace"),
-        managerKey = (t, h) => "#manager-fold:" + t + "|" + h;
+        workspaceKey = (t, w) => "#ws-fold:" + t + "|" + w,
+        // A lead's launched agents open under this key (stored as false); the host knows the shape.
+        managerKey = (t, handle) => "#manager-fold:" + t + "|" + handle;
       const folded = (k) => !freezesFolds && ui.folds?.[k] === true && !temporary.has(k),
         nameOf = (s) => s?.rowNames?.primary || s?.displayName || s?.handle || "Agent",
         // The one needs-you predicate: every count, filter, command and row treatment uses it.
@@ -2198,19 +2047,15 @@
       function rowInset(row) {
         return row.pinnedCopy
           ? 6
-          : 6 +
-              (row.manager ? 16 : row.inWorkspace ? 12 : 0) +
-              Math.min(row.depth || 0, MAX_INDENT_LEVELS) * TREE_INDENT_PX;
+          : 6 + (row.inWorkspace ? 12 : 0) + Math.min(row.depth || 0, MAX_INDENT_LEVELS) * TREE_INDENT_PX;
       }
       function agentHeight(row) {
-        const { s, text } = row;
-        // 4px padding + 20px title (+ 16px detail in Manager view) + 4px padding.
-        let height =
-          (row.manager && !row.pinnedCopy ? 44 : 28) +
+        const { text } = row;
+        // 4px padding + 20px title + 4px padding, and a chips line under a top agent's title.
+        const height =
+          28 +
           (!row.pinnedCopy && row.ref?.parentSource === "chosen" ? 15 : 0) +
-          (row.scopeContext ? 15 : 0) +
-          (row.manager && !row.pinnedCopy && s.roleHoldings?.length ? 24 : 0) +
-          (row.manager && !row.pinnedCopy && subagentsWorking(s) ? 16 : 0);
+          (!row.pinnedCopy && row.chips?.length ? CHIPS_LINE_PX : 0);
         // The ask is one 15px line under the title (+2px gap), so heights never depend on text.
         return height + (text.ask ? 17 : 0);
       }
@@ -2238,7 +2083,6 @@
           s.face,
           s.avatar,
           s.faceTag,
-          s.rolePiece,
           s.pinned,
           s.state === "offline",
           isNeedsYou(s),
@@ -2246,14 +2090,12 @@
           STOPPED.has(s.effectiveStatus),
           text.ask,
           s.launchedBy,
-          s.roleHoldings,
           s.dueWake,
           s.tabHidden,
           s.headless,
           ref.workspace?.label,
           ref.workspaceRef,
           ref.parentSource,
-          row.manager && !row.pinnedCopy && subagentsWorking(s),
         ]);
       }
       function layoutKey(row) {
@@ -2355,6 +2197,8 @@
           down = cs.formatKeys?.("Alt+ArrowDown") || "Alt+↓";
         return `drag to move, or ${up} / ${down}`;
       }
+      // Who launched it: the launcher's name when it is in the list, else its handle.
+      const launcherOf = (row) => (row.via ? nameOf(sessions.get(row.via)) : row.s.launchedBy);
       function tooltipOf(row, live) {
         const { s, text } = row,
           offline = s.state === "offline",
@@ -2377,6 +2221,7 @@
             : WORKING.has(s.effectiveStatus)
               ? [WORDS[s.effectiveStatus], oneLine(text.activity)].filter(Boolean).join(": ")
               : oneLine(text.activity),
+          s.launchedBy ? "Launched by " + launcherOf(row) : null,
           s.startedWith ? "Started with: " + oneLine(s.startedWith).slice(0, 240) : null,
           text.ask,
           offline
@@ -2414,23 +2259,17 @@
             dot.replaceChildren(mark(live.mark));
           }
         }
-        const subagents = item.querySelector(".al-l3");
-        if (subagents) {
-          const count = row.s.subagents,
-            text = ` · ${count} ${count === 1 ? "subagent" : "subagents"}`;
-          if (subagents.lastChild.textContent !== text) subagents.lastChild.textContent = text;
+        const faceKey = (row.s.mood || "") + "|" + live.mark + "|" + live.label,
+          av = item.querySelector(".al-av");
+        if (av && item.__face !== faceKey) {
+          item.__face = faceKey;
+          av.querySelectorAll(".al-mood, .al-dot").forEach((el) => el.remove());
+          av.append(...faceStatus(row.s, live).filter(Boolean));
         }
         const main = item.querySelector(".al-main"),
           tip = tooltipOf(row, live);
         if (main && main.title !== tip) main.title = tip;
         if (main && mainLabel(row, live)) main.setAttribute("aria-label", mainLabel(row, live));
-        item
-          .querySelector(".al-wchip")
-          ?.toggleAttribute(
-            "data-current",
-            !!row.ref.workspace &&
-              currentWorkspace === row.ref.teamKey + "|" + row.ref.workspaceRef,
-          );
         const pinned = !!heldPin(row);
         item.querySelector(".al-pin-slot").hidden = !pinned;
         for (const button of item.querySelectorAll(".al-pin, .al-unpin")) {
@@ -2501,56 +2340,6 @@
           }[s.effectiveStatus] || "unknown";
         return s.state === "offline" && !["ended", "crashed"].includes(kind) ? "offline" : kind;
       }
-      // StageRailShape from src/shared/components/stage-rail.tsx (12px, neutral ink).
-      function stageRail(info) {
-        const role = info.stageRole,
-          label = info.stageLabel || info.storyStatus || "No stage";
-        const rail = h("span", {
-          class: "al-stage-rail",
-          role: "img",
-          "aria-label": label,
-          title: label,
-          "data-rail-role": role || "off",
-        });
-        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-        const height = 12,
-          width = 16,
-          track = 3,
-          y = 4.5,
-          radius = 1.5;
-        svg.setAttribute("width", width);
-        svg.setAttribute("height", height);
-        svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-        const rect = (x, top, w, tall, rx, fill, extra = "") =>
-          `<rect x="${x}" y="${top}" width="${w}" height="${tall}" rx="${rx}" fill="var(--cs-rail-${fill})" ${extra}/>`;
-        if (!role)
-          svg.innerHTML = `<rect x="0.5" y="5" width="15" height="2" rx="1" fill="none" stroke="var(--cs-rail-fill)" stroke-width="1" stroke-dasharray="1.5 1.5"/>`;
-        else if (role === "blocked") {
-          const x = width / 3 + 1.1,
-            wall = 1.75;
-          svg.innerHTML =
-            rect(0, y, width / 3 - 0.6, track, 1, "fill") +
-            rect(x + wall + 1, y, width - x - wall - 1, track, radius, "empty") +
-            rect(x, y - 2.5, wall, track + 5, wall / 2, "wall", 'data-rail="wall"');
-        } else {
-          const third = { not_started: 0, active: 1, review: 2, done: 3 }[role] || 0;
-          svg.innerHTML =
-            rect(0, y, width, track, radius, "empty") +
-            (third
-              ? rect(
-                  0,
-                  y,
-                  role === "done" ? width : (width * third) / 3 - 0.6,
-                  track,
-                  role === "done" ? radius : 1,
-                  role === "done" ? "done" : "fill",
-                  'data-rail="fill"',
-                )
-              : "");
-        }
-        rail.append(svg);
-        return rail;
-      }
       function report(error) {
         setTimeout(() => {
           throw error;
@@ -2615,6 +2404,21 @@
           ...descendants(child, children),
         ]);
       }
+      // The workspaces a top agent manages are those its launch tree reaches, in section order.
+      // Nothing is stored for it.
+      function managedWorkspaces(ref, children) {
+        const managed = new Map();
+        for (const d of descendants(ref, children))
+          if (d.workspaceRef && !managed.has(d.workspaceRef))
+            managed.set(d.workspaceRef, {
+              team: ref.teamKey,
+              workspace: d.workspaceRef,
+              label: d.workspace?.label || "Workspace",
+              title: d.workspace?.storyTitle || d.workspace?.label || "Workspace",
+              rank: d.workspaceRank ?? Infinity,
+            });
+        return [...managed.values()].sort((a, b) => a.rank - b.rank);
+      }
       function flatten(includeFolded = false) {
         const out = [],
           byId = new Map(viewRefs.map((r) => [r.id, r])),
@@ -2624,82 +2428,97 @@
             if (!children.has(ref.parentId)) children.set(ref.parentId, []);
             children.get(ref.parentId).push(ref);
           }
-        const teams = metadata.teamOrder || [...new Set(references.map((r) => r.teamKey))],
-          manager = ui.arrange === "manager";
-        function agent(ref, parentField, inWorkspace) {
+        const teams = metadata.teamOrder || [...new Set(references.map((r) => r.teamKey))];
+        function agent(ref, inWorkspace, top = false) {
           const s = sessions.get(ref.sessionRef);
           if (!s) return;
           let depth = 0,
-            parent = byId.get(ref[parentField]);
+            parent = byId.get(ref.crewParentId);
           while (parent) {
             depth++;
-            parent = byId.get(parent[parentField]);
+            parent = byId.get(parent.crewParentId);
           }
-          const all = manager ? descendants(ref, children) : [],
-            key = managerKey(ref.teamKey, s.handle),
-            canFold = manager && all.length > 0,
-            isFolded = !includeFolded && canFold && folded(key);
-          const hiddenNeeds = isFolded ? all.filter(attention).length : 0,
-            text = lines(s);
+          const text = lines(s),
+            chips = top ? managedWorkspaces(ref, children) : [];
           out.push({
             id: ref.id,
             kind: "agent",
             depth,
-            manager,
             inWorkspace,
-            foldKey: canFold ? key : null,
-            folded: isFolded,
-            hiddenCount: isFolded ? all.length : 0,
-            hiddenNeeds,
+            chips: chips.map(({ rank, ...chip }) => chip),
             selected: ui.selected === s.id || ui.selected === s.sessionId,
             pinned: !!s.pinned,
-            scopeContext: contextIds.has(ref.id),
             parentName: nameOf(sessions.get(byId.get(ref.parentId)?.sessionRef)),
             via: references.find(
               (r) =>
                 r.teamKey === ref.teamKey && sessions.get(r.sessionRef)?.handle === s.launchedBy,
             )?.sessionRef,
-            height: agentHeight({
-              s,
-              text,
-              depth,
-              manager,
-              inWorkspace,
-              ref,
-              scopeContext: contextIds.has(ref.id),
-            }),
+            height: agentHeight({ text, ref, chips }),
             s,
             ref,
             text,
           });
         }
-        if (ui.arrange === "status") {
-          for (const [rank, label] of [
-            [0, "Needs you"],
-            [1, "Working"],
-            [2, "Ready"],
-            [3, "Other"],
-          ]) {
-            const members = viewRefs.filter(
-              (r) =>
-                (CRASHED.has(sessions.get(r.sessionRef)?.effectiveStatus) ||
-                sessions.get(r.sessionRef)?.state === "offline"
-                  ? 3
-                  : subagentsWorking(sessions.get(r.sessionRef))
-                    ? 1
-                    : (r.statusGroup ?? 3)) === rank,
-            );
-            if (!members.length) continue;
-            out.push({ id: "status:" + rank, kind: "heading", label, height: 26 });
-            for (const ref of members) agent(ref, null, false);
-          }
-          return out;
+        const descend = (ref) => (children.get(ref.id) || []).flatMap((c) => [c, ...descend(c)]);
+        // One group's launch tree in order: each lead's agents under it, the first few of a long
+        // list, then a "+N" row that opens the rest in place.
+        function crew(members, team, inWorkspace, top) {
+          const ordered = [...members].sort(
+              (a, b) => (a.crewOrder ?? a.order) - (b.crewOrder ?? b.order),
+            ),
+            ids = new Set(ordered.map((r) => r.id)),
+            kids = new Map(),
+            seen = new Set();
+          for (const ref of ordered)
+            if (ref.crewParentId && ids.has(ref.crewParentId)) {
+              if (!kids.has(ref.crewParentId)) kids.set(ref.crewParentId, []);
+              kids.get(ref.crewParentId).push(ref);
+            }
+          const walk = (ref, depth) => {
+            if (seen.has(ref.id)) return;
+            seen.add(ref.id);
+            agent(ref, inWorkspace, top);
+            const list = kids.get(ref.id) || [],
+              handle = sessions.get(ref.sessionRef)?.handle,
+              key = managerKey(team, handle),
+              long = !!handle && list.length > NESTED_SHOW + 1,
+              open =
+                includeFolded || freezesFolds || ui.folds?.[key] === false || temporary.has(key),
+              shown = long && !open ? list.slice(0, NESTED_SHOW) : list;
+            for (const child of shown) walk(child, depth + 1);
+            if (!long || includeFolded || freezesFolds) return;
+            const hidden = list.slice(NESTED_SHOW),
+              tally = tallyOf(hidden.flatMap((c) => [c, ...descend(c)]).map((r) => sessions.get(r.sessionRef)));
+            // What the row hides stays hidden, with the agents those launched.
+            if (!open) for (const child of hidden) for (const r of [child, ...descend(child)]) seen.add(r.id);
+            out.push({
+              id: "crew-more:" + ref.id,
+              kind: "crew-more",
+              team,
+              ref,
+              depth: depth + 1,
+              inWorkspace,
+              foldKey: key,
+              open,
+              count: hidden.length,
+              reveal: hidden[0].id,
+              needs: tally.waiting,
+              working: tally.working,
+              height: 28,
+            });
+          };
+          const isRoot = (r) => !(r.crewParentId && ids.has(r.crewParentId));
+          for (const ref of ordered.filter(isRoot)) walk(ref, 0);
+          for (const ref of ordered) walk(ref, 0);
         }
         for (const team of teams) {
           const refs = viewRefs.filter((r) => r.teamKey === team);
           if (!refs.length) continue;
+          // One context needs no header: its row stays in the model (cards drag against it) at
+          // no height, and its fold is ignored so nothing can hide behind a header nobody sees.
           const key = teamKey(team),
-            isFolded = !includeFolded && folded(key);
+            solo = listedTeams().length <= 1,
+            isFolded = !solo && !includeFolded && folded(key);
           out.push({
             id: "team:" + team,
             kind: "team",
@@ -2707,74 +2526,49 @@
             names: metadata.teamNames?.[team],
             foldKey: key,
             folded: isFolded,
+            solo,
             needs: isFolded ? refs.filter(attention).length : 0,
-            funnel: listedTeams().length > 1,
+            funnel: !solo,
             focused: focusTeam() === team,
             count: refs.length,
-            height: 36,
+            height: solo ? 0 : 36,
           });
           if (isFolded) continue;
-          if (manager) {
-            let noManager = false;
-            for (const ref of refs) {
-              let parent = byId.get(ref.parentId),
-                hidden = false;
-              while (parent) {
-                if (
-                  !includeFolded &&
-                  folded(managerKey(team, sessions.get(parent.sessionRef)?.handle))
-                )
-                  hidden = true;
-                parent = byId.get(parent.parentId);
-              }
-              if (hidden) continue;
-              if (!ref.parentId && !children.has(ref.id) && !noManager) {
-                out.push({
-                  id: "unmanaged:" + team,
-                  kind: "heading",
-                  label: "No manager",
-                  height: 26,
-                });
-                noManager = true;
-              }
-              agent(ref, "parentId", false);
-            }
-          } else {
-            const groups = new Map();
-            for (const ref of refs) {
-              const id = ref.workspaceRef || "";
-              if (!groups.has(id)) groups.set(id, []);
-              groups.get(id).push(ref);
-            }
-            // Workspace and crew ranks are supplied by the host.
-            for (const [workspace, members] of [...groups].sort(
-              (a, b) => a[1][0].workspaceRank - b[1][0].workspaceRank,
-            )) {
-              const key = workspaceKey(team, workspace),
-                isFolded =
-                  !includeFolded &&
-                  (folded(key) || activeDrag?.id === "workspace:" + team + "|" + workspace);
-              out.push({
-                id: "workspace:" + team + "|" + workspace,
-                kind: "workspace",
-                team,
-                workspace,
-                info: members[0].workspace,
-                foldKey: key,
-                folded: isFolded,
-                dragging: activeDrag?.id === "workspace:" + team + "|" + workspace,
-                members: members.map((r) => r.sessionRef),
-                machineOffline: members.some(
-                  (r) => sessions.get(r.sessionRef)?.state === "offline",
-                ),
-                height: 30,
-              });
-              if (!isFolded)
-                for (const ref of [...members].sort(
-                  (a, b) => (a.crewOrder ?? a.order) - (b.crewOrder ?? b.order),
-                ))
-                  agent(ref, "crewParentId", !!workspace);
-            }
+          const groups = new Map();
+          for (const ref of refs) {
+            const id = ref.workspaceRef || "";
+            if (!groups.has(id)) groups.set(id, []);
+            groups.get(id).push(ref);
+          }
+          // Agents outside any workspace (the main area or the file area) come first, with no
+          // heading, and the crew they launched hangs under them.
+          const top = groups.get("");
+          groups.delete("");
+          if (top) crew(top, team, false, true);
+          // Workspace and crew ranks are supplied by the host.
+          for (const [workspace, members] of [...groups].sort(
+            (a, b) => a[1][0].workspaceRank - b[1][0].workspaceRank,
+          )) {
+            const key = workspaceKey(team, workspace),
+              isFolded =
+                !includeFolded &&
+                (folded(key) || activeDrag?.id === "workspace:" + team + "|" + workspace);
+            out.push({
+              id: "workspace:" + team + "|" + workspace,
+              kind: "workspace",
+              team,
+              workspace,
+              info: members[0].workspace,
+              foldKey: key,
+              folded: isFolded,
+              dragging: activeDrag?.id === "workspace:" + team + "|" + workspace,
+              members: members.map((r) => r.sessionRef),
+              machineOffline: members.some(
+                (r) => sessions.get(r.sessionRef)?.state === "offline",
+              ),
+              height: 30,
+            });
+            if (!isFolded) crew(members, team, true, false);
           }
         }
         return out;
@@ -2855,15 +2649,13 @@
       document.addEventListener("focusout", cardFocusOut);
       window.addEventListener("blur", clearCardFocus);
       function cardRefusal(row) {
-        // Architecture: hidden cards leave a drop's position ambiguous; only unfiltered By team can move.
-        if (ui.arrange !== "teams") return CARD_MOVE_REFUSED.byStatus;
+        // Architecture: hidden cards leave a drop's position ambiguous; only an unfiltered list can move.
         const filter = search();
         if (
           filter.query.trim() ||
           filter.status !== "all" ||
           ui.workspaceFilter ||
-          ui.agentFilter ||
-          railScope
+          ui.agentFilter
         )
           return CARD_MOVE_REFUSED.filtered;
         if (!workspaceOrder(row.team).includes(row.workspace)) return CARD_MOVE_REFUSED.noPill;
@@ -3080,24 +2872,21 @@
       // later children, its own elbow (the trunk runs on when a sibling follows), and a stem down
       // from its avatar when its crew is shown under it.
       function planConnectors(rows) {
+        const inTree = (row) => (row.kind === "agent" && !row.pinnedCopy) || row.kind === "crew-more";
         const laterAt = (i, depth) => {
-          for (
-            let j = i + 1;
-            j < rows.length && rows[j].kind === "agent" && !rows[j].pinnedCopy;
-            j++
-          ) {
+          for (let j = i + 1; j < rows.length && inTree(rows[j]); j++) {
             if (rows[j].depth < depth) return false;
             if (rows[j].depth === depth) return true;
           }
           return false;
         };
         rows.forEach((row, i) => {
-          if (row.kind !== "agent" || row.pinnedCopy) return;
+          if (!inTree(row)) return;
           const next = rows[i + 1],
             d = row.depth || 0,
             pass = [];
           for (let level = 1; level < d; level++) if (laterAt(i, level)) pass.push(level);
-          const stem = next?.kind === "agent" && !next.pinnedCopy && next.depth > d;
+          const stem = row.kind === "agent" && !!next && inTree(next) && next.depth > d;
           row.tree = d || stem ? { d, pass, tee: d > 0 && laterAt(i, d), stem } : null;
         });
       }
@@ -3105,22 +2894,25 @@
         // Avatar left edge at depth d is base + 18d; its centre is the trunk for depth d + 1.
         const base = 6 + rowInset({ ...row, depth: 0 }),
           at = (level) => base + (Math.min(level, MAX_INDENT_LEVELS) - 1) * TREE_INDENT_PX + 10,
-          line = (k, left, width) =>
+          line = (k, left, width, deep) =>
             h("span", {
               class: "al-tree",
               "data-k": k,
+              "data-deep": deep,
               "aria-hidden": "true",
               style: `left:${left}px${width ? `;width:${width}px` : ""}`,
             });
         const { d, pass, tee, stem } = row.tree,
-          out = pass.map((level) => line("pass", at(level)));
+          // A trunk that serves children at level 4 or deeper is drawn dashed.
+          out = pass.map((level) => line("pass", at(level), 0, level >= MAX_INDENT_LEVELS));
         if (d) {
           const x = at(d),
-            child = base + Math.min(d, MAX_INDENT_LEVELS) * TREE_INDENT_PX;
-          if (tee) out.push(line("pass", x));
-          out.push(line("elbow", x, child - x - 3));
+            child = base + Math.min(d, MAX_INDENT_LEVELS) * TREE_INDENT_PX,
+            deep = d >= MAX_INDENT_LEVELS;
+          if (tee) out.push(line("pass", x, 0, deep));
+          out.push(line("elbow", x, child - x - 3, deep));
         }
-        if (stem) out.push(line("stem", at(d + 1)));
+        if (stem) out.push(line("stem", at(d + 1), 0, d + 1 >= MAX_INDENT_LEVELS));
         return out;
       }
       function wsTail(t) {
@@ -3147,13 +2939,6 @@
               )
             : null,
           t.failed ? h("span", { class: "al-hot" }, mark("crashed", 9), String(t.failed)) : null,
-          h(
-            "span",
-            { class: "al-bar" },
-            ["waiting", "failed", "working", "other"]
-              .filter((k) => t[k])
-              .map((k) => h("i", { "data-k": k, style: `flex:${t[k]}` })),
-          ),
           String(t.total),
         );
       }
@@ -3172,6 +2957,49 @@
         "fine-dog",
         "rubber-duck",
       ];
+      // The mood an agent reports through signal_progress, drawn with Lucide's own paths. A mood the
+      // pane does not know reads as steady: no badge.
+      const MOODS = {
+        sunny: [
+          "Going well",
+          '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-17.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
+        ],
+        cloudy: ["Slowing down", '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>'],
+        struggling: [
+          "Struggling",
+          '<path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242M8 19v1M8 14v1M16 19v1M16 14v1M12 21v1M12 16v1"/>',
+        ],
+        blocked: ["Blocked", '<circle cx="12" cy="12" r="10"/><line x1="9" x2="15" y1="15" y2="9"/>'],
+      };
+      function moodBadge(mood, topRight) {
+        const entry = MOODS[mood];
+        if (!entry) return null;
+        const badge = h("span", {
+          class: "al-mood",
+          role: "img",
+          "data-mood": mood,
+          "data-corner": topRight ? "top-right" : "bottom-right",
+          "aria-label": entry[0],
+          title: entry[0],
+        });
+        badge.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${entry[1]}</svg>`;
+        return badge;
+      }
+      // What sits on the face's corners: the mood badge, and the status dot. A mood takes the dot's
+      // place, except the amber ?, which keeps the bottom right (the mood moves to the top right).
+      function faceStatus(s, live) {
+        const needs = live.mark === "question",
+          badge = moodBadge(s.mood, needs);
+        if (badge && !needs) return [badge];
+        return [
+          badge,
+          h(
+            "span",
+            { class: "al-dot", role: "img", "aria-label": live.label },
+            mark(live.mark),
+          ),
+        ];
+      }
       function faceOf(session, label) {
         if (session.face?.kind === "image")
           return h("img", { class: "al-face", src: session.face.src, alt: "" });
@@ -3208,6 +3036,145 @@
           style: session.face?.color ? `background:${session.face.color}` : null,
         });
       }
+      function workspaceChip(chip) {
+        return h(
+          "button",
+          {
+            type: "button",
+            class: "al-wchip",
+            "data-cs-focus-key": "chip:" + chip.workspace,
+            "data-workspace": chip.workspace,
+            title: chip.title,
+            "aria-label": "Go to workspace " + chip.label,
+            onclick: () => jumpToWorkspace(chip.team, chip.workspace),
+          },
+          icon("layers"),
+          h("span", { text: chip.label }),
+        );
+      }
+      // The line of workspace chips under a top agent: two at most, then "+N" opening the rest.
+      function chipsLine(row) {
+        const rest = row.chips.slice(MAX_CHIPS);
+        return h(
+          "div",
+          { class: "al-wchips", style: `padding-left:${rowInset(row) + 27}px` },
+          row.chips.slice(0, MAX_CHIPS).map(workspaceChip),
+          rest.length
+            ? h(
+                "button",
+                {
+                  type: "button",
+                  class: "al-wchip",
+                  "data-more": true,
+                  "data-cs-focus-key": "chips-more",
+                  "aria-haspopup": "menu",
+                  "aria-label": `${rest.length} more ${rest.length === 1 ? "workspace" : "workspaces"}`,
+                  title: rest.map((chip) => chip.label).join(", "),
+                  onclick: (event) => toggleChipMenu(event.currentTarget, rest),
+                },
+                "+" + rest.length,
+              )
+            : null,
+        );
+      }
+      let chipMenu = null;
+      function closeChipMenu(focus = false) {
+        if (!chipMenu) return;
+        const { menu, anchor } = chipMenu;
+        chipMenu = null;
+        anchor.setAttribute("aria-expanded", "false");
+        menu.remove();
+        if (focus && anchor.isConnected) anchor.focus({ preventScroll: true });
+      }
+      function toggleChipMenu(anchor, chips) {
+        if (chipMenu?.anchor === anchor) return closeChipMenu(true);
+        closeChipMenu();
+        const menu = h(
+          "div",
+          {
+            class: "al-chip-menu",
+            role: "menu",
+            "aria-label": "More workspaces",
+            onkeydown: (event) => {
+              const items = [...menu.querySelectorAll("button")],
+                at = items.indexOf(document.activeElement);
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                closeChipMenu(true);
+              } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                items[(at + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].focus();
+              }
+            },
+          },
+          chips.map((chip) =>
+            h(
+              "button",
+              {
+                type: "button",
+                role: "menuitem",
+                title: chip.title,
+                onclick: () => jumpToWorkspace(chip.team, chip.workspace),
+              },
+              icon("layers"),
+              h("span", { text: chip.label }),
+            ),
+          ),
+        );
+        anchor.setAttribute("aria-expanded", "true");
+        document.querySelector(".al").append(menu);
+        const at = anchor.getBoundingClientRect(),
+          gap = 6;
+        menu.style.left = `${Math.max(gap, Math.min(at.left, innerWidth - menu.offsetWidth - gap))}px`;
+        const below = at.bottom + 4 + menu.offsetHeight <= innerHeight - gap;
+        menu.style.top = `${below ? at.bottom + 4 : Math.max(gap, at.top - 4 - menu.offsetHeight)}px`;
+        chipMenu = { menu, anchor };
+        menu.querySelector("button")?.focus({ preventScroll: true });
+      }
+      document.addEventListener("pointerdown", (event) => {
+        if (chipMenu && !chipMenu.menu.contains(event.target) && !chipMenu.anchor.contains(event.target))
+          closeChipMenu();
+      });
+      box.addEventListener("scroll", () => closeChipMenu(), { passive: true });
+      // The "+N" row of a long launch tree: opens the hidden agents in place, and closes them again.
+      function crewMore(row) {
+        const noun = (n) => (n === 1 ? "agent" : "agents"),
+          dots = [
+            row.needs ? ["question", "needs", `${row.needs} ${row.needs === 1 ? "needs" : "need"} you`] : null,
+            row.working ? ["thinking", "working", `${row.working} working`] : null,
+          ].filter(Boolean),
+          hiding = row.open ? "Show fewer" : `+${row.count} more`,
+          label = row.open
+            ? `Show fewer agents launched by ${nameOf(sessions.get(row.ref.sessionRef))}`
+            : `Show ${row.count} more ${noun(row.count)}${dots.length ? ", " + dots.map((d) => d[2]).join(", ") : ""}`;
+        const lead = !row.open && dots[0];
+        return h(
+          "button",
+          {
+            type: "button",
+            class: "al-crew-more",
+            "data-cs-focus-key": "crew-more",
+            "aria-expanded": String(row.open),
+            "aria-label": label,
+            title: label,
+            style: `padding-left:${rowInset(row)}px`,
+            onclick: () => toggleCrew(row),
+          },
+          h("span", { class: "al-crew-glyph", "aria-hidden": "true" }, foldChevron()),
+          h("span", { class: "al-crew-text", text: hiding }),
+          lead
+            ? h("span", { class: "al-crew-dot", "data-tone": lead[1], "aria-hidden": "true" }, mark(lead[0], 8))
+            : null,
+        );
+      }
+      function toggleCrew(row) {
+        // Opening moves focus to the first agent it reveals; closing keeps it on this row.
+        pendingFocus = row.open
+          ? { id: row.id, selector: ".al-crew-more" }
+          : { id: row.reveal, selector: ".al-main" };
+        fold(row.foldKey, row.open);
+      }
       function render(row) {
         const item = h("div", { class: "al-item", role: "listitem", "data-row-id": row.id });
         if (row.kind === "agent" && newSessions.delete(row.s.id)) item.classList.add("al-enter");
@@ -3227,6 +3194,15 @@
         }
         if (row.kind === "heading") {
           item.append(h("h2", { class: "al-section", text: row.label }));
+          return item;
+        }
+        if (row.kind === "crew-more") {
+          if (row.tree) item.append(...connectors(row));
+          item.append(crewMore(row));
+          return item;
+        }
+        if (row.kind === "team" && row.solo) {
+          item.hidden = true;
           return item;
         }
         if (row.kind === "team") {
@@ -3275,7 +3251,10 @@
           return item;
         }
         if (row.kind === "workspace") {
-          const title = row.info?.label || "No workspace",
+          const title = row.info?.label || "Workspace",
+            // The stage word belongs to a story workspace; it gives way before the name does.
+            stage = row.info?.kind === "story" ? row.info.stageLabel || row.info.storyStatus : "",
+            machine = row.info?.machineId && row.info.machineId !== "local" ? row.info.machineId : "",
             tally = tallyOf(row.members.map((id) => sessions.get(id)));
           item.__tally = JSON.stringify(tally);
           const card = h(
@@ -3283,53 +3262,49 @@
             {
               id: row.id,
               class: "al-ws-card",
+              "data-closed": row.folded,
               "data-dragging": row.dragging,
-              "data-codesense-row": row.workspace
-                ? JSON.stringify({
-                    kind: "workspace",
-                    workspaceId: row.workspace,
-                    teamKey: row.team,
-                  })
-                : null,
+              "data-codesense-row": JSON.stringify({
+                kind: "workspace",
+                workspaceId: row.workspace,
+                teamKey: row.team,
+              }),
+              title: [
+                row.info?.storyTitle || title,
+                row.info?.sourceRepoSlug,
+                machine &&
+                  (row.machineOffline
+                    ? `${machine} is offline. CodeSense is reconnecting.`
+                    : `Runs on ${machine}`),
+              ]
+                .filter(Boolean)
+                .join("\n"),
             },
             toggleButton(
               row,
               "al-ws-head",
               foldChevron(),
-              row.info?.kind === "story" ? stageRail(row.info) : icon("folder"),
-              h("span", { class: "al-ws-name", text: title, title: row.info?.storyTitle || title }),
-              h("span", { class: "al-ws-meta", text: row.info?.sourceRepoSlug || "" }),
-              row.info?.machineId && row.info.machineId !== "local"
-                ? h(
-                    "span",
-                    {
-                      class: "al-ws-machine",
-                      "data-offline": row.machineOffline,
-                      title: row.machineOffline
-                        ? `${row.info.machineId} is offline. CodeSense is reconnecting.`
-                        : `Runs on ${row.info.machineId}`,
-                    },
-                    icon(row.machineOffline ? "wifi-off" : "monitor"),
-                    h("span", { text: row.info.machineId }),
-                  )
-                : null,
+              icon("layers"),
+              h(
+                "span",
+                { class: "al-ws-title" },
+                h("span", { class: "al-ws-name", text: title }),
+                stage ? h("span", { class: "al-ws-stage", text: stage }) : null,
+              ),
               wsTail(tally),
             ),
           );
           card.append(launchButton(row, title));
           const head = card.querySelector(".al-ws-head");
-          if (row.workspace) {
-            head.addEventListener("pointerdown", (e) => beginCardDrag(e, row));
-            head.setAttribute("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown");
-            head.title = moveHint();
-            head.addEventListener("pointerenter", () => (head.title = moveHint()));
-            if (row.movable) {
-              const grip = h("span", { class: "al-ws-grip", "aria-hidden": "true" });
-              grip.innerHTML = GRIP;
-              head.prepend(grip);
-            }
+          head.addEventListener("pointerdown", (e) => beginCardDrag(e, row));
+          head.setAttribute("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown");
+          head.title = moveHint();
+          head.addEventListener("pointerenter", () => (head.title = moveHint()));
+          if (row.movable) {
+            const grip = h("span", { class: "al-ws-grip", "aria-hidden": "true" });
+            grip.innerHTML = GRIP;
+            head.prepend(grip);
           }
-          if (row.info?.sourceRepoSlug) card.title = row.info.sourceRepoSlug;
           item.append(card);
           return item;
         }
@@ -3339,11 +3314,11 @@
           offline = s.state === "offline",
           depth = Math.min(row.depth, MAX_INDENT_LEVELS);
         item.__live = JSON.stringify(live);
+        item.__face = (s.mood || "") + "|" + live.mark + "|" + live.label;
         const root = h("div", {
           class: "al-row",
           id: "agent-row:" + (row.pinnedCopy ? "pinned:" : "") + ref.id,
           "data-pinned": row.pinned,
-          "data-manager-view": row.manager && !row.pinnedCopy,
           "data-agent-id": s.id,
           "data-handle": s.handle,
           "data-depth": row.depth,
@@ -3355,20 +3330,12 @@
           "data-codesense-row": JSON.stringify({ kind: "agent", sessionId: s.sessionId || s.id }),
         });
         if (row.tree) item.append(...connectors(row));
-        if (row.foldKey) {
-          const button = toggleButton(row, "al-fold", foldChevron());
-          button.setAttribute(
-            "aria-label",
-            `${row.folded ? "Expand" : "Collapse"} ${label}'s crew`,
-          );
-          button.toggleAttribute("data-folded", row.folded);
-          button.style.left = `${2 + depth * TREE_INDENT_PX}px`;
-          root.append(button);
-        }
-        const subs = subagentsWorking(s) ? s.subagents : 0;
         const title = h(
           "span",
           { class: "al-line-title" },
+          row.depth >= MAX_INDENT_LEVELS
+            ? h("span", { class: "al-lvl", "aria-hidden": "true", text: "L" + (row.depth + 1) })
+            : null,
           h("span", { class: "al-name", title: s.rowNames?.full || label, text: label }),
         );
         const state = live.word ? stateEl(live) : null;
@@ -3418,67 +3385,25 @@
         );
         first.append(...markers);
         if (state) first.append(state);
-        if (row.hiddenCount) {
-          const n = row.hiddenCount,
-            need = row.hiddenNeeds,
-            description = `${n} ${n === 1 ? "agent" : "agents"} folded${need ? `, ${need} ${need === 1 ? "needs" : "need"} you` : ""}`;
-          first.append(
+        // The via pill reveals the launcher wherever it isn't the visible tree parent.
+        const launcher = launcherOf(row);
+        if (!row.pinnedCopy && s.launchedBy && !ref.crewParentId)
+          title.append(
             h(
               "span",
               {
-                class: "al-folded",
-                role: "img",
-                "data-needs": need > 0,
-                title: description,
-                "aria-label": description,
+                class: "al-via",
+                role: "button",
+                "aria-label": `Launched by ${launcher}, who is not above it in this tree: show them`,
+                title: `Launched by ${launcher}, who is not above it in this tree. Click to show them.`,
+                onclick: (event) => {
+                  event.stopPropagation();
+                  revealAgent(row.via);
+                },
               },
-              need ? mark("question", 6) : null,
-              "+" + n,
+              viaGlyph(),
             ),
           );
-        }
-        const second = h("span", { class: "al-l2" }),
-          role = s.rowNames?.secondary || s.role || s.queueRole || "",
-          details = [remoteMachine(s), s.model]
-            .filter(Boolean)
-            .join(" · ");
-        // The via pill reveals the launcher wherever it isn't the visible tree parent.
-        const launcher = row.via ? nameOf(sessions.get(row.via)) : s.launchedBy;
-        const viaPill = (withName) =>
-          !row.pinnedCopy && s.launchedBy && (row.manager || !ref.crewParentId)
-            ? h(
-                "span",
-                {
-                  class: "al-via",
-                  role: "button",
-                  "aria-label": "Launched by " + launcher + ": show it",
-                  title: "Launched by " + launcher,
-                  onclick: (event) => {
-                    event.stopPropagation();
-                    revealAgent(row.via);
-                  },
-                },
-                viaGlyph(),
-              )
-            : null;
-        // Manager view's second line names the workspace (the current one in full ink), then the role.
-        if (row.manager && !row.pinnedCopy) {
-          const ws = ref.workspace?.label;
-          second.append(
-            h("span", {
-              class: "al-wchip",
-              "data-none": !ws,
-              "data-current": ws && currentWorkspace === ref.teamKey + "|" + ref.workspaceRef,
-              title: ref.workspace?.storyTitle || ws || "No workspace",
-              text: ws || "no workspace",
-            }),
-            h("span", { class: "al-l2-head", text: role }),
-            ...[viaPill()].filter(Boolean),
-          );
-        } else {
-          const via = viaPill();
-          if (via) title.append(via);
-        }
         const main = h(
           "button",
           {
@@ -3516,29 +3441,7 @@
                   text: String(s.faceTag),
                 })
               : null,
-            s.rolePiece
-              ? h(
-                  "span",
-                  {
-                    class: "al-piece",
-                    role: "img",
-                    "aria-label": s.rolePiece.label,
-                    title: s.rolePiece.label,
-                  },
-                  s.rolePiece.src
-                    ? h("img", { src: s.rolePiece.src, alt: "" })
-                    : icon(s.rolePiece.piece === "manager" ? "crown" : "user"),
-                )
-              : null,
-            h(
-              "span",
-              {
-                class: "al-dot",
-                role: "img",
-                "aria-label": live.label,
-              },
-              mark(live.mark),
-            ),
+            faceStatus(s, live),
           ),
           h(
             "span",
@@ -3546,16 +3449,6 @@
             first,
             !row.pinnedCopy && ref.parentSource === "chosen"
               ? h("span", { class: "al-chosen", text: "Chosen manager: " + row.parentName })
-              : null,
-            row.scopeContext ? h("span", { class: "al-chosen", text: "Manager context" }) : null,
-            second,
-            row.manager && !row.pinnedCopy && subs
-              ? h(
-                  "span",
-                  { class: "al-l3" },
-                  h("span", { class: "al-l2-busy", text: "Working" }),
-                  ` · ${subs} ${subs === 1 ? "subagent" : "subagents"}`,
-                )
               : null,
             text.ask
               ? h(
@@ -3568,7 +3461,6 @@
               : null,
           ),
         );
-        if (row.scopeContext) main.dataset.context = "true";
         main.style.paddingLeft = rowInset(row) + "px";
         main.title = tooltipOf(row, live);
         const refreshTooltip = () => {
@@ -3613,32 +3505,7 @@
         );
         root.append(pinButton(row, "al-unpin"));
         schedulePinControls();
-        if (s.roleHoldings?.length)
-          root.append(
-            h(
-              "span",
-              { class: "al-holds" },
-              s.roleHoldings.slice(0, 2).map((held) =>
-                h(
-                  "span",
-                  {
-                    class: "al-role",
-                    role: "img",
-                    "aria-label": held.title || held.label,
-                    title: held.title || held.label,
-                  },
-                  held.src ? h("img", { src: held.src, alt: "" }) : icon("users"),
-                  h("span", { text: held.name || held.label }),
-                ),
-              ),
-              s.roleHoldings.length > 2
-                ? h("span", {
-                    text: `+${s.roleHoldings.length - 2}`,
-                    title: s.roleHoldings.map((r) => r.label).join(", "),
-                  })
-                : null,
-            ),
-          );
+        if (!row.pinnedCopy && row.chips.length) root.append(chipsLine(row));
         item.append(root);
         applyMessages(item, row);
         return item;
@@ -3650,12 +3517,9 @@
       let initialReady = false,
         sessionsReceived = false,
         viewRefs = [],
-        contextIds = new Set(),
         shownPins = [],
         expandedPins = false,
         freezesFolds = false,
-        railScope = null,
-        railScopeTitle = "Group",
         menuOpen = false,
         counts = {},
         visibleCount = 0,
@@ -3674,7 +3538,10 @@
           references.some((r) => r.teamKey === t),
         );
       const checklistTeams = () => {
-        const teams = [...new Set([...(metadata.pane?.openTeams || []), ...listedTeams()])];
+        const open = (metadata.pane?.openTeams || []).filter(
+          (t) => !activeTeamKey || t === activeTeamKey,
+        );
+        const teams = [...new Set([...open, ...listedTeams()])];
         const order = metadata.pane?.teamOrder || metadata.teamOrder || teams;
         return teams.sort((a, b) => order.indexOf(a) - order.indexOf(b));
       };
@@ -3699,7 +3566,6 @@
       let dockSequence = 0;
       function writeDock(patch) {
         ui = { ...ui, ...patch };
-        syncAgentView();
         paint();
         const requestId = dockPrefix + ":" + ++dockSequence;
         pendingDock.set(requestId, patch);
@@ -3707,40 +3573,6 @@
           pendingDock.delete(requestId);
           report(error);
         });
-      }
-      let arrangementAnchor = null;
-      function captureArrangementAnchor() {
-        const top = box.getBoundingClientRect().top;
-        const row = [...box.querySelectorAll("[data-row-id]")].find(
-          (el) =>
-            flat.some((r) => r.id === el.dataset.rowId && r.kind === "agent") &&
-            el.getBoundingClientRect().bottom > top,
-        );
-        return {
-          id: row?.dataset.rowId,
-          within: row ? row.getBoundingClientRect().top - top : 0,
-          offset: box.scrollTop,
-          inset:
-            box.querySelector("[data-cs-virtual-list]").getBoundingClientRect().top -
-            top +
-            box.scrollTop,
-        };
-      }
-      function restoreArrangementAnchor(anchor) {
-        const at = flat.findIndex((r) => r.id === anchor.id);
-        box.scrollTop =
-          at < 0
-            ? anchor.offset
-            : Math.max(
-                0,
-                anchor.inset + flat.slice(0, at).reduce((n, r) => n + r.height, 0) - anchor.within,
-              );
-        list?.refresh();
-      }
-      function changeArrange(next) {
-        if (next === ui.arrange) return;
-        arrangementAnchor = captureArrangementAnchor();
-        writeDock({ arrange: next });
       }
       function setSearch(patch) {
         return writeDock({ search: { ...search(), ...patch } });
@@ -3765,7 +3597,6 @@
           });
       }
       function clearAll() {
-        railScope = null;
         writeDock({
           hiddenTeams: [],
           teamFocus: null,
@@ -3800,10 +3631,7 @@
           ws = ui.workspaceFilter;
         return (
           (!ui.agentFilter || s?.agentKey === ui.agentFilter.agentKey) &&
-          (!ws || (ref.teamKey === ws.teamKey && (ref.workspaceRef ?? "") === ws.workspaceId)) &&
-          (!railScope ||
-            (ref.teamKey === railScope.teamKey &&
-              metadata.pane?.railKeys?.[ref.teamKey]?.[ref.workspaceRef] === railScope.railKey))
+          (!ws || (ref.teamKey === ws.teamKey && (ref.workspaceRef ?? "") === ws.workspaceId))
         );
       }
       function planView() {
@@ -3823,19 +3651,8 @@
         const matchesNow = base.filter((r) => matches(r));
         visibleCount = matchesNow.length;
         const ids = new Set(matchesNow.map((r) => r.id));
-        if (ui.arrange === "manager") {
-          const byId = new Map(references.map((r) => [r.id, r]));
-          for (const ref of matchesNow) {
-            let parent = byId.get(ref.parentId);
-            while (parent) {
-              ids.add(parent.id);
-              parent = byId.get(parent.parentId);
-            }
-          }
-        }
-        contextIds = new Set([...ids].filter((id) => !matchesNow.some((r) => r.id === id)));
         viewRefs = references.filter((r) => ids.has(r.id));
-        freezesFolds = !!filter.query.trim() || !!ui.workspaceFilter || !!railScope;
+        freezesFolds = !!filter.query.trim() || !!ui.workspaceFilter;
         const pinIds = new Set(metadata.pane?.pinnedRefs || []);
         shownPins = references.filter(
           (ref) =>
@@ -3858,11 +3675,9 @@
         return !ws
           ? ""
           : metadata.pane?.workspaceLabel ||
-              (ws.workspaceId === ""
-                ? "No workspace"
-                : references.find(
-                    (r) => r.teamKey === ws.teamKey && r.workspaceRef === ws.workspaceId,
-                  )?.workspace?.label || "Workspace");
+              references.find((r) => r.teamKey === ws.teamKey && r.workspaceRef === ws.workspaceId)
+                ?.workspace?.label ||
+              "Workspace";
       }
       function paintChrome() {
         const f = search(),
@@ -3871,7 +3686,6 @@
             f.status !== "all" ||
             ui.workspaceFilter ||
             ui.agentFilter ||
-            railScope ||
             references.some((r) => hiddenTeams().includes(r.teamKey));
         $("count").textContent = showRuns
           ? runs === null
@@ -3881,11 +3695,7 @@
             ? `${visibleCount}/${references.length}`
             : String(references.length);
         $("al-title").textContent = showRuns ? "Run history" : "Agents";
-        for (const id of ["al-arrange-wrap", "al-find-wrap", "list"]) $(id).hidden = showRuns;
-        // Group shows only when this team has workspace groups (or a scope is still chosen).
-        $("al-scope-wrap").hidden =
-          showRuns ||
-          (!railScope && !checklistTeams().some((t) => metadata.pane?.rails?.[t]?.length));
+        for (const id of ["al-find-wrap", "list"]) $(id).hidden = showRuns;
         $("al-runs").hidden = !showRuns;
         $("al-history").setAttribute("aria-pressed", String(showRuns));
         $("al-history").setAttribute("aria-label", showRuns ? "Back to agents" : "Run history");
@@ -3896,7 +3706,6 @@
         $("al-run-needs").hidden = !showRuns || !need;
         $("al-run-needs").replaceChildren(mark("question", 6), String(need));
         $("al-run-needs").setAttribute("aria-label", `${need} agents need you`);
-        $("al-arrange").value = ["manager", "status"].includes(ui.arrange) ? ui.arrange : "teams";
         paintTally(f);
         if ($("al-search").value !== f.query) $("al-search").value = f.query;
         $("al-clear").hidden = !f.query;
@@ -3921,8 +3730,6 @@
           const label = { needs: "Needs you", working: "Working", idle: "Ready" }[f.status];
           chips.push(chip(label, `Clear the ${label} filter`, () => setSearch({ status: "all" })));
         }
-        if (ui.arrange === "status")
-          chips.push(chip("By status", "Arrange by team", () => changeArrange("teams")));
         if (ui.workspaceFilter)
           chips.push(
             chip(workspaceLabel(), `Clear the ${workspaceLabel()} filter`, () =>
@@ -3938,24 +3745,6 @@
         $("al-chips").replaceChildren(...chips);
         $("al-chips").hidden = !chips.length;
         $("al-search").placeholder = chips.length ? "" : "Find agents…";
-        const options = [h("option", { value: "", text: "All workspace groups" })];
-        for (const team of checklistTeams())
-          for (const rail of metadata.pane?.rails?.[team] || [])
-            options.push(
-              h("option", {
-                value: JSON.stringify({ teamKey: team, railKey: rail.railKey }),
-                text: `${teamName(team)} · ${rail.title}${rail.kind === "custom" ? " (custom group)" : ""}`,
-              }),
-            );
-        if (railScope && !options.some((o) => o.value === JSON.stringify(railScope)))
-          options.push(
-            h("option", {
-              value: JSON.stringify(railScope),
-              text: `${railScopeTitle} (no workspaces)`,
-            }),
-          );
-        $("al-scope").replaceChildren(...options);
-        $("al-scope").value = railScope ? JSON.stringify(railScope) : "";
         if (menuOpen) paintMenu();
       }
       function paintTally(f) {
@@ -4116,9 +3905,8 @@
         if (focus) $("al-filter").focus({ preventScroll: true });
       }
       function closeMenus() {
+        closeChipMenu();
         closeMenu();
-        if (document.activeElement?.matches("#al-arrange, #al-scope"))
-          document.activeElement.blur();
       }
       function menuHidden() {
         if (document.hidden) closeMenus();
@@ -4174,7 +3962,6 @@
       function paintMenu() {
         const previous = $("al-menu"),
           version = JSON.stringify([
-            ui.arrange,
             hiddenTeams(),
             search().status,
             checklistTeams().map((team) => [
@@ -4200,7 +3987,7 @@
           class: "al-fpop",
           role: "dialog",
           tabindex: -1,
-          "aria-label": "Filter and arrange agents",
+          "aria-label": "Filter agents",
           onkeydown: (e) => {
             if (e.key === "Tab") {
               requestAnimationFrame(() => {
@@ -4318,31 +4105,7 @@
             ),
           );
         show.append(group);
-        const arrange = section("Arrange"),
-          seg = h("div", {
-            class: "al-seg",
-            role: "radiogroup",
-            "aria-label": "Arrange agents",
-            onkeydown: radioKeys,
-          });
-        for (const [key, label] of [
-          ["teams", "By team"],
-          ["status", "By status"],
-          ["manager", "By manager"],
-        ])
-          seg.append(
-            h("button", {
-              type: "button",
-              role: "radio",
-              "data-choice": "arrange:" + key,
-              "aria-checked": String(ui.arrange === key),
-              tabindex: ui.arrange === key ? 0 : -1,
-              text: label,
-              onclick: () => changeArrange(key),
-            }),
-          );
-        arrange.append(seg);
-        menu.append(teams, show, arrange);
+        menu.append(teams, show);
         if (previous) {
           previous.__retired = true;
           previous.remove();
@@ -4405,7 +4168,6 @@
           !f.query.trim() &&
           f.status === "all" &&
           !ui.workspaceFilter &&
-          !railScope &&
           hidden.length &&
           !everyHidden
         ) {
@@ -4416,13 +4178,12 @@
           ui.agentFilter &&
           !references.some(
             (r) => sessions.get(r.sessionRef)?.agentKey === ui.agentFilter.agentKey,
-          ) &&
-          !railScope
+          )
         )
           title = `No ${ui.agentFilter.name} sessions running`;
-        else if (!references.length && !railScope && !everyHidden) {
+        else if (!references.length && !everyHidden) {
           title = "No agents running";
-          sentence = "Agents you or other agents launch show here, grouped by team and workspace.";
+          sentence = "Launch one from Agents.";
           actions = [action("Launch an agent", () => $("al-launch").click())];
         } else if (everyHidden) {
           title = "Every team is hidden";
@@ -4434,8 +4195,7 @@
           f.status !== "all" &&
           !f.query.trim() &&
           !ui.workspaceFilter &&
-          !ui.agentFilter &&
-          !railScope
+          !ui.agentFilter
         ) {
           title = {
             needs: "No agents need you",
@@ -4712,12 +4472,9 @@
           announceMove(error.message || String(error));
         }
       });
-      $("al-scope-chevron").append(icon("chevron-down"));
       $("al-search-icon").append(icon("search"));
       $("al-clear").append(icon("x"));
       $("al-filter").append(icon("list-filter"));
-      $("al-arrange").addEventListener("change", (e) => changeArrange(e.target.value));
-      $("al-arrange-chevron").append(icon("chevron-down"));
       $("al-search").addEventListener("input", (e) => setSearch({ query: e.target.value }));
       $("al-search").addEventListener("keydown", (e) => {
         if (e.key === "Escape" && search().query) {
@@ -4748,11 +4505,6 @@
       document.addEventListener("pointerdown", (e) => {
         if (menuOpen && !$("al-menu")?.contains(e.target) && !$("al-filter").contains(e.target))
           closeMenu();
-      });
-      $("al-scope").addEventListener("change", (e) => {
-        railScope = e.target.value ? JSON.parse(e.target.value) : null;
-        if (railScope) railScopeTitle = e.target.selectedOptions[0].textContent;
-        paint();
       });
       $("al-history").addEventListener("click", () => {
         showRuns = !showRuns;
@@ -4803,14 +4555,8 @@
               id: "pinned:" + ref.id,
               kind: "agent",
               pinnedCopy: true,
-              manager: ui.arrange === "manager",
               depth: 0,
-              height: agentHeight({
-                s,
-                text,
-                pinnedCopy: true,
-                manager: ui.arrange === "manager",
-              }),
+              height: agentHeight({ text, pinnedCopy: true }),
               s,
               ref,
               text,
@@ -4827,8 +4573,6 @@
         }
         for (const row of flat) if (row.kind === "workspace") row.movable = !cardRefusal(row);
         planConnectors(flat);
-        const current = agentReference(ui.selected);
-        currentWorkspace = current ? current.teamKey + "|" + current.workspaceRef : null;
         paintChrome();
         list?.setRows(flat);
         const cardsChanged = oldCards !== cardLayout(flat);
@@ -4850,15 +4594,19 @@
           clearCardFocus();
         }
         if (activeDrag) measureCardDrag();
-        if (
-          arrangementAnchor &&
-          referenceOrder === (ui.arrange === "status" ? "status" : "plain")
-        ) {
-          restoreArrangementAnchor(arrangementAnchor);
-          arrangementAnchor = null;
-        }
         box.querySelector(".al-empty")?.remove();
         if (!viewRefs.length && (metadata.ready || metadata.pane?.workspaceWait)) paintEmpty();
+        if (pendingFocus) {
+          const { id, selector } = pendingFocus,
+            at = flat.findIndex((r) => r.id === id);
+          pendingFocus = null;
+          if (at >= 0) {
+            list?.scrollToIndex(at);
+            box
+              .querySelector(`[data-row-id="${CSS.escape(id)}"] ${selector}`)
+              ?.focus({ preventScroll: true });
+          }
+        }
         if (pendingReveal) {
           const target = pendingReveal;
           pendingReveal = null;
@@ -4871,31 +4619,53 @@
       function schedule() {
         if (!scheduled && visible) scheduled = requestAnimationFrame(paint);
       }
+      // The hub sends every open team's sessions; the list shows the active context's (the open
+      // context repo). With no active team it shows them all.
+      const teamKeyOf = (t) => (t?.org && t?.team ? t.org + ":" + t.team : null);
+      let contextRead = 0,
+        slotTeamKey;
+      function scopeToActiveTeam() {
+        references = activeTeamKey
+          ? allReferences.filter((r) => r.teamKey === activeTeamKey)
+          : allReferences;
+      }
+      function readActiveTeam() {
+        const read = ++contextRead;
+        return Promise.resolve(cs.context?.()).then(
+          (context) => {
+            if (read !== contextRead) return;
+            activeTeamKey = teamKeyOf(context?.activeTeam);
+            scopeToActiveTeam();
+            schedule();
+          },
+          () => {},
+        );
+      }
+      // The dock follows the active team: a switch sends a new team in its slot context.
+      cs.onSlotContext?.((context) => {
+        const key = teamKeyOf(context?.team);
+        if (key === slotTeamKey) return;
+        slotTeamKey = key;
+        void readActiveTeam();
+      });
       let agentView = null,
-        agentViewRead = null,
-        referenceOrder = null;
+        agentViewRead = null;
       function syncAgentView() {
-        const order = ui.arrange === "status" ? "status" : "plain";
-        if (agentView?.order === order) return agentViewRead;
-        if (agentView) cs.unsubscribe?.("agentList", agentView.changed, agentView.options);
-        const view = { order, options: order === "status" ? { order: "status" } : {} };
+        if (agentView) return agentViewRead;
+        const view = { options: {} };
         view.changed = (snapshot, delta) => {
           if (agentView !== view) return;
           receive("agentList", snapshot, delta);
         };
         agentView = view;
-        referenceOrder = null;
         agentViewRead = cs
           .subscribe?.("agentList", { ...view.options, onChange: view.changed })
           .then((snapshot) => {
-            if (agentView === view) {
-              referenceOrder = order;
-              receive("agentList", snapshot, null);
-            }
+            if (agentView === view) receive("agentList", snapshot, null);
             return snapshot;
           });
         agentViewRead.catch((error) => {
-          if (agentView === view) report(error);
+          if (agentView === view) loadFailed(error);
         });
         return agentViewRead;
       }
@@ -4904,7 +4674,8 @@
         if (topic === "agentList") {
           box.querySelector(".al-loading")?.remove();
           metadata = rows.find((r) => r.rowType === "state") || {};
-          references = rows.filter((r) => r.sessionRef);
+          allReferences = rows.filter((r) => r.sessionRef);
+          scopeToActiveTeam();
         } else if (topic === "sessions") {
           for (const row of rows) {
             if (
@@ -4935,8 +4706,6 @@
         } else if (topic === "inbox") inbox = new Map(rows.map((r) => [r.id, r]));
         else {
           const next = rows[0] || {};
-          const before = ui.arrange;
-          const anchor = captureArrangementAnchor();
           ui =
             delta?.requestId?.startsWith(foldPrefix) && delta.requestId !== latestFoldRequest
               ? { ...next, folds: ui.folds }
@@ -4947,8 +4716,6 @@
               if (Number(key.slice(dockPrefix.length + 1)) <= ack) pendingDock.delete(key);
           }
           ui = { ...ui, ...Object.assign({}, ...pendingDock.values()) };
-          if (ui.arrange !== before) arrangementAnchor = anchor;
-          syncAgentView();
         }
         schedule();
       }
@@ -4958,7 +4725,7 @@
         if (focus)
           box.querySelectorAll("[data-row-id]").forEach((el) => {
             if (el.dataset.rowId === flat[index].id)
-              el.querySelector(".al-main")?.focus({ preventScroll: true });
+              el.querySelector(".al-main, .al-crew-more")?.focus({ preventScroll: true });
           });
       }
       function unfoldTo(id) {
@@ -4966,15 +4733,21 @@
         if (!ref) return;
         temporary.clear();
         temporary.add(teamKey(ref.teamKey));
-        temporary.add(workspaceKey(ref.teamKey, ref.workspaceRef));
-        let parent = references.find((r) => r.id === ref.parentId);
-        while (parent) {
-          temporary.add(managerKey(parent.teamKey, sessions.get(parent.sessionRef)?.handle));
-          parent = references.find((r) => r.id === parent.parentId);
+        if (ref.workspaceRef) temporary.add(workspaceKey(ref.teamKey, ref.workspaceRef));
+        // A lead's "+N" row opens for the agent it hides.
+        for (let up = references.find((r) => r.id === ref.crewParentId); up; ) {
+          temporary.add(managerKey(up.teamKey, sessions.get(up.sessionRef)?.handle));
+          up = references.find((r) => r.id === up.crewParentId);
         }
         pendingReveal = ref.id;
         paint();
         return ref;
+      }
+      // A workspace chip scrolls to that workspace's section and opens it.
+      function jumpToWorkspace(team, workspace) {
+        closeChipMenu();
+        fold({ [teamKey(team)]: false, [workspaceKey(team, workspace)]: false });
+        focusCard("workspace:" + team + "|" + workspace);
       }
       function revealAgent(id) {
         if (!unfoldTo(id)) return;
@@ -5027,7 +4800,13 @@
         if (event.repeat) return;
         const step = event.key === "ArrowDown" ? 1 : -1;
         let next = at + step;
-        while (next >= 0 && next < flat.length && flat[next].kind !== "agent") next += step;
+        while (
+          next >= 0 &&
+          next < flat.length &&
+          flat[next].kind !== "agent" &&
+          flat[next].kind !== "crew-more"
+        )
+          next += step;
         if (next >= 0 && next < flat.length) revealIndex(next, true);
       });
       function agentReference(id) {
@@ -5075,7 +4854,6 @@
           paint();
           $("al-search").focus({ preventScroll: true });
         },
-        "switch-arrangement": () => changeArrange(ui.arrange === "teams" ? "manager" : "teams"),
         "focus-list": () => {
           const ref =
             agentReference(ui.selected) || flatten(true).find((r) => r.kind === "agent")?.ref;
@@ -5100,7 +4878,7 @@
           .then(() => {
             for (const id of pendingCommands.splice(0)) {
               if (
-                !["focus-search", "switch-arrangement"].includes(id) &&
+                id !== "focus-search" &&
                 document.activeElement?.closest("input, textarea, select, [contenteditable='true']")
               )
                 continue;
@@ -5113,10 +4891,6 @@
         if (intent?.kind !== "reveal-workspace") return;
         showRuns = false;
         runRequest++;
-        if (ui.arrange === "manager") {
-          paint();
-          return;
-        }
         temporary.clear();
         temporary.add(teamKey(intent.teamKey));
         temporary.add(workspaceKey(intent.teamKey, intent.workspaceId));
@@ -5131,7 +4905,7 @@
         }
         if (
           document.activeElement?.closest(
-            "#al-find, #al-tally, #al-arrange-wrap, #al-scope-wrap, #al-history, #al-launch",
+            "#al-find, #al-tally, #al-history, #al-launch",
           )
         )
           return;
@@ -5196,7 +4970,6 @@
         list?.destroy();
       });
       if (cs.firstPaint?.topic === "agentList") {
-        referenceOrder = "plain";
         receive("agentList", cs.firstPaint);
       }
       function viewportChanged() {
@@ -5204,18 +4977,51 @@
         schedule();
       }
       window.addEventListener("resize", viewportChanged);
-      const ready = Promise.all(
-        ["sessions", "inbox", "ui:dock"].map((topic) =>
-          cs.subscribe?.(topic, { onChange: (snapshot, delta) => receive(topic, snapshot, delta) }),
-        ),
-      )
-        .then(() => syncAgentView())
-        .then(() => {
-          initialReady = true;
-          paint();
-          cs.ready?.();
-        })
-        .catch(report);
+      // A list that cannot be read says so and offers a retry, instead of an empty or forever-loading
+      // body.
+      function loadFailed(error) {
+        if (box.querySelector("[data-load-error]")) return;
+        console.warn("Agents list could not load", error);
+        box.querySelector(".al-loading")?.remove();
+        box.querySelector(".al-empty")?.remove();
+        box.append(
+          h(
+            "div",
+            { class: "al-empty", role: "alert", "data-load-error": "true" },
+            h("span", { class: "al-empty-icon", "aria-hidden": "true" }, icon("users")),
+            h("b", { text: "Couldn't load agents" }),
+            h("div", { class: "al-links" }, [
+              h("button", { type: "button", class: "al-link", text: "Try again", onclick: retry }),
+            ]),
+          ),
+        );
+      }
+      function retry() {
+        box.querySelector("[data-load-error]")?.remove();
+        if (agentView) cs.unsubscribe?.("agentList", agentView.changed, agentView.options);
+        agentView = null;
+        agentViewRead = null;
+        void start();
+      }
+      function start() {
+        return Promise.all(
+          ["sessions", "inbox", "ui:dock"]
+            .map((topic) =>
+              cs.subscribe?.(topic, {
+                onChange: (snapshot, delta) => receive(topic, snapshot, delta),
+              }),
+            )
+            .concat(readActiveTeam()),
+        )
+          .then(() => syncAgentView())
+          .then(() => {
+            initialReady = true;
+            paint();
+            cs.ready?.();
+          })
+          .catch(loadFailed);
+      }
+      const ready = start();
     </script>
   </body>
 </html>

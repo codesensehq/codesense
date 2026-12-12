@@ -31,6 +31,7 @@ import { usePrefsLive } from "@/features/dashboard/lib/prefs-live";
 import { registerSourceReposTab } from "@/features/dashboard/source-repos-virtual-tab";
 import { registerDashboardsTab } from "@/features/dashboard-publishing/dashboards-virtual-tab";
 import { registerOpenDiffTab } from "@/features/git-sync/lib/open-diff";
+import { registerMachineFileTab } from "@/features/machines/machine-file-tab";
 import { registerWorkspacesTab } from "@/features/org/workspaces-virtual-tab";
 import { registerRoutinesTab } from "@/features/routines/routines-virtual-tab";
 import { registerScratchSpaceTab } from "@/features/scratch-space/scratch-space-virtual-tab";
@@ -38,6 +39,7 @@ import { registerSettingsTab } from "@/features/settings/settings-virtual-tab";
 import { registerMachinesTab } from "@/features/shell/machines-virtual-tab";
 import { registerManageTeamsTab } from "@/features/shell/manage-teams-virtual-tab";
 import { useMarkActiveSessionSeen } from "@/features/viewer/hooks/use-mark-active-session-seen";
+import { useAgentOpenEvents } from "@/features/groups/use-agent-open-events";
 import { useStatusTaxonomy } from "@/features/viewer/hooks/use-status-taxonomy";
 import { useTerminalDisplayGc } from "@/features/viewer/hooks/use-terminal-display-gc";
 import { useTerminalDisplayWarm } from "@/features/viewer/hooks/use-terminal-display-warm";
@@ -57,7 +59,10 @@ import { selectSessionHome, useViewerStore } from "@/shared/stores/viewer-store"
 
 import { useMenuActionListener } from "./menu-listener";
 import { useQuitFlushListener } from "./quit-flush";
+import { useRescueNoticeListener } from "./rescue-notice";
 import { setSessionLocator, sliceSource, sliceWorkspaceIds } from "./slice";
+import { useWindowListListener } from "./window-list";
+import { useCanMoveCheckListener } from "./can-move-check";
 
 setSessionLocator(
   (sessionId) => selectSessionHome(useViewerStore.getState(), sessionId)?.workspaceId,
@@ -89,6 +94,7 @@ export function registerVirtualTabs(): void {
   registerManageTeamsTab();
   registerWorkspacesTab();
   registerMessageTab();
+  registerMachineFileTab();
 }
 
 /** The boot reads: the org session block and shortcut overrides, the platform caps,
@@ -182,6 +188,7 @@ export const BOOT_EXPORTS: Record<string, () => unknown> = {
   useTerminalDisplayGc,
   useTerminalDisplayWarm,
   useMarkActiveSessionSeen,
+  useAgentOpenEvents,
   useCurrentUser,
   useActiveTeamStatusTaxonomy,
   useDashboardStream,
@@ -190,6 +197,9 @@ export const BOOT_EXPORTS: Record<string, () => unknown> = {
   useBootLoad,
   useMenuActionListener,
   useQuitFlushListener,
+  useRescueNoticeListener,
+  useWindowListListener,
+  useCanMoveCheckListener,
   useTerminalLayoutRestore,
 };
 
@@ -215,7 +225,15 @@ export const BOOT_ROWS: readonly BootRow[] = [
   { id: "useAgentMessageListener", kind: "hook", class: "skip", why: why.mainStore },
   { id: "useCanvasRenderBridge", kind: "hook", class: "skip", why: "render replies are main-only" },
   { id: "useRenderedDocumentBridge", kind: "hook", class: "skip", why: "render replies are main-only" },
+  { id: "useAppActionBridge", kind: "hook", class: "skip", why: "app view actions are sent to main only" },
+  { id: "usePresenceStream", kind: "hook", class: "skip", why: "action events are sent to main only" },
+  { id: "usePresentSetMirror", kind: "hook", class: "skip", why: "the agent list whose faces read the present set is main's" },
   { id: "useQuitRefusedListener", kind: "hook", class: "skip", why: "main says why its close did not quit" },
+  { id: "useRescueNoticeListener", kind: "hook", class: "run", why: "the one notice Rust sends this window when a display change moved it" },
+  { id: "useWindowListListener", kind: "hook", class: "run", why: "the window list with each window's number, which a tile live in another window names" },
+  { id: "useCanMoveCheckListener", kind: "hook", class: "run", why: "every window answers the up-front move check for the keys it holds, or the move is refused no_ack" },
+  { id: "useMainRepoSync", kind: "hook", class: "skip", why: "main tells the registry its context repo; a satellite's repo comes from its slice" },
+  { id: "useMainLayoutSync", kind: "hook", class: "skip", why: "main tells the registry the Layout it shows; a satellite's shell announces its own" },
   { id: "useMainWindowRegistry", kind: "hook", class: "skip", why: "keeps main's map of the items satellites own" },
   { id: "useMainWindowMoves", kind: "hook", class: "skip", why: "main's side of a move (its tabs' hand-off, returned items); a satellite's registry client runs its own" },
   { id: "useManagedSessionBridge", kind: "hook", class: "skip", why: "a request/reply bridge: one window answers" },
@@ -223,6 +241,7 @@ export const BOOT_ROWS: readonly BootRow[] = [
   { id: "useTerminalDisplayGc", kind: "hook", class: "run", why: "disposes the displays of this window's closed tabs" },
   { id: "useTerminalDisplayWarm", kind: "hook", class: "run", why: "warms the displays of this window's tabs" },
   { id: "useMarkActiveSessionSeen", kind: "hook", class: "run", why: "settles the dot of the terminal this window shows" },
+  { id: "useAgentOpenEvents", kind: "hook", class: "run", why: "an agent's tile_open lands in this window's tiles: the tab mark, the status line and the pin-first ask" },
   { id: "useWarmPool", kind: "hook", class: "skip", why: "one global warm pool, sized by main" },
   { id: "useBackgroundSetupCap", kind: "hook", class: "skip", why: why.push },
   { id: "useBackgroundAgentLimit", kind: "hook", class: "skip", why: why.push },
@@ -236,12 +255,11 @@ export const BOOT_ROWS: readonly BootRow[] = [
   { id: "usePendingJoinLanding", kind: "hook", class: "skip", why: why.shell },
   { id: "useWorkspaceViewerSync", kind: "hook", class: "skip", why: "sets the global active team and owns the watches main keeps" },
   { id: "useTeamLandingPage", kind: "hook", class: "skip", why: "opens main's landing tab" },
-  { id: "useStaleArrowFilterCleanup", kind: "hook", class: "skip", why: "clears a saved filter main owns" },
   { id: "useContextProgressListener", kind: "hook", class: "skip", why: why.mainStore },
   { id: "useAgentRosterListener", kind: "hook", class: "skip", why: why.mainStore },
   { id: "useAgentTabTitles", kind: "hook", class: "skip", why: "renames main's tabs" },
-  { id: "useAttendedAgentRelease", kind: "hook", class: "skip", why: "releases background-limit slots: one window acts" },
   { id: "useOpenWorkspaceReveal", kind: "hook", class: "skip", why: "reveals a workspace in main" },
+  { id: "useNamedWorkspaceRequests", kind: "hook", class: "skip", why: "answers MCP workspace tools from main's store" },
   { id: "useWorktreeRosterListener", kind: "hook", class: "skip", why: why.mainStore },
   { id: "useEpicAssemblyListener", kind: "hook", class: "skip", why: why.mainStore },
   { id: "useResolvedRepositoryPathsSync", kind: "hook", class: "skip", why: "moves the worktree watches main owns" },
@@ -272,7 +290,7 @@ export const BOOT_ROWS: readonly BootRow[] = [
   { id: "worktree-file-change", kind: "effect", class: "skip", why: "path event for main's editor inset" },
   { id: "local-profiles-changed", kind: "effect", class: "skip", why: "main's account gate" },
   { id: "fsmonitor-nudge", kind: "effect", class: "skip", why: why.singleton },
-  { id: "close-tab-shortcut", kind: "effect", class: "skip", why: "Cmd+W closes main's tabs" },
+  { id: "close-tab-shortcut", kind: "effect", class: "skip", why: "Cmd+W runs main's cases of closeForCmdW; a satellite's keys run its own" },
   { id: "viewer-restore", kind: "effect", class: "skip", why: "restores main's tabs from the app state and shows the window" },
   { id: "close-flush", kind: "effect", class: "skip", why: "main's close flush; Rust closes satellites" },
   { id: "useQuitFlushListener", kind: "hook", class: "run", why: "Rust waits for every window's ack: main saves its state, a satellite its frames" },

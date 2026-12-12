@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 // @ts-expect-error -- plain Node ESM build script, no type declarations.
 import { buildManifest as buildSchemas } from "../../../../scripts/generate-yaml-schemas.mjs";
+import { namesCtrl } from "./keystroke";
 import { NAV_MENU_ITEMS, SHORTCUT_ACTIONS } from "./registry";
 
 type Entry = { id: string; label: string; mac: string; winLinux?: string; menu: string };
@@ -30,7 +31,7 @@ const OFF_ON_WIN_LINUX = new Set(
 );
 
 // The hardcoded native items, read from src-tauri/src/menu.rs: each MENU_ITEMS label in
-// the submenu whose builder adds it. Settings… is built just before its CodeSense menu.
+// the submenu whose builder adds it, and the View items from their list. Settings… is built just before its CodeSense menu.
 function nativeMenu(): Record<string, string> {
   const rust = readFileSync(join(ROOT, "src-tauri/src/menu.rs"), "utf8");
   const table = rust.slice(rust.indexOf("pub const MENU_ITEMS"));
@@ -48,13 +49,18 @@ function nativeMenu(): Record<string, string> {
       menus.find((m) => m.index! > item.index!);
     paths[item[1]] = `${menu![1]} → ${labels.get(item[1])}`;
   }
+  // The View items are built from their list, less those the frontend hides for the session.
+  const view = rust.slice(rust.indexOf("const VIEW_ITEM_IDS"));
+  for (const id of view.slice(0, view.indexOf("];")).matchAll(/"([a-z0-9._-]+)"/g))
+    paths[id[1]] = `View → ${labels.get(id[1])}`;
   expect(Object.keys(paths).sort()).toEqual([...labels.keys()].sort());
   return paths;
 }
 
-// View → Panels lists the right-pane panels the frontend registers (menu.rs builds it
-// from that list), here by the shortcut that reveals each built-in panel.
-const PANELS: Record<string, string> = { "viewer.toggle-inbox-rollup": "View → Panels → Inbox" };
+// View → Panels lists the right-pane panels the frontend registers (menu.rs builds it from that
+// list), here by the shortcut that reveals each built-in panel. None now: with tiles on, Inbox
+// is View → Chat, a native item.
+const PANELS: Record<string, string> = {};
 
 // The manifest writes modifiers in any order, so compare as a sorted set of glyphs.
 const sortedGlyphs = (chord: string) => [...chord].sort().join("");
@@ -93,9 +99,10 @@ describe("shortcuts manifest", () => {
     for (const e of entries) {
       expect(sortedGlyphs(e.mac), e.id).toBe(sortedGlyphs(mac.get(e.id)?.shown ?? ""));
       const cap = SHORTCUT_ACTIONS.find((a) => a.id === e.id)?.capability;
-      expect(e.winLinux, e.id).toBe(
-        cap && OFF_ON_WIN_LINUX.has(cap) ? undefined : otherChord(other.get(e.id)?.raw ?? ""),
-      );
+      const raw = other.get(e.id)?.raw ?? "";
+      // A ⌃⌘ chord is macOS only.
+      const macOnly = (cap && OFF_ON_WIN_LINUX.has(cap)) || namesCtrl(raw);
+      expect(e.winLinux, e.id).toBe(macOnly ? undefined : otherChord(raw));
     }
   });
 

@@ -10,8 +10,10 @@ import type { RunningInstance } from "./agent-running";
  *  launch, running, ready. */
 export type AgentRowState = "needs" | "running" | "broken" | "archived" | "ready";
 
-/** The status mark each state draws, from the one mark vocabulary. An archived agent has none. */
-export const STATE_MARK: Record<AgentRowState, StatusMarkKind | null> = {
+/** The status mark each row state draws, in the one mark vocabulary (`shared/lib/status-mark.ts`,
+ *  the Live agents list's). An archived agent wears none. The only row-state table: every other
+ *  surface derives its mark from a session's status with `markOfAgentStatus`. */
+export const ROW_MARK: Record<AgentRowState, StatusMarkKind | null> = {
   needs: "question",
   running: "thinking",
   broken: "error",

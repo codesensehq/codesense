@@ -11,7 +11,7 @@
  * does a mouse that moves with no button down (its release was never delivered).
  *
  * A press starts no drag when the card has nowhere to go: its team shows fewer than two movable
- * cards (a folded team, one card under the workspace arrow). Drags while a filter hides some of a
+ * cards (one card under the workspace arrow). Drags while a filter hides some of a
  * team's cards (a search, a Show filter, the agent chip), in the By status arrangement, or of a
  * card with no pill, are the caller's to refuse (`refusal`): with cards hidden, a drop between two
  * shown cards could mean any place among the hidden ones, so such a drag must be refused, not

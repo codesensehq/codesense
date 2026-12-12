@@ -3,7 +3,7 @@ import { beginContextNavigation } from "@/shared/lib/context-navigation";
 import { create } from "zustand";
 import { toast } from "sonner";
 
-import { CLI_HOST_SELECTOR } from "./cli-host";
+import { inTerminalArea } from "./cli-host";
 import { recordContextChange } from "./context-switch";
 
 import {
@@ -26,7 +26,11 @@ import {
   selectSessionsNeedingYou,
   type SessionNeedsYou,
 } from "@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors";
-import { popClosedTab, type ClosedTabEntry } from "@/features/viewer/lib/closed-tab-history";
+import {
+  popClosedTab,
+  takeFoldedTab,
+  type ClosedTabEntry,
+} from "@/features/viewer/lib/closed-tab-history";
 import {
   activateAndFocus,
   focusActiveWorkspaceTerminal,
@@ -39,6 +43,7 @@ import {
 import { activeWorkspaceIdForTeam } from "@/shared/lib/team-key";
 import { flashBlockedNavForWorkspace } from "@/features/viewer/lib/blocked-nav-cue";
 import { gridFitsCells } from "@/features/viewer/lib/tab-grid-layout";
+import { revealKeepingPanes } from "@/features/viewer/lib/reveal-keeps-panes";
 import { isSplitActive } from "@/features/viewer/lib/foreground-tiles";
 import { isRemoteWorkspace, remoteWorkspaceDriver } from "@/shared/lib/workspace-location";
 import { queryShown } from "@/shared/lib/warm-scopes";
@@ -63,8 +68,6 @@ import { queryShown } from "@/shared/lib/warm-scopes";
 export const TERMINAL_TAB_ID_ATTR = "data-terminal-tab-id";
 /** Marks a terminal body with its session id, for the same reason. */
 export const TERMINAL_SESSION_ID_ATTR = "data-terminal-session-id";
-/** The CLI's terminal area (tile chrome, tab bars and terminal bodies). */
-const TERMINAL_AREA_SELECTOR = CLI_HOST_SELECTOR;
 
 // ---------------------------------------------------------------------------
 // Targets
@@ -92,7 +95,7 @@ function focusedElement(): Element | null {
 
 /** Keyboard focus is somewhere in the terminal area (a terminal, a tab pill, a find bar). */
 export function isFocusInTerminalArea(): boolean {
-  return focusedElement()?.closest(TERMINAL_AREA_SELECTOR) != null;
+  return inTerminalArea(focusedElement());
 }
 
 /** The tab whose pill holds keyboard focus. */
@@ -147,8 +150,9 @@ type Landing = "terminal" | "question";
 /** Focus a tab just brought on screen: its tile's question banner (falling back
  *  to the terminal if the banner doesn't come up), or its terminal. */
 function land(teamKey: string, workspaceId: string, focus: Landing): void {
-  getViewerState().expandTerminalOnOpen(teamKey);
-  if (focus === "terminal") {
+  // Out of sight (only the hidden bottom pane draws it), no banner takes focus.
+  const inSight = revealKeepingPanes(teamKey, workspaceId);
+  if (focus === "terminal" || !inSight) {
     activateAndFocus({ teamKey, workspaceId });
     return;
   }
@@ -632,6 +636,29 @@ async function reopen(entry: ClosedTabEntry): Promise<void> {
   if (stillHere()) land(teamKey, workspaceId, "terminal");
 }
 
+/**
+ * A workspace tile that closed after its last tab was ended, back on screen (⇧⌘T, layout undo):
+ * the tab folded into its close (`foldClosedTab`) reopens as a fresh shell, as ⇧⌘T reopens an
+ * ended tab, so the tile never comes back empty. False when nothing was folded, or the workspace
+ * already has a tab again.
+ */
+export function reopenFoldedTab(teamKey: string, workspaceId: string): boolean {
+  const entry = takeFoldedTab(teamKey, workspaceId);
+  if (!entry || selectWorkspaceTabs(getViewerState(), teamKey, workspaceId).length > 0)
+    return false;
+  const name = entry.wasAgent ? undefined : entry.tab.name;
+  const cwd = entry.tab.cwd;
+  void getViewerState()
+    .addTerminalTab(
+      teamKey,
+      createTerminalTab(name),
+      workspaceId,
+      cwd ? { tabCwd: cwd } : undefined,
+    )
+    .catch(() => {});
+  return true;
+}
+
 /** Reopen the most recently Hidden or Ended tab, skipping any that can't come back. */
 export function reopenClosedTab(teamKey: string): boolean {
   for (let entry = popClosedTab(teamKey); entry; entry = popClosedTab(teamKey)) {
@@ -776,13 +803,13 @@ export function jumpToWhatNeedsYou(teamKey: string): boolean {
     rows.some((r) => r.workspaceId === current.workspaceId && r.kind === "question" && !r.hidden) &&
     !isFocusInTileQuestion(current.workspaceId)
   ) {
-    // The banner of the tile you're in; a zoom-collapsed one is revealed first, and
-    // a collapsed terminal pane is opened first, so focus never lands in a banner
-    // the user can't see.
-    getViewerState().expandTerminalOnOpen(teamKey);
-    void focusTileQuestion(current.workspaceId, (wsId) =>
-      getViewerState().switchWorkspace(teamKey, wsId),
-    );
+    // The banner of the tile you're in; a zoom-collapsed one is revealed first. A hidden
+    // bottom pane stays hidden: the reveal offers it, and focus stays where it is.
+    if (revealKeepingPanes(teamKey, current.workspaceId)) {
+      void focusTileQuestion(current.workspaceId, (wsId) =>
+        getViewerState().switchWorkspace(teamKey, wsId),
+      );
+    }
     return true;
   }
 

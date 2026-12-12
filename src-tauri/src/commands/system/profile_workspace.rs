@@ -71,8 +71,12 @@ const VIEWER: &[&str] = &[
     "softClosedWorkspaces",
     // The shared order of a team's workspaces (tray pills and Agents pane cards) goes with them.
     "workspaceOrderByTeam",
-    "customGroupsByTeam",
-    "workspaceGroupVersionsByTeam",
+    "namedGroupsByTeam",
+    // Where a workspace sits in the Workspaces list, by context repo, and the teams whose old
+    // groups were already turned into parents (a key with no team part is an older version's flag
+    // for a whole repo, and counts for every team of it).
+    "workspaceParentsByRepo",
+    "workspaceParentsMigrated",
     // The computed tray order the shared order applies over; it only makes sense beside it.
     "trayBaseOrderByTeam",
     "activeWorkspace",
@@ -83,6 +87,13 @@ const VIEWER: &[&str] = &[
     "terminalTabGridSizes",
     "openedTeams",
 ];
+// The old flat workspace groups and their versions, by team. A load still returns them so the
+// viewer can turn them into nested workspaces once. A save keeps a team's entries on disk until
+// `workspaceParentsMigrated` flags that team (or, from an older version, its whole repo): the
+// migration runs after the state is back, so a save before it finished, a quit during it, or a
+// run with tiles off never loses them. A flagged team's entries are dropped.
+const RETIRED_VIEWER: &[&str] = &["customGroupsByTeam", "workspaceGroupVersionsByTeam"];
+const PARENTS_MIGRATED: &str = "workspaceParentsMigrated";
 // Pre-v15 saves still need these fields attributed to their original profile
 // before the frontend's one-time cliChrome seed. They are never global settings.
 const LEGACY_VIEWER: &[&str] = &[
@@ -377,19 +388,19 @@ pub(super) fn save_value(
         merge_fields(&mut merged, &workspace);
         workspace = merged;
     }
-    // Reconciliation accepts a complete snapshot, after patch deletions resolve.
-    let mut viewer = workspace
+    let previous = disk[STORAGE][principal]
         .get("viewer")
-        .cloned()
-        .unwrap_or_else(|| Value::Object(Map::new()));
-    crate::mcp::workspace_groups::reconcile_snapshot(
-        &disk[STORAGE][principal]["viewer"],
-        &mut viewer,
-    );
-    if viewer.as_object().is_some_and(|fields| !fields.is_empty()) {
-        workspace["viewer"] = viewer;
-    }
+        .and_then(Value::as_object)
+        .cloned();
+    // The flags this save puts on disk, else the ones already there.
+    let flags = workspace
+        .get("viewer")
+        .and_then(|viewer| viewer.get(PARENTS_MIGRATED))
+        .or_else(|| previous.as_ref().and_then(|p| p.get(PARENTS_MIGRATED)))
+        .cloned();
+    retire_old_groups(&mut workspace, previous.as_ref(), flags.as_ref());
     disk[STORAGE][principal] = workspace;
+    let global = disk.get("viewer").and_then(Value::as_object).cloned();
     for (key, value) in incoming.as_object().expect("validated object") {
         if key != STORAGE && key != LEGACY && key != UNATTRIBUTED {
             if patch {
@@ -399,8 +410,69 @@ pub(super) fn save_value(
             }
         }
     }
+    // Groups a pre-profile version left global go by the flags of the profile saving now.
+    retire_old_groups(&mut disk, global.as_ref(), flags.as_ref());
     write(path, &disk)?;
     Ok(disk)
+}
+
+/// Whether `flags` (`workspaceParentsMigrated`) marks team `team_key`'s old groups as moved into
+/// nested workspaces: its own key, or an older version's flag for its whole repo (the org part).
+fn groups_migrated(flags: Option<&Value>, team_key: &str) -> bool {
+    let Some(flags) = flags.and_then(Value::as_object) else {
+        return false;
+    };
+    let repo = team_key.split_once(':').map_or(team_key, |(org, _)| org);
+    [team_key, repo]
+        .iter()
+        .any(|key| flags.get(*key) == Some(&Value::Bool(true)))
+}
+
+/// Keeps, in `state["viewer"]`, the old flat groups and versions of every team `flags` does not
+/// mark migrated: the incoming entries, else those in `previous` (the viewer saved before), so a
+/// save that leaves them out, as the app's saves do, keeps them on disk. A flagged team's entries
+/// are dropped, and a key with none left goes.
+fn retire_old_groups(
+    state: &mut Value,
+    previous: Option<&Map<String, Value>>,
+    flags: Option<&Value>,
+) {
+    let viewer = state.get("viewer").and_then(Value::as_object);
+    let mut kept: Vec<(&str, Map<String, Value>)> = Vec::new();
+    for key in RETIRED_VIEWER {
+        let mut entries = Map::new();
+        let sources = [
+            previous.and_then(|p| p.get(*key)),
+            viewer.and_then(|v| v.get(*key)),
+        ];
+        for found in sources.into_iter().flatten().filter_map(Value::as_object) {
+            for (team, value) in found {
+                if !groups_migrated(flags, team) {
+                    entries.insert(team.clone(), value.clone());
+                }
+            }
+        }
+        kept.push((key, entries));
+    }
+    let Some(object) = state.as_object_mut() else {
+        return;
+    };
+    if kept.iter().all(|(_, entries)| entries.is_empty()) && !object.contains_key("viewer") {
+        return;
+    }
+    let viewer = object
+        .entry("viewer")
+        .or_insert_with(|| Value::Object(Map::new()));
+    let Some(viewer) = viewer.as_object_mut() else {
+        return;
+    };
+    for (key, entries) in kept {
+        if entries.is_empty() {
+            viewer.remove(key);
+        } else {
+            viewer.insert(key.into(), Value::Object(entries));
+        }
+    }
 }
 
 fn merge_fields(destination: &mut Value, patch: &Value) {
@@ -456,93 +528,121 @@ pub(crate) fn prefs_view(value: &Value, principal: Option<&str>) -> Value {
     }
 }
 
-pub(super) fn save_groups(
-    path: &Path,
-    principal: &str,
-    team: &str,
-    groups: Value,
-    revision: u64,
-) -> Result<(), String> {
-    let _io = crate::shared::lock_ext::lock_named(&IO, "app-state I/O")
-        .map_err(|_| "Workspace state unavailable")?;
-    let mut disk = read(path)?;
-    prepare(&mut disk, Some(principal));
-    if !disk[STORAGE][principal].is_object() {
-        disk[STORAGE][principal] = serde_json::json!({});
-    }
-    if !disk[STORAGE][principal]["viewer"].is_object() {
-        disk[STORAGE][principal]["viewer"] = serde_json::json!({});
-    }
-    if !disk[STORAGE][principal]["viewer"]["customGroupsByTeam"].is_object() {
-        disk[STORAGE][principal]["viewer"]["customGroupsByTeam"] = serde_json::json!({});
-    }
-    disk[STORAGE][principal]["viewer"]["customGroupsByTeam"][team] = groups;
-    if !disk[STORAGE][principal]["viewer"]["workspaceGroupVersionsByTeam"].is_object() {
-        disk[STORAGE][principal]["viewer"]["workspaceGroupVersionsByTeam"] = serde_json::json!({});
-    }
-    disk[STORAGE][principal]["viewer"]["workspaceGroupVersionsByTeam"][team] =
-        serde_json::json!(revision);
-    write(path, &disk)
-}
 #[cfg(test)]
 mod tests {
+    /// Old flat groups for `teams`, saved as a pre-profile version and as profile 41 did.
+    fn write_old_groups(path: &Path, teams: &[&str], flags: Value) -> Value {
+        let groups =
+            serde_json::json!([{"id":"g","name":"Release checks","workspaceIds":["closed-story"]}]);
+        let by_team: Map<String, Value> = teams
+            .iter()
+            .map(|team| (team.to_string(), groups.clone()))
+            .collect();
+        let versions: Map<String, Value> = teams
+            .iter()
+            .map(|team| (team.to_string(), serde_json::json!(7)))
+            .collect();
+        std::fs::write(
+            path,
+            serde_json::json!({
+                "viewer": {"settings": {"theme": "dark"}, "customGroupsByTeam": by_team},
+                "localProfileWorkspacesV1": {"41": {"viewer": {
+                    "openedTeams": teams,
+                    "customGroupsByTeam": by_team,
+                    "workspaceGroupVersionsByTeam": versions,
+                    "workspaceParentsMigrated": flags,
+                    "namedGroupsByTeam": {"a:one": [{"id":"n","name":"Morning","workspaceIds":[]}]},
+                }}},
+            })
+            .to_string(),
+        )
+        .unwrap();
+        groups
+    }
+
+    fn loaded(path: &Path) -> Value {
+        serde_json::from_str(&load(path, Some("41")).unwrap()).unwrap()
+    }
+
     #[test]
-    fn closing_a_team_with_a_field_patch_removes_its_versioned_groups() {
+    fn old_workspace_groups_stay_on_disk_until_their_team_is_flagged_migrated() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("state.json");
+        let groups = write_old_groups(&path, &["a:one"], serde_json::json!({}));
+
+        let first = loaded(&path);
+        assert_eq!(first["viewer"]["customGroupsByTeam"]["a:one"], groups);
+        assert_eq!(first["viewer"]["workspaceGroupVersionsByTeam"]["a:one"], 7);
+
+        // The app's saves never carry the old groups. Two saves before the migration flags the
+        // team, one whole and one patch: the groups and their versions survive both.
         save(
             &path,
             "41",
-            r#"{"viewer":{"openedTeams":["a:one","b:two"],"workspaces":{"a:one":[],"b:two":[]}}}"#,
+            r#"{"viewer":{"openedTeams":["a:one","b:two"],"settings":{"theme":"light"}}}"#,
         )
         .unwrap();
-        let groups = serde_json::json!([{"id":"g","name":"Checks","workspaceIds":[]}]);
-        save_groups(&path, "41", "a:one", groups.clone(), 7).unwrap();
-        save_groups(&path, "41", "b:two", groups.clone(), 9).unwrap();
+        save_value(&path, "41", r#"{"viewer":{"openedTeams":["a:one"]}}"#, true).unwrap();
+        let again = loaded(&path);
+        assert_eq!(again["viewer"]["customGroupsByTeam"]["a:one"], groups);
+        assert_eq!(again["viewer"]["workspaceGroupVersionsByTeam"]["a:one"], 7);
+        assert_eq!(again["viewer"]["openedTeams"], serde_json::json!(["a:one"]));
+        let disk: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(disk["viewer"]["customGroupsByTeam"]["a:one"], groups);
 
-        save_value(&path, "41", r#"{"viewer":{"openedTeams":["b:two"],"workspaces":{"a:one":null},"customGroupsByTeam":{"a:one":null},"workspaceGroupVersionsByTeam":{"a:one":null}}}"#, true).unwrap();
-
-        let restored: Value = serde_json::from_str(&load(&path, Some("41")).unwrap()).unwrap();
-        for field in [
-            "workspaces",
-            "customGroupsByTeam",
-            "workspaceGroupVersionsByTeam",
-        ] {
+        // Once the team is flagged, the next save drops them everywhere and keeps the rest.
+        save_value(
+            &path,
+            "41",
+            r#"{"viewer":{"workspaceParentsMigrated":{"a:one":true}}}"#,
+            true,
+        )
+        .unwrap();
+        let after = loaded(&path);
+        for field in RETIRED_VIEWER {
             assert!(
-                restored["viewer"][field].get("a:one").is_none(),
-                "closed team survives in {field}"
+                after["viewer"].get(*field).is_none(),
+                "{field} survived the save after the migration"
             );
         }
-        assert_eq!(restored["viewer"]["customGroupsByTeam"]["b:two"], groups);
-        assert_eq!(
-            restored["viewer"]["workspaceGroupVersionsByTeam"]["b:two"],
-            9
-        );
+        let disk: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(disk["viewer"].get("customGroupsByTeam").is_none());
+        assert_eq!(after["viewer"]["openedTeams"], serde_json::json!(["a:one"]));
+        assert_eq!(after["viewer"]["settings"]["theme"], "light");
+        assert_eq!(after["viewer"]["workspaceParentsMigrated"]["a:one"], true);
     }
 
     #[test]
-    fn custom_groups_are_profile_scoped_and_stale_renderer_saves_cannot_erase_them() {
+    fn an_older_versions_whole_repo_flag_retires_the_groups_of_every_team_in_that_repo() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("state.json");
-        let groups =
-            serde_json::json!([{"id":"g","name":"Release checks","workspaceIds":["closed-story"]}]);
-        save_groups(&path, "41", "a:one", groups.clone(), 7).unwrap();
-        save(&path,"41",r#"{"viewer":{"openedTeams":["a:one"],"customGroupsByTeam":{"a:one":[]},"workspaceGroupVersionsByTeam":{"a:one":6}}}"#).unwrap();
-        let first: Value = serde_json::from_str(&load(&path, Some("41")).unwrap()).unwrap();
-        assert_eq!(first["viewer"]["customGroupsByTeam"]["a:one"], groups);
-        let other: Value = serde_json::from_str(&load(&path, Some("42")).unwrap()).unwrap();
-        assert!(other["viewer"].get("customGroupsByTeam").is_none());
-        assert!(other["viewer"]
-            .get("workspaceGroupVersionsByTeam")
-            .is_none());
-        save(
+        let groups = write_old_groups(
             &path,
-            "42",
-            r#"{"viewer":{"customGroupsByTeam":{"b:two":[]}}}"#,
+            &["a:one", "a:two", "b:one"],
+            serde_json::json!({"a": true}),
+        );
+
+        save(&path, "41", r#"{"viewer":{"openedTeams":["b:one"]}}"#).unwrap();
+        let after = loaded(&path);
+        let kept = after["viewer"]["customGroupsByTeam"].as_object().unwrap();
+        assert_eq!(kept.keys().collect::<Vec<_>>(), ["b:one"]);
+        assert_eq!(kept["b:one"], groups);
+        let versions = after["viewer"]["workspaceGroupVersionsByTeam"]
+            .as_object()
+            .unwrap();
+        assert_eq!(versions.keys().collect::<Vec<_>>(), ["b:one"]);
+        // A flag for a team the save never saw drops nothing else, and a wrong flag value is no flag.
+        save_value(
+            &path,
+            "41",
+            r#"{"viewer":{"workspaceParentsMigrated":{"a":true,"b:one":"yes"}}}"#,
+            true,
         )
         .unwrap();
-        let again: Value = serde_json::from_str(&load(&path, Some("41")).unwrap()).unwrap();
-        assert_eq!(again["viewer"]["customGroupsByTeam"]["a:one"], groups);
+        assert_eq!(
+            loaded(&path)["viewer"]["customGroupsByTeam"]["b:one"],
+            groups
+        );
     }
 
     use super::*;
@@ -613,20 +713,6 @@ mod tests {
         assert_eq!(cached_policy(&path, "41"), Some(expected.clone()));
         let loaded: Value = serde_json::from_str(&load(&path, Some("41")).unwrap()).unwrap();
         assert_eq!(loaded["dashboardPolicy"], expected);
-    }
-
-    #[test]
-    fn save_groups_refreshes_the_kept_dashboard_policy() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("state.json");
-        write_policy(&path, serde_json::json!({"preset": "open"}));
-        load(&path, Some("41")).unwrap();
-        write_policy(&path, serde_json::json!({"preset": "team-safe"}));
-        save_groups(&path, "41", "a:one", serde_json::json!([]), 1).unwrap();
-        assert_eq!(
-            cached_policy(&path, "41"),
-            Some(serde_json::json!({"preset": "team-safe"}))
-        );
     }
 
     #[test]
@@ -992,7 +1078,7 @@ mod tests {
         save(
             &path,
             "41",
-            r#"{"viewer":{"workspaceOrderByTeam":{"acme/widgets:core":["ws-2","ws-1"]},"trayBaseOrderByTeam":{"acme/widgets:core":["ws-1","ws-2"]},"agentsPaneFolds":{"acme/widgets:core":true},"agentsWorkspaceFilter":{"teamKey":"acme/widgets:core","workspaceId":"ws-1"}}}"#,
+            r#"{"viewer":{"workspaceOrderByTeam":{"acme/widgets:core":["ws-2","ws-1"]},"trayBaseOrderByTeam":{"acme/widgets:core":["ws-1","ws-2"]},"workspaceParentsByRepo":{"acme/widgets":{"ws-2":"ws-1"}},"workspaceParentsMigrated":{"acme/widgets":true},"agentsPaneFolds":{"acme/widgets:core":true},"agentsWorkspaceFilter":{"teamKey":"acme/widgets:core","workspaceId":"ws-1"}}}"#,
         )
         .unwrap();
         let a: Value = serde_json::from_str(&load(&path, Some("41")).unwrap()).unwrap();
@@ -1004,12 +1090,22 @@ mod tests {
             a["viewer"]["trayBaseOrderByTeam"]["acme/widgets:core"],
             serde_json::json!(["ws-1", "ws-2"])
         );
+        assert_eq!(
+            a["viewer"]["workspaceParentsByRepo"]["acme/widgets"]["ws-2"],
+            "ws-1"
+        );
+        assert_eq!(
+            a["viewer"]["workspaceParentsMigrated"]["acme/widgets"],
+            true
+        );
         assert_eq!(a["viewer"]["agentsPaneFolds"]["acme/widgets:core"], true);
         assert_eq!(a["viewer"]["agentsWorkspaceFilter"]["workspaceId"], "ws-1");
         let b: Value = serde_json::from_str(&load(&path, Some("42")).unwrap()).unwrap();
         for key in [
             "workspaceOrderByTeam",
             "trayBaseOrderByTeam",
+            "workspaceParentsByRepo",
+            "workspaceParentsMigrated",
             "agentsPaneFolds",
             "agentsWorkspaceFilter",
         ] {

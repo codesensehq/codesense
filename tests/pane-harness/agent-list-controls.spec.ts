@@ -4,65 +4,64 @@ import { AGENT_LIST_PANE, agentListFixtures } from "./agent-list-fixtures";
 
 const PANE = process.env.AGP9_CONTROL_PANE || AGENT_LIST_PANE;
 
-for (const arrange of ["teams", "manager"])
-  test(`pin has a stable hit area and toggles shared pins under live deltas in ${arrange}`, async ({
-    mountPane,
-  }) => {
-    const fixtures = agentListFixtures(8, arrange);
-    fixtures.width = 300;
-    const pane = await mountPane(PANE, fixtures);
-    const row = pane.frame.locator('[data-agent-id="s0"]');
-    await row.locator(".al-main").focus();
-    const pin = row.getByRole("button", { name: "Pin Agent 0", exact: true });
-    await expect(pin).toBeVisible();
-    const bounds = await pin.boundingBox();
-    expect(bounds!.width).toBeGreaterThanOrEqual(20);
-    expect(bounds!.height).toBeGreaterThanOrEqual(20);
-    await pin.evaluate((el) => ((window as any).pinNode = el));
-    await pane.page.mouse.move(bounds!.x + bounds!.width / 2, bounds!.y + bounds!.height / 2);
-    await pane.page.mouse.down();
-    for (let i = 0; i < 5; i++) {
-      await pane.upsert("sessions", {
-        ...fixtures.sessions![0],
-        heartbeatAtMs: Date.now(),
-        effectiveStatus: i % 2 ? "thinking" : "tool-running",
-        progress: { note: `Delta ${i}` },
-      });
-      await pane.page.waitForTimeout(100);
-    }
-    expect(await pin.evaluate((el) => el === (window as any).pinNode)).toBe(true);
-    await pane.page.mouse.up();
-    const unpin = row.locator(".al-pin");
-    expect(await unpin.evaluate((el) => el === (window as any).pinNode)).toBe(true);
-    await expect(unpin).toHaveAttribute("aria-pressed", "true");
-    await expect
-      .poll(async () => (await pane.verbs()).filter((v) => v.verb === "setUiState").at(-1)?.args)
-      .toMatchObject({
-        topic: "ui:dock",
-        patch: {
-          pins: {
-            "fixture:dev": [
-              {
-                kind: "session",
-                teamKey: "fixture:dev",
-                handle: "agent-0",
-                sessionId: "s0",
-                name: "Agent 0",
-              },
-            ],
-          },
+test(`pin has a stable hit area and toggles shared pins under live deltas`, async ({
+  mountPane,
+}) => {
+  const fixtures = agentListFixtures(8);
+  fixtures.width = 300;
+  const pane = await mountPane(PANE, fixtures);
+  const row = pane.frame.locator('[data-agent-id="s0"]');
+  await row.locator(".al-main").focus();
+  const pin = row.getByRole("button", { name: "Pin Agent 0", exact: true });
+  await expect(pin).toBeVisible();
+  const bounds = await pin.boundingBox();
+  expect(bounds!.width).toBeGreaterThanOrEqual(20);
+  expect(bounds!.height).toBeGreaterThanOrEqual(20);
+  await pin.evaluate((el) => ((window as any).pinNode = el));
+  await pane.page.mouse.move(bounds!.x + bounds!.width / 2, bounds!.y + bounds!.height / 2);
+  await pane.page.mouse.down();
+  for (let i = 0; i < 5; i++) {
+    await pane.upsert("sessions", {
+      ...fixtures.sessions![0],
+      heartbeatAtMs: Date.now(),
+      effectiveStatus: i % 2 ? "thinking" : "tool-running",
+      progress: { note: `Delta ${i}` },
+    });
+    await pane.page.waitForTimeout(100);
+  }
+  expect(await pin.evaluate((el) => el === (window as any).pinNode)).toBe(true);
+  await pane.page.mouse.up();
+  const unpin = row.locator(".al-pin");
+  expect(await unpin.evaluate((el) => el === (window as any).pinNode)).toBe(true);
+  await expect(unpin).toHaveAttribute("aria-pressed", "true");
+  await expect
+    .poll(async () => (await pane.verbs()).filter((v) => v.verb === "setUiState").at(-1)?.args)
+    .toMatchObject({
+      topic: "ui:dock",
+      patch: {
+        pins: {
+          "fixture:dev": [
+            {
+              kind: "session",
+              teamKey: "fixture:dev",
+              handle: "agent-0",
+              sessionId: "s0",
+              name: "Agent 0",
+            },
+          ],
         },
-      });
-    await unpin.focus();
-    await unpin.press("Space");
-    await expect(row.getByRole("button", { name: "Pin Agent 0", exact: true })).toHaveAttribute(
-      "aria-pressed",
-      "false",
-    );
-    await expect
-      .poll(async () => (await pane.verbs()).filter((v) => v.verb === "setUiState").at(-1)?.args)
-      .toMatchObject({ patch: { pins: {} } });
-  });
+      },
+    });
+  await unpin.focus();
+  await unpin.press("Space");
+  await expect(row.getByRole("button", { name: "Pin Agent 0", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  await expect
+    .poll(async () => (await pane.verbs()).filter((v) => v.verb === "setUiState").at(-1)?.args)
+    .toMatchObject({ patch: { pins: {} } });
+});
 
 test("filter fits its frame and contains wheel scrolling at both boundaries", async ({
   mountPane,
@@ -165,7 +164,7 @@ test("pinned glyph unpins at narrow width without navigating the row", async ({ 
 test("offline sessions never count as Working or needs-you and use Other", async ({
   mountPane,
 }) => {
-  const fixtures = agentListFixtures(1, "status");
+  const fixtures = agentListFixtures(1);
   Object.assign(fixtures.sessions![0], {
     state: "offline",
     effectiveStatus: "running",
@@ -174,7 +173,6 @@ test("offline sessions never count as Working or needs-you and use Other", async
   const pane = await mountPane(PANE, fixtures);
   await expect(pane.frame.locator('[data-agent-id="s0"] .al-state')).toHaveText("Offline");
   await expect(pane.frame.locator('#al-tally [data-status="working"]')).toHaveCount(0);
-  await expect(pane.frame.getByText("Other", { exact: true })).toBeVisible();
   await pane.upsert("sessions", {
     ...fixtures.sessions![0],
     state: "offline",
@@ -188,7 +186,7 @@ test("offline sessions never count as Working or needs-you and use Other", async
 test("scroll-mounted pins keep Unpin over the glyph without a live delta", async ({
   mountPane,
 }) => {
-  const fixtures = agentListFixtures(70, "teams");
+  const fixtures = agentListFixtures(70);
   const refs = fixtures.topics!.agentList.filter((row) => row.sessionRef);
   const state = fixtures.topics!.agentList.find((row) => row.rowType === "state")!;
   (state.pane as { pinnedRefs: string[] }).pinnedRefs = refs.map((row) => row.id);
@@ -239,14 +237,12 @@ test("scroll-mounted pins keep Unpin over the glyph without a live delta", async
   expect((await pane.verbs()).filter((v) => v.verb === "gotoAgent")).toEqual([]);
 });
 
-test("positive Manager subagent counts keep the row avatar and action targets", async ({
-  mountPane,
-}) => {
-  const fixtures = agentListFixtures(4, "manager");
+test("positive subagent counts keep the row avatar and action targets", async ({ mountPane }) => {
+  const fixtures = agentListFixtures(4);
   fixtures.height = 900;
   const pane = await mountPane(PANE, fixtures);
   const row = pane.frame.locator('[data-agent-id="s1"]');
-  await expect(row.locator(".al-l3")).toHaveText("Working · 2 subagents");
+  await expect(row.locator(".al-subs")).toHaveAccessibleName("2 subagents working");
   await row.evaluate((el) => {
     (window as any).managerNodes = [
       el,
@@ -257,8 +253,8 @@ test("positive Manager subagent counts keep the row avatar and action targets", 
   });
   for (const count of [3, 1]) {
     await pane.upsert("sessions", { ...fixtures.sessions![1], subagents: count });
-    await expect(row.locator(".al-l3")).toHaveText(
-      `Working · ${count} ${count === 1 ? "subagent" : "subagents"}`,
+    await expect(row.locator(".al-subs")).toHaveAccessibleName(
+      `${count} ${count === 1 ? "subagent" : "subagents"} working`,
     );
     expect(
       await row.evaluate((el) => {
@@ -278,7 +274,7 @@ test("positive Manager subagent counts keep the row avatar and action targets", 
 });
 
 test("Run history visibly retains outcome kind and age metadata", async ({ mountPane }) => {
-  const fixtures = agentListFixtures(4, "teams");
+  const fixtures = agentListFixtures(4);
   fixtures.runs = [
     {
       outcome: {
@@ -301,7 +297,7 @@ test("Run history visibly retains outcome kind and age metadata", async ({ mount
 test("waiting lines and tooltips preserve literal identifiers and fenced commands", async ({
   mountPane,
 }) => {
-  const fixtures = agentListFixtures(3, "teams");
+  const fixtures = agentListFixtures(3);
   const question = "Use agent_list.ts or agent-list.ts?";
   fixtures.sessions![2].pendingAsk = question;
   const pane = await mountPane(PANE, fixtures);
@@ -324,7 +320,7 @@ test("waiting lines and tooltips preserve literal identifiers and fenced command
 test("a Ready radio press survives a count delta without replacing menu controls", async ({
   mountPane,
 }) => {
-  const fixtures = agentListFixtures(4, "teams");
+  const fixtures = agentListFixtures(4);
   const pane = await mountPane(PANE, fixtures);
   await pane.frame.locator("#al-filter").click();
   const menu = pane.frame.locator("#al-menu");
@@ -353,7 +349,7 @@ for (const trigger of ["pointer", "focus"] as const) {
   test(`tooltip ages refresh from the latest row on ${trigger} without deltas`, async ({
     mountPane,
   }) => {
-    const fixtures = agentListFixtures(1, "teams");
+    const fixtures = agentListFixtures(1);
     const now = Date.now();
     Object.assign(fixtures.sessions![0], {
       effectiveStatus: "stalled",

@@ -37,6 +37,17 @@ describe("contentFileHandlers", () => {
     ]);
   });
 
+  it("flags a subdirectory that holds dashboard.yml, as the real listing does", () => {
+    const h = contentFileHandlers(createMockState());
+    h.write_content_file({ path: "docs/demo-board/dashboard.yml", content: "title: x" });
+    h.write_content_file({ path: "docs/demo-board/index.html", content: "<p>x</p>" });
+    h.write_content_file({ path: "docs/plain-site/index.html", content: "<p>x</p>" });
+    const entries = h.list_directory({ dirPath: "docs" }) as FileEntry[];
+    const flag = (name: string) => entries.find((e) => e.name === name)?.has_manifest;
+    expect(flag("demo-board")).toBe(true);
+    expect(flag("plain-site")).toBeUndefined();
+  });
+
   it("moves a file to a new path", () => {
     const state = createMockState();
     const h = contentFileHandlers(state);

@@ -1090,8 +1090,8 @@ export function EmptyWorkbench({ onQuickOpen }: { onQuickOpen: () => void }) {
  * The tile-level mount that makes the worktree editor a first-class surface,
  * independent of the source diff. A CHEAP GATE: it subscribes only to the open
  * flag + seed and renders nothing (no watcher, no reads) until the editor is
- * open over the focused, ready story tile. Mounted beside `SourceDiffOverlay` /
- * `StoryHud` in `workspace-terminal-panels.tsx`.
+ * open over the focused, ready story tile. Mounted beside `SourceDiffOverlay` in
+ * `workspace-terminal-panels.tsx`.
  *
  * Session memory: the open tabs (`worktreeEditorTabs`) and the active file
  * (`worktreeEditorFile` — also what the diff's "Open in editor" sets) survive a

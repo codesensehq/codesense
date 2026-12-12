@@ -38,6 +38,11 @@ pub struct GroupFile {
 /// it.
 pub const CLOSED_KEPT: usize = 20;
 
+/// Whether a flag is off, so it is not written.
+fn is_off(flag: &bool) -> bool {
+    !*flag
+}
+
 /// What closed: a whole tile, or one tab of a tile. The tiling kit's `ClosedEntry`
 /// (`src/shared/tiling/tile-keys.ts`) is the same shape. A key it doesn't hold, in it or in its
 /// place, is ignored, as a newer build's addition would be.
@@ -45,13 +50,18 @@ pub const CLOSED_KEPT: usize = 20;
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum ClosedEntry {
     /// A tile: its key, its tabs in order and the one it showed, and where it sat (`null` for a
-    /// tile that was the whole tree).
+    /// tile that was the whole tree). A minimized tile is one the person parked in the bottom bar:
+    /// it keeps its tabs open, waits under its `name` and is never dropped for age.
     Tile {
         #[serde(rename = "tileKey")]
         tile_key: String,
         tabs: Vec<String>,
         active: String,
         place: Option<LeafPlace>,
+        #[serde(default, skip_serializing_if = "is_off")]
+        minimized: bool,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        name: String,
     },
     /// A tab: the tile it was in, its index in that tile's bar, and its key.
     Tab {
@@ -378,6 +388,8 @@ mod tests {
                         axis: Axis::Column,
                         sizes: vec![30.0, 70.0],
                     }),
+                    minimized: false,
+                    name: String::new(),
                 },
                 tab(2),
             ],

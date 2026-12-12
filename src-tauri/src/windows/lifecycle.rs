@@ -31,7 +31,7 @@ use super::label::{is_main, MAIN_LABEL};
 use super::moves::{self, MoveHost};
 use super::persist;
 use super::registry::{Frozen, Locked, WindowHost, WindowRegistry, WindowSlice};
-use super::returns::{return_and_remove_locked, ReturnReason};
+use super::returns::{return_and_remove_locked, return_by_kind_locked, ReturnReason};
 
 /// To a satellite: say whether it holds an unsaved edit, and if not, save what it shows.
 pub const RETURN_CHECK_EVENT: &str = "window:return-check";
@@ -119,7 +119,7 @@ impl<R: Runtime> LifecycleHost for tauri::AppHandle<R> {
 
     fn hide_main(&self) {
         if let Some(window) = super::main_window(self) {
-            if let Err(e) = window.hide() {
+            if let Err(e) = super::shown::hide(&window) {
                 log::warn!(target: "windows", "hide main failed: {e}");
             }
         }
@@ -128,7 +128,7 @@ impl<R: Runtime> LifecycleHost for tauri::AppHandle<R> {
     fn show_main_window(&self) {
         match super::main_window(self) {
             Some(window) => {
-                let _ = window.show();
+                let _ = super::shown::show(&window);
                 let _ = window.set_focus();
             }
             None => log::warn!(target: "system", "no 'main' window to show"),
@@ -208,6 +208,7 @@ pub enum RoundReason {
     Close,
     MainClose,
     ProfileSwitch,
+    RepoRemoved,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -284,6 +285,13 @@ fn begin_round(
         id,
         answer,
     })
+}
+
+impl Lifecycle {
+    /// Whether `label` is in a close round now.
+    pub fn in_round(&self, label: &str) -> bool {
+        lock(&self.rounds).by_label.contains_key(label)
+    }
 }
 
 fn end_round(life: &Lifecycle, label: &str, id: u64) {
@@ -471,6 +479,11 @@ pub async fn close_satellite(
         } else if !Locked::has_window(&locked, label) {
             SatelliteClose::Gone
         } else {
+            // Keys of a repo detached while this window kept an edit are closed, not landed.
+            let gone = Locked::keys_of_removed_repos(&locked, label);
+            if !Vec::is_empty(&gone) {
+                return_by_kind_locked(host, &mut locked, &gone, ReturnReason::RemovedTeam);
+            }
             let removed = return_and_remove_locked(host, &mut locked, &[label.to_owned()], reason);
             if Vec::is_empty(&removed.not_removed) {
                 SatelliteClose::Closed
@@ -488,6 +501,71 @@ pub async fn close_satellite(
         _ => MoveHost::destroy_window(host, label),
     }
     closed
+}
+
+/// What a detach did to the shell windows on the repo.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct RepoRemoved {
+    /// The windows that returned their items (a window that did not answer, as `crash`).
+    pub closed: Vec<String>,
+    /// The windows that kept an unsaved edit: they stay, with their keys.
+    pub kept: Vec<String>,
+}
+
+/// The context repo `org` was detached: its shell windows run the close round
+/// ([`RoundReason::RepoRemoved`]) at once, and `main`'s repo becomes `null` when it was on it.
+/// A clean window returns its keys to `main` as `repo_removed`; one that did not answer returns
+/// them as `crash` (the detach cannot be refused, so its edit is lost); a dirty one stays with
+/// its keys, and its later close sends them as `removed_team`. Call it once, before
+/// `WindowRegistry::team_removed_in_org`.
+pub async fn repo_removed(
+    host: &impl LifecycleHost,
+    registry: &WindowRegistry,
+    life: &Lifecycle,
+    org: &str,
+    wait: u64,
+) -> RepoRemoved {
+    registry.clear_main_repo_if(host, org);
+    let labels = Locked::shell_labels_on_repo(&WindowRegistry::locked(registry), org);
+    let mut out = RepoRemoved::default();
+    if Vec::is_empty(&labels) {
+        return out;
+    }
+    let outcomes = match ask_all(host, life, &labels, RoundReason::RepoRemoved, wait).await {
+        Ok(outcomes) => outcomes,
+        // A window mid-round (its own close) cannot be asked: it finishes that round.
+        Err(_) => return out,
+    };
+    let mut asked: Vec<(String, ReturnReason)> = vec![];
+    for (label, outcome) in outcomes {
+        match outcome {
+            Outcome::Dirty => out.kept.push(label),
+            Outcome::Clean => asked.push((label, ReturnReason::RepoRemoved)),
+            Outcome::Silent => asked.push((label, ReturnReason::Crash)),
+        }
+    }
+    if !Vec::is_empty(&out.kept) {
+        cancel(host, &out.kept);
+        let mut locked = WindowRegistry::locked(registry);
+        Locked::note_removed_repo(&mut locked, org);
+    }
+    for (label, reason) in asked {
+        let removed = {
+            let mut locked = WindowRegistry::locked(registry);
+            if !Locked::has_window(&locked, &label) {
+                continue;
+            }
+            return_and_remove_locked(host, &mut locked, &[label.clone()], reason)
+        };
+        if Vec::is_empty(&removed.not_removed) {
+            out.closed.push(label.clone());
+        }
+        MoveHost::destroy_window(host, &label);
+    }
+    if !Vec::is_empty(&out.closed) {
+        on_satellite_removed(host, registry);
+    }
+    out
 }
 
 /// Whether the close arm prevents `label`'s close: every registered satellite's, whose close
@@ -560,6 +638,9 @@ pub async fn return_all(
     life: &Lifecycle,
     wait: u64,
 ) -> Result<ReturnedAll, ReturnRefusal> {
+    // Step 0 of the switch: a geometry write still waiting goes to the profile it was made in,
+    // before any return writes the section.
+    persist::flush_geometry(registry);
     let (labels, destroy) = {
         let mut locked = WindowRegistry::locked(registry);
         if Locked::frozen(&locked) == Some(Frozen::Quit) {
@@ -640,21 +721,6 @@ pub async fn return_all(
 /// Clears a `Switch` freeze when the switch failed after [`return_all`].
 pub fn unfreeze_membership(registry: &WindowRegistry) {
     Locked::unfreeze_switch(&mut WindowRegistry::locked(registry));
-}
-
-/// After the profile changed: the new profile's saved satellites return to `main` (under
-/// `returning`), for `main`'s reload to open and confirm.
-pub fn after_profile_selected(registry: &WindowRegistry) {
-    let locked = WindowRegistry::locked(registry);
-    let sink = Locked::sink(&locked);
-    let Some(principal) = persist::PersistSink::principal(&*sink) else {
-        return;
-    };
-    match persist::boot_return(&*sink, &principal) {
-        Ok(0) => {}
-        Ok(moved) => log::info!(target: "windows", "{moved} saved items return after the switch"),
-        Err(e) => log::warn!(target: "windows", "saved windows not returned after the switch: {e}"),
-    }
 }
 
 // ── Quit flush ───────────────────────────────────────────────────────────────────────────
@@ -867,7 +933,11 @@ pub(crate) mod bench {
             self.windows.borrow().contains(label)
         }
 
-        fn create_window(&self, label: &str) -> Result<(), String> {
+        fn create_window(
+            &self,
+            label: &str,
+            _: &crate::windows::placement::Placed,
+        ) -> Result<(), String> {
             self.windows.borrow_mut().insert(label.to_owned());
             self.fx.borrow_mut().push(Fx::Created(label.to_owned()));
             Ok(())
@@ -1659,6 +1729,7 @@ mod return_all {
         move_item(host, reg, MAIN_LABEL, &tab("z.md"), NEW_WINDOW, true)
             == MoveStart::Refused {
                 reason: moves::reason::FROZEN.to_owned(),
+                text: None,
             }
     }
 
@@ -1818,7 +1889,7 @@ mod return_all {
             returned.seqs
         );
         assert_eq!(returned.main_slice.label, MAIN_LABEL);
-        assert_eq!(returned.main_slice.owners, Some(Default::default()));
+        assert!(returned.main_slice.owners.is_empty());
         let wire = serde_json::to_value(&returned).unwrap();
         assert!(wire.get("mainSlice").is_some() && wire.get("seqs").is_some());
         let mut journal = returning(&sink.file(), "A");
@@ -1944,7 +2015,7 @@ mod return_all {
     }
 
     #[test]
-    fn the_new_profile_s_saved_windows_return_to_main_after_the_switch() {
+    fn with_tiles_off_the_new_profile_s_saved_windows_return_to_main_after_the_switch() {
         let sink = Fake::new("A");
         let reg =
             WindowRegistry::with_persist_sink(Arc::clone(&sink) as Arc<dyn persist::PersistSink>);
@@ -1955,10 +2026,112 @@ mod return_all {
         let reg =
             WindowRegistry::with_persist_sink(Arc::clone(&sink) as Arc<dyn persist::PersistSink>);
         *sink.principal.lock().unwrap() = Some(crate::domain::Principal::from("B"));
-        after_profile_selected(&reg);
+        persist::restore_active_section(&host, &reg, false);
         assert!(returning(&sink.file(), "B").is_empty(), "B saved nothing");
         *sink.principal.lock().unwrap() = Some(crate::domain::Principal::from("A"));
-        after_profile_selected(&reg);
+        persist::restore_active_section(&host, &reg, false);
         assert_eq!(returning(&sink.file(), "A"), vec![tab("a.md")]);
+    }
+}
+
+#[cfg(test)]
+mod repo_removed {
+    use super::bench::*;
+    use super::*;
+
+    fn attached() -> BTreeSet<String> {
+        BTreeSet::from(["acme".to_owned(), "other".to_owned()])
+    }
+
+    /// A shell satellite `label` on `repo` holding `items`; `main` is on `acme`.
+    fn shell_on(host: &Host<'_>, label: &str, repo: &str, items: &[ItemKey]) {
+        satellite(host, label, items);
+        host.reg.set_repo(host, label, repo.into(), &attached()).unwrap();
+        host.reg
+            .set_layout(host, label, label, Some(format!("{repo}:grp")))
+            .unwrap();
+    }
+
+    fn setup<'a>(reg: &'a WindowRegistry, life: &'a Lifecycle) -> Host<'a> {
+        let host = Host::new(reg, life);
+        reg.set_repo(&host, MAIN_LABEL, "acme".into(), &attached()).unwrap();
+        host
+    }
+
+    #[test]
+    fn a_clean_window_returns_its_keys_as_repo_removed_and_a_window_of_another_repo_is_untouched() {
+        let (reg, life) = (WindowRegistry::new(), Lifecycle::default());
+        let host = setup(&reg, &life);
+        shell_on(&host, "pane-1", "acme", &[tab("a.md")]);
+        shell_on(&host, "pane-2", "other", &[tab("b.md")]);
+        host.answer("pane-1", Answer::Clean);
+        host.clear();
+        let out = run(repo_removed(&host, &reg, &life, "acme", WAIT));
+        assert_eq!(out.closed, vec!["pane-1".to_owned()]);
+        assert!(!has(&reg, "pane-1") && has(&reg, "pane-2"));
+        assert_eq!(host.events(RETURN_CHECK_EVENT).len(), 1);
+        assert_eq!(host.events(RETURN_CHECK_EVENT)[0].1["reason"], "repo_removed");
+        assert_eq!(host.returned()[0]["reason"], "repo_removed");
+        assert_eq!(host.destroyed(), vec!["pane-1".to_owned()]);
+        assert_eq!(reg.get_slice(MAIN_LABEL, MAIN_LABEL).unwrap().repo, None);
+    }
+
+    #[test]
+    fn a_dirty_window_stays_with_its_keys_and_its_later_close_closes_them() {
+        let (reg, life) = (WindowRegistry::new(), Lifecycle::default());
+        let host = setup(&reg, &life);
+        shell_on(&host, "pane-1", "acme", &[tab("a.md")]);
+        host.answer("pane-1", Answer::Dirty);
+        let out = run(repo_removed(&host, &reg, &life, "acme", WAIT));
+        assert_eq!(out.kept, vec!["pane-1".to_owned()]);
+        assert!(has(&reg, "pane-1") && host.returned().is_empty());
+        assert_eq!(host.events(RETURN_CHECK_CANCEL_EVENT).len(), 1);
+        // `team_removed_in_org` skips the shell window's key.
+        assert!(reg.team_removed_in_org(&host, "acme").is_empty());
+        assert_eq!(Locked::items_held_by(&reg.locked(), "pane-1"), vec![tab("a.md")]);
+        // The person finishes the edit and closes: the key is closed, not landed.
+        host.answer("pane-1", Answer::Clean);
+        host.clear();
+        assert_eq!(
+            run(close_satellite(&host, &reg, &life, "pane-1", WAIT)),
+            SatelliteClose::Closed
+        );
+        let returned = host.returned();
+        assert_eq!(returned[0]["reason"], "removed_team");
+        assert_eq!(returned[0]["items"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_window_that_never_answers_is_returned_as_crashed() {
+        let (reg, life) = (WindowRegistry::new(), Lifecycle::default());
+        let host = setup(&reg, &life);
+        shell_on(&host, "pane-1", "acme", &[tab("a.md")]);
+        let out = run(repo_removed(&host, &reg, &life, "acme", WAIT));
+        assert_eq!(out.closed, vec!["pane-1".to_owned()]);
+        assert_eq!(host.returned()[0]["reason"], "crash");
+        assert!(!has(&reg, "pane-1"));
+    }
+
+    #[test]
+    fn a_detach_detaches_a_window_once_and_a_repeat_call_changes_nothing() {
+        let (reg, life) = (WindowRegistry::new(), Lifecycle::default());
+        let host = setup(&reg, &life);
+        shell_on(&host, "pane-1", "acme", &[tab("a.md")]);
+        host.answer("pane-1", Answer::Clean);
+        host.clear();
+        // The detach command's order: `repo_removed`, then `team_removed_in_org`.
+        let first = run(repo_removed(&host, &reg, &life, "acme", WAIT));
+        assert_eq!(first.closed, vec!["pane-1".to_owned()]);
+        assert!(reg.team_removed_in_org(&host, "acme").is_empty());
+        assert_eq!(host.events(RETURN_CHECK_EVENT).len(), 1);
+        assert_eq!(host.returned().len(), 1);
+        assert_eq!(host.returned()[0]["reason"], "repo_removed");
+        assert_eq!(host.destroyed(), vec!["pane-1".to_owned()]);
+        // A second call for the same repo, as a second call site would make, finds no window.
+        host.clear();
+        let again = run(repo_removed(&host, &reg, &life, "acme", WAIT));
+        assert!(again.closed.is_empty() && again.kept.is_empty());
+        assert!(host.events(RETURN_CHECK_EVENT).is_empty());
+        assert!(host.returned().is_empty() && host.destroyed().is_empty());
     }
 }

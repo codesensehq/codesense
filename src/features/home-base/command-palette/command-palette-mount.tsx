@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { declaresSlot, revealSlot } from "@/features/shell/slots/reveal-slot";
+import { isRightSlot, opensInBottom } from "@/features/viewer/lib/terminal-column";
 // SW-HB-6 — the ⌘⇧P command palette mount.
 //
 // The single production seam that feeds the pure index (command-palette-items)
@@ -21,7 +22,13 @@ import { useEffect, useMemo, useState } from "react";
 import { QuickOpenDialog } from "@/features/viewer/components/quick-open-dialog";
 import { logger } from "@/shared/lib/logger";
 import { relative } from "@/shared/lib/path";
-import { buildTeamKey, parseTeamKey, useActiveTeamKey } from "@/shared/lib/team-key";
+import {
+  buildTeamKey,
+  getActiveTeamKey,
+  NO_TEAM_SENTINEL,
+  parseTeamKey,
+  useActiveTeamKey,
+} from "@/shared/lib/team-key";
 import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
 import { useActiveOrg } from "@/shared/stores/use-active-org";
 import { numericPrincipal, useLocalProfileStore } from "@/shared/stores/local-profile-store";
@@ -55,13 +62,17 @@ import { openRoutines } from "@/features/routines/routines-virtual-tab";
 import { openAgents } from "@/features/agents/agents-virtual-tab";
 import { openCodesenseSetup } from "@/features/org/lib/codesense-docs-landing";
 import { openScratchSpace } from "@/features/scratch-space/scratch-space-virtual-tab";
+import { newNamedWorkspace } from "@/features/viewer/lib/named-workspaces-app";
 import { openForeman } from "@/features/foreman/open-foreman";
 import { STORY_DASHBOARD_ACTION_ID } from "@/features/dashboard/lib/story-dashboard-action-id";
 import { useForemanMailWaiting } from "@/features/foreman/use-foreman-mail";
 import { useRoutinesStore } from "@/features/routines/stores/routines-store";
 import { useTeamMachines } from "@/features/machines/stores/machines-store";
-import { openFileInTiles } from "@/features/viewer/lib/tile-key-actions";
+import { openFileInTiles, tileKeysOn } from "@/features/viewer/lib/tile-key-actions";
+import { openPersonFile } from "@/features/viewer/lib/open-person-file";
+import { isMainWindow } from "@/shared/lib/current-window";
 import { NEXT_WINDOW_ACTION } from "@/shared/windows/next-window-action";
+import { homeTarget, openInNewWindow, openRows } from "@/shared/windows/open-in-new-window";
 import { windowFocus, windowList, type WindowRow } from "@/tauri/commands";
 
 import { useEnterTeam } from "../lib/enter-team";
@@ -104,18 +115,20 @@ export function CommandPaletteMount() {
   // owns the listing and clears it on unmount); opening one reveals the pane.
   const paneListing = usePaneStore((s) => s.listing);
   const paneTeamKey = usePaneStore((s) => s.teamKey);
+  // Under the right slot a pane opens as its dashboard tile, so one with no dashboard is not offered.
+  const rightSlot = useViewerStore(isRightSlot);
   const panes = useMemo<PalettePane[]>(
     () =>
       paneListing && activeTeamName && paneTeamKey === activeTeamKey
         ? paneListing.panes
-            .filter((p) => declaresSlot(p, "right-pane"))
+            .filter((p) => declaresSlot(p, "right-pane") && (!rightSlot || !!p.dashboardRef))
             .map((p) => ({
               panelId: p.panelId,
-              title: panePanelTitle(p, activeTeamName),
-              layer: p.scope === "private" ? "Private" : (p.team ?? ""),
+              title: panePanelTitle(p),
+              layer: p.scope === "private" ? "Private" : "Shared",
             }))
         : [],
-    [paneListing, paneTeamKey, activeTeamKey, activeTeamName],
+    [paneListing, paneTeamKey, activeTeamKey, activeTeamName, rightSlot],
   );
 
   // Active slot-dashboard commands, each with its current chord.
@@ -138,7 +151,9 @@ export function CommandPaletteMount() {
       }));
     const own = !open
       ? []
-      : SHORTCUT_ACTIONS.filter((a) => a.palette && a.available?.() !== false).map((a) => ({
+      : SHORTCUT_ACTIONS.filter(
+          (a) => a.palette && a.available?.() !== false && !a.unavailableReason?.(),
+        ).map((a) => ({
           actionId: a.id,
           label: a.paletteLabel?.() ?? a.label,
           dashboardTitle: a.palette!,
@@ -191,6 +206,16 @@ export function CommandPaletteMount() {
   // The Routines row carries the waiting-runs count the title-bar entry keeps live.
   const routineRunsWaiting = useRoutinesStore((s) => s.runsAwaitingCount);
   const foremanMailWaiting = useForemanMailWaiting(open);
+  const canNewWorkspace = useViewerStore((s) => s.terminalLayout.tiles === true);
+  const bottomSlot = useViewerStore(opensInBottom);
+  // With tiles on the context repo is the only switch, so the palette offers no team.
+  const offerTeams = !tileKeysOn();
+  // Open in New Window: `main` only, with tiles on, in a team view.
+  const inTeam = activeTeamKey !== NO_TEAM_SENTINEL;
+  const openWindowRows = useMemo(
+    () => (canNewWorkspace && inTeam && isMainWindow() ? openRows() : []),
+    [canNewWorkspace, inTeam],
+  );
 
   const profiles = useLocalProfileStore((s) => s.status);
   const openedViewerPaths = useViewerStore((s) => s.openedViewerPaths);
@@ -245,6 +270,10 @@ export function CommandPaletteMount() {
         storyDashboardChord,
         windows,
         nextWindowChord,
+        canNewWorkspace,
+        bottomSlot,
+        openInNewWindow: openWindowRows,
+        offerTeams,
       }),
     [
       teams,
@@ -258,6 +287,10 @@ export function CommandPaletteMount() {
       storyDashboardChord,
       windows,
       nextWindowChord,
+      canNewWorkspace,
+      bottomSlot,
+      openWindowRows,
+      offerTeams,
     ],
   );
 
@@ -323,7 +356,7 @@ export function CommandPaletteMount() {
         if (failures.length > 0 && failures.length === settled.length) {
           const reason = failures.find(isNotIndexedError) ?? failures[0];
           toastError(
-            "Couldn't list team files: ",
+            "Couldn't list files: ",
             isNotIndexedError(reason) ? new Error(fileListErrorMessage(reason)) : reason,
           );
         }
@@ -392,6 +425,11 @@ export function CommandPaletteMount() {
         // that renders when the team's view mounts (revealOpenedFile no-ops
         // safely on an unresolved repoPath). With tiles on, it opens in the team's tiles.
         const teamKey = buildTeamKey(activeOrg.slug, teamName);
+        // A recent file from outside every context reads again only on the person's click.
+        if (!filePath.startsWith(`${activeOrg.org_root}/`)) {
+          void openPersonFile(filePath);
+          return;
+        }
         if (openFileInTiles(teamKey, filePath)) return;
         useViewerStore.getState().openFile(teamKey, "", filePath);
       },
@@ -406,12 +444,20 @@ export function CommandPaletteMount() {
       openAgents: () => openAgents(),
       openSetup: () => openCodesenseSetup({ resume: true }),
       openScratchSpace: () => openScratchSpace(),
+      newNamedWorkspace: () => {
+        const teamKey = getActiveTeamKey();
+        if (teamKey !== NO_TEAM_SENTINEL) void newNamedWorkspace(teamKey);
+      },
       openForeman: () => openForeman(),
       addMachine: () => openMachinesPanel({ mode: "add" }),
       focusWindow: (label) =>
         void windowFocus(label).catch((err: unknown) =>
           logger.warn("home-base", `command-palette window_focus ${label} failed: ${String(err)}`),
         ),
+      openInNewWindow: () => {
+        const teamKey = getActiveTeamKey();
+        if (teamKey !== NO_TEAM_SENTINEL) void openInNewWindow(homeTarget(teamKey));
+      },
     };
   }, [activeOrg, enterTeam]);
 
@@ -426,7 +472,11 @@ export function CommandPaletteMount() {
       onSelect={(id) => dispatchSelection(id, handlers, attachTargetTeam)}
       items={items}
       loading={walking}
-      placeholder="Jump to a team, repo, or epic — or run an action…"
+      placeholder={
+        offerTeams
+          ? "Jump to a team, repo, or epic — or run an action…"
+          : "Jump to a repo or epic — or run an action…"
+      }
       emptyLabel="No matches"
       loadingLabel="Indexing…"
     />

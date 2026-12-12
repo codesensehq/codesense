@@ -24,7 +24,6 @@ import {
   matchesAgentSearch,
   needsYouHandles,
   needsYouKeys,
-  paneTeamLabel,
   pinForRow,
   pinnedEntries,
   pinOfRow,
@@ -35,6 +34,7 @@ import {
   resolveAgentFace,
   resolveAgentRole,
   teamPieceHue,
+  waitsOn,
   workspaceCrew,
 } from "@/features/viewer/lib/agent-list-view";
 import { BUILTIN_AVATAR_PACKS, BUILTIN_FUNNY_PACK, faceSource } from "@/shared/lib/avatar-packs";
@@ -75,6 +75,9 @@ describe("Needs you and filters", () => {
   ];
   const status = { "worker-a": "awaiting-answer", solo: "paused", manager: "done" } as const;
   const statusOf = (r: AgentSessionRow) => status[r.handle as keyof typeof status] ?? "running";
+  // The host's needs-you set: worker-a's question and solo's ask. worker-b works on with a merge
+  // card waiting on the person, so it waits too.
+  const waits = waitsOn(new Set(["sid-worker-a", "sid-solo", "sid-worker-b"]));
 
   it("flattens every row of the tree, launched ones included", () => {
     expect(flattenRows(tree()).map((r) => r.handle)).toEqual([
@@ -86,24 +89,33 @@ describe("Needs you and filters", () => {
     ]);
   });
 
-  it("collects the handles whose status waits on a person", () => {
-    expect([...needsYouHandles(tree(), statusOf)].sort()).toEqual(["solo", "worker-a"]);
+  it("collects the handles the host's needs-you set holds, whatever their status", () => {
+    expect([...needsYouHandles(tree(), waits)].sort()).toEqual(["solo", "worker-a", "worker-b"]);
   });
 
-  it("puts every status in exactly one of Working, Needs you and Idle", () => {
+  it("matches a row by its session, or by its handle for a card whose sender has no session", () => {
+    expect(waitsOn(new Set(["sid-a"]))(row("a"))).toBe(true);
+    expect(waitsOn(new Set(["a"]))(row("a", { sessionId: undefined }))).toBe(true);
+    expect(waitsOn(new Set(["sid-b"]))(row("a"))).toBe(false);
+  });
+
+  it("puts every agent in exactly one of Working, Needs you and Idle, waiting or not", () => {
     const buckets = ["working", "needs", "idle"] as const;
-    for (const st of AGENT_STATUSES) {
-      const hits = buckets.filter((f) => passesStatusFilter(st, f));
-      expect({ st, hits: hits.length }).toEqual({ st, hits: 1 });
-    }
+    for (const st of AGENT_STATUSES)
+      for (const waiting of [true, false]) {
+        const hits = buckets.filter((f) => passesStatusFilter(st, waiting, f));
+        expect({ st, waiting, hits: hits.length }).toEqual({ st, waiting, hits: 1 });
+      }
   });
 
-  it("files errors and crashes under Needs you; parked, finished and unknown under Idle", () => {
-    for (const st of ["failed", "crashed", "errored", "paused", "awaiting-answer"] as const) {
-      expect(passesStatusFilter(st, "needs")).toBe(true);
+  it("files under Needs you exactly what waits on the person; a status alone never does", () => {
+    for (const st of ["failed", "paused", "awaiting-answer", "running"] as const) {
+      expect(passesStatusFilter(st, true, "needs")).toBe(true);
+      expect(passesStatusFilter(st, false, "needs")).toBe(false);
     }
-    for (const st of ["idle", "unknown", "done", "completed"] as const) {
-      expect(passesStatusFilter(st, "idle")).toBe(true);
+    expect(passesStatusFilter("running", false, "working")).toBe(true);
+    for (const st of ["idle", "unknown", "done", "completed", "paused"] as const) {
+      expect(passesStatusFilter(st, false, "idle")).toBe(true);
     }
   });
 
@@ -117,13 +129,14 @@ describe("Needs you and filters", () => {
     const text = (n: AgentTreeNode) =>
       n.row.handle === "worker-a" ? "staging check" : n.row.handle;
     const keep = (query: string, s: "all" | "working" | "needs" | "idle") =>
-      [...filteredRowKeys(tree(), "t", { query, status: s }, statusOf, text)].sort();
+      [...filteredRowKeys(tree(), "t", { query, status: s }, statusOf, waits, text)].sort();
     expect(keep("staging", "all")).toEqual([agentRowKey("t", "worker-a")]);
-    expect(keep("", "needs")).toEqual([agentRowKey("t", "solo"), agentRowKey("t", "worker-a")]);
-    expect(keep("", "working")).toEqual([
-      agentRowKey("t", "controller"),
+    expect(keep("", "needs")).toEqual([
+      agentRowKey("t", "solo"),
+      agentRowKey("t", "worker-a"),
       agentRowKey("t", "worker-b"),
     ]);
+    expect(keep("", "working")).toEqual([agentRowKey("t", "controller")]);
     expect(keep("staging", "working")).toEqual([]);
     expect(keep("", "idle")).toEqual([agentRowKey("t", "manager")]);
   });
@@ -141,6 +154,7 @@ describe("Needs you and filters", () => {
       "team-1",
       { query: "", status: "all" },
       statusOf,
+      waits,
       (n) => n.row.handle,
     );
     expect([...kept].sort()).toEqual([
@@ -167,7 +181,6 @@ describe("row detail line", () => {
 
   it("a list row's line leaves the role to its piece and says what runs it and for how long", () => {
     const base = {
-      team: null,
       role: "Worker",
       pieceShowsRole: true,
       workspace: null,
@@ -178,9 +191,9 @@ describe("row detail line", () => {
       hasVia: false,
     };
     expect(agentRowLine(base)).toEqual({ lead: "", tail: "Claude · 18m" });
-    // A Status row: team and workspace lead, ahead of where a launcher goes.
-    expect(agentRowLine({ ...base, team: "riverside", workspace: "SV-3", hasVia: true })).toEqual({
-      lead: "riverside · SV-3",
+    // A Status row: its workspace leads, ahead of where a launcher goes.
+    expect(agentRowLine({ ...base, workspace: "SV-3", hasVia: true })).toEqual({
+      lead: "SV-3",
       tail: "Claude · 18m",
     });
     // A custom role's piece cannot say it, so the line does.
@@ -652,21 +665,6 @@ describe("pins", () => {
   });
 });
 
-describe("paneTeamLabel", () => {
-  const orgName = (slug: string) => ({ acme: "Acme Inc" })[slug];
-  it("names a team by its name alone when no other team shares it", () => {
-    expect(paneTeamLabel("acme:ops", ["acme:ops", "acme:dev", "beta:qa"], orgName)).toBe("ops");
-  });
-  it("names it org › team (the org's display name, else its slug) when another org shares it", () => {
-    const among = ["acme:ops", "beta:ops"];
-    expect(paneTeamLabel("acme:ops", among, orgName)).toBe("Acme Inc › ops");
-    expect(paneTeamLabel("beta:ops", among, orgName)).toBe("beta › ops");
-  });
-  it("names a key with no team by its org", () => {
-    expect(paneTeamLabel("acme", ["acme:ops"], orgName)).toBe("Acme Inc");
-  });
-});
-
 describe("needsYouKeys", () => {
   it("keys each waiting agent by its own team and handle, in every team and depth", () => {
     const node = (r: AgentSessionRow, over: Partial<AgentTreeNode> = {}): AgentTreeNode => ({
@@ -684,7 +682,7 @@ describe("needsYouKeys", () => {
         { teamKey: "org:team", nodes: [lead] },
         { teamKey: "acme:dev", nodes: [twin] },
       ],
-      (r) => (waits.has(r.sessionId ?? "") ? "awaiting-answer" : "running"),
+      waitsOn(waits),
     );
     // The twin names its own team, over the group it is listed in; the lead itself does not wait.
     expect([...keys].sort()).toEqual(

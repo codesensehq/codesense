@@ -1,245 +1,225 @@
 // SPDX-License-Identifier: MIT
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { StoryWorktreeRow } from "@/features/git-sync/lib/use-story-worktrees";
-
-const hub = vi.hoisted(() => ({ rows: [] as unknown[] }));
-const worktrees = vi.hoisted(() => ({ rows: [] as unknown[] }));
 const file = vi.hoisted(() => ({
   text: "---\nstatus: in-progress\ntitle: Pins per window\n---\n",
 }));
-const reads = vi.hoisted(() => ({
-  totals: null as unknown,
-  record: null as unknown,
-  lead: null as unknown,
-}));
 const acts = vi.hoisted(() => ({
-  open: vi.fn(() => true),
-  goTo: vi.fn(async () => true),
   close: vi.fn(),
+  hide: vi.fn(),
+  expand: vi.fn(() => true),
+  unread: 0,
 }));
 
-vi.mock("@/features/dashboard/lib/live-hub", () => ({
-  liveHub: {
-    watch: (_topic: string, _key: string, cb: (s: { snapshot: unknown[] }) => void) => {
-      cb({ snapshot: hub.rows });
-      return () => {};
-    },
-  },
-}));
-vi.mock("@/features/git-sync/lib/use-story-worktrees", async (orig) => ({
-  ...(await orig<typeof import("@/features/git-sync/lib/use-story-worktrees")>()),
-  useStoryWorktrees: () => ({ rows: worktrees.rows, stale: false, error: null }),
-}));
-vi.mock("@/features/inbox/actions", () => ({ goToSession: acts.goTo }));
 vi.mock("@/features/inbox/hooks/use-inbox-sessions", async (orig) => ({
   ...(await orig<typeof import("@/features/inbox/hooks/use-inbox-sessions")>()),
   useWatchInboxSessions: () => {},
 }));
-vi.mock("@/features/workspace-chat/hooks/use-workspace-chat", () => ({
-  useWorkspaceChat: () => ({ messages: [{}, {}] }),
+vi.mock("@/features/workspace-chat/hooks/use-room-unread-for-you", () => ({
+  useRoomUnreadForYou: () => acts.unread,
 }));
-vi.mock("../lib/tile-key-actions", () => ({ openKeyInTiles: acts.open }));
 vi.mock("../lib/story-workspace-app", () => ({ closeAndKeepInApp: acts.close }));
+vi.mock("../lib/tile-key-actions", async (orig) => ({
+  ...(await orig<typeof import("../lib/tile-key-actions")>()),
+  toggleTileExpand: acts.expand,
+}));
+vi.mock("../lib/terminal-close", () => ({ hideWorkspace: acts.hide }));
+const party = vi.hoisted(() => ({ chat: vi.fn(), tab: vi.fn(() => true) }));
+vi.mock("../lib/open-party-tab", () => ({ openPartyChat: party.chat, openPartyTab: party.tab }));
 vi.mock("@/tauri/commands", async (orig) => ({
   ...(await orig<typeof import("@/tauri/commands")>()),
   readFile: async () => file.text,
-  storyTotals: async () => reads.totals,
-  sessionRecord: async () => reads.record,
-}));
-vi.mock("@/features/git-sync/lib/publish-set-source", async (orig) => ({
-  ...(await orig<typeof import("@/features/git-sync/lib/publish-set-source")>()),
-  getLeadDiff: async () => reads.lead,
 }));
 
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
-import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
-import type { Workspace } from "@/shared/stores/viewer-store";
+import { useTileExpand } from "@/shared/stores/tile-expand";
+import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 
 import { sampleDayRows } from "../lib/story-workspace.test-util";
-import { WorkspaceHeader } from "./workspace-header";
+import { isMac } from "@/shared/lib/shortcuts/keystroke";
+
+import { StoryWorkspacePartyButton } from "./workspace-party-button";
+import { StoryWorkspaceHeader, WorkspaceHeader } from "./workspace-header";
 
 const TEAM = "acme:delivery";
 const WS = { id: "ws-431", kind: "story", storyId: "431", storyFilePath: "/c/431.md" } as Workspace;
-const wt = (count: number): StoryWorktreeRow => ({
-  key: "context:wt-431",
-  kind: "context",
-  branch: "ctx/431",
-  path: "/ctx/431",
-  machine: null,
-  state: null,
-  count,
-  error: null,
-});
+const LEAD = "_worker/acme/delivery/story-431";
+
+/** The lead holds the workspace's room, so Party is live. */
+function withRoom() {
+  useInboxSessionsStore.setState({
+    sessions: sampleDayRows().map((r) =>
+      r.handle === LEAD ? { ...r, chatWorkspaceId: "story:431" } : r,
+    ),
+  });
+}
 
 async function renderHeader() {
-  render(<WorkspaceHeader teamKey={TEAM} workspace={WS} storyId="431" />);
+  render(
+    <TooltipProvider>
+      <WorkspaceHeader teamKey={TEAM} workspace={WS} storyId="431" />
+    </TooltipProvider>,
+  );
   await act(async () => {});
 }
 
+/** Opens ⋯ and returns its menu. */
+async function openMore() {
+  fireEvent.pointerDown(screen.getByTestId("workspace-header-more"), {
+    button: 0,
+    pointerType: "mouse",
+  });
+  await act(async () => {});
+  return screen.findByRole("menu");
+}
+
+const merged = () => {
+  file.text = "---\nstatus: done\n---\n";
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
-  hub.rows = [];
-  reads.totals = null;
-  reads.record = null;
-  reads.lead = null;
-  worktrees.rows = [];
+  acts.unread = 0;
   file.text = "---\nstatus: in-progress\ntitle: Pins per window\n---\n";
+  useTileExpand.getState().restore(TEAM);
   useInboxSessionsStore.setState({ sessions: sampleDayRows() });
 });
 
 describe("WorkspaceHeader", () => {
-  it("is the Workspace header toolbar with the chain, id, title and stage", async () => {
+  it("is one line: the name, ◉ Party with its unread, ⋯ and close (no app-wide bar holds Party)", async () => {
+    acts.unread = 3;
+    withRoom();
     await renderHeader();
     expect(screen.getByRole("toolbar", { name: "Workspace header" })).toBeTruthy();
-    expect(screen.getByTestId("workspace-header-chain").textContent).toBe(
-      "Sprint 3 lead › story lead",
+    expect(screen.getByTestId("workspace-header-name").textContent).toBe("Pins per window");
+    expect(screen.getByTestId("workspace-header-party-badge").textContent).toBe("3");
+    const row = [...screen.getByTestId("workspace-header").children].map((c) =>
+      c.getAttribute("data-testid"),
     );
-    expect(screen.getByTestId("workspace-header-id").textContent).toBe("431");
-    expect(screen.getByTestId("workspace-header-title").textContent).toBe("Pins per window");
-    expect(screen.getByTestId("workspace-header-stage").textContent).toBe("in-progress");
-  });
-
-  it("reads no story lead when no session works on the story", async () => {
-    useInboxSessionsStore.setState({ sessions: [] });
-    await renderHeader();
-    expect(screen.getByTestId("workspace-header-chain").textContent).toBe("no story lead");
-  });
-
-  it("shows the needs chip with Answer only while something about the story waits", async () => {
-    await renderHeader();
-    expect(screen.queryByTestId("workspace-header-needs")).toBeNull();
-  });
-
-  it("answers the story's waiting item", async () => {
-    hub.rows = [
-      { id: "q", kind: "question", session: "tab-story-431", question: "pins per window?" },
-      { id: "m", kind: "merge", session: "tab-story-418", summary: "merge #1291?" },
-    ];
-    await renderHeader();
-    const chip = screen.getByTestId("workspace-header-needs");
-    expect(chip.textContent).toContain("1 question: pins per window?");
-    fireEvent.click(screen.getByRole("button", { name: "Answer" }));
-    expect(acts.goTo).toHaveBeenCalledWith("_worker/acme/delivery/story-431");
-  });
-
-  const states: [string, StoryWorktreeRow[], string, string, boolean][] = [
-    ["(a) changes", [wt(12)], "in-progress", "Diff · 12", true],
-    ["(b) a clean worktree", [wt(0)], "in-progress", "Diff", false],
-    ["(d) merged", [wt(3)], "done", "Diff · merged", true],
-    ["(e) no worktree", [], "in-progress", "No worktree yet", false],
-  ];
-  it.each(states)("Diff %s", async (_name, rows, stage, label, live) => {
-    worktrees.rows = rows;
-    file.text = `---\nstatus: ${stage}\n---\n`;
-    await renderHeader();
-    const diff = screen.getByTestId("workspace-header-diff");
-    expect(diff.textContent).toBe(label);
-    expect(diff.getAttribute("aria-disabled")).toBe(live ? null : "true");
-    expect(diff.getAttribute("title")).toBeTruthy();
-    fireEvent.click(diff);
-    if (live) expect(acts.open).toHaveBeenCalledWith(TEAM, "diff:context:wt-431");
-    else expect(acts.open).not.toHaveBeenCalled();
-  });
-
-  it("Diff (c) the lead's worktree with nothing for this story, read through its work item", async () => {
-    reads.record = { workItem: "wi_00000000000000a1" };
-    reads.lead = {
-      workItem: "wi_00000000000000a1",
-      lead: null,
-      branches: [
-        {
-          worktree: "w",
-          branch: "b",
-          story: "sprint-3",
-          own: true,
-          deleted: false,
-          error: null,
-          files: [],
-        },
-      ],
-    };
-    await renderHeader();
-    await act(async () => {});
-    const diff = screen.getByTestId("workspace-header-diff");
-    expect(diff.getAttribute("data-state")).toBe("lead-only");
-    expect(diff.textContent).toBe("Diff");
-    expect(diff.getAttribute("aria-disabled")).toBe("true");
-  });
-
-  it("Diff stays No worktree yet when the lead's record names no work item", async () => {
-    reads.record = { workItem: null };
-    await renderHeader();
-    await act(async () => {});
-    expect(screen.getByTestId("workspace-header-diff").getAttribute("data-state")).toBe("none");
-  });
-
-  it("reads the merged line's PR, span and cost from the story's totals", async () => {
-    file.text = "---\nstatus: done\n---\n";
-    reads.totals = {
-      stories: {
-        "431": {
-          totals: { wallMs: 9 * 86_400_000, costUsd: 45.4 },
-          firstActivityAt: 1_000_000,
-          mergedAt: 1_000_000 + 3 * 86_400_000,
-          prs: [{ number: 553 }],
-        },
-      },
-    };
-    await renderHeader();
-    await act(async () => {});
-    expect(screen.getByTestId("workspace-header-merged").textContent).toBe(
-      "Merged in #553 after 3d, $45.40",
+    expect(row).toEqual([
+      "workspace-header-name",
+      "workspace-header-drag-space",
+      "workspace-header-party",
+      "workspace-header-more",
+      "workspace-header-close",
+    ]);
+    // On macOS the header's empty space drags the window; elsewhere the OS's title bar does.
+    expect(screen.getByTestId("workspace-header-drag-space").dataset.windowDrag).toBe(
+      isMac() ? "" : undefined,
     );
+    fireEvent.click(screen.getByTestId("workspace-header-party"));
+    expect(party.tab).toHaveBeenCalled();
+    for (const gone of ["diff", "stage", "team", "threads", "merged", "needs", "chain", "id"]) {
+      expect(screen.queryByTestId(`workspace-header-${gone}`)).toBeNull();
+    }
+    expect(screen.getByTestId("workspace-header").textContent).not.toMatch(/\$|Diff|Team|threads/);
   });
 
-  it("names the agents closing ends before anything is refused", async () => {
-    file.text = "---\nstatus: done\n---\n";
-    await renderHeader();
-    expect(screen.getByTestId("workspace-header-closing-ends").textContent).toBe(
-      "Closing ends 431 story lead, ux, design, architect",
+  it("draws the group's one box expand between ⋯ and close, the same icon in both states", async () => {
+    const onMaximize = vi.fn();
+    render(
+      <TooltipProvider>
+        <WorkspaceHeader
+          teamKey={TEAM}
+          workspace={WS}
+          storyId="431"
+          controls={{ onMaximize, maximized: false, canMaximize: true }}
+        />
+      </TooltipProvider>,
     );
+    await act(async () => {});
+    const row = [...screen.getByTestId("workspace-header").children].map(
+      (c) => c.getAttribute("data-testid") ?? c.getAttribute("aria-label"),
+    );
+    expect(row).toEqual([
+      "workspace-header-name",
+      "workspace-header-drag-space",
+      "workspace-header-party",
+      "workspace-header-more",
+      "Maximize tile group",
+      "workspace-header-close",
+    ]);
+    const expand = screen.getByRole("button", { name: "Maximize tile group" });
+    expect(expand.querySelector("svg.lucide-maximize")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: /tile group$/ })).toHaveLength(1);
+    fireEvent.click(expand);
+    expect(onMaximize).toHaveBeenCalledOnce();
+  });
+
+  it("the Party chip is a story workspace's, with its unread, and none for a folder workspace", async () => {
+    acts.unread = 3;
+    withRoom();
+    render(
+      <TooltipProvider>
+        <StoryWorkspacePartyButton teamKey={TEAM} workspace={WS} />
+      </TooltipProvider>,
+    );
+    await act(async () => {});
+    expect(screen.getByTestId("workspace-header-party-badge").textContent).toBe("3");
+    fireEvent.click(screen.getByTestId("workspace-header-party"));
+    expect(party.tab).toHaveBeenCalled();
+    cleanup();
+    render(
+      <StoryWorkspacePartyButton
+        teamKey={TEAM}
+        workspace={{ id: "ws-dir", kind: "generic", cwd: "/w" } as Workspace}
+      />,
+    );
+    expect(screen.queryByTestId("workspace-header-party")).toBeNull();
+  });
+
+  it("has no minimize or maximize, and a double-click on empty header space does nothing", async () => {
+    await renderHeader();
+    for (const name of ["Minimize", "Maximize", "Restore"])
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    fireEvent.doubleClick(screen.getByTestId("workspace-header"));
+    expect(acts.expand).not.toHaveBeenCalled();
+    expect(acts.hide).not.toHaveBeenCalled();
+  });
+
+  it("closes without a question before the story merges", async () => {
+    acts.close.mockResolvedValue({ closed: true, ended: [] });
+    await renderHeader();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    });
+    expect(acts.close).toHaveBeenCalledWith(TEAM, "ws-431", "431", {
+      merged: false,
+      endBusy: false,
+    });
+    expect(screen.queryByTestId("workspace-header-close-confirm")).toBeNull();
+  });
+
+  it("asks after the merge, naming the agents closing ends, and Cancel closes nothing", async () => {
+    merged();
+    await renderHeader();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    });
+    const confirm = await screen.findByTestId("workspace-header-close-confirm");
+    expect(confirm.textContent).toContain(
+      "Close 431? This ends 431 story lead, ux, design, architect. The layout is saved.",
+    );
+    expect(acts.close).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(acts.close).not.toHaveBeenCalled();
   });
 
-  it("says why a merged close did not close when the agent list is unloaded", async () => {
-    file.text = "---\nstatus: done\n---\n";
-    acts.close.mockResolvedValueOnce({ closed: false, reason: "sessionsUnknown" });
-    await renderHeader();
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Close and keep the workspace" }));
-    });
-    expect(screen.getByTestId("workspace-header-close-error").textContent).toContain(
-      "hasn't loaded",
-    );
-  });
-
-  it("names an agent that would not end", async () => {
-    file.text = "---\nstatus: done\n---\n";
-    acts.close.mockResolvedValueOnce({
-      closed: false,
-      reason: "notEnded",
-      ended: [],
-      failed: [{ handle: "_worker/acme/delivery/story-431", name: "431 story lead", error: "x" }],
-    });
-    await renderHeader();
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Close and keep the workspace" }));
-    });
-    expect(screen.getByTestId("workspace-header-close-error").textContent).toBe(
-      "Couldn't end 431 story lead; the workspace stays open.",
-    );
-  });
-
-  it("reads Done and offers Close and keep once merged", async () => {
-    file.text = '---\nstatus: done\npr: "#12"\n---\n';
+  it("ends the agents and closes on Close after the merge", async () => {
+    merged();
     acts.close.mockResolvedValue({ closed: true, ended: [] });
     await renderHeader();
-    expect(screen.getByTestId("workspace-header-stage").textContent).toBe("Done");
-    expect(screen.getByTestId("workspace-header-merged").textContent).toBe("Merged in #12");
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Close and keep the workspace" }));
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    });
+    await act(async () => {
+      fireEvent.click(
+        within(await screen.findByTestId("workspace-header-close-confirm")).getByRole("button", {
+          name: "Close",
+        }),
+      );
     });
     expect(acts.close).toHaveBeenCalledWith(TEAM, "ws-431", "431", {
       merged: true,
@@ -247,22 +227,84 @@ describe("WorkspaceHeader", () => {
     });
   });
 
-  it("names a working agent and asks before ending it", async () => {
-    file.text = "---\nstatus: done\n---\n";
+  it("says why a merged close did not close when the agent list is unloaded", async () => {
+    merged();
+    acts.close.mockResolvedValueOnce({ closed: false, reason: "sessionsUnknown" });
+    await renderHeader();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    });
+    await act(async () => {
+      fireEvent.click(
+        within(await screen.findByTestId("workspace-header-close-confirm")).getByRole("button", {
+          name: "Close",
+        }),
+      );
+    });
+    expect(screen.getByTestId("workspace-header-close-error").textContent).toContain(
+      "hasn't loaded",
+    );
+  });
+
+  it("names an agent that would not end", async () => {
+    merged();
+    acts.close.mockResolvedValueOnce({
+      closed: false,
+      reason: "notEnded",
+      ended: [],
+      failed: [{ handle: LEAD, name: "431 story lead", error: "x" }],
+    });
+    await renderHeader();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    });
+    await act(async () => {
+      fireEvent.click(
+        within(await screen.findByTestId("workspace-header-close-confirm")).getByRole("button", {
+          name: "Close",
+        }),
+      );
+    });
+    expect(screen.getByTestId("workspace-header-close-error").textContent).toBe(
+      "Couldn't end 431 story lead; the workspace stays open.",
+    );
+  });
+
+  const busyThenClosed = () => {
+    merged();
     acts.close.mockResolvedValueOnce({
       closed: false,
       reason: "busyAgent",
-      busy: [{ handle: "_worker/acme/delivery/story-431", name: "431 story lead" }],
+      busy: [{ handle: LEAD, name: "431 story lead" }],
     });
-    acts.close.mockResolvedValueOnce({ closed: true, ended: [] });
+    acts.close.mockResolvedValue({ closed: true, ended: [] });
+  };
+  const pressClose = async () => {
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    });
+    await act(async () => {
+      fireEvent.click(
+        within(await screen.findByTestId("workspace-header-close-confirm")).getByRole("button", {
+          name: "Close",
+        }),
+      );
+    });
+  };
+
+  it("gives three choices for a busy agent, and End now ends it", async () => {
+    busyThenClosed();
     await renderHeader();
+    await pressClose();
+    const confirm = screen.getByTestId("workspace-header-close-confirm");
+    expect(confirm.textContent).toContain("431 story lead is still working.");
+    expect([...confirm.querySelectorAll("button")].map((b) => b.textContent)).toEqual([
+      "Close when done",
+      "End now",
+      "Cancel",
+    ]);
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Close and keep the workspace" }));
-    });
-    expect(screen.getByRole("button", { name: "Close when 431 story lead is done" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Not now" })).toBeTruthy();
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "End 431 story lead now" }));
+      fireEvent.click(screen.getByRole("button", { name: "End now" }));
     });
     expect(acts.close).toHaveBeenLastCalledWith(TEAM, "ws-431", "431", {
       merged: true,
@@ -271,18 +313,10 @@ describe("WorkspaceHeader", () => {
   });
 
   it("closes when the working agent is done", async () => {
-    file.text = "---\nstatus: done\n---\n";
-    acts.close.mockResolvedValueOnce({
-      closed: false,
-      reason: "busyAgent",
-      busy: [{ handle: "_worker/acme/delivery/story-431", name: "431 story lead" }],
-    });
-    acts.close.mockResolvedValue({ closed: true, ended: [] });
+    busyThenClosed();
     await renderHeader();
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Close and keep the workspace" }));
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Close when 431 story lead is done" }));
+    await pressClose();
+    fireEvent.click(screen.getByRole("button", { name: "Close when done" }));
     expect(acts.close).toHaveBeenCalledTimes(1);
     await act(async () => {
       useInboxSessionsStore.setState({
@@ -298,38 +332,178 @@ describe("WorkspaceHeader", () => {
     });
   });
 
-  it("opens the story's own thread: the lead's tile, then its room in the chat's group pane", async () => {
-    const openGroup = vi.spyOn(useAgentInboxRailStore.getState(), "openGroup");
+  it("holds exactly Open Party, Copy link and Undo layout change under ⋯", async () => {
+    withRoom();
     await renderHeader();
-    fireEvent.pointerDown(screen.getByTestId("workspace-header-more"), {
-      button: 0,
-      pointerType: "mouse",
-    });
-    await act(async () => {});
-    fireEvent.click(await screen.findByTestId("workspace-header-threads"));
-    const lead = sampleDayRows().find((r) => r.handle === "_worker/acme/delivery/story-431")!;
-    expect(acts.open).toHaveBeenCalledWith(TEAM, "agent:acme:delivery/story-431");
-    expect(openGroup).toHaveBeenCalledWith(lead.sessionId, { show: true });
+    const menu = await openMore();
+    expect(
+      [...menu.querySelectorAll("[role=menuitem]")].map((i) =>
+        i.textContent?.replace(/[⌘⌥⇧⌃].*$/u, ""),
+      ),
+    ).toEqual(["Open Party", "Copy link", "Undo layout change"]);
   });
 
-  it("dims Story threads while no live lead holds the room", async () => {
+  it("opens the room from Open Party, as ⌥⌘G does", async () => {
+    withRoom();
+    await renderHeader();
+    await openMore();
+    fireEvent.click(await screen.findByTestId("workspace-header-party-chat"));
+    await act(async () => {});
+    expect(party.chat).toHaveBeenCalledWith(TEAM, WS);
+  });
+
+  it("dims Open Party with its reason while no agent has joined", async () => {
     useInboxSessionsStore.setState({ sessions: [] });
     await renderHeader();
-    fireEvent.pointerDown(screen.getByTestId("workspace-header-more"), {
-      button: 0,
-      pointerType: "mouse",
-    });
+    await openMore();
+    const item = await screen.findByTestId("workspace-header-party-chat");
+    expect(item.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(item);
     await act(async () => {});
-    const item = await screen.findByTestId("workspace-header-threads");
-    expect(item.getAttribute("data-disabled")).not.toBeNull();
+    expect(party.chat).not.toHaveBeenCalled();
   });
 
-  it("shows the story's own team and its threads under ⋯", async () => {
+  it("copies the link", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     await renderHeader();
-    const more = screen.getByTestId("workspace-header-more");
-    fireEvent.pointerDown(more, { button: 0, pointerType: "mouse" });
+    await openMore();
+    fireEvent.click(await screen.findByTestId("workspace-header-copy-link"));
+    expect(writeText).toHaveBeenCalledWith("/c/431.md");
+  });
+});
+
+describe("StoryWorkspaceHeader on a workspace with no story of its own", () => {
+  const NAMED = { id: "ws:bug-hunt", kind: "named", cwd: "/repo", storyId: "431" } as Workspace;
+  const CONTEXT = {
+    id: "cw_one",
+    kind: "context",
+    contextWorktreeId: "cw_one",
+    contextWorktreeName: "Sprint",
+    cwd: "/wt/one",
+    storyId: "77",
+  } as Workspace;
+  const FOLDER = { id: "generic:/scratch", kind: "generic", cwd: "/scratch" } as Workspace;
+  const EPIC = { id: "epic-e1", kind: "epic", cwd: "/wt/epic", storyId: "E1" } as Workspace;
+
+  it.each([NAMED, CONTEXT, FOLDER, EPIC])(
+    "draws the plain group header: its label, –, the box and Close, and no Party (%#)",
+    (ws) => {
+      useInboxSessionsStore.setState({
+        sessions: sampleDayRows().map((r, i) => (i === 0 ? { ...r, chatWorkspaceId: ws.id } : r)),
+      });
+      useViewerStore.setState({ workspaces: { [TEAM]: [ws] }, activeWorkspace: { [TEAM]: ws.id } });
+      render(
+        <StoryWorkspaceHeader
+          teamKey={TEAM}
+          workspaceId={ws.id}
+          controls={{ onMaximize: vi.fn() }}
+        />,
+      );
+      const header = screen.getByTestId("workspace-header");
+      expect(within(header).getByTestId("workspace-header-name").textContent).not.toMatch(/^cw_/);
+      expect(within(header).getByRole("button", { name: "Maximize tile group" })).toBeTruthy();
+      expect(within(header).getByRole("button", { name: "Close" })).toBeTruthy();
+      expect(screen.queryByTestId("workspace-header-party")).toBeNull();
+    },
+  );
+
+  it("names the group as its tile's view does, and renames it in place as any group", () => {
+    const foreman = { id: "ws:foreman--home", kind: "named", cwd: "/docs" } as Workspace;
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [foreman] },
+      activeWorkspace: { [TEAM]: foreman.id },
+    });
+    const onRename = vi.fn((_name: string) => null);
+    render(
+      <StoryWorkspaceHeader
+        teamKey={TEAM}
+        workspaceId={foreman.id}
+        naming={{ name: "Foreman", onRename }}
+      />,
+    );
+    const name = within(screen.getByTestId("workspace-header")).getByTestId(
+      "workspace-header-name",
+    );
+    expect(name.textContent).toBe("Foreman");
+    fireEvent.doubleClick(name);
+    const field = screen.getByRole("textbox");
+    fireEvent.change(field, { target: { value: "Home" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(onRename).toHaveBeenCalledWith("Home");
+  });
+
+  it("a locked group has no rename and no ×, and shows its lock badge", () => {
+    const foreman = { id: "ws:foreman--home", kind: "named", cwd: "/docs" } as Workspace;
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [foreman] },
+      activeWorkspace: { [TEAM]: foreman.id },
+    });
+    const onRename = vi.fn((_name: string) => null);
+    render(
+      <StoryWorkspaceHeader
+        teamKey={TEAM}
+        workspaceId={foreman.id}
+        naming={{ name: "Foreman", onRename, locked: true }}
+      />,
+    );
+    const header = screen.getByTestId("workspace-header");
+    expect(within(header).queryByRole("button", { name: "Close" })).toBeNull();
+    expect(header.querySelector("[data-tile-lock-badge]")).not.toBeNull();
+    fireEvent.doubleClick(within(header).getByTestId("workspace-header-name"));
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(onRename).not.toHaveBeenCalled();
+  });
+
+  it("draws no header for the Foreman's workspace", () => {
+    const root = { id: "root", kind: "root" } as Workspace;
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [root] },
+      activeWorkspace: { [TEAM]: "root" },
+    });
+    render(<StoryWorkspaceHeader teamKey={TEAM} workspaceId="root" />);
+    expect(screen.queryByTestId("workspace-header")).toBeNull();
+  });
+});
+
+describe("a workspace header as its tile's drag handle", () => {
+  const FOLDER = { id: "generic:/scratch", kind: "generic", cwd: "/scratch" } as Workspace;
+  const grip = (header: HTMLElement) =>
+    within(header).queryByRole("img", { name: "Drag to move this group" });
+
+  it("a story's header draws the grip; a press on it or the name drags, one on ⋯ does not", async () => {
+    const onDragPress = vi.fn();
+    render(
+      <TooltipProvider>
+        <WorkspaceHeader teamKey={TEAM} workspace={WS} storyId="431" onDragPress={onDragPress} />
+      </TooltipProvider>,
+    );
     await act(async () => {});
-    expect((await screen.findByTestId("workspace-header-team")).textContent).toBe("Team: delivery");
-    expect(screen.getByText("Story threads (2)")).toBeTruthy();
+    const header = screen.getByTestId("workspace-header");
+    fireEvent.pointerDown(grip(header)!, { button: 0 });
+    fireEvent.pointerDown(within(header).getByTestId("workspace-header-name"), { button: 0 });
+    expect(onDragPress).toHaveBeenCalledTimes(2);
+    fireEvent.pointerDown(screen.getByTestId("workspace-header-more"), { button: 0 });
+    expect(onDragPress).toHaveBeenCalledTimes(2);
+  });
+
+  it("a story's header without onDragPress draws no grip", async () => {
+    await renderHeader();
+    expect(grip(screen.getByTestId("workspace-header"))).toBeNull();
+  });
+
+  it("the plain group header drags from its grip, never from Close", () => {
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [FOLDER] },
+      activeWorkspace: { [TEAM]: FOLDER.id },
+    });
+    const onDragPress = vi.fn();
+    render(
+      <StoryWorkspaceHeader teamKey={TEAM} workspaceId={FOLDER.id} onDragPress={onDragPress} />,
+    );
+    const header = screen.getByTestId("workspace-header");
+    fireEvent.pointerDown(grip(header)!, { button: 0 });
+    fireEvent.pointerDown(within(header).getByRole("button", { name: "Close" }), { button: 0 });
+    expect(onDragPress).toHaveBeenCalledOnce();
   });
 });

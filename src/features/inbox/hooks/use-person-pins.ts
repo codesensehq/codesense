@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { agentPins, type AgentPin, type InboxTeam } from "@/tauri/commands";
 
@@ -21,6 +21,7 @@ import {
   capNote,
   chooserHeading,
   liveText,
+  pinSaidOf,
   pinTitleOf,
   pinnedAtLine,
   pinnedMeanwhileText,
@@ -104,9 +105,14 @@ export type PersonPins = {
   retry(): void;
   /** Esc: close the note and end the Undo. `fromNote`: focus was inside the note, so it goes back to the message's pin button. */
   dismiss(fromNote?: boolean): void;
+  /** Unpin from the Pinned bar: the pin's message may not be in the thread, so `message` (the
+   *  thread's row, if any) is what the Undo note keeps; its note shows in the bar. */
+  unpinPin(pin: AgentPin, message: ConversationMessage | null): void;
   /** Show pins: move focus to the Pinned block. */
   showPins(): void;
   note: PinNote | null;
+  /** The note came from an Unpin in the Pinned bar, so the bar shows it, not the message. */
+  noteInBar: boolean;
   /** What the polite live region says now. */
   live: string;
   /** The pin just made, replaced in or restored: marked new until the next click or key press. */
@@ -136,6 +142,31 @@ type Open = PinChooserState<AgentPin> & {
   message: ConversationMessage;
 };
 
+/** A pin's message that is not in the thread (a concurrent seat's mail), as the row the Undo
+ *  note keeps: the pin's own record of it. */
+const standIn = (pin: AgentPin, team: InboxTeam): ConversationMessage => {
+  const said = pinSaidOf(pin);
+  return {
+    id: pin.messageId,
+    team,
+    from: said.from,
+    fromName: said.from,
+    to: null,
+    toName: null,
+    toRole: null,
+    text: said.text,
+    contentType: said.contentType ?? null,
+    createdAtMs: said.createdAtMs,
+    archivedAtMs: null,
+    inReplyTo: null,
+    via: null,
+    replyTo: null,
+    summary: said.summary ?? null,
+    unread: false,
+    delivery: null,
+  } as ConversationMessage;
+};
+
 /**
  * The person pins a chat's messages into its agent thread (saved agent + story) in `team`'s
  * store, and unpins them, with an Undo. `pins` is the thread's list and `apply` shows the list
@@ -143,7 +174,7 @@ type Open = PinChooserState<AgentPin> & {
  * message, and one choice replaces that pin in its place, with one Undo for both. Undo lasts
  * until the next pin, unpin or Esc; nothing here runs on a timer.
  */
-export function usePersonPins({
+function useRawPersonPins({
   team,
   agentId,
   storyId,
@@ -171,12 +202,13 @@ export function usePersonPins({
   onShowPins: () => void;
   /** The chat shows. Hidden behind its CLI, keys typed there are not the person's next move here. */
   visible?: boolean;
-}): PersonPins | null {
+}): { value: PersonPins; key: string } | null {
   const [note, setNote] = useState<PinNote | null>(null);
   const [live, setLive] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [fresh, setFresh] = useState<number | null>(null);
   const [open, setOpen] = useState<Open | null>(null);
+  const [inBar, setInBar] = useState(false);
   const [focusPin, setFocusPin] = useState<string | null>(null);
   // The new pin stays marked until the person's next click or key press in the shown chat: input
   // events, no timer.
@@ -352,7 +384,7 @@ export function usePersonPins({
     setNote(null);
     setOpen({ ...pinChooserOpen(pins), mid: msgKey(m), message: m });
   };
-  return {
+  const value: PersonPins = {
     stateOf(m) {
       const pin = pinOf(m);
       const atCap = !pin && full;
@@ -367,6 +399,7 @@ export function usePersonPins({
     },
     toggle(m) {
       if (busy) return;
+      setInBar(false);
       const pin = pinOf(m);
       if (pin) return void call(m, "unpin", m.id);
       if (open?.mid === msgKey(m)) {
@@ -375,6 +408,11 @@ export function usePersonPins({
       }
       if (full) return openFor(m);
       void call(m, "pin", m.id);
+    },
+    unpinPin(pin, message) {
+      if (busy) return;
+      setInBar(true);
+      void call(message ?? standIn(pin, thread.team), "unpin", pin.messageId);
     },
     undo() {
       if (busy || !note) return;
@@ -414,6 +452,7 @@ export function usePersonPins({
       onShowPins();
     },
     note,
+    noteInBar: inBar && note !== null,
     live,
     fresh,
     chooser,
@@ -449,6 +488,61 @@ export function usePersonPins({
       setFocusPin(null);
     },
   };
+  // Everything a row reads of `value`: when none of it changed, neither did what the rows draw.
+  const key = JSON.stringify([
+    team,
+    pins,
+    pins.map((pin) => whoPinned(pin.pinnedBy, labelOf)),
+    busy,
+    open?.mid ?? null,
+    note,
+    inBar,
+    live,
+    fresh,
+    chooser,
+    focusPin,
+  ]);
+  return { value, key };
+}
+
+/**
+ * [`useRawPersonPins`], as one object that stays the same while what its rows read stays the
+ * same. The raw object is made again on every render; the chat's message rows are memoized on it,
+ * so with it they would all render again for each send, read and reply. The actions go to the
+ * latest render's, whichever render the row was drawn in.
+ */
+export function usePersonPins(args: Parameters<typeof useRawPersonPins>[0]): PersonPins | null {
+  const raw = useRawPersonPins(args);
+  const latest = useRef(raw?.value ?? null);
+  useLayoutEffect(() => {
+    latest.current = raw?.value ?? null;
+  });
+  const key = raw?.key;
+  return useMemo(() => {
+    const now = raw?.value;
+    if (!now) return null;
+    const act =
+      <A extends unknown[]>(run: (pins: PersonPins) => (...a: A) => void) =>
+      (...a: A) => {
+        if (latest.current) run(latest.current)(...a);
+      };
+    const out: PersonPins = {
+      ...now,
+      toggle: act((p) => p.toggle),
+      undo: act((p) => p.undo),
+      retry: act((p) => p.retry),
+      dismiss: act((p) => p.dismiss),
+      showPins: act((p) => p.showPins),
+      chooserMove: act((p) => p.chooserMove),
+      choose: act((p) => p.choose),
+      pinInRoom: act((p) => p.pinInRoom),
+      closeChooser: act((p) => p.closeChooser),
+      focusDone: act((p) => p.focusDone),
+    };
+    return out;
+    // The raw object is left out: `key` says when what it holds changed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
 }
 
 /** A message is in the thread's store when it was read from the thread's team. */

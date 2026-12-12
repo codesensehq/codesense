@@ -202,7 +202,13 @@ export function AgentPermissionsSection({
     onChange({ ...draft, claude: { ...draft.claude, ...patch } });
   if (registeredCli(draft.runtime)?.permissionsDisplayOnly) {
     return (
-      <section aria-label="Permissions" data-testid="agent-permissions">
+      // An agent's permissions: only the agent the person is chatting with may change them, through
+      // the engine's confirm policy, and never a background agent.
+      <section
+        aria-label="Permissions"
+        data-testid="agent-permissions"
+        data-cs-confirm="permissions"
+      >
         <h3 className="text-sm font-semibold">Permissions</h3>
         <p className="text-xs text-muted-foreground">
           {agentCliLabel(draft.runtime)} permissions are read-only here. Saved settings are

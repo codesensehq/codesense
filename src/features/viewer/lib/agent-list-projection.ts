@@ -4,6 +4,7 @@ import { useDashboardStreamStore } from "@/shared/stores/dashboard-stream-store"
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { liveHub, type HubRow } from "@/features/dashboard/lib/live-hub";
 import { countRows } from "@/features/inbox/projection";
+import { logger } from "@/shared/lib/logger";
 import { workspaceDisplayLabel } from "@/shared/lib/worktree/resolve";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { agentListRefresh, type AgentSessionRow, type SpendCapView } from "@/tauri/commands";
@@ -28,6 +29,12 @@ export interface AgentListReference {
   crewOrder?: number | null;
   crewLead?: boolean;
   statusGroup?: 0 | 1 | 2 | 3;
+}
+/** One live session's cost, from the topic's `sessionCost` rows: `costUsd` is null when a model it
+ *  used has no rate, so the session shows no price rather than a wrong one. */
+export interface SessionCostRow {
+  costUsd: number | null;
+  unpricedModels?: readonly string[];
 }
 type WorkspaceMap = Record<string, readonly Workspace[]>;
 type ClosedMap = Record<string, Record<string, { workspace: Workspace }>>;
@@ -108,9 +115,12 @@ export type SessionsUpdater =
   | ((previous: AgentSessionRow[] | null) => AgentSessionRow[] | null);
 export const useAgentListProjectionStore = create<{
   spend: Record<string, SpendCapView>;
+  /** By session ref; empty until the backend publishes cost rows. */
+  sessionCost: Record<string, SessionCostRow>;
   references: AgentListReference[];
   statusReferences: AgentListReference[];
   sessions: AgentSessionRow[] | null;
+  /** Why the last read couldn't load the roster, or null; set only while no read is in flight. */
   error: string | null;
   partial: boolean;
   homeTeam: string | null;
@@ -119,6 +129,7 @@ export const useAgentListProjectionStore = create<{
   setSessions: (next: SessionsUpdater) => void;
 }>()((set) => ({
   spend: {},
+  sessionCost: {},
   references: EMPTY_REFS,
   statusReferences: EMPTY_REFS,
   sessions: null,
@@ -126,8 +137,15 @@ export const useAgentListProjectionStore = create<{
   partial: true,
   homeTeam: null,
   teamOrder: [],
+  // Reads again, by the same path every source change takes. A failed read left the roster not
+  // whole (partial), so clearing its error shows the list loading until the read lands.
   reload: async () => {
-    await agentListRefresh();
+    set({ error: null });
+    try {
+      await agentListRefresh();
+    } catch (e) {
+      set({ error: e instanceof Error ? e.message : String(e) });
+    }
   },
   setSessions: (next) =>
     set((state) => ({ sessions: typeof next === "function" ? next(state.sessions) : next })),
@@ -207,14 +225,113 @@ export async function readAgentListTeam(row: AgentSessionRow): Promise<string | 
   if (!find()) {
     const value = await liveHub.snapshot("agentList", "all");
     references = value.snapshot.filter(
-      (ref) => typeof ref.sessionRef === "string",
+      (ref) => typeof ref.sessionRef === "string" && ref.rowType !== "sessionCost",
     ) as unknown as AgentListReference[];
   }
   return find()?.teamKey ?? null;
 }
 
+type AgentListProjectionState = ReturnType<typeof useAgentListProjectionStore.getState>;
+
+const sameList = <T>(a: readonly T[], b: readonly T[]) =>
+  a.length === b.length && a.every((item, at) => item === b[at]);
+const sameRecord = <T>(
+  a: Readonly<Record<string, T>>,
+  b: Readonly<Record<string, T>>,
+  same: (x: T, y: T) => boolean = Object.is,
+) => {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => k in b && same(a[k]!, b[k]!));
+};
+
+/**
+ * The store's agent-list facts from a new `snapshot`, keeping each one that did not change as it
+ * was: the hub keeps the rows a change did not touch, so an agent's new cost leaves its order,
+ * references and spend as they were, and nothing that reads only those renders again.
+ */
+export function agentListUpdate(
+  prev: Pick<
+    AgentListProjectionState,
+    "spend" | "sessionCost" | "homeTeam" | "teamOrder" | "references"
+  >,
+  snapshot: readonly HubRow[],
+): Partial<AgentListProjectionState> {
+  const stateRow = snapshot.find((row) => row.rowType === "state");
+  const spend = Object.fromEntries(
+    snapshot
+      .filter((row) => row.rowType === "spend")
+      .map((row) => [`${row.scopeKind}:${row.key}`, row.spend as unknown as SpendCapView]),
+  );
+  const sessionCost: Record<string, SessionCostRow> = Object.fromEntries(
+    snapshot
+      .filter((row) => row.rowType === "sessionCost" && typeof row.sessionRef === "string")
+      .map((row) => [
+        row.sessionRef as string,
+        {
+          costUsd: typeof row.costUsd === "number" ? row.costUsd : null,
+          unpricedModels: row.unpricedModels as string[] | undefined,
+        },
+      ]),
+  );
+  const teamOrder = (stateRow?.teamOrder as string[]) ?? [];
+  const references = snapshot.filter(
+    (row) => typeof row.sessionRef === "string" && row.rowType !== "sessionCost",
+  ) as unknown as AgentListReference[];
+  return {
+    spend: sameRecord(prev.spend, spend) ? prev.spend : spend,
+    sessionCost: sameRecord(
+      prev.sessionCost,
+      sessionCost,
+      (x, y) => x.costUsd === y.costUsd && x.unpricedModels === y.unpricedModels,
+    )
+      ? prev.sessionCost
+      : sessionCost,
+    homeTeam: (stateRow?.homeTeam as string) ?? null,
+    teamOrder: sameList(prev.teamOrder, teamOrder) ? prev.teamOrder : teamOrder,
+    references: sameList(prev.references, references) ? prev.references : references,
+    partial: !stateRow?.ready,
+    // Why the roster couldn't be read: the list says so, with a retry, instead of loading on.
+    error: typeof stateRow?.rosterError === "string" ? stateRow.rosterError : null,
+  };
+}
+
 let watchers = 0;
 let stops: (() => void)[] = [];
+let readyLogged = false;
+const firstLogged = new Set<string>();
+
+/** Logs `what` once per window, with its time since the page loaded: the stages between the
+ *  engine's roster read and the list's first rows, so a slow first paint says which one waits. */
+function logFirstOnce(what: string, detail = ""): void {
+  if (firstLogged.has(what)) return;
+  firstLogged.add(what);
+  logger.info(
+    "boot",
+    `agents list ${what}: ${Math.round(performance.now())} ms after the window loaded${detail}`,
+  );
+}
+
+/** The first agent-list snapshot with references: how many, the home team, and how many are its
+ *  (the Live list draws the home team's alone). */
+function logFirstReferences(state: { references: AgentListReference[]; homeTeam: string | null }) {
+  if (state.references.length === 0) return;
+  const home = state.references.filter((ref) => ref.teamKey === state.homeTeam).length;
+  logFirstOnce(
+    "first references",
+    ` (${state.references.length}, ${home} in home team ${state.homeTeam ?? "none"})`,
+  );
+}
+
+/** Logs, once per window, when the Agents list first has its whole roster: the boot timing the
+ *  engine's log continues (`boot`, in ms since this window's page loaded). */
+function logReadyOnce(partial: boolean): void {
+  if (partial || readyLogged) return;
+  readyLogged = true;
+  logger.info(
+    "boot",
+    `agents list ready: ${Math.round(performance.now())} ms after the window loaded`,
+  );
+}
 export function watchAgentList(): () => void {
   if (++watchers === 1) {
     let sessions: HubRow[] | null = null;
@@ -233,30 +350,18 @@ export function watchAgentList(): () => void {
     stops = [
       liveHub.watch("sessions", "all", (value) => {
         sessions = value.snapshot;
+        logFirstOnce("first sessions", ` (${value.snapshot.length})`);
         joinOwners();
       }),
       liveHub.watch("inbox", "all", (value) => {
         inbox = value.snapshot;
         joinOwners();
       }),
-      liveHub.watch("agentList", "all", (value) =>
-        useAgentListProjectionStore.setState({
-          spend: Object.fromEntries(
-            value.snapshot
-              .filter((row) => row.rowType === "spend")
-              .map((row) => [`${row.scopeKind}:${row.key}`, row.spend as unknown as SpendCapView]),
-          ),
-          homeTeam:
-            (value.snapshot.find((row) => row.rowType === "state")?.homeTeam as string) ?? null,
-          teamOrder:
-            (value.snapshot.find((row) => row.rowType === "state")?.teamOrder as string[]) ?? [],
-          references: value.snapshot.filter(
-            (row) => typeof row.sessionRef === "string",
-          ) as unknown as AgentListReference[],
-          partial: !value.snapshot.find((row) => row.rowType === "state")?.ready,
-          error: null,
-        }),
-      ),
+      liveHub.watch("agentList", "all", (value) => {
+        logReadyOnce(!value.snapshot.find((row) => row.rowType === "state")?.ready);
+        useAgentListProjectionStore.setState((state) => agentListUpdate(state, value.snapshot));
+        logFirstReferences(useAgentListProjectionStore.getState());
+      }),
     ];
   }
   return () => {
@@ -275,6 +380,21 @@ export function useAgentListTrees(): Map<string, AgentTreeNode[]> {
   return useMemo(
     () => joinAgentList(references, sessions ?? [], workspaces, closed),
     [references, sessions, workspaces, closed],
+  );
+}
+/** A team's running agents as the shared roster has them: a read of what is already projected,
+ *  which starts no watcher or fetch of its own. Empty until `enabled`. */
+export function useProjectedTeamAgents(teamKey: string, enabled: boolean): AgentSessionRow[] {
+  const references = useAgentListProjectionStore((s) => s.references);
+  const sessions = useAgentListProjectionStore((s) => s.sessions);
+  return useMemo(
+    () =>
+      enabled
+        ? (joinAgentList(references, sessions ?? [], {}, {}).get(teamKey) ?? EMPTY_NODES)
+            .map((n) => n.row)
+            .filter((r) => r.alive)
+        : [],
+    [enabled, references, sessions, teamKey],
   );
 }
 export function useAgentListNodes(teamKey: string): AgentTreeNode[] {
@@ -311,10 +431,11 @@ export function useAgentStatusOrder(enabled: boolean): readonly AgentListReferen
   useEffect(() => {
     if (!enabled) return;
     return liveHub.watch("agentList", "all|status", (value) =>
-      useAgentListProjectionStore.setState({
-        statusReferences: value.snapshot.filter(
-          (row) => typeof row.sessionRef === "string",
-        ) as unknown as AgentListReference[],
+      useAgentListProjectionStore.setState((state) => {
+        const next = value.snapshot.filter(
+          (row) => typeof row.sessionRef === "string" && row.rowType !== "sessionCost",
+        ) as unknown as AgentListReference[];
+        return sameList(state.statusReferences, next) ? {} : { statusReferences: next };
       }),
     );
   }, [enabled]);

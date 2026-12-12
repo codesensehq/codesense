@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   canonicalItemKey,
   itemKeyForTab,
+  itemKeyForTile,
   parseCanonicalItemKey,
   TAB_ITEM_KIND,
   type ItemKey,
@@ -13,7 +14,17 @@ import {
 interface Fixture {
   keys: { name: string; key: ItemKey; canonical: string }[];
   distinct: [string, string][];
+  tileTeams: Record<string, string>;
+  tiles: { name: string; tile: string; key: ItemKey | null }[];
 }
+
+interface LeafKeys {
+  tiles: { key: string }[];
+}
+
+const leafKeys: LeafKeys = JSON.parse(
+  readFileSync(resolve(__dirname, "../../../tests/fixtures/leaf-keys.json"), "utf8"),
+);
 
 const fixture: Fixture = JSON.parse(
   readFileSync(
@@ -54,5 +65,22 @@ describe("ItemKey (shared fixture with Rust)", () => {
     expect(parseCanonicalItemKey("not json")).toBeNull();
     expect(parseCanonicalItemKey('["tab","t"]')).toBeNull();
     expect(parseCanonicalItemKey('["tab","t",1]')).toBeNull();
+  });
+});
+
+describe("itemKeyForTile (shared fixture with Rust)", () => {
+  const teams = new Map(Object.entries(fixture.tileTeams));
+
+  it.each(fixture.tiles.map((r) => [r.name, r] as const))("%s", (_, r) => {
+    expect(itemKeyForTile(r.tile, teams)).toEqual(r.key);
+  });
+
+  it("keeps the leaf id verbatim as the key's id", () => {
+    for (const r of fixture.tiles) if (r.key) expect(r.key.id).toBe(r.tile);
+  });
+
+  it("has a row for every tile key of the leaf-id grammar's fixture", () => {
+    const rows = new Set(fixture.tiles.map((r) => r.tile));
+    for (const { key } of leafKeys.tiles) expect(rows).toContain(key);
   });
 });

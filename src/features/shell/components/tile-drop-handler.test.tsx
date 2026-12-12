@@ -16,7 +16,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 
 import { leafWorkspaceIds, splitAt, type MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { nextLayoutUndo, resetLayoutUndoForTests } from "@/shared/tiling/layout-undo";
-import { openTab, tabsOf } from "@/shared/tiling/tile-tabs";
+import { openTab, TABS_MAX, tabsOf } from "@/shared/tiling/tile-tabs";
+import { TILE_DRAGGING_ATTR } from "@/shared/tiling/tile-group";
 import type { TileTarget } from "@/features/viewer/lib/tile-terminals";
 import { __setHostDrawsWorkspaceLeavesForTest } from "@/shared/tiling/terminal-tile-window";
 import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
@@ -95,7 +96,9 @@ import { defaultRightPaneLayout } from "@/features/shell/right-pane/right-pane-l
 import { useTileFocus } from "@/shared/stores/tile-focus";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
-import type { SessionListRow } from "@/tauri/commands";
+import type { MachineSummary, SessionListRow } from "@/tauri/commands";
+import { registerMachineLookup } from "@/features/machines/lib/machine-offline";
+import { registerPinEdge, resetPinEdgeForTests } from "@/features/viewer/lib/pin-edge-slot";
 
 import { TileTabFrame, TileTabsContext } from "@/features/viewer/components/tile-tab-frame";
 
@@ -331,12 +334,43 @@ describe("while the drag is live", () => {
     expect(client.saveLayout).not.toHaveBeenCalled();
   });
 
-  it("offers a tab no join with a workspace: its tabs are the workspace's own", async () => {
+  it("marks the document while live, so a divider's hit area takes no pointer", async () => {
+    expect(document.documentElement.hasAttribute(TILE_DRAGGING_ATTR)).toBe(false);
+    await dragTo({ cell: BOARD, key: NOTES }, NOTES_TAB, PLAN_CENTRE);
+    expect(document.documentElement.hasAttribute(TILE_DRAGGING_ATTR)).toBe(true);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(document.documentElement.hasAttribute(TILE_DRAGGING_ATTR)).toBe(false);
+  });
+
+  it("offers no join on a full workspace tile's bar, and joins nothing there", async () => {
+    const full = [
+      "w1",
+      ...Array.from({ length: TABS_MAX - 1 }, (_, i) => `doc:acme:default/f${i}.md`),
+    ];
+    useTileCellTabs
+      .getState()
+      .update(TEAM, (c) => new Map(c).set("w1", { keys: full, active: "w1" }));
+    // The workspace tile's own bar, as the host draws it over its terminals.
+    const body = document.querySelector<HTMLElement>('[data-tile-body="w1"]')!;
+    const frame = body.appendChild(document.createElement("div"));
+    frame.dataset.tileFrame = "w1";
+    box(frame, 0, 0, 600, HEIGHT);
+    const bar = frame.appendChild(document.createElement("div"));
+    bar.setAttribute("data-testid", "tile-tab-bar");
+    box(bar, 0, 0, 600, BAR);
+    await dragTo({ cell: BOARD, key: NOTES }, NOTES_TAB, [10, 16]);
+    expect(lines().line?.text ?? "").not.toBe(`Join as tab: ${name("w1")}`);
+    drop(10, 16);
+    expect(tabsOf(cells(), "w1").keys).toEqual(full);
+  });
+
+  it("joins a tab to a workspace's tile at its centre, as any group, after its terminals", async () => {
     await dragTo({ cell: BOARD, key: NOTES }, NOTES_TAB, W1_CENTRE);
-    expect(getTileDragView()?.zone).toBeNull();
+    expect(getTileDragView()?.zone).toMatchObject({ side: "center" });
     drop(...W1_CENTRE);
-    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
-    expect(undo.record).not.toHaveBeenCalled();
+    expect(tabsOf(cells(), "w1").keys).toEqual(["w1", NOTES]);
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD]);
+    expect(undo.record).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -394,16 +428,15 @@ describe("a drop", () => {
     expect(lines().line?.text).toBe(`Moved ${name(NOTES)} to ${name(PLAN)}, right`);
   });
 
-  it("swaps a tile dragged by its bar onto a centre, as the swap op", async () => {
+  it("joins a tile dragged by its bar onto a centre, every tab it holds, as one step", async () => {
     await dragTo({ cell: BOARD, key: null }, BOARD_BAR_EMPTY, PLAN_CENTRE);
-    expect(lines().line?.text).toBe(`Swap: ${name(PLAN)}`);
+    expect(lines().line?.text).toBe(`Join as tab: ${name(PLAN)}`);
     drop(...PLAN_CENTRE);
-    expect(leafWorkspaceIds(tree())).toEqual(["w1", PLAN, BOARD]);
-    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
+    expect(leafWorkspaceIds(tree())).toEqual(["w1", PLAN]);
+    expect(tabsOf(cells(), PLAN)).toEqual({ keys: [PLAN, BOARD, NOTES], active: NOTES });
     expect(undo.record).toHaveBeenCalledTimes(1);
-    expect(saves()).toEqual([[{ gesture: "tile.dragSwap" }, { op: "swap", a: BOARD, b: PLAN }]]);
+    expect(saves()).toEqual([[{ gesture: "tile.dragJoin" }, undefined]]);
     expect(undoPosts()).toHaveLength(1);
-    expect(lines().line?.text).toBe(`Swapped ${name(NOTES)} with ${name(PLAN)}`);
   });
 
   it("reorders a tab dragged along its own bar, with the gap drawn on that bar only", async () => {
@@ -485,7 +518,7 @@ describe("a drop", () => {
     const before = cells();
     runStatusLineAction(line.id);
     expect(cells()).toBe(before);
-    expect(lines().line?.text).toBe("Nothing to undo");
+    expect(lines().line?.text).toBe("Nothing to undo: the layout changed since");
   });
 });
 
@@ -597,7 +630,7 @@ describe("a terminal pressed in a workspace's panes", () => {
     runStatusLineAction(line.id);
     expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN, AGENT]);
     expect(terminals.toTray).not.toHaveBeenCalled();
-    expect(lines().line?.text).toBe("Nothing to undo");
+    expect(lines().line?.text).toBe("Nothing to undo: the layout changed since");
   });
 
   it("a shell's edge drop is recorded once its host has tagged it tiled, not before", async () => {
@@ -767,6 +800,56 @@ describe("a terminal pressed in a workspace's panes", () => {
     expect(undo.record).not.toHaveBeenCalled();
   });
 
+  describe("from a workspace on another machine", () => {
+    const REFUSAL = (machine: string) =>
+      `dev runs on ${machine}, so its tab joins only ${machine} tiles. Move to New Window opens it in its own window.`;
+    const refusals = (machine: string) =>
+      status.post.mock.calls.filter(
+        ([post]) => (post as { text: string }).text === REFUSAL(machine),
+      );
+
+    beforeEach(() => {
+      const w1: Workspace = {
+        ...ws("w1"),
+        cwd: "",
+        location: { kind: "machine", machineId: "m-build", requestId: "r1" },
+      };
+      useViewerStore.setState({ workspaces: { [TEAM]: [w1] } });
+      registerMachineLookup((id) =>
+        id === "m-build"
+          ? ({ machineId: id, label: "Build box" } as unknown as MachineSummary)
+          : null,
+      );
+    });
+    afterEach(() => registerMachineLookup(() => null));
+
+    it.each([
+      ["a tile's edge", PLAN_RIGHT],
+      ["a tile's centre", PLAN_CENTRE],
+    ])("is offered no zone on %s: the hint says why, once, and nothing moves", async (_, to) => {
+      await dragShell(to);
+      expect(getTileDragView()?.zone).toBeNull();
+      expect(lines().line?.text).toBe(REFUSAL("Build box"));
+      pointer("pointermove", to[0] + 5, to[1]);
+      drop(to[0] + 5, to[1]);
+      expect(terminals.open).not.toHaveBeenCalled();
+      expect(tree()).toEqual(TREE);
+      expect(undo.record).not.toHaveBeenCalled();
+      expect(undoPosts()).toHaveLength(0);
+      expect(refusals("Build box")).toHaveLength(1);
+    });
+
+    it("names a machine no loaded list knows without its id", async () => {
+      registerMachineLookup(() => null);
+      await dragShell(PLAN_RIGHT);
+      expect(lines().line?.text).toBe(
+        "dev runs on a remote machine, so its tab joins only that machine's tiles. Move to New Window opens it in its own window.",
+      );
+      drop(...PLAN_RIGHT);
+      expect(terminals.open).not.toHaveBeenCalled();
+    });
+  });
+
   it("refused by the open, says why and records nothing", async () => {
     terminals.open.mockReturnValue({ status: "refused", reason: "This terminal is not running." });
     await dragShell(PLAN_RIGHT);
@@ -775,6 +858,113 @@ describe("a terminal pressed in a workspace's panes", () => {
     expect(undo.record).not.toHaveBeenCalled();
     expect(undoPosts()).toHaveLength(0);
     expect(lines().line).toMatchObject({ kind: "info", text: "This terminal is not running." });
+  });
+});
+
+describe("the pinned edge", () => {
+  // The window is wider than the tiles: its right edge is the pinned bar, past the plan tile.
+  const EDGE: [number, number] = [3030, 300];
+  const PLAN_BAR_EMPTY: [number, number] = [2500, 16];
+  const pin = vi.fn<(key: string) => Promise<"pinned" | "cancelled">>();
+  let width = 0;
+
+  beforeEach(() => {
+    width = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 3040 });
+    pin.mockReset().mockResolvedValue("pinned");
+    registerPinEdge({
+      row: () => ({ explanation: "", hint: null, full: false }),
+      pin,
+    });
+  });
+  afterEach(() => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+    resetPinEdgeForTests();
+  });
+
+  it("lights for a one-tab tile at the edge and pins it on drop: the tile leaves, one step", async () => {
+    await dragTo({ cell: PLAN, key: null }, PLAN_BAR_EMPTY, EDGE);
+    expect(getTileDragView()?.pinEdge).toMatchObject({ live: true });
+    expect(getTileDragView()?.zone).toBeNull();
+    expect(lines().line?.text).toBe(`Pin ${name(PLAN)} to the right edge`);
+    drop(...EDGE);
+    await frames();
+    expect(pin).toHaveBeenCalledTimes(1);
+    expect(pin).toHaveBeenCalledWith(PLAN);
+    expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD]);
+    expect(undo.record).toHaveBeenCalledTimes(1);
+    expect(saves().at(-1)?.[0]).toEqual({ gesture: "tile.pinnedEdge" });
+  });
+
+  it("is offered, unlit, until the pointer reaches the edge", async () => {
+    // Over the workspace's left edge band, a split zone, not the bar.
+    await dragTo({ cell: PLAN, key: null }, PLAN_BAR_EMPTY, [40, 300]);
+    expect(getTileDragView()?.pinEdge).toMatchObject({ live: false });
+    expect(getTileDragView()?.zone).not.toBeNull();
+  });
+
+  it("offers a tile of several tabs no pin", async () => {
+    await dragTo({ cell: BOARD, key: null }, BOARD_BAR_EMPTY, EDGE);
+    expect(getTileDragView()?.pinEdge ?? null).toBeNull();
+    drop(...EDGE);
+    await frames();
+    expect(pin).not.toHaveBeenCalled();
+    expect(tree()).toEqual(TREE);
+    expect(undo.record).not.toHaveBeenCalled();
+  });
+
+  it("refuses a tab dropped at the edge: only a tile is pinned", async () => {
+    await dragTo({ cell: BOARD, key: NOTES }, NOTES_TAB, EDGE);
+    expect(getTileDragView()?.pinEdge ?? null).toBeNull();
+    expect(lines().line?.text).toBe("Only a tile can be pinned.");
+    drop(...EDGE);
+    await frames();
+    expect(pin).not.toHaveBeenCalled();
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
+    expect(undo.record).not.toHaveBeenCalled();
+  });
+
+  it("pins nothing and records nothing when the bar keeps nothing (a full bar)", async () => {
+    pin.mockResolvedValue("cancelled");
+    await dragTo({ cell: PLAN, key: null }, PLAN_BAR_EMPTY, EDGE);
+    drop(...EDGE);
+    await frames();
+    expect(pin).toHaveBeenCalledTimes(1);
+    expect(tree()).toEqual(TREE);
+    expect(undo.record).not.toHaveBeenCalled();
+    expect(undoPosts()).toHaveLength(0);
+  });
+
+  it("pins nothing after Esc", async () => {
+    await dragTo({ cell: PLAN, key: null }, PLAN_BAR_EMPTY, EDGE);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    drop(...EDGE);
+    await frames();
+    expect(pin).not.toHaveBeenCalled();
+    expect(undo.record).not.toHaveBeenCalled();
+  });
+
+  it("refuses no tab at the edge with no pinned edge in the window: nothing is said", async () => {
+    resetPinEdgeForTests();
+    await dragTo({ cell: BOARD, key: NOTES }, NOTES_TAB, EDGE);
+    expect(lines().line?.text).not.toBe("Only a tile can be pinned.");
+    expect(
+      status.post.mock.calls.filter(
+        ([post]) => (post as { text: string }).text === "Only a tile can be pinned.",
+      ),
+    ).toHaveLength(0);
+    drop(...EDGE);
+    await frames();
+    expect(pin).not.toHaveBeenCalled();
+  });
+
+  it("offers no pin with no pinned edge in the window", async () => {
+    resetPinEdgeForTests();
+    await dragTo({ cell: PLAN, key: null }, PLAN_BAR_EMPTY, EDGE);
+    expect(getTileDragView()?.pinEdge ?? null).toBeNull();
+    drop(...EDGE);
+    await frames();
+    expect(tree()).toEqual(TREE);
   });
 });
 

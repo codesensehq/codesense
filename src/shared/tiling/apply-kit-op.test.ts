@@ -18,6 +18,13 @@ const table: Table = JSON.parse(readFileSync("tests/fixtures/kit-ops.json", "utf
 
 const tree = (value: unknown) => (value === null ? null : parseMosaicNode(value));
 
+/** `node` as the window's tree holds it: without a tile's tabs, which only the store keeps. */
+const untabbed = (node: unknown): unknown => {
+  if (!node || typeof node !== "object") return node;
+  const { tabs: _tabs, active: _active, children, ...rest } = node as Record<string, unknown>;
+  return Array.isArray(children) ? { ...rest, children: children.map(untabbed) } : rest;
+};
+
 describe("the kit ops' table", () => {
   it.each(table.shapes.map((row) => [row.name, row]))("shape: %s", (_, row) => {
     expect(kitOpProblem(row.op) === null).toBe(row.valid);
@@ -31,7 +38,7 @@ describe("the kit ops' table", () => {
     }
     expect(result).not.toBe(KIT_OP_FAILED);
     const after = result === null || result === KIT_OP_FAILED ? null : serializeMosaicNode(result);
-    expect(after).toEqual(row.after ?? null);
+    expect(after).toEqual(untabbed(row.after ?? null));
   });
 
   it.each(table.closed.map((row) => [row.name, row]))("closed: %s", (_, row) => {
@@ -101,6 +108,17 @@ describe("a tabbed tile's ops in the window", () => {
   });
 });
 
+describe("a refused tab set", () => {
+  it("says why word for word as the store's `tabs_at` does", () => {
+    const why = (tabs: unknown, active: string) =>
+      kitOpProblem({ op: "tabs", leafId: "ws-a", tabs, active });
+    expect(why("ws-a", "ws-a")).toBe('"tabs" is a list of tile refs');
+    expect(why(["ws-a", ""], "ws-a")).toBe('"tabs" is a non-empty tile ref');
+    expect(why(["ws-a", "ws-a"], "ws-a")).toBe('"tabs" lists each ref once');
+    expect(why(["ws-a"], "notes:scratch")).toBe('"active" is one of "tabs", or empty with none');
+  });
+});
+
 describe("the closed list", () => {
   const tab = (n: number): ClosedEntry => ({
     kind: "tab",
@@ -121,6 +139,36 @@ describe("the closed list", () => {
     expect(closed).toHaveLength(CLOSED_KEPT);
     expect(closed[0]).toEqual(tab(3));
     expect(closed.at(-1)).toEqual(tab(CLOSED_KEPT + 2));
+  });
+
+  it("never drops a minimized tile for the cap, and drops the oldest others instead", () => {
+    const parked: ClosedEntry = {
+      kind: "tile",
+      tileKey: "ws-a",
+      tabs: ["doc:acme:core/p.md"],
+      active: "doc:acme:core/p.md",
+      place: null,
+      minimized: true,
+      name: "calm-otter",
+    };
+    let closed: readonly ClosedEntry[] = applyClosed([], { op: "remember", entry: parked });
+    for (let n = 0; n < CLOSED_KEPT + 3; n++) {
+      closed = applyClosed(closed, { op: "remember", entry: tab(n) });
+    }
+    expect(closed[0]).toEqual(parked);
+    expect(closed).toHaveLength(CLOSED_KEPT);
+    expect(closed.at(1)).toEqual(tab(4));
+    // Forgetting it takes it off the list, as for any entry.
+    expect(applyClosed(closed, { op: "forget", entry: parked })).not.toContain(parked);
+  });
+
+  it("refuses a minimized entry whose flag is false or whose name is empty", () => {
+    const entry = { kind: "tile", tileKey: "a", tabs: ["a"], active: "a", place: null };
+    expect(
+      kitOpProblem({ op: "remember", entry: { ...entry, minimized: true, name: "x" } }),
+    ).toBeNull();
+    expect(kitOpProblem({ op: "remember", entry: { ...entry, minimized: false } })).not.toBeNull();
+    expect(kitOpProblem({ op: "remember", entry: { ...entry, name: "" } })).not.toBeNull();
   });
 
   it("hands back the list it was given when nothing in it changes", () => {

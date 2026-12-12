@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: MIT
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { AGENT_STATUS_WORDS } from "@/shared/lib/agent-status-config";
 import { Maximize2, X } from "lucide-react";
 
-import { isForemanAgent, openForeman } from "@/features/foreman/open-foreman";
+import { openForeman } from "@/features/foreman/open-foreman";
 import { FOREMAN_TEAM, useForemanThread } from "@/features/foreman/use-foreman-thread";
 import { RemoteServerUpdateAction } from "@/features/viewer/components/remote-server-update";
+import { KIND_ICONS } from "@/features/viewer/components/tile-tab-bar";
+import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
+import { openPinnedTile } from "@/features/viewer/lib/tile-key-actions";
 import { useAgentStatusOf } from "@/features/viewer/hooks/use-agent-status-of";
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
 import { useCliNeedsYou } from "@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors";
 import { formatElapsed } from "@/features/viewer/lib/agent-row-presentation";
 import { cliLabel } from "@/features/viewer/lib/hand-agents";
-import { useHandStartedCli } from "@/features/viewer/hooks/use-hand-started-cli";
 import {
   showAgentCli,
   markAgentInboxRailComposeHandled,
@@ -18,37 +21,35 @@ import {
   useAgentInboxRailStore,
 } from "@/features/viewer/stores/agent-inbox-rail-store";
 import { StatusMark } from "@/shared/components/status-mark";
-import { useEqualSelector } from "@/shared/hooks/use-equal-selector";
 import { useNow } from "@/shared/hooks/use-now";
-import { structurallyEqual } from "@/shared/lib/structural-equal";
 import { markOfAgentStatus } from "@/shared/lib/status-mark";
 import { agentStatusWords } from "@/shared/lib/terminal-dot-words";
 import { useCarriesAsk, useSubagentsOpen } from "@/shared/stores/agent-state-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { InboxMessageContent } from "@/features/weft/components/inbox-message-content";
+import { PresenceToggle } from "@/features/presence/components/presence-toggle";
+import { roleKeyOf } from "@/features/presence/lib/presence-item";
 import { markInboxMessageRead, type AgentPin, type AgentSessionRow } from "@/tauri/commands";
 
 import type { ConversationMessage } from "../api";
-import { goToSession, openStory } from "../actions";
-import { threadOf } from "../lib/chat-core";
-import { useAgentConversation } from "../hooks/use-agent-conversation";
+import { openStory } from "../actions";
+import { useAgentChat } from "../hooks/use-agent-chat";
 import { useAgentPins } from "../hooks/use-agent-pins";
 import { usePersonPins } from "../hooks/use-person-pins";
-import { capLabel, pinTitleOf, quoteOf, whoPinned } from "../lib/person-pins";
+import { capLabel, pinSaidOf, pinTitleOf, quoteOf, whoPinned } from "../lib/person-pins";
 import { useDocumentVisible } from "../hooks/use-document-visible";
 import { useInboxSessionOf, useInboxSessionsStore } from "../hooks/use-inbox-sessions";
-import { useMessageDelivery } from "../hooks/use-message-delivery";
-import { useAgentInbox } from "../hooks/use-session-inbox";
+import { useAgentChatView } from "../hooks/use-agent-chat-view";
 import { formatCost, modelLabel, useSessionRecord } from "../hooks/use-session-record";
 import { openAgentFullView, teamAgentPage } from "../lib/agent-full-view";
-import { createDeliveryTracker } from "../lib/delivery-marks";
 import { mayCoverTakeFocus } from "../lib/overlay-focus";
 import { overlayLayout, type OverlayRecordField } from "../lib/overlay-layout";
-import { HUMAN, formatClock, labelOf, msgKey, sameTeam } from "../model";
-import { InboxViewProvider, type InboxView } from "./inbox-view-context";
+import { formatClock, labelOf, msgKey, participant, sameTeam } from "../model";
+import { InboxViewProvider } from "./inbox-view-context";
 import { ChatOverlayRooms } from "./chat-overlay-rooms";
 import { GroupChatPane, type GroupRoom } from "./group-chat";
 import { Ico, InboxLoading, MessageBody, ReadFailure, StaleNotice } from "./primitives";
+import { PinBarNote } from "./person-pin";
 import { PinPreview, type OwnPinCard } from "./pin-preview";
 import { Conversation } from "./threads-lens";
 
@@ -71,6 +72,7 @@ const CLI_NEEDS_WORDS = {
  * a Dev | Party switch in the head, between its own chat and its workspace's room. `activity`
  * (an agent tile's activity row) sits above the composer and takes the place of the head's
  * status word and the CLI's Input needed line; `composerClosed` stands in the composer's place.
+ * Its pins are the agent's own: nothing is pinned until the agent pins it.
  */
 export function ChatOverlay({
   tabId,
@@ -98,60 +100,55 @@ export function ChatOverlay({
   activity?: React.ReactNode;
   composerClosed?: React.ReactNode;
 }) {
-  // This session's own row only: in a tile, another agent's roster change redraws no chat.
-  const row = useAgentListProjectionStore(
-    useEqualSelector(
-      (s) => s.sessions?.find((r) => r.sessionId === sessionId) ?? null,
-      structurallyEqual,
-    ),
-  );
-  // The thread is the saved agent and story the session was launched with, keyed by the one
-  // thread rule the engine keys it by (its pins and its mail): the launch's agent, else the one
-  // its tab says it runs. It is known before any mail is read, so a successor opens on its
-  // predecessor's mail.
-  const launched = useInboxSessionOf(row?.handle);
-  const pinThread = threadOf(launched?.agent ?? row?.agentRevision, row?.story ?? launched?.story);
-  const pinAgent = pinThread.agentId || null;
-  const pinStory = pinThread.storyId || null;
-  // A CLI started by hand in the tab: no saved agent, so no earlier thread, only its session's.
-  const startedByHand = useHandStartedCli(sessionId);
-  const handCli = pinAgent ? null : startedByHand;
-  // The Foreman's chat is its page's: the same thread (its earlier sessions' mail too, merged by
-  // useForemanThread), the same pins (the page's team) and its one tab as the full view.
-  const foreman = isForemanAgent(pinAgent);
-  const agentThread = useMemo(
-    () => (pinAgent && !foreman ? { agentId: pinAgent, storyId: pinStory } : null),
-    [pinAgent, pinStory, foreman],
-  );
-  const { data, source, error, reload } = useAgentInbox(sessionId, agentThread);
-  const handle = data?.handle ?? row?.handle ?? "";
-  const name = row?.displayName || handle || sessionId;
+  const chat = useAgentChat(sessionId, teamKey);
+  const {
+    row,
+    pinAgent,
+    pinStory,
+    handCli,
+    foreman,
+    data,
+    source,
+    error,
+    reload,
+    handle,
+    sendTo,
+    roleSessions,
+    anchor,
+    threadKey,
+    messages,
+    home,
+    team,
+    conversation,
+    dir: rosterDir,
+    peers,
+  } = chat;
+  // A CLI started by hand is named as its CLI ("Claude"), never by its session id.
+  const name = row?.displayName || (handCli ? cliLabel(handCli) : handle || sessionId);
   const statusRows = useMemo(() => (row ? [row] : NO_ROWS), [row]);
   const statusOf = useAgentStatusOf(statusRows);
   const status = row ? statusOf(row) : null;
   const subagents = useSubagentsOpen(sessionId);
   const cliNeeds = useCliNeedsYou(sessionId);
-  // A permission card in the slot answers for the CLI in place of the "Input needed" line.
+  // A permission card in the slot answers for the CLI in place of the waiting line.
   const carriesAsk = useCarriesAsk(sessionId);
   const rootRef = useRef<HTMLElement>(null);
   const layout = overlayLayout(size.width, size.height);
   const tall = layout.height === "tall";
 
-  // The chat's team is fixed while it shows this session, as the quick chat's is.
-  const chatKey = JSON.stringify([teamKey, sessionId]);
-  const { messages, home, team, teamMessages, conversation, dir, roles, peers } =
-    useAgentConversation({
-      data,
-      source,
-      handle,
-      teamKey,
-      chatKey,
-    });
-  // Queued or Delivered on what you send here, by the kit's rule: each message's own
-  // messageDelivery row where the host pushes it, else the lead's sessions() row.
-  // Its own session's row and counts only: another agent's unread redraws no chat.
   const lead = useInboxSessionOf(handle);
-  const { thread, setupLive } = useForemanThread(foreman && handle ? handle : null, conversation);
+  // A CLI started by hand has no roster name: its CLI's label stands in for its handle.
+  const dir = useMemo(() => {
+    if (!handCli || !handle) return rosterDir;
+    const named = new Map(rosterDir);
+    named.set(handle, { ...participant(rosterDir, handle), name: cliLabel(handCli) });
+    return named;
+  }, [rosterDir, handCli, handle]);
+  const {
+    thread,
+    setupLive,
+    sessions: foremanSessions,
+  } = useForemanThread(foreman && handle ? handle : null, conversation);
   // While the page's hosted setup runs, its messages and cards are the full view's: the overlay
   // says so once, with Open full view. A published session that has since ended is not running.
   const setupRunning = useAgentListProjectionStore(
@@ -159,32 +156,8 @@ export function ChatOverlay({
       foreman && setupLive.some((h) => s.sessions?.some((r) => r.handle === h && r.alive) ?? false),
   );
   const pinTeam = foreman ? FOREMAN_TEAM : (team ?? home);
-  const delivery = useMessageDelivery(team ?? home);
-  const [tracked, setTracked] = useState({ chatKey, tracker: createDeliveryTracker() });
-  if (tracked.chatKey !== chatKey) setTracked({ chatKey, tracker: createDeliveryTracker() });
-  const tracker = tracked.tracker;
-  // What the chat opens on is history: the tracker reads only once the thread has loaded.
-  if (data !== null) tracker.observe(conversation, handle, lead);
-  const marks = (m: ConversationMessage) =>
-    tracker.markOf(m, lead, !team || sameTeam(m.team, team) ? (delivery.get(m.id) ?? null) : null);
-  const view: InboxView = useMemo(
-    () => ({
-      me: HUMAN,
-      targets: [handle],
-      dir,
-      messages: teamMessages,
-      roles,
-      held: [],
-      // Per tab and session: a new session in the tab starts a fresh draft.
-      drafts: `tab:${tabId}:${sessionId}`,
-      fallbackTeam: team ?? home,
-      source,
-      // Everything here goes to this agent: no Reply chips to aim elsewhere.
-      replyTo: () => {},
-      goTo: (key) => void goToSession(key),
-    }),
-    [handle, dir, teamMessages, roles, tabId, sessionId, team, home, source],
-  );
+  // Per tab and role: a handoff keeps the draft; another agent in the tab starts afresh.
+  const { view, marks } = useAgentChatView(chat, { dir, drafts: `tab:${tabId}:${anchor}` });
 
   // On screen, the chat reads what the agent sent you, as the rail did, its predecessors' mail
   // too (any address of the thread); nothing else is marked.
@@ -230,14 +203,14 @@ export function ChatOverlay({
       }
     : null;
   const [group, setGroup] = useState<{ session: string; shown: boolean; focus: number }>({
-    session: sessionId,
+    session: anchor,
     shown: false,
     focus: 0,
   });
   // Another session starts on its own chat, with no pin open.
   const [openPin, setOpenPin] = useState<number | null>(null);
-  if (group.session !== sessionId) {
-    setGroup({ session: sessionId, shown: false, focus: 0 });
+  if (group.session !== anchor) {
+    setGroup({ session: anchor, shown: false, focus: 0 });
     setOpenPin(null);
   }
   const groupShown = group.shown && room !== null;
@@ -279,15 +252,27 @@ export function ChatOverlay({
       : (messages.find((x) => x.id === id && (!team || sameTeam(x.team, team))) ?? null);
   // What a pin's message says: the thread's own row, else what the pins read says it is (a
   // concurrent seat's mail, which this seat's thread leaves out).
-  const saidOf = (p: AgentPin) => pinnedMessage(p.messageId) ?? p.message;
+  const saidOf = (p: AgentPin) => pinnedMessage(p.messageId) ?? pinSaidOf(p);
   // A pin is named as its message: an HTML one by its summary, title or heading, never markup.
+  // A tile pin is named as its tab.
   const pinTitle = (p: AgentPin) => {
+    if (p.tile) return tabFaceOfKey(p.tile.key).name;
     const m = saidOf(p);
     return pinTitleOf(m, labelOf(dir, m.from));
   };
-  // A pin sent without a preview (the person's) shows its message: quoted text or a page name.
+  // A pin sent without a preview shows its message: quoted text or a page name. A tile pin
+  // shows its tab's icon and who pinned it.
   const ownCard = (p: AgentPin): OwnPinCard | null => {
     if (p.preview) return null;
+    if (p.tile) {
+      const face = tabFaceOfKey(p.tile.key);
+      const Icon = KIND_ICONS[face.kind];
+      return {
+        kind: "tile",
+        meta: `Pinned by ${whoPinned(p.pinnedBy, (from) => labelOf(dir, from))}`,
+        icon: face.icon ?? <Icon size={12} />,
+      };
+    }
     const m = saidOf(p);
     const who = labelOf(dir, m.from);
     const at = formatClock(m.createdAtMs);
@@ -312,7 +297,11 @@ export function ChatOverlay({
     sender: senderOf,
     labelOf: (from) => labelOf(dir, from),
     titleOf: (p) => p.preview?.shortName || pinTitle(p),
-    ownOf: (p) => ownCard(p)?.kind ?? null,
+    // The chooser draws a tile pin as a name card.
+    ownOf: (p) => {
+      const kind = ownCard(p)?.kind ?? null;
+      return kind === "tile" ? "name" : kind;
+    },
     onShowPins: () => {
       const first = pins[0];
       if (first) pinRefs.current.get(first.messageId)?.focus();
@@ -324,6 +313,7 @@ export function ChatOverlay({
     setOpenPin(null);
     if (id !== null) pinRefs.current.get(id)?.focus();
   };
+  const openAgentPin = (id: number) => setOpenPin(id === openPin ? null : id);
   // Open on a tall pane, the pins fold to the line above the sheet; shorter, the sheet takes
   // the chat's place.
   const pinShape = opened && tall ? "line" : layout.pins;
@@ -408,6 +398,16 @@ export function ChatOverlay({
       )}
     </span>
   );
+  const pinsFailed = pinsError && pins.length === 0;
+  const pinsAlert = (
+    <>
+      <span>Couldn't read pins</span>
+      <span aria-hidden>·</span>
+      <button type="button" className="ibx-ov-pins-retry" onClick={retryPins}>
+        Retry
+      </button>
+    </>
+  );
   const button = (label: string, icon: typeof X, onClick: () => void, title = label) => (
     <button type="button" className="ibx-ov-btn" aria-label={label} title={title} onClick={onClick}>
       <Ico icon={icon} sm />
@@ -428,7 +428,7 @@ export function ChatOverlay({
         data-head={layout.head}
         data-record={layout.record}
         data-pins={pinShape}
-        data-avatars={layout.avatars ? "true" : "false"}
+        data-avatars={layout.avatars}
         data-text={layout.textPx}
         style={{ ...style, fontSize: layout.textPx }}
         onKeyDown={(e) => {
@@ -437,7 +437,8 @@ export function ChatOverlay({
           // From the composer (which leaves the box on Escape), it also closes an open pin when
           // there is no draft to lose.
           if (t.matches("input, textarea")) {
-            if (opened && (t as HTMLTextAreaElement).value === "") closePin();
+            const empty = (t as HTMLTextAreaElement).value === "";
+            if (opened && empty) closePin();
             return;
           }
           if (e.defaultPrevented) return;
@@ -460,6 +461,7 @@ export function ChatOverlay({
             )}
             {layout.record === "in-head" && record}
             <span className="ibx-ov-sp" />
+            {row && <PresenceToggle role={roleKeyOf(row)} name={name} className="ibx-ov-btn" />}
             {rooms && room && (
               <ChatOverlayRooms
                 party={groupShown}
@@ -483,18 +485,14 @@ export function ChatOverlay({
           )}
           {layout.record === "own-line" && record}
         </header>
-        {pinsError && pins.length === 0 && (
+        {pinsFailed && (
           <div
             className="ibx-ov-pins ibx-ov-pins-failed"
             data-shape={pinShape}
             role="alert"
             data-testid="chat-overlay-pins-failed"
           >
-            <span>Couldn't read pins</span>
-            <span aria-hidden>·</span>
-            <button type="button" className="ibx-ov-pins-retry" onClick={retryPins}>
-              Retry
-            </button>
+            {pinsAlert}
           </div>
         )}
         {pins.length > 0 && (
@@ -519,9 +517,16 @@ export function ChatOverlay({
                 replacing={personPins?.replacing === p.messageId}
                 tall={tall}
                 open={p.messageId === openPin}
-                onOpen={() => setOpenPin(p.messageId === openPin ? null : p.messageId)}
+                // A tile pin opens its tile; a message pin opens in the sheet.
+                onOpen={() =>
+                  p.tile ? openPinnedTile(teamKey, p.tile.key) : openAgentPin(p.messageId)
+                }
+                onUnpin={
+                  personPins ? () => personPins.unpinPin(p, pinnedMessage(p.messageId)) : undefined
+                }
               />
             ))}
+            {personPins && <PinBarNote pins={personPins} />}
           </div>
         )}
         {opened && (
@@ -574,7 +579,7 @@ export function ChatOverlay({
         {cliNeeds && !activity && !(slot && carriesAsk) && (
           // Chrome, not a message: the CLI's own prompt, which only the CLI can answer.
           <div className="ibx-ov-needs" role="status" data-testid="chat-overlay-needs">
-            <b>Input needed</b>
+            <b>{AGENT_STATUS_WORDS.paused}</b>
             <span aria-hidden>·</span>
             <span>{CLI_NEEDS_WORDS[cliNeeds]}</span>
             <button type="button" className="ibx-ov-pins-retry" onClick={toTerminal}>
@@ -587,8 +592,9 @@ export function ChatOverlay({
           <StaleNotice error={error} onRetry={() => void reload()} what="the chat" />
         )}
         {(!sheetInPlace || composerOnly) && (
-          // Keyed by session: no draft or recipient carries into another session's chat.
-          <div className="ibx-body ibx-ov-chat" key={sessionId}>
+          // Keyed by role: no draft or recipient carries into another agent's chat, and a
+          // handoff keeps this one.
+          <div className="ibx-body ibx-ov-chat" key={anchor}>
             {error && !data ? (
               <ReadFailure what={`${name}'s chat`} error={error} onRetry={() => void reload()} />
             ) : !data ? (
@@ -606,11 +612,13 @@ export function ChatOverlay({
               />
             ) : (
               <Conversation
-                thread={{ key: handle, messages: thread }}
+                thread={{ key: threadKey, messages: thread }}
+                who={handle}
+                sessions={foreman ? foremanSessions : roleSessions}
                 request={null}
-                defaultTo={handle}
+                defaultTo={sendTo}
                 quick
-                avatars={layout.avatars}
+                avatars
                 compact={compact}
                 threadHidden={composerOnly}
                 aboveComposer={activity}

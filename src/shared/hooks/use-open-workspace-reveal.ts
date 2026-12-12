@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { requestWorkspaceReveal } from "@/features/workspaces-nav/lib/workspace-reveal-request";
 import { useEffect } from "react";
 import { listenScoped } from "@/shared/windows/listen-scoped";
 
@@ -6,7 +7,9 @@ import { splitStoryHandle } from "@/features/dashboard/components/dashboard-laun
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 import { logger } from "@/shared/lib/logger";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { restoreJoinedTabs } from "@/features/viewer/lib/named-workspace-tabs";
 import { showAgent } from "@/features/viewer/lib/show-agent";
+import { namedWorkspaceById } from "@/shared/stores/named-workspaces";
 import { resolveOpenWorkspaceMachine, type AgentSessionRow } from "@/tauri/commands";
 import { OPEN_WORKSPACE_REVEAL_EVENT, type OpenWorkspaceRevealPayload } from "@/tauri/events";
 
@@ -38,7 +41,12 @@ export function revealOpenedWorkspace(payload: OpenWorkspaceRevealPayload): Prom
       lastOutputMs: null,
       ...(payload.runId ? { provenance: { runId: payload.runId, storyId: "" } } : {}),
     };
-    return showAgent(row, { teamKey: payload.teamKey, stayInTeam: true }).then(() => undefined);
+    // Shown where it is; keyboard focus moves only when the call asked for it (`focus`).
+    return showAgent(row, {
+      teamKey: payload.teamKey,
+      stayInTeam: true,
+      preserveFocus: !payload.focus,
+    }).then(() => undefined);
   }
   if (payload.target === "team-workspace") {
     if (!payload.workspaceId || !payload.cwd) {
@@ -48,12 +56,25 @@ export function revealOpenedWorkspace(payload: OpenWorkspaceRevealPayload): Prom
     useViewerStore.getState().openWorkspace({
       teamKey: payload.teamKey,
       workspaceId: payload.workspaceId,
-      kind: payload.workspaceKind === "context" ? "context" : "generic",
+      kind:
+        payload.workspaceKind === "context" || payload.workspaceKind === "named"
+          ? payload.workspaceKind
+          : "generic",
       cwd: payload.cwd,
       focus: payload.focus,
       restoreSoftClosed: true,
       spawn: false,
     });
+    // The nav shows what the agent opened, whether or not the main area moved to it.
+    requestWorkspaceReveal(payload.teamKey, payload.workspaceId);
+    // A saved workspace an MCP open reopened gets back the tabs joined to it when it closed.
+    if (payload.workspaceKind === "named") {
+      restoreJoinedTabs(
+        payload.teamKey,
+        payload.workspaceId,
+        namedWorkspaceById(payload.workspaceId)?.tabs,
+      );
+    }
     if (payload.workspaceKind === "context") {
       useViewerStore.setState((s) => ({
         workspaces: {
@@ -94,6 +115,7 @@ export function revealOpenedWorkspace(payload: OpenWorkspaceRevealPayload): Prom
     .then(
       (workspaceId) => {
         if (workspaceId) {
+          requestWorkspaceReveal(payload.teamKey, workspaceId);
           reply(null);
           return;
         }

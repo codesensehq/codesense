@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 /**
  * The focused file tile, with the tiles flag on: the file its focused tile shows, which owns find
- * (⌘F docks find under that tile's bar), edit (⌘E) and export (⌘⇧E). A click anywhere in a file
+ * (⌘F docks find under that tile's bar), its Rendered · Source mode (⇧⌘V) and export (⌘⇧E). A click anywhere in a file
  * tile focuses it: outside a frame its body takes keyboard focus, which feeds the tile-focus
  * store; inside an HTML file's frame the frame reports its focus to the host
  * (`codesense:frame-focus`), and the host focuses the tile holding that frame. Window-local: no
  * kit op and no group-file change.
  */
+import { isFrameFocusMessage } from "./tile-focus-feed";
 import { useEffect } from "react";
 
 import { isInHiddenTeam } from "@/shared/lib/warm-scopes/hidden-team";
@@ -14,17 +15,23 @@ import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useTileFocus } from "@/shared/stores/tile-focus";
 import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { fileAppOf } from "@/shared/tiling/file-app";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
 
+import { focusedFileAreaKey } from "@/features/shell/file-area/file-area";
+
 import { canExportToPdf, exportViewerToPdf } from "./export-pdf";
-import { isMarkdownFile, readTileDocFile } from "./tile-doc-file";
-import { isTileFileEditing, setTileFileEditing } from "./tile-file-edit";
-import { setTileFilePanel } from "./tile-file-panels";
+import { readTileDocFile } from "./tile-doc-file";
+import { isTileFileEditing, toggleTileFileMode } from "./tile-file-edit";
+import { isTilePanelOpenNow, setTileFilePanel } from "./tile-file-panels";
 import { focusedTabTileOf } from "./tile-key-actions";
 
-/** The key of the file the focused tile of `teamKey` shows, or null: the flag is off, focus is
+/** The key of the file the file area shows with focus in it, else the focused tile of `teamKey`, or null: the flag is off, focus is
  *  outside the tiles or on a workspace, or the focused tile's shown tab is not a file. */
 export function focusedFileTileKey(teamKey = getActiveTeamKey()): string | null {
+  // Focus in the file area: the file it shows.
+  const inArea = focusedFileAreaKey();
+  if (inArea) return inArea;
   const cell = focusedTabTileOf(teamKey);
   if (!cell) return null;
   const key = tabsOf(cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey), cell).active;
@@ -40,14 +47,27 @@ export function openFindInFocusedFileTile(teamKey = getActiveTeamKey()): boolean
   return true;
 }
 
-/** ⌘E with a file tile focused: a markdown file's tile edits (an HTML file has no Edit). False
- *  when no file tile is focused, so the caller keeps today's edit. */
-export function editFocusedFileTile(teamKey = getActiveTeamKey()): boolean {
+/** The Metadata hotkey with a file tile focused: opens its band, or closes it while it is open (a
+ *  tile that is editing has none). False when no file tile is focused. */
+export function toggleMetadataInFocusedFileTile(teamKey = getActiveTeamKey()): boolean {
+  const key = focusedFileTileKey(teamKey);
+  if (!key) return false;
+  const copy = focusedFileAreaKey() ? "area" : "tiles";
+  if (isTileFileEditing(key, copy)) return true;
+  setTileFilePanel(key, "metadata", !isTilePanelOpenNow(key, "metadata"));
+  return true;
+}
+
+/** ⇧⌘V with a file tile focused: switches a Markdown or HTML tile between Rendered and Source,
+ *  the same flag the tab bar's switch sets. A file with no modes (code, a drawing) takes the key
+ *  and does nothing. False when no file tile is focused, so the caller keeps today's ⇧⌘V. */
+export function toggleModeOfFocusedFileTile(teamKey = getActiveTeamKey()): boolean {
   const key = focusedFileTileKey(teamKey);
   if (!key) return false;
   const ref = tileRefOfKey(key);
-  if (ref?.kind === "file" && isMarkdownFile(ref.path) && !isTileFileEditing(key))
-    setTileFileEditing(key, true);
+  // Focus in the file area switches the area's copy; a file also in the tiles keeps its own mode.
+  const copy = focusedFileAreaKey() ? "area" : "tiles";
+  if (ref?.kind === "file" && fileAppOf(ref.path)?.modes) void toggleTileFileMode(key, copy);
   return true;
 }
 
@@ -65,7 +85,7 @@ export function exportFocusedFileTile(teamKey = getActiveTeamKey()): boolean {
 
 /** The cell of the tile frame holding `el`, or null outside the tiles. */
 function cellOfElement(el: Element): string | null {
-  if (!el.closest("[data-tile-host-mount]")) return null;
+  if (!el.closest("[data-tile-host-mount], [data-tile-body-layer]")) return null;
   return el.closest<HTMLElement>("[data-tile-frame]")?.dataset.tileFrame ?? null;
 }
 
@@ -77,9 +97,7 @@ export function useFrameFocusesTile(frame: HTMLIFrameElement | null, teamKey: st
     if (!frame || !teamKey) return;
     const onMessage = (event: MessageEvent) => {
       if (event.source === null || event.source !== frame.contentWindow) return;
-      const data: unknown = event.data;
-      if (typeof data !== "object" || data === null) return;
-      if ((data as { type?: unknown }).type !== "codesense:frame-focus") return;
+      if (!isFrameFocusMessage(event.data)) return;
       if (isInHiddenTeam(frame)) return;
       const cell = cellOfElement(frame);
       if (cell) useTileFocus.getState().focusTile(teamKey, cell);

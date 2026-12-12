@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-import { useViewerStore } from "@/shared/stores/viewer-store";
 import { useCallback, useId, useRef } from "react";
 import {
   MachineMark,
@@ -14,7 +13,8 @@ import {
 } from "@/shared/stores/workspace-archive-store";
 import { showsStoryStatus } from "@/shared/lib/workspace-kind-capabilities";
 import { openWorkspaceDoc } from "../lib/story-doc-gesture";
-import { useWorkspaceLabel } from "../hooks/use-workspace-label";
+import { useWorkspaceLabel, workspaceLabelOf } from "../hooks/use-workspace-label";
+import { namedWorkspaceById } from "@/shared/stores/named-workspaces";
 import { RepoGlyph } from "@/shared/components/repo-glyph";
 import { StatusMark } from "@/shared/components/status-mark";
 import { type DotScope, useScopeMark } from "../hooks/use-active-workspace-terminal-tabs";
@@ -41,8 +41,16 @@ export function needsYouWords(count: number): string {
 /** A workspace's name as a pill shows it: a root's source repo slug, else its shared label (the
  *  one the tile chrome shows). The tray's other words about a pill use the same rule. */
 export function usePillLabel(ws: Workspace): string {
-  const resolvedLabel = useWorkspaceLabel(ws);
-  return ws.kind === "root" ? (ws.sourceRepoSlug ?? "~") : resolvedLabel;
+  return pillLabelOf(ws, useWorkspaceLabel(ws));
+}
+
+/** `usePillLabel` read once, outside a render: the same rule, before an epic's title is read. */
+export function pillLabelNow(ws: Workspace): string {
+  return pillLabelOf(ws, workspaceLabelOf(ws, { namedName: namedWorkspaceById(ws.id)?.name }));
+}
+
+function pillLabelOf(ws: Workspace, label: string): string {
+  return ws.kind === "root" ? (ws.sourceRepoSlug ?? "~") : label;
 }
 
 export interface WorkspacePillProps {
@@ -155,12 +163,6 @@ export function WorkspacePill({
   // tile chrome + HUD), falling back to the prettified epic-dir leaf until it
   // resolves — never the raw `integration:/…/epic.md` path id (SW-EW-35).
   const label = usePillLabel(ws);
-  const groupName = useViewerStore(
-    (s) =>
-      (
-        s.customGroupsByTeam[markScope && "teamKey" in markScope ? markScope.teamKey : ""] ?? []
-      ).find((g) => g.workspaceIds.includes(ws.id))?.name,
-  );
 
   // A workspace on a remote machine wears that machine's color — a faint wash
   // and ring — and a small server mark; its name is in the tooltip and the
@@ -189,13 +191,12 @@ export function WorkspacePill({
       ? "max-w-[5rem] truncate"
       : "truncate";
   // A capped label names itself in full on hover.
-  const baseLabelTitle =
+  const labelTitle =
     ws.kind === "context"
       ? `${label} · context worktree · branch ${ws.contextWorktreeBranch ?? "unknown"} · ${liveTerminalCount} agents`
       : compact || oneLine
         ? label
         : undefined;
-  const labelTitle = groupName ? `${baseLabelTitle ?? label}\nGroup: ${groupName}` : baseLabelTitle;
   const status = useScopeMark(markScope ?? NO_SCOPE);
   const hasDot = dimmed || (status.mark !== undefined && ws.status === "ready");
   // Agents waiting on you outrank whatever the tabs are doing: the one-row pill always draws the
@@ -454,7 +455,7 @@ export function WorkspacePill({
     <button
       type="button"
       id={pillId}
-      aria-label={`Workspace ${label}${groupName ? `, Group ${groupName}` : ""}${remote ? `, ${remote.words}` : ""}${marked ? "," : ""}`}
+      aria-label={`Workspace ${label}${remote ? `, ${remote.words}` : ""}${marked ? "," : ""}`}
       // Named by its own label, then the agent dot's words without their
       // ticking age ("Workspace SW-12, Needs approval").
       aria-labelledby={`${pillId} ${wordsId}`}

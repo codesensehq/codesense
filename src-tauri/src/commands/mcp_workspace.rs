@@ -41,7 +41,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use tauri::{AppHandle, Manager};
-use uuid::Uuid;
 
 use super::agent_audit::{self, AuditEvent};
 use super::dashboard_launch::prebind::{AppPreBindPort, PreBindReservation};
@@ -578,6 +577,12 @@ fn agent_basename(claude: &Path) -> String {
         .and_then(|n| n.to_str())
         .unwrap_or_else(|| crate::agents::builtin::preferred_binary())
         .to_string()
+}
+
+/// The role a launch joins as it starts. A deferred join registers nothing here and adds
+/// no role facts to the prompt; the session joins later.
+fn startup_role(queue_role: Option<&str>, defer_join: bool) -> Option<&str> {
+    queue_role.filter(|_| !defer_join)
 }
 
 /// SW-WA-F11 — the string that identifies the agent on a telemetry record:
@@ -1868,15 +1873,35 @@ pub(crate) async fn launch_managed_dir_session_typed(
     // the session-END teardown choke (`record_signal_outcome`) can read the agent's own session log
     // into `{run_id}.turns.json` without re-reading the adapter. `None` = the runtime declares no
     // interactive capability, so the run stays on the neutral outcome+summary spine.
+    // A fresh launch of a CLI that takes its conversation's id is given one, and the launch's
+    // record keeps it, so a restart can resume that conversation.
+    let conversation = match mint_conversation(
+        Option::as_ref(&profile.conversation),
+        fresh,
+        &mut launch_args,
+        crate::runtime::now_ms(),
+    ) {
+        Ok(conversation) => conversation,
+        Err(error) => {
+            crate::commands::dashboard_launch::abort_and_notify(app, &state, handle);
+            return Err(LaunchError::Other(error));
+        }
+    };
+    if let Some(id) = &conversation {
+        DashboardLaunchState::note_resume_of_handle(
+            &state,
+            handle,
+            crate::commands::dashboard_launch::ResumeFacts {
+                cli: agent.runtime,
+                cli_session_id: str::to_owned(id),
+                cwd: Some(std::path::PathBuf::from(&cwd)),
+            },
+        );
+    }
     if let Some(descriptor) = profile.structured_interactive.clone() {
-        let capture = match prepare_interactive_capture(descriptor, fresh, &mut launch_args, || {
-            Uuid::new_v4().to_string()
-        }) {
-            Ok(capture) => capture,
-            Err(error) => {
-                crate::commands::dashboard_launch::abort_and_notify(app, &state, handle);
-                return Err(LaunchError::Other(error));
-            }
+        let capture = InteractiveCaptureContext {
+            descriptor,
+            agent_session_id: conversation,
         };
         // Personal launches still count toward their saved agent's usage.
         if let (true, Some(agent_session)) = (fresh, capture.agent_session_id.clone()) {
@@ -1973,24 +1998,28 @@ fn stamp_raw_capture_for_fresh_launch(
     }
 }
 
-pub(crate) fn prepare_interactive_capture(
-    descriptor: codesense_pty_core::agent_cli::InteractiveStructured,
+/// The id a fresh launch gives its CLI's conversation, with the argv that hands it over put
+/// into `launch_args`. `None` for a focus, or a CLI that takes no id at launch.
+pub(crate) fn mint_conversation(
+    conversation: Option<&codesense_pty_core::agent_cli::Conversation>,
     fresh: bool,
     launch_args: &mut Vec<String>,
-    mint_session_id: impl FnOnce() -> String,
-) -> Result<InteractiveCaptureContext, String> {
-    let agent_session_id = match (fresh, descriptor.session_id_argv.as_ref()) {
-        (true, Some(template)) => {
-            let id = mint_session_id();
-            launch_args.extend(adapter::expand_session_id_argv(template, &id)?);
-            Some(id)
-        }
-        _ => None,
+    now_ms: u64,
+) -> Result<Option<String>, String> {
+    let Some((conversation, template)) = Option::and_then(conversation, |c| {
+        Option::map(Option::as_ref(&c.id_argv), |argv| (c, argv))
+    }) else {
+        return Ok(None);
     };
-    Ok(InteractiveCaptureContext {
-        descriptor,
-        agent_session_id,
-    })
+    if !fresh {
+        return Ok(None);
+    }
+    let id = codesense_pty_core::agent_cli::IdShape::mint(conversation.id_shape, now_ms);
+    let argv = adapter::expand_session_id_argv(template, &id)?;
+    // Before any prompt operand, which must stay last.
+    let end = codesense_pty_core::agent_cli::operands_at(launch_args);
+    drop(Vec::splice(launch_args, end..end, argv));
+    Ok(Some(id))
 }
 
 /// The agent CLI `binary` a session spawns, resolved BEFORE the cap reservation so a missing
@@ -2074,13 +2103,20 @@ fn launch_lookup_result(
     }
 }
 
+/// The install page for the preferred agent CLI; the setup guide links the same page.
+const CLAUDE_INSTALL_URL: &str = "https://docs.claude.com/en/docs/claude-code/setup";
+
+/// The refusal text after `unavailable: ` when the preferred CLI is missing.
+const NO_AGENT_CLI: &str = "no agent CLI configured: Claude Code (`claude`) is not installed, or is not on the PATH CodeSense uses. Install it from https://docs.claude.com/en/docs/claude-code/setup, then check again by retrying the launch.";
+
 /// The typed `unavailable:` refusal for a launch of `want_binary` with no usable CLI — never a
 /// silent fallback to another agent's CLI. A missing preferred-runtime CLI keeps the
-/// long-standing "no agent CLI configured" wording. Pure, so the refusal decision is
-/// unit-testable without Tauri state.
+/// long-standing "no agent CLI configured" lead (callers match on it and on the `unavailable:`
+/// prefix) and then names the missing CLI with its install link and the way to check again.
+/// Pure, so the refusal decision is unit-testable without Tauri state.
 fn launch_refusal(want_binary: &str) -> String {
     if want_binary == crate::agents::builtin::preferred_binary() {
-        "unavailable: no agent CLI configured".to_string()
+        format!("unavailable: {NO_AGENT_CLI}")
     } else {
         format!("unavailable: agent '{want_binary}' is not installed or not yet resolved")
     }
@@ -2320,7 +2356,10 @@ async fn spawn_and_bind(
     let startup = super::role_startup::start_argv(
         &super::agent_inbox::AppInboxHost { app: app.clone() },
         role_meta.as_ref().and_then(|m| m.team.as_ref()),
-        role_meta.as_ref().and_then(|m| m.queue_role.as_deref()),
+        startup_role(
+            role_meta.as_ref().and_then(|m| m.queue_role.as_deref()),
+            agent.defer_role_join,
+        ),
         &session_id,
         agent.runtime,
         launch_args,
@@ -2746,6 +2785,13 @@ fn managed_usage_owner(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_deferred_join_starts_with_no_role() {
+        assert_eq!(super::startup_role(Some("lead"), false), Some("lead"));
+        assert_eq!(super::startup_role(Some("lead"), true), None);
+        assert_eq!(super::startup_role(None, true), None);
+    }
+
     use super::*;
     use crate::test_support::git_fixture::{committed_repo, fn_source, porcelain};
 
@@ -4359,45 +4405,40 @@ mod tests {
     }
 
     #[test]
-    fn interactive_capture_mints_only_for_fresh_opt_in_launches() {
-        use codesense_pty_core::agent_cli::InteractiveStructured;
-        let descriptor = InteractiveStructured {
-            session_log_glob: "~/logs/{session_id}.jsonl".into(),
-            session_id_argv: Some(vec!["--session-id".into(), "{session_id}".into()]),
-            format: codesense_pty_core::agent_cli::TranscriptFormat::AnthropicSessionJsonl,
+    fn a_conversation_id_is_minted_only_for_a_fresh_launch_of_a_cli_that_takes_one() {
+        use codesense_pty_core::agent_cli::{Conversation, IdShape};
+        let takes_one = Conversation {
+            id_argv: Some(vec!["--session-id".into(), "{session_id}".into()]),
+            resume_argv: vec!["--resume".into(), "{session_id}".into()],
+            id_shape: IdShape::OpenCode,
         };
         let mut fresh_args = vec!["--existing".into()];
-        let fresh = prepare_interactive_capture(descriptor.clone(), true, &mut fresh_args, || {
-            "uuid-1".into()
-        })
-        .unwrap();
-        assert_eq!(fresh.agent_session_id.as_deref(), Some("uuid-1"));
-        assert_eq!(fresh_args, ["--existing", "--session-id", "uuid-1"]);
+        let id = mint_conversation(Some(&takes_one), true, &mut fresh_args, 1_765_000_000_000)
+            .unwrap()
+            .unwrap();
+        assert!(id.starts_with("ses_50dcd4dffffe"), "{id}");
+        assert_eq!(fresh_args, ["--existing", "--session-id", id.as_str()]);
 
         let mut focus_args = vec!["--existing".into()];
-        let focus = prepare_interactive_capture(descriptor, false, &mut focus_args, || {
-            panic!("focus must not mint")
-        })
-        .unwrap();
-        assert!(focus.agent_session_id.is_none());
+        assert_eq!(
+            mint_conversation(Some(&takes_one), false, &mut focus_args, 0),
+            Ok(None)
+        );
         assert_eq!(focus_args, ["--existing"]);
-    }
 
-    #[test]
-    fn legacy_interactive_capture_keeps_launch_argv_byte_identical() {
-        use codesense_pty_core::agent_cli::InteractiveStructured;
-        let descriptor = InteractiveStructured {
-            session_log_glob: "~/logs/{session_id}.jsonl".into(),
-            session_id_argv: None,
-            format: codesense_pty_core::agent_cli::TranscriptFormat::AnthropicSessionJsonl,
+        // Codex names its conversation itself; a CLI with no conversation has none to name.
+        let names_its_own = Conversation {
+            id_argv: None,
+            ..takes_one
         };
-        let mut args = vec!["--existing".into()];
-        let capture = prepare_interactive_capture(descriptor, true, &mut args, || {
-            panic!("a template-less capture must not mint")
-        })
-        .unwrap();
-        assert!(capture.agent_session_id.is_none());
-        assert_eq!(args, ["--existing"]);
+        for conversation in [Some(&names_its_own), None] {
+            let mut args = vec!["--existing".into()];
+            assert_eq!(
+                mint_conversation(conversation, true, &mut args, 0),
+                Ok(None)
+            );
+            assert_eq!(args, ["--existing"]);
+        }
     }
 
     #[test]
@@ -4436,8 +4477,10 @@ mod tests {
         assert!(err.contains("codex"));
         assert_eq!(
             launch_refusal("claude"),
-            "unavailable: no agent CLI configured".to_string()
+            format!("unavailable: {NO_AGENT_CLI}")
         );
+        assert!(NO_AGENT_CLI.contains(CLAUDE_INSTALL_URL));
+        assert!(NO_AGENT_CLI.starts_with("no agent CLI configured"));
     }
 
     /// An executable stub `claude` in `dir` (never run).
@@ -4543,7 +4586,7 @@ mod tests {
         }
         assert_eq!(
             launch_lookup_result("claude", LaunchBinaryLookup::Unresolved),
-            Err("unavailable: no agent CLI configured".to_string())
+            Err(format!("unavailable: {NO_AGENT_CLI}"))
         );
     }
 

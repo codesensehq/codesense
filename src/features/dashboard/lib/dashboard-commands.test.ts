@@ -315,6 +315,7 @@ describe("conflicts and take-over", () => {
       expect.anything(),
       expect.anything(),
       expect.anything(),
+      expect.anything(),
     );
 
     // Reset gives the chord back: the built-in wins and the command is a conflict again.
@@ -424,9 +425,10 @@ describe("agent-list commands", () => {
         "previous-needs-you",
         "open-row-menu",
         "focus-search",
-        "switch-arrangement",
       ]),
     );
+    expect(ids).toHaveLength(8);
+    expect(ids).not.toContain("switch-arrangement");
     expect(new Set(ids).size).toBe(ids.length);
     const bindings = resolveBindings({});
     expect(bindings.get(id(dashboard, "focus-list"))?.keystroke).toBe("CmdOrCtrl+Alt+A");

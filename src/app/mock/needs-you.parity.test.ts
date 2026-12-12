@@ -24,7 +24,7 @@
 // agent's own item counts on its tab, not here. It shows no ids, so its rows render each surface
 // in a window holding the place's teams and compare the number it shows with the set's cards
 // there.
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@/test-utils";
 import type { SessionListRow } from "@/tauri/commands";
 import { createElement } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -35,7 +35,11 @@ import { liveHub, type HubSnapshot } from "@/features/dashboard/lib/live-hub";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { AgentActivityRow } from "@/features/viewer/components/agent-activity-row";
 import { AgentTabIcon } from "@/features/viewer/components/agent-tab-face";
-import { resetNeedsYouSetForTests } from "@/features/weft/hooks/use-needs-you-set";
+import {
+  needsBySession,
+  needsYouItemsOf,
+  resetNeedsYouSetForTests,
+} from "@/features/weft/hooks/use-needs-you-set";
 import { cardKind } from "./handlers/needs-you";
 import mergeCardCases from "../../../tests/fixtures/merge-card-cases.json";
 import { readInboxWaiting } from "@/features/shell/lib/inbox-waiting";
@@ -49,7 +53,8 @@ import {
   type NeedsYouRow,
 } from "@/features/viewer/lib/workspace-header-model";
 import type { Org } from "@/shared/types/domain";
-import { waitingBySession, waitingLine } from "@/features/viewer/lib/agent-waiting";
+import { waitingLine } from "@/features/viewer/lib/agent-waiting";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 
 /** Each count read the app has had answered. */
 const counted = vi.hoisted(() => ({ reads: 0 }));
@@ -127,7 +132,7 @@ async function tileWaitingIds(place: Place): Promise<string[]> {
     topic: "needsYou",
     viewKey: "all",
   })) as HubSnapshot;
-  const waiting = waitingBySession(all.snapshot);
+  const waiting = needsBySession(needsYouItemsOf(all.snapshot));
   const view = (await invoke("live_hub_subscribe", {
     topic: "needsYou",
     viewKey: place,
@@ -186,7 +191,11 @@ const COUNT_SURFACES: { name: string; read: (place: Place) => Promise<number> }[
     read: (place) =>
       shown(
         place,
-        () => createElement(PinnedEdge),
+        () => {
+          // The rail draws only while the right pane is open (SV-TW-331).
+          useViewerStore.setState({ rightPaneOpen: true });
+          return createElement(PinnedEdge);
+        },
         () => document.querySelector('[data-pin="inbox:acme"] [data-pin-badge]')?.textContent,
       ),
   },
@@ -226,15 +235,15 @@ describe("needs-you parity on the 14:02 sample day", () => {
       topic: "needsYou",
       viewKey: "all",
     })) as HubSnapshot;
-    const lines = [...waitingBySession(all.snapshot)].map(([session, w]) => [
+    const lines = [...needsBySession(needsYouItemsOf(all.snapshot))].map(([session, w]) => [
       session,
       waitingLine(w),
     ]);
     expect(lines.sort()).toEqual([
-      ["tab-architect", "Waiting for you · paused at its spend cap"],
-      ["tab-design", "Waiting for you · it asks for permission"],
-      ["tab-story-418", "Waiting for you · a PR to merge or send back"],
-      ["tab-story-431", "Waiting for you · pins per window or per group?"],
+      ["tab-architect", "Waiting on you · paused at its spend cap"],
+      ["tab-design", "Waiting on you · it asks for permission"],
+      ["tab-story-418", "Waiting on you · a PR to merge or send back"],
+      ["tab-story-431", "Waiting on you · pins per window or per group?"],
     ]);
   });
 
@@ -331,7 +340,7 @@ describe("needs-you parity on the 14:02 sample day", () => {
         .querySelector<HTMLElement>("[data-state]")?.dataset.state;
     await waitFor(() => expect(stateOf("tab-story-431")).toBe("waiting"));
     const question = rows().find(([s]) => s === "tab-story-431")![1];
-    expect(question.textContent).toContain("Waiting for you · pins per window or per group?");
+    expect(question.textContent).toContain("Waiting on you · pins per window or per group?");
     expect(stateOf("tab-design")).toBe("input-needed");
     // Every other running agent's row tells its work, not a wait.
     expect(

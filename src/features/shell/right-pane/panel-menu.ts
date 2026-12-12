@@ -9,8 +9,13 @@
 import { useEffect } from "react";
 
 import { logger } from "@/shared/lib/logger";
+import { isRightSlot } from "@/features/viewer/lib/terminal-column";
 import { readTileKeysFlag, tileKeysOn } from "@/features/viewer/lib/tile-key-actions";
-import { NAV_MENU_ITEMS, SHORTCUT_ACTIONS } from "@/shared/lib/shortcuts/registry";
+import {
+  NAV_MENU_ITEMS,
+  SHORTCUT_ACTIONS,
+  type ShortcutAction,
+} from "@/shared/lib/shortcuts/registry";
 import { getEffectiveShortcut, useShortcutsStore } from "@/shared/stores/shortcuts-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { rebuildMenu, type NavMenuEntry, type PanelMenuEntry } from "@/tauri/commands";
@@ -21,6 +26,8 @@ import {
   usePanelRegistry,
   type PanelDefinition,
 } from "./panel-registry";
+import { useSlotAreas } from "../slots/slot-areas";
+
 import { addPanelToRightPane, removePanelFromRightPane } from "./right-pane-actions";
 import { findPanelLocation } from "./right-pane-layout";
 
@@ -58,9 +65,12 @@ export function buildPanelMenuEntries(): PanelMenuEntry[] {
 /** Build the curated nav entries for the native Go submenu: the registry's
  *  authoritative {@link NAV_MENU_ITEMS} with each id's live effective accelerator
  *  resolved at build time, so a rebind/relabel in Settings flows through on the
- *  next rebuild with no Rust change and no duplicated keystroke. */
+ *  next rebuild with no Rust change and no duplicated keystroke. A `hidden` action, or one that
+ *  can't act where focus is (`unavailableReason`), is left out. */
 export function buildNavMenuEntries(): NavMenuEntry[] {
-  return NAV_MENU_ITEMS.map((item) => ({
+  return NAV_MENU_ITEMS.filter(
+    (item) => !leftOut(SHORTCUT_ACTIONS.find((action) => action.id === item.id)),
+  ).map((item) => ({
     id: item.id,
     label: item.label,
     accelerator: getEffectiveShortcut(item.id),
@@ -68,8 +78,9 @@ export function buildNavMenuEntries(): NavMenuEntry[] {
 }
 
 /** The native menu items whose name follows app state, each pushed with the registry's name for
- *  it now: ⌘J's reads "Last-Used Pin's Overlay" with the tiles flag on. */
-const NAMED_MENU_ITEMS = ["viewer.toggle-right-pane"];
+ *  it now: ⌘J's reads "Toggle Right Bar" with the tiles flag on, and ⌥⌘B's "Show File Area"
+ *  while the area is hidden. */
+const NAMED_MENU_ITEMS = ["viewer.toggle-right-pane", "viewer.toggle-file-area"];
 
 /** Each {@link NAMED_MENU_ITEMS} id's name in the registry, for the native menu. */
 export function buildMenuLabels(): Record<string, string> {
@@ -81,17 +92,34 @@ export function buildMenuLabels(): Record<string, string> {
   );
 }
 
-/** Rebuild the native menu with the current shortcut overrides + panels + nav + names.
+/** Whether an action's native item is left out now: gone for this session (`hidden`), or unable
+ *  to act where focus is (`unavailableReason`). */
+function leftOut(action: ShortcutAction | undefined): boolean {
+  return !!action && (!!action.hidden?.() || !!action.unavailableReason?.());
+}
+
+/** The registry actions whose native items are left out now (`leftOut`): the right bar's toggles
+ *  under the right slot, Arrange and Even sizes while the right slot has focus. */
+function buildMenuHidden(): string[] {
+  return SHORTCUT_ACTIONS.filter(leftOut).map((action) => action.id);
+}
+
+/** Rebuild the native menu with the current shortcut overrides + panels + nav + names + the
+ *  items left out.
  *  The single caller of the raw command — the shortcut rebind path, the
  *  panel-sync hook, and the nav section all route through here so none wipes the
  *  others' items. */
 export function rebuildNativeMenu(): void {
   const overrides = useShortcutsStore.getState().shortcuts;
-  rebuildMenu(overrides, buildPanelMenuEntries(), buildNavMenuEntries(), buildMenuLabels()).catch(
-    (e) => {
-      logger.warn("panel-menu", `rebuildNativeMenu failed — ${e}`);
-    },
-  );
+  rebuildMenu(
+    overrides,
+    buildPanelMenuEntries(),
+    buildNavMenuEntries(),
+    buildMenuLabels(),
+    buildMenuHidden(),
+  ).catch((e) => {
+    logger.warn("panel-menu", `rebuildNativeMenu failed — ${e}`);
+  });
 }
 
 /** Handle a `menu:action` whose id is a panel toggle. Returns false if the id
@@ -110,8 +138,9 @@ export function handlePanelMenuAction(menuId: string): boolean {
 }
 
 /** Signature of what the menu depends on: the registered panel set + which of
- *  them are present in the layout. Excludes sizes/collapse/active tab so the
- *  menu isn't rebuilt on every resize/collapse/tab switch. */
+ *  them are present in the layout + whether the right slot has the right edge.
+ *  Excludes sizes/collapse/active tab so the menu isn't rebuilt on every
+ *  resize/collapse/tab switch. */
 function menuMembershipSignature(): string {
   const layout = useViewerStore.getState().rightPaneLayout;
   // The same `listedPanels` basis the menu is built from.
@@ -123,7 +152,9 @@ function menuMembershipSignature(): string {
   const present = available
     .filter((p) => findPanelLocation(layout, p.id) !== null)
     .map((p) => p.id);
-  return `${labels.slice().sort().join(",")}|${present.slice().sort().join(",")}`;
+  const slot = isRightSlot(useViewerStore.getState()) ? "right-slot" : "";
+  const fileArea = useViewerStore.getState().fileArea.hidden ? "area-hidden" : "";
+  return `${labels.slice().sort().join(",")}|${present.slice().sort().join(",")}|${slot}|${fileArea}|${buildMenuHidden().join(",")}`;
 }
 
 /** Keep the native Panels submenu in sync with the registry + layout
@@ -155,10 +186,17 @@ export function useRightPaneMenuSync(): void {
     };
     const unsubRegistry = usePanelRegistry.subscribe(onChange);
     const unsubViewer = useViewerStore.subscribe(onChange);
+    // The area focus is in decides which actions can act (`unavailableReason`): only a change of
+    // it is read, and the signature rebuilds the menu only when what it leaves out flips (focus
+    // moving into or out of right), not on every focus move.
+    const unsubAreas = useSlotAreas.subscribe((s, was) => {
+      if (s.focused !== was.focused) onChange();
+    });
     return () => {
       live = false;
       unsubRegistry();
       unsubViewer();
+      unsubAreas();
     };
   }, []);
 }

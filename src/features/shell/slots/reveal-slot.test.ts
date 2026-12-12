@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import type { DashboardRef } from "@/tauri/commands";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dashboardSelected, declaresSlot, revealSlot, resolveSlot } from "./reveal-slot";
 import { paneDefinitions } from "../right-pane/panes/use-register-pane-panels";
 import { useOrgStore } from "@/shared/stores/org-store";
@@ -15,10 +15,18 @@ import {
   INBOX_PANEL_ID,
   SCRATCH_PANEL_ID,
 } from "../right-pane/right-pane-layout";
+import { asAgent } from "@/shared/lib/unasked-focus";
 vi.mock("@/tauri/commands", async (original) => ({
   ...(await original<typeof import("@/tauri/commands")>()),
   readDashboardProfile: vi.fn(async () => null),
   writeDashboardProfile: vi.fn(async (_org, profile) => profile),
+}));
+const tiles = vi.hoisted(() => ({ open: vi.fn((_scope: string, _key: string) => true) }));
+const { openNoteTile } = vi.hoisted(() => ({ openNoteTile: vi.fn(async () => null) }));
+vi.mock("@/features/notes/lib/open-note", () => ({ openNoteTile }));
+vi.mock("@/features/viewer/lib/tile-key-actions", async (original) => ({
+  ...(await original<typeof import("@/features/viewer/lib/tile-key-actions")>()),
+  openKeyInTiles: tiles.open,
 }));
 const ref = { scope: "team" as const, org: "acme", team: "dev", id: "inbox" };
 beforeEach(() => {
@@ -519,3 +527,73 @@ it.each(["right-pane", "dock", "file-nav"] as const)(
     ).not.toContain(pane.panelId);
   },
 );
+
+describe("with the right slot on, the right pane's surfaces open as tiles", () => {
+  beforeEach(() => {
+    tiles.open.mockClear();
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+    useViewerStore.getState().applyLayout({ kind: "rightSlot", on: true });
+  });
+  afterEach(() => {
+    useViewerStore.getState().applyLayout({ kind: "rightSlot", on: false });
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+  });
+
+  it("an agent's Inbox open leaves the person typing in a tile where they are", () => {
+    const typing = document.body.appendChild(document.createElement("input"));
+    typing.focus();
+    try {
+      asAgent(() =>
+        revealSlot("right-pane", { surface: "inbox", intent: { conversation: "#qa" } }),
+      );
+      expect(tiles.open).toHaveBeenCalledWith("acme:dev", "inbox:acme");
+      expect(usePaneStore.getState().pendingIntents["tile:inbox:acme"]).toEqual({
+        conversation: "#qa",
+        focusComposer: false,
+        focusList: false,
+      });
+    } finally {
+      typing.remove();
+    }
+  });
+
+  it("the Inbox opens as the org's Inbox tile, with the intent passed on", () => {
+    revealSlot("right-pane", { surface: "inbox", intent: { conversation: "#qa" } });
+    expect(tiles.open).toHaveBeenCalledWith("acme:dev", "inbox:acme");
+    expect(usePaneStore.getState().pendingIntents["tile:inbox:acme"]).toEqual({
+      conversation: "#qa",
+      focusComposer: true,
+      focusList: false,
+    });
+    expect(useViewerStore.getState().rightPaneOpen).toBe(false);
+  });
+
+  it("the Inbox with no intent opens each time, never toggling a pane", () => {
+    revealSlot("right-pane", { surface: "inbox" });
+    revealSlot("right-pane", { surface: "inbox" });
+    expect(tiles.open).toHaveBeenCalledTimes(2);
+    expect(useViewerStore.getState().rightPaneOpen).toBe(false);
+  });
+
+  it("Notes opens the note the intent names as its own tab, with its heading", () => {
+    revealSlot("right-pane", { surface: "notes", intent: { noteId: "n-1", heading: "plan" } });
+    expect(openNoteTile).toHaveBeenCalledWith("acme:dev", { id: "n-1", heading: "plan" });
+    revealSlot("right-pane", { surface: "notes" });
+    expect(openNoteTile).toHaveBeenLastCalledWith("acme:dev", {});
+    expect(tiles.open).not.toHaveBeenCalled();
+    expect(usePaneStore.getState().pendingIntents["tile:notes:scratch"]).toBeUndefined();
+    expect(useViewerStore.getState().rightPaneOpen).toBe(false);
+  });
+
+  it("a pane with a dashboard opens as its dashboard tile", () => {
+    revealSlot("right-pane", { dashboard: "pane:acme:dev/inbox" });
+    expect(tiles.open).toHaveBeenCalledWith("acme:dev", "dashboard:team:acme:dev/inbox");
+    expect(useViewerStore.getState().rightPaneOpen).toBe(false);
+  });
+
+  it("a pane no tile shows opens nothing, and never the right pane", () => {
+    revealSlot("right-pane", { dashboard: "pane:acme:dev/gone" });
+    expect(tiles.open).not.toHaveBeenCalled();
+    expect(useViewerStore.getState().rightPaneOpen).toBe(false);
+  });
+});

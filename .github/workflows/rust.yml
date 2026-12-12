@@ -169,6 +169,9 @@ jobs:
       CARGO_TERM_COLOR: always
       RUST_PACKAGES: -p codesense-guards -p codesense -p codesense-platform -p codesense-host-proto -p codesense-pty-core -p codesense-fs-core -p codesense-session-server
       PART: ${{ matrix.part }}
+      # cef-dll-sys builds the default browser-engine feature against the pinned engine that
+      # "Fetch git-ai" (scripts/fetch-bundled.sh) links there.
+      CEF_PATH: ${{ github.workspace }}/src-tauri/resources/fetched/cef
     steps:
       # All paths below are relative to this repository's checkout.
       - name: Check out source
@@ -274,9 +277,27 @@ jobs:
         # build get an old date, so cargo rebuilds only what changed (build-cache-dates.sh).
         if: steps.build-cache.outputs.cache-matched-key != '' && steps.superseded.outputs.superseded != 'true'
         run: bash scripts/build-cache-dates.sh restore
+      - name: Restore the browser engine
+        # The pinned CEF in its machine-wide store, which the fetch below links when it holds this pin.
+        id: cef-cache
+        if: steps.superseded.outputs.superseded != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/codesense/cef
+          key: cef-${{ hashFiles('src-tauri/pins/cef-macos-arm64.pin') }}
       - name: Fetch git-ai
         if: steps.superseded.outputs.superseded != 'true'
         run: bash scripts/fetch-git-ai.sh 2>&1 | tee "$RUNNER_TEMP/rust-ci-logs/fetch-git-ai.log"
+      - name: Install Ninja
+        # cef-dll-sys builds CEF's wrapper with CMake and Ninja.
+        if: steps.superseded.outputs.superseded != 'true'
+        run: command -v ninja >/dev/null || brew install ninja
+      - name: Save the browser engine
+        if: github.event_name == 'schedule' && github.ref == 'refs/heads/main' && steps.superseded.outputs.superseded != 'true' && steps.cef-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/codesense/cef
+          key: cef-${{ hashFiles('src-tauri/pins/cef-macos-arm64.pin') }}
       - name: Build session-server sidecar
         # This also builds the bridge sidecar, so a separate bridge build is unnecessary.
         # Native host only: build-emulator.sh fetches checksum-pinned Bun itself.
@@ -901,6 +922,10 @@ jobs:
         # (tauri.beta-prod.conf.json) and a release time.
         if: (success() || failure()) && steps.compile.outcome == 'success'
         env:
+          # Two build jobs: this step compiles the whole app's tests again, with dashboard-publish,
+          # and at four the build has starved the runner until the job's limit cancelled it, the
+          # step's own timeout never firing.
+          CARGO_BUILD_JOBS: "2"
           CODESENSE_CHANNEL: beta
           # The production share host a beta build names, which its share-host test checks.
           CODESENSE_DASH_HOST: https://share.codesense.ai

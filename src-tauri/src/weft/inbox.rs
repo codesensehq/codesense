@@ -787,6 +787,48 @@ pub(crate) fn inbox_replay_request(
         .optional()?)
 }
 
+/// The id each message of the human's was sent under, by message id: the part of the retry
+/// key after `mail:human:`. A send that named none is absent.
+pub(crate) fn human_client_ids(
+    store: &WeftStore,
+) -> WvWriteResult<std::collections::HashMap<i64, String>> {
+    let conn = store.conn()?;
+    client_ids_in(&conn)
+}
+
+/// A caller's `client_id` as stored: trimmed, and none when it is blank.
+pub(crate) fn clean_client_id(raw: Option<&str>) -> Option<&str> {
+    let id: &str = raw?.trim();
+    if id.is_empty() {
+        None
+    } else {
+        Some(id)
+    }
+}
+
+fn client_ids_in(
+    conn: &rusqlite::Connection,
+) -> WvWriteResult<std::collections::HashMap<i64, String>> {
+    let prefix = format!("mail:{HUMAN}:");
+    // The key is a text primary key: a range over the prefix reads only the human's sends.
+    let upper = format!("mail:{HUMAN};");
+    let mut stmt = conn.prepare(
+        "SELECT request_id, message_id FROM wv_send_message_request \
+         WHERE request_id >= ?1 AND request_id < ?2",
+    )?;
+    let rows = stmt.query_map([&prefix, &upper], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+    })?;
+    let mut ids = std::collections::HashMap::new();
+    for row in rows {
+        let (key, message_id) = row?;
+        if let Some(id) = key.strip_prefix(&prefix) {
+            ids.insert(message_id, id.to_string());
+        }
+    }
+    Ok(ids)
+}
+
 /// A retry key commits with its message, so losing the response cannot duplicate mail.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn inbox_insert_request(
@@ -1089,6 +1131,18 @@ pub fn inbox_take_unread(store: &WeftStore, recipient: &str) -> WvWriteResult<Ve
             ..m
         })
         .collect())
+}
+
+/// Whom the person's newest message in this store went to: the agent they last wrote to.
+pub fn last_human_recipient(store: &WeftStore) -> WvWriteResult<Option<String>> {
+    let conn = WeftStore::conn(store)?;
+    Ok(conn
+        .query_row(
+            "SELECT recipient FROM wv_inbox WHERE sender = ?1 ORDER BY id DESC LIMIT 1",
+            params![HUMAN],
+            |r| r.get(0),
+        )
+        .optional()?)
 }
 
 /// How many messages `recipient` has not read, and the newest one's id.
@@ -1646,6 +1700,22 @@ mod tests {
 
     const T0: i64 = 1_000_000;
     const RUN: &str = "run-1";
+
+    #[test]
+    fn the_last_human_recipient_is_whom_the_person_wrote_to_last() {
+        let (_dir, store) = open_temp();
+        let send = |from: &str, to: &str| {
+            inbox_insert(&store, from, to, "hi", None, None, None, None, None).unwrap();
+        };
+        let last = || last_human_recipient(&store).unwrap();
+        assert_eq!(last(), None);
+        send(HUMAN, "_worker/acme/core/lead");
+        send("H9", "_worker/acme/core/other");
+        // Agent mail never moves it; only the person's own messages do.
+        assert_eq!(last().as_deref(), Some("_worker/acme/core/lead"));
+        send(HUMAN, "_worker/acme/core/other");
+        assert_eq!(last().as_deref(), Some("_worker/acme/core/other"));
+    }
 
     #[test]
     fn an_offer_of_another_app_run_or_a_clock_set_back_is_offered_again_soon() {

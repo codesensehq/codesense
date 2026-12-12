@@ -16,6 +16,7 @@ import {
 import {
   exportPdfFromUrl,
   exportPdfFromHtml,
+  writeBinaryFile,
   getHttpApiPort,
   readFile,
   mintFrame,
@@ -146,33 +147,81 @@ export async function exportViewerToPdf(filePath: string, teamContentPath: strin
   const toastId = toast.loading("Exporting PDF...");
 
   try {
-    const fileType = getViewerFileType(filePath);
-
-    if (fileType === "html") {
-      const port = await getHttpApiPort();
-      if (!port) throw new Error("HTTP API port not available");
-      const frame = await mintFrame({
-        documentPath: filePath,
-        contentRoot: teamContentPath,
-        slot: "export",
-      });
-      try {
-        const url = buildViewerUrl(port, teamContentPath, filePath, { origin: frame.origin });
-        await exportPdfFromUrl(url, savePath);
-      } finally {
-        await releaseFrame(frame.frameId);
-      }
-    } else {
-      // markdown — render to HTML via the web worker export mode
-      const text = await readFile(filePath);
-      const { promise } = parseToExportHtml(text);
-      const htmlFragment = await promise;
-      const fullHtml = wrapExportHtml(htmlFragment);
-      await exportPdfFromHtml(fullHtml, savePath);
-    }
-
+    await writePdf(filePath, teamContentPath, savePath);
     toast.success("PDF saved", { id: toastId });
   } catch (err) {
     toast.error(`Export failed: ${getErrorMessage(err)}`, { id: toastId });
   }
+}
+
+/** Renders the HTML or Markdown file at `filePath` to a PDF at `dest`. */
+async function writePdf(filePath: string, teamContentPath: string, dest: string): Promise<void> {
+  if (getViewerFileType(filePath) === "html") {
+    const port = await getHttpApiPort();
+    if (!port) throw new Error("HTTP API port not available");
+    const frame = await mintFrame({
+      documentPath: filePath,
+      contentRoot: teamContentPath,
+      slot: "export",
+    });
+    try {
+      const url = buildViewerUrl(port, teamContentPath, filePath, { origin: frame.origin });
+      await exportPdfFromUrl(url, dest);
+    } finally {
+      await releaseFrame(frame.frameId);
+    }
+    return;
+  }
+  // markdown — render to HTML via the web worker export mode
+  const { promise } = parseToExportHtml(await readFile(filePath));
+  await exportPdfFromHtml(wrapExportHtml(await promise), dest);
+}
+
+/** Whether a Markdown file exports as a standalone HTML page (Export as ▸ HTML). */
+export const canExportToHtml = (filePath: string): boolean =>
+  getViewerFileType(filePath) === "markdown";
+
+/** Exports the Markdown file to a standalone HTML page, asking where to save it. */
+export async function exportMarkdownToHtml(filePath: string): Promise<void> {
+  if (!canExportToHtml(filePath)) {
+    toast.error("HTML export is only available for Markdown files");
+    return;
+  }
+  const savePath = await save({
+    defaultPath: `${stripViewerExtension(basename(filePath) || "export")}.html`,
+    filters: [{ name: "HTML", extensions: ["html"] }],
+  });
+  if (!savePath) return;
+  try {
+    await writeHtml(filePath, savePath);
+    toast.success("HTML saved");
+  } catch (err) {
+    toast.error(`Export failed: ${getErrorMessage(err)}`);
+  }
+}
+
+async function writeHtml(filePath: string, dest: string): Promise<void> {
+  const { promise } = parseToExportHtml(await readFile(filePath));
+  const bytes = new TextEncoder().encode(wrapExportHtml(await promise));
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  await writeBinaryFile(btoa(binary), dest);
+}
+
+/**
+ * Renders the file at `filePath` to `dest` as `format` ("pdf" for Markdown and HTML, "html" for
+ * Markdown), asking nothing: an agent's `file_export`. Throws why a format can't be made.
+ */
+export async function exportFileToPath(
+  filePath: string,
+  teamContentPath: string,
+  format: string,
+  dest: string,
+): Promise<void> {
+  if (format === "pdf" && canExportToPdf(filePath))
+    return writePdf(filePath, teamContentPath, dest);
+  if (format === "html" && canExportToHtml(filePath)) return writeHtml(filePath, dest);
+  throw new Error(
+    `${format} export is not available for ${basename(filePath)}: Markdown and HTML files export as pdf, Markdown also as html`,
+  );
 }

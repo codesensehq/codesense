@@ -90,7 +90,7 @@ test("Quick view closes to the row; a vanished row falls back to the first contr
   await page.evaluate(() => (window as any).removeAgentRow());
   await expect(row(page)).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await expect(doc(page).locator("#al-arrange")).toBeFocused();
+  await expect(doc(page).locator("#al-history")).toBeFocused();
 });
 
 test("an unhandled Escape in the real pane returns to the terminal", async ({ page }) => {
@@ -105,7 +105,7 @@ test("workspace card host menu returns focus to its head", async ({ page }) => {
   await expect(anchor).toHaveAttribute("id", "workspace:fixture:dev|terminal");
   await workspace.focus();
   await workspace.click({ button: "right" });
-  await expect(page.getByRole("menuitem", { name: "New group…", exact: true })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "End", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(workspace).toBeFocused();

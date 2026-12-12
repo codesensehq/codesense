@@ -44,6 +44,7 @@ import {
 } from "@/shared/stores/agent-state-store";
 import { useManagedSessionStore } from "@/shared/stores/use-managed-session-store";
 import { activeWorkspaceIdForTeam } from "@/shared/lib/team-key";
+import { isTerminalVisible } from "../../terminal-column";
 import type { ManagedSessionState } from "@/shared/lib/managed-session";
 import type { NeedsYouKind } from "@/shared/lib/terminal-ai-status";
 import { exitWords, formatMarkLabel } from "@/shared/lib/terminal-dot-words";
@@ -855,7 +856,7 @@ export function useSessionAiStatus(sessionId: string): TerminalAiStatus | undefi
  * and that workspace is not minimized. (Window focus is the caller's to add.)
  */
 export function selectWatchedSessionId(s: ViewerState, teamKey: string): string | undefined {
-  if (!s.terminalVisible) return undefined;
+  if (!isTerminalVisible(s)) return undefined;
   const wsId = activeWorkspaceIdForTeam(teamKey, s.activeWorkspace, s.workspaces);
   if (s.softClosedWorkspaces[teamKey]?.[wsId]) return undefined;
   const tabId = selectActiveTerminalTab(s, teamKey, wsId);

@@ -31,6 +31,86 @@ export const VERB_REGISTRY = [
     "presentationOnlyReason": "Host presentation or dashboard-local operation"
   },
   {
+    "name": "app.call",
+    "class": "send",
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "action": false,
+    "mcpTwin": "app_call",
+    "presentationOnlyReason": null
+  },
+  {
+    "name": "app.cancel",
+    "class": "read",
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "action": false,
+    "mcpTwin": null,
+    "presentationOnlyReason": "ends a held call of the page's own app.call; an agent has no held call"
+  },
+  {
+    "name": "app.read",
+    "class": "read",
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "action": false,
+    "mcpTwin": "tile_read",
+    "presentationOnlyReason": null
+  },
+  {
+    "name": "app.setSettings",
+    "class": "read",
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "action": false,
+    "mcpTwin": "tile_settings",
+    "presentationOnlyReason": null
+  },
+  {
+    "name": "app.settings",
+    "class": "read",
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "action": false,
+    "mcpTwin": "tile_settings",
+    "presentationOnlyReason": null
+  },
+  {
+    "name": "app.signIn",
+    "class": "read",
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "action": false,
+    "mcpTwin": null,
+    "presentationOnlyReason": "signs the person in to the tile's own server; an agent uses mcp_login"
+  },
+  {
+    "name": "app.sources",
+    "class": "read",
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "action": false,
+    "mcpTwin": null,
+    "presentationOnlyReason": "the tile's own sources and their sign-in state; an agent reads mcp_list"
+  },
+  {
+    "name": "app.view",
+    "class": "read",
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "action": false,
+    "mcpTwin": "tile_read",
+    "presentationOnlyReason": null
+  },
+  {
     "name": "archive",
     "class": "metadata",
     "grant": "inbox:write",
@@ -428,6 +508,26 @@ export const VERB_REGISTRY = [
     "confirmable": false,
     "action": true,
     "mcpTwin": "mark_unread",
+    "presentationOnlyReason": null
+  },
+  {
+    "name": "mcp.call",
+    "class": "read",
+    "grant": "mcp:call:<server>",
+    "inboxTarget": false,
+    "confirmable": false,
+    "action": false,
+    "mcpTwin": "codesense_call_tool",
+    "presentationOnlyReason": null
+  },
+  {
+    "name": "mcp.tools",
+    "class": "read",
+    "grant": "mcp:call:<server>",
+    "inboxTarget": false,
+    "confirmable": false,
+    "action": false,
+    "mcpTwin": "codesense_search_tools",
     "presentationOnlyReason": null
   },
   {
@@ -1302,6 +1402,7 @@ export const SLOT_GRANT_CEILINGS = {
     "terminal:view",
     "terminal:control",
     "commands:run",
+    "apps:tile",
     "admin"
   ],
   "file-nav": [
@@ -1334,6 +1435,7 @@ export const SLOT_GRANT_CEILINGS = {
     "terminal:view",
     "terminal:control",
     "commands:run",
+    "apps:tile",
     "admin"
   ],
   "dock": [
@@ -1358,7 +1460,8 @@ export const SLOT_GRANT_CEILINGS = {
     "machines:read",
     "dashboards:publish:team",
     "terminal:view",
-    "commands:run"
+    "commands:run",
+    "apps:tile"
   ]
 } as const;
 export const PAGE_SDK_FEATURES = [

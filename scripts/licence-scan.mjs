@@ -228,10 +228,13 @@ export function vendoredComponents(manifest, exists) {
 const decisionKey = (p) => `${p.ecosystem}:${p.name}`;
 
 // Packages whose licence is not satisfiable and has no matching owner decision. A decision
-// covers one package and the exact licence string it was made for, so a licence change asks again.
+// covers one package and the exact licence strings it was made for (one, or a list when its
+// versions name the licence differently), so a licence change asks again.
 export function needsDecision(packages, allowed, decisions = {}) {
   return packages.filter(
-    (p) => !satisfiable(p.licence, allowed) && decisions[decisionKey(p)]?.licence !== p.licence,
+    (p) =>
+      !satisfiable(p.licence, allowed) &&
+      ![decisions[decisionKey(p)]?.licence].flat().includes(p.licence),
   );
 }
 

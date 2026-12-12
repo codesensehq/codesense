@@ -201,7 +201,7 @@ beforeEach(() => {
     return { ok: present, status: present ? 200 : 404, statusText: "" };
   });
   useOrgStore.setState({
-    orgs: [{ slug: ORG } as unknown as Org],
+    orgs: [{ slug: ORG, teams: [{ name: TEAM }] } as unknown as Org],
     activeOrgSlug: ORG,
     activeTeamName: TEAM,
   });
@@ -1097,7 +1097,8 @@ describe("a pane is an HTML file (seam)", () => {
       </>,
     );
     const risks = `pane:${ORG}:${PARENT}/risks`;
-    await waitFor(() => expect(getPanel(risks)?.title).toBe(`Risks · ${PARENT}`));
+    // Listed for its child team, titled as its own: a pane never names a team.
+    await waitFor(() => expect(getPanel(risks)?.title).toBe("Risks"));
 
     await act(async () => useOrgStore.setState({ activeTeamName: "design" }));
     await waitFor(() => expect(getPanel(risks)).toBeUndefined());
@@ -1209,8 +1210,9 @@ describe("human-inbox pane bridge (seam)", () => {
       resolve(__dirname, "../../../../../src-tauri/src/http/routes/viewer.rs"),
       "utf8",
     );
+    // Its function, up to the next member of the shim (whichever comes next).
     const subscribe =
-      source.match(/onInboxChanged:(function\(cb\).*?)},context:function/)![1] + "}";
+      source.match(/onInboxChanged:(function\(cb\).*?)},[A-Za-z]+:function/)![1] + "}";
     const pageListeners = new Set<(e: unknown) => void>();
     const parent = {};
     const pageWindow = {

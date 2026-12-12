@@ -30,16 +30,26 @@ const rows = [
   { kind: "team", team: "b", height: 30 },
   { kind: "workspace", workspace: "other", height: 34 },
 ];
-const native = rows.map((r) => ({
-  ...r,
-  kind: r.kind === "workspace" ? "ws" : r.kind,
-  teamKey: r.team,
-  group: { workspaceId: r.workspace || NO_WORKSPACE_ID },
-})) as unknown as PaneRow[];
+// Native rows carry their team's key on every card and agent row, as the list draws no team
+// header to find them under; the pane reads the team from its header row.
+let team: string | undefined;
+const native = rows.map((r) => {
+  if (r.kind === "team") team = r.team;
+  return {
+    ...r,
+    kind: r.kind === "workspace" ? "ws" : r.kind,
+    teamKey: r.kind === "heading" ? undefined : team,
+    group: { workspaceId: r.workspace || NO_WORKSPACE_ID },
+  };
+}) as unknown as PaneRow[];
 // Architecture: compare the shipped pane's math with native, including undrawn rows.
 describe("pane card math at native parity", () => {
   it("provides the pane math", () => expect(math).toBeDefined());
-  it("uses native refusal words", () => expect(math.CARD_MOVE_REFUSED).toEqual(CARD_MOVE_REFUSED));
+  // The pane has one arrangement, so it has no By status refusal.
+  it("uses native refusal words", () => {
+    const { byStatus: _byStatus, ...shared } = CARD_MOVE_REFUSED;
+    expect(math.CARD_MOVE_REFUSED).toEqual(shared);
+  });
   for (const order of [["one", "two", "three"], ["one", "three"], ["one"], []]) {
     it(`matches every boundary, midpoint and horizontal slack for ${order}`, () => {
       const boxes = math.boxes(rows);

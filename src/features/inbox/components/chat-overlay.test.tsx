@@ -29,10 +29,11 @@ import type {
 
 import { runBridgeCommand } from "@/features/dashboard/components/html-bridge";
 import { liveHub } from "@/features/dashboard/lib/live-hub";
-import { FOREMAN_AGENT, isForemanAgent } from "@/features/foreman/open-foreman";
+import { isForemanAgent } from "@/features/foreman/open-foreman";
+import { FOREMAN_AGENT } from "@/shared/lib/foreman-workspace";
 import { FOREMAN_HISTORY } from "@/features/foreman/use-foreman-thread";
 import { useInboxSessionsStore } from "../hooks/use-inbox-sessions";
-import { msgKey } from "../model";
+import { formatClock, msgKey } from "../model";
 
 vi.mock("@tauri-apps/api/core", async (original) => ({
   ...(await original<typeof import("@tauri-apps/api/core")>()),
@@ -51,6 +52,13 @@ vi.mock("@tauri-apps/api/event", () => ({
 vi.mock("sonner", () => ({ toast: vi.fn() }));
 const openFile = vi.hoisted(() => vi.fn());
 vi.mock("@/shared/lib/open-file-in-team", () => ({ openFileInTeam: openFile }));
+const tiles = vi.hoisted(() => ({ on: false }));
+vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => tiles.on }));
+const showForeman = vi.hoisted(() => vi.fn(async () => ({ shown: true }) as const));
+vi.mock("@/features/viewer/lib/named-workspaces-app", async (orig) => ({
+  ...(await orig<typeof import("@/features/viewer/lib/named-workspaces-app")>()),
+  showForemanWorkspace: showForeman,
+}));
 
 const api = vi.hoisted(() => ({
   loadSessionInbox: vi.fn(),
@@ -89,6 +97,18 @@ const openFullView = vi.hoisted(() => vi.fn());
 vi.mock("../lib/agent-full-view", async (orig) => ({
   ...(await orig<typeof import("../lib/agent-full-view")>()),
   openAgentFullView: openFullView,
+}));
+const openTile = vi.hoisted(() => vi.fn(() => true));
+vi.mock("@/features/viewer/lib/tile-key-actions", async (orig) => ({
+  ...(await orig<typeof import("@/features/viewer/lib/tile-key-actions")>()),
+  openPinnedTile: openTile,
+}));
+
+// Stub the real markdown viewer so the chat doesn't pull in its render pipeline.
+vi.mock("@/features/dashboard/components/markdown-viewer", () => ({ MarkdownViewer: () => null }));
+// A story's title comes from the lazy details read.
+vi.mock("@/shared/lib/pipeline-graph/use-story-details", () => ({
+  useStoryDetails: () => ({ data: { title: "Login times out", storyText: null }, loading: false }),
 }));
 
 import { AgentChatStateContext, type AgentChatState } from "./agent-chat-state";
@@ -233,13 +253,22 @@ const ruleOf = (selector: string) => {
 
 describe("ChatOverlay contrast and focus (inbox.css)", () => {
   it("draws a failed pins read as one muted line, with a Retry that has the 2 px accent focus ring", () => {
-    const failed = ruleOf(".ibx-ov-pins.ibx-ov-pins-failed");
+    const failed = ruleOf(".ibx-ov-pins-failed");
     expect(failed).toContain("display: flex");
     expect(failed).toContain("color: var(--ibx-mfg)");
     expect(ruleOf(".ibx-ov-pins-retry")).toContain("color: var(--ibx-accent)");
     expect(ruleOf(".ibx-ov-pins-retry:focus-visible")).toContain(
       "outline: 2px solid var(--ibx-accent)",
     );
+  });
+
+  it("flows the reaction picker in its popover, under the strip, so opening it grows the popover in place", () => {
+    expect(ruleOf(".ibx-rx-pick .cs-emoji.ep")).toContain("position: static");
+  });
+
+  it("gives any sheet in the chat's place the thread's room: the chat under it keeps only the composer's height", () => {
+    expect(ruleOf('.ibx-ov-sheet[data-in-place="true"]')).toContain("flex: 1");
+    expect(ruleOf('.ibx-ov-sheet[data-in-place="true"] ~ .ibx-ov-chat')).toContain("flex: none");
   });
 
   it("draws the composer's hint, placeholder and key words in the muted ink that reads at 4.5:1", () => {
@@ -406,6 +435,29 @@ describe("ChatOverlay", () => {
     );
   });
 
+  it("sends to the session's live roster handle, not the launch handle its thread recorded", async () => {
+    // An app restart whose launch restore did not run: the roster lists the running session
+    // under its tab id, while its thread still names the launch's worker path.
+    const WORKER = "_worker/acme/widgets/lead-20261205-0645";
+    roster({ handle: SESSION });
+    api.loadSessionInbox.mockResolvedValue({
+      dto: {
+        handle: WORKER,
+        roles: [],
+        messages: [msg(1, WORKER, "human", "Review is clean; merge card is next.")],
+      },
+      source: "live",
+    });
+    await renderOverlay(420, 700);
+    const box = screen.getByRole("textbox");
+    fireEvent.change(box, { target: { value: "Still there?" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(api.sendAsHuman).toHaveBeenCalled());
+    expect(api.sendAsHuman.mock.calls[0]).toEqual(
+      expect.arrayContaining([expect.objectContaining(TEAM), SESSION, "Still there?"]),
+    );
+  });
+
   it("reads the pins of its saved agent and story", async () => {
     await renderOverlay(420, 700);
     await screen.findByTestId("chat-overlay-pin-3");
@@ -422,7 +474,7 @@ describe("ChatOverlay", () => {
       { width: "XS", height: "short", head: "one-line", pins: "line", record: "own-line" },
     ],
     [300, 700, { width: "XS", height: "tall", head: "two-line", pins: "rows", record: "own-line" }],
-    [900, 250, { width: "L", height: "short", head: "one-line", pins: "rail", record: "in-head" }],
+    [900, 250, { width: "L", height: "short", head: "one-line", pins: "line", record: "in-head" }],
     [
       640,
       480,
@@ -689,14 +741,18 @@ describe("ChatOverlay", () => {
   });
 
   it.each([
-    [640, 480, true],
-    [250, 250, false],
+    [250, 700, "sm"],
+    [250, 250, "sm"],
+    [900, 250, "sm"],
+    [640, 480, "md"],
+    [900, 700, "lg"],
   ])(
-    "a %i × %i pane draws the run-start avatar of the agent's messages: %s",
-    async (w, h, drawn) => {
+    "a %i × %i pane draws the run-start avatar of the agent's messages, at size %s",
+    async (w, h, size) => {
       await renderOverlay(w, h);
+      expect(screen.getByTestId("chat-overlay")).toHaveAttribute("data-avatars", size);
       const first = document.querySelector(`[data-mid="${msgKey(MESSAGES[0]!)}"]`)!;
-      expect(first.querySelector(".ibx-av") !== null).toBe(drawn);
+      expect(first.querySelector(".ibx-av")).not.toBeNull();
       // Your own messages carry no avatar.
       const own = document.querySelector(`[data-mid="${msgKey(MESSAGES[1]!)}"]`)!;
       expect(own.querySelector(".ibx-av")).toBeNull();
@@ -939,7 +995,7 @@ describe("ChatOverlay", () => {
         roster({ needsYouKind: kind });
         await renderOverlay(600, 300);
         const needs = await screen.findByTestId("chat-overlay-needs");
-        expect(needs).toHaveTextContent("Input needed");
+        expect(needs).toHaveTextContent("Waiting on you");
         expect(screen.getAllByTestId("chat-overlay-needs")).toHaveLength(1);
         fireEvent.click(within(needs).getByRole("button", { name: "Show CLI" }));
         expect(useAgentInboxRailStore.getState().bySession[SESSION]?.shown).toBe(false);
@@ -1868,6 +1924,54 @@ describe("ChatOverlay: the person pins a message", () => {
     expect(within(row(3)).queryByRole("button", { name: "Undo" })).toBeNull();
   });
 
+  it("reacts to a message from its strip through the human react command, and shows it at once", async () => {
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) =>
+      cmd === "react_as_human"
+        ? { status: "reacted", messageId: 4, emoji: "✅", outcome: "added" }
+        : base(cmd, args as Record<string, unknown>),
+    );
+    await renderOverlay(420, 700);
+    await screen.findByTestId("chat-overlay-pin-3");
+    const add = within(row(4)).getByRole("button", { name: /^React to/ });
+    fireEvent.click(add);
+    fireEvent.click(
+      await waitFor(() => {
+        // The strip opens in the reaction popover, attached to the row's add button.
+        const b = document.querySelector<HTMLElement>(
+          '[data-testid="reaction-popover"] .ibx-rx-strip button[data-e="✅"]',
+        );
+        expect(b).not.toBeNull();
+        return b!;
+      }),
+    );
+    await waitFor(() =>
+      expect(vi.mocked(invoke)).toHaveBeenCalledWith(
+        "react_as_human",
+        expect.objectContaining({ messageId: 4, emoji: "✅", remove: false }),
+      ),
+    );
+    await waitFor(() => expect(row(4).querySelector('.ibx-tapback[data-e="✅"]')).not.toBeNull());
+  });
+
+  it("unpins from the pinned bar, without finding the message, and its Undo puts the pin back", async () => {
+    await renderOverlay(420, 700);
+    await screen.findByTestId("chat-overlay-pin-3");
+    fireEvent.click(screen.getByTestId("chat-overlay-unpin-3"));
+    await waitFor(() => expect(screen.queryByTestId("chat-overlay-pin-3")).toBeNull());
+    // The Undo is in the bar, not under the message the person never looked for.
+    const bar = screen.getByRole("group", { name: /^Pinned/ });
+    const undo = await within(bar).findByRole("button", { name: "Undo" });
+    expect(within(row(3)).queryByRole("button", { name: "Undo" })).toBeNull();
+    fireEvent.click(undo);
+    await screen.findByTestId("chat-overlay-pin-3");
+    expect(ops()).toEqual([
+      ["unpin", 3],
+      ["restore", 3],
+    ]);
+    expect(within(bar).queryByRole("button", { name: "Undo" })).toBeNull();
+  });
+
   it("your pin previews its message: a quote card for text, a name card for HTML, each with a glyph", async () => {
     arrive(msg(5, LEAD, "human", "<title>Merge board</title><p>x</p>", { contentType: "html" }));
     await renderOverlay(300, 700);
@@ -2013,6 +2117,99 @@ describe("ChatOverlay: the person pins a message", () => {
     const chip = await screen.findByTestId("chat-overlay-pin-6");
     expect(chip).toHaveTextContent("Two things wait on you");
     expect(chip).not.toHaveTextContent("What needs you");
+  });
+});
+
+describe("ChatOverlay across a role's handoff", () => {
+  const NEXT = "BUG-142#lead-2";
+  const NEXT_SESSION = "sess-login-lead-2";
+  const NEXT_AT = NOW - 60 * 60_000;
+  const ROLE_CHAT = {
+    sessions: [
+      { sessionId: SESSION, handle: LEAD, startedAtMs: NOW - 120 * 60_000, endedAtMs: NEXT_AT },
+      { sessionId: NEXT_SESSION, handle: NEXT, startedAtMs: NEXT_AT, endedAtMs: null },
+    ],
+    messages: [
+      ...MESSAGES,
+      msg(5, NEXT, "human", "Picked up where the last lead left off.", {
+        createdAtMs: NOW - 40 * 60_000,
+      }),
+    ],
+  };
+  const overlay = (sessionId: string) => (
+    <ChatOverlay
+      tabId={sessionId}
+      sessionId={sessionId}
+      teamKey={TEAM_KEY}
+      composeRequest={0}
+      size={{ width: 420, height: 700 }}
+    />
+  );
+
+  beforeEach(() => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) =>
+      cmd === "list_role_chat" ? ROLE_CHAT : undefined,
+    );
+    useAgentStateStore.setState({
+      processAgentBySession: { [SESSION]: "claude", [NEXT_SESSION]: "claude" },
+    } as never);
+  });
+
+  it("shows every session's mail as one conversation, a divider where the next session began", async () => {
+    render(overlay(SESSION));
+    await screen.findByText("Picked up where the last lead left off.");
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("list_role_chat", { sessionId: SESSION });
+    const divider = document.querySelector(`[data-session-divider="${NEXT_SESSION}"]`);
+    expect(divider).toHaveTextContent(
+      `New session at ${formatClock(NEXT_AT)} (session 2) · same conversation`,
+    );
+    // Between the last session's newest message and the next session's first.
+    const rows = Array.from(
+      screen.getByTestId("ibx-msgs").querySelectorAll(".ibx-m, .ibx-session"),
+    );
+    const at = rows.indexOf(divider!);
+    expect(rows[at - 1]).toHaveTextContent("Review is clean; merge card is next.");
+    expect(rows[at + 1]).toHaveTextContent("Picked up where the last lead left off.");
+    expect(document.querySelectorAll(".ibx-session")).toHaveLength(1);
+    // The first session draws no row; it only marks where a jump to it lands.
+    expect(document.querySelector(`[data-session-divider="${SESSION}"]`)).toBeEmptyDOMElement();
+  });
+
+  it("keeps the half-typed reply across the handoff and sends it to the live session", async () => {
+    useAgentListProjectionStore.setState({
+      sessions: [
+        ...(useAgentListProjectionStore.getState().sessions ?? []),
+        {
+          handle: NEXT,
+          sessionId: NEXT_SESSION,
+          kind: "claude",
+          alive: true,
+          displayName: "Login timeout lead",
+          agentRevision: "builtin/claude@13",
+          story: "BUG-142",
+          role: "story lead",
+          startedAtMs: NEXT_AT,
+        } as AgentSessionRow,
+      ],
+    });
+    const { rerender } = render(overlay(SESSION));
+    await screen.findByText("Picked up where the last lead left off.");
+    const box = composerBox();
+    fireEvent.change(box, { target: { value: "Half a thought" } });
+    rerender(overlay(NEXT_SESSION));
+    // The same box, never emptied or remounted in between.
+    expect(composerBox()).toBe(box);
+    expect(box).toHaveValue("Half a thought");
+    await waitFor(() =>
+      expect(vi.mocked(invoke)).toHaveBeenCalledWith("list_role_chat", { sessionId: NEXT_SESSION }),
+    );
+    expect(composerBox()).toBe(box);
+    fireEvent.change(box, { target: { value: "Half a thought, finished" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(api.sendAsHuman).toHaveBeenCalled());
+    expect(api.sendAsHuman.mock.calls[0]).toEqual(
+      expect.arrayContaining([NEXT, "Half a thought, finished"]),
+    );
   });
 });
 
@@ -2168,6 +2365,11 @@ describe("ChatOverlay for the Foreman", () => {
       expect.stringContaining("Hello from the live Foreman."),
     ]);
     expect(api.loadSessionInbox).toHaveBeenCalledWith(EARLIER);
+    // Its handoff is one divider before the live Foreman's first message.
+    expect(document.querySelector(`[data-session-divider="${FOREMAN}"]`)).toHaveTextContent(
+      `New session at ${formatClock(LIVE_MAIL[0]!.createdAtMs)} (session 2) · same conversation`,
+    );
+    expect(document.querySelectorAll(".ibx-session")).toHaveLength(1);
     // The Foreman merges its own sessions; it never reads a thread.
     expect(api.loadThreadInbox).not.toHaveBeenCalled();
   });
@@ -2221,11 +2423,28 @@ describe("ChatOverlay for the Foreman", () => {
     foremanSetup(new Map([[FOREMAN, LIVE_MAIL]]));
     await renderForeman();
     fireEvent.click(screen.getByRole("button", { name: "Full view" }));
-    expect(openFile).toHaveBeenCalledWith(
-      { ...DOCS_TEAM, path: `${DOCS_ROOT}/getting-started/content/foreman/index.html` },
-      { newTab: true },
+    await waitFor(() =>
+      expect(openFile).toHaveBeenCalledWith(
+        { ...DOCS_TEAM, path: `${DOCS_ROOT}/getting-started/content/foreman/index.html` },
+        { newTab: true },
+      ),
     );
     expect(openFullView).not.toHaveBeenCalled();
+  });
+
+  it("with tiles on, Full view shows the Foreman workspace and opens no tab", async () => {
+    tiles.on = true;
+    try {
+      showForeman.mockClear();
+      foremanSetup(new Map([[FOREMAN, LIVE_MAIL]]));
+      await renderForeman();
+      fireEvent.click(screen.getByRole("button", { name: "Full view" }));
+      await waitFor(() => expect(showForeman).toHaveBeenCalledTimes(1));
+      expect(openFile).not.toHaveBeenCalled();
+      expect(openFullView).not.toHaveBeenCalled();
+    } finally {
+      tiles.on = false;
+    }
   });
 
   it("while the page's hosted setup runs, says so with Open full view, which opens the Foreman tab", async () => {
@@ -2237,9 +2456,11 @@ describe("ChatOverlay for the Foreman", () => {
     expect(row).toHaveAttribute("role", "status");
     expect(row).toHaveTextContent("Setup is running");
     fireEvent.click(within(row).getByRole("button", { name: "Open full view" }));
-    expect(openFile).toHaveBeenCalledWith(
-      { ...DOCS_TEAM, path: `${DOCS_ROOT}/getting-started/content/foreman/index.html` },
-      { newTab: true },
+    await waitFor(() =>
+      expect(openFile).toHaveBeenCalledWith(
+        { ...DOCS_TEAM, path: `${DOCS_ROOT}/getting-started/content/foreman/index.html` },
+        { newTab: true },
+      ),
     );
   });
 
@@ -2539,6 +2760,63 @@ describe("ChatOverlay for a CLI started by hand", () => {
     expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === "agent_pins")).toBe(false);
   });
 
+  it("has no pins row: nothing is pinned until the agent pins it", async () => {
+    render(
+      <ChatOverlay
+        tabId="tab-1"
+        sessionId={SESSION}
+        teamKey={TEAM_KEY}
+        composeRequest={0}
+        size={{ width: 420, height: 700 }}
+      />,
+    );
+    await screen.findByTestId("chat-overlay-empty");
+    expect(screen.queryByTestId("chat-overlay-story-pin")).toBeNull();
+    expect(screen.getByTestId("chat-overlay").querySelector(".ibx-ov-pins")).toBeNull();
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === "agent_pins")).toBe(false);
+  });
+
+  it("names the chat by its CLI, never the session id: the head and the composer say Claude", async () => {
+    render(
+      <ChatOverlay
+        tabId="tab-1"
+        sessionId={SESSION}
+        teamKey={TEAM_KEY}
+        composeRequest={0}
+        size={{ width: 420, height: 700 }}
+      />,
+    );
+    await screen.findByTestId("chat-overlay-empty");
+    const chat = screen.getByTestId("chat-overlay");
+    expect(chat.querySelector(".ibx-ov-name")).toHaveTextContent(/^Claude$/);
+    expect(chat).toHaveAccessibleName("Chat with Claude");
+    expect(chat).not.toHaveTextContent(SESSION);
+    expect(composerBox()).toHaveAttribute("placeholder", "Message Claude");
+  });
+
+  it("a draft survives a workspace switch, which hides the chat until its workspace shows", async () => {
+    const split = (visible: boolean) => (
+      <div data-focus-pane="tab-1" data-pane-active="">
+        <InboxSplit tab={TAB} teamKey={TEAM_KEY} visible={visible}>
+          <div className="xterm">
+            <textarea data-testid="cli" />
+          </div>
+        </InboxSplit>
+      </div>
+    );
+    act(() => hooked("claude", "idle"));
+    act(() => openAgentInboxRail(SESSION));
+    const { rerender } = render(split(true));
+    await screen.findByTestId("chat-overlay-empty");
+    fireEvent.change(composerBox(), { target: { value: "half a thought" } });
+    rerender(split(false));
+    expect(screen.getByTestId("chat-overlay")).not.toBeVisible();
+    rerender(split(true));
+    await screen.findByTestId("chat-overlay-empty");
+    expect(screen.getByTestId("chat-overlay")).toBeVisible();
+    expect(composerBox().value).toBe("half a thought");
+  });
+
   it("a draft left when the CLI exits stays with that session's thread", async () => {
     render(
       <div data-focus-pane="tab-1" data-pane-active="">
@@ -2716,5 +2994,136 @@ describe("ChatOverlay in an agent tile: the state the tile hands its chat", () =
   it("draws ■ as a plain button with the border Send's row uses, and the line in the needs tone", () => {
     expect(ruleOf(".ibx .ibx-send.quick.stop")).toContain("background: none");
     expect(ruleOf(".ibx-comp-wait")).toContain("var(--cs-status-needs)");
+  });
+});
+
+// An agent launched into any workspace, story or generic, starts with nothing pinned: no
+// story card, and no pins row until the agent pins something.
+describe("ChatOverlay: an agent's pins start empty", () => {
+  const usePins = (pins: AgentPin[]) =>
+    vi
+      .mocked(invoke)
+      .mockImplementation(async (cmd: string) =>
+        cmd === "agent_pins"
+          ? { status: "pins", ...TEAM, agentId: "builtin/claude", storyId: "BUG-142", pins }
+          : undefined,
+      );
+  const pinsRow = () => screen.getByTestId("chat-overlay").querySelector(".ibx-ov-pins");
+
+  it("with no agent pins there is no story card and no pins row", async () => {
+    usePins([]);
+    await renderOverlay(640, 480);
+    await waitFor(() =>
+      expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === "agent_pins")).toBe(true),
+    );
+    expect(screen.queryByTestId("chat-overlay-story-pin")).toBeNull();
+    expect(pinsRow()).toBeNull();
+    expect(screen.queryByRole("group", { name: /^Pinned/ })).toBeNull();
+  });
+
+  it("once the agent pins a message, the row appears with only that pin", async () => {
+    usePins([]);
+    await renderOverlay(640, 480);
+    expect(pinsRow()).toBeNull();
+    usePins([PINS[0]!]);
+    act(() =>
+      listeners
+        .get(AGENT_PINS_CHANGED_EVENT)
+        ?.forEach((h) =>
+          h({ payload: { ...TEAM, agentId: "builtin/claude", storyId: "BUG-142" } }),
+        ),
+    );
+    const pin = await screen.findByTestId("chat-overlay-pin-3");
+    const row = screen.getByRole("group", { name: "Pinned, 1 of 3" });
+    expect(row).toBe(pinsRow());
+    expect(row.querySelectorAll("button.ibx-pk")).toEqual(
+      expect.objectContaining({ length: 1, 0: pin }),
+    );
+    expect(screen.queryByTestId("chat-overlay-story-pin")).toBeNull();
+  });
+
+  it("a pins read that fails shows its alert on its own row, with no pins row beside it", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "agent_pins") throw new Error("store locked");
+      return undefined;
+    });
+    await renderOverlay(640, 480);
+    const alert = await screen.findByTestId("chat-overlay-pins-failed");
+    expect(alert).toHaveTextContent("Couldn't read pins");
+    expect(alert).toHaveAttribute("role", "alert");
+    expect(alert).toHaveClass("ibx-ov-pins", "ibx-ov-pins-failed");
+    expect(screen.getByTestId("chat-overlay").querySelectorAll(".ibx-ov-pins")).toEqual(
+      expect.objectContaining({ length: 1, 0: alert }),
+    );
+    expect(screen.queryByRole("group", { name: /^Pinned/ })).toBeNull();
+    expect(within(alert).getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+});
+
+// An agent pins a tile (a file to review) as well as a message, and keeps a status pin up to
+// date by sending it again with a new preview.
+describe("ChatOverlay: tile pins and status updates", () => {
+  const usePins = (pins: AgentPin[]) =>
+    vi
+      .mocked(invoke)
+      .mockImplementation(async (cmd: string) =>
+        cmd === "agent_pins"
+          ? { status: "pins", ...TEAM, agentId: "builtin/claude", storyId: "BUG-142", pins }
+          : undefined,
+      );
+  const changed = () =>
+    act(() =>
+      listeners
+        .get(AGENT_PINS_CHANGED_EVENT)
+        ?.forEach((h) =>
+          h({ payload: { ...TEAM, agentId: "builtin/claude", storyId: "BUG-142" } }),
+        ),
+    );
+  const key = "doc:acme:core/reports/q3.xlsx";
+  const SHEET: AgentPin = {
+    messageId: -42,
+    position: 0,
+    pinnedBy: LEAD,
+    pinnedAtMs: NOW,
+    tile: { key, name: "q3.xlsx", kind: "doc" },
+  };
+
+  it("a tile pin shows its tab's name and opens its tile, not the sheet", async () => {
+    openTile.mockClear();
+    usePins([SHEET]);
+    await renderOverlay(640, 480);
+    const pin = await screen.findByTestId("chat-overlay-pin--42");
+    expect(pin).toHaveAttribute("data-own", "tile");
+    expect(pin).toHaveTextContent("q3.xlsx");
+    expect(pin).toHaveTextContent("Pinned by");
+    fireEvent.click(pin);
+    expect(openTile).toHaveBeenCalledWith(TEAM_KEY, key);
+    expect(screen.getByTestId("chat-overlay").querySelector(".ibx-ov-sheet")).toBeNull();
+    // Closed or minimized meanwhile, the pin stays; a second click opens it again.
+    fireEvent.click(pin);
+    expect(openTile).toHaveBeenCalledTimes(2);
+  });
+
+  it("a status pin's new preview redraws the same pin in place, not as a new one", async () => {
+    usePins([PINS[0]!]);
+    await renderOverlay(640, 480);
+    const pin = await screen.findByTestId("chat-overlay-pin-3");
+    expect(pin).toHaveTextContent("5 of 5");
+    usePins([{ ...PINS[0]!, preview: { ...PINS[0]!.preview, value: "6 of 6" } }]);
+    changed();
+    await waitFor(() => expect(pin).toHaveTextContent("6 of 6"));
+    // The same element, never unmounted, and not marked as just pinned.
+    expect(screen.getByTestId("chat-overlay-pin-3")).toBe(pin);
+    expect(pin).not.toHaveAttribute("data-new");
+  });
+});
+
+describe("the chat's presence toggle", () => {
+  it("offers the agent's presence in the chat's header, as its face menu does", async () => {
+    await renderOverlay(420, 640);
+    const head = screen.getByTestId("chat-overlay").querySelector<HTMLElement>(".ibx-ov-head")!;
+    const toggle = within(head).getByRole("button", { name: "Let Login timeout lead use my apps" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(toggle.getAttribute("data-presence-toggle")).toBe("off");
   });
 });

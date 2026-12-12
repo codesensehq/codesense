@@ -8,11 +8,24 @@ import { probeReached } from "../../../src/app/e2e-probe-stage";
 
 export const MAIN = "main";
 
-/** What a spec asks the seed for beyond the probe org and team; none yet (`SeedOptions`). */
-type SeedOptions = Record<string, never>;
+/** What a spec asks the seed for beyond the probe org and team (`WindowsE2eSeedOptions` in
+ *  `src/app/e2e-windows-control.ts`). `activeTeam`: make the seeded team `main`'s active team
+ *  and show its terminal section; the seed resolves once the tile host mounts. The tiled
+ *  terminal reconcile runs whenever tiles are on, the section shown or hidden; the door can only
+ *  show the section, never hide it. Off by default. */
+interface SeedOptions {
+  activeTeam?: boolean;
+}
+
+/** What the seed made: the probe dashboard's path, and the org and team holding it. */
+interface Seeded {
+  probeHtml: string;
+  orgSlug: string;
+  team: string;
+}
 
 interface Door {
-  seed(options?: SeedOptions): Promise<{ probeHtml: string }>;
+  seed(options?: SeedOptions): Promise<Seeded>;
   open(options: { id: string; probe?: string }): Promise<string>;
 }
 
@@ -29,7 +42,7 @@ export function freshId(name: string): string {
 }
 
 /** Waits for `main`'s door, then seeds once (a second seed returns the same path). */
-export async function seed(options: SeedOptions = {}): Promise<{ probeHtml: string }> {
+export async function seed(options: SeedOptions = {}): Promise<Seeded> {
   await browser.switchToWindow(MAIN);
   await browser.waitUntil(
     () => browser.execute(() => Boolean((window as DriverWindow).__CODESENSE_WINDOWS_E2E__)),

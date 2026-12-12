@@ -216,13 +216,11 @@ describe("recording a ⌃ chord", () => {
     });
   }
 
-  it("records ⌃⌥⌘→ on macOS and shows it with its ⌃", async () => {
+  it("records ⌃⌥⌘K on macOS and shows it with its ⌃", async () => {
     setPlatform("MacIntel");
-    await record({ key: "ArrowRight", metaKey: true, ctrlKey: true, altKey: true });
-    expect(useShortcutsStore.getState().shortcuts["settings.open"]).toBe(
-      "Ctrl+CmdOrCtrl+Alt+ArrowRight",
-    );
-    expect(screen.getByTestId("shortcut-row-settings.open-current")).toHaveTextContent("⌃⌘⌥→");
+    await record({ key: "k", metaKey: true, ctrlKey: true, altKey: true });
+    expect(useShortcutsStore.getState().shortcuts["settings.open"]).toBe("Ctrl+CmdOrCtrl+Alt+K");
+    expect(screen.getByTestId("shortcut-row-settings.open-current")).toHaveTextContent("⌃⌘⌥K");
   });
 
   it("refuses a Ctrl+Meta chord off macOS and saves nothing", async () => {

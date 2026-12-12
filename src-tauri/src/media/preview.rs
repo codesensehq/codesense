@@ -76,13 +76,14 @@ pub(crate) async fn read(client: &reqwest::Client, url: &str) -> Result<Vec<u8>,
     Ok(super::read_capped(response, MAX_BYTES).await?.bytes)
 }
 
-/// One still as `data:<mime>;base64,…`. A URL off `hosts`, not https, or naming a private
-/// address is refused before any request; the bytes must be an image `inspect` accepts.
-pub(crate) async fn preview(
+/// One still's bytes and the mime `inspect` finds in them. A URL off `hosts`, not https, or
+/// naming a private address is refused before any request; the bytes must be an image
+/// `inspect` accepts.
+pub(crate) async fn still_bytes(
     fetch: &dyn PreviewFetch,
     hosts: &[&str],
     url: &str,
-) -> Result<String, Failure> {
+) -> Result<(Vec<u8>, &'static str), Failure> {
     if !on_hosts(hosts, url) {
         return Err(failure("host"));
     }
@@ -92,6 +93,16 @@ pub(crate) async fn preview(
     }
     let bytes = fetch.get(url).await?;
     let (mime, _, _) = inspect(&bytes)?;
+    Ok((bytes, mime))
+}
+
+/// One still as `data:<mime>;base64,…`, through [`still_bytes`].
+pub(crate) async fn preview(
+    fetch: &dyn PreviewFetch,
+    hosts: &[&str],
+    url: &str,
+) -> Result<String, Failure> {
+    let (bytes, mime) = still_bytes(fetch, hosts, url).await?;
     Ok(format!(
         "data:{mime};base64,{}",
         base64::engine::general_purpose::STANDARD.encode(&bytes)

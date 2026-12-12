@@ -12,6 +12,7 @@ import { sendTextToTerminal } from "@/shared/lib/send-to-terminal";
 import { OwningScopeProvider, warmScopes } from "@/shared/lib/warm-scopes";
 import { clearHeadingFlash } from "../lib/note-headings";
 import { makeHeadingEl, makeScrollContainer } from "../lib/note-headings.test-utils";
+import { beginNoteHandoff, resetNoteTiles } from "@/features/notes/lib/note-tile-handoff";
 
 // Mock Tiptap editor
 const mockChain = {
@@ -23,6 +24,7 @@ const mockChain = {
   toggleCodeBlock: vi.fn(() => mockChain),
   setParagraph: vi.fn(() => mockChain),
   setContent: vi.fn(() => mockChain),
+  insertContent: vi.fn(() => mockChain),
   run: vi.fn(),
 };
 
@@ -182,6 +184,7 @@ const mockActions = {
   setNotePinned: vi.fn(),
   // SW-SN-12 AC-1/AC-2: teardown flush.
   flushNotes: vi.fn(() => Promise.resolve()),
+  retryNoteSave: vi.fn(() => Promise.resolve()),
   // SW-SN-6: heading read-model publish + jump signal.
   setActiveNoteHeadings: vi.fn(),
   requestHeadingJump: vi.fn(),
@@ -192,6 +195,7 @@ const mockStoreState: Record<string, unknown> = {
   notes: [] as unknown[],
   activeNoteId: null as string | null,
   noteSavedAt: null as number | null,
+  noteSave: null as { id: string; state: "unsaved" | "failed" } | null,
   notesLoadedScope: null,
   // SW-SN-12 AC-3: default to a resolved model so the editor is editable.
   scratchNoteLoadStatus: "loaded",
@@ -266,6 +270,7 @@ beforeEach(() => {
   mockStoreState.notes = [];
   mockStoreState.activeNoteId = null;
   mockStoreState.scratchNoteContent = "";
+  mockStoreState.noteSave = null;
   // SW-SN-12: reset load-status + captured focus handler.
   mockStoreState.scratchNoteLoadStatus = "loaded";
   mockFocus.handler = null;
@@ -335,6 +340,28 @@ describe("ScratchNotePanel — one quiet sheet", () => {
     render(<ScratchNotePanel />);
     expect(screen.getByText("Saved 2m ago")).toBeInTheDocument();
     mockStoreState.noteSavedAt = null;
+  });
+
+  it("a failed save keeps the text and shows Couldn't save · Try again, which retries", () => {
+    mockStoreState.notes = [NOTE];
+    mockStoreState.activeNoteId = "n1";
+    mockStoreState.noteSave = { id: "n1", state: "failed" };
+    render(<ScratchNotePanel />);
+    const bar = screen.getByTestId("note-save-failed");
+    expect(bar).toHaveTextContent("Couldn’t save");
+    fireEvent.click(within(bar).getByRole("button", { name: "Try again" }));
+    expect(mockActions.retryNoteSave).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows no failed bar for an unsaved edit, or for another note's failed save", () => {
+    mockStoreState.notes = [NOTE, OTHER];
+    mockStoreState.activeNoteId = "n1";
+    mockStoreState.noteSave = { id: "n1", state: "unsaved" };
+    const { rerender } = render(<ScratchNotePanel />);
+    expect(screen.queryByTestId("note-save-failed")).toBeNull();
+    mockStoreState.noteSave = { id: "n2", state: "failed" };
+    rerender(<ScratchNotePanel />);
+    expect(screen.queryByTestId("note-save-failed")).toBeNull();
   });
 });
 
@@ -910,5 +937,31 @@ describe("ScratchNotePanel - SW-SN-15 go-to-heading modal jump seam", () => {
     expect(heading.classList.contains("scratch-heading-flash")).toBe(false);
     // …but the stale one-shot signal is still cleared so it can't linger.
     expect(mockActions.clearHeadingJump).toHaveBeenCalled();
+  });
+});
+
+describe("ScratchNotePanel — a note tile's hand-off", () => {
+  afterEach(() => resetNoteTiles());
+
+  it("takes focus at the end of the note and gets the keys typed since the click", () => {
+    mockStoreState.notes = [{ id: "n1", title: "One", pinned: false, lastOpenedAt: 1 }];
+    mockStoreState.activeNoteId = "n1";
+    beginNoteHandoff("n1");
+    for (const key of ["h", "i"])
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+    render(<ScratchNotePanel />);
+    expect(mockEditor.setEditable).toHaveBeenCalledWith(true);
+    expect(mockChain.focus).toHaveBeenCalledWith("end");
+    expect(mockChain.insertContent).toHaveBeenCalledWith({ type: "text", text: "hi" });
+    expect(mockChain.run).toHaveBeenCalled();
+  });
+
+  it("does nothing to focus without a hand-off for the active note", () => {
+    mockStoreState.notes = [{ id: "n1", title: "One", pinned: false, lastOpenedAt: 1 }];
+    mockStoreState.activeNoteId = "n1";
+    beginNoteHandoff("other");
+    render(<ScratchNotePanel />);
+    expect(mockChain.insertContent).not.toHaveBeenCalled();
+    expect(mockChain.focus).not.toHaveBeenCalledWith("end");
   });
 });

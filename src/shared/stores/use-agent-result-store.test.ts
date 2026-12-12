@@ -17,7 +17,6 @@ describe("useAgentResultStore.setTarget defaultView (SW-WV-F4 AC-2)", () => {
       storyId: null,
       defaultView: "output",
       teamKey: null,
-      restoreTerminal: null,
     });
   });
 
@@ -33,24 +32,14 @@ describe("useAgentResultStore.setTarget defaultView (SW-WV-F4 AC-2)", () => {
   });
 
   it("pins the team and clears everything on close", () => {
-    useAgentResultStore.getState().setTarget("r3", "sess-3", "s3", "output", "org:team", {
-      mode: "viewer",
-      visible: false,
-    });
-    expect(useAgentResultStore.getState()).toMatchObject({
-      runId: "r3",
-      teamKey: "org:team",
-      restoreTerminal: { mode: "viewer", visible: false },
-    });
-    useAgentResultStore.getState().forfeitRestore();
-    expect(useAgentResultStore.getState().restoreTerminal).toBeNull();
+    useAgentResultStore.getState().setTarget("r3", "sess-3", "s3", "output", "org:team");
+    expect(useAgentResultStore.getState()).toMatchObject({ runId: "r3", teamKey: "org:team" });
     useAgentResultStore.getState().close();
     expect(useAgentResultStore.getState()).toMatchObject({
       runId: null,
       sessionId: null,
       storyId: null,
       teamKey: null,
-      restoreTerminal: null,
     });
   });
 });

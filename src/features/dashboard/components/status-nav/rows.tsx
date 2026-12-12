@@ -5,6 +5,7 @@
 // (`renderRow` + `RowInteractionModel`), the stable-key helper, the drag-to-link
 // wrapper (`NavRowDnd`), and every memoized row variant + shared affordance.
 // ---------------------------------------------------------------------------
+import { OpenTileDot, useCameFrom } from "./open-tile-dot";
 import { cn } from "@/lib/utils";
 import { memo, useCallback, useMemo, useState } from "react";
 import {
@@ -21,6 +22,7 @@ import {
   Link2,
   FolderInput,
   House,
+  Loader2,
 } from "lucide-react";
 import { type FileEntry } from "@/tauri/commands";
 import { basename } from "@/shared/lib/path";
@@ -52,7 +54,12 @@ import {
   waitingTitle,
   type BlockedDep,
 } from "@/shared/lib/pipeline-graph/resolve-nav-readiness";
-import { type FlatNavItem, type StageGroupKey } from "@/features/dashboard/lib/flatten-nav-tree";
+import {
+  type FlatNavItem,
+  type StageGroupKey,
+  type StageGroupRowKey,
+} from "@/features/dashboard/lib/flatten-nav-tree";
+import { FOLDER_READ_FAILED } from "@/shared/lib/pipeline-graph/read-state-copy";
 import { StageRail, StageRailShape } from "@/shared/components/stage-rail";
 import {
   CS_FILEPATH_MIME,
@@ -69,6 +76,8 @@ import {
 
 import { ScopeBadge, SourceRepoTint, type NavProvenance } from "../scope-badge";
 import { resolveFileScope } from "@/features/dashboard/lib/file-scope";
+import { useDashboardTitles } from "@/features/dashboard/lib/use-dashboard-titles";
+import { resolveDashboardEntry } from "@/features/dashboard/lib/dashboard-entry";
 import { FileKindIcon, fileKindOf, type FileKind } from "@/shared/lib/icons/file-kind";
 import { useNavChange } from "@/features/git-sync/store/use-context-git-store";
 import { CHANGE_KIND_WORD, type NavChange } from "@/features/git-sync/lib/nav-changes";
@@ -87,7 +96,8 @@ export function itemStableKey(item: FlatNavItem): string {
     case "story":
       return `story:${item.story.filePath}`;
     case "doc":
-      return `doc:${item.filePath}`;
+      // An unparsed file is keyed as the story it may become, so the parse swaps it in place.
+      return item.pending ? `story:${item.filePath}` : `doc:${item.filePath}`;
     case "main-doc":
       return `main-doc:${item.filePath}`;
     case "generic-dir":
@@ -157,6 +167,17 @@ export interface RowInteractionModel {
   showChangeLines?: boolean;
   /** The Changes view's per-row action (Attach a loose doc to a story or epic). */
   changeAction?: (filePath: string) => React.ReactNode;
+  /** The list's read: folders not listed yet, and the folder a failed read names. */
+  read?: RowReadState;
+}
+
+/** What folder rows show of the list's read. */
+interface RowReadState {
+  /** A scan is reading: a folder not listed yet spins. */
+  reading: boolean;
+  /** The folder a failed read couldn't read. */
+  failedDirPath: string | null;
+  onRetry?: () => void;
 }
 
 export function renderRow(item: FlatNavItem, cb: RowInteractionModel): React.ReactElement {
@@ -173,6 +194,7 @@ export function renderRow(item: FlatNavItem, cb: RowInteractionModel): React.Rea
           onContextMenu={cb.onContextMenu}
           provenance={cb.provenance}
           teamKey={cb.teamKey}
+          read={cb.read}
         />
       );
     }
@@ -196,6 +218,21 @@ export function renderRow(item: FlatNavItem, cb: RowInteractionModel): React.Rea
       );
     case "doc":
     case "main-doc":
+      if (item.type === "doc" && item.pending) {
+        // Not parsed yet: its icon and name only, nothing that needs its metadata.
+        return (
+          <DocRow
+            filePath={item.filePath}
+            label={item.label}
+            isSelected={item.filePath === cb.selectedPath}
+            onFileSelect={cb.onFileSelect}
+            onFileDoubleClick={cb.onFileDoubleClick}
+            activeTeam={cb.activeTeam}
+            teamKey={cb.teamKey}
+            pending
+          />
+        );
+      }
       return (
         <DocRow
           filePath={item.filePath}
@@ -228,6 +265,19 @@ export function renderRow(item: FlatNavItem, cb: RowInteractionModel): React.Rea
         />
       );
     case "generic-dir":
+      if (item.entry.has_manifest) {
+        return (
+          <DashboardDirRow
+            entry={item.entry}
+            isSelected={cb.selectedPath?.startsWith(`${item.entry.path}/`) ?? false}
+            onFileSelect={cb.onFileSelect}
+            onFileDoubleClick={cb.onFileDoubleClick}
+            onToggleExpand={cb.toggleGenericExpand}
+            onContextMenu={cb.onContextMenu}
+            expanded={item.expanded}
+          />
+        );
+      }
       return (
         <GenericDirRow
           entry={item.entry}
@@ -616,17 +666,21 @@ function StageGroupHeader({
   collapsed,
   onToggle,
 }: {
-  groupKey: StageGroupKey;
+  groupKey: StageGroupRowKey;
   label: string;
   count: number;
   collapsed: boolean;
   onToggle?: (key: StageGroupKey) => void;
 }) {
+  const pending = groupKey === "pending";
   const body = (
     <>
-      {groupKey !== "needs" && <StageRailShape role={groupKey === "off" ? undefined : groupKey} />}
+      {groupKey !== "needs" && !pending && (
+        <StageRailShape role={groupKey === "off" ? undefined : groupKey} />
+      )}
       <span>{label}</span>
-      <span className="font-normal tabular-nums">
+      {/* The unparsed count grows with every partial: read once, not announced. */}
+      <span className="font-normal tabular-nums" aria-hidden={pending || undefined}>
         {count}
         {groupKey === "done" && (collapsed ? " · collapsed" : "")}
       </span>
@@ -755,6 +809,7 @@ interface FolderHeaderRowProps {
   /** SLW-NC-1 Phase 3: provenance inputs for the source-dir tint. */
   provenance?: NavProvenance;
   teamKey: string;
+  read?: RowReadState;
 }
 
 /** The row chrome every nav row shares: 24px, a 6px gutter, a ring (not a fill) on keyboard focus. */
@@ -765,6 +820,30 @@ export const NAV_ROW_CLASS =
 function isInstalledGroup(absPath: string): boolean {
   if (!isInstalledNavPath(absPath)) return false;
   return absPath.slice("installed://".length).split("/").filter(Boolean).length === 3;
+}
+
+/** The nav's click grammar, one for every row: ⌥-click puts the row's path (when it has one) in
+ *  the active session's prompt, ⌘-click goes there (`go`, a file's open; a folder has none), and a
+ *  plain click selects (a file peeks, a folder opens). */
+function rowClick(
+  e: React.MouseEvent,
+  path: string | null,
+  select: () => void,
+  go?: () => void,
+): void {
+  if (e.altKey) {
+    if (path) sendTextToTerminal(path);
+    return;
+  }
+  if (go && hasPlatformMod(e)) return go();
+  select();
+}
+
+/** ↵ on a file row goes there, as a double click does; Space still selects (the button's click). */
+function goOnEnter(e: React.KeyboardEvent, go?: () => void): void {
+  if (!go || e.key !== "Enter" || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  go();
 }
 
 /** The disclosure chevron of a folder row. */
@@ -783,8 +862,11 @@ const FolderHeaderRow = memo(function FolderHeaderRow({
   onContextMenu,
   provenance,
   teamKey,
+  read,
 }: FolderHeaderRowProps) {
   const isEpic = node.mainDoc !== null;
+  const readFailed = !!read?.failedDirPath && read.failedDirPath === node.absoluteDirPath;
+  const cameFrom = useCameFrom(node.absoluteDirPath);
   // SLW-NC-1: installed groups are browse-only. Their synthetic `installed://`
   // absoluteDirPath is not a real cwd, so path-based affordances (cmd+click →
   // terminal `cd`, and the context menu's copy-path / delete / rename) are
@@ -818,14 +900,16 @@ const FolderHeaderRow = memo(function FolderHeaderRow({
     <div role="listitem" className="group relative">
       <button
         type="button"
-        className={`${NAV_ROW_CLASS} text-left font-[450]`}
-        onClick={(e) => {
-          if (hasPlatformMod(e)) {
-            if (!isInstalled) sendTextToTerminal(node.absoluteDirPath);
-            return;
-          }
-          onToggleExpand(node.absoluteDirPath);
-        }}
+        className={cn(
+          NAV_ROW_CLASS,
+          "text-left font-[450]",
+          cameFrom && "cs-sidebar-item-selected",
+        )}
+        onClick={(e) =>
+          rowClick(e, isInstalled ? null : node.absoluteDirPath, () =>
+            onToggleExpand(node.absoluteDirPath),
+          )
+        }
         onContextMenu={(e) => {
           if (isInstalled) {
             e.preventDefault();
@@ -838,7 +922,29 @@ const FolderHeaderRow = memo(function FolderHeaderRow({
         <Disclosure expanded={expanded} />
         <FileKindIcon kind={kind} className="cs-nav-ink" />
         <span className="min-w-0 flex-1 truncate">{node.dirName}</span>
-        {total > 0 && (
+        <OpenTileDot path={node.absoluteDirPath} folder />
+        {readFailed ? (
+          <span
+            className="ml-1 flex flex-none items-center gap-1 pr-11 text-[11.5px] font-normal text-destructive"
+            data-testid="nav-folder-read-failed"
+          >
+            {FOLDER_READ_FAILED}
+            {read?.onRetry && <span aria-hidden>·</span>}
+          </span>
+        ) : node.pending && total === 0 ? (
+          // Found, not listed yet: spins only while the scan reads.
+          <span
+            className="ml-1 flex min-w-[22px] flex-none justify-end text-[11.5px] font-normal text-muted-foreground"
+            data-testid="nav-folder-pending"
+          >
+            {read?.reading ? (
+              <Loader2 size={11} className="motion-safe:animate-spin" aria-hidden />
+            ) : (
+              <span aria-hidden>—</span>
+            )}
+          </span>
+        ) : null}
+        {total > 0 && !readFailed && (
           <span className="ml-1 flex flex-none items-center gap-1.5">
             <EpicAgentMark teamKey={teamKey} stories={stories} epicLabel={node.dirName} />
             <span
@@ -877,6 +983,19 @@ const FolderHeaderRow = memo(function FolderHeaderRow({
           title={`Drill into ${node.dirName}`}
         >
           <ChevronRight size={12} />
+        </button>
+      )}
+      {readFailed && read?.onRetry && (
+        <button
+          type="button"
+          className="absolute right-6 top-1/2 -translate-y-1/2 rounded px-1 text-[11.5px] text-destructive underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            read.onRetry?.();
+          }}
+        >
+          Retry
         </button>
       )}
     </div>
@@ -982,6 +1101,8 @@ const StoryRow = memo(function StoryRow({
   );
   const openWorkspace = onOpenWorkspace ? () => onOpenWorkspace(story.filePath) : undefined;
 
+  // ⌘-click, ↵ and a double click go there; a plain click peeks.
+  const storyGo = onFileDoubleClick ? () => onFileDoubleClick(story.filePath) : undefined;
   return (
     <div
       role="listitem"
@@ -1019,14 +1140,9 @@ const StoryRow = memo(function StoryRow({
       <button
         type="button"
         className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer outline-none"
-        onClick={(e) => {
-          if (hasPlatformMod(e)) {
-            sendTextToTerminal(story.filePath);
-            return;
-          }
-          onFileSelect(story.filePath);
-        }}
-        onDoubleClick={onFileDoubleClick ? () => onFileDoubleClick(story.filePath) : undefined}
+        onClick={(e) => rowClick(e, story.filePath, () => onFileSelect(story.filePath), storyGo)}
+        onKeyDown={(e) => goOnEnter(e, storyGo)}
+        onDoubleClick={storyGo}
         title={tooltip}
       >
         <span
@@ -1172,6 +1288,8 @@ function FileRowBase({
   showChangeLines,
   changeAction,
   starter,
+  kind,
+  disclosure,
 }: {
   filePath: string;
   label: string;
@@ -1179,6 +1297,11 @@ function FileRowBase({
   onSelect: (filePath: string) => void;
   onFileDoubleClick?: (filePath: string) => void;
   onContextMenu?: (e: React.MouseEvent, filePath: string) => void;
+  /** The icon, when it isn't the one the file's name gives. */
+  kind?: FileKind;
+  /** A row that also lists its own files (a dashboard folder): its chevron, and → / ← on the row,
+   *  show or hide them. */
+  disclosure?: { expanded: boolean; onToggle: () => void };
   /** Right-aligned badges (scope / shadow / metadata). Omitted ⇒ no badge span. */
   rightSlot?: React.ReactNode;
   /** The file's change against GitHub, if any: tints the name. */
@@ -1191,6 +1314,7 @@ function FileRowBase({
 }) {
   // A deleted file has nothing on disk for the file menu to act on.
   const menu = change?.kind === "deleted" ? undefined : onContextMenu;
+  const go = onFileDoubleClick ? () => onFileDoubleClick(filePath) : undefined;
   return (
     <div
       role="listitem"
@@ -1198,25 +1322,40 @@ function FileRowBase({
       className={`group/row ${NAV_ROW_CLASS} ${isSelected ? "cs-sidebar-item-selected font-medium" : ""}`}
       onContextMenu={menu ? (e) => menu(e, filePath) : undefined}
     >
+      {disclosure && (
+        <button
+          type="button"
+          className="-mx-0.5 flex flex-none items-center"
+          aria-label={disclosure.expanded ? `Hide ${label}'s files` : `Show ${label}'s files`}
+          aria-expanded={disclosure.expanded}
+          tabIndex={-1}
+          onClick={disclosure.onToggle}
+        >
+          <Disclosure expanded={disclosure.expanded} />
+        </button>
+      )}
       <button
         type="button"
         className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer outline-none"
-        onClick={(e) => {
-          if (hasPlatformMod(e)) {
-            sendTextToTerminal(filePath);
+        onClick={(e) => rowClick(e, filePath, () => onSelect(filePath), go)}
+        onKeyDown={(e) => {
+          if (disclosure && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
+            if ((e.key === "ArrowRight") !== disclosure.expanded) disclosure.onToggle();
+            e.preventDefault();
             return;
           }
-          onSelect(filePath);
+          goOnEnter(e, go);
         }}
-        onDoubleClick={onFileDoubleClick ? () => onFileDoubleClick(filePath) : undefined}
+        onDoubleClick={go}
       >
-        <FileKindIcon kind={fileKindOf(filePath)} className="cs-nav-ink" />
+        <FileKindIcon kind={kind ?? fileKindOf(filePath)} className="cs-nav-ink" />
         <span className={cn("truncate", changeNameClass(change))} data-change={change?.kind}>
           {label}
         </span>
         {starter && <StarterPageMark />}
         {change && <span className="sr-only">, {changeSpoken(change)}</span>}
         <ChangeTrail change={change} />
+        <OpenTileDot path={filePath} />
       </button>
       {rightSlot}
       {changeAction && <HoverReveal>{changeAction}</HoverReveal>}
@@ -1245,6 +1384,7 @@ const DocRow = memo(function DocRow({
   showChangeLines,
   changeAction,
   starter,
+  pending,
 }: {
   filePath: string;
   label: string;
@@ -1279,6 +1419,8 @@ const DocRow = memo(function DocRow({
   changeAction?: (filePath: string) => React.ReactNode;
   /** The team's starter page → the house marker. */
   starter?: boolean;
+  /** Not parsed yet: no badges and no move action. */
+  pending?: boolean;
 }) {
   const change = useNavChange(teamKey, filePath);
   // SW-VE-5: project the owning team into a scope badge (source-repo tint /
@@ -1294,7 +1436,7 @@ const DocRow = memo(function DocRow({
   // would make the move backend join `content/<stem>` (a file that isn't on disk).
   const moveControl = moveAction?.(filePath, basename(filePath));
   const rightSlot =
-    shadows || overrides || metadataValid === false || scopeRenders || moveControl ? (
+    !pending && (shadows || overrides || metadataValid === false || scopeRenders || moveControl) ? (
       <span className="ml-auto flex flex-shrink-0 items-center gap-1.5">
         {/* SLW-MD-1: invalid-metadata badge (AC-11/16), before the shadow/scope. */}
         {metadataValid === false && <MetadataInvalidBadge reason={metadataInvalidReason} />}
@@ -1344,24 +1486,25 @@ const GenericDirRow = memo(function GenericDirRow({
   onDrillPathChange,
   onContextMenu,
 }: GenericDirRowProps) {
+  const cameFrom = useCameFrom(entry.path);
   return (
     <div role="listitem" className="group relative">
       <button
         type="button"
-        className={`${NAV_ROW_CLASS} text-left ${onDrillPathChange ? "pr-6" : ""}`}
-        onClick={(e) => {
-          if (hasPlatformMod(e)) {
-            sendTextToTerminal(entry.path);
-            return;
-          }
-          onToggleExpand(entry.path);
-        }}
+        className={cn(
+          NAV_ROW_CLASS,
+          "text-left",
+          onDrillPathChange && "pr-6",
+          cameFrom && "cs-sidebar-item-selected",
+        )}
+        onClick={(e) => rowClick(e, entry.path, () => onToggleExpand(entry.path))}
         aria-expanded={expanded}
         onContextMenu={(e) => onContextMenu(e, entry.path)}
       >
         <Disclosure expanded={expanded} />
         <FileKindIcon kind={expanded ? "folderOpen" : "folder"} className="cs-nav-ink" />
         <span className="truncate">{entry.name}</span>
+        <OpenTileDot path={entry.path} folder />
       </button>
       {onDrillPathChange && (
         <button
@@ -1379,6 +1522,47 @@ const GenericDirRow = memo(function GenericDirRow({
         </button>
       )}
     </div>
+  );
+});
+
+/**
+ * A folder carrying a manifest, as one dashboard file of the list. A click opens its entry page, as
+ * a file does; its chevron, → / ←, or Show Contents in its menu lists its files like a folder's.
+ */
+const DashboardDirRow = memo(function DashboardDirRow({
+  entry,
+  isSelected,
+  onFileSelect,
+  onFileDoubleClick,
+  onToggleExpand,
+  onContextMenu,
+  expanded,
+}: {
+  entry: FileEntry;
+  isSelected: boolean;
+  onFileSelect: (filePath: string) => void;
+  onFileDoubleClick?: (filePath: string) => void;
+  onToggleExpand: (absolutePath: string) => void;
+  onContextMenu: (e: React.MouseEvent, filePath: string) => void;
+  /** Its own files are listed under it. */
+  expanded: boolean;
+}) {
+  const openEntry = (open?: (path: string) => void) => () =>
+    void resolveDashboardEntry(entry.path).then((page) => open?.(page));
+  // The dashboard's own title, else its folder's name.
+  const title = useDashboardTitles([entry.path]).get(entry.path);
+  return (
+    <FileRowBase
+      filePath={entry.path}
+      label={title ?? entry.name}
+      kind="dashboard"
+      isSelected={isSelected}
+      // The path the row stands for is the folder (its menu, its drag); a click opens its entry.
+      onSelect={openEntry(onFileSelect)}
+      onFileDoubleClick={onFileDoubleClick ? openEntry(onFileDoubleClick) : undefined}
+      disclosure={{ expanded, onToggle: () => onToggleExpand(entry.path) }}
+      onContextMenu={onContextMenu}
+    />
   );
 });
 

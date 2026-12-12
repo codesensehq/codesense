@@ -4,7 +4,12 @@ import { useEffect } from "react";
 import { isMainWindow } from "@/shared/lib/current-window";
 import { listenScoped } from "@/shared/windows/listen-scoped";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
-import { cliChromeOf, cliChromeState, useViewerStore } from "@/shared/stores/viewer-store";
+import {
+  cliChromeOf,
+  cliChromeState,
+  type TabState,
+  useViewerStore,
+} from "@/shared/stores/viewer-store";
 import { applyCliChromePatch, invalidCliChromePatchFields } from "@/shared/stores/cli-chrome";
 import {
   coerceRightPaneLayout,
@@ -12,19 +17,36 @@ import {
 } from "@/features/shell/right-pane/right-pane-layout";
 import { logger } from "@/shared/lib/logger";
 import { useOrgStore } from "@/shared/stores/org-store";
-import { getActiveTeamKey, parseTeamKey } from "@/shared/lib/team-key";
+import { parseTeamKey } from "@/shared/lib/team-key";
 import {
   currentPrivateAuthorityEpoch,
   onPrivateAuthorityRetired,
 } from "@/shared/lib/private-terminal-authority";
 import { ensureTeamMachines } from "@/features/machines/stores/machines-store";
-import { terminalLayoutMemberSnapshots } from "@/tauri/commands";
+import { resolveTerminalTilePlacement, terminalLayoutMemberSnapshots } from "@/tauri/commands";
+import { placeOpenedTerminalInTile } from "@/features/viewer/lib/tile-new-shell";
+import { withoutNavFollow } from "@/features/viewer/lib/nav-follow";
+import { openFileInTiles } from "@/features/viewer/lib/tile-key-actions";
+import { terminalTileKeyOf } from "@/features/viewer/lib/session-of-agent-key";
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import type { LayoutActor } from "@/shared/tiling/layout-undo";
+import { isRightSlot } from "@/features/viewer/lib/terminal-column";
+import { setRightAreaOpen } from "@/features/shell/lib/right-area";
+import { getErrorMessage } from "@/shared/lib/error-message";
 import { clientBootId } from "@/shared/lib/terminal-layout";
-import { REMOTE_TERMINAL_REVEAL_EVENT, type RemoteTerminalRevealPayload } from "@/tauri/events";
+import {
+  CANVAS_APPLIED_EVENT,
+  type CanvasAppliedPayload,
+  REMOTE_TERMINAL_REVEAL_EVENT,
+  type RemoteTerminalRevealPayload,
+} from "@/tauri/events";
+import { openAppliedCanvas } from "@/features/viewer/lib/open-applied-canvas";
+import { revealKeepingPanes } from "@/features/viewer/lib/reveal-keeps-panes";
 import { workspaceKey } from "@/shared/lib/workspace-key";
 import { machineWorkspace } from "@/features/machines/stores/machine-projection-selectors";
 import { keepWorkspaceClosedInApp } from "@/features/viewer/lib/story-workspace-app";
 import { type RetiredWorkspace, retiredWorkspaceIds } from "./retired-workspace";
+import { asAgent } from "@/shared/lib/unasked-focus";
 
 /** The tab an MCP reveal names, revalidated against the authorized projection:
  *  its session id, or `null` when the evidence no longer holds. Never grants
@@ -82,7 +104,45 @@ const ALLOWED_MCP_KEYS = new Set([
   // arrays wholesale, so partial section patches are not supported).
   "rightPaneLayout",
   "settings",
+  // An agent's DrillDoc post: the doc to open per team, whether the person asked to be taken to
+  // it, and the posting session to open it beside. Only `post_agent_message` emits them;
+  // `set_viewer_state` refuses them.
+  "openDoc",
+  "openDocFocus",
+  "openDocBeside",
 ]);
+
+/** Who an agent's DrillDoc open is, for its layout undo step. */
+export const AGENT_DOC_OPENER: LayoutActor = { kind: "agent", id: "post_agent_message" };
+
+/**
+ * Opens an agent's DrillDoc as a person's open of the file does, nothing else lost: as a tile tab
+ * with tiles on, else as one more viewer tab. It takes focus only when the person asked to be
+ * taken to it (`focus`) and holds the keyboard nowhere else (`asAgent`); otherwise it takes none,
+ * moves no panel and starts no workspace. With `beside`, the posting session, it opens beside the
+ * tile holding that session's terminal, as Open to the side does; with no such tile on screen it
+ * opens as without.
+ */
+function openAgentDoc(teamKey: string, path: string, focus: boolean, beside: string | null): void {
+  // Unasked, it never joins the Foreman's workspace, nor brings another on screen for it, and a
+  // workspace it joins keeps the tab it shows.
+  const by = AGENT_DOC_OPENER;
+  const onScreenOnly = !focus;
+  const besideKey = beside
+    ? terminalTileKeyOf(beside, useInboxSessionsStore.getState().sessions)
+    : undefined;
+  const open = () =>
+    openFileInTiles(teamKey, path, undefined, { focus, by, onScreenOnly, besideKey });
+  // Asked or not, it is the agent's open: focus moves only where the keyboard is free. Unasked,
+  // what it adds is no focus of the person's, so the nav stays where it is.
+  // Posted beside its own tile, the agent's tile is known: from there the move is the person's.
+  asAgent(() => {
+    if (focus ? open() : withoutNavFollow(open)) return;
+    useViewerStore
+      .getState()
+      .openStoryDocForTeam(teamKey, path, { keepLayout: !focus, by, onScreenOnly });
+  }, besideKey ?? null);
+}
 
 /**
  * Listens for MCP state updates emitted from the Rust backend
@@ -112,6 +172,27 @@ export function useMcpActions() {
           workspaceId,
           before !== undefined ? { before } : { after: after! },
         );
+    });
+    return () => {
+      unlisten.then(safeUnlisten).catch(() => {});
+    };
+  }, []);
+  useEffect(() => {
+    if (!isMainWindow()) return;
+    // With tiles on, an agent's `open_terminal_tab` asks where its new terminal goes: a tab of a
+    // tile, as + New tab's Terminal row puts one. The answer always goes back, placed or not.
+    const unlisten = listenScoped<{
+      requestId: string;
+      teamKey: string;
+      sessionId: string;
+      /** False for a hidden or background launch: added behind, taking no focus. */
+      focus?: boolean;
+    }>("mcp:place-terminal-in-tile", "main-only", ({ payload }) => {
+      const { requestId, teamKey, sessionId, focus } = payload;
+      void placeOpenedTerminalInTile(teamKey, sessionId, { focus: focus !== false })
+        .catch((e) => ({ placed: false, reason: getErrorMessage(e) }))
+        .then((placement) => resolveTerminalTilePlacement(requestId, placement))
+        .catch((e) => logger.warn("mcp", `terminal tile placement reply: ${getErrorMessage(e)}`));
     });
     return () => {
       unlisten.then(safeUnlisten).catch(() => {});
@@ -178,19 +259,16 @@ export function useMcpActions() {
             if (!loaded || !isCurrent() || !accessible()) return;
             useViewerStore.getState().applyLayout({ kind: "snapshot", replies });
             if (!isCurrent() || !revealedRemoteTab(payload)) return;
-            // A reveal the user did not click switches no team: it focuses the workspace and
-            // its tab in that team's memory, and shows the terminal only in the active team.
+            // A reveal the user did not click switches or opens no team: it focuses the workspace and
+            // its tab in that team's memory, and opens no pane or moves no workspace (in the active
+            // team, a hidden bottom pane is offered instead).
             activating = true;
             try {
               if (!accessible()) return;
-              if (useOrgStore.getState().activeOrgSlug === orgSlug) {
-                useViewerStore.getState().openTeam(payload.teamKey);
-              }
-              if (!accessible()) return;
-              useViewerStore.getState().switchWorkspace(payload.teamKey, payload.workspaceId);
-              if (getActiveTeamKey() === payload.teamKey) {
-                useViewerStore.getState().revealTerminalInPlace();
-              }
+              asAgent(() =>
+                useViewerStore.getState().switchWorkspace(payload.teamKey, payload.workspaceId),
+              );
+              revealKeepingPanes(payload.teamKey, payload.workspaceId, undefined, { move: false });
             } finally {
               activating = false;
             }
@@ -226,7 +304,14 @@ export function useMcpActions() {
         // Filter to only allowed viewer state keys
         const filtered: Record<string, unknown> = {};
         for (const [key, value] of Object.entries(event.payload)) {
-          if (ALLOWED_MCP_KEYS.has(key)) {
+          // The right's visibility goes through the one writer the UI's toggles use: the right
+          // pane or the bar, or under the right slot the right area's, which moves focus with it.
+          if (key === "rightPaneOpen") {
+            if (typeof value !== "boolean")
+              logger.warn("mcp", "Dropped rightPaneOpen: not a boolean");
+            else if (isRightSlot(useViewerStore.getState())) setRightAreaOpen(value);
+            else useViewerStore.getState().setRightPaneOpen(value);
+          } else if (ALLOWED_MCP_KEYS.has(key)) {
             filtered[key] = value;
           } else {
             logger.warn("mcp", `Dropped unsupported viewer state key: ${key}`);
@@ -242,6 +327,19 @@ export function useMcpActions() {
           }
           delete filtered.navLens;
         }
+        const focusDoc = filtered.openDocFocus === true;
+        delete filtered.openDocFocus;
+        const besideDoc =
+          typeof filtered.openDocBeside === "string" && filtered.openDocBeside
+            ? filtered.openDocBeside
+            : null;
+        delete filtered.openDocBeside;
+        if (filtered.openDoc && typeof filtered.openDoc === "object") {
+          for (const [teamKey, path] of Object.entries(filtered.openDoc)) {
+            if (typeof path === "string" && path) openAgentDoc(teamKey, path, focusDoc, besideDoc);
+          }
+        }
+        delete filtered.openDoc;
         if (filtered.navCollapsed && typeof filtered.navCollapsed === "object") {
           for (const [teamKey, collapsed] of Object.entries(filtered.navCollapsed)) {
             if (typeof collapsed === "boolean")
@@ -274,6 +372,21 @@ export function useMcpActions() {
           delete filtered.cliChrome;
           Object.assign(filtered, cliChromeState(chrome));
         }
+        // Tabs apply per team, as the backend mirror merges them: `openTabs` replaces only the
+        // teams it names, and each `activeTab` entry is a tab click (`setActiveTab`). The backend
+        // refused the patch before this if an entry names no open tab, or tiles are on.
+        if (filtered.openTabs && typeof filtered.openTabs === "object") {
+          const openTabs = filtered.openTabs as Record<string, TabState[]>;
+          useViewerStore.setState((s) => ({ openTabs: { ...s.openTabs, ...openTabs } }));
+        }
+        delete filtered.openTabs;
+        if (filtered.activeTab && typeof filtered.activeTab === "object") {
+          for (const [teamKey, path] of Object.entries(filtered.activeTab)) {
+            if (typeof path === "string" && path)
+              useViewerStore.getState().setActiveTab(teamKey, null, path);
+          }
+        }
+        delete filtered.activeTab;
         if (filtered.settings && typeof filtered.settings === "object") {
           filtered.settings = { ...useViewerStore.getState().settings, ...filtered.settings };
         }
@@ -290,11 +403,11 @@ export function useMcpActions() {
   }, []);
   useEffect(() => {
     if (!isMainWindow()) return;
-    const unlisten = listenScoped<import("@/features/viewer/lib/workspace-groups").GroupSnapshot>(
-      "mcp:workspace-groups-changed",
+    const unlisten = listenScoped<CanvasAppliedPayload>(
+      CANVAS_APPLIED_EVENT,
       "main-only",
       (event) => {
-        useViewerStore.getState().applyWorkspaceGroups(event.payload);
+        if (typeof event.payload?.path === "string") openAppliedCanvas(event.payload.path);
       },
     );
     return () => {

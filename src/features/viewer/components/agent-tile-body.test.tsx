@@ -87,6 +87,18 @@ vi.mock("@/tauri/commands", async (orig) => ({
   storyTotals: async () => ({ stories: { "431": { totals: {}, prs: [{ number: 553 }] } } }),
 }));
 vi.mock("../hooks/use-cli-repo-path", () => ({ useCliRepoPath: () => "/repo" }));
+// The resume state as a test sets it; the facts the body hands it are recorded.
+const resume = vi.hoisted(() => ({
+  value: null as import("../lib/agent-resume").AgentResume,
+  facts: [] as { headless: boolean; running: string }[],
+}));
+vi.mock("../lib/agent-resume", async (orig) => ({
+  ...(await orig<typeof import("../lib/agent-resume")>()),
+  useAgentResume: (_key: string, facts: { headless: boolean; running: string }) => {
+    resume.facts.push(facts);
+    return resume.value;
+  },
+}));
 vi.mock("../lib/cli-workspace/store/terminal-selectors", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/cli-workspace/store/terminal-selectors")>()),
   useSessionTeamKey: (tabId: string) => (tabId ? "acme:default" : null),
@@ -97,6 +109,7 @@ import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useTileFocus } from "@/shared/stores/tile-focus";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import { useAgentListProjectionStore } from "../lib/agent-list-projection";
 import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
@@ -110,7 +123,10 @@ import {
 import { tileSizeClass } from "@/shared/tiling/size-class";
 import { TileSizeClassContext } from "@/shared/tiling/use-tile-size-class";
 
-import { useAgentWaitingStore, waitingBySession } from "../lib/agent-waiting";
+import {
+  resetNeedsYouSetForTests,
+  setNeedsYouRowsForTests,
+} from "@/features/weft/hooks/use-needs-you-set";
 import { AgentTileBody, agentTileSession } from "./agent-tile-body";
 
 const TEAM = "acme:default";
@@ -133,11 +149,12 @@ const body = (place: typeof PLACE = PLACE) =>
   render(<AgentTileBody tileKey={DEV} context={CONTEXT} place={place} />);
 
 beforeEach(() => {
+  resume.value = null;
   seen.terminal.mockClear();
   seen.run.mockClear();
   seen.interrupted.mockClear();
   seen.status = {};
-  useAgentWaitingStore.setState({ bySession: new Map() });
+  resetNeedsYouSetForTests();
   crash.crashed = false;
   resetAgentTileViewsForTests();
   useAgentInboxRailStore.setState({ bySession: {}, pending: {} });
@@ -200,6 +217,35 @@ describe("an agent tile's body", () => {
     expect(host().dataset.focused).toBe("true");
     act(() => useTileFocus.getState().focusTile(TEAM, "c2"));
     expect(host().dataset.focused).toBeUndefined();
+  });
+
+  it("in a slot area's workspace tree, is focused by that tree's focus, not the team's", () => {
+    const own = `${TEAM}|w1`;
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [{ id: "w1", kind: "generic", cwd: "/w1", status: "ready" }] },
+      workspaceTileLayout: {
+        [own]: {
+          kind: "split",
+          axis: "row",
+          children: [
+            { kind: "leaf", id: "w1" },
+            { kind: "leaf", id: DEV },
+          ],
+          sizes: [50, 50],
+        },
+      },
+    } as never);
+    try {
+      seed(running, { sessionId: "sid-dev", kind: "interactive" });
+      body();
+      const host = () => screen.getByTestId("terminal").parentElement!;
+      act(() => useTileFocus.getState().focusTile(TEAM, DEV));
+      expect(host().dataset.focused).toBeUndefined();
+      act(() => useTileFocus.getState().focusTile(own, DEV));
+      expect(host().dataset.focused).toBe("true");
+    } finally {
+      useViewerStore.setState({ workspaceTileLayout: {} } as never);
+    }
   });
 
   it("a session list or agents list update about another agent does not render its pane again", () => {
@@ -283,6 +329,79 @@ describe("an agent tile's body", () => {
   });
 });
 
+describe("an agent tile coming back", () => {
+  const mountBody = (reportLoading = vi.fn()) => ({
+    reportLoading,
+    view: render(
+      <AgentTileBody tileKey={DEV} context={{ visible: true, reportLoading }} place={PLACE} />,
+    ),
+  });
+
+  it("as the app starts: Reconnecting… over the host's skeleton, never nothing", () => {
+    seed(null);
+    useInboxSessionsStore.setState({ sessions: null });
+    resume.value = "reconnecting";
+    const { reportLoading } = mountBody();
+    expect(screen.getByRole("status")).toHaveTextContent("Reconnecting…");
+    expect(reportLoading).toHaveBeenLastCalledWith(true);
+  });
+
+  it("as a workspace opens: Resuming over its pane, then the pane alone, loaded", () => {
+    seed(running, { sessionId: "sid-dev", kind: "interactive" });
+    resume.value = "resuming";
+    const { reportLoading, view } = mountBody();
+    expect(screen.getByRole("status")).toHaveTextContent("Resuming");
+    expect(screen.getByTestId("terminal")).toBeInTheDocument();
+    resume.value = null;
+    view.rerender(
+      <AgentTileBody tileKey={DEV} context={{ visible: true, reportLoading }} place={PLACE} />,
+    );
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(reportLoading).toHaveBeenLastCalledWith(false);
+  });
+
+  it("a session list read with no row for it yet keeps its pane on the session it last showed", () => {
+    seed(running, { sessionId: "sid-dev", kind: "interactive" });
+    const { reportLoading, view } = mountBody();
+    const pane = screen.getByTestId("terminal");
+    // The list is read again as other agents start, and this agent's row is not in it yet.
+    resume.value = "resuming";
+    act(() => seed(null, { sessionId: "sid-dev", kind: "interactive" }));
+    view.rerender(
+      <AgentTileBody tileKey={DEV} context={{ visible: true, reportLoading }} place={PLACE} />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Resuming");
+    expect(screen.getByTestId("terminal")).toBe(pane);
+    expect(seen.terminal).toHaveBeenLastCalledWith(expect.objectContaining({ tabId: "sid-dev" }));
+    // The row is back: the same pane, loaded.
+    resume.value = null;
+    act(() => seed(running, { sessionId: "sid-dev", kind: "interactive" }));
+    view.rerender(
+      <AgentTileBody tileKey={DEV} context={{ visible: true, reportLoading }} place={PLACE} />,
+    );
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByTestId("terminal")).toBe(pane);
+  });
+
+  it("an agent the session list never listed: a plain line naming it, not loading", () => {
+    seed(null);
+    resume.value = "missing";
+    const { reportLoading } = mountBody();
+    expect(screen.getByText("dev isn't running.")).toBeVisible();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(reportLoading).toHaveBeenLastCalledWith(false);
+  });
+
+  it("hands the resume state the headless and running facts it reads itself", () => {
+    seed(running, { sessionId: "sid-dev", kind: "interactive" });
+    resume.facts.length = 0;
+    mountBody();
+    expect(resume.facts.at(-1)).toEqual({ headless: false, running: "sid-dev" });
+    act(() => seed(running, { sessionId: "sid-dev", kind: "headless" }));
+    expect(resume.facts.at(-1)).toEqual({ headless: true, running: "sid-dev" });
+  });
+});
+
 describe("an agent tile's activity row and composer", () => {
   it("hands its chat one activity row for its own session, live only while the tile is focused", () => {
     seed(running, { sessionId: "sid-dev", kind: "interactive", displayName: "Dev" });
@@ -343,8 +462,7 @@ describe("an agent tile's states", () => {
       seen.status = { ...seen.status, [id]: status };
       seen.subs.forEach((on) => on());
     });
-  const waitOn = (rows: HubRow[]) =>
-    act(() => useAgentWaitingStore.setState({ bySession: waitingBySession(rows) }));
+  const waitOn = (rows: HubRow[]) => act(() => setNeedsYouRowsForTests(rows));
   const QUESTION = {
     id: "q",
     kind: "question",

@@ -7,14 +7,17 @@ import type { LeadDiff } from "@/features/git-sync/lib/types";
 import { storyLead } from "./story-workspace";
 import { handleOf, sampleDayRows } from "./story-workspace.test-util";
 import {
+  crumbsOf,
   diffFace,
   diffState,
+  foldCrumbs,
   leadChain,
   mergedLine,
   needsChipText,
   mergedFacts,
   spanText,
   storyNeeds,
+  siblingIds,
   storyPr,
 } from "./workspace-header-model";
 
@@ -265,5 +268,57 @@ describe("the merged line", () => {
     expect(storyPr('---\npr: "#553"\n---')).toBe(553);
     expect(storyPr("---\npr: https://github.com/o/r/pull/7\n---")).toBe(7);
     expect(storyPr("---\ntitle: x\n---\npr: 9")).toBeNull();
+  });
+});
+
+describe("the breadcrumb", () => {
+  const parents = { pay: "co", card: "pay", tax: "pay", other: "co" };
+  const known = new Set(["co", "pay", "card", "tax", "other", "solo"]);
+  const name = (id: string) => id.toUpperCase();
+
+  it("reads top-level first and ends with the workspace itself", () => {
+    expect(crumbsOf(parents, "card", known, name).map((c) => c.name)).toEqual([
+      "CO",
+      "PAY",
+      "CARD",
+    ]);
+  });
+
+  it("is empty for a top-level workspace without children, its name alone with them", () => {
+    expect(crumbsOf(parents, "solo", known, name)).toEqual([]);
+    expect(crumbsOf(parents, "co", known, name)).toEqual([{ id: "co", name: "CO" }]);
+  });
+
+  it("ends the chain at a parent the list doesn't hold", () => {
+    const some = new Set(["pay", "card"]);
+    expect(crumbsOf(parents, "card", some, name).map((c) => c.id)).toEqual(["pay", "card"]);
+  });
+
+  it("folds the middle crumbs, and nothing when there is none", () => {
+    const crumbs = crumbsOf(parents, "card", known, name);
+    const folded = foldCrumbs(crumbs);
+    expect(folded.head.map((c) => c.id)).toEqual(["co"]);
+    expect(folded.hidden.map((c) => c.id)).toEqual(["pay"]);
+    expect(folded.tail.map((c) => c.id)).toEqual(["card"]);
+    expect(foldCrumbs(crumbs.slice(1)).hidden).toEqual([]);
+  });
+
+  it("lists the parent's other children, the workspace came from first", () => {
+    expect(siblingIds(parents, "card", known).ids).toEqual(["tax"]);
+    expect(siblingIds(parents, "pay", known).ids).toEqual(["other"]);
+    expect(siblingIds(parents, "pay", known, "other")).toEqual({ ids: ["other"], back: "other" });
+  });
+
+  it("lists its own children at the top level", () => {
+    expect(siblingIds(parents, "co", known).ids).toEqual(["pay", "other"]);
+  });
+
+  it("puts back first even when it is no sibling, and never lists the current one", () => {
+    expect(siblingIds(parents, "card", known, "solo")).toEqual({
+      ids: ["solo", "tax"],
+      back: "solo",
+    });
+    expect(siblingIds(parents, "card", known, "card").back).toBeNull();
+    expect(siblingIds(parents, "card", known, "gone").back).toBeNull();
   });
 });

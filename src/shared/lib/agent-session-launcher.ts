@@ -185,6 +185,9 @@ export interface LaunchParams {
   prepare?: (sessionId: string) => Promise<PreparedShellLaunch>;
   /** A background launch nobody watches: its tab does not open on the agent's chat. */
   headless?: boolean;
+  /** The args that pick a reopened workspace's CLI conversation up again, given the agent
+   *  that launches. The consumer knows each CLI's resume flag; none starts it fresh. */
+  resumeArgs?: (agentPath: string) => string[];
 }
 
 export interface LaunchResult {
@@ -250,7 +253,7 @@ async function connectAgentSessionInner(
   params: LaunchParams,
   deps: LaunchDeps,
 ): Promise<LaunchResult> {
-  const { teamKey, orgRoot, agentPath, role, workspaceKey, title, headless } = params;
+  const { teamKey, orgRoot, agentPath, role, workspaceKey, title, headless, resumeArgs } = params;
 
   if (!params.prepare) await deps.provision(orgRoot);
   const workspaceId = workspaceKey;
@@ -296,10 +299,11 @@ async function connectAgentSessionInner(
       environmentBinding = scope.environmentBinding ?? undefined;
       execution = scope.execution;
     }
+    const resume = resumeArgs?.(prepared?.agentPath ?? agentPath) ?? [];
     const spec: AgentLaunchSpec = prepared
       ? {
           agentPath: prepared.agentPath,
-          args: prepared.args,
+          args: [...prepared.args, ...resume],
           shell: {
             ...shell,
             account: accountIntent,
@@ -309,7 +313,9 @@ async function connectAgentSessionInner(
             ...(prepared.env ? { env: prepared.env } : {}),
           },
         }
-      : { agentPath, shell };
+      : resume.length > 0
+        ? { agentPath, args: [PERMISSIVE_LAUNCH_FLAG, ...resume], shell }
+        : { agentPath, shell };
 
     // The backend may require the agent as the PTY root. Otherwise retain the
     // existing shell launch, with the same cwd, account and environment binding.

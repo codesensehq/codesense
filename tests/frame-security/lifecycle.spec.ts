@@ -1004,34 +1004,6 @@ test("native fields inside a menu trigger get the same text menu", async ({ page
   await expect(page.locator("textarea").last()).toBeFocused();
 });
 
-for (const mode of ["group", "new-group"]) {
-  test(`native text menu keeps the ${mode} naming dialog mounted`, async ({ page }) => {
-    await page.evaluate((mode) => {
-      (window as any).mountNativeEditors(mode);
-      Object.defineProperty(navigator, "clipboard", {
-        configurable: true,
-        value: { readText: async () => "Pasted group" },
-      });
-    }, mode);
-    await page.getByRole("menuitem", { name: mode === "group" ? "Rename…" : "New group…" }).click();
-    const input = page.getByRole("textbox", { name: "Group name" });
-    await input.fill("Original");
-    await input.press("ControlOrMeta+a");
-    await input.click({ button: "right" });
-    await expect(input).toBeAttached();
-    await page.getByRole("menuitem", { name: /^Paste/ }).click();
-    await expect(input).toHaveValue("Pasted group");
-    await expect(input).toBeFocused();
-    await input.press("Shift+F10");
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("menuitem", { name: /^Paste/ })).toHaveCount(0);
-    await expect(input).toBeVisible();
-    await expect(input).toBeFocused();
-    await input.press("Escape");
-    await expect(input).toHaveCount(0);
-  });
-}
-
 for (const mode of ["terminal", "notes", "inline"]) {
   test(`native text menu preserves the ${mode} rename until focus leaves both`, async ({
     page,

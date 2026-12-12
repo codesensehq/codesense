@@ -37,6 +37,15 @@ const TILE_FEATURE_FILES = [
   "features/viewer/lib/tile-arrangement.ts",
 ];
 
+/** The files that draw the dedicated pane (the right bar) and read its floor and fold. */
+const PANE_FILES = [
+  "features/shell/components/pinned-edge.tsx",
+  "features/shell/lib/pinned-edge-store.ts",
+];
+
+/** A bare 220 or 500, or one in px: the pane's floor and fold, which live in the table. */
+const PANE_THRESHOLD = /(?<![\w.])(?:220|500)(?:px)?(?![\w.])/;
+
 /** The source with its comments blanked, so a number in prose is not a threshold. */
 function code(file: string): string {
   return readFileSync(resolve(src, file), "utf8")
@@ -66,6 +75,14 @@ describe("size table guard", () => {
       .split("\n")
       .map((line, i) => ({ line: i + 1, text: line.trim() }))
       .filter(({ text }) => THRESHOLD.test(text));
+    expect(hits, `${relative(src, resolve(src, file))} reads the size table instead`).toEqual([]);
+  });
+
+  it.each([...kitFiles, ...PANE_FILES])("%s has no second 220 or 500", (file) => {
+    const hits = code(file)
+      .split("\n")
+      .map((line, i) => ({ line: i + 1, text: line.trim() }))
+      .filter(({ text }) => PANE_THRESHOLD.test(text));
     expect(hits, `${relative(src, resolve(src, file))} reads the size table instead`).toEqual([]);
   });
 });

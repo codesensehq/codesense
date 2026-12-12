@@ -428,8 +428,8 @@ mod tests {
     #[test]
     fn hub_notes_join_matching_sessions_and_titles_follow_effective_status_without_reordering() {
         let stream = crate::dashboard_stream::DashboardStreamHub::default();
-        stream.on_session_progress("s1", "dev", None, None, Some("Writing tests".into()));
-        stream.on_session_progress("other", "dev", None, None, Some("Other task".into()));
+        stream.on_session_progress("s1", "dev", None, None, Some("Writing tests".into()), None);
+        stream.on_session_progress("other", "dev", None, None, Some("Other task".into()), None);
         let live = crate::mcp::terminal_tabs::LiveTabs {
             tabs: vec![],
             offline: vec![],
@@ -498,13 +498,14 @@ mod tests {
             None,
             None,
             Some("Waiting for credentials".into()),
+            None,
         );
         let mut unblocked = resolve();
         assert_eq!(
             project(&mut unblocked, runtime(None, json!({})))["rowNames"]["primary"],
             "Fix login"
         );
-        stream.on_session_progress("s1", "dev", None, None, Some("Writing tests".into()));
+        stream.on_session_progress("s1", "dev", None, None, Some("Writing tests".into()), None);
         stream.on_session_status("s1", "success", Some("Tests written".into()));
         let mut resumed = resolve();
         let mut live = crate::live_hub::effective_status::LiveSignals::default();
@@ -518,7 +519,14 @@ mod tests {
         let mut registry = crate::live_hub::projection::TopicRegistry::default();
         let meta = json!({"ready":true});
         views::replace(&mut registry, "all", &resolved.rows, &meta).unwrap();
-        stream.on_session_progress("s1", "review", None, None, Some("Reviewing tests".into()));
+        stream.on_session_progress(
+            "s1",
+            "review",
+            None,
+            None,
+            Some("Reviewing tests".into()),
+            None,
+        );
         let mut changed = resolve();
         assert_eq!(
             project(&mut changed, runtime(None, json!({})))["rowNames"]["primary"],

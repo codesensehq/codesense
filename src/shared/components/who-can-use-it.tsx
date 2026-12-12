@@ -44,6 +44,7 @@ export function WhoCanUseItField({
   teams,
   scratchOffFor,
   onlyMeUnavailable,
+  teamless = false,
   className,
 }: {
   value: string;
@@ -53,12 +54,16 @@ export function WhoCanUseItField({
   scratchOffFor?: string | null;
   /** Why Only me can't be picked here (the option is then disabled). */
   onlyMeUnavailable?: string | null;
+  /** Names no team: the one team reads as shared with whoever has the repo, and Only me as Personal. */
+  teamless?: boolean;
   className?: string;
 }) {
   const hintId = useId();
   const team = teams.find((t) => t.value === value);
   const hint = team
-    ? `Everyone on ${team.label} can use it.`
+    ? teamless
+      ? "Anyone with this repo can use it."
+      : `Everyone on ${team.label} can use it.`
     : value === ONLY_ME
       ? scratchOffFor
         ? `Kept in Private — private items are off for ${scratchOffFor}, so it won't apply there.`
@@ -86,7 +91,7 @@ export function WhoCanUseItField({
             </option>
           ))}
           <option value={ONLY_ME} disabled={!!onlyMeUnavailable}>
-            Only me
+            {teamless ? "Personal" : "Only me"}
           </option>
         </select>
       </label>

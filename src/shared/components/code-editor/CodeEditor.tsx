@@ -83,6 +83,8 @@ export interface CodeEditorProps {
   changeBaseline?: string | null;
   /** Cursor/selection readout for a status bar (once per frame at most). */
   onCursorChange?: (info: CursorInfo) => void;
+  /** Flash the lines an outside change to `value` touched for this long (ms). See the hook. */
+  flashOutsideChangeMs?: number;
   /** Surface-specific CM6 extensions composed AFTER SS-14's defaults. */
   customExtensions?: Extension[];
   /** RF-perf-12: called with a lightweight `{scrollTop, selection}` snapshot in
@@ -202,6 +204,7 @@ function CodeEditorImpl(
     onCursorChange,
     customExtensions,
     onBeforeDestroy,
+    flashOutsideChangeMs,
   } = props;
 
   // RF-perf-4 (AC-1): count this CodeMirror instance for the gated memory line.
@@ -263,6 +266,7 @@ function CodeEditorImpl(
     onCursorChange,
     customExtensions,
     onBeforeDestroy,
+    flashOutsideChangeMs,
   });
 
   // H-5 patch: expose the imperative handle as `CodeEditorHandle | null`
@@ -354,7 +358,7 @@ function CodeEditorImpl(
         style={{
           width: "100%",
           height: "100%",
-          visibility: loadState === "ready" ? "visible" : "hidden",
+          visibility: loadState === "ready" ? "inherit" : "hidden",
         }}
       />
 

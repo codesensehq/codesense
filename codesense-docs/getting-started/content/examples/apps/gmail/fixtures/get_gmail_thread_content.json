@@ -1,0 +1,258 @@
+[
+  {
+    "when": {
+      "thread_id": "t01"
+    },
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Thread ID: t01\nSubject: Contract renewal: signature needed by Friday\nMessages: 3\n\n=== Message 1 ===\nFrom: Ada Example <ada@example.com>\nDate: Mon, 07 Dec 2026 23:25:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m31@mail.example.com>\n\nMessage 1 about \"Contract renewal: signature needed by Friday\".\nSome plain text written for the fixtures only.\n\n--- ATTACHMENTS ---\n1. renewal.pdf (application/pdf, 47.1 KB)\n   Attachment ID: att-m31-0\n   Use get_gmail_attachment_content(message_id='m31', attachment_id='att-m31-0', attachment_index=0) to download\n\n=== Message 2 ===\nFrom: Sam Sample <you@example.com>\nDate: Tue, 08 Dec 2026 08:40:00 +0000\nTo: Ada Example <ada@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m16@mail.example.com>\nSubject: Re: Contract renewal: signature needed by Friday\n\nMessage 2 about \"Contract renewal: signature needed by Friday\".\nSome plain text written for the fixtures only.\n\n=== Message 3 ===\nFrom: Ada Example <ada@example.com>\nDate: Tue, 08 Dec 2026 17:55:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m01@mail.example.com>\nSubject: Re: Contract renewal: signature needed by Friday\n\nMessage 3 about \"Contract renewal: signature needed by Friday\".\nSome plain text written for the fixtures only.\n"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  },
+  {
+    "when": {
+      "thread_id": "t02"
+    },
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Thread ID: t02\nSubject: Weekly product digest\nMessages: 2\n\n=== Message 1 ===\nFrom: Product News <news@updates.example.com>\nDate: Tue, 08 Dec 2026 08:03:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m17@mail.example.com>\n\nMessage 1 about \"Weekly product digest\".\nSome plain text written for the fixtures only.\n\n=== Message 2 ===\nFrom: Product News <news@updates.example.com>\nDate: Tue, 08 Dec 2026 17:18:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m02@mail.example.com>\nSubject: Re: Weekly product digest\n\nMessage 2 about \"Weekly product digest\".\nSome plain text written for the fixtures only.\n"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  },
+  {
+    "when": {
+      "thread_id": "t03"
+    },
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Thread ID: t03\nSubject: Offsite agenda, final\nMessages: 3\n\n=== Message 1 ===\nFrom: Grace Sample <grace@example.com>\nDate: Mon, 07 Dec 2026 22:48:00 +0000\nTo: Sam Sample <you@example.com>\nCc: Mary Demo <mary@example.com>\nMessage-ID: <m32@mail.example.com>\n\nMessage 1 about \"Offsite agenda, final\".\nSome plain text written for the fixtures only.\n\n--- ATTACHMENTS ---\n1. agenda.docx (application/vnd.openxmlformats-officedocument.wordprocessingml.document, 20.0 KB)\n   Attachment ID: att-m32-0\n   Use get_gmail_attachment_content(message_id='m32', attachment_id='att-m32-0', attachment_index=0) to download\n\n=== Message 2 ===\nFrom: Sam Sample <you@example.com>\nDate: Tue, 08 Dec 2026 07:26:00 +0000\nTo: Grace Sample <grace@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m18@mail.example.com>\nSubject: Re: Offsite agenda, final\n\nMessage 2 about \"Offsite agenda, final\".\nSome plain text written for the fixtures only.\n\n=== Message 3 ===\nFrom: Grace Sample <grace@example.com>\nDate: Tue, 08 Dec 2026 16:41:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m03@mail.example.com>\nSubject: Re: Offsite agenda, final\n\nMessage 3 about \"Offsite agenda, final\".\nSome plain text written for the fixtures only.\n"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  },
+  {
+    "when": {
+      "thread_id": "t04"
+    },
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Thread ID: t04\nSubject: Your invoice is ready\nMessages: 2\n\n=== Message 1 ===\nFrom: Billing <no-reply@billing.example.com>\nDate: Tue, 08 Dec 2026 06:49:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m19@mail.example.com>\n\n<html><body><p>Your <b>invoice</b> for December is ready.</p><p>Total due: 42.00</p><script>track()</script></body></html>\n\n=== Message 2 ===\nFrom: Billing <no-reply@billing.example.com>\nDate: Tue, 08 Dec 2026 16:04:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m04@mail.example.com>\nSubject: Re: Your invoice is ready\n\n<html><body><p>Your <b>invoice</b> for December is ready.</p><p>Total due: 42.00</p><script>track()</script></body></html>\n"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  },
+  {
+    "when": {
+      "thread_id": "t05"
+    },
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Thread ID: t05\nSubject: Quick question about the export\nMessages: 4\n\n=== Message 1 ===\nFrom: Alan Fixture <alan@example.com>\nDate: Mon, 07 Dec 2026 17:52:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m40@mail.example.com>\n\nMessage 1 about \"Quick question about the export\".\nSome plain text written for the fixtures only.\n\n=== Message 2 ===\nFrom: Sam Sample <you@example.com>\nDate: Mon, 07 Dec 2026 22:11:00 +0000\nTo: Alan Fixture <alan@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m33@mail.example.com>\nSubject: Re: Quick question about the export\n\nMessage 2 about \"Quick question about the export\".\nSome plain text written for the fixtures only.\n\n=== Message 3 ===\nFrom: Alan Fixture <alan@example.com>\nDate: Tue, 08 Dec 2026 06:12:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m20@mail.example.com>\nSubject: Re: Quick question about the export\n\nMessage 3 about \"Quick question about the export\".\nSome plain text written for the fixtures only.\n\n=== Message 4 ===\nFrom: Alan Fixture <alan@example.com>\nDate: Tue, 08 Dec 2026 15:27:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m05@mail.example.com>\nSubject: Re: Quick question about the export\n\nMessage 4 about \"Quick question about the export\".\nSome plain text written for the fixtures only.\n"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  },
+  {
+    "when": {
+      "thread_id": "t06"
+    },
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Thread ID: t06\nSubject: The snippet that broke the page\nMessages: 2\n\n=== Message 1 ===\nFrom: Linus Placeholder <linus@example.com>\nDate: Tue, 08 Dec 2026 05:35:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m21@mail.example.com>\n\nHi Sam,\nThis line broke the preview page:\n<script>alert('boo')</script>\nCan you take a look?\n\n=== Message 2 ===\nFrom: Linus Placeholder <linus@example.com>\nDate: Tue, 08 Dec 2026 14:50:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m06@mail.example.com>\nSubject: Re: The snippet that broke the page\n\nMessage 2 about \"The snippet that broke the page\".\nSome plain text written for the fixtures only.\n"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  },
+  {
+    "when": {
+      "thread_id": "t07"
+    },
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Thread ID: t07\nSubject: Dinner on Saturday?\nMessages: 3\n\n=== Message 1 ===\nFrom: Mary Demo <mary@example.com>\nDate: Mon, 07 Dec 2026 21:34:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m34@mail.example.com>\n\nMessage 1 about \"Dinner on Saturday?\".\nSome plain text written for the fixtures only.\n\n=== Message 2 ===\nFrom: Sam Sample <you@example.com>\nDate: Tue, 08 Dec 2026 04:58:00 +0000\nTo: Mary Demo <mary@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m22@mail.example.com>\nSubject: Re: Dinner on Saturday?\n\nMessage 2 about \"Dinner on Saturday?\".\nSome plain text written for the fixtures only.\n\n=== Message 3 ===\nFrom: Mary Demo <mary@example.com>\nDate: Tue, 08 Dec 2026 14:13:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m07@mail.example.com>\nSubject: Re: Dinner on Saturday?\n\nMessage 3 about \"Dinner on Saturday?\".\nSome plain text written for the fixtures only.\n"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  },
+  {
+    "when": {
+      "thread_id": "t08"
+    },
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Thread ID: t08\nSubject: Build failed on main\nMessages: 3\n\n=== Message 1 ===\nFrom: CI Bot <notifications@ci.example.com>\nDate: Mon, 07 Dec 2026 20:57:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m35@mail.example.com>\n\nMessage 1 about \"Build failed on main\".\nSome plain text written for the fixtures only.\n\n--- ATTACHMENTS ---\n1. log.txt (text/plain, 8.9 KB)\n   Attachment ID: att-m35-0\n   Use get_gmail_attachment_content(message_id='m35', attachment_id='att-m35-0', attachment_index=0) to download\n\n=== Message 2 ===\nFrom: CI Bot <notifications@ci.example.com>\nDate: Tue, 08 Dec 2026 04:21:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m23@mail.example.com>\nSubject: Re: Build failed on main\n\nMessage 2 about \"Build failed on main\".\nSome plain text written for the fixtures only.\n\n=== Message 3 ===\nFrom: CI Bot <notifications@ci.example.com>\nDate: Tue, 08 Dec 2026 13:36:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m08@mail.example.com>\nSubject: Re: Build failed on main\n\nMessage 3 about \"Build failed on main\".\nSome plain text written for the fixtures only.\n"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  },
+  {
+    "when": {
+      "thread_id": "t09"
+    },
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Thread ID: t09\nSubject: Draft of the Q1 plan\nMessages: 3\n\n=== Message 1 ===\nFrom: Katherine Mock <kate@example.com>\nDate: Mon, 07 Dec 2026 20:20:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m36@mail.example.com>\n\nMessage 1 about \"Draft of the Q1 plan\".\nSome plain text written for the fixtures only.\n\n--- ATTACHMENTS ---\n1. q1-plan.xlsx (application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, 32.3 KB)\n   Attachment ID: att-m36-0\n   Use get_gmail_attachment_content(message_id='m36', attachment_id='att-m36-0', attachment_index=0) to download\n\n=== Message 2 ===\nFrom: Sam Sample <you@example.com>\nDate: Tue, 08 Dec 2026 03:44:00 +0000\nTo: Katherine Mock <kate@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m24@mail.example.com>\nSubject: Re: Draft of the Q1 plan\n\nMessage 2 about \"Draft of the Q1 plan\".\nSome plain text written for the fixtures only.\n\n=== Message 3 ===\nFrom: Katherine Mock <kate@example.com>\nDate: Tue, 08 Dec 2026 12:59:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m09@mail.example.com>\nSubject: Re: Draft of the Q1 plan\n\nMessage 3 about \"Draft of the Q1 plan\".\nSome plain text written for the fixtures only.\n"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  },
+  {
+    "when": {
+      "thread_id": "t10"
+    },
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Thread ID: t10\nSubject: Engine notes\nMessages: 2\n\n=== Message 1 ===\nFrom: Ada Example <ada@example.com>\nDate: Tue, 08 Dec 2026 03:07:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m25@mail.example.com>\n\nMessage 1 about \"Engine notes\".\nSome plain text written for the fixtures only.\n\n=== Message 2 ===\nFrom: Sam Sample <you@example.com>\nDate: Tue, 08 Dec 2026 12:22:00 +0000\nTo: Ada Example <ada@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m10@mail.example.com>\nSubject: Re: Engine notes\n\nMessage 2 about \"Engine notes\".\nSome plain text written for the fixtures only.\n"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  },
+  {
+    "when": {
+      "thread_id": "t11"
+    },
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Thread ID: t11\nSubject: Community forum: 12 new posts\nMessages: 2\n\n=== Message 1 ===\nFrom: Forum <forum@lists.example.com>\nDate: Tue, 08 Dec 2026 02:30:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m26@mail.example.com>\n\nMessage 1 about \"Community forum: 12 new posts\".\nSome plain text written for the fixtures only.\n\n=== Message 2 ===\nFrom: Forum <forum@lists.example.com>\nDate: Tue, 08 Dec 2026 11:45:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m11@mail.example.com>\nSubject: Re: Community forum: 12 new posts\n\nMessage 2 about \"Community forum: 12 new posts\".\nSome plain text written for the fixtures only.\n"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  },
+  {
+    "when": {
+      "thread_id": "t12"
+    },
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Thread ID: t12\nSubject: Photos from the trip\nMessages: 3\n\n=== Message 1 ===\nFrom: Edsger Stub <edsger@example.com>\nDate: Mon, 07 Dec 2026 19:43:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m37@mail.example.com>\n\nMessage 1 about \"Photos from the trip\".\nSome plain text written for the fixtures only.\n\n--- ATTACHMENTS ---\n1. beach.jpg (image/jpeg, 2250.1 KB)\n   Attachment ID: att-m37-0\n   Use get_gmail_attachment_content(message_id='m37', attachment_id='att-m37-0', attachment_index=0) to download\n2. hills.jpg (image/jpeg, 1836.3 KB)\n   Attachment ID: att-m37-1\n   Use get_gmail_attachment_content(message_id='m37', attachment_id='att-m37-1', attachment_index=1) to download\n\n=== Message 2 ===\nFrom: Sam Sample <you@example.com>\nDate: Tue, 08 Dec 2026 01:53:00 +0000\nTo: Edsger Stub <edsger@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m27@mail.example.com>\nSubject: Re: Photos from the trip\n\nMessage 2 about \"Photos from the trip\".\nSome plain text written for the fixtures only.\n\n=== Message 3 ===\nFrom: Edsger Stub <edsger@example.com>\nDate: Tue, 08 Dec 2026 11:08:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m12@mail.example.com>\nSubject: Re: Photos from the trip\n\nMessage 3 about \"Photos from the trip\".\nSome plain text written for the fixtures only.\n"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  },
+  {
+    "when": {
+      "thread_id": "t13"
+    },
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Thread ID: t13\nSubject: Security alert for your account\nMessages: 2\n\n=== Message 1 ===\nFrom: Accounts <no-reply@accounts.example.com>\nDate: Tue, 08 Dec 2026 01:16:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m28@mail.example.com>\n\nMessage 1 about \"Security alert for your account\".\nSome plain text written for the fixtures only.\n\n=== Message 2 ===\nFrom: Accounts <no-reply@accounts.example.com>\nDate: Tue, 08 Dec 2026 10:31:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m13@mail.example.com>\nSubject: Re: Security alert for your account\n\nMessage 2 about \"Security alert for your account\".\nSome plain text written for the fixtures only.\n"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  },
+  {
+    "when": {
+      "thread_id": "t14"
+    },
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Thread ID: t14\nSubject: Reading group: next book\nMessages: 3\n\n=== Message 1 ===\nFrom: Barbara Fake <barbara@example.com>\nDate: Mon, 07 Dec 2026 19:06:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m38@mail.example.com>\n\nMessage 1 about \"Reading group: next book\".\nSome plain text written for the fixtures only.\n\n=== Message 2 ===\nFrom: Sam Sample <you@example.com>\nDate: Tue, 08 Dec 2026 00:39:00 +0000\nTo: Barbara Fake <barbara@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m29@mail.example.com>\nSubject: Re: Reading group: next book\n\nMessage 2 about \"Reading group: next book\".\nSome plain text written for the fixtures only.\n\n=== Message 3 ===\nFrom: Barbara Fake <barbara@example.com>\nDate: Tue, 08 Dec 2026 09:54:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m14@mail.example.com>\nSubject: Re: Reading group: next book\n\nMessage 3 about \"Reading group: next book\".\nSome plain text written for the fixtures only.\n"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  },
+  {
+    "when": {
+      "thread_id": "t15"
+    },
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Thread ID: t15\nSubject: Lunch next week\nMessages: 3\n\n=== Message 1 ===\nFrom: Tony Dummy <tony@example.com>\nDate: Mon, 07 Dec 2026 18:29:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m39@mail.example.com>\n\nMessage 1 about \"Lunch next week\".\nSome plain text written for the fixtures only.\n\n=== Message 2 ===\nFrom: Sam Sample <you@example.com>\nDate: Tue, 08 Dec 2026 00:02:00 +0000\nTo: Tony Dummy <tony@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m30@mail.example.com>\nSubject: Re: Lunch next week\n\nMessage 2 about \"Lunch next week\".\nSome plain text written for the fixtures only.\n\n=== Message 3 ===\nFrom: Tony Dummy <tony@example.com>\nDate: Tue, 08 Dec 2026 09:17:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m15@mail.example.com>\nSubject: Re: Lunch next week\n\nMessage 3 about \"Lunch next week\".\nSome plain text written for the fixtures only.\n"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  },
+  {
+    "when": {
+      "thread_id": "t16"
+    },
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Thread ID: t16\nSubject: New: room booking confirmed\nMessages: 1\n\n=== Message 1 ===\nFrom: Grace Sample <grace@example.com>\nDate: Tue, 08 Dec 2026 18:01:00 +0000\nTo: Sam Sample <you@example.com>\nCc: [not present in Gmail response]\nMessage-ID: <m41@mail.example.com>\n\nThe room is booked for Thursday at ten.\n"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  }
+]

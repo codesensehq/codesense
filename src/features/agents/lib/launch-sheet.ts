@@ -6,6 +6,7 @@ import {
   type AgentLaunchOpenArgs,
   type AgentRow,
   type AgentSessionRow,
+  type RoleConfig,
 } from "@/tauri/commands";
 import { localMachineLabel } from "@/shared/lib/local-machine";
 
@@ -29,6 +30,8 @@ export interface LaunchSheetRequest {
   /** Missing inherits the saved default; null explicitly joins no queue. */
   queueRole?: string | null;
   face?: string;
+  /** The role whose persona it wears (a relaunch keeps it); absent: none. */
+  persona?: string;
   /** The running agent it goes under (its handle); absent: none. */
   managerHandle?: string;
   /** The story it works on, when the opener knows one. */
@@ -80,6 +83,10 @@ export interface LaunchSheetForm {
   queueRole?: string | null;
   /** A face as `pack:id`; null for Auto. */
   face: string | null;
+  /** The role whose persona it wears (a role id with a persona); null or missing for None. */
+  persona?: string | null;
+  /** The person typed the name (it differs from the suggested default). */
+  nameSetByPerson?: boolean;
   /** What it should do: its first prompt. */
   task: string;
 }
@@ -139,9 +146,13 @@ export function launchMachineLock(
   storyId: string,
   place: string | null,
   labelOf: (machineId: string) => string,
+  teamless = false,
 ): MachineLock | null {
   if (where === "team-workspace")
-    return { machineId: LOCAL_MACHINE_ID, reason: `A team folder runs on ${localMachineLabel()}.` };
+    return {
+      machineId: LOCAL_MACHINE_ID,
+      reason: `A ${teamless ? "shared" : "team"} folder runs on ${localMachineLabel()}.`,
+    };
   if (place === null) return null;
   return {
     machineId: place,
@@ -171,6 +182,32 @@ export function toLaunchArgs(form: LaunchSheetForm, machineId?: string): AgentLa
     ...(form.role ? { role: form.role } : {}),
     ...(form.queueRole !== undefined ? { queueRole: form.queueRole } : {}),
     ...(form.face ? { avatar: form.face } : {}),
+    persona: form.persona ?? null,
+    ...(form.nameSetByPerson ? { nameSetByPerson: true } : {}),
+  };
+}
+
+/** The team's roles a launch can wear as a persona: those with a persona name. */
+export function personaRoles(roles: readonly RoleConfig[]): RoleConfig[] {
+  return roles.filter((r) => Boolean(r.persona?.name.trim()));
+}
+
+/**
+ * The form with `role`'s persona worn (null: None). The persona fills the Name and Face the
+ * person has not changed; `suggested` is the name the sheet suggests without a persona.
+ */
+export function applyPersona(
+  form: LaunchSheetForm,
+  role: RoleConfig | null,
+  touched: { name: boolean; face: boolean },
+  suggested: string,
+): LaunchSheetForm {
+  const persona = role?.persona?.name.trim() ? role.persona : null;
+  return {
+    ...form,
+    persona: persona ? role!.id : null,
+    name: touched.name ? form.name : (persona?.name.trim() ?? suggested),
+    face: touched.face ? form.face : (persona?.avatar ?? null),
   };
 }
 

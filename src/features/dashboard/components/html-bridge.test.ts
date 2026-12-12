@@ -290,6 +290,14 @@ describe("HTML_BRIDGE_ALLOWLIST", () => {
       "agent",
       "agents",
       "analyze",
+      "app.call",
+      "app.cancel",
+      "app.read",
+      "app.setSettings",
+      "app.settings",
+      "app.signIn",
+      "app.sources",
+      "app.view",
       "archive",
       "canPasteToTerminal",
       "closeTerminalTab",
@@ -330,6 +338,8 @@ describe("HTML_BRIDGE_ALLOWLIST", () => {
       "machines",
       "markRead",
       "markUnread",
+      "mcp.call",
+      "mcp.tools",
       "modelRates",
       "moveWorkspace",
       "openAgentInbox",
@@ -2356,10 +2366,8 @@ describe("agents read model verbs", () => {
     }
   });
 
-  it("a records page keeps the subscription's view for unsubscribe to release", async () => {
-    mockRecordsPrepareView
-      .mockResolvedValueOnce("records:sub")
-      .mockResolvedValueOnce("records:page");
+  it("a records page reads the subscription's view without preparing it again", async () => {
+    mockRecordsPrepareView.mockResolvedValueOnce("records:sub");
     const live = {
       subscribe: vi.fn(async () => ({ topic: "records", rev: 1, snapshot: [] })),
       page: vi.fn(async () => ({ topic: "records", rows: [] })),
@@ -2370,13 +2378,29 @@ describe("agents read model verbs", () => {
     try {
       await runBridgeCommand("subscribe", care, ctx);
       await runBridgeCommand("page", { ...care, cursor: "c" }, ctx);
-      expect(live.page).toHaveBeenCalledWith("records", "c", { viewKey: "records:page" });
+      await runBridgeCommand("page", { ...care, cursor: "d" }, ctx);
+      expect(live.page).toHaveBeenNthCalledWith(1, "records", "c", { viewKey: "records:sub" });
+      expect(live.page).toHaveBeenNthCalledWith(2, "records", "d", { viewKey: "records:sub" });
+      // Prepared once, by the subscription.
+      expect(mockRecordsPrepareView).toHaveBeenCalledTimes(1);
       await expect(runBridgeCommand("unsubscribe", care, ctx)).resolves.toBeNull();
       expect(live.unsubscribe).toHaveBeenCalledWith("records", { viewKey: "records:sub" });
       // Nothing is left behind: a second unsubscribe has no view to release.
       await expect(runBridgeCommand("unsubscribe", care, ctx)).resolves.toBeNull();
       expect(live.unsubscribe).toHaveBeenCalledTimes(1);
-      expect(mockRecordsPrepareView).toHaveBeenCalledTimes(2);
+    } finally {
+      mockRecordsPrepareView.mockReset();
+    }
+  });
+
+  it("a records page with no subscription prepares its view", async () => {
+    mockRecordsPrepareView.mockResolvedValueOnce("records:page");
+    const live = { page: vi.fn(async () => ({ topic: "records", rows: [] })) };
+    const ctx = { ...DOC, frame: { frameId: "f1" } as never, liveFrame: async () => live as never };
+    try {
+      await runBridgeCommand("page", { topic: "records", collection: "care", cursor: "c" }, ctx);
+      expect(live.page).toHaveBeenCalledWith("records", "c", { viewKey: "records:page" });
+      expect(mockRecordsPrepareView).toHaveBeenCalledTimes(1);
     } finally {
       mockRecordsPrepareView.mockReset();
     }
@@ -2435,7 +2459,7 @@ describe("agents read model verbs", () => {
     expect(mockMarkInboxMessagesUnread).toHaveBeenCalledWith(TEAM, [3, 4]);
   });
 
-  it("sessions is the list_sessions row, unchanged", async () => {
+  it("sessions is the hub's row, unchanged with no Inbox fields to join", async () => {
     const rows = [
       {
         handle: "SW-1",
@@ -2448,7 +2472,7 @@ describe("agents read model verbs", () => {
         agent: "builtin/claude",
       },
     ];
-    mockAgentReadSessions.mockResolvedValue(rows);
+    liveHub.seed({ topic: "inbox", viewKey: "all", rev: 1, snapshot: [] });
     // The roster the host watches for changes is already loaded.
     const { useAgentListProjectionStore } =
       await import("@/features/viewer/lib/agent-list-projection");
@@ -2562,7 +2586,7 @@ describe("agents read model verbs", () => {
       { id: "Remote", handle: "Remote", state: "idle", team: { org: "acme", team: "remote" } },
     ];
     const subscribe = vi.fn(async () => ({ snapshot: rows }));
-    mockAgentReadSessions.mockResolvedValue(rows);
+    liveHub.seed({ topic: "inbox", viewKey: "all", rev: 1, snapshot: [] });
     await expect(
       runBridgeCommand("sessions", undefined, {
         liveFrame: async () => ({ subscribe }) as never,
@@ -2571,15 +2595,28 @@ describe("agents read model verbs", () => {
     expect(subscribe).toHaveBeenCalledTimes(1);
   });
 
-  it("joins cached inbox fields without reading or moving the frame's inbox window", async () => {
+  it("joins the Inbox counts the hub holds, without a second session list or the frame's inbox window", async () => {
     const row = { id: "a", handle: "a", team: TEAM, state: "idle" };
     const subscribe = vi.fn(async (topic: string) => ({
       snapshot: topic === "sessions" ? [row] : [{ id: "message:older", rowType: "message" }],
     }));
-    mockAgentReadSessions.mockResolvedValue([
-      { ...row, unread: 3, groupUnread: 2 },
-      { id: "other", handle: "other", team: { org: "other", team: "other" }, unread: 7 },
-    ]);
+    liveHub.seed({
+      topic: "inbox",
+      viewKey: "all",
+      rev: 1,
+      snapshot: [
+        { id: "message:1", rowType: "message" },
+        {
+          id: "counts:acme/default",
+          rowType: "counts",
+          team: TEAM,
+          humanUnread: 0,
+          recipients: {},
+          needsYouBySender: {},
+          sessions: { a: { unread: 3, groupUnread: 2 }, other: { unread: 7 } },
+        },
+      ],
+    });
     await expect(
       runBridgeCommand("sessions", undefined, {
         ...DOC,
@@ -2588,6 +2625,7 @@ describe("agents read model verbs", () => {
     ).resolves.toEqual([{ ...row, unread: 3, groupUnread: 2 }]);
     expect(subscribe).toHaveBeenCalledOnce();
     expect(subscribe).toHaveBeenCalledWith("sessions");
+    expect(mockAgentReadSessions).not.toHaveBeenCalled();
   });
 
   it("agent({key}) is the agent_get data with its instances", async () => {
@@ -2721,7 +2759,10 @@ describe("agents read model verbs", () => {
       null,
       7,
       null,
+      // No frame here; and the bridge never sets `appInbox`, so it stays false.
+      null,
     );
+    expect(mockSendInboxAsHuman.mock.calls[0]).toHaveLength(11);
     await expect(runBridgeCommand("sendAsHuman", { to: "H1", text: " " }, DOC)).rejects.toThrow(
       /text/,
     );
@@ -2739,6 +2780,7 @@ describe("agents read model verbs", () => {
       null,
       null,
       "role:manager",
+      null,
       null,
       null,
       null,
@@ -2764,6 +2806,7 @@ describe("agents read model verbs", () => {
       null,
       null,
       "Deploy: green",
+      null,
       null,
       null,
     );
@@ -2801,12 +2844,12 @@ describe("agents read model verbs", () => {
     await expect(runBridgeCommand("gifSearch", { query: "cat", limit: 4 }, DOC)).resolves.toBe(
       found,
     );
-    expect(mockGifSearchPage).toHaveBeenLastCalledWith(TEAM, "cat", null, 4, null);
+    expect(mockGifSearchPage).toHaveBeenLastCalledWith(TEAM, "cat", null, 4, null, null);
     await runBridgeCommand("gifSearch", { ids: ["g1"] }, DOC);
-    expect(mockGifSearchPage).toHaveBeenLastCalledWith(TEAM, null, ["g1"], null, null);
+    expect(mockGifSearchPage).toHaveBeenLastCalledWith(TEAM, null, ["g1"], null, null, null);
     // The picker names the provider it asked consent for; the host refuses another.
     await runBridgeCommand("gifSearch", { query: "cat", provider: "klipy" }, DOC);
-    expect(mockGifSearchPage).toHaveBeenLastCalledWith(TEAM, "cat", null, null, "klipy");
+    expect(mockGifSearchPage).toHaveBeenLastCalledWith(TEAM, "cat", null, null, "klipy", null);
     for (const bad of [
       {},
       { query: "cat", ids: ["g1"] },
@@ -2858,7 +2901,7 @@ describe("agents read model verbs", () => {
 
     mockReplyAsHuman.mockResolvedValue({ status: "sent", messageId: 10 });
     await runBridgeCommand("replyAsHuman", { messageId: 9, text: "yes" }, DOC);
-    expect(mockReplyAsHuman).toHaveBeenCalledWith(TEAM, 9, "yes", null, null, null);
+    expect(mockReplyAsHuman).toHaveBeenCalledWith(TEAM, 9, "yes", null, null, null, null);
     await expect(
       runBridgeCommand("replyAsHuman", { messageId: "9", text: "yes" }, DOC),
     ).rejects.toThrow(/messageId/);
@@ -2882,16 +2925,22 @@ describe("agents read model verbs", () => {
       null,
       null,
       gif,
+      null,
     );
     await runBridgeCommand(
       "replyAsHuman",
       { messageId: 9, text: "", media: { url: gif.url, alt: "A cat" } },
       DOC,
     );
-    expect(mockReplyAsHuman).toHaveBeenLastCalledWith(TEAM, 9, "", null, null, {
-      url: gif.url,
-      alt: "A cat",
-    });
+    expect(mockReplyAsHuman).toHaveBeenLastCalledWith(
+      TEAM,
+      9,
+      "",
+      null,
+      null,
+      { url: gif.url, alt: "A cat" },
+      null,
+    );
     const sends = mockSendInboxAsHuman.mock.calls.length;
     const replies = mockReplyAsHuman.mock.calls.length;
     for (const media of [undefined, null]) {

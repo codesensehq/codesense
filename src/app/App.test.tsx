@@ -1,11 +1,28 @@
 // SPDX-License-Identifier: MIT
 vi.mock("@/features/viewer/hooks/use-agent-roster-listener", () => ({
   useAgentRosterListener: () => {},
+  AgentRosterMirror: () => null,
 }));
 import { describe, it, expect, vi } from "vitest";
+import { tauriCommandsMock } from "@/test/tauri-commands-mock";
 import { currentContextNavigationRevision } from "@/shared/lib/context-navigation";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { act, render, screen, fireEvent } from "@testing-library/react";
 import App from "./App";
+import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
+import { useMachinesStore } from "@/features/machines/stores/machines-store";
+
+// Counts App's own renders: App reads the current user on every render.
+const appRenders = vi.hoisted(() => ({ count: 0 }));
+vi.mock("@/shared/lib/get-current-user", async (original) => {
+  const actual = await original<typeof import("@/shared/lib/get-current-user")>();
+  return {
+    ...actual,
+    useCurrentUser: () => {
+      appRenders.count++;
+      return actual.useCurrentUser();
+    },
+  };
+});
 
 // Mock Tauri APIs
 vi.mock("@tauri-apps/api/event", () => ({
@@ -30,66 +47,77 @@ vi.mock("@tauri-apps/api/window", () => ({
 }));
 // This suite exercises other inputs; ActivityV1 recovery has its own seam tests.
 vi.mock("@/shared/hooks/use-terminal-activity", () => ({ useTerminalActivity: () => {} }));
-vi.mock("@/tauri/commands", () => ({
-  // The needs-you mail notifier reads the inbox on mount: an empty one.
-  agentReadInbox: vi.fn().mockResolvedValue({
-    conversations: [],
-    hasMore: false,
-    messages: [],
-    humanUnread: 0,
+vi.mock("@/tauri/commands", async (importOriginal) =>
+  tauriCommandsMock(await importOriginal<typeof import("@/tauri/commands")>(), {
+    // Creating a new doc binds these at import; nothing here creates one.
+    createFile: vi.fn(() => Promise.resolve()),
+    createScratchFile: vi.fn(() => Promise.resolve()),
+    deleteContentFile: vi.fn(() => Promise.resolve()),
+    listDirectory: vi.fn(() => Promise.resolve([])),
+    writeContentFile: vi.fn(() => Promise.resolve()),
+    // Showing the window natively goes through Rust, which marks it shown.
+    windowShowSelf: vi.fn(() => Promise.resolve()),
+    // The needs-you mail notifier reads the inbox on mount: an empty one.
+    agentReadInbox: vi.fn().mockResolvedValue({
+      conversations: [],
+      hasMore: false,
+      messages: [],
+      humanUnread: 0,
+    }),
+    // The window registry: main pulls its slice on mount, then reports ready.
+    windowGetSlice: vi.fn().mockResolvedValue({
+      label: "main",
+      kind: "main",
+      version: 1,
+      layoutRef: null,
+      items: [],
+      pending: false,
+      owners: {},
+    }),
+    windowReady: vi.fn(() => Promise.resolve()),
+    // A move hands main's tab off and main acks it.
+    windowHandOffAck: vi.fn().mockResolvedValue("ignored"),
+    windowSetRepo: vi.fn().mockResolvedValue(null),
+    // Custom right panes: the app-wide pane registration lists them.
+    listPanes: vi.fn().mockResolvedValue({ contentRoot: "", chain: [], panes: [] }),
+    // Agent tabs follow their agents' names: the app reads the agents on mount.
+    agentsList: vi.fn().mockResolvedValue([]),
+    // SW-LN-B20: the backend guest-session declaration.
+    setGuestSession: vi.fn(() => Promise.resolve()),
+    getGuestSession: vi.fn(() => Promise.resolve(false)),
+    // The shell's terminal-server prompt: a compatible server.
+    terminalServerStatus: vi.fn(() => Promise.resolve(null)),
+    restartTerminalServer: vi.fn(() => Promise.resolve(null)),
+    startWatching: vi.fn(() => Promise.resolve()),
+    stopWatching: vi.fn(() => Promise.resolve()),
+    detectTools: vi.fn(() =>
+      Promise.resolve({ terminals: [], editors: [], default_terminal: "", default_editor: "" }),
+    ),
+    reconfigureWarmPool: vi.fn(() => Promise.resolve()),
+    setTerminalShellOverride: vi.fn(() => Promise.resolve()),
+    // SW-DX-17d: App mounts useBackgroundAgentLimit, which pushes the limit to Rust.
+    dashboardSetBackgroundLimit: vi.fn(() => Promise.resolve()),
+    // SW-AU-34: App mounts useQuitOnCloseSetting, which pushes the preference to Rust.
+    setQuitOnClose: vi.fn(() => Promise.resolve()),
+    // SV-8: App mounts useTerminalServerMenuBarSetting, which pushes the setting to Rust.
+    setTerminalServerMenuBar: vi.fn(() => Promise.resolve()),
+    // SW-RP-1: App mounts useRightPaneMenuSync, which rebuilds the native menu.
+    rebuildMenu: vi.fn(() => Promise.resolve()),
+    // SW-AM-9: App mounts useAgentRosterListener, which warms the roster store on mount.
+    dashboardListSessions: vi.fn(() => Promise.resolve([])),
+    // SW-WV-B3: the roster store now warms from the durable `wv_roster` ledger.
+    wvListRoster: vi.fn(() => Promise.resolve([])),
+    // SW-WU-9: App mounts useWorktreeRosterListener, which warms the worktree store on mount.
+    listManagedWorktrees: vi.fn(() => Promise.resolve({ rows: [], reaped: 0 })),
+    // SW-WA-E11: App mounts useNeedsYouNotifications, which reads the attention board.
+    listAttentionBoard: vi.fn(() =>
+      Promise.resolve({ youOwe: [], owedToYou: [], onAgent: [], parked: [], doneUnacked: [] }),
+    ),
+    getLeaseStatus: vi.fn(() =>
+      Promise.resolve({ held: false, holderSessionId: null, heartbeatAt: null }),
+    ),
   }),
-  // The window registry: main pulls its slice on mount, then reports ready.
-  windowGetSlice: vi.fn().mockResolvedValue({
-    label: "main",
-    kind: "main",
-    version: 1,
-    layoutRef: null,
-    items: [],
-    pending: false,
-    owners: {},
-  }),
-  windowReady: vi.fn(() => Promise.resolve()),
-  // A move hands main's tab off and main acks it.
-  windowHandOffAck: vi.fn().mockResolvedValue("ignored"),
-  // Custom right panes: the app-wide pane registration lists them.
-  listPanes: vi.fn().mockResolvedValue({ contentRoot: "", chain: [], panes: [] }),
-  // Agent tabs follow their agents' names: the app reads the agents on mount.
-  agentsList: vi.fn().mockResolvedValue([]),
-  // SW-LN-B20: the backend guest-session declaration.
-  setGuestSession: vi.fn(() => Promise.resolve()),
-  getGuestSession: vi.fn(() => Promise.resolve(false)),
-  // The shell's terminal-server prompt: a compatible server.
-  terminalServerStatus: vi.fn(() => Promise.resolve(null)),
-  restartTerminalServer: vi.fn(() => Promise.resolve(null)),
-  startWatching: vi.fn(() => Promise.resolve()),
-  stopWatching: vi.fn(() => Promise.resolve()),
-  detectTools: vi.fn(() =>
-    Promise.resolve({ terminals: [], editors: [], default_terminal: "", default_editor: "" }),
-  ),
-  reconfigureWarmPool: vi.fn(() => Promise.resolve()),
-  setTerminalShellOverride: vi.fn(() => Promise.resolve()),
-  // SW-DX-17d: App mounts useBackgroundAgentLimit, which pushes the limit to Rust.
-  dashboardSetBackgroundLimit: vi.fn(() => Promise.resolve()),
-  // SW-AU-34: App mounts useQuitOnCloseSetting, which pushes the preference to Rust.
-  setQuitOnClose: vi.fn(() => Promise.resolve()),
-  // SV-8: App mounts useTerminalServerMenuBarSetting, which pushes the setting to Rust.
-  setTerminalServerMenuBar: vi.fn(() => Promise.resolve()),
-  // SW-RP-1: App mounts useRightPaneMenuSync, which rebuilds the native menu.
-  rebuildMenu: vi.fn(() => Promise.resolve()),
-  // SW-AM-9: App mounts useAgentRosterListener, which warms the roster store on mount.
-  dashboardListSessions: vi.fn(() => Promise.resolve([])),
-  // SW-WV-B3: the roster store now warms from the durable `wv_roster` ledger.
-  wvListRoster: vi.fn(() => Promise.resolve([])),
-  // SW-WU-9: App mounts useWorktreeRosterListener, which warms the worktree store on mount.
-  listManagedWorktrees: vi.fn(() => Promise.resolve({ rows: [], reaped: 0 })),
-  // SW-WA-E11: App mounts useNeedsYouNotifications, which reads the attention board.
-  listAttentionBoard: vi.fn(() =>
-    Promise.resolve({ youOwe: [], owedToYou: [], onAgent: [], parked: [], doneUnacked: [] }),
-  ),
-  getLeaseStatus: vi.fn(() =>
-    Promise.resolve({ held: false, holderSessionId: null, heartbeatAt: null }),
-  ),
-}));
+);
 
 describe("App", () => {
   it("renders the CodeSense splash on initial load", () => {
@@ -119,4 +147,15 @@ it("App capture revokes pending navigation from a portaled gesture and ignores p
   } finally {
     editor.remove();
   }
+});
+
+it("App does not re-render when the agent roster or machines change", () => {
+  render(<App />);
+  const before = appRenders.count;
+  for (let n = 0; n < 10; n++)
+    act(() => {
+      useAgentListProjectionStore.setState({ sessions: [], partial: n % 2 === 0 });
+      useMachinesStore.setState({ failedTeams: [] });
+    });
+  expect(appRenders.count).toBe(before);
 });

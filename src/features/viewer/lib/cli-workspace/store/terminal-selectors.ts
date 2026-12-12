@@ -36,7 +36,8 @@ import {
   workspaceTabGridPreset,
   expandedWorkspaceId,
   selectExpandedWorkspaceId,
-  expandedGridWorkspaceId,
+  tabGridTargetId,
+  tilesArrangeLayout,
   findTabLocationBySessionId,
   selectWorkspaceKey,
   teamTileOrder,
@@ -53,9 +54,14 @@ import {
 // value lives in the store; this is a type-only pass-through.
 export type { Workspace };
 import type { TerminalLayoutProjection } from "@/shared/lib/terminal-layout-projection";
-import { activeWorkspaceIdForTeam, teamLabelAmong, teamKeyHasTeam } from "@/shared/lib/team-key";
+import { activeWorkspaceIdForTeam, teamKeyHasTeam } from "@/shared/lib/team-key";
 
-import { isTerminalColumnShown } from "../../terminal-column";
+import {
+  isBottomSlot,
+  isTerminalColumnShown,
+  isTerminalVisible,
+  opensInBottom,
+} from "../../terminal-column";
 
 /** The shown-team gate for CLI controls, through the reactive store boundary. */
 export function useTerminalColumnShown(teamKey: string): boolean {
@@ -98,15 +104,20 @@ export function useHasFocusedWorkspace(teamKey: string): boolean {
   });
 }
 
-/** Whether the CLI pane is on screen (one setting for every team, D39). */
+/** Whether the CLI pane is on screen (one setting for every team, D39); the bottom slot is unless
+ *  collapsed. */
 export function useTerminalVisible(): boolean {
-  return useViewerStore((s) => s.terminalVisible);
+  return useViewerStore(isTerminalVisible);
 }
 
-/** A team as text names it ({@link teamLabelAmong}): its name, or `org › team` when an open team
- *  of another org has the same name. Null for null. */
-export function useTeamLabel(teamKey: string | null): string | null {
-  return useViewerStore((s) => (teamKey === null ? null : teamLabelAmong(teamKey, s.openedTeams)));
+/** Whether the bottom of the window is a workspace slot this session (see `isBottomSlot`). */
+export function useBottomSlot(): boolean {
+  return useViewerStore(isBottomSlot);
+}
+
+/** Whether a new workspace opens in the bottom slot this session (see `opensInBottom`). */
+export function useOpensInBottom(): boolean {
+  return useViewerStore(opensInBottom);
 }
 
 /** The CLI's layout mode, one for every team (`null` until first settled — callers
@@ -131,11 +142,6 @@ export function useActiveForegroundTileCount(teamKey: string): number {
 /** Whether the epic-repos overlay is open for a workspace (false when none). */
 export function useEpicReposOpen(workspaceId: string | null | undefined): boolean {
   return useViewerStore((s) => (workspaceId ? (s.epicReposOpen?.[workspaceId] ?? false) : false));
-}
-
-/** Whether the story HUD is shown for a workspace. */
-export function useStoryHudShown(workspaceId: string): boolean {
-  return useViewerStore((s) => s.storyHudShown[workspaceId] ?? false);
 }
 
 /** Whether the source-diff surface is shown for the terminal tab identified by
@@ -176,10 +182,6 @@ export function toggleWorktreeEditorOpenAction(opts: {
   useViewerStore.getState().toggleWorktreeEditorOpen(opts);
 }
 
-export function toggleStoryHudShownAction(workspaceId: string): void {
-  useViewerStore.getState().toggleStoryHudShown(workspaceId);
-}
-
 // --- Terminal-panels core (workspace-terminal-panels.tsx) ------------------
 
 /** A workspace's terminal tabs in strip order (the store's frozen empty
@@ -214,6 +216,15 @@ export function useSessionTiled(sessionId: string): boolean {
   return useViewerStore((s) =>
     Object.values(s.terminalLayout.byKey).some((layout) =>
       layout.tiledTabs?.some((t) => t.sessionId === sessionId),
+    ),
+  );
+}
+
+/** Whether `sessionId`'s tab shows on a workspace strip (neither Hidden nor moved into a tile). */
+export function useSessionOnStrip(sessionId: string): boolean {
+  return useViewerStore((s) =>
+    Object.values(s.terminalLayout.byKey).some((layout) =>
+      layout.tabs.some((t) => t.sessionId === sessionId),
     ),
   );
 }
@@ -295,16 +306,21 @@ export function useTabGridLayout(teamKey: string, workspaceId: string) {
   return useViewerStore((s) => s.tabGridLayout[selectWorkspaceKey(s, teamKey, workspaceId)]);
 }
 
-/** The team's workspace showing its terminals as a tab grid right now, or null. */
-export function useTabGridWorkspaceId(teamKey: string): string | null {
-  return useViewerStore((s) => expandedGridWorkspaceId(s, teamKey));
+/** Whether Arrange ▾ owns the layout control for the team (`tilesArrangeLayout`). */
+export function useTilesArrangeLayout(teamKey: string): boolean {
+  return useViewerStore((s) => tilesArrangeLayout(s, teamKey));
 }
 
-/** The preset the team's tab grid is laid out with, or null when no workspace
- *  shows all its tabs at once. */
+/** The team's workspace whose terminals the layout picker arranges, or null. */
+export function useTabGridWorkspaceId(teamKey: string): string | null {
+  return useViewerStore((s) => tabGridTargetId(s, teamKey));
+}
+
+/** The preset the picker's workspace lays its terminals out with, or null when the
+ *  picker arranges no workspace's terminals. */
 export function useTabGridPresetOf(teamKey: string): LayoutPreset | null {
   return useViewerStore((s) => {
-    const workspaceId = expandedGridWorkspaceId(s, teamKey);
+    const workspaceId = tabGridTargetId(s, teamKey);
     return workspaceId ? workspaceTabGridPreset(s, teamKey, workspaceId) : null;
   });
 }

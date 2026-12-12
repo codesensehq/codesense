@@ -72,11 +72,15 @@ Saved state goes through one parse and one serializer:
 <MosaicView
   node={tree}
   renderLeaf={renderLeaf}
-  onSizesCommit={(path, sizes) => setSizes(path, sizes)}
+  onSizesCommit={(path, sizes, cause) => setSizes(path, sizes, cause)}
   zoomPath={zoomPath}
   minSizePx={{ row: 240, column: 120 }}
 />
 ```
+
+`cause` says what moved the divider: `"release"` for a drag let go, `"even"` for
+a double-click's even-out and `"key"` for a keyboard step. A host that keeps undo
+history can record a step only for `"release"`.
 
 `MosaicView` draws the tree as nested resizable groups (`TileGroup` is one
 group). Each render runs `stabilizeTree` against the previous one:
@@ -90,7 +94,7 @@ group). Each render runs `stabilizeTree` against the previous one:
   its path and mounts only the leaves it adds or moves to a new parent.
 
 `onSizesCommit` gets the index path of the split in the tree on screen at
-release time, so it stays right after leaves move.
+commit time, so it stays right after leaves move.
 
 **Keep `renderLeaf` stable.** Wrap it in `useCallback` with the dependencies it
 really reads. A new function every render redraws every leaf. The CLI workspace's tile
@@ -103,12 +107,18 @@ data by id: its session row, its team (`useTabTeamOf`), that team's faces
 (`useTeamFaces(team)`), its handle's look and its handle's inbox counts. Each
 returns primitives or a shallow-compared row. So another tile's agent, another
 team's packs or looks commits nothing in that tile. A switch of the active team
-commits nothing in the chrome or tab bar. StoryHud and SourceDiffOverlay may
+commits nothing in the chrome or tab bar. SourceDiffOverlay may
 commit once, through `useScopeActive`, when the tile's own team is left or entered.
 The CLI workspace's render seam test checks this. Its `FrameProbe.descendants` hook
 wraps each tile frame's whole tree in a `Profiler` and records every commit under
 it as `tile:<id>`. A row that changes one tile then asserts that no other tile
 committed.
+
+**`keepLeavesMounted` keeps a moved leaf.** A leaf that moves to another split is
+otherwise mounted again in its new place. With the prop, each leaf's content mounts once
+in an element of its own, and its cell takes that element in, so a preset that reshapes
+the whole tree moves every leaf without remounting one. The tab grid uses it, so its
+terminals stay attached through a preset change.
 
 ## Tile keys
 
@@ -116,17 +126,17 @@ committed.
 cell's tabs). Each is pure. The tab-bar ops (`pickTab`, `stepTab`, `shiftTab`) return their
 input when they change nothing; the others return null when they refuse:
 
-| Op                                                 | Does                                                                                                                         |
-| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `tileNeighbour(tree, from, direction)`             | The nearest tile that way, the one sharing most edge among those; null at an edge (no wrap-around).                          |
-| `moveTabToward(layout, cell, key, dir)`            | The tab joins the tile beside, or splits off into its own. Says which tile closed or was renamed.                            |
-| `pickTab(cells, cell, n)`                          | Shows tab `n`; 9 or more shows the last.                                                                                     |
-| `stepTab(cells, cell, way)`                        | Shows the next or previous tab, wrapping at the ends.                                                                        |
-| `shiftTab(cells, cell, key, by)`                   | Moves a tab one place in its bar, stopping at the ends.                                                                      |
-| `closeTile(layout, cell)`                          | Closes a tile; the tile beside takes its space and focus. Returns a `ClosedEntry`.                                           |
-| `closeKey(layout, cell, key)`                      | Closes one tab; a tile's last tab closes the tile. Returns a `ClosedEntry`.                                                  |
-| `reopenClosed(layout, entry, focused, workspaces)` | Puts a closed tile or tab back where it was, exactly if its place still fits; a tab never goes into one of `workspaces`.     |
-| `placeKey(layout, key, focus)`                     | Shows a key a tile holds; else opens it in the focused, last-focused or first tile with room; with no tree, as the one tile. |
+| Op                                              | Does                                                                                                                                                                            |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tileNeighbour(tree, from, direction)`          | The nearest tile that way, the one sharing most edge among those; null at an edge (no wrap-around).                                                                             |
+| `moveTabToward(layout, cell, key, dir)`         | The tab joins the tile beside, or splits off into its own. Says which tile closed or was renamed.                                                                               |
+| `pickTab(cells, cell, n)`                       | Shows tab `n`; 9 or more shows the last.                                                                                                                                        |
+| `stepTab(cells, cell, way)`                     | Shows the next or previous tab, wrapping at the ends.                                                                                                                           |
+| `shiftTab(cells, cell, key, by)`                | Moves a tab one place in its bar, stopping at the ends.                                                                                                                         |
+| `closeTile(layout, cell)`                       | Closes a tile; the tile beside takes its space and focus. Returns a `ClosedEntry`.                                                                                              |
+| `closeKey(layout, cell, key)`                   | Closes one tab; a tile's last tab closes the tile. Returns a `ClosedEntry`.                                                                                                     |
+| `reopenClosed(layout, entry, focused, noOpens)` | Puts a closed tile or tab back where it was, exactly if its place still fits; with its tile gone, a tab never goes into one of `noOpens` (groups that take no untargeted open). |
+| `placeKey(layout, key, focus)`                  | Shows a key a tile holds; else opens it in the focused, last-focused or first tile with room; with no tree, as the one tile.                                                    |
 
 A `ClosedEntry` is `{kind: "tile"}` with the tile's tabs and its `LeafPlace` (parent path, index,
 axis and the parent's sizes), or `{kind: "tab"}` with its tile and index. Reopening never opens a
@@ -144,6 +154,16 @@ it shows (`useLandmark(stop, present)` returns the ref to set on it) and draws i
 to the one before, wrapping at the ends; a stop nobody registered, or one inert or hidden, is
 skipped. Entering a stop focuses where focus last was inside it, else the region itself. Stops may
 nest (the CLI workspace holds the tiles while it hosts them): the innermost one holds focus.
+With the bottom a workspace slot, the main window passes `BOTTOM_SLOT_LANDMARK_ORDER` as
+`focusLandmark`'s second argument: the slot's strip comes before its header and tiles, and the
+Agents dock, a stop only there, after them. It has no dividers stop and no `cli` stop (the CLI's
+group is the slot's own box, which the tiles stop enters).
+With main as the slot, it passes `MAIN_SLOT_LANDMARK_ORDER`: main's strip, header, tiles and
+dividers, then the pinned edge, then the area stops, then the Agents dock beside the bottom. A
+place that draws a second tile host (the bottom, beside main) registers its own stop,
+`area:‹name›`, which holds its dividers too. An order without the area stops' place visits them
+after the dividers, or after the tiles in an order with no dividers; the main-slot order names
+their place (`AREA_STOPS`, `area:*`), after the pinned edge.
 
 ## Drop zones
 

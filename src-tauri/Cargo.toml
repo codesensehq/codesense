@@ -9,7 +9,10 @@ publish = false
 
 [lib]
 name = "codesense_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# The app binary links the lib as an rlib. Tauri's template also lists staticlib and cdylib, which
+# only its iOS and Android builds use; this repo has neither, and each one made every release build
+# link a dynamic library and archive every dependency it never shipped.
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -19,8 +22,17 @@ serde_json = "1"
 sha2 = "0.10"
 
 [features]
-default = []
+# The Browser tab's engine ships in every build. To build without it (where CEF can't be fetched or
+# built): `pnpm tauri build --config src-tauri/tauri.no-browser-engine.conf.json -- --no-default-features`,
+# or plain `cargo ... --no-default-features` (plus any other features the job needs).
+default = ["browser-engine"]
 e2e-webdriver = ["dep:tauri-plugin-wdio", "dep:tauri-plugin-wdio-webdriver"]
+# The Browser tab's engine (CEF via cef-rs), macOS only (a no-op elsewhere). cef-dll-sys builds
+# against `CEF_PATH`: the pinned, hash-checked engine scripts/fetch-cef.sh links at
+# src-tauri/resources/fetched/cef, which the package.json `tauri` script and the macOS CI jobs set
+# (unset, cef-dll-sys downloads the same version itself). `tauri build` bundles and signs it
+# (tauri.macos.conf.json); without the feature, a Browser tab says the engine isn't in this build.
+browser-engine = ["dep:cef"]
 dhat-heap = ["dep:dhat", "codesense-pty-core/leak-gate"]
 # Compiles the in-crate perf fixture builders (`perf_support`) that the
 # criterion benches reach through `codesense_lib`. Off by default, so the
@@ -74,6 +86,7 @@ codesense-host-proto = { path = "crates/codesense-host-proto" }
 codesense-session-server = { path = "crates/codesense-session-server" }
 codesense-pty-core = { path = "crates/codesense-pty-core" }
 codesense-fs-core = { path = "crates/codesense-fs-core" }
+codesense-office = { path = "crates/codesense-office" }
 # OS mechanisms: the command-line tool lookup, the passphrase dialog, the tray host check and PDF
 # rendering, and the web views' `localhost` proxy.
 codesense-platform = { path = "crates/codesense-platform", features = ["tray-host", "pdf", "webview-proxy"] }
@@ -114,7 +127,7 @@ async-trait = "0.1"
 minisign-verify = "0.2"
 tokio = { version = "1", features = ["full"] }
 # The relay hands rmcp its own redirect-free client (`BoundedHttp`), so rmcp's reqwest client is off.
-rmcp = { version = "2.2", features = ["server", "macros", "schemars", "client", "transport-streamable-http-client", "transport-streamable-http-server"] }
+rmcp = { version = "2.2", features = ["server", "macros", "schemars", "client", "transport-streamable-http-client", "transport-streamable-http-server", "auth"] }
 schemars = "1.0"  # direct dep required — rmcp re-exports it but derive macro needs it in scope
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
@@ -168,9 +181,12 @@ dhat = { version = "0.3.3", optional = true }
 rustix = { version = "1", features = ["fs", "process"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWindow"] }
-objc2-foundation = { version = "0.3", features = ["NSData", "NSError", "NSGeometry", "NSProcessInfo", "NSString", "NSURL", "NSURLRequest"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSApplication", "NSAttributedString", "NSBezierPath", "NSColor", "NSEvent", "NSFont", "NSGraphics", "NSGraphicsContext", "NSImage", "NSResponder", "NSStringDrawing", "NSView", "NSWindow"] }
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSProcessInfo", "NSString", "NSURL", "NSURLRequest"] }
+# The Browser tab's engine (the `browser-engine` feature).
+cef = { version = "=158.1.0", optional = true, default-features = false }
 keyring = { version = "3", features = ["apple-native"] }
 
 # Linux copy-on-write clone (btrfs/XFS/bcachefs FICLONE detection).
@@ -194,6 +210,8 @@ keyring = "3"
 dbus = "0.9"
 
 [dev-dependencies]
+# Office documents built in memory for the docx read and edit tests.
+codesense-office = { path = "crates/codesense-office", features = ["testutil"] }
 # Count SQLite VM work in spend-cap scaling tests without a wall-clock budget.
 rusqlite = { version = "0.32", features = ["hooks"] }
 tokio = { version = "1", features = ["test-util"] }

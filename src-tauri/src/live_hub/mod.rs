@@ -3,6 +3,7 @@
 pub mod agent_definitions;
 pub mod agent_list;
 pub mod agent_marks;
+pub mod boot;
 pub mod configuration;
 pub(crate) mod effective_status;
 pub use agent_marks::*;
@@ -87,6 +88,7 @@ const DOMAIN_EVENTS: &[&str] = &[
     "machines-changed",
     "pty-exit",
     "mcp:agent-progress",
+    "mcp:agent-work-group",
     "mcp:agent-heartbeat",
     "mcp:agent-message",
     "mcp:agent-done",
@@ -213,6 +215,9 @@ struct Model {
     needs_you_projected: bool,
     agent_views: BTreeSet<String>,
     agent_ready: bool,
+    /// Why the last rebuild couldn't read the durable roster, or `None`: the agent list shows it,
+    /// with a retry, instead of loading forever.
+    agent_roster_error: Option<String>,
     agent_home_team: String,
     agent_team_order: Vec<String>,
     agent_team_names: serde_json::Value,
@@ -293,6 +298,31 @@ impl Model {
     fn host_read_returned(&mut self, key: &str) {
         self.stranded.remove(key);
     }
+    /// The hosts still admitted are `keys` (machine, slot and admission revision): every other
+    /// host's tabs, activity and read state go, so a host's old revisions never pile up.
+    fn retain_hosts(&mut self, keys: &HashSet<String>) {
+        self.hosts.retain(|key, _| keys.contains(key));
+        self.activity_captured_at
+            .retain(|key, _| keys.contains(key));
+        for state in [
+            &mut self.reading,
+            &mut self.refresh_again,
+            &mut self.stranded,
+            &mut self.stall_warned,
+        ] {
+            state.retain(|key| keys.contains(key));
+        }
+    }
+    /// Whether a finished read of host `key` may be stored: the host is still admitted and not
+    /// frozen as historical, so a slow read never brings back a host removed meanwhile.
+    fn admits_host_read(&self, key: &str) -> bool {
+        self.hosts.get(key).is_some_and(|(reply, _)| {
+            !matches!(
+                reply,
+                crate::commands::machines::RuntimeLayoutReply::Historical { .. }
+            )
+        })
+    }
 }
 
 /// How long the hub waits on one host's layout read before it keeps the old tabs and
@@ -314,6 +344,9 @@ pub struct LiveHub {
     wake: std::sync::Arc<tokio::sync::Notify>,
     run_review: std::sync::Arc<Mutex<run_review::Owner>>,
     changes: tokio::sync::watch::Sender<u64>,
+    /// True once the app's setup has registered every state the hub reads (`setup_registered`):
+    /// the hub's first pass waits for it, so it never reads before the team state exists.
+    setup: tokio::sync::watch::Sender<bool>,
     providers: FieldProviders,
 }
 impl LiveHub {
@@ -402,11 +435,16 @@ impl Default for LiveHub {
             wake: std::sync::Arc::new(tokio::sync::Notify::new()),
             run_review: Default::default(),
             changes: tokio::sync::watch::channel(0).0,
+            setup: tokio::sync::watch::channel(false).0,
             providers,
         }
     }
 }
 impl LiveHub {
+    /// The agent CLI the last process probe found running in `session`'s tab.
+    pub(crate) fn probed_cli(&self, session: &str) -> Option<String> {
+        self.model.lock().unwrap().processes.get(session).cloned()
+    }
     pub(crate) fn note_process_probe(
         &self,
         probes: &[(String, String, Option<bool>)],
@@ -881,11 +919,22 @@ pub fn start(app: &tauri::AppHandle) {
         {
             log::warn!("agent marks: {error}");
         }
+        // The first pass reads the team state and the roster: not before setup has registered them.
+        let mut setup = hub.setup.subscribe();
+        if tokio::time::timeout(SETUP_WAIT, setup.wait_for(|done| *done))
+            .await
+            .is_err()
+        {
+            log::warn!(target: "boot", "the live hub starts without setup's go-ahead after {SETUP_WAIT:?}");
+        }
+        boot::mark("hub first pass");
         hub.invalidate(REBUILD | INBOX | HOSTS | DEFINITIONS | TEAMS);
+        let mut roster_retry = boot::Backoff::default();
         let host = AppInboxHost {
             app: handle.clone(),
         };
         let mut inbox_gate = InboxGate::default();
+        let mut inbox_failure = None;
         let mut sweeps = 0;
         let mut swept_at = tokio::time::Instant::now();
         loop {
@@ -906,12 +955,24 @@ pub fn start(app: &tauri::AppHandle) {
                 teams::refresh_and_project(&handle).await;
             }
             if flags & REBUILD != 0 {
-                if let Err(e) = rebuild(&handle, cause).await {
-                    log::warn!("sessions projection: {e}");
+                match rebuild(&handle, cause).await {
+                    Ok(true) => {
+                        roster_retry.succeeded();
+                        boot::mark("agent list roster read");
+                    }
+                    // The roster couldn't be read (the team state isn't there yet, or its store
+                    // is busy) or the session server is still being reached: try again shortly
+                    // rather than wait for an unrelated change.
+                    Ok(false) => retry_rebuild(&handle, roster_retry.failed()),
+                    Err(e) => log::warn!("sessions projection: {e}"),
                 }
             }
-            if let Err(e) = inbox_pass(&handle, &host, flags, &mut inbox_gate).await {
-                log::warn!("inbox projection: {e}");
+            let inbox = inbox_pass(&handle, &host, flags, &mut inbox_gate).await;
+            // A skipped pass, or one that read only some teams, still owes a retry: not recovered.
+            if Result::is_err(&inbox) || Option::is_none(&inbox_gate.retry_at) {
+                if let Some(line) = inbox_failure_line(&mut inbox_failure, &inbox) {
+                    log::warn!("inbox projection: {line}");
+                }
             }
             // Time-gated, so a burst of passes doesn't walk every view under the lock.
             if swept_at.elapsed() >= SWEEP_INTERVAL {
@@ -1037,10 +1098,7 @@ async fn refresh_hosts(app: &tauri::AppHandle) {
             )
         })
         .collect();
-    model.hosts.retain(|key, _| keys.contains(key));
-    model
-        .activity_captured_at
-        .retain(|key, _| keys.contains(key));
+    model.retain_hosts(&keys);
     for row in baseline.rows {
         let key = format!(
             "{}:{:?}:{:?}",
@@ -1114,14 +1172,18 @@ async fn refresh_hosts(app: &tauri::AppHandle) {
                     crate::commands::pty_backend::ResolvedTerminalBackend::revalidate(
                         &backend, &read_app,
                     )?;
+                    // The first host read's stages, so a slow one says which part is slow.
+                    boot::mark("hub host read: backend resolved");
                     let snapshot = backend
                         .domain()
                         .layout_snapshot(&crate::commands::pty_viewer::main_viewer(), &read_boot)
                         .map_err(|e| e.to_string())?;
+                    boot::mark("hub host read: layout snapshot");
                     let activity = backend
                         .domain()
                         .activity_snapshot()
                         .map_err(|e| e.to_string());
+                    boot::mark("hub host read: activity snapshot");
                     crate::commands::pty_backend::ResolvedTerminalBackend::revalidate(
                         &backend, &read_app,
                     )?;
@@ -1149,7 +1211,10 @@ async fn refresh_hosts(app: &tauri::AppHandle) {
                 let hub = handle.state::<LiveHub>();
                 let mut model = hub.model.lock().unwrap();
                 let again = model.finish_refresh(&key);
-                if let Ok((snapshot, activity)) = result {
+                // A host removed while it was read stays removed.
+                let admitted = model.admits_host_read(&key);
+                if let (true, Ok((snapshot, activity))) = (admitted, result) {
+                    boot::mark("hub read a terminal host");
                     model.stall_warned.remove(&key);
                     if let Ok(current) = &activity {
                         for ended in current.iter().filter(|snapshot| snapshot.exit.is_some()) {
@@ -1348,6 +1413,36 @@ fn project_registry(
     )
 }
 
+/// Why the roster can't be read once the restore settled with no context repo open.
+const NO_SCOPE: &str = "no context repo is open";
+
+/// Whether a rebuild reads the durable roster now.
+#[derive(Debug, PartialEq, Eq)]
+enum RosterRead {
+    Read,
+    /// The active scope isn't restored yet: wait for it, as a list still loading.
+    Pending,
+    /// The restore settled and no scope is open: say so.
+    NoScope,
+}
+
+/// Whether to read the durable roster, from whether the active scope is set and where the
+/// restore stands. A read before the scope is restored is the boot race, never an error.
+fn roster_read(scope_set: bool, restore: crate::routines::wake::Restore) -> RosterRead {
+    use crate::routines::wake::Restore;
+    match (scope_set, restore) {
+        (true, _) => RosterRead::Read,
+        (false, Restore::Settled) => RosterRead::NoScope,
+        (false, _) => RosterRead::Pending,
+    }
+}
+
+/// The agent list's state row: whether it is ready, why its roster couldn't be read, and the
+/// pane's layout facts.
+fn agent_meta(model: &Model) -> serde_json::Value {
+    serde_json::json!({"spendRows":model.spend_rows,"ready":model.agent_ready,"rosterError":model.agent_roster_error,"homeTeam":model.agent_home_team,"teamOrder":model.agent_team_order,"teamNames":model.agent_team_names,"pane":model.agent_pane,"workspaceRollups":model.agent_workspace_rollups})
+}
+
 fn project_agent_views(model: &mut Model) -> Result<Vec<projection::Delta>, String> {
     let mut deltas = Vec::new();
     let sessions = model.projections.snapshot("sessions", "all")?.snapshot;
@@ -1357,7 +1452,7 @@ fn project_agent_views(model: &mut Model) -> Result<Vec<projection::Delta>, Stri
         .iter()
         .map(|row| (row.handle.clone(), row.unread.unwrap_or(0)))
         .collect();
-    let meta = serde_json::json!({"spendRows":model.spend_rows,"ready":model.agent_ready,"homeTeam":model.agent_home_team,"teamOrder":model.agent_team_order,"teamNames":model.agent_team_names,"pane":model.agent_pane,"workspaceRollups":model.agent_workspace_rollups});
+    let meta = agent_meta(model);
     for key in model.agent_views.clone() {
         if key.ends_with("|status") {
             deltas.extend(agent_list::replace_status(
@@ -1570,8 +1665,41 @@ fn enrich_rows(
     }
 }
 
-async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<(), String> {
+/// How long the hub waits for setup's go-ahead before it starts anyway.
+const SETUP_WAIT: Duration = Duration::from_secs(30);
+
+/// Setup has registered every state the hub reads: its first pass may run. Called once, from the
+/// app's setup.
+pub fn setup_registered(app: &tauri::AppHandle) {
+    boot::mark("setup registered");
+    app.state::<LiveHub>().setup.send_replace(true);
+}
+
+/// Queues one rebuild after `wait`; a retry already queued covers this one.
+fn retry_rebuild(app: &tauri::AppHandle, wait: Duration) {
+    static QUEUED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if QUEUED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(wait).await;
+        QUEUED.store(false, Ordering::SeqCst);
+        LiveHub::invalidate(&app.state::<LiveHub>(), REBUILD);
+    });
+}
+
+/// Rebuilds the sessions and agent-list projections. `Ok(true)` when the durable roster was read
+/// (the agent list can be ready), `Ok(false)` when it couldn't be.
+async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<bool, String> {
     count_rebuild(cause);
+    // A sidecar still being reached hasn't said which sessions run: the list stays not ready and
+    // asks again, never reading a pending connection as no agents.
+    if let crate::terminal::session_server::Presence::Unknown(_) =
+        crate::commands::pty_backend::session_server_presence(app)
+    {
+        return Ok(false);
+    }
     use crate::commands::agent_inbox::InboxHost;
     let hub = app.state::<LiveHub>();
     let launch = app.state::<DashboardLaunchState>();
@@ -1593,19 +1721,33 @@ async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<(), String> {
         })
         .await?;
     let mut durable_ready = false;
-    let durable = match crate::commands::weft_ledger::wv_list_roster(app.clone()).await {
-        Ok(durable) => {
-            durable_ready = true;
-            let durable: Vec<_> = durable
-                .into_iter()
-                .map(|row| agent_list::map_roster(&serde_json::to_value(row).unwrap()))
-                .collect();
-            durable
-        }
-        Err(error) => {
-            log::warn!("agent-list roster: {error}");
+    let mut roster_error = None;
+    let scope_set = app
+        .try_state::<crate::mcp::state::ActiveTeamState>()
+        .is_some_and(|state| state.get().is_some());
+    let durable = match roster_read(scope_set, launch.local_restore_state()) {
+        // The scope isn't restored yet: the list loads on and the read waits for it (the
+        // rebuild retries), never showing the boot race as an error.
+        RosterRead::Pending => Vec::new(),
+        RosterRead::NoScope => {
+            roster_error = Some(NO_SCOPE.to_owned());
             Vec::new()
         }
+        RosterRead::Read => match crate::commands::weft_ledger::wv_list_roster(app.clone()).await {
+            Ok(durable) => {
+                durable_ready = true;
+                let durable: Vec<_> = durable
+                    .into_iter()
+                    .map(|row| agent_list::map_roster(&serde_json::to_value(row).unwrap()))
+                    .collect();
+                durable
+            }
+            Err(error) => {
+                log::warn!("agent-list roster: {error}");
+                roster_error = Some(error.to_string());
+                Vec::new()
+            }
+        },
     };
     let roster = agent_list::union_roster(&durable, &registry_values);
     let viewer = app
@@ -1679,6 +1821,16 @@ async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<(), String> {
         }
     }
     let mut launch_deadline = None;
+    // The group each role set (`work_group_set`), by role key: a later session of the role keeps it.
+    let work_groups = app
+        .try_state::<crate::dashboard_stream::DashboardStreamHub>()
+        .map(|stream| stream.work_groups())
+        .unwrap_or_default();
+    // The roles whose lead closed its work group: the roster drops their group.
+    let closed_groups = app
+        .try_state::<crate::dashboard_stream::DashboardStreamHub>()
+        .map(|stream| stream.closed_work_groups())
+        .unwrap_or_default();
     let runtime: Vec<_> = {
         let model = hub.model.lock().unwrap();
         rows.iter()
@@ -1689,6 +1841,13 @@ async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<(), String> {
                 value["failed"] = row.failed.into();
                 value["model"] =
                     viewer["agentSessionModels"][row.session.as_deref().unwrap_or(&row.id)].clone();
+                let role = session_list::role_key_of(row);
+                if let Some(group) = work_groups.get(&role) {
+                    value["workGroup"] = group.as_str().into();
+                }
+                if closed_groups.contains(&role) {
+                    value["workGroupClosed"] = true.into();
+                }
                 if let Some(session) = row.session.as_deref() {
                     let observation = launch.turns().observation(session);
                     let mut legacy = effective_status::LegacySignals {
@@ -1897,6 +2056,7 @@ async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<(), String> {
             && viewer["workspaces"].is_object()
             && viewer["openedTeams"].is_array()
             && launch.local_restore_state() == crate::routines::wake::Restore::Settled;
+        model.agent_roster_error = roster_error;
         model.agent_home_team = resolved.home_team;
         model.agent_team_order = resolved.team_order;
         model.agent_team_names = viewer["agentTeamNames"].clone();
@@ -1907,6 +2067,9 @@ async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<(), String> {
         let request_id = model.status_request_id.take();
         let mut deltas =
             TopicRegistry::replace(&mut model.projections, "sessions", wire.clone(), request_id)?;
+        if !wire.is_empty() {
+            boot::mark("agents listed");
+        }
         deltas.extend(project_agent_views(&mut model)?);
         let Model {
             agent_definitions,
@@ -1946,7 +2109,7 @@ async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<(), String> {
             log::warn!("agent marks prune: {error}");
         }
     }
-    Ok(())
+    Ok(durable_ready)
 }
 
 /// A host-only topic never reaches a frame, whatever its grant: the native gate refuses the
@@ -2404,6 +2567,19 @@ fn inbox_inputs<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> InboxInputs {
     InboxInputs { active, rows }
 }
 
+/// What to log for an inbox pass's result: a failure once, not again on each pass while it
+/// repeats (a startup burst runs dozens before the profile is readable), and its end.
+fn inbox_failure_line(last: &mut Option<String>, result: &Result<(), String>) -> Option<String> {
+    match result {
+        Err(error) if last.as_ref() == Some(error) => None,
+        Err(error) => {
+            *last = Some(error.clone());
+            Some(error.clone())
+        }
+        Ok(()) => Option::take(last).map(|error| format!("recovered from \"{error}\"")),
+    }
+}
+
 /// How long after a failed or incomplete inbox pass it runs again; each further failure
 /// doubles the pause, up to `INBOX_RETRY_MAX`.
 const INBOX_RETRY: Duration = Duration::from_secs(5);
@@ -2462,8 +2638,8 @@ async fn inbox_pass<R: tauri::Runtime>(
     result.map(|_| ())
 }
 
-/// Returns whether the pass read everything it needed: `false` when a team lookup failed
-/// and was skipped, so the caller runs it again.
+/// Returns whether the pass read everything it needed: `false` when a team lookup or a store
+/// read failed and was skipped, so the caller runs it again.
 async fn refresh_inbox_with_host<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     host: &dyn crate::commands::agent_inbox::InboxHost,
@@ -2484,11 +2660,10 @@ async fn refresh_inbox_with_host<R: tauri::Runtime>(
     };
     let had_pending = !pending.is_empty();
     let active = host.active_team().await.ok();
-    let synced = host.synced_teams().await;
-    if let Err(error) = &synced {
-        log::warn!(target: "inbox", "synced teams unreadable, reading active/session teams: {error}");
-    }
-    let synced = synced.ok();
+    let (synced, synced_error) = match host.synced_teams().await {
+        Ok(teams) => (Some(teams), None),
+        Err(error) => (None, Some(error)),
+    };
     // No team selected is a state, not a failure; failed discovery is retried.
     let mut complete = synced.is_some();
     // Store resolution is best-effort; only successful discovery can retire a team.
@@ -2507,7 +2682,13 @@ async fn refresh_inbox_with_host<R: tauri::Runtime>(
     };
     if synced.is_none() && active.is_none() {
         restore_pending(&hub, pending);
-        return Err("no inbox to read: synced teams and active team unreadable".into());
+        let reason = synced_error.unwrap_or_default();
+        return Err(format!(
+            "no inbox to read: synced teams unreadable ({reason}) and no active team"
+        ));
+    }
+    if let Some(error) = synced_error {
+        log::warn!(target: "inbox", "synced teams unreadable, reading active/session teams: {error}");
     }
     // The synced teams and the active one, one store each: teams sharing a store read it once.
     let mut stores: Vec<(LaunchTeam, std::path::PathBuf)> = Vec::new();
@@ -2575,6 +2756,7 @@ async fn refresh_inbox_with_host<R: tauri::Runtime>(
             Err(error) => {
                 log::warn!("inbox projection read {}: {error}", inbox::team_key(&team));
                 pending.insert(inbox::team_key(&team), (team, asked.into_iter().collect()));
+                complete = false;
             }
         }
     }
@@ -2696,12 +2878,14 @@ async fn refresh_inbox_with_host<R: tauri::Runtime>(
     Ok(complete)
 }
 
+/// Puts back ids a pass could not read. It does not wake the hub: the pass reports itself
+/// incomplete, so the inbox gate's backoff retries them, and a store that keeps failing is not
+/// read in a loop.
 fn restore_pending(
     hub: &LiveHub,
     pending: BTreeMap<String, (crate::commands::dashboard_launch::LaunchTeam, BTreeSet<i64>)>,
 ) {
     queue_pending(&mut hub.model.lock().unwrap().inbox_pending, pending);
-    hub.invalidate(INBOX);
 }
 
 fn queue_pending(

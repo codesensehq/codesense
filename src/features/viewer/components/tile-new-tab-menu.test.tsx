@@ -2,13 +2,13 @@
 /**
  * + New tab on a tile's bar, with the tiles flag on: a button named "New tab" that says it opens a
  * dialog and whether it is open. Enter, Space or a click opens the menu anchored to it, listing
- * exactly Agent…, Terminal, File… (Markdown or HTML), Dashboard…, Story page…, Note and Inbox with
- * the footer "Joins this tile as a tab", and no Diff row. A pick focuses the tile and lands there
+ * exactly Agent…, Terminal, File… (Markdown or HTML), Inbox and Notes with the footer "Joins this
+ * tile as a tab", and no Diff, Dashboard or Story page row. A pick focuses the tile and lands there
  * as its front, focused tab; Esc closes the menu and hands focus back to +. ⌥⇧⌘N opens the same
  * menu on the focused tile. The window's own cell tabs drive the bar (`useCellTabs`); only the
  * opens are spied.
  */
-import { act, render, screen, within } from "@/test-utils";
+import { act, render, screen, waitFor, within } from "@/test-utils";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -45,6 +45,7 @@ vi.mock("@/features/agents/lib/agent-names", async (actual) => ({
 }));
 
 import { useCellTabs } from "@/features/shell/components/use-cell-tabs";
+import { registerNewDocHost, type NewDocTarget } from "@/features/dashboard/lib/new-doc-host";
 import {
   openFocusedTileNewTab,
   requestNewTabMenu,
@@ -54,6 +55,7 @@ import { useOrgStore } from "@/shared/stores/org-store";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useUiStore } from "@/shared/stores/ui-store";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import { TileTabFrame, TileTabsContext } from "./tile-tab-frame";
 
@@ -61,8 +63,8 @@ const TEAM = "acme:default";
 const PLAN = "doc:acme:default/plan.md";
 const BOARD = "doc:acme:default/board.html";
 
-function Tile({ tileKey = PLAN }: { tileKey?: string }) {
-  const { view } = useCellTabs(TEAM);
+function Tile({ tileKey = PLAN, scopeId }: { tileKey?: string; scopeId?: string }) {
+  const { view } = useCellTabs(TEAM, scopeId);
   return (
     <TileTabsContext.Provider value={view}>
       <TileTabFrame tileKey={tileKey}>
@@ -92,6 +94,11 @@ beforeEach(() => {
   opens.shell.mockClear();
   opens.agent.mockClear();
   useOrgStore.setState({ activeOrgSlug: "acme", activeTeamName: "default" });
+  // Notes opens a note as its own tab: the active one here.
+  useViewerStore.setState({
+    notes: [{ id: "n1", title: "One", pinned: false, lastOpenedAt: 1 }],
+    activeNoteId: "n1",
+  });
   useTileCellTabs.setState({ byTeam: {} });
   useTileCellTabs.getState().update(TEAM, () => new Map([[PLAN, { keys: [PLAN], active: PLAN }]]));
   useTileFocus.setState({ byTeam: {} });
@@ -100,6 +107,103 @@ beforeEach(() => {
 });
 afterEach(() => {
   useTileNewTabRequest.setState({ request: null });
+});
+
+describe("+ New tab in a shown workspace's own tree (a slot area's)", () => {
+  const SCOPE = `${TEAM}|w1`;
+
+  it("lists only what opens into that tree: the built-ins", async () => {
+    render(<Tile scopeId={SCOPE} />);
+    await userEvent.click(plus());
+    expect(rowNames()).toEqual([
+      "Browser",
+      "Inbox",
+      "Notes",
+      "Agents",
+      "Settings",
+      "Machines",
+      "Docs",
+    ]);
+    expect(menu()).toHaveTextContent("Joins this tile as a tab");
+  });
+
+  it("a pick focuses the tile in that tree and opens the key there, not in the team's", async () => {
+    render(<Tile scopeId={SCOPE} />);
+    await userEvent.click(plus());
+    await userEvent.click(row("Notes"));
+    expect(focusOfTeam(useTileFocus.getState().byTeam, SCOPE).focused).toBe(PLAN);
+    expect(focusedTile()).toBeNull();
+    await waitFor(() => expect(opens.key).toHaveBeenCalledWith(SCOPE, "notes:n1"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("the New group at the top of the team tile's menu", () => {
+  const create = vi.fn();
+  let unregister = () => {};
+  const withHost = (target: Partial<NewDocTarget> = {}) => {
+    unregister = registerNewDocHost(TEAM, {
+      target: () => ({ dir: "/c/docs", label: "docs", readOnly: null, ...target }),
+      create,
+      onlyMeDefault: false,
+      onlyMeOffFor: null,
+    });
+  };
+  beforeEach(() => create.mockClear());
+  afterEach(() => unregister());
+
+  it("has none until the team's tree is there", async () => {
+    render(<Tile />);
+    await userEvent.click(plus());
+    expect(within(menu()).queryByRole("group", { name: /^New in/ })).toBeNull();
+  });
+
+  it("leads with the types, Folder and Other file…, and File… stays below it", async () => {
+    withHost();
+    render(<Tile />);
+    await userEvent.click(plus());
+    const group = within(menu()).getByRole("group", { name: "New in docs" });
+    expect(group).toHaveTextContent("New in docs");
+    expect(
+      within(group)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Markdown doc", "Excalidraw drawing", "Folder", "Other file…"]);
+    expect(rowNames()).toContain("File…");
+    // The group comes first in the menu.
+    expect(menu().querySelector("[data-new-tab-row]")).toBe(
+      group.querySelector("[data-new-tab-row]"),
+    );
+  });
+
+  it("a pick creates in the folder shown and closes the menu", async () => {
+    withHost();
+    render(<Tile />);
+    await userEvent.click(plus());
+    await userEvent.click(row("New Excalidraw drawing"));
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ id: "excalidraw" }), {
+      dir: "/c/docs",
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("a folder that can't take files says why, and its rows are disabled", async () => {
+    withHost({ readOnly: "Installed files are read-only" });
+    render(<Tile />);
+    await userEvent.click(plus());
+    const group = within(menu()).getByRole("group", { name: "New in docs" });
+    expect(group).toHaveTextContent("Installed files are read-only");
+    await userEvent.click(row("New Markdown doc"));
+    expect(create).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("a shown workspace's own tree has none", async () => {
+    withHost();
+    render(<Tile scopeId={`${TEAM}|w1`} />);
+    await userEvent.click(plus());
+    expect(within(menu()).queryByRole("group", { name: /^New in/ })).toBeNull();
+  });
 });
 
 describe("+ New tab on a tile's bar", () => {
@@ -120,10 +224,13 @@ describe("+ New tab on a tile's bar", () => {
       "Agent…",
       "Terminal",
       "File…",
-      "Dashboard…",
-      "Story page…",
-      "Note",
+      "Browser",
       "Inbox",
+      "Notes",
+      "Agents",
+      "Settings",
+      "Machines",
+      "Docs",
     ]);
     expect(within(menu()).queryByText(/diff/i)).toBeNull();
     expect(row("File…")).toHaveTextContent("Markdown or HTML");
@@ -135,19 +242,14 @@ describe("+ New tab on a tile's bar", () => {
     await userEvent.click(plus());
     expect(row("Terminal")).toHaveAttribute("aria-keyshortcuts");
     expect(row("File…")).toHaveAttribute("aria-keyshortcuts");
-    expect(row("Note")).not.toHaveAttribute("aria-keyshortcuts");
+    expect(row("Notes")).not.toHaveAttribute("aria-keyshortcuts");
   });
 
-  it("draws Dashboard… and Story page… disabled, saying why", async () => {
+  it("has no Dashboard… or Story page… row until a tile can open them", async () => {
     render(<Tile />);
     await userEvent.click(plus());
-    for (const label of ["Dashboard…", "Story page…"]) {
-      expect(row(label)).toHaveAttribute("aria-disabled", "true");
-      expect(row(label)).toHaveAttribute("title", "Not available in a tile yet");
-    }
-    await userEvent.click(row("Dashboard…"));
-    expect(opens.key).not.toHaveBeenCalled();
-    expect(menu()).toBeInTheDocument();
+    expect(within(menu()).queryByText(/dashboard/i)).toBeNull();
+    expect(within(menu()).queryByText(/story page/i)).toBeNull();
   });
 
   it("opens on Enter and on Space", async () => {
@@ -198,11 +300,11 @@ describe("a + New tab pick lands in that tile", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("Note and Inbox open their tab through the one landing path", async () => {
+  it("Inbox and Notes open their tab through the one landing path", async () => {
     render(<Tile />);
     await userEvent.click(plus());
-    await userEvent.click(row("Note"));
-    expect(opens.key).toHaveBeenLastCalledWith(TEAM, "notes:scratch");
+    await userEvent.click(row("Notes"));
+    await waitFor(() => expect(opens.key).toHaveBeenLastCalledWith(TEAM, "notes:n1"));
     await userEvent.click(plus());
     await userEvent.click(row("Inbox"));
     expect(opens.key).toHaveBeenLastCalledWith(TEAM, "inbox:acme");

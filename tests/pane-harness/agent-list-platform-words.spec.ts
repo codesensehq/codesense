@@ -4,7 +4,7 @@ import { expect, test } from "./harness";
 import { AGENT_LIST_PANE, agentListFixtures } from "./agent-list-fixtures";
 
 function fixtures() {
-  const f = agentListFixtures(3, "teams");
+  const f = agentListFixtures(3);
   const [mac, computer, remote] = f.sessions!;
   // A local session has no machine id, whatever its machine is called.
   Object.assign(mac, { machine: "This Mac", machineId: undefined });

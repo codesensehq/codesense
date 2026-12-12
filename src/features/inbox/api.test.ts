@@ -106,7 +106,30 @@ describe("inbox api", () => {
       replyTo: null,
       summary: null,
       inReplyTo: 9,
+      clientId: null,
       media: null,
+      frameId: null,
+      appInbox: true,
     });
+  });
+
+  it("sends a GIF with the message, in a reply too", async () => {
+    invoke.mockImplementation(() => Promise.resolve({ status: "sent", messageId: 3 }));
+    const media = {
+      url: "https://media.giphy.com/g1.gif",
+      alt: "Ship it",
+      provider: "giphy" as const,
+      providerId: "g1",
+    };
+    await sendAsHuman({ org: "o", team: "t" }, FX.child, "", 9, media);
+    expect(invoke).toHaveBeenCalledWith(
+      "send_inbox_as_human",
+      expect.objectContaining({ to: `@${FX.child}`, text: "", inReplyTo: 9, media }),
+    );
+    await sendAsHuman({ org: "o", team: "t" }, FX.child, "hi", null, media);
+    expect(invoke).toHaveBeenLastCalledWith(
+      "send_inbox_as_human",
+      expect.objectContaining({ text: "hi", inReplyTo: null, media }),
+    );
   });
 });

@@ -1,0 +1,15 @@
+[
+  {
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Labels:\n- INBOX (system)\n- SENT (system)\n- UNREAD (system)\n- IMPORTANT (system)\n- STARRED (system)"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  }
+]

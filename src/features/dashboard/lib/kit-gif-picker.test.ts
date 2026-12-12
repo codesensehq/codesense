@@ -26,8 +26,6 @@ interface Picker {
 interface Stage {
   root: HTMLElement;
   alt(): string;
-  valid(): boolean;
-  focusAlt(): void;
   media(): Row;
   remove(): void;
   clear(): void;
@@ -311,6 +309,33 @@ describe("kit.chat.gifPicker: open, search and pick", () => {
     await settle();
     expect(w.calls("gifPicked")).toHaveLength(2);
     expect(w.onStage).toHaveBeenCalledTimes(2);
+  });
+
+  it("describes the pick with its title, else the search it came from", async () => {
+    const w = world({
+      search: [
+        {
+          status: "ok",
+          provider: "giphy",
+          candidates: [candidate("t1", "Ship It Dog"), candidate("t2", "")],
+        },
+      ],
+    });
+    w.picker.open();
+    await settle();
+    w.type("  ship it ");
+    await pause();
+    const cells = () => w.picker.root.querySelectorAll<HTMLElement>("[role=option]");
+    cells()[0]!.click();
+    await settle();
+    expect(w.onStage.mock.calls[0][0]).toMatchObject({ title: "Ship It Dog", alt: "Ship It Dog" });
+    w.picker.open();
+    await settle();
+    w.type("ship it");
+    await pause();
+    cells()[1]!.click();
+    await settle();
+    expect(w.onStage.mock.calls[1][0]).toMatchObject({ title: "", alt: "ship it" });
   });
 
   it("Esc, × and a click outside close it and say why; a click on its own button does not count as outside", async () => {
@@ -853,31 +878,53 @@ describe("kit.chat.gifStage", () => {
     document.body.append(box);
     const onRemove = vi.fn();
     const onChange = vi.fn();
-    const onEnter = vi.fn();
-    const stage = chat().gifStage(box, { pick, onRemove, onChange, onEnter, ...extra });
-    const alt = stage.root.querySelector<HTMLInputElement>(".gs-in")!;
-    const edit = (value: string) => {
-      alt.value = value;
-      alt.dispatchEvent(new Event("input", { bubbles: true }));
+    const onDone = vi.fn();
+    const boxKeys = vi.fn();
+    box.addEventListener("keydown", boxKeys);
+    const stage = chat().gifStage(box, { pick, onRemove, onChange, onDone, ...extra });
+    const $ = <T extends HTMLElement = HTMLElement>(selector: string) =>
+      stage.root.querySelector<T>(selector);
+    const more = () => $<HTMLButtonElement>(".gs-more")!;
+    const items = () => [...stage.root.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+    const field = () => $<HTMLInputElement>(".gs-in");
+    const startEdit = () => {
+      more().click();
+      items()[0]!.click();
+      return field()!;
     };
-    return { box, draft, stage, alt, edit, onRemove, onChange, onEnter };
+    return {
+      box,
+      draft,
+      stage,
+      $,
+      more,
+      items,
+      field,
+      startEdit,
+      onRemove,
+      onChange,
+      onDone,
+      boxKeys,
+    };
   };
 
-  it("sits first in the box, above the text, with the still, the attribution and the title as alt text, selected", () => {
+  it("sits first in the box with the still, the description line and the attribution; no field, nothing required", () => {
     const s = staged();
     expect(s.box.firstElementChild).toBe(s.stage.root);
-    expect(s.stage.root.querySelector(".gs-thumb img")!.getAttribute("src")).toBe(pick.previewData);
-    expect(s.stage.root.querySelector(".gs-attr")!.textContent).toBe("Powered By GIPHY");
-    s.stage.focusAlt();
-    expect(document.activeElement).toBe(s.alt);
-    expect(s.alt.value.slice(s.alt.selectionStart!, s.alt.selectionEnd!)).toBe("Ship It Dog");
-    expect(s.stage.valid()).toBe(true);
+    expect(s.$(".gs-thumb img")!.getAttribute("src")).toBe(pick.previewData);
+    expect(s.$(".gs-attr")!.textContent).toBe("Powered By GIPHY");
+    expect(s.$(".gs-desc")!.textContent).toBe("Ship It Dog");
+    expect(s.field()).toBeNull();
+    expect(s.stage.root.textContent).not.toMatch(/required/i);
+    expect(s.stage.root.getAttribute("role")).toBe("group");
+    expect(s.stage.root.getAttribute("aria-label")).toBe("GIF to send: Ship It Dog");
     expect(s.stage.media()).toEqual({
       url: pick.url,
       alt: "Ship It Dog",
       provider: "giphy",
       providerId: "a1",
     });
+    expect(s.stage.alt()).toBe("Ship It Dog");
   });
 
   it.each([
@@ -891,48 +938,137 @@ describe("kit.chat.gifStage", () => {
       const s = staged({ pick: { ...pick, previewData } });
       expect(s.stage.root.querySelector("img")).toBeNull();
       expect(s.stage.root.querySelector(".gs-thumb svg.gp-i")).not.toBeNull();
-      expect(s.stage.valid()).toBe(true);
     },
   );
 
-  it("requires alt text: empty, the field is red, says why, and valid() is false", () => {
-    const s = staged();
-    s.edit("   ");
-    expect(s.stage.valid()).toBe(false);
-    expect(s.onChange).toHaveBeenLastCalledWith(false);
-    expect(s.alt.classList.contains("err")).toBe(true);
-    expect(s.alt.getAttribute("aria-invalid")).toBe("true");
-    const help = document.getElementById(s.alt.getAttribute("aria-describedby")!)!;
-    expect(help.textContent).toBe("Add alt text to send. Agents only see this text.");
-    s.edit("A dog ships it");
-    expect(s.stage.valid()).toBe(true);
-    expect(s.onChange).toHaveBeenLastCalledWith(true);
-    expect(s.alt.hasAttribute("aria-invalid")).toBe(false);
-    expect(s.stage.media().alt).toBe("A dog ships it");
+  it("a pick with no description still sends one: GIF", () => {
+    const s = staged({ pick: { ...pick, title: "", alt: "" } });
+    expect(s.$(".gs-desc")!.textContent).toBe("GIF");
+    expect(s.stage.media().alt).toBe("GIF");
   });
 
-  it("Enter in the alt field moves to the message and never sends", () => {
+  it("⋯ opens a menu with Edit description focused, the arrows move, and Esc closes it back to ⋯ without reaching the page", () => {
     const s = staged();
+    expect(s.more().getAttribute("aria-haspopup")).toBe("menu");
+    expect(s.more().getAttribute("aria-expanded")).toBe("false");
+    expect(s.more().getAttribute("aria-label")).toBe("More for this GIF");
+    s.more().click();
+    expect(s.more().getAttribute("aria-expanded")).toBe("true");
+    const menu = s.$('[role="menu"]')!;
+    expect(menu.hidden).toBe(false);
+    expect(s.items().map((b) => b.textContent)).toEqual(["Edit description", "Remove GIF"]);
+    expect(document.activeElement).toBe(s.items()[0]);
+    key(s.items()[0]!, "ArrowDown");
+    expect(document.activeElement).toBe(s.items()[1]);
+    key(s.items()[1]!, "ArrowDown");
+    expect(document.activeElement).toBe(s.items()[0]);
+    key(s.items()[0]!, "ArrowUp");
+    expect(document.activeElement).toBe(s.items()[1]);
+    key(s.items()[1]!, "Escape");
+    expect(menu.hidden).toBe(true);
+    expect(s.more().getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(s.more());
+    expect(s.boxKeys).not.toHaveBeenCalled();
+  });
+
+  it("a press outside closes the menu", () => {
+    const s = staged();
+    s.more().click();
+    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(s.$('[role="menu"]')!.hidden).toBe(true);
+  });
+
+  it("Edit description swaps the line for a field with the text selected; Enter saves and moves to the message", () => {
+    const s = staged();
+    const field = s.startEdit();
+    expect(s.$('[role="menu"]')!.hidden).toBe(true);
+    expect(document.activeElement).toBe(field);
+    expect(field.value.slice(field.selectionStart!, field.selectionEnd!)).toBe("Ship It Dog");
+    expect(field.getAttribute("aria-label")).toBe("Description");
+    expect(s.$(".gs-desc")).toBeNull();
+    expect(s.$(".gs-attr")!.textContent).toBe("Powered By GIPHY");
+    expect(s.$(".gs-keys")!.textContent).toContain("save");
+    field.value = "A dog ships it";
     const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
-    s.alt.dispatchEvent(enter);
+    field.dispatchEvent(enter);
     expect(enter.defaultPrevented).toBe(true);
-    expect(s.onEnter).toHaveBeenCalledTimes(1);
+    expect(s.boxKeys).not.toHaveBeenCalled();
+    expect(s.field()).toBeNull();
+    expect(s.$(".gs-desc")!.textContent).toBe("A dog ships it");
+    expect(s.stage.media().alt).toBe("A dog ships it");
+    expect(s.stage.root.getAttribute("aria-label")).toBe("GIF to send: A dog ships it");
+    expect(s.onChange).toHaveBeenLastCalledWith("A dog ships it");
+    expect(s.onDone).toHaveBeenCalledTimes(1);
   });
 
-  it("× or Backspace on the thumbnail unstages it", () => {
+  it("Esc cancels the edit without reaching the page", () => {
+    const s = staged();
+    const field = s.startEdit();
+    field.value = "something else";
+    key(field, "Escape");
+    expect(s.boxKeys).not.toHaveBeenCalled();
+    expect(s.$(".gs-desc")!.textContent).toBe("Ship It Dog");
+    expect(s.stage.media().alt).toBe("Ship It Dog");
+    expect(s.onChange).not.toHaveBeenCalled();
+    expect(s.onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it("an emptied description falls back to the pick's, then GIF", () => {
+    const s = staged();
+    const field = s.startEdit();
+    field.value = "   ";
+    key(field, "Enter");
+    expect(s.stage.media().alt).toBe("Ship It Dog");
+    const bare = staged({ pick: { ...pick, title: "", alt: "" } });
+    const other = bare.startEdit();
+    other.value = "";
+    key(other, "Enter");
+    expect(bare.stage.media().alt).toBe("GIF");
+  });
+
+  it("a pick restored with an edited description shows it, and an emptied one falls back to the title", () => {
+    const s = staged({ pick: { ...pick, alt: "Edited before" } });
+    expect(s.$(".gs-desc")!.textContent).toBe("Edited before");
+    const field = s.startEdit();
+    field.value = "";
+    key(field, "Enter");
+    expect(s.stage.media().alt).toBe("Ship It Dog");
+  });
+
+  it("caps the description so it fits the alt a chat message carries", () => {
+    const field = staged().startEdit();
+    // 340 UTF-16 units of at most 3 UTF-8 bytes each stay inside 1 KiB.
+    expect(field.maxLength).toBe(340);
+  });
+
+  it("leaving the field keeps what was typed", () => {
+    const s = staged();
+    const field = s.startEdit();
+    field.value = "Typed then clicked away";
+    field.dispatchEvent(new FocusEvent("blur"));
+    expect(s.stage.media().alt).toBe("Typed then clicked away");
+    expect(s.field()).toBeNull();
+  });
+
+  it("Remove GIF in the menu, × or Backspace on the thumbnail unstages it", () => {
+    const m = staged();
+    m.more().click();
+    m.items()[1]!.click();
+    expect(m.onRemove).toHaveBeenCalledTimes(1);
+    expect(m.box.querySelector(".gs")).toBeNull();
     const a = staged();
-    a.stage.root.querySelector<HTMLButtonElement>(".gs-x")!.click();
+    a.$<HTMLButtonElement>(".gs-x")!.click();
     expect(a.onRemove).toHaveBeenCalledTimes(1);
     expect(a.box.querySelector(".gs")).toBeNull();
     const b = staged();
-    const thumb = b.stage.root.querySelector<HTMLElement>(".gs-thumb")!;
+    const thumb = b.$(".gs-thumb")!;
     expect(thumb.tabIndex).toBe(0);
     key(thumb, "Backspace");
     expect(b.onRemove).toHaveBeenCalledTimes(1);
     expect(b.box.querySelector(".gs")).toBeNull();
-    // Backspace in the alt field edits the text.
+    // Backspace in the description field edits the text.
     const c = staged();
-    key(c.alt, "Backspace");
+    key(c.startEdit(), "Backspace");
     expect(c.onRemove).not.toHaveBeenCalled();
   });
 
@@ -945,8 +1081,7 @@ describe("kit.chat.gifStage", () => {
 
   it("names KLIPY's attribution for a KLIPY pick", () => {
     const s = staged({ pick: { ...pick, provider: "klipy" } });
-    expect(s.stage.root.querySelector(".gs-attr")!.textContent).toBe("Powered by KLIPY");
-    expect(s.stage.root.textContent).toContain("From KLIPY's title.");
+    expect(s.$(".gs-attr")!.textContent).toBe("Powered by KLIPY");
   });
 });
 
@@ -983,10 +1118,12 @@ describe("kit.chat GIFs and Reduce Motion", () => {
           still,
         ]);
         expect(thumb.innerHTML).not.toContain("giphy.gif");
-        // The only button is ×: no play button, and nothing to start motion.
-        expect([...stage.root.querySelectorAll("button")].map((b) => b.className)).toEqual([
-          "gs-x",
-        ]);
+        // The buttons are ×, ⋯ and its menu: no play button, and nothing to start motion.
+        expect(
+          [...stage.root.querySelectorAll("button")].map(
+            (b) => b.getAttribute("aria-label") ?? b.textContent,
+          ),
+        ).toEqual(["Remove GIF", "More for this GIF", "Edit description", "Remove GIF"]);
         thumb.dispatchEvent(new MouseEvent("mouseenter"));
         (thumb as HTMLElement).focus();
         expect(thumb.querySelector("img")!.getAttribute("src")).toBe(still);
@@ -1001,4 +1138,160 @@ describe("kit.chat GIFs and Reduce Motion", () => {
       }
     },
   );
+});
+
+describe("kit.chat.gifPicker: next page on scroll", () => {
+  const page = (ids: string[], next: number | null): Row => ({
+    status: "ok",
+    provider: "giphy",
+    candidates: ids.map((id) => candidate(id)),
+    next,
+  });
+  /** The results body as the browser would lay it out: 1000 px of grid in a 300 px window,
+   *  scrolled `top` px. The end is within one row (84 px) from 616. */
+  const scrollTo = (w: ReturnType<typeof world>, top: number) => {
+    const body = w.$(".gp-body")!;
+    Object.defineProperty(body, "scrollHeight", { value: 1000, configurable: true });
+    Object.defineProperty(body, "clientHeight", { value: 300, configurable: true });
+    Object.defineProperty(body, "scrollTop", { value: top, configurable: true });
+    body.dispatchEvent(new Event("scroll"));
+  };
+  const cellIds = (w: ReturnType<typeof world>) =>
+    [...w.picker.root.querySelectorAll<HTMLElement>("[role=option]")].map((c) => c.id);
+  const searchesWithCursor = (w: ReturnType<typeof world>) =>
+    w.calls("gifSearch").filter(([, args]) => args?.cursor !== undefined);
+  const results = async (search: Row[]) => {
+    const w = world({ search });
+    w.picker.open();
+    await settle();
+    w.type("cat");
+    await pause();
+    return w;
+  };
+
+  it("fetches the next page once near the end, with the cursor, and appends it below", async () => {
+    const w = await results([page(["a1", "a2"], 2), page(["a3", "a2", "a4"], 5)]);
+    expect(w.calls("gifSearch")).toEqual([
+      ["gifSearch", { query: "cat", limit: 10, provider: "giphy" }],
+    ]);
+    scrollTo(w, 100);
+    expect(w.calls("gifSearch")).toHaveLength(1);
+    let answer!: (value: Row) => void;
+    w.act.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    scrollTo(w, 700);
+    scrollTo(w, 710);
+    expect(w.calls("gifSearch")).toHaveLength(2);
+    expect(w.calls("gifSearch")[1]).toEqual([
+      "gifSearch",
+      { query: "cat", limit: 10, provider: "giphy", cursor: 2 },
+    ]);
+    answer(page(["a3", "a2", "a4"], 5));
+    await settle();
+    const cells = w.picker.root.querySelectorAll("[role=option]");
+    expect(cells).toHaveLength(4);
+    expect(w.picker.root.querySelectorAll("[role=listbox]")).toHaveLength(1);
+    // Clicking an appended cell stages that GIF.
+    cells[2].dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(w.onStage.mock.calls[0][0].id).toBe("a3");
+  });
+
+  it("carries on from the cursor each page returns, then stops when none is returned", async () => {
+    const w = await results([page(["a1"], 2), page(["a2"], 3), page(["a3"], null)]);
+    scrollTo(w, 700);
+    await settle();
+    scrollTo(w, 700);
+    await settle();
+    expect(searchesWithCursor(w).map(([, args]) => args!.cursor)).toEqual([2, 3]);
+    expect(cellIds(w)).toHaveLength(3);
+    scrollTo(w, 700);
+    await settle();
+    expect(w.calls("gifSearch")).toHaveLength(3);
+  });
+
+  it("stops on an empty page, even when it names a cursor", async () => {
+    const w = await results([page(["a1", "a2"], 2), page([], 3)]);
+    scrollTo(w, 700);
+    await settle();
+    expect(w.calls("gifSearch")).toHaveLength(2);
+    scrollTo(w, 700);
+    await settle();
+    expect(w.calls("gifSearch")).toHaveLength(2);
+    expect(cellIds(w)).toHaveLength(2);
+  });
+
+  it("stops on a page of GIFs already shown", async () => {
+    const w = await results([page(["a1", "a2"], 2), page(["a1", "a2"], 3)]);
+    scrollTo(w, 700);
+    await settle();
+    scrollTo(w, 700);
+    await settle();
+    expect(w.calls("gifSearch")).toHaveLength(2);
+    expect(cellIds(w)).toHaveLength(2);
+  });
+
+  it("asks for no next page when the first has no cursor", async () => {
+    const w = await results([page(["a1", "a2"], null)]);
+    scrollTo(w, 700);
+    await settle();
+    expect(w.calls("gifSearch")).toHaveLength(1);
+  });
+
+  it("keeps the results on a failed fetch, doesn't loop, and a later scroll retries", async () => {
+    const w = await results([page(["a1", "a2"], 2), page(["a3"], null)]);
+    w.act.mockImplementationOnce(async () => {
+      throw new Error("offline");
+    });
+    scrollTo(w, 700);
+    await settle();
+    expect(cellIds(w)).toHaveLength(2);
+    expect(w.calls("gifSearch")).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(w.calls("gifSearch")).toHaveLength(2);
+    w.act.mockImplementationOnce(async () => ({
+      status: "error",
+      error: "rateLimited",
+      message: "slow down",
+    }));
+    scrollTo(w, 710);
+    await settle();
+    expect(cellIds(w)).toHaveLength(2);
+    scrollTo(w, 720);
+    await settle();
+    expect(searchesWithCursor(w).map(([, args]) => args!.cursor)).toEqual([2, 2, 2]);
+    expect(cellIds(w)).toHaveLength(3);
+  });
+
+  it("a new query starts again from the first page, and a late page for the old one is dropped", async () => {
+    const w = await results([page(["a1", "a2"], 2)]);
+    let late!: (value: Row) => void;
+    w.act.mockImplementationOnce(() => new Promise((resolve) => (late = resolve)));
+    scrollTo(w, 700);
+    w.act.mockImplementationOnce(async () => page(["b1"], 2));
+    w.type("dog");
+    await pause();
+    late(page(["a9"], 3));
+    await settle();
+    expect(w.calls("gifSearch").at(-1)).toEqual([
+      "gifSearch",
+      { query: "dog", limit: 10, provider: "giphy" },
+    ]);
+    expect(cellIds(w)).toHaveLength(1);
+    scrollTo(w, 700);
+    await settle();
+    expect(w.calls("gifSearch").at(-1)).toEqual([
+      "gifSearch",
+      { query: "dog", limit: 10, provider: "giphy", cursor: 2 },
+    ]);
+  });
+
+  it("closing drops a page that lands late", async () => {
+    const w = await results([page(["a1", "a2"], 2)]);
+    let late!: (value: Row) => void;
+    w.act.mockImplementationOnce(() => new Promise((resolve) => (late = resolve)));
+    scrollTo(w, 700);
+    w.picker.close();
+    late(page(["a3"], 3));
+    await settle();
+    expect(cellIds(w)).toHaveLength(2);
+  });
 });

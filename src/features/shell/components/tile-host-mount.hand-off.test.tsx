@@ -156,7 +156,7 @@ describe("a file tile's tab moving to another window", () => {
       acks.push(reply);
       return "committed";
     });
-    await act(() => handOff.onHandOff({ key, moveId: "m1", budgetMs: 200 }));
+    await act(() => handOff.onHandOff({ key, moveId: "m1", budgetMs: 200, origin: "push" }));
     await settle();
 
     expect(viewers.flushes).toEqual([key.id]);

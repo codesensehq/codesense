@@ -90,6 +90,22 @@ describe("useMarkActiveSessionSeen", () => {
     expect(seen("s-a")).toBe(true);
   });
 
+  it("as the bottom slot, a saved hidden pane still watches: the slot always shows", () => {
+    act(() => {
+      useViewerStore.setState({ terminalVisible: false });
+      useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+    });
+    try {
+      renderHook(() => useMarkActiveSessionSeen());
+      crash("s-a");
+      expect(seen("s-a")).toBe(true);
+      // The pane's own flag is the saved one, untouched.
+      expect(useViewerStore.getState().terminalVisible).toBe(false);
+    } finally {
+      act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false }));
+    }
+  });
+
   it("watches the active team's tab only; another open team's focused tab is not watched", () => {
     const OTHER = "acme:other";
     seedTerminalTabs(OTHER, "ws-o", ["s-o"], { active: "s-o" });

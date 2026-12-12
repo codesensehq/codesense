@@ -137,9 +137,13 @@ function sources(dir: string, out: string[] = []): string[] {
 
 /** The layout keys `app-state.json` holds today, each until its layout moves to group files. */
 const LAYOUT_KEYS = [
-  "customGroupsByTeam",
   "foregroundLayout",
   "foregroundLayoutByRail",
+  // The old tile layouts' names and members (no layout: a layout's tiles are its file), saved
+  // only until the migration makes each a named workspace (`layout-migration.ts`).
+  "namedGroupsByTeam",
+  // Per team, whether its old tile layouts were all made workspaces: a flag, no layout.
+  "layoutsMigrated",
   "rightPaneLayout",
   "rightPaneRatio",
   "rightPaneSplitRatio",
@@ -147,7 +151,6 @@ const LAYOUT_KEYS = [
   "terminalViewerFocus",
   "terminalViewerGrid",
   "trayBaseOrderByTeam",
-  "workspaceGroupVersionsByTeam",
   "workspaceOrderByTeam",
 ];
 
@@ -317,7 +320,7 @@ describe("app-state.json layout keys", () => {
   });
 
   it("the Rust side writes no new layout key under viewer", () => {
-    expect(rustKeys(), "the group save still writes its keys").toContain("customGroupsByTeam");
+    expect(rustKeys(), "the old groups are no longer written").not.toContain("customGroupsByTeam");
     expect(newLayoutKeys(rustKeys()), "a layout is saved through the group store").toEqual([]);
   });
 

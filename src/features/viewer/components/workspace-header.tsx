@@ -1,20 +1,22 @@
 // SPDX-License-Identifier: MIT
 /**
- * A story workspace's header, above its tiles while tiles are on: who launched the story's lead,
- * the story's id, title and stage, a needs chip while something about the story waits on the
- * person, the Diff button, and ⋯ (the story's team and its threads). Once the story merged it
- * also reads the merged line and offers "Close and keep the workspace".
+ * A workspace's header, drawn at the top of the workspace's own tile (`tile-host-mount.tsx`)
+ * while tiles are on, so it spans that tile alone: the group's first chrome level (SV-TW-331).
+ * A story's is one line of the workspace's name, its status (a seam that shows nothing yet), ⋯
+ * (Open Party, Copy link), – and the one expand / restore (`controls`), and × (closes and saves
+ * the layout), with the "◉ Party" chip (`StoryWorkspacePartyButton`) before ⋯: there is no
+ * app-wide bar to hold it. Any other workspace's is the plain group header with its label and the
+ * same controls, and ⌥⌘G opens its room.
  *
- * It is the `workspace-header` F6 stop, between the nav and the tiles. As it narrows the needs
- * chip shortens first, then the chain (down to "story lead ›"), then the title, which keeps
- * 160 px: the order comes from how much each part shrinks, so it follows the header's own fit and
- * not the window's width.
+ * It is the `workspace-header` F6 stop, between the nav and the tiles: with several workspace
+ * tiles, the focused one's header, else the active workspace's. As it narrows the name truncates
+ * first; ⋯, –, the box and × never drop.
  *
- * Each part reads only what it shows: the chip reads the needs-you set narrowed to this story, so
- * another team's agent starting or asking re-renders the chip and nothing else here.
+ * A nested workspace also starts with the breadcrumb (`workspace-breadcrumb.tsx`), which folds its
+ * middle crumbs before it takes more than 40% of the row.
  */
-import { MoreHorizontal } from "lucide-react";
-import { memo, useEffect, useMemo, useState } from "react";
+import { MoreHorizontal, X } from "lucide-react";
+import { useEffect, useState, type PointerEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { Button } from "@/components/ui/button";
@@ -22,91 +24,259 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { goToSession } from "@/features/inbox/actions";
-import {
-  useInboxSessionsStore,
-  useWatchInboxSessions,
-} from "@/features/inbox/hooks/use-inbox-sessions";
-import { useWorkspaceChat } from "@/features/workspace-chat/hooks/use-workspace-chat";
-import { parseTeamKey } from "@/shared/lib/team-key";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { InfoTip } from "@/components/ui/tooltip";
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import { DimmedMenuItem } from "@/shared/components/dimmed-menu-item";
+import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
+import { hasOverlayTitleBar, startDragging } from "@/shared/lib/titlebar";
+import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { useLandmark } from "@/shared/tiling/landmarks";
-import { readFile } from "@/tauri/commands";
 
-import { useMergedFacts } from "../hooks/use-merged-facts";
-import { useStoryDiff } from "../hooks/use-story-diff";
-import { teamPlace, useWaitingItems } from "../hooks/use-waiting-set";
+import { useStoryFacts } from "../hooks/use-story-facts";
+import { useWorkspaceLabel } from "../hooks/use-workspace-label";
 import { useActiveWorkspaceId } from "../lib/cli-workspace/store/terminal-selectors";
 import { closeAndKeepInApp } from "../lib/story-workspace-app";
 import { agentsClosingEnds, isMergedStage, type CloseAndKeepResult } from "../lib/close-and-keep";
-import { agentKeyOfHandle } from "../lib/session-of-agent-key";
-import { ENDED, storyLead } from "../lib/story-workspace";
-import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
-import { storySummary } from "../lib/story-summary";
-import { openKeyInTiles } from "../lib/tile-key-actions";
+import { partyReason, partyTarget } from "../lib/party-member";
+import { openPartyChat } from "../lib/open-party-tab";
+import { closeWorkspace } from "../lib/terminal-close";
 import {
-  leadChain,
-  mergedLine,
-  needsChipText,
-  spanText,
-  storyPr,
-  storyNeeds,
-  type NeedsYouRow,
-} from "../lib/workspace-header-model";
+  GroupControlButtons,
+  GroupDragGrip,
+  groupDragDown,
+  TileGroupHeader,
+  type GroupControls,
+} from "./tile-group-header";
+import { TileLockBadge } from "./tile-lock-badge";
+import { UndoLayoutItem } from "./tile-move-menu";
+import { useBreadcrumb, WorkspaceBreadcrumb, type Breadcrumb } from "./workspace-breadcrumb";
+import { StoryWorkspacePartyButton } from "./workspace-party-button";
 
-/** The header of `teamKey`'s active workspace, when it is a story's; nothing otherwise. */
-export function StoryWorkspaceHeader({ teamKey }: { teamKey: string | null }) {
-  const activeId = useActiveWorkspaceId(teamKey ?? "");
-  const workspace = useViewerStore((s) =>
-    teamKey && activeId ? s.workspaces[teamKey]?.find((w) => w.id === activeId) : undefined,
-  );
-  if (!teamKey || workspace?.kind !== "story" || !workspace.storyId) return null;
-  return <WorkspaceHeader teamKey={teamKey} workspace={workspace} storyId={workspace.storyId} />;
-}
+/** The header's row. */
+const HEADER_ROW = "h-8 min-w-0 shrink-0 border-b border-border";
 
-interface StoryFacts {
-  title: string | null;
-  stage: string | null;
-  /** The PR it merged in, from the front matter's `pr`, when it names one. */
-  pr: number | null;
-}
+/** Starts the tiles' drag of the workspace's whole tile, pressed on its header. */
+type DragPress = (e: PointerEvent<HTMLElement>) => void;
 
-const NO_FACTS: StoryFacts = { title: null, stage: null, pr: null };
-
-/** The story file's title, stage and PR, read again when its path changes. */
-function useStoryFacts(path: string | undefined): StoryFacts {
-  const [facts, setFacts] = useState<StoryFacts & { path?: string }>(NO_FACTS);
-  useEffect(() => {
-    if (!path) return;
-    let live = true;
-    readFile(path)
-      .then((text) => {
-        const { title, stage } = storySummary(text);
-        if (live) setFacts({ path, title, stage, pr: storyPr(text) });
+/** A header row's pointerdown while it drags its tile: a press that starts the drag is the
+ *  header's own, never the drag of a tile around it. */
+const dragDownOf = (onDragPress: DragPress | undefined) =>
+  onDragPress
+    ? groupDragDown((e) => {
+        e.stopPropagation();
+        onDragPress(e);
       })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [path]);
-  return facts.path === path ? facts : NO_FACTS;
+    : undefined;
+
+/** The header of the workspace `workspaceId`, for its tile's frame: a story's, or, for one that is
+ *  nested or has child workspaces, the breadcrumb with the group's controls, else the plain group
+ *  header with the workspace's label. Only one header is the `workspace-header` F6 stop: the
+ *  focused workspace tile's (`focusedWorkspace`, null while no workspace tile holds focus), else
+ *  the active workspace's. `controls` are the group's – and expand / restore; `onDragPress`, set,
+ *  makes the header the drag handle of the workspace's whole tile. */
+export function StoryWorkspaceHeader({
+  teamKey,
+  workspaceId,
+  focusedWorkspace = null,
+  controls = {},
+  naming,
+  onDragPress,
+}: {
+  teamKey: string | null;
+  workspaceId: string;
+  focusedWorkspace?: string | null;
+  controls?: GroupControls;
+  /** The tile group's name and its rename, as every group's header has them. */
+  naming?: GroupNaming;
+  onDragPress?: DragPress;
+}) {
+  const landmark = useIsHeaderStop(teamKey, workspaceId, focusedWorkspace);
+  const workspace = useViewerStore((s) =>
+    teamKey ? s.workspaces[teamKey]?.find((w) => w.id === workspaceId) : undefined,
+  );
+  const breadcrumb = useBreadcrumb(teamKey, workspaceId);
+  // The Foreman's workspace is no group to minimize, expand or close: it draws no header.
+  if (!teamKey || !workspace || workspace.kind === "root") return null;
+  if (workspace.kind === "story" && workspace.storyId) {
+    return (
+      <WorkspaceHeader
+        teamKey={teamKey}
+        workspace={workspace}
+        storyId={workspace.storyId}
+        landmark={landmark}
+        controls={controls}
+        onDragPress={onDragPress}
+      />
+    );
+  }
+  if (breadcrumb) {
+    return (
+      <BreadcrumbHeader
+        teamKey={teamKey}
+        workspaceId={workspaceId}
+        breadcrumb={breadcrumb}
+        landmark={landmark}
+        controls={controls}
+        onDragPress={onDragPress}
+      />
+    );
+  }
+  return (
+    <PlainWorkspaceHeader
+      teamKey={teamKey}
+      workspace={workspace}
+      landmark={landmark}
+      controls={controls}
+      naming={naming}
+      onDragPress={onDragPress}
+    />
+  );
+}
+
+/** A tile group's name (null: its default, the workspace's label) and its rename, which answers
+ *  why a name is refused. */
+export interface GroupNaming {
+  name: string | null;
+  onRename?: (name: string) => string | null;
+  /** A person locked the group: no rename and no × until they unlock it, and a lock badge. */
+  locked?: boolean;
+}
+
+/** Any other workspace's header: the group header with its group's name (the workspace's label
+ *  until renamed, as any group renames), –, the box and ×, which closes the workspace (its tile
+ *  goes with it; nothing is deleted). */
+function PlainWorkspaceHeader({
+  teamKey,
+  workspace,
+  landmark,
+  controls,
+  naming,
+  onDragPress,
+}: {
+  teamKey: string;
+  workspace: Workspace;
+  landmark: boolean;
+  controls: GroupControls;
+  naming?: GroupNaming;
+  onDragPress?: DragPress;
+}) {
+  const landmarkRef = useLandmark("workspace-header", landmark);
+  const label = useWorkspaceLabel(workspace);
+  const locked = naming?.locked === true;
+  return (
+    <TileGroupHeader
+      name={naming?.name ?? label}
+      onRename={locked ? undefined : naming?.onRename}
+      headerRef={landmarkRef}
+      testId="workspace-header"
+      onClose={locked ? undefined : () => void closeWorkspace(teamKey, workspace.id)}
+      closeLabel="Close"
+      onDragPress={onDragPress}
+      {...controls}
+    >
+      {locked && <TileLockBadge />}
+    </TileGroupHeader>
+  );
+}
+
+/** Whether the header of `workspaceId` is the F6 stop: the focused workspace tile's, else the
+ *  active workspace's. */
+function useIsHeaderStop(
+  teamKey: string | null,
+  workspaceId: string,
+  focusedWorkspace: string | null,
+): boolean {
+  const activeId = useActiveWorkspaceId(teamKey ?? "");
+  return focusedWorkspace ? focusedWorkspace === workspaceId : activeId === workspaceId;
+}
+
+/** A nested workspace's header: the breadcrumb, then the group's controls. */
+function BreadcrumbHeader({
+  teamKey,
+  workspaceId,
+  breadcrumb,
+  landmark,
+  controls,
+  onDragPress,
+}: {
+  teamKey: string;
+  workspaceId: string;
+  breadcrumb: Breadcrumb;
+  landmark: boolean;
+  controls: GroupControls;
+  onDragPress?: DragPress;
+}) {
+  const landmarkRef = useLandmark("workspace-header", landmark);
+  return (
+    <div
+      ref={landmarkRef}
+      role="toolbar"
+      aria-label="Workspace header"
+      data-testid="workspace-header"
+      className={`${HEADER_ROW} flex items-center gap-2 overflow-hidden px-2 text-xs`}
+      onPointerDown={dragDownOf(onDragPress)}
+    >
+      {onDragPress && <GroupDragGrip />}
+      <WorkspaceBreadcrumb
+        teamKey={teamKey}
+        workspaceId={workspaceId}
+        breadcrumb={breadcrumb}
+        cap={1}
+      />
+      <span className="ml-auto" />
+      <GroupControlButtons {...controls} />
+    </div>
+  );
+}
+
+/** Where the workspace's own `status` field will show. It reads nothing yet and renders nothing:
+ *  the field comes with the workspace metadata slice, and this is the one place it plugs in. */
+function WorkspaceStatus(_props: { teamKey: string; workspace: Workspace }): null {
+  return null;
+}
+
+const CONTROL = "shrink-0 rounded p-1 hover:bg-muted";
+
+/** The header's empty middle. On macOS, where there is no app-wide bar to drag, it drags the
+ *  window (frame 9), never the workspace's tile; elsewhere the OS's own title bar does. */
+function WindowDragSpace() {
+  const drags = hasOverlayTitleBar();
+  return (
+    <span
+      data-testid="workspace-header-drag-space"
+      data-window-drag={drags ? "" : undefined}
+      className="ml-auto min-w-2 flex-1 self-stretch"
+      onPointerDown={drags ? (e) => e.stopPropagation() : undefined}
+      onMouseDown={drags ? startDragging : undefined}
+    />
+  );
 }
 
 export function WorkspaceHeader({
   teamKey,
   workspace,
   storyId,
+  landmark = true,
+  controls = {},
+  onDragPress,
 }: {
   teamKey: string;
   workspace: Workspace;
   storyId: string;
+  landmark?: boolean;
+  controls?: GroupControls;
+  onDragPress?: DragPress;
 }) {
-  const landmarkRef = useLandmark("workspace-header");
-  const facts = useStoryFacts(workspace.storyFilePath);
-  const title = facts.title ?? workspace.storyTitle ?? null;
+  const landmarkRef = useLandmark("workspace-header", landmark);
+  const breadcrumb = useBreadcrumb(teamKey, workspace.id);
+  // Read again when the file changes; the name falls back to the id until it loads.
+  const facts = useStoryFacts(workspace.storyFilePath, workspace.storyStatus);
+  const name = facts.title ?? workspace.storyTitle ?? storyId;
   const merged = isMergedStage(facts.stage);
   return (
     <div
@@ -114,171 +284,38 @@ export function WorkspaceHeader({
       role="toolbar"
       aria-label="Workspace header"
       data-testid="workspace-header"
-      className="flex h-8 min-w-0 shrink-0 items-center gap-2 overflow-hidden border-b border-border px-2 text-xs"
+      className={`${HEADER_ROW} flex items-center gap-1 overflow-hidden px-2 text-xs`}
+      onPointerDown={dragDownOf(onDragPress)}
     >
-      <LeadChain storyId={storyId} />
-      <span className="shrink-0 font-medium" data-testid="workspace-header-id">
-        {storyId}
+      {onDragPress && <GroupDragGrip />}
+      {breadcrumb && (
+        <WorkspaceBreadcrumb
+          teamKey={teamKey}
+          workspaceId={workspace.id}
+          breadcrumb={breadcrumb}
+          cap={0.4}
+        />
+      )}
+      <span
+        className={`min-w-0 shrink truncate font-medium${onDragPress ? " cursor-grab" : ""}`}
+        data-testid="workspace-header-name"
+        title={name}
+      >
+        {name}
       </span>
-      {title && (
-        <span
-          className="min-w-[160px] shrink truncate"
-          style={{ flexShrink: 1 }}
-          data-testid="workspace-header-title"
-          title={title}
-        >
-          {title}
-        </span>
-      )}
-      {facts.stage && (
-        <span
-          className="shrink-0 rounded-full border border-border px-1.5 text-muted-foreground"
-          data-testid="workspace-header-stage"
-        >
-          {merged ? "Done" : facts.stage}
-        </span>
-      )}
-      <NeedsChip teamKey={teamKey} storyId={storyId} />
-      <span className="ml-auto" />
-      <DiffButton teamKey={teamKey} storyId={storyId} merged={merged} />
-      <HeaderMenu teamKey={teamKey} storyId={storyId} workspaceId={workspace.id} />
-      {merged && (
-        <MergedClose teamKey={teamKey} workspaceId={workspace.id} storyId={storyId} pr={facts.pr} />
-      )}
+      <WorkspaceStatus teamKey={teamKey} workspace={workspace} />
+      <WindowDragSpace />
+      <StoryWorkspacePartyButton teamKey={teamKey} workspace={workspace} />
+      <HeaderMenu teamKey={teamKey} workspace={workspace} />
+      <GroupControlButtons {...controls} />
+      <HeaderClose teamKey={teamKey} workspaceId={workspace.id} storyId={storyId} merged={merged} />
     </div>
   );
 }
 
-/**
- * How the header gives up width as it narrows: the needs chip first, then the chain, then the
- * title (which keeps 160 px). Flex shrink weighs each factor by the item's width, so the factors
- * are far enough apart that each item gives up next to nothing until the one before it is at its
- * least. The trigger is the header's fit, not the window's width.
- */
-const CHIP_SHRINK = 1_000_000;
-const CHAIN_SHRINK = 10_000;
-
-/** "Foreman › ‹lead› › story lead": who launched the story's lead, root first. It shrinks after
- *  the chip, clipping the launchers from the left so "story lead" stays. */
-const LeadChain = memo(function LeadChain({ storyId }: { storyId: string }) {
-  useWatchInboxSessions();
-  const names = useInboxSessionsStore(
-    useShallow((s) => {
-      const lead = storyLead(storyId, s.sessions);
-      return lead ? leadChain(lead, s.sessions) : null;
-    }),
-  );
-  if (names === null) {
-    return (
-      <span className="shrink-0 text-muted-foreground" data-testid="workspace-header-chain">
-        no story lead
-      </span>
-    );
-  }
-  return (
-    <span
-      className="flex min-w-0 justify-end overflow-hidden whitespace-nowrap text-muted-foreground"
-      style={{ flexShrink: CHAIN_SHRINK }}
-      data-testid="workspace-header-chain"
-    >
-      {names.length > 0 && (
-        <span
-          className="min-w-0 shrink overflow-hidden"
-          style={{ direction: "rtl" }}
-          data-testid="workspace-header-chain-up"
-        >
-          <bdi>{names.map((name) => `${name} › `).join("")}</bdi>
-        </span>
-      )}
-      <span className="shrink-0">story lead</span>
-    </span>
-  );
-});
-
-/** The story's needs-you items: the host's set for the team, narrowed to the story's sessions. */
-function useStoryWaiting(teamKey: string, storyId: string): NeedsYouRow[] {
-  const rows = useWaitingItems(teamPlace(teamKey));
-  const sessions = useInboxSessionsStore((s) => s.sessions);
-  return useMemo(
-    () => (rows ? storyNeeds(rows, sessions, storyId) : []),
-    [rows, sessions, storyId],
-  );
-}
-
-/** "‹N› ‹kind›: ‹summary›" with Answer, only while something about the story waits. */
-const NeedsChip = memo(function NeedsChip({
-  teamKey,
-  storyId,
-}: {
-  teamKey: string;
-  storyId: string;
-}) {
-  const items = useStoryWaiting(teamKey, storyId);
-  const text = needsChipText(items);
-  const sessions = useInboxSessionsStore((s) => s.sessions);
-  if (!text) return null;
-  const first = items[0];
-  const answer = () => {
-    const row = sessions?.find((r) => r.sessionId === first.session || r.handle === first.session);
-    if (row) void goToSession(row.handle);
-  };
-  return (
-    <span
-      className="flex min-w-0 items-center gap-1 rounded-full bg-muted px-1.5"
-      style={{ flexShrink: CHIP_SHRINK }}
-      data-testid="workspace-header-needs"
-    >
-      <span className="truncate" title={text} data-testid="workspace-header-needs-text">
-        {text}
-      </span>
-      <button type="button" className="shrink-0 underline" onClick={answer}>
-        Answer
-      </button>
-    </span>
-  );
-});
-
-/** The Diff button: one plain button in five states. A live one opens or focuses the Diff tile;
- *  a dimmed one is `aria-disabled` and does nothing. */
-const DiffButton = memo(function DiffButton({
-  teamKey,
-  storyId,
-  merged,
-}: {
-  teamKey: string;
-  storyId: string;
-  merged: boolean;
-}) {
-  const { diff, face, key } = useStoryDiff(storyId, merged);
-  return (
-    <button
-      type="button"
-      data-testid="workspace-header-diff"
-      data-state={diff.state}
-      aria-disabled={face.live ? undefined : "true"}
-      title={face.tip}
-      className={`shrink-0 rounded px-1.5 hover:bg-muted ${face.live ? "" : "opacity-50"}`}
-      onClick={() => {
-        if (face.live && key) openKeyInTiles(teamKey, key);
-      }}
-    >
-      {face.label}
-    </button>
-  );
-});
-
-/** ⋯: "Team: ‹team›" (the story's own team) and "Story threads (N)". */
-function HeaderMenu({
-  teamKey,
-  storyId,
-  workspaceId,
-}: {
-  teamKey: string;
-  storyId: string;
-  workspaceId: string;
-}) {
+/** ⋯: Open Party, Copy link and Undo layout change. */
+function HeaderMenu({ teamKey, workspace }: { teamKey: string; workspace: Workspace }) {
   const [open, setOpen] = useState(false);
-  const { teamName } = parseTeamKey(teamKey);
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
@@ -286,75 +323,71 @@ function HeaderMenu({
           type="button"
           aria-label="More"
           data-testid="workspace-header-more"
-          className="shrink-0 rounded p-0.5 hover:bg-muted"
+          className={CONTROL}
         >
           <MoreHorizontal className="size-4" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <DropdownMenuLabel data-testid="workspace-header-team">
-          Team: {teamName ?? "none"}
-        </DropdownMenuLabel>
-        {open && <StoryThreadsItem teamKey={teamKey} storyId={storyId} workspaceId={workspaceId} />}
+        {open && <PartyChatItem teamKey={teamKey} workspace={workspace} />}
+        <DropdownMenuItem
+          data-testid="workspace-header-copy-link"
+          onSelect={() => {
+            navigator.clipboard
+              ?.writeText(workspace.storyFilePath ?? workspace.storyId ?? workspace.id)
+              .catch(() => {
+                /* clipboard unavailable */
+              });
+          }}
+        >
+          Copy link
+        </DropdownMenuItem>
+        <UndoLayoutItem teamKey={teamKey} />
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
-/** "Story threads (N)": the story's own thread, read only while ⋯ is open. It shows the story
- *  lead's tile and opens the room it shares with the story's workspace there, in its chat's
- *  group pane. Dimmed while no live lead holds the room. */
-function StoryThreadsItem({
-  teamKey,
-  storyId,
-  workspaceId,
-}: {
-  teamKey: string;
-  storyId: string;
-  workspaceId: string;
-}) {
-  const lead = useInboxSessionsStore(
-    useShallow((s) => {
-      const row = storyLead(storyId, s.sessions);
-      return row?.sessionId && !ENDED.has(row.state)
-        ? { handle: row.handle, sessionId: row.sessionId, room: row.chatWorkspaceId ?? null }
-        : null;
-    }),
-  );
-  const chat = useWorkspaceChat(lead?.room ?? workspaceId);
-  const open = () => {
-    if (!lead) return;
-    const key = agentKeyOfHandle(lead.handle);
-    if (key) openKeyInTiles(teamKey, key);
-    useAgentInboxRailStore.getState().openGroup(lead.sessionId, { show: true });
-  };
+/** "Open Party": the workspace's room as a Party tab, as the header's Party button and ⌥⌘G open
+ *  it (`partyTarget`). Dimmed, saying why, while no agent has joined the room. */
+function PartyChatItem({ teamKey, workspace }: { teamKey: string; workspace: Workspace }) {
+  const kind = useInboxSessionsStore((s) => partyTarget(workspace, s.sessions).kind);
+  const keystroke = formatKeystrokeDisplay(useEffectiveShortcut("viewer.open-group-chat"));
+  const reason = partyReason({ kind });
   return (
-    <DropdownMenuItem disabled={!lead} onSelect={open} data-testid="workspace-header-threads">
-      Story threads ({chat.messages?.length ?? 0})
-    </DropdownMenuItem>
+    <DimmedMenuItem
+      reason={reason}
+      onSelect={() => openPartyChat(teamKey, workspace)}
+      data-testid="workspace-header-party-chat"
+    >
+      Open Party
+      {keystroke && <DropdownMenuShortcut>{keystroke}</DropdownMenuShortcut>}
+    </DimmedMenuItem>
   );
 }
 
-/** Once merged: "Merged in #‹n› after ‹duration›, $‹cost›", the agents closing ends, and "Close
- *  and keep the workspace", which ends them and keeps the arrangement. A working agent is never
- *  ended silently: the closing line names it and asks, and "Close when ‹agent› is done" closes
- *  once none of them is working. */
-function MergedClose({
+/**
+ * ×: closes the workspace and saves its layout; nothing is deleted. Before the story merges, or
+ * for a workspace that is not a story's, it asks nothing and the agents keep running. After the
+ * merge a small confirm lists the agents closing ends. A working agent is never ended silently:
+ * the confirm offers "Close when done" (closes once none is working), "End now" and "Cancel".
+ */
+function HeaderClose({
   teamKey,
   workspaceId,
   storyId,
-  pr,
+  merged,
 }: {
   teamKey: string;
   workspaceId: string;
   storyId: string;
-  pr: number | null;
+  merged: boolean;
 }) {
+  const [open, setOpen] = useState(false);
   const [refused, setRefused] = useState<Extract<CloseAndKeepResult, { closed: false }> | null>(
     null,
   );
   const [waiting, setWaiting] = useState(false);
-  const facts = useMergedFacts(storyId, true);
   const ending = useInboxSessionsStore(
     useShallow((s) => agentsClosingEnds(storyId, s.sessions).map((row) => row.displayName)),
   );
@@ -365,11 +398,9 @@ function MergedClose({
       : false,
   );
   const close = async (endBusy: boolean) => {
-    const result = await closeAndKeepInApp(teamKey, workspaceId, storyId, {
-      merged: true,
-      endBusy,
-    });
+    const result = await closeAndKeepInApp(teamKey, workspaceId, storyId, { merged, endBusy });
     setRefused(result.closed ? null : result);
+    if (result.closed) setOpen(false);
   };
   useEffect(() => {
     if (!waiting || busyNow) return;
@@ -377,56 +408,84 @@ function MergedClose({
     void close(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- closes once, when the wait ends
   }, [waiting, busyNow]);
-  const line = (
-    <span className="shrink-0 text-muted-foreground" data-testid="workspace-header-merged">
-      {mergedLine({
-        pr: pr ?? facts.pr,
-        duration: facts.spanMs === null ? null : spanText(facts.spanMs),
-        cost: facts.costUsd,
-      })}
-    </span>
+  const cancel = () => {
+    setWaiting(false);
+    setRefused(null);
+    setOpen(false);
+  };
+  const button = (
+    <button
+      type="button"
+      data-testid="workspace-header-close"
+      aria-label="Close"
+      className={CONTROL}
+      onClick={merged ? undefined : () => void close(false)}
+    >
+      <X size={12} />
+    </button>
   );
-  if (busy) {
-    const names = busy.map((b) => b.name).join(", ");
+  if (!merged)
     return (
-      <span className="flex shrink-0 items-center gap-1" data-testid="workspace-header-closing">
-        {line}
-        <Button size="sm" variant="outline" disabled={waiting} onClick={() => setWaiting(true)}>
-          Close when {names} is done
-        </Button>
-        <Button size="sm" variant="outline" onClick={() => void close(true)}>
-          End {names} now
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => {
-            setWaiting(false);
-            setRefused(null);
-          }}
-        >
-          Not now
-        </Button>
-      </span>
+      <InfoTip label="Close · saves the layout" side="bottom">
+        {button}
+      </InfoTip>
     );
-  }
+  const names = busy?.map((b) => b.name).join(", ");
   return (
-    <span className="flex shrink-0 items-center gap-1">
-      {line}
-      {ending.length > 0 && (
-        <span className="text-muted-foreground" data-testid="workspace-header-closing-ends">
-          Closing ends {ending.join(", ")}
-        </span>
-      )}
-      {refused && (
-        <span role="status" className="text-destructive" data-testid="workspace-header-close-error">
-          {closeRefusalText(refused)}
-        </span>
-      )}
-      <Button size="sm" variant="outline" onClick={() => void close(false)}>
-        Close and keep the workspace
-      </Button>
-    </span>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (next) setOpen(true);
+        else cancel();
+      }}
+    >
+      <InfoTip label="Close · saves the layout" side="bottom">
+        <PopoverTrigger asChild>{button}</PopoverTrigger>
+      </InfoTip>
+      <PopoverContent
+        align="end"
+        className="flex w-72 flex-col gap-2 p-3 text-xs"
+        data-testid="workspace-header-close-confirm"
+      >
+        {busy ? (
+          <p>{names} is still working.</p>
+        ) : (
+          <p>
+            Close {storyId}?{ending.length > 0 && ` This ends ${ending.join(", ")}.`} The layout is
+            saved.
+          </p>
+        )}
+        {refused && refused.reason !== "busyAgent" && (
+          <p role="status" className="text-destructive" data-testid="workspace-header-close-error">
+            {closeRefusalText(refused)}
+          </p>
+        )}
+        <div className="flex justify-end gap-1">
+          {busy ? (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={waiting}
+                onClick={() => setWaiting(true)}
+              >
+                Close when done
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => void close(true)}>
+                End now
+              </Button>
+            </>
+          ) : (
+            <Button size="sm" variant="outline" onClick={() => void close(false)}>
+              Close
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" onClick={cancel}>
+            Cancel
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 

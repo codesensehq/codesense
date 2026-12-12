@@ -52,5 +52,16 @@ export const GIF_COPY={
  },
  noResults:{big:query=>`No GIFs for “${query}”`,body:'Try fewer or different words.'},
  wait:seconds=>seconds>=90?`${Math.ceil(seconds/60)} min`:`${Math.max(1,Math.ceil(seconds))} s`,
- stage:{remove:'Remove GIF',thumb:alt=>`GIF: ${alt||'no alt text'}. Backspace removes it.`,alt:'Alt text',required:'required',placeholder:'Describe the GIF for agents',help:name=>`From ${name}'s title. Agents read this instead of the GIF.`,missing:'Add alt text to send. Agents only see this text.'},
+ stage:{remove:'Remove GIF',thumb:alt=>`GIF: ${alt}. Backspace removes it.`,group:alt=>`GIF to send: ${alt}`,more:'More for this GIF',edit:'Edit description',description:'Description',descTitle:'Description: agents read it instead of the GIF',save:'save',cancel:'cancel',fallback:'GIF'},
+};
+// The emoji picker's words. Its skin tones, Default to Dark, name tone 0..5.
+export const EMOJI_COPY={
+ dialog:'All emoji',search:'Search emoji',clear:'Clear search',close:'Close',categories:'Categories',grid:'Emoji',skinTone:'Skin tone',
+ tones:['Default','Light','Medium-light','Medium','Medium-dark','Dark'],toneLabel:name=>`Skin tone: ${name}`,toneNote:name=>`${name} skin tone`,
+ recent:'Recent',recentlyUsed:'Recently used',results:'Results',
+ loading:'Loading emoji',loadFailed:"Couldn't load emoji.",loadFailedStatus:"Couldn't load emoji",retry:'Retry',
+ noResults:query=>`No emoji for "${query}"`,noResultsHint:'Try a shorter word, or a feeling like "happy" or "done".',noResultsStatus:query=>`No emoji for ${query}`,
+ resultCount:n=>n+(n===1?' result':' results'),
+ move:'move',inserts:'inserts',clears:'clears',closes:'closes',clearsSearch:'clears the search',
+ shortcodes:query=>`Emoji matching :${query}`,shortcodesStatus:n=>`${n} emoji, up and down arrows to choose`,choose:'choose',or:'or',dismisses:'dismisses',
 };

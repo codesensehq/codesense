@@ -23,8 +23,25 @@ pub enum IdRule {
     Generated,
 }
 
+/// How a collection keeps its data (`design/SV-APPS/app-spec.md` Part 3). `Owned` is every
+/// collection people and agents write, with history in Private scope. `Cached` is an app's copy
+/// of external data: only its app's sync and verbs write it. `Live` keeps nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Mode {
+    Live,
+    Cached,
+    #[default]
+    Owned,
+}
+
 /// The actions a collection can reserve for people in `humanOnly`.
-pub(crate) const HUMAN_ONLY_ACTIONS: [&str; 3] = ["delete", "write", "setFields"];
+/// The built-in collection of the Browser tile's bookmarks.
+pub(crate) const BOOKMARKS: &str = "bookmarks";
+/// The built-in collection of the Browser tile's history (`records::browser`).
+pub(crate) const HISTORY: &str = "history";
+
+pub(crate) const HUMAN_ONLY_ACTIONS: [&str; 4] = ["create", "delete", "write", "setFields"];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -63,6 +80,25 @@ pub struct Collection {
     pub fields: BTreeMap<String, FieldDef>,
     pub order: Vec<String>,
     pub options: Options,
+    pub mode: Mode,
+}
+
+/// A collection name more than one place declares, and those places. When an app is one of
+/// them, none of them is served.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Conflict {
+    pub(crate) name: String,
+    pub(crate) declarers: Vec<String>,
+}
+
+impl Conflict {
+    pub(crate) fn message(&self) -> String {
+        format!(
+            "collection {} is declared by {}, so none of them is served; rename one",
+            self.name,
+            self.declarers.join(" and ")
+        )
+    }
 }
 
 #[derive(Deserialize)]
@@ -138,8 +174,61 @@ pub(crate) fn load_collections_for(
     scope: Scope,
     caller: &crate::context_repo::caller_scope::CallerScope,
 ) -> Result<Vec<Collection>, String> {
+    load_collections_with_conflicts(root, scope, caller).map(|(collections, _)| collections)
+}
+
+/// The collections under `root`: the built-in ones, `content/schema/*.yaml`, and those valid
+/// app packages declare. A name an app shares with anything else is left out, with a
+/// [`Conflict`] naming every declarer.
+pub(crate) fn load_collections_with_conflicts(
+    root: &Path,
+    scope: Scope,
+    caller: &crate::context_repo::caller_scope::CallerScope,
+) -> Result<(Vec<Collection>, Vec<Conflict>), String> {
+    let mut out = load_declared(root, scope, caller)?;
+    let apps = crate::apps::app_collections(root, scope, caller);
+    let mut declarers: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for c in &out {
+        let by = if Collection::is_built_in(&c.name) && scope == Scope::Private {
+            format!("the built-in {}", c.name)
+        } else {
+            format!("content/schema/{}.yaml", c.name)
+        };
+        declarers.entry(c.name.clone()).or_default().push(by);
+    }
+    for (by, c) in &apps {
+        declarers
+            .entry(c.name.clone())
+            .or_default()
+            .push(by.clone());
+    }
+    let conflicts: Vec<Conflict> = declarers
+        .into_iter()
+        .filter(|(_, by)| by.len() > 1)
+        .map(|(name, declarers)| Conflict { name, declarers })
+        .collect();
+    let clashes = |name: &str| conflicts.iter().any(|c| c.name == name);
+    Vec::retain(&mut out, |c| !clashes(&c.name));
+    out.extend(
+        apps.into_iter()
+            .map(|(_, c)| c)
+            .filter(|c| !clashes(&c.name)),
+    );
+    for conflict in &conflicts {
+        log::warn!(target: "apps", "{}", conflict.message());
+    }
+    Ok((out, conflicts))
+}
+
+/// The built-in collections and `content/schema/*.yaml`; two schema files with one name are
+/// an error, as before apps.
+fn load_declared(
+    root: &Path,
+    scope: Scope,
+    caller: &crate::context_repo::caller_scope::CallerScope,
+) -> Result<Vec<Collection>, String> {
     let mut out = if scope == Scope::Private {
-        vec![Collection::notes()]
+        Collection::built_in_private()
     } else {
         vec![]
     };
@@ -204,7 +293,7 @@ pub(crate) fn load_collections_for(
             let kind = field
                 .kind
                 .map(|t| {
-                    if t == "boolean" {
+                    if t == "boolean" || t == "list" {
                         Ok(t)
                     } else {
                         canonical_field_type(&t)
@@ -233,6 +322,7 @@ pub(crate) fn load_collections_for(
             fields,
             order: d.order,
             options: d.options,
+            mode: Mode::Owned,
         });
     }
     Ok(out)
@@ -269,7 +359,85 @@ impl Collection {
                 recency: Some("local".into()),
                 ..Options::default()
             },
+            mode: Mode::Owned,
         }
+    }
+
+    /// The Browser tile's bookmarks, the person's own: the tile writes them as the person, and an
+    /// agent may read them but never add, edit or delete one.
+    pub fn bookmarks() -> Self {
+        Self::person_only(
+            BOOKMARKS,
+            &[
+                ("title", "text"),
+                ("url", "text"),
+                ("folder", "text"),
+                ("created", "number"),
+            ],
+            "created desc",
+        )
+    }
+
+    /// The Browser tile's history, one record per page (`records::browser::record_visit`): the
+    /// engine records visits as the host, the person deletes, and an agent may only read it.
+    pub fn history() -> Self {
+        Self::person_only(
+            HISTORY,
+            &[
+                ("url", "text"),
+                ("title", "text"),
+                ("visitedAt", "number"),
+                ("visitCount", "number"),
+                ("lastVisitedAt", "number"),
+                ("by", "text"),
+            ],
+            "lastVisitedAt desc",
+        )
+    }
+
+    /// A built-in Private collection only the person and the host write: every action an agent
+    /// could take is `humanOnly`. `url` is its one required field.
+    fn person_only(name: &str, fields: &[(&str, &str)], order: &str) -> Self {
+        let fields = fields
+            .iter()
+            .map(|(name, kind)| {
+                (
+                    (*name).into(),
+                    FieldDef {
+                        name: (*name).into(),
+                        r#type: Some((*kind).into()),
+                        allowed_values: vec![],
+                        required: *name == "url",
+                        official: false,
+                    },
+                )
+            })
+            .collect();
+        Self {
+            name: name.into(),
+            scope: Scope::Private,
+            folder: name.into(),
+            id: IdRule::Generated,
+            title: Some("title".into()),
+            fields,
+            order: vec![order.into()],
+            options: Options {
+                human_only: HUMAN_ONLY_ACTIONS.iter().map(|a| a.to_string()).collect(),
+                ..Options::default()
+            },
+            mode: Mode::Owned,
+        }
+    }
+
+    /// The person's built-in Private collections, declared by no file: Notes and the Browser
+    /// tile's own. A new one is one line here.
+    pub(crate) fn built_in_private() -> Vec<Self> {
+        vec![Self::notes(), Self::bookmarks(), Self::history()]
+    }
+
+    /// Whether `name` is one of the person's built-in collections.
+    pub(crate) fn is_built_in(name: &str) -> bool {
+        Iterator::any(&mut Self::built_in_private().iter(), |c| c.name == name)
     }
 
     pub(crate) fn validate_fields(&self, fields: &[(String, Value)]) -> Result<(), String> {
@@ -292,6 +460,9 @@ impl Collection {
                 }),
                 Some("number") => value.is_number(),
                 Some("boolean" | "yes-no") => value.is_boolean(),
+                Some("list") => value
+                    .as_array()
+                    .is_some_and(|items| Iterator::all(&mut items.iter(), Value::is_string)),
                 Some("date") => value.as_str().is_some_and(|s| {
                     s.len() == 10 && chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok()
                 }),

@@ -13,6 +13,14 @@ vi.mock("../lib/verb-dispatch", () => ({
   verbAnswer: vi.fn(),
 }));
 vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => true }));
+// A link's open with no host opener: the tiles' (`tile-link-navigate.test.ts`).
+const tileLinks = vi.hoisted(() => ({ open: vi.fn() }));
+vi.mock("@/features/viewer/lib/tile-link-navigate", () => ({
+  tileLinkNavigate:
+    (teamKey: string) =>
+    (...args: unknown[]) =>
+      tileLinks.open(teamKey, ...args),
+}));
 // The frame checks read the flag before any tile frame exists, as the tile host mount has them.
 beforeAll(() => readTileFlag());
 vi.mock("@/shared/lib/local-profile-session", () => ({ rendererPrincipal: async () => "42" }));
@@ -21,7 +29,20 @@ import { runRenderedDocumentRequest } from "@/shared/hooks/use-rendered-document
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { readTileFlag } from "@/shared/tiling/hosted-frame";
 import { StrictMode } from "react";
-import { render, screen, waitFor, cleanup, fireEvent, act } from "@testing-library/react";
+import {
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  cleanup,
+  fireEvent,
+  act,
+} from "@testing-library/react";
+import { requestSnapshot, useCanSnapshot } from "@/shared/lib/snapshot-request";
+
+// Whether a live viewer of `path` offers Snapshot to its file tab's ⋯ menu.
+const snapshotOffered = (path: string) => renderHook(() => useCanSnapshot(path)).result.current;
+import { useRemoteFileView } from "@/features/viewer/lib/remote-file-view";
 import { HtmlViewer, NETWORK_PROBLEM_GRACE_MS } from "./html-viewer";
 import { restorePlatform, setPlatform } from "@/test/platform";
 
@@ -29,6 +50,8 @@ import { restorePlatform, setPlatform } from "@/test/platform";
 // so they're initialized before the (hoisted) factories run.
 const {
   mockGetHttpApiPort,
+  mockBridgeResolveOpenTarget,
+  mockBridgeOpenTargetUpstream,
   mockGetDependencyStatus,
   mockWriteContentFile,
   mockToastSuccess,
@@ -44,6 +67,8 @@ const {
   mockLoggerWarn,
 } = vi.hoisted(() => ({
   mockGetHttpApiPort: vi.fn(),
+  mockBridgeResolveOpenTarget: vi.fn(),
+  mockBridgeOpenTargetUpstream: vi.fn(),
   mockGetDependencyStatus: vi.fn(),
   // SW-SD-1: the snapshot archive sink (already-exposed context writer).
   mockWriteContentFile: vi.fn(),
@@ -66,7 +91,10 @@ vi.mock("@/app/menu-action-dispatch", () => ({
   dispatchMenuAction: (...args: unknown[]) => mockDispatchMenuAction(...args),
   // A forwarded frame key runs the same action; these cases watch which action it names.
   dispatchFrameShortcut: (id: string) => mockDispatchMenuAction(id),
-  getMenuActionGate: () => ({
+}));
+vi.mock("@/shared/hooks/handle-shortcut-keydown", async (original) => ({
+  ...(await original<typeof import("@/shared/hooks/handle-shortcut-keydown")>()),
+  windowDispatchGate: () => ({
     settingsPanelOpen: false,
     hasActiveWorkspace: shortcutWorkspace !== null,
     hasTeam: true,
@@ -139,6 +167,9 @@ let shortcutOverrides: Record<string, string> = {};
 vi.mock("@/tauri/commands", async () => ({
   ...(await import("../../../../tests/support/fixtures/frame")).frameCommands(),
   bridgeDocContext: async () => null,
+  // A link's file is on this Mac unless a test says otherwise.
+  bridgeResolveOpenTarget: (...args: unknown[]) => mockBridgeResolveOpenTarget(...args),
+  bridgeOpenTargetUpstream: (...args: unknown[]) => mockBridgeOpenTargetUpstream(...args),
   admitRenderedDocument: vi.fn().mockResolvedValue(undefined),
   getHttpApiPort: () => mockGetHttpApiPort(),
   // SW-LD-1: html-bridge maps `getDependencyStatus` — a real allowlist entry.
@@ -167,6 +198,8 @@ vi.mock("sonner", () => ({
   toast: {
     success: (...args: unknown[]) => mockToastSuccess(...args),
     error: (...args: unknown[]) => mockToastError(...args),
+    loading: () => "note",
+    dismiss: () => {},
   },
 }));
 
@@ -225,6 +258,8 @@ beforeEach(() => {
   mockWriteContentFile.mockResolvedValue(undefined);
   mockReadFile.mockResolvedValue("<html><head></head><body></body></html>");
   mockApplyMetadataEdit.mockResolvedValue(undefined);
+  mockBridgeResolveOpenTarget.mockResolvedValue({ path: "", org: "o", team: "t", contentRoot: "" });
+  mockBridgeOpenTargetUpstream.mockRejectedValue(new Error("not-found: nowhere"));
   localStorage.clear();
 });
 
@@ -256,16 +291,17 @@ describe("HtmlViewer", () => {
     });
   });
 
-  it("draws the Snapshot band on a live doc unless the host turns it off", async () => {
+  it("draws no Snapshot row, and offers Snapshot to the file menu unless the host turns it off", async () => {
     mockGetHttpApiPort.mockResolvedValue(9123);
     const { unmount } = render(<HtmlViewer filePath="/repo/page.html" teamContentPath="/repo" />);
-    expect(
-      await screen.findByRole("button", { name: "Snapshot this dashboard to context" }),
-    ).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector("iframe")).toBeTruthy());
+    expect(screen.queryByRole("button", { name: /snapshot/i })).toBeNull();
+    expect(snapshotOffered("/repo/page.html")).toBe(true);
     unmount();
+    expect(snapshotOffered("/repo/page.html")).toBe(false);
     render(<HtmlViewer filePath="/repo/page.html" teamContentPath="/repo" snapshot={false} />);
     await waitFor(() => expect(document.querySelector("iframe")).toBeTruthy());
-    expect(screen.queryByRole("button", { name: "Snapshot this dashboard to context" })).toBeNull();
+    expect(snapshotOffered("/repo/page.html")).toBe(false);
   });
 
   it("renders iframe with correct src URL", async () => {
@@ -464,6 +500,49 @@ describe("HtmlViewer postMessage listener", () => {
     return onNavigate;
   }
 
+  it("a link to a file on the team's remote but not on this Mac yet shows it from there", async () => {
+    const onNavigate = await renderWithNav();
+    mockBridgeResolveOpenTarget.mockRejectedValue(
+      new Error("not-found: /repo/_bmad-output/new.md"),
+    );
+    const remote = {
+      path: "/repo/_bmad-output/new.md",
+      org: "o",
+      team: "t",
+      contentRoot: "/repo",
+      branch: "origin/main",
+      text: "# new",
+    };
+    mockBridgeOpenTargetUpstream.mockResolvedValue(remote);
+    dispatchIframeMessage({
+      type: "codesense:navigate",
+      href: "../new.md",
+      metaKey: false,
+      ctrlKey: false,
+    });
+    await waitFor(() => expect(useRemoteFileView.getState().file).toEqual(remote));
+    expect(mockBridgeOpenTargetUpstream).toHaveBeenCalledWith(
+      filePath,
+      "/repo/_bmad-output/new.md",
+    );
+    expect(onNavigate).not.toHaveBeenCalled();
+    useRemoteFileView.setState({ file: null });
+  });
+
+  it("a link the remote lacks too opens as before, so the viewer says it is gone", async () => {
+    const onNavigate = await renderWithNav();
+    mockBridgeResolveOpenTarget.mockRejectedValue(
+      new Error("not-found: /repo/_bmad-output/gone.md"),
+    );
+    dispatchIframeMessage({
+      type: "codesense:navigate",
+      href: "../gone.md",
+      metaKey: false,
+      ctrlKey: false,
+    });
+    await waitFor(() => expect(onNavigate).toHaveBeenCalledWith("/repo/_bmad-output/gone.md", {}));
+  });
+
   it("codesense:navigate calls onNavigate with resolved path", async () => {
     const onNavigate = await renderWithNav();
     dispatchIframeMessage({
@@ -472,7 +551,42 @@ describe("HtmlViewer postMessage listener", () => {
       metaKey: false,
       ctrlKey: false,
     });
-    expect(onNavigate).toHaveBeenCalledWith("/repo/_bmad-output/readme.md", {});
+    await waitFor(() =>
+      expect(onNavigate).toHaveBeenCalledWith("/repo/_bmad-output/readme.md", {}),
+    );
+  });
+
+  it("with no host opener, a link opens through the tiles of the doc's team", async () => {
+    mockGetHttpApiPort.mockResolvedValue(9123);
+    tileLinks.open.mockClear();
+    render(<HtmlViewer filePath={filePath} teamContentPath="/repo" hostTeamKey="acme:core" />);
+    await waitFor(() => expect(document.querySelector("iframe")?.getAttribute("src")).toBeTruthy());
+    dispatchIframeMessage({
+      type: "codesense:navigate",
+      href: "../readme.md",
+      metaKey: true,
+      ctrlKey: false,
+    });
+    await waitFor(() =>
+      expect(tileLinks.open).toHaveBeenCalledWith("acme:core", "/repo/_bmad-output/readme.md", {
+        openInNewTab: true,
+      }),
+    );
+  });
+
+  it("a host's opener takes a link, not the tiles", async () => {
+    tileLinks.open.mockClear();
+    const onNavigate = await renderWithNav();
+    dispatchIframeMessage({
+      type: "codesense:navigate",
+      href: "../readme.md",
+      metaKey: false,
+      ctrlKey: false,
+    });
+    await waitFor(() =>
+      expect(onNavigate).toHaveBeenCalledWith("/repo/_bmad-output/readme.md", {}),
+    );
+    expect(tileLinks.open).not.toHaveBeenCalled();
   });
 
   it("a pane's relative link resolves from its team's content, not its panes/ dir", async () => {
@@ -499,7 +613,9 @@ describe("HtmlViewer postMessage listener", () => {
       metaKey: false,
       ctrlKey: false,
     });
-    expect(onNavigate).toHaveBeenCalledWith("/org/backend/content/stories/x.md", {});
+    await waitFor(() =>
+      expect(onNavigate).toHaveBeenCalledWith("/org/backend/content/stories/x.md", {}),
+    );
   });
 
   it("Escape in a tile's pane returns focus to the tile's shown tab", async () => {
@@ -535,7 +651,7 @@ describe("HtmlViewer postMessage listener", () => {
       metaKey: false,
       ctrlKey: false,
     });
-    expect(onNavigate).toHaveBeenCalledWith("/repo/overview.md", {});
+    await waitFor(() => expect(onNavigate).toHaveBeenCalledWith("/repo/overview.md", {}));
   });
 
   it("forwards fragment as options.hash", async () => {
@@ -546,9 +662,11 @@ describe("HtmlViewer postMessage listener", () => {
       metaKey: false,
       ctrlKey: false,
     });
-    expect(onNavigate).toHaveBeenCalledWith("/repo/_bmad-output/docs/guide.md", {
-      hash: "#setup",
-    });
+    await waitFor(() =>
+      expect(onNavigate).toHaveBeenCalledWith("/repo/_bmad-output/docs/guide.md", {
+        hash: "#setup",
+      }),
+    );
   });
 
   it("metaKey=true sets openInNewTab", async () => {
@@ -559,9 +677,11 @@ describe("HtmlViewer postMessage listener", () => {
       metaKey: true,
       ctrlKey: false,
     });
-    expect(onNavigate).toHaveBeenCalledWith(
-      "/repo/_bmad-output/docs/other.html",
-      expect.objectContaining({ openInNewTab: true }),
+    await waitFor(() =>
+      expect(onNavigate).toHaveBeenCalledWith(
+        "/repo/_bmad-output/docs/other.html",
+        expect.objectContaining({ openInNewTab: true }),
+      ),
     );
   });
 
@@ -573,9 +693,11 @@ describe("HtmlViewer postMessage listener", () => {
       metaKey: false,
       ctrlKey: true,
     });
-    expect(onNavigate).toHaveBeenCalledWith(
-      "/repo/_bmad-output/docs/other.html",
-      expect.objectContaining({ openInNewTab: true }),
+    await waitFor(() =>
+      expect(onNavigate).toHaveBeenCalledWith(
+        "/repo/_bmad-output/docs/other.html",
+        expect.objectContaining({ openInNewTab: true }),
+      ),
     );
   });
 
@@ -1674,7 +1796,7 @@ describe("HtmlViewer changedPaths reload gate", () => {
 // The `-{nonce}` suffix (review r1) makes same-millisecond captures distinct.
 const ARCHIVE_RE = /^\/repo\/dashboards\/snapshots\/dashboard\/\d{8}T\d{9}Z-[a-z0-9]{1,7}\.html$/;
 
-describe("HtmlViewer snapshot button (SW-SD-1)", () => {
+describe("HtmlViewer snapshot request (SW-SD-1)", () => {
   const filePath = "/repo/docs/dashboard.html";
 
   async function renderViewer() {
@@ -1687,23 +1809,13 @@ describe("HtmlViewer snapshot button (SW-SD-1)", () => {
     );
   }
 
-  it("shows the Snapshot button for a live doc (AC-1/AC-3)", async () => {
+  it("draws no Snapshot row above a live doc (AC-1/AC-3)", async () => {
     await renderViewer();
-    expect(screen.getByRole("button", { name: /snapshot/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /snapshot/i })).not.toBeInTheDocument();
+    expect(snapshotOffered(filePath)).toBe(true);
   });
 
-  it("SW-FX-62: docks the Snapshot button in normal flow, not an absolute overlay", async () => {
-    await renderViewer();
-    const btn = screen.getByRole("button", { name: /snapshot/i });
-    // The button must not float over the iframe content anymore.
-    expect(btn.className).not.toMatch(/\babsolute\b/);
-    // It lives in a normal-flow band that is a sibling of the iframe (not a
-    // descendant that could paint over it).
-    const iframe = document.querySelector("iframe")!;
-    expect(btn.compareDocumentPosition(iframe) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
-  it("hides the Snapshot button for a baseline/diff render (AC-3)", async () => {
+  it("offers no Snapshot for a baseline/diff render (AC-3)", async () => {
     mockGetHttpApiPort.mockResolvedValue(9123);
     render(
       <HtmlViewer
@@ -1717,10 +1829,10 @@ describe("HtmlViewer snapshot button (SW-SD-1)", () => {
         "http://f-test.localhost:9123/",
       ),
     );
-    expect(screen.queryByRole("button", { name: /snapshot/i })).not.toBeInTheDocument();
+    expect(snapshotOffered(filePath)).toBe(false);
   });
 
-  it("click posts an origin-pinned snapshot-request, then archives the returned HTML to an ABSOLUTE path (AC-1/AC-4)", async () => {
+  it("the menu's request posts an origin-pinned snapshot-request, then archives the returned HTML to an ABSOLUTE path (AC-1/AC-4)", async () => {
     await renderViewer();
     const iframe = document.querySelector("iframe")!;
     const postMessage = vi.fn();
@@ -1731,7 +1843,7 @@ describe("HtmlViewer snapshot button (SW-SD-1)", () => {
       configurable: true,
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /snapshot/i }));
+    act(() => void requestSnapshot(filePath));
 
     // The request is posted into the doc, pinned to its real origin (never "*").
     expect(postMessage).toHaveBeenCalledTimes(1);
@@ -1772,7 +1884,7 @@ describe("HtmlViewer snapshot button (SW-SD-1)", () => {
       configurable: true,
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /snapshot/i }));
+    act(() => void requestSnapshot(filePath));
     const { id } = postMessage.mock.calls[0][0];
     window.dispatchEvent(
       new FrameMessageEvent("message", {

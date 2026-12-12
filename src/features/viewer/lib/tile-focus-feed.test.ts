@@ -1,79 +1,99 @@
 // SPDX-License-Identifier: MIT
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
+import { useTileFocus } from "@/shared/stores/tile-focus";
 
 import { feedTileFocus } from "./tile-focus-feed";
 
-const TEAM = "acme:default";
-const BOARD = "doc:acme:default/board.html";
-const NOTES = "doc:acme:default/notes.md";
-const focus = () => focusOfTeam(useTileFocus.getState().byTeam, TEAM);
+vi.mock("@/shared/lib/warm-scopes/hidden-team", () => ({ isInHiddenTeam: () => false }));
 
-/** A button in `parent`, focused. */
-function press(parent: HTMLElement): HTMLButtonElement {
-  const button = parent.appendChild(document.createElement("button"));
-  button.focus();
-  return button;
+/** Two tiles in a host mount, each holding a frame, the way the host draws frame-bodied tiles. */
+function mountTiles() {
+  document.body.innerHTML = `
+    <div data-tile-host-mount="">
+      <div data-tile-frame="dashboard:team:o:t/inbox"><iframe id="dash"></iframe></div>
+      <div data-tile-frame="app:o/gmail/tiles/inbox.html"><iframe id="app"></iframe></div>
+    </div>
+    <iframe id="outside"></iframe>`;
+  // The test DOM loads no frame, so each one gets a stand-in for its window.
+  const windows = new Map<string, Window>();
+  for (const frame of document.querySelectorAll("iframe")) {
+    const win = { name: frame.id } as unknown as Window;
+    Object.defineProperty(frame, "contentWindow", { value: win, configurable: true });
+    windows.set(frame.id, win);
+  }
+  return (id: string) => windows.get(id)!;
 }
 
-/** The host's mount with a body, its frame holding `cell`'s tabs. */
-function tile(mount: HTMLElement, cell: string, body = cell): HTMLElement {
-  const el = mount.appendChild(document.createElement("div"));
-  el.dataset.tileBody = body;
-  const frame = el.appendChild(document.createElement("div"));
-  frame.dataset.tileFrame = cell;
-  return frame;
-}
+const focusOf = (scope: string) => useTileFocus.getState().byTeam?.[scope]?.focused ?? null;
 
-let mount: HTMLElement;
-let stop: () => void;
-beforeEach(() => {
-  useTileFocus.setState({ byTeam: {} });
-  mount = document.body.appendChild(document.createElement("div"));
-  mount.dataset.tileHostMount = "";
-  stop = feedTileFocus(TEAM);
-});
-afterEach(() => {
-  stop();
-  document.body.replaceChildren();
-});
-
-describe("the tile focus feed", () => {
-  it("focuses the tile keyboard focus moves into, by its frame's cell", () => {
-    press(tile(mount, BOARD, NOTES));
-    expect(focus()).toEqual({ focused: BOARD, last: null, recent: [BOARD] });
-    press(tile(mount, NOTES));
-    expect(focus()).toEqual({ focused: NOTES, last: BOARD, recent: [NOTES, BOARD] });
+describe("feedTileFocus: a press or focus inside a tile's frame", () => {
+  let stop: () => void;
+  beforeEach(() => {
+    useTileFocus.setState({ byTeam: {} } as never);
+    stop = feedTileFocus("o/t" as never);
   });
-
-  it("focuses a workspace leaf, which has no frame, by its body", () => {
-    const body = mount.appendChild(document.createElement("div"));
-    body.dataset.tileBody = "w1";
-    press(body);
-    expect(focus().focused).toBe("w1");
-  });
-
-  it("ignores focus inside a warm team hidden behind the one on screen", () => {
-    press(tile(mount, BOARD));
-    const hidden = document.body.appendChild(document.createElement("div"));
-    hidden.style.display = "none";
-    const inner = hidden.appendChild(document.createElement("div"));
-    inner.dataset.tileHostMount = "";
-    tile(inner, NOTES).dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
-    hidden.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
-    expect(focus()).toEqual({ focused: BOARD, last: null, recent: [BOARD] });
-  });
-
-  it("leaves no tile focused once focus moves out of the tiles, keeping the last one", () => {
-    press(tile(mount, BOARD));
-    press(document.body);
-    expect(focus()).toEqual({ focused: null, last: BOARD, recent: [BOARD] });
-  });
-
-  it("stops feeding once stopped", () => {
+  afterEach(() => {
     stop();
-    press(tile(mount, BOARD));
-    expect(focus().focused).toBeNull();
+    document.body.innerHTML = "";
+  });
+
+  it("focuses the tile holding the frame that posted it, for any frame-bodied tile", () => {
+    const win = mountTiles();
+    window.dispatchEvent(
+      new MessageEvent("message", { data: { type: "codesense:frame-focus" }, source: win("app") }),
+    );
+    expect(focusOf("o/t")).toBe("app:o/gmail/tiles/inbox.html");
+    window.dispatchEvent(
+      new MessageEvent("message", { data: { type: "codesense:frame-focus" }, source: win("dash") }),
+    );
+    expect(focusOf("o/t")).toBe("dashboard:team:o:t/inbox");
+  });
+
+  it("a press inside a frame focuses its tile too, on its own message type", () => {
+    const win = mountTiles();
+    window.dispatchEvent(
+      new MessageEvent("message", { data: { type: "codesense:frame-press" }, source: win("app") }),
+    );
+    expect(focusOf("o/t")).toBe("app:o/gmail/tiles/inbox.html");
+  });
+
+  it("a press anywhere in a tile focuses it, even on a spot that takes no focus", () => {
+    mountTiles();
+    const app = document.querySelector('[data-tile-frame="app:o/gmail/tiles/inbox.html"]')!;
+    const canvas = document.createElement("canvas");
+    app.append(canvas);
+    canvas.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+    expect(focusOf("o/t")).toBe("app:o/gmail/tiles/inbox.html");
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("a press outside the tiles, or with another button, changes nothing", () => {
+    mountTiles();
+    const dash = document.querySelector('[data-tile-frame="dashboard:team:o:t/inbox"]')!;
+    dash.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+    const divider = document.createElement("div");
+    document.body.append(divider);
+    divider.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+    const app = document.querySelector('[data-tile-frame="app:o/gmail/tiles/inbox.html"]')!;
+    app.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 2 }));
+    expect(focusOf("o/t")).toBe("dashboard:team:o:t/inbox");
+  });
+
+  it("ignores other messages, and frames outside the tiles", () => {
+    const win = mountTiles();
+    window.dispatchEvent(
+      new MessageEvent("message", { data: { type: "codesense:frame-focus" }, source: win("dash") }),
+    );
+    window.dispatchEvent(
+      new MessageEvent("message", { data: { type: "codesense:shortcut" }, source: win("app") }),
+    );
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: { type: "codesense:frame-focus" },
+        source: win("outside"),
+      }),
+    );
+    expect(focusOf("o/t")).toBe("dashboard:team:o:t/inbox");
   });
 });

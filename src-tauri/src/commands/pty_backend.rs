@@ -1940,6 +1940,16 @@ fn sidecar_presence<R: Runtime>(
     }
 }
 
+/// Where the session-server sidecar stands, without waiting on it: `Unknown` while it is still
+/// being reached (it may host sessions no read has seen yet, so a reader waits rather than take
+/// its absence as none), `Absent` with no sidecar at all.
+pub(crate) fn session_server_presence<R: Runtime>(app: &AppHandle<R>) -> Presence {
+    app.try_state::<SessionServerState>()
+        .map_or(Presence::Absent, |state| {
+            SessionServerState::presence(&state)
+        })
+}
+
 /// Reconnect in the background whenever the sidecar connection ends, so the
 /// panes viewing its sessions never freeze silently.
 pub fn reconnect_on_loss<R: Runtime>(app: &AppHandle<R>) {
@@ -2160,6 +2170,44 @@ impl Liveness<HashSet<String>> {
     /// none runs it.
     pub fn known_gone(&self, session: &str) -> bool {
         matches!(self, Self::Known(alive) if !alive.contains(session))
+    }
+}
+
+/// Whether this Mac's terminal server holding `session` can forget a closed window's viewer,
+/// from the capability cached when it connected (no I/O). The in-process host always can, and
+/// a session no local host holds has no viewer to forget. A sidecar that can't be reached
+/// now counts as unable, so a move is refused rather than leaving a viewer behind.
+pub(crate) fn local_session_can_move<R: Runtime>(app: &AppHandle<R>, session: &str) -> bool {
+    let Some(hosts) = Hosts::of(app) else {
+        return false;
+    };
+    if hosted_in_process(&hosts.in_process, session) {
+        return true;
+    }
+    match &hosts.sidecar {
+        Ok(Some(client)) => crate::commands::pty_viewer::can_move_terminals(&**client).is_ok(),
+        Ok(None) => true,
+        Err(_) => false,
+    }
+}
+
+/// The host on this Mac holding `session`, as the windows' viewers meet it: the in-process host
+/// when it runs the session, else the sidecar. `None` when no sidecar runs; an error when one
+/// may hold the session but cannot be asked now.
+pub(crate) fn session_viewer_host<R: Runtime>(
+    app: &AppHandle<R>,
+    session: &str,
+) -> Result<Option<Arc<dyn crate::commands::pty_viewer::ViewerHost>>, String> {
+    let Some(hosts) = Hosts::of(app) else {
+        return Err("terminal hosts not ready".to_string());
+    };
+    if hosted_in_process(&hosts.in_process, session) {
+        return Ok(Some(hosts.in_process));
+    }
+    match hosts.sidecar {
+        Ok(Some(client)) => Ok(Some(client)),
+        Ok(None) => Ok(None),
+        Err(_) => Err("the terminal server cannot be reached".to_string()),
     }
 }
 
@@ -3468,11 +3516,34 @@ mod tests {
     #[path = "hook_trust_respawn_tests.rs"]
     mod hook_trust_respawn_tests;
     use super::*;
+    use codesense_pty_core::domain::InputOrigin;
     use codesense_pty_core::runner::{LocalPtyRunner, PtyRunner};
     use codesense_session_server::testing::{
         alive, registration, sh, sh_spec, wait_until, RecordingSink, TestServer,
     };
     use std::sync::Mutex;
+
+    /// The agent list waits while the sidecar is being reached: with no session server, or none
+    /// running, there is nothing to wait for; one that runs but isn't connected yet may hold
+    /// sessions no read has seen, so a reader waits rather than read it as none.
+    #[test]
+    fn a_reader_waits_while_the_session_server_is_still_being_reached() {
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        let pending = |app: &tauri::App<tauri::test::MockRuntime>| {
+            matches!(session_server_presence(app.handle()), Presence::Unknown(_))
+        };
+        assert!(!pending(&app), "no session server");
+        let root = codesense_session_server::testing::short_root();
+        tauri::Manager::manage(
+            &app,
+            SessionServerState::at(Some(root.path().to_path_buf())),
+        );
+        assert!(!pending(&app), "none runs");
+        let _sidecar = TestServer::start_at(root.path());
+        assert!(pending(&app), "it runs but isn't connected yet");
+    }
 
     #[test]
     fn private_multi_member_reply_retirement_drops_live_and_historical_without_hiding_local() {
@@ -5244,7 +5315,7 @@ mod tests {
         assert_eq!(has_session(handle, "forged"), Liveness::Known(false));
         let host = resolve_session_backend(handle, "mcp-1").unwrap();
         assert_eq!(
-            host.submit_shell_line(&sid("mcp-1"), "hello", 100, 5000)
+            host.submit_shell_line(&sid("mcp-1"), "hello", 100, 5000, InputOrigin::Agent)
                 .map(|outcome| outcome.submitted),
             Ok(true)
         );
@@ -5580,7 +5651,9 @@ mod tests {
         );
         let attached = subscribe(app.handle(), "echo", &ViewportId::new("webview")).unwrap();
         let stream = heard(&app, format!("pty-output-stream-{}", attached.stream_id.0));
-        local.write(&sid("echo"), b"x\r").unwrap();
+        local
+            .write(&sid("echo"), b"x\r", InputOrigin::Person)
+            .unwrap();
         assert!(wait_until(|| stream.lock().unwrap().contains("GOT=x")));
         local.kill(&sid("echo")).unwrap();
     }
@@ -6020,7 +6093,9 @@ mod tests {
         assert_ne!(fresh, reserved);
         let on_fresh = heard(&app, format!("pty-output-stream-{fresh}"));
 
-        client.write(&sid("rs"), b"x\r").unwrap();
+        client
+            .write(&sid("rs"), b"x\r", InputOrigin::Person)
+            .unwrap();
         assert!(wait_until(|| on_reserved.lock().unwrap().contains("GOT=x")));
         assert!(wait_until(|| on_fresh.lock().unwrap().contains("GOT=x")));
         assert_eq!(streams.attached_on(host).len(), 2);
@@ -6070,7 +6145,9 @@ mod tests {
         assert!(Arc::ptr_eq(&old_unsubscribe_client, &client));
         assert!(attached.snapshot.vt.contains("BEFORE"));
         let stream = heard(&app, format!("pty-output-stream-{}", attached.stream_id.0));
-        client.write(&sid("re"), b"x\r").unwrap();
+        client
+            .write(&sid("re"), b"x\r", InputOrigin::Person)
+            .unwrap();
         assert!(wait_until(|| stream.lock().unwrap().contains("AFTER=x")));
 
         // Retain the same viewport under the verified remote namespace. This
@@ -6182,7 +6259,9 @@ mod tests {
                 .contains(&attached.stream_id.0.to_string())),
             "the viewport that missed output is reported lost"
         );
-        again.write(&sid("re"), b"y\r").unwrap();
+        again
+            .write(&sid("re"), b"y\r", InputOrigin::Person)
+            .unwrap();
         assert!(wait_until(|| sidecar.text("re").contains("LAST=y")));
         let sent = stream.lock().unwrap().clone();
         assert_eq!(sent.matches("AFTER=x").count(), 1, "{sent}");

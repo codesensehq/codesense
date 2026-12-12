@@ -593,6 +593,16 @@ pub(crate) struct SearchArgs<'a> {
     pub limit: Option<i64>,
     pub rating: Option<&'a str>,
     pub provider: Option<&'a str>,
+    /// Where the next page of a `query` search starts: the `next` an earlier result returned.
+    pub cursor: Option<u32>,
+}
+
+/// One page of a search: its results and where the page after it starts, or `None` when the
+/// provider has no more. The cursor is GIPHY's `offset` or KLIPY's `page`, opaque to callers.
+#[derive(Debug, Default)]
+pub(crate) struct Page {
+    pub found: Vec<Found>,
+    pub next: Option<u32>,
 }
 
 /// Check `args` and run them on `service`, marking what the team `config` shows inline (none:
@@ -602,18 +612,31 @@ pub(crate) async fn search(
     config: Option<&crate::media::Config>,
     args: SearchArgs<'_>,
 ) -> Result<(Provider, Vec<Candidate>), Failed> {
+    search_paged(service, config, args)
+        .await
+        .map(|(provider, candidates, _)| (provider, candidates))
+}
+
+/// [`search`], also returning the cursor of the next page (`None`: no more results).
+pub(crate) async fn search_paged(
+    service: &GifService,
+    config: Option<&crate::media::Config>,
+    args: SearchArgs<'_>,
+) -> Result<(Provider, Vec<Candidate>, Option<u32>), Failed> {
     let request = normalize(args.query, args.ids, args.limit)?;
     let requested = match args.provider {
         None => None,
         Some(name) => Some(Provider::parse(name).ok_or(GifError::BadQuery("unknown provider"))?),
     };
-    let (provider, mut candidates) = service.run_in(&request, requested, args.rating).await?;
+    let (provider, mut candidates, next) = service
+        .run_paged(&request, requested, args.rating, args.cursor)
+        .await?;
     let off = crate::media::Config {
         remote: crate::media::Remote::Off,
         ..Default::default()
     };
     set_auto_loads(&mut candidates, config.unwrap_or(&off));
-    Ok((provider, candidates))
+    Ok((provider, candidates, next))
 }
 
 /// A GIF provider adapter, holding its key.
@@ -625,6 +648,20 @@ pub(crate) trait GifProvider: Send + Sync {
         rating: Rating,
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<Found>, GifError>>;
+    /// [`Self::search_gifs`] from `cursor` (`None`: the first page), with the next page's cursor.
+    /// An adapter without paging answers the first page and no next one.
+    fn search_gifs_page<'a>(
+        &'a self,
+        query: &'a str,
+        rating: Rating,
+        limit: usize,
+        _cursor: Option<u32>,
+    ) -> BoxFuture<'a, Result<Page, GifError>> {
+        Box::pin(async move {
+            let found = self.search_gifs(query, rating, limit).await?;
+            Ok(Page { found, next: None })
+        })
+    }
     /// The GIFs with these ids that are within `rating`, in the order asked.
     fn lookup_gifs<'a>(
         &'a self,
@@ -696,6 +733,20 @@ impl GifService {
         requested: Option<Provider>,
         rating: Option<&str>,
     ) -> Result<(Provider, Vec<Candidate>), Failed> {
+        self.run_paged(request, requested, rating, None)
+            .await
+            .map(|(provider, candidates, _)| (provider, candidates))
+    }
+
+    /// [`Self::run_in`] for a search from `cursor` (`None`: the first page), also returning the
+    /// next page's cursor. A lookup has no pages: its cursor is ignored and none comes back.
+    pub(crate) async fn run_paged(
+        &self,
+        request: &Request,
+        requested: Option<Provider>,
+        rating: Option<&str>,
+        cursor: Option<u32>,
+    ) -> Result<(Provider, Vec<Candidate>, Option<u32>), Failed> {
         // The provider isn't known until the settings are read: both epochs are read first.
         let epochs = install::install_epochs(&self.data_dir);
         let dir = self.data_dir.clone();
@@ -740,7 +791,7 @@ impl GifService {
                     .collect();
                 if held.is_empty() {
                     log::info!(target: "gif", "gif search: no {} search in the last hour returned these ids", provider.display_name());
-                    return Ok((provider, Vec::new()));
+                    return Ok((provider, Vec::new(), None));
                 }
                 cut = Request::Lookup { ids: held };
                 &cut
@@ -777,14 +828,14 @@ impl GifService {
         let adapter = (self.adapters)(provider, key, customer_id, (self.clock)());
         let result = match request {
             Request::Search { query, limit } => {
-                GifProvider::search_gifs(adapter.as_ref(), query, rating, *limit).await
+                GifProvider::search_gifs_page(adapter.as_ref(), query, rating, *limit, cursor).await
             }
-            Request::Lookup { ids } => {
-                GifProvider::lookup_gifs(adapter.as_ref(), ids, rating).await
-            }
+            Request::Lookup { ids } => GifProvider::lookup_gifs(adapter.as_ref(), ids, rating)
+                .await
+                .map(|found| Page { found, next: None }),
         };
         match result {
-            Ok(found) => {
+            Ok(Page { found, next }) => {
                 // Held only when search stayed On with the same key the whole time, so a new
                 // install id never registers a GIF found under the old one: the disk epoch is
                 // checked here, and `record` drops a search older than the epoch it holds. A
@@ -800,7 +851,8 @@ impl GifService {
                     self.analytics
                         .record(provider, &found, rating, query, now, epoch);
                 }
-                Ok((provider, found.into_iter().map(|f| f.candidate).collect()))
+                let candidates = found.into_iter().map(|f| f.candidate).collect();
+                Ok((provider, candidates, next))
             }
             Err(GifError::RateLimited { retry_after }) => {
                 let (bucket, now) = (self.bucket.clone(), (self.clock)());

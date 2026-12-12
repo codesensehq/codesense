@@ -16,8 +16,8 @@ use serde_json::Value;
 use crate::agents::{discover::discover_agents_for, keys::AgentKey, roots, Agent, DiscoveredAgent};
 use crate::context_repo::caller_scope::CallerScope;
 use crate::context_repo::inheritance::{team_view, TeamView};
-use crate::context_repo::path_to_team_config_dir;
 use crate::context_repo::scratch_space::is_scratch_team;
+use crate::context_repo::{team_scoped_dir, team_view_dir, DirKind};
 use crate::domain::{is_content_relative, Principal, RawTeamEntry};
 use crate::mcp::session_list::SessionState;
 
@@ -240,7 +240,7 @@ fn visible_entry(
         return Ok(None);
     }
     let org_root = roots::org_root(home, principal, org, None).map_err(|e| e.to_string())?;
-    let config = path_to_team_config_dir(&org_root, team);
+    let config = team_view_dir(&org_root, team, DirKind::Config);
     if !CallerScope::allows(scope, &config) {
         return Ok(None);
     }
@@ -273,8 +273,9 @@ pub(crate) fn entry(
             .map(|a| a.agent.id.clone())
             .collect::<Vec<_>>()
     };
-    let file = path_to_team_config_dir(org_root, team).join(TEAM_FILE);
-    let text = read_declaration(&view, &file);
+    // A team's own declaration lives in its config folder; a New repo has none.
+    let text = team_scoped_dir(org_root, team, DirKind::Config)
+        .and_then(|config| read_declaration(&view, &config.join(TEAM_FILE)));
     let declared = text.is_some();
     let (declaration, reason) = match text.map(|text| text.and_then(|text| parse(&text))) {
         None => (None, None),

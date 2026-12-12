@@ -114,3 +114,53 @@ it("requires the host confirmation for a built-in even under open policy", async
   expect(handler).not.toHaveBeenCalled();
   expect(settle).toHaveBeenCalledWith("call", false, "cancelled");
 });
+
+describe("mcp verbs", () => {
+  it("answers not-granted, and runs nothing, when the frame lacks the server's grant", async () => {
+    dispatch.mockResolvedValue({ status: "deny", reason: "denied: grant" });
+    const { result } = renderHook(() => useActionGate("/board.html"));
+    await expect(
+      result.current.runGatedAction("mcp.call", { server: "codesense", tool: "list_sessions" }),
+    ).resolves.toMatchObject({ status: "error", error: "not-granted" });
+    expect(handler).not.toHaveBeenCalled();
+    expect(settle).not.toHaveBeenCalled();
+  });
+
+  it("still throws a budget denial for an mcp verb", async () => {
+    dispatch.mockResolvedValue({ status: "deny", reason: "denied: read budget" });
+    const { result } = renderHook(() => useActionGate("/board.html"));
+    await expect(
+      result.current.runGatedAction("mcp.call", { server: "gmail", tool: "x" }),
+    ).rejects.toThrow("denied: read budget");
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("hands the bridge a runner that admits the twinned verb through the same gate", async () => {
+    handler.mockImplementation(async (verb: string, _args: unknown, context: { runVerb: never }) =>
+      verb === "mcp.call"
+        ? (context.runVerb as (verb: string, args: unknown) => Promise<unknown>)("sessions", {})
+        : [{ handle: "a#1" }],
+    );
+    const { result } = renderHook(() => useActionGate("/board.html"));
+    await expect(
+      result.current.runGatedAction("mcp.call", { server: "codesense", tool: "list_sessions" }),
+    ).resolves.toEqual([{ handle: "a#1" }]);
+    expect(dispatch.mock.calls.map((call) => call[1])).toEqual(["mcp.call", "sessions"]);
+    expect(settle).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses the twinned verb when its own grant is missing, even with the mcp grant", async () => {
+    dispatch.mockImplementation(async (_caller: unknown, verb: string) =>
+      verb === "sessions"
+        ? { status: "deny", reason: "denied: grant" }
+        : { status: "admit", callId: "call" },
+    );
+    handler.mockImplementation(async (_verb: string, _args: unknown, context: { runVerb: never }) =>
+      (context.runVerb as (verb: string, args: unknown) => Promise<unknown>)("sessions", {}),
+    );
+    const { result } = renderHook(() => useActionGate("/board.html"));
+    await expect(
+      result.current.runGatedAction("mcp.call", { server: "codesense", tool: "list_sessions" }),
+    ).rejects.toThrow("denied: grant");
+  });
+});

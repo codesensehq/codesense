@@ -1,0 +1,25 @@
+[package]
+name = "codesense-office"
+version = "0.1.0"
+description = "Office documents (docx, xlsx) read and edited in place: a guarded package that writes back only the parts it changes"
+authors = ["Trevor Alfstad"]
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+name = "codesense_office"
+
+[dependencies]
+# The spreadsheet engine: its in-memory model and evaluator only (MIT OR Apache-2.0).
+ironcalc_base = "0.9"
+quick-xml = "0.42"
+sha2 = "0.10"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[features]
+# `testutil`: builds an Office package in memory, for the tests of crates that use this one.
+testutil = []
+
+[dev-dependencies]
+tempfile = "3"

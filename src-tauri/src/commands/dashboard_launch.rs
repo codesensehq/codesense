@@ -1049,12 +1049,22 @@ struct LaunchEntry {
     /// still before the deadline; set exactly once by `mark_exit_sent`.
     exit_sent_at_ms: Option<u64>,
     restored_overdue: bool,
+    /// The agent CLI's conversation this tab runs, once its first hook names it: what a relaunch
+    /// after a restart resumes.
+    resume: Option<persistence::ResumeFacts>,
     /// The agent launch's per-launch settings file, removed when the entry goes.
     launch_settings: Option<crate::agents::launch::LaunchSettingsFile>,
     /// A tab opened for its caller now ([`DashboardLaunchState::register_opened_tab`]),
     /// not a session coming back: once it names an agent it is an agent launch, and its
     /// work item is settled then.
     opened_tab: bool,
+    /// Its `launched_by` came back from a prior app run (persistence or restore tags), so the
+    /// handle it names may now be another session's: [`DashboardLaunchState::launch_chain`]
+    /// can't follow it.
+    launched_by_restored: bool,
+    /// The CLI started by hand in this tab, as a member of its workspace's chat
+    /// ([`hand_chat`]). Never set on a launched seat.
+    hand_chat: hand_chat::HandChat,
 }
 
 fn entry_for_session_mut<'a>(inner: &'a mut Inner, session: &str) -> Option<&'a mut LaunchEntry> {
@@ -1199,8 +1209,11 @@ impl LaunchEntry {
             deadline_ms: None,
             exit_sent_at_ms: None,
             restored_overdue: false,
+            resume: None,
             launch_settings: None,
             opened_tab: false,
+            launched_by_restored: false,
+            hand_chat: Default::default(),
         }
     }
 }
@@ -1218,6 +1231,10 @@ pub struct LaunchMeta {
     /// person launched it.
     pub launched_by: Option<String>,
     pub story: Option<String>,
+    /// The named workspace (`ws:<slug>`) the session was launched into: its chat room before
+    /// any story or folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
     /// The org and team the session was launched in, where its inbox lives. Not on the
     /// wire.
     #[serde(skip)]
@@ -1241,6 +1258,29 @@ pub struct LaunchMeta {
     /// Who restored the session after a restart; its `launched_by` stays the original.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restored_by: Option<String>,
+    /// The role whose persona the session wears (a role id with a `RolePersona`), when the
+    /// launch chose one. Display only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub persona: Option<String>,
+    /// Whether a person set the display name (typed in the launch sheet, or a tab rename).
+    /// A role claim never renames a session either way. Not on the wire.
+    #[serde(skip)]
+    pub name_set_by_person: bool,
+}
+
+/// One launcher up a [`DashboardLaunchState::launch_chain`]: its handle and its session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LaunchHop {
+    pub handle: String,
+    pub session: String,
+}
+
+/// A launcher [`DashboardLaunchState::launch_chain`] can't follow: the handle whose
+/// `launched_by` it is, and the launcher it names, if any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnresolvedHop {
+    pub from: String,
+    pub launcher: Option<String>,
 }
 
 /// An org and one of its teams.
@@ -1455,6 +1495,8 @@ pub(crate) struct StagedAgentLaunch {
     pub binary: Option<super::deps::ResolvedAgentBinary>,
     /// What preparation knew about the launch, for its session record at bind.
     pub facts: Option<crate::session_usage::record::LaunchFacts>,
+    /// The conversation preparation gave the CLI, for the launch's record at bind.
+    pub resume: Option<persistence::ResumeFacts>,
 }
 
 /// How long a layout read that found no team for a handle stands before it is read again.
@@ -1753,6 +1795,11 @@ struct PersistSnapshot {
     session_id: Option<String>,
     worktree_dir: Option<PathBuf>,
     work_item: Option<crate::work_item::WorkItemId>,
+    display_name: Option<String>,
+    avatar: Option<String>,
+    persona: Option<String>,
+    name_set_by_person: bool,
+    resume: Option<persistence::ResumeFacts>,
 }
 
 impl PersistSnapshot {
@@ -1766,6 +1813,11 @@ impl PersistSnapshot {
             session_id: entry.session_id.clone(),
             worktree_dir: entry.worktree_dir.clone(),
             work_item: entry.work_item.clone(),
+            display_name: entry.meta.display_name.clone(),
+            avatar: entry.meta.avatar.clone(),
+            persona: entry.meta.persona.clone(),
+            name_set_by_person: entry.meta.name_set_by_person,
+            resume: Option::clone(&entry.resume),
         }
     }
 }
@@ -1915,6 +1967,13 @@ impl DashboardLaunchState {
             .clone()
     }
 
+    /// The tab session `handle` ran in when a prior app run recorded it, for a send to a
+    /// handle this run has not bound again (its launch restore has not run).
+    pub(crate) fn persisted_session_id(&self, handle: &str) -> Option<String> {
+        let guard = self.persistence.lock().unwrap_or_else(|e| e.into_inner());
+        guard.as_ref()?.get(handle)?.session_id.clone()
+    }
+
     /// the persisted deadline for `handle`. Second-best source
     /// behind the live-tab `launchDeadlineAt` tag; `None` for an unbounded
     /// launch or when persistence is off.
@@ -1960,6 +2019,75 @@ impl DashboardLaunchState {
             .and_then(|record| record.work_item)
             .and_then(|raw| crate::work_item::WorkItemId::parse(&raw))
             .or_else(|| self.persisted_work_item(handle, session_id))
+    }
+
+    /// `session_id`'s agent CLI named its own conversation (`facts`, from a hook or its usage
+    /// export): the tab's record keeps it, so a relaunch after a restart can resume it. A
+    /// session the registry doesn't know, or one whose conversation is unchanged, writes nothing.
+    pub(crate) fn note_resume(&self, session_id: &str, facts: persistence::ResumeFacts) -> bool {
+        let handle: Option<String> = Option::map(
+            HashMap::get(&self.lock().by_session, session_id),
+            String::clone,
+        );
+        Option::is_some_and(handle, |handle| self.note_resume_of_handle(&handle, facts))
+    }
+
+    /// The conversation the tab of launch `handle` resumes: this run's entry's, else the one
+    /// the record a prior run saved holds. One whose CLI didn't say where it runs (Codex, named
+    /// by its usage export) runs where the launch did.
+    pub(crate) fn resume_of_handle(&self, handle: &str) -> Option<persistence::ResumeFacts> {
+        let live = Option::and_then(HashMap::get(&self.lock().by_handle, handle), |entry| {
+            Some((Option::clone(&entry.resume)?, Option::clone(&entry.worktree_dir)))
+        });
+        let (facts, launched_in) = Option::or_else(live, || {
+            let guard = self.persistence.lock().unwrap_or_else(|e| e.into_inner());
+            let record = persistence::Store::get(Option::as_ref(&*guard)?, handle)?;
+            Some((Option::clone(&record.resume)?, Option::clone(&record.worktree_dir)))
+        })?;
+        Some(persistence::ResumeFacts {
+            cwd: Option::or(facts.cwd, launched_in),
+            ..facts
+        })
+    }
+
+    /// Where launch `handle` ran: this run's entry's folder, else its saved record's.
+    pub(crate) fn launched_in_of_handle(&self, handle: &str) -> Option<PathBuf> {
+        let live = Option::and_then(HashMap::get(&self.lock().by_handle, handle), |entry| {
+            Option::clone(&entry.worktree_dir)
+        });
+        Option::or_else(live, || {
+            let guard = self.persistence.lock().unwrap_or_else(|e| e.into_inner());
+            let record = persistence::Store::get(Option::as_ref(&*guard)?, handle)?;
+            Option::clone(&record.worktree_dir)
+        })
+    }
+
+    /// [`Self::note_resume`] for the launch `handle`, as its launch gives the CLI an id.
+    pub(crate) fn note_resume_of_handle(
+        &self,
+        handle: &str,
+        facts: persistence::ResumeFacts,
+    ) -> bool {
+        let mut inner = self.lock();
+        let Some(entry) = HashMap::get_mut(&mut inner.by_handle, handle) else {
+            return false;
+        };
+        // A source that doesn't say where the conversation runs keeps where it was last seen.
+        let facts = persistence::ResumeFacts {
+            cwd: Option::or_else(facts.cwd, || {
+                Option::and_then(Option::as_ref(&entry.resume), |kept| {
+                    Option::clone(&kept.cwd)
+                })
+            }),
+            ..facts
+        };
+        if Option::as_ref(&entry.resume) == Some(&facts) {
+            return false;
+        }
+        entry.resume = Some(facts);
+        drop(inner);
+        self.queue_persist(handle);
+        true
     }
 
     /// A person typed into `session_id`'s pane at `now_ms`. A bounded session that has
@@ -2126,11 +2254,21 @@ impl DashboardLaunchState {
             let Some(store) = guard.as_mut() else {
                 continue;
             };
+            // A tab's conversation is kept from the last record until its entry names a newer
+            // one: an entry rebuilt on reconnect hasn't heard its hook yet.
+            let resume = Option::and_then(Option::as_ref(&snapshot), |snap| {
+                Option::or_else(Option::clone(&snap.resume), || {
+                    Option::and_then(persistence::Store::get(store, &handle), |kept| {
+                        Option::clone(&kept.resume)
+                    })
+                })
+            });
             let record = snapshot.as_ref().filter(|snap| {
                 snap.launched_by.is_some()
                     || snap.deadline_ms.is_some()
                     || snap.worktree_dir.is_some()
                     || (snap.work_item.is_some() && snap.session_id.is_some())
+                    || Option::is_some(&resume)
             });
             let Some(snap) = record else {
                 if let Err(error) = store.remove(&handle) {
@@ -2157,6 +2295,11 @@ impl DashboardLaunchState {
                 session_id: snap.session_id.clone(),
                 worktree_dir: snap.worktree_dir.clone(),
                 work_item: snap.work_item.clone(),
+                display_name: snap.display_name.clone(),
+                avatar: snap.avatar.clone(),
+                persona: snap.persona.clone(),
+                name_set_by_person: snap.name_set_by_person,
+                resume,
             };
             if let Err(error) = store.upsert(&handle, record) {
                 log::warn!(
@@ -2319,8 +2462,11 @@ impl DashboardLaunchState {
                 deadline_ms: None,
                 exit_sent_at_ms: None,
                 restored_overdue: false,
+                resume: None,
                 launch_settings: None,
                 opened_tab: false,
+                launched_by_restored: false,
+                hand_chat: Default::default(),
             },
         );
         // SW-FX-launcher-persistence (step 1): mirror the just-committed launcher
@@ -2508,6 +2654,7 @@ impl DashboardLaunchState {
         entry.meta.launcher_context = persisted_launcher_context;
         if persisted_launched_by.is_some() {
             entry.meta.launched_by = persisted_launched_by;
+            entry.launched_by_restored = true;
         }
         // A registration starts no work: it only keeps the one its session had before.
         entry.work_item = crate::work_item::resolve_for_launch(
@@ -2880,6 +3027,13 @@ impl DashboardLaunchState {
             .staged_launches
             .get(session_id)
             .and_then(|staged| staged.facts.clone())
+    }
+
+    /// The sessions an agent launch has staged and not yet bound: still starting.
+    pub(crate) fn staged_session_ids(&self) -> HashSet<String> {
+        Iterator::collect(Iterator::cloned(HashMap::keys(
+            &self.lock().staged_launches,
+        )))
     }
 
     /// Take what an agent launch staged for `session_id`, if anything.
@@ -3323,21 +3477,46 @@ impl DashboardLaunchState {
         chat_workspace_for_entry(entry)
     }
 
+    /// Bind `handle`'s session to the room of the workspace its tab is in (`descriptor`): a
+    /// named workspace's, a story workspace's or a folder's. A named workspace the session was
+    /// adopted into still comes first, and a tab in no such workspace leaves it its story's
+    /// room. `true` when the room it binds changed.
     pub(crate) fn bind_chat_descriptor(
         &self,
         handle: &str,
         session: &str,
         descriptor: &codesense_pty_core::layout::WorkspaceDescriptor,
-    ) {
-        if let Some(entry) = self
-            .lock()
+    ) -> bool {
+        let mut inner = self.lock();
+        let Some(entry) = inner
             .by_handle
             .get_mut(handle)
             .filter(|e| e.session_id.as_deref() == Some(session))
-        {
-            entry.chat_workspace_id =
-                super::workspace_chat::resolve::descriptor_workspace_id(descriptor);
-        }
+        else {
+            return false;
+        };
+        let before = chat_workspace_for_entry(entry);
+        entry.chat_workspace_id =
+            super::workspace_chat::resolve::descriptor_workspace_id(descriptor);
+        chat_workspace_for_entry(entry) != before
+    }
+
+    /// Record that `session` was adopted into named workspace `workspace` (`ws:<slug>`): its
+    /// own record names that workspace from now on, so its room and every later click read
+    /// it ahead of any story or folder. `None` for an unbound or remote session, or a
+    /// workspace id that names no named workspace; else whether its room changed.
+    pub(crate) fn adopt_named_workspace(&self, session: &str, workspace: &str) -> Option<bool> {
+        let workspace =
+            super::workspace_chat::resolve::named_workspace_id(Some(workspace))?;
+        let mut inner = self.lock();
+        let handle = inner.by_session.get(session)?.clone();
+        let entry = inner
+            .by_handle
+            .get_mut(&handle)
+            .filter(|e| e.remote_shell.is_none() && e.session_id.as_deref() == Some(session))?;
+        let before = chat_workspace_for_entry(entry);
+        entry.meta.workspace = Some(workspace);
+        Some(chat_workspace_for_entry(entry) != before)
     }
 
     /// Workspace membership follows the binding even when a host is disconnected.
@@ -3346,6 +3525,16 @@ impl DashboardLaunchState {
             .into_iter()
             .filter(|(handle, room)| except != Some(handle.as_str()) && room == workspace)
             .map(|(handle, _)| handle)
+            .collect()
+    }
+    /// Each member of `workspace`'s chat as `(handle, name)`, the name its chat rows show.
+    /// The one membership count: the wake rule matches @mentions against it.
+    pub(crate) fn chat_members(&self, workspace: &str) -> Vec<(String, String)> {
+        self.lock()
+            .by_handle
+            .iter()
+            .filter(|(_, e)| chat_room_of(e).as_deref() == Some(workspace))
+            .map(|(handle, entry)| (handle.clone(), chat_name_of(handle, entry)))
             .collect()
     }
     pub(crate) fn chat_workspaces(&self) -> Vec<String> {
@@ -3358,8 +3547,7 @@ impl DashboardLaunchState {
         self.lock()
             .by_handle
             .iter()
-            .filter(|(_, e)| e.session_id.is_some() || e.remote_shell.is_some())
-            .filter_map(|(h, e)| chat_workspace_for_entry(e).map(|room| (h.clone(), room)))
+            .filter_map(|(h, e)| chat_room_of(e).map(|room| (h.clone(), room)))
             .collect()
     }
 
@@ -3408,6 +3596,63 @@ impl DashboardLaunchState {
             lead_handle: Some(lead_handle),
             sprint_id: None,
         })
+    }
+
+    /// The launches up `handle`'s launcher chain, nearest first, ending at a session a person
+    /// launched. A launcher that can't be followed is an [`UnresolvedHop`]: one the registry no
+    /// longer holds or whose session is unbound or exited, one whose session isn't the tab that
+    /// launched the hop below it (its handle was reused), a routine or raw session id, one that
+    /// came back from a prior app run, or a loop.
+    pub(crate) fn launch_chain(&self, handle: &str) -> Result<Vec<LaunchHop>, UnresolvedHop> {
+        let inner = self.lock();
+        let mut chain: Vec<LaunchHop> = vec![];
+        let mut seen: HashSet<String> = [handle.to_string()].into_iter().collect();
+        let mut at = handle.to_string();
+        loop {
+            let entry = inner.by_handle.get(&at).ok_or_else(|| UnresolvedHop {
+                from: at.clone(),
+                launcher: None,
+            })?;
+            let Some(raw) = entry.meta.launched_by.as_deref() else {
+                break;
+            };
+            let launcher = normalize_launcher(&inner, raw);
+            // The launcher's handle names its launch only while that launch's session is the
+            // tab captured when this hop was launched.
+            let up = inner
+                .by_handle
+                .get(&launcher)
+                .filter(|_| !entry.launched_by_restored && seen.insert(launcher.clone()))
+                .and_then(|up| up.session_id.clone())
+                .filter(|session| entry.launcher_session.as_ref() == Some(session));
+            let Some(session) = up else {
+                return Err(UnresolvedHop {
+                    from: at,
+                    launcher: Some(launcher),
+                });
+            };
+            chain.push(LaunchHop {
+                handle: launcher.clone(),
+                session,
+            });
+            at = launcher;
+        }
+        drop(inner);
+        let mut from = handle.to_string();
+        for hop in &chain {
+            if self
+                .turns
+                .observation(&hop.session)
+                .is_some_and(|seen| seen.exit.is_some())
+            {
+                return Err(UnresolvedHop {
+                    from,
+                    launcher: Some(hop.handle.clone()),
+                });
+            }
+            from = hop.handle.clone();
+        }
+        Ok(chain)
     }
 
     /// The tab that launched `handle`'s session, captured when its launch was reserved.
@@ -3587,6 +3832,86 @@ impl DashboardLaunchState {
             .and_then(|e| e.meta.display_name.clone())
     }
 
+    /// Move the entry `session` is bound under to `handle`, and name it `name`: the
+    /// handle a retired session left becomes the one its successor answers to, so a
+    /// message to the old handle reaches it. The session id and everything else on the
+    /// entry stay. Refused while another live session is still bound under `handle`;
+    /// the entry of `replacing` (the retired session that held it), or a stale one (its
+    /// session gone), is replaced. Repeating it is harmless.
+    pub(crate) fn take_handle(
+        &self,
+        session: &str,
+        handle: &str,
+        name: Option<&str>,
+        replacing: Option<&str>,
+    ) -> Result<(), String> {
+        let mut inner = self.lock();
+        let Some(current) = inner.by_session.get(session).cloned() else {
+            return Err("the new session is not bound to a handle".into());
+        };
+        if current != handle {
+            if let Some(other) = inner.by_handle.get(handle) {
+                if other
+                    .session_id
+                    .as_deref()
+                    .is_some_and(|s| s != session && Some(s) != replacing)
+                {
+                    return Err(format!("'{handle}' is still bound to another session"));
+                }
+            }
+            // The retired holder's identity: the successor keeps its face,
+            // persona, name and who named it, so the swap shows nothing new.
+            let mut inherited = None;
+            if let Some(stale) = inner.by_handle.remove(handle) {
+                if let Some(gone) = stale.session_id {
+                    inner.by_session.remove(&gone);
+                }
+                inherited = Some(stale.meta);
+            }
+            let Some(mut entry) = inner.by_handle.remove(&current) else {
+                return Err("the new session's launch entry is missing".into());
+            };
+            if let Some(old) = inherited {
+                entry.meta.avatar = old.avatar.or(entry.meta.avatar);
+                entry.meta.persona = old.persona.or(entry.meta.persona);
+                entry.meta.role = old.role.or(entry.meta.role);
+                entry.meta.name_set_by_person = old.name_set_by_person;
+            }
+            inner.by_handle.insert(handle.to_string(), entry);
+            inner
+                .by_session
+                .insert(session.to_string(), handle.to_string());
+        }
+        if let (Some(name), Some(entry)) = (name, inner.by_handle.get_mut(handle)) {
+            entry.meta.display_name = Some(name.to_string());
+        }
+        drop(inner);
+        if current != handle {
+            self.queue_persist(&current);
+        }
+        self.queue_persist(handle);
+        Ok(())
+    }
+
+    /// A person named `session_id`'s tab `name` (the tab bar, `rename_terminal_tab`): the
+    /// name is recorded as theirs. No-op for a
+    /// session the registry does not know; the tab itself is renamed by its layout host.
+    pub(crate) fn mark_name_set_by_person(&self, session_id: &str, name: &str) {
+        let handle = {
+            let mut inner = self.lock();
+            let Some(handle) = inner.by_session.get(session_id).cloned() else {
+                return;
+            };
+            let Some(entry) = inner.by_handle.get_mut(&handle) else {
+                return;
+            };
+            entry.meta.display_name = Some(name.to_string());
+            entry.meta.name_set_by_person = true;
+            handle
+        };
+        self.queue_persist(&handle);
+    }
+
     /// Stamp `name` as the display label on `handle`'s entry. No-op when the
     /// handle is unknown. Called by registration paths (such as MCP's
     /// `open_terminal_tab`) that mint a memorable default name after a tab
@@ -3756,6 +4081,15 @@ impl DashboardLaunchState {
             .by_handle
             .get(handle)
             .is_some_and(LaunchEntry::names_an_agent)
+    }
+
+    /// Whether `handle` is an agent launch: a named agent or a dashboard launch, or a tab
+    /// another session opened. A tab a person opened, with a CLI they started by hand, is not.
+    pub(crate) fn handle_is_agent_launch(&self, handle: &str) -> bool {
+        self.lock()
+            .by_handle
+            .get(handle)
+            .is_some_and(|entry| entry.names_an_agent() || entry.meta.launched_by.is_some())
     }
 
     /// SW-DX-17a: snapshot every live registry entry for `dashboard_list_sessions`.
@@ -3998,6 +4332,27 @@ pub(crate) fn audit_release(
     );
 }
 
+/// The name `handle`'s chat rows show: its hand member's, else the name its launch or tab
+/// recorded, else the handle.
+fn chat_name_of(handle: &str, entry: &LaunchEntry) -> String {
+    if let hand_chat::HandChat::Joined(member) = &entry.hand_chat {
+        return member.name.clone();
+    }
+    entry
+        .meta
+        .display_name
+        .clone()
+        .unwrap_or_else(|| handle.to_string())
+}
+
+/// The chat room `entry` is a member of: its workspace's, while it has a session.
+fn chat_room_of(entry: &LaunchEntry) -> Option<String> {
+    if entry.session_id.is_none() && entry.remote_shell.is_none() {
+        return None;
+    }
+    chat_workspace_for_entry(entry)
+}
+
 fn chat_workspace_for_entry(entry: &LaunchEntry) -> Option<String> {
     if let Some(remote) = &entry.remote_shell {
         return super::workspace_chat::resolve::remote_workspace_id(
@@ -4009,81 +4364,166 @@ fn chat_workspace_for_entry(entry: &LaunchEntry) -> Option<String> {
             &remote.workspace_id,
         );
     }
-    entry.chat_workspace_id.clone().or_else(|| {
-        super::workspace_chat::session_workspace_id(
-            entry.meta.story.as_deref(),
-            entry.worktree_dir.as_deref(),
-        )
-    })
+    if entry.hand_chat == hand_chat::HandChat::Left {
+        return entry.chat_workspace_id.clone();
+    }
+    super::workspace_chat::resolve::named_workspace_id(Option::as_deref(&entry.meta.workspace))
+        .or_else(|| entry.chat_workspace_id.clone())
+        .or_else(|| {
+            super::workspace_chat::session_workspace_id(
+                entry.meta.story.as_deref(),
+                entry.worktree_dir.as_deref(),
+            )
+        })
 }
 
-/// Capture workspace context without changing launch provenance or story identity.
-pub(crate) async fn refresh_chat_binding(app: &tauri::AppHandle, session: &str) {
-    use super::machines::RuntimeLayoutReply;
+/// Capture workspace context without changing launch provenance or story identity. `true`
+/// when the session's room changed.
+pub(crate) async fn refresh_chat_binding(app: &tauri::AppHandle, session: &str) -> bool {
+    let Some(state) = app.try_state::<DashboardLaunchState>() else {
+        return false;
+    };
+    if state.remote_handle_for_session(session).is_some() {
+        return false;
+    }
+    let Some(descriptor) = chat_descriptor_for_session(app, session).await else {
+        return false;
+    };
+    let Some(handle) = chat_handle_for_session(app, &state, session, &descriptor).await else {
+        return false;
+    };
+    DashboardLaunchState::bind_chat_descriptor(&state, &handle, session, &descriptor)
+}
+
+/// Rebind `session`'s room to the workspace its tab is in now (a tab moved to another
+/// workspace takes its session's room with it), then, when the room changed, save it on
+/// the tab's launch tags and re-emit the session rows.
+pub(crate) async fn rebind_chat_to_tab(app: &tauri::AppHandle, session: &str) {
+    if refresh_chat_binding(app, session).await {
+        tag_bound_launch(app, session).await;
+        emit_session_state_changed(app);
+    }
+}
+
+/// [`rebind_chat_to_tab`] for a seat whose tab was just placed: a session launched here or
+/// a CLI started by hand that joined a room. A plain shell has no room to move.
+pub(crate) async fn rebind_moved_seat(app: &tauri::AppHandle, session: &str) {
     let Some(state) = app.try_state::<DashboardLaunchState>() else {
         return;
     };
-    if state.remote_handle_for_session(session).is_some() {
-        return;
+    if DashboardLaunchState::is_agent_launch(&state, session)
+        || DashboardLaunchState::is_hand_member(&state, session)
+    {
+        rebind_chat_to_tab(app, session).await;
     }
+}
+
+/// The registry half of [`dashboard_adopt_session_workspace`]: record `workspace_id` on
+/// `session_id`'s entry. Whether its room changed, or why it was refused (not a named
+/// workspace id, a remote session, a session this Mac does not hold).
+fn adopt_session_workspace_in(
+    state: &DashboardLaunchState,
+    session_id: &str,
+    workspace_id: &str,
+) -> Result<bool, String> {
+    if super::workspace_chat::resolve::named_workspace_id(Some(workspace_id)).is_none() {
+        return Err(format!("not a named workspace: {workspace_id:?}"));
+    }
+    if DashboardLaunchState::remote_handle_for_session(state, session_id).is_some() {
+        return Err("a remote session is not adopted on this Mac".into());
+    }
+    DashboardLaunchState::adopt_named_workspace(state, session_id, workspace_id)
+        .ok_or_else(|| format!("no session {session_id} on this Mac"))
+}
+
+/// A click adopted `session_id` (a CLI started outside any workspace) into the named
+/// workspace `workspace_id` (`ws:<slug>`): its session records that workspace, so its room
+/// and the next click both read it; the record is saved on its tab's launch tags, the
+/// session rows are re-emitted, and its room moves to that workspace's.
+#[tauri::command]
+pub async fn dashboard_adopt_session_workspace(
+    app: tauri::AppHandle,
+    session_id: String,
+    workspace_id: String,
+) -> Result<(), String> {
+    let state = app.state::<DashboardLaunchState>();
+    // A tab this app never registered (a CLI typed into a terminal) is registered under its
+    // own session the way the chat binding registers one.
+    if DashboardLaunchState::handle_for_session(&state, &session_id).is_none() {
+        refresh_chat_binding(&app, &session_id).await;
+    }
+    let changed = adopt_session_workspace_in(&state, &session_id, &workspace_id)?;
+    let rebound = refresh_chat_binding(&app, &session_id).await;
+    tag_bound_launch(&app, &session_id).await;
+    if changed || rebound {
+        emit_session_state_changed(&app);
+    }
+    Ok(())
+}
+
+/// The descriptor of the workspace whose live local tab runs `session`, when that
+/// workspace has a chat: the only source of a session's chat room.
+async fn chat_descriptor_for_session(
+    app: &tauri::AppHandle,
+    session: &str,
+) -> Option<codesense_pty_core::layout::WorkspaceDescriptor> {
+    Option::map(chat_tab_for_session(app, session).await, |(descriptor, _)| descriptor)
+}
+
+/// [`chat_descriptor_for_session`], with the tags the live tab records.
+async fn chat_tab_for_session(
+    app: &tauri::AppHandle,
+    session: &str,
+) -> Option<(
+    codesense_pty_core::layout::WorkspaceDescriptor,
+    codesense_pty_core::layout::Tags,
+)> {
+    use super::machines::RuntimeLayoutReply;
     let Some(Ok(layouts)) = super::pty_layout::webview_local_layout_snapshots(app.clone()).await
     else {
-        return;
+        return None;
     };
-    let descriptor = layouts.into_iter().find_map(|reply| match reply {
-        RuntimeLayoutReply::Live { snapshot, .. } => snapshot
-            .workspaces
-            .into_values()
-            .find(|w| {
-                w.tabs
-                    .iter()
-                    .any(|t| t.session.as_str() == session && !t.state.is_exited())
-            })
-            .map(|w| w.descriptor),
-        _ => None,
-    });
-    let Some(descriptor) =
-        descriptor.filter(|d| super::workspace_chat::resolve::descriptor_workspace_id(d).is_some())
-    else {
-        return;
-    };
-    let handle = match DashboardLaunchState::handle_for_session(&state, session) {
-        Some(handle) => handle,
-        None => {
-            let (app_task, sid) = (app.clone(), session.to_string());
-            let Ok(claim) = await_blocking("chat.bind_owner", move || {
-                super::pty_backend::capture_local_effect_claim(&app_task, &sid)
-            })
-            .await
-            else {
-                return;
-            };
-            if super::pty_backend::commit_local_effect_claim(app, &claim, || {
-                DashboardLaunchState::register_owned(
-                    &state,
-                    session,
-                    session,
-                    None,
-                    Some(claim.clone()),
-                )
-            })
-            .is_err()
-            {
-                return;
-            }
-            if let (Some(org), Some(team)) = (&descriptor.org, &descriptor.team) {
-                state.set_launch_team_if_absent(
-                    session,
-                    LaunchTeam {
-                        org: org.clone(),
-                        team: team.clone(),
-                    },
-                );
-            }
-            session.to_string()
-        }
-    };
-    state.bind_chat_descriptor(&handle, session, &descriptor);
+    layouts
+        .into_iter()
+        .find_map(|reply| match reply {
+            RuntimeLayoutReply::Live { snapshot, .. } => hand_chat::live_tab(&snapshot, session)
+                .map(|(descriptor, tab)| (descriptor.clone(), tab.tags.clone())),
+            _ => None,
+        })
+        .filter(|(d, _)| super::workspace_chat::resolve::descriptor_workspace_id(d).is_some())
+}
+
+/// The handle `session` is registered under, registering an unregistered tab under its
+/// own session (in `descriptor`'s team) the way a tab the app opened is.
+async fn chat_handle_for_session(
+    app: &tauri::AppHandle,
+    state: &DashboardLaunchState,
+    session: &str,
+    descriptor: &codesense_pty_core::layout::WorkspaceDescriptor,
+) -> Option<String> {
+    if let Some(handle) = state.handle_for_session(session) {
+        return Some(handle);
+    }
+    let (app_task, sid) = (app.clone(), session.to_string());
+    let claim = Result::ok(
+        await_blocking("chat.bind_owner", move || {
+            super::pty_backend::capture_local_effect_claim(&app_task, &sid)
+        })
+        .await,
+    )?;
+    Result::ok(super::pty_backend::commit_local_effect_claim(app, &claim, || {
+        state.register_owned(session, session, None, Some(claim.clone()))
+    }))?;
+    if let (Some(org), Some(team)) = (&descriptor.org, &descriptor.team) {
+        state.set_launch_team_if_absent(
+            session,
+            LaunchTeam {
+                org: org.clone(),
+                team: team.clone(),
+            },
+        );
+    }
+    state.handle_for_session(session)
 }
 
 /// AC-8: reserve a cap slot for a dashboard launch. `busy` when saturated.
@@ -4550,6 +4990,11 @@ pub(crate) fn bind_supervised(
     Ok(())
 }
 
+/// The joined row of `handle`'s session, under the name its chat rows show.
+pub(crate) fn session_joined_text(state: &DashboardLaunchState, handle: &str) -> String {
+    format!("Session {} joined.", state.chat_name(handle))
+}
+
 /// SW-WC-2: emit a `Session joined` system row into the chat of the workspace
 /// `handle` is bound to. Best-effort — a chat engine failure never fails the
 /// bind path. No-op when the session's binding does not resolve to a
@@ -4564,9 +5009,6 @@ pub(crate) fn emit_session_joined_system_message(
     let Some(workspace_id) = state.workspace_for_session(session_id) else {
         return;
     };
-    let display = state
-        .display_name(handle)
-        .unwrap_or_else(|| handle.to_string());
     let store = app.state::<super::workspace_chat::WorkspaceChatStore>();
     if !store.is_installed() {
         return;
@@ -4584,7 +5026,7 @@ pub(crate) fn emit_session_joined_system_message(
     // the bind path.
     let app_task = app.clone();
     let ws = workspace_id.clone();
-    let text = format!("Session {display} joined.");
+    let text = session_joined_text(state, handle);
     tauri::async_runtime::spawn(async move {
         super::workspace_chat::ensure_chat_started(&app_task, &ws).await;
         if let Err(e) = super::workspace_chat::emit_system_message(&app_task, &ws, text).await {
@@ -4648,6 +5090,9 @@ pub(crate) fn record_bound_launch(
     }
     if let Some(settings) = staged.settings {
         state.hold_launch_settings(handle, settings);
+    }
+    if let (true, Some(resume)) = (fresh, staged.resume) {
+        state.note_resume_of_handle(handle, resume);
     }
 }
 
@@ -4997,21 +5442,18 @@ pub(crate) async fn launch_headless_session(
     launch.stamp_provenance(&handle, provenance);
     // Give the run its agent session id up front, as interactive launches do. Its usage is
     // attributed to who ran it, including personal launches without an org.
-    let agent_session_id = match descriptor.session_id_argv.as_deref() {
-        Some(template) => {
-            let id = uuid::Uuid::new_v4().to_string();
-            let argv = match crate::agents::adapter::expand_session_id_argv(template, &id) {
-                Ok(argv) => argv,
-                Err(error) => {
-                    launch.abort(&handle);
-                    super::mcp_scope::remove_scope_config_async(&session_id).await;
-                    return Err(error);
-                }
-            };
-            launch_args.extend(argv);
-            Some(id)
+    let agent_session_id = match super::mcp_workspace::mint_conversation(
+        Option::as_ref(&descriptor.conversation),
+        true,
+        &mut launch_args,
+        crate::runtime::now_ms(),
+    ) {
+        Ok(id) => id,
+        Err(error) => {
+            launch.abort(&handle);
+            super::mcp_scope::remove_scope_config_async(&session_id).await;
+            return Err(error);
         }
-        None => None,
     };
     launch.set_profile_id_if_absent(&handle, profile_id.clone());
     if let Some(LaunchedIn { org, team }) = &launched_in {
@@ -5801,6 +6243,76 @@ pub fn dashboard_resolve_session(
     state
         .resolve(&handle)
         .ok_or_else(|| format!("unavailable: no live session for target '{handle}'"))
+}
+
+/// How a restored agent tab comes back: its conversation's resume, or why it can't have one.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentTabResume {
+    /// The launch the tab ran under, which its relaunch rebinds.
+    pub handle: String,
+    /// The args appended to the relaunch that resume its conversation; none when it can't.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resume_args: Option<Vec<String>>,
+    /// Why its conversation can't be resumed, when it can't. Starting fresh still can.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cant_resume: Option<String>,
+    /// The CLI binary the tab ran, when its launch named one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub binary: Option<String>,
+    /// Where it ran: where its conversation did, else where its launch did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<PathBuf>,
+}
+
+/// How each of `handles` (the launches of the tabs a restored layout holds) comes back.
+#[tauri::command]
+pub fn dashboard_agent_tab_resumes(
+    state: tauri::State<'_, DashboardLaunchState>,
+    handles: Vec<String>,
+) -> Vec<AgentTabResume> {
+    agent_tab_resumes(&state, handles)
+}
+
+/// The reason a tab whose launch never named its conversation can't resume it.
+const NEVER_NAMED: &str = "Its conversation was never named, so it can't be resumed.";
+/// The reason a tab whose CLI has no way to resume a conversation can't.
+const CLI_CANT_RESUME: &str = "Its CLI can't resume a conversation.";
+
+fn agent_tab_resumes(state: &DashboardLaunchState, handles: Vec<String>) -> Vec<AgentTabResume> {
+    Iterator::collect(Iterator::map(IntoIterator::into_iter(handles), |handle| {
+        // A named workspace's tab asks by its session id: the launch that session runs answers.
+        let launch = match DashboardLaunchState::resume_of_handle(state, &handle) {
+            Some(_) => handle.clone(),
+            None => Option::unwrap_or_else(
+                DashboardLaunchState::handle_for_session(state, &handle),
+                || handle.clone(),
+            ),
+        };
+        let Some(facts) = DashboardLaunchState::resume_of_handle(state, &launch) else {
+            return AgentTabResume {
+                cwd: DashboardLaunchState::launched_in_of_handle(state, &launch),
+                handle,
+                resume_args: None,
+                cant_resume: Some(NEVER_NAMED.into()),
+                binary: None,
+            };
+        };
+        let descriptor = codesense_pty_core::agent_cli::descriptor(facts.cli);
+        let resume_args = Option::and_then(Option::as_ref(&descriptor.conversation), |c| {
+            Result::ok(crate::agents::adapter::expand_session_id_argv(
+                &c.resume_argv,
+                &facts.cli_session_id,
+            ))
+        });
+        AgentTabResume {
+            cant_resume: Option::is_none(&resume_args).then(|| CLI_CANT_RESUME.into()),
+            handle,
+            resume_args,
+            binary: Some(str::to_owned(&descriptor.binary)),
+            cwd: facts.cwd,
+        }
+    }))
 }
 
 /// Whether `session_id` is a live CodeSense session: a live headless run (its
@@ -6794,7 +7306,7 @@ fn resolve_team_content_root(
     team: &str,
 ) -> Result<PathBuf, String> {
     let org_root = crate::context_repo::path_to_org_root(codesense_home, principal, org_slug)?;
-    crate::context_repo::path_to_team_content_dir(&org_root, team)
+    crate::context_repo::team_view_dir(&org_root, team, crate::context_repo::DirKind::Content)
         .canonicalize()
         .map_err(|_| format!("unavailable: no content for team '{team}'"))
 }
@@ -6902,8 +7414,11 @@ impl DashboardLaunchState {
                 deadline_ms: None,
                 exit_sent_at_ms: None,
                 restored_overdue: false,
+                resume: None,
                 launch_settings: None,
                 opened_tab: false,
+                launched_by_restored: false,
+                hand_chat: Default::default(),
             },
         );
         Ok(())
@@ -7028,6 +7543,7 @@ fn remote_launch_meta(record: &super::pty_layout::RemoteShellRecord) -> LaunchMe
         display_name: record.name.clone(),
         launched_by: identity.launched_by.clone(),
         story: identity.story.clone(),
+        workspace: None,
         team: launch_team_from_key(&record.team_key),
         role: identity.role.clone(),
         queue_role: identity.queue_role.clone().flatten(),
@@ -7036,6 +7552,8 @@ fn remote_launch_meta(record: &super::pty_layout::RemoteShellRecord) -> LaunchMe
         continues: None,
         reviews: None,
         restored_by: identity.restored_by.clone(),
+        persona: None,
+        name_set_by_person: false,
     }
 }
 
@@ -7511,21 +8029,28 @@ impl DashboardLaunchState {
     }
 }
 
+mod hand_chat;
+pub(crate) use hand_chat::{
+    join_hand_chat_on_bind, leave_restored_members, leave_when_gone, AppHandChat, HandChat,
+    HandChatHost, HAND_LEAVE_GRACE,
+};
 mod local_restore;
 #[cfg(test)]
 pub(crate) use local_restore::RestoredLaunch;
 pub(crate) use local_restore::{
-    is_launch_tag, spawn_local_launch_restore, tag_bound_launch, TAG_LAUNCH_AGENT_REVISION,
-    TAG_LAUNCHED_BY, TAG_LAUNCH_HANDLE, TAG_LAUNCH_PRINCIPAL, TAG_LAUNCH_ROUTINE, TAG_LAUNCH_STORY,
+    is_launch_tag, spawn_local_launch_restore, tag_bound_launch, tags_record_an_agent_launch,
+    TAG_LAUNCH_AGENT_REVISION, TAG_LAUNCHED_BY, TAG_LAUNCH_HANDLE, TAG_LAUNCH_PRINCIPAL,
+    TAG_LAUNCH_ROUTINE, TAG_LAUNCH_STORY,
 };
 
 mod persistence;
 pub(crate) use persistence::registry_path as persistence_registry_path;
+pub(crate) use persistence::ResumeFacts;
 
 pub(crate) mod deadline;
 pub(crate) mod liveness;
 pub(crate) mod prebind;
-mod ready;
+pub(crate) mod ready;
 pub use ready::AgentReadiness;
 pub(crate) use deadline::{run_deadline_sweep, run_startup_sweep};
 
@@ -8617,7 +9142,6 @@ pub(crate) mod tests {
         // Once the launch spine stamps the descriptor, the ctx captures it for the teardown read.
         let descriptor = InteractiveStructured {
             session_log_glob: "~/.claude/projects/{enc_cwd}/{session_id}.jsonl".into(),
-            session_id_argv: Some(vec!["--session-id".into(), "{session_id}".into()]),
             format: TranscriptFormat::AnthropicSessionJsonl,
         };
         let capture = InteractiveCaptureContext {
@@ -8639,7 +9163,6 @@ pub(crate) mod tests {
             InteractiveCaptureContext {
                 descriptor: InteractiveStructured {
                     session_log_glob: "/other/{session_id}.jsonl".into(),
-                    session_id_argv: None,
                     format: TranscriptFormat::AnthropicStreamJson,
                 },
                 agent_session_id: Some("other-id".into()),
@@ -10268,6 +10791,7 @@ pub(crate) mod tests {
         state.stage_agent_launch(
             "sess-r",
             StagedAgentLaunch {
+                resume: None,
                 queue_role: None,
                 agent_revision: "acme/dev/worker@3".into(),
                 settings: None,
@@ -10874,6 +11398,107 @@ pub(crate) mod tests {
             },
         );
         assert_eq!(state.workspace_for_session("root-session"), None);
+    }
+
+    #[test]
+    fn adopting_a_session_records_its_named_workspace_and_moves_its_room() {
+        use codesense_pty_core::layout::WorkspaceDescriptor;
+        let state = DashboardLaunchState::new(4);
+        // A CLI started by hand in a folder: its room is that folder's.
+        state.register("s-hand", "s-hand", None);
+        state.bind_chat_descriptor(
+            "s-hand",
+            "s-hand",
+            &WorkspaceDescriptor {
+                kind: "generic".into(),
+                worktree_path: Some("/repo".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(state.workspace_for_session("s-hand").as_deref(), Some("generic:/repo"));
+        assert_eq!(adopt_session_workspace_in(&state, "s-hand", "ws:untitled-1"), Ok(true));
+        assert_eq!(state.workspace_for_session("s-hand").as_deref(), Some("ws:untitled-1"));
+        let row = state.snapshot().into_iter().find(|r| r.handle == "s-hand").unwrap();
+        assert_eq!(row.meta.workspace.as_deref(), Some("ws:untitled-1"));
+        // Adopting it again changes nothing, so nothing is re-announced.
+        assert_eq!(adopt_session_workspace_in(&state, "s-hand", "ws:untitled-1"), Ok(false));
+
+        // A story worker adopted into a named workspace: the named room comes first.
+        state
+            .begin_with_provenance(
+                "S-1#dev",
+                None,
+                LaunchRecord {
+                    meta: LaunchMeta {
+                        story: Some("S-1".into()),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        state.bind("S-1#dev", "s-dev", None).unwrap();
+        assert_eq!(state.workspace_for_session("s-dev").as_deref(), Some("story:S-1"));
+        assert_eq!(adopt_session_workspace_in(&state, "s-dev", "ws:alpha"), Ok(true));
+        assert_eq!(state.workspace_for_session("s-dev").as_deref(), Some("ws:alpha"));
+
+        // Refused: an id that names no named workspace, a session this Mac does not hold,
+        // and a remote session.
+        assert!(adopt_session_workspace_in(&state, "s-hand", "story:S-1").is_err());
+        assert!(adopt_session_workspace_in(&state, "s-hand", "ws:").is_err());
+        assert!(adopt_session_workspace_in(&state, "s-nobody", "ws:alpha").is_err());
+        state
+            .reserve_remote_shell(roster_remote_record("remote", "remote-session", "1", true))
+            .unwrap();
+        assert!(adopt_session_workspace_in(&state, "remote-session", "ws:alpha").is_err());
+        assert_eq!(state.workspace_for_session("s-hand").as_deref(), Some("ws:untitled-1"));
+    }
+
+    #[test]
+    fn a_story_seat_chats_in_the_workspace_its_tab_sits_in() {
+        use codesense_pty_core::layout::WorkspaceDescriptor;
+        let state = DashboardLaunchState::new(4);
+        let seat = |handle: &str, session: &str| {
+            state
+                .begin_with_provenance(
+                    handle,
+                    None,
+                    LaunchRecord {
+                        meta: LaunchMeta {
+                            story: Some("SV-X".into()),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            state.bind(handle, session, None).unwrap();
+        };
+        seat("in-context", "context-session");
+        state.bind_chat_descriptor(
+            "in-context",
+            "context-session",
+            &WorkspaceDescriptor {
+                display_name: "cw_one".into(),
+                kind: "context".into(),
+                worktree_path: Some("/wt/one".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            state.workspace_for_session("context-session").as_deref(),
+            Some("generic:/wt/one")
+        );
+        assert_eq!(
+            state.chat_recipients("generic:/wt/one", None),
+            vec!["in-context".to_string()]
+        );
+        // With no tab read yet, the story is its room, as a story workspace's tab gives it.
+        seat("tabless", "tabless-session");
+        assert_eq!(
+            state.workspace_for_session("tabless-session").as_deref(),
+            Some("story:SV-X")
+        );
     }
 
     #[test]
@@ -12948,6 +13573,123 @@ pub(crate) mod tests {
             );
         }
 
+        fn conversation(id: &str) -> persistence::ResumeFacts {
+            persistence::ResumeFacts {
+                cli: codesense_pty_core::agent_cli::AgentCli::Claude,
+                cli_session_id: id.into(),
+                cwd: Some("/work/repo".into()),
+            }
+        }
+
+        /// A tab whose agent named its conversation keeps a record even with nothing else to
+        /// restore (a person's launch), so it can come back after a restart; closing the tab
+        /// removes it, so a closed tab stays closed.
+        #[test]
+        fn a_tabs_conversation_keeps_its_record_until_the_tab_closes() {
+            let (state, _dir, path) = wired_state();
+            state.begin("seat").unwrap();
+            state.bind("seat", "session-a", None).unwrap();
+
+            assert!(state.note_resume("session-a", conversation("c-1")));
+            let value =
+                serde_json::to_value(load_registry(&path).launches.get("seat").unwrap()).unwrap();
+            assert_eq!(
+                value["resume"],
+                serde_json::json!({"cli": "claude", "cliSessionId": "c-1", "cwd": "/work/repo"}),
+            );
+            assert!(
+                !state.note_resume("session-a", conversation("c-1")),
+                "unchanged"
+            );
+            assert!(
+                !state.note_resume("no-such-session", conversation("c-2")),
+                "unknown"
+            );
+
+            state.release_for_session("session-a");
+            assert!(!load_registry(&path).launches.contains_key("seat"));
+        }
+
+        /// A named workspace's tab asks by its session id, which is not its launch's handle: the
+        /// launch that session runs answers, under the key it was asked by.
+        #[test]
+        fn a_tab_asked_by_its_session_resumes_its_launchs_conversation() {
+            let (state, _dir, _path) = wired_state();
+            state.begin("seat").unwrap();
+            state.bind("seat", "session-a", None).unwrap();
+            state.note_resume("session-a", conversation("c-1"));
+
+            let resumes = agent_tab_resumes(&state, vec!["session-a".into()]);
+            assert_eq!(resumes[0].handle, "session-a");
+            assert_eq!(
+                resumes[0].resume_args,
+                Some(vec!["--resume".into(), "c-1".into()])
+            );
+            assert_eq!(resumes[0].cant_resume, None);
+        }
+
+        /// An entry rebuilt in the next app run hasn't heard its agent's hook yet: its record
+        /// keeps the conversation it had until a newer one is named.
+        #[test]
+        fn a_restored_tab_resumes_the_conversation_its_last_run_saved() {
+            let (state, _dir, path) = wired_state();
+            state.begin("seat").unwrap();
+            state.bind("seat", "session-a", None).unwrap();
+            state.note_resume("session-a", conversation("c-1"));
+            // A source that doesn't say where the conversation runs keeps the folder.
+            state.note_resume(
+                "session-a",
+                persistence::ResumeFacts {
+                    cwd: None,
+                    ..conversation("c-2")
+                },
+            );
+
+            let next_run = DashboardLaunchState::new(4);
+            next_run.install_persistence(path.clone());
+            let resumes = agent_tab_resumes(&next_run, vec!["seat".into(), "no-such-seat".into()]);
+            assert_eq!(
+                resumes,
+                [
+                    AgentTabResume {
+                        handle: "seat".into(),
+                        resume_args: Some(vec!["--resume".into(), "c-2".into()]),
+                        cant_resume: None,
+                        binary: Some("claude".into()),
+                        cwd: Some("/work/repo".into()),
+                    },
+                    // A tab whose launch never named a conversation says so, and can start fresh.
+                    AgentTabResume {
+                        handle: "no-such-seat".into(),
+                        resume_args: None,
+                        cant_resume: Some(NEVER_NAMED.into()),
+                        binary: None,
+                        cwd: None,
+                    },
+                ],
+            );
+        }
+
+        #[test]
+        fn a_rebuilt_entry_keeps_the_conversation_until_a_newer_one() {
+            let (state, _dir, path) = wired_state();
+            state.begin("seat").unwrap();
+            state.bind("seat", "session-a", None).unwrap();
+            state.note_resume("session-a", conversation("c-1"));
+
+            let next_run = DashboardLaunchState::new(4);
+            next_run.install_persistence(path.clone());
+            next_run.begin("seat").unwrap();
+            next_run.bind("seat", "session-b", None).unwrap();
+            next_run.set_worktree_dir_if_absent("seat", "/worktree/b".into());
+            let kept = load_registry(&path).launches.get("seat").unwrap().clone();
+            assert_eq!(kept.resume, Some(conversation("c-1")));
+
+            next_run.note_resume("session-b", conversation("c-2"));
+            let newer = load_registry(&path).launches.get("seat").unwrap().clone();
+            assert_eq!(newer.resume, Some(conversation("c-2")));
+        }
+
         #[test]
         fn workspace_stamp_persists_for_unbounded_launch_and_release_prunes_it() {
             let (state, _dir, path) = wired_state();
@@ -13087,6 +13829,11 @@ pub(crate) mod tests {
                     session_id: None,
                     worktree_dir: None,
                     work_item: None,
+                    display_name: None,
+                    avatar: None,
+                    persona: None,
+                    name_set_by_person: false,
+                    resume: None,
                 },
             );
             persistence::write_registry(&path, &seed).unwrap();
@@ -13281,6 +14028,11 @@ pub(crate) mod tests {
                     session_id: None,
                     worktree_dir: None,
                     work_item: None,
+                    display_name: None,
+                    avatar: None,
+                    persona: None,
+                    name_set_by_person: false,
+                    resume: None,
                 },
             );
             persistence::write_registry(&other_path, &other).unwrap();

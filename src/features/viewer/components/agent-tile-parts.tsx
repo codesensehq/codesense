@@ -1,26 +1,37 @@
 // SPDX-License-Identifier: MIT
 /**
- * An agent tab's parts in its tile's tab bar: the icon-only Chat | CLI switch in the controls
- * slot, and its ⋯ rows after the tab's own (Interrupt while a turn runs, Summary, Editor, Diff,
- * Agent page, then Stop… after a separator). Stop… asks first, through the agents list's
+ * An agent tab's parts in its tile's tab bar: its Chat | CLI flip, the other view's icon in the
+ * same place in both views, and its ⋯ rows: the other view first while the bar has no room for
+ * the flip, then Interrupt while a turn runs, Summary, Editor, Diff,
+ * Agent page, its live sessions while it has several (a pick shows that one), then Stop… after
+ * a separator). Stop… asks first, through the agents list's
  * confirmation; the dialog lives in `AgentTileStopHost`, mounted once beside the tiles, since a
  * menu's items unmount as it closes. A failed agent's ⋯ has no Stop…: it reads Close tile, for an
  * agent the tile shows crashed as well as one that has ended. An agent on an offline machine keeps
  * Stop… dimmed with the reason. The Foreman's tile has no Stop…: it is stopped from its page.
  */
-import { useEffect } from "react";
+import { Check, MessageSquare, SquareTerminal } from "lucide-react";
+import { AGENT_STATUS_WORDS } from "@/shared/lib/agent-status-config";
+import { useEffect, useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 
-import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+} from "@/components/ui/dropdown-menu";
+import { heldLabel } from "@/features/inbox/components/chat-cli-switch";
+import { useTabInboxCounts } from "@/features/inbox/hooks/use-tab-inbox-unread";
+import { useHeldLines } from "../stores/held-output-store";
+import { ariaKeyshortcuts, formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
+import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 import { isForemanAgent } from "@/features/foreman/open-foreman";
+import { sayIfCloseFails } from "@/features/shell/lib/close-failure-toast";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { openAgentFullView, teamAgentPage } from "@/features/inbox/lib/agent-full-view";
 import { useDetectedEditors } from "@/shared/hooks/use-detected-editors";
-import { getErrorMessage } from "@/shared/lib/error-message";
-import { logger } from "@/shared/lib/logger";
 import { openInEditorFromCwd } from "@/shared/lib/open-in-editor";
-import { basename } from "@/shared/lib/path";
-import { isRemoteWorkspace } from "@/shared/lib/workspace-location";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { cellHoldingTab, cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import {
@@ -32,13 +43,24 @@ import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { openTab } from "@/shared/tiling/tile-tabs";
 import type { AgentSessionRow } from "@/tauri/commands";
 
+import { useTabBarFit } from "@/shared/tiling/use-tile-size-class";
+
 import { useAgentWaiting } from "../lib/agent-waiting";
 import { useEditorChoice } from "../lib/cli-workspace/store/terminal-selectors";
 import { editorLaunchLabel } from "../lib/editor-launch-label";
-import { sessionOfAgentKey } from "../lib/session-of-agent-key";
+import { jumpToSessionDivider, sessionSub, useRoleChatSessions } from "../lib/role-chat-sessions";
+import { retargetAgentTab } from "../lib/agent-tab-retarget";
+import {
+  liveSessionsOfAgentKey,
+  sessionOfAgentKey,
+  terminalTileKeyOf,
+} from "../lib/session-of-agent-key";
+import { openKeyInTiles } from "../lib/tile-key-actions";
 import { confirmEnd } from "../lib/terminal-close";
 import { useAgentTileProblem } from "../lib/agent-tile-problem";
 import { agentStopRule, stopItemRule } from "../lib/tile-problems";
+import { tileTabDisplayNamesOf, tileTabLabelsOf, tileTabSessionsOf } from "../lib/tile-tab-rename";
+import { diffKeyOfWorkspace } from "../lib/workspace-diff-key";
 import { closeTileTab } from "../lib/tile-terminal-close";
 import {
   chooseAgentTileView,
@@ -56,23 +78,29 @@ import {
 } from "./agent-tile-body";
 import { useCliInputNeeded } from "./agent-activity-row";
 import { SessionChatCliSwitch } from "./session-chat-cli-switch";
+import { tabFaceOfKey } from "./tile-tab-faces";
 
-/** The agent tile's switch: icon only, its tile's view, and the person's choice kept by tile.
- *  Under an override it shows the override's view and takes no choice. */
+/** The agent tab's Chat | CLI flip in its tile's bar: one icon, the view the tile is not showing,
+ *  in the same place in both views. It sits in the bar, not in the chat, so the CLI keeps a way
+ *  back to the chat. In a narrow bar it drops first, so the group's –, □ and × keep their room;
+ *  the ⋯ row naming the other view and ⌘I still switch. Under an override it is dimmed with its
+ *  reason. */
 export function AgentTileSwitch({ tileKey }: { tileKey: string }) {
   const sessionId = useRunningSessionOfAgentKey(tileKey);
   const view = useAgentTileView(tileKey, sessionId);
   const overridden = useAgentTileViewOverride(tileKey) !== null;
   // Its asks come from the needs-you set, as the activity row and the tab read them.
   const inputNeeded = useCliInputNeeded(sessionId);
-  if (!sessionId) return null;
+  const fit = useTabBarFit();
+  if (!sessionId || !fit.folders) return null;
   return (
     <SessionChatCliSwitch
       tabId={sessionId}
       sessionId={sessionId}
       mode={view}
-      iconOnly
-      party
+      single
+      directOnly
+      agent
       inputNeeded={inputNeeded}
       disabledReason={overridden ? OVERRIDDEN_VIEW_REASON : null}
       // A click moves the keyboard into the chosen view; an arrow key keeps it on the switch.
@@ -80,6 +108,55 @@ export function AgentTileSwitch({ tileKey }: { tileKey: string }) {
         chooseAgentTileView(tileKey, sessionId, next, how === "pointer" ? "focus" : "keep")
       }
     />
+  );
+}
+
+/** The agent tile's ⋯ row for the other view, first, while its bar has no room for the flip:
+ *  "Chat" while the CLI shows, "CLI" while the chat does, with the key (⌘I). Chat says its unread
+ *  mail and CLI that it needs input, or the lines it held, in quiet text. Under an override it is
+ *  dimmed with its reason, and a pick takes no choice. */
+function AgentViewRow({ tileKey }: { tileKey: string }) {
+  const sessionId = useRunningSessionOfAgentKey(tileKey);
+  const view = useAgentTileView(tileKey, sessionId);
+  const overridden = useAgentTileViewOverride(tileKey) !== null;
+  // Its asks come from the needs-you set, as the activity row and the tab read them.
+  const inputNeeded = useCliInputNeeded(sessionId);
+  const counts = useTabInboxCounts(sessionId);
+  const heldLines = useHeldLines(sessionId);
+  const key = useEffectiveShortcut("viewer.toggle-agent-inbox");
+  const fit = useTabBarFit();
+  if (!sessionId || fit.folders) return null;
+  const to = view === "chat" ? "cli" : "chat";
+  // What the CLI holds shows only while the chat covers it.
+  const note =
+    to === "chat"
+      ? counts.direct > 0
+        ? `${counts.direct} unread`
+        : null
+      : inputNeeded
+        ? AGENT_STATUS_WORDS.paused
+        : heldLines > 0
+          ? heldLabel(heldLines)
+          : null;
+  const Icon = to === "chat" ? MessageSquare : SquareTerminal;
+  return (
+    <>
+      <DropdownMenuItem
+        disabled={overridden}
+        title={overridden ? OVERRIDDEN_VIEW_REASON : undefined}
+        aria-keyshortcuts={key ? ariaKeyshortcuts(key) : undefined}
+        data-agent-view-row={to}
+        onSelect={() => chooseAgentTileView(tileKey, sessionId, to, "focus")}
+      >
+        <Icon aria-hidden />
+        {to === "chat" ? "Chat" : "CLI"}
+        {note && <span className="text-xs text-muted-foreground">{note}</span>}
+        {key && (
+          <DropdownMenuShortcut aria-hidden>{formatKeystrokeDisplay(key)}</DropdownMenuShortcut>
+        )}
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+    </>
   );
 }
 
@@ -102,14 +179,6 @@ function useAgentHome(sessionId: string): { ws: Workspace | null; offline: boole
   );
 }
 
-/** The diff key of a story workspace's worktree: a machine's by its id, a local one by its
- *  folder name; null for any other workspace. */
-function diffKeyOfWorkspace(ws: Workspace | null): string | null {
-  if (!ws || ws.kind !== "story") return null;
-  if (isRemoteWorkspace(ws)) return `diff:source:${ws.id}`;
-  return ws.cwd ? `diff:source:${basename(ws.cwd)}` : null;
-}
-
 let requestTileStop: ((row: AgentSessionRow) => void) | null = null;
 
 /** The agent tiles' Stop… confirmation, mounted once beside the tiles. */
@@ -124,7 +193,60 @@ export function AgentTileStopHost() {
   return dialog;
 }
 
+/** The name the agent tab `tileKey` shows: its session's rename, else the name it is listed under, else
+ *  its key's. */
+function agentTabName(tileKey: string): string {
+  const rows = useInboxSessionsStore.getState().sessions;
+  const sessions = tileTabSessionsOf([tileKey], rows);
+  const names = tileTabDisplayNamesOf([tileKey], rows);
+  const renamed = tileTabLabelsOf(useViewerStore.getState(), [tileKey], sessions, names)[tileKey];
+  return renamed ?? tabFaceOfKey(tileKey).name;
+}
+
 /** The agent's ⋯ rows, after the tab's own. `teamKey` is the team whose tiles hold the tab. */
+/** The agent tile's ⋯ rows for its agent's live sessions, while it has more than one: each by its
+ *  name and workspace, the one the tile shows checked. A pick shows that session in this tab; one
+ *  another tile shows already is shown there instead. */
+function LiveSessionRows({ tileKey, teamKey }: { tileKey: string; teamKey: string }) {
+  const rows = useInboxSessionsStore((s) => s.sessions);
+  const live = useMemo(
+    () =>
+      liveSessionsOfAgentKey(tileKey, rows).map((r) => ({
+        sessionId: r.sessionId ?? "",
+        label: r.displayName || r.handle,
+        workspace: r.story || r.workspace || "",
+        key: terminalTileKeyOf(r.sessionId ?? "", rows),
+      })),
+    [tileKey, rows],
+  );
+  const shown = useRunningSessionOfAgentKey(tileKey);
+  if (live.length < 2) return null;
+  return (
+    <>
+      <DropdownMenuSeparator />
+      <DropdownMenuLabel>Live sessions</DropdownMenuLabel>
+      {live.map((s) => (
+        <DropdownMenuItem
+          key={s.sessionId}
+          data-testid="agent-live-session-item"
+          onSelect={() => {
+            if (s.key !== tileKey && !retargetAgentTab(teamKey, tileKey, s.key))
+              openKeyInTiles(teamKey, s.key);
+          }}
+        >
+          <span className="flex w-full items-center gap-2">
+            {s.sessionId === shown ? <Check className="size-3.5" /> : <span className="size-3.5" />}
+            <span>{s.label}</span>
+            {s.workspace && (
+              <span className="ml-auto text-xs text-muted-foreground">{s.workspace}</span>
+            )}
+          </span>
+        </DropdownMenuItem>
+      ))}
+    </>
+  );
+}
+
 export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: string }) {
   const ref = tileRefOfKey(tileKey);
   const found = useInboxSessionsStore(
@@ -149,6 +271,7 @@ export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: 
     storyId: r?.provenance?.storyId || null,
   }));
   const { sessionId } = found;
+  const roleSessions = useRoleChatSessions(found.handle);
   const { ws, offline } = useAgentHome(sessionId);
   const { problem } = useAgentTileProblem(tileKey);
   const interrupt = useAgentTileInterrupt(tileKey, useAgentWaiting(sessionId) !== null);
@@ -175,6 +298,7 @@ export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: 
 
   return (
     <>
+      <AgentViewRow tileKey={tileKey} />
       {interrupt && <DropdownMenuItem onSelect={interrupt}>Interrupt</DropdownMenuItem>}
       {runId && (
         <DropdownMenuItem
@@ -199,6 +323,8 @@ export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: 
           onSelect={() => {
             const cell = cellOfTab();
             if (cell) useTileCellTabs.getState().update(teamKey, (c) => openTab(c, cell, diffKey));
+            // A tile with no tabs of its own beside it: the diff opens like any other tile.
+            else openKeyInTiles(teamKey, diffKey);
           }}
         >
           Diff
@@ -213,14 +339,39 @@ export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: 
           Agent page
         </DropdownMenuItem>
       )}
+      <LiveSessionRows tileKey={tileKey} teamKey={teamKey} />
+      {roleSessions.length > 0 && (
+        <>
+          <DropdownMenuSeparator />
+          <DropdownMenuLabel>Sessions</DropdownMenuLabel>
+          {roleSessions.map((s, i) => (
+            <DropdownMenuItem
+              key={s.sessionId}
+              data-testid="role-session-item"
+              onSelect={() => s.endedAtMs !== null && jumpToSessionDivider(s.sessionId)}
+            >
+              <span className="flex w-full items-center gap-2">
+                {s.endedAtMs === null ? (
+                  <Check className="size-3.5" />
+                ) : (
+                  <span className="size-3.5" />
+                )}
+                <span>Session {roleSessions.length - i}</span>
+                <span className="ml-auto text-xs text-muted-foreground">{sessionSub(s)}</span>
+              </span>
+            </DropdownMenuItem>
+          ))}
+        </>
+      )}
       {ends && <DropdownMenuSeparator />}
       {!stopRule.shown ? (
         <DropdownMenuItem
           onSelect={() => {
             const cell = cellOfTab();
             if (!cell) return;
-            closeTileTab(teamKey, cell, tileKey, { ask: confirmEnd }).catch((e) =>
-              logger.warn("tiles", `closing an agent tile failed: ${getErrorMessage(e)}`),
+            sayIfCloseFails(
+              closeTileTab(teamKey, cell, tileKey, { ask: confirmEnd }),
+              agentTabName(tileKey),
             );
           }}
         >

@@ -59,6 +59,11 @@ export {
   selectSessionHome,
   selectTerminalPlace,
   selectWorkspaceKey,
+  // The tree a scope's tiles draw, and a workspace's tabs moved into tiles of their own.
+  selectScopeTileRoot,
+  selectTiledTerminalTabs,
+  // A tab this viewer closed, which its host's next layout drops.
+  closeAskedAt,
 } from "@/shared/stores/viewer-store";
 
 // The terminal-AI status vocabulary is framework-free and lives outside the store

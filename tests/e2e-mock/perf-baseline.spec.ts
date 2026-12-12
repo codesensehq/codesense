@@ -45,8 +45,10 @@ import { percentile } from "../../scripts/perf-baseline.mjs";
  * `describe` holds `nav_100k`, so neither world's failure skips the other's: `nav_100k`
  * (`?perf=nav100k`, a 100,000-file team in the scan scale harness's measured mix): the same first
  * paint with only its largest folder open (`nav_100k_first_paint`, 42,000 rows) and the p95 over
- * a fixed `NAV_100K_STEPS` wheel steps down that folder (`nav_100k_scroll`). A failed check throws,
- * so nothing is recorded for that run.
+ * a fixed `NAV_100K_STEPS` wheel steps down that folder (`nav_100k_scroll`). Its own `describe`,
+ * `nav_100k_partial` (`?perf=nav100kStream`, the same files read in partials a second apart):
+ * the p95 over a run's partials of each one's send to the first frame whose status line counts its
+ * files (`nav_100k_partial_paint`). A failed check throws, so nothing is recorded for that run.
  */
 
 const ENABLED = process.env.MEASURE_PERF_BASELINE === "1";
@@ -90,6 +92,10 @@ declare global {
       done: Promise<Sample> | null;
       start: { ms: number; endState: string } | null;
       navPaint?: { ms: number; endState: string };
+      /** The streaming world's partials, stamped when sent (`perf-worlds.ts`). */
+      partials?: { ms: number; read: number }[];
+      /** Each partial's send to the first frame whose status line shows its count. */
+      partialPaints?: number[];
       frames?: { t0: number; stamps: number[]; on: boolean };
     };
   }
@@ -170,8 +176,8 @@ function installClock(page: Page) {
       };
       // The team view after a switch: the named team is active and its tab's terminal is drawn.
       const team = (name: string) => {
-        const label = document.querySelector('[data-testid="identity-menu-team"]');
-        if (label?.textContent?.trim() !== name) return null;
+        // The title bar names no team, so the org store says which team is active.
+        if (window.__stores?.useOrgStore.getState().activeTeamName !== name) return null;
         const tabs = document.querySelectorAll(
           '[role="tab"][aria-selected="true"][data-testid^="terminal-tab-"]',
         );
@@ -222,6 +228,18 @@ function installClock(page: Page) {
       };
       const world = new URLSearchParams(location.search).get("perf");
       if (world === "nav5k" || world === "nav100k") requestAnimationFrame(navFrame);
+      // Each streamed partial's paint: the first frame whose status line counts its files.
+      const partialFrame = () => {
+        const sent = window.__perf.partials ?? [];
+        const paints = (window.__perf.partialPaints ??= []);
+        const line = document.querySelector('[data-testid="nav-read-status"]')?.textContent ?? "";
+        sent.forEach(({ ms, read }, i) => {
+          if (paints[i] === undefined && line.includes(`${read.toLocaleString("en-US")} / `))
+            paints[i] = performance.now() - ms;
+        });
+        if (performance.now() < cap * 36) requestAnimationFrame(partialFrame);
+      };
+      if (world === "nav100kStream") requestAnimationFrame(partialFrame);
     },
     { cap: END_CAP_MS },
   );
@@ -362,7 +380,9 @@ test.describe("perf baseline (measurement)", () => {
         // Warm: back to an agent of the home team, then the other team's agent again.
         await page.locator(agentRow(HOME_TEAM, HOME_AGENT)).scrollIntoViewIfNeeded();
         await page.locator(agentRow(HOME_TEAM, HOME_AGENT)).click();
-        await expect(page.getByTestId("identity-menu-team")).toHaveText("default");
+        await expect
+          .poll(() => page.evaluate(() => window.__stores?.useOrgStore.getState().activeTeamName))
+          .toBe("default");
         // The label alone isn't enough once agents open without a team switch: wait until no
         // view of the other agent is left on screen.
         await page.waitForFunction((session) => !window.__perf.ends.agent(session), OTHER_SESSION);
@@ -436,6 +456,8 @@ const NAV_FILE = (name: string) => `[role="listitem"][data-filepath$="/${name}"]
 const NAV_WHEEL_PX = 1_000;
 /** Wheel steps `nav_100k` times, all inside its open 42,000-row folder. */
 const NAV_100K_STEPS = 100;
+/** The streaming world's partials (`NAV_100K_PARTIALS` in `perf-worlds.ts`). */
+const NAV_100K_PARTIALS = 3;
 
 /**
  * Wheels the nav down by `NAV_WHEEL_PX` up to `maxSteps` times and returns each step's time from
@@ -766,6 +788,35 @@ test.describe("perf baseline: 12 tiles and a 5,000-file nav (measurement)", () =
 
         record("nav_first_paint", "ms", paint.ms, paint.endState);
         record("nav_scroll", "ms", p95, `steps:${steps.length} opened:${opened}`);
+      } finally {
+        await context.close();
+      }
+    }
+  });
+});
+
+test.describe("perf baseline: a 100,000-file nav read in partials (measurement)", () => {
+  test.skip(!ENABLED, "opt-in: set MEASURE_PERF_BASELINE=1");
+  test.describe.configure({ mode: "serial" });
+
+  test("nav_100k_partial", async ({ browser }) => {
+    test.setTimeout(30_000 + RUNS * 360_000);
+    const painted = (page: Page) =>
+      page.waitForFunction(
+        (count) => window.__perf.partialPaints?.filter((ms) => ms !== undefined).length === count,
+        NAV_100K_PARTIALS,
+        { timeout: 180_000 },
+      );
+    for (let run = 0; run < RUNS; run++) {
+      const { context, page } = await freshPage(browser, "/?perf=nav100kStream", painted);
+      try {
+        const paints = (await page.evaluate(() => window.__perf.partialPaints))!;
+        record(
+          "nav_100k_partial_paint",
+          "ms",
+          percentile(paints, 0.95),
+          `partials:${paints.map((ms) => Math.round(ms)).join("/")}`,
+        );
       } finally {
         await context.close();
       }

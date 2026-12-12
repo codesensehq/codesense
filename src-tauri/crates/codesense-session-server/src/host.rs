@@ -29,7 +29,7 @@ use codesense_host_proto::{
     PeerHello, FIRST_STREAM_CHANNEL, PROTO_MAJOR, PROTO_MINOR,
 };
 use codesense_pty_core::domain::{
-    PortUnavailable, PtySessionId, RespawnStart, TerminalDomain, TerminalDomainEvent,
+    InputOrigin, PortUnavailable, PtySessionId, RespawnStart, TerminalDomain, TerminalDomainEvent,
     TerminalEventSink, ViewportId,
 };
 use codesense_pty_core::emulator::{EmulatorConfig, WORKER_BIN};
@@ -323,6 +323,8 @@ impl Answer {
 /// One queued write for a session's input thread.
 struct WriteJob {
     data: Vec<u8>,
+    /// Who it is from: the host refuses an agent's while the session asks.
+    origin: InputOrigin,
     reply: Answer,
     // Keep ownership until an accepted write has actually settled. A wake's
     // write runs under the claim its delivery holds instead.
@@ -1801,6 +1803,21 @@ impl Host {
         lock(&self.connections).get(&id).and_then(Held::identity)
     }
 
+    /// Whether `bytes` from `origin` may reach `session` now, by this host's
+    /// own snapshot of it: an agent's input waits out the session's ask.
+    fn admit_input(
+        &self,
+        session: &PtySessionId,
+        origin: InputOrigin,
+        bytes: &[u8],
+    ) -> Result<(), String> {
+        codesense_pty_core::domain::refuse_while_asking(
+            self.wake_activity(session).map(|snapshot| snapshot.state),
+            origin,
+            bytes,
+        )
+    }
+
     /// Viewer input `bytes` reached `session` now. Input that can leave text
     /// in the prompt is stamped with where the agent was, so a draft is
     /// told from one already submitted (a submit starts a new turn).
@@ -1831,6 +1848,14 @@ impl Host {
         session: &PtySessionId,
     ) -> Option<crate::session_wake::InputStamp> {
         lock(&self.input_seen).get(session).cloned()
+    }
+
+    /// Whether `session`'s prompt holds text typed and not sent: the stamped draft
+    /// still names the agent's current invocation and turn, as the wake queue tells it.
+    pub(crate) fn input_draft(&self, session: &PtySessionId) -> bool {
+        let stamp = self.last_input(session);
+        let snapshot = self.terminal.activity().snapshot(session.as_str());
+        crate::session_wake::draft_is_current(stamp.as_ref(), snapshot.as_ref())
     }
 
     pub(crate) fn wake_session_live(&self, session: &PtySessionId) -> bool {
@@ -1974,6 +1999,7 @@ impl Host {
             session.clone(),
             WriteJob {
                 data: bytes.to_vec(),
+                origin: InputOrigin::Agent,
                 reply: Answer::Wake(tx),
                 _permit: None,
             },
@@ -2264,6 +2290,9 @@ impl Host {
         hello.capabilities.push(Capability::ServerStatusV1);
         hello.capabilities.push(Capability::MachineStatsV1);
         hello.capabilities.push(Capability::ViewerDetachV1);
+        hello.capabilities.push(Capability::InputOriginV1);
+        hello.capabilities.push(Capability::InputDraftV1);
+        hello.capabilities.push(Capability::InheritSlotV1);
         if lock(&self.activity_service).is_some() {
             hello.capabilities.push(Capability::ActivityV1);
             hello.capabilities.push(Capability::SessionOutputV1);
@@ -2737,10 +2766,12 @@ impl Host {
                     Err(error) => return reply.send(Err(error)),
                 };
                 self.input_seen(&session, data);
+                // The input channel carries the person's typing.
                 self.queue_write(
                     session,
                     WriteJob {
                         data: data.to_vec(),
+                        origin: InputOrigin::Person,
                         reply: Answer::Conn(reply),
                         _permit: Some(permit),
                     },
@@ -3349,6 +3380,33 @@ impl Host {
                 lock(&conn.inputs).remove(&channel);
                 return reply.send(Ok(Reply::Done));
             }
+            Request::WriteInput {
+                session,
+                data,
+                origin,
+            } => {
+                if lock(&self.spawning).draining {
+                    return reply.send(Err("terminal server is draining".into()));
+                }
+                let permit = match WritePermit::acquire(&self.writable, &session, conn.id) {
+                    Ok(permit) => permit,
+                    Err(error) => return reply.send(Err(error)),
+                };
+                // Refused before it is queued, and again as it is written.
+                if let Err(error) = self.admit_input(&session, origin, &data) {
+                    return reply.send(Err(error));
+                }
+                self.input_seen(&session, &data);
+                return self.queue_write(
+                    session,
+                    WriteJob {
+                        data,
+                        origin,
+                        reply: Answer::Conn(reply),
+                        _permit: Some(permit),
+                    },
+                );
+            }
             Request::Spawn {
                 intent,
                 registration,
@@ -3651,11 +3709,17 @@ impl Host {
                 confirm_ms,
                 timeout_ms,
                 max_nudges,
+                origin,
             } => {
                 let permit = match WritePermit::acquire(&self.writable, &session, conn.id) {
                     Ok(permit) => permit,
                     Err(error) => return reply.send(Err(error)),
                 };
+                // An asking session's prompt takes no agent input: refused now,
+                // not after waiting for a prompt that won't come.
+                if let Err(error) = self.admit_input(&session, origin, line.as_bytes()) {
+                    return reply.send(Err(error));
+                }
                 blocking(Box::new(move |host| {
                     let _permit = permit;
                     // One budget for both: waiting for the prompt, then typing.
@@ -3694,6 +3758,7 @@ impl Host {
                         left.as_millis() as u64,
                         max_nudges,
                         bracket,
+                        origin,
                     )?;
                     Ok(flag(host.submit_confirmed(
                         &session,
@@ -3707,16 +3772,20 @@ impl Host {
                 line,
                 quiet_ms,
                 timeout_ms,
+                origin,
             } => {
                 let permit = match WritePermit::acquire(&self.writable, &session, conn.id) {
                     Ok(permit) => permit,
                     Err(error) => return reply.send(Err(error)),
                 };
+                if let Err(error) = self.admit_input(&session, origin, line.as_bytes()) {
+                    return reply.send(Err(error));
+                }
                 self.input_seen(&session, line.as_bytes());
                 blocking(Box::new(move |host| {
                     let _permit = permit;
                     host.terminal
-                        .submit_shell_line(&session, &line, quiet_ms, timeout_ms)
+                        .submit_shell_line(&session, &line, quiet_ms, timeout_ms, origin)
                         .map(|outcome| flag(outcome.submitted))
                 }))
             }
@@ -3885,6 +3954,11 @@ impl Host {
                     })
                 }))
             }
+            Request::InputDraft { session } => blocking(Box::new(move |host| {
+                Ok(Reply::InputDraft {
+                    draft: host.input_draft(&session),
+                })
+            })),
             Request::AgentsAlive { queries } => blocking(Box::new(move |host| {
                 if queries.len() > 1024 || queries.iter().any(|(_, name)| name.len() > 256) {
                     return Err(PortUnavailable("agent probe exceeds bounds".into()));
@@ -4032,6 +4106,14 @@ impl Host {
             Request::RenameTab { session, name } => blocking(Box::new(move |host| {
                 layout(host.terminal.rename_tab(&session, name).map(done))
             })),
+            Request::InheritSlot { from, to } => blocking(Box::new(move |host| {
+                layout(host.terminal.inherit_slot(&from, &to).map(done))
+            })),
+            Request::InboxRecoveryHold { session, held } => blocking(Box::new(move |host| {
+                host.terminal
+                    .inbox_recovery_hold(&session, held)
+                    .map(done)
+            })),
             Request::MoveTab { session, to_index } => blocking(Box::new(move |host| {
                 layout(host.terminal.move_tab(&session, to_index).map(done))
             })),
@@ -4151,12 +4233,13 @@ impl Host {
             drop(inputs);
             let WriteJob {
                 data,
+                origin,
                 reply,
                 _permit,
             } = job;
             return reply.send(
                 self.terminal
-                    .write(&session, &data)
+                    .write(&session, &data, origin)
                     .map(|()| Reply::Done)
                     .map_err(String::from),
             );
@@ -4181,13 +4264,14 @@ impl Host {
             .spawn(move || {
                 for WriteJob {
                     data,
+                    origin,
                     reply,
                     _permit,
                 } in jobs
                 {
                     let write = || {
                         terminal
-                            .write(&target, &data)
+                            .write(&target, &data, origin)
                             .map(|()| Reply::Done)
                             .map_err(String::from)
                     };
@@ -5696,6 +5780,7 @@ mod tests {
                 confirm_ms: 0,
                 timeout_ms: 1,
                 max_nudges: 0,
+                origin: codesense_pty_core::domain::InputOrigin::Agent,
             },
         );
         assert_eq!(reply_to(&second_frames, 8), Err(ATTACHED_ELSEWHERE.into()));
@@ -5707,6 +5792,7 @@ mod tests {
                 line: "forbidden".into(),
                 quiet_ms: 0,
                 timeout_ms: 1,
+                origin: codesense_pty_core::domain::InputOrigin::Agent,
             },
         );
         assert_eq!(reply_to(&second_frames, 9), Err(ATTACHED_ELSEWHERE.into()));
@@ -6012,6 +6098,68 @@ mod tests {
         );
     }
 
+    /// While a role's holder is swapped out, its guarded recovery types nothing into
+    /// its terminal, as the production inbox path runs it (no User or Agent input).
+    #[test]
+    fn a_held_session_is_never_typed_an_inbox_notice_and_hears_it_when_released() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let host = Host::new(
+            "instance".into(),
+            ServerIdentity::ephemeral("test"),
+            crate::testing::host_environment(),
+            runtime.handle().clone(),
+        );
+        let rig = crate::session_wake::tests::rig();
+        rig.idle("s");
+        *lock(&host.wake) = Some(rig.wake.clone());
+        let route = Arc::new(InboxRoute(Arc::downgrade(&host)));
+        rig.owner().set_inbox_outlet(route.clone());
+        let (conn, frames, _peer) = test_conn(32);
+        host.connect(&conn);
+        host.identify_client(conn.id, Some("app".into()));
+        host.handle(
+            &conn,
+            1,
+            Request::LocalMcpSessions {
+                sessions: vec![PtySessionId::new("s")],
+            },
+        );
+        // The request reaches the host's own inbox; this rig's owner stands in for it.
+        host.handle(
+            &conn,
+            2,
+            Request::InboxRecoveryHold {
+                session: PtySessionId::new("s"),
+                held: true,
+            },
+        );
+        assert_eq!(reply_to(&frames, 2), Ok(Reply::Done));
+        assert!(host.terminal.activity().inbox().recovery_held("s"));
+        rig.owner().inbox().hold_recovery("s", true);
+        rig.owner()
+            .inbox_mail("s", "You have mail.".into(), "held".into())
+            .unwrap();
+        let inbox = rig.owner().inbox();
+        for _ in 0..3 {
+            inbox.recover(&*route, "s");
+        }
+        assert!(rig.writes().is_empty(), "no terminal input while held");
+        assert!(inbox.holds("s"), "the notice is kept for its waiter");
+        host.handle(
+            &conn,
+            3,
+            Request::InboxRecoveryHold {
+                session: PtySessionId::new("s"),
+                held: false,
+            },
+        );
+        assert_eq!(reply_to(&frames, 3), Ok(Reply::Done));
+        assert!(!host.terminal.activity().inbox().recovery_held("s"));
+        inbox.hold_recovery("s", false);
+        inbox.recover(&*route, "s");
+        assert_eq!(rig.writes().len(), 2, "recovery resumes once released");
+    }
+
     #[test]
     fn local_inbox_waits_for_its_mcp_link_then_tells_held_mail_once() {
         use codesense_pty_core::inbox_host::InboxOutlet;
@@ -6106,6 +6254,185 @@ mod tests {
             },
         );
         host.input(conn, &Frame::input(2, rid, data));
+    }
+
+    /// While a session's CLI asks, an agent's write or submit is refused on this
+    /// host before anything is typed, whatever the key but Escape and Ctrl-C; the
+    /// person's channel and an admitted answer still write. Advertised as
+    /// `InputOriginV1`.
+    #[test]
+    fn an_asking_session_refuses_an_agents_input_on_its_host() {
+        use crate::testing::{registration, sh};
+        use codesense_pty_core::activity::{Event, Report, Scope, State};
+        use codesense_pty_core::agent_cli::AgentCli;
+        use codesense_pty_core::domain::{is_ask_open, InputOrigin};
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let host = Host::new(
+            "asking".into(),
+            ServerIdentity::ephemeral("test"),
+            crate::testing::host_environment(),
+            runtime.handle().clone(),
+        );
+        host.terminal.attach_echo_emulator();
+        let owner = host.terminal.activity().clone();
+        let writer = owner
+            .prepare_native("asker", AgentCli::Claude, "unused")
+            .unwrap();
+        let (conn, frames, _peer) = test_conn(64);
+        host.handle(
+            &conn,
+            1,
+            Request::Spawn {
+                intent: sh("cat"),
+                registration: registration("asker", None, false),
+            },
+        );
+        assert!(matches!(reply_to(&frames, 1), Ok(Reply::Spawned { .. })));
+        // The spawn commits the prepared invocation to `cat`, so `cat` reports.
+        let cat = host
+            .terminal
+            .session_facts()
+            .into_iter()
+            .find(|facts| facts.session.as_str() == "asker")
+            .and_then(|facts| facts.pid)
+            .unwrap();
+        for (n, event) in [Event::Started, Event::Waiting].into_iter().enumerate() {
+            let snapshot = owner
+                .report_for_test(
+                    &writer,
+                    cat,
+                    Report {
+                        provider: AgentCli::Claude,
+                        event,
+                        scope: Scope::Main,
+                        report_id: format!("r{n}"),
+                        provider_session: Some("provider".into()),
+                        turn: None,
+                        tool: None,
+                        tool_name: None,
+                        reason: None,
+                        agent: None,
+                        subagents: None,
+                    },
+                )
+                .unwrap();
+            if event == Event::Waiting {
+                assert_eq!(snapshot.state, State::NeedsPermission);
+            }
+        }
+        let session = PtySessionId::new("asker");
+        let refused = |rid: u64| {
+            let reply = reply_to(&frames, rid);
+            assert!(
+                reply.as_ref().is_err_and(|error| is_ask_open(error)),
+                "{rid}: {reply:?}"
+            );
+        };
+        for (rid, data) in [(2, &b"7"[..]), (3, b"\r"), (4, b"\x1b[200~agent\x1b[201~")] {
+            host.handle(
+                &conn,
+                rid,
+                Request::WriteInput {
+                    session: session.clone(),
+                    data: data.to_vec(),
+                    origin: InputOrigin::Agent,
+                },
+            );
+            refused(rid);
+        }
+        host.handle(
+            &conn,
+            5,
+            Request::SubmitLine {
+                session: session.clone(),
+                line: "agent-line".into(),
+                quiet_ms: 0,
+                confirm_ms: 0,
+                timeout_ms: 5_000,
+                max_nudges: 0,
+                origin: InputOrigin::Agent,
+            },
+        );
+        refused(5);
+        host.handle(
+            &conn,
+            6,
+            Request::SubmitShellLine {
+                session: session.clone(),
+                line: "agent-shell".into(),
+                quiet_ms: 0,
+                timeout_ms: 1,
+                origin: InputOrigin::Agent,
+            },
+        );
+        refused(6);
+        host.handle(
+            &conn,
+            7,
+            Request::WriteInput {
+                session: session.clone(),
+                data: b"\x1b".to_vec(),
+                origin: InputOrigin::Agent,
+            },
+        );
+        assert_eq!(reply_to(&frames, 7), Ok(Reply::Done));
+        host.handle(
+            &conn,
+            8,
+            Request::WriteInput {
+                session: session.clone(),
+                data: b"answer\n".to_vec(),
+                origin: InputOrigin::PermissionAnswer,
+            },
+        );
+        assert_eq!(reply_to(&frames, 8), Ok(Reply::Done));
+        // The raw channel carries no origin: whoever writes on it is the
+        // person, so it is written while asking and is never an agent's.
+        write(&host, &conn, 9, "asker", b"person\n");
+        assert_eq!(reply_to(&frames, 9), Ok(Reply::Done));
+        assert!(crate::testing::wait_until(|| {
+            host.terminal
+                .read_terminal_text(
+                    &session,
+                    u32::MAX,
+                    codesense_pty_core::emulator::TextMode::Normal,
+                )
+                .is_ok_and(|text| text.text.contains("person"))
+        }));
+        let shown = host
+            .terminal
+            .read_terminal_text(
+                &session,
+                u32::MAX,
+                codesense_pty_core::emulator::TextMode::Normal,
+            )
+            .unwrap()
+            .text;
+        assert!(shown.contains("answer"), "{shown:?}");
+        assert!(
+            !shown.contains('7') && !shown.contains("agent"),
+            "{shown:?}"
+        );
+        // Admitted on arrival, an agent's write is checked again as it is
+        // written: an ask that opened in between still refuses it.
+        host.queue_write(
+            session.clone(),
+            WriteJob {
+                data: b"late".to_vec(),
+                origin: InputOrigin::Agent,
+                reply: Answer::Conn(Responder {
+                    rid: 10,
+                    conn: conn.clone(),
+                }),
+                _permit: None,
+            },
+        );
+        refused(10);
+        let hello: Hello = host.greeting().unwrap()[0].decode_json().unwrap();
+        assert!(hello.supports(&Capability::InputOriginV1));
+        assert!(hello.supports(&Capability::InputDraftV1));
+        assert!(hello.supports(&Capability::InheritSlotV1));
+        host.terminal.kill(&session).unwrap();
     }
 
     /// A write to an unknown session is answered with the runtime's own error

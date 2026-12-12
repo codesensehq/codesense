@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
  * The agents pane as one flat list of rows, in the order the pane draws them: the Pinned group,
- * then each team's header, its workspace cards and their agents (or the status sections). The
- * list virtualizes over these rows.
+ * then the workspace cards and their agents (or the status sections, the manager trees or the
+ * work groups). No team is drawn: every team's rows are listed together. The list virtualizes
+ * over these rows.
  */
 
 import {
@@ -15,10 +16,11 @@ import type { AgentTreeNode, PinnedEntry } from "@/features/viewer/lib/agent-lis
 import { railInfo } from "@/features/viewer/lib/group-workspaces-by-epic";
 import type { PlannedTeam } from "@/features/viewer/lib/agents-pane-plan";
 import { agentRowKey } from "@/shared/lib/agent-pins";
+import type { AgentSessionRow } from "@/tauri/commands";
+import { closedWorkKey } from "@/features/viewer/lib/closed-work-groups";
 import {
   NO_WORKSPACE_ID,
   managerFoldKey,
-  teamFoldKey,
   workspaceFoldKey,
   workspaceGroupKey,
 } from "@/shared/lib/workspace-key";
@@ -29,7 +31,7 @@ export type PaneRow =
       kind: "rail-head";
       key: string;
       title: string;
-      railKind: "epic" | "roots" | "ungrouped" | "custom";
+      railKind: "epic" | "roots" | "ungrouped";
     }
   | {
       kind: "pinned";
@@ -39,13 +41,6 @@ export type PaneRow =
       /** Rows past the visible limit, folded under "+n more pinned". */
       more: number;
       expanded: boolean;
-    }
-  | {
-      kind: "team";
-      key: string;
-      teamKey: string;
-      folded: boolean;
-      needCount: number;
     }
   | {
       kind: "ws";
@@ -70,6 +65,22 @@ export type PaneRow =
       treeHandle?: string;
       managerFolded?: boolean;
       managerCanFold?: boolean;
+      /** Rails: for each ancestor depth 1..depth-1, whether that ancestor has a later sibling
+       *  (its parent's rail runs on past this row). */
+      railCont?: boolean[];
+      /** The last child of its parent: its parent's rail ends at this row's elbow. */
+      lastChild?: boolean;
+      /** Its children are drawn below it, so its own rail starts under its face. */
+      hasKids?: boolean;
+      /** The handles of its ancestors, root first: whose colour each rail level takes. */
+      railOwners?: string[];
+      /** By work: a lead's work (its `workGroup`), shown after its name; null for a lead with
+       *  none, which leads a group of its own named by itself. Absent below a lead. */
+      work?: string | null;
+      /** Listed by work: drawn with By work's quiet row (no status word or cost). */
+      byWork?: boolean;
+      /** By work, while the list is searched: the row shows the search's matches in bold. */
+      match?: string;
     }
   | { kind: "status-head"; key: string; id: string; label: string; count: number }
   | {
@@ -90,7 +101,6 @@ export const STATUS_SECTIONS: readonly { id: string; label: string; rank: 0 | 1 
 ];
 
 export interface PaneRowsInput {
-  customGroups?: Record<string, import("./workspace-groups").WorkspaceGroup[]>;
   /** The Pinned group's entries, already narrowed to what the plan shows. */
   pinned: readonly PinnedEntry[];
   pinnedExpanded: boolean;
@@ -107,9 +117,6 @@ export interface PaneRowsInput {
   filtering: boolean;
   /** The agents that need a person, by `agentRowKey`. */
   needs: ReadonlySet<string>;
-  /** Each team's need count over its whole tree, by team key: a folded team says it whatever a
-   *  filter leaves in view. A team missing here counts its rows in view. */
-  teamNeedCounts?: Readonly<Record<string, number>>;
   arrowFilter: { teamKey: string; workspaceId: string } | null;
   /** Each team's shared workspace order (the tray's pills), by team key. */
   groupedTeams?: Readonly<Record<string, string>>;
@@ -117,8 +124,14 @@ export interface PaneRowsInput {
   workspaceOrder?: Readonly<Record<string, readonly string[]>>;
   /** The workspace card being dragged, if any: its agent rows are left out while it moves. */
   dragging?: { teamKey: string; workspaceId: string } | null;
+  /** By work: the groups the person closed, by {@link closedWorkKey}. */
+  closedWork?: ReadonlySet<string>;
+  /** By work: the list's search, which the rows show in bold. The plan has already kept the
+   *  groups it matches ({@link planAgentsPane}). */
+  highlight?: string;
 }
 
+/** Whether `text` holds the search `query`, case-insensitively. */
 /** Hands out row keys that never repeat: a key already given out names its row's session too
  *  (one handle can be listed twice in a team, by two sessions), then a count if that repeats. */
 function uniqueKeys(): (base: string, node: AgentTreeNode) => string {
@@ -181,57 +194,81 @@ export function buildPaneRows(input: PaneRowsInput): PaneRow[] {
     return rows;
   }
 
+  /** Pushes one team's manager trees and returns its unmanaged roots, to be pushed by the caller. */
+  const pushManagerTrees = (team: PlannedTeam) => {
+    const roots = groupByManager(team.rows, team.launchers);
+    // The full resolved graph owns manager identity, even when every report is filtered out.
+    const managers = new Set(Object.values(team.launchers));
+    const walk = (
+      node: AgentTreeNode,
+      depth: number,
+      parentHandle: string | null,
+      treeHandle?: string,
+      railCont: boolean[] = [],
+      lastChild = true,
+      railOwners: string[] = [],
+    ) => {
+      const teamKey = team.teamKey;
+      const managerFolded =
+        !input.filtering && input.collapsed?.[managerFoldKey(teamKey, node.row.handle)] === true;
+      const hasKids = !managerFolded && node.children.length > 0;
+      rows.push({
+        kind: "agent",
+        key: keyOf(`agent:${agentRowKey(teamKey, node.row.handle)}`, node),
+        teamKey,
+        workspaceId: node.workspace?.id ?? null,
+        node,
+        depth,
+        parentHandle,
+        treeHandle,
+        managerFolded,
+        managerCanFold: managers.has(node.row.handle),
+        railCont,
+        lastChild,
+        hasKids,
+        railOwners,
+      });
+      if (!hasKids) return;
+      const childCont = railCont.slice();
+      childCont[depth] = !lastChild;
+      const childOwners = [...railOwners, node.row.handle];
+      node.children.forEach((child, i) =>
+        walk(
+          child,
+          depth + 1,
+          node.row.handle,
+          treeHandle,
+          childCont,
+          i === node.children.length - 1,
+          childOwners,
+        ),
+      );
+    };
+    for (const root of roots.filter((n) => managers.has(n.row.handle)))
+      walk(root, 0, null, root.row.handle);
+    return {
+      unmanaged: roots.filter((n) => !managers.has(n.row.handle)),
+      walk,
+    };
+  };
+
+  if (input.arrange === "work") {
+    pushWorkTrees(rows, input, keyOf);
+    return rows;
+  }
+
+  if (input.arrange === "manager") {
+    // Every team's manager trees, then one "No manager" group.
+    const trees = input.teams.map(pushManagerTrees);
+    if (trees.some((t) => t.unmanaged.length > 0)) {
+      rows.push({ kind: "manager-head", key: "unmanaged", label: "No manager" });
+      for (const t of trees) for (const root of t.unmanaged) t.walk(root, 0, null);
+    }
+    return rows;
+  }
+
   for (const team of input.teams) {
     const teamKey = team.teamKey;
-    const folded = !input.filtering && input.collapsed?.[teamFoldKey(teamKey)] === true;
-    const needCount =
-      input.teamNeedCounts?.[teamKey] ??
-      team.rows.filter((r) => input.needs.has(agentRowKey(r.teamKey ?? teamKey, r.row.handle)))
-        .length;
-    rows.push({
-      kind: "team",
-      key: `team:${teamKey}`,
-      teamKey,
-      folded,
-      needCount,
-    });
-    if (folded) continue;
-    if (input.arrange === "manager") {
-      const roots = groupByManager(team.rows, team.launchers);
-      // The full resolved graph owns manager identity, even when every report is filtered out.
-      const managers = new Set(Object.values(team.launchers));
-      const walk = (
-        node: AgentTreeNode,
-        depth: number,
-        parentHandle: string | null,
-        treeHandle?: string,
-      ) => {
-        const managerFolded =
-          !input.filtering && input.collapsed?.[managerFoldKey(teamKey, node.row.handle)] === true;
-        rows.push({
-          kind: "agent",
-          key: keyOf(`agent:${agentRowKey(teamKey, node.row.handle)}`, node),
-          teamKey,
-          workspaceId: node.workspace?.id ?? null,
-          node,
-          depth,
-          parentHandle,
-          treeHandle,
-          managerFolded,
-          managerCanFold: managers.has(node.row.handle),
-        });
-        if (!managerFolded)
-          for (const child of node.children) walk(child, depth + 1, node.row.handle, treeHandle);
-      };
-      for (const root of roots.filter((n) => managers.has(n.row.handle)))
-        walk(root, 0, null, root.row.handle);
-      const unmanaged = roots.filter((n) => !managers.has(n.row.handle));
-      if (unmanaged.length) {
-        rows.push({ kind: "manager-head", key: `unmanaged:${teamKey}`, label: "No manager" });
-        for (const root of unmanaged) walk(root, 0, null);
-      }
-      continue;
-    }
     let previousRail: string | undefined;
     for (const group of groupByWorkspace(team.rows, input.workspaceOrder?.[teamKey])) {
       const railKey = input.workspaceRails?.[teamKey]?.[group.workspaceId];
@@ -240,7 +277,7 @@ export function buildPaneRows(input: PaneRowsInput): PaneRow[] {
         railKey !== undefined &&
         railKey !== previousRail
       ) {
-        const info = railInfo(teamKey, railKey, input.customGroups?.[teamKey]);
+        const info = railInfo(teamKey, railKey);
         rows.push({
           kind: "rail-head",
           key: `rail:${teamKey}|${railKey}|${group.workspaceId}`,
@@ -292,6 +329,116 @@ export function buildPaneRows(input: PaneRowsInput): PaneRow[] {
   return rows;
 }
 
+/** A lead's work: the group it set (`work_group_set`), else the title of the story it was launched
+ *  for, else none (it leads a group named by itself). */
+function workOfLead(node: AgentTreeNode): string | null {
+  return node.row.workGroup?.trim() || node.story?.title?.trim() || null;
+}
+
+/** A session an automation started (a routine's run, an automation, or a scheduled fire), by its
+ *  launch provenance: the By work list leaves it out, with all it launched, since automations
+ *  get their own app. */
+function isAutomationRun(row: AgentSessionRow): boolean {
+  const p = row.provenance;
+  return !!(p?.routineKey?.trim() || p?.automationId?.trim() || p?.scheduledAt || p?.firedAt);
+}
+
+/** When a lead's work started: the earliest start in its tree. */
+function workStartOf(node: AgentTreeNode): number {
+  let start = node.row.startedAtMs ?? Number.MAX_SAFE_INTEGER;
+  for (const child of node.children) start = Math.min(start, workStartOf(child));
+  return start;
+}
+
+/** By work: every team's launch trees, one group per lead (a top-level agent), in the order the
+ *  work started, so a state change never moves a group. A lead shows its work after its name; a
+ *  node with agents below it folds, and a fold opens on its own while one of them needs the person. */
+function pushWorkTrees(
+  rows: PaneRow[],
+  input: PaneRowsInput,
+  keyOf: (base: string, node: AgentTreeNode) => string,
+): void {
+  // A group its lead or the person closed leaves the list.
+  const leads = input.teams
+    .flatMap((team) =>
+      groupByManager(team.rows, team.launchers).map((node) => ({ node, teamKey: team.teamKey })),
+    )
+    .filter(
+      ({ node, teamKey }) =>
+        !isAutomationRun(node.row) &&
+        node.row.workGroupClosed !== true &&
+        !input.closedWork?.has(closedWorkKey(teamKey, node.row, workOfLead(node))),
+    );
+  leads.sort(
+    (a, b) =>
+      workStartOf(a.node) - workStartOf(b.node) ||
+      a.node.row.handle.localeCompare(b.node.row.handle),
+  );
+  const highlight = input.highlight?.trim() ?? "";
+  const needsBelow = (node: AgentTreeNode, teamKey: string): boolean =>
+    node.children.some(
+      (child) =>
+        input.needs.has(agentRowKey(child.teamKey ?? teamKey, child.row.handle)) ||
+        needsBelow(child, teamKey),
+    );
+  const walk = (
+    node: AgentTreeNode,
+    teamKey: string,
+    depth: number,
+    parentHandle: string | null,
+    treeHandle: string,
+    railCont: boolean[],
+    lastChild: boolean,
+    railOwners: string[],
+  ) => {
+    const children = node.children.filter((child) => !isAutomationRun(child.row));
+    const canFold = children.length > 0;
+    const managerFolded =
+      canFold &&
+      !input.filtering &&
+      input.collapsed?.[managerFoldKey(teamKey, node.row.handle)] === true &&
+      !needsBelow(node, teamKey);
+    const hasKids = canFold && !managerFolded;
+    rows.push({
+      kind: "agent",
+      key: keyOf(`agent:${agentRowKey(teamKey, node.row.handle)}`, node),
+      teamKey,
+      workspaceId: node.workspace?.id ?? null,
+      node,
+      depth,
+      parentHandle,
+      treeHandle,
+      managerFolded,
+      managerCanFold: canFold,
+      railCont,
+      lastChild,
+      hasKids,
+      railOwners,
+      byWork: true,
+      ...(highlight ? { match: highlight } : {}),
+      ...(depth === 0 ? { work: workOfLead(node) } : {}),
+    });
+    if (!hasKids) return;
+    const childCont = railCont.slice();
+    childCont[depth] = !lastChild;
+    const childOwners = [...railOwners, node.row.handle];
+    children.forEach((child, i) =>
+      walk(
+        child,
+        teamKey,
+        depth + 1,
+        node.row.handle,
+        treeHandle,
+        childCont,
+        i === children.length - 1,
+        childOwners,
+      ),
+    );
+  };
+  for (const { node, teamKey } of leads)
+    walk(node, teamKey, 0, null, node.row.handle, [], true, []);
+}
+
 /** Where an agent row sits in the pane, for a screen reader: the flat list cannot nest it. */
 export interface PaneRowPlace {
   teamKey: string;
@@ -308,16 +455,16 @@ export interface PaneRowSemantics {
   /** The row's place in the whole list, 1-based, and the list's length. */
   posInSet: number;
   setSize: number;
-  /** A header row's heading level: the Pinned group, a team and a status section are level 3,
-   *  a workspace card under its team is level 4. Null for an agent row. */
+  /** A header row's heading level: the Pinned group, a status section and the No manager group
+   *  are level 3, a workspace card is level 4. Null for an agent row. */
   headingLevel: 3 | 4 | null;
   /** An agent row's place. The Pinned row holds several agents: one place per entry. */
   places: readonly PaneRowPlace[];
 }
 
-/** The heading level a team header and a status section take: the pane's own groups. */
+/** The heading level the pane's own groups take (Pinned, a status section, No manager). */
 export const PANE_GROUP_HEADING_LEVEL = 3;
-/** A workspace card's heading level, one under its team. */
+/** A workspace card's heading level. */
 export const PANE_CARD_HEADING_LEVEL = 4;
 
 /** The workspace an agent's node names, as its card would: none for the No workspace bucket. */
@@ -345,16 +492,15 @@ export function paneRowSemantics(rows: readonly PaneRow[]): PaneRowSemantics[] {
             group: "Pinned",
           })),
         };
-      case "team":
-        card = null;
-        return { ...at, headingLevel: PANE_GROUP_HEADING_LEVEL, places: [] };
       case "ws":
         card = row;
         return { ...at, headingLevel: PANE_CARD_HEADING_LEVEL, places: [] };
       case "rail-head":
-      case "manager-head":
         card = null;
         return { ...at, headingLevel: PANE_CARD_HEADING_LEVEL, places: [] };
+      case "manager-head":
+        card = null;
+        return { ...at, headingLevel: PANE_GROUP_HEADING_LEVEL, places: [] };
       case "status-head":
         section = row.label;
         return { ...at, headingLevel: PANE_GROUP_HEADING_LEVEL, places: [] };
@@ -399,14 +545,14 @@ export function paneRowSemantics(rows: readonly PaneRow[]): PaneRowSemantics[] {
 }
 
 /** An agent row's place in words, as its description leads with it:
- *  "Pinned · Team Alpha · Workspace ws-a · Under Lead". */
+ *  "Pinned · Acme Docs · Workspace ws-a · Under Lead", its context repo by name. */
 export function paneRowPlaceWords(
   place: PaneRowPlace,
   names: { teamLabel: string; underName?: string | null },
 ): string {
   return [
     place.group,
-    `Team ${names.teamLabel}`,
+    names.teamLabel,
     place.workspace === null ? "No workspace" : `Workspace ${place.workspace}`,
     place.underHandle !== null && `Under ${names.underName ?? place.underHandle}`,
   ]

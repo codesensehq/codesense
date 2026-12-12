@@ -223,6 +223,88 @@ fn discover_all(repo: &Path) -> Vec<Log> {
     logs
 }
 
+/// Removes git-ai's log folder of each worktree that is gone, once every log in it has been read
+/// to the end: `<common>/ai/worktrees/<name>` whose `<common>/worktrees/<name>` is no longer
+/// there and that nothing has touched since `quiet_since`. git-ai never removes these, so a clone
+/// gathers one per worktree it ever had (thousands, gigabytes). A log not yet read stays, so no
+/// checkpoint is lost. Returns how many folders were removed.
+pub(crate) fn prune_gone_worktree_logs(
+    repo: &Path,
+    key: &str,
+    store: &mut UsageStore,
+    quiet_since: std::time::SystemTime,
+) -> Result<usize, String> {
+    let Some(dirs) = crate::commands::context_git_watch::GitDirs::resolve(repo) else {
+        return Ok(0);
+    };
+    let Some(key) = repository_key(repo, Some(key), store)? else {
+        return Ok(0);
+    };
+    let mut removed = 0;
+    for dir in subdirectories(&dirs.common_dir.join("ai/worktrees")) {
+        let Some(name) = dir.file_name() else {
+            continue;
+        };
+        if Path::exists(&dirs.common_dir.join("worktrees").join(name))
+            || !quiet(&dir, quiet_since)
+            || !read_to_end(&dir, &key, store)?
+        {
+            continue;
+        }
+        if std::fs::remove_dir_all(&dir).is_ok() {
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+/// Whether nothing under `dir` (itself included) changed since `since`.
+fn quiet(dir: &Path, since: std::time::SystemTime) -> bool {
+    let changed = |path: &Path| {
+        std::fs::symlink_metadata(path)
+            .and_then(|meta| meta.modified())
+            .map_or(true, |modified| modified >= since)
+    };
+    if changed(dir) {
+        return false;
+    }
+    Iterator::all(&mut subdirectories(dir).iter(), |entry| {
+        if entry.is_dir() {
+            quiet(entry, since)
+        } else {
+            !changed(entry)
+        }
+    })
+}
+/// Whether every `checkpoints.jsonl` under `dir` was imported to its last byte, as it is now.
+fn read_to_end(dir: &Path, key: &str, store: &UsageStore) -> Result<bool, String> {
+    for entry in subdirectories(dir) {
+        if entry.is_dir() {
+            if !read_to_end(&entry, key, store)? {
+                return Ok(false);
+            }
+            continue;
+        }
+        if entry
+            .file_name()
+            .is_none_or(|name| name != "checkpoints.jsonl")
+        {
+            continue;
+        }
+        let (Ok(path), Ok(meta)) = (entry.canonicalize(), entry.metadata()) else {
+            return Ok(false);
+        };
+        let identity = format!("{}:{}", meta.dev(), meta.ino());
+        let read = store
+            .checkpoint_cursor(key, &path.to_string_lossy())?
+            .is_some_and(|c| {
+                c.identity == identity && c.length == meta.len() && c.offset == meta.len()
+            });
+        if !read {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
 pub(crate) fn harvest_all(
     repo: &Path,
     key: &str,
@@ -962,6 +1044,52 @@ pub(crate) mod tests {
             .store_checkpoint_rows(KEY, None, &[other.clone()])
             .unwrap();
         assert!(!get(&store, &other).unwrap().ambiguous);
+    }
+    /// A gone worktree's git-ai folder goes once its logs are read; a live worktree's, an
+    /// unread log's and a recently touched folder's stay.
+    #[test]
+    fn prune_removes_only_gone_worktrees_whose_logs_were_read_to_the_end() {
+        let repo = rebuild();
+        let home = tempfile::tempdir().unwrap();
+        let mut store = UsageStore::open(&home.path().join("usage.sqlite")).unwrap();
+        let head = git(repo.path(), &["rev-parse", "HEAD"]);
+        let common = repo.path().join(".git");
+        let namespace = |name: &str| common.join("ai/worktrees").join(name).join("working_logs");
+        put_log_at(&namespace("gone"), head.trim(), &CLAUDE.repeat(2));
+        put_log_at(&namespace("live"), head.trim(), &CLAUDE.repeat(2));
+        std::fs::create_dir_all(common.join("worktrees/live")).unwrap();
+        harvest_all(repo.path(), KEY, &mut store).unwrap();
+        let unread = put_log_at(&namespace("unread"), head.trim(), &CLAUDE.repeat(2));
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+
+        let removed = prune_gone_worktree_logs(repo.path(), KEY, &mut store, later).unwrap();
+
+        assert_eq!(removed, 1);
+        assert!(
+            !common.join("ai/worktrees/gone").exists(),
+            "a read, gone worktree's logs stay"
+        );
+        assert!(
+            common.join("ai/worktrees/live").exists(),
+            "a live worktree's logs went"
+        );
+        assert!(
+            unread.exists(),
+            "an unread log went before its checkpoints were imported"
+        );
+
+        harvest_all(repo.path(), KEY, &mut store).unwrap();
+        let now = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        assert_eq!(
+            prune_gone_worktree_logs(repo.path(), KEY, &mut store, now).unwrap(),
+            0,
+            "a folder touched within the quiet time went"
+        );
+        assert_eq!(
+            prune_gone_worktree_logs(repo.path(), KEY, &mut store, later).unwrap(),
+            1
+        );
+        assert!(!common.join("ai/worktrees/unread").exists());
     }
     fn cursor_fixture() -> (tempfile::TempDir, tempfile::TempDir, UsageStore, PathBuf) {
         let repo = rebuild();

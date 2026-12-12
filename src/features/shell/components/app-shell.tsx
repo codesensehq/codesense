@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AgentLaunchSheetHost } from "@/features/agents/components/agent-launch-sheet-host";
+import { PinFirstDialog } from "@/features/groups/pin-first-dialog";
 import { EndConfirmDialog } from "@/features/viewer/components/end-confirm-dialog";
+import { bootNamedWorkspaces } from "@/features/viewer/lib/named-workspaces-app";
 
 import { TerminalServerPrompt } from "./terminal-server-prompt";
 import { TitleBar } from "./title-bar";
@@ -26,6 +28,10 @@ import { TitleBar } from "./title-bar";
  * Toaster and any toast fired during a splash was silently dropped.
  */
 export function AppShell({ children }: { children: ReactNode }) {
+  // Starts the named workspaces (nothing with tiles off).
+  useEffect(() => {
+    void bootNamedWorkspaces();
+  }, []);
   return (
     <TooltipProvider>
       <div className="flex flex-col h-screen overflow-hidden bg-background text-foreground">
@@ -37,6 +43,8 @@ export function AppShell({ children }: { children: ReactNode }) {
       <TerminalServerPrompt />
       {/* The in-app confirmation before ending terminals that are still running. */}
       <EndConfirmDialog />
+      {/* An agent tried to open a ref from another repo: pin it first? */}
+      <PinFirstDialog />
       {/* The launch sheet, opened from the agents list or an agent's page. */}
       <AgentLaunchSheetHost />
       {/* The shared Inbox surface (⇧⌘I or a rail's expand). */}

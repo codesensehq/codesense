@@ -645,3 +645,95 @@ async fn a_charged_seats_record_read_names_its_latest_segments_story() {
     assert_eq!(record["story"]["id"], "DEMO-2");
     assert_eq!(record["charges"][0]["story"], "DEMO-2");
 }
+
+/// A recorded session of saved agent `agent` under `handle` (tab `tab-<handle>`), launched by
+/// tab `by`, on `story`, recorded at `at` and ended at `end`.
+fn role_session(
+    store: &UsageStore,
+    handle: &str,
+    agent: &str,
+    by: Option<&str>,
+    story: Option<&str>,
+    at: i64,
+    end: Option<i64>,
+) {
+    let mut record = SessionRecord::new(format!("tab-{handle}"));
+    record.handle = Some(handle.into());
+    record.agent = Some(agent.into());
+    record.launched_by_session = by.map(|h| format!("tab-{h}"));
+    record.story_id = story.map(str::to_owned);
+    record.recorded_at_ms = at;
+    store.write_session_record(&record).unwrap();
+    if let Some(end) = end {
+        store
+            .conn
+            .execute(
+                "INSERT INTO session_end (session_id, ended_at_ms) VALUES (?1, ?2)",
+                rusqlite::params![format!("tab-{handle}"), end],
+            )
+            .unwrap();
+    }
+}
+
+#[test]
+fn role_sessions_fill_in_the_given_holders_oldest_first_and_keep_the_newest_ten() {
+    let (_dir, store) = store();
+    role_session(
+        &store,
+        "lead-1",
+        "lead@1",
+        None,
+        None,
+        AT,
+        Some(AT + 300_000),
+    );
+    role_session(&store, "lead-2", "lead@2", None, None, AT + 600_000, None);
+    let ids =
+        |names: &[&str]| -> Vec<String> { names.iter().map(|n| format!("tab-{n}")).collect() };
+    // Given in take order, they come back oldest first by when each was recorded.
+    let role = role_sessions(&store, &ids(&["lead-2", "nobody", "lead-1"])).unwrap();
+    let got: Vec<&str> = role.iter().map(|s| s.session_id.as_str()).collect();
+    assert_eq!(
+        got,
+        ["tab-lead-1", "tab-lead-2"],
+        "an unrecorded id is left out"
+    );
+    assert_eq!(role[0].ended_at_ms, Some(AT + 300_000));
+    assert_eq!(role[1].ended_at_ms, None);
+    assert_eq!(role[1].handle.as_deref(), Some("lead-2"));
+    for i in 0..12 {
+        role_session(&store, &format!("fm-{i}"), "fm@1", None, None, AT + i, None);
+    }
+    let names: Vec<String> = (0..12).map(|i| format!("fm-{i}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let role = role_sessions(&store, &ids(&names)).unwrap();
+    assert_eq!(role.len(), 10);
+    assert_eq!(role[0].session_id, "tab-fm-2");
+}
+
+#[test]
+fn a_recorded_session_is_found_by_its_tab_or_its_handle() {
+    let (dir, store) = store();
+    let mut record = SessionRecord::new("tab-shell");
+    record.handle = Some("shell".into());
+    record.recorded_at_ms = AT;
+    store.write_session_record(&record).unwrap();
+    let found = Some(("tab-shell".to_string(), Some("shell".to_string())));
+    for asked in ["tab-shell", "shell", " shell "] {
+        assert_eq!(
+            recorded_session(&store, asked).unwrap(),
+            found,
+            "asked {asked:?}"
+        );
+    }
+    assert_eq!(recorded_session(&store, "nobody").unwrap(), None);
+    let empty = tempfile::tempdir().unwrap();
+    assert_eq!(
+        with_usage_in(empty.path(), |s| recorded_session(s, "shell")).unwrap(),
+        None
+    );
+    assert_eq!(
+        with_usage_in(dir.path(), |s| recorded_session(s, "shell")).unwrap(),
+        found
+    );
+}

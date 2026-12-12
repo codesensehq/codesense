@@ -1,0 +1,223 @@
+[
+  {
+    "when": {
+      "query": "in:inbox category:forums"
+    },
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Found 2 messages matching 'in:inbox category:forums':\n\n  1. Message ID: m11\n     Web Link: https://mail.example/m11\n     Thread ID: t11\n\n  2. Message ID: m26\n     Web Link: https://mail.example/m26\n     Thread ID: t11\n"
+          }
+        ],
+        "isError": false
+      },
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Found 2 messages matching 'in:inbox category:forums':\n\n  1. Message ID: m11\n     Web Link: https://mail.example/m11\n     Thread ID: t11\n\n  2. Message ID: m26\n     Web Link: https://mail.example/m26\n     Thread ID: t11\n"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  },
+  {
+    "when": {
+      "query": "in:inbox is:important"
+    },
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Found 7 messages matching 'in:inbox is:important':\n\n  1. Message ID: m05\n     Web Link: https://mail.example/m05\n     Thread ID: t05\n\n  2. Message ID: m09\n     Web Link: https://mail.example/m09\n     Thread ID: t09\n\n  3. Message ID: m13\n     Web Link: https://mail.example/m13\n     Thread ID: t13\n\n  4. Message ID: m20\n     Web Link: https://mail.example/m20\n     Thread ID: t05\n\n  5. Message ID: m28\n     Web Link: https://mail.example/m28\n     Thread ID: t13\n\n  6. Message ID: m36\n     Web Link: https://mail.example/m36\n     Thread ID: t09\n\n  7. Message ID: m40\n     Web Link: https://mail.example/m40\n     Thread ID: t05\n"
+          }
+        ],
+        "isError": false
+      },
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Found 7 messages matching 'in:inbox is:important':\n\n  1. Message ID: m05\n     Web Link: https://mail.example/m05\n     Thread ID: t05\n\n  2. Message ID: m09\n     Web Link: https://mail.example/m09\n     Thread ID: t09\n\n  3. Message ID: m13\n     Web Link: https://mail.example/m13\n     Thread ID: t13\n\n  4. Message ID: m20\n     Web Link: https://mail.example/m20\n     Thread ID: t05\n\n  5. Message ID: m28\n     Web Link: https://mail.example/m28\n     Thread ID: t13\n\n  6. Message ID: m36\n     Web Link: https://mail.example/m36\n     Thread ID: t09\n\n  7. Message ID: m40\n     Web Link: https://mail.example/m40\n     Thread ID: t05\n"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  },
+  {
+    "when": {
+      "query": "in:inbox is:starred"
+    },
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Found 1 messages matching 'in:inbox is:starred':\n\n  1. Message ID: m03\n     Web Link: https://mail.example/m03\n     Thread ID: t03\n"
+          }
+        ],
+        "isError": false
+      },
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Found 1 messages matching 'in:inbox is:starred':\n\n  1. Message ID: m03\n     Web Link: https://mail.example/m03\n     Thread ID: t03\n"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  },
+  {
+    "when": {
+      "query": "in:inbox is:unread"
+    },
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Found 8 messages matching 'in:inbox is:unread':\n\n  1. Message ID: m01\n     Web Link: https://mail.example/m01\n     Thread ID: t01\n\n  2. Message ID: m02\n     Web Link: https://mail.example/m02\n     Thread ID: t02\n\n  3. Message ID: m04\n     Web Link: https://mail.example/m04\n     Thread ID: t04\n\n  4. Message ID: m05\n     Web Link: https://mail.example/m05\n     Thread ID: t05\n\n  5. Message ID: m06\n     Web Link: https://mail.example/m06\n     Thread ID: t06\n\n  6. Message ID: m08\n     Web Link: https://mail.example/m08\n     Thread ID: t08\n\n  7. Message ID: m12\n     Web Link: https://mail.example/m12\n     Thread ID: t12\n\n  8. Message ID: m15\n     Web Link: https://mail.example/m15\n     Thread ID: t15\n"
+          }
+        ],
+        "isError": false
+      },
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Found 9 messages matching 'in:inbox is:unread':\n\n  1. Message ID: m41\n     Web Link: https://mail.example/m41\n     Thread ID: t16\n\n  2. Message ID: m01\n     Web Link: https://mail.example/m01\n     Thread ID: t01\n\n  3. Message ID: m02\n     Web Link: https://mail.example/m02\n     Thread ID: t02\n\n  4. Message ID: m04\n     Web Link: https://mail.example/m04\n     Thread ID: t04\n\n  5. Message ID: m05\n     Web Link: https://mail.example/m05\n     Thread ID: t05\n\n  6. Message ID: m06\n     Web Link: https://mail.example/m06\n     Thread ID: t06\n\n  7. Message ID: m08\n     Web Link: https://mail.example/m08\n     Thread ID: t08\n\n  8. Message ID: m12\n     Web Link: https://mail.example/m12\n     Thread ID: t12\n\n  9. Message ID: m15\n     Web Link: https://mail.example/m15\n     Thread ID: t15\n"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  },
+  {
+    "when": {
+      "page_token": "p2"
+    },
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Found 15 messages matching 'in:inbox':\n\n  1. Message ID: m26\n     Web Link: https://mail.example/m26\n     Thread ID: t11\n\n  2. Message ID: m27\n     Web Link: https://mail.example/m27\n     Thread ID: t12\n\n  3. Message ID: m28\n     Web Link: https://mail.example/m28\n     Thread ID: t13\n\n  4. Message ID: m29\n     Web Link: https://mail.example/m29\n     Thread ID: t14\n\n  5. Message ID: m30\n     Web Link: https://mail.example/m30\n     Thread ID: t15\n\n  6. Message ID: m31\n     Web Link: https://mail.example/m31\n     Thread ID: t01\n\n  7. Message ID: m32\n     Web Link: https://mail.example/m32\n     Thread ID: t03\n\n  8. Message ID: m33\n     Web Link: https://mail.example/m33\n     Thread ID: t05\n\n  9. Message ID: m34\n     Web Link: https://mail.example/m34\n     Thread ID: t07\n\n  10. Message ID: m35\n     Web Link: https://mail.example/m35\n     Thread ID: t08\n\n  11. Message ID: m36\n     Web Link: https://mail.example/m36\n     Thread ID: t09\n\n  12. Message ID: m37\n     Web Link: https://mail.example/m37\n     Thread ID: t12\n\n  13. Message ID: m38\n     Web Link: https://mail.example/m38\n     Thread ID: t14\n\n  14. Message ID: m39\n     Web Link: https://mail.example/m39\n     Thread ID: t15\n\n  15. Message ID: m40\n     Web Link: https://mail.example/m40\n     Thread ID: t05\n"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  },
+  {
+    "when": {
+      "query": "in:inbox has:attachment"
+    },
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Found 5 messages matching 'in:inbox has:attachment':\n\n  1. Message ID: m31\n     Web Link: https://mail.example/m31\n     Thread ID: t01\n\n  2. Message ID: m32\n     Web Link: https://mail.example/m32\n     Thread ID: t03\n\n  3. Message ID: m35\n     Web Link: https://mail.example/m35\n     Thread ID: t08\n\n  4. Message ID: m36\n     Web Link: https://mail.example/m36\n     Thread ID: t09\n\n  5. Message ID: m37\n     Web Link: https://mail.example/m37\n     Thread ID: t12\n"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  },
+  {
+    "when": {
+      "query": "is:unread"
+    },
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Found 8 messages matching 'is:unread':\n\n  1. Message ID: m01\n     Web Link: https://mail.example/m01\n     Thread ID: t01\n\n  2. Message ID: m02\n     Web Link: https://mail.example/m02\n     Thread ID: t02\n\n  3. Message ID: m04\n     Web Link: https://mail.example/m04\n     Thread ID: t04\n\n  4. Message ID: m05\n     Web Link: https://mail.example/m05\n     Thread ID: t05\n\n  5. Message ID: m06\n     Web Link: https://mail.example/m06\n     Thread ID: t06\n\n  6. Message ID: m08\n     Web Link: https://mail.example/m08\n     Thread ID: t08\n\n  7. Message ID: m12\n     Web Link: https://mail.example/m12\n     Thread ID: t12\n\n  8. Message ID: m15\n     Web Link: https://mail.example/m15\n     Thread ID: t15\n"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  },
+  {
+    "when": {
+      "query": "in:sent"
+    },
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Found 10 messages matching 'in:sent':\n\n  1. Message ID: m10\n     Web Link: https://mail.example/m10\n     Thread ID: t10\n\n  2. Message ID: m16\n     Web Link: https://mail.example/m16\n     Thread ID: t01\n\n  3. Message ID: m18\n     Web Link: https://mail.example/m18\n     Thread ID: t03\n\n  4. Message ID: m22\n     Web Link: https://mail.example/m22\n     Thread ID: t07\n\n  5. Message ID: m24\n     Web Link: https://mail.example/m24\n     Thread ID: t09\n\n  6. Message ID: m25\n     Web Link: https://mail.example/m25\n     Thread ID: t10\n\n  7. Message ID: m27\n     Web Link: https://mail.example/m27\n     Thread ID: t12\n\n  8. Message ID: m29\n     Web Link: https://mail.example/m29\n     Thread ID: t14\n\n  9. Message ID: m30\n     Web Link: https://mail.example/m30\n     Thread ID: t15\n\n  10. Message ID: m33\n     Web Link: https://mail.example/m33\n     Thread ID: t05\n"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  },
+  {
+    "when": {
+      "query": "in:inbox from:grace@example.com"
+    },
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Found 2 messages matching 'in:inbox from:grace@example.com':\n\n  1. Message ID: m03\n     Web Link: https://mail.example/m03\n     Thread ID: t03\n\n  2. Message ID: m32\n     Web Link: https://mail.example/m32\n     Thread ID: t03\n"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  },
+  {
+    "when": {
+      "query": "in:inbox nothing-matches-this"
+    },
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "No messages found for query: 'in:inbox nothing-matches-this'"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  },
+  {
+    "when": {
+      "query": "in:inbox"
+    },
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Found 25 messages matching 'in:inbox':\n\n  1. Message ID: m01\n     Web Link: https://mail.example/m01\n     Thread ID: t01\n\n  2. Message ID: m02\n     Web Link: https://mail.example/m02\n     Thread ID: t02\n\n  3. Message ID: m03\n     Web Link: https://mail.example/m03\n     Thread ID: t03\n\n  4. Message ID: m04\n     Web Link: https://mail.example/m04\n     Thread ID: t04\n\n  5. Message ID: m05\n     Web Link: https://mail.example/m05\n     Thread ID: t05\n\n  6. Message ID: m06\n     Web Link: https://mail.example/m06\n     Thread ID: t06\n\n  7. Message ID: m07\n     Web Link: https://mail.example/m07\n     Thread ID: t07\n\n  8. Message ID: m08\n     Web Link: https://mail.example/m08\n     Thread ID: t08\n\n  9. Message ID: m09\n     Web Link: https://mail.example/m09\n     Thread ID: t09\n\n  10. Message ID: m10\n     Web Link: https://mail.example/m10\n     Thread ID: t10\n\n  11. Message ID: m11\n     Web Link: https://mail.example/m11\n     Thread ID: t11\n\n  12. Message ID: m12\n     Web Link: https://mail.example/m12\n     Thread ID: t12\n\n  13. Message ID: m13\n     Web Link: https://mail.example/m13\n     Thread ID: t13\n\n  14. Message ID: m14\n     Web Link: https://mail.example/m14\n     Thread ID: t14\n\n  15. Message ID: m15\n     Web Link: https://mail.example/m15\n     Thread ID: t15\n\n  16. Message ID: m16\n     Web Link: https://mail.example/m16\n     Thread ID: t01\n\n  17. Message ID: m17\n     Web Link: https://mail.example/m17\n     Thread ID: t02\n\n  18. Message ID: m18\n     Web Link: https://mail.example/m18\n     Thread ID: t03\n\n  19. Message ID: m19\n     Web Link: https://mail.example/m19\n     Thread ID: t04\n\n  20. Message ID: m20\n     Web Link: https://mail.example/m20\n     Thread ID: t05\n\n  21. Message ID: m21\n     Web Link: https://mail.example/m21\n     Thread ID: t06\n\n  22. Message ID: m22\n     Web Link: https://mail.example/m22\n     Thread ID: t07\n\n  23. Message ID: m23\n     Web Link: https://mail.example/m23\n     Thread ID: t08\n\n  24. Message ID: m24\n     Web Link: https://mail.example/m24\n     Thread ID: t09\n\n  25. Message ID: m25\n     Web Link: https://mail.example/m25\n     Thread ID: t10\n\nNext page token: p2"
+          }
+        ],
+        "isError": false
+      },
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "Found 26 messages matching 'in:inbox':\n\n  1. Message ID: m41\n     Web Link: https://mail.example/m41\n     Thread ID: t16\n\n  2. Message ID: m01\n     Web Link: https://mail.example/m01\n     Thread ID: t01\n\n  3. Message ID: m02\n     Web Link: https://mail.example/m02\n     Thread ID: t02\n\n  4. Message ID: m03\n     Web Link: https://mail.example/m03\n     Thread ID: t03\n\n  5. Message ID: m04\n     Web Link: https://mail.example/m04\n     Thread ID: t04\n\n  6. Message ID: m05\n     Web Link: https://mail.example/m05\n     Thread ID: t05\n\n  7. Message ID: m06\n     Web Link: https://mail.example/m06\n     Thread ID: t06\n\n  8. Message ID: m07\n     Web Link: https://mail.example/m07\n     Thread ID: t07\n\n  9. Message ID: m08\n     Web Link: https://mail.example/m08\n     Thread ID: t08\n\n  10. Message ID: m09\n     Web Link: https://mail.example/m09\n     Thread ID: t09\n\n  11. Message ID: m10\n     Web Link: https://mail.example/m10\n     Thread ID: t10\n\n  12. Message ID: m11\n     Web Link: https://mail.example/m11\n     Thread ID: t11\n\n  13. Message ID: m12\n     Web Link: https://mail.example/m12\n     Thread ID: t12\n\n  14. Message ID: m13\n     Web Link: https://mail.example/m13\n     Thread ID: t13\n\n  15. Message ID: m14\n     Web Link: https://mail.example/m14\n     Thread ID: t14\n\n  16. Message ID: m15\n     Web Link: https://mail.example/m15\n     Thread ID: t15\n\n  17. Message ID: m16\n     Web Link: https://mail.example/m16\n     Thread ID: t01\n\n  18. Message ID: m17\n     Web Link: https://mail.example/m17\n     Thread ID: t02\n\n  19. Message ID: m18\n     Web Link: https://mail.example/m18\n     Thread ID: t03\n\n  20. Message ID: m19\n     Web Link: https://mail.example/m19\n     Thread ID: t04\n\n  21. Message ID: m20\n     Web Link: https://mail.example/m20\n     Thread ID: t05\n\n  22. Message ID: m21\n     Web Link: https://mail.example/m21\n     Thread ID: t06\n\n  23. Message ID: m22\n     Web Link: https://mail.example/m22\n     Thread ID: t07\n\n  24. Message ID: m23\n     Web Link: https://mail.example/m23\n     Thread ID: t08\n\n  25. Message ID: m24\n     Web Link: https://mail.example/m24\n     Thread ID: t09\n\n  26. Message ID: m25\n     Web Link: https://mail.example/m25\n     Thread ID: t10\n\nNext page token: p2"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  }
+]

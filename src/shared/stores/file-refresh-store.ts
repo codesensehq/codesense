@@ -32,6 +32,13 @@ interface FileRefreshState {
    */
   contentRefreshKeys: Record<string, number>;
   /**
+   * When each file last changed, by its path (ms): stamped by a content bump that names it,
+   * so a reader can say when its own file changed, not when anything in its repo did. A
+   * broad bump names no file and stamps none. It grows by one entry per file changed in a
+   * session.
+   */
+  fileChangedAt: Record<string, number>;
+  /**
    * @param repoPath  Repo to bump. Omit for broad bump-all.
    * @param changedPaths  Set of file paths that changed in this burst. `undefined`
    *   widens the change scope (broad refresh — viewers can't skip). One call per
@@ -66,6 +73,7 @@ export const useFileRefreshStore = create<FileRefreshState>((set) => ({
   fileRefreshKeys: {},
   lastChangedContextFile: {},
   contentRefreshKeys: {},
+  fileChangedAt: {},
 
   bumpFileRefresh: (repoPath?: string, changedPaths?: Set<string>, counterOnly?: boolean) => {
     // Empty string is a bug indicator from a caller (the intentional
@@ -89,8 +97,17 @@ export const useFileRefreshStore = create<FileRefreshState>((set) => ({
         return;
       }
       // Content-affecting bump: advance BOTH the scan counter and the viewer
-      // content-version (SR-9), and record the changed-paths Set.
+      // content-version (SR-9), record the changed-paths Set and stamp each path.
+      const at = Date.now();
       set((s) => ({
+        ...(changedPaths && changedPaths.size > 0
+          ? {
+              fileChangedAt: {
+                ...s.fileChangedAt,
+                ...Object.fromEntries([...changedPaths].map((p) => [p, at])),
+              },
+            }
+          : {}),
         fileRefreshKeys: {
           ...s.fileRefreshKeys,
           [repoPath]: (s.fileRefreshKeys[repoPath] ?? 0) + 1,

@@ -43,6 +43,7 @@ vi.mock("@/shared/stores/viewer-store", () => ({
         selectedRepoPath: "/repo",
       }),
     {
+      subscribe: () => () => {},
       getState: () => ({
         selectedRepoPath: "/repo",
         closeTab: vi.fn(),

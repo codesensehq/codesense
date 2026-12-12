@@ -985,7 +985,7 @@ mod tests {
             let stale = "# >>> codesense managed workspace local-stale\n/path\n# <<< codesense managed workspace local-stale\n";
             fs::write(&exclude, format!("{protected}{stale}")).unwrap();
             let permissions = fs::metadata(&parent).unwrap().permissions();
-            fs::set_permissions(&parent, fs::Permissions::from_mode(0)).unwrap();
+            fs::set_permissions(&parent, fs::Permissions::from_mode(0o0)).unwrap();
             let probe = fs::metadata(&roots[0]);
             let result =
                 replace_workspace_block_in_with_gc(&exclude, "local-own", None, &[], None, || {

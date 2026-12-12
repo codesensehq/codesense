@@ -84,6 +84,11 @@ export function setAgentTileViewOverride(tileKey: string, view: AgentTileView | 
   useAgentTileViewStore.setState({ override: { ...override, [tileKey]: view ?? undefined } });
 }
 
+/** The override on `tileKey` now, or null. */
+export function agentTileViewOverride(tileKey: string): AgentTileView | null {
+  return useAgentTileViewStore.getState().override[tileKey] ?? null;
+}
+
 /** Why the tile's switch takes no choice while an override is set. */
 export const OVERRIDDEN_VIEW_REASON =
   "This tile's view is set for now: you can switch once that ends.";
@@ -137,6 +142,15 @@ export function applyStoredAgentTileView(tileKey: string, sessionId: string): vo
   const shown = useAgentInboxRailStore.getState().bySession[sessionId]?.shown === true;
   if (stored === "chat" && !shown) showAgentChat(sessionId, "keep");
   else if (stored === "cli" && shown) closeAgentInboxRail(sessionId);
+}
+
+/** A tile that follows its role to a successor session keeps its view: the chat state of `from`
+ *  is carried to `to`, which the tile's stored view then overrides if the person chose one. */
+export function carryAgentTileView(from: string, to: string): void {
+  const fromShown = useAgentInboxRailStore.getState().bySession[from]?.shown === true;
+  const toShown = useAgentInboxRailStore.getState().bySession[to]?.shown === true;
+  if (fromShown && !toShown) showAgentChat(to, "keep");
+  else if (!fromShown && toShown) closeAgentInboxRail(to);
 }
 
 /** Forgets every stored view and override (tests). */

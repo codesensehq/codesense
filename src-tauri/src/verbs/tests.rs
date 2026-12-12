@@ -193,14 +193,22 @@ fn files_delete_and_move_are_open_by_default_and_confirm_gateable_per_dashboard(
         let spec = registry.get(name).unwrap();
         let mut p = Policy::default();
         for kind in ["team", "private", "builtin", "message"] {
-            assert_eq!(p.confirm(&caller(kind), spec), Confirm::Never, "{name} {kind}");
+            assert_eq!(
+                p.confirm(&caller(kind), spec),
+                Confirm::Never,
+                "{name} {kind}"
+            );
         }
         p.per_dashboard
             .entry("Board".into())
             .or_default()
             .insert(name.into(), Confirm::Prompt);
         assert_eq!(p.confirm(&caller("team"), spec), Confirm::Prompt, "{name}");
-        assert_eq!(p.confirm(&caller("private"), spec), Confirm::Prompt, "{name}");
+        assert_eq!(
+            p.confirm(&caller("private"), spec),
+            Confirm::Prompt,
+            "{name}"
+        );
         // A setting for one dashboard never reaches another dashboard's frame,
         // such as the native files tree.
         let mut tree = caller("builtin");
@@ -258,7 +266,9 @@ fn registration_has_module_and_parity_explanation() {
             "records",
             "processes",
             "commands",
-            "files"
+            "files",
+            "mcp",
+            "app"
         ]
         .contains(&spec.module.as_str()));
     }
@@ -1005,9 +1015,21 @@ fn open_diff_uses_existing_repo_read_and_typed_after_range_contract() {
     let spec = registry.get("openDiff").unwrap();
     assert_eq!(spec.grant, "repo:read");
     assert!(spec.audited && spec.action && !spec.confirmable);
-    assert!(jsonschema::is_valid(&spec.args_schema, &json!({"repo":"acme/api","rev":"abcdef1","path":"a.rs","range":{"start":1,"end":2,"side":"after"}})));
-    assert!(!jsonschema::is_valid(&spec.args_schema, &json!({"repo":"acme/api","rev":"abcdef1","path":"a.rs","range":{"start":1,"end":2,"side":"before"}})));
-    for value in [json!({"status":"opened"}),json!({"status":"commitNotLocal","reason":"not local","fetchCommand":"git fetch origin abcdef1"}),json!({"status":"worktreeRemoved","reason":"removed"}),json!({"status":"refused","reason":"old side"}),json!({"status":"unavailable","reason":"not attached"})] {
+    assert!(jsonschema::is_valid(
+        &spec.args_schema,
+        &json!({"repo":"acme/api","rev":"abcdef1","path":"a.rs","range":{"start":1,"end":2,"side":"after"}})
+    ));
+    assert!(!jsonschema::is_valid(
+        &spec.args_schema,
+        &json!({"repo":"acme/api","rev":"abcdef1","path":"a.rs","range":{"start":1,"end":2,"side":"before"}})
+    ));
+    for value in [
+        json!({"status":"opened"}),
+        json!({"status":"commitNotLocal","reason":"not local","fetchCommand":"git fetch origin abcdef1"}),
+        json!({"status":"worktreeRemoved","reason":"removed"}),
+        json!({"status":"refused","reason":"old side"}),
+        json!({"status":"unavailable","reason":"not attached"}),
+    ] {
         assert!(jsonschema::is_valid(&spec.result_schema, &value));
     }
 }
@@ -1090,12 +1112,8 @@ fn pin_verbs_are_team_bound_inbox_verbs_under_the_inbox_grants() {
         );
     }
     assert_eq!(
-        super::dispatcher::action_target(
-            &caller("team"),
-            "inbox.pin",
-            &json!({"messageId":4})
-        )
-        .as_deref(),
+        super::dispatcher::action_target(&caller("team"), "inbox.pin", &json!({"messageId":4}))
+            .as_deref(),
         Some("message 4")
     );
     let pin = &registry.get("pin").unwrap().args_schema;
@@ -1130,7 +1148,10 @@ fn pin_verbs_are_team_bound_inbox_verbs_under_the_inbox_grants() {
         "inbox:read:team"
     );
     // Delivery of the human's messages, and the needs-you set, take the inbox topic's read grant.
-    for (scope, grant) in [("team", "inbox:read:team"), ("private", "inbox:read:all-teams")] {
+    for (scope, grant) in [
+        ("team", "inbox:read:team"),
+        ("private", "inbox:read:all-teams"),
+    ] {
         for topic in ["messageDelivery", "needsYou"] {
             for verb in [subscribe, page] {
                 assert_eq!(
@@ -1225,10 +1246,17 @@ fn human_media_allowed_from_the_inbox_pane() {
         let mut bad_id = args.clone();
         bad_id["media"]["providerId"] = json!("no spaces");
         for refused in [no_alt, by_path, bad_id] {
-            assert!(!jsonschema::is_valid(&spec.args_schema, &refused), "{verb} {refused}");
+            assert!(
+                !jsonschema::is_valid(&spec.args_schema, &refused),
+                "{verb} {refused}"
+            );
         }
-        let pane = review_media_frame(crate::dashboard_stream::frame::FrameCallerKind::Builtin, true);
-        let decision = Dispatcher::default().dispatch_frame(&pane, verb, args, &Policy::default(), 0);
+        let pane = review_media_frame(
+            crate::dashboard_stream::frame::FrameCallerKind::Builtin,
+            true,
+        );
+        let decision =
+            Dispatcher::default().dispatch_frame(&pane, verb, args, &Policy::default(), 0);
         assert!(
             !matches!(&decision, Decision::Deny { .. }),
             "{verb}: {decision:?}"
@@ -1650,7 +1678,13 @@ fn gif_picked_is_an_inbox_pane_only_metadata_write_audited_by_provider_and_id() 
     }
     let pane = review_media_frame(FrameCallerKind::Builtin, true);
     assert!(matches!(
-        Dispatcher::default().dispatch_frame(&pane, "gifPicked", pick.clone(), &Policy::default(), 0),
+        Dispatcher::default().dispatch_frame(
+            &pane,
+            "gifPicked",
+            pick.clone(),
+            &Policy::default(),
+            0
+        ),
         Decision::Admit { .. }
     ));
     let target = |args: serde_json::Value| {

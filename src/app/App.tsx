@@ -3,21 +3,16 @@ import { onMainCloseRequested, useQuitRefusedListener } from "@/shared/windows/m
 import { installUserNavigationCapture } from "@/shared/lib/context-navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useConfigStore } from "@/shared/stores/config-store";
-import { useViewerStore } from "@/shared/stores/viewer-store";
+import { openViewerPastStuckLoad, useViewerStore } from "@/shared/stores/viewer-store";
 import { useWorkspaceArchiveStore } from "@/shared/stores/workspace-archive-store";
 import { useOrgStore } from "@/shared/stores/org-store";
-import {
-  buildTeamKey,
-  firstRootIdForTeam,
-  getActiveTeamKey,
-  ROOT_NO_REPOS_SENTINEL,
-  teamKeyHasTeam,
-} from "@/shared/lib/team-key";
+import { buildTeamKey } from "@/shared/lib/team-key";
 import { useLocalProfileStore } from "@/shared/stores/local-profile-store";
 import { AccountSection } from "@/features/settings/components/account-section";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { useShortcutHandler } from "@/shared/hooks/use-shortcut-handler";
 import { currentWindow } from "@/shared/lib/current-window";
+import { showWindow } from "@/shared/windows/show-window";
 import { startWatching, stopWatching } from "@/tauri/commands";
 import { CONTEXT_FILE_CHANGE_EVENT, type ContextFileChangePayload } from "@/tauri/events";
 import { registerWorkspaceWatchBridge } from "@/app/lib/workspace-watch-bridge";
@@ -25,21 +20,18 @@ import { listenScoped } from "@/shared/windows/listen-scoped";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { logger } from "@/shared/lib/logger";
-import {
-  exitTopmostOverlay,
-  isCmdW,
-  isRowPopupFocused,
-  isTerminalFocused,
-} from "@/shared/lib/focus-utils";
-import { closeAgentResult } from "@/features/viewer/components/agent-result-panel";
-import { isRunOutputFocused } from "@/features/viewer/components/agent-run-output-host";
-import { closeActiveTerminalTab } from "@/features/viewer/lib/terminal-close";
-import { closeFocusedTab } from "@/features/viewer/lib/tile-key-actions";
+import { isCmdW } from "@/shared/lib/focus-utils";
+import { closeForCmdW, mainCmdWCases } from "@/app/close-for-cmd-w";
 import { useMcpActions } from "@/shared/hooks/use-mcp-actions";
 import { useRightPaneMenuSync } from "@/features/shell/right-pane/panel-menu";
 import { useDashboardCommandsSync } from "@/features/dashboard/lib/dashboard-commands";
 import { useAgentMessageListener } from "@/shared/hooks/use-agent-message-listener";
 import { useRenderedDocumentBridge } from "@/shared/hooks/use-rendered-document-bridge";
+import { useAppActionBridge } from "@/shared/hooks/use-app-action-bridge";
+import { AgentCursors } from "@/features/presence/components/agent-cursors";
+import { RemoteFileView } from "@/features/viewer/components/remote-file-view";
+import { usePresenceStream } from "@/features/presence/hooks/use-presence-stream";
+import { usePresentSetMirror } from "@/features/presence/hooks/use-present-set-mirror";
 import { useMainWindowRegistry } from "@/shared/windows/use-main-window-registry";
 import { useMainWindowMoves } from "@/shared/windows/use-main-window-moves";
 import { reportMainStateApplied } from "@/shared/windows/boot-return";
@@ -60,7 +52,6 @@ import { useBackgroundAgentLimit } from "@/features/viewer/hooks/use-background-
 import { useBackgroundSetupCap } from "@/features/viewer/hooks/use-background-setup-cap";
 import { useWorkspaceViewerSync } from "@/app/hooks/use-workspace-viewer-sync";
 import { useTeamLandingPage } from "@/features/viewer/hooks/use-team-landing-page";
-import { useStaleArrowFilterCleanup } from "@/features/viewer/hooks/use-stale-arrow-filter";
 import { useShellScrollContainment } from "@/app/hooks/use-shell-scroll-containment";
 import { useResolvedRepositoryPathsSync } from "@/app/hooks/use-resolved-repository-paths-sync";
 import { useSyncWaveRescan } from "@/app/hooks/use-sync-wave-rescan";
@@ -74,20 +65,23 @@ import { useConfigurationLive } from "@/features/dashboard/lib/configuration-liv
 import { usePrefsLive } from "@/features/dashboard/lib/prefs-live";
 import { useAgentDefinitions } from "@/features/agents/lib/agent-definitions";
 import { useContextProgressListener } from "@/features/shell/hooks/use-context-progress-listener";
-import { useAgentRosterListener } from "@/features/viewer/hooks/use-agent-roster-listener";
+import {
+  AgentRosterMirror,
+  useAgentRosterListener,
+} from "@/features/viewer/hooks/use-agent-roster-listener";
 import { useAgentTabTitles } from "@/features/viewer/lib/agent-tab-titles";
-import { useAttendedAgentRelease } from "@/features/viewer/hooks/use-attended-agent-release";
 import { useOpenWorkspaceReveal } from "@/shared/hooks/use-open-workspace-reveal";
+import { useNamedWorkspaceRequests } from "@/shared/hooks/use-named-workspace-requests";
 import { WorkspaceWhereDialog } from "@/features/machines/components/workspace-where-dialog";
 // Installs the viewer store's driver for workspaces that live on a machine.
 import "@/features/machines/lib/remote-story-workspace";
 import { startMachineMemory } from "@/features/machines/lib/machine-memory-boot";
 import { useWorktreeRosterListener } from "@/features/viewer/hooks/use-worktree-roster-listener";
+import { useAgentOpenEvents } from "@/features/groups/use-agent-open-events";
 import { useEpicAssemblyListener } from "@/features/shell/hooks/use-epic-assembly-listener";
 import { useWindowTitle } from "@/app/hooks/use-window-title";
 import { useSourceRepoAttachment } from "@/features/attachment/hooks/use-source-repo-attachment";
 import { useActiveWorkspaceContext } from "@/shared/hooks/use-active-workspace-context";
-import { closeActiveFileTab } from "@/shared/lib/close-active-file-tab";
 import { createKeyedDebounce } from "@/shared/lib/keyed-debounce";
 import { bumpFileRefreshForSourceRepo } from "@/shared/lib/refresh-for-source-repo";
 import { bumpKeyForContextFileChange } from "@/shared/lib/build-synthetic-repo";
@@ -116,6 +110,11 @@ import {
 } from "@/shared/windows/boot-inventory";
 import { useMenuActionListener } from "@/shared/windows/menu-listener";
 import { useQuitFlushListener } from "@/shared/windows/quit-flush";
+import { useRescueNoticeListener } from "@/shared/windows/rescue-notice";
+import { useWindowListListener } from "@/shared/windows/window-list";
+import { useCanMoveCheckListener } from "@/shared/windows/can-move-check";
+import { useMainLayoutSync } from "@/shared/windows/use-main-layout-sync";
+import { useMainRepoSync } from "@/shared/windows/use-main-repo-sync";
 
 registerVirtualTabs();
 
@@ -232,6 +231,21 @@ function App() {
   // hand the PNG sidecar path back over the bridge.
   useCanvasRenderBridge();
   useRenderedDocumentBridge();
+  useAppActionBridge();
+  usePresenceStream();
+  usePresentSetMirror();
+
+  // A display change that moved this window says so once; mounted before the registry
+  // client reports ready, so a notice held for `ready` is heard.
+  useRescueNoticeListener();
+
+  // The window list, whose numbers name the window a tile is live in.
+  useWindowListListener();
+  useCanMoveCheckListener();
+  // The registry hears main's context repo, which a new satellite takes.
+  useMainRepoSync();
+  // ...and the Layout `main` shows, so the one-show rule counts it.
+  useMainLayoutSync();
 
   // The window registry: `main`'s slice keeps its map of satellite-owned items, and
   // `main`'s side of a move hands its tabs off and opens the items that come back.
@@ -296,25 +310,22 @@ function App() {
   useWorkspaceViewerSync();
   // A team with nothing open shows its landing page (CodeSense Docs → README.html).
   useTeamLandingPage();
-  // The agents pane's saved arrow filter goes once nothing can bring its workspace back, even
-  // while the pane is not on screen.
-  useStaleArrowFilterCleanup();
-
   // SW-XS-10: the one consumer of `agent-prepare-progress` — a launch's Step 2
   // drives its workspace's setup line, an explicit operation the pill's chip.
   useContextProgressListener();
 
   // SW-AM-9: the ONE subscriber to the agent-roster lifecycle events — warms the
   // app-root roster store and keeps it live, so the agents list reads
-  // one source of truth (no drift, warm on cold open).
+  // one source of truth (no drift, warm on cold open). What follows the roster as it
+  // changes is `AgentRosterMirror`, beside this view, so a roster change never re-renders it.
   useAgentRosterListener();
   // An agent's tabs follow its name when it is renamed.
   useAgentTabTitles();
-  // A watched agent never holds a background-limit slot.
-  useAttendedAgentRelease();
 
   // An agent's `open_workspace` shows the new session; a focused open brings it forward.
   useOpenWorkspaceReveal();
+  // Agents create, list, save and close named workspaces over MCP through the store.
+  useNamedWorkspaceRequests();
 
   // SW-WU-9: the ONE subscriber to the worktree-roster lifecycle events (changed +
   // reaped) — warms the app-root worktree store and keeps it live, so the Worktrees
@@ -324,6 +335,7 @@ function App() {
   // SLW-CO-8 (LD-B): route per-repo dev-env install completions into the
   // epic-assembly batch aggregator so the epic overlay rides the whole batch.
   useEpicAssemblyListener();
+  useAgentOpenEvents();
 
   // SW-LN-B51: a repo added mid-session gets its context path, and open worktree watches follow.
   useResolvedRepositoryPathsSync();
@@ -421,7 +433,8 @@ function App() {
 
       if (!useViewerStore.getState().stateLoaded) {
         stuck.push("viewer.stateLoaded");
-        useViewerStore.setState({ stateLoaded: true });
+        // The window shows; saves still wait for the load, so none writes defaults over it.
+        openViewerPastStuckLoad();
       }
       if (depsReadyRef.current === null) {
         // Fail OPEN, like the other three gates — never fail-closed to the
@@ -645,88 +658,10 @@ function App() {
       // Cmd+W: close active tab or window
       // F-15: Skip during auth overlay — main app is hidden
 
-      // A row popup of the Agents pane (the quick view, the inbox chat) closes itself on the same
-      // ⌘W chord (`isCmdW`): nothing behind it closes.
-      if (isCmdW(e)) {
-        if (isRowPopupFocused()) return;
-        // SW-UX (app-flow redesign): Settings is a virtual TAB now, so ⌘W closes it
-        // through the normal file-tab path below (branch b) — no special-case.
-        // T.6 AC-4.4: locked Cmd+W decision tree.
-        // (a) terminal tab focused → close that terminal tab
-        // (b) elif file tab open → close active file tab
-        // (c) elif workspace exists in active team's bar → focus the
-        //     team's first root (jumpToRootWorkspace)
-        // (d) else → Tauri-default-close-window
-        // The worktree code editor closes its own tabs on ⌘W (with its unsaved-
-        // changes guard); its handler runs after this capture-phase one.
-        if ((document.activeElement as HTMLElement | null)?.closest?.("[data-worktree-editor]")) {
-          return;
-        }
-        // A maximized surface in front closes first: the tab behind it is not the one in view.
-        if (exitTopmostOverlay()) {
-          e.preventDefault();
-          return;
-        }
-        const state = useViewerStore.getState();
-        const teamKey = getActiveTeamKey();
-
-        // SW-FU-B7: with no team, the management tabs live in the no-team tab
-        // host — ⌘W closes its active tab like any other tab.
-        if (!teamKeyHasTeam(teamKey)) {
-          const ui = useUiStore.getState();
-          if (ui.noTeamActiveTab) {
-            e.preventDefault();
-            ui.closeNoTeamTab(ui.noTeamActiveTab);
-            return;
-          }
-        }
-
-        // A run output laid over the terminals closes itself before anything underneath.
-        if (isRunOutputFocused()) {
-          e.preventDefault();
-          closeAgentResult();
-          return;
-        }
-
-        // With tiles on, a tile with keyboard focus closes its shown tab.
-        if (closeFocusedTab()) {
-          e.preventDefault();
-          return;
-        }
-
-        // (a) Terminal tab focused?
-        if (isTerminalFocused()) {
-          e.preventDefault();
-          // The default close: Hide when running, End when idle.
-          void closeActiveTerminalTab(teamKey);
-          return;
-        }
-
-        // (b) File tab open?
-        // SW-FX-38: gate the close on `activeTab` alone — `repoPath` is never
-        // a precondition (it's best-effort for the post-close reveal). The
-        // "close the active file tab" contract lives in `closeActiveFileTab`,
-        // the single source of truth all close affordances route through.
-        const activeTab = state.activeTab[teamKey];
-        if (activeTab) {
-          e.preventDefault();
-          closeActiveFileTab(activeTab);
-          return;
-        }
-
-        // (c) Workspace exists in active team's bar → focus first root.
-        const teamWorkspaces = state.workspaces[teamKey] ?? [];
-        if (teamWorkspaces.length > 0) {
-          const activeWsId = state.activeWorkspace[teamKey];
-          const firstRootId = firstRootIdForTeam(teamKey, state.workspaces);
-          if (firstRootId !== ROOT_NO_REPOS_SENTINEL && firstRootId !== activeWsId) {
-            e.preventDefault();
-            state.switchWorkspace(teamKey, firstRootId);
-            return;
-          }
-        }
-
-        // (d) Nothing to close — let Tauri close the window.
+      // ⌘W runs `main`'s close cases (`close-for-cmd-w.ts`); with nothing to close, Tauri closes
+      // the window.
+      if (isCmdW(e) && closeForCmdW({ window: "main", cases: mainCmdWCases() }) === "handled") {
+        e.preventDefault();
       }
     };
     document.addEventListener("keydown", handler, { capture: true });
@@ -743,24 +678,27 @@ function App() {
         .then(async () => {
           // `loadPersistedState` never rejects: a failed load resolves too, so this runs once.
           void reportMainStateApplied();
-          try {
-            const { runPipelineScopeRecovery } =
-              await import("@/shared/lib/pipeline-graph/run-scope-recovery");
-            await runPipelineScopeRecovery({
-              repos: [
-                ...useConfigStore.getState().repos,
-                ...Object.values(useOrgStore.getState().workspaceRepos),
-              ],
-              pipelineScope: useViewerStore.getState().pipelineScope,
-              setPipelineScope: useViewerStore.getState().setPipelineScope,
-            });
-          } catch {
-            // Recovery is best-effort; any failure is logged inside the runner.
-          }
-          useViewerStore.getState().setScopeRecoveryComplete(true);
-
-          const settings = useViewerStore.getState().settings;
-          if (!settings.terminal || !settings.editor) {
+          // Scope recovery and tool detection don't depend on each other: they run together.
+          const recoverScopes = (async () => {
+            try {
+              const { runPipelineScopeRecovery } =
+                await import("@/shared/lib/pipeline-graph/run-scope-recovery");
+              await runPipelineScopeRecovery({
+                repos: [
+                  ...useConfigStore.getState().repos,
+                  ...Object.values(useOrgStore.getState().workspaceRepos),
+                ],
+                pipelineScope: useViewerStore.getState().pipelineScope,
+                setPipelineScope: useViewerStore.getState().setPipelineScope,
+              });
+            } catch {
+              // Recovery is best-effort; any failure is logged inside the runner.
+            }
+            useViewerStore.getState().setScopeRecoveryComplete(true);
+          })();
+          const detectMissingTools = (async () => {
+            const settings = useViewerStore.getState().settings;
+            if (settings.terminal && settings.editor) return;
             try {
               const { detectTools } = await import("@/tauri/commands");
               const tools = await detectTools();
@@ -771,11 +709,10 @@ function App() {
             } catch {
               // Detection failed — user can set manually in settings
             }
-          }
+          })();
+          await Promise.all([recoverScopes, detectMissingTools]);
           // Show window after state is fully loaded — prevents picker flash
-          currentWindow()
-            .show()
-            .catch(() => {});
+          showWindow().catch(() => {});
         });
     }
   }, [initialized]);
@@ -1010,8 +947,21 @@ function App() {
       {/* Custom right panes (`<space>/panes/<id>.html`): one app-wide owner. */}
       <PanePanelsMount />
       <WorkspaceWhereDialog />
+      {/* Agents at work in the tiles (main only: their stream is main's). */}
+      <AgentCursors />
+      <RemoteFileView />
     </>
   );
 }
 
-export default App;
+/** The app: its view, and beside it the roster's followers, which re-render on their own. */
+function AppRoot() {
+  return (
+    <>
+      <AgentRosterMirror />
+      <App />
+    </>
+  );
+}
+
+export default AppRoot;

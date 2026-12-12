@@ -10,14 +10,18 @@
  * holding only its own key keeps no entry in the cells, so one layout has one form.
  */
 import {
+  evenSizes,
   findLeafPath,
   leafId,
   leafPlace,
   leafWorkspaceIds,
+  pruneLeaf,
   pruneLeafToNeighbour,
+  pruneLeafToward,
   replaceLeafWorkspaceId,
   restoreLeaf,
   splitAt,
+  swapLeaves,
   type Axis,
   type LeafPlace,
   type MosaicNode,
@@ -124,6 +128,98 @@ export function tileNeighbour(
       best = { id, gap, edge };
   }
   return best?.id ?? null;
+}
+
+/** The axis a direction runs along: a split of that axis lays its children out that way. */
+const axisOf = (direction: TileDirection): Axis =>
+  direction === "left" || direction === "right" ? "row" : "column";
+
+/** The side of a split a direction points to. */
+const sideOf = (direction: TileDirection): SplitSide =>
+  direction === "left" || direction === "up" ? "before" : "after";
+
+/** A rect's centre along `axis`. */
+const centreOf = (rect: UnitRect, axis: Axis) =>
+  axis === "row" ? rect.x + rect.w / 2 : rect.y + rect.h / 2;
+
+/**
+ * Tile group `cell` moved that way (⌃⌥⌘+arrow). The root split's children are the layout's
+ * lines: its columns when the root lays them side by side, its rows when it stacks them.
+ *
+ * - The tile beside it in the same line: the two trade places, sizes kept (up and down in a
+ *   column).
+ * - The tile beside it in the next line: it leaves its line and joins that one, before or after
+ *   that tile by where its own centre is, and the line it joins evens out. Its share of the line
+ *   it leaves goes to the tile it moves toward, so moving back undoes it.
+ * - Nothing that way, across the lines: it splits off into a new line on that edge, taking half
+ *   of its line's share; already a line of its own there, it stays.
+ * - Nothing that way, along its line: it stays.
+ *
+ * Null when nothing moves.
+ */
+export function moveGroupToward(
+  tree: MosaicNode | null,
+  cell: string,
+  direction: TileDirection,
+): MosaicNode | null {
+  if (tree?.kind !== "split") return null;
+  const path = findLeafPath(tree, cell);
+  if (!path) return null;
+  const neighbour = tileNeighbour(tree, cell, direction);
+  if (neighbour) {
+    const next =
+      findLeafPath(tree, neighbour)?.[0] === path[0]
+        ? swapLeaves(tree, cell, neighbour)
+        : joinLine(tree, cell, neighbour, direction);
+    return next && next !== tree ? next : null;
+  }
+  if (axisOf(direction) !== tree.axis) return null;
+  return splitOffLine(tree, cell, direction);
+}
+
+/** `cell` leaves its line and joins `neighbour`'s, before or after it by where its centre is. */
+function joinLine(
+  tree: MosaicNode,
+  cell: string,
+  neighbour: string,
+  direction: TileDirection,
+): MosaicNode | null {
+  const along = axisOf(direction);
+  const across: Axis = along === "row" ? "column" : "row";
+  const rects = leafRects(tree);
+  const mine = centreOf(rects.get(cell)!, across);
+  const theirs = centreOf(rects.get(neighbour)!, across);
+  const landing: SplitSide = mine < theirs - EPSILON ? "before" : "after";
+  // Its share goes the way it moves, so the move back gives it back.
+  const giveTo = leafPlace(tree, cell)?.axis === along ? sideOf(direction) : "before";
+  const pruned = pruneLeafToward(tree, cell, giveTo);
+  if (!pruned || !findLeafPath(pruned, neighbour)) return null;
+  const joined = splitAt(pruned, neighbour, across, landing, cell);
+  const at = findLeafPath(joined, cell);
+  return at ? evenSizes(joined, at.slice(0, -1)) : joined;
+}
+
+/** `cell` split off from its line at the root's edge that way, into a new line there. */
+function splitOffLine(
+  root: Extract<MosaicNode, { kind: "split" }>,
+  cell: string,
+  direction: TileDirection,
+): MosaicNode | null {
+  const first = sideOf(direction) === "before";
+  const index = first ? 0 : root.children.length - 1;
+  const line = root.children[index];
+  if (line.kind === "leaf" || !findLeafPath(line, cell)) return null;
+  const rest = pruneLeaf(line, cell);
+  if (!rest) return null;
+  const half = (root.sizes[index] ?? 100 / root.children.length) / 2;
+  const children = [...root.children];
+  const sizes = root.children.map((_, i) => root.sizes[i] ?? 100 / root.children.length);
+  children[index] = rest;
+  sizes[index] = half;
+  const at = first ? 0 : index + 1;
+  children.splice(at, 0, { kind: "leaf", id: cell });
+  sizes.splice(at, 0, half);
+  return { kind: "split", axis: root.axis, children, sizes };
 }
 
 /** The edge a direction splits toward. */
@@ -280,7 +376,16 @@ export function shiftTab(cells: CellTabsMap, cell: string, key: string, by: -1 |
  * that tile's bar.
  */
 export type ClosedEntry =
-  | { kind: "tile"; tileKey: string; tabs: string[]; active: string; place: LeafPlace | null }
+  | {
+      kind: "tile";
+      tileKey: string;
+      tabs: string[];
+      active: string;
+      place: LeafPlace | null;
+      /** A tile parked in the bottom bar: its tabs stay open, it waits under `name`. */
+      minimized?: boolean;
+      name?: string;
+    }
   | { kind: "tab"; tileKey: string; index: number; tab: string };
 
 /** A close: the layout after it, what to remember, and the tile focus goes to (null for none). */
@@ -288,6 +393,8 @@ export interface TileClose {
   layout: TileLayout;
   entry: ClosedEntry;
   focus: string | null;
+  /** The tile renamed: its namesake tab closed, so it took its next tab's id. */
+  renamed?: TileRename | null;
 }
 
 /** The first leaf of `node` (`edge` "first") or its last. */
@@ -325,6 +432,14 @@ export function closeTile(layout: TileLayout, cell: string): TileClose | null {
   };
 }
 
+/** Whether `entry` is a minimized tile. Minimize is gone; a file saved before then may still hold
+ *  one, which comes back to its place on load. */
+export function isMinimizedEntry(
+  entry: ClosedEntry,
+): entry is Extract<ClosedEntry, { kind: "tile" }> & { minimized: true } {
+  return entry.kind === "tile" && entry.minimized === true;
+}
+
 /** Closes the tab `key` of `cell`. Its last tab closes the tile (`closeTile`); its namesake tab
  *  renames the tile for the tab it shows next. Null for a tab the cell does not hold. */
 export function closeKey(layout: TileLayout, cell: string, key: string): TileClose | null {
@@ -341,7 +456,13 @@ export function closeKey(layout: TileLayout, cell: string, key: string): TileClo
     if (leafWorkspaceIds(tree).includes(tileKey)) return null;
     next = renameCell({ tree, cells: left.cells }, cell, tileKey);
   }
-  return { layout: next, entry: { kind: "tab", tileKey, index, tab: key }, focus: tileKey };
+  const renamed = tileKey === cell ? null : { from: cell, to: tileKey };
+  return {
+    layout: next,
+    entry: { kind: "tab", tileKey, index, tab: key },
+    focus: tileKey,
+    renamed,
+  };
 }
 
 /** Where a reopened tile sits from the tiles it is beside. */
@@ -372,8 +493,8 @@ function heldKeys(layout: TileLayout): Set<string> {
 
 /**
  * Reopens what closed. A tab goes back into its tile at its index, or, with that tile gone, into
- * the focused tile (else the first that is not one of `workspaces`, a workspace's tabs not being a
- * tile's). A tile goes back into the split it left, at its index and
+ * the focused tile (else the first not in `noOpens`, the groups that take no open with no target,
+ * a workspace's own tile by default). A tile goes back into the split it left, at its index and
  * size, while that split still fits; else beside the first tile. A key open since the close is
  * not reopened again (it is open once), and a tile none of whose tabs is left is not reopened.
  * Null when nothing reopens: every key already open, a full tile, or no tile for a tab.
@@ -382,7 +503,7 @@ export function reopenClosed(
   layout: TileLayout,
   entry: ClosedEntry,
   focused: string | null = null,
-  workspaces: ReadonlySet<string> = new Set(),
+  noOpens: ReadonlySet<string> = new Set(),
 ): TileReopen | null {
   const held = heldKeys(layout);
   const leaves = leafWorkspaceIds(layout.tree);
@@ -393,7 +514,7 @@ export function reopenClosed(
       return { layout: { ...layout, tree }, cell: entry.tab, exact: false, beside: [], side: null };
     }
     const exact = leaves.includes(entry.tileKey);
-    const tiles = leaves.filter((cell) => !workspaces.has(cell));
+    const tiles = leaves.filter((cell) => !noOpens.has(cell));
     const into = exact ? entry.tileKey : focused && tiles.includes(focused) ? focused : tiles[0];
     if (!into) return null;
     const opened = openTab(layout.cells, into, entry.tab, exact ? { index: entry.index } : {});
@@ -430,17 +551,26 @@ export function reopenClosed(
  * Places `key`: a key a tile already holds is shown where it is and never copied; any other opens
  * as a tab of the focused tile, else the last-focused one, else the first tile with room. With no
  * tree it is the one tile. Another view of a file (`?session=`) is another key, so another thing.
- * A cell in `workspaces` is a workspace and takes no tab. Null when every tile is full.
+ * A cell in `noOpens` (a group whose `takesOpens` is false: a workspace's own tile by default)
+ * takes no open with no target, except `join`: the workspace the key joins as a tab after its
+ * terminals' tabs when no tile takes it. With `showJoin` false a group in `noOpens` keeps the tab
+ * it shows: the key joins behind it, and one it already holds stays where it is.
+ * With `activate` false no tile changes the tab it shows (an agent's open the person isn't
+ * watching): the key joins behind, and one already held stays as it is. Null when every tile is
+ * full.
  */
 export function placeKey(
   layout: TileLayout,
   key: string,
   focus: { focused: string | null; lastFocused?: string | null },
-  workspaces: ReadonlySet<string> = new Set(),
+  noOpens: ReadonlySet<string> = new Set(),
+  join: string | null = null,
+  { showJoin = true, activate = true }: { showJoin?: boolean; activate?: boolean } = {},
 ): { layout: TileLayout; cell: string } | null {
   const leaves = leafWorkspaceIds(layout.tree);
   const holder = leaves.find((cell) => tabsOf(layout.cells, cell).keys.includes(key));
   if (holder) {
+    if (!activate || (!showJoin && noOpens.has(holder))) return { layout, cell: holder };
     const cells = activateTab(layout.cells, holder, key);
     return { layout: cells === layout.cells ? layout : { ...layout, cells }, cell: holder };
   }
@@ -448,10 +578,12 @@ export function placeKey(
     return { layout: { tree: { kind: "leaf", id: key }, cells: layout.cells }, cell: key };
   const order = [focus.focused, focus.lastFocused, ...leaves].filter(
     (c, i, all): c is string =>
-      !!c && leaves.includes(c) && !workspaces.has(c) && all.indexOf(c) === i,
+      !!c && leaves.includes(c) && !noOpens.has(c) && all.indexOf(c) === i,
   );
+  if (join && leaves.includes(join)) order.push(join);
   for (const into of order) {
-    const cells = openTab(layout.cells, into, key);
+    const shown = activate && (into !== join || showJoin);
+    const cells = openTab(layout.cells, into, key, { activate: shown });
     if (cells !== layout.cells) return { layout: { ...layout, cells }, cell: into };
   }
   return null;

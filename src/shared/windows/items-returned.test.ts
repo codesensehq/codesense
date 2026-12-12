@@ -13,8 +13,19 @@ vi.mock("@/tauri/commands", () => ({
   windowFocusOwner: vi.fn().mockResolvedValue("sat-1"),
 }));
 
+const closed = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+vi.mock(
+  "@/features/viewer/lib/cli-workspace/transport/terminal-layout-source",
+  async (original) => ({
+    ...(await original<object>()),
+    terminalCloseTab: closed,
+  }),
+);
+
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { logger } from "@/shared/lib/logger";
 import { getActiveTeamKey } from "@/shared/lib/team-key";
+import * as orgStore from "@/shared/stores/org-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
@@ -131,7 +142,7 @@ describe("items returned to main", () => {
     useOrgStore.setState({ orgs: [], discoveryComplete: true });
     expect(tabs(ORIGIN)).toEqual([]);
     expect(notices.mock.calls).toEqual([
-      ["Couldn't reopen 1 item of docs: the team isn't available"],
+      ["Couldn't reopen 1 item of acme: it isn't available"],
     ]);
     useOrgStore.setState({ orgs: ready, discoveryComplete: true });
     expect(tabs(ORIGIN)).toEqual([]);
@@ -144,7 +155,7 @@ describe("items returned to main", () => {
     useOrgStore.setState({ orgs: [{ ...ready[0]!, teams: [] }], discoveryComplete: true });
     expect(tabs(ORIGIN)).toEqual([]);
     expect(notices.mock.calls).toEqual([
-      ["Couldn't reopen 1 item of docs: the team isn't available"],
+      ["Couldn't reopen 1 item of Acme: it isn't available"],
     ]);
     useOrgStore.setState({ orgs: ready, discoveryComplete: true });
     expect(tabs(ORIGIN)).toEqual([]);
@@ -189,6 +200,65 @@ describe("items returned by kind", () => {
   });
 });
 
+describe("tile items", () => {
+  const SHELL = { kind: "tile", team: ORIGIN, id: "tab-7" };
+  const AGENT = { kind: "tile", team: ORIGIN, id: "agent:acme:docs/ada" };
+  const BOARD = { kind: "tile", team: ORIGIN, id: "dashboard:team:acme:docs/board" };
+  const opened = () => vi.spyOn(useViewerStore.getState(), "openFile").mockClear();
+
+  beforeEach(() => {
+    closed.mockClear();
+    useInboxSessionsStore.setState({
+      sessions: [{ handle: "_worker/acme/docs/ada", state: "running", sessionId: "s-ada" }],
+    } as never);
+  });
+
+  it.each(["close", "crash", "move"] as const)(
+    "opens nothing for a tile on %s, applies its seq at once and ends no session",
+    (reason) => {
+      const open = opened();
+      applyReturnedItems({ items: [SHELL, AGENT, BOARD], reason, seqs: [4, 5, 6] });
+      expect(open).not.toHaveBeenCalled();
+      expect(tabs(ORIGIN)).toEqual([]);
+      expect(takeAppliedSeqs()).toEqual([4, 5, 6]);
+      expect(closed).not.toHaveBeenCalled();
+      expect(notices).not.toHaveBeenCalled();
+    },
+  );
+
+  it("opens no file tab for a tab a Bring here moved for a tile, and applies its seq", () => {
+    const open = opened();
+    applyReturnedItems({ items: [KEY], reason: "move", seqs: [8], viaTile: BOARD.id });
+    expect(open).not.toHaveBeenCalled();
+    expect(tabs(ORIGIN)).toEqual([]);
+    expect(takeAppliedSeqs()).toEqual([8]);
+  });
+
+  it("opens a moved tab with no viaTile as a file tab", () => {
+    applyReturnedItems({ items: [KEY], reason: "move", seqs: [8] });
+    expect(tabs(ORIGIN)).toEqual([DOC]);
+  });
+
+  it("a context detach returns removed_team and ends no session", () => {
+    apply({ items: [SHELL, AGENT, BOARD], reason: "removed_team" });
+    expect(closed).not.toHaveBeenCalled();
+    expect(notices.mock.calls).toEqual([["Closed 3 items of Acme: it was removed"]]);
+  });
+
+  it("ends the sessions of a removed team's terminal tiles, and opens nothing", () => {
+    const open = opened();
+    const deleting = vi.spyOn(orgStore, "teamDeletionInFlight").mockReturnValue(true);
+    apply({ items: [SHELL, AGENT, BOARD], reason: "removed_team" });
+    expect(open).not.toHaveBeenCalled();
+    expect(closed.mock.calls).toEqual([
+      ["tab-7", "kill"],
+      ["s-ada", "kill"],
+    ]);
+    expect(notices.mock.calls).toEqual([["Closed 3 items of Acme: it was removed"]]);
+    deleting.mockRestore();
+  });
+});
+
 describe("items of a removed team", () => {
   it("opens nothing and posts one notice for the team", () => {
     apply({
@@ -196,17 +266,15 @@ describe("items of a removed team", () => {
       reason: "removed_team",
     });
     expect(tabs(ORIGIN)).toEqual([]);
-    expect(notices.mock.calls).toEqual([["Closed 3 items of docs: the team was removed"]]);
+    expect(notices.mock.calls).toEqual([["Closed 3 items of Acme: it was removed"]]);
   });
 
-  it("posts one notice per team, each with its own count", () => {
+  it("posts one notice per context repo, with all its items counted", () => {
     apply({ items: [KEY, GENERAL, DOCS_B], reason: "removed_team" });
     expect(tabs(ORIGIN)).toEqual([]);
     expect(tabs(ACTIVE)).toEqual(["/acme/a.md"]);
-    expect(notices.mock.calls).toEqual([
-      ["Closed 2 items of docs: the team was removed"],
-      ["Closed 1 item of general: the team was removed"],
-    ]);
+    // Both teams are one context repo's: one notice names it, with every item counted.
+    expect(notices.mock.calls).toEqual([["Closed 3 items of Acme: it was removed"]]);
   });
 });
 
@@ -219,7 +287,7 @@ describe("items of an unavailable team", () => {
       apply({ items: [KEY, DOCS_B], reason });
       expect(tabs(ORIGIN)).toEqual([]);
       expect(notices.mock.calls).toEqual([
-        ["Couldn't reopen 2 items of docs: the team isn't available"],
+        ["Couldn't reopen 2 items of Acme: it isn't available"],
       ]);
       expect(warns).not.toHaveBeenCalled();
     },
@@ -233,7 +301,7 @@ describe("items of an unavailable team", () => {
     apply({ items: [KEY], reason: "close" });
     expect(tabs(ORIGIN)).toEqual([]);
     expect(notices.mock.calls).toEqual([
-      ["Couldn't reopen 1 item of docs: the team isn't available"],
+      ["Couldn't reopen 1 item of Acme: it isn't available"],
     ]);
   });
 
@@ -243,7 +311,7 @@ describe("items of an unavailable team", () => {
     apply({ items: [KEY], reason: "boot" });
     expect(tabs(ORIGIN)).toEqual([]);
     expect(notices.mock.calls).toEqual([
-      ["Couldn't reopen 1 item of docs: the team isn't available"],
+      ["Couldn't reopen 1 item of Acme: it isn't available"],
     ]);
   });
 });
@@ -255,7 +323,7 @@ describe("outcomes: what an item's seq does", () => {
     removeDocs();
     applyReturnedItems({ items: [KEY], reason: "removed_team", seqs: [3] });
     expect(tabs(ORIGIN)).toEqual([]);
-    expect(notices.mock.calls).toEqual([["Closed 1 item of docs: the team was removed"]]);
+    expect(notices.mock.calls).toEqual([["Closed 1 item of Acme: it was removed"]]);
     expect(takeAppliedSeqs()).toEqual([3]);
   });
 
@@ -330,7 +398,7 @@ describe("outcomes: what an item's seq does", () => {
     useOrgStore.setState({ orgs: [{ ...org!, teams: [team("general")] }] });
     for (let i = 0; i < 2; i++) applyReturnedItems({ items: [KEY], reason: "boot", seqs: [5] });
     expect(notices.mock.calls).toEqual([
-      ["Couldn't reopen 1 item of docs: the team isn't available"],
+      ["Couldn't reopen 1 item of Acme: it isn't available"],
     ]);
     // Not queued: the team coming back opens nothing until the item is sent again.
     useOrgStore.setState({ orgs: [org!] });
@@ -368,14 +436,14 @@ describe("outcomes: what an item's seq does", () => {
     // Sent again by the next applied report: the notice has shown this launch.
     applyReturnedItems({ items: [KEY], reason: "boot", seqs: [9] });
     expect(notices.mock.calls).toEqual([
-      ["Couldn't reopen 1 item of docs: the team isn't available"],
+      ["Couldn't reopen 1 item of acme: it isn't available"],
     ]);
     expect(takeAppliedSeqs()).toEqual([]);
   });
 
   it("outcome_kind_without_opener_outstanding", () => {
-    const tile = { kind: "tile", team: ORIGIN, id: "t-1" };
-    for (let i = 0; i < 2; i++) applyReturnedItems({ items: [tile], reason: "boot", seqs: [10] });
+    const notes = { kind: "notes", team: ORIGIN, id: "n-1" };
+    for (let i = 0; i < 2; i++) applyReturnedItems({ items: [notes], reason: "boot", seqs: [10] });
     expect(tabs(ORIGIN)).toEqual([]);
     expect(notices).not.toHaveBeenCalled();
     expect(takeAppliedSeqs()).toEqual([]);

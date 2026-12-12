@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
- * A file tile's editor: the context editor, keyed by its tile. Its unsaved state feeds the tile
- * dirty guard, its tab's Done asks it to leave, and leaving turns the tile's edit mode off.
+ * A file tile's editor: the context editor in the tile's frame, keyed by its tile. Its unsaved
+ * state feeds the tile dirty guard, it registers how to save for a close, and leaving turns the
+ * tile's edit mode off.
  */
 import { act, render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,11 +11,11 @@ import { useFileRefreshStore } from "@/shared/stores/file-refresh-store";
 
 import { isTileFileDirty, resetTileDirtyForTests, setTileFileDirty } from "../lib/tile-dirty-guard";
 import {
-  askTileEditDone,
   isTileFileEditing,
   resetTileFileEditForTests,
   setTileFileEditing,
 } from "../lib/tile-file-edit";
+import { flushTileFile, resetTileFlushesForTests } from "../lib/tile-save-flush";
 import { FileTileEditor } from "./file-tile-editor";
 
 interface InsetProps {
@@ -25,7 +26,8 @@ interface InsetProps {
   onExit(): void;
   onDirtyChange?(dirty: boolean): void;
   viewStateKey?: string;
-  exitAsk?: number;
+  frame?: boolean;
+  registerFlush?(flush: (() => Promise<string | null>) | null): void;
 }
 const inset = vi.hoisted(() => ({ props: null as InsetProps | null }));
 vi.mock("./context-editor-inset", () => ({
@@ -50,6 +52,7 @@ beforeEach(() => {
   inset.props = null;
   resetTileDirtyForTests();
   resetTileFileEditForTests();
+  resetTileFlushesForTests();
   useFileRefreshStore.setState({ contentRefreshKeys: {}, lastChangedContextFile: {} });
 });
 
@@ -69,11 +72,17 @@ describe("a file tile's editor", () => {
     expect(isTileFileDirty(KEY)).toBe(false);
   });
 
-  it("asks the editor to leave on each Done from the tab", () => {
-    renderEditor();
-    expect(props().exitAsk).toBe(0);
-    act(() => askTileEditDone(KEY));
-    expect(props().exitAsk).toBe(1);
+  it("runs in the tile's frame and registers how it saves, for a close to use", async () => {
+    const { unmount } = renderEditor();
+    expect(props().frame).toBe(true);
+    const flush = vi.fn(async () => null);
+    act(() => props().registerFlush?.(flush));
+    await expect(flushTileFile(KEY, "tiles")).resolves.toBeNull();
+    expect(flush).toHaveBeenCalledTimes(1);
+    act(() => props().registerFlush?.(null));
+    await flushTileFile(KEY, "tiles");
+    expect(flush).toHaveBeenCalledTimes(1);
+    unmount();
   });
 
   it("leaving turns the tile's edit mode off and drops its unsaved mark", () => {

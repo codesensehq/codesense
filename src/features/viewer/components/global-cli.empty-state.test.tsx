@@ -1,13 +1,33 @@
 // SPDX-License-Identifier: MIT
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { installMockBackend } from "@/app/mock/install";
+import { useLaunchSheetStore } from "@/features/agents/lib/launch-sheet";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { workspaceGroupKey } from "@/shared/lib/workspace-key";
 import { readEpicRepos, setEpicRepos } from "@/tauri/commands";
+import { syncStripSlots, resetStripSlotsForTests } from "../stores/strip-slots-store";
+
+/** The tiles flag: off but for the bottom slot's cases, which run with the tile host. */
+const tiles = vi.hoisted(() => ({ on: false }));
+vi.mock("@/shared/lib/tiles-enabled", () => ({
+  tilesEnabled: () => Promise.resolve(tiles.on),
+}));
+vi.mock(
+  "@/components/ui/resizable",
+  async () => (await import("@/shared/tiling/tile-host.test-util")).resizableMock,
+);
+vi.mock("../hooks/use-waiting-set", async (original) => ({
+  ...(await original<typeof import("../hooks/use-waiting-set")>()),
+  useWaitingItems: () => [],
+}));
+vi.mock("@/features/inbox/hooks/use-inbox-sessions", async (original) => ({
+  ...(await original<typeof import("@/features/inbox/hooks/use-inbox-sessions")>()),
+  useWatchInboxSessions: () => {},
+}));
 
 vi.mock("@/tauri/commands", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/tauri/commands")>()),
@@ -25,13 +45,17 @@ vi.mock("@/shared/hooks/use-team-content-context", () => ({
 vi.mock("./workspace-terminal-panels", () => ({
   WorkspaceTerminalPanels: () => <div data-testid="panels" />,
   WorkspaceInitOverlay: () => null,
+  WorkspaceLeafBody: () => null,
+  TerminalTabBody: () => null,
 }));
 vi.mock("./agent-run-output-host", () => ({
   AgentRunOutputHost: ({ visible }: { visible?: boolean }) => (
     <div data-testid="run-review-host" data-shown={String(visible)} />
   ),
 }));
+import { SlotFrame } from "@/features/shell/slots/slot-frame";
 import { GlobalCli } from "./global-cli";
+import { WorkspaceBarChrome } from "./workspace-bar-chrome";
 
 const originalActions = {
   openWorkspace: useViewerStore.getState().openWorkspace,
@@ -45,11 +69,14 @@ const workspace = {
   cwd: "/focused",
   status: "ready" as const,
 };
-/** Renders the CLI once the tiles flag is read (off here), as the section waits for it. */
+/** Renders the CLI once the tiles flag is read (off but in the slot's cases), as the section
+ *  waits for it. */
 const mount = async () => {
   const view = render(
     <TooltipProvider>
-      <GlobalCli teamKey={TEAM} />
+      <SlotFrame area="bottom" label="Bottom" teamKey={TEAM} asSlot={false} strip={null}>
+        <GlobalCli teamKey={TEAM} />
+      </SlotFrame>
     </TooltipProvider>,
   );
   await act(async () => {});
@@ -57,9 +84,12 @@ const mount = async () => {
 };
 
 beforeEach(() => {
+  tiles.on = false;
+  resetStripSlotsForTests();
   delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   installMockBackend();
   content.kind = "loading";
+  useLaunchSheetStore.getState().close();
   vi.mocked(readEpicRepos).mockReset().mockResolvedValue([]);
   vi.mocked(setEpicRepos).mockClear();
   useOrgStore.setState({ activeOrgSlug: "acme", activeTeamName: "alpha" });
@@ -94,34 +124,24 @@ it.each([
   if (kind === "no-teams") expect(status).not.toHaveTextContent("unavailable");
 });
 
-it("starts an agent through the real GlobalCli in the team's folder", async () => {
+it("starts an agent through the real GlobalCli by the dock's launch path, not a plain shell", async () => {
   content.kind = "ready";
-  const open = vi.spyOn(useViewerStore.getState(), "openWorkspace");
   const add = vi.spyOn(useViewerStore.getState(), "addTerminalTab").mockResolvedValue(undefined);
   await mount();
   fireEvent.click(screen.getByRole("button", { name: "Start an agent" }));
-  expect(open).toHaveBeenCalledWith(
-    expect.objectContaining({ teamKey: TEAM, cwd: "/team", focus: true, spawn: false }),
-  );
-  expect(add).toHaveBeenCalledWith(TEAM, expect.objectContaining({ name: "Agent" }));
+  expect(useLaunchSheetStore.getState().request).toEqual({ teamKey: TEAM, task: "" });
+  expect(add).not.toHaveBeenCalled();
 });
 
-it("restores the focused minimized workspace before adding the agent, even without loaded team content", async () => {
+it("offers Start with a focused minimized workspace, even without loaded team content", async () => {
   useViewerStore.setState({
     activeWorkspace: { [TEAM]: workspace.id },
     softClosedWorkspaces: { [TEAM]: { [workspace.id]: { workspace } } },
   });
-  const restore = vi.spyOn(useViewerStore.getState(), "reopenSoftClosedWorkspace");
-  const add = vi.spyOn(useViewerStore.getState(), "addTerminalTab").mockResolvedValue(undefined);
-  const open = vi.spyOn(useViewerStore.getState(), "openWorkspace");
   await mount();
   expect(screen.getByRole("button", { name: "Start an agent" })).toBeEnabled();
   act(() => fireEvent.click(screen.getByRole("button", { name: "Start an agent" })));
-  expect(restore).toHaveBeenCalledWith(TEAM, workspace.id);
-  expect(useViewerStore.getState().workspaces[TEAM]).toContainEqual(workspace);
-  expect(add).toHaveBeenCalledWith(TEAM, expect.objectContaining({ name: "Agent" }));
-  expect(open).not.toHaveBeenCalled();
-  expect(restore.mock.invocationCallOrder[0]).toBeLessThan(add.mock.invocationCallOrder[0]);
+  expect(useLaunchSheetStore.getState().request).toEqual({ teamKey: TEAM, task: "" });
 });
 
 it("keeps the CLI host while isolating repo-card state across teams with colliding workspace ids", async () => {
@@ -151,7 +171,9 @@ it("keeps the CLI host while isolating repo-card state across teams with collidi
   act(() => useOrgStore.setState({ activeTeamName: "beta" }));
   rerender(
     <TooltipProvider>
-      <GlobalCli teamKey={other} />
+      <SlotFrame area="bottom" label="Bottom" teamKey={other} asSlot={false} strip={null}>
+        <GlobalCli teamKey={other} />
+      </SlotFrame>
     </TooltipProvider>,
   );
   expect(screen.getByTestId("global-cli")).toBe(host);
@@ -162,29 +184,6 @@ it("keeps the CLI host while isolating repo-card state across teams with collidi
   expect(setEpicRepos).not.toHaveBeenCalled();
 });
 
-it("reveals the chosen workspace's rail when Start is clicked from an empty epic", async () => {
-  const epic = {
-    ...workspace,
-    kind: "epic" as const,
-    epicDirPath: "alpha",
-    epicDocPath: "/alpha/epic.md",
-  };
-  useViewerStore.setState({
-    workspaces: { [TEAM]: [epic] },
-    activeWorkspace: { [TEAM]: workspace.id },
-    trayMode: { [TEAM]: "grouped" },
-    selectedEpicDirName: { [TEAM]: "empty-beta" },
-    railKeyByWorkspaceId: { [TEAM]: { [workspace.id]: "alpha" } },
-    epicReposOpen: {},
-  });
-  const add = vi.spyOn(useViewerStore.getState(), "addTerminalTab").mockResolvedValue(undefined);
-  await mount();
-  fireEvent.click(screen.getByRole("button", { name: "Start an agent" }));
-  expect(useViewerStore.getState().selectedEpicDirName[TEAM]).toBe("alpha");
-  expect(useViewerStore.getState().activeWorkspace[TEAM]).toBe(workspace.id);
-  expect(add).toHaveBeenCalledWith(TEAM, expect.objectContaining({ name: "Agent" }));
-});
-
 it("passes collapsed CLI visibility to the retained run review host", async () => {
   await mount();
   expect(screen.getByTestId("run-review-host")).toHaveAttribute("data-shown", "true");
@@ -192,16 +191,72 @@ it("passes collapsed CLI visibility to the retained run review host", async () =
   expect(screen.getByTestId("run-review-host")).toHaveAttribute("data-shown", "false");
 });
 
-it("keeps the hide line after the one-time shortcuts hint is dismissed", async () => {
-  useViewerStore.setState({ cliShortcutsHintSeen: true });
+it("as the bottom slot, the empty state shows and Start works", async () => {
+  content.kind = "ready";
+  tiles.on = true;
+  useViewerStore.setState({ layoutMode: "shared", terminalVisible: false });
+  act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
   try {
     await mount();
-    expect(screen.getByTestId("terminal-empty-state")).toBeInTheDocument();
-    expect(screen.queryByTestId("cli-shortcuts-hint")).toBeNull();
-    expect(screen.getByTestId("terminal-empty-state-hide-hint")).toHaveTextContent(
-      "hides the terminal",
-    );
+    expect(screen.getByTestId("run-review-host")).toHaveAttribute("data-shown", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Start an agent" }));
+    expect(useLaunchSheetStore.getState().request).toEqual({ teamKey: TEAM, task: "" });
   } finally {
-    useViewerStore.setState({ cliShortcutsHintSeen: false });
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false }));
+  }
+});
+
+it("as the bottom slot, ⌘\\'s collapse hides the retained run review host", async () => {
+  tiles.on = true;
+  act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+  try {
+    await mount();
+    expect(screen.getByTestId("run-review-host")).toHaveAttribute("data-shown", "true");
+    act(() => useViewerStore.setState({ layoutMode: "viewer", terminalVisible: false }));
+    expect(screen.getByTestId("run-review-host")).toHaveAttribute("data-shown", "false");
+  } finally {
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false }));
+  }
+});
+
+it("as the bottom slot with no workspace: the strip with no chip, then the empty state", async () => {
+  content.kind = "ready";
+  tiles.on = true;
+  // A workspace was open and closed: its place goes with it, as the last one.
+  syncStripSlots(TEAM, ["gone"]);
+  act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+  try {
+    render(
+      <TooltipProvider>
+        <SlotFrame
+          area="bottom"
+          label="Bottom"
+          teamKey={TEAM}
+          asSlot
+          strip={<WorkspaceBarChrome teamKey={TEAM} />}
+        >
+          <GlobalCli teamKey={TEAM} hostTiles />
+        </SlotFrame>
+      </TooltipProvider>,
+    );
+    await act(async () => new Promise((r) => setTimeout(r)));
+    const box = document.querySelector('[data-workspace-slot="bottom"]')!;
+    const strip = screen.getByTestId("workspace-bar-chrome");
+    expect(box.firstElementChild).toBe(strip);
+    expect(box.querySelectorAll("[data-tile-host-mount]")).toHaveLength(1);
+    // The strip holds no chip and no place to focus but its +; no Arrange.
+    expect(strip.querySelector('[data-strip-item="chip"], [data-strip-item="empty"]')).toBeNull();
+    expect(strip.querySelectorAll("button")).toHaveLength(1);
+    expect(within(strip).getByRole("button", { name: "New workspace in Bottom" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /arrange/i })).toBeNull();
+    // Below it, the empty state, with Start.
+    const emptyState = screen.getByTestId("terminal-empty-state");
+    expect(
+      strip.compareDocumentPosition(emptyState) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Start an agent" }));
+    expect(useLaunchSheetStore.getState().request).toEqual({ teamKey: TEAM, task: "" });
+  } finally {
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false }));
   }
 });

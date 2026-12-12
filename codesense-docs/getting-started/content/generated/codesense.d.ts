@@ -360,6 +360,74 @@ declare namespace CodesenseSdk {
         ? Operation
         : never]: VerbMethods[V];
     };
+    /** MCP tools under the `mcp:call:<server>` grant; `"codesense"` is the app's own MCP. */
+    readonly mcp: {
+      tools(server: string): ReturnType<VerbMethods["mcp.tools"]>;
+      call(
+        server: string,
+        tool: string,
+        args?: Record<string, unknown>,
+      ): ReturnType<VerbMethods["mcp.call"]>;
+    };
+    /** An app tile's live reads of its own app's server, and what it shows, for `tile_read`. */
+    readonly app: {
+      read(tool: string, args?: Record<string, unknown>): ReturnType<VerbMethods["app.read"]>;
+      view(view: {
+        collection: string;
+        rows: Record<string, unknown>[];
+        query?: unknown;
+        selected?: string | null;
+        /**
+         * The view's state, so `tile_read` shows it. For app tiles use these keys where they
+         * fit: `view` (which view is showing), `filter`, `query`, `selection` (the selected
+         * row ids) and `scrollAnchor` (the row id at the top). Republish after a view action.
+         */
+        state?: Record<string, unknown>;
+      }): ReturnType<VerbMethods["app.view"]>;
+      /** Runs one data verb the app's manifest declares; a confirm: always verb asks the person first. */
+      call(
+        verb: string,
+        args?: Record<string, unknown>,
+        why?: string,
+      ): ReturnType<VerbMethods["app.call"]>;
+      /** Ends this tile's held call of `verb`. */
+      cancel(verb: string): ReturnType<VerbMethods["app.cancel"]>;
+      /**
+       * Handles a view action an agent asks for with `tile_act`. The engine has already checked
+       * that the manifest declares `name` for this tile and that `args` fit its types. Resolve
+       * when done (the agent gets `{ok: true}`); throw or reject to refuse with the message. A
+       * handler gets 5 s. It may call `app.read`, never anything that writes. After it runs,
+       * call `app.view` again so `tile_read` shows the result. Returns the unregister.
+       */
+      onAction(
+        name: string,
+        handler: (args: Record<string, unknown>, context: { action: string }) => unknown,
+      ): () => void;
+      /**
+       * This tile instance's settings (AD-23), as declared in the tile's `settings` schema:
+       * the defaults merged with what was saved. Each open instance of an app keeps its own.
+       */
+      settings(): ReturnType<VerbMethods["app.settings"]>;
+      /**
+       * Changes this instance's settings. Each key must be a declared setting and each value
+       * must fit its type; `null` clears a value back to its default. Every open frame of the
+       * instance, this one included, hears the change through `onSettings`.
+       */
+      setSettings(patch: Record<string, unknown>): ReturnType<VerbMethods["app.setSettings"]>;
+      /** Runs with the full effective settings each time they change. Returns the unregister. */
+      onSettings(callback: (settings: Record<string, unknown>) => void): () => void;
+      /**
+       * Signs the person in again to one of the tile's sources, after a read or verb answered
+       * `needs-login` (which names its `server`). Call it from the person's click. With no
+       * server it is the tile's only source. A server the hub logs in to opens its sign-in page
+       * and resolves `signedIn: true` once they finish; a server that runs its own sign-in (its
+       * hub entry's `sign_in`) opens the browser itself and resolves `started: true,
+       * signedIn: false`, so retry the read until it answers.
+       */
+      signIn(options?: { server?: string }): ReturnType<VerbMethods["app.signIn"]>;
+      /** The tile's sources, each with the sign-in state its last call or login showed. */
+      sources(): ReturnType<VerbMethods["app.sources"]>;
+    };
     readonly records: {
       [V in keyof VerbMethods as V extends `records.${infer Operation}`
         ? Operation
@@ -393,6 +461,11 @@ declare namespace CodesenseSdk {
         }>;
       }) => void,
     ): Unsubscribe;
+    /** Another open frame of this page's prefs entry wrote its prefs (the same Inbox message shown
+     * in two places, say): `cb` gets the prefs as written. Never fires for the page's own
+     * `setPrefs`. A card that keeps its answer in prefs re-renders from them, so answering it in
+     * one place shows the answer in both. */
+    onPrefsChanged(cb: (prefs: Record<string, unknown>) => void): Unsubscribe;
     onRoutineResult(cb: () => void): Unsubscribe;
     onRoutinesChanged(cb: () => void): Unsubscribe;
     onMachinesChanged(cb: () => void): Unsubscribe;
@@ -818,12 +891,18 @@ declare namespace CodesenseSdk {
     };
     /** The GIF search popover, appended to `element` and closed until `open()`. It reads the provider with `gifProvider` on each open, asks consent for that provider once (kept in the page's `ui:gif` state), and passes it on every `gifSearch` and `gifPicked`. The Inbox pane is the only page those verbs answer. */
     gifPicker(element: HTMLElement, options: GifPickerOptions): GifPickerHandle;
-    /** The staged GIF with its required alt text, put first in `element` (a composer box, above the text). */
+    /** The staged GIF with its description, put first in `element` (a composer box, above the text). The description is the pick's and never has to be typed; ⋯ edits it or removes the GIF. */
     gifStage(element: HTMLElement, options: GifStageOptions): GifStageHandle;
+    /** The emoji picker (a dialog, "All emoji"), appended to `element` and closed until `open()`: search, skin tone, categories and Recent over the kit's emoji data. The page says what Recent shows, keeps the skin tone and places it. */
+    emojiPicker(element: HTMLElement, options: EmojiPickerOptions): EmojiPickerHandle;
+    /** The columns of 36px emoji cells that fit `width`, for `emojiPicker`'s `setColumns`: at least 1, at most `max` (the picker's 16 by default; an anchored popover passes 8). `chrome` is the picker's padding and gutter (40 by default; 0 for a width measured inside them). */
+    emojiColumns(width: number, options?: { max?: number; chrome?: number }): number;
+    /** The `:` shortcode list on a composer's textarea: `:` and two letters, at the start or after a space, list up to six matching emoji in `host` (a listbox the textarea points at with aria-activedescendant). ↑↓ move, Enter or Tab replace the shortcode with the emoji, Esc closes the list for that shortcode; its keys never reach the page while it is open. */
+    emojiShortcodes(textarea: HTMLTextAreaElement, options: EmojiShortcodesOptions): EmojiShortcodesHandle;
   }
 
   type GifProviderId = "giphy" | "klipy";
-  /** A GIF the person picked: a `gifSearch` candidate with its provider and its alt text (the provider's cleaned title). */
+  /** A GIF the person picked: a `gifSearch` candidate with its provider and its alt text (the provider's cleaned title, else the search term, else `GIF`). */
   interface GifPick {
     provider: GifProviderId;
     id: string;
@@ -862,28 +941,83 @@ declare namespace CodesenseSdk {
   }
   interface GifStageOptions {
     pick: GifPick;
-    /** × or Backspace on the thumbnail removed it. */
+    /** ⋯ › Remove GIF, × or Backspace on the thumbnail removed it. */
     onRemove?(): void;
-    /** Each alt text edit, with whether the alt text is there. */
-    onChange?(valid: boolean): void;
-    /** Enter in the alt field: the page moves to the message. It never sends. */
-    onEnter?(): void;
+    /** Each saved description. */
+    onChange?(alt: string): void;
+    /** An edit of the description ended with Enter (saved) or Esc (cancelled): the page moves to the message. Leaving the field saves and leaves focus where it went, without `onDone`. It never sends. */
+    onDone?(): void;
     styles?: boolean;
   }
   interface GifStageHandle {
     readonly root: HTMLElement;
-    /** The alt text, trimmed. */
+    /** The description agents read as alt text, trimmed; never empty (an emptied edit falls back to the pick's `title`, then its `alt`, then `GIF`). The field takes 340 characters, inside a chat message's 1 KiB alt. */
     alt(): string;
-    /** The alt text is there, so the GIF can be sent. */
-    valid(): boolean;
-    /** Focus the alt field with its text selected. */
-    focusAlt(): void;
+    /** Edit the description, as ⋯ › Edit description does: a field with the text selected. */
+    edit(): void;
     /** The send's `media`. */
     media(): { url: string; alt: string; provider: GifProviderId; providerId: string };
     /** Remove it, as × does. */
     remove(): void;
     /** Remove it without `onRemove`, as after a send. */
     clear(): void;
+  }
+
+  /** `0`: no skin tones; `1`: the tone follows the first code point; or the five toned variants, light to dark. */
+  type EmojiToneable = 0 | 1 | string[];
+  interface EmojiPickerOptions {
+    /** Resolves to the kit's emoji data (`/kit/v1/emoji.json`, parsed); read on the first open and kept. A failed read offers Retry. */
+    load(): Promise<unknown>;
+    /** Takes a pick, with the skin tone applied; the picker has closed with `pick`. */
+    onPick?(glyph: string, item: { e: string; name: string; toneable: EmojiToneable }): void;
+    /** What Recent shows, newest first. */
+    recents?(): { e: string; name: string; toneable?: EmojiToneable }[];
+    /** The skin tone, 0 (default) to 5 (dark). */
+    tone?(): number;
+    /** The person chose a skin tone; the page keeps it. */
+    onTone?(tone: number): void;
+    /** What Enter does, for the foot: with `null` the general word, with a glyph that emoji's (`pressed` sets its cell's aria-pressed, `note` the preview's second line). Default: `inserts`. */
+    hint?(glyph: string | null): { key?: string; note?: string; pressed?: boolean } | null | undefined;
+    /** The control that opens the picker, or a read of it: a press on it is not a press outside. */
+    anchor?: Element | null | (() => Element | null | undefined);
+    /** Hears each close: `pick`, `escape`, `outside`, `close` (× or `close()`), or the reason the page passed to `close()`. */
+    onClose?(reason: string): void;
+    /** Link `/kit/v1/chat.css` once per page (every rule under `.cs-emoji`). Default `true`. */
+    styles?: boolean;
+  }
+  interface EmojiPickerHandle {
+    /** The dialog. A page that shows it as a sheet over its chat makes it a size container named `cs-emoji-sheet` (`container: cs-emoji-sheet / size`): × shows, the preview footer goes, and a sheet under 140px keeps the search and one scrolling row. */
+    readonly root: HTMLElement;
+    open(): void;
+    close(reason?: string): void;
+    toggle(): void;
+    isOpen(): boolean;
+    /** The grid's column count. */
+    cols(): number;
+    /** Set the column count the page's room allows, 1 to 16 (a value that isn't a number is ignored); an open grid keeps its focus and place. */
+    setColumns(cols: number): void;
+    /** Draw the skin-tone button and the cells' pressed states again after the page's state changed. */
+    refresh(): void;
+    destroy(): void;
+  }
+
+  interface EmojiShortcodesOptions {
+    /** Resolves to the kit's emoji data (`/kit/v1/emoji.json`, parsed); read when a shortcode's `:` is typed and kept. A failed read is tried again on a new shortcode. */
+    load(): Promise<unknown>;
+    /** A pick replaced the shortcode with the emoji (and a space when nothing follows); the textarea's value and caret are already set. */
+    onInsert?(value: string, item: { e: string; name: string; toneable: EmojiToneable }): void;
+    /** The skin tone the rows show and a pick inserts, 0 (default) to 5 (dark). */
+    tone?(): number;
+    /** Where the list and its status line go: a positioned element the list sits above, at `--cs-sc-inset` from its left. The textarea's parent when null or unset. The host may set `--cs-gif-room` (the most height the list may take), and a short composer `--cs-sc-row: 24px`, `--cs-sc-glyph: 16px` and `--cs-sc-foot: none`. */
+    host?: HTMLElement | null;
+    /** Link `/kit/v1/chat.css` once per page (every rule under `.cs-emoji`). Default `true`. */
+    styles?: boolean;
+  }
+  interface EmojiShortcodesHandle {
+    readonly root: HTMLElement;
+    isOpen(): boolean;
+    close(): void;
+    destroy(): void;
   }
 
   /** The replace chooser's state: the pins it opened on plus the rows arrived on since, the list as last drawn, the current row, what changed, a failed replace. */
@@ -1313,6 +1447,130 @@ declare namespace CodesenseSdk {
     agents(args?: Record<string, unknown>): Promise<Array<Record<string, unknown>>>;
     /** read · context:read */
     analyze(args?: Record<string, unknown>): Promise<unknown>;
+    /** send · apps:tile · MCP twin app_call */
+    "app.call"(args: {
+      args?: Record<string, unknown>;
+      verb: string;
+      why?: string;
+      [key: string]: unknown;
+    }): Promise<{
+      result: Record<string, unknown>;
+      status: "ok";
+      [key: string]: unknown;
+    } | {
+      status: "cancelled";
+      [key: string]: unknown;
+    } | {
+      error: "not-granted" | "unknown-verb" | "invalid-args" | "unknown-server" | "needs-login" | "tool-refused" | "upstream" | "timeout";
+      message: string;
+      server?: string;
+      status: "error";
+      [key: string]: unknown;
+    }>;
+    /** read · apps:tile */
+    "app.cancel"(args: {
+      verb: string;
+      [key: string]: unknown;
+    }): Promise<{
+      cancelled: boolean;
+      status: "ok";
+      [key: string]: unknown;
+    }>;
+    /** read · apps:tile · MCP twin tile_read */
+    "app.read"(args: {
+      args?: Record<string, unknown>;
+      tool: string;
+      [key: string]: unknown;
+    }): Promise<{
+      content: unknown[];
+      isError: boolean;
+      structuredContent?: Record<string, unknown>;
+      [key: string]: unknown;
+    } | {
+      error: "not-granted" | "unknown-server" | "needs-login" | "tool-refused" | "upstream" | "timeout";
+      message: string;
+      server?: string;
+      status: "error";
+      [key: string]: unknown;
+    }>;
+    /** read · apps:tile · MCP twin tile_settings */
+    "app.setSettings"(args: {
+      patch: Record<string, unknown>;
+      [key: string]: unknown;
+    }): Promise<{
+      settings: Record<string, unknown>;
+      status: "ok";
+      [key: string]: unknown;
+    } | {
+      error: "not-granted" | "unavailable" | "invalid-settings";
+      message: string;
+      status: "error";
+      [key: string]: unknown;
+    }>;
+    /** read · apps:tile · MCP twin tile_settings */
+    "app.settings"(args?: Record<string, unknown>): Promise<{
+      settings: Record<string, unknown>;
+      status: "ok";
+      [key: string]: unknown;
+    } | {
+      error: "not-granted" | "unavailable" | "invalid-settings";
+      message: string;
+      status: "error";
+      [key: string]: unknown;
+    }>;
+    /** read · apps:tile */
+    "app.signIn"(args?: {
+      server?: string;
+      [key: string]: unknown;
+    }): Promise<{
+      signedIn: boolean;
+      started: boolean;
+      status: "ok";
+      [key: string]: unknown;
+    } | {
+      error: "not-granted" | "unknown-server" | "upstream" | "unknown-source" | "which-source" | "sign-in-failed";
+      message: string;
+      status: "error";
+      [key: string]: unknown;
+    }>;
+    /** read · apps:tile */
+    "app.sources"(args?: Record<string, unknown>): Promise<{
+      sources: Array<{
+        server: string;
+        signIn: {
+          checkedAt: number | null;
+          state: "signed-in" | "needs-sign-in" | "unknown";
+          [key: string]: unknown;
+        };
+        [key: string]: unknown;
+      }>;
+      status: "ok";
+      [key: string]: unknown;
+    } | {
+      error: "not-granted" | "unknown-server" | "upstream";
+      message: string;
+      status: "error";
+      [key: string]: unknown;
+    }>;
+    /** read · apps:tile · MCP twin tile_read */
+    "app.view"(args: {
+      collection: string;
+      query?: unknown;
+      rows: Array<Record<string, unknown>>;
+      selected?: string | null;
+      state?: Record<string, unknown>;
+      [key: string]: unknown;
+    }): Promise<{
+      cached: number;
+      rows: number;
+      status: "ok";
+      [key: string]: unknown;
+    } | {
+      error: "not-granted" | "invalid-view";
+      message: string;
+      status: "error";
+      [key: string]: unknown;
+    }>;
     /** metadata · inbox:write */
     archive(args?: Record<string, unknown>): Promise<unknown>;
     /** read · sessions:read */
@@ -1491,6 +1749,7 @@ declare namespace CodesenseSdk {
     }>;
     /** read · inbox:write */
     gifSearch(args?: {
+      cursor?: number;
       ids?: string[];
       limit?: number;
       org?: string;
@@ -1511,6 +1770,7 @@ declare namespace CodesenseSdk {
         width: number;
         [key: string]: unknown;
       }>;
+      next?: number | null;
       provider: "giphy" | "klipy";
       status: "ok";
       [key: string]: unknown;
@@ -1980,6 +2240,44 @@ declare namespace CodesenseSdk {
       [key: string]: unknown;
     }): Promise<{
       marked: number;
+      [key: string]: unknown;
+    }>;
+    /** read · mcp:call:<server> · MCP twin codesense_call_tool */
+    "mcp.call"(args: {
+      args?: Record<string, unknown>;
+      server: string;
+      tool: string;
+      [key: string]: unknown;
+    }): Promise<{
+      content: unknown[];
+      isError: boolean;
+      structuredContent?: Record<string, unknown>;
+      [key: string]: unknown;
+    } | {
+      error: "not-granted" | "unknown-server" | "needs-login" | "tool-refused" | "upstream" | "timeout";
+      message: string;
+      server?: string;
+      status: "error";
+      [key: string]: unknown;
+    }>;
+    /** read · mcp:call:<server> · MCP twin codesense_search_tools */
+    "mcp.tools"(args: {
+      server: string;
+      [key: string]: unknown;
+    }): Promise<{
+      tools: Array<{
+        description: string;
+        inputSchema: Record<string, unknown>;
+        name: string;
+        readOnly: boolean;
+        [key: string]: unknown;
+      }>;
+      [key: string]: unknown;
+    } | {
+      error: "not-granted" | "unknown-server" | "needs-login" | "tool-refused" | "upstream" | "timeout";
+      message: string;
+      server?: string;
+      status: "error";
       [key: string]: unknown;
     }>;
     /** read · sessions:read · MCP twin model_rates */

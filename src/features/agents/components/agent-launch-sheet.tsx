@@ -57,6 +57,7 @@ import { MachineIcon } from "@/features/machines/components/machine-status-label
 import { workspaceMachineChoices } from "@/features/machines/lib/machine-choices";
 import { useTeamMachines } from "@/features/machines/stores/machines-store";
 import { agentLaunchNames, rememberAgentLaunch } from "@/features/viewer/lib/agent-launch-retry";
+import { activeNamedWorkspace } from "@/features/viewer/lib/named-workspaces-app";
 import { AgentAvatar } from "@/features/viewer/components/agent-identity";
 import {
   useTeamAgentIdentities,
@@ -108,7 +109,14 @@ import {
 } from "@/tauri/commands";
 
 import { useLaunchStories } from "../lib/use-launch-stories";
-import { groupAgents, placeLabel, runtimeLabel, accountLine } from "../lib/agent-display";
+import {
+  groupAgents,
+  inOpenContextRepo,
+  isBuiltin,
+  placeLabel,
+  runtimeLabel,
+  accountLine,
+} from "../lib/agent-display";
 import { AGENTS_LAUNCHER, toAgentOpenWorkspaceArg } from "../lib/agent-launch";
 import {
   modelWord,
@@ -125,6 +133,8 @@ import {
   defaultAgentKey,
   launchHandle,
   launchMachineLock,
+  applyPersona,
+  personaRoles,
   suggestName,
   toLaunchArgs,
   validateLaunch,
@@ -138,6 +148,8 @@ import { useAgentsStore, watchAgentList } from "../stores/agents-store";
 import { draftFromDefinition, emptyDraft, formFromDraft } from "../lib/agent-form";
 import { useAgentPreview } from "../lib/use-agent-preview";
 import { FacePicker } from "./face-picker";
+import { useOrgStore } from "@/shared/stores/org-store";
+import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
 import {
   formatKeystrokeDisplay,
   formatModifiersDisplay,
@@ -357,8 +369,17 @@ export function AgentLaunchSheet({
   onClose: () => void;
 }): React.JSX.Element {
   const rows = useAgentsStore((s) => s.rows);
+  // Tiles on, the sheet names no team in its note or its agent list.
+  const teamless = useTilesFlag() === true;
   useEffect(() => watchAgentList(false), []);
   const agents = useMemo(() => (rows ?? []).filter((r) => !r.archived), [rows]);
+  const openOrg = useOrgStore((s) => s.activeOrgSlug);
+  // Tiles on, the menu lists the open context repo's agents, Mine and the templates. A key
+  // from the request outside it still resolves through `agents`.
+  const menuAgents = useMemo(
+    () => (teamless ? agents.filter((r) => isBuiltin(r) || inOpenContextRepo(r, openOrg)) : agents),
+    [agents, teamless, openOrg],
+  );
 
   const identities = useTeamAgentIdentities(request.teamKey);
   const avatars = useAvatarPacks();
@@ -390,9 +411,11 @@ export function AgentLaunchSheet({
     role: request.role,
     queueRole: request.queueRole,
     face: request.face ?? null,
+    persona: request.persona ?? null,
     task: request.task ?? "",
   }));
   const [nameTouched, setNameTouched] = useState(Boolean(request.name));
+  const [faceTouched, setFaceTouched] = useState(Boolean(request.face));
   const worktreeRows = useWorktreeRosterStore((s) => s.rows);
   const worktreesError = useWorktreeRosterStore((s) => s.error);
   const reloadWorktrees = useWorktreeRosterStore((s) => s.reload);
@@ -430,14 +453,23 @@ export function AgentLaunchSheet({
   };
 
   // The agent defaults once the list lands; the name follows the agent until it is edited.
-  const agentKey = form.agentKey || defaultAgentKey(agents);
+  const agentKey = form.agentKey || defaultAgentKey(menuAgents);
   const agent = agents.find((a) => a.key === agentKey);
   const { roles: queueRoles } = useRoleConfigs(request.teamKey);
   const effectiveQueue = form.queueRole === undefined ? agent?.role : form.queueRole;
   const { queues } = useRoleQueues(request.teamKey);
   const queueState = queues.find((q) => q.role === effectiveQueue) ?? null;
   const takenNames = identities.map((i) => i.label);
-  const name = nameTouched ? form.name : suggestName(agent?.name ?? "", takenNames);
+  const suggestedName = suggestName(agent?.name ?? "", takenNames);
+  // A persona fills the Name and Face the person has not changed; None leaves today's defaults.
+  const personas = personaRoles(queueRoles);
+  const worn = applyPersona(
+    form,
+    personas.find((r) => r.id === form.persona) ?? null,
+    { name: nameTouched, face: faceTouched },
+    suggestedName,
+  );
+  const name = worn.name;
   const preselected =
     contextWorktrees.find((r) => r.id === request.contextWorktreeId) ?? contextWorktrees[0];
   const worktree =
@@ -446,9 +478,10 @@ export function AgentLaunchSheet({
       ? { kind: "existing" as const, id: preselected.id }
       : { kind: "new" as const, name: "" });
   const effective: LaunchSheetForm = {
-    ...form,
+    ...worn,
     agentKey,
     name,
+    nameSetByPerson: nameTouched && name.trim() !== suggestedName,
     worktree:
       worktree.kind === "new" && !worktreeTouched
         ? {
@@ -528,7 +561,7 @@ export function AgentLaunchSheet({
     id === LOCAL_MACHINE
       ? localMachineLabel()
       : ((machines ?? []).find((m) => m.machineId === id)?.label ?? id);
-  const lock = launchMachineLock(effective.where, storyId, place, labelOf);
+  const lock = launchMachineLock(effective.where, storyId, place, labelOf, teamless);
   const launchMachine = lock?.machineId ?? machineId;
   // Branch targets run locally; only an existing worktree has a cwd to inspect before launch.
   // Resolve both location facts together so hidden team/story selections cannot leak into preview.
@@ -553,8 +586,8 @@ export function AgentLaunchSheet({
   const unreachableMachine = !remoteMachines.on && !branchMode && launchMachine !== LOCAL_MACHINE;
   const bridgeNotice = (className?: string) => (
     <CapabilityOffNotice cap="mcp-bridge" as="li" className={className}>
-      <b>{agent?.name ?? "This agent"} starts without CodeSense tools</b>: no inbox, messages or
-      team content.
+      <b>{agent?.name ?? "This agent"} starts without CodeSense tools</b>: no inbox, messages or{" "}
+      {teamless ? "repo" : "team"} content.
     </CapabilityOffNotice>
   );
   const { warnings, admission: launchAdmission } = useLaunchPreview(
@@ -694,6 +727,7 @@ export function AgentLaunchSheet({
             managerHandle: effective.manager ?? undefined,
             task: effective.task,
             face: effective.face ?? undefined,
+            persona: effective.persona ?? undefined,
           });
         },
       );
@@ -702,9 +736,12 @@ export function AgentLaunchSheet({
       rememberContextRetry(effective.worktree.id);
     setBusy(true);
     setFailure(null);
+    // A launch from a named workspace joins its chat room.
+    const named = activeNamedWorkspace(request.teamKey);
     agentLaunchOpen({
       ...toLaunchArgs(effective, launchMachine),
       ...(effective.where === "team-workspace" ? { team, org } : {}),
+      ...(named ? { workspace: named } : {}),
     })
       .then((result) => {
         if (result.status !== "opened") {
@@ -724,15 +761,6 @@ export function AgentLaunchSheet({
               revealWhenListed(launchedHandle);
             }
           });
-        const where =
-          effective.where === "story"
-            ? launchMachine === LOCAL_MACHINE
-              ? effective.storyId.trim()
-              : `${effective.storyId.trim()} on ${labelOf(launchMachine)}`
-            : `${result.worktree?.created ? "new worktree " : ""}${result.worktree?.name ?? worktreeName}`;
-        toast.success(`${result.name ?? previewName} is starting in ${where}`, {
-          description: manager ? `Under ${manager.label}` : undefined,
-        });
         for (const w of result.warnings ?? []) toast.warning(w.message);
         onClose();
       })
@@ -840,9 +868,11 @@ export function AgentLaunchSheet({
             <div className="grid grid-cols-2 gap-3">
               <Field label="Agent" error={shownError("agentKey")}>
                 <AgentPicker
-                  agents={agents}
+                  agents={menuAgents}
+                  picked={agent}
                   value={agentKey}
                   loading={rows === null}
+                  teamless={teamless}
                   onChange={(key) => set("agentKey", key)}
                 />
               </Field>
@@ -992,7 +1022,11 @@ export function AgentLaunchSheet({
                   options={(
                     [
                       { id: "story", label: "Story workspace", Icon: GitBranch },
-                      { id: "team-workspace", label: "Team folder", Icon: FolderOpen },
+                      {
+                        id: "team-workspace",
+                        label: teamless ? "Shared folder" : "Team folder",
+                        Icon: FolderOpen,
+                      },
                       { id: "branch", label: "Branch or worktree", Icon: GitFork },
                     ] as const
                   ).map((opt) => ({
@@ -1106,15 +1140,15 @@ export function AgentLaunchSheet({
                     ? `The previous worktree no longer exists, so ${preselected.name}, the most recent, is selected. `
                     : ""}
                   {selectedWorktree
-                    ? `Opens as a new tab in ${selectedWorktree.name}, in ${team}/content on branch ${selectedWorktree.branch}. ${selectedWorktree.agents.length} agents already work there.`
-                    : `Creates branch cs/${team}/${launchHandle({ where: "team-workspace", storyId: "", name: worktreeName })} from your clone's main and opens in ${team}/content. Edits stay on that branch until an agent commits or syncs them.`}
+                    ? `Opens as a new tab in ${selectedWorktree.name}${teamless ? "" : `, in ${team}/content`} on branch ${selectedWorktree.branch}. ${selectedWorktree.agents.length} agents already work there.`
+                    : `Creates branch cs/${team}/${launchHandle({ where: "team-workspace", storyId: "", name: worktreeName })} from your clone's main${teamless ? "" : ` and opens in ${team}/content`}. Edits stay on that branch until an agent commits or syncs them.`}
                 </p>
               </div>
             )}
 
             {!branchMode && (
               <>
-                <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-3">
+                <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-3">
                   <Field label="Name" htmlFor="ls-name" error={shownError("name")}>
                     <input
                       id="ls-name"
@@ -1127,6 +1161,21 @@ export function AgentLaunchSheet({
                         set("name", e.target.value);
                       }}
                       className="ls-input"
+                    />
+                  </Field>
+                  <Field label="Persona">
+                    <PortaledSelect
+                      ariaLabel="Persona"
+                      triggerClassName="h-7 w-auto min-w-24 text-[13px]"
+                      value={form.persona ?? ""}
+                      onValueChange={(v) => set("persona", v || null)}
+                      options={[
+                        { value: "", label: "None" },
+                        ...personas.map((r) => ({
+                          value: r.id,
+                          label: r.persona?.name ?? r.name,
+                        })),
+                      ]}
                     />
                   </Field>
                   <Field label="Queue role">
@@ -1211,14 +1260,17 @@ export function AgentLaunchSheet({
               <div className="flex items-baseline justify-between px-4 pt-4 pb-2">
                 <span className="ls-label">Face</span>
                 <span className="text-[11px] text-muted-foreground">
-                  {form.face ? "Picked" : "Auto"}
+                  {effective.face ? "Picked" : "Auto"}
                 </span>
               </div>
               <FacePicker
                 packs={avatars.packs}
-                value={form.face}
+                value={effective.face}
                 autoFace={autoFace}
-                onChange={(f) => set("face", f)}
+                onChange={(f) => {
+                  setFaceTouched(true);
+                  set("face", f);
+                }}
               />
             </aside>
           )}
@@ -1363,23 +1415,31 @@ const TRIGGER = "ls-input ls-trigger";
 
 function AgentPicker({
   agents,
+  picked,
   value,
   loading,
+  teamless,
   onChange,
 }: {
   agents: readonly AgentRow[];
+  /** The selected agent, which the menu may not list (another repo's). */
+  picked: AgentRow | undefined;
   value: string;
   loading: boolean;
+  teamless: boolean;
   onChange: (key: string) => void;
 }): React.JSX.Element {
-  const picked = agents.find((a) => a.key === value);
   const noteId = useId();
-  const { mine, teams, builtin } = groupAgents(agents);
+  const { mine, shared, builtin } = groupAgents(agents);
   // One-off launches still reach the templates, grouped at the bottom under "Templates".
   // A saved agent (Mine / Team) is always what you'd pick first.
-  const groups = [
-    { id: "mine", label: "Mine", rows: mine },
-    ...teams.map((t) => ({ id: t.id, label: t.label, rows: t.rows })),
+  const groups: { id: string; label: string | null; rows: AgentRow[] }[] = [
+    ...(teamless
+      ? [{ id: "saved", label: null, rows: [...mine, ...shared] }]
+      : [
+          { id: "mine", label: "Mine", rows: mine },
+          { id: "shared", label: "Shared", rows: shared },
+        ]),
     { id: "builtin", label: "Templates", rows: builtin },
   ].filter((g) => g.rows.length > 0);
   return (
@@ -1409,11 +1469,15 @@ function AgentPicker({
       </span>
       <DropdownMenuContent align="start" className="max-h-80 w-80 overflow-y-auto">
         {groups.map((g, i) => (
-          <div key={g.id} role="group" aria-label={g.label}>
+          <div key={g.id} role="group" aria-label={g.label ?? undefined}>
             {i > 0 && <DropdownMenuSeparator />}
-            <div className="px-2 pt-1.5 pb-1 text-[11px] font-medium text-muted-foreground">
-              {g.label}
-            </div>
+            {g.label === null ? (
+              <div className="pt-1.5" />
+            ) : (
+              <div className="px-2 pt-1.5 pb-1 text-[11px] font-medium text-muted-foreground">
+                {g.label}
+              </div>
+            )}
             {g.rows.map((a) => (
               <DropdownMenuItem
                 key={a.key}

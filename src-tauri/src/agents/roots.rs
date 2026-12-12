@@ -14,7 +14,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::context_repo::scratch_space::{self, is_scratch_team, SCRATCH_TEAM};
-use crate::context_repo::{path_to_org_root, path_to_team_config_dir, path_to_team_content_dir};
+use crate::context_repo::{path_to_org_root, team_view_dir, DirKind};
 use crate::domain::Principal;
 use crate::routines::PersonalOwner;
 
@@ -113,7 +113,11 @@ pub fn team_agents_dir(
         return personal_agents_dir(home, principal, org);
     }
     let org_root = org_root(home, principal, org, None)?;
-    Ok(Some(agents_dir(&path_to_team_config_dir(&org_root, team))))
+    Ok(Some(agents_dir(&team_view_dir(
+        &org_root,
+        team,
+        DirKind::Config,
+    ))))
 }
 
 /// The `content/` dir of `org/team` as `principal` sees it (the org's scratch
@@ -144,9 +148,10 @@ pub(crate) fn team_content_dir_at(
     {
         return Err(AgentError::InvalidLocation(why.into()));
     }
-    Ok(path_to_team_content_dir(
+    Ok(team_view_dir(
         &org_root(home, principal, org, chosen)?,
         team,
+        DirKind::Content,
     ))
 }
 
@@ -244,4 +249,47 @@ pub(crate) fn team_view(
     Ok(crate::context_repo::inheritance::team_view(
         &root, org, team,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context_repo::{test_repo, ContextLayout};
+
+    fn chosen(root: &Path) -> super::super::manifest_resolve::ContextRoot {
+        super::super::manifest_resolve::ContextRoot {
+            id: "ctx".into(),
+            root: root.to_path_buf(),
+        }
+    }
+
+    #[test]
+    fn team_content_dir_is_the_teams_in_an_old_repo_and_the_roots_in_a_new_one() {
+        let home = tempfile::tempdir().unwrap();
+        let principal = Principal::from(1u64);
+        let old = test_repo(ContextLayout::Old, &["alpha"]);
+        assert_eq!(
+            team_content_dir_at(
+                home.path(),
+                &principal,
+                "acme",
+                "alpha",
+                Some(&chosen(old.path()))
+            )
+            .unwrap(),
+            old.path().join("alpha/content")
+        );
+        let new = test_repo(ContextLayout::New, &[]);
+        assert_eq!(
+            team_content_dir_at(
+                home.path(),
+                &principal,
+                "acme",
+                "alpha",
+                Some(&chosen(new.path()))
+            )
+            .unwrap(),
+            new.path().join("content")
+        );
+    }
 }

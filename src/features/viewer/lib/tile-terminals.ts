@@ -16,21 +16,36 @@
  * while its cell is a tile of its team's trees. A terminal counts as held only by its own team's
  * tiles, as its tile body draws only its own team's terminal. Only this Mac's terminals move
  * into its tiles; a remote Machine's tab is never one of them.
+ *
+ * A terminal a satellite's tile holds is held too: the owner map names each satellite's tile
+ * keys, which name no team (a shell's tab id and an agent's session are unique across teams). A
+ * satellite never returns a terminal itself; it lets the key go and `main` returns it, so one
+ * window's `returning` dedupes every return.
  */
-import { checkTileOpen, tileRefOfKey, type TerminalPlace } from "@/shared/tiling/tile-kinds";
+import {
+  checkTileOpen,
+  parseTileRef,
+  tileKeyOf,
+  tileKindOf,
+  tileRefOfKey,
+  type TerminalPlace,
+} from "@/shared/tiling/tile-kinds";
 import { leafWorkspaceIds, type TilePlacementTarget } from "@/shared/tiling/mosaic-tree";
 import { terminalTileRefusal } from "@/shared/tiling/terminal-tile-window";
-import { openTab } from "@/shared/tiling/tile-tabs";
+import { closeTab, openTab } from "@/shared/tiling/tile-tabs";
 import { TILE_TAG, USER_HIDDEN_TAG } from "@/shared/lib/terminal-layout-projection";
+import { layoutsHydrating, minimizedTileKeys } from "@/shared/stores/layout-store-client";
 import { isMainWindow } from "@/shared/lib/current-window";
 import { logger } from "@/shared/lib/logger";
 import { getErrorMessage } from "@/shared/lib/error-message";
 import { parseWorkspaceKey } from "@/shared/lib/workspace-key";
 import { buildTeamKey } from "@/shared/lib/team-key";
+import { onOwnerMapChange, ownerMapRead, satelliteTileIds } from "@/shared/windows/owner-map";
 import {
   cellHoldingTab,
   cellsOfTeam,
   heldCellTabKeys,
+  restoredTerminalKeys,
   useTileCellTabs,
   type TeamCellTabs,
 } from "@/shared/stores/tile-cell-tabs";
@@ -49,7 +64,14 @@ import {
 } from "./cli-workspace/transport/terminal-layout-source";
 import type { SessionListRow } from "./cli-workspace/transport/terminal-session-source";
 
-import { runningSessionOfAgentKey } from "./session-of-agent-key";
+import {
+  liveKeyOfAgentKey,
+  runningSessionOfAgentKey,
+  sessionOfAgentKey,
+  terminalTileKeyOf,
+} from "./session-of-agent-key";
+import { retargetAgentTab } from "./agent-tab-retarget";
+import { coveredTileKeys } from "./tile-span-stack";
 
 /** A terminal moved into a tile, by its team and session. */
 export interface TiledTerminal {
@@ -179,7 +201,12 @@ export function returnToTray(terminal: TiledTerminal): Promise<void> {
   return returned;
 }
 
-/** Keys other windows' tiles hold, by window label. No window reports any yet. */
+/** Terminal tile keys `main` is moving to another window: held from its tile side's let-go until
+ *  the owner map names another owner, or the move aborts. So `main`'s hold and the new owner's
+ *  overlap, and no reconcile lands between them. */
+export const movingTileKeys = new Set<string>();
+
+/** Keys other windows' tiles hold, by window label. */
 const heldElsewhere = new Map<string, ReadonlySet<string>>();
 
 /** Records the tile keys the window `label` holds (an empty set forgets them). */
@@ -192,15 +219,126 @@ function keysHeldElsewhere(): string[] {
   return [...heldElsewhere.values()].flatMap((keys) => [...keys]);
 }
 
-/** Returns every orphaned tiled terminal to its tray, once each. A no-op before the layout and
- *  the saved trees are read, and in a satellite window; a team's terminals wait while its agent
- *  key waits on the session list. */
+const isTerminalKey = (key: string) => {
+  const kind = tileKindOf(key);
+  return kind === "shell" || kind === "agent";
+};
+
+/** Copies each satellite's terminal tile keys from the owner map, forgets a window that holds
+ *  none, and ends the move of each key a satellite now holds. */
+function feedTileKeysHeldElsewhere(): void {
+  const bySatellite = satelliteTileIds();
+  for (const label of [...heldElsewhere.keys()])
+    if (!bySatellite.has(label)) setTileKeysHeldElsewhere(label, new Set());
+  for (const [label, ids] of bySatellite) {
+    setTileKeysHeldElsewhere(label, new Set([...ids].filter(isTerminalKey)));
+    for (const id of ids) movingTileKeys.delete(id);
+  }
+}
+
+/** Feeds the keys other windows' tiles hold from the owner map, now and on every change, until
+ *  the returned call, which forgets them. Main window only, with tiles on. */
+export function feedTileKeysFromOwnerMap(): () => void {
+  feedTileKeysHeldElsewhere();
+  const off = onOwnerMapChange(feedTileKeysHeldElsewhere);
+  return () => {
+    off();
+    heldElsewhere.clear();
+  };
+}
+
+/**
+ * Settles each terminal or agent tab put back at launch (`restoredTerminalKeys`) in the cell that
+ * holds it: a session in its workspace's terminal strip moves into that tile, once the tile is on
+ * screen; one the tile shows already is settled. Only once the session list is read is a tab
+ * found gone: a shell whose session ended closes, and an agent's tab stays, saying it ended or
+ * isn't running, with Resume or Launch. `rows` is the session list, null while not read.
+ *
+ * A shell tab put back under its session id whose session runs an agent takes the agent's key,
+ * or closes where another tile holds it: one session keeps one tab.
+ *
+ * Any other terminal or agent tab settles too while its session is Hidden (shown nowhere): an
+ * agent's session that came after the one the tab was opened on (a relaunch, a restart or a
+ * handoff under a new session id), or a shell whose move into its tile never finished, would
+ * otherwise leave the tile with nothing to show. One on a strip stays there, and the tile says
+ * where it shows (`TerminalShownElsewhere`).
+ */
+function settleRestoredTerminals(s: ViewerState, rows: readonly SessionListRow[] | null): void {
+  if (!rows) return;
+  const hidden = (session: string) =>
+    Object.values(s.terminalLayout.byKey).some((layout) =>
+      layout.hiddenTabs.some((t) => t.sessionId === session),
+    );
+  const byTeam = useTileCellTabs.getState().byTeam;
+  for (const teamKey of Object.keys(byTeam)) {
+    for (const [cell, tabs] of cellsOfTeam(byTeam, teamKey)) {
+      for (const key of tabs.keys) {
+        // One tab per session: a restored shell key whose session the list has under an agent
+        // takes the agent's key, or closes where another tile holds that key already. Closing a
+        // tab never ends its session.
+        if (restoredTerminalKeys.has(key) && tileKindOf(key) === "shell") {
+          const agentKey = terminalTileKeyOf(key, rows);
+          // Only while that key shows this very session: an agent's other session, or one that
+          // ended, keeps the tab it had.
+          if (agentKey !== key && runningSessionOfAgentKey(agentKey, rows) === key) {
+            restoredTerminalKeys.delete(key);
+            if (retargetAgentTab(teamKey, key, agentKey)) restoredTerminalKeys.add(agentKey);
+            else useTileCellTabs.getState().update(teamKey, (c) => closeTab(c, cell, key).cells);
+            continue;
+          }
+        }
+        const agent = tileKindOf(key) === "agent";
+        if (!restoredTerminalKeys.has(key)) {
+          const session = agent
+            ? runningSessionOfAgentKey(key, rows)
+            : tileKindOf(key) === "shell"
+              ? key
+              : null;
+          if (session && hidden(session)) s.moveTerminalTabToTile(teamKey, session, cell, key);
+          continue;
+        }
+        const session = agent ? runningSessionOfAgentKey(key, rows) : key;
+        if (agent && (!session || sessionOfAgentKey(key, rows).state !== "running")) {
+          restoredTerminalKeys.delete(key);
+          continue;
+        }
+        const place = selectTerminalPlace(s, key, () => session);
+        if (place === null && !agent) {
+          restoredTerminalKeys.delete(key);
+          useTileCellTabs.getState().update(teamKey, (c) => closeTab(c, cell, key).cells);
+        } else if (
+          place === "tile" ||
+          (session && s.moveTerminalTabToTile(teamKey, session, cell, key))
+        ) {
+          restoredTerminalKeys.delete(key);
+        }
+      }
+    }
+  }
+}
+
+/** Returns every orphaned tiled terminal to its tray, once each. A no-op before the layout, the
+ *  saved trees (and, with tiles on, the group files) and the owner map are read, and in a
+ *  satellite window; a team's terminals wait while its agent key waits on the session list. A terminal or agent tab put back at launch is
+ *  settled in its tile first (`settleRestoredTerminals`). */
 export function reconcileTiledTerminals(rows: readonly SessionListRow[] | null): void {
   if (!isMainWindow()) return;
   const s = getViewerState();
-  // Before the saved trees load, every leaf would read as gone.
+  // Before the saved trees load, every leaf would read as gone; before the owner map is read,
+  // every key a satellite holds would. So would a tile only the group files hold while a launch
+  // still reads them: the store shows `app-state.json`'s trees until then.
   if (!s.stateLoaded || !s.terminalLayout.hydrated || !s.terminalLayout.tiles) return;
-  const held = heldTileKeys(s, useTileCellTabs.getState().byTeam, keysHeldElsewhere());
+  if (layoutsHydrating()) return;
+  if (!ownerMapRead()) return;
+  settleRestoredTerminals(s, rows);
+  const held = heldTileKeys(s, useTileCellTabs.getState().byTeam, [
+    ...keysHeldElsewhere(),
+    ...movingTileKeys,
+    // A minimized group keeps its terminals running, parked in the bottom bar.
+    ...minimizedTileKeys(),
+    // So does a group a span covers, hidden under it.
+    ...coveredTileKeys(),
+  ]);
   for (const orphan of orphanedTiledTerminals(s, held, rows))
     if (!endingTileKeys.has(orphan.tabId)) void returnToTray(orphan);
 }
@@ -236,6 +374,15 @@ export type OpenInTileResult =
  * window's) is refused. A CLI-workspace terminal moves, the same PTY; a new tile is placed as a
  * leaf beside `target.beside`. Nothing moves while the team view covers the tiles.
  */
+/** `ref`, or for an agent key no session has had, the key of the live session it points at, so
+ *  the session opens under its own key and its one-live-copy check sees it. */
+function ownRefOf(ref: unknown, rows: readonly SessionListRow[] | null): unknown {
+  const parsed = parseTileRef(ref);
+  if (!parsed.ok || parsed.ref.kind !== "agent") return ref;
+  const own = liveKeyOfAgentKey(tileKeyOf(parsed.ref), rows);
+  return own ? (tileRefOfKey(own) ?? ref) : ref;
+}
+
 export function openTerminalInTile(
   teamKey: string,
   ref: unknown,
@@ -252,7 +399,7 @@ export function openTerminalInTile(
   const leaves = new Set(leafWorkspaceIds(activeForegroundLayout(s, teamKey)?.root ?? null));
   const cellHolding = (key: string) =>
     cellHoldingTab(cells, key, (c) => leaves.has(c)) ?? (leaves.has(key) ? key : null);
-  const check = checkTileOpen(ref, {
+  const check = checkTileOpen(ownRefOf(ref, rows), {
     cell,
     cellHolding,
     terminalPlace: (key) => terminalPlaceOf(s, key, rows, cellHolding),

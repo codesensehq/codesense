@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: MIT
+import { namedWorkspaceById, namedWorkspacesLoaded } from "@/shared/stores/named-workspaces";
+import type { AgentMood } from "@/shared/lib/agent-mood";
 import { DEFAULT_APP_THEME, type AppTheme } from "@/themes";
 import { warmScopes } from "@/shared/lib/warm-scopes";
 import { isMainWindow } from "@/shared/lib/current-window";
+import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 import { migrateThemeSettings } from "@/themes/settings";
 import { hasLiveFrames, retireAfterFlush } from "@/features/dashboard/lib/frame-lifecycle";
+import { sanitizeWorkspaceGroups } from "@/features/viewer/lib/named-groups";
+import { loadSavedLayouts, savedLayoutsToKeep } from "@/features/viewer/lib/saved-layouts";
 import {
-  customRailKey,
-  customGroupId,
-  sanitizeWorkspaceGroups,
-  validateGroupEdit,
-  type WorkspaceGroup,
-  type GroupEdit,
-  type GroupResult,
-  type GroupSnapshot,
-} from "@/features/viewer/lib/workspace-groups";
+  NO_PARENTS,
+  sameParents,
+  sanitizeMigratedTeams,
+  sanitizeParentsMigrated,
+  sanitizeParentsByRepo,
+} from "@/features/workspaces-nav/lib/workspace-parents";
+import { loadLegacyGroups } from "@/features/workspaces-nav/lib/legacy-groups";
 import { agentListPushFields } from "@/features/viewer/lib/agent-list-inputs";
 import type { VirtualItem } from "@tanstack/react-virtual";
 import {
@@ -24,8 +27,15 @@ import { patchAppState, serializeAppStateWrite } from "@/shared/lib/app-state-wr
 import { fieldPatch, applyFieldPatch } from "@/shared/lib/field-patch";
 import { isTileHosted } from "@/shared/tiling/hosted-frame";
 import { readPrefsState, usePrefsStore } from "@/features/dashboard/lib/prefs-client";
-import type { TeamFocusRestore } from "@/features/viewer/lib/agents-pane-team-focus";
+import {
+  isBottomSlot,
+  isRightSlot,
+  isTerminalColumnShown,
+  isTerminalVisible,
+} from "@/features/viewer/lib/terminal-column";
+import { teamAllContextId } from "@/shared/lib/context-model";
 import { DEFAULT_NAV_LENS, normalizeNavLens, type NavLensState } from "@/shared/lib/nav-lens";
+import { navDrawnCollapsed } from "@/shared/stores/nav-drawn";
 import { useMemo } from "react";
 import { create, type StateCreator, type StoreApi } from "zustand";
 import type { PaneType } from "@/shared/lib/focus-utils";
@@ -69,7 +79,6 @@ import {
   type NoteActor,
   pushViewerState,
   windowFocusOwner,
-  workspaceGroupEdit,
   checkPathExists,
   dashboardRegisterSession,
   LOCAL_MACHINE_ID,
@@ -80,6 +89,7 @@ import { logger } from "@/shared/lib/logger";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import {
   NO_WORKSPACE_ID,
+  isWorkspaceKey,
   parseWorkspaceKey,
   teamFoldKey,
   teamOfFoldKey,
@@ -183,6 +193,7 @@ import { rewriteTeamSegment } from "@/shared/windows/team-rekey";
 import {
   DEFAULT_TERMINAL_SPLIT_RATIO,
   applyCliChromePatch,
+  boundSplitRatio,
   sanitizeCliChrome,
   seedCliChrome,
   type CliChrome,
@@ -265,18 +276,34 @@ import {
 } from "@/features/viewer/lib/workspace-order";
 import type { Heading } from "@/features/viewer/lib/note-headings";
 import {
+  flushGroupCommits,
   groupFilesOwnRoots,
+  heldTabGrids,
+  heldElsewhere,
   hydrateLayouts,
+  readLayout,
+  releaseLayout,
   savedRoot,
   saveLayout,
+  workspaceTreeOfHead,
   type LayoutTarget,
 } from "@/shared/stores/layout-store-client";
 import type { LayoutCause } from "@/shared/tiling/gestures";
 import type { KitOp } from "@/shared/tiling/kit-op";
-import { closeTab, openTab, tabsOf } from "@/shared/tiling/tile-tabs";
+import type { LayoutActor } from "@/shared/tiling/layout-undo";
+import { closeTab, openTab, TABS_MAX, tabsOf } from "@/shared/tiling/tile-tabs";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
+import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { terminalTileRefusal } from "@/shared/tiling/terminal-tile-window";
-import { cellsOfTeam, useTileCellTabs } from "./tile-cell-tabs";
+import {
+  cellsOfTeam,
+  keepsTab,
+  restoredShellKeys,
+  setTerminalSessionCheck,
+  useTileCellTabs,
+} from "./tile-cell-tabs";
+import { readSavedPaneWorkspaces } from "./saved-pane-workspaces";
+import { flattenedCells } from "@/features/viewer/lib/tile-scope";
 import {
   type MosaicNode,
   type SavedPresetTree,
@@ -289,10 +316,13 @@ import {
   leafWorkspaceIds,
   pruneLeaf,
   appendLeaf,
+  leafPlace,
+  restoreLeaf,
   setNodeSizes,
   splitAt,
   moveLeaf,
   replaceLeafWorkspaceId,
+  presetOfTree,
   type LayoutPreset,
 } from "@/shared/tiling";
 import type {
@@ -368,6 +398,7 @@ import {
   resolveWorkspaceBarSize,
   type WorkspaceBarSize,
 } from "@/shared/lib/workspace-bar-size";
+import { resolvePanelSettings, type PanelSettings } from "@/shared/lib/panel-behaviour";
 import {
   isRemoteWorkspace,
   remoteWorkspaceDriver,
@@ -376,7 +407,11 @@ import {
   type WorkspaceLocationChoice,
 } from "@/shared/lib/workspace-location";
 import { localMachineLabel } from "@/shared/lib/local-machine";
-import { setNavSolverFold } from "./nav-solver-fold";
+import {
+  EMPTY_FILE_AREA,
+  sanitizeFileArea,
+  type FileAreaState,
+} from "@/shared/stores/file-area-state";
 
 export interface TabState {
   path: string;
@@ -402,6 +437,8 @@ export type SessionProgress = {
   step?: number;
   total?: number;
   note?: string;
+  /** How the agent says it is going; absent is steady. */
+  mood?: AgentMood;
   settled?: boolean;
 };
 
@@ -525,6 +562,14 @@ export function teamKeyOfWorkspace(s: ViewerState, workspaceId: string): string 
 }
 
 /** The rendered host layout of `(teamKey, workspaceId)`, if any host holds it. */
+/** Whether this Mac's host runs terminals of `workspaceId`: shown, hidden or in the tiles. */
+function runsTerminalsHere(s: ViewerState, teamKey: string, workspaceId: string): boolean {
+  const layout = projectedWorkspace(s, teamKey, workspaceId);
+  return (
+    !!layout && layout.tabs.length + layout.hiddenTabs.length + (layout.tiledTabs?.length ?? 0) > 0
+  );
+}
+
 function projectedWorkspace(
   s: ViewerState,
   teamKey: string,
@@ -634,6 +679,40 @@ export function selectMinimizedTerminalTabIndex(s: ViewerState): TerminalTabInde
   return terminalTabIndexes(s).minimized;
 }
 
+/** One terminal tab in the native mirror: its id (its PTY session id), its team and, for a
+ *  tab whose session runs on another Machine, that Machine's id. A window move reads these to
+ *  find a terminal tile's tab, its team and its Machine (`windows/moves.rs` `body_facts`). */
+export interface TerminalTabMirrorRow {
+  id: string;
+  team: string;
+  machineId?: string;
+}
+
+let tabRowsMemo: TerminalTabMirrorRow[] = [];
+
+const sameRow = (a: TerminalTabMirrorRow, b: TerminalTabMirrorRow | undefined) =>
+  a.id === b?.id && a.team === b.team && a.machineId === b.machineId;
+
+/** Every running tab of the open and minimized workspaces, as mirror rows. Identity-stable
+ *  while the rows are the same, so a tab switch or a resize pushes nothing. */
+export function terminalTabMirrorRows(s: ViewerState): TerminalTabMirrorRow[] {
+  const { running, minimized } = terminalTabIndexes(s);
+  const rows: TerminalTabMirrorRow[] = [];
+  for (const index of [running, minimized]) {
+    for (const [team, byWorkspace] of Object.entries(index)) {
+      for (const tabs of Object.values(byWorkspace)) {
+        for (const tab of tabs) {
+          const machineId = tab.origin?.machineId;
+          rows.push(machineId ? { id: tab.id, team, machineId } : { id: tab.id, team });
+        }
+      }
+    }
+  }
+  if (rows.length !== tabRowsMemo.length || rows.some((row, i) => !sameRow(row, tabRowsMemo[i])))
+    tabRowsMemo = rows;
+  return tabRowsMemo;
+}
+
 /** One workspace's tabs in strip order — open or minimized — or the frozen
  *  empty list. */
 export function selectWorkspaceTabs(
@@ -652,6 +731,16 @@ export function selectHiddenTerminalTabs(
   workspaceId: string,
 ): TerminalTab[] {
   return projectedWorkspace(s, teamKey, workspaceId)?.hiddenTabs ?? EMPTY_TERMINAL_TABS;
+}
+
+/** The tabs of one workspace moved into tiles (its agents in tiles of their own, still its
+ *  own) — or the frozen empty list. */
+export function selectTiledTerminalTabs(
+  s: ViewerState,
+  teamKey: string,
+  workspaceId: string,
+): TerminalTab[] {
+  return projectedWorkspace(s, teamKey, workspaceId)?.tiledTabs ?? EMPTY_TERMINAL_TABS;
 }
 
 /** One workspace's focused tab id — open or minimized. */
@@ -794,7 +883,8 @@ export function selectHeldTerminalOpens(
 }
 
 /** SW-EW-46: the workspace's paned tab ids (the grid cells), in pane order.
- *  Empty ⇒ tab mode. Identity-stable across unrelated updates (a frozen
+ *  Empty ⇒ tab mode, as for a workspace shown as tabs though its host grids it
+ *  (`gridsAsTabs`). Identity-stable across unrelated updates (a frozen
  *  sentinel when empty), so a component can subscribe to it or `useMemo` a
  *  `Set` from it without churn. */
 export function workspacePanedTabIds(
@@ -802,6 +892,7 @@ export function workspacePanedTabIds(
   teamKey: string,
   workspaceId: string,
 ): string[] {
+  if (s.gridsAsTabs[selectWorkspaceKey(s, teamKey, workspaceId)]) return EMPTY_PANED_IDS;
   return projectedWorkspace(s, teamKey, workspaceId)?.grid.paned ?? EMPTY_PANED_IDS;
 }
 
@@ -873,10 +964,26 @@ export interface RespawnTerminalTabOptions {
  *  empties the workspace before the host announces any of them. */
 const closingSessions = new Set<string>();
 
+/** When this viewer last asked a host to close each session, kept a while past the close's
+ *  answer: the host's announcement of it can come after that answer. */
+const closesAsked = new Map<string, number>();
+const CLOSE_ASKED_MS = 10_000;
+
+/** When this viewer last asked `sessionId`'s host to close it, in the last few seconds: a tab
+ *  gone from every host layout after it ended, not one moving between two of them. */
+export function closeAskedAt(sessionId: string): number | undefined {
+  const at = closesAsked.get(sessionId);
+  return at !== undefined && Date.now() - at < CLOSE_ASKED_MS ? at : undefined;
+}
+
 /** Hides sent to a host and not settled yet, by session: the workspace it
  *  leaves and the hide itself. Until its host answers, a hiding tab still shows
  *  on the strip — these count it gone already, and a fold waits on it. */
 const hidingSessions = new Map<string, { key: string; done: Promise<void> }>();
+
+/** A first run settled the pane hidden before the bottom slot's setting landed. The slot starts
+ *  shown, so its arrival shows it, unless a toggle has chosen since. */
+let settledHiddenBeforeSlot = false;
 
 /** Log a refused layout verb. The host's next announcement stays the truth. */
 function logLayoutVerb(verb: string): (e: unknown) => void {
@@ -1121,7 +1228,7 @@ function disposeTerminalDisplay(sessionId: string, verb: string): void {
  *  (`endRemote`): every other teardown detaches it — its display goes, its
  *  session keeps running there and comes back with its workspace. */
 function killTerminalTabs(
-  tabs: readonly TerminalTab[],
+  tabs: readonly Pick<TerminalTab, "sessionId" | "origin">[],
   verb: string,
   opts: { endRemote?: boolean } = {},
 ): void {
@@ -1134,6 +1241,21 @@ function killTerminalTabs(
       .then(() => disposeTerminalDisplay(tab.sessionId, verb))
       .catch(logLayoutVerb(verb));
   }
+}
+
+/** Ends `sessionIds` through the path `closeTeam` takes for its tiles' terminals: a remote
+ *  tab's display goes and its PTY stays, as there. A session no tab here lists is ended too. */
+export function endTerminalSessions(sessionIds: readonly string[], verb: string): void {
+  const tabs = new Map(
+    Object.values(useViewerStore.getState().terminalLayout.byKey)
+      .flatMap((layout) => [...layout.tabs, ...layout.hiddenTabs])
+      .map((tab) => [tab.sessionId, tab]),
+  );
+  killTerminalTabs(
+    sessionIds.map((sessionId) => tabs.get(sessionId) ?? { sessionId }),
+    verb,
+  );
+  pruneAgentSessions(sessionIds);
 }
 
 /** What another client needs to render a workspace it did not open. */
@@ -1290,16 +1412,20 @@ function setWorkspaceGrid(
     collapsed: selectTabGridCollapsed(s, teamKey, workspaceId),
     ...patch,
   };
-  terminalSetGrid(selectWorkspaceKey(s, teamKey, workspaceId), grid).catch(
-    logLayoutVerb("arrange terminal grid"),
-  );
+  const key = selectWorkspaceKey(s, teamKey, workspaceId);
+  terminalSetGrid(key, grid).catch(logLayoutVerb("arrange terminal grid"));
+  if (s.gridsAsTabs[key]) {
+    const { [key]: _set, ...rest } = s.gridsAsTabs;
+    useViewerStore.setState({ gridsAsTabs: rest });
+  }
 }
 
 /** Move every terminal of the workspace keyed `fromKey` — its tabs and its
  *  background entries, in order and keeping each placement — to `toKey` in its
  *  host, describing the target with `describe` applied to the source's
  *  descriptor; its tab-grid sizes move with it. For a workspace whose key changed: a renamed team, an agent
- *  following the active team, a story whose frontmatter id arrived. */
+ *  following the active team, a story whose frontmatter id arrived. A slot area showing it lets
+ *  it go first, its tiles folded into its own leaf, so no tree stays on the old key. */
 function moveWorkspaceTerminals(
   s: ViewerState,
   fromKey: string,
@@ -1307,6 +1433,7 @@ function moveWorkspaceTerminals(
   describe: (d: TerminalWorkspaceDescriptor) => TerminalWorkspaceDescriptor = (d) => d,
 ): void {
   if (fromKey === toKey) return;
+  useViewerStore.getState().closeWorkspaceScope(fromKey);
   const gridSizes = s.tabGridLayout[fromKey];
   if (gridSizes) {
     useViewerStore.setState((st) => {
@@ -1468,6 +1595,10 @@ export interface Workspace {
   storyTitle?: string;
   status: "ready" | "creating" | "error";
   statusError?: string;
+  /** Runtime only: the load found this story's worktree folder gone (`status: "error"`). Unlike a
+   *  failed setup, the workspace is still saved, so its tile and its tabs survive the next start
+   *  and the person decides what becomes of it. */
+  worktreeMissing?: boolean;
   /** SW-XS-10 (SPEC §8.1): the workspace's setup as one typed state — Step 1's
    *  phase and counts, the wait for the first agent, that agent's Step 2, Ready
    *  (only after Step 2, X5), or a failure with its reason. The tile caption,
@@ -1508,7 +1639,7 @@ export interface Workspace {
   /** Pipeline status from story frontmatter (e.g. "in-progress", "review"). */
   storyStatus?: PipelineStatus;
   /** SW-ID-6: assignee login from story frontmatter (`assigned_to`), reconciled
-   *  from the pipeline scan alongside `storyStatus`. Drives the story HUD avatar. */
+   *  from the pipeline scan alongside `storyStatus`. Drives the story pin's avatar. */
   storyAssignedTo?: string | null;
   /** M.2: resolved on-disk source repo path for cross-repo worktrees.
    *  Used by cleanup/done flows to call `removeWorktree` against the correct
@@ -1632,6 +1763,12 @@ export interface ViewerSettings {
   contentWidth: ContentWidth;
   sidebarWidth: number;
   appTheme: AppTheme;
+  /** How an agent's pointer moves between targets in the tiles: `glide` (the default) or `jump`.
+   *  Reduced motion always jumps. */
+  agentCursor?: "glide" | "jump";
+  /** Whether the left nav offers its Context tab (with tiles on). Unset is shown; hidden, the
+   *  file list lives in the workspace view's Files section. */
+  contextTab?: boolean;
   viewerFontSize: FontSize;
   // Optional custom pixel override for the viewer/scratch font size.
   // 0 or undefined means "use the preset from viewerFontSize".
@@ -1692,9 +1829,13 @@ export interface ViewerSettings {
   // `false` (background-on-close, the shipped default).
   quitOnClose?: boolean;
   // The tiles release flag's local setting. The app reads it once at launch, with the remote
-  // kill, so a change acts at the next launch; `tilesEnabled()` is the session's value. No
-  // Settings row draws it yet. Optional — missing or non-boolean reads as `false` (off).
+  // kill, so a change acts at the next launch; `tilesEnabled()` is the session's value. The
+  // General "Tiles" row draws it. Optional — missing reads as `true` (on, the default).
   tiles?: boolean;
+  // How each panel behaves, keyed by panel (`panel-behaviour.ts`): only the parts the person
+  // chose; the rest are the panel's defaults. Read with `panelMode`, written with
+  // `setPanelMode`. Optional — missing reads as every panel's defaults.
+  panels?: PanelSettings;
   // Show this instance's terminal server in the macOS menu bar or Linux tray (status,
   // Open, Restart, Stop/Start, Quit; a no-op where the terminal-server-tray
   // capability is off). Pushed to Rust via
@@ -1721,7 +1862,7 @@ export interface ViewerSettings {
   // shows exactly once. Optional — undefined reads as "not yet seen".
   hasSeenBackgroundExplainer?: boolean;
   // SW-EW-32: ordered list of section headings the summary extraction keys off
-  // (first match wins), applied to the nav story cards and the story HUD. A story doc (no `## Purpose`)
+  // (first match wins), applied to the nav story cards. A story doc (no `## Purpose`)
   // falls through to `## Story`; an epic hits `## Purpose` first — one list
   // covers both. Optional — undefined means default (`["Purpose", "Story"]`).
   summaryHeadings?: string[];
@@ -1940,8 +2081,8 @@ function restoredForegroundLayouts(saved: unknown): Record<string, ForegroundLay
 }
 
 /** Layouts a prefs apply restored, each one's live root kept when the group files own the roots
- *  (the tiles flag on): app-state then holds launch roots, never the ones shown. A layout the
- *  prefs no longer hold stays gone. */
+ *  (the tiles flag on): app-state then holds launch roots, never the ones shown, so a layout the
+ *  window doesn't hold yet comes with no root. A layout the prefs no longer hold stays gone. */
 function withLiveRoots<T extends { root: MosaicNode | null }>(
   restored: Record<string, T>,
   live: Record<string, T>,
@@ -1950,7 +2091,7 @@ function withLiveRoots<T extends { root: MosaicNode | null }>(
   return Object.fromEntries(
     Object.entries(restored).map(([key, layout]) => [
       key,
-      Object.hasOwn(live, key) ? { ...layout, root: live[key].root } : layout,
+      { ...layout, root: Object.hasOwn(live, key) ? live[key].root : null },
     ]),
   );
 }
@@ -2030,17 +2171,179 @@ export function effectiveMosaicRoot(
   return reconcileMosaic(base, orderedWorkspaceIds);
 }
 
+/** The preset a foreground layout stores for `tree`, the tree it now shows: the arrangement it is
+ *  laid out as, or `custom` after a drag or a resize since (an Arrange pick reads its preset, an
+ *  even-out reads the preset it evens to). `fallback` stands when there is no tree to read. */
+function storedPresetOf(
+  tree: MosaicNode | null,
+  fallback: ForegroundLayout["preset"],
+): ForegroundLayout["preset"] {
+  return tree ? presetOfTree(tree) : fallback;
+}
+
 /** The tree a store write starts from: the effective tree, keeping the leaves that are tiles
  *  rather than workspaces (a doc, an agent, a terminal moved into a tile), which the team
  *  view's effective tree drops. A bare key is a tile only while its session is tiled, so a gone
  *  workspace's leaf is still pruned. */
 function tileMosaicRoot(
   s: ViewerState,
+  teamKey: string,
   layout: ForegroundLayout,
   orderedWorkspaceIds: string[],
 ): MosaicNode | null {
-  if (layout.root == null) return effectiveMosaicRoot(layout, orderedWorkspaceIds);
-  return reconcileMosaic(layout.root, [...orderedWorkspaceIds, ...tileLeavesOf(s, layout.root)]);
+  const bound = boundWorkspaceIds(s, teamKey);
+  const live =
+    bound.size === 0 ? orderedWorkspaceIds : orderedWorkspaceIds.filter((id) => !bound.has(id));
+  const ids =
+    s.terminalLayout.tiles === true ? drawnWorkspaceIds(s, teamKey, layout.root, live) : live;
+  if (layout.root == null) return effectiveMosaicRoot(layout, ids);
+  return reconcileMosaic(layout.root, [...ids, ...tileLeavesOf(s, layout.root)]);
+}
+
+const NO_BOUND: ReadonlySet<string> = new Set();
+
+/** The ids of `teamKey`'s workspaces a slot area shows (`workspaceTileLayout`), which its
+ *  foreground doesn't draw. */
+export function boundWorkspaceIds(
+  s: Pick<ViewerState, "workspaces"> & Partial<Pick<ViewerState, "workspaceTileLayout">>,
+  teamKey: string,
+): ReadonlySet<string> {
+  const trees = s.workspaceTileLayout;
+  if (!trees || Object.keys(trees).length === 0) return NO_BOUND;
+  const ids = new Set<string>();
+  for (const w of s.workspaces[teamKey] ?? []) {
+    if (Object.hasOwn(trees, workspaceKey(teamKey, w))) ids.add(w.id);
+  }
+  return ids.size === 0 ? NO_BOUND : ids;
+}
+
+/**
+ * At launch, folds the tree of each workspace a slot area showed at quit back into its own leaf,
+ * as `closeWorkspaceScope` does, from its group file: each tile's kept tabs (`keepsTab`) become
+ * tabs of the workspace's cell and the file is saved empty. A workspace shown again since keeps
+ * its tree, and so does one a pane is about to show again (`readSavedPaneWorkspaces`), which the
+ * pane restore binds with its own tiles; one no longer open is dropped from the list. With the
+ * tiles flag off the list waits.
+ */
+async function flattenSavedTrees(
+  get: () => ViewerState,
+  set: (partial: Partial<ViewerState>) => void,
+): Promise<void> {
+  if (!(await tilesEnabled())) return;
+  const inPanes = new Set(Object.values(readSavedPaneWorkspaces()));
+  for (const key of get().boundWorkspaceKeys) {
+    const s = get();
+    if (Object.hasOwn(s.workspaceTileLayout, key)) continue;
+    const ws = workspaceOfKey(s, key);
+    if (ws && inPanes.has(ws.id)) continue;
+    if (ws) {
+      const target: LayoutTarget = { kind: "workspace", workspaceKey: key };
+      const head = (await readLayout(target)) ?? null;
+      if (head) {
+        const teamKey = parseWorkspaceKey(key)?.teamKey ?? "";
+        const held = heldElsewhere(get(), key);
+        useTileCellTabs
+          .getState()
+          .update(teamKey, (cells) =>
+            flattenedCells(cells, head, ws.id, held, keepsTab, sayTabsDropped),
+          );
+        // The folded tabs reach their file before this one is emptied (`closeWorkspaceScope`).
+        void flushGroupCommits();
+        saveLayout(target, null, { system: "workspace.flatten" });
+        void releaseLayout(target, () => !Object.hasOwn(get().workspaceTileLayout, key));
+      }
+    }
+    set({ boundWorkspaceKeys: get().boundWorkspaceKeys.filter((k) => k !== key) });
+  }
+  get().persistState();
+}
+
+/** Says that folding a workspace's tiles back into its own tile closed `keys`: the tile was full. */
+function sayTabsDropped(keys: readonly string[]): void {
+  const n = keys.length;
+  toast(
+    `${n} ${n === 1 ? "tab" : "tabs"} didn't fit in the workspace's tile (${TABS_MAX} at most) and closed.`,
+  );
+}
+
+/** The key of `teamKey`'s workspace `workspaceId` while a slot area shows it, else null. */
+function boundKeyOf(s: ViewerState, teamKey: string, workspaceId: string): string | null {
+  const ws = s.workspaces[teamKey]?.find((w) => w.id === workspaceId);
+  const key = ws ? workspaceKey(teamKey, ws) : null;
+  return key && Object.hasOwn(s.workspaceTileLayout, key) ? key : null;
+}
+
+/** What brings the slot area showing a workspace to the person (focus), by workspace key. */
+let boundWorkspaceShower: ((workspaceKey: string) => void) | null = null;
+
+/** Installs what focuses the slot area showing a workspace (`slot-areas.ts`): activating a
+ *  workspace an area shows goes there rather than drawing it twice. */
+export function setBoundWorkspaceShower(show: ((workspaceKey: string) => void) | null): void {
+  boundWorkspaceShower = show;
+}
+
+/** The open workspace workspace key `key` names, or undefined. */
+function workspaceOfKey(s: Pick<ViewerState, "workspaces">, key: string): Workspace | undefined {
+  const teamKey = parseWorkspaceKey(key)?.teamKey;
+  if (!teamKey) return undefined;
+  return (s.workspaces[teamKey] ?? []).find((w) => workspaceKey(teamKey, w) === key);
+}
+
+/** Lets every workspace of `teamKey` that a slot area shows go, as `closeWorkspaceScope` does. */
+function flattenBoundOfTeam(s: ViewerState, teamKey: string): void {
+  for (const key of Object.keys(s.workspaceTileLayout)) {
+    if (parseWorkspaceKey(key)?.teamKey === teamKey) s.closeWorkspaceScope(key);
+  }
+}
+
+/** With tiles on, the open workspaces a foreground draws: those its tree places and the active
+ *  one. The others stay reachable from the strip, never a tile each. */
+function drawnWorkspaceIds(
+  s: ViewerState,
+  teamKey: string,
+  root: MosaicNode | null,
+  orderedWorkspaceIds: string[],
+): string[] {
+  const placed = new Set(leafWorkspaceIds(root));
+  const active = s.activeWorkspace[teamKey];
+  return orderedWorkspaceIds.filter((id) => placed.has(id) || id === active);
+}
+
+/** With tiles on, the tree to store before `workspaceId` becomes `teamKey`'s active workspace, so
+ *  no tile on screen goes: the drawn tree, when `workspaceId` is drawn in it and the stored tree
+ *  places less than it draws (the active workspace drawn beside it, unplaced). Undefined when
+ *  nothing would go, or when `workspaceId` is not on screen (a pick from the strip). */
+function drawnTreeToPin(
+  s: ViewerState,
+  teamKey: string,
+  workspaceId: string,
+): MosaicNode | undefined {
+  if (s.activeWorkspace[teamKey] === workspaceId) return;
+  const drawn = unplacedDrawnTree(s, teamKey);
+  return drawn && leafWorkspaceIds(drawn).includes(workspaceId) ? drawn : undefined;
+}
+
+/** With tiles on, `teamKey`'s drawn tree when the stored one places less than it draws (the
+ *  active workspace drawn beside it, unplaced), else undefined. */
+function unplacedDrawnTree(s: ViewerState, teamKey: string): MosaicNode | undefined {
+  if (s.terminalLayout.tiles !== true) return;
+  const slot = activeForegroundSlot(s, teamKey);
+  const layout = defaultForegroundLayout(slot.layout);
+  if (layout.root == null) return;
+  const drawn = tileMosaicRoot(s, teamKey, layout, slot.tileIds);
+  if (!drawn) return;
+  const stored = new Set(leafWorkspaceIds(layout.root));
+  return leafWorkspaceIds(drawn).every((id) => stored.has(id)) ? undefined : drawn;
+}
+
+/** The store write that makes `root` `teamKey`'s active foreground tree, its preset kept. */
+function pinActiveForeground(
+  s: ViewerState,
+  teamKey: string,
+  root: MosaicNode,
+): Partial<ViewerState> {
+  const slot = activeForegroundSlot(s, teamKey);
+  return slot.write({ ...defaultForegroundLayout(slot.layout), root });
 }
 
 /** The leaves of `root` that are tiles rather than workspaces: a doc or an agent always, a bare
@@ -2054,7 +2357,15 @@ function tileLeavesOf(s: ViewerState, root: MosaicNode | null): string[] {
 
 const tileRootMemo = new Map<
   string,
-  { layout: ForegroundLayout | undefined; ids: string; byKey: unknown; root: MosaicNode | null }
+  {
+    layout: ForegroundLayout | undefined;
+    ids: string;
+    byKey: unknown;
+    active: string | undefined;
+    tiles: boolean | undefined;
+    bound: string;
+    root: MosaicNode | null;
+  }
 >();
 
 /** The tree the tile host draws for `teamKey`'s active foreground: the stored tree with its
@@ -2064,11 +2375,31 @@ export function selectForegroundTileRoot(s: ViewerState, teamKey: string): Mosai
   const slot = activeForegroundSlot(s, teamKey);
   const ids = slot.tileIds.join("\u0000");
   const byKey = s.terminalLayout.byKey;
+  const active = s.activeWorkspace[teamKey];
+  const tiles = s.terminalLayout.tiles;
+  const bound = [...boundWorkspaceIds(s, teamKey)].join("\u0000");
   const hit = tileRootMemo.get(teamKey);
-  if (hit && hit.layout === slot.layout && hit.ids === ids && hit.byKey === byKey) return hit.root;
-  const root = tileMosaicRoot(s, defaultForegroundLayout(slot.layout), slot.tileIds);
-  tileRootMemo.set(teamKey, { layout: slot.layout, ids, byKey, root });
+  if (
+    hit &&
+    hit.layout === slot.layout &&
+    hit.ids === ids &&
+    hit.byKey === byKey &&
+    hit.active === active &&
+    hit.tiles === tiles &&
+    hit.bound === bound
+  )
+    return hit.root;
+  const root = tileMosaicRoot(s, teamKey, defaultForegroundLayout(slot.layout), slot.tileIds);
+  tileRootMemo.set(teamKey, { layout: slot.layout, ids, byKey, active, tiles, bound, root });
   return root;
+}
+
+/** The tree the tile host draws for tile scope `scopeId` (`tile-scope.ts`): a team key's is its
+ *  foreground's (`selectForegroundTileRoot`, the same reference); a workspace key's is the
+ *  workspace's own tree while a slot area shows it, else none. */
+export function selectScopeTileRoot(s: ViewerState, scopeId: string): MosaicNode | null {
+  if (isWorkspaceKey(scopeId)) return s.workspaceTileLayout[scopeId] ?? null;
+  return selectForegroundTileRoot(s, scopeId);
 }
 
 // ---------------------------------------------------------------------------
@@ -2097,7 +2428,8 @@ type ForegroundSlotState = Pick<
   | "trayBaseOrderByTeam"
   | "softClosedWorkspaces"
   | "workspaceOrderByTeam"
->;
+> &
+  Partial<Pick<ViewerState, "workspaceTileLayout">>;
 
 /** Per team, the moves made before the team's computed order was known (its tree never synced
  *  and no base was saved), with the stored order they started from. Each was applied to the
@@ -2199,29 +2531,93 @@ function foregroundSlotForRail(
 ): ForegroundSlot {
   const workspaces = readTeamKeyed(state.workspaces, teamKey, []);
   if (railKey === null) {
+    const tileIds = foregroundTilesFor(workspaces, teamTileOrder(state, teamKey)).map((w) => w.id);
     return {
       layout: state.foregroundLayout[teamKey],
-      tileIds: foregroundTilesFor(workspaces, teamTileOrder(state, teamKey)).map((w) => w.id),
+      tileIds,
       write: (next) => ({
-        foregroundLayout: updateTeamKeyed(state.foregroundLayout, teamKey, next),
+        foregroundLayout: updateTeamKeyed(
+          state.foregroundLayout,
+          teamKey,
+          keepHiddenLeaves(state, teamKey, state.foregroundLayout[teamKey]?.root, next),
+        ),
       }),
     };
   }
+  const tileIds = epicForegroundTiles(
+    workspaces,
+    state.railKeyByWorkspaceId[teamKey],
+    railKey,
+    teamTileOrder(state, teamKey),
+  ).map((w) => w.id);
   return {
     layout: state.foregroundLayoutByRail[teamKey]?.[railKey],
-    tileIds: epicForegroundTiles(
-      workspaces,
-      state.railKeyByWorkspaceId[teamKey],
-      railKey,
-      teamTileOrder(state, teamKey),
-    ).map((w) => w.id),
+    tileIds,
     write: (next) => ({
       foregroundLayoutByRail: {
         ...state.foregroundLayoutByRail,
-        [teamKey]: { ...readTeamKeyed(state.foregroundLayoutByRail, teamKey, {}), [railKey]: next },
+        [teamKey]: {
+          ...readTeamKeyed(state.foregroundLayoutByRail, teamKey, {}),
+          [railKey]: keepHiddenLeaves(
+            state,
+            teamKey,
+            state.foregroundLayoutByRail[teamKey]?.[railKey]?.root,
+            next,
+          ),
+        },
       },
     }),
   };
+}
+
+/** The leaves `before` holds that a reload hides from its foreground, and that a save of what it
+ *  draws must keep: a workspace a slot area shows; a named workspace that is saved but not open
+ *  (every one loads closed until it is shown again); a shell put back at launch whose session is
+ *  gone. A leaf the person removed, or one a move rolls back, is none of these. */
+function hiddenLeavesOf(
+  state: ForegroundSlotState,
+  teamKey: string,
+  before: MosaicNode,
+): Set<string> {
+  const bound = boundWorkspaceIds(state, teamKey);
+  const open = new Set(readTeamKeyed(state.workspaces, teamKey, []).map((w) => w.id));
+  const full = "terminalLayout" in state ? (state as ViewerState) : null;
+  const savedNamed = (id: string) =>
+    id.startsWith("ws:") &&
+    !open.has(id) &&
+    (!namedWorkspacesLoaded() || namedWorkspaceById(id) !== undefined);
+  const goneShell = (id: string) =>
+    full !== null && restoredShellKeys.has(id) && selectTerminalPlace(full, id) === null;
+  return new Set(
+    leafWorkspaceIds(before).filter((id) => bound.has(id) || savedNamed(id) || goneShell(id)),
+  );
+}
+
+/** `next` with the leaves `before` held that a reload hides (`hiddenLeavesOf`) put back where
+ *  they were: a save of what the foreground draws must never lose a tile the person couldn't
+ *  see. One a gesture removed was drawn, so it stays removed. */
+function keepHiddenLeaves(
+  state: ForegroundSlotState,
+  teamKey: string,
+  before: MosaicNode | null | undefined,
+  next: ForegroundLayout,
+): ForegroundLayout {
+  if (!before) return next;
+  const hidden = hiddenLeavesOf(state, teamKey, before);
+  if (hidden.size === 0) return next;
+  let root: MosaicNode | null = next.root;
+  const has = new Set(leafWorkspaceIds(root));
+  for (const id of leafWorkspaceIds(before)) {
+    if (!hidden.has(id) || has.has(id)) continue;
+    has.add(id);
+    if (root === null) {
+      root = { kind: "leaf", id };
+      continue;
+    }
+    const place = leafPlace(before, id);
+    root = (place && restoreLeaf(root, place, id)?.tree) ?? appendLeaf(root, id);
+  }
+  return root === next.root ? next : { ...next, root, preset: storedPresetOf(root, next.preset) };
 }
 
 /** The active foreground slot for the current mode + selected rail — the seam
@@ -2245,8 +2641,26 @@ function saveActiveForeground(
   const tree =
     root !== undefined
       ? root
-      : tileMosaicRoot(state, defaultForegroundLayout(slot.layout), slot.tileIds);
-  saveLayout(target, tree, cause, gesture, closes);
+      : tileMosaicRoot(state, teamKey, defaultForegroundLayout(slot.layout), slot.tileIds);
+  saveLayout(
+    target,
+    withHiddenLeaves(state, teamKey, slot.layout?.root, tree),
+    cause,
+    gesture,
+    closes,
+  );
+}
+
+/** The tree to save for a foreground that draws `drawn` and stores `stored`: `drawn` with the
+ *  leaves `stored` holds that the foreground doesn't draw put back (`keepHiddenLeaves`), so the
+ *  file keeps them as the store does. */
+function withHiddenLeaves(
+  state: ViewerState,
+  teamKey: string,
+  stored: MosaicNode | null | undefined,
+  drawn: MosaicNode | null,
+): MosaicNode | null {
+  return keepHiddenLeaves(state, teamKey, stored, defaultForegroundLayout({ root: drawn })).root;
 }
 
 /** The group file `teamKey`'s active foreground is saved to: its rail's when a rail is active. */
@@ -2262,7 +2676,7 @@ function saveForegroundSlots(state: ViewerState, teamKey: string) {
     const slot = foregroundSlotForRail(state, teamKey, railKey);
     saveLayout(
       { kind: "foreground", teamKey, railKey },
-      tileMosaicRoot(state, defaultForegroundLayout(slot.layout), slot.tileIds),
+      tileMosaicRoot(state, teamKey, defaultForegroundLayout(slot.layout), slot.tileIds),
       { system: "rekey.team" },
     );
   }
@@ -2272,29 +2686,22 @@ function saveForegroundSlots(state: ViewerState, teamKey: string) {
  *  on read, as before) when it holds none. */
 function presetWithTiles(
   s: ViewerState,
+  teamKey: string,
   root: MosaicNode | null,
   preset: ForegroundLayout,
   workspaceIds: string[],
 ): MosaicNode | null {
   const tiles = tileLeavesOf(s, root);
-  if (tiles.length === 0) return null;
+  // With tiles on the tree is kept: it holds which workspaces are drawn.
+  const tiled = s.terminalLayout.tiles === true;
+  if (tiles.length === 0 && !tiled) return null;
   return tiles.reduce<MosaicNode | null>(
     (tree, key) => appendLeaf(tree, key),
-    effectiveMosaicRoot(preset, workspaceIds),
+    effectiveMosaicRoot(
+      preset,
+      tiled ? drawnWorkspaceIds(s, teamKey, root, workspaceIds) : workspaceIds,
+    ),
   );
-}
-
-/** SW-EW-40: rebuild the per-team rail-key index from the SAME grouping the tray
- *  uses (`trayWorkspaceOrder`+`railKeyOf`), covering the open ∪ soft-closed union
- *  of foreground-tile kinds exactly like the tray. Pure — the store caches the
- *  result in `railKeyByWorkspaceId` on every tree change. */
-export function buildRailKeyIndex(
-  workspaces: readonly Workspace[],
-  softClosed: Readonly<Record<string, SoftClosedWorkspace>>,
-  tree: DerivedPipelineTree | null,
-  groups: readonly WorkspaceGroup[] = [],
-): Record<string, string> {
-  return buildWorkspaceGrouping(workspaces, softClosed, tree, groups).railKeyIndex;
 }
 
 /** Shallow key/value equality for two string→string records (index no-op guard
@@ -2356,6 +2763,12 @@ export interface ContextHistory {
 export const EMPTY_CONTEXT_HISTORY: ContextHistory = { back: [], forward: [] };
 
 export type FileHashRequest = { path: string; hash: string };
+
+/** What the agents pane hid when a team's funnel went on (the old team focus). */
+export interface TeamFocusRestore {
+  teamKey: string;
+  hidden: readonly string[];
+}
 
 export interface ViewerState {
   /** T.4: per-team open file tabs. Outer key = `teamKey`. */
@@ -2424,14 +2837,15 @@ export interface ViewerState {
   /** The Agents dock beside the CLI is folded away (one setting for every team). */
   workspacePanelCollapsed: boolean;
   /** The agents pane's folded team and workspace headers, by fold key (`teamFoldKey`,
-   *  `workspaceFoldKey`, which name their team). One map for the whole pane, which lists every
-   *  team: a fold survives a team switch. Only folds are stored; absent = open. A mirror of
-   *  `ui:dock.folds`, which owns and saves them (agent-list-inputs). */
+   *  `workspaceFoldKey`, which name their team), and the workspace view's Files section
+   *  (`left-nav-view.ts`). One map for the whole pane, which lists every team: a fold survives a
+   *  team switch. Only folds are stored; absent = open. A mirror of `ui:dock.folds`, which owns
+   *  and saves them (agent-list-inputs). */
   agentsPaneFolds: Record<string, boolean>;
-  /** Teams the agents pane hides (Teams checklist). Persisted; empty = every team shows. */
+  /** Teams the agents pane hid (the old Teams checklist). Persisted; the pane no longer reads it. */
   agentsPaneHiddenTeams: string[];
-  /** What the pane hid before a team header's funnel narrowed it to that team, so the funnel
-   *  turns off to exactly that. Not persisted: without it, turning the funnel off shows every team. */
+  /** What the pane hid before a team header's funnel narrowed it to that team. Not persisted. The
+   *  pane no longer draws team headers or the Teams checklist; kept for the saved dock state. */
   agentsPaneTeamFocusRestore: TeamFocusRestore | null;
   /** The pane's search and Show filter. One value for every team's list, so a team switch keeps it. */
   agentsPaneSearch: AgentsPaneSearch;
@@ -2545,6 +2959,12 @@ export interface ViewerState {
   /** When the active note's last edit reached disk (epoch ms); null until a save
    *  lands this session. Not persisted. */
   noteSavedAt: number | null;
+  /** The note whose edit has not reached disk: typed since its last save (`unsaved`), or whose
+   *  save failed (`failed`, the text kept); null when every edit is saved. The tab's unsaved dot
+   *  and the "Couldn't save" bar read it. Not persisted. */
+  noteSave: { id: string; state: "unsaved" | "failed" } | null;
+  /** Saves the note again after a failed save; the mark clears once it lands. */
+  retryNoteSave: () => Promise<void>;
   /** The viewer's share of the column beside the CLI (the CLI holds the rest), as the
    *  split divider leaves it (D39: global). */
   terminalSplitRatio: number;
@@ -2599,6 +3019,18 @@ export interface ViewerState {
    *  the preset they were dragged under (another preset voids them). This
    *  viewer's presentation only — never sent to a host. Persisted. */
   tabGridLayout: Record<string, SavedPresetTree>;
+  /** Workspace keys whose terminals show as tabs though their host grids them: with the tiles
+   *  flag on, a launch with no saved tab grid shows every tab in one body. A workspace leaves it
+   *  once its grid is set again. Runtime-only. */
+  gridsAsTabs: Record<string, true>;
+  /** Per workspace key, the tile tree of a workspace a slot area shows, its own leaf among its
+   *  tiles; an entry is there exactly while an area shows the workspace. The team's foreground
+   *  keeps the workspace's leaf in its stored tree and skips drawing it meanwhile. The trees live
+   *  in their group files (`wt-`), so the slice is runtime-only. */
+  workspaceTileLayout: Record<string, MosaicNode | null>;
+  /** The workspace keys a slot area showed when last saved: a launch puts each one's tree back
+   *  into its own leaf as tabs (`flattenWorkspaceTree`). Persisted. */
+  boundWorkspaceKeys: string[];
   /** SW-RT-6d: per workspace key, how many new terminals an incompatible
    *  terminal server refused and are held — no tab, no pane, nothing typed —
    *  until it restarts, when they open. Runtime-only; drives the pane's held
@@ -2637,15 +3069,6 @@ export interface ViewerState {
    *  reads it to tell a running agent that's quietly ticking from one that has
    *  gone silent (`IDLE_STALLED_MS`). Ephemeral, pruned with `progressBySession`. */
   progressTickBySession: Record<string, number>;
-  /** SW-EW-28: per-workspace HUD visibility — `true` = the story overlay is open
-   *  for that tile (the chrome toggle / ⌘⇧H drive it), absent/`false` = hidden
-   *  (just the chrome toggle shows). Keyed by workspace id. Runtime-only — each
-   *  tile starts hidden on launch. */
-  storyHudShown: Record<string, boolean>;
-  /** SW-EW-28: per-workspace HUD size — `true` = expanded (the full scrollable
-   *  story / epic README), absent/`false` = compact card. Keyed by workspace id.
-   *  Runtime-only — NOT persisted (each tile starts compact on launch). */
-  storyHudExpanded: Record<string, boolean>;
   /** Per-tab source-diff overlay visibility — `true` = the source-diff review
    *  overlay is open for the terminal session with this id. **Keyed by terminal
    *  `sessionId`**, so different tabs of the same workspace are independent, and
@@ -2659,7 +3082,7 @@ export interface ViewerState {
   // member and the matching branch in `closeSiblingOverlays` go with it.
   /** SLW-WD-2: per-workspace source-diff size — `true` = expanded (the inset
    *  redline reader), absent/`false` = compact glanceable file list. Keyed by
-   *  workspace id. Runtime-only — NOT persisted (mirrors `storyHudExpanded`). */
+   *  workspace id. Runtime-only — NOT persisted. */
   /** SLW-WD-2: last-selected file path in the source-diff overlay (the file
    *  whose redline the expanded reader shows), or `null` when none is selected.
    *  **Keyed by terminal `sessionId`** (SW-TP CAP-3): sibling tabs on the same
@@ -2788,10 +3211,10 @@ export interface ViewerState {
   pipelineScope: Record<string, string>;
   /**
    * SW-XS-15 — per-team left-nav context pivot: whose context the nav shows.
-   * Absent = **Team (everything)** (the raw context repo); otherwise
-   * **Context for ‹Agent›**, `repoSlug` (`owner/repo`) adding **· in ‹Repo›**.
+   * Absent = **Everything** (the raw context repo); otherwise
+   * **For agent: ‹Agent›**, `repoSlug` (`owner/repo`) adding **· in ‹Repo›**.
    * Persisted, team-keyed. A stale agent or repo (archived / removed) reads as
-   * Team (everything) / the team workspace at read time (`useAgentContextPivot`),
+   * Everything / the context repo at read time (`useAgentContextPivot`),
    * so this slot never needs a reconciling write. Replaces the retired
    * install-tier pivot (`selectedSourceRepo` / `selectedContextId`, v14).
    */
@@ -2812,6 +3235,9 @@ export interface ViewerState {
   /** Runtime-only file fragments, retained until the target team/tab consumes them. */
   fileHashRequests: Record<string, FileHashRequest>;
   consumeFileHash: (teamKey: string, request: FileHashRequest) => void;
+  /** Asks the file at `path`, shown in `teamKey`'s tiles, to scroll to `hash`; no hash drops
+   *  the team's request, so an open without one never takes an older one's anchor. */
+  requestFileHash: (teamKey: string, path: string, hash?: string) => void;
   /** T.4: per-team nav history pointer. Outer key = `teamKey`. */
   navIndex: Record<string, number>;
   /**
@@ -2867,23 +3293,26 @@ export interface ViewerState {
    * order. A workspace closed for good leaves it. PERSISTED (additive slice, absent → {}; on load
    * de-duplicated and kept to the workspaces that came back, open or minimized).
    */
-  workspaceGroupVersionsByTeam: Record<string, number>;
-  customGroupsByTeam: Record<string, WorkspaceGroup[]>;
-  applyWorkspaceGroups: (snapshot: GroupSnapshot) => void;
-  editWorkspaceGroup: (teamKey: string, edit: GroupEdit) => Promise<GroupResult>;
-  createWorkspaceGroup: (
-    teamKey: string,
-    name: string,
-    workspaceIds?: string[],
-  ) => Promise<GroupResult>;
-  renameWorkspaceGroup: (teamKey: string, groupId: string, name: string) => Promise<GroupResult>;
-  setWorkspaceGroupMembers: (
-    teamKey: string,
-    groupId: string,
-    workspaceIds: string[],
-    pruneEmpty?: boolean,
-  ) => Promise<GroupResult>;
-  deleteWorkspaceGroup: (teamKey: string, groupId: string) => Promise<GroupResult>;
+  /** The teams whose saved tile layouts were all made into named workspaces
+   *  (`layout-migration.ts`), in this window. PERSISTED (additive slice, absent → {}). */
+  layoutsMigrated: Record<string, true>;
+  /** Records that `teamKey`'s saved tile layouts were all migrated. */
+  markLayoutsMigrated: (teamKey: string) => void;
+  /** Drops `teamKey`'s kept arrangement for rail `railKey`: a migrated layout's. */
+  forgetLayout: (teamKey: string, railKey: string) => void;
+  /**
+   * Where each workspace sits in the Workspaces list, by context repo (the org part of a team
+   * key, so every team in a repo shares one tree): child id to parent id. A workspace with no
+   * entry is at the top level; any workspace id works (named, story, scratch). Nesting is
+   * placement in the list only. PERSISTED (additive slice, absent → {}).
+   */
+  workspaceParentsByRepo: Record<string, Record<string, string>>;
+  /** The teams whose old groups were already turned into parent workspaces. PERSISTED. */
+  workspaceParentsMigrated: Record<string, true>;
+  /** Replaces `repoKey`'s placements; the pure edits live in `workspaces-nav/lib`. */
+  setWorkspaceParents: (repoKey: string, parents: Readonly<Record<string, string>>) => void;
+  /** Records that `teamKeys`' old groups were migrated. */
+  markWorkspaceParentsMigrated: (teamKeys: readonly string[]) => void;
   workspaceOrderByTeam: Record<string, string[]>;
   /**
    * The tray's computed order per team (`trayWorkspaceOrder` over the team's pipeline tree),
@@ -2946,6 +3375,18 @@ export interface ViewerState {
    */
   agentFlipHintSeen: boolean;
   /**
+   * Whether the right slot has shown once (`seedRightArea`): it is marked the first time it is
+   * on, and from then on `rightPaneOpen` holds the person's choice (hidden until a workspace is
+   * placed there, or ⌘J). Global and persisted
+   * additively, as `cliShortcutsHintSeen`.
+   */
+  rightAreaSeeded: boolean;
+  /**
+   * The file area beside main's workspace: its tabs, the one it shows and its dragged width.
+   * Window state, saved with the window and outside every workspace (`file-area-state.ts`).
+   */
+  fileArea: FileAreaState;
+  /**
    * SW-AGR-19: the out-of-date terminal servers the user dismissed the notice
    * for, as `machineId@build` entries. The notice returns only for a server or
    * build not in this list. Persisted additively (no schemaVersion bump).
@@ -2975,7 +3416,7 @@ export interface ViewerState {
     teamKey: string,
     repoPath: string,
     filePath: string,
-    opts?: { keepLayout?: boolean; hash?: string },
+    opts?: { keepLayout?: boolean; hash?: string; by?: LayoutActor; onScreenOnly?: boolean },
   ) => void;
   openFilePreview: (
     teamKey: string,
@@ -2994,7 +3435,7 @@ export interface ViewerState {
   openStoryDocForTeam: (
     teamKey: string,
     storyFilePath: string,
-    opts?: { keepLayout?: boolean },
+    opts?: { keepLayout?: boolean; by?: LayoutActor; onScreenOnly?: boolean },
   ) => void;
   /**
    * SW-WG-9: which panel is maximized to the in-app full-screen overlay, keyed by
@@ -3079,6 +3520,11 @@ export interface ViewerState {
   setTerminalVisible: (visible: boolean) => void;
   /** SW-FX-8: set the left-nav collapsed state for a team. */
   setNavCollapsed: (teamKey: string, collapsed: boolean) => void;
+  /** Shows `filePath` in `teamKey`'s nav: expands its folders, bumps the reveal counter so the
+   *  tree scrolls to it, and puts the nav on its files view with no lens filter hiding it. With
+   *  `expand`, a nav the person collapsed opens too. Nothing changes for a file the nav can't
+   *  show (another source, or no content root). Returns whether it was revealed. */
+  revealInNav: (teamKey: string, filePath: string, opts?: { expand?: boolean }) => boolean;
   /** Open a changed file on its Changes: a preview tab (single click) or a pinned one. */
   openChangeTab: (teamKey: string, repoPath: string, filePath: string, pin: boolean) => void;
   /** Open a file on one commit's change to it, in an ordinary tab named `file @ sha`. */
@@ -3124,7 +3570,12 @@ export interface ViewerState {
   /** SW-EW-17 AC-4: commit sizes for one split node addressed by index `path`
    *  (`[]` = root). At depth-1 with no custom mosaic this writes the flat `sizes`
    *  (unchanged columns/rows behavior); for a nested mosaic it writes `root`. */
-  setForegroundNodeSizes: (teamKey: string, path: number[], sizes: number[]) => void;
+  setForegroundNodeSizes: (
+    teamKey: string,
+    path: number[],
+    sizes: number[],
+    cause?: LayoutCause,
+  ) => void;
   /** SW-EW-17 AC-1/2: place a workspace into the mosaic at a directional edge
    *  target (split) or focus it (center). Used by directional drag-split and by
    *  drag-restore (via `reopenSoftClosedWorkspace`). */
@@ -3173,6 +3624,9 @@ export interface ViewerState {
   markWorkspaceTrayCoachmarkSeen: () => void;
   /** OC-17: dismiss the one-time CLI shortcuts hint (persisted). */
   markCliShortcutsHintSeen: () => void;
+  /** The right slot's first showing: marks it seen the first time the slot is on. Nothing is
+   *  bound yet, so the area stays on its reopen edge until a workspace is placed or ⌘J. */
+  seedRightArea: () => void;
   /** Dismiss the one-time agent tile tip (persisted). */
   markAgentFlipHintSeen: () => void;
   /** SW-AGR-19: dismiss the out-of-date notice for these `machineId@build`
@@ -3194,9 +3648,10 @@ export interface ViewerState {
   expandWorkspace: (teamKey: string, workspaceId: string) => void;
   /** SW-EW-4 AC-2: set the layout-switcher preset (syncs `direction`, leaves expanded). */
   setForegroundPreset: (teamKey: string, preset: LayoutPreset) => void;
-  /** Prunes the tile leaf `leafId` (a doc, an agent or a terminal moved into a tile) from
-   *  `teamKey`'s active foreground and saves the close. A workspace's leaf is not a tile: its
-   *  close is `closeWorkspace`'s, so this leaves it. */
+  /** Prunes the tile leaf `leafId` (a doc, an agent or a terminal moved into a tile) from the
+   *  tree of `teamKey`'s that holds it, its active foreground or the own tree of a workspace a
+   *  slot area shows, and saves the close to that tree's file. A workspace's leaf is not a tile:
+   *  its close is `closeWorkspace`'s, so this leaves it. */
   closeForegroundTile: (teamKey: string, leafId: string, cause: LayoutCause) => void;
   /** Takes back the tile leaf `leafId` its caller has just placed in `teamKey`'s active
    *  foreground: the layout goes back to `before`, preset and all, `cliExpanded` too, and the
@@ -3217,6 +3672,32 @@ export interface ViewerState {
     gesture?: KitOp,
     closes?: readonly KitOp[],
   ) => boolean;
+  /** Commits `tree` as the tree of the workspace with key `workspaceKey` that a slot area shows,
+   *  made by a tile key, and saves it to the workspace's own group file for `cause`, by `gesture`
+   *  when one op makes it. False, changing nothing, for a workspace no area shows or the tree it
+   *  already has. */
+  commitWorkspaceTileTree: (
+    workspaceKey: string,
+    tree: MosaicNode | null,
+    cause: LayoutCause,
+    gesture?: KitOp,
+    closes?: readonly KitOp[],
+  ) => boolean;
+  /** Commits sizes for one split of a shown workspace's own tree, addressed by index `path`. */
+  setWorkspaceNodeSizes: (
+    workspaceKey: string,
+    path: number[],
+    sizes: number[],
+    cause?: LayoutCause,
+  ) => void;
+  /** Gives the workspace with key `workspaceKey` its own tile tree, as a slot area starts to show
+   *  it: its own leaf at once, then the tree its group file holds when that holds the workspace.
+   *  The team's foreground stops drawing it. False for a key that names no open workspace. */
+  openWorkspaceScope: (workspaceKey: string) => boolean;
+  /** Takes the workspace with key `workspaceKey` out of its slot area: its tree folds into its
+   *  own leaf in the foreground as tabs (`flattenedCells`), the foreground draws it again, and its
+   *  group file is saved empty. No undo step: no tile is lost. */
+  closeWorkspaceScope: (workspaceKey: string) => void;
   /** SW-CW-7: advance the active foreground slot one step around the preset ring
    *  (columns → rows → grid → columns). Thin alias over `setForegroundPreset` — the
    *  direction-sync / custom-root reset / zoom-clear / persist logic stays in one
@@ -3266,24 +3747,18 @@ export interface ViewerState {
   toggleEpicReposOpen: (workspaceId: string) => void;
   setLayoutMode: (mode: LayoutMode) => void;
   toggleConsoleShared: () => void;
-  /** SW-FX-35: the single "a workspace just opened/restored → bring the terminal
-   *  forward" intent. Routes through `setLayoutMode` (the canonical pair-setter)
-   *  so `layoutMode` + `terminalVisible` always move together, keeping full-screen
-   *  CLI or restoring the user's last terminal mode. Every open/restore path
-   *  MUST use this rather than a bare `setTerminalVisible(true)`, which leaves
-   *  `layoutMode` "viewer" and the cli-bottom-chrome gate hides the tray. */
-  expandTerminalOnOpen: (teamKey?: string) => void;
-  /** SW-LN-B38: show the terminal for a just-launched agent WITHOUT changing the
-   *  user's layout mode. `shared`/`console` stay as they are; a collapsed pane
-   *  (`viewer`) expands to the bottom pane (`shared`) — never jumps to console. */
+  /** SW-LN-B38: reopen the collapsed terminal column for an explicit pane request (Run history,
+   *  an agent's status word, the workspace bar while the panel is closed) WITHOUT changing the
+   *  user's layout mode. `shared`/`console` stay as they are; a collapsed pane (`viewer`)
+   *  expands to the bottom pane (`shared`) — never jumps to console. A launch or any other
+   *  reveal opens no pane (`revealKeepingPanes`). */
   revealTerminalInPlace: (teamKey?: string) => void;
   /** SW-LN-B37: settle the layout the first time a team's view becomes active.
    *  A layout already set (saved, or settled by another team's view) is kept as it is,
    *  visibility and last terminal mode too. With none, the terminal pane
    *  starts collapsed (`viewer`) unless it already has a foreground tile (the
    *  same predicate as the pane's empty state),
-   *  so a first run never spends the screen on an empty terminal pane. Opening a
-   *  workspace or launching an agent expands it later. */
+   *  so a first run never spends the screen on an empty terminal pane. */
   settleInitialLayout: (teamKey: string) => void;
   // SW-SN-1: plural scratch-notes actions. `setScratchNoteContent` writes the
   // active note; `setActiveNote` is the single programmatic switch entry point
@@ -3307,6 +3782,13 @@ export interface ViewerState {
   deleteNote: (id: string) => Promise<void>;
   setNotePinned: (id: string, pinned: boolean) => Promise<void>;
   // Right-pane visibility + width (hosts the Inbox, notes and panes).
+  /**
+   * Shows or hides the right of the window (`rightPaneOpen`, saved): the right pane, the right
+   * bar, or under the right slot the right area. Every writer of `rightPaneOpen` comes here: the
+   * toggles, ⌘J, the kept edge and an agent's `set_viewer_state`. `loadNotes`: the flag-off pane's
+   * opening, which retries the notes load once.
+   */
+  setRightPaneOpen: (open: boolean, opts?: { loadNotes?: boolean }) => void;
   toggleRightPane: () => void;
   setRightPaneRatio: (ratio: number) => void;
   setRightPaneSplitRatio: (teamKey: string, ratio: number) => void;
@@ -3314,8 +3796,9 @@ export interface ViewerState {
    *  whole — the layout is a single value, like foregroundLayout). */
   setRightPaneLayout: (layout: RightPaneLayout) => void;
   /** Reveal the active team's bottom agents list (terminal column shown, list
-   *  expanded) filtered to one named agent's sessions. */
-  revealAgentsListFor: (agent: { agentKey: string; name: string }) => void;
+   *  expanded) filtered to one named agent's sessions. With tiles on it never
+   *  opens a hidden terminal column: it changes nothing and returns false. */
+  revealAgentsListFor: (agent: { agentKey: string; name: string }) => boolean;
   /** Drop the agents list's agent filter. */
   clearAgentsListFilter: () => void;
   /** SW-WG-10: the generic reveal seam — open the pane and place/activate `panelId`
@@ -3333,6 +3816,8 @@ export interface ViewerState {
   requestHeadingJump: (slug: string) => void;
   /** SW-SN-6: clear the pending jump (the panel calls this once it has scrolled). */
   clearHeadingJump: () => void;
+  /** Main's share above the terminal. The pane keeps it within 0.1–0.9; the bottom slot's edge
+   *  holds its own pixel floors, so with it on only 0 and 1 are out. */
   setTerminalSplitRatio: (ratio: number) => void;
   toggleStatusNavExpanded: (teamKey: string, absolutePath: string) => void;
   /** SLW-NC-7: toggle a PERSONAL nav pin (local-only) for `path` under `teamKey`. */
@@ -3431,18 +3916,11 @@ export interface ViewerState {
    *  no-op. Keyboard sibling of the tab-bar click (`setActiveTerminalTab`).
    *  Returns `true` when it moved, `false` on the ≤1-tab no-op. */
   cycleTerminalTab: (teamKey: string, direction: "next" | "prev") => boolean;
-  /** SW-EW-28: show/hide a workspace's story HUD. `shown` omitted → toggle;
-   *  provided → set explicitly. Hiding also resets the tile back to compact. */
-  toggleStoryHudShown: (workspaceId: string, shown?: boolean) => void;
-  /** SW-EW-28: flip a workspace's HUD between compact card and expanded full
-   *  story. `expanded` omitted → toggle; provided → set explicitly. */
-  toggleStoryHudSize: (workspaceId: string, expanded?: boolean) => void;
   /** Show/hide a terminal tab's source-diff overlay. Keyed by `sessionId` — a
    *  tile with multiple tabs tracks each independently. `workspaceId` + `teamKey`
-   *  carry context: the sibling-overlay-closer (StoryHud is still per-workspace)
-   *  needs the wsId, and the single-source slot stores the triple so an eviction
-   *  can tear down the previous occupant's state without a lookup. `shown`
-   *  omitted → toggle; provided → set explicitly. */
+   *  carry context: the single-source slot stores the triple so an eviction can
+   *  tear down the previous occupant's state without a lookup. `shown` omitted →
+   *  toggle; provided → set explicitly. */
   toggleSourceDiffShown: (opts: {
     sessionId: string;
     workspaceId: string;
@@ -3534,6 +4012,10 @@ export interface ViewerState {
    *  across redundant ticks (only the subscribed row re-renders). */
   setSessionProgress: (sessionId: string, progress: SessionProgress | undefined) => void;
   switchWorkspace: (teamKey: string, workspaceId: string) => void;
+  /** Leaves `teamKey` with no active workspace, as closing the last workspace tile on screen
+   *  does: every workspace stays listed to reopen, and an action naming none takes the team's
+   *  first root, as with no workspace chosen yet. */
+  clearActiveWorkspace: (teamKey: string) => void;
   /** T.1: first arg re-keyed `repoPath` → `teamKey`. Closes the workspace
    *  identified by `workspaceId` in `workspaces[teamKey]`. T.2 D-11:
    *  `bypassRootGuard` is set only by `ensureRootWorkspaces`' remove
@@ -3887,7 +4369,7 @@ export interface ViewerState {
   navigateBack: (teamKey: string, repoPath: string) => void;
   navigateForward: (teamKey: string, repoPath: string) => void;
   setPipelineScope: (teamKey: string, scopePath: string) => void;
-  /** SW-XS-15 — set the per-team context pivot (`null` = Team (everything)). */
+  /** SW-XS-15 — set the per-team context pivot (`null` = Everything). */
   setSelectedAgentContext: (teamKey: string, selection: AgentContextSelection | null) => void;
   setScopeRecoveryComplete: (done: boolean) => void;
   /**
@@ -4232,8 +4714,6 @@ function pushMruStack(
  *  closed-but-running shadow it stashes. */
 type SoftCloseSlices = Pick<
   ViewerState,
-  | "storyHudShown"
-  | "storyHudExpanded"
   | "sourceDiffShownBySession"
   | "sourceDiffSelectedFile"
   | "sourceDiffHistoryMode"
@@ -4251,32 +4731,23 @@ type SoftCloseSlices = Pick<
 >;
 
 /** The per-tile FLOATING work-surface overlays that are MUTUALLY EXCLUSIVE — a
- *  workspace tile shows at most one at a time (story/epic HUD, source diff, code
- *  editor). A new per-tile overlay added
- *  here also needs its own expanded-reset branch in `closeSiblingOverlays`. */
+ *  workspace tile shows at most one at a time (source diff, code editor). A new
+ *  per-tile overlay added here also needs its own branch in `closeSiblingOverlays`. */
 // SW-TP D1: the "source" overlay member retires with the SourceFolderOverlay.
-type TileOverlay = "storyHud" | "sourceDiff" | "worktreeEditor";
+type TileOverlay = "sourceDiff" | "worktreeEditor";
 
-/** Opening one tile overlay closes the other two for that workspace. Returns a
- *  change-only patch (only the currently-open siblings are touched) that turns
- *  them off, resetting a hidden HUD to compact (its own hide
- *  semantics). The source diff keeps its selected file/mode and the code editor
+/** Opening one tile overlay closes the other for that tab. Returns a
+ *  change-only patch (only the currently-open sibling is touched) that turns
+ *  it off. The source diff keeps its selected file/mode and the code editor
  *  keeps its remembered file + unsaved draft (SLW-DV-9) — closing them this way is
  *  a silent switch, not a reset or discard. Enforced in the store so EVERY open
  *  path (dropdown, hotkeys, the diff's "Open code editor" button) upholds it. */
 function closeSiblingOverlays(
   s: ViewerState,
-  workspaceId: string,
   sessionId: string | null,
   keep: TileOverlay,
 ): Partial<ViewerState> {
   const patch: Partial<ViewerState> = {};
-  if (keep !== "storyHud" && (s.storyHudShown[workspaceId] ?? false)) {
-    patch.storyHudShown = { ...s.storyHudShown, [workspaceId]: false };
-    if (s.storyHudExpanded[workspaceId]) {
-      patch.storyHudExpanded = { ...s.storyHudExpanded, [workspaceId]: false };
-    }
-  }
   if (sessionId && keep !== "sourceDiff" && (s.sourceDiffShownBySession[sessionId] ?? false)) {
     patch.sourceDiffShownBySession = {
       ...s.sourceDiffShownBySession,
@@ -4319,7 +4790,7 @@ function patchSoftClosed(
  *  record plus the CLI's layout mode. Its terminals stay in their host's
  *  layout either way. Factored out of `closeWorkspace` so
  *  `replaceFocusedLeafWorkspace` captures the displaced workspace byte-identically
- *  (no leaked HUD/progress state). Pure. */
+ *  (no leaked story-sheet/progress state). Pure. */
 function captureSoftCloseShadow(
   s: ViewerState,
   teamKey: string,
@@ -4327,10 +4798,6 @@ function captureSoftCloseShadow(
   workspace: Workspace,
   keepRunning: boolean,
 ): SoftCloseSlices {
-  const storyHudShown = { ...s.storyHudShown };
-  delete storyHudShown[workspaceId];
-  const storyHudExpanded = { ...s.storyHudExpanded };
-  delete storyHudExpanded[workspaceId];
   // Session-keyed overlay visibility: a workspace soft-close drops every
   // SESSION entry belonging to this workspace's tabs. Deriving the sid set
   // from the terminal projection keeps this safe even for a workspace with
@@ -4394,8 +4861,6 @@ function captureSoftCloseShadow(
       }
     : s.softClosedWorkspaces;
   return {
-    storyHudShown,
-    storyHudExpanded,
     sourceDiffShownBySession,
     sourceDiffSelectedFile,
     sourceDiffHistoryMode,
@@ -4478,8 +4943,6 @@ const TEAM_KEYED_SLICES: ReadonlyArray<keyof ViewerState> = [
   // The shared workspace order and the computed tray order it applies over (both persisted,
   // so a restart keeps the order before the tree syncs).
   "workspaceOrderByTeam",
-  "customGroupsByTeam",
-  "workspaceGroupVersionsByTeam",
   "trayBaseOrderByTeam",
   // SW-EW-38: tray lens + selected epic-rail key (the latter runtime-only — here
   // only for closeTeam cleanup).
@@ -4625,19 +5088,19 @@ function revealOpenedFile(
   filePath: string,
   set: (partial: Partial<ViewerState> | ((s: ViewerState) => Partial<ViewerState>)) => void,
   get: () => ViewerState,
-): void {
+): boolean {
   // A private file carries its own root; teamKey still owns the nav slices.
   const source = resolveFileSource(filePath, resolveContentSource(repoPath));
   const state = get();
   const navSource = normalizeNavLens(
     readTeamKeyed(state.navLens, teamKey, DEFAULT_NAV_LENS),
   ).source;
-  if (source.source.kind !== navSource.kind) return;
-  if (!source.orgRoot) return;
+  if (source.source.kind !== navSource.kind) return false;
+  if (!source.orgRoot) return false;
 
   // PTS-2: tree root is the Rust-resolved per-team content dir.
   const treeRoot = source.contentRoot;
-  if (!treeRoot) return;
+  if (!treeRoot) return false;
   const owner = (node: DerivedPipelineTree): string | null =>
     node.docs?.find((doc) => doc.filePath === filePath)?.sourceTeam ??
     node.subEpics.map(owner).find((team) => team !== null) ??
@@ -4647,7 +5110,7 @@ function revealOpenedFile(
   const navigationPath = isWithin(treeRoot, filePath)
     ? filePath
     : teamContentNavigationPath(teamKey, filePath, useOrgStore.getState().orgs, sourceTeam);
-  if (!navigationPath) return;
+  if (!navigationPath) return false;
 
   const currentDrill = readTeamKeyed(state.drillPaths, teamKey, treeRoot);
   const currentScope = readTeamKeyed(state.pipelineScope, teamKey, "");
@@ -4694,6 +5157,7 @@ function revealOpenedFile(
   if (Object.keys(partial).length > 0) {
     set(partial);
   }
+  return true;
 }
 
 /**
@@ -5103,17 +5567,50 @@ export function expandedWorkspaceId(s: ViewerState, teamKey: string): string | n
  *  right now" — the body render, the `Cmd+Shift+L` branch, and directional
  *  arrow-nav all resolve through it, so they can never disagree. */
 export function expandedGridWorkspaceId(s: ViewerState, teamKey: string): string | null {
-  const wsId = expandedWorkspaceId(s, teamKey);
-  if (!wsId || workspacePanedTabIds(s, teamKey, wsId).length === 0) return null;
+  const wsId = gridKeyedWorkspaceId(s, teamKey);
+  return wsId && workspaceGridShown(s, teamKey, wsId) ? wsId : null;
+}
+
+/** Whether the workspace's terminals show as a grid, wherever it is drawn: it has cells, isn't
+ *  shown as tabs (`gridsAsTabs`), and isn't collapsed. */
+function workspaceGridShown(s: ViewerState, teamKey: string, wsId: string): boolean {
+  if (workspacePanedTabIds(s, teamKey, wsId).length === 0) return false;
   // SW-EW-46: a COLLAPSED grid keeps its (warm) paned set but renders as tabs — so
   // toggling grid⇄tabs flips this flag, never the paned membership (which would
   // dispose+respawn the cell terminals). `showGrid` is false while collapsed.
-  return selectTabGridCollapsed(s, teamKey, wsId) ? null : wsId;
+  return !selectTabGridCollapsed(s, teamKey, wsId);
 }
 
-/** SW-EW-46: true when `workspaceId` is the expanded, currently-gridded workspace —
- *  i.e. its terminals should render as a live grid right now. */
+/** The workspace the grid keys and the layout picker act on: the expanded one, or with tiles
+ *  on, where each workspace is its own tile, the active one. */
+function gridKeyedWorkspaceId(s: ViewerState, teamKey: string): string | null {
+  if (s.terminalLayout.tiles !== true) return expandedWorkspaceId(s, teamKey);
+  return s.activeWorkspace[teamKey] ?? null;
+}
+
+/** The workspace whose terminals the layout picker and its cycle arrange: the gridded one, or,
+ *  with tiles on, where a workspace tile draws no tab strip to grid from, the active workspace
+ *  holding 2+ terminals. Null when there is none. */
+export function tabGridTargetId(s: ViewerState, teamKey: string): string | null {
+  const gridded = expandedGridWorkspaceId(s, teamKey);
+  if (gridded || s.terminalLayout.tiles !== true) return gridded;
+  const wsId = gridKeyedWorkspaceId(s, teamKey);
+  return wsId && selectWorkspaceTabs(s, teamKey, wsId).length > 1 ? wsId : null;
+}
+
+/** Whether Arrange ▾ owns the layout control and ⌘⇧L for `teamKey`: tiles on, two tiles or more
+ *  on screen, and the active workspace's terminals not showing as a grid (that grid's picker keeps
+ *  both while it shows). The one rule the chrome and the key read, so they never disagree. */
+export function tilesArrangeLayout(s: ViewerState, teamKey: string): boolean {
+  if (s.terminalLayout.tiles !== true || expandedGridWorkspaceId(s, teamKey)) return false;
+  const tree = selectForegroundTileRoot(s, teamKey);
+  return tree !== null && leafWorkspaceIds(tree).length >= 2;
+}
+
+/** SW-EW-46: true when `workspaceId`'s terminals should render as a live grid right now: the
+ *  expanded, gridded workspace, or with tiles on any gridded workspace, in its own tile. */
 export function shouldRenderTabGrid(s: ViewerState, teamKey: string, workspaceId: string): boolean {
+  if (s.terminalLayout.tiles === true) return workspaceGridShown(s, teamKey, workspaceId);
   return expandedGridWorkspaceId(s, teamKey) === workspaceId;
 }
 
@@ -5690,11 +6187,25 @@ const debouncedScratchSave = createDebouncedAction(
     const base = noteBases.get(key);
     // Send the body this edit started from, so a change an agent saved meanwhile
     // is merged with the person's edit instead of overwritten by it.
-    const written = await saveNoteBody(scope, id, content, base);
+    let written: Awaited<ReturnType<typeof saveNoteBody>>;
+    try {
+      written = await saveNoteBody(scope, id, content, base);
+    } catch (e) {
+      // The text stays in the editor: the mark says it never reached disk, until a retry lands.
+      useViewerStore.setState({ noteSave: { id, state: "failed" } });
+      throw e;
+    }
     noteBases.set(key, content);
     if (typeof written === "string" && written !== content)
       adoptMergedNote(scope, id, content, written);
-    useViewerStore.setState({ noteSavedAt: Date.now() });
+    // Saved, unless the person typed again since: that edit's own save clears the mark.
+    const s = useViewerStore.getState();
+    const landed = typeof written === "string" ? written : content;
+    const current = s.activeNoteId !== id || s.scratchNoteContent === landed;
+    useViewerStore.setState({
+      noteSavedAt: Date.now(),
+      ...(current && s.noteSave?.id === id ? { noteSave: null } : {}),
+    });
   },
   1000,
   "writeNote",
@@ -5892,6 +6403,14 @@ function upsertNote(notes: NoteMeta[], note: NoteMeta): NoteMeta[] {
  *  slug-less rows, so reopening re-creates a clean doc-path-keyed row. Code-review
  *  P5: a legacy raw `storyFilePath` is normalised so the fast-path lookups match
  *  the scanner emit; every restored record is `ready`. */
+/** Whether a workspace is saved for the next start. A story whose worktree creation is under way
+ *  or failed is not: restored "ready", its shell would chdir into a dir that never was (SLW-CO-5).
+ *  One whose folder went missing since is (`worktreeMissing`): its tile and its tabs, live chats
+ *  among them, stay for the person to deal with. A machine's workspace is always kept. */
+function persistsWorkspace(w: Workspace): boolean {
+  return w.kind !== "story" || w.status === "ready" || isRemoteWorkspace(w) || !!w.worktreeMissing;
+}
+
 function restoreWorkspaceRecord(saved: Workspace): Workspace | null {
   // SW-GS-2a rename migration: persisted `integration` records become `epic`
   // (the kind was renamed). Raw-string compare because the new `WorkspaceKind`
@@ -5929,6 +6448,23 @@ function restoreWorkspaceRecord(saved: Workspace): Workspace | null {
 
 /** SW-FU-B2: a `persistState` call arrived before the saved state loaded. */
 let persistHeldBeforeLoad = false;
+/** Whether `loadPersistedState` has finished, and whether the boot watchdog opened `stateLoaded`
+ *  before it did: saves then wait for the load, or they would write defaults over what it reads. */
+let persistedLoadDone = false;
+let persistedLoadRunning = false;
+let savesWaitForLoad = false;
+/** The last load failed part way: memory holds defaults, or only some of the saved state, so a
+ *  save would write them over what is on disk (or patch every field it missed to null). No save
+ *  is written until a load succeeds. */
+let savesBlockedByFailedLoad = false;
+
+/** The boot watchdog's way past a stuck load: the window shows, but no save is written until
+ *  the load has finished. */
+export function openViewerPastStuckLoad(): void {
+  if (useViewerStore.getState().stateLoaded) return;
+  savesWaitForLoad = persistedLoadRunning || !persistedLoadDone;
+  useViewerStore.setState({ stateLoaded: true });
+}
 
 /** SW-FU-B2: the saved `openedTeams` (string entries only) followed by any
  *  live entry it lacks. Saved order wins; nothing live is dropped. */
@@ -6223,17 +6759,20 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     agentsWorkspaceFilter,
     foregroundLayout,
     foregroundLayoutByRail,
-    trayMode,
     workspaceOrderByTeam,
-    customGroupsByTeam,
-    workspaceGroupVersionsByTeam,
+    layoutsMigrated,
+    workspaceParentsByRepo,
+    workspaceParentsMigrated,
     trayBaseOrderByTeam,
     rightPaneOpen,
     rightPaneRatio,
     workspaceTraySeenCoachmark,
     cliShortcutsHintSeen,
     agentFlipHintSeen,
+    rightAreaSeeded,
+    fileArea,
     dismissedTerminalServers,
+    boundWorkspaceKeys,
     rightPaneSplitRatio,
     rightPaneLayout,
     statusNavExpandedPaths,
@@ -6274,7 +6813,7 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
   // With the setActiveTab guard this is usually a no-op — it's the
   // belt-and-suspenders against any direct openTabs mutation.
   const reconciledPersist = reconcileActiveTabs(persistedOpenTabs, persistedActiveTab);
-  // F-18: serialize open workspaces, stripping runtime-only statusError.
+  // F-18: serialize open workspaces, stripping runtime-only statusError (`persistsWorkspace`).
   // T.1: outer keys are teamKeys (post-re-keying); loop variable renamed
   // `rp → tk` for honesty.
   // SLW-CO-5: don't persist a NON-ready story workspace. Both transient
@@ -6295,7 +6834,12 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     Array<
       Omit<
         Workspace,
-        "statusError" | "backgroundSetup" | "setupState" | "keptModified" | "agentRuns"
+        | "statusError"
+        | "backgroundSetup"
+        | "setupState"
+        | "keptModified"
+        | "agentRuns"
+        | "worktreeMissing"
       >
     >
   > = {};
@@ -6304,7 +6848,7 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     // only a workspace the pushed viewer state holds, and its request id
     // must survive a relaunch so the create reconciles, never repeats.
     serializedWorkspaces[tk] = ws
-      .filter((w) => !(w.kind === "story" && w.status !== "ready" && !isRemoteWorkspace(w)))
+      .filter(persistsWorkspace)
       .map(
         ({
           statusError: _,
@@ -6312,6 +6856,7 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
           setupState: _ss,
           keptModified: _km,
           agentRuns: _ar,
+          worktreeMissing: _wm,
           ...rest
         }) => rest,
       );
@@ -6327,13 +6872,14 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
   for (const [tk, byWorkspace] of Object.entries(softClosedWorkspaces)) {
     for (const [wsId, shadow] of Object.entries(byWorkspace)) {
       const w = shadow.workspace;
-      if (w.kind === "story" && w.status !== "ready" && !isRemoteWorkspace(w)) continue;
+      if (!persistsWorkspace(w)) continue;
       const {
         statusError: _,
         backgroundSetup: _bg,
         setupState: _ss,
         keptModified: _km,
         agentRuns: _ar,
+        worktreeMissing: _wm,
         ...record
       } = w;
       (serializedSoftClosed[tk] ??= {})[wsId] = {
@@ -6387,12 +6933,15 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     foregroundLayoutByRail: savedForegroundLayoutsByRail(foregroundLayoutByRail),
     // SW-EW-38: persist the per-team tray lens (selectedEpicDirName is
     // runtime-only — R3 — so it is deliberately NOT serialized here).
-    trayMode,
+    trayMode: state.trayMode,
     // The person's shared workspace order (pills and pane cards), per team, and the last
     // computed tray order it applies over (so a restart keeps it before the tree syncs).
     // Kept to the workspaces saved beside them: one dropped by any path leaves both.
-    customGroupsByTeam: sanitizeWorkspaceGroups(customGroupsByTeam),
-    workspaceGroupVersionsByTeam,
+    // The tile layouts not yet made into workspaces, kept for the migration's next run.
+    namedGroupsByTeam: savedLayoutsToKeep(),
+    layoutsMigrated,
+    workspaceParentsByRepo,
+    workspaceParentsMigrated,
     workspaceOrderByTeam: sanitizeWorkspaceOrders(
       workspaceOrderByTeam,
       workspaces,
@@ -6412,7 +6961,13 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     // dismissed across restarts.
     cliShortcutsHintSeen,
     agentFlipHintSeen,
+    // The right slot's first showing is done once.
+    rightAreaSeeded,
+    // The file area's tabs and width: the window's, outside every workspace.
+    fileArea,
     dismissedTerminalServers,
+    // The workspaces a slot area shows, whose trees a launch folds back (`flattenSavedTrees`).
+    boundWorkspaceKeys,
     rightPaneSplitRatio,
     // SW-RP-1: persist the structured layout alongside the legacy scalars
     // (kept for back-compat read on older builds).
@@ -6423,7 +6978,11 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     // Remote tab focus belongs to this viewer; local focus comes from its host.
     terminalViewerFocus: state.terminalLayout.focus ?? {},
     // The sizes each workspace's tab grid was dragged to (this viewer's own).
-    terminalTabGridSizes: savedLayouts(state.tabGridLayout, "tabGridLayout"),
+    // With the tiles flag on, the ones read at launch and not shown are saved as read.
+    terminalTabGridSizes: {
+      ...heldTabGrids(state.tabGridLayout),
+      ...savedLayouts(state.tabGridLayout, "tabGridLayout"),
+    },
     statusNavExpandedPaths,
     settings,
     pipelineScope,
@@ -6818,6 +7377,25 @@ function backgroundSetupEqual(
  * `patchWorkspaceSetupList` this targets a workspace in ANY status — the setup
  * badge outlives the `"creating"` → `"ready"` flip — keyed only by id.
  */
+/** Opens `filePath` somewhere other than the viewer, saying whether it did. `by` is who asked
+ *  for it: an agent's open never starts a workspace (`main-open-redirect.ts`). */
+export type MainOpenRedirect = (
+  teamKey: string,
+  filePath: string,
+  opts: { preview: boolean; keepLayout: boolean; by?: LayoutActor; onScreenOnly?: boolean },
+) => boolean;
+
+let mainOpenRedirect: MainOpenRedirect | null = null;
+
+/**
+ * Installs what a viewer open (`openFile`, `openFilePreview`) asks first: with main's slot on, the
+ * open becomes a tile in main and the viewer adds no tab (`main-open-redirect.ts`, installed at
+ * boot). Null, the default, leaves every open to the viewer. The store imports no tile code.
+ */
+export function setMainOpenRedirect(redirect: MainOpenRedirect | null): void {
+  mainOpenRedirect = redirect;
+}
+
 export function setWorkspaceBackgroundSetup(
   list: Workspace[] | undefined,
   workspaceId: string,
@@ -7098,7 +7676,7 @@ function finishForegroundOpen(
   opts?: { spawn?: boolean; focus?: boolean },
 ): void {
   applyOpenFocus(get, teamKey, workspaceId, opts?.focus); // SW-FX-69: additive by default
-  get().expandTerminalOnOpen(teamKey); // SW-FX-35: pair-safe "show the terminal"
+  // An open never shows or hides the bottom pane: only the person (or a headed launch) does.
   if (opts?.spawn !== false) ensureFirstTerminalTab(get, teamKey, workspaceId);
 }
 
@@ -7440,6 +8018,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   rightPaneSplitRatio: {},
   rightPaneLayout: defaultRightPaneLayout(),
   noteSavedAt: null,
+  noteSave: null,
   terminalSplitRatio: DEFAULT_TERMINAL_SPLIT_RATIO,
   statusNavExpandedPaths: {},
   statusNavPinnedPaths: {},
@@ -7456,8 +8035,6 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   aiStatusBySession: {},
   progressBySession: {},
   progressTickBySession: {},
-  storyHudShown: {},
-  storyHudExpanded: {},
   sourceDiffShownBySession: {},
   sourceDiffSelectedFile: {},
   sourceDiffHistoryMode: {},
@@ -7489,6 +8066,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       delete next[teamKey];
       return { fileHashRequests: next };
     }),
+  requestFileHash: (teamKey, path, hash) => set((s) => fileHashPatch(s, teamKey, path, hash)),
   navIndex: {},
   openedViewerPaths: {},
   onDiskWorktrees: {},
@@ -7496,85 +8074,58 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   mruWorkspaceStack: {},
   trayOrderByTeam: {},
   trayFullOrderByTeam: {},
-  workspaceGroupVersionsByTeam: {},
-  customGroupsByTeam: {},
-  applyWorkspaceGroups: ({ teamKey, groups, revision }) => {
-    if (revision <= (get().workspaceGroupVersionsByTeam[teamKey] ?? -1)) return;
-    set((s) => {
-      const previous = s.customGroupsByTeam[teamKey] ?? [];
-      const tree = useTeamSurfaceStore.getState().trees[teamKey] ?? null;
-      const { railKeyIndex: index, baseOrder } = buildWorkspaceGrouping(
-        s.workspaces[teamKey] ?? [],
-        s.softClosedWorkspaces[teamKey] ?? {},
-        tree,
-        groups,
-      );
-      const layouts = { ...s.foregroundLayoutByRail[teamKey] };
-      for (const group of previous)
-        if (!groups.some((g) => g.id === group.id)) delete layouts[customRailKey(group.id)];
-      const focused = s.activeWorkspace[teamKey];
-      const selected = s.selectedEpicDirName[teamKey];
-      const follows = focused && index[focused] !== s.railKeyByWorkspaceId[teamKey]?.[focused];
-      const deletedSelected =
-        selected &&
-        customGroupId(selected) !== null &&
-        !groups.some((g) => customRailKey(g.id) === selected);
-      return {
-        customGroupsByTeam: updateTeamKeyed(s.customGroupsByTeam, teamKey, groups),
-        workspaceGroupVersionsByTeam: updateTeamKeyed(
-          s.workspaceGroupVersionsByTeam,
-          teamKey,
-          revision,
-        ),
-        railKeyByWorkspaceId: updateTeamKeyed(s.railKeyByWorkspaceId, teamKey, index),
-        trayBaseOrderByTeam: updateTeamKeyed(s.trayBaseOrderByTeam, teamKey, baseOrder),
-        foregroundLayoutByRail: updateTeamKeyed(s.foregroundLayoutByRail, teamKey, layouts),
-        ...(s.trayMode[teamKey] === "grouped" && (follows || deletedSelected)
-          ? {
-              selectedEpicDirName: updateTeamKeyed(
-                s.selectedEpicDirName,
-                teamKey,
-                index[focused ?? ""] ?? "",
-              ),
-            }
-          : {}),
-      };
-    });
+  workspaceParentsByRepo: {},
+  workspaceParentsMigrated: {},
+  layoutsMigrated: {},
+  markLayoutsMigrated: (teamKey) => {
+    if (get().layoutsMigrated[teamKey]) return;
+    set((s) => ({ layoutsMigrated: { ...s.layoutsMigrated, [teamKey]: true } }));
     get().persistState();
   },
-  editWorkspaceGroup: async (teamKey, edit) => {
-    const s = get();
-    const all = [
-      ...(s.workspaces[teamKey] ?? []),
-      ...Object.values(s.softClosedWorkspaces[teamKey] ?? {}).map((v) => v.workspace),
-    ];
-    const problem = validateGroupEdit(s.customGroupsByTeam[teamKey] ?? [], edit, all);
-    if (problem) return { status: "validation", message: problem };
-    try {
-      const result = await workspaceGroupEdit(teamKey, edit);
-      if (result.status === "ok") get().applyWorkspaceGroups(result);
-      return result;
-    } catch (error) {
-      return { status: "validation", message: String(error) };
-    }
+  forgetLayout: (teamKey, railKey) => {
+    const rails = get().foregroundLayoutByRail[teamKey];
+    if (!rails || !Object.hasOwn(rails, railKey)) return;
+    const { [railKey]: _gone, ...rest } = rails;
+    set((s) => ({
+      foregroundLayoutByRail: updateTeamKeyed(s.foregroundLayoutByRail, teamKey, rest),
+    }));
+    get().persistState();
   },
-  createWorkspaceGroup: (teamKey, name, workspaceIds = []) =>
-    get().editWorkspaceGroup(teamKey, { action: "create", name, workspaceIds }),
-  renameWorkspaceGroup: (teamKey, groupId, name) =>
-    get().editWorkspaceGroup(teamKey, { action: "rename", groupId, name }),
-  setWorkspaceGroupMembers: (teamKey, groupId, workspaceIds, pruneEmpty = false) =>
-    get().editWorkspaceGroup(teamKey, { action: "set_members", groupId, workspaceIds, pruneEmpty }),
-  deleteWorkspaceGroup: (teamKey, groupId) =>
-    get().editWorkspaceGroup(teamKey, { action: "delete", groupId }),
+  setWorkspaceParents: (repoKey, parents) => {
+    const current = get().workspaceParentsByRepo[repoKey] ?? NO_PARENTS;
+    if (sameParents(current, parents)) return;
+    set((s) => ({
+      workspaceParentsByRepo: { ...s.workspaceParentsByRepo, [repoKey]: { ...parents } },
+    }));
+    get().persistState();
+  },
+
+  markWorkspaceParentsMigrated: (teamKeys) => {
+    const done = get().workspaceParentsMigrated;
+    const fresh = teamKeys.filter((teamKey) => !done[teamKey]);
+    if (fresh.length === 0) return;
+    set((s) => ({
+      workspaceParentsMigrated: {
+        ...s.workspaceParentsMigrated,
+        ...Object.fromEntries(fresh.map((teamKey) => [teamKey, true as const])),
+      },
+    }));
+    get().persistState();
+  },
   workspaceOrderByTeam: {},
   trayBaseOrderByTeam: {},
   trayMode: {},
   selectedEpicDirName: {},
   railKeyByWorkspaceId: {},
+  gridsAsTabs: {},
+  workspaceTileLayout: {},
+  boundWorkspaceKeys: [],
   openFileLifecycleByPath: {},
   workspaceTraySeenCoachmark: false,
   cliShortcutsHintSeen: false,
   agentFlipHintSeen: false,
+  rightAreaSeeded: false,
+  fileArea: EMPTY_FILE_AREA,
   dismissedTerminalServers: [],
   openingWorkspaces: {},
   maximizedPanel: {},
@@ -7591,6 +8142,15 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   },
 
   openFile: (teamKey, repoPath, filePath, opts) => {
+    if (
+      mainOpenRedirect?.(teamKey, filePath, {
+        preview: false,
+        keepLayout: !!opts?.keepLayout,
+        by: opts?.by,
+        onScreenOnly: opts?.onScreenOnly,
+      })
+    )
+      return;
     if (!opts?.keepLayout && teamKey === getActiveTeamKey()) beginContextNavigation();
     logger.debug("viewer", `openFile: ${filePath} in ${repoPath} (team ${teamKey})`);
     set((s) => ({
@@ -7614,8 +8174,10 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     }));
     // Reveal the opened file in the status nav and reconcile pipeline scope.
     // Runs after the tab state has been committed so selection/auto-center
-    // downstream sees the latest activeTab value.
-    revealOpenedFile(repoPath, teamKey, filePath, set, get);
+    // downstream sees the latest activeTab value. An agent's open nobody asked to see leaves the
+    // person's nav, drill and scope as they are.
+    if (!(opts?.keepLayout && opts.by?.kind === "agent"))
+      revealOpenedFile(repoPath, teamKey, filePath, set, get);
     get().persistState();
   },
 
@@ -7645,6 +8207,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   openFilePreview: (teamKey, repoPath, filePath, opts) => {
     // Browsing onto a tab a satellite holds changes nothing: `main`'s preview tab stays.
     if (heldBySatellite(get(), teamKey, filePath)) return;
+    if (mainOpenRedirect?.(teamKey, filePath, { preview: true, keepLayout: !!opts?.keepLayout }))
+      return;
     if (!opts?.keepLayout && teamKey === getActiveTeamKey()) beginContextNavigation();
     logger.debug("viewer", `openFilePreview: ${filePath} in ${repoPath} (team ${teamKey})`);
     set((s) => ({
@@ -8015,12 +8579,24 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   },
 
   setNavCollapsed: (teamKey, collapsed) => {
-    // The person's own state from here on: the tiles' drawn-only fold ends.
-    setNavSolverFold(teamKey, false);
     set((s) => ({
       navCollapsed: updateTeamKeyed(s.navCollapsed, teamKey, collapsed),
     }));
     get().persistState();
+  },
+
+  revealInNav: (teamKey, filePath, opts) => {
+    // The team's own content context, which needs no workspace or source repo of its own.
+    const { orgSlug, teamName } = parseTeamKey(teamKey);
+    if (!teamName) return false;
+    const repoPath = teamAllContextId(orgSlug, teamName);
+    if (!revealOpenedFile(repoPath, teamKey, filePath, set, get)) return false;
+    const lens = normalizeNavLens(readTeamKeyed(get().navLens, teamKey, DEFAULT_NAV_LENS));
+    if (lens.view !== "files" || lens.lens !== "everything" || lens.storiesOnly) {
+      get().setNavLens(teamKey, { view: "files", lens: "everything", storiesOnly: false });
+    }
+    if (opts?.expand && navDrawnCollapsed(get(), teamKey)) get().setNavCollapsed(teamKey, false);
+    return true;
   },
 
   openChangeTab: (teamKey, repoPath, filePath, pin) => {
@@ -8100,7 +8676,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
 
   revealAgentsWorkspace: (teamKey, workspaceId) => {
     const state = get();
-    if (state.workspacePanelCollapsed || !state.terminalVisible) return;
+    if (state.workspacePanelCollapsed || !isTerminalVisible(state)) return;
     set({
       agentsWorkspaceReveal: {
         teamKey,
@@ -8169,7 +8745,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     get().setForegroundNodeSizes(teamKey, [], sizes);
   },
 
-  setForegroundNodeSizes: (teamKey, path, sizes) => {
+  setForegroundNodeSizes: (teamKey, path, sizes, cause = { gesture: "tile.resize" }) => {
     if (teamKey === getActiveTeamKey()) beginContextNavigation();
     set((s) => {
       // SW-EW-40: read/write the active foreground slot (flat per-team, or the
@@ -8180,23 +8756,31 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       // verbatim on `sizes` (seedTreeFromFlat honors them) — identical to the
       // pre-EW-17 behavior. `grid` is excluded because buildBalancedGrid ignores
       // `sizes`, so a grid resize must materialize a concrete tree instead.
+      // The stored preset follows the tree the sizes make: a dragged divider reads Custom, a
+      // drag back to even reads the preset again. The flat fast path keeps writing its
+      // root-level sizes on `sizes`, as `seedTreeFromFlat` reads them.
       if (base.root == null && path.length === 0 && base.preset !== "grid") {
-        return slot.write({ ...base, sizes });
+        const flat = { ...base, sizes };
+        const preset = storedPresetOf(effectiveMosaicRoot(flat, slot.tileIds), base.preset);
+        return slot.write({ ...flat, preset });
       }
       // Custom mosaic, or a resize of a DERIVED arrangement (grid / any nested
       // pane): materialize the current effective tree so the commit sticks, then
-      // write the node sizes. A grid that's been resized becomes a concrete root
-      // (still flagged `grid`; re-clicking Grid re-balances via root: null).
-      const root = base.root ?? effectiveMosaicRoot(base, slot.tileIds);
+      // write the node sizes. A grid that's been resized becomes a concrete root.
+      // While a slot area shows one of its workspaces, `path` is a path in the drawn tree.
+      const drawn = boundWorkspaceIds(s, teamKey).size > 0;
+      const root = drawn
+        ? tileMosaicRoot(s, teamKey, base, slot.tileIds)
+        : (base.root ?? effectiveMosaicRoot(base, slot.tileIds));
       if (!root) return {};
       const sized = setNodeSizes(root, path, sizes);
       // A no-op commit (bad path / length mismatch) must not freeze a still-derived
       // grid into a concrete root — only materialize when the sizes actually changed.
       if (base.root == null && sized === root) return {};
-      return slot.write({ ...base, root: sized });
+      return slot.write({ ...base, root: sized, preset: storedPresetOf(sized, base.preset) });
     });
     get().persistState();
-    saveActiveForeground(get(), teamKey, { gesture: "tile.resize" }, { op: "resize", path, sizes });
+    saveActiveForeground(get(), teamKey, cause, { op: "resize", path, sizes });
   },
 
   placeWorkspaceTile: (teamKey, workspaceId, target, opts) => {
@@ -8216,7 +8800,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       // Start from the CURRENT effective arrangement (derives the grid/flat tree
       // when no custom root is stored yet) so a split off a preset preserves
       // what's on screen; reconcile has already appended a just-restored ws.
-      const current = tileMosaicRoot(s, base, slot.tileIds);
+      const current = tileMosaicRoot(s, teamKey, base, slot.tileIds);
       if (!current) return {};
       const onScreen = leafWorkspaceIds(current).includes(workspaceId);
       const nextRoot = onScreen
@@ -8244,10 +8828,10 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       // return the same reference unchanged).
       if (nextRoot === current) return {};
       placed = nextRoot;
-      // A directional split makes the arrangement a user-owned custom mosaic, shown as the
-      // grid: it leaves expanded (a layout change, like a preset change).
+      // A directional split is a layout change, like a preset change: it leaves expanded. The
+      // stored preset is what the new tree is laid out as (`custom` unless it is a preset's).
       return {
-        ...slot.write({ ...base, root: nextRoot, preset: "custom" }),
+        ...slot.write({ ...base, root: nextRoot, preset: storedPresetOf(nextRoot, base.preset) }),
         ...(teamKey === getActiveTeamKey() ? { cliExpanded: false } : {}),
       };
     });
@@ -8270,7 +8854,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // Materialize the tree FIRST (root is null on the default preset — derives
     // from preset/direction) and BEFORE any membership swap, so `F` is still in
     // it. This is the placeWorkspaceTile idiom.
-    const current = tileMosaicRoot(state, base, slot.tileIds);
+    const current = tileMosaicRoot(state, teamKey, base, slot.tileIds);
     const focusedWs = state.workspaces[teamKey]?.find((w) => w.id === focusedId);
     const canReplace =
       !!focusedId &&
@@ -8320,9 +8904,10 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
         activeWorkspace: updateTeamKeyed(s.activeWorkspace, teamKey, incomingWorkspaceId),
         softClosedWorkspaces: updateTeamKeyed(displaced.softClosedWorkspaces, teamKey, teamSoft),
         // Pin the swapped leaf in place → reconcile is a no-op, pane count + slot
-        // preserved (preset→custom). Expanded stands: it now zooms the incoming tile, the
-        // focused one. SW-EW-40: write the active slot (flat, or the selected rail in grouped).
-        ...slot.write({ ...base, root: nextRoot, preset: "custom" }),
+        // preserved, and the arrangement with it (its stored preset still names it). Expanded
+        // stands: it now zooms the incoming tile, the focused one. SW-EW-40: write the active slot
+        // (flat, or the selected rail in grouped).
+        ...slot.write({ ...base, root: nextRoot, preset: storedPresetOf(nextRoot, base.preset) }),
       };
     });
 
@@ -8337,7 +8922,6 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // the close + reopen paths. F's terminals keep running.
     get().closeWorkspaceWatch(teamKey, F);
     get().openActiveSurfaceWatch(teamKey, incomingWorkspaceId);
-    if (!opts?.keepLayout) get().expandTerminalOnOpen(teamKey); // SW-FX-35: pair-safe "show the terminal"
     // Record recency (replace sets activeWorkspace directly, bypassing
     // switchWorkspace's MRU push): push the displaced F first, then the incoming
     // on top — so `Cmd+Alt+;` flips back to the workspace just swapped away.
@@ -8353,6 +8937,11 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
 
   activateTrayWorkspace: (teamKey, workspaceId, opts) => {
     const s = get();
+    // A workspace a slot area shows is drawn there alone: activating it focuses that area.
+    if (boundKeyOf(s, teamKey, workspaceId)) {
+      get().switchWorkspace(teamKey, workspaceId);
+      return true;
+    }
     // Shared tray state-rule (chip click, Cmd+1..9, flip-to-last all route here).
     if (s.softClosedWorkspaces[teamKey]?.[workspaceId]) {
       get().replaceFocusedLeafWorkspace(teamKey, workspaceId, opts); // minimized → replace
@@ -8420,6 +9009,12 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   markCliShortcutsHintSeen: () => {
     if (get().cliShortcutsHintSeen) return;
     set({ cliShortcutsHintSeen: true });
+    get().persistState();
+  },
+
+  seedRightArea: () => {
+    if (get().rightAreaSeeded) return;
+    set({ rightAreaSeeded: true });
     get().persistState();
   },
 
@@ -8537,7 +9132,18 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   setTabGridPreset: (teamKey, workspaceId, preset) => {
     if (teamKey === getActiveTeamKey()) beginContextNavigation();
     const s = get();
-    setWorkspaceGrid(s, teamKey, workspaceId, { preset });
+    // A workspace with no cells grids every terminal in the picked preset; with tiles on, where
+    // no tab strip brings a collapsed grid back, the pick shows it again.
+    const shown =
+      workspacePanedTabIds(s, teamKey, workspaceId).length === 0
+        ? {
+            paned: selectWorkspaceTabs(s, teamKey, workspaceId).map((t) => t.id),
+            collapsed: false,
+          }
+        : s.terminalLayout.tiles === true
+          ? { collapsed: false }
+          : {};
+    setWorkspaceGrid(s, teamKey, workspaceId, { preset, ...shown });
     const key = selectWorkspaceKey(s, teamKey, workspaceId);
     if (!(key in s.tabGridLayout)) return;
     const { [key]: _evened, ...rest } = s.tabGridLayout;
@@ -8595,7 +9201,10 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       // Its sizes go too, so a preset always lays out evenly.
       const reset = { ...base, preset, direction, root: null, sizes: [] };
       return {
-        ...slot.write({ ...reset, root: presetWithTiles(s, base.root, reset, slot.tileIds) }),
+        ...slot.write({
+          ...reset,
+          root: presetWithTiles(s, teamKey, base.root, reset, slot.tileIds),
+        }),
         ...(teamKey === getActiveTeamKey() ? { cliExpanded: false } : {}),
       };
     });
@@ -8611,7 +9220,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       const base = defaultForegroundLayout(slot.layout);
       changed = true;
       return {
-        ...slot.write({ ...base, root: tree, preset: "custom" }),
+        ...slot.write({ ...base, root: tree, preset: storedPresetOf(tree, base.preset) }),
         ...(teamKey === getActiveTeamKey() ? { cliExpanded: false } : {}),
       };
     });
@@ -8621,7 +9230,106 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     return true;
   },
 
+  commitWorkspaceTileTree: (key, tree, cause, gesture, closes) => {
+    let changed = false;
+    set((s) => {
+      if (!Object.hasOwn(s.workspaceTileLayout, key) || s.workspaceTileLayout[key] === tree)
+        return {};
+      changed = true;
+      return { workspaceTileLayout: { ...s.workspaceTileLayout, [key]: tree } };
+    });
+    if (!changed) return false;
+    saveLayout({ kind: "workspace", workspaceKey: key }, tree, cause, gesture, closes);
+    return true;
+  },
+
+  setWorkspaceNodeSizes: (key, path, sizes, cause = { gesture: "tile.resize" }) => {
+    const root = get().workspaceTileLayout[key];
+    if (!root) return;
+    const sized = setNodeSizes(root, path, sizes);
+    if (sized === root) return;
+    get().commitWorkspaceTileTree(key, sized, cause, { op: "resize", path, sizes });
+  },
+
+  openWorkspaceScope: (key) => {
+    const s = get();
+    const ws = workspaceOfKey(s, key);
+    if (!ws) return false;
+    if (Object.hasOwn(s.workspaceTileLayout, key)) return true;
+    const own: MosaicNode = { kind: "leaf", id: ws.id };
+    set((st) => ({
+      workspaceTileLayout: { ...st.workspaceTileLayout, [key]: own },
+      boundWorkspaceKeys: [...st.boundWorkspaceKeys.filter((k) => k !== key), key],
+    }));
+    get().persistState();
+    void readLayout({ kind: "workspace", workspaceKey: key }).then((head) => {
+      set((st) => {
+        if (st.workspaceTileLayout[key] !== own) return {};
+        const tree = workspaceTreeOfHead(head ?? null, ws.id, heldElsewhere(st, key));
+        return tree ? { workspaceTileLayout: { ...st.workspaceTileLayout, [key]: tree } } : {};
+      });
+    });
+    return true;
+  },
+
+  closeWorkspaceScope: (key) => {
+    const s = get();
+    if (!Object.hasOwn(s.workspaceTileLayout, key)) return;
+    const ws = workspaceOfKey(s, key);
+    const teamKey = parseWorkspaceKey(key)?.teamKey ?? "";
+    const tree = s.workspaceTileLayout[key];
+    const { [key]: _left, ...rest } = s.workspaceTileLayout;
+    set((st) => ({
+      workspaceTileLayout: rest,
+      boundWorkspaceKeys: st.boundWorkspaceKeys.filter((k) => k !== key),
+    }));
+    if (ws) {
+      const held = heldElsewhere(get(), key);
+      useTileCellTabs
+        .getState()
+        .update(teamKey, (cells) =>
+          flattenedCells(cells, tree, ws.id, held, undefined, sayTabsDropped),
+        );
+      // Its leaf stayed in the stored tree; one the foreground doesn't draw (it only drew the
+      // active one then) joins it, so the tabs it took are on screen.
+      let drawn = null as MosaicNode | null;
+      set((st) => {
+        const slot = activeForegroundSlot(st, teamKey);
+        if (!slot.tileIds.includes(ws.id)) return {};
+        const root = selectForegroundTileRoot(st, teamKey);
+        if (leafWorkspaceIds(root).includes(ws.id)) return {};
+        const base = defaultForegroundLayout(slot.layout);
+        drawn = appendLeaf(root, ws.id);
+        return slot.write({ ...base, root: drawn, preset: storedPresetOf(drawn, base.preset) });
+      });
+      if (drawn)
+        saveActiveForeground(get(), teamKey, { system: "workspace.flatten" }, undefined, drawn);
+    }
+    get().persistState();
+    // With its record gone nothing was folded: its file keeps its tiles, for a workspace that
+    // comes back.
+    if (!ws) return;
+    // The tabs folded into the cells are sent first, in the same lane: a crash between the two
+    // writes then leaves them in the foreground's file, never with the workspace's tiles in
+    // neither.
+    void flushGroupCommits();
+    saveLayout({ kind: "workspace", workspaceKey: key }, null, { system: "workspace.flatten" });
+    // Its file emptied, the window lets go of its copy unless an area shows it again meanwhile.
+    void releaseLayout(
+      { kind: "workspace", workspaceKey: key },
+      () => !Object.hasOwn(get().workspaceTileLayout, key),
+    );
+  },
+
   closeForegroundTile: (teamKey, leafId, cause) => {
+    const s0 = get();
+    for (const w of s0.workspaces[teamKey] ?? []) {
+      const key = workspaceKey(teamKey, w);
+      const tree = s0.workspaceTileLayout[key];
+      if (!tree || leafId === w.id || !leafWorkspaceIds(tree).includes(leafId)) continue;
+      s0.commitWorkspaceTileTree(key, pruneLeaf(tree, leafId), cause, { op: "close", leafId });
+      return;
+    }
     let closed = false;
     set((s) => {
       const slot = activeForegroundSlot(s, teamKey);
@@ -8669,6 +9377,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   },
 
   setLayoutMode: (mode) => {
+    settledHiddenBeforeSlot = false;
     beginContextNavigation();
     set({
       layoutMode: mode,
@@ -8696,23 +9405,13 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     set((s) => ({ selectedEpicDirName: updateTeamKeyed(s.selectedEpicDirName, teamKey, railKey) }));
   },
 
-  expandTerminalOnOpen: (teamKey = getActiveTeamKey()) => {
-    if (teamKey !== getActiveTeamKey()) return;
-    // Already-visible chrome, including its saved reopen mode, survives unrelated opens.
-    const s = get();
-    if (s.layoutMode === "console" || (s.layoutMode === "shared" && s.terminalVisible)) return;
-    // An automatic reveal is part of the pending open, not a newer user navigation.
-    set({ layoutMode: s.lastTerminalMode, terminalVisible: true });
-    get().persistState();
-  },
-
   revealTerminalInPlace: (teamKey = getActiveTeamKey()) => {
     if (teamKey !== getActiveTeamKey()) return;
     const s = get();
     const mode = s.layoutMode ?? "shared";
     if (mode !== "viewer" && s.terminalVisible) return;
     // Written directly (not via `setLayoutMode`) so the user's saved
-    // `lastTerminalMode` is not overwritten by a launch.
+    // `lastTerminalMode` is not overwritten by a reveal.
     set({ layoutMode: mode === "console" ? "console" : "shared", terminalVisible: true });
     get().persistState();
   },
@@ -8720,7 +9419,10 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   settleInitialLayout: (teamKey) => {
     const s = get();
     if (s.layoutMode !== null) return;
-    const mode = activeForegroundTiles(s, teamKey).length > 0 ? "shared" : "viewer";
+    // The bottom slot starts shown: ⌘\ hides it.
+    const shown = isBottomSlot(s) || activeForegroundTiles(s, teamKey).length > 0;
+    const mode = shown ? "shared" : "viewer";
+    settledHiddenBeforeSlot = !shown;
     set({
       layoutMode: mode,
       terminalVisible: mode !== "viewer",
@@ -8734,7 +9436,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   // lands edits on the right file.
   setScratchNoteContent: (content) => {
     const id = get().activeNoteId;
-    set({ scratchNoteContent: content });
+    set({ scratchNoteContent: content, ...(id ? { noteSave: { id, state: "unsaved" } } : {}) });
     if (id) {
       debouncedScratchSave.trigger(loadedNotesScope(), id, content);
       return;
@@ -8980,10 +9682,9 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
 
   setNotePinned: (id, pinned) => writeNoteMeta(id, "pinned", pinned),
 
-  toggleRightPane: () => {
-    beginContextNavigation();
-    const isOpen = get().rightPaneOpen;
-    set({ rightPaneOpen: !isOpen });
+  setRightPaneOpen: (open, { loadNotes = false } = {}) => {
+    if (get().rightPaneOpen === open) return;
+    set({ rightPaneOpen: open });
     // R5B-P2: if startup load never completed successfully AND the user
     // hasn't typed anything yet, retry on first open. Recovers from a
     // transient IPC error during `loadPersistedState`. The content-empty
@@ -8992,13 +9693,23 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // loaded their content OR typed during the boot-load gap — either way,
     // we don't want to re-fire the load and replace what's in memory).
     const status = get().scratchNoteLoadStatus;
-    if (!isOpen && status !== "loaded" && get().scratchNoteContent === "") {
+    if (open && loadNotes && status !== "loaded" && get().scratchNoteContent === "") {
       void get().loadNotes();
     }
     get().persistState();
   },
 
+  toggleRightPane: () => {
+    // Under the right slot there is no right pane to toggle. The right area folds only by the
+    // person's toggle (⌘J, its edge, an agent asked through MCP): `setRightAreaOpen`.
+    if (isRightSlot(get())) return;
+    beginContextNavigation();
+    get().setRightPaneOpen(!get().rightPaneOpen, { loadNotes: true });
+  },
+
   setRightPaneRatio: (ratio) => {
+    // A ratio from a container with no size is no width: the kept one stands.
+    if (!Number.isFinite(ratio)) return;
     set({ rightPaneRatio: ratio });
     get().persistState();
   },
@@ -9045,16 +9756,19 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   // delegate here.
   revealPanelById: (panelId) => {
     const nextLayout = revealPanel(get().rightPaneLayout, panelId);
-    set({ rightPaneOpen: true });
+    get().setRightPaneOpen(true);
     get().setRightPaneLayout(nextLayout);
   },
 
   revealAgentsListFor: (agent) => {
+    const s = get();
+    if (s.terminalLayout.tiles === true && !isTerminalColumnShown(s)) return false;
     set({ agentsListFilter: agent });
     const teamKey = getActiveTeamKey();
-    if (!teamKeyHasTeam(teamKey)) return;
+    if (!teamKeyHasTeam(teamKey)) return true;
     get().setWorkspacePanelCollapsed(false);
     get().revealTerminalInPlace();
+    return true;
   },
 
   clearAgentsListFilter: () => set({ agentsListFilter: null }),
@@ -9135,7 +9849,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   setTerminalSplitRatio: (ratio) => {
     if (!Number.isFinite(ratio)) return;
     beginContextNavigation();
-    set({ terminalSplitRatio: Math.min(0.9, Math.max(0.1, ratio)) });
+    set({ terminalSplitRatio: boundSplitRatio(ratio, isBottomSlot(get())) });
     get().persistState();
   },
 
@@ -9152,6 +9866,9 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     let focusChanged = false;
     const input = withoutRetiredAuthority(raw);
     if (!input) return outcome;
+    const rightSlotBefore = isRightSlot(get());
+    const showSlot = input.kind === "bottomSlot" && input.on && settledHiddenBeforeSlot;
+    if (input.kind === "bottomSlot") settledHiddenBeforeSlot = false;
     set((s) => {
       const applied = applyLayoutInput(s.terminalLayout, input);
       outcome = applied.outcome;
@@ -9163,9 +9880,15 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
         ...(answered ? { terminalHostsUnreachable: false } : {}),
       };
     });
+    if (showSlot && get().layoutMode === "viewer") {
+      set({ layoutMode: "shared", terminalVisible: true, lastTerminalMode: "shared" });
+      get().persistState();
+    }
     // A host push can return focus to This Mac without a viewer selection verb.
     // Save that clearing too, so restart cannot resurrect the old remote choice.
     if (input.kind === "change" && focusChanged && get().stateLoaded) get().persistState();
+    // The mirror says whether the right slot is on; it is never saved.
+    if (isRightSlot(get()) !== rightSlotBefore) void syncLiveViewerMirror();
     return outcome;
   },
 
@@ -9322,16 +10045,22 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
         : Promise.resolve();
     }
     closingSessions.add(tabId);
+    const asked = Date.now();
+    for (const [id, at] of closesAsked) if (asked - at >= CLOSE_ASKED_MS) closesAsked.delete(id);
+    closesAsked.set(tabId, asked);
     // Its cell leaves the saved tab-grid sizes; the others keep theirs.
     const tabGridLayout = withoutTabGridCell(s, teamKey, wsId, tabId);
     if (tabGridLayout !== s.tabGridLayout) set({ tabGridLayout });
     // The live-mode "never leave the area empty" rule, for an in-session close
     // only: closing the last ordinary tab opens a fresh one. Never for a
     // role-tagged agent tab (a roleless replacement would break the role
-    // binding) and never when the caller asked not to (a detach or a rollback).
+    // binding), never when the caller asked not to (a detach or a rollback), and
+    // never with tiles on: a workspace tile its last tab leaves closes instead
+    // (`use-empty-workspace-tile-close.ts`), unless it is the only tile on screen.
     const lastTab =
       shown !== undefined &&
       opts.replace !== false &&
+      s.terminalLayout.tiles !== true &&
       !removed.role &&
       tabs.every((t) => t.id === tabId || closingSessions.has(t.id));
 
@@ -9437,48 +10166,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     return true;
   },
 
-  toggleStoryHudShown: (workspaceId, shown) => {
-    set((s) => {
-      const next = shown ?? !s.storyHudShown[workspaceId];
-      if ((s.storyHudShown[workspaceId] ?? false) === next) return s; // change-only
-      const storyHudShown = { ...s.storyHudShown, [workspaceId]: next };
-      // Hiding resets the tile back to compact so a re-open always starts small.
-      if (!next && s.storyHudExpanded[workspaceId]) {
-        return {
-          storyHudShown,
-          storyHudExpanded: { ...s.storyHudExpanded, [workspaceId]: false },
-        };
-      }
-      // Opening closes the sibling overlays on the ACTIVE TAB of this
-      // workspace (per-tab source/editor are mutually exclusive with the HUD).
-      // When the workspace has no live tab the sibling-closer is a no-op.
-      if (next) {
-        const teamKey = teamKeyOfWorkspace(s, workspaceId);
-        // The TerminalTab's id IS its sessionId (see TerminalTab contract) — the
-        // active-tab selector returns that id directly.
-        const activeSid = teamKey
-          ? (selectActiveTerminalTab(s, teamKey, workspaceId) ?? null)
-          : null;
-        return {
-          storyHudShown,
-          ...closeSiblingOverlays(s, workspaceId, activeSid, "storyHud"),
-        };
-      }
-      return { storyHudShown };
-    });
-    // Runtime-only — each tile starts hidden on launch.
-  },
-
-  toggleStoryHudSize: (workspaceId, expanded) => {
-    set((s) => {
-      const next = expanded ?? !s.storyHudExpanded[workspaceId];
-      if ((s.storyHudExpanded[workspaceId] ?? false) === next) return s; // change-only
-      return { storyHudExpanded: { ...s.storyHudExpanded, [workspaceId]: next } };
-    });
-    // Runtime-only — each tile starts compact on launch.
-  },
-
-  toggleSourceDiffShown: ({ sessionId, workspaceId, shown }) => {
+  toggleSourceDiffShown: ({ sessionId, shown }) => {
     set((s) => {
       const next = shown ?? !s.sourceDiffShownBySession[sessionId];
       if ((s.sourceDiffShownBySession[sessionId] ?? false) === next) return s; // change-only
@@ -9487,13 +10175,13 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
         [sessionId]: next,
       };
       // Opening closes the other overlays on the SAME tab (sibling mutual
-      // exclusion). StoryHud is still per-workspace. There is no instance-
+      // exclusion). There is no instance-
       // wide cap: the data-source seam dedupes fetches across tabs, so N
       // source views cost one fetch per (cwd, baseRef) per edit burst.
       if (next) {
         return {
           sourceDiffShownBySession,
-          ...closeSiblingOverlays(s, workspaceId, sessionId, "sourceDiff"),
+          ...closeSiblingOverlays(s, sessionId, "sourceDiff"),
         };
       }
       return { sourceDiffShownBySession };
@@ -9599,7 +10287,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     get().updateSettings({ defaultFileDiffMode: { ...current, [kind]: mode } });
   },
 
-  toggleWorktreeEditorOpen: ({ sessionId, workspaceId, open }) => {
+  toggleWorktreeEditorOpen: ({ sessionId, open }) => {
     set((s) => {
       const next = open ?? !s.worktreeEditorOpenBySession[sessionId];
       if ((s.worktreeEditorOpenBySession[sessionId] ?? false) === next) return s; // change-only
@@ -9608,11 +10296,11 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
         [sessionId]: next,
       };
       // Opening closes sibling overlays on the SAME tab (editor ↔ diff mutual
-      // exclusion within one tab; HUD per-workspace). No instance-wide cap.
+      // exclusion within one tab). No instance-wide cap.
       if (next) {
         return {
           worktreeEditorOpenBySession,
-          ...closeSiblingOverlays(s, workspaceId, sessionId, "worktreeEditor"),
+          ...closeSiblingOverlays(s, sessionId, "worktreeEditor"),
         };
       }
       return { worktreeEditorOpenBySession };
@@ -9757,18 +10445,43 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     });
   },
 
+  clearActiveWorkspace: (teamKey) => {
+    if (get().activeWorkspace[teamKey] === undefined) return;
+    // No tile on screen goes with it: the drawn tree is kept first, as a switch keeps it.
+    const pinned = unplacedDrawnTree(get(), teamKey);
+    set((s) => ({
+      activeWorkspace: removeTeamKeyed(s.activeWorkspace, teamKey),
+      ...(pinned ? pinActiveForeground(s, teamKey, pinned) : {}),
+    }));
+    get().persistState();
+    if (pinned)
+      saveActiveForeground(get(), teamKey, { system: "focus.keepTiles" }, undefined, pinned);
+  },
+
   switchWorkspace: (teamKey, workspaceId) => {
+    const bound = boundKeyOf(get(), teamKey, workspaceId);
+    if (bound) {
+      boundWorkspaceShower?.(bound);
+      return;
+    }
     let activated = false;
+    let pinned: MosaicNode | undefined;
     set((s) => {
       const ws = readTeamKeyed(s.workspaces, teamKey, []);
       if (!ws.some((w) => w.id === workspaceId)) return s;
       activated = true;
+      pinned = drawnTreeToPin(s, teamKey, workspaceId);
       const newState: Partial<ViewerState> = {
         activeWorkspace: updateTeamKeyed(s.activeWorkspace, teamKey, workspaceId),
+        ...(pinned ? pinActiveForeground(s, teamKey, pinned) : {}),
       };
       // Expanded follows the focus by definition: it always zooms the focused workspace.
       return newState;
     });
+    if (pinned) {
+      get().persistState();
+      saveActiveForeground(get(), teamKey, { system: "focus.keepTiles" }, undefined, pinned);
+    }
     // SW-WL-3 F-5: roots attach their watcher on first ACTIVATION, not on
     // `ensureRootWorkspaces` mint — otherwise every attached repo's root
     // would attach at team activation and defeat AC-12 scaling. Idempotent,
@@ -10227,7 +10940,9 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     if (cell !== tileKey && !leaves.includes(cell)) return false;
     const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey);
     const opened = openTab(cells, cell, tileKey);
-    if (opened === cells && !tabsOf(cells, cell).keys.includes(tileKey)) return false;
+    // An agent tile claiming its agent's new session already holds the key: a failed move keeps it.
+    const hadKey = tabsOf(cells, cell).keys.includes(tileKey);
+    if (opened === cells && !hadKey) return false;
     const key = selectWorkspaceKey(s, teamKey, home.workspaceId);
     const strip = selectWorkspaceTabs(s, teamKey, home.workspaceId).filter((t) => !busy(t.id));
     // A home with no record (a session no open workspace names) has no strip to empty, and
@@ -10243,7 +10958,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // Not marked tiled, the tab is still its strip's or tray's: the tile and the home give it
     // back, so it never shows in two places.
     const undo = () => {
-      useTileCellTabs.getState().update(teamKey, (c) => closeTab(c, cell, tileKey).cells);
+      if (!hadKey)
+        useTileCellTabs.getState().update(teamKey, (c) => closeTab(c, cell, tileKey).cells);
       // The new tile its caller placed for it goes too, so a retry places it again.
       if (cell === tileKey)
         get().closeForegroundTile(teamKey, tileKey, { system: "rollback.tileMove" });
@@ -10283,7 +10999,6 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       );
     void get().adoptTerminalSession(teamKey, tabId, workspaceId);
     get().switchWorkspace(teamKey, workspaceId);
-    get().expandTerminalOnOpen(teamKey);
   },
 
   closeWorkspace: (teamKey, workspaceId, opts) => {
@@ -10296,6 +11011,9 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       logger.debug("viewer", "closeWorkspace: ignored (kind is not user-closable)");
       return;
     }
+    // A workspace a slot area shows leaves it first, its tiles folded into its own leaf.
+    const bound = boundKeyOf(get(), teamKey, workspaceId);
+    if (bound) get().closeWorkspaceScope(bound);
     // Abort any in-flight worktree setup for this workspace BEFORE
     // tearing down state — otherwise the success branch races against
     // the deletion and writes phantom terminal tabs to a workspace
@@ -10365,6 +11083,18 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       // to the first root when no eligible neighbor remains or the order isn't
       // published yet (headless/test).
       const survivingIds = new Set(nextWs.map((w) => w.id));
+      // With tiles on, closing goes to a neighbour on screen (tiling basics): a surviving
+      // workspace the tiles draw, never one open off screen, which the switch would pin into
+      // the tree and leave there after the closed one reopens. The strip rule picks among them.
+      // With none drawn it is the first root, pinned when it activates: the only way to show one.
+      const tilesOn = s.terminalLayout.tiles === true;
+      const drawnSurvivors = tilesOn
+        ? leafWorkspaceIds(selectForegroundTileRoot(s, teamKey)).filter((id) =>
+            survivingIds.has(id),
+          )
+        : [];
+      const eligibleIds = tilesOn ? new Set(drawnSurvivors) : survivingIds;
+      const fallbackId = drawnSurvivors[0] ?? firstRootIdForTeam(teamKey, nextWorkspaces);
       const nextActive = wasActive
         ? updateTeamKeyed(
             s.activeWorkspace,
@@ -10372,8 +11102,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
             adjacentWorkspaceIdAfterClose(
               s.trayFullOrderByTeam[teamKey],
               workspaceId,
-              (id) => survivingIds.has(id),
-              firstRootIdForTeam(teamKey, nextWorkspaces),
+              (id) => eligibleIds.has(id),
+              fallbackId,
             ),
           )
         : s.activeWorkspace;
@@ -10490,6 +11220,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
 
     // A move made from the team's tray is not repeated when it opens again.
     clearTrayMove(teamKey);
+    // Its workspaces slot areas show leave them, their tiles folded into their own leaves.
+    flattenBoundOfTeam(get(), teamKey);
 
     // SW-WL-3 AC-1 / F-5: team-switch detaches every open watch for the team
     // we're leaving — "cold launch / team-switch are free until I open
@@ -10682,6 +11414,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     const newKey = buildTeamKey(orgSlug, newName);
     teamCloseEpoch.set(oldKey, teamLifecycleVersion(oldKey) + 1);
     teamCloseEpoch.set(newKey, teamLifecycleVersion(newKey) + 1);
+    // Its workspaces slot areas show leave them first, their tiles folded into their own leaves.
+    flattenBoundOfTeam(get(), oldKey);
     // The team's terminals follow it: every host key carries the team.
     const before = get();
     for (const key of Object.keys(before.terminalLayout.byKey)) {
@@ -10992,7 +11726,6 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           onCreating: () => {
             if (isCurrent?.() === false) return;
             applyOpenFocus(get, teamKey, workspaceId, focus); // SW-FX-69: additive by default
-            get().expandTerminalOnOpen(teamKey); // SW-FX-35: pair-safe "show the terminal"
           },
           // SW-AM-7: forward the spawn opt so the fresh-CREATE path (spawn lives in
           // `ensureWorktree`, not just the `finishForegroundOpen` tail) also honors it.
@@ -11156,12 +11889,10 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // store otherwise has no tree — so this is the seam. Covers the open ∪
     // soft-closed union (built before the empty-open early-return below). No-op
     // guard so a tick that doesn't change the mapping doesn't churn subscribers.
-    const groups = get().customGroupsByTeam[teamKey] ?? [];
     const { railKeyIndex: nextRailIndex, baseOrder: nextBaseOrder } = buildWorkspaceGrouping(
       workspaces ?? [],
       teamShadow ?? {},
       tree,
-      groups,
     );
     // The base order and the rail index land in ONE set(), so no subscriber sees one without the
     // other.
@@ -11379,7 +12110,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       const newStoryId = ref.storyId || stem;
       const newSourceRepoSlug = ref.sourceRepo || undefined;
       // SW-ID-6: reconcile the assignee login alongside the other scan-derived
-      // fields so the story HUD avatar follows a re-assignment. `|| undefined`
+      // fields so the story pin's avatar follows a re-assignment. `|| undefined`
       // collapses an empty-string assignee to unassigned.
       const newAssignedTo = ref.assignedTo || undefined;
       // SLW-IN-9 AC-3-FE: repoint the path hint when the story moved (matched by
@@ -11754,16 +12485,6 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // lands a record (see `resolveOpeningWorkspaceId`).
     if (opts?.onCreating && !existing) {
       get().beginWorkspaceOpen(teamKey, workspaceId);
-      // SW-SO-1 (review r1 — AC-1): reveal the terminal region NOW, at intent
-      // time, not at the post-probe `onCreating`. The opening overlay is hosted
-      // inside the terminal flex region, which collapses to `0 0 0px` while
-      // `terminalVisible` is false (viewer/collapsed mode) — so without this the
-      // overlay would render into a zero-height box and stay invisible during the
-      // exact pre-flight stall AC-1 targets. `expandTerminalOnOpen` is the same
-      // canonical reveal `onCreating` fires (moves `layoutMode`+`terminalVisible`
-      // together; "shared" keeps the viewer visible), just hoisted ahead of the
-      // probe chain. Idempotent — `onCreating` re-asserts it post-probe.
-      get().expandTerminalOnOpen(teamKey);
     }
 
     const promise = (async (): Promise<string> => {
@@ -12626,7 +13347,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     }
   },
 
-  reopenSoftClosedWorkspace: (teamKey, workspaceId, target, opts) => {
+  reopenSoftClosedWorkspace: (teamKey, workspaceId, target) => {
     const shadow = get().softClosedWorkspaces[teamKey]?.[workspaceId];
     if (!shadow) return;
     // Its tabs never left their host's layout; their displays come back as they were.
@@ -12643,7 +13364,6 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // Focus + (re)attach the surface watcher via the shared open path. The
     // remounted ShellTerminalPanels reattach to the survived PTYs (PT-1).
     get().switchWorkspace(teamKey, workspaceId);
-    if (!opts?.keepLayout) get().expandTerminalOnOpen(teamKey); // SW-FX-35: pair-safe "show the terminal"
     // SW-EW-17: a drag-restore onto a tile edge places the restored workspace at
     // the chosen position; a plain click-restore (no target) leaves it appended
     // by the render-time reconcile (the unchanged PT-13 path).
@@ -12814,18 +13534,20 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // (the workspace sync opening a team) would otherwise schedule a save of
     // in-memory defaults over the saved viewer. The load persists afterwards
     // when a write was held back.
-    if (!get().stateLoaded) {
+    if (!get().stateLoaded || savesWaitForLoad) {
       persistHeldBeforeLoad = true;
       return;
     }
+    if (savesBlockedByFailedLoad) return;
     debouncedPersist.trigger();
   },
 
   flushPersist: () => {
-    if (!get().stateLoaded) {
+    if (!get().stateLoaded || savesWaitForLoad) {
       persistHeldBeforeLoad = true;
       return Promise.resolve();
     }
+    if (savesBlockedByFailedLoad) return Promise.resolve();
     // trigger() ensures a pending write exists, flush() cancels the
     // debounce timer and invokes the persist fn synchronously.
     debouncedPersist.trigger();
@@ -12848,11 +13570,22 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     await debouncedScratchSave.flush();
   },
 
+  retryNoteSave: async () => {
+    try {
+      await debouncedScratchSave.flushStrict();
+    } catch {
+      // The save failed again: the mark stays, and the bar with it.
+    }
+  },
+
   loadPersistedState: async () => {
     logger.info("viewer", "loadPersistedState: loading");
+    persistedLoadRunning = true;
+    let loadFailed = false;
     // The saved orders replace the live ones: nothing computed or queued over them survives.
     tileOrderCache.clear();
     provisionalMoves.clear();
+    settledHiddenBeforeSlot = false;
     // The hydrate pull: `main`'s satellite-owned map, fetched alongside the prefs and
     // current before anything below applies, so a tab that moved to another window
     // before `main` saved is dropped by the guard. It never rejects.
@@ -12933,8 +13666,11 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           foregroundLayoutByRail: savedForegroundLayoutByRail,
           trayMode: savedTrayMode,
           workspaceOrderByTeam: savedWorkspaceOrderByTeam,
-          customGroupsByTeam: savedCustomGroupsByTeam,
-          workspaceGroupVersionsByTeam: savedGroupVersions,
+          customGroupsByTeam: savedLegacyGroups,
+          namedGroupsByTeam: savedNamedGroupsByTeam,
+          layoutsMigrated: savedLayoutsMigrated,
+          workspaceParentsByRepo: savedParentsByRepo,
+          workspaceParentsMigrated: savedParentsMigrated,
           trayBaseOrderByTeam: savedTrayBaseOrderByTeam,
           // Right-pane open/width: prefer the new keys, fall back to the legacy
           // `scratchNoteOpen` / `scratchNoteWidth` so existing installs keep
@@ -12944,7 +13680,10 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           workspaceTraySeenCoachmark: savedWorkspaceTraySeenCoachmark,
           cliShortcutsHintSeen: savedCliShortcutsHintSeen,
           agentFlipHintSeen: savedAgentFlipHintSeen,
+          rightAreaSeeded: savedRightAreaSeeded,
+          fileArea: savedFileArea,
           dismissedTerminalServers: savedDismissedTerminalServers,
+          boundWorkspaceKeys: savedBoundWorkspaceKeys,
           rightPaneRatio: savedRightPaneRatio,
           scratchNoteWidth: savedScratchNoteWidth,
           rightPaneSplitRatio: savedRightPaneSplitRatio,
@@ -13118,12 +13857,19 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
         // state. Stale entries will be cleaned up next time the user
         // visits their teams; data loss is irreversible.
         await waitForWorkspaceReposReady();
-        const workspaceRepos = useOrgStore.getState().workspaceRepos;
-        const workspaceReposIsEmpty = Object.keys(workspaceRepos).length === 0;
+        const { workspaceRepos, orgs } = useOrgStore.getState();
+        // `workspaceRepos` holds only the active team's repos; every team the org store knows is
+        // kept, so a relaunch never drops (and the next save deletes) another team's state. A
+        // deleted team still prunes. No org read yet reads as nothing known, and prunes nothing.
+        const workspaceReposIsEmpty = Object.keys(workspaceRepos).length === 0 || orgs.length === 0;
         const knownTeamKeys = new Set<string>([NO_TEAM_SENTINEL]);
         for (const repo of Object.values(workspaceRepos)) {
           const parsed = parseSyntheticRepoKey(repo.repoPath);
           if (parsed) knownTeamKeys.add(buildTeamKey(parsed.orgSlug, parsed.team));
+        }
+        for (const org of orgs) {
+          knownTeamKeys.add(buildTeamKey(org.slug, null));
+          for (const team of org.teams) knownTeamKeys.add(buildTeamKey(org.slug, team.name));
         }
         if (workspaceReposIsEmpty) {
           logger.warn(
@@ -13184,7 +13930,10 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           // the sentinel "root:_no_repos" is written; ensureRootWorkspaces
           // overwrites it on activation. Sentinel is never user-visible
           // because the bar doesn't render until activation populates roots.
+          // A team saved with no active workspace (its last workspace tile closed) comes back
+          // with none.
           const savedActive = migratedActiveWorkspace[tk];
+          if (savedActive === undefined && restored.length > 0) continue;
           restoredActiveWorkspace[tk] =
             savedActive && restored.some((w) => w.id === savedActive)
               ? savedActive
@@ -13231,6 +13980,16 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
         const reconciledLoad = reconcileActiveTabs(
           pruneTeamKeyed(dropVirtualTabs(openTabs)),
           pruneTeamKeyed(dropVirtualActive(activeTab)),
+        );
+        // The tile layouts are no longer kept in the store: the migration reads them from here.
+        // Handed over before the state counts as loaded, so no save drops them first.
+        const layoutsDone = sanitizeMigratedTeams(savedLayoutsMigrated);
+        loadSavedLayouts(
+          Object.fromEntries(
+            Object.entries(sanitizeWorkspaceGroups(savedNamedGroupsByTeam)).filter(
+              ([teamKey]) => !layoutsDone[teamKey],
+            ),
+          ),
         );
         set({
           stateLoaded: true,
@@ -13293,13 +14052,19 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           // SW-EW-38: new persisted slice — no migration, absent → {}
           // (mirrors SW-FX-8 navCollapsed). selectedEpicDirName is runtime-only
           // (R3) so it has no restore line — it starts {} and follow-focus fills it.
-          trayMode: pruneTeamKeyed((savedTrayMode ?? {}) as Record<string, "flat" | "grouped">),
+          // The tray no longer groups by epic and nothing switches it there: a saved "grouped"
+          // opens flat, so no one is left in a mode they can't leave.
+          trayMode: Object.fromEntries(
+            Object.keys(
+              pruneTeamKeyed((savedTrayMode ?? {}) as Record<string, "flat" | "grouped">),
+            ).map((teamKey) => [teamKey, "flat" as const]),
+          ),
           // Additive slices, absent → {}: each team's ids de-duplicated and kept to the
           // workspaces that came back (open or minimized; a remote one is restored as a record).
-          customGroupsByTeam: pruneTeamKeyed(sanitizeWorkspaceGroups(savedCustomGroupsByTeam)),
-          workspaceGroupVersionsByTeam: pruneTeamKeyed(
-            (savedGroupVersions ?? {}) as Record<string, number>,
-          ),
+          layoutsMigrated: layoutsDone,
+          // Keyed by context repo, not team: no team sweep applies. Absent → {}.
+          workspaceParentsByRepo: sanitizeParentsByRepo(savedParentsByRepo),
+          workspaceParentsMigrated: sanitizeParentsMigrated(savedParentsMigrated),
           workspaceOrderByTeam: pruneTeamKeyed(
             sanitizeWorkspaceOrders(
               savedWorkspaceOrderByTeam,
@@ -13335,10 +14100,15 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
             typeof savedCliShortcutsHintSeen === "boolean" ? savedCliShortcutsHintSeen : false,
           agentFlipHintSeen:
             typeof savedAgentFlipHintSeen === "boolean" ? savedAgentFlipHintSeen : false,
+          rightAreaSeeded: savedRightAreaSeeded === true,
+          fileArea: sanitizeFileArea(savedFileArea),
           dismissedTerminalServers: Array.isArray(savedDismissedTerminalServers)
             ? savedDismissedTerminalServers.filter(
                 (entry): entry is string => typeof entry === "string",
               )
+            : [],
+          boundWorkspaceKeys: Array.isArray(savedBoundWorkspaceKeys)
+            ? savedBoundWorkspaceKeys.filter((key): key is string => typeof key === "string")
             : [],
           rightPaneRatio: migrateScratchNoteRatio(
             savedRightPaneRatio ?? savedScratchNoteWidth ?? data.viewer?.scratchNoteRatio,
@@ -13380,7 +14150,9 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
         // Tab-grid sizes only for workspaces that came back, open or minimized.
         set((st) => ({ tabGridLayout: tabGridsOfLiveWorkspaces(st) }));
         // With the tiles flag on, each layout's group file wins over what was restored.
-        void hydrateLayouts(get(), set, data.viewer);
+        void hydrateLayouts(get(), set, data.viewer)
+          .then(() => flattenSavedTrees(get, set))
+          .finally(layoutsRestored);
 
         // SW-WL-3 T1.3 / F-7: rebuild the (runtime-only) open-set from the
         // restored surfaces. Story workspaces were explicit user surfaces, so
@@ -13431,6 +14203,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
                       ...w,
                       status: "error" as const,
                       statusError: "Worktree no longer exists on disk",
+                      worktreeMissing: true,
                     }
                   : w,
               );
@@ -13516,6 +14289,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
             }
           }, 2000);
         }
+        // The old workspace groups are no longer kept: the migration reads them once from here.
+        loadLegacyGroups(sanitizeWorkspaceGroups(savedLegacyGroups), true);
         const latestPrefs = usePrefsStore.getState();
         if (latestPrefs.principal !== prefsOwner) return;
         if (latestPrefs.globalReady) applyGlobalViewerPrefs(latestPrefs.global.viewer?.settings);
@@ -13535,14 +14310,25 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
         );
       } else {
         set({ stateLoaded: true, persistedStateRestored: true });
+        layoutsRestored();
+        loadLegacyGroups({}, true);
       }
     } catch (e) {
-      logger.error("viewer", `loadPersistedState: failed — ${e}`);
+      logger.error(
+        "viewer",
+        `loadPersistedState: failed — ${e}; nothing is saved until a load succeeds`,
+      );
       set({ stateLoaded: true, persistedStateRestored: true });
-      // The saved state was never read: a held write would put defaults over
-      // it. Drop it; the next real change persists normally.
+      layoutsRestored();
+      // The saved state wasn't applied: any write would put defaults over it.
       persistHeldBeforeLoad = false;
+      savesBlockedByFailedLoad = true;
+      loadFailed = true;
     }
+    if (!loadFailed) savesBlockedByFailedLoad = false;
+    persistedLoadDone = true;
+    persistedLoadRunning = false;
+    savesWaitForLoad = false;
     // SW-FU-B2: land the write held back while loading (e.g. a team opened
     // mid-load, now merged into `openedTeams`).
     if (persistHeldBeforeLoad && get().stateLoaded) {
@@ -13553,6 +14339,9 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
 });
 
 export const useViewerStore = create<ViewerState>()(guardSatelliteItems(viewerStore));
+
+// A cell saves a bare id as a tab only while a terminal session has it, never a workspace's id.
+setTerminalSessionCheck((id) => selectTerminalPlace(useViewerStore.getState(), id) !== null);
 
 /**
  * Resolve an open file's honest `lifecycle` from the store-published `openFileLifecycleByPath`
@@ -13608,6 +14397,7 @@ function normalizeViewerSettings(settings: unknown): ViewerSettings {
   }
   merged.editorTabSize = coerceTabSize(merged.editorTabSize);
   merged.workspaceBarSize = resolveWorkspaceBarSize(merged.workspaceBarSize);
+  merged.panels = resolvePanelSettings(merged.panels);
   if (typeof merged.editorProseFont !== "boolean") {
     merged.editorProseFont = false;
   }
@@ -13625,9 +14415,10 @@ function normalizeViewerSettings(settings: unknown): ViewerSettings {
   if (typeof merged.quitOnClose !== "boolean") {
     merged.quitOnClose = false;
   }
-  // A non-boolean tiles setting reads as off; missing stays missing.
+  // A non-boolean tiles setting is no saved value, so it drops to missing (the default, on),
+  // as the app reads it at launch.
   if (merged.tiles !== undefined && typeof merged.tiles !== "boolean") {
-    merged.tiles = false;
+    delete merged.tiles;
   }
   // SV-8: same for the menu-bar item (a strictly-typed Rust `bool` push).
   if (typeof merged.terminalServerMenuBar !== "boolean") {
@@ -13750,11 +14541,13 @@ export function applyOwnedViewerPrefs(viewer: Record<string, unknown>, reset = f
           const records = (value as Record<string, Workspace[]>)[team] ?? [];
           const restored = [
             ...records.flatMap((record) => {
-              const restored = restoreWorkspaceRecord(record);
-              if (!restored) return [];
               const live = viewerState.workspaces[team]?.find(
                 (workspace) => workspace.id === record.id,
               );
+              // A record a launch drops (a named one, which boot rebuilds) stays as this window
+              // holds it: the migration is a launch's, never a live list's.
+              const restored = restoreWorkspaceRecord(record) ?? live;
+              if (!restored) return [];
               const runtime = live
                 ? {
                     status: live.status,
@@ -13767,17 +14560,24 @@ export function applyOwnedViewerPrefs(viewer: Record<string, unknown>, reset = f
                 : {};
               return [{ ...restored, ...runtime }];
             }),
+            // What this window holds that the prefs don't: one not saved yet, the Foreman's
+            // (which never closes), or one whose terminals run in this Mac's host: another
+            // writer's list never closes those.
             ...(viewerState.workspaces[team] ?? []).filter(
               (workspace) =>
-                !((current.workspaces as Record<string, Workspace[]>)[team] ?? []).some(
+                !records.some((record) => record.id === workspace.id) &&
+                (!((current.workspaces as Record<string, Workspace[]>)[team] ?? []).some(
                   (saved) => saved.id === workspace.id,
-                ),
+                ) ||
+                  isForemanWorkspaceId(workspace.id) ||
+                  runsTerminalsHere(viewerState, team, workspace.id)),
             ),
           ];
           return team in (value as object) || restored.length ? [[team, restored]] : [];
         }),
       );
-    } else if (key in state) patch[key] = value;
+    } else if (key === "fileArea") patch.fileArea = sanitizeFileArea(value);
+    else if (key in state) patch[key] = value;
   }
   if ("openTabs" in patch || "activeTab" in patch) {
     const tabs = (patch.openTabs ?? viewerState.openTabs) as Record<string, TabState[]>;
@@ -13824,7 +14624,21 @@ export function viewerMirrorFields(state: ViewerState): Record<string, unknown> 
     workspaces: state.workspaces,
     softClosedWorkspaces: state.softClosedWorkspaces,
     statusNavPinnedPaths: state.statusNavPinnedPaths,
+    terminalTabs: terminalTabMirrorRows(state),
+    // Only while on: `rightPaneOpen` then shows and hides the right area.
+    ...(isRightSlot(state) ? { rightSlot: true } : {}),
   };
+}
+
+let layoutsRestored: () => void = () => {};
+const tileLayoutsRestored = new Promise<void>((resolve) => {
+  layoutsRestored = resolve;
+});
+
+/** Resolves once the launch has restored the tile layouts and their cell tabs (or found none to
+ *  restore), so a reader that places tiles never races the restore. */
+export function whenTileLayoutsRestored(): Promise<void> {
+  return tileLayoutsRestored;
 }
 
 /** Live commits refresh the existing native mirror without scheduling a disk save. */

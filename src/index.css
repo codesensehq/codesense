@@ -8,7 +8,10 @@
 @import "./styles/status-tones.css";
 @import "./styles/scratch-note.css";
 @import "./styles/focus-indicator.css";
+@import "./styles/edge-bar.css";
 @import "./styles/tile-focus.css";
+@import "./styles/tile-agent-open.css";
+@import "./styles/agent-cursors.css";
 @import "./styles/satellite-item.css";
 /* SW-IB1-A1: shared inbox tokens consumed by every v0.0.19 inbox surface
    (push pane, human inbox, shared cells, compose). Loaded before the
@@ -951,6 +954,18 @@
   text-rendering: optimizeLegibility;
 }
 
+/* A scroller at main's foot ends in a spacer as tall as the part of main a
+   panel opening over it covers (`--cs-under-bottom`, set on main while the
+   bottom slot opens over it), so its last row scrolls into view above the
+   panel. A tile that stops short of main's foot (`--cs-tile-foot`, set on its body) is covered
+   by that much less. Nothing covers main: no spacer. See `UNDER_PANEL_PAD`. */
+.cs-under-bottom-pad::after {
+  content: "";
+  display: block;
+  flex: none;
+  height: max(0px, calc(var(--cs-under-bottom, 0px) - var(--cs-tile-foot, 0px)));
+}
+
 /* The terminal tile's tab-bar row. `--cs-tile-terminal-bg` is set inline from
    the active terminal theme. Base: `--cs-terminal-tabbar-base` when the app theme
    sets one (dark: the title bar's `--background`), else the terminal background;
@@ -1094,4 +1109,21 @@
   color-scheme: var(--cs-terminal-scheme, dark);
   --cs-terminal-tabbar-base: var(--theme-surface-canvas-bg);
   --cs-terminal-tabbar-keep: 20%;
+}
+
+/* The page of a PDF, Word or Excel file: the page, the desk it lies on and the grid lines, in the
+   CodeSense theme by default (a dark page on a darker desk in a dark theme), or Classic, a white
+   page on a light grey desk that stays light inside the dark frame. The frame is always themed. */
+[data-page-look="match"] {
+  --cs-page: var(--background);
+  --cs-page-fg: var(--foreground);
+  --cs-desk: color-mix(in oklab, var(--background) 72%, black);
+  --cs-grid: var(--border);
+}
+[data-page-look="classic"] {
+  --cs-page: #ffffff;
+  --cs-page-fg: #1f2328;
+  --cs-desk: #e4e6ea;
+  --cs-grid: #d0d7de;
+  color-scheme: light;
 }

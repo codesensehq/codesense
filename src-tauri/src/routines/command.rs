@@ -131,6 +131,7 @@ pub(super) fn redacted_argv(argv: &[String]) -> Vec<String> {
 
 pub fn tail(bytes: &[u8]) -> String {
     let redacted = crate::shared::secret_scan::redact_secrets(&String::from_utf8_lossy(bytes));
+    let redacted = crate::commands::sprint_run::run_artifact::omit_images(&redacted);
     let mut start = redacted.len().saturating_sub(OUTPUT_BYTES);
     while !redacted.is_char_boundary(start) {
         start += 1;

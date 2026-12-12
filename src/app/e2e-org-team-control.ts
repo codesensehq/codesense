@@ -9,9 +9,9 @@ import { useUiStore } from "@/shared/stores/ui-store";
  * The identity menu (SW-OC-28) opens on a plain WebDriver click, so journeys can
  * drive it through the real pointer path. This door stays for deterministic setup:
  * it drives the SAME store-controlled open flags (`orgSwitcherOpen` /
- * `teamSwitcherOpen`, which open the menu at its Context repo / Team section) and
- * the selection actions the real UI uses, so the harness can switch or create a
- * 2nd org/team without depending on pointer timing.
+ * `teamSwitcherOpen`, each of which opens the menu at its Context repo section; the
+ * menu has no team section) and the selection actions the real UI uses, so the
+ * harness can switch or create a 2nd org/team without depending on pointer timing.
  *
  * Behind App.tsx's `MODE === "webdriver"` guard (the same block that arms the
  * other `__CODESENSE_*_E2E__` hooks), so it is tree-shaken from — and proven

@@ -94,6 +94,7 @@ fn every_shape_row_is_accepted_or_refused_as_listed() {
         "remember",
         "forget",
         "reopen",
+        "tabs",
     ];
     for kind in kinds {
         assert!(
@@ -277,6 +278,66 @@ fn a_tabbed_tile_keeps_its_tabs_through_move_swap_and_replace() {
     );
 }
 
+/// A tabs op sets one leaf's tabs and the one it shows, and none puts back the one tab; it touches
+/// that leaf alone, and does nothing when the leaf or the tree is gone, as a close does.
+#[test]
+fn a_tabs_op_sets_one_leafs_tabs_and_the_one_it_shows() {
+    let set = op(serde_json::json!({"op": "tabs", "leafId": "ws-b",
+        "tabs": ["ws-b", "story-page:DEMO-63", "notes:scratch"], "active": "notes:scratch"}));
+    let after = apply(Some(tree()), &set).unwrap();
+    assert_eq!(
+        leaf_in(&after, "ws-b"),
+        Some(tabbed(
+            "ws-b",
+            &["ws-b", "story-page:DEMO-63", "notes:scratch"],
+            "notes:scratch",
+        ))
+    );
+    assert_eq!(leaf_in(&after, "ws-a"), Some(leaf("ws-a")));
+    assert_eq!(leaf_in(&after, "ws-c"), Some(leaf("ws-c")));
+    assert_eq!(touched_keys(Some(&tree()), &set), ["ws-b"]);
+
+    let cleared = apply(
+        after,
+        &op(serde_json::json!({"op": "tabs", "leafId": "ws-b", "tabs": [], "active": ""})),
+    )
+    .unwrap();
+    assert!(same_tree(&cleared, &Some(tree())), "{cleared:?}");
+
+    let gone = op(serde_json::json!({"op": "tabs", "leafId": "ws-x",
+        "tabs": ["ws-x", "notes:scratch"], "active": "ws-x"}));
+    let kept = apply(Some(tree()), &gone).unwrap();
+    assert!(same_tree(&kept, &Some(tree())), "{kept:?}");
+    assert_eq!(apply(None, &gone), Ok(None));
+}
+
+/// Why a tab set is refused, word for word as `tabsProblem` says it.
+#[test]
+fn a_refused_tab_set_says_why_as_the_window_does() {
+    let why = |tabs: serde_json::Value, active: &str| {
+        parse_op(
+            &serde_json::json!({"op": "tabs", "leafId": "ws-a", "tabs": tabs, "active": active}),
+        )
+        .unwrap_err()
+    };
+    assert_eq!(
+        why(serde_json::json!("ws-a"), "ws-a"),
+        "\"tabs\" is a list of tile refs"
+    );
+    assert_eq!(
+        why(serde_json::json!(["ws-a", ""]), "ws-a"),
+        "\"tabs\" is a non-empty tile ref"
+    );
+    assert_eq!(
+        why(serde_json::json!(["ws-a", "ws-a"]), "ws-a"),
+        "\"tabs\" lists each ref once"
+    );
+    assert_eq!(
+        why(serde_json::json!(["ws-a"]), "notes:scratch"),
+        "\"active\" is one of \"tabs\", or empty with none"
+    );
+}
+
 fn split_of(children: Vec<SavedNode>) -> SavedNode {
     SavedNode::Split {
         axis: Axis::Row,
@@ -338,6 +399,7 @@ fn a_closed_entry_of_a_leaf_reopens_it_where_it_was() {
         tabs,
         active,
         place,
+        ..
     }) = closed_entry_of(&root, "ws-b")
     else {
         panic!("ws-b is a leaf of the tree");

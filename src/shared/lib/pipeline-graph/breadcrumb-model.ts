@@ -56,7 +56,7 @@ export function buildPipelineBreadcrumbs(params: {
 export interface CollapsedBreadcrumbs {
   /**
    * Crumbs to render, with the middle collapsed to an `"ellipsis"` sentinel
-   * when the trail is deeper than three (root + parent + current stay visible).
+   * when the trail is deeper than four (root + parent + current stay visible).
    */
   displayCrumbs: (PipelineCrumb | "ellipsis")[];
   /** The ancestors hidden behind the ellipsis (for its tooltip). */
@@ -67,7 +67,8 @@ export interface CollapsedBreadcrumbs {
 
 /**
  * Collapse a deep trail so a narrow container can always show root + parent +
- * current one-click. Keeps every crumb when the trail is three or fewer.
+ * current one-click. Keeps every crumb when the trail is four or fewer; past
+ * four it shows the first, "…" (naming the middle ones) and the last two.
  */
 export function collapsePipelineBreadcrumbs(
   breadcrumbs: PipelineCrumb[],
@@ -75,7 +76,7 @@ export function collapsePipelineBreadcrumbs(
 ): CollapsedBreadcrumbs {
   const parentAbsPath =
     breadcrumbs.length >= 2 ? breadcrumbs[breadcrumbs.length - 2].absPath : (rootPath ?? "");
-  const collapsed = breadcrumbs.length > 3;
+  const collapsed = breadcrumbs.length > 4;
   const hiddenAncestors = collapsed ? breadcrumbs.slice(1, breadcrumbs.length - 2) : [];
   const displayCrumbs: (PipelineCrumb | "ellipsis")[] = collapsed
     ? [

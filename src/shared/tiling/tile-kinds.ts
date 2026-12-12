@@ -14,17 +14,34 @@
  *
  * Pure and kind-agnostic about bodies: a key names a tile, and the window decides what renders it.
  */
-import { isDocPath, isLocalId, isPaneId, isRepoSlug, isSegment } from "./tile-ref-grammar";
+import {
+  isAbsoluteFilePath,
+  isDocPath,
+  isLocalId,
+  isPageArg,
+  isPageName,
+  isPaneId,
+  isRepoSlug,
+  isRoomId,
+  isSegment,
+  pageArgOf,
+  pageArgText,
+} from "./tile-ref-grammar";
 
 export type TileKind =
   | "dashboard"
   | "file"
+  | "path"
+  | "app"
   | "story"
   | "diff"
   | "notes"
   | "inbox"
   | "agent"
-  | "shell";
+  | "shell"
+  | "party"
+  | "page"
+  | "browser";
 
 /** A dashboard's identity, as the app's `DashboardRef` names it. */
 interface DashboardTileRef {
@@ -34,25 +51,52 @@ interface DashboardTileRef {
   id: string;
 }
 
+/** An app's tile: `apps/<app>/tiles/<tile>.html` in the person's Private content of `org`, or in
+ *  a team's content. The one identity of that tile, however its file was opened. */
+export interface AppTileRef {
+  kind: "app";
+  scope: "private" | "team";
+  org: string;
+  team?: string;
+  app: string;
+  tile: string;
+}
+
 export type TileRef =
   | { kind: "dashboard"; ref: DashboardTileRef }
+  | AppTileRef
   | { kind: "file"; org: string; team: string; path: string }
+  /** A file outside its team's content (a source repo's or a worktree's), by its absolute path,
+   *  opened from `team`: machine-local, so it stays in the private layer. */
+  | { kind: "path"; org: string; team: string; path: string }
   | { kind: "story"; storyId: string }
   | { kind: "diff"; worktree: { kind: "context" | "source"; id: string } }
   | { kind: "notes"; id?: string }
   | { kind: "inbox"; org: string }
   | { kind: "agent"; org: string; team: string; name: string }
-  | { kind: "shell"; tabId: string };
+  | { kind: "shell"; tabId: string }
+  /** A workspace's chat room, by its room id (`story:…`, `remote:…` or `generic:…`). */
+  | { kind: "party"; room: string }
+  /** A page the app draws, by its virtual path (`virtual://<name>…`): machine-local. Opened
+   *  only by the app, never by ref (`PAGE_REF_REASON`). */
+  | { kind: "page"; path: string }
+  /** A Browser tab (D65): a web page drawn by the browser engine, by a local id. Machine-local. */
+  | { kind: "browser"; id: string };
 
 export const TILE_KINDS: readonly TileKind[] = [
   "dashboard",
   "file",
+  "path",
+  "app",
   "story",
   "diff",
   "notes",
   "inbox",
   "agent",
   "shell",
+  "party",
+  "page",
+  "browser",
 ];
 
 /** Why a workspace ref is refused. */
@@ -60,6 +104,9 @@ export const WORKSPACE_REF_REASON =
   "A workspace is not a tile. Show it with group_show or open_workspace.";
 /** Why a second live copy of a terminal is refused. */
 export const LIVE_ELSEWHERE_REASON = "This terminal is already open in another tile.";
+/** Why a page ref is refused: a page opens from the app, not from an agent or a drop. */
+export const PAGE_REF_REASON =
+  "A page opens from the app's own menus, not by ref. Open it from CodeSense.";
 
 const NOTES_DEFAULT = "scratch";
 
@@ -73,6 +120,10 @@ export function tileKeyOf(ref: TileRef): string {
     }
     case "file":
       return `doc:${ref.org}:${ref.team}/${ref.path}`;
+    case "path":
+      return `docpath:${ref.org}:${ref.team}/${ref.path}`;
+    case "app":
+      return `app:${ref.scope}:${ref.org}${ref.scope === "team" ? `:${ref.team}` : ""}/${ref.app}/${ref.tile}`;
     case "story":
       return `story-page:${ref.storyId}`;
     case "diff":
@@ -85,11 +136,89 @@ export function tileKeyOf(ref: TileRef): string {
       return `agent:${ref.org}:${ref.team}/${ref.name}`;
     case "shell":
       return ref.tabId;
+    case "party":
+      return `party:${ref.room}`;
+    case "page":
+      // A path outside the grammar has no key: `page:` alone, which no store keeps.
+      return pageTileKey(ref.path) ?? "page:";
+    case "browser":
+      return `browser:${ref.id}`;
   }
+}
+
+/** The name of the page a page tile key holds (`page:agents/scout` is `agents`), or null for a
+ *  key that is not a page's. */
+export function pageNameOfKey(key: string): string | null {
+  if (!key.startsWith("page:")) return null;
+  const [name = ""] = key.slice("page:".length).split("/");
+  return name || null;
+}
+
+/** The pages that open in the file area, beside nav files, rather than in main's workspace. */
+const FILE_AREA_PAGES: ReadonlySet<string> = new Set(["agents", "settings", "machines"]);
+
+/** Whether a page tile key opens in the file area. */
+export function isFileAreaPageKey(key: string): boolean {
+  const name = pageNameOfKey(key);
+  return name !== null && FILE_AREA_PAGES.has(name);
+}
+
+/** The built-in pages a workspace's tiles can hold (SV-TW-331): each opens from a tile group's
+ *  + menu as a tab of that group or as a new group. */
+export const BUILT_IN_PAGES: ReadonlyArray<{ name: string; label: string }> = [
+  { name: "agents", label: "Agents" },
+  { name: "settings", label: "Settings" },
+  { name: "machines", label: "Machines" },
+];
+
+/** The pages that belong to the whole app or this Mac, so they stay in the file area: the reason
+ *  line says so where a send or drag would move one into a workspace. */
+const GLOBAL_ONLY_PAGES: Readonly<Record<string, string>> = {
+  settings: "Settings apply to the whole app, so they open here only.",
+  machines: "Machine settings apply to this machine, so they open here only.",
+};
+
+/** Why the tab `key` is global-only (it opens in the file area only), or null when it is not. */
+export function globalOnlyReason(key: string): string | null {
+  const name = pageNameOfKey(key);
+  return name === null ? null : (GLOBAL_ONLY_PAGES[name] ?? null);
+}
+
+const VIRTUAL_PAGE = /^virtual:\/\/([a-z0-9][a-z0-9-]{0,63})(.*)$/s;
+
+/**
+ * The tile key of the page at a virtual path, or null for a path outside the grammar:
+ * `page:<name>` for `virtual://<name>`, else `page:<name>/<rest>`, the rest after the name's `/`
+ * encoded (`pageArgOf`). A rest that starts with `?` or `#` keeps it, as `%3F` or `%23`, so a
+ * rest that starts with either after a `/` has no key.
+ */
+export function pageTileKey(path: string): string | null {
+  const [, name, tail] = VIRTUAL_PAGE.exec(path) ?? [];
+  if (name === undefined) return null;
+  if (tail === "") return `page:${name}`;
+  const rest = tail.startsWith("/") ? tail.slice(1) : tail;
+  if (tail.startsWith("/") ? /^[?#]/.test(rest) : !/^[?#]/.test(rest)) return null;
+  const arg = pageArgOf(rest);
+  return arg !== null && isPageArg(arg) && pageArgText(arg) === rest ? `page:${name}/${arg}` : null;
+}
+
+/** The virtual path a page key's rest names, or null when it is outside the grammar. */
+function pagePathOf(rest: string): string | null {
+  const slash = rest.indexOf("/");
+  const name = slash < 0 ? rest : rest.slice(0, slash);
+  if (!isPageName(name)) return null;
+  if (slash < 0) return `virtual://${name}`;
+  const arg = rest.slice(slash + 1);
+  const text = isPageArg(arg) ? pageArgText(arg) : null;
+  if (text === null) return null;
+  return /^[?#]/.test(text) ? `virtual://${name}${text}` : `virtual://${name}/${text}`;
 }
 
 /** A dashboard key's rest, `<scope>:<owner>/<id>`: an org may hold `/`, a pane id never. */
 const DASHBOARD_REST = /^(built-in|team|private):(.+)\/([^/]+)$/;
+/** An app tile key's rest, `<scope>:<owner>/<app>/<tile>`: an org may hold `/`, an app or a tile
+ *  never. */
+const APP_REST = /^(private|team):(.+)\/([^/]+)\/([^/]+)$/;
 /** An agent or doc key's rest, `<org>:<team>/<rest>`: an org may hold `/` but never `:`. */
 const ORG_TEAM_REST = /^([^:]+):([^/]+)\/(.+)$/;
 
@@ -119,6 +248,25 @@ function refOfKey(key: string): TileRef | null {
       const [, org, team, path] = ORG_TEAM_REST.exec(rest) ?? [];
       return path === undefined ? null : { kind: "file", org, team, path };
     }
+    case "docpath:": {
+      const [, org, team, path] = ORG_TEAM_REST.exec(rest) ?? [];
+      return path === undefined ? null : { kind: "path", org, team, path };
+    }
+    case "app:": {
+      const [, scope, owner, app, tile] = APP_REST.exec(rest) ?? [];
+      if (tile === undefined) return null;
+      if (scope === "private") return { kind: "app", scope, org: owner, app, tile };
+      const at = owner.lastIndexOf(":");
+      if (at < 0) return null;
+      return {
+        kind: "app",
+        scope: "team",
+        org: owner.slice(0, at),
+        team: owner.slice(at + 1),
+        app,
+        tile,
+      };
+    }
     case "agent:": {
       const [, org, team, name] = ORG_TEAM_REST.exec(rest) ?? [];
       return name === undefined ? null : { kind: "agent", org, team, name };
@@ -134,19 +282,28 @@ function refOfKey(key: string): TileRef | null {
       return { kind: "notes", id: rest };
     case "inbox:":
       return { kind: "inbox", org: rest };
-    // A workspace's `generic:`, `root:`, `story:` or `integration:` id is not a tab kind.
+    case "party:":
+      return { kind: "party", room: rest };
+    case "browser:":
+      return { kind: "browser", id: rest };
+    case "page:": {
+      const path = pagePathOf(rest);
+      return path === null ? null : { kind: "page", path };
+    }
+    // A workspace's `generic:`, `root:`, `story:`, `ws:` or `integration:` id is not a tab kind.
     default:
       return null;
   }
 }
 
 /** The ref a tile key names, held to the leaf-id grammar; null for a key that names no tab
- *  kind, such as a workspace's `generic:`, `root:`, `story:` or `integration:` id, or a key the
+ *  kind, such as a workspace's `generic:`, `root:`, `story:`, `ws:` or `integration:` id, or a key the
  *  store would refuse. */
 export function tileRefOfKey(key: string): TileRef | null {
   const ref = refOfKey(key);
   if (!ref) return null;
-  const parsed = parseTileRef(ref);
+  // A page is read here, never from a ref (`parseTileRef`); `refOfKey` holds it to the grammar.
+  const parsed: TileRefParse = ref.kind === "page" ? { ok: true, ref } : parseTileRef(ref);
   return parsed.ok && tileKeyOf(parsed.ref) === key ? parsed.ref : null;
 }
 
@@ -171,6 +328,8 @@ export function parseTileRef(value: unknown): TileRefParse {
   switch (v.kind) {
     case "workspace":
       return refused(WORKSPACE_REF_REASON);
+    case "page":
+      return refused(PAGE_REF_REASON);
     case "dashboard": {
       const ref = v.ref as Record<string, unknown> | null | undefined;
       const scope = ref?.scope;
@@ -197,6 +356,32 @@ export function parseTileRef(value: unknown): TileRefParse {
       if (!isDocPath(v.path))
         return refused("A file ref's path is a normalized path in the team's content.");
       return { ok: true, ref: { kind: "file", org: v.org, team: v.team, path: v.path } };
+    case "path":
+      if (!isText(v.org) || !isText(v.team) || !isText(v.path))
+        return refused("A path ref needs an org, a team and a path.");
+      if (!isRepoSlug(v.org) || !isSegment(v.team))
+        return refused("A path ref's org or team is not valid.");
+      if (!isAbsoluteFilePath(v.path))
+        return refused("A path ref's path is an absolute, local path with no . or .. segment.");
+      return { ok: true, ref: { kind: "path", org: v.org, team: v.team, path: v.path } };
+    case "app": {
+      const scope = v.scope;
+      if (scope !== "private" && scope !== "team")
+        return refused("An app tile ref needs a scope: private or team.");
+      if (!isText(v.org) || !isText(v.app) || !isText(v.tile))
+        return refused("An app tile ref needs an org, an app and a tile.");
+      if (scope === "team" && !isText(v.team))
+        return refused("A team app's tile ref needs its team.");
+      if (!isRepoSlug(v.org) || (scope === "team" && !isSegment(v.team as string)))
+        return refused("An app tile ref's org or team is not valid.");
+      if (!isSegment(v.app) || !isLocalId(v.tile))
+        return refused("An app tile ref's app or tile is not valid.");
+      const team = scope === "team" ? { team: v.team as string } : {};
+      return {
+        ok: true,
+        ref: { kind: "app", scope, org: v.org, ...team, app: v.app, tile: v.tile },
+      };
+    }
     case "story":
       if (!isText(v.storyId) || !isLocalId(v.storyId))
         return refused("A story ref needs a valid storyId.");
@@ -232,6 +417,13 @@ export function parseTileRef(value: unknown): TileRefParse {
       if (!isText(v.tabId) || !isLocalId(v.tabId))
         return refused("A shell ref needs a valid tabId.");
       return { ok: true, ref: { kind: "shell", tabId: v.tabId } };
+    case "party":
+      if (!isText(v.room) || !isRoomId(v.room))
+        return refused("A party ref needs a workspace's room id.");
+      return { ok: true, ref: { kind: "party", room: v.room } };
+    case "browser":
+      if (!isText(v.id) || !isLocalId(v.id)) return refused("A browser ref needs a local id.");
+      return { ok: true, ref: { kind: "browser", id: v.id } };
     default:
       return refused(`No tile kind ${JSON.stringify(v.kind)}.`);
   }

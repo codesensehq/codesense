@@ -22,6 +22,11 @@ component work.
     inert no-op — those are Tauri runtime boundaries, not backend logic.
 - `mock-state.ts` holds one session-scoped in-memory store; `handlers/*` wire
   each collection surface to it. State persists until page reload.
+- `?persist=session` (`session-kept.ts`) keeps what the real app keeps between
+  launches in `sessionStorage` for the tab's life: the app state, the layout
+  group files, the saved named workspaces and the terminal host's layout. A
+  reload then reads them back the way a launch does; without it a reload starts
+  fresh.
 
 The mock is **demand-driven**: hit the loud stub, add one fixture in the
 relevant `handlers/*` file, move on. Seed shapes can be lifted from the existing

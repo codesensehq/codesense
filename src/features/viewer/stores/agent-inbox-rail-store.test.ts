@@ -12,6 +12,7 @@ import {
   markOpenedAsAgent,
   openAgentInboxRail,
   showAgentChat,
+  showAgentCli,
   useAgentInboxRailStore,
 } from "./agent-inbox-rail-store";
 
@@ -35,6 +36,33 @@ describe("agent inbox rail store", () => {
     useAgentStateStore
       .getState()
       .recordSignal(SID, { tier: 1, signal: { kind: "claude-hook", event: "SessionEnd" } });
+    expect(useAgentInboxRailStore.getState().bySession[SID]).toBeUndefined();
+  });
+
+  it("keeps a shown chat through a re-read that lands with no agent, until the process exits", () => {
+    const snapshot = (revision: number, observed: boolean) => ({
+      session: SID,
+      identity: { hostBootId: "host", sessionIncarnation: "shell", invocationId: "agent" },
+      revision,
+      turnGeneration: 0,
+      provider: "codex" as const,
+      state: observed ? ("idle" as const) : ("done" as const),
+      observed,
+      limited: false,
+      exit: null,
+      asks: [],
+    });
+    const store = useAgentStateStore.getState();
+    store.setProcessAgent(SID, null);
+    store.recordActivity(snapshot(1, true), 0);
+    openAgentInboxRail(SID);
+    const open = useAgentInboxRailStore.getState().bySession[SID];
+    expect(open).toBeDefined();
+    store.activityUnavailable([SID], "recovering");
+    expect(useAgentInboxRailStore.getState().bySession[SID]).toBe(open);
+    store.recordActivity(snapshot(2, false), 0);
+    expect(useAgentInboxRailStore.getState().bySession[SID]).toBe(open);
+    store.recordPtyExit(SID, { code: 0, signal: null, requested: false });
     expect(useAgentInboxRailStore.getState().bySession[SID]).toBeUndefined();
   });
 
@@ -222,6 +250,29 @@ describe("opened as an agent", () => {
     expect(open()).toBeUndefined();
   });
 
+  it("an ended agent's chat shows only when asked for its history, and holds until a new CLI", () => {
+    markOpenedAsAgent(NEW);
+    becomeAgent();
+    exit();
+    expect(open()).toBeUndefined();
+    showAgentChat(NEW, "keep");
+    expect(open()).toBeUndefined();
+    showAgentChat(NEW, "keep", { ended: true });
+    expect(open()).toEqual({ composeRequest: 0, shown: true, ended: true });
+    // Agent-state news about the ended session leaves it shown.
+    useAgentStateStore.getState().recordPtyExit(NEW, { code: 0, signal: null, requested: false });
+    expect(open()).toEqual({ composeRequest: 0, shown: true, ended: true });
+    useAgentStateStore.setState({ exitBySession: {} });
+    becomeAgent();
+    expect(open()).toBeUndefined();
+  });
+
+  it("a flip to the CLI on an ended agent's chat is the person's choice, held as any other", () => {
+    showAgentChat(NEW, "keep", { ended: true });
+    showAgentCli(NEW, "keep");
+    expect(open()).toEqual({ composeRequest: 0, shown: false });
+  });
+
   it("forget drops the open entry and a pending mark", () => {
     markOpenedAsAgent(NEW);
     forgetAgentInboxRail(NEW);
@@ -338,6 +389,24 @@ describe("a CLI started by hand", () => {
     closeAgentInboxRail(HAND);
     expect(entry()).toEqual({ composeRequest: 0, shown: false });
     expect(useAgentInboxRailStore.getState().pending[HAND]).toBeUndefined();
+  });
+
+  it("choosing the CLI it already shows before Ready hands the keyboard to its terminal", async () => {
+    hooked("claude", "working");
+    // No chat is mounted yet: the tab's split is all there is.
+    const split = document.createElement("div");
+    split.className = "ibx-split";
+    split.setAttribute("data-session-id", HAND);
+    split.innerHTML = '<div class="xterm"><textarea data-testid="term"></textarea></div>';
+    const other = document.createElement("button");
+    document.body.append(split, other);
+    other.focus();
+    showAgentCli(HAND, "focus");
+    expect(entry()).toEqual({ composeRequest: 0, shown: false });
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(document.activeElement).toBe(split.querySelector("textarea"));
+    split.remove();
+    other.remove();
   });
 
   it("a plain shell gets nothing, and closing it records nothing", () => {

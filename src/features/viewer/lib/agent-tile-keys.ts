@@ -2,39 +2,136 @@
 /**
  * ⌘I with tiles on: an agent moved into a tile is in no workspace, so today's flip finds no
  * active tab for it. The focused tile answers instead: its shown agent tab flips between its
- * chat and its CLI, and no other tile changes.
+ * chat and its CLI, and no other tile changes. ⌘⇧U opens its home workspace's story.
  */
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { getActiveTeamKey } from "@/shared/lib/team-key";
+import { queryShown } from "@/shared/lib/warm-scopes";
+import { storyDocOf } from "@/shared/lib/story-doc";
+import { workspaceKey } from "@/shared/lib/workspace-key";
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
-import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
-import { useViewerStore } from "@/shared/stores/viewer-store";
+import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
+import { cellHoldingTab, cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { selectSessionHome, useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
 
-import { flipAgentTile } from "../stores/agent-tile-view";
+import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
+import {
+  agentTileViewOverride,
+  chooseAgentTileView,
+  flipAgentTile,
+} from "../stores/agent-tile-view";
+import { flashBlockedNav, flashBlockedNavForWorkspace } from "./blocked-nav-cue";
 import { isRunningAgent } from "./hand-agents";
 import { runningSessionOfAgentKey } from "./session-of-agent-key";
 import { focusedTileOf } from "./tile-key-actions";
+import { scopeHoldingCell, teamOfScope, type TileScopeId } from "./tile-scope";
 
 /**
  * Flips the focused tile's agent tab. True when a tile is focused, so the key is the tile's:
  * a tile whose shown tab is no running agent (a file being edited, a shell, a diff) leaves it
- * inert while it holds the keyboard. False with tiles off, no tile focused, a workspace leaf
- * focused, whose active tab today's flip finds, or a tile that is not an agent's named only by
- * the last focus while the keyboard is elsewhere.
+ * inert while it holds the keyboard. An agent tile flips while its agent's running state is still
+ * loading (its chat shows once the session is live); one with no live session to flip (the
+ * session list not read yet, or the agent exited) gets the blocked-key cue. False with tiles off,
+ * no tile focused, a workspace leaf focused, whose active tab today's flip finds, or a tile that
+ * is not an agent's named only by the last focus while the keyboard is elsewhere.
  */
 export function flipFocusedAgentTile(teamKey = getActiveTeamKey()): boolean {
-  const cell = focusedTileOf(teamKey);
+  const scope = actingScopeOf(teamKey);
+  const team = teamOfScope(scope);
+  const cell = focusedTileOf(scope);
   if (!cell) return false;
-  if (useViewerStore.getState().workspaces[teamKey]?.some((ws) => ws.id === cell)) return false;
-  const tabs = tabsOf(cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey), cell);
+  if (useViewerStore.getState().workspaces[team]?.some((ws) => ws.id === cell)) return false;
+  const tabs = tabsOf(cellsOfTeam(useTileCellTabs.getState().byTeam, team), cell);
   const key = tabs.active;
   if (tileKindOf(key) !== "agent") return keyboardIn(cell, tabs.keys);
   const sessionId = runningSessionOfAgentKey(key, useInboxSessionsStore.getState().sessions);
-  if (sessionId && isRunningAgent(useAgentStateStore.getState(), sessionId))
-    flipAgentTile(key, sessionId);
+  const state = useAgentStateStore.getState();
+  if (sessionId && isRunningAgent(state, sessionId)) flipAgentTile(key, sessionId);
+  else if (sessionId && agentStateUnread(state, sessionId)) flipOnceLive(key, sessionId);
+  else flashBlockedNav(queryShown(`[data-tile-frame="${CSS.escape(cell)}"]`), "pulse");
   return true;
+}
+
+/** ⌘I on an agent tile whose agent's running state is still being read: its chat shows once the
+ *  agent runs, and a second press before then keeps the CLI. Nothing under an override. */
+function flipOnceLive(key: string, sessionId: string): void {
+  if (agentTileViewOverride(key)) return;
+  const waiting = useAgentInboxRailStore.getState().pending[sessionId] === true;
+  chooseAgentTileView(key, sessionId, waiting ? "cli" : "chat", "focus");
+  if (!waiting) useAgentInboxRailStore.getState().markOpenedAsAgent(sessionId);
+}
+
+/** Whether the agent state has said nothing about `sessionId` yet: it is still being read. */
+function agentStateUnread(
+  state: ReturnType<typeof useAgentStateStore.getState>,
+  sessionId: string,
+): boolean {
+  return (
+    !state.bySession[sessionId] &&
+    !state.activityBySession[sessionId] &&
+    !state.exitBySession[sessionId] &&
+    !state.processAgentBySession[sessionId]
+  );
+}
+
+/**
+ * ⌘⇧U on the focused agent tile: opens its home workspace's story in the viewer. A home that is
+ * no story or epic gets the blocked-nav cue. True when the key was the tile's; false with tiles
+ * off, no agent tile focused, or a workspace leaf focused (the active tab's keys).
+ */
+export function storyKeyOnFocusedAgentTile(teamKey = getActiveTeamKey()): boolean {
+  const scope = actingScopeOf(teamKey);
+  const team = teamOfScope(scope);
+  const cell = focusedTileOf(scope);
+  if (!cell) return false;
+  const viewer = useViewerStore.getState();
+  if (viewer.workspaces[team]?.some((ws) => ws.id === cell)) return false;
+  const key = tabsOf(cellsOfTeam(useTileCellTabs.getState().byTeam, team), cell).active;
+  if (tileKindOf(key) !== "agent") return false;
+  const sessionId = runningSessionOfAgentKey(key, useInboxSessionsStore.getState().sessions);
+  const home = sessionId ? selectSessionHome(viewer, sessionId) : undefined;
+  const doc = storyDocOf(home?.workspace);
+  if (!sessionId || !home || !doc) {
+    flashBlockedNavForWorkspace(home?.workspaceId, "pulse");
+    return true;
+  }
+  viewer.openStoryDocForTeam(home.teamKey, doc);
+  return true;
+}
+
+/** The scope of `teamKey`'s tiles whose tree holds keyboard focus: the own tree of a workspace a
+ *  slot area shows, else the team's foreground. */
+function keyboardScopeOf(teamKey: string): TileScopeId {
+  const active = typeof document === "undefined" ? null : document.activeElement;
+  const frame = active?.closest<HTMLElement>("[data-tile-frame]")?.dataset.tileFrame;
+  const body = active?.closest<HTMLElement>("[data-tile-body]")?.dataset.tileBody;
+  const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey);
+  const cell = frame ?? (body === undefined ? null : (cellHoldingTab(cells, body) ?? body));
+  return cell ? scopeHoldingCell(useViewerStore.getState(), teamKey, cell) : teamKey;
+}
+
+/** The scope ⌘I acts in: the tree whose tile shows the focus edge (the tile-focus store's, which
+ *  focus and a press into any tile on screen set, even one that takes no keyboard focus), else the
+ *  tree holding keyboard focus among `teamKey`'s tiles, else `teamKey`'s foreground. So the key and
+ *  the edge never name two tiles. */
+function actingScopeOf(teamKey: string): TileScopeId {
+  const { byTeam } = useTileFocus.getState();
+  const shown = (cell: string | null) =>
+    !!cell && queryShown(`[data-tile-frame="${CSS.escape(cell)}"]`) !== null;
+  if (shown(focusOfTeam(byTeam, teamKey).focused)) return teamKey;
+  const edged = Object.keys(byTeam).find((id) => shown(focusOfTeam(byTeam, id).focused));
+  return edged ?? keyboardScopeOf(teamKey);
+}
+
+/** The workspace a slot area shows whose own tree holds keyboard focus: the one ⌘I flips the
+ *  active tab of, rather than the team's active workspace. Null when focus is anywhere else. */
+export function keyboardWorkspaceOf(teamKey = getActiveTeamKey()): Workspace | null {
+  const scope = keyboardScopeOf(teamKey);
+  if (scope === teamKey) return null;
+  const workspaces = useViewerStore.getState().workspaces[teamKey] ?? [];
+  return workspaces.find((ws) => workspaceKey(teamKey, ws) === scope) ?? null;
 }
 
 /** Whether keyboard focus is in the tile `cell`: its frame, or the body of one of its tabs. */

@@ -10,6 +10,8 @@ CodeSense MCP tools. Each concept names the tools that show or change it._
 | Build a pane and choose its slot | `pane_write`, `pane_open`, `get_live_data_contract` | [Slots and pane shapes](../arc-i-dashboard-primitives/pane-shapes.html#slots) |
 | Build a file tree pane | `pane_write`, `pane_open` | [File tree panes](../arc-i-dashboard-primitives/linking.html#file-tree) |
 | Build a fast, light dashboard (cached list, visible-only totals, per-section loading) | `get_live_data_contract` | [Fast, light dashboards](../arc-i-dashboard-primitives/fast-light-dashboards.html) |
+| Build a tile over an MCP server ("a dashboard of my <server> items") | `mcp_list`, `mcp_status`, `codesense_get_tool_schema`, `get_live_data_contract` | [A tile over an MCP server](../handbook/guides/agent-builds-dashboard.md#a-tile-over-an-mcp-server) |
+| Make an app ("make me an app for this": an outside source in a tile, with verbs) | `mcp_list`, `app_validate`, `app_describe`, `tile_open`, `tile_read` | [Make a CodeSense app in 5 minutes](../arc-j-mcp/make-an-app.md) |
 | Customize the Inbox pane | `pane_write`, `pane_open` | [Customize built-in panes](../arc-i-dashboard-primitives/customize-built-in-panes.html) |
 | Fire a routine on a metadata status change | `routine_create`, `routine_update` | [Metadata trigger cookbook](../arc-g-routines/trigger-cookbook.html#metadata_change) |
 | Fire a routine on inbox mail or agent completion | `routine_create`, `routine_update` | [Event trigger cookbook](../arc-g-routines/trigger-cookbook.html#events) |
@@ -28,7 +30,7 @@ CodeSense MCP tools. Each concept names the tools that show or change it._
 | Check docs freshness | `codesense_overview`, `update_codesense_docs` | [Docs freshness](README.md#docs-freshness) |
 | Store and query records | `records_create`, `records_list`, `records_write` | [Records](../arc-i-dashboard-primitives/records.html) |
 | Configure the roles registry | `role_save`, `roles_list`, `role_state` | [Role configuration](../arc-f-inboxes-and-triage/roles.html#configuration) |
-| Group workspaces | `workspace_group_create`, `workspace_group_add`, `workspace_group_list` | [Workspace group tools](../generated/mcp-tools.json) |
+| Nest workspaces | `workspace_move`, `workspace_list`, `open_workspace` | [Workspace tools](../generated/mcp-tools.json) |
 | Create and verify a canvas | `apply_canvas`, `render_canvas` | [Canvas tools](../generated/mcp-tools.json) |
 | Find and send a GIF, meme or document attachment; configure remote media | `gif_search`, `send_message`, `reply` | [Send a GIF or image](../arc-f-inboxes-and-triage/messages.html#send-media) |
 | Keep a badge fresh while hidden | `get_live_data_contract` | [Live pane badges, with the Inbox example](../arc-i-dashboard-primitives/reacting-to-state.html#live-badge) |
@@ -550,7 +552,10 @@ To customize Inbox, Notes or the agent list, use the [built-in pane recipe](../a
 
 - A **dashboard** is an HTML file in team content, opened in CodeSense, or a **pane**: one HTML
   file in `<team>/panes/<id>.html` shown in the right pane.
-- Its scripts get `window.codesense`, a bridge to live app data and actions. Examples:
+- Its scripts get `window.codesense`, a bridge to live app data and actions. The bridge stays for
+  two things: live subscriptions and host-UI calls; agents do the same actions through the MCP
+  twin of each verb. See [what the bridge is for](../arc-i-dashboard-primitives/calling-codesense.html#what-for).
+  Examples:
   `codesense.queryContext(q)` and `subscribeContext(q, cb)` (context files by metadata),
   `codesense.sessions()` (live sessions), `codesense.agents()`, `codesense.routineResult({key})` (`key` is a `routines()` row's `id`),
   and `codesense.act(verb, args)` (`openWorkspace`, `runPrompt`, `runSkill`, `sendToSession`,
@@ -605,10 +610,11 @@ agent's display role does not itself register a queue holder. Use `role_save` an
 `roles_list` for configuration, `register_role` and `role_state` for live holders.
 Read [roles](../arc-f-inboxes-and-triage/roles.html#configuration).
 
-## Workspace groups
+## Nested workspaces
 
-A workspace group collects related workspaces for navigation. Use `workspace_group_create`,
-`workspace_group_add` and `workspace_group_list`; the
+A workspace can sit under another one, so related work collects under a parent. `workspace_move`
+puts a workspace under a parent, or back at the top level; `open_workspace` takes a `parentId` to
+make one there; `workspace_list` reads the tree. The
 [generated tool reference](../generated/mcp-tools.json) gives their arguments.
 
 ## Canvas

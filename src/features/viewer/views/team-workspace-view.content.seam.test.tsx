@@ -42,6 +42,18 @@ vi.mock("@/features/viewer/lib/tile-key-actions", async (actual) => ({
   ...(await actual<typeof import("@/features/viewer/lib/tile-key-actions")>()),
   openFileInTiles: tiles.openFileInTiles,
 }));
+// The toolbar as drawn, with the Related chip's open kept for a test to call.
+const toolbar = vi.hoisted(() => ({ onOpenFile: null as ((path: string) => void) | null }));
+vi.mock("../components/file-viewer-toolbar", async (actual) => {
+  const real = await actual<typeof import("../components/file-viewer-toolbar")>();
+  return {
+    ...real,
+    FileViewerToolbar: (props: Parameters<typeof real.FileViewerToolbar>[0]) => {
+      toolbar.onOpenFile = props.onOpenFile;
+      return real.FileViewerToolbar(props);
+    },
+  };
+});
 vi.mock("@/features/git-sync/components/redline-prose", () => ({
   RedlineProse: () => <div>Redline content</div>,
 }));
@@ -89,6 +101,7 @@ let fileTexts: Record<string, string> = {};
 let inherited = false;
 let privateConfig = false;
 let nestedPrivate = false;
+let cloneApp = false;
 let indexRead: () => Promise<unknown> = async () => [];
 let finishIndex: (() => void) | undefined;
 const calls: Array<{ command: string; args?: Record<string, unknown> }> = [];
@@ -108,6 +121,7 @@ beforeEach(() => {
   warmScopes.activate(key);
   useUiStore.setState({ fileQuickOpenOpen: false });
   tiles.openFileInTiles.mockReset().mockReturnValue(false);
+  toolbar.onOpenFile = null;
   resetContextGitStoreForTests();
   fileContentCache.clear();
   fileTexts = {};
@@ -121,6 +135,7 @@ beforeEach(() => {
   inherited = false;
   privateConfig = false;
   nestedPrivate = false;
+  cloneApp = false;
   useWorktreeRosterStore.setState({ rows: [] });
   indexRead = async () => [];
   finishIndex = undefined;
@@ -181,37 +196,53 @@ beforeEach(() => {
               },
             ],
         subEpics:
-          nestedPrivate && String(args?.teamContentPath).includes("/scratch/")
+          cloneApp && !String(args?.teamContentPath).includes("/scratch/")
             ? [
                 {
-                  dirPath: "drafts",
-                  dirName: "drafts",
-                  absoluteDirPath: `${args?.teamContentPath}/drafts`,
+                  dirPath: "app",
+                  dirName: "app",
+                  absoluteDirPath: `${args?.teamContentPath}/app`,
                   stories: [],
-                  docs: [
-                    { fileName: "draft.md", filePath: `${args?.teamContentPath}/drafts/draft.md` },
-                  ],
-                  subEpics: [],
-                  orderError: null,
-                  mainDoc: null,
-                },
-                {
-                  dirPath: "archive",
-                  dirName: "archive",
-                  absoluteDirPath: `${args?.teamContentPath}/archive`,
-                  stories: [],
-                  docs: [
-                    {
-                      fileName: "archived-plan.md",
-                      filePath: `${args?.teamContentPath}/archive/archived-plan.md`,
-                    },
-                  ],
+                  docs: [{ fileName: "spec.md", filePath: `${args?.teamContentPath}/app/spec.md` }],
                   subEpics: [],
                   orderError: null,
                   mainDoc: null,
                 },
               ]
-            : [],
+            : nestedPrivate && String(args?.teamContentPath).includes("/scratch/")
+              ? [
+                  {
+                    dirPath: "drafts",
+                    dirName: "drafts",
+                    absoluteDirPath: `${args?.teamContentPath}/drafts`,
+                    stories: [],
+                    docs: [
+                      {
+                        fileName: "draft.md",
+                        filePath: `${args?.teamContentPath}/drafts/draft.md`,
+                      },
+                    ],
+                    subEpics: [],
+                    orderError: null,
+                    mainDoc: null,
+                  },
+                  {
+                    dirPath: "archive",
+                    dirName: "archive",
+                    absoluteDirPath: `${args?.teamContentPath}/archive`,
+                    stories: [],
+                    docs: [
+                      {
+                        fileName: "archived-plan.md",
+                        filePath: `${args?.teamContentPath}/archive/archived-plan.md`,
+                      },
+                    ],
+                    subEpics: [],
+                    orderError: null,
+                    mainDoc: null,
+                  },
+                ]
+              : [],
         orderError: null,
         mainDoc: null,
       };
@@ -478,13 +509,13 @@ describe("team content with no source repository", () => {
       </TooltipProvider>,
     );
     fireEvent.click(await screen.findByRole("button", { name: "New file" }));
-    fireEvent.change(screen.getByRole("textbox", { name: /name/i }), {
-      target: { value: "idea.md" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    // No dialog: Untitled.md is made at once, in the team's root.
     await waitFor(() =>
-      expect(calls.find((c) => c.command === "create_file")?.args?.path).toBe(`${root}/idea.md`),
+      expect(calls.find((c) => c.command === "create_file")?.args?.path).toBe(
+        `${root}/Untitled.md`,
+      ),
     );
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByText("Connect your code")).toBeNull();
   });
   it("shows no error copy in the viewer or the sidebar when the org has no teams", async () => {
@@ -500,7 +531,7 @@ describe("team content with no source repository", () => {
     });
     expect(screen.queryByText(/context is unavailable/i)).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Choose a team" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Switch context repo" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Create a team" })).toBeNull();
   });
   it("still shows the recovery message when a team's context is really unavailable", async () => {
@@ -514,7 +545,9 @@ describe("team content with no source repository", () => {
     expect(
       await screen.findByText("Your context is unavailable. See the sidebar for recovery."),
     ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Choose a team" })).toBeTruthy();
+    expect(screen.getByText("Team gone isn't available in this repo.")).toBeTruthy();
+    // The shared Button, not a bare one.
+    expect(screen.getByRole("button", { name: "Switch context repo" }).dataset.slot).toBe("button");
   });
   it("reports scan failure and retries without covering the workspace", async () => {
     scanError = "Content folder cannot be read";
@@ -523,7 +556,17 @@ describe("team content with no source repository", () => {
         <TeamWorkspaceView teamKey={key} />
       </TooltipProvider>,
     );
-    expect(await screen.findByRole("alert")).toHaveTextContent(scanError);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Couldn't read team context");
+    // The scanner's own words wait behind Copy details.
+    expect(alert).not.toHaveTextContent(scanError);
+    const writeText = vi.fn(() => Promise.resolve());
+    const clipboard = vi
+      .spyOn(navigator, "clipboard", "get")
+      .mockReturnValue({ writeText } as unknown as Clipboard);
+    fireEvent.click(screen.getByRole("button", { name: "Copy details" }));
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining(scanError));
+    clipboard.mockRestore();
     scanError = null;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findAllByText("team-handbook");
@@ -544,6 +587,8 @@ describe("team content with no source repository", () => {
       </TooltipProvider>,
     );
     expect(screen.queryByText("Loading team context…")).toBeNull();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
+    expect(screen.queryByText("Reading team context…")).toBeNull();
     expect(screen.getAllByText("team-handbook").length).toBeGreaterThan(0);
   });
 
@@ -603,6 +648,19 @@ describe("team content with no source repository", () => {
       tiles.openFileInTiles.mockReturnValue(false);
       fireEvent.doubleClick(row);
       await waitFor(() => expect(shown()).toBe(handbook));
+    });
+
+    it("from the Related chip, to keep", async () => {
+      const plan = `${root}/plan.md`;
+      await renderView();
+      await waitFor(() => expect(toolbar.onOpenFile).not.toBeNull());
+      tiles.openFileInTiles.mockReturnValue(true);
+      act(() => toolbar.onOpenFile!(plan));
+      expect(tiles.openFileInTiles).toHaveBeenLastCalledWith(key, plan, undefined);
+      expect(shown()).toBeUndefined();
+      tiles.openFileInTiles.mockReturnValue(false);
+      act(() => toolbar.onOpenFile!(plan));
+      await waitFor(() => expect(shown()).toBe(plan));
     });
 
     it("from ⌘P", async () => {
@@ -892,6 +950,24 @@ it("drills into a private folder and resets folder scope when returning to clone
   expect(useViewerStore.getState().drillPaths[key]).toBe("");
 });
 
+it("switching to a workspace with no folder of its own leaves the last one's folder", async () => {
+  cloneApp = true;
+  const app = { id: "generic:app", kind: "generic", cwd: `${root}/app`, status: "ready" };
+  const home = { id: "generic:home", kind: "generic", cwd: "/scratch/home", status: "ready" };
+  useViewerStore.setState({
+    workspaces: { [key]: [app, home] } as never,
+    activeWorkspace: { [key]: app.id },
+  });
+  render(
+    <TooltipProvider>
+      <TeamWorkspaceView teamKey={key} />
+    </TooltipProvider>,
+  );
+  await vi.waitFor(() => expect(useViewerStore.getState().drillPaths[key]).toBe(`${root}/app`));
+  act(() => useViewerStore.setState({ activeWorkspace: { [key]: home.id } }));
+  await vi.waitFor(() => expect(["", root]).toContain(useViewerStore.getState().drillPaths[key]));
+});
+
 it("keeps an open team document's metadata tied to the org when the nav selects Private", async () => {
   useLocalProfileStore.setState({
     initialized: true,
@@ -978,7 +1054,9 @@ it("shows a private scan error with Retry and a working Source picker", async ()
       <TeamWorkspaceView teamKey={key} />
     </TooltipProvider>,
   );
-  expect(await screen.findByRole("alert")).toHaveTextContent(privateScanError);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Couldn't read private files");
+  expect(alert).not.toHaveTextContent(privateScanError);
   expect(screen.getByTestId("left-nav-lens-button")).toBeVisible();
   privateScanError = null;
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -1038,21 +1116,22 @@ it("can leave Private through the Source picker after its initial scan stalls", 
   expect(useViewerStore.getState().navLens[key].source).toEqual({ kind: "clone" });
 });
 
-it("hides clone pins in Private and preserves them when the source is cleared", async () => {
+it("keeps the clone's pins, but draws no Pinned section, in Private and after the source is cleared", async () => {
   useViewerStore.setState({ statusNavPinnedPaths: { [key]: ["team-handbook.md"] } });
   render(
     <TooltipProvider>
       <TeamWorkspaceView teamKey={key} />
     </TooltipProvider>,
   );
-  await screen.findByTestId("pinned-row");
+  await screen.findAllByText("team-handbook");
+  expect(screen.queryByTestId("pinned-row")).toBeNull();
   act(() => selectPrivate());
   await screen.findByText("secret");
-  expect(screen.queryByTestId("pinned-row")).toBeNull();
   expect(screen.queryByRole("button", { name: "Unpin" })).toBeNull();
   expect(useViewerStore.getState().statusNavPinnedPaths[key]).toEqual(["team-handbook.md"]);
   fireEvent.click(screen.getByRole("button", { name: "Clear Private" }));
-  await screen.findByTestId("pinned-row");
+  await screen.findAllByText("team-handbook");
+  expect(screen.queryByTestId("pinned-row")).toBeNull();
   expect(useViewerStore.getState().statusNavPinnedPaths[key]).toEqual(["team-handbook.md"]);
 });
 
@@ -1466,7 +1545,7 @@ describe("the file list during a streaming scan", () => {
     endScans = () => {};
   });
 
-  it("fills the nav from a partial without its pending rows, and a rejection shows today's error frame", async () => {
+  it("fills the nav from a partial with its pending rows, and a rejection keeps them under its error", async () => {
     const scan = streamTeamScan();
     const spies = spyOnConsumers();
     render(
@@ -1477,7 +1556,8 @@ describe("the file list during a streaming scan", () => {
     await waitFor(() => expect(scan.scans).toHaveLength(1));
     await scan.send(tree({ pending: true, progress: progress(false) }));
     await screen.findByText("parsed-plan");
-    expect(screen.queryByText("unread-plan")).toBeNull();
+    // A file not parsed yet is listed by name, in the place its story will take.
+    expect(screen.getByText("unread-plan")).toBeInTheDocument();
     // The nav's loading row gives way; the empty centre pane still says the scan is loading.
     const navLoading = screen
       .queryAllByText("Loading team context…")
@@ -1487,9 +1567,10 @@ describe("the file list during a streaming scan", () => {
     expect(spies.synced).not.toHaveBeenCalled();
     expect(spies.fileNavWrites()).toEqual([]);
 
+    // A read that fails partway keeps what it read and says so above it.
     await scan.settle({ error: "Failed to scan" });
-    expect(await screen.findByRole("alert")).toHaveTextContent("Failed to scan");
-    expect(screen.queryByText("parsed-plan")).toBeNull();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't read team context");
+    expect(screen.getByText("parsed-plan")).toBeInTheDocument();
     expect(spies.published).toEqual([]);
     expect(spies.synced).not.toHaveBeenCalled();
     expect(spies.fileNavWrites()).toEqual([]);

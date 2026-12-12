@@ -9,6 +9,11 @@
  *   (`tryOpenKeyInTiles`); one another window holds focuses that window and opens nothing here,
  *   and with every tile full or no tiles shown it opens as a viewer tab. An item whose team is
  *   not ready yet is queued and opens when the team is;
+ * - a tile, and a tab a Bring here moved for a tile (`viaTile`), opens nothing: the tile is
+ *   already in `main`'s files and its host mounts the body once the owner map names `main`. Its
+ *   seq is applied at once. For `removed_team` from a team deletion the sessions of its terminal
+ *   tiles end, through the path `closeTeam` takes for `main`'s, so a deleted team leaves no PTY
+ *   no window shows; a context detach returns the same reason and ends none;
  * - a kind this build does not know (a newer version's) opens nothing, and one notice
  *   lists how many; a move posts none, since the item was live a moment ago;
  * - an item whose team was removed (`removed_team`) is closed, with one "team was removed"
@@ -32,20 +37,27 @@ import { toast } from "sonner";
 import { tileKeysOn, tryOpenKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { logger } from "@/shared/lib/logger";
 import { parseTeamKey } from "@/shared/lib/parse-team-key";
+import { scopeNameOf } from "@/shared/lib/scope-name";
 import { resolveTeamContentContext } from "@/shared/lib/team-content-context";
-import { useOrgStore } from "@/shared/stores/org-store";
-import { useViewerStore } from "@/shared/stores/viewer-store";
+import { teamDeletionInFlight, useOrgStore } from "@/shared/stores/org-store";
+import { endTerminalSessions, useViewerStore } from "@/shared/stores/viewer-store";
 import { windowReturning } from "@/tauri/commands";
 
 import { firstNoticeOf, markSeqApplied } from "./boot-return";
-import { canonicalItemKey, TAB_ITEM_KIND, type ItemKey } from "./item-key";
+import { canonicalItemKey, TAB_ITEM_KIND, TILE_ITEM_KIND, type ItemKey } from "./item-key";
 import { resetDeletedTeamsForTests, teamWasDeleted } from "./team-removal";
+import { terminalSessionOfTile } from "./tile-session";
 import { tileKeyOfItem } from "./tile-tab-item";
 import type { ItemsReturned } from "./window-slice";
 
-/** The kinds `main` knows. Only a tab has an opener so far; a workspace, tile or notes
+/** The kinds `main` knows. A tab has an opener and a tile needs none; a workspace or notes
  *  item gets its branch with the window that shows it. */
-const KNOWN_KINDS: ReadonlySet<string> = new Set([TAB_ITEM_KIND, "workspace", "tile", "notes"]);
+const KNOWN_KINDS: ReadonlySet<string> = new Set([
+  TAB_ITEM_KIND,
+  "workspace",
+  TILE_ITEM_KIND,
+  "notes",
+]);
 
 /** The content repo `openFile` takes for `key`'s team, or `null` while the team's
  *  context is not ready. */
@@ -151,25 +163,26 @@ function plural(n: number): string {
   return `${n} ${n === 1 ? "item" : "items"}`;
 }
 
-/** One notice per team of `keys`, worded by `say`. */
-function noticePerTeam(keys: readonly ItemKey[], say: (items: string, team: string) => string) {
-  const byTeam = new Map<string, number>();
-  for (const key of keys) byTeam.set(key.team, (byTeam.get(key.team) ?? 0) + 1);
-  for (const [team, n] of byTeam) {
-    toast.info(say(plural(n), parseTeamKey(team).teamName ?? team));
+/** One notice per context repo of `keys`, worded by `say` with the repo's name. */
+function noticePerScope(keys: readonly ItemKey[], say: (items: string, scope: string) => string) {
+  const byScope = new Map<string, number>();
+  for (const key of keys) {
+    const scope = scopeNameOf(key.team);
+    byScope.set(scope, (byScope.get(scope) ?? 0) + 1);
   }
+  for (const [scope, n] of byScope) toast.info(say(plural(n), scope));
 }
 
-/** The notice for items closed because their team was removed. */
+/** The notice for items closed because their context repo was removed. */
 function noticeRemoved(keys: readonly ItemKey[]): void {
-  noticePerTeam(keys, (items, team) => `Closed ${items} of ${team}: the team was removed`);
+  noticePerScope(keys, (items, scope) => `Closed ${items} of ${scope}: it was removed`);
 }
 
-/** The notice for items not reopened because their team is unavailable. */
+/** The notice for items not reopened because their context repo is unavailable. */
 function noticeUnavailable(keys: readonly ItemKey[]): void {
-  noticePerTeam(
+  noticePerScope(
     keys,
-    (items, team) => `Couldn't reopen ${items} of ${team}: the team isn't available`,
+    (items, scope) => `Couldn't reopen ${items} of ${scope}: it isn't available`,
   );
 }
 
@@ -220,16 +233,29 @@ function applyWhenRemoved(key: ItemKey, seq: number | null): void {
 
 /** The one applier of returned items: opens, closes or lists each by its kind and its
  *  team, and marks the seqs it may confirm (see above). */
-export function applyReturnedItems({ items, reason, seqs }: ItemsReturned): void {
+export function applyReturnedItems({ items, reason, seqs, viaTile }: ItemsReturned): void {
   const removed: ItemKey[] = [];
+  const ending: string[] = [];
   const unavailable: ItemKey[] = [];
   let newer = 0;
   items.forEach((key, i) => {
     const seq = seqs[i] ?? null;
     if (reason === "removed_team") {
       removed.push(key);
+      // Only a deletion ends a session: a context detach returns the same reason.
+      const session =
+        key.kind === TILE_ITEM_KIND && teamDeletionInFlight(key.team)
+          ? terminalSessionOfTile(key.id)
+          : null;
+      if (session !== null) ending.push(session);
       // The reason is the event's word: the seq goes only once `main` sees the team gone too.
       applyWhenRemoved(key, seq);
+    } else if (
+      key.kind === TILE_ITEM_KIND ||
+      (viaTile !== undefined && key.kind === TAB_ITEM_KIND)
+    ) {
+      // Resolved at once, so `main`'s next flush confirms it and the registry stops re-sending it.
+      applySeq(seq);
     } else if (!KNOWN_KINDS.has(key.kind)) {
       // A move shows no notice, so it leaves the notice for the next time the item is sent.
       if (reason !== "move" && firstNoticeOf(seq)) newer += 1;
@@ -243,6 +269,7 @@ export function applyReturnedItems({ items, reason, seqs }: ItemsReturned): void
   if (newer > 0) {
     toast.info(`Couldn't reopen ${plural(newer)} from a newer version`);
   }
+  if (ending.length > 0) endTerminalSessions(ending, "end removed team's tile terminals");
   noticeRemoved(removed);
   noticeUnavailable(unavailable);
 }

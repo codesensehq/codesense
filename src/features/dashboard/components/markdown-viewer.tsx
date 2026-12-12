@@ -8,6 +8,7 @@ import { InfoTip } from "@/components/ui/tooltip";
 import { FileDeletedPlaceholder } from "@/shared/components/file-deleted-placeholder";
 import { resolveViewerLinkPath, type CommonViewerProps } from "@/shared/lib/viewer-file-type";
 import { basename } from "@/shared/lib/path";
+import { UNDER_PANEL_PAD } from "@/shared/lib/panel-behaviour";
 import { useEffectiveRefreshKey } from "@/shared/hooks/use-effective-refresh-key";
 import ReactMarkdown from "react-markdown";
 import { VIEWER_REMARK_PLUGINS, VIEWER_REHYPE_PLUGINS } from "@/shared/lib/markdown-render-plugins";
@@ -37,6 +38,7 @@ import type { DerivedPipelineTree } from "@/shared/lib/pipeline-graph/types";
 import { CsQueryIsland } from "./csquery/cs-query-view";
 import morphdom from "morphdom";
 import { hasMod } from "@/shared/lib/shortcuts/keystroke";
+import { tileLinkNavigate } from "@/features/viewer/lib/tile-link-navigate";
 
 // F.34: morphdom options — hoisted to module scope to avoid per-block
 // closure allocation. `onBeforeElUpdated` preserves diagram island
@@ -415,13 +417,18 @@ export const MarkdownViewer = memo(function MarkdownViewer({
   changedPaths,
   teamContentPath,
   hostTeamKey,
-  onNavigate,
+  onNavigate: hostNavigate,
   pendingHash,
   onPendingHashConsumed,
   onContentCommitted,
   tree,
   viewStateKey,
 }: MarkdownViewerProps) {
+  // A host that gives no opener (a tile) has its team's links open in the tiles with tiles on.
+  const onNavigate = useMemo(
+    () => hostNavigate ?? (hostTeamKey ? tileLinkNavigate(hostTeamKey) : undefined),
+    [hostNavigate, hostTeamKey],
+  );
   const [content, setContent] = useState<string>("");
   const lastCommittedContent = useRef<string | null>(null);
   const [hast, setHast] = useState<HastRoot | null>(null);
@@ -1293,7 +1300,7 @@ export const MarkdownViewer = memo(function MarkdownViewer({
   return (
     <div
       ref={scrollRef}
-      className={`h-full overflow-y-auto ${hasTheme ? "rounded-none" : ""}`}
+      className={`h-full overflow-y-auto ${UNDER_PANEL_PAD} ${hasTheme ? "rounded-none" : ""}`}
       style={SCROLL_CONTAINER_STYLE}
     >
       <div className={`mx-auto px-8 py-6 ${widthClass}`}>

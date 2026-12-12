@@ -379,6 +379,17 @@ describe("what satellite-root.tsx imports", () => {
     expect(forbiddenChains(SATELLITE_ROOT, forbidden)).toEqual([]);
   }, 60_000);
 
+  it("mounts the satellite's own keyboard, whose shared modules reach no skip row", () => {
+    const fromShortcuts = importsOf(SATELLITE_ROOT).find((i) =>
+      i.path.endsWith(`${sep}satellite-shortcuts.ts`),
+    );
+    expect(fromShortcuts?.names).toContain("useSatelliteShortcutHandler");
+    const forbidden = skipExports();
+    for (const shared of ["shared/hooks/handle-shortcut-keydown.ts", "app/close-for-cmd-w.ts"]) {
+      expect(forbiddenChains(resolve(SRC, shared), forbidden), shared).toEqual([]);
+    }
+  }, 60_000);
+
   it("fails on a planted import of a skip row's export or of App.tsx", () => {
     const where = appImports();
     const root = resolve(SRC, "shared/windows/planted-root.ts");

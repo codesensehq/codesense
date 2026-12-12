@@ -13,7 +13,9 @@ import { toast } from "sonner";
 import { flushAll } from "@/features/dashboard/lib/frame-lifecycle";
 import { logger } from "@/shared/lib/logger";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
+import { flushGroupCommits } from "@/shared/stores/layout-store-client";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { windowDirty } from "./window-dirty";
 import { windowReturnCheckAck } from "@/tauri/commands";
 
 import { FINISH_OR_DISCARD_EDIT, setWindowClosing } from "./closing";
@@ -37,13 +39,28 @@ export interface ReturnCheck {
 
 /** Answers the return check for this window's items. */
 export async function onReturnCheck({ budgetMs }: ReturnCheck): Promise<void> {
-  const items = sliceSource().current()?.items ?? [];
-  const dirty = items.find(isItemDirty);
-  if (dirty) {
-    useViewerStore.getState().setActiveTab(dirty.team, repoPathForItem(dirty), dirty.id);
-    toast.info(FINISH_OR_DISCARD_EDIT);
-    await ack(true);
-    return;
+  const slice = sliceSource().current();
+  const items = slice?.items ?? [];
+  if (slice?.shell === true) {
+    // The coalesced `group_commit` goes first, so the dirty read sees what is still unwritten.
+    try {
+      await flushGroupCommits();
+    } catch (e) {
+      logger.warn("windows", `return-check group flush failed: ${e}`);
+    }
+    if (windowDirty(items)) {
+      toast.info(FINISH_OR_DISCARD_EDIT);
+      await ack(true);
+      return;
+    }
+  } else {
+    const dirty = items.find(isItemDirty);
+    if (dirty) {
+      useViewerStore.getState().setActiveTab(dirty.team, repoPathForItem(dirty), dirty.id);
+      toast.info(FINISH_OR_DISCARD_EDIT);
+      await ack(true);
+      return;
+    }
   }
   setWindowClosing(true);
   try {

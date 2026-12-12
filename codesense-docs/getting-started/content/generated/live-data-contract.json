@@ -52,6 +52,7 @@
         "terminal:view",
         "terminal:control",
         "commands:run",
+        "apps:tile",
         "admin"
       ],
       "confirmable": [
@@ -87,6 +88,14 @@
         "agent": "sessions:read",
         "agents": "sessions:read",
         "analyze": "context:read",
+        "app.call": "apps:tile",
+        "app.cancel": "apps:tile",
+        "app.read": "apps:tile",
+        "app.setSettings": "apps:tile",
+        "app.settings": "apps:tile",
+        "app.signIn": "apps:tile",
+        "app.sources": "apps:tile",
+        "app.view": "apps:tile",
         "archive": "inbox:write",
         "canPasteToTerminal": "sessions:read",
         "closeTerminalTab": "sessions:stop",
@@ -127,6 +136,8 @@
         "machines": "machines:read",
         "markRead": "inbox:write",
         "markUnread": "inbox:write",
+        "mcp.call": "mcp:call:<server>",
+        "mcp.tools": "mcp:call:<server>",
         "modelRates": "sessions:read",
         "moveWorkspace": "sessions:read",
         "openAgentInbox": "inbox:read:team",
@@ -360,9 +371,9 @@
         "tier": "read"
       },
       "gifSearch": {
-        "args": "{org?: string, team?: string, query?: string, ids?: string[], limit?: number, provider?: 'giphy'|'klipy'}",
+        "args": "{org?: string, team?: string, query?: string, ids?: string[], limit?: number, provider?: 'giphy'|'klipy', cursor?: number}",
         "deny_example": "denied: gifSearch requires the Inbox pane",
-        "purpose": "Search GIFs from the Inbox pane only: message frames and other pages are refused, and it requires inbox:write. Pass exactly one of `query` (1 to 100 characters) and `ids` (1 to 10 provider ids from an earlier result); `limit` is 1 to 10, default 6. Runs the same search as the MCP tool gif_search, under the same rate limit, rating ceiling and Settings: off, no key or an unreadable keychain return their error with no network call. Each candidate also carries `previewData`, its still as a `data:` URI fetched by the host (at most 256 KB, all stills within one 3-second deadline); a still that fails or is late has none. Resolves `{status:'ok', provider, candidates}` or `{status:'error', error, message, retryAfter?}`; `error` is `mediaOff` when the team's config/inbox.yml sets media.remote: off, checked before anything else. Pass `provider` to search only the provider you asked consent for: when Settings names another one it returns `badQuery` with no key read or network call. The key never appears in a result.",
+        "purpose": "Search GIFs from the Inbox pane only: message frames and other pages are refused, and it requires inbox:write. Pass exactly one of `query` (1 to 100 characters) and `ids` (1 to 10 provider ids from an earlier result); `limit` is 1 to 10, default 6. Runs the same search as the MCP tool gif_search, under the same rate limit, rating ceiling and Settings: off, no key or an unreadable keychain return their error with no network call. Each candidate also carries `previewData`, its still as a `data:` URI fetched by the host (at most 256 KB, all stills within one 3-second deadline); a still that fails or is late has none. Resolves `{status:'ok', provider, candidates, next}` or `{status:'error', error, message, retryAfter?}`; `next` is the `cursor` that asks for the following page of the same `query` search, or `null` when the provider has no more (pass it back as `cursor` with the same `query`, `limit` and `provider`; a `null` or empty page is the end); `error` is `mediaOff` when the team's config/inbox.yml sets media.remote: off, checked before anything else. Pass `provider` to search only the provider you asked consent for: when Settings names another one it returns `badQuery` with no key read or network call. The key never appears in a result.",
         "tier": "read"
       },
       "gotoAgent": {
@@ -1031,7 +1042,7 @@
     "helpers": {
       "avatar": "kit.avatar({face?, name, size?}) → a round avatar: a built-in face ref (a sessions() row's avatar, e.g. 'builtin-funny:coffee-bot') draws that face, anything else the name's initials.",
       "call": "kit.call(verb, args) → the named helper (codesense[verb]) when this app has it, else invoke(verb, args); a call this app does not know rejects with err.unavailable === true, so show a notice instead of failing. kit.has(verb) checks first.",
-      "chat": "<script src=\"/kit/v1/chat.js\"></script> adds kit.chat, the chat the built-in panes use (it links /kit/v1/chat.css once). kit.chat.mount(el, opts) is the chat itself. kit.chat.gifPicker(el, {act, uiState, onStage, anchor, openSettings?, onClose?}) is the Inbox pane composer's GIF search popover: it asks consent once per provider (kept in ui:gif), searches after a pause, shows the stills in a 3-column grid and names each error with its fix. kit.chat.gifStage(el, {pick, onRemove?, onChange?, onEnter?}) is the staged GIF with its required alt text; its media() is the `media` for sendAsHuman and replyAsHuman. The GIF verbs work only in the Inbox pane. Types: codesense.d.ts.",
+      "chat": "<script src=\"/kit/v1/chat.js\"></script> adds kit.chat, the chat the built-in panes use (it links /kit/v1/chat.css once). kit.chat.mount(el, opts) is the chat itself. kit.chat.gifPicker(el, {act, uiState, onStage, anchor, openSettings?, onClose?}) is the Inbox pane composer's GIF search popover: it asks consent once per provider (kept in ui:gif), searches after a pause, shows the stills in a 3-column grid and names each error with its fix. kit.chat.gifStage(el, {pick, onRemove?, onChange?, onDone?}) is the staged GIF with its alt text, which is optional (the pick's title is used when the person types none); onDone hears an edit end with Enter or Esc, and its media() is the `media` for sendAsHuman and replyAsHuman. The GIF verbs work only in the Inbox pane. kit.chat.emojiPicker(el, {load, onPick?, recents?, tone?, onTone?, hint?, anchor?, onClose?}) is the All emoji picker reactions and composers share (setColumns(kit.chat.emojiColumns(width, {max})) sizes it), and kit.chat.emojiShortcodes(textarea, {load, onInsert?, tone?, host?}) the `:` shortcode list on a composer's textarea; load resolves /kit/v1/emoji.json. Types: codesense.d.ts.",
       "dag_svg": "kit.dagSvg(layout, (node) => element, {edgeClass?}) → a static <div class=\"cs-dag\">: an SVG of curved arrows with each node's element (e.g. a div.cs-dag-card) placed over it. kit.edgePath(points, direction) is the path data alone.",
       "dag_view": "const view = kit.dagView(container, {renderNode: (node) => element, renderGroup?, group?, onSelect?(id), onActivate?(id) (double-click), nodeVersion?(data), ...layoutDag options}); view.update(nodes, edges) on every read. A pannable, zoomable graph (drag or wheel to pan, pinch or ⌘-wheel to zoom, buttons to zoom and fit), packed to the view's shape. A re-read with the same shape re-renders only the nodes whose data changed and keeps pan and zoom; hovering or selecting a node lights everything upstream and downstream. view.select(id), view.center(id), view.fit(), view.layout(). Use this for an agent launch tree or a story dependency graph.",
       "h": "kit.h(tag, {class, text, style, dataset, onClick, ...attrs}, ...children) → an element; strings become text, never HTML. kit.s(...) is the same for SVG.",
@@ -1177,9 +1188,20 @@
     "prefs": "if (codesense.prefs) { const p = await codesense.prefs(); … } → this dashboard's own settings object ({} at first); await codesense.setPrefs({details: 'compact'}) merges keys (null removes one) and resolves the result. Feature-detect both (an older CodeSense has neither: fall back to localStorage). Kept in the user's app state by DashboardRef identity; a private copy inherits installedFrom preferences until its first write, then keeps its own settings. Settings survive restarts; prefer it over localStorage, which a restart clears. 16 KB per dashboard.",
     "query_schema_version": 1,
     "routines_runs_and_machines": {
+      "app_call": "await codesense.app.call(verb, args?, why?) [app_call] → {status:'ok', result:{content, structuredContent?, isError}} once it ran, {status:'cancelled'} when the person cancelled its confirm or hold, or {status:'error', error, message} with error one of not-granted (not a tile inside a valid app package, or lacks `apps:tile`), unknown-verb (the manifest declares no such verb), invalid-args (an undeclared argument, a wrong type or a missing required one), needs-login, tool-refused, upstream or timeout. Runs one data verb the app's manifest declares in `verbs:`: its `tool` on the app's own server, with `args` mapped by its `map`. A `confirm: always` verb first shows the person a confirm sheet with the verb and its arguments, then waits its `hold` before it runs.",
+      "app_cancel": "await codesense.app.cancel(verb) → {status:'ok', cancelled}: ends this tile's held call of verb, which then answers {status:'cancelled'} and sends nothing.",
+      "app_read": "await codesense.app.read(tool, args?) [tile_read] → {content, structuredContent?, isError} as the tool returned it, or {status:'error', error, message} with error one of not-granted (the page is not a tile inside a valid app package, content/apps/<id>/tiles/, or lacks `apps:tile`), needs-login, tool-refused (the tool is not in the manifest's read_tools, or its server neither marks it read-only nor lists it in the hub entry's read_tools), upstream or timeout (30 s). Only a tile inside an app package may call it, and it reaches only that app's own `server`. The engine keeps the newest 20 answers for tile_read while the tile is open. Declare `apps:tile` in <meta name=\"codesense:capabilities\">.",
+      "app_set_settings": "await codesense.app.setSettings(patch) [tile_settings] → {status:'ok', settings} or {status:'error', error:'invalid-settings', message}. Changes this instance's settings: each key a declared setting, each value of its type; null clears a value back to its default. Every open frame of the instance hears the change through codesense.app.onSettings(cb), this one included, so render from onSettings.",
+      "app_settings": "await codesense.app.settings() [tile_settings] → {status:'ok', settings} or {status:'error', error, message}. This tile instance's settings, as the tile's `settings` schema in app.yaml declares them: each default, then each saved value. Each open instance of an app keeps its own, so a filter or focus set here never changes another workspace's instance.",
+      "app_sign_in": "await codesense.app.signIn({server?}) → {status:'ok', started, signedIn} or {status:'error', error, message}. After a read or verb answered needs-login (it names its server), from the person's click: signs them in again to that source; with no server, the tile's only source (error which-source when it has several, unknown-source for a server it does not read). A server the hub logs in to opens its sign-in page and answers signedIn:true once they finish; a server that runs its own sign-in (its hub entry's sign_in) opens the browser itself and answers started:true, signedIn:false, so retry the read every few seconds until it answers.",
+      "app_sources": "await codesense.app.sources() → {status:'ok', sources:[{server, signIn:{state, checkedAt}}]}: the tile's sources, each with the sign-in state its last call or login showed (signed-in, needs-sign-in or unknown) and when; reading it never connects a server.",
+      "app_view": "await codesense.app.view({collection, rows, query?, selected?, state?}) [tile_read] → {status:'ok', rows, cached} or {status:'error', error:'invalid-view', message}. Say what the tile shows now: one of the app's live collections, its rows in display order (each an object with a string id and only declared fields of their type; at most 500 rows and 2 MB), the query, the selected row id and any view state (filter, tab, scroll anchor). An agent reads it with tile_read, so publish after every read and every change of selection or filter. A collection with `cache: files` also writes each row to ~/.codesense/users/<user>/cache.noindex/<app>/<collection>/ as markdown for agents to grep; `cached` counts the files that changed.",
       "example": "const off = codesense.onRoutinesChanged(render); render(); async function render() { const list = await codesense.routines(); for (const r of list) { const {runs} = await codesense.routineRuns({key: r.id, limit: 5}); /* draw r.name and runs[i].phase with textContent */ } }",
       "live": "codesense.onRoutinesChanged(cb) (a routine or one of its runs changed), codesense.onMachinesChanged(cb) (a machine was saved, removed, shared or changed connection state), codesense.onWorktreesChanged(cb) (a managed worktree was added or removed) each run cb on the host's payloadless nudge (window messages codesense:routines-changed, codesense:machines-changed, codesense:worktrees-changed) and return an unsubscribe: re-read then. Session progress arrives with onSessions.",
       "machines": "await codesense.machines() [list_machines with the page's org and team] → [{machineId ('local' = This Mac), kind (local|ssh), label, scope (null | {kind:'personal'} | {kind:'team', orgSlug, team}), declaration, binding, canPublish, status: {state: connected (with workspaces) | idle | connecting | handshaking | reconnecting | disconnected | unreachable | connectionFailed | needsCredential | authFailed | hostKeyChanged | notInstalled | versionMismatch | terminalServerFrozen, ...}, attention (agents there waiting on you), capabilities: {agentCallbacks}, terminalServer? (connected only: {serverVersion?, appVersion, upToDate, relation: same|older|newer|otherBuild, ...})}]. Also optional load1 (1-minute load average), cpuCount (logical cores), memUsedBytes (total minus available), memTotalBytes, diskFreeBytes, diskTotalBytes (all byte counts), diskPath (workspace volume path), sampledAt (server Unix epoch milliseconds), machineStatsSupported (false means unknown: update the terminal server). Resource values are self-reported runtime observations, never synced or reservations. MCP uses a sample under 30 seconds old or one one-shot sample; a read does not subscribe. The native Machines tab watches the machineStats topic while visible, using snapshot plus deltas every 30 seconds. This Mac first, then the team's shared machines, then your private ones.",
+      "mcp_call": "await codesense.mcp.call(server, tool, args?) [codesense_call_tool] → {content, structuredContent?, isError} as the tool returned it, or {status:'error', error, message, server?} with error one of not-granted (the frame lacks `mcp:call:<server>`; nothing ran), unknown-server, needs-login (server names it; the person signs in), tool-refused (message says what to change: a page in team content calls only the tools the server's read_tools lists, a private page also those the server marks read-only; for codesense, only a read tool with a page verb), upstream (the server's message) or timeout (30 s). server 'codesense' runs the read tool as its page verb, so list_sessions returns what sessions() does, under the verb's own grant too. The token never reaches the page. Declare the grant in <meta name=\"codesense:capabilities\">, as mcp:call:<server>; a message or hosted dashboard cannot hold it, and a dock page holds it only by the person's per-dashboard override. A page in team content reaches its own team's servers, and a command server runs only after the person approves it on this Mac.",
+      "mcp_sample": "Building a tile over an MCP server (\"a dashboard of my <server> items\"): follow handbook/guides/agent-builds-dashboard.md, \"A tile over an MCP server\", in the CodeSense docs context repo (getting-started team). Find the server with mcp_list and mcp_status, read its tools' schemas, place the page in Private content (read-only or read_tools tools) or team content (read_tools only), copy content/examples/dashboards/mcp-tool-rows.html (any server's list tool as a table) or inbox-glance.html (one adapter per server), show every error above as its own state, render server text with textContent only, and tell the person to run mcp_login <id> or mcp_approve <id> when the server needs it.",
+      "mcp_tools": "await codesense.mcp.tools(server) [codesense_search_tools] → {tools: [{name, description, inputSchema, readOnly}]} for a server the frame holds `mcp:call:<server>` for, or {status:'error', error, message, server?}. server 'codesense' lists the read tools that twin a page verb; any other id is a server in the team's config/mcp-servers.yml.",
       "model_rates": "await codesense.modelRates() [model_rates] → [{modelPrefix, effectiveFrom (YYYY-MM-DD; 1970-01-01 for a seeded list price), inputPerMtok, outputPerMtok, cacheReadPerMtok (null: 0.1x input), long ({fromTokens, inputPerMtok, outputPerMtok, cacheReadPerMtok (null: 0.1x the long input price)} or null: one price at every prompt length), source ('set by the user' after native acceptance, 'set by an agent' for effective MCP/page requests, or the seeded list price's note)}], every stored rate (USD per million tokens), by model prefix and then by day. A model's rate on a day is the latest one from on or before that day, under its longest matching prefix. act('setModelRate', …) requests one: increases apply immediately, while reductions or prices for unknown usage remain pending and return 0 changed costs. This read shows effective rates only; review pending model/date/exact prices in the affected agent's or routine's Spend cap block. Only that native Accept can apply them; pages and MCP cannot approve.",
       "role": "Everything the Routines tab, run detail, run evidence, Worktrees panel and Machines panel show. Every call returns the same shape as its MCP twin (named in brackets): a dashboard and an agent see the same data. Reads only: nothing runs, nothing is marked. Times inside routine rows are RFC 3339 strings; *AtMs / *At numbers are epoch milliseconds.",
       "routine": "await codesense.routine({key}) [routine_get data] → {id, scope, owner, owner_name, armed_here, runs_on, enabled, revision, schedule_in_words, routine (the full definition: name, task, trigger, agent, policy, ...), runs: [this Mac's last 5 runs]}. Rejects `validation: …` for an unknown key.",
@@ -1559,6 +1581,66 @@
         "presentationOnlyReason": null,
         "tier": "exempt",
         "verb": "commands.list"
+      },
+      {
+        "mcpTwin": "codesense_search_tools",
+        "presentationOnlyReason": null,
+        "tier": "exempt",
+        "verb": "mcp.tools"
+      },
+      {
+        "mcpTwin": "codesense_call_tool",
+        "presentationOnlyReason": null,
+        "tier": "exempt",
+        "verb": "mcp.call"
+      },
+      {
+        "mcpTwin": "tile_read",
+        "presentationOnlyReason": null,
+        "tier": "exempt",
+        "verb": "app.read"
+      },
+      {
+        "mcpTwin": "tile_read",
+        "presentationOnlyReason": null,
+        "tier": "exempt",
+        "verb": "app.view"
+      },
+      {
+        "mcpTwin": "app_call",
+        "presentationOnlyReason": null,
+        "tier": "exempt",
+        "verb": "app.call"
+      },
+      {
+        "mcpTwin": null,
+        "presentationOnlyReason": "ends a held call of the page's own app.call; an agent has no held call",
+        "tier": "exempt",
+        "verb": "app.cancel"
+      },
+      {
+        "mcpTwin": "tile_settings",
+        "presentationOnlyReason": null,
+        "tier": "exempt",
+        "verb": "app.settings"
+      },
+      {
+        "mcpTwin": "tile_settings",
+        "presentationOnlyReason": null,
+        "tier": "exempt",
+        "verb": "app.setSettings"
+      },
+      {
+        "mcpTwin": null,
+        "presentationOnlyReason": "signs the person in to the tile's own server; an agent uses mcp_login",
+        "tier": "exempt",
+        "verb": "app.signIn"
+      },
+      {
+        "mcpTwin": null,
+        "presentationOnlyReason": "the tile's own sources and their sign-in state; an agent reads mcp_list",
+        "tier": "exempt",
+        "verb": "app.sources"
       },
       {
         "tier": "read",

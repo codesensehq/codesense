@@ -10,6 +10,12 @@ import type { AgentRow } from "@/tauri/commands";
 import { resetAgentsStoreForTests, useAgentsStore } from "../stores/agents-store";
 import { NewAgentDialog } from "./new-agent-dialog";
 
+const { tiles } = vi.hoisted(() => ({ tiles: { on: false } }));
+vi.mock("@/features/shell/lib/use-tiles-flag", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/shell/lib/use-tiles-flag")>()),
+  useTilesFlag: () => tiles.on,
+}));
+
 function template(key: string, name: string, runtime: AgentRow["runtime"], description: string) {
   return {
     key,
@@ -54,6 +60,7 @@ function renderDialog() {
 }
 
 beforeEach(() => {
+  tiles.on = false;
   resetAgentsStoreForTests();
   useAgentsStore.setState({
     rows: ROWS.filter((row) => row.scope !== "builtin" || isAgentRuntime(row.runtime)),
@@ -155,6 +162,24 @@ describe("NewAgentDialog", () => {
     fireEvent.click(dialog().getByTestId("new-agent-scope-team"));
     fireEvent.click(dialog().getByRole("button", { name: "Use Claude" }));
     expect(copyToMine).toHaveBeenCalledWith("builtin/claude", { org: "acme", team: "api" });
+  });
+
+  it("with tiles on, offers Personal and Shared with no team name, and Shared saves to the active team", () => {
+    tiles.on = true;
+    renderDialog();
+    expect(dialog().getByTestId("new-agent-scope-personal")).toHaveTextContent("Personal");
+    const shared = dialog().getByTestId("new-agent-scope-team");
+    expect(shared).toHaveTextContent("Shared");
+    expect(dialog().queryByText(/Team ·|api/)).toBeNull();
+    fireEvent.click(shared);
+    expect(dialog().queryByText(/Teammates/)).toBeNull();
+    fireEvent.click(dialog().getByRole("button", { name: "Use Claude" }));
+    expect(copyToMine).toHaveBeenCalledWith("builtin/claude", { org: "acme", team: "api" });
+  });
+
+  it("with tiles off, names the team", () => {
+    renderDialog();
+    expect(dialog().getByTestId("new-agent-scope-team")).toHaveTextContent("Team · api");
   });
 
   it("offers Team only when a team is open, and says why not", () => {

@@ -136,6 +136,78 @@ pub(crate) fn thread_sessions_in(
     thread_sessions(&UsageStore::open(&path)?, agent, story)
 }
 
+/// The most sessions one role's chat holds: its newest ones.
+const ROLE_SESSIONS: usize = 10;
+
+/// One recorded session of a role: its tab session, its handle, when it was recorded and when
+/// it ended (`None` while it runs).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RoleSession {
+    pub session_id: String,
+    pub handle: Option<String>,
+    pub started_at_ms: i64,
+    pub ended_at_ms: Option<i64>,
+}
+
+/// The recorded sessions of `ids` (a role's holders), oldest first by when each was recorded, at
+/// most the newest [`ROLE_SESSIONS`], each with its handle and the end `session_end` holds. An id
+/// with no record is left out.
+pub(crate) fn role_sessions(
+    store: &UsageStore,
+    ids: &[String],
+) -> Result<Vec<RoleSession>, String> {
+    let mut role = Vec::new();
+    for id in ids {
+        let Some(record) = UsageStore::read_session_record(store, id)? else {
+            continue;
+        };
+        let ended_at_ms = store
+            .conn
+            .query_row(
+                "SELECT ended_at_ms FROM session_end WHERE session_id = ?1",
+                [&record.session_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(super::db_err)?;
+        role.push(RoleSession {
+            session_id: record.session_id,
+            handle: record.handle,
+            started_at_ms: record.recorded_at_ms,
+            ended_at_ms,
+        });
+    }
+    role.sort_by_key(|s| s.started_at_ms);
+    let skip = role.len().saturating_sub(ROLE_SESSIONS);
+    Ok(role.split_off(skip))
+}
+
+/// The tab session `asked` (a tab session id, or a handle) names, as the usage store records it,
+/// with its handle.
+pub(crate) fn recorded_session(
+    store: &UsageStore,
+    asked: &str,
+) -> Result<Option<(String, Option<String>)>, String> {
+    let asked = str::trim(asked);
+    let tab = match UsageStore::read_session_record(store, asked)? {
+        Some(record) => return Ok(Some((record.session_id, record.handle))),
+        None => session_for_handle(store, asked)?,
+    };
+    Ok(tab.map(|tab| (tab, Some(asked.to_string()))))
+}
+
+/// Run `read` on the usage store under `home`; a home with no store reads `T::default()`.
+pub(crate) fn with_usage_in<T: Default>(
+    home: &Path,
+    read: impl FnOnce(&UsageStore) -> Result<T, String>,
+) -> Result<T, String> {
+    let path = home.join("usage.sqlite");
+    if !Path::exists(&path) {
+        return Ok(T::default());
+    }
+    read(&UsageStore::open(&path)?)
+}
+
 /// The earlier sessions of the same saved agent and story as `record`, oldest first, less the
 /// concurrent live `seats` (by tab session id). A session with no agent or no story (none, or
 /// blank) has no handoff chain.

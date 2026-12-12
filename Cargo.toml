@@ -7,7 +7,9 @@ members = [
     "src-tauri/crates/codesense-host-proto",
     "src-tauri/crates/codesense-pty-core",
     "src-tauri/crates/codesense-fs-core",
+    "src-tauri/crates/codesense-office",
     "src-tauri/crates/codesense-session-server",
+    "src-tauri/crates/codesense-browser-helper",
 ]
 # Vendored third-party crates build as dependencies only (see each one's PATCHES.md).
 exclude = ["src-tauri/vendor/tauri-plugin-wdio-webdriver"]

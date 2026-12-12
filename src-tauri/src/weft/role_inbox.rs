@@ -23,6 +23,11 @@ use super::store::WeftStore;
 /// elapses; one with a session is renewed by the app while the session runs.
 pub const DEFAULT_REGISTRATION_TTL_SECS: i64 = 60;
 
+/// Registration TTL for a local session-held registration. The app renews it every
+/// [`crate::commands::role_inbox::ROLE_RENEW_INTERVAL`] while the holder's tab runs, so
+/// a holder that dies without releasing frees its role after this long, not a minute.
+pub const SESSION_REGISTRATION_TTL_SECS: i64 = 15;
+
 /// Default claim TTL. A claim stale past this is eligible for reclaim.
 pub const DEFAULT_CLAIM_TTL_SECS: i64 = 60;
 
@@ -425,15 +430,34 @@ pub fn register_role_as(
         write_audit_public(&tx, REG, "mutate", 0)?;
     }
 
-    let pending_count: i64 = tx.query_row(
+    let (pending_count, rows) = role_snapshot(&tx, role)?;
+
+    tx.commit()?;
+
+    Ok(RegistrationOutcome {
+        instance_id: instance.to_string(),
+        session_id: session.map(str::to_string),
+        exclusive: options.exclusive,
+        generation,
+        expires_at,
+        pending_count,
+        accepted_unacked: rows,
+    })
+}
+
+/// What a registering instance is told about `role`'s queue in one store: how many
+/// deliveries wait, and the work an earlier instance accepted and never acknowledged
+/// (so a re-registering instance may adopt it).
+pub(crate) fn role_snapshot(
+    conn: &rusqlite::Connection,
+    role: &str,
+) -> rusqlite::Result<(i64, Vec<AcceptedWork>)> {
+    let pending_count: i64 = conn.query_row(
         "SELECT COUNT(*) FROM wv_role_delivery WHERE role=?1 AND state='pending'",
         params![role],
         |r| r.get(0),
     )?;
-
-    // Collect accepted-but-unacknowledged deliveries for this role so the caller
-    // can adopt them. A fresh register with no prior work returns an empty vec.
-    let mut stmt = tx.prepare(
+    let mut stmt = conn.prepare(
         "SELECT d.delivery_id, d.role, r.receipt_id, d.message_id, r.kind, r.queue_item_id \
          FROM wv_role_delivery d \
          JOIN wv_role_acceptance_receipt r ON r.delivery_id = d.delivery_id \
@@ -452,19 +476,7 @@ pub fn register_role_as(
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    drop(stmt);
-
-    tx.commit()?;
-
-    Ok(RegistrationOutcome {
-        instance_id: instance.to_string(),
-        session_id: session.map(str::to_string),
-        exclusive: options.exclusive,
-        generation,
-        expires_at,
-        pending_count,
-        accepted_unacked: rows,
-    })
+    Ok((pending_count, rows))
 }
 
 /// Claim up to `limit` pending deliveries for `role` under this registration.
@@ -591,9 +603,15 @@ pub fn claim_role_messages_with_ttl(
             continue;
         };
         let token = Uuid::new_v4().to_string();
+        // Work an earlier claim accepted comes back accepted: the new claimant adopts its
+        // receipt and acks it, and a release keeps it rather than requeue it. Reclaimed as
+        // `claimed`, it could never be acked and went round the queue again every lapse.
         let updated = tx.execute(
             "UPDATE wv_role_delivery \
-             SET state='claimed', claim_token=?2, claim_owner_instance=?3, \
+             SET state=CASE WHEN EXISTS (SELECT 1 FROM wv_role_acceptance_receipt r \
+                                         WHERE r.delivery_id=?1) \
+                            THEN 'accepted' ELSE 'claimed' END, \
+                 claim_token=?2, claim_owner_instance=?3, \
                  claim_owner_generation=?4, claim_expires_at=?5, \
                  first_claimed_at=COALESCE(first_claimed_at, ?6) \
              WHERE delivery_id=?1 AND state='pending'",
@@ -781,6 +799,29 @@ pub fn ack_role_message(
     let _ = now; // reserved for future touched_at columns.
     tx.commit()?;
     Ok(())
+}
+
+/// How many deliveries of `role` the instance's registration at `generation` still holds
+/// unfinished: claimed, or accepted and not yet acknowledged, with a live claim. A claim
+/// that has lapsed returns to pending at the next claim, so it is not held.
+pub fn held_deliveries(
+    store: &WeftStore,
+    role: &str,
+    instance_id: &str,
+    generation: i64,
+    now: i64,
+) -> RoleInboxResult<u64> {
+    let role = stored_role(role)?;
+    let instance = stored_instance(instance_id)?;
+    let held: i64 = store.conn()?.query_row(
+        "SELECT COUNT(*) FROM wv_role_delivery \
+         WHERE role=?1 AND state IN ('claimed','accepted') \
+           AND claim_owner_instance=?2 AND claim_owner_generation=?3 \
+           AND claim_expires_at > ?4",
+        params![role, instance, generation, now],
+        |r| r.get(0),
+    )?;
+    Ok(u64::try_from(held).unwrap_or(0))
 }
 
 /// Release this instance's registration + any still-claimed-but-unaccepted
@@ -2212,6 +2253,57 @@ mod tests {
         let existing = cb[0].existing_receipt.as_ref().unwrap();
         assert_eq!(existing.receipt_id, receipt);
         assert_eq!(existing.kind, AcceptKind::Work);
+        // inst-b's release keeps the adopted work: it is accepted, not back in the queue.
+        release_role(&store, "triage", "inst-b", b.generation).unwrap();
+        let c = register_role(&store, "triage", "inst-c", later).unwrap();
+        assert!(
+            claim_role_messages(&store, "triage", "inst-c", c.generation, 10, later)
+                .unwrap()
+                .is_empty(),
+            "a release never requeues accepted work"
+        );
+    }
+
+    #[test]
+    fn a_later_holder_acks_the_work_it_adopted() {
+        let (store, _td) = open();
+        let now = 1_000_000;
+        let (_m, delivery_id) = insert_pending(&store, "triage", "x", now);
+        let a = register_role(&store, "triage", "inst-a", now).unwrap();
+        let ca = claim_role_messages(&store, "triage", "inst-a", a.generation, 10, now).unwrap();
+        let receipt = accept_role_message(
+            &store,
+            delivery_id,
+            &ca[0].claim_token,
+            "inst-a",
+            a.generation,
+            AcceptKind::Work,
+            "n",
+            now,
+        )
+        .unwrap();
+        // inst-a's claim lapses; inst-b reclaims and acks the receipt it adopted.
+        let later = now + DEFAULT_CLAIM_TTL_SECS + 1;
+        let b = register_role(&store, "triage", "inst-b", later).unwrap();
+        let cb = claim_role_messages(&store, "triage", "inst-b", b.generation, 10, later).unwrap();
+        ack_role_message(
+            &store,
+            delivery_id,
+            &cb[0].claim_token,
+            "inst-b",
+            b.generation,
+            &receipt,
+            later,
+        )
+        .expect("the adopted receipt acks");
+        // Done: past another lapse, nobody is handed it again.
+        let after = later + DEFAULT_CLAIM_TTL_SECS + 1;
+        let c = register_role(&store, "triage", "inst-c", after).unwrap();
+        assert!(
+            claim_role_messages(&store, "triage", "inst-c", c.generation, 10, after)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     // send_message role form.

@@ -32,9 +32,7 @@ async function spills(frame: any) {
   });
 }
 const worlds: [string, () => any][] = [
-  ["teams", () => previewWorld({ arrange: "teams" })],
-  ["manager", () => previewWorld({ arrange: "manager" })],
-  ["status", () => previewWorld({ arrange: "status" })],
+  ["list", () => previewWorld()],
   ["capture", () => ({ ...agentListCaptureFixtures(), width: 236, height: 700 })],
 ];
 for (const id of themes)

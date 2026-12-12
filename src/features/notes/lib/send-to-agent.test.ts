@@ -39,6 +39,25 @@ describe("sendToAgent", () => {
     await expect(sendToAgent(LOCAL, "do it")).resolves.toEqual({ kind: "sent" });
   });
 
+  it("text typed before an ask opened reads as typed, not sent", async () => {
+    for (const machine of [null, "box"]) {
+      h.send.mockResolvedValue(
+        result({
+          status: "typed",
+          submitted: false,
+          machine,
+          code: "askOpen",
+          message: "the text sits in its input unsubmitted",
+        }),
+      );
+      const where = machine ? " on box" : "";
+      await expect(sendToAgent(LOCAL, "do it")).resolves.toEqual({
+        kind: "typed",
+        message: `Typed into local-barb${where} but not submitted: the text sits in its input unsubmitted.`,
+      });
+    }
+  });
+
   it("sends to a remote agent by its remote handle", async () => {
     h.send.mockResolvedValue(result({ machine: "codesense-test-1" }));
     await expect(sendToAgent(REMOTE, "go")).resolves.toEqual({ kind: "sent" });

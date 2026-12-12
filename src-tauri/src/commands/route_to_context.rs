@@ -83,8 +83,10 @@ impl ActiveContext {
                 &self.org_slug,
             )
             .ok()?;
-            Some(crate::context_repo::path_to_team_content_dir(
-                &org_root, team,
+            Some(crate::context_repo::team_view_dir(
+                &org_root,
+                team,
+                crate::context_repo::DirKind::Content,
             ))
         })
     }
@@ -224,7 +226,12 @@ fn team_sync_states(org_slug: &str, org_root: &Path) -> Vec<OrgTeamEntry> {
             // `.is_dir()` (not `.exists()`): a stray file or dangling symlink at the
             // content path is not a usable content dir — report it not-synced so a
             // downstream writer never targets a non-directory.
-            let synced = crate::context_repo::path_to_team_content_dir(org_root, &t.name).is_dir();
+            let synced = crate::context_repo::team_view_dir(
+                org_root,
+                &t.name,
+                crate::context_repo::DirKind::Content,
+            )
+            .is_dir();
             OrgTeamEntry {
                 org: org_slug.to_string(),
                 team: t.name,
@@ -636,6 +643,7 @@ pub(crate) async fn run_route_for(
     // `TeamWorkspace` deserializes to it, and `TeamRepo` is refused at the
     // parameter boundary.
     let LayerId::TeamProjection = layer;
+    super::role_handoff::refuse_frozen_role_name(&logical_name).map_err(RouteError::Message)?;
     let ctx = derive_ctx(app).await?;
     tokio::task::spawn_blocking(move || {
         let target = crate::agents::ManifestTarget {
@@ -767,6 +775,7 @@ pub(crate) async fn run_unroute(
     _slug: SourceRepoSlug,
     logical_name: String,
 ) -> Result<(), RouteError> {
+    super::role_handoff::refuse_frozen_role_name(&logical_name).map_err(RouteError::Message)?;
     let ctx = derive_ctx(app).await?;
     tokio::task::spawn_blocking(move || {
         // The workspace's own registration (its org, team and repo), as the

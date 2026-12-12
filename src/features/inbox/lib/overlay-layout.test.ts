@@ -11,7 +11,7 @@ describe("overlayLayout", () => {
       { width: "XS", height: "short", head: "one-line", record: "own-line", pins: "line" },
     ],
     [300, 700, { width: "XS", height: "tall", head: "two-line", record: "own-line", pins: "rows" }],
-    [900, 250, { width: "L", height: "short", head: "one-line", record: "in-head", pins: "rail" }],
+    [900, 250, { width: "L", height: "short", head: "one-line", record: "in-head", pins: "line" }],
     [
       640,
       480,
@@ -29,9 +29,11 @@ describe("overlayLayout", () => {
     expect(overlayLayout(400, 600).showKind).toBe(true);
   });
 
-  it("uses the line of chips when short and narrow, or medium and under 480 wide", () => {
+  it("uses the line of chips when short at any width, or medium and under 480 wide", () => {
     expect(overlayLayout(639, 300).pins).toBe("line");
-    expect(overlayLayout(640, 300).pins).toBe("rail");
+    // Never a column beside the chat: a short, wide chat keeps its pane's whole width.
+    expect(overlayLayout(640, 300).pins).toBe("line");
+    expect(overlayLayout(1600, 300).pins).toBe("line");
     expect(overlayLayout(479, 500).pins).toBe("line");
     expect(overlayLayout(480, 360).pins).toBe("tiles");
   });
@@ -49,11 +51,13 @@ describe("overlayLayout", () => {
     expect(overlayLayout(250, 700).recordFields).toEqual(["cost", "story"]);
   });
 
-  it("sets text at 13 px from 400 × 480, else 12 px, and avatars go when XS or short", () => {
+  it("sets text at 13 px from 400 × 480, else 12 px, and avatars stay small when XS or short and grow with the width", () => {
     expect(overlayLayout(400, 480).textPx).toBe(13);
     expect(overlayLayout(399, 480).textPx).toBe(12);
-    expect(overlayLayout(300, 700).avatars).toBe(false);
-    expect(overlayLayout(900, 250).avatars).toBe(false);
-    expect(overlayLayout(420, 690).avatars).toBe(true);
+    expect(overlayLayout(300, 700).avatars).toBe("sm");
+    expect(overlayLayout(900, 250).avatars).toBe("sm");
+    expect(overlayLayout(420, 690).avatars).toBe("sm");
+    expect(overlayLayout(500, 690).avatars).toBe("md");
+    expect(overlayLayout(820, 690).avatars).toBe("lg");
   });
 });

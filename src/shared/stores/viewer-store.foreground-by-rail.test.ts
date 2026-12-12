@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { presetOfTree } from "@/shared/tiling/mosaic-tree";
 import "@/test/prefs-state-fixture";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
@@ -28,11 +29,14 @@ import {
   activeForegroundLayout,
   activeForegroundTiles,
   activeRailKey,
-  buildRailKeyIndex,
   defaultForegroundLayout,
   type Workspace,
 } from "./viewer-store";
-import { trayWorkspaceOrder, railKeyOf } from "@/features/viewer/lib/group-workspaces-by-epic";
+import {
+  buildWorkspaceGrouping,
+  trayWorkspaceOrder,
+  railKeyOf,
+} from "@/features/viewer/lib/group-workspaces-by-epic";
 import type { DerivedPipelineTree } from "@/shared/lib/pipeline-graph/types";
 import * as commands from "@/tauri/commands";
 
@@ -238,7 +242,7 @@ describe("setters route through the slot (AC-5)", () => {
     expect(useViewerStore.getState().foregroundLayout[TEAM]).toBeUndefined();
   });
 
-  it("grouped mode: placeWorkspaceTile (drag-split) writes the selected rail's custom root", () => {
+  it("grouped mode: placeWorkspaceTile (drag-split) writes the selected rail's root and its preset", () => {
     useViewerStore.setState({
       workspaces: { [TEAM]: ALL },
       trayMode: { [TEAM]: "grouped" },
@@ -250,8 +254,11 @@ describe("setters route through the slot (AC-5)", () => {
       .getState()
       .placeWorkspaceTile(TEAM, "A-2", { targetWorkspaceId: "A-1", axis: "column", side: "after" });
     const alpha = useViewerStore.getState().foregroundLayoutByRail[TEAM].alpha;
-    expect(alpha.preset).toBe("custom");
     expect(alpha.root).not.toBeNull();
+    // The stored preset is what the tree is laid out as (the Arrange menu reads the same): an even
+    // split of two below each other is "rows", not a blanket "custom".
+    expect(alpha.preset).toBe(presetOfTree(alpha.root!));
+    expect(alpha.preset).toBe("rows");
     expect(useViewerStore.getState().foregroundLayout[TEAM]).toBeUndefined();
   });
 
@@ -269,11 +276,11 @@ describe("setters route through the slot (AC-5)", () => {
 });
 
 describe("railKeyByWorkspaceId — rebuilt by syncWorkspaceFrontmatter (identity with the tray)", () => {
-  it("matches buildRailKeyIndex over the same tray grouping (trayWorkspaceOrder + railKeyOf)", () => {
+  it("matches buildWorkspaceGrouping's rail index over the same tray grouping (trayWorkspaceOrder + railKeyOf)", () => {
     useViewerStore.setState({ workspaces: { [TEAM]: ALL } });
     useViewerStore.getState().syncWorkspaceFrontmatter(TEAM, tree);
 
-    const expected = buildRailKeyIndex(ALL, {}, tree);
+    const expected = buildWorkspaceGrouping(ALL, {}, tree).railKeyIndex;
     expect(useViewerStore.getState().railKeyByWorkspaceId[TEAM]).toEqual(expected);
     // …and the index equals what the tray itself would compute, per workspace.
     const fromTray: Record<string, string> = {};

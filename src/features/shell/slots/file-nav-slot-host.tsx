@@ -25,8 +25,8 @@ import { useDocumentVisible } from "@/features/inbox/hooks/use-document-visible"
 import { useDashboardProfileStore } from "@/features/dashboard/lib/dashboard-profile";
 import { liveHub } from "@/features/dashboard/lib/live-hub";
 import { useOrgStore } from "@/shared/stores/org-store";
+import { navDrawnCollapsed } from "@/shared/stores/nav-drawn";
 import { useViewerStore } from "@/shared/stores/viewer-store";
-import { useNavSolverFolded } from "@/shared/stores/nav-solver-fold";
 import { buildTeamKey } from "@/shared/lib/team-key";
 import { NativeSlotProvider } from "./native-slot-context";
 import { selectedRefs } from "./reveal-slot";
@@ -48,10 +48,14 @@ function useChoice() {
   return org && profile ? selectedRefs("file-nav", org)[0] : undefined;
 }
 
-/** Native content stays in its team view. Only a chosen dashboard needs a measured mount. */
+/**
+ * Native content stays in its team view. Only a chosen dashboard needs a measured mount.
+ * `native` keeps the built-in tree whatever dashboard the profile chose (the tiled nav).
+ */
 export function FileNavSlotMount(props: {
   teamKey: string;
   selected?: string;
+  native?: boolean;
   children: ReactNode;
 }) {
   const child = props.children;
@@ -70,13 +74,16 @@ export function FileNavSlotMount(props: {
 function FileNavSlotMountBody({
   teamKey,
   selected,
+  native: nativeOnly = false,
   children,
 }: {
   teamKey: string;
   selected?: string;
+  native?: boolean;
   children: ReactNode;
 }) {
-  const choice = useChoice();
+  const chosenRef = useChoice();
+  const choice = nativeOnly ? undefined : chosenRef;
   const org = useOrgStore((s) => s.activeOrgSlug);
   const team = useOrgStore((s) => s.activeTeamName);
   const active = !!org && !!team && buildTeamKey(org, team) === teamKey;
@@ -160,10 +167,7 @@ export function FileNavSlotHost() {
     [],
   );
   const mount = useMount((s) => s.mount);
-  const solverFolded = useNavSolverFolded(mount?.teamKey ?? null);
-  const collapsed =
-    useViewerStore((s) => (mount ? (s.navCollapsed[mount.teamKey] ?? false) : true)) ||
-    solverFolded;
+  const collapsed = useViewerStore((s) => (mount ? navDrawnCollapsed(s, mount.teamKey) : true));
   const visible = !!mount && !collapsed && mount.rect.width > 0 && mount.rect.height > 0;
   const documentVisible = useDocumentVisible();
   const current = useSingleSlotDashboard("file-nav", visible && documentVisible);

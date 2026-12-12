@@ -149,7 +149,8 @@ export function AgentAvatar({
   pieceSize,
 }: {
   face: AgentFace;
-  role: AgentRole;
+  /** Its role as a chess piece badge; none draws the bare face. */
+  role: AgentRole | null;
   /** The colour of the role piece (a CSS colour), or none for the muted ink. */
   pieceTone: string | null;
   size?: number;
@@ -164,17 +165,19 @@ export function AgentAvatar({
   return (
     <span className={cn("ag-avatar", className)} style={{ width: size, height: size }}>
       <AgentFaceView face={face} size={size} tag={tag} />
-      <span
-        key={role.piece}
-        className="ag-piece"
-        style={{ ["--ag-piece-color" as string]: color, width: badge, height: badge }}
-        title={`Hierarchy: ${role.label}`}
-      >
-        <PieceGlyph
-          piece={role.piece}
-          style={{ width: Math.round(badge * 0.74), height: Math.round(badge * 0.74) }}
-        />
-      </span>
+      {role && (
+        <span
+          key={role.piece}
+          className="ag-piece"
+          style={{ ["--ag-piece-color" as string]: color, width: badge, height: badge }}
+          title={`Hierarchy: ${role.label}`}
+        >
+          <PieceGlyph
+            piece={role.piece}
+            style={{ width: Math.round(badge * 0.74), height: Math.round(badge * 0.74) }}
+          />
+        </span>
+      )}
     </span>
   );
 }

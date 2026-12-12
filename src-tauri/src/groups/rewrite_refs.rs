@@ -14,9 +14,15 @@
 //!   under the org's folder (`generic:` and an epic's `integration:` path) goes through the one
 //!   team-folder rule, `rewrite_team_segment`.
 //!
-//! Story pages, diffs, notes, the Inbox, workspace ids and terminal tabs hold no path and no team
-//! and are never rewritten; nor is any ref of another org or team. A ref that no longer resolves
-//! after a change the app didn't see is kept, never dropped.
+//! - **One key** ([`RefRewrite::Exact`]) replaces a tile key that equals `from` exactly. It
+//!   rewrites tile trees and closed entries but never a window's pins: a pin is an app's button,
+//!   not one item. The older Notes tile (`notes:scratch`, which showed whichever note was
+//!   active) follows the note it showed this way, at every launch ([`follow_notes_tile`]).
+//!
+//! Story pages, diffs, the Inbox, workspace ids and terminal tabs hold no path and no team and
+//! are never rewritten, nor are notes but by [`RefRewrite::Exact`]; nor is any ref of another org
+//! or team. A ref that no longer resolves after a change the app didn't see is kept, never
+//! dropped.
 
 use std::path::{Path, PathBuf};
 
@@ -56,6 +62,8 @@ pub enum RefRewrite {
         old: String,
         new: String,
     },
+    /// The tile key `from`, exactly, is now `to`. Pins are left as they are.
+    Exact { from: String, to: String },
 }
 
 /// What a rewrite did: the groups it wrote with their new `rev`, the ones it left as they were
@@ -78,6 +86,7 @@ fn org_team_rest(rest: &str) -> Option<(&str, &str, &str)> {
 /// changed.
 pub fn rewrite_ref(leaf: &str, rewrite: &RefRewrite) -> Option<String> {
     match rewrite {
+        RefRewrite::Exact { from, to } => bool::then(leaf == *from, || String::from(to)),
         RefRewrite::Path { from, to } => {
             let (org, team, path) = org_team_rest(str::strip_prefix(leaf, DOC_PREFIX)?)?;
             if org != from.org || team != from.team {
@@ -169,6 +178,10 @@ impl GroupStore {
                 }
             }
         }
+        // A window's pins are its app buttons: one exact key is a tile's, never a button's.
+        if let RefRewrite::Exact { .. } = rewrite {
+            return Ok(done);
+        }
         match GroupStore::map_pins(self, &map) {
             Ok(pins) => done.pins = pins,
             Err(error) => Vec::push(
@@ -230,7 +243,8 @@ pub(crate) fn place_of(end: &MovedEnd) -> Option<DocPlace> {
     if org_root != crate::context_repo::inheritance::normalize(&end.org_root) {
         return None;
     }
-    let content = crate::context_repo::path_to_team_content_dir(&org_root, &team);
+    let content =
+        crate::context_repo::team_view_dir(&org_root, &team, crate::context_repo::DirKind::Content);
     let normalized = crate::context_repo::inheritance::normalize(&end.path);
     let relative = Result::ok(Path::strip_prefix(&normalized, &content))?;
     let parts: Vec<String> = Iterator::collect(Iterator::map(Path::components(relative), |part| {
@@ -327,8 +341,18 @@ fn rewrite_and_publish<R: tauri::Runtime>(
         Err(StoreError::TilesOff) => return Ok(false),
         Err(error) => return Err(ToString::to_string(&error)),
     };
+    publish_rewritten(app, store, &done);
+    Ok(true)
+}
+
+/// Publishes each group `done` wrote and, once, the pins when it rewrote any.
+fn publish_rewritten<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    store: &GroupStore,
+    done: &Rewritten,
+) {
     for (id, why) in &done.skipped {
-        log::warn!(target: "group_store", "a rename left the group {id} as it was: {why}");
+        log::warn!(target: "group_store", "a rewrite left the group {id} as it was: {why}");
     }
     for (id, _) in &done.files {
         if let Err(e) = crate::live_hub::groups::publish_change(app, store, id) {
@@ -338,7 +362,31 @@ fn rewrite_and_publish<R: tauri::Runtime>(
     if done.pins {
         publish_pins(app, GroupStore::org(store));
     }
-    Ok(true)
+}
+
+/// The older Notes tile's key: one tile for every note, showing whichever was active.
+pub(crate) const NOTES_TILE_KEY: &str = "notes:scratch";
+
+/// Every `notes:scratch` tile and closed entry in `store`'s group files names the note `id` now
+/// (`notes:<id>`), published to every window; a window's pins keep it. Safe to run at every
+/// launch: once nothing holds the old key it writes nothing. Returns how many groups it wrote,
+/// 0 with the tiles flag off.
+pub(crate) fn follow_notes_tile<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    store: &GroupStore,
+    id: &str,
+) -> Result<usize, String> {
+    let rewrite = RefRewrite::Exact {
+        from: String::from(NOTES_TILE_KEY),
+        to: format!("notes:{id}"),
+    };
+    let done = match GroupStore::rewrite_refs(store, &rewrite) {
+        Ok(done) => done,
+        Err(StoreError::TilesOff) => return Ok(0),
+        Err(error) => return Err(ToString::to_string(&error)),
+    };
+    publish_rewritten(app, store, &done);
+    Ok(Vec::len(&done.files))
 }
 
 /// Tells every window that `org`'s window pins changed, so each window of that org reads its

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { readFileSync } from "node:fs";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -13,6 +12,7 @@ import { TabBarFitContext } from "@/shared/tiling/use-tile-size-class";
 import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { openTab, type CellTabsMap } from "@/shared/tiling/tile-tabs";
 
+import { declared } from "@/test/declared-css";
 import { setTileDragView } from "@/features/viewer/lib/tile-drag-state";
 import {
   requestTileTabMenu,
@@ -47,8 +47,12 @@ function bar(props: Partial<Parameters<typeof TileTabBar>[0]> = {}) {
   );
 }
 
+/** A tab's own ×, drawn beside its pill inside the tab's wrapper. */
+const ownClose = (key: string) =>
+  document.querySelector<HTMLElement>(`[data-tile-tab="${key}"] [data-tile-tab-close]`)!;
+
 describe("TileTabBar", () => {
-  it("shows the bar for one tab: its tab, + New tab, the controls, ⋯ and ✕", () => {
+  it("shows the bar for one tab: its tab with its own ✕, + New tab, the controls and ⋯", () => {
     bar({
       onNewTab: vi.fn(),
       controls: <button type="button">Edit</button>,
@@ -62,7 +66,9 @@ describe("TileTabBar", () => {
     expect(screen.getByRole("button", { name: "New tab" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "More for team-handbook.md" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Close team-handbook.md" })).toBeTruthy();
+    // The tab's own ✕ shows at rest; the strip draws no second one.
+    expect(screen.queryByRole("button", { name: "Close team-handbook.md" })).toBeNull();
+    expect(ownClose(DOC.key).className).toContain("opacity-100");
   });
 
   it("draws no + New tab and no ⋯ without them", () => {
@@ -101,7 +107,7 @@ describe("TileTabBar", () => {
     bar({ tabs: [DOC, shell], onSelect, onClose });
     fireEvent.click(screen.getByRole("tab", { name: "zsh" }));
     expect(onSelect).toHaveBeenCalledWith("tab_7F3e");
-    fireEvent.click(screen.getByRole("button", { name: "Close team-handbook.md" }));
+    fireEvent.click(ownClose(DOC.key));
     expect(onClose).toHaveBeenLastCalledWith(DOC.key);
     fireEvent.pointerDown(screen.getByRole("tab", { name: "zsh" }), { button: 1 });
     expect(onClose).toHaveBeenLastCalledWith("tab_7F3e");
@@ -203,27 +209,57 @@ describe("TileTabBar", () => {
 });
 
 describe("TileTabBar on a file tab", () => {
-  it("draws the 6 px dot as the close control while unsaved, named Unsaved, close", () => {
+  it("draws the 6 px dot as the tab's close while unsaved, and the tab says unsaved", () => {
     const onClose = vi.fn();
     bar({ tabs: [{ ...DOC, dirty: true }], onClose });
-    const close = screen.getByRole("button", { name: "Unsaved, close" });
-    expect(screen.queryByRole("button", { name: "Close team-handbook.md" })).toBeNull();
-    const dot = close.querySelector("[data-tile-tab-dot]");
+    expect(screen.getByRole("tab", { name: /^team-handbook\.md.*, unsaved$/ })).toBeTruthy();
+    const own = ownClose(DOC.key);
+    const dot = own.querySelector("[data-tile-tab-dot]");
     expect(dot?.className).toContain("h-1.5");
     expect(dot?.className).toContain("w-1.5");
-    // The tab's own close shows the dot always, not only on hover, and closes the same way.
-    const own = document.querySelector<HTMLElement>("[data-tile-tab-close]")!;
-    expect(own.querySelector("[data-tile-tab-dot]")).not.toBeNull();
+    // The dot shows always, not only on hover, and closes the tab.
     expect(own.className).toContain("opacity-100");
-    fireEvent.click(close);
     fireEvent.click(own);
-    expect(onClose.mock.calls).toEqual([[DOC.key], [DOC.key]]);
+    expect(onClose.mock.calls).toEqual([[DOC.key]]);
   });
 
-  it("draws ✕ again once saved", () => {
+  it("draws ✕ again once saved, and the tab no longer says unsaved", () => {
     bar({ tabs: [{ ...DOC, dirty: false }] });
-    expect(screen.getByRole("button", { name: "Close team-handbook.md" })).toBeTruthy();
+    expect(ownClose(DOC.key).querySelector("svg")).not.toBeNull();
     expect(document.querySelector("[data-tile-tab-dot]")).toBeNull();
+    expect(
+      screen.getByRole("tab", { name: /^team-handbook\.md/ }).getAttribute("aria-label"),
+    ).not.toMatch(/unsaved/);
+  });
+
+  it("leaves a sole tab's close to its group's ×: one tile, one close", () => {
+    const close = () => document.querySelector("[data-tile-tab-close]");
+    const { unmount } = bar({ tabs: [DOC], groupCloses: true });
+    expect(close()).toBeNull();
+    unmount();
+    // Unsaved, its dot stays: it says so and closes from the tab.
+    const dirty = bar({ tabs: [{ ...DOC, dirty: true }], groupCloses: true });
+    expect(close()?.querySelector("[data-tile-tab-dot]")).not.toBeNull();
+    dirty.unmount();
+    // Two tabs, each closes on its own.
+    const shell: TileTab = { key: "tab_7F3e", kind: "shell", name: "zsh" };
+    bar({ tabs: [DOC, shell], groupCloses: true });
+    expect(document.querySelectorAll("[data-tile-tab-close]")).toHaveLength(2);
+  });
+
+  it("dims an unloaded tab's icon and says it was unloaded in its name", () => {
+    const { rerender } = bar({ tabs: [{ ...DOC, unloaded: true }] });
+    expect(
+      screen.getByRole("tab", { name: "team-handbook.md · unloaded to save memory" }),
+    ).toBeTruthy();
+    expect(document.querySelector("[data-tile-tab-unloaded]")?.className).toContain("opacity-50");
+    rerender(
+      <TooltipProvider>
+        <TileTabBar tabs={[DOC]} activeKey={DOC.key} onSelect={vi.fn()} onClose={vi.fn()} />
+      </TooltipProvider>,
+    );
+    expect(screen.getByRole("tab", { name: "team-handbook.md" })).toBeTruthy();
+    expect(document.querySelector("[data-tile-tab-unloaded]")).toBeNull();
   });
 
   it("names a preview tab in italics, and a pinned one upright", () => {
@@ -258,7 +294,7 @@ describe("TileTabBar under the tiles' drag", () => {
     fireEvent.pointerDown(screen.getByTestId("tile-tab-bar"), { button: 0 });
     expect(onDragPress).toHaveBeenLastCalledWith(expect.anything(), null);
     fireEvent.pointerDown(screen.getByRole("button", { name: "New tab" }), { button: 0 });
-    fireEvent.pointerDown(screen.getByRole("button", { name: "Close team-handbook.md" }), {
+    fireEvent.pointerDown(ownClose(DOC.key), {
       button: 0,
     });
     fireEvent.pointerDown(screen.getByTestId("tile-tab-bar"), { button: 2 });
@@ -317,7 +353,33 @@ describe("TileTabBar under the tiles' drag", () => {
   });
 });
 
+/** Each tab draws 100 px wide, "+N" 40 px, and the lane `room` px. */
+function layOut(room: number) {
+  const rect = (width: number) => ({
+    width,
+    height: 24,
+    top: 0,
+    left: 0,
+    right: width,
+    bottom: 24,
+  });
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    if (this.hasAttribute("data-tile-tab")) return rect(100) as DOMRect;
+    if (this.hasAttribute("data-tile-tab-more")) return rect(40) as DOMRect;
+    return rect(0) as DOMRect;
+  });
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.querySelector(":scope > [role='tablist']") ? room : 0;
+  });
+}
+
 describe("TileTabBar in a narrow tile", () => {
+  afterEach(() => vi.restoreAllMocks());
+
   const tab = (n: number, name = `docs/plans/tab-${n}.md`): TileTab => ({
     key: `doc:acme:core/tab-${n}.md`,
     kind: "file",
@@ -329,7 +391,9 @@ describe("TileTabBar in a narrow tile", () => {
     name: "a very long agent name that cannot fit",
     chip: <span>Team 2</span>,
   };
+  // The lane keeps what the bar's controls leave of the tile's width: 70 px here.
   function narrow(width: number, props: Partial<Parameters<typeof TileTabBar>[0]> = {}) {
+    layOut(width - 70);
     const tabs = props.tabs ?? [tab(1), tab(2), tab(3), tab(4)];
     return render(
       <TooltipProvider>
@@ -373,6 +437,40 @@ describe("TileTabBar in a narrow tile", () => {
     );
   });
 
+  // Every group kind a workspace holds: files, agents, shells and a mix of them.
+  const shell: TileTab = { key: "term:acme:core/shell-1", kind: "shell", name: "zsh" };
+  const KINDS: [string, TileTab[]][] = [
+    ["file", [tab(1), tab(2)]],
+    ["agent", [agent, { ...agent, key: "agent:acme:team-2/other.bot_2", name: "other" }]],
+    ["terminal", [shell]],
+    ["mixed", [agent, shell, tab(1)]],
+  ];
+  it.each(KINDS.flatMap(([kind, tabs]) => [250, 420, 1200].map((w) => [kind, w, tabs])))(
+    "a %s group at %i px draws no –, □ or × of its own (its header's, SV-TW-331), and ⋯ holds the tile's menu",
+    async (_kind, width, tabs) => {
+      const all = tabs as TileTab[];
+      narrow(width as number, {
+        tabs: all,
+        activeKey: all[0]!.key,
+        tileMenu: <div role="menuitem">Own</div>,
+      });
+      expect(screen.queryByRole("button", { name: /tile group$/ })).toBeNull();
+      fireEvent.pointerDown(screen.getByRole("button", { name: /^More for/ }), {
+        button: 0,
+        ctrlKey: false,
+      });
+      expect(await screen.findByRole("menuitem", { name: "Own" })).toBeTruthy();
+    },
+  );
+
+  it("× closes the active tab", () => {
+    const onClose = vi.fn();
+    narrow(420, { onClose });
+    const active = screen.getByRole("tab", { selected: true });
+    fireEvent.click(active.parentElement!.querySelector<HTMLElement>("[data-tile-tab-close]")!);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     [250, 1, "+3"],
     [300, 1, "+3"],
@@ -412,18 +510,42 @@ describe("TileTabBar in a narrow tile", () => {
       "qa, waiting for you",
       "ux, waiting for you",
     ]);
-    expect(within(items[0]).getByTestId("mark-dev")).toBeInTheDocument();
+    // Each row wears the one "?" mark, whatever badge its tab carries.
+    expect(items.every((item) => item.querySelector("[data-tile-tab-waiting]"))).toBe(true);
+    expect(items.every((item) => item.querySelector("[data-tile-tab-more-needs-name]"))).toBe(true);
   });
 
-  it("at 420 px the waiting tabs take the slots after the active one, ahead of the others", () => {
+  it("+N keeps a folded crashed or offline agent's mark on its row and says so", async () => {
+    const problemTab = (name: string, problem: "crashed" | "offline"): TileTab => ({
+      key: `agent:acme:core/${name}`,
+      kind: "agent",
+      name,
+      problem,
+    });
+    const tabs = [tab(1), problemTab("qa", "offline"), problemTab("dev", "crashed")];
+    narrow(250, { tabs, activeKey: tab(1).key });
+    const more = screen.getByRole("button", { name: "2 more tabs, 2 crashed or offline" });
+    expect(more.querySelector("[data-tile-tab-more-problem]")?.getAttribute("data-mark")).toBe(
+      "crashed",
+    );
+    fireEvent.pointerDown(more, { button: 0, ctrlKey: false });
+    const items = await screen.findAllByRole("menuitem");
+    expect(items.map((item) => item.getAttribute("aria-label"))).toEqual([
+      "qa, machine offline",
+      "dev, crashed",
+    ]);
+    expect(items[1].querySelector('[data-tile-tab-problem="crashed"]')).not.toBeNull();
+  });
+
+  it("folds by what is measured: a wide tab takes the room two would, and +N says who waits", () => {
     const tabs = [tab(1), tab(2), tab(3), waitingTab("dev")];
     narrow(420, { tabs });
     expect(shownTabs().map((t) => t.getAttribute("aria-label"))).toEqual([
       "docs/plans/tab-1.md",
       "docs/plans/tab-2.md",
-      "dev, waiting for you",
+      "docs/plans/tab-3.md",
     ]);
-    expect(screen.getByRole("button", { name: "1 more tabs" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "1 more tabs, 1 waiting for you" })).toBeTruthy();
   });
 
   it("+N lists the folded tabs and picks one through onSelect", async () => {
@@ -447,17 +569,8 @@ describe("TileTabBar in a narrow tile", () => {
   });
 });
 
-/** What `styles/tile-focus.css` declares for `prop` on `el`: the last rule that matches, its rules
- *  being written in the order they override (jsdom's computed style drops `var()`). */
-function declared(el: Element, prop: string): string | undefined {
-  const css = readFileSync("src/styles/tile-focus.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-  let value: string | undefined;
-  for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
-    const at = body.match(new RegExp(`(?:^|;)\\s*${prop}:\\s*([^;]+)`));
-    if (at && el.matches(selector.trim())) value = at[1].trim();
-  }
-  return value;
-}
+/** What `styles/tile-focus.css` declares for `prop` on `el`. */
+const focusCss = (el: Element, prop: string) => declared("src/styles/tile-focus.css", el, prop);
 
 describe("TileTabFrame in the tile host", () => {
   const counts = bodyCounts();
@@ -564,7 +677,7 @@ describe("TileTabFrame in the tile host", () => {
     expect(screen.getByTestId(`counted-${SHELL}`)).toBe(body);
   });
 
-  it("draws a pin's overlay with no tab bar, as a region named for it, and keeps its body", () => {
+  it("draws a pin in the pane with no tab bar, as a region named for it, and keeps its body", () => {
     const PIN = "doc:acme:core/pinned.md";
     const pins = new Set([PIN]);
     const one: CellTabsMap = new Map();
@@ -575,6 +688,9 @@ describe("TileTabFrame in the tile host", () => {
       onClose: vi.fn(),
       menuOf: () => <DropdownMenuItem>Split right</DropdownMenuItem>,
     };
+    // The workbench's one body layer and the pane's place beside the tiles.
+    const layer = document.body.appendChild(document.createElement("div"));
+    const slot = document.body.appendChild(document.createElement("div"));
     const Pinned = ({ node, overlay }: { node: MosaicNode; overlay: string | null }) => (
       <TileTabsContext.Provider value={view}>
         <TileHost
@@ -583,14 +699,17 @@ describe("TileTabFrame in the tile host", () => {
           wrapBody={TileTabFrame}
           cellTabs={one}
           pins={pins}
-          overlay={overlay}
+          paneKey={overlay}
+          paneSlot={slot}
+          bodyLayer={layer}
           onSizesCommit={vi.fn()}
         />
       </TileTabsContext.Provider>
     );
     const page = render(<Pinned node={leaf(DOC.key)} overlay={PIN} />);
     const body = screen.getByTestId(`body-${PIN}`);
-    const overlay = body.closest("[data-tile-overlay]") as HTMLElement;
+    expect(layer.contains(body)).toBe(true);
+    const overlay = body.closest("[data-tile-pane]") as HTMLElement;
     // No tab, close, drag or tile menu: those act on a tile the tree holds.
     expect(within(overlay).queryByTestId("tile-tab-bar")).toBeNull();
     expect(within(overlay).queryByRole("tab")).toBeNull();
@@ -601,6 +720,7 @@ describe("TileTabFrame in the tile host", () => {
     act(() => page.rerender(<Pinned node={row(DOC.key, PIN)} overlay={null} />));
     expect(screen.getByTestId(`body-${PIN}`)).toBe(body);
     expect(counts.mounts[PIN]).toBeUndefined();
+    expect(layer.contains(body)).toBe(true);
     const frame = body.closest("[data-tile-frame]") as HTMLElement;
     expect(within(frame).getByRole("tab", { name: PIN })).toBeTruthy();
   });
@@ -624,7 +744,7 @@ describe("TileTabFrame in the tile host", () => {
     expect(ids.size).toBe(2);
   });
 
-  it("marks the focused tile's frames only, and its selected tab alone takes the accent", () => {
+  it("marks the focused tile's frames only, and its selected tab alone carries the focus line", () => {
     const NOTES = "doc:acme:core/notes.md";
     const cells = openTab(new Map(), DOC.key, SHELL);
     const view = render(<Window cells={cells} node={row(DOC.key, NOTES)} focused={NOTES} />);
@@ -641,14 +761,61 @@ describe("TileTabFrame in the tile host", () => {
     act(() => view.rerender(<Window cells={cells} node={row(DOC.key, NOTES)} focused={null} />));
     expect(document.querySelectorAll("[data-tile-focused]")).toHaveLength(0);
 
-    // The stylesheet: the focused tile's selected tab is underlined in the focus colour and its
-    // bar tinted with it; every other tile's selected tab is underlined in grey.
+    // The stylesheet: every selected tab is a raised fill in an even 1 px ring; the focused tile's
+    // adds one 2 px line in the focus colour along its lower edge, and nothing else marks focus.
     act(() => view.rerender(<Window cells={cells} node={row(DOC.key, NOTES)} focused={NOTES} />));
     const tab = (key: string) => within(frameOf(key)).getByRole("tab", { selected: true });
     const bar = (key: string) => within(frameOf(key)).getByTestId("tile-tab-bar");
-    expect(declared(tab(NOTES), "box-shadow")).toBe("inset 0 -2px 0 var(--ring)");
-    expect(declared(tab(SHELL), "box-shadow")).toBe("inset 0 -2px 0 var(--muted-foreground)");
-    expect(declared(bar(NOTES), "background-color")).toContain("var(--ring)");
-    expect(declared(bar(SHELL), "background-color")).toBeUndefined();
+    const shadow = (key: string) => focusCss(tab(key), "box-shadow")?.replace(/\s+/g, " ");
+    for (const key of [NOTES, SHELL])
+      expect(focusCss(tab(key), "background-color")).toBe("var(--cs-tab-fill)");
+    // The focus line is the tab's edge bar (`edge-bar.css`), straight, not a shadow.
+    expect(shadow(NOTES)).toBe("var(--cs-tab-ring)");
+    expect(shadow(SHELL)).toBe("var(--cs-tab-ring)");
+    for (const key of [NOTES, SHELL]) expect(tab(key).classList).toContain("cs-edge-bar-bottom");
+    expect(focusCss(tab(NOTES), "--cs-edge-bar")).toBe("var(--ring)");
+    expect(focusCss(tab(SHELL), "--cs-edge-bar")).toBeUndefined();
+    // Light: the surfaces sit close together, so the ring carries the tab, focused or not.
+    expect(focusCss(tab(NOTES), "--cs-tab-ring")).toBe(
+      "inset 0 0 0 1px color-mix(in srgb, var(--foreground) 70%, transparent)",
+    );
+    expect(focusCss(tab(SHELL), "--cs-tab-ring")).toBe(
+      "inset 0 0 0 1px color-mix(in srgb, var(--foreground) 70%, transparent)",
+    );
+    expect(focusCss(tab(SHELL), "--cs-tab-fill")).toBe("var(--background)");
+    for (const key of [NOTES, SHELL]) {
+      expect(tab(key).className).toMatch(/(^|\s)h-6(\s|$)/);
+      expect(tab(key).className).toMatch(/(^|\s)rounded-\[6px\](\s|$)/);
+      expect(tab(key).className).not.toMatch(/rounded-t-|border-t|-mb-px/);
+    }
+    // No tint on the focused tile's bar: the tab line is the one mark.
+    expect(focusCss(bar(NOTES), "background-color")).toBeUndefined();
+    expect(focusCss(bar(SHELL), "background-color")).toBeUndefined();
+  });
+
+  it("raises a dark theme's selected tabs, and the focused tile's carries only the focus line", () => {
+    // Set before the render: jsdom's selector cache does not see a later theme change.
+    document.documentElement.classList.add("dark");
+    try {
+      const NOTES = "doc:acme:core/notes.md";
+      const cells = openTab(new Map(), DOC.key, SHELL);
+      render(<Window cells={cells} node={row(DOC.key, NOTES)} focused={NOTES} />);
+      const tab = (key: string) =>
+        within(
+          screen.getByTestId(`body-${key}`).closest("[data-tile-frame]") as HTMLElement,
+        ).getByRole("tab", { selected: true });
+      expect(focusCss(tab(NOTES), "--cs-tab-ring")).toBe(
+        "inset 0 0 0 1px color-mix(in srgb, var(--foreground) 15%, transparent)",
+      );
+      expect(focusCss(tab(NOTES), "--cs-tab-fill")).toBe("var(--theme-surface-viewer-raised)");
+      expect(focusCss(tab(NOTES), "box-shadow")).toBe("var(--cs-tab-ring)");
+      expect(focusCss(tab(NOTES), "--cs-edge-bar")).toBe("var(--ring)");
+      expect(focusCss(tab(SHELL), "--cs-tab-ring")).toBe(
+        "inset 0 0 0 1px color-mix(in srgb, var(--foreground) 15%, transparent)",
+      );
+      expect(focusCss(tab(SHELL), "--cs-tab-fill")).toBe("var(--theme-surface-viewer-raised)");
+    } finally {
+      document.documentElement.classList.remove("dark");
+    }
   });
 });

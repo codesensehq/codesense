@@ -277,6 +277,7 @@ export default tseslint.config(
       "**/*.sh", // shell scripts (e.g. *.test.sh) are not JS
       "dist/",
       "node_modules/",
+      ".vite/",
       "src-tauri/",
       "target/",
       "target-*",

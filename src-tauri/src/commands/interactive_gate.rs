@@ -58,6 +58,12 @@ pub const INTERACTIVE_VERBS: &[&str] = &[
     "attach_context_repository",
     "detach_context_repository",
     "test_machine_connection",
+    // Opens the person's browser to sign in to a team MCP server.
+    "mcp_login",
+    // Starts a command server the person approves, by its exact command line.
+    "mcp_approve",
+    // Reads the person's Claude config (names only) and writes the team's server list.
+    "mcp_import",
     "enroll_private_machine_account",
     "install_terminal_server",
     "prepare_machine_terminal_server_replacement",
@@ -88,6 +94,9 @@ pub const INTERACTIVE_VERBS: &[&str] = &[
     "cancel_remote_agent_task",
     "open_workspace",
     "send_to_session",
+    // Read and answer another agent's held permission ask: it types into that CLI.
+    "permission_ask_read",
+    "permission_answer",
     // SW-AGR-9 (SPEC §9.5): every wake delivery into a live session, and every
     // session-timer change, passes the same tier as `send_to_session`. Gated in
     // `crate::delivery::authority`, the one path wakes and timers take.
@@ -123,14 +132,39 @@ pub const INTERACTIVE_VERBS: &[&str] = &[
     // verbs; the cross-check is one-way).
     "close_terminal_tab",
     "close_workspace",
-    "workspace_group_edit",
-    "workspace_group_list",
-    "workspace_group_create",
-    "workspace_group_rename",
-    "workspace_group_set_members",
-    "workspace_group_add",
-    "workspace_group_remove",
-    "workspace_group_delete",
+    // An agent's tile open, and the verbs that change what the person sees: `pane_open` (the
+    // alias of `tile_open` with the tiles flag on) and `reorder_workspace`. Not `wv_*` verbs,
+    // so deliberately absent from `crate::weft::WV_INTERACTIVE_VERBS` (the cross-check is
+    // one-way). Gated at their `mcp/handler.rs` dispatch branches.
+    "tile_open",
+    // An agent reads what an open app tile shows (`tile_read`).
+    "tile_read",
+    // An agent asks an open app tile to take a declared view action (`tile_act`).
+    "tile_act",
+    // An agent reads or changes an open app tile instance's settings (`tile_settings`).
+    "tile_settings",
+    "tile_rename",
+    // Pause or resume one agent's work in tiles (`presence_pause`, `presence_resume`).
+    "presence_pause",
+    "presence_resume",
+    // Who may use the person's apps, set by the agent they talk to (`present_set`).
+    "present_set",
+    "tile_move",
+    "tile_close",
+    "file_rename",
+    "file_duplicate",
+    "file_history",
+    "file_export",
+    "sheet_read",
+    "sheet_write",
+    "pane_open",
+    "pane_close",
+    "reorder_workspace",
+    // Named workspaces: list, close, and delete (creator-only; asks first if anything runs).
+    "workspace_list",
+    "workspace_close",
+    "workspace_delete",
+    "workspace_move",
     "wv_spawn_worker",
     "wv_post_assertion",
     "wv_classify_action",
@@ -567,6 +601,28 @@ mod tests {
         // registered verb — the gate only admits a verb that is in this set.
         assert!(INTERACTIVE_VERBS.contains(&"close_workspace"));
         assert!(InteractiveGate::admit("close_workspace").is_ok());
+    }
+
+    /// Every interactive verb is a served MCP tool, so a removed tool leaves no stale entry. The
+    /// exceptions are the gate's non-MCP doors: wake delivery and the Weft dispatch bridge.
+    #[test]
+    fn every_interactive_verb_is_a_served_tool() {
+        const NOT_MCP: &[&str] = &["wake_deliver", "wv_dispatch_worker"];
+        const PUBLISH_ONLY: &[&str] = &[
+            "create_dashboard",
+            "publish_dashboard",
+            "unpublish_dashboard",
+            "share_dashboard",
+        ];
+        let router = crate::mcp::handler::CodesenseHandler::served_tool_router();
+        for name in INTERACTIVE_VERBS {
+            if NOT_MCP.contains(name)
+                || (!cfg!(feature = "dashboard-publish") && PUBLISH_ONLY.contains(name))
+            {
+                continue;
+            }
+            assert!(router.get(name).is_some(), "{name} is gated but not served");
+        }
     }
 
     fn literal_admit_calls(source: &str) -> Vec<(u32, String)> {

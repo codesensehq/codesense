@@ -9,7 +9,7 @@
 //!
 //! | Action | Default |
 //! |---|---|
-//! | `Viewer` | `main` |
+//! | `Viewer { caller }` | `caller` when it is a shell satellite (`shell: true`, whatever it shows), else `main` |
 //! | `ForItem(key)` | the owner of `key`, else `main`, whatever its kind |
 //! | `PaneOpen { workspace }` | the owner of `workspace`, else `main`; `main` too when that owner holds no Layout (it has no room for a panel) |
 //! | `ShowLayout { layout, caller }` | the window holding `layout`, else `caller` |
@@ -28,8 +28,10 @@ use super::registry::{Locked, WindowRegistry};
 /// What a window is wanted for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TargetAction {
-    /// A viewer or dashboard open.
-    Viewer,
+    /// A viewer or dashboard open from the window `caller`.
+    Viewer {
+        caller: String,
+    },
     ForItem(ItemKey),
     /// `pane_open` from an agent: the calling agent's workspace key.
     PaneOpen {
@@ -85,7 +87,10 @@ pub fn resolve_target(
         |label: &String| Locked::has_window(&locked, label) && !Locked::is_pending(&locked, label);
     let main = || MAIN_LABEL.to_owned();
     Ok(match action {
-        TargetAction::Viewer => main(),
+        TargetAction::Viewer { caller } => Option::filter(Some(caller), |c| {
+            c != MAIN_LABEL && ready(c) && Locked::is_shell(&locked, c)
+        })
+        .unwrap_or_else(main),
         TargetAction::ForItem(key) => {
             Option::filter(Some(Locked::item_owner(&locked, &key)), ready).unwrap_or_else(main)
         }
@@ -151,10 +156,66 @@ mod defaults {
         }
     }
 
+    fn viewer(caller: &str) -> TargetAction {
+        TargetAction::Viewer {
+            caller: caller.into(),
+        }
+    }
+
+    #[derive(serde::Deserialize)]
+    struct ViewerRow {
+        name: String,
+        window: String,
+        shell: bool,
+        shows: Option<String>,
+        target: String,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct ViewerFixture {
+        rows: Vec<ViewerRow>,
+    }
+
+    /// The table `viewer-target.test.ts` reads too, so the row and the dashboard's callers agree.
     #[test]
-    fn a_viewer_opens_in_main() {
+    fn a_viewer_opens_in_its_shell_window_else_in_main() {
+        let fixture: ViewerFixture =
+            serde_json::from_str(include_str!("fixtures/viewer-target.json")).unwrap();
+        for row in fixture.rows {
+            let host = Recorder::default();
+            let reg = reg(&host);
+            let caller = if row.window == "main" {
+                MAIN_LABEL
+            } else {
+                "sat-3"
+            };
+            if caller != MAIN_LABEL {
+                reg.add_satellite(&host, caller).unwrap();
+                reg.ready(&host, caller).unwrap();
+            }
+            if row.shell {
+                let attached = std::collections::BTreeSet::from(["acme".to_owned()]);
+                reg.set_repo(&host, caller, "acme".into(), &attached).unwrap();
+                reg.set_layout(&host, caller, caller, Some("acme:fg-morning".into()))
+                    .unwrap();
+                reg.set_layout(&host, caller, caller, row.shows.clone())
+                    .unwrap();
+            }
+            let want = if row.target == "caller" {
+                caller
+            } else {
+                MAIN_LABEL
+            };
+            assert_eq!(resolve(&reg, viewer(caller)), want, "{}", row.name);
+        }
+    }
+
+    #[test]
+    fn a_viewer_from_a_pending_or_unknown_window_opens_in_main() {
         let host = Recorder::default();
-        assert_eq!(resolve(&reg(&host), TargetAction::Viewer), "main");
+        let reg = reg(&host);
+        assert_eq!(resolve(&reg, viewer("sat-2")), "main");
+        assert_eq!(resolve(&reg, viewer("sat-9")), "main");
     }
 
     #[test]
@@ -240,7 +301,7 @@ mod defaults {
     fn a_named_window_must_exist_and_be_ready() {
         let host = Recorder::default();
         let reg = reg(&host);
-        let named = |label| resolve_target(&reg, TargetAction::Viewer, Some(label), &MainOnly);
+        let named = |label| resolve_target(&reg, viewer("main"), Some(label), &MainOnly);
         assert_eq!(named("sat-1"), Ok("sat-1".to_owned()));
         assert_eq!(named("main"), Ok("main".to_owned()));
         assert!(named("sat-2").unwrap_err().starts_with("window not ready"));

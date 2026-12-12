@@ -91,6 +91,19 @@ impl Policy {
             .per_dashboard
             .get(dashboard)
             .and_then(|p| p.grant.as_ref());
+        // The `mcp:call:<server>` family is open-ended, so it is never granted wholesale: only the
+        // servers the person's override names, or the page declares where its source may.
+        let mut family: Vec<String> = override_grant
+            .map(Vec::as_slice)
+            .unwrap_or(declared)
+            .iter()
+            .filter(|cap| {
+                super::capabilities::mcp_call_allows(slot, scope, override_grant.is_some(), cap)
+            })
+            .cloned()
+            .collect();
+        family.sort();
+        family.dedup();
         super::capabilities::ALL
             .iter()
             .filter(|cap| {
@@ -108,6 +121,7 @@ impl Policy {
                     }
             })
             .map(|s| (*s).to_owned())
+            .chain(family)
             .collect()
     }
     /// Policy: whether agents are kept from a dashboard command. Team-safe locks a

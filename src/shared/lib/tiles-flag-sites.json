@@ -30,6 +30,51 @@
     "what": "runs an agent's tile or group verb on a group file"
   },
   {
+    "file": "src-tauri/src/groups/landing.rs",
+    "fn": "open_tile",
+    "what": "lands an agent's tile_open in a window's group file"
+  },
+  {
+    "file": "src-tauri/src/mcp/tile_tools.rs",
+    "fn": "group_list",
+    "what": "lists the context repo's group files for group_list"
+  },
+  {
+    "file": "src-tauri/src/mcp/tile_tools.rs",
+    "fn": "group_get",
+    "what": "reads one group file's arrangement for group_get"
+  },
+  {
+    "file": "src-tauri/src/mcp/tile_tools.rs",
+    "fn": "viewer_group",
+    "what": "reads the focused window's arrangement for get_viewer_state"
+  },
+  {
+    "file": "src-tauri/src/mcp/tile_tools.rs",
+    "fn": "canvas_ref",
+    "what": "maps a canvas apply_canvas wrote to the doc tile it lands as"
+  },
+  {
+    "file": "src-tauri/src/mcp/permission_answer.rs",
+    "fn": "read_ask",
+    "what": "reads another agent's held permission ask for permission_ask_read"
+  },
+  {
+    "file": "src-tauri/src/mcp/permission_answer.rs",
+    "fn": "answer",
+    "what": "types a permission card's answer into another agent's CLI for permission_answer"
+  },
+  {
+    "file": "src-tauri/src/mcp/terminal_tile.rs",
+    "fn": "place_in_tile",
+    "what": "asks the window to place open_terminal_tab's new shell in a tile"
+  },
+  {
+    "file": "src-tauri/src/mcp/terminal_tile.rs",
+    "fn": "place_launch_in_tile",
+    "what": "places a launch's new terminal session in a tile tab of its workspace"
+  },
+  {
     "file": "src-tauri/src/context_repo/scratch_space.rs",
     "fn": "exclude_group_files",
     "what": "writes the group exclude lines into the scratch repo"
@@ -40,8 +85,24 @@
     "what": "creates the group folder and its .gitignore"
   },
   {
-    "file": "src/features/shell/components/tile-host-mount.tsx",
-    "what": "mounts the tile host, in the terminal section while it shows and over the content area while it is hidden, each tile kind's body in its tab frame; its flag read is the terminal section's too"
+    "file": "src/features/shell/lib/use-tiles-flag.ts",
+    "what": "the one read of the flag the tile host mounts on (in the terminal section while it shows and over the content area while it is hidden, each tile kind's body in its tab frame); the terminal section reads it too"
+  },
+  {
+    "file": "src/shared/lib/tiles-bottom-slot.ts",
+    "what": "reads the bottom slot's setting, which mounts the tile host as the window's bottom slot and so reads on only with tiles on"
+  },
+  {
+    "file": "src/shared/lib/tiles-main-workspace.ts",
+    "what": "reads the main slot's setting, which mounts the tile host as main's content area and so reads on only with tiles and the bottom slot on"
+  },
+  {
+    "file": "src/features/notes/lib/notes-tile-migration.ts",
+    "what": "rewrites the older Notes tile's key in the org's group files to the note it showed, at every launch"
+  },
+  {
+    "file": "src/shared/lib/tiles-right-slot.ts",
+    "what": "reads the right slot's setting, which retires the right bar for the tiles and so reads on only with tiles and the bottom slot on"
   },
   {
     "file": "src/shared/tiling/hosted-frame.ts",
@@ -61,6 +122,14 @@
     "what": "reads and writes a window's pins through window_pins_read and window_pins_write"
   },
   {
+    "file": "src/features/groups/use-agent-open-events.ts",
+    "what": "listens for an agent's tile_open events and marks the tab, posts the status line with Show and Undo, and asks to pin a ref from another repo"
+  },
+  {
+    "file": "src/features/groups/pin-first-dialog.tsx",
+    "what": "asks the person to pin a ref an agent tried to open from another repo, and adds it to the window's pins"
+  },
+  {
     "file": "src/features/viewer/lib/tile-key-actions.ts",
     "what": "runs the tile keys on the tile tree and cell tabs, records each change for layout undo and remembers closes for reopen"
   },
@@ -70,7 +139,11 @@
   },
   {
     "file": "src/features/shell/components/pinned-edge.tsx",
-    "what": "draws the window's pinned edge in the right pane's place, a pin's overlay, the fourth-pin chooser and the title-bar Inbox count, and pins and unpins through the window's pins"
+    "what": "draws the right bar's rail in the right pane's place, the folded bar over the tiles and the title-bar Inbox count, and pins and unpins through the window's pins"
+  },
+  {
+    "file": "src/features/shell/components/right-bar.tsx",
+    "what": "measures the main row for the right bar, which decides whether it docks beside the tiles or folds, and draws the docked bar's column and handle and the folded bar's place over the tiles"
   },
   {
     "file": "src/features/shell/components/title-bar.tsx",
@@ -94,9 +167,29 @@
     "what": "shows a group file in the calling window for group_show, refused while another window shows it"
   },
   {
+    "file": "src-tauri/src/groups/commands.rs",
+    "fn": "move_gate",
+    "what": "refuses a cross-window tile move before any window is asked"
+  },
+  {
+    "file": "src-tauri/src/groups/move_tile.rs",
+    "fn": "GroupStore::move_tile",
+    "what": "writes a tile into another window's file and out of its own"
+  },
+  {
+    "file": "src-tauri/src/groups/move_tile.rs",
+    "fn": "GroupStore::finish_cut_move",
+    "what": "closes the source's copy of a tile a cut-short move left in two files"
+  },
+  {
+    "file": "src-tauri/src/groups/commands.rs",
+    "fn": "reveal_target",
+    "what": "names a group file for group_reveal, which selects it in the file manager"
+  },
+  {
     "file": "src-tauri/src/groups/rewrite_refs.rs",
     "fn": "GroupStore::rewrite_refs",
-    "what": "rewrites the tile refs of every group file and every window's pins after a move or a team rename"
+    "what": "rewrites the tile refs of every group file and every window's pins after a move or a team rename, and the older Notes tile's key (never a pin)"
   },
   {
     "file": "src/features/inbox/actions.ts",
@@ -117,5 +210,47 @@
   {
     "file": "src/features/viewer/components/permission-card.tsx",
     "what": "mounts an agent cell's permission cards and their stack in the shown agent tab's chat"
+  },
+  {
+    "file": "src/features/viewer/stores/strip-slots-store.ts",
+    "what": "points Cmd+1..9 at the open workspaces' slots in place of the tray's order"
+  },
+  {
+    "file": "src/features/workspaces-nav/lib/close-workspace-row.ts",
+    "what": "closes a Workspaces list row's tiles, keeping its agents running"
+  },
+  {
+    "file": "src/features/shell/components/empty-workspace-cell.tsx",
+    "what": "the empty story workspace cell, whose actions open tiles"
+  },
+  {
+    "file": "src/shared/windows/tile-body-owner.ts",
+    "what": "claims the body of a tile shown here that another window holds"
+  },
+  {
+    "file": "src-tauri/src/windows/claims.rs",
+    "fn": "claim_item",
+    "what": "books a claim and starts its move"
+  },
+  {
+    "file": "src-tauri/src/windows/claims.rs",
+    "fn": "run_due",
+    "what": "re-runs pending claims"
+  },
+  {
+    "file": "src/features/viewer/lib/named-workspaces-app.ts",
+    "what": "reads and writes the saved named workspaces and opens them as workspaces"
+  },
+  {
+    "file": "src/features/workspaces-nav/lib/left-nav-view.ts",
+    "what": "shows the left nav's Agents / Context / Workspaces switch only with tiles on"
+  },
+  {
+    "file": "src/shared/windows/satellite-root.tsx",
+    "what": "draws a shell slice through the workspace or group shell"
+  },
+  {
+    "file": "src/shared/windows/satellite-shell.tsx",
+    "what": "asks for its repo's Home and switches its store to the shown group"
   }
 ]

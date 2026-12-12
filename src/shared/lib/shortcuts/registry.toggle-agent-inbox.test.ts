@@ -25,6 +25,7 @@ import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { SHORTCUT_ACTIONS } from "./registry";
 import { useAgentInboxRailStore } from "@/features/viewer/stores/agent-inbox-rail-store";
 import { AGENT_RUNTIMES } from "@/shared/lib/agent-runtimes";
+import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
 
 function run() {
   const action = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-agent-inbox");
@@ -45,6 +46,7 @@ describe("SW-TP CAP-8 viewer.toggle-agent-inbox shortcut action", () => {
     });
     getActiveWorkspaceContextMock.mockReturnValue({ teamKey: "t1", workspace: ws });
     selectActiveTerminalTabMock.mockReturnValue("sess1");
+    useAgentListProjectionStore.setState({ sessions: null } as never);
     vi.clearAllMocks();
   });
 
@@ -54,7 +56,8 @@ describe("SW-TP CAP-8 viewer.toggle-agent-inbox shortcut action", () => {
     expect(action!.defaultKeystroke).toBe("CmdOrCtrl+I");
     expect(action!.macCmdOnly).toBe(true);
     expect(action!.menuPath).toEqual(["View", "Toggle Agent Inbox"]);
-    expect(action!.scope).toBe("workspace");
+    // A team key: an agent tile needs no focused workspace.
+    expect(action!.scope).toBe("team");
   });
 
   it("opens the chat for the active tab's session when it shows the CLI, and asks for the composer", () => {
@@ -115,6 +118,44 @@ describe("SW-TP CAP-8 viewer.toggle-agent-inbox shortcut action", () => {
     expect(useAgentInboxRailStore.getState().bySession).toEqual({});
   });
 
+  it("shows the blocked-key cue on the workspace's tile when it has nothing to flip", () => {
+    const pane = document.createElement("div");
+    pane.setAttribute("data-pane-id", "w1");
+    document.body.appendChild(pane);
+    useAgentStateStore.getState().setProcessAgent("sess1", null);
+    run();
+    expect(pane.classList.contains("blocked-nav-pulse")).toBe(true);
+    pane.classList.remove("blocked-nav-pulse");
+    selectActiveTerminalTabMock.mockReturnValue(null);
+    run();
+    expect(pane.classList.contains("blocked-nav-pulse")).toBe(true);
+    pane.remove();
+  });
+
+  it("flips an ended agent's tab to its chat's history and back, as its switch does", () => {
+    useAgentStateStore.getState().setProcessAgent("sess1", null);
+    useAgentListProjectionStore.setState({
+      sessions: [{ sessionId: "sess1", alive: false, kind: "registered", agentRevision: "a@1" }],
+    } as never);
+    run();
+    expect(useAgentInboxRailStore.getState().bySession.sess1).toMatchObject({
+      shown: true,
+      ended: true,
+    });
+    run();
+    expect(useAgentInboxRailStore.getState().bySession.sess1?.shown).toBe(false);
+    expect(useAgentInboxRailStore.getState().bySession.sess1?.ended).toBeUndefined();
+  });
+
+  it("does not open for an ended plain shell", () => {
+    useAgentStateStore.getState().setProcessAgent("sess1", null);
+    useAgentListProjectionStore.setState({
+      sessions: [{ sessionId: "sess1", alive: false, kind: "registered" }],
+    } as never);
+    run();
+    expect(useAgentInboxRailStore.getState().bySession).toEqual({});
+  });
+
   it("is a no-op when no active tab resolves", () => {
     selectActiveTerminalTabMock.mockReturnValue(null);
     run();
@@ -130,7 +171,8 @@ describe("SW-TP CAP-8 viewer.toggle-agent-inbox shortcut action", () => {
   it("opens group chat for the focused agent and registers its View command", () => {
     const action = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.open-group-chat")!;
     expect(action.defaultKeystroke).toBe("CmdOrCtrl+Alt+G");
-    expect(action.menuPath).toEqual(["View", "Open Group Chat"]);
+    expect(action.label).toBe("Party chat");
+    expect(action.menuPath).toBeUndefined();
     expect(action.macCmdOnly).toBe(true);
     action.run();
     expect(useAgentInboxRailStore.getState().bySession.sess1?.groupRequest).toBe(1);

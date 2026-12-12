@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { expect, test } from "./harness";
-import { AGENT_LIST_PANE, agentListFixtures } from "./agent-list-fixtures";
+import { AGENT_LIST_PANE, addContext, agentListFixtures } from "./agent-list-fixtures";
 import type { Page } from "@playwright/test";
 
 async function admitLaunchTeams(page: Page, orgs: string[], teams: string[]) {
@@ -73,9 +73,10 @@ test("offline rows retain native gestures", async ({ mountPane }) => {
 });
 
 test("team and workspace Launch use the existing launcher", async ({ mountPane }) => {
-  const fixtures = agentListFixtures(3, "teams");
+  const fixtures = agentListFixtures(3);
+  addContext(fixtures, 2, "fixture", "ops");
   const pane = await mountPane(AGENT_LIST_PANE, fixtures);
-  await admitLaunchTeams(pane.page, ["fixture"], ["dev"]);
+  await admitLaunchTeams(pane.page, ["fixture"], ["dev", "ops"]);
   const state = fixtures.topics!.agentList.find((row) => row.rowType === "state")!;
   const teamLaunch = pane.frame.getByRole("button", { name: "Launch in dev", exact: true });
   await teamLaunch.focus();
@@ -83,7 +84,7 @@ test("team and workspace Launch use the existing launcher", async ({ mountPane }
     ...state,
     teamNames: { "fixture:dev": { org: "Updated org", team: "dev" } },
   });
-  await expect(pane.frame.locator(".al-team-org")).toHaveText("Updated org");
+  await expect(pane.frame.locator(".al-team-org").first()).toHaveText("Updated org");
   await expect(teamLaunch).toBeFocused();
   const workspaceLaunch = pane.frame.getByRole("button", { name: "Launch in Work 0", exact: true });
   await workspaceLaunch.focus();
@@ -107,7 +108,7 @@ test("team and workspace Launch use the existing launcher", async ({ mountPane }
 });
 
 test("Launch keeps row targets and lets the header use the active team", async ({ mountPane }) => {
-  const fixtures = agentListFixtures(1, "teams");
+  const fixtures = agentListFixtures(2);
   fixtures.slotId = "dock";
   fixtures.sessions![0].team = { org: "beta", team: "ops" };
   const rows = fixtures.topics!.agentList;
@@ -121,8 +122,9 @@ test("Launch keeps row targets and lets the header use the active team", async (
       "beta:ops": { org: "Beta", team: "ops" },
     },
   });
+  addContext(fixtures, 1, "beta", "docs");
   const pane = await mountPane(AGENT_LIST_PANE, fixtures);
-  await admitLaunchTeams(pane.page, ["fixture", "acme", "beta"], ["dev", "ops"]);
+  await admitLaunchTeams(pane.page, ["fixture", "acme", "beta"], ["dev", "ops", "docs"]);
   await pane.setTeam("acme", "ops");
   await pane.frame.getByRole("button", { name: "Launch in ops", exact: true }).click();
   await pane.frame.getByRole("button", { name: "Launch in Work 0", exact: true }).click();
@@ -197,7 +199,7 @@ test("two skeleton cards remain until the first snapshot", async ({ page, mountP
 test("236px Workspace keeps its title, real faces and needs tally at the approved density", async ({
   mountPane,
 }, testInfo) => {
-  const fixtures = agentListFixtures(8, "teams");
+  const fixtures = agentListFixtures(8);
   fixtures.width = 236;
   fixtures.height = 700;
   fixtures.sessions![2].pendingAsk = null;

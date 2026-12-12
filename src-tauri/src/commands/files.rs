@@ -192,6 +192,47 @@ fn path_in_context_roots<R: tauri::Runtime>(path: &Path, app: &tauri::AppHandle<
     matched_context_root(path, app).is_some()
 }
 
+/// Where a file app's file lives: in a context repo, or in a registered worktree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FileZone {
+    Context,
+    Worktree,
+}
+
+/// The zone `path` is in, after the zone's own gate, or why it is refused. The gate the file
+/// apps' own operations (rename, duplicate, history, open) share with the editor's readers.
+pub(crate) fn file_zone<R: tauri::Runtime>(
+    path: &Path,
+    app: &tauri::AppHandle<R>,
+) -> Result<FileZone, String> {
+    if path_in_context_roots(path, app) {
+        validate_context_path(path, app)?;
+        return Ok(FileZone::Context);
+    }
+    validate_worktree_path(path)?;
+    Ok(FileZone::Worktree)
+}
+
+/// Writes `bytes` to `path` the way its zone's saves do: a context file watcher-suppressed
+/// behind the context write gate, a worktree file unsuppressed (so `git status` sees it).
+pub(crate) fn write_file_any(
+    app: &tauri::AppHandle,
+    zone: FileZone,
+    path: &Path,
+    bytes: &[u8],
+) -> Result<(), String> {
+    match zone {
+        FileZone::Context => {
+            let file_path = validate_context_write_path_owned(&path.to_string_lossy(), app)?;
+            write_context_bytes_suppressed(app, &file_path, bytes)
+        }
+        FileZone::Worktree => {
+            validate_worktree_path(path)?;
+            write_worktree_bytes(path, bytes)
+        }
+    }
+}
+
 /// Which accepted context root does `path` live under (normalized), if any — the
 /// **contexts app-data dir**, `~/.codesense/users/`, or a registered attachment root.
 /// `None` ⇒ the path is outside every context root.
@@ -426,6 +467,8 @@ pub(crate) fn validate_context_write_path_owned<R: tauri::Runtime>(
         &crate::context_repo::caller_scope::CallerScope::Human,
     )?;
     refuse_read_only_context_write(&p)?;
+    // A role's record file is frozen while its context swap runs.
+    super::role_handoff::refuse_frozen_role_note(&p)?;
     // The context-root check above is lexical; a link inside a team (or one
     // org's scratch space) must never carry a write into a scratch space.
     if let Some(refusal) = crate::context_repo::scratch_space::write_refusal(&p, true) {
@@ -633,12 +676,252 @@ where
     }
 }
 
-/// The live reader service: the app's context roots, then the registered
-/// worktree roots.
+/// The main window's reader service: each path is judged with the scope of the
+/// team that owns it ([`for_main_window_read`]), then the app's context roots and
+/// the registered worktree roots, and where it resolves must stay inside the root
+/// that admitted it ([`require_resolved_inside_root`]).
+///
+/// [`for_main_window_read`]: crate::context_repo::caller_scope::for_main_window_read
 fn editor_read_fs<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> impl FsService + '_ {
-    let scope = crate::context_repo::caller_scope::for_page(app, None, None)
-        .unwrap_or(crate::context_repo::caller_scope::CallerScope::Unknown);
-    editor_read_fs_for(app, scope)
+    MainWindowReadFs {
+        app,
+        inner: EditorReadFs {
+            in_context: move |p: &Path| path_in_context_roots(p, app),
+            in_worktree: path_in_worktree_roots,
+        },
+    }
+}
+
+struct MainWindowReadFs<'a, R: tauri::Runtime, F> {
+    app: &'a tauri::AppHandle<R>,
+    inner: F,
+}
+impl<R: tauri::Runtime, F: FsGate> FsGate for MainWindowReadFs<'_, R, F> {
+    fn admit(&self, path: &Path) -> Result<(), String> {
+        // A file the person opened from outside every context (Finder, a drop, Recent): only this
+        // unscoped reader admits it, never the scoped one agent and page file tools use.
+        if crate::commands::person_opens::is_granted(path) {
+            return Ok(());
+        }
+        crate::context_repo::caller_scope::for_main_window_read(self.app, path).require(path)?;
+        self.inner.admit(path)?;
+        require_resolved_inside_root(path, self.app)
+    }
+}
+
+/// [`validate_context_path_owned`] for a main-window READ: the scope of the team
+/// that owns the path instead of the active team's, and the resolved path must
+/// stay inside the root that admitted it. Frames keep [`validate_context_path`].
+pub(crate) fn validate_main_window_read_path_owned<R: tauri::Runtime>(
+    path_str: &str,
+    app: &tauri::AppHandle<R>,
+) -> Result<PathBuf, String> {
+    let p = PathBuf::from(path_str);
+    let scope = crate::context_repo::caller_scope::for_main_window_read(app, &p);
+    validate_context_path_for(&p, app, &scope)?;
+    require_resolved_inside_root(&p, app)?;
+    Ok(p)
+}
+
+/// Refuses a path that resolves outside the active profile's root that admitted it
+/// ([`resolves_inside_a_read_root`]): the root gates above are lexical and admit every
+/// profile's tree, so where the path resolves (its nearest existing ancestor, for a
+/// path that does not exist yet) must lie inside that root's real spelling. A link that
+/// stays inside its root is followed.
+fn require_resolved_inside_root<R: tauri::Runtime>(
+    path: &Path,
+    app: &tauri::AppHandle<R>,
+) -> Result<(), String> {
+    if resolves_inside_a_read_root(path, app) {
+        return Ok(());
+    }
+    warn!(target: "files", "read refused: path resolves outside its root: {}", Path::display(path));
+    Err("Access denied: path resolves outside the context repo and any registered worktree".into())
+}
+
+/// Whether `path` resolves inside a root of the active profile that holds it: the contexts
+/// dir; in the profile's own tree, its `_epic/`, `_branch/` and `_worker/` workspace dirs,
+/// the org root holding it (its clone, a context worktree or the placed docs, reached
+/// without a link) or that org's scratch space, any of its managed org roots for a path in
+/// one of them, or the profile's scratch for a scratch path; else the profile's attachment, context worktree and story worktree roots.
+/// Another profile's tree holds none of them. Cheap-first, as the reader gate: a path in
+/// the profile's tree reads the worktree index only to name a context worktree's org.
+fn resolves_inside_a_read_root<R: tauri::Runtime>(path: &Path, app: &tauri::AppHandle<R>) -> bool {
+    use crate::context_repo::{inheritance, path_to_user_home, scratch_space};
+    use crate::context_repo::{BRANCH_DIR, EPIC_DIR, WORKER_DIR};
+    use crate::install::worktree_index::{context_records, iter_records, WorktreeRecord};
+    let Ok(real) = inheritance::real_path(path) else {
+        return false;
+    };
+    let holds = |root: &Path| inheritance::real_path(root).is_ok_and(|root| real.starts_with(root));
+    let normalized = normalize_path_components(path);
+    if contexts_dir(app).is_ok_and(|contexts| normalized.starts_with(&contexts) && holds(&contexts))
+    {
+        return true;
+    }
+    let (Some(home), Some(profile)) = (
+        codesense_home_dir(),
+        crate::commands::local_profile::peek_active(app),
+    ) else {
+        return false;
+    };
+    let principal = &profile.principal;
+    let own = path_to_user_home(&home, principal);
+    let own_real = Result::ok(inheritance::real_path(&own));
+    let tree = OwnTree {
+        home: &home,
+        principal,
+        own: &own,
+        own_real: own_real.as_deref(),
+    };
+    // `path` spelled below the profile's tree, from either spelling of it.
+    let inside = std::iter::once(own.as_path())
+        .chain(own_real.as_deref())
+        .find_map(|spelled| Result::ok(normalized.strip_prefix(spelled)))
+        .map(|rest| own.join(rest));
+    if let Some(inside) = inside {
+        let scratch = scratch_space::scratch_root(&home, principal);
+        let workspaces = [EPIC_DIR, BRANCH_DIR, WORKER_DIR].map(|dir| own.join(dir));
+        if inside.starts_with(&scratch) {
+            if holds(&scratch) {
+                return true;
+            }
+        } else if let Some(workspace) =
+            Iterator::find(&mut workspaces.iter(), |dir| inside.starts_with(dir))
+        {
+            if tree.reached_without_a_link(workspace) && holds(workspace) {
+                return true;
+            }
+        } else if let Some(org) = Iterator::find(
+            &mut inside.ancestors().take_while(|dir| dir.starts_with(&own)),
+            |dir| dir.join("org.yml").is_file() && tree.reached_without_a_link(dir),
+        ) {
+            // The scratch slug comes from where the org sits, never from its org.yml.
+            let slug = || {
+                tree.managed_org_slug(org).or_else(|| {
+                    Iterator::find(
+                        &mut context_records(&home, principal)
+                            .unwrap_or_default()
+                            .into_iter(),
+                        |record| inheritance::normalize(&record.root) == org,
+                    )
+                    .map(|record| record.org)
+                })
+            };
+            // The profile's managed org roots count as one root: a link from one of its
+            // orgs into another of them is followed.
+            let in_an_org = || {
+                tree.managed_org_slug(org).is_some()
+                    && tree.managed_org_roots().iter().any(|root| holds(root))
+            };
+            if holds(org)
+                || slug().is_some_and(|slug| {
+                    scratch_space::scratch_org_root(&home, principal, &slug)
+                        .is_ok_and(|space| holds(&space))
+                })
+                || in_an_org()
+            {
+                return true;
+            }
+        }
+    }
+    match crate::context_repo::context_attachments::location_for_path(&home, &normalized) {
+        Ok(Some(location)) if location.principal == *principal => {
+            if holds(&location.attachment.root) {
+                return true;
+            }
+        }
+        Ok(_) => {}
+        Err(error) => log::warn!("{error}"),
+    }
+    iter_records(&home, principal)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|record| match record {
+            WorktreeRecord::Story(record) => record.code_repo_path,
+            WorktreeRecord::Context(record) => record.root,
+        })
+        .any(|root| path_within_any_root(path, std::slice::from_ref(&root)) && holds(&root))
+}
+
+/// The active profile's tree `own` (`users/<principal>/`) and its real spelling.
+struct OwnTree<'a> {
+    home: &'a Path,
+    principal: &'a crate::domain::Principal,
+    own: &'a Path,
+    own_real: Option<&'a Path>,
+}
+
+impl OwnTree<'_> {
+    /// Whether `dir`, below the profile's tree, is where it is spelled rather than where a
+    /// link in the profile's tree points: a link to another org root must not make that
+    /// root the bound. The profile's managed org root may itself be a link, but not into
+    /// another profile's tree.
+    fn reached_without_a_link(&self, dir: &Path) -> bool {
+        use crate::context_repo::inheritance::real_path;
+        let (Some(own_real), Ok(rest)) = (self.own_real, dir.strip_prefix(self.own)) else {
+            return false;
+        };
+        let Ok(real) = real_path(dir) else {
+            return false;
+        };
+        real == own_real.join(rest)
+            || (self.managed_org_slug(dir).is_some() && !self.in_another_profile(&real))
+    }
+
+    /// The `<owner>/<repo>` slug of `dir` when it is the profile's managed org root
+    /// (`users/<principal>/orgs/<owner>/<repo>`), read from the path alone.
+    fn managed_org_slug(&self, dir: &Path) -> Option<String> {
+        let rest = Result::ok(dir.strip_prefix(self.own))?;
+        let parts: Vec<_> = rest.components().map(|c| c.as_os_str().to_str()).collect();
+        let [Some(orgs), Some(owner), Some(repo)] = parts[..] else {
+            return None;
+        };
+        let slug = format!("{owner}/{repo}");
+        (orgs == crate::context_repo::ORGS_DIR
+            && crate::context_repo::path_to_managed_org_root(self.home, self.principal, &slug)
+                == dir)
+            .then_some(slug)
+    }
+
+    /// The profile's managed org roots, each reached without a link or by a link that
+    /// stays out of another profile's tree.
+    fn managed_org_roots(&self) -> Vec<PathBuf> {
+        let dirs = |dir: &Path| {
+            fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| fs::DirEntry::path(&entry))
+                .collect::<Vec<_>>()
+        };
+        dirs(&self.own.join(crate::context_repo::ORGS_DIR))
+            .iter()
+            .flat_map(|owner| dirs(owner))
+            .filter(|root| {
+                root.join("org.yml").is_file()
+                    && self.managed_org_slug(root).is_some()
+                    && self.reached_without_a_link(root)
+            })
+            .collect()
+    }
+
+    /// Whether the real path `real` lies in another profile's `users/<id>/`, by either
+    /// spelling of that tree.
+    fn in_another_profile(&self, real: &Path) -> bool {
+        use crate::context_repo::inheritance::real_path;
+        let users = self.home.join(crate::context_repo::USERS_DIR);
+        let Ok(entries) = fs::read_dir(&users) else {
+            return false;
+        };
+        entries
+            .flatten()
+            .map(|entry| fs::DirEntry::path(&entry))
+            .filter(|tree| tree != self.own)
+            .any(|tree| {
+                real.starts_with(&tree) || real_path(&tree).is_ok_and(|t| real.starts_with(t))
+            })
+    }
 }
 
 fn editor_read_fs_for<R: tauri::Runtime>(
@@ -685,6 +968,25 @@ pub async fn read_file<R: tauri::Runtime>(
         editor_read_fs(&app).read(Path::new(&path))
     })
     .await
+}
+
+/// Whether `path` is in a context the app reads (a context root or a registered worktree): a file
+/// tile of a path that isn't says so, and offers to add it.
+#[tauri::command]
+pub async fn file_in_context<R: tauri::Runtime>(app: tauri::AppHandle<R>, path: String) -> bool {
+    app_reads(Path::new(&path), &app)
+}
+
+/// Whether `path` is a context's file or a registered worktree's: where the app reads, before any
+/// file the person opened from outside them.
+pub(crate) fn app_reads<R: tauri::Runtime>(path: &Path, app: &tauri::AppHandle<R>) -> bool {
+    path_in_context_roots(path, app) || path_in_worktree_roots(path)
+}
+
+/// Whether the main window may read `path`: its own unscoped gate, a file the person opened
+/// included. An agent's open of a file it can't show is refused with this.
+pub(crate) fn main_window_reads<R: tauri::Runtime>(path: &Path, app: &tauri::AppHandle<R>) -> bool {
+    FsGate::admit(&editor_read_fs(app), path).is_ok()
 }
 
 /// One raster image's bytes for a team edit's rendered diff (the team's copy, or a
@@ -1147,16 +1449,52 @@ pub async fn write_worktree_file(
     .await
 }
 
+/// Writes a whole file's new `bytes` (an Office document an agent edited) behind its zone's gate
+/// and the editor's lock: refused unless disk still holds the version `expected` names. Returns
+/// the new bytes' sha256.
+pub(crate) fn write_locked_content(
+    app: &tauri::AppHandle,
+    path: &Path,
+    expected: Option<&str>,
+    bytes: &[u8],
+) -> Result<String, String> {
+    let zone = file_zone(path, app)?;
+    write_locked(path, expected, || write_file_any(app, zone, path, bytes))?;
+    Ok(format!(
+        "{:x}",
+        <sha2::Sha256 as sha2::Digest>::digest(bytes)
+    ))
+}
+
 /// Run `write` only if disk still holds the version `expected` names (the
 /// editor's lock: a SHA-256 of the base text, or "absent"). Shared by the
-/// worktree and context-file save commands; `None` writes unconditionally.
+/// worktree and context-file save commands and an agent's whole-file write;
+/// `None` writes unconditionally. The check and the write are one step for
+/// every save of the file ([`save_lock`]), so two saves made from the same
+/// version never both land: the second is refused as a conflict.
 fn write_locked(
     file_path: &Path,
     expected: Option<&str>,
     write: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
+    let _one_save = save_lock(file_path);
     crate::commands::worktree_editor::check_save_baseline(file_path, expected)?;
     write()
+}
+
+/// The lock a save of `path` holds from its baseline check through its write. A bounded set,
+/// chosen by the file's real path, so one file's aliases share it and saves of other files
+/// rarely wait on each other.
+fn save_lock(path: &Path) -> std::sync::MutexGuard<'static, ()> {
+    use std::hash::{Hash, Hasher};
+    static LOCKS: std::sync::OnceLock<[std::sync::Mutex<()>; 32]> = std::sync::OnceLock::new();
+    let real = Path::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    real.hash(&mut hash);
+    let locks = LOCKS.get_or_init(|| std::array::from_fn(|_| std::sync::Mutex::new(())));
+    locks[(hash.finish() % 32) as usize]
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
 }
 
 /// The worktree save's write: atomic and unsuppressed, keeping an existing
@@ -1616,6 +1954,37 @@ pub async fn delete_path(app: tauri::AppHandle, path: String) -> Result<(), Stri
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn two_saves_from_the_same_version_never_both_land() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("plan.docx");
+        std::fs::write(&path, b"version 1").unwrap();
+        let base = crate::shared::hash::sha256_hex(b"version 1");
+        let landed = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for writer in 0..8 {
+                let (path, base, landed) = (&path, &base, &landed);
+                scope.spawn(move || {
+                    let result = super::write_locked(path, Some(base), || {
+                        // Wide enough that an unlocked check would let others through.
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                        std::fs::write(path, format!("writer {writer}")).map_err(|e| e.to_string())
+                    });
+                    if result.is_ok() {
+                        landed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    } else {
+                        assert!(result.unwrap_err().starts_with("conflict:"));
+                    }
+                });
+            }
+        });
+        assert_eq!(
+            landed.into_inner(),
+            1,
+            "exactly one save from version 1 lands"
+        );
+    }
 
     #[test]
     fn the_write_gate_refuses_the_codesense_docs_even_through_dot_dot() {

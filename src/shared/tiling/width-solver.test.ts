@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
  * The width solver: from the tree the view draws, the space and the tiles the person unfolded,
- * the arrangement the kit draws. Nav first, then the smallest tile folds to a rail, from the one
- * 250 px floor; the stored tree is never touched and its paths stay valid.
+ * the arrangement the kit draws. The smallest tile folds to a rail, from the one 250 px floor, and
+ * the nav is never asked to give way; the stored tree is never touched and its paths stay valid.
  */
 import { describe, expect, it } from "vitest";
 
@@ -27,20 +27,20 @@ const px = (share: number, width: number) => (share / 100) * width;
 describe("solveWidths", () => {
   it("draws nothing new when every tile keeps the floor", () => {
     const tree = split("row", [50, 50], [leaf(A), leaf(B)]);
-    expect(solveWidths(tree, { width: 600, navWidth: 240 }, NONE)).toBe(NO_ARRANGEMENT);
-    expect(solveWidths(null, { width: 100, navWidth: 240 }, NONE)).toBe(NO_ARRANGEMENT);
+    expect(solveWidths(tree, { width: 600 }, NONE)).toBe(NO_ARRANGEMENT);
+    expect(solveWidths(null, { width: 100 }, NONE)).toBe(NO_ARRANGEMENT);
   });
 
-  it("collapses the nav first, before any tile folds", () => {
+  it("folds a tile to a rail and has no say over the nav", () => {
     const tree = split("row", [50, 50], [leaf(A), leaf(B)]);
-    const got = solveWidths(tree, { width: 400, navWidth: 240 }, NONE);
-    expect(got.collapseNav).toBe(true);
-    expect(got.rails.size).toBe(0);
+    const got = solveWidths(tree, { width: 400 }, NONE);
+    expect([...got.rails]).toEqual([A]);
+    expect(Object.keys(got).sort()).toEqual(["rails", "sizes"]);
   });
 
   it("holds a tile under the floor at the floor, taking from its siblings", () => {
     const tree = split("row", [10, 90], [leaf(A), leaf(B)]);
-    const got = solveWidths(tree, { width: 1000, navWidth: 0 }, NONE);
+    const got = solveWidths(tree, { width: 1000 }, NONE);
     expect(got.rails.size).toBe(0);
     const sizes = got.sizes.get(arrangementPathKey([]))!;
     expect(px(sizes[0], 1000)).toBeCloseTo(TILE_FLOOR_PX);
@@ -49,8 +49,7 @@ describe("solveWidths", () => {
 
   it("folds the smallest tile to a 30 px rail when the floor can't hold", () => {
     const tree = split("row", [20, 40, 40], [leaf(A), leaf(B), leaf(C)]);
-    const got = solveWidths(tree, { width: 600, navWidth: 0 }, NONE);
-    expect(got.collapseNav).toBe(false);
+    const got = solveWidths(tree, { width: 600 }, NONE);
     expect([...got.rails]).toEqual([A]);
     const sizes = got.sizes.get(arrangementPathKey([]))!;
     expect(px(sizes[0], 600)).toBeCloseTo(TILE_RAIL_PX);
@@ -59,16 +58,9 @@ describe("solveWidths", () => {
     expect(sizes.reduce((a, b) => a + b, 0)).toBeCloseTo(100);
   });
 
-  it("collapses the nav, then folds when that is not enough", () => {
-    const tree = split("row", [20, 40, 40], [leaf(A), leaf(B), leaf(C)]);
-    const got = solveWidths(tree, { width: 600, navWidth: 100 }, NONE);
-    expect(got.collapseNav).toBe(true);
-    expect([...got.rails]).toEqual([A]);
-  });
-
   it("keeps a tile the person unfolded at the floor and folds the next smallest instead", () => {
     const tree = split("row", [20, 40, 40], [leaf(A), leaf(B), leaf(C)]);
-    const got = solveWidths(tree, { width: 600, navWidth: 0 }, new Set([A]));
+    const got = solveWidths(tree, { width: 600 }, new Set([A]));
     expect([...got.rails]).toEqual([B]);
     const sizes = got.sizes.get(arrangementPathKey([]))!;
     expect(px(sizes[0], 600)).toBeCloseTo(TILE_FLOOR_PX);
@@ -78,7 +70,7 @@ describe("solveWidths", () => {
 
   it("leaves the others as rails when nothing more can fold, and nothing scrolls", () => {
     const tree = split("row", [20, 40, 40], [leaf(A), leaf(B), leaf(C)]);
-    const got = solveWidths(tree, { width: 300, navWidth: 0 }, new Set([A]));
+    const got = solveWidths(tree, { width: 300 }, new Set([A]));
     expect([...got.rails].sort()).toEqual([B, C].sort());
     const sizes = got.sizes.get(arrangementPathKey([]))!;
     expect(sizes.reduce((a, b) => a + b, 0)).toBeCloseTo(100);
@@ -86,7 +78,7 @@ describe("solveWidths", () => {
 
   it("reads a column's width as its widest child's, and draws no heights", () => {
     const tree = split("row", [10, 90], [leaf(A), split("column", [50, 50], [leaf(B), leaf(C)])]);
-    const got = solveWidths(tree, { width: 1000, navWidth: 0 }, NONE);
+    const got = solveWidths(tree, { width: 1000 }, NONE);
     expect(got.sizes.has(arrangementPathKey([1]))).toBe(false);
     expect(px(got.sizes.get(arrangementPathKey([]))![0], 1000)).toBeCloseTo(TILE_FLOOR_PX);
   });
@@ -99,7 +91,7 @@ describe("solveWidths", () => {
     );
     const before = structuredClone(tree);
     const child = tree.kind === "split" ? tree.children[1] : null;
-    const got = solveWidths(tree, { width: 700, navWidth: 0 }, NONE);
+    const got = solveWidths(tree, { width: 700 }, NONE);
     expect(tree).toEqual(before);
     expect(tree.kind === "split" && tree.children[1]).toBe(child);
     expect(got.sizes.size).toBeGreaterThan(0);
@@ -116,7 +108,7 @@ describe("solveWidths", () => {
 
   it("is a pure function: the same input gives an equal arrangement", () => {
     const tree = split("row", [20, 40, 40], [leaf(A), leaf(B), leaf(C)]);
-    const space = { width: 600, navWidth: 0 };
+    const space = { width: 600 };
     expect(solveWidths(tree, space, NONE)).toEqual(solveWidths(tree, space, NONE));
   });
 });

@@ -45,6 +45,8 @@ pub mod defs;
 pub mod discover;
 pub mod events;
 pub mod guardrails;
+pub mod handoff;
+pub(crate) mod hook_token;
 pub mod keys;
 pub mod launch;
 pub(crate) mod launch_budget;

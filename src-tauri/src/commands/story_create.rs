@@ -203,16 +203,25 @@ fn load_team_validator_inputs_for(
     scope: &crate::context_repo::caller_scope::CallerScope,
 ) -> TeamValidatorInputs {
     let org = crate::domain::load_org(org_slug, org_root, None).org;
-    let content_dir = crate::context_repo::path_to_team_content_dir(org_root, team);
+    let taxonomy_dir = crate::commands::paths::fixed_file_dir(
+        org_root,
+        team,
+        crate::commands::status_taxonomy::TAXONOMY_FILENAME,
+    );
     let taxonomy =
-        crate::commands::status_taxonomy::load_status_taxonomy_from_for(&content_dir, scope);
+        crate::commands::status_taxonomy::load_status_taxonomy_from_for(&taxonomy_dir, scope);
     let blocked_statuses = taxonomy
         .states_for_role(crate::commands::status_taxonomy::StatusRole::Blocked)
         .map(|s| s.id.clone())
         .collect();
     let valid_statuses = taxonomy.states.into_iter().map(|s| s.id).collect();
+    let schema_dir = crate::commands::paths::fixed_file_dir(
+        org_root,
+        team,
+        crate::commands::field_schema::SCHEMA_FILENAME,
+    );
     let field_schema =
-        crate::commands::field_schema::load_field_schema_from_for(&content_dir, scope);
+        crate::commands::field_schema::load_field_schema_from_for(&schema_dir, scope);
     let epic_repos = story_path
         .map(|path| epic_repos_for_story_for(path, scope))
         .unwrap_or_default();

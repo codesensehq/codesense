@@ -51,6 +51,19 @@ export function dashboardPrefsKey(id: DashboardIdentity): string | null {
   return null;
 }
 
+/** A pane's own prefs key, as the host that renders it computes it: its dashboard ref, else its
+ *  file. Anything that writes a pane's entry from outside the pane resolves it here. */
+export function paneEntryPrefsKey(pane: {
+  dashboardRef?: DashboardRef;
+  panesDir: string;
+  fileName: string;
+}): string {
+  return dashboardPrefsKey({
+    dashboardRef: pane.dashboardRef,
+    pane: { panesDir: pane.panesDir, fileName: pane.fileName },
+  })!;
+}
+
 function requireKey(key: string | null | undefined): string {
   if (!key) throw new Error("unavailable: prefs are kept per dashboard; this caller has none");
   return key;
@@ -139,7 +152,6 @@ export async function readDashboardPrefs(
   return { ...entry.data };
 }
 
-/** Merge `patch` into this dashboard's prefs (`null` removes a key); returns the result. */
 /** Why `value` is not plain JSON (a Map, Set, BigInt, Date, function, NaN, a
  *  class instance …), or null when it is. A structured-clone message carries
  *  these intact; JSON would silently mangle or throw on them. */
@@ -171,6 +183,43 @@ function notJson(value: unknown, path: string, depth = 0): string | null {
 
 const byteLength = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).length;
 
+/** Why `patch` can't be stored as prefs, or null when it can. */
+function invalidPatch(patch: unknown): string | null {
+  if (!isPlainObject(patch) || Object.getPrototypeOf(patch) !== Object.prototype) {
+    return "invalid: setPrefs takes an object of keys to set";
+  }
+  for (const [name, value] of Object.entries(patch)) {
+    if (value === null || value === undefined) continue;
+    const why = notJson(value, name);
+    if (why) return `invalid: ${why}`;
+  }
+  return null;
+}
+
+/** Merge `patch` into this dashboard's prefs (`null` removes a key); returns the result. */
+/** Who hears a page's prefs write: every open frame with the same prefs key (two frames of one
+ *  Inbox message, say). Keyed by the prefs key; a listener hears the prefs as written and the
+ *  frame that wrote them. */
+type PrefsListener = (prefs: Prefs, writer: string | null) => void;
+const prefsListeners = new Map<string, Set<PrefsListener>>();
+
+/** Hears each page write to `key`'s prefs; returns its removal. */
+export function onPrefsWritten(key: string, listener: PrefsListener): () => void {
+  const set = prefsListeners.get(key) ?? new Set<PrefsListener>();
+  set.add(listener);
+  prefsListeners.set(key, set);
+  return () => {
+    set.delete(listener);
+    if (set.size === 0) prefsListeners.delete(key);
+  };
+}
+
+/** Tells every frame of `key` that frame `writer` wrote its prefs as `prefs`. */
+export function announcePrefs(key: string | null | undefined, prefs: Prefs, writer: string | null) {
+  if (!key) return;
+  for (const listener of prefsListeners.get(key) ?? []) listener({ ...prefs }, writer);
+}
+
 export function writeDashboardPrefs(
   key: string | null | undefined,
   patch: unknown,
@@ -178,21 +227,31 @@ export function writeDashboardPrefs(
   installedFrom?: DashboardRef,
 ): Promise<Prefs> {
   const k = requireKey(key);
-  if (!isPlainObject(patch) || Object.getPrototypeOf(patch) !== Object.prototype) {
-    return Promise.reject(new Error("invalid: setPrefs takes an object of keys to set"));
-  }
-  for (const [name, value] of Object.entries(patch)) {
-    if (value === null || value === undefined) continue;
-    const why = notJson(value, name);
-    if (why) return Promise.reject(new Error(`invalid: ${why}`));
-  }
+  const why = invalidPatch(patch);
+  if (why) return Promise.reject(new Error(why));
+  return updateDashboardPrefs(k, () => patch as Prefs, namespace, installedFrom);
+}
+
+/** Merge `fn(current prefs)` into this dashboard's prefs, as `writeDashboardPrefs` merges a patch.
+ *  `fn` runs inside the app-state write queue, so a read-modify-write here can't interleave with
+ *  another write from this window. Returns the result. */
+export function updateDashboardPrefs(
+  key: string | null | undefined,
+  fn: (current: Prefs) => unknown,
+  namespace = APP_STATE_KEY,
+  installedFrom?: DashboardRef,
+): Promise<Prefs> {
+  const k = requireKey(key);
   let result: Prefs = {};
   return serializeAppStateWrite(async () => {
     const principal = await writerPrincipal();
     const { all } = await loadAll(namespace);
     const { entry } = prefsEntry(all, k, installedFrom);
     const next: Prefs = { ...(entry && isPlainObject(entry.data) ? entry.data : {}) };
-    for (const [name, value] of Object.entries(patch)) {
+    const patch = fn({ ...next });
+    const why = invalidPatch(patch);
+    if (why) throw new Error(why);
+    for (const [name, value] of Object.entries(patch as Prefs)) {
       if (value === null || value === undefined) delete next[name];
       else next[name] = value;
     }

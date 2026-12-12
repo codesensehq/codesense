@@ -15,8 +15,9 @@ const REACTIONS: &str = "wv_reactions";
 /// The longest accepted emoji, in UTF-8 bytes (a ZWJ family with skin tones fits).
 pub const EMOJI_MAX_BYTES: usize = 64;
 
-/// One `wv_reactions` row.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One `wv_reactions` row (and one entry of a workspace chat's reactions sidecar).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Reaction {
     pub message_id: i64,
     pub reactor: String,
@@ -49,7 +50,7 @@ pub struct ReactionNotice {
 }
 
 /// One emoji on a message with the distinct reactors that hold it, as a row carries it.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReactionGroup {
     pub emoji: String,
@@ -99,6 +100,17 @@ pub fn validate_emoji(emoji: &str) -> WvWriteResult<&str> {
     Ok(emoji)
 }
 
+/// What a react call does to a reaction that is (`held`) or is not held: no `remove` toggles,
+/// `Some(false)` adds, `Some(true)` removes, and asking for the state already there changes
+/// nothing. The one rule every store of reactions follows.
+pub fn react_outcome(held: bool, remove: Option<bool>) -> ReactOutcome {
+    match (held, remove) {
+        (true, None | Some(true)) => ReactOutcome::Removed,
+        (false, None | Some(false)) => ReactOutcome::Added,
+        _ => ReactOutcome::Unchanged,
+    }
+}
+
 /// Toggle (`remove` None), add (`Some(false)`) or remove (`Some(true)`) `reactor`'s
 /// `emoji` on message `message_id`. Refuses a message this store does not hold.
 pub fn reaction_react(
@@ -133,13 +145,13 @@ pub fn reaction_react(
             |r| r.get(0),
         )
         .optional()?;
-    let outcome = match (existing, remove) {
-        (Some(id), None | Some(true)) => {
+    let outcome = react_outcome(existing.is_some(), remove);
+    match (outcome, existing) {
+        (ReactOutcome::Removed, Some(id)) => {
             tx.execute("DELETE FROM wv_reactions WHERE id = ?1", params![id])?;
             write_audit_public(&tx, REACTIONS, "delete", id)?;
-            ReactOutcome::Removed
         }
-        (None, None | Some(false)) => {
+        (ReactOutcome::Added, _) => {
             tx.execute(
                 "INSERT INTO wv_reactions (message_id, reactor, emoji, created_at) \
                  VALUES (?1, ?2, ?3, ?4)",
@@ -151,10 +163,9 @@ pub fn reaction_react(
                 ],
             )?;
             write_audit_public(&tx, REACTIONS, "append", tx.last_insert_rowid())?;
-            ReactOutcome::Added
         }
-        _ => ReactOutcome::Unchanged,
-    };
+        _ => {}
+    }
     tx.commit()?;
     Ok(outcome)
 }

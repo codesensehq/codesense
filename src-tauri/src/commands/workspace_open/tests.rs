@@ -384,7 +384,9 @@ impl OpenHost for FakeHost {
                 .await;
                 handle.clone()
             }
-            LaunchTarget::Dir { handle, .. } => handle.clone(),
+            LaunchTarget::Dir { handle, .. } | LaunchTarget::Named { handle, .. } => {
+                handle.clone()
+            }
         };
         let mut record = launch.record.clone();
         if let LaunchTarget::Story { story_id, .. } = &launch.target {
@@ -409,7 +411,7 @@ impl OpenHost for FakeHost {
             self.registry
                 .bind(&handle, &format!("sess-{n}"), Some("mcp"))
                 .unwrap();
-            if let LaunchTarget::Dir { cwd, .. } = &launch.target {
+            if let LaunchTarget::Dir { cwd, .. } | LaunchTarget::Named { cwd, .. } = &launch.target {
                 self.registry
                     .set_worktree_dir_if_absent(&handle, cwd.clone());
             }
@@ -463,6 +465,199 @@ fn team_workspace(name: &str, launched_by: Option<&str>) -> OpenRequest {
         launched_by: launched_by.map(str::to_string),
         ..Default::default()
     }
+}
+
+fn named_workspace(name: &str) -> OpenRequest {
+    OpenRequest {
+        target: "workspace".into(),
+        workspace: Some(format!("ws:{}", name.to_lowercase())),
+        named: Some(NamedWorkspaceTarget {
+            id: format!("ws:{}", name.to_lowercase()),
+            name: name.into(),
+            cwd: None,
+        }),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn named_agent_handles_number_from_the_second() {
+    assert_eq!(
+        named_agent_handle(ORG, "default", "ws:research", 1),
+        "_worker/acme/widgets-context/default/ws-research"
+    );
+    assert_eq!(
+        named_agent_handle(ORG, "default", "ws:research", 2),
+        "_worker/acme/widgets-context/default/ws-research-2"
+    );
+}
+
+#[tokio::test]
+async fn named_workspace_opens_a_fresh_agent_in_the_content_root_each_call() {
+    let home = tempfile::tempdir().unwrap();
+    let host = FakeHost::new(home.path(), 4);
+    let first = open_agent(&host, &active(), &named_workspace("Research")).await.unwrap();
+    let second = open_agent(&host, &active(), &named_workspace("Research")).await.unwrap();
+    assert_eq!(first.status, OpenStatus::Opened);
+    assert_eq!(second.status, OpenStatus::Opened);
+    assert_eq!(
+        first.handle.as_deref(),
+        Some("_worker/acme/widgets-context/default/ws-research")
+    );
+    assert_eq!(
+        second.handle.as_deref(),
+        Some("_worker/acme/widgets-context/default/ws-research-2")
+    );
+    let launches = host.launches();
+    assert!(matches!(
+        &launches[0].target,
+        LaunchTarget::Named { cwd, workspace_id, .. }
+            if cwd == host.content_root() && workspace_id == "ws:research"
+    ));
+}
+
+/// A persona is a role with one; it fills the name and face the request
+/// left empty, and the launch records it. A role without one, or no role, is refused.
+#[tokio::test]
+async fn a_persona_fills_the_name_and_face_or_is_refused_naming_the_role() {
+    use crate::queue_roles::{RoleConfig, RolePersona};
+    let home = tempfile::tempdir().unwrap();
+    let host = FakeHost::new(home.path(), 4);
+    let mut ada = RoleConfig::new("coordinator");
+    ada.persona = Some(RolePersona {
+        name: "Ada".into(),
+        avatar: Some("#ff8800".into()),
+    });
+    crate::queue_roles::save(host.content_root(), ada).unwrap();
+    crate::queue_roles::save(host.content_root(), RoleConfig::new("plain")).unwrap();
+
+    let with = |persona: &str, name: Option<&str>| OpenRequest {
+        target: "team-workspace".into(),
+        name: name.map(str::to_string),
+        persona: Some(persona.into()),
+        ..Default::default()
+    };
+    let unknown = open_agent(&host, &active(), &with("ghost", Some("Ghost")))
+        .await
+        .unwrap();
+    assert_eq!(unknown.status, OpenStatus::Invalid);
+    assert!(unknown.message.contains("\"ghost\""), "{}", unknown.message);
+    let bare = open_agent(&host, &active(), &with("plain", Some("Plain")))
+        .await
+        .unwrap();
+    assert_eq!(bare.status, OpenStatus::Invalid);
+    assert!(
+        bare.message.contains("\"plain\"") && bare.message.contains("no persona"),
+        "{}",
+        bare.message
+    );
+    assert!(host.launches().is_empty());
+
+    let worn = open_agent(&host, &active(), &with("coordinator", None))
+        .await
+        .unwrap();
+    assert_eq!(worn.status, OpenStatus::Opened, "{}", worn.message);
+    assert_eq!(worn.name.as_deref(), Some("Ada"));
+    let meta = host.launches()[0].record.meta.clone();
+    assert_eq!(meta.persona.as_deref(), Some("coordinator"));
+    assert_eq!(meta.display_name.as_deref(), Some("Ada"));
+    assert_eq!(meta.avatar.as_deref(), Some("#ff8800"));
+    assert!(!meta.name_set_by_person);
+    // A name and face the launch gives win over the persona's.
+    let named = open_agent(
+        &host,
+        &active(),
+        &OpenRequest {
+            avatar: Some("#0000ff".into()),
+            ..with("coordinator", Some("Sprint 2"))
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(named.status, OpenStatus::Opened, "{}", named.message);
+    let meta = host.launches()[1].record.meta.clone();
+    assert_eq!(
+        (
+            meta.display_name.as_deref(),
+            meta.avatar.as_deref(),
+            meta.persona.as_deref()
+        ),
+        (Some("Sprint 2"), Some("#0000ff"), Some("coordinator"))
+    );
+    // AC 8: no persona, no face, no role: the launch is as before.
+    let plain = open_agent(&host, &active(), &team_workspace("Sprint 3", None))
+        .await
+        .unwrap();
+    assert_eq!(plain.status, OpenStatus::Opened);
+    let meta = host.launches()[2].record.meta.clone();
+    assert_eq!((meta.persona, meta.avatar, meta.role), (None, None, None));
+    assert_eq!(meta.display_name.as_deref(), Some("Sprint 3"));
+
+    // The MCP params and the sheet's args carry the fields.
+    assert_eq!(
+        params(serde_json::json!({"target": "team-workspace", "persona": "coordinator"}))
+            .persona
+            .as_deref(),
+        Some("coordinator")
+    );
+    let sheet: UiLaunchArgs = serde_json::from_value(serde_json::json!({
+        "target": "team-workspace", "name": "Wendy", "persona": null, "nameSetByPerson": true
+    }))
+    .unwrap();
+    let request: OpenRequest = sheet.into();
+    assert_eq!((request.persona, request.name_set_by_person), (None, true));
+}
+
+#[tokio::test]
+async fn named_workspace_without_a_resolved_name_is_invalid() {
+    let home = tempfile::tempdir().unwrap();
+    let host = FakeHost::new(home.path(), 4);
+    let result = open_agent(
+        &host,
+        &active(),
+        &OpenRequest { target: "workspace".into(), ..Default::default() },
+    )
+    .await
+    .unwrap();
+    assert_ne!(result.status, OpenStatus::Opened);
+    assert!(host.launches().is_empty());
+}
+
+#[tokio::test]
+async fn a_hidden_open_is_a_background_entry_nothing_reveals_and_keeps_its_agent_mode() {
+    let home = tempfile::tempdir().unwrap();
+    let host = FakeHost::new(home.path(), 4);
+    let result = open_agent(
+        &host,
+        &active(),
+        &OpenRequest {
+            mode: Some("visible-unfocused".into()),
+            hidden: true,
+            defer_role_join: true,
+            ..team_workspace("Lead·2", Some("_worker/acme/widgets-context/default/lead"))
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.status, OpenStatus::Opened, "{}", result.message);
+    let launches = host.launches();
+    assert_eq!(launches[0].view, crate::commands::mcp_workspace::SessionView::Background);
+    assert!(launches[0].agent.defer_role_join);
+    assert!(host.reveals().is_empty());
+    assert_eq!(
+        launches[0].record.meta.launched_by.as_deref(),
+        Some("_worker/acme/widgets-context/default/lead")
+    );
+}
+
+#[tokio::test]
+async fn an_ordinary_open_is_shown_and_joins_its_role() {
+    let home = tempfile::tempdir().unwrap();
+    let host = FakeHost::new(home.path(), 4);
+    open_agent(&host, &active(), &team_workspace("Lead", None)).await.unwrap();
+    let launches = host.launches();
+    assert!(!launches[0].agent.defer_role_join);
+    assert_ne!(launches[0].view, crate::commands::mcp_workspace::SessionView::Background);
 }
 
 const SPRINT_1: &str = "_worker/acme/widgets-context/default/sprint-1";
@@ -3547,6 +3742,8 @@ pub(crate) mod agent_opens {
             launched_by: Some("SW-9#lead".into()),
             role: Some("qa".into()),
             avatar: Some("builtin-funny:skeptical-goat".into()),
+            persona: None,
+            name_set_by_person: None,
             machine_id: None,
             org: None,
             team: None,
@@ -3554,6 +3751,7 @@ pub(crate) mod agent_opens {
             create_worktree: None,
             model: None,
             mode: None,
+            workspace: None,
         };
 
         let result = launch_from_ui(&port, args).await.unwrap();
@@ -3593,6 +3791,8 @@ pub(crate) mod agent_opens {
             launched_by: Some("SW-9#lead".into()),
             role: Some("qa".into()),
             avatar: None,
+            persona: None,
+            name_set_by_person: None,
             machine_id: Some("box".into()),
             org: None,
             team: None,
@@ -3600,6 +3800,7 @@ pub(crate) mod agent_opens {
             create_worktree: None,
             model: None,
             mode: None,
+            workspace: None,
         };
         let result = launch_from_ui(&port, args).await.unwrap();
         assert_eq!(result.status, OpenStatus::Opened, "{}", result.message);
@@ -4239,6 +4440,8 @@ pub(crate) mod agent_opens {
             launched_by: None,
             role: None,
             avatar: None,
+            persona: None,
+            name_set_by_person: None,
             machine_id: None,
             org: None,
             team: None,
@@ -4246,6 +4449,7 @@ pub(crate) mod agent_opens {
             create_worktree: None,
             model: None,
             mode: None,
+            workspace: None,
         };
         let result = launch_from_ui(&port, args).await.unwrap();
         assert_eq!(result.status, OpenStatus::Opened);
@@ -5749,4 +5953,18 @@ fn machine_wording_follows_the_os() {
         already_lives_on_for("linux", "demo", &WorkspacePlace::Machine("box".into())),
         "demo's workspace already lives on machine box; a workspace stays where it was created"
     );
+}
+
+#[test]
+fn a_worktree_tab_launched_from_a_named_workspace_lands_there() {
+    let cwd = PathBuf::from("/ctx/wt");
+    let home = named_home(
+        &active(),
+        "ws:scratch",
+        &cwd,
+        crate::commands::mcp_workspace::SessionView::Background,
+    );
+    assert_eq!(home.descriptor.kind, "named");
+    assert_eq!(home.descriptor.display_name, "ws:scratch");
+    assert_eq!(home.tab_cwd.as_deref(), Some(cwd.as_path()));
 }

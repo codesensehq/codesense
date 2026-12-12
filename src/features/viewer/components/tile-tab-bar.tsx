@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
  * The one tab bar every tile shows, with one tab or five: each tab's kind icon, its name and an
- * optional team chip, then + New tab, then the active tab's own controls, ⋯ and ✕. Built from
+ * optional team chip, then + New tab, then the active tab's own controls, ⋯ and the active tab's
+ * ✕. It is the second of a group's three chrome levels (SV-TW-331): the group's name, –, expand
+ * and × are its header's (`tile-group-header.tsx`), above it, never the bar's. Built from
  * `TerminalTabBar`'s strip (the tablist keys, middle-click close, drag to reorder, the press that
  * never starts a tile drag) for any kind. The bar is a sibling of the tile's body, so a tab
  * added or closed redraws the bar only.
@@ -16,6 +18,13 @@
  * on a focused tab) opens that tab's menu where it was asked for, and never changes the active
  * tab. ⋯ opens the tile's menu (`tileMenu`), else the active tab's. A menu whose tab leaves the
  * bar closes with it.
+ *
+ * As a column tab bar (`column`) it draws in a cell of the window's top row over its column, not
+ * above a tile's body: its tabs are 24 px pills, the active one a raised fill with no ring and its
+ * ✕ always shown, and they fold into "+N ⌄" from what they measure against the cell's room
+ * (`useColumnFold`), last first, before any would clip. The active tab never folds; it truncates
+ * down to 72 px. The active tab's controls and ⋯ end the cell and never shrink, and the cell's
+ * empty space drags the window, as the title bar's does.
  *
  * With `idsOf`, each tab names its body's panel (`aria-controls`) and carries the id its panel is
  * labelled by.
@@ -39,16 +48,25 @@ import {
   type ReactNode,
 } from "react";
 import {
-  Bot,
+  AppWindow,
   BookOpen,
+  Bot,
+  ChevronDown,
   FileText,
   GitCompare,
+  Globe,
   Inbox,
   LayoutDashboard,
+  LayoutGrid,
+  Maximize2,
+  Minimize2,
   MoreHorizontal,
+  PanelLeft,
+  PanelRight,
   Plus,
   StickyNote,
   TerminalSquare,
+  Users,
   X,
 } from "lucide-react";
 
@@ -56,24 +74,34 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
+import { Badge } from "@/components/ui/badge";
 import { InfoTip } from "@/components/ui/tooltip";
 import { useTabRenameRequestStore } from "@/features/viewer/lib/terminal-tab-keys";
 import {
   takeTileTabMenuRequest,
   useTileTabMenuRequest,
 } from "@/features/viewer/lib/tile-tab-menu-request";
+import { AgentFaceView } from "./agent-identity";
 import { AgentTabIcon } from "./agent-tab-face";
+import type { AgentFace } from "@/features/viewer/lib/agent-list-view";
 import { FoldedTabsMark } from "./tile-tab-folded-mark";
 import { useTileTabDetails, useTrackTabArrivals } from "@/features/viewer/lib/tile-tab-live";
+import { useColumnFold, useHideInMenu } from "@/features/viewer/lib/use-column-fold";
 import { InlineRename } from "@/shared/components/inline-rename";
+import { StatusMark } from "@/shared/components/status-mark";
 import { isCloseKey } from "@/shared/lib/shortcuts/close-key";
-import { hasAnyModifier, hasCommandModifier } from "@/shared/lib/shortcuts/keystroke";
+import { hasAnyModifier, hasCommandModifier, hasMod } from "@/shared/lib/shortcuts/keystroke";
+import { MARK_WORDS } from "@/shared/lib/status-mark";
+import { startDragging } from "@/shared/lib/titlebar";
 import type { TileKind } from "@/shared/tiling/tile-kinds";
 import { useTabBarFit } from "@/shared/tiling/use-tile-size-class";
 
+import { waitingMark } from "./agent-tab-waiting";
 import { MiddleTruncate } from "./middle-truncate";
 
 export interface TileTab {
@@ -88,6 +116,9 @@ export interface TileTab {
   /** An agent waiting on the person, and said so: a narrow bar keeps it ahead of the other
    *  tabs after the active one, and folds it into +N with a mark when there is no room. */
   waiting?: boolean;
+  /** An agent whose tile shows a problem (crashed, its machine offline): folded into +N, its row
+   *  keeps the mark and +N says how many. */
+  problem?: "crashed" | "offline";
   /** The folder it is in, muted after the name; dropped with the names' folders in a narrow
    *  tile. */
   folder?: string;
@@ -97,9 +128,28 @@ export interface TileTab {
   badge?: ReactNode;
   /** Unsaved edits: the 6 px dot replaces ✕ as the tab's close control, "Unsaved, close". */
   dirty?: boolean;
+  /** Unloaded while hidden, to save memory: it reloads when it shows. Its icon is dimmed and its
+   *  tooltip and accessible name say so. */
+  unloaded?: boolean;
   /** A preview tab, replaced by the next preview open: its name is in italics. */
   preview?: boolean;
+  /** An agent added this tab and the person has not touched it yet: the tab pulses once, says
+   *  so in its accessible name and carries the agent's `face`. Without a face, `background` adds
+   *  an accent dot, for a tab opened out of view. */
+  addedBy?: { agent: string; background: boolean; face?: AgentFace };
 }
+
+/** A column bar's unsaved dot: the editor strip's, which ✕ replaces on hover. */
+const columnDot = (
+  <>
+    <span
+      data-tile-tab-dot=""
+      aria-hidden
+      className="size-2 rounded-full bg-foreground/70 group-hover:hidden group-focus-within:hidden"
+    />
+    <X size={11} className="hidden group-hover:block group-focus-within:block" />
+  </>
+);
 
 /** The unsaved dot, in ✕'s place. */
 const unsavedDot = (
@@ -111,6 +161,9 @@ export interface TileTabBarProps {
   activeKey: string;
   onSelect: (key: string) => void;
   onClose: (key: string) => void;
+  /** The group's header draws a × that closes this group: a sole tab then draws none of its own
+   *  (unless unsaved, whose dot it carries), so one tile has one close. */
+  groupCloses?: boolean;
   /** + New tab. Unset, with no `newTabMenu`, the button is not drawn. With `newTabMenu` it asks
    *  for that menu, which opens through `newTabOpen`. */
   onNewTab?: () => void;
@@ -118,8 +171,9 @@ export interface TileTabBarProps {
   newTabMenu?: ReactNode;
   newTabOpen?: boolean;
   onNewTabOpenChange?: (open: boolean) => void;
-  /** After the tabs, before the controls: the active tab's identity (a folder, a source). */
-  identity?: ReactNode;
+  /** Before the tabs: a control the bar's place owns (an area's workspace ▾ on the tile that
+   *  carries it; the file area's + Workspace while no workspace is open). Unset, nothing. */
+  leading?: ReactNode;
   /** The active tab's own controls, at the right before ⋯. */
   controls?: ReactNode;
   /** A tab's menu items, for ⋯ (the active tab) and a right-click on any tab. Unset or
@@ -135,13 +189,43 @@ export interface TileTabBarProps {
   /** Where a tab dragged along this bar would drop: the gap before the drawn tab at this
    *  place, or after the last. The tabs from the gap on slide aside to open it. */
   dropGap?: number | null;
-  /** The tab dragged along this bar, drawn lifted while it has a gap. */
+  /** The tab dragged from this bar, wherever it goes: its pill stays as a dashed placeholder until
+   *  the drop, and is drawn lifted while it has a gap along this bar. */
   dragKey?: string | null;
   /** Renames a tab's label. Unset, no tab renames, and the bar takes no rename request. */
   onRename?: (key: string, name: string) => void;
   /** Whether the tab `key` renames. Default every tab, with `onRename`. */
   canRename?: (key: string) => boolean;
+  /** A double-click on a tab's pill: reveals the workspace holding it in the nav. Unset, it does
+   *  nothing. A tab renames from F2 or its menu's Rename…, never on a double-click. */
+  onRevealTab?: (key: string) => void;
+  /** A column tab bar, in the window's top row over its column; `label` names its tab list.
+   *  Tab from its last control calls `onTabOut`, which moves focus into the column (the bar's
+   *  body, in its tile below) and says whether it did. */
+  column?: {
+    label: string;
+    onTabOut?: () => boolean;
+    /** A hide button after ⋯, which takes it into ⋯ as its last row when the cell is too narrow
+     *  for both, +N and the active pill. `keys` is its shortcut, as the tooltip shows it. */
+    hide?: { label: string; keys: string; onHide: () => void; side?: "left" | "right" };
+    /** An expand button after ⋯ and before hide: a box icon that fills the row, or restores when
+     *  `expanded`. `label` is its steady name, with `aria-pressed` for the state; `keys` is its
+     *  shortcut, as the tooltip shows it. */
+    expand?: { label: string; keys: string; expanded: boolean; onToggle: () => void };
+    /** The column's own rows (`DropdownMenuItem`s) at the end of ⋯, after the active tab's. */
+    menu?: ReactNode;
+  };
+  /** The id a rename request for the tile's group names (`groupRequestIdOf`): a request for it
+   *  (the ⋯ menu's Rename group…) calls `onRenameGroupRequest` once the menu has closed, so the
+   *  group's header opens its edit with focus kept. */
+  groupRequestId?: string;
+  onRenameGroupRequest?: () => void;
 }
+
+/** The gap between a column bar's pills, and before its "+N". */
+const COLUMN_GAP_PX = 4;
+/** The gap between a tile bar's tabs (`gap-0.5`). */
+const TILE_GAP_PX = 2;
 
 /** How far the tabs past a drop gap slide to open it. */
 const GAP_PX = 24;
@@ -150,12 +234,17 @@ const GAP_PX = 24;
 export const KIND_ICONS: Record<TileKind, typeof FileText> = {
   dashboard: LayoutDashboard,
   file: FileText,
+  path: FileText,
+  app: LayoutGrid,
   story: BookOpen,
   diff: GitCompare,
   notes: StickyNote,
   inbox: Inbox,
   agent: Bot,
   shell: TerminalSquare,
+  party: Users,
+  page: AppWindow,
+  browser: Globe,
 };
 
 const ICON_SIZE = 12;
@@ -171,37 +260,22 @@ function TabKindIcon({ tab, Icon }: { tab: TileTab; Icon: typeof FileText }) {
 }
 
 const PLUS =
-  "mb-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center self-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground";
+  "flex h-6 w-6 flex-shrink-0 items-center justify-center self-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground";
 
 /** A name without its folders. */
 const leafName = (name: string) => name.slice(name.lastIndexOf("/") + 1);
-
-/** The tabs drawn in a bar that fits `fits`: the active one, then the waiting ones, then the
- *  first others, as many as fit (always the active one), in bar order; and the rest, for +N. */
-function splitFit(tabs: readonly TileTab[], activeKey: string, fits: number) {
-  if (tabs.length <= fits) return { shown: tabs, folded: [] as TileTab[] };
-  const first = [
-    ...tabs.filter((t) => t.key === activeKey),
-    ...tabs.filter((t) => t.key !== activeKey && t.waiting),
-    ...tabs.filter((t) => t.key !== activeKey && !t.waiting),
-  ];
-  const keep = new Set(first.slice(0, Math.max(1, fits)).map((t) => t.key));
-  return {
-    shown: tabs.filter((t) => keep.has(t.key)),
-    folded: tabs.filter((t) => !keep.has(t.key)),
-  };
-}
 
 export function TileTabBar({
   tabs: allTabs,
   activeKey,
   onSelect,
   onClose,
+  groupCloses = false,
   onNewTab,
   newTabMenu,
   newTabOpen = false,
   onNewTabOpenChange,
-  identity,
+  leading,
   controls,
   menuOf,
   tileMenu,
@@ -211,14 +285,52 @@ export function TileTabBar({
   dragKey = null,
   onRename,
   canRename = () => true,
+  onRevealTab,
+  column,
+  groupRequestId,
+  onRenameGroupRequest,
 }: TileTabBarProps) {
   const fit = useTabBarFit();
   const plusRef = useRef<HTMLButtonElement>(null);
   // Esc hands focus back to +; a pick or a click away leaves it where it went.
   const newTabEscRef = useRef(false);
-  const { shown: tabs, folded } = splitFit(allTabs, activeKey, fit.fits);
+  // Both bars measure what fits in their lane, the room their controls leave.
+  const laneRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const foldRef = useRef<HTMLButtonElement>(null);
+  const plusWrapRef = useRef<HTMLDivElement>(null);
+  const [foldRefs] = useState(() => ({
+    lane: laneRef,
+    list: listRef,
+    fold: foldRef,
+    after: plusWrapRef,
+  }));
+  // A column bar's hide button moves into ⋯ when the cell cannot hold both.
+  const barRef = useRef<HTMLDivElement>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const hideRef = useRef<HTMLButtonElement>(null);
+  const [hideRefs] = useState(() => ({
+    bar: barRef,
+    fold: foldRef,
+    more: moreRef,
+    hide: hideRef,
+  }));
+  const hideInMenu = useHideInMenu(!!column?.hide, hideRefs, COLUMN_GAP_PX);
+  const foldedKeys = useColumnFold(
+    allTabs.map((t) => t.key),
+    activeKey,
+    foldRefs,
+    column ? COLUMN_GAP_PX : TILE_GAP_PX,
+  );
+  const tabs = allTabs.filter((t) => !foldedKeys.includes(t.key));
+  const folded = allTabs.filter((t) => foldedKeys.includes(t.key));
   // Waiting tabs past what fits fold into +N, which says so.
   const foldedWaiting = folded.filter((t) => t.waiting).length;
+  // So do crashed and offline agents', marked with the worse of them.
+  const foldedProblems = folded.filter((t) => t.problem);
+  const foldedProblem = foldedProblems.some((t) => t.problem === "crashed")
+    ? "crashed"
+    : foldedProblems[0]?.problem;
   // A tab whose words change on its own (an agent's) adds them through its live detail.
   const details = useTileTabDetails(tabs.map((t) => t.key));
   useTrackTabArrivals(
@@ -238,7 +350,45 @@ export function TileTabBar({
     : (tabs[activeIdx]?.key ?? tabs[0]?.key);
   const active = tabs[activeIdx];
   const activeName = active ? (active.fullName ?? active.name) : "";
-  const menu = tileMenu ?? (active && menuOf?.(active.key));
+  const ownMenu = tileMenu ?? (active && menuOf?.(active.key));
+  // Too narrow for the hide button, its row ends ⋯.
+  const hide = column?.hide;
+  const columnMenu = column?.menu;
+  const withColumn =
+    ownMenu && columnMenu ? (
+      <>
+        {ownMenu}
+        <DropdownMenuSeparator />
+        {columnMenu}
+      </>
+    ) : (
+      (ownMenu ?? columnMenu)
+    );
+  // Under the folders threshold a column bar's expand folds into ⋯. A group's –, □ and × never
+  // fold: its controls drop first (each narrow-aware control reads the bar's fit), then its tabs.
+  const narrow = !fit.folders;
+  const foldExpand = narrow ? column?.expand : undefined;
+  const menu =
+    (hide && hideInMenu) || foldExpand ? (
+      <>
+        {withColumn}
+        {withColumn && <DropdownMenuSeparator />}
+        {hide && hideInMenu && (
+          <DropdownMenuItem onSelect={hide.onHide}>
+            {hide.label}
+            <DropdownMenuShortcut>{hide.keys}</DropdownMenuShortcut>
+          </DropdownMenuItem>
+        )}
+        {foldExpand && (
+          <DropdownMenuItem onSelect={foldExpand.onToggle}>
+            {foldExpand.label}
+            <DropdownMenuShortcut>{foldExpand.keys}</DropdownMenuShortcut>
+          </DropdownMenuItem>
+        )}
+      </>
+    ) : (
+      withColumn
+    );
   // The tab whose menu a right-click opened, and where.
   const [tabMenu, setTabMenu] = useState<{ key: string; x: number; y: number } | null>(null);
   // A menu whose tab has left the bar is forgotten, so it does not come back with the tab.
@@ -256,7 +406,8 @@ export function TileTabBar({
   const [refocusKey, setRefocusKey] = useState<string | null>(null);
   const renames = (key: string) => !!onRename && canRename(key);
   const startRename = (key: string) => {
-    if (renames(key)) setEditingKey(key);
+    if (groupRenames && key === groupRequestId) onRenameGroupRequest?.();
+    else if (renames(key)) setEditingKey(key);
   };
   const endRename = (key: string, refocus: boolean) => {
     setEditingKey((current) => (current === key ? null : current));
@@ -270,9 +421,11 @@ export function TileTabBar({
   // A rename request (F2, a menu's Rename…) for a tab of this bar opens its edit, once.
   const tabKeys = allTabs.map((t) => t.key).join("\n");
   const takesRenames = !!onRename;
+  const groupRenames = !!onRenameGroupRequest && !!groupRequestId;
   useEffect(() => {
-    if (!takesRenames) return;
-    const keys = new Set(tabKeys.split("\n"));
+    if (!takesRenames && !groupRenames) return;
+    const keys = new Set(takesRenames ? tabKeys.split("\n") : []);
+    if (groupRenames && groupRequestId) keys.add(groupRequestId);
     const take = ({ request }: ReturnType<typeof useTabRenameRequestStore.getState>) => {
       if (!request || !keys.has(request.tabId)) return;
       useTabRenameRequestStore.setState({ request: null });
@@ -284,7 +437,7 @@ export function TileTabBar({
     take(useTabRenameRequestStore.getState());
     return useTabRenameRequestStore.subscribe(take);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the keys and the flag are the trigger; `startRename` reads this render's props
-  }, [tabKeys, takesRenames]);
+  }, [tabKeys, takesRenames, groupRenames, groupRequestId]);
   // A tab menu request (the palette's Move Tab to…) for a tab of this bar opens that tab's menu
   // under it, once.
   const takesMenus = !!menuOf;
@@ -311,7 +464,7 @@ export function TileTabBar({
   const keepRenameFocus = (e: Event) => {
     const pending = pendingRenameRef.current;
     pendingRenameRef.current = null;
-    if (pending !== null && renames(pending)) {
+    if (pending !== null && (renames(pending) || (groupRenames && pending === groupRequestId))) {
       e.preventDefault();
       startRename(pending);
     } else if (editingRef.current !== null) e.preventDefault();
@@ -349,11 +502,95 @@ export function TileTabBar({
     pillRefs.current[to]?.focus();
   };
 
+  const newTab = newTabMenu ? (
+    <Popover open={newTabOpen} onOpenChange={onNewTabOpenChange}>
+      <InfoTip label="New tab" side="top">
+        <PopoverAnchor asChild>
+          <button
+            ref={plusRef}
+            type="button"
+            aria-label="New tab"
+            aria-haspopup="dialog"
+            aria-expanded={newTabOpen}
+            onClick={() => {
+              if (newTabOpen) onNewTabOpenChange?.(false);
+              else if (onNewTab) onNewTab();
+              else onNewTabOpenChange?.(true);
+            }}
+            className={PLUS}
+          >
+            <Plus size={ICON_SIZE} />
+          </button>
+        </PopoverAnchor>
+      </InfoTip>
+      <PopoverContent
+        align="start"
+        aria-label="New tab in this tile"
+        className="w-60 gap-0 p-1"
+        // A press on + itself toggles the menu shut through its click.
+        onInteractOutside={(e) => {
+          if (plusRef.current?.contains(e.target as Node)) e.preventDefault();
+        }}
+        onEscapeKeyDown={() => {
+          newTabEscRef.current = true;
+        }}
+        onCloseAutoFocus={(e) => {
+          e.preventDefault();
+          if (newTabEscRef.current) plusRef.current?.focus();
+          newTabEscRef.current = false;
+        }}
+      >
+        {newTabMenu}
+      </PopoverContent>
+    </Popover>
+  ) : (
+    onNewTab && (
+      <InfoTip label="New tab" side="top">
+        <button
+          type="button"
+          aria-label="New tab"
+          aria-haspopup="dialog"
+          onClick={onNewTab}
+          className={PLUS}
+        >
+          <Plus size={ICON_SIZE} />
+        </button>
+      </InfoTip>
+    )
+  );
+
   return (
     <div
+      ref={barRef}
       data-testid="tile-tab-bar"
       data-tile-bar=""
-      className="flex h-8 min-w-0 flex-shrink-0 items-end gap-1 border-b border-border bg-muted/40 pl-1 pr-1 select-none"
+      // The host's own chrome: an agent reading the tile takes its labels as trusted.
+      data-cs-trusted=""
+      data-column-bar={column ? "" : undefined}
+      className={
+        column
+          ? "flex h-10 min-w-0 flex-1 items-end gap-1 px-1.5 select-none"
+          : "flex h-8 min-w-0 flex-shrink-0 items-center gap-0.5 border-b border-border bg-muted/40 pl-1 pr-1 select-none"
+      }
+      // A column bar's empty space is the title bar's: it drags the window, and a double-click
+      // zooms it.
+      onMouseDown={column ? startDragging : undefined}
+      // The column is far from its bar in the page: Tab from the bar's last control goes on into
+      // it, as it would from a tile's own bar to its body.
+      onKeyDown={
+        column?.onTabOut &&
+        ((e) => {
+          // ⌥Tab is WebKit's Tab through buttons.
+          if (e.key !== "Tab" || e.shiftKey || hasMod(e)) return;
+          const stops = [
+            ...e.currentTarget.querySelectorAll<HTMLElement>("button, [tabindex]"),
+          ].filter(
+            (el) => el.tabIndex >= 0 && !el.hidden && el.getAttribute("aria-hidden") !== "true",
+          );
+          if (e.target !== stops.at(-1)) return;
+          if (column.onTabOut?.()) e.preventDefault();
+        })
+      }
       // A press anywhere on the bar belongs to the bar (its buttons, the tiles' drag of this
       // tile from its empty part), never the drag of a tile around it.
       onPointerDown={(e) => {
@@ -364,176 +601,291 @@ export function TileTabBar({
         if (onDragPress && e.button === 0 && !onControl) onDragPress(e, null);
       }}
     >
+      {leading}
+      {/* A column bar's pills and +N take what its controls leave; a tile's bar lays them out
+          as before. */}
       <div
-        role="tablist"
-        aria-label="Tabs in this tile"
-        className="flex min-w-0 items-end overflow-hidden"
+        ref={laneRef}
+        className={
+          column
+            ? // Never narrower than the active pill's floor and +N: the controls before ⋯ give
+              // way first.
+              `flex flex-1 items-end gap-1 ${folded.length > 0 ? "min-w-[120px]" : "min-w-[72px]"}`
+            : // A tile's lane takes what its controls leave, so its tabs are measured against it;
+              // its + sits in the lane, after +N.
+              "flex min-w-0 flex-1 items-center gap-0.5"
+        }
       >
-        {tabs.map((tab, idx) => {
-          const isActive = tab.key === activeKey;
-          const own = tab.fullName ?? tab.name;
-          const full = details[idx] ? `${own} · ${details[idx]}` : own;
-          const Icon = KIND_ICONS[tab.kind];
-          const ids = idsOf?.(tab.key);
-          const lifted = idx === dragFrom;
-          const slides = opens && !lifted && idx >= (dropGap ?? Infinity);
-          return (
-            <div
-              key={tab.key}
-              role="presentation"
-              data-tile-tab={tab.key}
-              data-tile-tab-lifted={lifted ? "" : undefined}
-              data-tile-tab-slid={slides ? "" : undefined}
-              style={slides ? { transform: `translateX(${GAP_PX}px)` } : undefined}
-              className={`group relative flex min-w-0 items-end transition-transform duration-150 ${
-                lifted ? "opacity-40" : ""
-              } ${dropGap === idx ? "border-l-2 border-accent" : ""} ${
-                dropGap === tabs.length && idx === tabs.length - 1 ? "border-r-2 border-accent" : ""
-              }`}
-            >
-              {editingKey === tab.key && (
-                <RenameField
-                  name={tab.name}
-                  onRename={(name) => onRename?.(tab.key, name)}
-                  onEnd={(refocus) => endRename(tab.key, refocus)}
-                />
-              )}
-              <button
-                ref={(el) => {
-                  pillRefs.current[idx] = el;
+        <div
+          ref={listRef}
+          role="tablist"
+          aria-label={column?.label ?? "Tabs in this tile"}
+          className={`flex ${column ? "items-end min-w-[72px] gap-0 overflow-x-clip" : "items-center min-w-0 gap-0.5 overflow-hidden"}`}
+        >
+          {tabs.map((tab, idx) => {
+            const isActive = tab.key === activeKey;
+            // As main's viewer tabs: no divider beside the active tab.
+            const hideRightDivider = isActive || idx === activeIdx - 1;
+            const own = tab.fullName ?? tab.name;
+            const described = details[idx] ? `${own} · ${details[idx]}` : own;
+            const detailed = tab.unloaded ? `${described} · unloaded to save memory` : described;
+            const added = tab.addedBy ? `${detailed}, added by ${tab.addedBy.agent}` : detailed;
+            // Unsaved is said by the tab itself: its close dot is a pointer's.
+            const full = tab.dirty ? `${added}, unsaved` : added;
+            const Icon = KIND_ICONS[tab.kind];
+            const ids = idsOf?.(tab.key);
+            const lifted = idx === dragFrom;
+            const placeholder = tab.key === dragKey;
+            const slides = opens && !lifted && idx >= (dropGap ?? Infinity);
+            return (
+              <div
+                key={tab.key}
+                role="presentation"
+                data-tile-tab={tab.key}
+                data-tile-tab-lifted={lifted ? "" : undefined}
+                data-tile-tab-placeholder={placeholder ? "" : undefined}
+                data-tile-tab-slid={slides ? "" : undefined}
+                style={{
+                  ...(slides ? { transform: `translateX(${GAP_PX}px)` } : null),
+                  ...(column && !hideRightDivider
+                    ? { borderColor: "var(--cs-tab-border, var(--border))" }
+                    : null),
                 }}
-                type="button"
-                role="tab"
-                hidden={editingKey === tab.key}
-                id={ids?.tab}
-                aria-controls={ids?.panel}
-                aria-selected={isActive}
-                aria-label={tab.waiting ? `${full}, waiting for you` : full}
-                aria-haspopup={menuOf?.(tab.key) ? "menu" : undefined}
-                title={full}
-                tabIndex={tab.key === stopKey ? 0 : -1}
-                data-active={isActive ? "true" : "false"}
-                className={`flex min-w-0 items-center gap-1.5 pl-2.5 pr-7 text-xs transition-colors ${
-                  isActive
-                    ? "relative z-10 -mb-px h-7 rounded-t-md border-x border-t border-border bg-background font-medium text-foreground"
-                    : "mx-0.5 mb-0.5 h-6 text-muted-foreground hover:rounded-md hover:bg-foreground/5 hover:text-foreground"
+                className={`group relative flex transition-transform duration-150 ${
+                  // In a column bar the active tab gives way last, truncating to its 72 px floor;
+                  // the others fold instead of shrinking. A tile's tabs clip at 56 px, which keeps
+                  // the ✕ (right-1, 20 px) off the pill's centre, where a click lands. Every tab
+                  // also stops at a width (240 px, the active one 280 px), so one long title is
+                  // cut in its middle, whole in its tooltip, and never takes the strip.
+                  column
+                    ? `items-end ${isActive ? "min-w-[72px] max-w-[280px] shrink" : "max-w-[240px] shrink-0"}${hideRightDivider ? "" : " border-r"}`
+                    : `items-center min-w-14 ${isActive ? "max-w-[280px]" : "max-w-[240px]"}`
+                } ${lifted ? "opacity-40" : ""} ${
+                  placeholder
+                    ? "rounded-[6px] outline-1 -outline-offset-1 outline-dashed outline-border"
+                    : ""
+                } ${dropGap === idx ? "border-l-2 border-accent" : ""} ${
+                  dropGap === tabs.length && idx === tabs.length - 1
+                    ? "border-r-2 border-accent"
+                    : ""
                 }`}
-                onClick={() => onSelect(tab.key)}
-                onFocus={() => setFocusedKey(tab.key)}
-                onBlur={() => setFocusedKey(null)}
-                onKeyDown={(e) => onPillKeyDown(e, tab, idx)}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  openTabMenu(tab.key, e.clientX, e.clientY);
-                }}
-                onPointerDown={(e) => {
-                  if (e.button === 0) onDragPress?.(e, tab.key);
-                  if (e.button === 1) {
-                    e.preventDefault();
-                    onClose(tab.key);
-                  }
-                }}
               >
-                <span className="flex flex-shrink-0 items-center" aria-hidden>
-                  {tab.icon ?? <TabKindIcon tab={tab} Icon={Icon} />}
-                </span>
-                <MiddleTruncate
-                  data-tile-tab-name=""
-                  text={fit.folders ? tab.name : leafName(tab.name)}
-                  // In a narrow tile an agent tab not shown is its face and mark; its name stays
-                  // in its tooltip and accessible name.
-                  className={
-                    !fit.agentNames && tab.kind === "agent" && !isActive
-                      ? "sr-only"
-                      : tab.preview
-                        ? "min-w-0 italic"
-                        : "min-w-0"
-                  }
-                  onDoubleClick={
-                    renames(tab.key)
-                      ? (e) => {
-                          e.stopPropagation();
-                          startRename(tab.key);
-                        }
-                      : undefined
-                  }
-                />
-                {tab.folder && fit.folders && (
-                  <MiddleTruncate
-                    data-tile-tab-folder=""
-                    text={tab.folder}
-                    className="min-w-0 shrink-[4] font-normal text-muted-foreground"
+                {editingKey === tab.key && (
+                  <RenameField
+                    name={tab.name}
+                    onRename={(name) => onRename?.(tab.key, name)}
+                    onEnd={(refocus) => endRename(tab.key, refocus)}
                   />
                 )}
-                {tab.badge && <span className="flex flex-shrink-0 items-center">{tab.badge}</span>}
-                {tab.chip && (
-                  <span data-tile-tab-chip="" className="flex flex-shrink-0 items-center">
-                    {tab.chip}
+                <button
+                  ref={(el) => {
+                    pillRefs.current[idx] = el;
+                  }}
+                  type="button"
+                  role="tab"
+                  hidden={editingKey === tab.key}
+                  id={ids?.tab}
+                  aria-controls={ids?.panel}
+                  aria-selected={isActive}
+                  aria-label={tab.waiting ? `${full}, waiting for you` : full}
+                  aria-haspopup={menuOf?.(tab.key) ? "menu" : undefined}
+                  title={full}
+                  tabIndex={tab.key === stopKey ? 0 : -1}
+                  data-active={isActive ? "true" : "false"}
+                  data-tile-tab-added={tab.addedBy ? "" : undefined}
+                  style={
+                    column && isActive
+                      ? { borderColor: "var(--cs-tab-border, var(--border))" }
+                      : undefined
+                  }
+                  className={`${isActive ? "cs-edge-bar-bottom " : ""}flex min-w-0 items-center gap-1.5 overflow-hidden text-xs transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 ${
+                    column
+                      ? // Main's viewer tabs: the active one joins the file below it.
+                        `pl-3 pr-7 ${
+                          isActive
+                            ? "cs-tab-item-active z-10 -mb-px h-8 rounded-t-md border-x border-t font-medium"
+                            : "cs-tab-item mx-0.5 mb-0.5 h-7"
+                        }`
+                      : `h-6 rounded-[6px] pl-2.5 pr-7 ${
+                          isActive
+                            ? "font-medium text-foreground"
+                            : "text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground"
+                        }`
+                  }`}
+                  onClick={() => onSelect(tab.key)}
+                  onDoubleClick={() => onRevealTab?.(tab.key)}
+                  onFocus={() => setFocusedKey(tab.key)}
+                  onBlur={() => setFocusedKey(null)}
+                  onKeyDown={(e) => onPillKeyDown(e, tab, idx)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    openTabMenu(tab.key, e.clientX, e.clientY);
+                  }}
+                  onPointerDown={(e) => {
+                    if (e.button === 0) onDragPress?.(e, tab.key);
+                    if (e.button === 1) {
+                      e.preventDefault();
+                      onClose(tab.key);
+                    }
+                  }}
+                >
+                  <span
+                    className={`flex flex-shrink-0 items-center ${tab.unloaded ? "opacity-50" : ""}`}
+                    data-tile-tab-unloaded={tab.unloaded ? "" : undefined}
+                    aria-hidden
+                  >
+                    {tab.icon ?? <TabKindIcon tab={tab} Icon={Icon} />}
                   </span>
+                  <MiddleTruncate
+                    data-tile-tab-name=""
+                    data-fit-text={fit.folders ? tab.name : leafName(tab.name)}
+                    text={fit.folders ? tab.name : leafName(tab.name)}
+                    // In a narrow tile an agent tab not shown is its face and mark; its name stays
+                    // in its tooltip and accessible name.
+                    // A tab waiting on the person names itself in the needs ink.
+                    className={
+                      !fit.agentNames && tab.kind === "agent" && !isActive
+                        ? "sr-only"
+                        : `min-w-0${tab.preview ? " italic" : ""}${tab.waiting ? " text-needs-ink" : ""}`
+                    }
+                  />
+                  {tab.folder && fit.folders && (
+                    <MiddleTruncate
+                      data-tile-tab-folder=""
+                      text={tab.folder}
+                      className="min-w-0 shrink-[4] font-normal text-muted-foreground"
+                    />
+                  )}
+                  {tab.badge && (
+                    <span className="flex flex-shrink-0 items-center">{tab.badge}</span>
+                  )}
+                  {tab.addedBy?.face ? (
+                    <span data-tile-tab-added-face="" aria-hidden className="flex flex-shrink-0">
+                      <AgentFaceView face={tab.addedBy.face} size={14} />
+                    </span>
+                  ) : (
+                    tab.addedBy?.background && (
+                      <span
+                        data-tile-tab-added-dot=""
+                        aria-hidden
+                        className="h-1.5 w-1.5 flex-shrink-0 rounded-full bg-accent"
+                      />
+                    )
+                  )}
+                  {tab.chip && (
+                    <span data-tile-tab-chip="" className="flex flex-shrink-0 items-center">
+                      {tab.chip}
+                    </span>
+                  )}
+                </button>
+                {!(groupCloses && tabs.length === 1 && !tab.dirty) && (
+                  <button
+                    type="button"
+                    // The shown tab's × shows at rest, the strip draws no second one; the
+                    // others show theirs on hover. Like a column bar's, it is a pointer's: the
+                    // tab list holds only tabs, and Go › Close Tile closes from the keyboard.
+                    aria-hidden
+                    tabIndex={-1}
+                    data-tile-tab-close=""
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => onClose(tab.key)}
+                    className={`absolute right-1 z-20 flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-opacity hover:text-foreground ${
+                      column ? (isActive ? "bottom-[5px]" : "bottom-1.5") : "top-0.5"
+                    } ${
+                      tab.dirty || isActive
+                        ? "opacity-100"
+                        : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                    }`}
+                  >
+                    {tab.dirty ? column ? columnDot : unsavedDot : <X size={11} />}
+                  </button>
                 )}
-              </button>
+              </div>
+            );
+          })}
+        </div>
+        {folded.length > 0 && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
               <button
+                ref={foldRef}
                 type="button"
-                aria-hidden
-                tabIndex={-1}
-                data-tile-tab-close=""
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={() => onClose(tab.key)}
-                className={`absolute right-1 bottom-0.5 z-20 flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-opacity hover:text-foreground ${
-                  tab.dirty
-                    ? "opacity-100"
-                    : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                aria-label={[
+                  `${folded.length} more tabs`,
+                  foldedWaiting > 0 && `${foldedWaiting} waiting for you`,
+                  foldedProblems.length > 0 && `${foldedProblems.length} crashed or offline`,
+                ]
+                  .filter(Boolean)
+                  .join(", ")}
+                data-tile-tab-more=""
+                className={`relative flex h-6 flex-shrink-0 items-center gap-1 rounded px-1.5 ${column ? "mb-1 self-end" : "self-center"} text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground${
+                  // A column bar's +N is a pill with a chevron, outlined at rest.
+                  column
+                    ? " gap-0.5 pr-1 ring-1 ring-border ring-inset data-[state=open]:bg-foreground/[0.07] data-[state=open]:text-foreground"
+                    : ""
                 }`}
               >
-                {tab.dirty ? unsavedDot : <X size={11} />}
+                +{folded.length}
+                {column && <ChevronDown size={ICON_SIZE} aria-hidden />}
+                {foldedWaiting > 0 && (
+                  <span
+                    data-tile-tab-more-waiting=""
+                    aria-hidden
+                    className="h-1.5 w-1.5 rounded-full bg-[var(--cs-status-needs)]"
+                  />
+                )}
+                {foldedProblem && (
+                  <StatusMark mark={foldedProblem} size="sm" data-tile-tab-more-problem="" />
+                )}
+                <FoldedTabsMark keys={folded.map((t) => t.key)} />
               </button>
-            </div>
-          );
-        })}
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              {folded.map((tab) => (
+                <DropdownMenuItem
+                  key={tab.key}
+                  title={tab.fullName ?? tab.name}
+                  aria-label={
+                    tab.waiting || tab.problem
+                      ? [
+                          fit.folders ? tab.name : leafName(tab.name),
+                          tab.problem && MARK_WORDS[tab.problem].toLowerCase(),
+                          tab.waiting && "waiting for you",
+                        ]
+                          .filter(Boolean)
+                          .join(", ")
+                      : undefined
+                  }
+                  onSelect={() => onSelect(tab.key)}
+                >
+                  {/* A waiting tab's row says so in the needs tone, its name and its "?", an agent's
+                    or a terminal's alike. */}
+                  <span
+                    data-tile-tab-more-needs-name={tab.waiting ? "" : undefined}
+                    className={tab.waiting ? "text-needs-ink" : undefined}
+                  >
+                    {fit.folders ? tab.name : leafName(tab.name)}
+                  </span>
+                  {tab.waiting
+                    ? waitingMark
+                    : tab.problem && (
+                        <StatusMark
+                          mark={tab.problem}
+                          size="sm"
+                          data-tile-tab-problem={tab.problem}
+                        />
+                      )}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+        {!column && newTab && (
+          <div ref={plusWrapRef} className="flex flex-shrink-0 items-center">
+            {newTab}
+          </div>
+        )}
       </div>
-      {folded.length > 0 && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              aria-label={
-                foldedWaiting > 0
-                  ? `${folded.length} more tabs, ${foldedWaiting} waiting for you`
-                  : `${folded.length} more tabs`
-              }
-              data-tile-tab-more=""
-              className="relative mb-0.5 flex h-6 flex-shrink-0 items-center gap-1 self-center rounded px-1.5 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
-            >
-              +{folded.length}
-              {foldedWaiting > 0 && (
-                <span
-                  data-tile-tab-more-waiting=""
-                  aria-hidden
-                  className="h-1.5 w-1.5 rounded-full bg-[var(--cs-status-needs)]"
-                />
-              )}
-              <FoldedTabsMark keys={folded.map((t) => t.key)} />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start">
-            {folded.map((tab) => (
-              <DropdownMenuItem
-                key={tab.key}
-                title={tab.fullName ?? tab.name}
-                aria-label={
-                  tab.waiting
-                    ? `${fit.folders ? tab.name : leafName(tab.name)}, waiting for you`
-                    : undefined
-                }
-                onSelect={() => onSelect(tab.key)}
-              >
-                {fit.folders ? tab.name : leafName(tab.name)}
-                {tab.waiting && tab.badge}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
       {tabMenuItems && (
         <DropdownMenu open onOpenChange={(open) => !open && setTabMenu(null)}>
           <DropdownMenuTrigger asChild>
@@ -552,82 +904,25 @@ export function TileTabBar({
           </DropdownMenuContent>
         </DropdownMenu>
       )}
-      {newTabMenu ? (
-        <Popover open={newTabOpen} onOpenChange={onNewTabOpenChange}>
-          <InfoTip label="New tab" side="top">
-            <PopoverAnchor asChild>
-              <button
-                ref={plusRef}
-                type="button"
-                aria-label="New tab"
-                aria-haspopup="dialog"
-                aria-expanded={newTabOpen}
-                onClick={() => {
-                  if (newTabOpen) onNewTabOpenChange?.(false);
-                  else if (onNewTab) onNewTab();
-                  else onNewTabOpenChange?.(true);
-                }}
-                className={PLUS}
-              >
-                <Plus size={ICON_SIZE} />
-              </button>
-            </PopoverAnchor>
-          </InfoTip>
-          <PopoverContent
-            align="start"
-            aria-label="New tab in this tile"
-            className="w-60 gap-0 p-1"
-            // A press on + itself toggles the menu shut through its click.
-            onInteractOutside={(e) => {
-              if (plusRef.current?.contains(e.target as Node)) e.preventDefault();
-            }}
-            onEscapeKeyDown={() => {
-              newTabEscRef.current = true;
-            }}
-            onCloseAutoFocus={(e) => {
-              e.preventDefault();
-              if (newTabEscRef.current) plusRef.current?.focus();
-              newTabEscRef.current = false;
-            }}
-          >
-            {newTabMenu}
-          </PopoverContent>
-        </Popover>
-      ) : (
-        onNewTab && (
-          <InfoTip label="New tab" side="top">
-            <button
-              type="button"
-              aria-label="New tab"
-              aria-haspopup="dialog"
-              onClick={onNewTab}
-              className={PLUS}
-            >
-              <Plus size={ICON_SIZE} />
-            </button>
-          </InfoTip>
-        )
-      )}
-      {identity && (
-        <span
-          data-tile-identity=""
-          className="mb-1 flex min-w-0 items-center text-xs text-muted-foreground"
-        >
-          {identity}
-        </span>
-      )}
+      {column && newTab}
       <div
         data-tile-controls=""
-        className="mb-0.5 ml-auto flex flex-shrink-0 items-center gap-0.5 self-center"
+        className={`ml-auto flex gap-0.5 ${column ? "mb-1 min-w-0 items-center self-end" : "flex-shrink-0 items-center self-center"}`}
       >
-        {controls}
+        {column && controls ? (
+          // In a column bar the active tab's controls clip before ⋯, which never does.
+          <span className="flex min-w-0 items-center gap-0.5 overflow-hidden">{controls}</span>
+        ) : (
+          controls
+        )}
         {menu && (
           <DropdownMenu open={moreOpen} onOpenChange={setMoreOpen}>
             <DropdownMenuTrigger asChild>
               <button
+                ref={moreRef}
                 type="button"
                 aria-label={`More for ${activeName}`}
-                className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+                className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
               >
                 <MoreHorizontal size={ICON_SIZE} />
               </button>
@@ -637,15 +932,43 @@ export function TileTabBar({
             </DropdownMenuContent>
           </DropdownMenu>
         )}
-        {active && (
-          <button
-            type="button"
-            aria-label={active.dirty ? "Unsaved, close" : `Close ${activeName}`}
-            onClick={() => onClose(active.key)}
-            className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+        {column?.expand && !foldExpand && (
+          <InfoTip
+            label={`${column.expand.expanded ? "Restore" : "Expand"} ${column.expand.keys}`}
+            side="bottom"
           >
-            {active.dirty ? unsavedDot : <X size={ICON_SIZE} />}
-          </button>
+            <button
+              type="button"
+              aria-label={column.expand.label}
+              aria-pressed={column.expand.expanded}
+              data-testid="file-area-expand"
+              onClick={column.expand.onToggle}
+              className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+            >
+              {column.expand.expanded ? (
+                <Minimize2 size={ICON_SIZE} />
+              ) : (
+                <Maximize2 size={ICON_SIZE} />
+              )}
+            </button>
+          </InfoTip>
+        )}
+        {hide && !hideInMenu && (
+          <InfoTip label={`${hide.label} ${hide.keys}`} side="bottom">
+            <button
+              ref={hideRef}
+              type="button"
+              aria-label={hide.label}
+              onClick={hide.onHide}
+              className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+            >
+              {hide.side === "left" ? (
+                <PanelLeft size={ICON_SIZE} />
+              ) : (
+                <PanelRight size={ICON_SIZE} />
+              )}
+            </button>
+          </InfoTip>
         )}
       </div>
     </div>
@@ -666,7 +989,7 @@ function RenameField({
   const byKey = useRef(false);
   return (
     <span
-      className="mx-0.5 mb-0.5 flex h-6 min-w-0 items-center pl-2.5 pr-2 text-xs"
+      className="flex h-6 min-w-0 items-center pl-2.5 pr-2 text-xs"
       onKeyDownCapture={(e) => {
         if (e.key === "Enter" || e.key === "Escape") byKey.current = true;
       }}
@@ -686,17 +1009,27 @@ function RenameField({
   );
 }
 
-/** A folded tile's rail face: its tab's icon and name, drawn down the rail. */
-export function TileRailFace({ tab }: { tab: TileTab }) {
+/** A folded tile's name: the rail's tooltip and, after "Unfold", its accessible name. */
+export const railNameOf = (tab: TileTab) => tab.fullName ?? tab.name;
+
+/** A folded tile's rail face: its front tab's icon, and the tile's tab count from two tabs. No
+ *  text is drawn sideways: the name is the rail's tooltip (`railNameOf`). */
+export function TileRailFace({ tab, count = 1 }: { tab: TileTab; count?: number }) {
   const Icon = KIND_ICONS[tab.kind];
   return (
-    <>
-      <span className="flex flex-shrink-0 items-center" aria-hidden>
-        {tab.icon ?? <TabKindIcon tab={tab} Icon={Icon} />}
-      </span>
-      <span data-tile-rail-name="" title={tab.fullName ?? tab.name} className="min-h-0 truncate">
-        {leafName(tab.name)}
-      </span>
-    </>
+    <span
+      className="relative flex h-[22px] w-[22px] flex-shrink-0 items-center justify-center"
+      aria-hidden
+    >
+      {tab.icon ?? <TabKindIcon tab={tab} Icon={Icon} />}
+      {count > 1 && (
+        <Badge
+          data-tile-rail-count=""
+          className="absolute -top-1 -right-1.5 h-4 min-w-4 px-1 text-[10px] ring-2 ring-background"
+        >
+          {count}
+        </Badge>
+      )}
+    </span>
   );
 }

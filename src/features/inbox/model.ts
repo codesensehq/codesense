@@ -44,17 +44,74 @@ export type Self = string | ReadonlySet<string>;
 export const isSelf = (self: Self, key: string | null | undefined): boolean =>
   !!key && (typeof self === "string" ? key === self : self.has(key));
 
-/** A message's identity: ids are unique only within one team's inbox. */
-export const msgKey = (m: ConversationMessage): string => `${m.team.org}/${m.team.team}#${m.id}`;
+/** A message's identity: ids are unique only within one team's inbox. A message the person sent
+ *  keeps the id it was sent under, so its pending row and the stored message are one row. */
+export const msgKey = (m: ConversationMessage): string =>
+  m.clientId ? `c:${m.clientId}` : `${m.team.org}/${m.team.team}#${m.id}`;
+
+/** Where the chat's pending sends are kept: the quick composer writes them here, and the chat
+ *  with the same thread key reads them. */
+export const chatPendingScope = (threadKey: string) => `inbox-chat:${threadKey}`;
+
+const normalized = new WeakMap<ConversationMessage, ConversationMessage>();
 
 /**
  * A withdrawn role message comes back addressed to the bare role name; put it back on its
- * queue so it renders as the role message it was (with a "withdrawn" claim state).
+ * queue so it renders as the role message it was (with a "withdrawn" claim state). One message
+ * normalizes to one object, so a row that did not change keeps its props.
  */
 export function normalizeMessage(m: ConversationMessage): ConversationMessage {
-  if (!m.toRole && m.to && m.delivery?.state === "withdrawn")
-    return { ...m, toRole: m.to, to: null, toName: null };
-  return m;
+  if (m.toRole || !m.to || m.delivery?.state !== "withdrawn") return m;
+  let out = normalized.get(m);
+  if (!out) {
+    out = { ...m, toRole: m.to, to: null, toName: null };
+    normalized.set(m, out);
+  }
+  return out;
+}
+
+const messageJson = new WeakMap<ConversationMessage, string>();
+const jsonOf = (m: ConversationMessage) => {
+  let json = messageJson.get(m);
+  if (json === undefined) {
+    json = JSON.stringify(m);
+    messageJson.set(m, json);
+  }
+  return json;
+};
+
+/**
+ * `next`, with each message that reads the same as `prev`'s message of the same identity kept as
+ * that object. A read gives every message a fresh object; without this every row would render
+ * again on every read, though only the new one changed.
+ */
+export function reuseMessages<T extends { messages: ConversationMessage[] }>(
+  prev: T | null,
+  next: T,
+): T {
+  if (!prev || !Array.isArray(next.messages)) return next;
+  const before = new Map(prev.messages.map((m) => [msgKey(m), m]));
+  let changed = false;
+  const messages = next.messages.map((m) => {
+    const old = before.get(msgKey(m));
+    if (old && old !== m && jsonOf(old) === jsonOf(m)) {
+      changed = true;
+      return old;
+    }
+    return m;
+  });
+  // Every message as it was, and the rest of the read as well: the read before, whole. (A
+  // loader that hands back the very list it had is read as changed: it may have grown in place.)
+  const { messages: _prevMessages, ...prevRest } = prev;
+  const { messages: _nextMessages, ...nextRest } = next;
+  if (
+    next.messages !== prev.messages &&
+    messages.length === prev.messages.length &&
+    messages.every((m, i) => m === prev.messages[i]) &&
+    JSON.stringify(prevRest) === JSON.stringify(nextRest)
+  )
+    return prev;
+  return changed ? { ...next, messages } : next;
 }
 
 /** The recipient key of a message: its role queue, else its session (or the human). */
@@ -441,7 +498,7 @@ export function formatClock(ms: number): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
-export function dayLabel(ms: number, now: number = Date.now()): string {
+function dayLabel(ms: number, now: number = Date.now()): string {
   const start = (t: number) => {
     const d = new Date(t);
     d.setHours(0, 0, 0, 0);
@@ -480,6 +537,59 @@ export function dayHeads(
     prev = day;
     return dayLabel(m.createdAtMs, now);
   });
+}
+
+/** A session divider: where a role's later session begins in its one conversation. */
+export interface SessionHead {
+  sessionId: string;
+  /** "New session at HH:MM (session N) · same conversation"; empty for the first session,
+   *  which only marks where a jump to it lands. */
+  label: string;
+}
+
+/** A role session as the divider reads it (a `RoleSession`'s time fields). */
+export interface SessionStart {
+  sessionId: string;
+  startedAtMs: number;
+}
+
+const sessionHead = (s: SessionStart, n: number): SessionHead => ({
+  sessionId: s.sessionId,
+  label:
+    n === 1
+      ? ""
+      : `New session at ${formatClock(s.startedAtMs)} (session ${n}) · same conversation`,
+});
+
+/**
+ * The session dividers to draw before each message, and after the last (`after`: sessions that
+ * began after its newest message). `sessions` is the role's chain, oldest first; session N counts
+ * from the first. A message belongs to the newest session that began by its time; the first
+ * message shown gets its own session's divider only (what came before is not shown). With one
+ * session or none there are no dividers.
+ */
+export function sessionHeads(
+  messages: readonly ConversationMessage[],
+  sessions: readonly SessionStart[],
+): { before: (SessionHead[] | null)[]; after: SessionHead[] } {
+  if (sessions.length < 2) return { before: messages.map(() => null), after: [] };
+  let next = 0;
+  const before = messages.map((m, i) => {
+    const heads: SessionHead[] = [];
+    while (next < sessions.length && sessions[next].startedAtMs <= m.createdAtMs) {
+      heads.push(sessionHead(sessions[next], next + 1));
+      next++;
+    }
+    if (i === 0) {
+      // Mail older than the first recorded start is the first session's.
+      if (next === 0) next = 1;
+      return [heads.at(-1) ?? sessionHead(sessions[0], 1)];
+    }
+    return heads.length > 0 ? heads : null;
+  });
+  if (messages.length === 0) return { before, after: [] };
+  const after = sessions.slice(next).map((s, j) => sessionHead(s, next + j + 1));
+  return { before, after };
 }
 
 /**
@@ -543,6 +653,30 @@ export function claimBadge(m: ConversationMessage, dir: Directory): ClaimBadge |
   if (d.state === "withdrawn") return { kind: "withdrawn", label: "withdrawn" };
   const who = d.claimedBy ? participant(dir, d.claimedBy).name : "an agent";
   return { kind: "claimed", label: `claimed by ${who}` };
+}
+
+/**
+ * What a sent message's Queued mark or claim badge says on hover: why it waits and what ends the
+ * wait. A message to a role waits for an agent to claim it; one to a session on an offline
+ * machine is delivered once the machine reconnects. Null when there is nothing to add.
+ */
+export function waitingHint(
+  m: ConversationMessage,
+  dir: Directory,
+  roles: readonly RoleSummary[],
+): string | null {
+  if (m.toRole) {
+    const to = `#${m.toRole}`;
+    const holder = roles.find((r) => r.role === m.toRole)?.holder;
+    return holder
+      ? `Queued on ${to}. It stays there until ${participant(dir, holder).name} decides to claim it.`
+      : `Queued on ${to}. No live holder yet; it stays queued until an agent claims it.`;
+  }
+  if (!m.to) return null;
+  const check = sendCheck(m.to, dir, []);
+  return check.kind === "offline"
+    ? `Queued for ${participant(dir, m.to).name}. ${check.hint}.`
+    : null;
 }
 
 /**

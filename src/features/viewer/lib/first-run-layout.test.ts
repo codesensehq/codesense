@@ -57,14 +57,6 @@ describe("SW-LN-B37 — no terminal pane before there is a terminal", () => {
     expect(s.terminalVisible).toBe(false);
   });
 
-  it("opening the first workspace expands the pane", () => {
-    useViewerStore.getState().settleInitialLayout(TEAM);
-    useViewerStore.getState().expandTerminalOnOpen();
-    const s = useViewerStore.getState();
-    expect(s.layoutMode).toBe("shared");
-    expect(s.terminalVisible).toBe(true);
-  });
-
   it("a team whose pane already has a foreground workspace starts with it shown", () => {
     const ws: Workspace = { id: "S-1", kind: "story", cwd: "/wt/S-1", status: "ready" };
     useViewerStore.setState({ workspaces: { [TEAM]: [ws] } });
@@ -105,23 +97,25 @@ describe("SW-LN-B38 — launching an agent keeps the user's layout", () => {
     expect(s.terminalVisible).toBe(true);
   });
 
-  it("a collapsed pane expands to the bottom pane (never console) on launch", () => {
+  // A launch keeps the person's panes (#1481): a collapsed or hidden pane stays as it was,
+  // and the launch offers the bottom pane instead of opening it.
+  it("a collapsed pane stays collapsed on launch", () => {
     resetLayout("viewer");
     useViewerStore.setState({ lastTerminalMode: "console" });
     launchAgent();
     const s = useViewerStore.getState();
-    expect(s.layoutMode).toBe("shared");
-    expect(s.terminalVisible).toBe(true);
+    expect(s.layoutMode).toBe("viewer");
+    expect(s.terminalVisible).toBe(false);
     // The user's saved terminal mode is not overwritten by the launch.
     expect(s.lastTerminalMode).toBe("console");
   });
 
-  it("a hidden terminal in an unset/shared layout is shown on launch", () => {
+  it("a hidden terminal in an unset layout stays hidden on launch", () => {
     resetLayout();
     launchAgent();
     const s = useViewerStore.getState();
-    expect(s.layoutMode).toBe("shared");
-    expect(s.terminalVisible).toBe(true);
+    expect(s.layoutMode).toBeNull();
+    expect(s.terminalVisible).toBe(false);
   });
 
   describe("focus", () => {

@@ -18,13 +18,14 @@ import { StatusLineWaitingMenu } from "./status-line-waiting-menu";
  * (`postStatusLine`), its action, the "+N waiting ▾" menu of waiting offers, and the one polite
  * live region every line is announced in. The only subscriber to the status line store, mounted
  * with no props, so a post re-renders this and nothing else in the title bar. With nothing posted
- * it renders nothing in the bar; the live region sits empty at the end of `body`.
+ * it renders nothing in the bar; the live region sits empty at the end of `body`. The left nav's
+ * foot shows the line without the "+N waiting" menu (`waitingMenu={false}`).
  */
-export function StatusLine() {
+export function StatusLine({ waitingMenu = true }: { waitingMenu?: boolean } = {}) {
   const { line, waiting, held, announcements } = useStatusLine();
   return (
     <>
-      {line && <Line line={line} waiting={held ? [] : waiting} />}
+      {line && <Line line={line} waiting={held || !waitingMenu ? [] : waiting} />}
       <ScopedPortal container={document.body}>
         <div role="status" aria-live="polite" aria-label="status line" className="sr-only">
           {announcements.map((a) => (
@@ -138,6 +139,12 @@ function LineBody({
       <span className="min-w-0 truncate">{line.text}</span>
       {line.action && (
         <ActionButton action={line.action} onRun={() => runStatusLineAction(line.id)} />
+      )}
+      {line.secondary && (
+        <ActionButton
+          action={line.secondary}
+          onRun={() => runStatusLineAction(line.id, "secondary")}
+        />
       )}
     </span>
   );

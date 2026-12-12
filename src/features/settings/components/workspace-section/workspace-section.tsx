@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { useOrgStore } from "@/shared/stores/org-store";
 import { openManageTeams } from "@/features/shell/manage-teams-virtual-tab";
+import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
 import { SectionHeader } from "../section-header";
 import { ConfigCard } from "./config-card";
 import { MembersCard } from "./members-card";
@@ -63,6 +64,8 @@ function Body({
   activeOrg: ReturnType<typeof useOrgStore.getState>["orgs"][number] | null;
   query: string;
 }) {
+  const teamless = useTilesFlag() === true;
+
   if (stateLoaded && activeOrgSlug === null) {
     return (
       <p className="py-4 text-sm text-muted-foreground" data-testid="settings-workspace-no-active">
@@ -85,11 +88,13 @@ function Body({
         <ConfigCard org={activeOrg} query={query} />
         <MembersCard org={activeOrg} query={query} />
       </div>
-      <TeamsCard
-        org={activeOrg}
-        query={query}
-        onCreateTeamClick={() => openManageTeams("create")}
-      />
+      {!teamless && (
+        <TeamsCard
+          org={activeOrg}
+          query={query}
+          onCreateTeamClick={() => openManageTeams("create")}
+        />
+      )}
     </div>
   );
 }

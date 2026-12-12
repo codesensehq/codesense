@@ -516,6 +516,13 @@ pub async fn agent_launch_prepare(
         crate::session_usage::store_path(),
     )
     .await;
+    // The CLI's conversation gets its id now, so the launch's record can resume it.
+    let conversation = super::mcp_workspace::mint_conversation(
+        Option::as_ref(&prepared.launch.conversation),
+        true,
+        &mut prepared.launch.args,
+        crate::runtime::now_ms(),
+    )?;
     let recorded_scope_env =
         bind_prepared_launch_environment(&app, &mut prepared, creation, requires_spend_holds);
     registry.stage_agent_launch(
@@ -546,6 +553,13 @@ pub async fn agent_launch_prepare(
                 .with_task(task_inputs),
             ),
             binary: Some(resolved_binary),
+            resume: Option::map(conversation, |cli_session_id| {
+                super::dashboard_launch::ResumeFacts {
+                    cli: prepared.account.runtime,
+                    cli_session_id,
+                    cwd: Some(std::path::PathBuf::clone(&recorded)),
+                }
+            }),
         },
     );
     flight.launched(&session_id);

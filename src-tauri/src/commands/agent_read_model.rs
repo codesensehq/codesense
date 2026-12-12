@@ -21,7 +21,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use super::agent_inbox::{
-    address_name, human_media_refusal, read_inbox, send_message_stored, team_inbox, with_store,
+    address_name, human_media_refusal, read_inbox, send_message_stored_with, team_inbox, with_store,
     AppInboxHost, InboxFilter, InboxHost, InboxScope, InboxTeam, InboxView, KnownSession,
     KnownSessions, MediaOwner, SendResult,
 };
@@ -337,6 +337,7 @@ pub(crate) fn agent_inbox_answer(
 ) -> Result<serde_json::Value, String> {
     let wants = |what: InboxInclude| <[InboxInclude]>::contains(include, &what);
     let mut answer = Result::map_err(serde_json::to_value(view), |e| ToString::to_string(&e))?;
+    forget_inbox_pane(&mut answer);
     let fields = Option::ok_or(
         serde_json::Value::as_object_mut(&mut answer),
         "inbox view is not an object",
@@ -383,6 +384,33 @@ pub(crate) fn agent_inbox_answer(
         serde_json::Value::Array(kept),
     );
     Ok(answer)
+}
+
+/// Drop the Inbox-pane mark from every attachment in `value`: it is the app's own record of
+/// where the person sent from, never part of what an agent reads.
+fn forget_inbox_pane(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            if let Some(serde_json::Value::Array(attachments)) =
+                serde_json::Map::get_mut(fields, "attachments")
+            {
+                for attachment in attachments {
+                    if let Some(fields) = serde_json::Value::as_object_mut(attachment) {
+                        serde_json::Map::remove(fields, "inboxPane");
+                    }
+                }
+            }
+            for field in serde_json::Map::values_mut(fields) {
+                forget_inbox_pane(field);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                forget_inbox_pane(item);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Replace a body longer than [`AGENT_TEXT_MAX_BYTES`] by its first
@@ -481,7 +509,7 @@ fn apply_role_configs(
         queue.role_name = configs
             .iter()
             .find(|c| c.id == queue.role)
-            .map(|c| c.name.clone());
+            .map(|c| c.label());
     }
 }
 
@@ -589,6 +617,24 @@ pub(crate) enum HumanSendResult {
     Invalid { message: String },
 }
 
+/// A [`HumanSendResult`] as the app's send returns it: with the caller's `client_id` echoed
+/// when it sent one, so the surface that sent it matches the stored message to its own row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct HumanSendReply {
+    #[serde(flatten)]
+    result: HumanSendResult,
+    #[serde(rename = "clientId", skip_serializing_if = "Option::is_none")]
+    client_id: Option<String>,
+}
+
+impl HumanSendReply {
+    /// The echo is only for a send that stored: a refusal has no message to name.
+    fn new(result: HumanSendResult, client_id: Option<String>) -> Self {
+        let client_id = client_id.filter(|_| matches!(result, HumanSendResult::Sent { .. }));
+        Self { result, client_id }
+    }
+}
+
 /// Where the human's send goes, from how `to` is spelled.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum HumanTarget {
@@ -679,6 +725,123 @@ pub(crate) async fn send_as_human_with_media(
     summary: Option<&str>,
     media: Option<&crate::media::MediaInput>,
 ) -> Result<HumanSendResult, String> {
+    send_as_human_keyed(
+        host,
+        team,
+        to,
+        text,
+        content_type,
+        on_click,
+        attach_file,
+        in_reply_to,
+        reply_to,
+        summary,
+        media,
+        None,
+    )
+    .await
+}
+
+/// The retry key a human send stored under `client_id`. The inbox's request table holds
+/// it, so a send repeated with the same id and text replays the first message, and a read
+/// can name the id again ([`crate::weft::inbox::human_client_ids`]).
+fn human_request_key(client_id: &str) -> String {
+    format!("mail:{HUMAN}:{client_id}")
+}
+
+/// [`send_as_human_with_media`] with the person's `owner`: [`MediaOwner::InboxPane`] when
+/// the send came from the app's own inbox.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn send_as_human_as(
+    host: &Arc<dyn InboxHost>,
+    team: &LaunchTeam,
+    to: &str,
+    text: &str,
+    content_type: Option<MessageContentType>,
+    on_click: Option<MessageOnClick>,
+    attach_file: Option<String>,
+    in_reply_to: Option<i64>,
+    reply_to: Option<&str>,
+    summary: Option<&str>,
+    media: Option<&crate::media::MediaInput>,
+    owner: MediaOwner,
+) -> Result<HumanSendResult, String> {
+    send_as_human_owned(
+        host,
+        team,
+        to,
+        text,
+        content_type,
+        on_click,
+        attach_file,
+        in_reply_to,
+        reply_to,
+        summary,
+        media,
+        None,
+        owner,
+        Vec::new(),
+    )
+    .await
+}
+
+/// [`send_as_human_with_media`] under an optional `client_id`: the caller's own name for
+/// the message, kept with it so the surface that sent it can match it when it comes back.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn send_as_human_keyed(
+    host: &Arc<dyn InboxHost>,
+    team: &LaunchTeam,
+    to: &str,
+    text: &str,
+    content_type: Option<MessageContentType>,
+    on_click: Option<MessageOnClick>,
+    attach_file: Option<String>,
+    in_reply_to: Option<i64>,
+    reply_to: Option<&str>,
+    summary: Option<&str>,
+    media: Option<&crate::media::MediaInput>,
+    client_id: Option<&str>,
+) -> Result<HumanSendResult, String> {
+    send_as_human_owned(
+        host,
+        team,
+        to,
+        text,
+        content_type,
+        on_click,
+        attach_file,
+        in_reply_to,
+        reply_to,
+        summary,
+        media,
+        client_id,
+        MediaOwner::Human,
+        Vec::new(),
+    )
+    .await
+}
+
+/// A human send under `client_id`, as `owner`. `local_images` are images the person
+/// ingested (see `media::ingest`), already cached on this Mac; only the app's own inbox
+/// sends them.
+#[allow(clippy::too_many_arguments)]
+async fn send_as_human_owned(
+    host: &Arc<dyn InboxHost>,
+    team: &LaunchTeam,
+    to: &str,
+    text: &str,
+    content_type: Option<MessageContentType>,
+    on_click: Option<MessageOnClick>,
+    attach_file: Option<String>,
+    in_reply_to: Option<i64>,
+    reply_to: Option<&str>,
+    summary: Option<&str>,
+    media: Option<&crate::media::MediaInput>,
+    client_id: Option<&str>,
+    owner: MediaOwner,
+    local_images: Vec<crate::media::Attachment>,
+) -> Result<HumanSendResult, String> {
+    let client_id = crate::weft::inbox::clean_client_id(client_id);
     if let Some(message) = media.and_then(human_media_refusal) {
         return Ok(HumanSendResult::Invalid {
             message: format!("Not sent: {message}."),
@@ -750,13 +913,13 @@ pub(crate) async fn send_as_human_with_media(
         }
     };
     // Role rows carry no pictures in v1.
-    if !is_session && media.is_some() {
+    if !is_session && (media.is_some() || !local_images.is_empty()) {
         return Ok(HumanSendResult::Invalid {
             message: "Not sent: media can't go to a role queue.".into(),
         });
     }
     let result = if is_session {
-        let (sent, stored) = send_message_stored(
+        let (sent, stored) = send_message_stored_with(
             host,
             None.into(),
             &name,
@@ -769,10 +932,11 @@ pub(crate) async fn send_as_human_with_media(
             summary,
             // The human's own send asks nothing of the human: it carries no kind.
             None,
-            None,
+            client_id,
             media,
-            MediaOwner::Human,
+            owner,
             story_id.as_deref(),
+            local_images,
         )
         .await?;
         // Registered once, after the store.
@@ -799,6 +963,7 @@ pub(crate) async fn send_as_human_with_media(
             reply_to,
             summary,
             story_id,
+            client_id,
         )
         .await?
     };
@@ -822,16 +987,29 @@ async fn send_role_as_human(
     reply_to: Option<String>,
     summary: Option<&str>,
     story_id: Option<String>,
+    client_id: Option<&str>,
 ) -> Result<HumanSendResult, String> {
     if text.trim().is_empty() {
         return Ok(HumanSendResult::Invalid {
             message: "Not sent: the text is blank.".into(),
         });
     }
-    let path = host.team_store(team).await?;
+    // A `<team>/<role>` name for a settled clash lands in that team's store, as every role send
+    // does.
+    let (routed, path, role) =
+        super::role_inbox::route_send(team.clone(), host.team_store(team).await?, role).await?;
+    let team = &routed;
     let queued_role = role.clone();
     let text = text.to_string();
     let summary = summary.map(str::to_string);
+    // The retry key and what it must match: a repeat with the same id and text replays.
+    let (request_key, request_hash): (Option<String>, String) = match client_id {
+        Some(id) => (
+            Some(human_request_key(id)),
+            crate::weft::inbox::request_payload_hash(&serde_json::json!([&role, &text])),
+        ),
+        None => (None, String::new()),
+    };
     let now = chrono::Utc::now().timestamp();
     let sent = await_blocking("send_as_human", move || {
         use crate::weft::role_inbox::RoleInboxError;
@@ -845,8 +1023,8 @@ async fn send_role_as_human(
             &text,
             in_reply_to.as_ref().map(|(id, _)| *id),
             in_reply_to.as_ref().map(|(_, team)| team),
-            None,
-            "",
+            request_key.as_deref(),
+            &request_hash,
             now,
             attach_file.as_deref(),
             on_click.as_ref(),
@@ -980,6 +1158,9 @@ pub(crate) struct ConversationMessage {
     pub kind: MessageKind,
     /// The emoji reactions on it, grouped by emoji with their distinct reactors.
     pub reactions: Vec<crate::weft::reactions::ReactionGroup>,
+    /// The id the human's send named it by, when it carried one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
 }
 
 /// `row`'s reactions among `all` (one store's reactions).
@@ -1241,6 +1422,7 @@ fn conversation_message_from_row(
         }),
         kind: m.kind,
         reactions: m.reactions,
+        client_id: None,
     }
 }
 
@@ -1340,14 +1522,16 @@ impl StoreReads {
     }
 }
 
-/// Everything `addresses` sent and received, and what waits in the role queues they hold,
-/// across every synced team (and `also`), oldest first: the roles held and the messages.
-/// One session's conversation and one thread's share it. A view: it marks nothing read.
+/// Everything `addresses` sent and received, and what waits in the role queues they hold (and
+/// in `queues`, a role's own), across every synced team (and `also`), oldest first: the roles
+/// held and the messages. One session's conversation, one thread's and one role's share it.
+/// A view: it marks nothing read.
 async fn conversation_of(
     host: &dyn InboxHost,
     sessions: &KnownSessions,
     addresses: Vec<String>,
     also: Option<LaunchTeam>,
+    queues: &[(String, String)],
 ) -> Result<(Vec<String>, Vec<ConversationMessage>), String> {
     let now = chrono::Utc::now().timestamp();
     let mut roles: Vec<String> = Vec::new();
@@ -1355,18 +1539,29 @@ async fn conversation_of(
     let mut reads = StoreReads::default();
     for (team, path) in team_stores(host, also, false).await? {
         let addresses = addresses.clone();
+        let queues: Vec<String> = queues
+            .iter()
+            .filter(|(of, _)| *of == team.team)
+            .map(|(_, local)| local.clone())
+            .collect();
         let read = with_store("list_session_inbox", path, move |store| {
-            let held = crate::weft::role_inbox::roles_held_by(store, &addresses, now)?;
+            let mut held = crate::weft::role_inbox::roles_held_by(store, &addresses, now)?;
+            for queue in queues {
+                if !held.contains(&queue) {
+                    held.push(queue);
+                }
+            }
             let rows = crate::weft::inbox::inbox_list_for_session(store, &addresses, &held)?;
             Ok((
                 held,
                 rows,
                 crate::weft::inbox::role_holders(store)?,
                 crate::weft::reactions::reactions_all(store)?,
+                crate::weft::inbox::human_client_ids(store)?,
             ))
         })
         .await;
-        let Some((held, rows, holders, reactions)) = reads.take(read) else {
+        let Some((held, rows, holders, reactions, client_ids)) = reads.take(read) else {
             log::warn!(target: "inbox", "conversation of team {}:{} failed: {}", team.org, team.team, reads.last_error);
             continue;
         };
@@ -1376,10 +1571,12 @@ async fn conversation_of(
             }
         }
         messages.extend(rows.into_iter().map(|m| {
-            attach_reactions(
+            let mut row = attach_reactions(
                 conversation_message(host, sessions, &holders, &team, m),
                 &reactions,
-            )
+            );
+            row.client_id = client_ids.get(&row.id).cloned();
+            row
         }));
     }
     reads.all_failed()?;
@@ -1416,7 +1613,7 @@ pub(crate) async fn session_inbox(
         }
     }
     let also = crate::commands::agent_inbox::handle_team(host, &handle).await;
-    let (roles, messages) = conversation_of(host, &sessions, addresses, also).await?;
+    let (roles, messages) = conversation_of(host, &sessions, addresses, also, &[]).await?;
     Ok(SessionInboxDto {
         handle,
         roles,
@@ -1577,7 +1774,7 @@ pub(crate) async fn thread_inbox(
     let (roles, messages) = if std::vec::Vec::is_empty(&addresses) {
         (Vec::new(), Vec::new())
     } else {
-        conversation_of(host, &sessions, addresses.clone(), also).await?
+        conversation_of(host, &sessions, addresses.clone(), also, &[]).await?
     };
     Ok(ThreadInboxDto {
         agent_id: thread.agent_id,
@@ -1586,6 +1783,139 @@ pub(crate) async fn thread_inbox(
         sessions: handles,
         addresses,
         roles,
+        messages,
+    })
+}
+
+/// One session of a role's chat (see [`RoleChatDto`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RoleChatSessionDto {
+    pub session_id: String,
+    /// Its launch handle; empty when none was recorded.
+    pub handle: String,
+    pub started_at_ms: i64,
+    /// `None` while it runs.
+    pub ended_at_ms: Option<i64>,
+}
+
+/// `list_role_chat`: one role's chat across its handoffs. The sessions of the role, oldest
+/// first ([`role_chat_in`]), and their mail and the role's in time order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RoleChatDto {
+    pub sessions: Vec<RoleChatSessionDto>,
+    pub messages: Vec<ConversationMessage>,
+}
+
+/// [`RoleChatDto`] for the role `asked` (a tab session id, or a handle) took last: every session
+/// that has held it, by its take events, across handoffs however long they took, and the mail
+/// queued for the role. A session that never took a role is its own chat. A view.
+pub(crate) async fn role_chat_in(
+    host: &dyn InboxHost,
+    home: &std::path::Path,
+    asked: &str,
+) -> Result<RoleChatDto, String> {
+    use crate::session_usage::agent_record::{recorded_session, role_sessions, with_usage_in};
+    let (usage_home, name) = (home.to_path_buf(), asked.to_string());
+    let (tab, handle) = await_blocking("role_chat.session", move || {
+        // RI-2-ALLOW: inside the await_blocking closure, off the async runtime.
+        with_usage_in(&usage_home, |store| recorded_session(store, &name))
+    })
+    .await?
+    .unwrap_or_else(|| (asked.trim().to_string(), None));
+    // The role's stores are its seat's team's: by its handle (the UI asks by tab session id),
+    // else the active team, as the seat's own inbox is.
+    let handle = handle.unwrap_or_else(|| asked.trim().to_string());
+    let history = match crate::commands::agent_inbox::session_store(host, &handle).await {
+        Ok(own) => match super::role_inbox::role_store_paths(host, &own.team).await {
+            Ok(paths) => {
+                let session = tab.clone();
+                super::role_inbox::with_repo_roles("role_chat.history", paths, move |roles| {
+                    roles.role_history(&session)
+                })
+                .await
+            }
+            Err(error) => Err(error),
+        },
+        Err(error) => Err(error),
+    }
+    .unwrap_or_else(|error| {
+        log::warn!(target: "inbox", "role history of {asked} unread: {error}");
+        None
+    });
+    let (ids, queues) = match history {
+        Some(history) => (history.sessions, history.queues),
+        None => (vec![tab], Vec::new()),
+    };
+    let usage_home = home.to_path_buf();
+    let role = await_blocking("role_chat.sessions", move || {
+        // RI-2-ALLOW: inside the await_blocking closure, off the async runtime.
+        with_usage_in(&usage_home, |store| role_sessions(store, &ids))
+    })
+    .await?;
+    role_chat(host, asked, role, queues).await
+}
+
+/// [`RoleChatDto`] for the role sessions `role` (oldest first) that `asked` holds, and the role's
+/// `queues`. A handle a session of the role was launched under, which the roster now holds for a
+/// session outside it, is read by the role's tab session ids only. With no recorded session, it
+/// is `asked`'s own mail. A view: it marks nothing read.
+pub(crate) async fn role_chat(
+    host: &dyn InboxHost,
+    asked: &str,
+    role: Vec<crate::session_usage::agent_record::RoleSession>,
+    queues: Vec<(String, String)>,
+) -> Result<RoleChatDto, String> {
+    let roster = InboxHost::sessions(host).await?;
+    let ids: Vec<&str> = role.iter().map(|s| String::as_str(&s.session_id)).collect();
+    let ours = |handle: &str| {
+        KnownSessions::find(&roster, handle)
+            .and_then(|now| now.session.as_deref())
+            .is_none_or(|tab| ids.contains(&tab))
+    };
+    let mut addresses: Vec<String> = Vec::new();
+    let mut add = |id: &str| {
+        let id = id.trim();
+        if !str::is_empty(id) && !addresses.iter().any(|a| a == id) {
+            addresses.push(id.to_owned());
+        }
+    };
+    for session in &role {
+        add(&session.session_id);
+        if let Some(handle) = session.handle.as_deref().filter(|h| ours(h)) {
+            add(handle);
+        }
+    }
+    if Vec::is_empty(&role) {
+        add(asked);
+    }
+    let newest = role
+        .iter()
+        .rev()
+        .find_map(|s| s.handle.clone())
+        .unwrap_or_else(|| asked.trim().to_owned());
+    let also = match String::as_str(&newest) {
+        "" => None,
+        handle => crate::commands::agent_inbox::handle_team(host, handle).await,
+    };
+    let messages = if Vec::is_empty(&addresses) {
+        Vec::new()
+    } else {
+        conversation_of(host, &roster, addresses, also, &queues)
+            .await?
+            .1
+    };
+    Ok(RoleChatDto {
+        sessions: role
+            .into_iter()
+            .map(|s| RoleChatSessionDto {
+                session_id: s.session_id,
+                handle: s.handle.unwrap_or_default(),
+                started_at_ms: s.started_at_ms,
+                ended_at_ms: s.ended_at_ms,
+            })
+            .collect(),
         messages,
     })
 }
@@ -1953,10 +2283,46 @@ pub async fn agent_read_roles(
     app_roles_for(&app, &team.into(), role, limit, &scope).await
 }
 
+/// The images `wanted` hold, in order, for a send from the Inbox pane's own composer:
+/// refused from any other frame (a token is the app window's own, taken from its drop or
+/// paste), with a GIF alongside them, over the cap, or when one is unknown, used or expired
+/// (then none is taken).
+fn resolve_image_tokens(
+    tokens: &crate::media::ingest::IngestTokens,
+    wanted: &[String],
+    with_media: bool,
+    owner: MediaOwner,
+) -> Result<Vec<(String, crate::media::Attachment)>, String> {
+    if with_media {
+        return Err("send a picture or a GIF, not both".into());
+    }
+    if owner != MediaOwner::InboxPane {
+        return Err("images can be sent only from the app's inbox".into());
+    }
+    tokens.take_all(wanted, std::time::Instant::now())
+}
+
+/// The tokens a send names: the list, with the single `image_token` older callers pass
+/// first when the list lacks it.
+pub(crate) fn wanted_image_tokens(
+    image_token: Option<String>,
+    image_tokens: Option<Vec<String>>,
+) -> Vec<String> {
+    let mut wanted = image_tokens.unwrap_or_default();
+    if let Some(token) = image_token {
+        if !wanted.contains(&token) {
+            wanted.insert(0, token);
+        }
+    }
+    wanted
+}
+
 /// The human sends a message from a dashboard or the inbox (the bridge's
 /// `sendAsHuman`): `to` is `@session`, `#role`, or a bare name; `in_reply_to` is the
 /// message of `team`'s inbox it answers; `media` an optional GIF or image by url, which
-/// the action gate admits from the Inbox pane only.
+/// the action gate admits from the Inbox pane only. `frame_id` is the frame the send came
+/// from, and `app_inbox` is set by the app's own inbox composer, which has none: only a
+/// picture from either is shown to the agent that reads it.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn send_inbox_as_human(
@@ -1971,9 +2337,28 @@ pub async fn send_inbox_as_human(
     reply_to: Option<String>,
     summary: Option<String>,
     media: Option<crate::media::MediaInput>,
-) -> Result<HumanSendResult, String> {
+    frame_id: Option<String>,
+    app_inbox: Option<bool>,
+    client_id: Option<String>,
+    image_token: Option<String>,
+    image_tokens: Option<Vec<String>>,
+) -> Result<HumanSendReply, String> {
+    let owner = crate::commands::agent_inbox::human_media_owner(
+        &app,
+        frame_id.as_deref(),
+        app_inbox == Some(true),
+    );
     let host = AppInboxHost::port(app.clone());
-    let result = send_as_human_with_media(
+    let client_id: Option<String> =
+        crate::weft::inbox::clean_client_id(client_id.as_deref()).map(str::to_string);
+    // Resolved once, here; a send that does not go puts the image back for its retry.
+    use tauri::Manager;
+    let tokens = app.state::<crate::media::ingest::IngestTokens>();
+    let wanted = wanted_image_tokens(image_token, image_tokens);
+    let staged = resolve_image_tokens(&tokens, &wanted, media.is_some(), owner)?;
+    let local_images: Vec<crate::media::Attachment> =
+        staged.iter().map(|(_, image)| image.clone()).collect();
+    let result = send_as_human_owned(
         &host,
         &team.into(),
         &to,
@@ -1985,8 +2370,14 @@ pub async fn send_inbox_as_human(
         reply_to.as_deref(),
         summary.as_deref(),
         media.as_ref(),
+        client_id.as_deref(),
+        owner,
+        local_images,
     )
-    .await?;
+    .await;
+    let sent = matches!(result, Ok(HumanSendResult::Sent { .. }));
+    tokens.settle_all(staged, sent, std::time::Instant::now());
+    let result = result?;
     if matches!(
         result,
         HumanSendResult::Sent {
@@ -1996,7 +2387,7 @@ pub async fn send_inbox_as_human(
     ) {
         agent_state_changed(&app);
     }
-    Ok(result)
+    Ok(HumanSendReply::new(result, client_id))
 }
 
 /// One session's conversation across every synced team (the inbox rail of its tab):
@@ -2029,6 +2420,18 @@ pub async fn list_thread_inbox(
         session.as_deref(),
     )
     .await
+}
+
+/// One role's chat across its handoffs ([`role_chat_in`]): every session that held the role
+/// `session_id` (a tab session id or a handle) took last, oldest first, and their mail and the
+/// role's in time order. Marks nothing read, claims nothing.
+#[tauri::command]
+pub async fn list_role_chat(
+    app: tauri::AppHandle,
+    session_id: String,
+) -> Result<RoleChatDto, String> {
+    let home = super::paths::codesense_home_dir().ok_or("no CodeSense home directory")?;
+    role_chat_in(&AppInboxHost { app }, &home, &session_id).await
 }
 
 /// Every synced team's messages and role queues (the full-screen inbox rollup).

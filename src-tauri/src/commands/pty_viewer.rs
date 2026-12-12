@@ -11,7 +11,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
-use codesense_pty_core::domain::{ClientBootId, TerminalDomain, ViewerId, ViewportId};
+use codesense_pty_core::domain::{
+    ClientBootId, PtySessionId, TerminalDomain, ViewerId, ViewportId,
+};
 use codesense_pty_core::TerminalHost;
 use tauri::{AppHandle, Manager, Runtime};
 
@@ -20,6 +22,7 @@ use crate::commands::host_connection_manager::{
 };
 use crate::terminal::session_server::{SessionServerClient, SessionServerState};
 use crate::windows::is_main;
+use crate::windows::registry::{Locked, WindowRegistry};
 
 /// `main`'s viewer: the one the app used before it had other windows.
 const MAIN_VIEWER: &str = "app";
@@ -218,6 +221,9 @@ pub(crate) trait ViewerHost: Send + Sync {
 
     /// Forget every viewer under `prefix` but those in `keep`.
     fn forget_viewers_but(&self, keep: &[ViewerId], prefix: &str) -> Result<(), String>;
+
+    /// Forget `viewer`'s view of `session` alone: the window no longer shows it.
+    fn forget_view(&self, viewer: &ViewerId, session: &PtySessionId) -> Result<(), String>;
 }
 
 impl ViewerHost for SessionServerClient {
@@ -231,6 +237,10 @@ impl ViewerHost for SessionServerClient {
 
     fn forget_viewers_but(&self, keep: &[ViewerId], prefix: &str) -> Result<(), String> {
         TerminalDomain::retain_viewers(self, keep, prefix).map_err(|error| error.to_string())
+    }
+
+    fn forget_view(&self, viewer: &ViewerId, session: &PtySessionId) -> Result<(), String> {
+        TerminalDomain::detach_view(self, viewer, session).map_err(|error| error.to_string())
     }
 }
 
@@ -246,6 +256,10 @@ impl ViewerHost for TerminalHost {
     fn forget_viewers_but(&self, keep: &[ViewerId], prefix: &str) -> Result<(), String> {
         TerminalDomain::retain_viewers(self, keep, prefix).map_err(|error| error.to_string())
     }
+
+    fn forget_view(&self, viewer: &ViewerId, session: &PtySessionId) -> Result<(), String> {
+        TerminalDomain::detach_view(self, viewer, session).map_err(|error| error.to_string())
+    }
 }
 
 /// Whether terminals can move between windows on `host`. A server without viewer detach
@@ -257,6 +271,37 @@ pub(crate) fn can_move_terminals(host: &dyn ViewerHost) -> Result<(), String> {
     } else {
         Err(UPDATE_TO_MOVE.to_string())
     }
+}
+
+/// Forget `viewer`'s view of `session` on `host`: a terminal tile moved out of the viewer's
+/// window, and the window it moved to attaches as its own viewer. The session and its PTY are
+/// untouched. Refused with [`UPDATE_TO_MOVE`] on a host that cannot forget viewers.
+pub(crate) fn detach_view(
+    host: &dyn ViewerHost,
+    viewer: &ViewerId,
+    session: &PtySessionId,
+) -> Result<(), String> {
+    can_move_terminals(host)?;
+    host.forget_view(viewer, session)
+}
+
+/// The calling window's view of `session` is forgotten on this Mac's host that holds it, once
+/// the window has handed the session's terminal tile to another window. A session no local host
+/// holds has no view here to forget.
+#[tauri::command]
+pub async fn terminal_detach_view(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    session: String,
+) -> Result<(), String> {
+    let viewer = window_viewer(&window)?;
+    let Some(host) = crate::commands::pty_backend::session_viewer_host(&app, &session)? else {
+        return Ok(());
+    };
+    let session = PtySessionId::new(&session);
+    tauri::async_runtime::spawn_blocking(move || detach_view(&*host, &viewer, &session))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 /// Forget the closed window `label`'s viewer: its boot slot now, and on each of `hosts`
@@ -323,12 +368,20 @@ pub(crate) trait RestoredLabels: Send + Sync {
     fn labels(&self) -> Vec<String>;
 }
 
-/// No window is restored yet, so a sweep keeps only this run's open windows.
+/// No window is restored, so a sweep keeps only this run's open windows.
 pub(crate) struct NoRestoredLabels;
 
 impl RestoredLabels for NoRestoredLabels {
     fn labels(&self) -> Vec<String> {
         Vec::new()
+    }
+}
+
+/// The windows a restore seeded that have not yet sent `window_ready`, minus the failed ones:
+/// a host connect during the builds keeps their viewers.
+impl RestoredLabels for WindowRegistry {
+    fn labels(&self) -> Vec<String> {
+        Locked::restoring_labels(&WindowRegistry::locked(self))
     }
 }
 
@@ -374,7 +427,10 @@ fn sweep_in_background<R: Runtime>(
         let Some(host) = connected(&app) else {
             return;
         };
-        let keep = kept_labels(&app, &NoRestoredLabels);
+        let keep = match app.try_state::<WindowRegistry>() {
+            Some(registry) => kept_labels(&app, &*registry),
+            None => kept_labels(&app, &NoRestoredLabels),
+        };
         if let Err(error) = sweep_host(&*host, &install_id(&app), &keep) {
             log::warn!(target: "pty", "sweep left-behind viewers: {error}");
         }

@@ -27,6 +27,9 @@
   --wc-accent-fg: var(--accent-foreground);
   --wc-accent-soft: color-mix(in oklab, var(--accent) 16%, transparent);
   --wc-warning: var(--cs-warning-text);
+  /* Everyone else's bubble: a step off the chat's colour, as texting draws it. Yours is the
+     accent in blue (--ibx-bubble-out, inbox-tokens.css). */
+  --wc-bubble-in: color-mix(in oklab, var(--wc-fg) 10%, var(--wc-surface));
 
   --wc-radius-xs: 4px;
   --wc-radius-sm: 6px;
@@ -122,6 +125,28 @@
   color: var(--wc-handle, var(--wc-fg));
   letter-spacing: -0.005em;
 }
+/* A sender's role: a label tinted by its role colour, mixed toward the text colour so it reads
+   on the light and the dark chat alike. */
+.wc-msg__rolelabel {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  font-family: var(--wc-mono);
+  padding: 1px 5px;
+  border-radius: var(--wc-radius-xs);
+  color: color-mix(in oklab, var(--wc-rolelabel) 55%, var(--wc-fg));
+  background: color-mix(in oklab, var(--wc-rolelabel) 16%, transparent);
+}
+.wc-msg__rolechip {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  font-family: var(--wc-mono);
+  padding: 1px 5px;
+  border-radius: var(--wc-radius-xs);
+  color: var(--wc-accent);
+  background: color-mix(in oklab, var(--wc-accent) 14%, transparent);
+}
 .wc-msg__role {
   font-size: 10px;
   text-transform: uppercase;
@@ -143,6 +168,74 @@
 .wc-msg__content {
   /* InboxMessageContent carries its own layout; keep this cell honest. */
   min-width: 0;
+  /* The message's bubble, and the box its tapbacks sit on: positioned, and nothing here clips. The
+     width leaves room at its outer side for the reaction add button. */
+  position: relative;
+  width: fit-content;
+  max-width: calc(100% - 36px);
+  padding: 7px 12px;
+  border-radius: 14px;
+  background: var(--wc-bubble-in);
+  color: var(--wc-fg);
+}
+/* One to three emoji, or a picture alone, sit on the page with no bubble. */
+.wc-msg__content[data-bare] {
+  padding: 0;
+  background: none;
+}
+/* Room above a message that has tapbacks, so they sit clear of the line above. */
+.wc-msg__content:has(> .ibx-rx .ibx-tapbacks) {
+  margin-top: 10px;
+  /* ...and the bubble's own text starts below them. */
+  padding-top: 19px;
+}
+.wc-msg__content[data-bare]:has(> .ibx-rx .ibx-tapbacks) {
+  padding-top: 0;
+}
+.wc .ibx-rx {
+  --tb-bg: var(--wc-bubble-in);
+  --tb-ring: var(--wc-surface);
+}
+/* Your messages: right-aligned, in the accent's blue. */
+.wc-msg[data-you] .wc-msg__body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.wc-msg[data-you] .wc-msg__hdr {
+  justify-content: flex-end;
+}
+.wc-msg[data-you] .wc-msg__time {
+  margin-left: 0;
+}
+.wc-msg[data-you] .wc-msg__content {
+  background: var(--ibx-bubble-out);
+  color: var(--ibx-bubble-out-fg);
+}
+.wc-msg[data-you] .wc-msg__content[data-bare] {
+  background: none;
+  color: inherit;
+}
+/* A send the log does not show yet: muted, no spinner over the text. A failed one stays in the
+   warning ink, with its reason and Retry under it. */
+.wc-msg--sending .wc-msg__content {
+  opacity: 0.6;
+}
+.wc-msg__failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+  color: var(--wc-warning);
+  font-size: 11.5px;
+  font-family: var(--wc-mono);
+  overflow-wrap: anywhere;
+}
+.wc .wc-msg__failed button {
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
 }
 /* The inbox's media bubble in a chat row. The chat surface is already the card colour, so
    cards sit on the page background; `.wc button` would otherwise clear the Play plate. */
@@ -163,54 +256,25 @@
 
 /* ───────── Roomy messages ───────── */
 .wc[data-density="b"] .wc-msg {
-  grid-template-columns: 40px 1fr;
-  column-gap: 12px;
+  grid-template-columns: var(--wc-face, 28px) 1fr;
+  column-gap: 10px;
   padding: 8px 16px;
 }
-.wc[data-density="b"] .wc-msg__ava {
-  position: relative;
-  width: 36px;
-  height: 36px;
-  border-radius: 999px;
-  display: inline-grid;
-  place-items: center;
-  background: radial-gradient(
-    circle at 30% 25%,
-    color-mix(in oklab, var(--wc-role) 70%, white) 0%,
-    var(--wc-role) 60%,
-    color-mix(in oklab, var(--wc-role) 60%, black) 100%
-  );
-  color: #0d1117;
-  font-family: var(--wc-mono);
-  font-size: 12.5px;
-  font-weight: 700;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.25),
-    0 0 0 2px color-mix(in oklab, var(--wc-role) 25%, var(--wc-surface));
-}
-.wc[data-density="b"] .wc-msg__ava::after {
-  content: "";
-  position: absolute;
-  right: -1px;
-  bottom: -1px;
-  width: 11px;
-  height: 11px;
-  border-radius: 999px;
-  background: var(--wc-mood, var(--wc-faint-fg));
-  border: 2px solid var(--wc-surface);
+.wc[data-density="b"] .wc-msg[data-you] {
+  grid-template-columns: 1fr var(--wc-face, 28px);
 }
 .wc[data-density="b"] .wc-msg[data-you] .wc-msg__ava {
-  background: radial-gradient(
-    circle at 30% 25%,
-    color-mix(in oklab, var(--wc-accent) 70%, white) 0%,
-    var(--wc-accent) 60%,
-    color-mix(in oklab, var(--wc-accent) 60%, black) 100%
-  );
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.2),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.25),
-    0 0 0 2px color-mix(in oklab, var(--wc-accent) 30%, var(--wc-surface));
+  grid-column: 2;
+  grid-row: 1;
+}
+.wc[data-density="b"] .wc-msg[data-you] .wc-msg__body {
+  grid-column: 1;
+  grid-row: 1;
+}
+.wc[data-density="b"] .wc-msg__ava {
+  display: inline-flex;
+  width: var(--wc-face, 28px);
+  height: var(--wc-face, 28px);
 }
 
 /* System pill — centred, muted. */
@@ -235,6 +299,26 @@
 .wc[data-density="b"] .wc-sys__pill b {
   color: var(--wc-fg);
   font-weight: 600;
+}
+.wc[data-density="b"] .wc-sys__fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--wc-faint-fg);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.wc[data-density="b"] .wc-sys__fold:hover,
+.wc[data-density="b"] .wc-sys__fold:focus-visible {
+  color: var(--wc-muted-fg);
+}
+.wc[data-density="b"] .wc-sys__more {
+  font-family: var(--wc-mono);
+  font-size: 10.5px;
 }
 .wc[data-density="b"] .wc-sys__pill time {
   color: var(--wc-faint-fg);
@@ -280,6 +364,8 @@
   --cs-sidebar-fg: var(--cs-sidebar-text);
   --cs-focus-ring: var(--ring);
   --cs-border-control: var(--input);
+  --cs-border-strong: var(--input);
+  --cs-overlay: var(--popover);
   position: relative;
   flex: 0 0 auto;
   border-top: 1px solid var(--wc-border);
@@ -300,6 +386,27 @@
   transition:
     border-color 120ms ease-out,
     box-shadow 120ms ease-out;
+}
+/* A Finder image dragged over the composer. */
+.wc-compose[data-drop-over] .wc-compose__field {
+  position: relative;
+  border-style: dashed;
+  border-color: var(--wc-accent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--wc-accent) 22%, transparent);
+}
+/* Over the field while a Finder drag is on it; the drop still lands on the form. */
+.wc-compose__drop {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  background: color-mix(in oklab, var(--wc-surface-raised) 88%, var(--wc-accent));
+  color: var(--wc-accent);
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
 }
 .wc-compose__field:focus-within {
   border-color: color-mix(in oklab, var(--wc-accent) 55%, var(--wc-border));
@@ -484,13 +591,46 @@
 .wc-gif-stage .gs {
   margin-bottom: 2px;
 }
-/* The sheet: a chat too short or narrow for the popover (the composer measures it and sets
-   data-gif-sheet) shows the picker over the whole chat, so no host clips it. */
+/* The emoji picker's box, as the GIF popover's: it opens just above the composer, from the
+   field's left edge, its columns sized to this width. */
+.wc-emoji-anchor {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 12px;
+  width: calc(100% - 24px);
+  pointer-events: none;
+}
+.wc-emoji-anchor .cs-emoji.ep {
+  left: 0;
+  right: auto;
+  /* No taller than the chat above the composer (the GIF hook measures it). */
+  max-height: min(calc(100vh - 120px), calc(var(--cs-gif-room, 100vh) - 4px));
+  pointer-events: auto;
+}
+/* The `:` shortcode list, in the same box: at the field's left edge, above the composer; a
+   narrow chat gets 24 px rows, 16 px glyphs and no key line. */
+.wc-emoji-anchor .cs-emoji.sc {
+  pointer-events: auto;
+}
+.wc-compose[data-narrow] {
+  --cs-sc-row: 24px;
+  --cs-sc-glyph: 16px;
+  --cs-sc-foot: none;
+}
+.wc .wc-emoji-btn {
+  margin-left: 0;
+}
+/* The sheet: a chat too short or narrow for the popover (the composer measures it, sets
+   data-gif-sheet and --cs-gif-room, the height above the composer). The GIF picker covers the
+   whole chat; the emoji picker covers the chat above the composer, so the draft, the pressed
+   button and Send stay in view. */
 .wc[data-gif-sheet] {
   position: relative;
 }
 .wc[data-gif-sheet] .wc-compose,
-.wc[data-gif-sheet] .wc-gif-anchor {
+.wc[data-gif-sheet] .wc-gif-anchor,
+.wc[data-gif-sheet] .wc-emoji-anchor {
   position: static;
 }
 .wc[data-gif-sheet] .wc-gif-anchor .cs-gif.gp {
@@ -499,6 +639,27 @@
   height: auto;
   max-height: none;
   border-radius: 0;
+}
+.wc[data-gif-sheet] .wc-emoji-anchor .cs-emoji.ep {
+  inset: 0 0 auto;
+  width: auto;
+  height: var(--cs-gif-room);
+  max-height: none;
+  border-radius: 0;
+  container: cs-emoji-sheet / size;
+}
+/* Under 88 px above the composer (data-sheet-cover: less than its search and one row), it
+   covers the whole chat as the GIF picker does; closing it brings the draft and Send back. */
+.wc[data-gif-sheet][data-sheet-cover] .wc-emoji-anchor .cs-emoji.ep {
+  inset: 0;
+  height: auto;
+}
+/* The shortcode list stays a list there: just above the composer (--cs-gif-room is the chat's
+   height above it), from the field's left edge. */
+.wc[data-gif-sheet] .wc-emoji-anchor .cs-emoji.sc {
+  --cs-sc-inset: 12px;
+  bottom: calc(100% - var(--cs-gif-room, 0px) + 4px);
+  width: min(320px, calc(100% - 24px));
 }
 
 /* ───────── Archive banner ───────── */
@@ -628,4 +789,40 @@
   color: var(--wc-muted-fg);
   font-size: 12px;
   text-wrap: balance;
+}
+
+/* A message of one to three emoji alone reads as a reaction: the emoji large. */
+.wc-msg__lone {
+  font-size: 32px;
+  line-height: 1.2;
+}
+
+.wc-mention {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+  border: 1px solid var(--wc-border);
+  border-radius: var(--wc-radius-sm);
+  background: var(--wc-surface-raised);
+}
+.wc-mention__opt {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 8px;
+  border-radius: var(--wc-radius-xs);
+  cursor: pointer;
+}
+.wc-mention__opt[aria-selected="true"] {
+  background: color-mix(in oklab, var(--wc-accent) 16%, transparent);
+}
+.wc-mention__kind {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  font-family: var(--wc-mono);
+  color: var(--wc-muted, var(--wc-fg));
+  opacity: 0.7;
 }

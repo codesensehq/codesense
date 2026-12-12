@@ -347,8 +347,12 @@ const SESSION_TOOLS: &[&str] = &[
     "pin",
     "read_messages",
     "who_am_i",
+    "handoff_start",
+    "handoff_ready",
+    "handoff_reject",
     "post_agent_message",
     "signal_progress",
+    "work_group_set",
     "signal_done",
     "ask_user",
     "report_step_result",
@@ -427,6 +431,7 @@ pub(super) const CLAIMED_SESSION_TOOLS: &[(&str, &[&str])] = &[
 /// Role tools: `instanceId` names the live instance the call speaks as.
 pub(super) const ROLE_INSTANCE_TOOLS: &[&str] = &[
     "register_role",
+    "role_take",
     "claim_role_messages",
     "accept_role_message",
     "ack_role_message",
@@ -505,7 +510,7 @@ pub(crate) fn bind_identity(
     if role_tool {
         args.remove("instance_id");
         args.insert("instanceId".into(), session.into());
-        if name == "register_role" {
+        if name == "register_role" || name == "role_take" {
             // The session whose life keeps the registration renewed is the caller's
             // own tab: naming another would hold a role on that session's lifetime.
             bind_session_keys(
@@ -654,6 +659,12 @@ pub(crate) async fn as_remote_context<F: std::future::Future>(
     REMOTE_CALLER
         .scope(RemoteCall { identity, team }, call)
         .await
+}
+
+/// Whether this call came from an agent on another machine, so its answer goes back over
+/// one reverse MCP line.
+pub(crate) fn in_remote_call() -> bool {
+    REMOTE_CALLER.try_with(|_| ()).is_ok()
 }
 
 pub(crate) fn caller_team(address: &str) -> Option<crate::commands::dashboard_launch::LaunchTeam> {

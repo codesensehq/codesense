@@ -13,6 +13,10 @@ describe("tauri.conf.json", () => {
     expect(windowConfig.titleBarStyle).toBe("Overlay");
   });
 
+  it("keeps the main window at least 480 px wide, where the right bar opens over the tiles", () => {
+    expect(windowConfig.minWidth).toBe(480);
+  });
+
   it("has acceptFirstMouse enabled", () => {
     expect(windowConfig.acceptFirstMouse).toBe(true);
   });

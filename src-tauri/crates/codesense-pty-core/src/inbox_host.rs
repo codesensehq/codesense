@@ -202,6 +202,10 @@ pub enum Repeat {
 #[derive(Default)]
 pub struct HostInbox {
     wake_holds: Mutex<WakeHolds>,
+    /// The sessions whose guarded recovery is held back, because their role is moving
+    /// to another session: no notice is typed into their terminal. Their waiter and
+    /// hooks still deliver.
+    recovery_holds: Mutex<std::collections::HashSet<String>>,
     waiters: InboxWaiters<Signal>,
     /// The notice the session's desktop pushed and the agent was not handed yet. A newer
     /// push replaces it.
@@ -312,6 +316,22 @@ impl HostInbox {
     /// Called before the local host accepts inbox work after startup.
     pub fn require_wake_holds(&self) {
         lock(&self.wake_holds).required = true;
+    }
+
+    /// Hold `session`'s guarded recovery back (or lift it). Only the terminal submit is
+    /// held: the notice stays for its waiter or hook.
+    pub fn hold_recovery(&self, session: &str, held: bool) {
+        let mut holds = lock(&self.recovery_holds);
+        if held {
+            holds.insert(session.to_string());
+        } else {
+            holds.remove(session);
+        }
+    }
+
+    /// Whether `session`'s guarded recovery is held back.
+    pub fn recovery_held(&self, session: &str) -> bool {
+        lock(&self.recovery_holds).contains(session)
     }
 
     pub fn set_wake_holds(&self, generation: u64, decisions: Vec<WakeHold>) {
@@ -454,6 +474,7 @@ impl HostInbox {
     /// desktop told it was armed hears it is not.
     pub fn forget(&self, session: &str, outlet: &dyn InboxOutlet) {
         lock(&self.wake_holds).sessions.remove(session);
+        lock(&self.recovery_holds).remove(session);
         lock(&self.gated).remove(session);
         self.waiters.forget(session);
         lock(&self.held).remove(session);
@@ -689,6 +710,9 @@ impl HostInbox {
 
     /// Submit through the host's guarded recovery path, retaining the same token rules.
     pub fn recover(&self, outlet: &dyn InboxOutlet, session: &str) {
+        if self.recovery_held(session) {
+            return;
+        }
         if !self.awaits_submit(session)
             || !self.wake_allowed(session)
             || !lock(&self.submitting).insert(session.into())

@@ -152,16 +152,14 @@ function drag(type: "over" | "drop") {
   });
 }
 
-/** The CLI, with the row button a popup anchors to, and `popup` drawn over it. */
-async function renderWith(popup: (anchor: HTMLElement) => React.ReactNode) {
-  const anchor = document.createElement("button");
-  document.body.appendChild(anchor);
+/** The CLI, with `popup` drawn over it. */
+async function renderWith(popup: () => React.ReactNode) {
   render(
     <DndContext>
       <div data-xterm-host data-repo-path="/repo">
         <WorkspaceTerminalPanels teamKey={TEAM} shown repoPath="/repo" />
       </div>
-      {popup(anchor)}
+      {popup()}
     </DndContext>,
   );
   await flush();
@@ -220,13 +218,14 @@ describe("a file dropped where a popup covers a CLI tile", () => {
   });
 
   it("on the quick view's terminal, pastes into that agent's terminal and lights the popup", async () => {
-    await renderWith((anchor) => (
+    await renderWith(() => (
       <QuickSendPopover
+        agent={{ kind: "agent", teamKey: TEAM, handle: "worker" }}
+        anchor={document.body.appendChild(document.createElement("button"))}
         name="Worker"
         statusWord="Working"
         workspace={null}
         sessionId={OTHER}
-        anchor={anchor}
         onClose={() => {}}
         onShowInCli={() => {}}
       />
@@ -244,15 +243,16 @@ describe("a file dropped where a popup covers a CLI tile", () => {
   });
 
   it("on the inbox chat, pastes nowhere and lights nothing", async () => {
-    await renderWith((anchor) => (
+    await renderWith(() => (
       <InboxChatPopover
+        agent={{ kind: "agent", teamKey: TEAM, handle: "worker" }}
+        anchor={document.body.appendChild(document.createElement("button"))}
         name="Worker"
         statusWord="Working"
         workspace={null}
         handle="worker"
         teamKey={TEAM}
         offlineMachine={null}
-        anchor={anchor}
         onClose={() => {}}
         onOpenInCli={null}
       />
@@ -291,12 +291,11 @@ describe("a file dropped on the one CLI across a team switch", () => {
     return <GlobalCli teamKey={team ? `acme:${team}` : null} />;
   }
 
-  async function renderCli(popup: (anchor: HTMLElement) => React.ReactNode = () => null) {
-    const anchor = document.body.appendChild(document.createElement("button"));
+  async function renderCli(popup: () => React.ReactNode = () => null) {
     render(
       <DndContext>
         <ActiveTeamCli />
-        {popup(anchor)}
+        {popup()}
       </DndContext>,
     );
     await flush();
@@ -317,13 +316,14 @@ describe("a file dropped on the one CLI across a team switch", () => {
   });
 
   it("the quick view borrows the old team's off-screen terminal and takes a drop for it", async () => {
-    await renderCli((anchor) => (
+    await renderCli(() => (
       <QuickSendPopover
+        agent={{ kind: "agent", teamKey: TEAM, handle: "worker" }}
+        anchor={document.body.appendChild(document.createElement("button"))}
         name="Worker"
         statusWord="Working"
         workspace={null}
         sessionId={SHOWN}
-        anchor={anchor}
         onClose={() => {}}
         onShowInCli={() => {}}
       />

@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "@playwright/test";
 
-import { activeTeamKey, holdLayout, layoutRev, writeLayout } from "./fixtures/app-layout";
+import {
+  activeTeamKey,
+  holdLayout,
+  layoutRev,
+  skipForemanLanding,
+  writeLayout,
+} from "./fixtures/app-layout";
 import { leaf, split, type SavedNode } from "./fixtures/tile-host";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * A tile tab moved from its menu in the app, with tiles on (`?tiles=on`): right-click the notes
@@ -91,7 +99,7 @@ test("a tab moved from its menu joins the tile it names, once, and says so @p1",
   const names = await rows.getByRole("menuitem").allTextContents();
   expect(names.filter((n) => n.startsWith("New tile"))).toHaveLength(4);
   // Its accessible name leaves out the key it shows, which `aria-keyshortcuts` announces.
-  const into = rows.getByRole("menuitem", { name: /'s tile$/ });
+  const into = rows.getByRole("menuitem", { name: /^(?!New tile)/ });
   await expect(into).toHaveCount(1);
   await expect(into).toHaveAttribute("aria-keyshortcuts", /.+/);
   await into.click();

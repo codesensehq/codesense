@@ -16,7 +16,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use super::index::ChatIndexEntry;
 use super::media::{ChatSender, MediaRefusal};
-use super::model::{MessageContentType, MessageKind, MessageOnClick, WorkspaceChatMessage};
+use super::model::{MessageContentType, MessageKind, MessageOnClick, WorkspaceChatMessage, HUMAN};
 use super::send::{ChatPost, SendRefusal};
 use super::store::{ChatAppend, ChatStoreError, WorkspaceChatStore};
 
@@ -43,6 +43,9 @@ pub struct ChatSendResult {
     pub message_id: i64,
     pub created_at_ms: i64,
     pub head_id: i64,
+    /// The `client_id` the send named, echoed; absent when it named none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
 }
 
 /// Result returned to the FE on `read`.
@@ -92,14 +95,16 @@ async fn resolve_human_from(app: &AppHandle) -> String {
     display
 }
 
-/// A committed post updates every view and offers native notices to its bound recipients.
-/// Lifecycle rows update the transcript without notifying agents.
+/// A committed post updates every view and offers native notices to the members it wakes
+/// (see [`notify_workspace_members`]). Lifecycle rows update the transcript without
+/// notifying agents.
 pub fn fire_fanout(
     app: &AppHandle,
     workspace_id: &str,
     head_id: i64,
     kind: MessageKind,
     from: &str,
+    text: &str,
 ) {
     let payload = ChatUpdatedPayload {
         workspace_id: workspace_id.to_string(),
@@ -114,23 +119,50 @@ pub fn fire_fanout(
         );
     }
     let launch = app.state::<super::super::dashboard_launch::DashboardLaunchState>();
-    notify_workspace_members(&launch, workspace_id, kind, from, |handle| {
+    let roles = app.state::<WorkspaceChatStore>().held_role_names();
+    notify_workspace_members_with_roles(&launch, workspace_id, kind, from, text, &roles, |handle| {
         super::super::host_inbox::mail_stored(app, handle)
     });
 }
 
+/// Tell the members a post wakes: every other member for the person's post, and only the
+/// members an agent's post @mentions (see [`super::mention`]). The poster and lifecycle
+/// rows tell no one. An untold member is not skipped for good: its next notice (mail, an
+/// arm or a reconnect) announces the post, since what a notice announces is unchanged.
+#[cfg(test)]
 pub(crate) fn notify_workspace_members(
     launch: &super::super::dashboard_launch::DashboardLaunchState,
     workspace: &str,
     kind: MessageKind,
     from: &str,
+    text: &str,
+    tell: impl FnMut(&str),
+) {
+    notify_workspace_members_with_roles(launch, workspace, kind, from, text, &[], tell)
+}
+
+/// [`notify_workspace_members`], where a name some of `roles` (`(id, name)`) answers to
+/// names the role, not a session of that name: a role is woken through its own delivery
+/// (see [`super::role_chat::enqueue_role_mentions`]), not as a member.
+pub(crate) fn notify_workspace_members_with_roles(
+    launch: &super::super::dashboard_launch::DashboardLaunchState,
+    workspace: &str,
+    kind: MessageKind,
+    from: &str,
+    text: &str,
+    roles: &[(String, String)],
     mut tell: impl FnMut(&str),
 ) {
     if kind == MessageKind::System {
         return;
     }
-    for handle in launch.chat_recipients(workspace, Some(from)) {
-        tell(&handle);
+    let members = launch.chat_members(workspace);
+    let named = (from != HUMAN).then(|| super::mention::resolve(text, roles, &members).handles);
+    for (handle, _) in &members {
+        let woken = named.as_ref().is_none_or(|named| named.contains(&handle[..]));
+        if handle != from && woken {
+            tell(handle);
+        }
     }
 }
 
@@ -163,6 +195,7 @@ async fn append_and_emit(
         message.message_id,
         message.kind,
         &message.from,
+        &message.text,
     );
     Ok(message)
 }
@@ -190,6 +223,8 @@ pub async fn ensure_chat_started(app: &AppHandle, workspace_id: &str) {
         }
     }
     let at = ChatAppend {
+        role: None,
+        client_id: None,
         workspace_id: workspace_id.to_string(),
         from: MessageKind::SYSTEM_FROM.to_string(),
         from_name: MessageKind::SYSTEM_FROM_NAME.to_string(),
@@ -215,6 +250,7 @@ pub async fn ensure_chat_started(app: &AppHandle, workspace_id: &str) {
                 message.message_id,
                 message.kind,
                 &message.from,
+                &message.text,
             );
         }
         Ok(Ok(None)) => {
@@ -242,6 +278,8 @@ pub async fn emit_system_message(
     text: impl Into<String>,
 ) -> Result<super::model::WorkspaceChatMessage, ChatStoreError> {
     let at = ChatAppend {
+        role: None,
+        client_id: None,
         workspace_id: workspace_id.to_string(),
         from: MessageKind::SYSTEM_FROM.to_string(),
         from_name: MessageKind::SYSTEM_FROM_NAME.to_string(),
@@ -256,25 +294,39 @@ pub async fn emit_system_message(
 }
 
 /// What the person reads when their send is refused: a short sentence that says how to
-/// recover, for each refusal of their media; the engine's text otherwise. `with_media`
-/// is whether the send carried media.
-pub(crate) fn human_send_error(refusal: &SendRefusal, with_media: bool) -> String {
+/// recover, for each refusal of their media; the engine's text otherwise. `media` is what
+/// the send carried, for the wording.
+pub(crate) fn human_send_error_for(refusal: &SendRefusal, media: Option<SentMedia>) -> String {
+    let noun = match media {
+        Some(SentMedia::Image) => "image",
+        _ => "GIF",
+    };
     match refusal {
         SendRefusal::Media(MediaRefusal::NoAlt) => {
-            "Add a description for the GIF, then send again.".into()
+            format!("Add a description for the {noun}, then send again.")
         }
         SendRefusal::Media(MediaRefusal::NoTeam) => {
-            "This chat has no team, so it can't send a GIF. Send text instead.".into()
+            format!("This chat has no team, so it can't send a {noun}. Send text instead.")
+        }
+        SendRefusal::Media(MediaRefusal::Invalid(_)) if media == Some(SentMedia::Image) => {
+            "This image can't be sent. Add it again, or send text.".into()
         }
         SendRefusal::Media(MediaRefusal::Invalid(_)) => {
             "This GIF can't be sent. Pick another one, or send text.".into()
         }
-        SendRefusal::Store(ChatStoreError::LineTooLong) if with_media => {
-            "This message is too long to send with a GIF. Shorten it and send again.".into()
+        SendRefusal::Store(ChatStoreError::LineTooLong) if media.is_some() => {
+            format!("This message is too long to send with a {noun}. Shorten it and send again.")
         }
         SendRefusal::Store(e) => e.to_string(),
         SendRefusal::Join(e) => format!("join: {e}"),
     }
+}
+
+/// What a person's send carries besides text, for its refusal's wording.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SentMedia {
+    Gif,
+    Image,
 }
 
 /// Human compose, from the app window's chat (Tauri IPC is main-window only). `media`
@@ -292,9 +344,13 @@ pub async fn workspace_chat_send(
     primary_file: Option<String>,
     media: Option<MediaInput>,
     team: Option<InboxTeam>,
+    client_id: Option<String>,
+    image_token: Option<String>,
+    image_tokens: Option<Vec<String>>,
 ) -> Result<ChatSendResult, String> {
+    let wanted = crate::commands::agent_read_model::wanted_image_tokens(image_token, image_tokens);
     let trimmed: &str = text.trim();
-    if trimmed == "" && media.is_none() {
+    if trimmed == "" && media.is_none() && wanted.is_empty() {
         return Err(ChatStoreError::EmptyText.to_string());
     }
     if is_archived(&app, &workspace_id) {
@@ -305,11 +361,25 @@ pub async fn workspace_chat_send(
         return Err("workspace chat engine not installed".to_string());
     }
     let from_name = resolve_human_from(&app).await;
-    let with_media = media.is_some();
+    let sent = match (&media, wanted.is_empty()) {
+        (_, false) => Some(SentMedia::Image),
+        (Some(_), true) => Some(SentMedia::Gif),
+        (None, true) => None,
+    };
+    let with_media = sent.is_some();
+    // Resolved once, here; a send that does not go puts every image back for its retry.
+    let tokens = app.state::<crate::media::ingest::IngestTokens>();
+    let staged = tokens.take_all(&wanted, std::time::Instant::now())?;
+    let local_images: Vec<crate::media::Attachment> =
+        staged.iter().map(|(_, image)| image.clone()).collect();
     let sender = ChatSender::Human {
         team: team.filter(|_| with_media).map(Into::into),
     };
+    let client_id: Option<String> =
+        crate::weft::inbox::clean_client_id(client_id.as_deref()).map(str::to_string);
     let post = ChatPost {
+        role: None,
+        client_id,
         workspace: workspace_id.clone(),
         from_name,
         text,
@@ -317,21 +387,86 @@ pub async fn workspace_chat_send(
         on_click,
         primary_file,
         media,
+        local_images,
     };
     let host = crate::commands::agent_inbox::AppInboxHost::port(app.clone());
     // First-use: `Chat started.` is message id=1, written only once the send is checked.
     let started = ensure_chat_started(&app, &workspace_id);
     let fanout = |m: &WorkspaceChatMessage| {
-        fire_fanout(&app, &m.workspace_id, m.message_id, m.kind, &m.from)
+        fire_fanout(&app, &m.workspace_id, m.message_id, m.kind, &m.from, &m.text)
     };
-    let msg = super::send::send(&host, &store, sender, post, started, fanout)
-        .await
-        .map_err(|e| human_send_error(&e, with_media))?;
+    let msg = super::send::send(&host, &store, sender, post, started, fanout).await;
+    tokens.settle_all(staged, msg.is_ok(), std::time::Instant::now());
+    let msg = msg.map_err(|e| human_send_error_for(&e, sent))?;
+    // `@role` in the person's post reaches the role's holder, or waits for the next one.
+    super::role_chat::enqueue_role_mentions(&app, &msg, None).await;
     Ok(ChatSendResult {
         message_id: msg.message_id,
         created_at_ms: msg.created_at_ms,
         head_id: msg.message_id,
+        client_id: msg.client_id,
     })
+}
+
+/// The chat composer stages the image the OS dropped at `path` on the main window: the
+/// host reads it only when that window's drag-drop delivered it in the last minute,
+/// keeps it in the media cache and returns a single-use token for the send.
+#[tauri::command]
+pub async fn workspace_chat_ingest_drop(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    path: String,
+) -> Result<crate::media::ingest::IngestedImage, String> {
+    let label = main_label(&window)?;
+    crate::commands::await_blocking("media.ingest_drop", move || {
+        let media = crate::media::app_state(&app).ok_or("media unavailable")?;
+        crate::media::ingest::ingest_drop(
+            &media,
+            &app.state::<crate::media::ingest::DropRegistry>(),
+            &app.state::<crate::media::ingest::IngestTokens>(),
+            &label,
+            std::path::Path::new(&path),
+            std::time::Instant::now(),
+        )
+    })
+    .await
+}
+
+/// The chat composer stages a pasted image, its bytes the raw IPC body, as
+/// [`workspace_chat_ingest_drop`] does a dropped one.
+#[tauri::command]
+pub async fn workspace_chat_ingest_paste(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    request: tauri::ipc::Request<'_>,
+) -> Result<crate::media::ingest::IngestedImage, String> {
+    main_label(&window)?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("expected the image bytes".into());
+    };
+    if bytes.len() > crate::media::MAX_BYTES {
+        return Err("That image is over 8 MB.".into());
+    }
+    let bytes = bytes.clone();
+    crate::commands::await_blocking("media.ingest_paste", move || {
+        let media = crate::media::app_state(&app).ok_or("media unavailable")?;
+        crate::media::ingest::ingest_paste(
+            &media,
+            &app.state::<crate::media::ingest::IngestTokens>(),
+            bytes,
+            std::time::Instant::now(),
+        )
+    })
+    .await
+}
+
+/// `window`'s label, refused unless it is the main window.
+fn main_label(window: &tauri::WebviewWindow) -> Result<String, String> {
+    let label = window.label();
+    if !crate::windows::is_main(label) {
+        return Err("images can be added only in the main window".into());
+    }
+    Ok(label.to_string())
 }
 
 /// Load the image of message `message_id` in `workspace`'s chat, held for a tap or
@@ -395,6 +530,43 @@ pub async fn workspace_chat_read(
         head_id: out.head_id,
         archived,
     })
+}
+
+/// The person reacts to a message in a workspace's chat: `remove` omitted toggles, `Some(false)`
+/// adds, `Some(true)` removes. The emoji is held to the inbox's rule (`weft::reactions`), and the
+/// reaction is kept in the chat's reactions sidecar. Every view re-reads on the updated event; a
+/// reaction is not a post, so nobody is woken or notified.
+#[tauri::command]
+pub async fn workspace_chat_react(
+    app: AppHandle,
+    workspace_id: String,
+    message_id: i64,
+    emoji: String,
+    remove: Option<bool>,
+) -> Result<crate::weft::reactions::ReactOutcome, String> {
+    if is_archived(&app, &workspace_id) {
+        return Err(ChatStoreError::Archived.to_string());
+    }
+    let task_app = app.clone();
+    let ws = workspace_id.clone();
+    let (outcome, head_id) = tauri::async_runtime::spawn_blocking(move || {
+        let store = task_app.state::<WorkspaceChatStore>();
+        let outcome = store.react(&ws, message_id, HUMAN, &emoji, remove)?;
+        Ok::<_, ChatStoreError>((outcome, store.head_id(&ws)))
+    })
+    .await
+    .map_err(|e| format!("join: {e}"))?
+    .map_err(|e| e.to_string())?;
+    if let Err(e) = app.emit(
+        UPDATED_EVENT,
+        &ChatUpdatedPayload {
+            workspace_id,
+            head_id,
+        },
+    ) {
+        log::warn!(target: "workspace_chat", "emit {UPDATED_EVENT}: {e}");
+    }
+    Ok(outcome)
 }
 
 #[tauri::command]
@@ -503,6 +675,8 @@ mod tests {
         let store = WorkspaceChatStore::default();
         store.install(tmp.path());
         let at = ChatAppend {
+            role: None,
+            client_id: None,
             workspace_id: "story:a".to_string(),
             from: MessageKind::SYSTEM_FROM.to_string(),
             from_name: MessageKind::SYSTEM_FROM_NAME.to_string(),
@@ -517,5 +691,118 @@ mod tests {
         assert_eq!(m.from, "system");
         assert_eq!(m.from_name, "System");
         assert!(matches!(m.kind, MessageKind::System));
+    }
+
+    use crate::commands::dashboard_launch::{DashboardLaunchState, LaunchMeta, LaunchRecord};
+    use crate::commands::workspace_chat::HUMAN;
+
+    /// A room of launched members, each `(handle, display name)`, plus one in another room.
+    fn room(members: &[(&str, &str)]) -> DashboardLaunchState {
+        let state = DashboardLaunchState::new(8);
+        let launch = |handle: &str, story: &str| {
+            state
+                .begin_with_provenance(
+                    handle,
+                    None,
+                    LaunchRecord {
+                        meta: LaunchMeta {
+                            story: Some(story.into()),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            state.bind(handle, &format!("s-{handle}"), None).unwrap();
+        };
+        for (handle, name) in members {
+            launch(handle, "story-a");
+            state.set_display_name(handle, name);
+        }
+        launch("elsewhere", "story-b");
+        state
+    }
+
+    const ROOM: &[(&str, &str)] = &[
+        ("lead", "lead"),
+        ("reviewer", "Reviewer"),
+        ("claude", "Claude"),
+        ("claude-2", "Claude 2"),
+        ("dev", "dev"),
+        ("dev-2", "dev-2"),
+    ];
+
+    fn told(from: &str, text: &str, kind: MessageKind) -> Vec<String> {
+        let state = room(ROOM);
+        let mut told = Vec::new();
+        notify_workspace_members(&state, "story:story-a", kind, from, text, |h| {
+            told.push(h.to_string())
+        });
+        told.sort();
+        told
+    }
+
+    fn chat(from: &str, text: &str) -> Vec<String> {
+        told(from, text, MessageKind::Chat)
+    }
+
+    #[test]
+    fn a_persons_post_tells_every_member() {
+        assert_eq!(
+            chat(HUMAN, "standup?"),
+            ["claude", "claude-2", "dev", "dev-2", "lead", "reviewer"]
+        );
+    }
+
+    #[test]
+    fn an_agents_plain_post_tells_no_one() {
+        assert!(chat("lead", "standup is done").is_empty());
+    }
+
+    #[test]
+    fn an_agents_post_tells_only_the_members_it_mentions() {
+        assert_eq!(chat("lead", "@reviewer please look"), ["reviewer"]);
+        assert_eq!(chat("lead", "@REVIEWER please look"), ["reviewer"]);
+        assert_eq!(chat("lead", "@Claude 2 take this"), ["claude-2"]);
+        assert_eq!(chat("lead", "@Claude take this"), ["claude"]);
+        assert_eq!(chat("lead", "@dev take this"), ["dev"]);
+        assert_eq!(chat("lead", "@dev-2 take this"), ["dev-2"]);
+        assert!(chat("lead", "@Claude 23 there?").is_empty());
+        assert_eq!(chat("lead", "thanks @dev."), ["dev"]);
+        assert_eq!(chat("lead", "@dev, thanks"), ["dev"]);
+        assert!(chat("lead", "see `@dev`").is_empty());
+        assert!(chat("lead", "```\n@dev\n```").is_empty());
+    }
+
+    #[test]
+    fn a_mention_of_a_member_elsewhere_tells_no_one() {
+        assert!(chat("lead", "@elsewhere hi").is_empty());
+    }
+
+    #[test]
+    fn the_poster_is_never_told() {
+        assert!(chat("dev", "@dev note to self").is_empty());
+        assert_eq!(chat("dev", "@dev and @reviewer"), ["reviewer"]);
+    }
+
+    #[test]
+    fn a_system_row_tells_no_one() {
+        assert!(told("system", "@dev joined", MessageKind::System).is_empty());
+        assert!(told(HUMAN, "anything", MessageKind::System).is_empty());
+    }
+
+    #[test]
+    fn with_only_dev_a_member_a_longer_mention_tells_no_one() {
+        let state = room(&[("dev", "dev"), ("lead", "lead")]);
+        let mut told = Vec::new();
+        notify_workspace_members(
+            &state,
+            "story:story-a",
+            MessageKind::Chat,
+            "lead",
+            "@dev-2 take this",
+            |h| told.push(h.to_string()),
+        );
+        assert!(told.is_empty());
     }
 }

@@ -793,6 +793,48 @@ describe("advanceSessionAgent — turn tracking with the liveness heartbeat", ()
     });
   });
 
+  describe("an ask_user's own approval is not an approval beneath the ask", () => {
+    const ask: SessionAgentInput = { tier: 1, signal: { kind: "ask-user" } };
+    const resolved: SessionAgentInput = { tier: 1, signal: { kind: "ask-resolved" } };
+    const approval = (tool?: string): SessionAgentInput => ({
+      tier: 1,
+      signal: { kind: "claude-hook", event: "PermissionRequest", ...(tool ? { tool } : {}) },
+    });
+    const askTool = "mcp__codesense__ask_user";
+
+    it("the ask's own approval, then the ask: the ask alone is open, and closes clean", () => {
+      const recs = fold([onHook("UserPromptSubmit"), approval(askTool), ask, resolved]);
+      expect(recs[2].approvalBeneathAsk).toBeUndefined();
+      expect(isAskOnlyNeed(recs[2])).toBe(true);
+      expect(states(recs)).toEqual(["thinking", "needs-permission", "needs-permission", "working"]);
+    });
+
+    it("the ask, then its own approval: the ask alone is open, and closes clean", () => {
+      const recs = fold([onHook("UserPromptSubmit"), ask, approval(askTool), resolved]);
+      expect(recs[2].approvalBeneathAsk).toBeUndefined();
+      expect(isAskOnlyNeed(recs[2])).toBe(true);
+      expect(recs[3].state).not.toBe("needs-permission");
+    });
+
+    it("any CLI's ask_user tool counts as the ask's own", () => {
+      const recs = fold([approval("mcp__other__ask_user"), ask]);
+      expect(isAskOnlyNeed(recs[1])).toBe(true);
+    });
+
+    it("a sibling approval still open beneath the ask holds after the ask closes", () => {
+      const recs = fold([onHook("UserPromptSubmit"), approval("Bash"), ask, resolved]);
+      expect(recs[2].approvalBeneathAsk).toBe(true);
+      expect(isAskOnlyNeed(recs[2])).toBe(false);
+      expect(recs[3].state).toBe("needs-permission");
+    });
+
+    it("a hook with no tool name (the MCP bridge's own event) folds as before", () => {
+      const recs = fold([onHook("UserPromptSubmit"), approval(), ask, resolved]);
+      expect(recs[2].approvalBeneathAsk).toBe(true);
+      expect(recs[3].state).toBe("needs-permission");
+    });
+  });
+
   it("a live process with no hook floors to working (non-hooking agents)", () => {
     expect(states(fold([tick, tick]))).toEqual(["working", "working"]);
   });

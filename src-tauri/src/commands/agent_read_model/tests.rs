@@ -264,6 +264,7 @@ fn row(handle: &str, name: &str, agent: Option<&str>) -> SessionListRow {
         workspace: None,
         role: None,
         avatar: None,
+        persona: None,
         agent: agent.map(String::from),
         machine_id: None,
         workspace_handle: None,
@@ -471,6 +472,11 @@ async fn role_state_names_the_role_its_instances_and_senders() {
             name: "Reviewer".into(),
             icon: None,
             default_handler: None,
+            scope: None,
+            created_at: None,
+            note: None,
+            takers: None,
+            persona: None,
         },
     )
     .unwrap();
@@ -497,6 +503,97 @@ async fn role_state_names_the_role_its_instances_and_senders() {
     assert_eq!(role["registrations"][0]["instanceName"], "Manager");
     assert_eq!(role["deliveries"][0]["state"], "claimed");
     assert!(role["deliveries"][0]["claimExpiresAtMs"].is_i64());
+}
+
+#[tokio::test]
+async fn a_human_send_echoes_its_client_id_on_the_send_and_the_re_read() {
+    let host = FakeHost::new();
+    let port: Arc<dyn InboxHost> = host.clone();
+    let default = team("default");
+    let send = |to: &'static str, text: &'static str, id: Option<&'static str>| {
+        let (port, default) = (port.clone(), default.clone());
+        async move {
+            send_as_human_keyed(
+                &port, &default, to, text, None, None, None, None, None, None, None, id,
+            )
+            .await
+            .unwrap()
+        }
+    };
+
+    let named = send("S2", "hello", Some(" c-1 ")).await;
+    let HumanSendResult::Sent { message_id, .. } = named else {
+        panic!("expected a send, got {named:?}");
+    };
+    let unnamed = send("S2", "again", None).await;
+    let HumanSendResult::Sent {
+        message_id: unnamed_id,
+        ..
+    } = unnamed
+    else {
+        panic!("expected a send, got {unnamed:?}");
+    };
+
+    // The re-read names the first message by its id, and the second by none.
+    let view = session_inbox(&*host, "H2").await.unwrap();
+    let id_of = |m: i64| {
+        view.messages
+            .iter()
+            .find(|row| row.id == m)
+            .unwrap()
+            .client_id
+            .clone()
+    };
+    assert_eq!(id_of(message_id).as_deref(), Some("c-1"));
+    assert_eq!(id_of(unnamed_id), None);
+    let json = serde_json::to_value(&view.messages).unwrap();
+    assert!(json
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["id"] == message_id && m["clientId"] == "c-1"));
+    assert!(json
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["id"] == unnamed_id && m.get("clientId").is_none()));
+
+    // A repeat under the same id and text replays the first message: a retry cannot double.
+    let replay = send("S2", "hello", Some("c-1")).await;
+    assert_eq!(replay, HumanSendResult::Sent { message_id, delivery_id: None });
+
+    // A role queue stores and replays under the id too.
+    let role = send(REVIEWER, "review please", Some("c-2")).await;
+    let HumanSendResult::Sent {
+        message_id: role_id,
+        delivery_id: Some(delivery),
+    } = role
+    else {
+        panic!("expected a role send, got {role:?}");
+    };
+    let again = send(REVIEWER, "review please", Some("c-2")).await;
+    assert_eq!(
+        again,
+        HumanSendResult::Sent {
+            message_id: role_id,
+            delivery_id: Some(delivery)
+        }
+    );
+    let ids = crate::weft::inbox::human_client_ids(&host.store("default")).unwrap();
+    assert_eq!(ids.get(&role_id).map(String::as_str), Some("c-2"));
+
+    // The app's reply carries the echo beside the result's own fields, only for a stored send.
+    let reply = serde_json::to_value(HumanSendReply::new(named, Some("c-1".into()))).unwrap();
+    assert_eq!(reply["status"], "sent");
+    assert_eq!(reply["messageId"], message_id);
+    assert_eq!(reply["clientId"], "c-1");
+    let bare = serde_json::to_value(HumanSendReply::new(unnamed, None)).unwrap();
+    assert!(bare.get("clientId").is_none());
+    let refused = HumanSendResult::Invalid {
+        message: "no".into(),
+    };
+    let refused = serde_json::to_value(HumanSendReply::new(refused, Some("c-3".into()))).unwrap();
+    assert!(refused.get("clientId").is_none());
 }
 
 #[tokio::test]
@@ -1846,7 +1943,7 @@ async fn a_remote_session_reads_the_same_sent_and_replied_history_when_its_machi
     .unwrap() else {
         panic!("send");
     };
-    let received = super::super::agent_inbox::read_messages(&*port, Some("remote-S4"))
+    let received = super::super::agent_inbox::tests::read_messages(&*port, Some("remote-S4"))
         .await
         .unwrap();
     assert_eq!(received[0].message_id, message_id);
@@ -1958,6 +2055,11 @@ async fn the_rollup_includes_a_configured_empty_queue_before_its_store_or_first_
             name: "Fresh verification".into(),
             icon: Some("builtin-chess:rook".into()),
             default_handler: None,
+            scope: None,
+            created_at: None,
+            note: None,
+            takers: None,
+            persona: None,
         },
     )
     .unwrap();
@@ -2095,7 +2197,7 @@ async fn typed_write_read_and_archive_reach_the_shared_inbox_projection() {
             super::super::agent_inbox::mark_read_by_human(&*host, &team, human)
                 .await
                 .unwrap();
-            super::super::agent_inbox::read_messages(&*host, Some("S1"))
+            super::super::agent_inbox::tests::read_messages(&*host, Some("S1"))
                 .await
                 .unwrap();
         }
@@ -3094,6 +3196,77 @@ async fn needs_you_count_only_reads_counts_row() {
     inbox::inbox_mark_archived_many(&design, &[archived]).unwrap();
     assert_eq!(needs_you_count(&*host, &team("design")).await, Ok(2));
     assert_eq!(host.projected_reads.load(Ordering::SeqCst), 0);
+}
+
+fn role_session(
+    session_id: &str,
+    handle: &str,
+    started_at_ms: i64,
+    ended_at_ms: Option<i64>,
+) -> crate::session_usage::agent_record::RoleSession {
+    crate::session_usage::agent_record::RoleSession {
+        session_id: session_id.into(),
+        handle: Some(handle.into()),
+        started_at_ms,
+        ended_at_ms,
+    }
+}
+
+#[tokio::test]
+async fn a_role_chat_reads_every_session_of_the_role_in_time_order() {
+    let host = FakeHost::new();
+    let default = host.store("default");
+    let design = host.store("design");
+    insert(&default, HUMAN, "H0", "to the first session", None);
+    insert(&design, "S0", HUMAN, "by its tab, in another team", None);
+    insert(&default, "H1", HUMAN, "from the running session", None);
+    // The roster gives H2 to S2, outside the role: an old session's H2 mail is not the role's.
+    insert(&default, "H2", HUMAN, "not this role", None);
+    let role = vec![
+        role_session("S0", "H0", 10, Some(20)),
+        role_session("S-old", "H2", 20, Some(30)),
+        role_session("S1", "H1", 30, None),
+    ];
+    let view = role_chat(&*host, "S1", role, vec![]).await.unwrap();
+    let ids: Vec<&str> = view
+        .sessions
+        .iter()
+        .map(|s| s.session_id.as_str())
+        .collect();
+    assert_eq!(ids, ["S0", "S-old", "S1"]);
+    assert_eq!(view.sessions[0].handle, "H0");
+    assert_eq!(
+        (view.sessions[2].started_at_ms, view.sessions[2].ended_at_ms),
+        (30, None)
+    );
+    let got: Vec<&str> = view.messages.iter().map(|m| m.text.as_str()).collect();
+    for want in [
+        "to the first session",
+        "by its tab, in another team",
+        "from the running session",
+    ] {
+        assert!(got.contains(&want), "{want:?} missing from {got:?}");
+    }
+    assert!(!got.contains(&"not this role"), "{got:?}");
+    let times: Vec<i64> = view.messages.iter().map(|m| m.created_at_ms).collect();
+    assert!(times.windows(2).all(|w| w[0] <= w[1]), "{times:?}");
+    let json = serde_json::to_value(&view).unwrap();
+    assert_eq!(json["sessions"][2]["endedAtMs"], serde_json::Value::Null);
+    assert_eq!(json["sessions"][0]["startedAtMs"], 10);
+}
+
+#[tokio::test]
+async fn a_role_chat_with_no_recorded_session_is_the_asked_sessions_own_mail() {
+    let host = FakeHost::new();
+    let default = host.store("default");
+    insert(&default, "H2", HUMAN, "a hand-started tab", None);
+    let view = role_chat(&*host, "H2", vec![], vec![]).await.unwrap();
+    assert!(view.sessions.is_empty());
+    assert_eq!(texts_of(&view.messages), vec!["a hand-started tab"]);
+}
+
+fn texts_of(messages: &[ConversationMessage]) -> Vec<&str> {
+    messages.iter().map(|m| m.text.as_str()).collect()
 }
 
 /// Team `default` with more mail of each class than its window: old mail the filtered reads
@@ -4128,4 +4301,215 @@ async fn a_human_only_read_keeps_only_the_humans_mail_and_returns_no_index() {
         assert_eq!(ids(&windowed).contains(&seeded.chain[0]), !human_only);
         assert!(rows > 0 && pages == 0, "human only: {human_only}");
     }
+}
+
+#[test]
+fn an_image_token_resolves_once_and_only_for_the_inbox_pane() {
+    use crate::media::ingest::IngestTokens;
+    let tokens = IngestTokens::default();
+    let image = crate::media::Attachment::empty("cat.png");
+    let now = std::time::Instant::now();
+    // From a frame that isn't the app's own inbox: refused, and the token stays usable.
+    let token = tokens.issue(image.clone(), now);
+    let wanted = [token.clone()];
+    assert!(resolve_image_tokens(&tokens, &wanted, false, MediaOwner::Human).is_err());
+    assert!(resolve_image_tokens(&tokens, &wanted, true, MediaOwner::InboxPane).is_err());
+    assert_eq!(
+        resolve_image_tokens(&tokens, &wanted, false, MediaOwner::InboxPane).unwrap(),
+        vec![(token, image)]
+    );
+    // Used once.
+    assert!(resolve_image_tokens(&tokens, &wanted, false, MediaOwner::InboxPane).is_err());
+    let unknown = ["unknown".to_string()];
+    assert!(resolve_image_tokens(&tokens, &unknown, false, MediaOwner::InboxPane).is_err());
+}
+
+#[test]
+fn several_image_tokens_resolve_in_order_and_a_refused_one_takes_none() {
+    use crate::media::ingest::{IngestTokens, MAX_IMAGES};
+    let tokens = IngestTokens::default();
+    let now = std::time::Instant::now();
+    let issue = |alt: &str| tokens.issue(crate::media::Attachment::empty(alt), now);
+    let wanted: Vec<String> = ["a.png", "b.png", "c.png"].map(issue).to_vec();
+    // One unknown token refuses the send and leaves the others sendable.
+    let mut with_unknown = wanted.clone();
+    with_unknown.push("unknown".into());
+    assert!(resolve_image_tokens(&tokens, &with_unknown, false, MediaOwner::InboxPane).is_err());
+    let taken = resolve_image_tokens(&tokens, &wanted, false, MediaOwner::InboxPane).unwrap();
+    let alts: Vec<&str> = taken.iter().map(|(_, image)| image.alt.as_str()).collect();
+    assert_eq!(alts, ["a.png", "b.png", "c.png"]);
+    // A send that does not go puts every image back under its own token.
+    tokens.settle_all(taken, false, now);
+    let again = resolve_image_tokens(&tokens, &wanted, false, MediaOwner::InboxPane).unwrap();
+    assert_eq!(again.len(), 3);
+    // A send that went leaves them spent.
+    tokens.settle_all(again, true, now);
+    assert!(resolve_image_tokens(&tokens, &wanted, false, MediaOwner::InboxPane).is_err());
+    // Over the cap is refused outright.
+    let many: Vec<String> = (0..=MAX_IMAGES).map(|i| issue(&format!("{i}.png"))).collect();
+    assert!(resolve_image_tokens(&tokens, &many, false, MediaOwner::InboxPane).is_err());
+}
+
+#[test]
+fn the_single_image_token_joins_the_list_once() {
+    let one = Some("t1".to_string());
+    assert_eq!(wanted_image_tokens(one.clone(), None), ["t1"]);
+    let list = Some(vec!["t2".to_string(), "t1".to_string()]);
+    assert_eq!(wanted_image_tokens(one, list), ["t2", "t1"]);
+    assert!(wanted_image_tokens(None, None).is_empty());
+}
+
+/// A role named `<team>/<role>` for a settled clash lands in that team's store under its local
+/// name, from the person's composer as from every other role send: kept in the sender's own
+/// team, no claim of the role would ever find it.
+#[tokio::test]
+async fn the_human_sends_a_team_named_role_to_the_team_that_settled_it() {
+    let host = FakeHost::new();
+    let port: Arc<dyn InboxHost> = host.clone();
+    let repo = host
+        .dir
+        .path()
+        .join(crate::weft::repo_roles::REPO_TEAM)
+        .join("weft.sqlite3");
+    crate::weft::repo_roles::RepoRoles::new(
+        WeftStore::open(&repo).unwrap(),
+        "default",
+        vec![
+            ("default".into(), host.store("default")),
+            ("design".into(), host.store("design")),
+        ],
+    )
+    .migrate(0)
+    .unwrap();
+    WeftStore::open(&repo)
+        .unwrap()
+        .conn()
+        .unwrap()
+        .execute(
+            "INSERT OR REPLACE INTO wv_role_repo_map (team, local_role, repo_role, settled_at) \
+             VALUES ('design', 'qa', 'design/qa', 0)",
+            [],
+        )
+        .unwrap();
+
+    let sent = send_as_human(
+        &port,
+        &team("default"),
+        "design/qa",
+        "check this",
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let HumanSendResult::Sent { message_id, .. } = sent else {
+        panic!("expected a role delivery, got {sent:?}");
+    };
+    let stored = inbox::inbox_get(&host.store("design"), message_id)
+        .unwrap()
+        .expect("in design's store");
+    assert_eq!(stored.to, "qa");
+    let queues =
+        crate::weft::role_state::role_state_read(&host.store("design"), Some("qa"), 0, 5).unwrap();
+    assert_eq!(queues[0].counts.pending, 1);
+}
+
+/// A role's chat follows the role, not a saved agent: a session with no saved agent that took
+/// over the role minutes after the first holder started still reads the first holder's mail,
+/// and the mail queued for the role, oldest first.
+#[tokio::test]
+async fn a_role_chat_follows_the_role_across_a_slow_handoff() {
+    use crate::weft::role_inbox::{send_role_message_commit, RegisterOptions};
+    let host = FakeHost::new();
+    let home = tempfile::tempdir().unwrap();
+    let usage = crate::session_usage::UsageStore::open(&home.path().join("usage.sqlite")).unwrap();
+    for (session, handle, at) in [("S0", "H0", 0), ("S1", "H1", 60_000)] {
+        let mut record = crate::session_usage::record::SessionRecord::new(session);
+        record.handle = Some(handle.into());
+        record.recorded_at_ms = at;
+        usage.write_session_record(&record).unwrap();
+    }
+    // S0 took the role; S1 took it over three minutes later.
+    let roles = crate::weft::repo_roles::RepoRoles::new(
+        WeftStore::open(
+            host.dir
+                .path()
+                .join(crate::weft::repo_roles::REPO_TEAM)
+                .join("weft.sqlite3"),
+        )
+        .unwrap(),
+        "default",
+        vec![
+            ("default".into(), host.store("default")),
+            ("design".into(), host.store("design")),
+        ],
+    );
+    roles.migrate(0).unwrap();
+    let held_by = |session: &str| RegisterOptions {
+        session_id: Some(session.into()),
+        ..Default::default()
+    };
+    roles
+        .register("coordinator", "a", &held_by("S0"), 1)
+        .unwrap();
+    roles
+        .register("coordinator", "b", &held_by("S1"), 181)
+        .unwrap();
+    let default = host.store("default");
+    insert(&default, HUMAN, "H0", "before the handoff", None);
+    insert(&default, "H1", HUMAN, "after the handoff", None);
+    send_role_message_commit(
+        &default,
+        HUMAN,
+        "coordinator",
+        "for the role",
+        None,
+        None,
+        None,
+        "h",
+        200,
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+
+    // The UI asks by the seat's tab session id; a handle reads the same chat.
+    for asked in ["S1", "H1"] {
+        let view = role_chat_in(&*host, home.path(), asked).await.unwrap();
+        let ids: Vec<&str> = view
+            .sessions
+            .iter()
+            .map(|s| s.session_id.as_str())
+            .collect();
+        assert_eq!(ids, ["S0", "S1"], "asked {asked}");
+        let got = texts_of(&view.messages);
+        for want in ["before the handoff", "after the handoff", "for the role"] {
+            assert!(got.contains(&want), "{want:?} missing from {got:?}");
+        }
+    }
+}
+
+/// A session that never took a role is its own chat.
+#[tokio::test]
+async fn a_role_chat_of_a_session_that_took_no_role_is_its_own_mail() {
+    let host = FakeHost::new();
+    let home = tempfile::tempdir().unwrap();
+    let usage = crate::session_usage::UsageStore::open(&home.path().join("usage.sqlite")).unwrap();
+    let mut record = crate::session_usage::record::SessionRecord::new("S2");
+    record.handle = Some("H2".into());
+    usage.write_session_record(&record).unwrap();
+    insert(&host.store("default"), "H2", HUMAN, "a plain tab", None);
+    let view = role_chat_in(&*host, home.path(), "H2").await.unwrap();
+    let ids: Vec<&str> = view
+        .sessions
+        .iter()
+        .map(|s| s.session_id.as_str())
+        .collect();
+    assert_eq!(ids, ["S2"]);
+    assert_eq!(texts_of(&view.messages), ["a plain tab"]);
 }

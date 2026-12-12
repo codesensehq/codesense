@@ -210,6 +210,9 @@ export function TileNeedsYouSlot({
     <div
       ref={rootRef}
       {...{ [TILE_QUESTION_ATTR]: "", [TILE_QUESTION_ASK_ATTR]: ask.correlationId }}
+      // An agent's question to the person: answering it is the person's (or the agent they are
+      // chatting with's) call, through the engine's confirm policy.
+      data-cs-confirm={ask.correlationId}
       role="region"
       aria-label={`Question from ${target.tab.name}`}
       data-testid={`tile-question-${workspaceId}`}

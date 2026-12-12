@@ -5,6 +5,7 @@ import {
   LAYOUT_UNDO_LIMIT,
   nextLayoutRedo,
   nextLayoutUndo,
+  rebaseLayoutUndo,
   recordLayoutChange,
   redoLayoutChange,
   resetLayoutUndoForTests,
@@ -68,6 +69,26 @@ describe("recordLayoutChange", () => {
   it("counts a change to a tile's tabs as a change", () => {
     const after = snap(tree, { ...tabs, a: ["t2", "t1"] });
     expect(recordLayoutChange(snap(tree), after, PERSON)).toBe(true);
+  });
+
+  it("counts a tile's view as a change: expand, full width or height, and restore", () => {
+    const wide = { ...snap(tree), view: { cell: "b", mode: "width" as const } };
+    expect(recordLayoutChange(snap(tree), wide, PERSON)).toBe(true);
+    expect(recordLayoutChange(wide, { ...wide, view: { ...wide.view } }, PERSON)).toBe(false);
+    // No view and a null one are the same.
+    expect(recordLayoutChange(snap(tree), { ...snap(tree), view: null }, PERSON)).toBe(false);
+    expect(undoLayoutChange(wide)).toEqual(snap(tree));
+    expect(redoLayoutChange(snap(tree))).toEqual(wide);
+  });
+
+  it("counts a pane's workspace as a change: a pane opened or closed is one step", () => {
+    const shown = { ...snap(tree), areas: { right: "acme|ws-leads" } };
+    expect(recordLayoutChange(snap(tree), shown, AGENT)).toBe(true);
+    expect(recordLayoutChange(shown, { ...shown, areas: { ...shown.areas } }, AGENT)).toBe(false);
+    // No panes and an empty map are the same.
+    expect(recordLayoutChange(snap(tree), { ...snap(tree), areas: {} }, PERSON)).toBe(false);
+    expect(undoLayoutChange(shown)).toEqual(snap(tree));
+    expect(redoLayoutChange(snap(tree))).toEqual(shown);
   });
 
   it("tags each step with the person or the agent that made it", () => {
@@ -231,5 +252,78 @@ describe("a step's snapshots", () => {
     (before.tabs.a as string[]).push("t9");
     if (before.tree?.kind === "split") before.tree.sizes[0] = 99;
     expect(undoLayoutChange(after)).toEqual(snap(tree, { a: ["t1"], b: ["t3"], c: ["t4"] }));
+  });
+});
+
+describe("rebaseLayoutUndo: a change nobody recorded", () => {
+  // A move recorded, then a change to the tabs alone that nobody records.
+  const moved = snap(swapLeaves(tree, "a", "c"));
+  function recordMove() {
+    recordLayoutChange(snap(tree), moved, PERSON);
+  }
+
+  it("carries the steps over a page changing in place: undo still undoes the move", () => {
+    recordMove();
+    const paged = snap(moved.tree, { a: ["t1", "t9"], b: ["t3"], c: ["t4"] });
+    rebaseLayoutUndo(moved, paged);
+    expect(undoLayoutChange(paged)).toEqual(snap(tree, { a: ["t1", "t9"], b: ["t3"], c: ["t4"] }));
+  });
+
+  it("carries them over a tab that went, and never brings it back", () => {
+    recordMove();
+    const ended = snap(moved.tree, { a: ["t1"], b: ["t3"], c: ["t4"] });
+    rebaseLayoutUndo(moved, ended);
+    expect(undoLayoutChange(ended)).toEqual(snap(tree, { a: ["t1"], b: ["t3"], c: ["t4"] }));
+  });
+
+  it("carries them over a tab that came, and never closes it", () => {
+    recordMove();
+    const came = snap(moved.tree, { a: ["t1", "t2"], b: ["t3", "t5"], c: ["t4"] });
+    rebaseLayoutUndo(moved, came);
+    expect(undoLayoutChange(came)).toEqual(
+      snap(tree, { a: ["t1", "t2"], b: ["t3", "t5"], c: ["t4"] }),
+    );
+  });
+
+  it("clears them for a change to the tree, as a drift does", () => {
+    recordMove();
+    const pruned = snap(pruneLeaf(moved.tree!, "b"), { a: ["t1", "t2"], c: ["t4"] });
+    rebaseLayoutUndo(moved, pruned);
+    expect(nextLayoutUndo("ws-1")).toBeNull();
+  });
+
+  it("never gives a step a tab twice: a swap to a key a step holds is that key going", () => {
+    // A step whose before holds t9 beside t1; then t1's page goes to t9 in place.
+    recordLayoutChange(
+      snap(tree, { a: ["t1", "t9"], b: ["t3"], c: ["t4"] }),
+      snap(tree, { a: ["t1"], b: ["t3"], c: ["t4"] }),
+      PERSON,
+    );
+    const now = snap(tree, { a: ["t1"], b: ["t3"], c: ["t4"] });
+    const paged = snap(tree, { a: ["t9"], b: ["t3"], c: ["t4"] });
+    rebaseLayoutUndo(now, paged);
+    // The step would put t9 back beside itself: it is no step any more, so it goes.
+    expect(nextLayoutUndo("ws-1")).toBeNull();
+    expect(undoLayoutChange(paged)).toBeNull();
+  });
+
+  it("carries the redo steps too", () => {
+    recordMove();
+    expect(undoLayoutChange(moved)).not.toBeNull();
+    const back = snap(tree);
+    const paged = snap(tree, { a: ["t1", "t9"], b: ["t3"], c: ["t4"] });
+    rebaseLayoutUndo(back, paged);
+    expect(redoLayoutChange(paged)).toEqual(
+      snap(moved.tree, { a: ["t1", "t9"], b: ["t3"], c: ["t4"] }),
+    );
+  });
+
+  it("clears them when a key that went names a tile of a step", () => {
+    // "c"'s own tab goes: a step's tile "c" would lose the tab it is named for.
+    const tabsC = { a: ["t1", "t2"], b: ["t3"], c: ["c", "t4"] };
+    recordLayoutChange(snap(tree, tabsC), snap(swapLeaves(tree, "a", "c"), tabsC), PERSON);
+    const now = snap(swapLeaves(tree, "a", "c"), tabsC);
+    rebaseLayoutUndo(now, snap(now.tree, { ...tabsC, c: ["t4"] }));
+    expect(nextLayoutUndo("ws-1")).toBeNull();
   });
 });

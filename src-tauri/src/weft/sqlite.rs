@@ -558,7 +558,10 @@ pub fn weft_store_path(
 /// Where the store used to live: inside the context-repo clone, at
 /// `{org_root}/{team}/install/weft.sqlite3`. Only read to adopt an old store.
 pub(crate) fn legacy_in_clone_weft_store_path(org_root: &Path, team: &str) -> PathBuf {
-    crate::context_repo::path_to_team_install_dir(org_root, team).join(WEFT_STORE_FILE)
+    org_root
+        .join(team)
+        .join(crate::context_repo::INSTALL_DIR)
+        .join(WEFT_STORE_FILE)
 }
 
 /// Resolve a team's store path, adopting the old in-clone store on first use.
@@ -579,6 +582,12 @@ pub fn resolve_weft_store_path(
         return Ok(path);
     }
     let org_root = crate::context_repo::path_to_org_root(codesense_home, principal, org_slug)?;
+    // A New repo has no team folder, so no old in-clone store to adopt.
+    if crate::context_repo::team_scoped_dir(&org_root, team, crate::context_repo::DirKind::Install)
+        .is_none()
+    {
+        return Ok(path);
+    }
     let legacy = legacy_in_clone_weft_store_path(&org_root, team);
     adopt_legacy_weft_store(&legacy, &path).map_err(|e| {
         format!(
@@ -778,6 +787,9 @@ impl WeftStore {
         // When a pin was unpinned (epoch ms). Nullable: NULL is a live pin. An unpinned
         // pin keeps its row so a restore (the Undo) brings it back as it was.
         ensure_column(&conn, "wv_pins", "removed_at", "INTEGER")?;
+        // A tile pin's tile as JSON ({key, name, kind}). Nullable: NULL is a message pin. A
+        // tile pin's `message_id` is the negative id its key maps to (`tile_pin_id`).
+        ensure_column(&conn, "wv_pins", "tile", "TEXT")?;
         // When an instance first claimed a role delivery (epoch seconds, like the
         // table's other times). Kept when a lapsed claim returns it to pending.
         ensure_column(&conn, "wv_role_delivery", "first_claimed_at", "INTEGER")?;
@@ -1981,13 +1993,11 @@ fn read_harvest_state(
     tx: &Transaction,
     id: i64,
 ) -> WeftStoreResult<Option<(String, Option<String>)>> {
-    let row = tx
-        .query_row(
-            "SELECT harvest_status, harvest_artifact FROM wv_decisions WHERE id=?1",
-            params![id],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
-        )
-        .ok();
+    let row = Result::ok(tx.query_row(
+        "SELECT harvest_status, harvest_artifact FROM wv_decisions WHERE id=?1",
+        params![id],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
+    ));
     Ok(row)
 }
 
@@ -2321,13 +2331,11 @@ pub fn wv_upsert_roster(store: &WeftStore, row: &WvRosterRow) -> WvWriteResult<(
 /// row matched (a no-op), `true` when a child row was removed. Audit co-committed.
 pub fn wv_deprovision_roster(store: &WeftStore, name: &str) -> WvWriteResult<bool> {
     let conn = store.conn()?;
-    let relation: Option<String> = conn
-        .query_row(
-            "SELECT relation FROM wv_roster WHERE name=?1",
-            params![name],
-            |r| r.get(0),
-        )
-        .ok();
+    let relation: Option<String> = Result::ok(conn.query_row(
+        "SELECT relation FROM wv_roster WHERE name=?1",
+        params![name],
+        |r| r.get(0),
+    ));
     let Some(relation) = relation else {
         return Ok(false); // no such row → no-op
     };
@@ -2691,19 +2699,23 @@ fn transition_worker(
 /// — a graceful no-op so the hook never fails a normal `signal_done`, and
 /// `Ok(true)` when the transition landed. The CAS `WHERE session_id=? AND
 /// status='dispatch'` + `changes()==1` guard keeps one winner; audit co-committed.
+/// The roster name of the worker whose live session is `session_id`, while it is still at
+/// `dispatch`; none once it moved past it (or for a session no worker runs).
+fn dispatched_name(conn: &Connection, session_id: &str) -> Option<String> {
+    Result::ok(conn.query_row(
+        "SELECT name FROM wv_roster WHERE session_id=?1 AND status='dispatch'",
+        params![session_id],
+        |r| r.get(0),
+    ))
+}
+
 pub fn wv_worker_signal_by_session(store: &WeftStore, session_id: &str) -> WvWriteResult<bool> {
     if is_blank(session_id) {
         return Ok(false);
     }
     // Find the roster name for this live dispatched session (for the audit key).
     let conn = store.conn()?;
-    let name: Option<String> = conn
-        .query_row(
-            "SELECT name FROM wv_roster WHERE session_id=?1 AND status='dispatch'",
-            params![session_id],
-            |r| r.get(0),
-        )
-        .ok();
+    let name = dispatched_name(&conn, session_id);
     drop(conn);
     let Some(name) = name else {
         return Ok(false); // no dispatched worker for this session — graceful no-op
@@ -2754,13 +2766,7 @@ pub fn wv_worker_needs_attention_by_session(
     // Resolve the still-dispatched worker's roster name (for the audit key + the
     // caller's attention-row ref). A row already past `dispatch` reads back nothing.
     let conn = store.conn()?;
-    let name: Option<String> = conn
-        .query_row(
-            "SELECT name FROM wv_roster WHERE session_id=?1 AND status='dispatch'",
-            params![session_id],
-            |r| r.get(0),
-        )
-        .ok();
+    let name = dispatched_name(&conn, session_id);
     drop(conn);
     let Some(name) = name else {
         return Ok(None); // no dispatched worker for this session — the worker finished

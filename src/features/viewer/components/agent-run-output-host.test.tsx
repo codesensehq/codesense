@@ -77,13 +77,15 @@ function Tile() {
   );
 }
 
-function renderArea(teamKey = TEAM) {
-  return render(
+function renderArea(teamKey = TEAM, visible = true) {
+  const area = (shown: boolean) => (
     <div className="relative">
       <Tile />
-      <AgentRunOutputHost teamKey={teamKey} repoPath="/repo" />
-    </div>,
+      <AgentRunOutputHost teamKey={teamKey} repoPath="/repo" visible={shown} />
+    </div>
   );
+  const view = render(area(visible));
+  return { ...view, show: () => view.rerender(area(true)) };
 }
 
 beforeEach(() => {
@@ -148,6 +150,18 @@ describe("AgentRunOutputHost", () => {
     expect(screen.queryByTestId("agent-run-output")).toBeNull();
     warmScopes.forget(TEAM);
     warmScopes.forget("other:t");
+  });
+
+  it("in a hidden column takes no focus, and takes it once the column shows", async () => {
+    const { show } = renderArea(TEAM, false);
+    const tile = screen.getByTestId("tile");
+    tile.focus();
+    act(() => useAgentResultStore.getState().setTarget("run-1", null, null, "output", TEAM));
+    const region = screen.getByRole("region", { name: "Run output" });
+    // Keystrokes stay where the person was, not in a region they can't see.
+    expect(tile).toHaveFocus();
+    show();
+    expect(region).toHaveFocus();
   });
 
   it("closes on Escape", async () => {

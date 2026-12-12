@@ -12,6 +12,7 @@ fn main() {
     configure_caps("platform-caps.json");
     configure_beta_channel();
     configure_site_contract_tests();
+    configure_build_id();
     println!("cargo:rerun-if-env-changed=GITHUB_CLIENT_ID");
     println!("cargo:rerun-if-env-changed=GITLAB_CLIENT_ID");
 
@@ -182,4 +183,96 @@ fn run_docs_generator_with_args(script_rel: &str, args: &[&str]) {
         status.success(),
         "docs generator {script_rel} failed ({status})"
     );
+}
+
+/// The build id an agent reads to know exactly which build runs (`build_info`): the commit
+/// (9 hex), its branch, the UTC build time (when this script ran, not the commit's time), the
+/// enabled cargo features and the profile. Each
+/// part is `unknown` when it can't be read (a build outside git). `CODESENSE_BUILD_SHA` and
+/// `CODESENSE_BUILD_BRANCH` override git, and `SOURCE_DATE_EPOCH` the time, for reproducible
+/// builds. The script reruns when HEAD moves, so a new commit gets a new id.
+fn configure_build_id() {
+    for env in [
+        "CODESENSE_BUILD_SHA",
+        "CODESENSE_BUILD_BRANCH",
+        "SOURCE_DATE_EPOCH",
+    ] {
+        println!("cargo:rerun-if-env-changed={env}");
+    }
+    let git = |args: &[&str]| -> Option<String> {
+        let out = std::process::Command::new("git").args(args).output().ok()?;
+        let text = String::from_utf8(out.stdout).ok()?;
+        let text = text.trim();
+        (out.status.success() && !text.is_empty()).then(|| text.to_string())
+    };
+    // Re-stamp on every commit and checkout, so a build never shows a stale sha: HEAD, its
+    // reflog, the branch ref HEAD points to and packed-refs, as git resolves them for this
+    // checkout (a worktree's own HEAD, the shared refs). Only paths that exist: cargo reruns
+    // a script on every build while a rerun path is missing.
+    let mut watched = vec!["HEAD".to_string(), "logs/HEAD".into(), "packed-refs".into()];
+    if let Some(head_ref) = git(&["symbolic-ref", "-q", "HEAD"]) {
+        watched.push(head_ref);
+    }
+    for path in &watched {
+        if let Some(file) = git(&["rev-parse", "--git-path", path]) {
+            if std::path::Path::new(&file).exists() {
+                println!("cargo:rerun-if-changed={file}");
+            }
+        }
+    }
+    let sha = std::env::var("CODESENSE_BUILD_SHA")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| git(&["rev-parse", "--short=9", "HEAD"]))
+        .unwrap_or_else(|| "unknown".into());
+    let branch = std::env::var("CODESENSE_BUILD_BRANCH")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| git(&["rev-parse", "--abbrev-ref", "HEAD"]))
+        .unwrap_or_else(|| "unknown".into());
+    let secs = std::env::var("SOURCE_DATE_EPOCH")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .or_else(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .map(|d| d.as_secs())
+        });
+    let built_at = secs.map(utc_minute).unwrap_or_else(|| "unknown".into());
+    let mut features: Vec<String> = std::env::vars()
+        .filter_map(|(key, _)| {
+            key.strip_prefix("CARGO_FEATURE_")
+                .map(|name| name.to_lowercase().replace('_', "-"))
+        })
+        // Cargo names the implicit `default` too; it says nothing about the build.
+        .filter(|name| name != "default")
+        .collect();
+    features.sort();
+    let profile = std::env::var("PROFILE").unwrap_or_else(|_| "unknown".into());
+    println!("cargo:rustc-env=CODESENSE_BUILD_SHA={sha}");
+    println!("cargo:rustc-env=CODESENSE_BUILD_BRANCH={branch}");
+    println!("cargo:rustc-env=CODESENSE_BUILD_AT={built_at}");
+    println!(
+        "cargo:rustc-env=CODESENSE_BUILD_FEATURES={}",
+        features.join(",")
+    );
+    println!("cargo:rustc-env=CODESENSE_BUILD_PROFILE={profile}");
+}
+
+/// `secs` since the Unix epoch as `YYYY-MM-DDTHH:MMZ` (UTC), with no date crate.
+fn utc_minute(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let (hour, minute) = ((secs % 86_400) / 3_600, (secs % 3_600) / 60);
+    // Howard Hinnant's days-from-civil, inverted.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}Z")
 }

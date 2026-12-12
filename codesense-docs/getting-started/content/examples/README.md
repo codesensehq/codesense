@@ -82,6 +82,35 @@ the [`routine`](skills/routine/SKILL.md) skill.
   turn-link capture work on this Mac, from `codesense.setup()`.
 - [`story-board.html`](dashboards/story-board.html): a live board of open stories in an
   epic, one column per status, built on `codesense.subscribeContext`.
+- [`inbox-glance.html`](dashboards/inbox-glance.html): your unread count and newest inbox
+  messages from a team MCP server, through `codesense.mcp.call`. It works in your Private
+  content or in team content, where it calls only the server's `read_tools`. See [An MCP server in a tile](../arc-j-mcp/mcp-servers-in-a-tile.html).
+- [`mcp-tool-rows.html`](dashboards/mcp-tool-rows.html): a table of the rows one read tool of
+  any MCP server returns, metadata columns only. The start for a server with no example of its
+  own: set `SERVER` and its `mcp:call:` capability, and `TOOL` and `ARGS` if it should not pick a
+  `list_*` tool. See "A tile over an MCP server" in [Have an agent build a dashboard](../handbook/guides/agent-builds-dashboard.md).
+- [`gmail-sync.html`](dashboards/gmail-sync.html): while it is open, keeps your newest inbox
+  messages' metadata in the Private records collection `mcp-gmail-inbox`
+  ([schema](dashboards/schema/mcp-gmail-inbox.yaml)), writing only the rows that change, so a
+  page that subscribes to it updates within seconds. See
+  [A live inbox](../arc-j-mcp/mcp-servers-in-a-tile.html#live-inbox).
+- [`inbox-live.html`](dashboards/inbox-live.html): your unread count and newest inbox messages,
+  updated the moment they change. It subscribes to the Private records collection
+  `mcp-gmail-inbox` that [`gmail-sync.html`](dashboards/gmail-sync.html) keeps, with no polling, and says when the sync
+  needs a login, approval or setup, or is paused.
+
+Example apps, packages a person or agent installs by copying the folder to `apps/<id>/` in
+their Private content. [Make a CodeSense app in 5 minutes](../arc-j-mcp/make-an-app.md) walks
+through building one:
+
+- [`apps/starter/`](apps/starter/README.md): the template to copy. It has one live collection,
+  one tile with a list and a detail pane, one view action and one verb, on invented fixtures.
+- [`apps/github-prs/`](apps/github-prs/README.md): a repository's open pull requests with a
+  comment verb, built from the starter by following the guide.
+
+- [`apps/gmail/`](apps/gmail/README.md): your inbox, important mail first, in a read-only tile
+  that agents read with `tile_read`, search by grepping its cache files, and drive with
+  `gmail.open` and `gmail.filter`. The way forward from the three Gmail dashboards above.
 
 Reference dashboards that rebuild built-in panes with only the public bridge and the
 dashboard kit (`window.codesense.kit` and the `cs-` classes every live page gets):

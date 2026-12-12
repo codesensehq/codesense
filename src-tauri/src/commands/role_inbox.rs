@@ -64,6 +64,129 @@ async fn team_store_path(host: &AppInboxHost, team: InboxTeam) -> Result<PathBuf
     host.team_store(&team.into()).await
 }
 
+/// The stores a repo role touches: the repo store beside the team stores, and each team
+/// store of the org that exists on this machine. The repo is the org until the root-path
+/// work lands, so the repo store is `<org>/_repo`, next to `<org>/<team>`.
+#[derive(Debug, Clone)]
+pub(crate) struct RoleStorePaths {
+    repo: PathBuf,
+    team: String,
+    teams: Vec<(String, PathBuf)>,
+}
+
+impl RoleStorePaths {
+    /// From `team`'s store path, as [`InboxHost::team_store`] returns it.
+    pub(crate) fn from_team_store(path: PathBuf, team: &str) -> Result<Self, String> {
+        let org_dir = path
+            .parent()
+            .and_then(|p| p.parent())
+            .ok_or("the team store has no org folder")?
+            .to_path_buf();
+        let file = path
+            .file_name()
+            .ok_or("the team store has no file name")?
+            .to_owned();
+        let mut teams = vec![(team.to_string(), path.clone())];
+        if let Ok(entries) = std::fs::read_dir(&org_dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                let store = entry.path().join(&file);
+                if name != crate::weft::repo_roles::REPO_TEAM && name != team && store.is_file() {
+                    teams.push((name, store));
+                }
+            }
+        }
+        Ok(Self {
+            repo: org_dir.join(crate::weft::repo_roles::REPO_TEAM).join(&file),
+            team: team.to_string(),
+            teams,
+        })
+    }
+
+    /// Every store the renewer must visit for these registrations.
+    pub(crate) fn paths(&self) -> Vec<PathBuf> {
+        std::iter::once(self.repo.clone())
+            .chain(self.teams.iter().map(|(_, p)| p.clone()))
+            .collect()
+    }
+
+    pub(crate) fn note(&self, app: &tauri::AppHandle) {
+        for path in self.paths() {
+            note_role_store(app, path);
+        }
+    }
+
+    /// Open the stores. Blocks: call it off the async runtime.
+    pub(crate) fn open(&self) -> Result<crate::weft::repo_roles::RepoRoles, String> {
+        // RI-2-ALLOW: callers run this inside await_blocking, off the async runtime.
+        let open = |p: &PathBuf| WeftStore::open(p).map_err(|e| format!("open role store: {e}"));
+        let teams = self
+            .teams
+            .iter()
+            .map(|(t, p)| Ok((t.clone(), open(p)?)))
+            .collect::<Result<Vec<_>, String>>()?;
+        Ok(crate::weft::repo_roles::RepoRoles::new(
+            open(&self.repo)?,
+            &self.team,
+            teams,
+        ))
+    }
+}
+
+/// Where a send to `role` lands: the store of the team the sender named, unless the role
+/// is spelled `<team>/<role>` for a settled clash, which goes to that team's store under
+/// its local name. Returns the team, its store and the role as that store knows it.
+pub(crate) async fn route_send(
+    team: super::dashboard_launch::LaunchTeam,
+    path: PathBuf,
+    role: String,
+) -> Result<(super::dashboard_launch::LaunchTeam, PathBuf, String), String> {
+    if !role_inbox::role_name(&role).contains('/') {
+        return Ok((team, path, role));
+    }
+    let paths = RoleStorePaths::from_team_store(path.clone(), &team.team)?;
+    let named = role.clone();
+    let target = with_repo_roles("send_role_target", paths.clone(), move |roles| {
+        roles.send_target(&named)
+    })
+    .await?;
+    let Some((to_team, local)) = target else {
+        return Ok((team, path, role));
+    };
+    let Some((_, store)) = paths.teams.iter().find(|(t, _)| t == &to_team) else {
+        return Ok((team, path, role));
+    };
+    let to = super::dashboard_launch::LaunchTeam {
+        org: team.org,
+        team: to_team,
+    };
+    Ok((to, store.clone(), local))
+}
+
+pub(crate) async fn role_store_paths(
+    host: &dyn InboxHost,
+    team: &super::dashboard_launch::LaunchTeam,
+) -> Result<RoleStorePaths, String> {
+    RoleStorePaths::from_team_store(host.team_store(team).await?, &team.team)
+}
+
+/// Run `op` against the repo's role stores, off the async runtime.
+pub(crate) async fn with_repo_roles<T, F>(
+    label: &'static str,
+    paths: RoleStorePaths,
+    op: F,
+) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce(&crate::weft::repo_roles::RepoRoles) -> Result<T, RoleInboxError> + Send + 'static,
+{
+    await_blocking(label, move || {
+        let roles = paths.open()?;
+        op(&roles).map_err(|e| e.to_string())
+    })
+    .await
+}
+
 /// `register_role` — the caller declares a live instance for `role` (shared, and
 /// renewed by the caller: this command names no session).
 #[tauri::command]
@@ -74,10 +197,16 @@ pub async fn register_role_cmd(
     instance_id: String,
 ) -> Result<RegistrationOutcomeDto, String> {
     let host = AppInboxHost { app };
-    let path = team_store_path(&host, team.clone()).await?;
+    let paths = role_store_paths(&host, &team.clone().into()).await?;
+    paths.note(&host.app);
     let changed_role = role.clone();
-    let outcome = with_store("register_role", path, move |store| {
-        role_inbox::register_role(store, &role, &instance_id, now_secs())
+    let outcome = with_repo_roles("register_role", paths, move |roles| {
+        roles.register(
+            &role,
+            &instance_id,
+            &role_inbox::RegisterOptions::default(),
+            now_secs(),
+        )
     })
     .await?;
     super::agent_inbox::role_delivery_changed(&host, &team.into(), None, Some(&changed_role))
@@ -97,9 +226,16 @@ pub async fn claim_role_messages_cmd(
     limit: u32,
 ) -> Result<Vec<ClaimedDelivery>, String> {
     let host = AppInboxHost { app };
-    let path = team_store_path(&host, team.clone()).await?;
-    let claimed = with_store("claim_role_messages", path, move |store| {
-        role_inbox::claim_role_messages(store, &role, &instance_id, generation, limit, now_secs())
+    let paths = role_store_paths(&host, &team.clone().into()).await?;
+    let claimed = with_repo_roles("claim_role_messages", paths, move |roles| {
+        roles.claim(
+            &role,
+            &instance_id,
+            generation,
+            limit,
+            now_secs(),
+            role_inbox::DEFAULT_CLAIM_TTL_SECS,
+        )
     })
     .await?;
     // A pickup moves the message's state in the human's Messages list.
@@ -127,7 +263,7 @@ pub async fn accept_role_message_cmd(
     disposition: AcceptDisposition,
 ) -> Result<String, String> {
     let host = AppInboxHost { app };
-    let path = team_store_path(&host, team.clone()).await?;
+    let paths = role_store_paths(&host, &team.clone().into()).await?;
     let kind = match disposition.kind.as_str() {
         "work" => AcceptKind::Work,
         "no_work" | "noWork" => AcceptKind::NoWork,
@@ -137,9 +273,8 @@ pub async fn accept_role_message_cmd(
             ))
         }
     };
-    let receipt = with_store("accept_role_message", path, move |store| {
-        role_inbox::accept_role_message(
-            store,
+    let receipt = with_repo_roles("accept_role_message", paths, move |roles| {
+        roles.accept(
             delivery_id,
             &claim_token,
             &instance_id,
@@ -167,10 +302,9 @@ pub async fn ack_role_message_cmd(
     receipt_id: String,
 ) -> Result<(), String> {
     let host = AppInboxHost { app };
-    let path = team_store_path(&host, team.clone()).await?;
-    with_store("ack_role_message", path, move |store| {
-        role_inbox::ack_role_message(
-            store,
+    let paths = role_store_paths(&host, &team.clone().into()).await?;
+    with_repo_roles("ack_role_message", paths, move |roles| {
+        roles.ack(
             delivery_id,
             &claim_token,
             &instance_id,
@@ -209,10 +343,10 @@ pub(crate) async fn release_registration(
     instance_id: String,
     generation: i64,
 ) -> Result<u64, String> {
-    let path = host.team_store(team).await?;
+    let paths = role_store_paths(host, team).await?;
     let changed_role = role.clone();
-    let released = with_store("release_role", path, move |store| {
-        role_inbox::release_role(store, &role, &instance_id, generation)
+    let released = with_repo_roles("release_role", paths, move |roles| {
+        roles.release(&role, &instance_id, generation, now_secs())
     })
     .await?;
     super::agent_inbox::role_delivery_changed(host, team, None, Some(&changed_role)).await?;
@@ -243,9 +377,10 @@ pub async fn send_role_message_cmd(
 ) -> Result<SendRoleMessageResult, String> {
     let host = AppInboxHost { app };
     let launch_team: super::dashboard_launch::LaunchTeam = team.clone().into();
-    let queued_role = role_inbox::role_name(&role).to_string();
     let queued_sender = sender.clone();
     let path = team_store_path(&host, team.clone()).await?;
+    let (launch_team, path, role) = route_send(launch_team, path, role).await?;
+    let queued_role = role_inbox::role_name(&role).to_string();
     let attach_file = attach_file
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
@@ -434,33 +569,51 @@ fn now_secs() -> i64 {
     chrono::Utc::now().timestamp()
 }
 
-/// How often the app renews session-held role registrations. Well inside the 60s
-/// local TTL, so one slow tick never lapses a live session's role.
-pub(crate) const ROLE_RENEW_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
+/// How often the app renews session-held role registrations: the heartbeat of the
+/// holder's tab. Inside a third of the 15s session TTL, so one slow tick never lapses a
+/// live session's role.
+pub(crate) const ROLE_RENEW_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The team stores holding role registrations that name a session, which the
 /// renewer visits each tick. A store is noted when a session registers (or claims)
-/// in it and dropped once a tick finds no live session registration there.
+/// in it and dropped once a tick finds no live session registration there, unless it
+/// was noted again since that tick read it: a registration committing while the tick ran.
 #[derive(Default)]
-pub(crate) struct RoleRenewalStores(std::sync::Mutex<std::collections::BTreeSet<PathBuf>>);
+pub(crate) struct RoleRenewalStores(std::sync::Mutex<RenewalNotes>);
+
+/// Each noted store, by the count of the note that last named it.
+#[derive(Default)]
+pub(crate) struct RenewalNotes {
+    notes: u64,
+    stores: std::collections::BTreeMap<PathBuf, u64>,
+}
 
 impl RoleRenewalStores {
     pub(crate) fn note(&self, path: PathBuf) {
-        if let Ok(mut stores) = self.0.lock() {
-            stores.insert(path);
+        if let Ok(mut noted) = self.0.lock() {
+            noted.notes += 1;
+            let note = noted.notes;
+            noted.stores.insert(path, note);
         }
     }
 
-    fn noted_paths(&self) -> Vec<PathBuf> {
+    /// Each noted store, with the note it was read under (see [`Self::forget`]).
+    fn noted_paths(&self) -> Vec<(PathBuf, u64)> {
         self.0
             .lock()
-            .map(|stores| stores.iter().cloned().collect())
+            .map(|noted| {
+                let stores = noted.stores.iter();
+                stores.map(|(path, note)| (path.clone(), *note)).collect()
+            })
             .unwrap_or_default()
     }
 
-    fn forget(&self, path: &PathBuf) {
-        if let Ok(mut stores) = self.0.lock() {
-            stores.remove(path);
+    /// Forget `path` as read under `note`, unless it was noted again since.
+    fn forget(&self, path: &PathBuf, note: u64) {
+        if let Ok(mut noted) = self.0.lock() {
+            if noted.stores.get(path) == Some(&note) {
+                noted.stores.remove(path);
+            }
         }
     }
 }
@@ -498,6 +651,23 @@ pub(crate) fn session_liveness(
     }
 }
 
+/// [`session_liveness`], with a session the list doesn't hold yet but a launch has staged
+/// (`starting`: between its prepare, where it joined its roles, and its bind) read as live, so
+/// a slow start, a restored tab's relaunch among them, never lets its roles lapse.
+pub(crate) fn starting_session_liveness(
+    rows: &[crate::mcp::session_list::SessionListRow],
+    starting: &std::collections::HashSet<String>,
+    id: &str,
+) -> role_inbox::SessionLiveness {
+    match session_liveness(rows, id) {
+        role_inbox::SessionLiveness::Unknown if starting.contains(id) => {
+            role_inbox::SessionLiveness::Live
+        }
+        liveness => liveness,
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn renew_store(
     store: &WeftStore,
     now: i64,
@@ -546,9 +716,14 @@ async fn renew_roles_once(app: &tauri::AppHandle) {
             return;
         }
     };
+    let starting = std::sync::Arc::new(Option::map_or_else(
+        app.try_state::<super::dashboard_launch::DashboardLaunchState>(),
+        std::collections::HashSet::new,
+        |launch| super::dashboard_launch::DashboardLaunchState::staged_session_ids(&launch),
+    ));
     renew_noted_stores(
         app,
-        std::sync::Arc::new(move |id: &str| session_liveness(&rows, id)),
+        std::sync::Arc::new(move |id: &str| starting_session_liveness(&rows, &starting, id)),
     )
     .await;
 }
@@ -560,7 +735,7 @@ async fn renew_noted_stores(app: &tauri::AppHandle, liveness: Liveness) {
         return;
     };
     let mut changed = false;
-    for path in stores.noted_paths() {
+    for (path, note) in stores.noted_paths() {
         let (liveness, store_path) = (liveness.clone(), path.clone());
         let report = await_blocking("role_renewal", move || {
             // RI-2-ALLOW: inside await_blocking closure, off the async runtime.
@@ -586,8 +761,15 @@ async fn renew_noted_stores(app: &tauri::AppHandle, liveness: Liveness) {
                         }
                     }
                 }
+                let in_repo_store = path
+                    .parent()
+                    .and_then(|dir| dir.file_name())
+                    .is_some_and(|name| name == crate::weft::repo_roles::REPO_TEAM);
+                if in_repo_store {
+                    super::workspace_chat::role_chat::sweep(app, path.clone()).await;
+                }
                 if report.remaining == 0 {
-                    stores.forget(&path);
+                    stores.forget(&path, note);
                 }
             }
             Err(error) => {
@@ -600,10 +782,32 @@ async fn renew_noted_stores(app: &tauri::AppHandle, liveness: Liveness) {
     }
 }
 
+/// Note every store a role registration can sit in, for the renewer: the repo store and each
+/// team store of every synced team. A relaunched app knows none of them, while the sessions
+/// holding roles outlive it, so without this their roles lapsed one TTL after the app came back
+/// and mail to them reached no one. A store with no session registration is forgotten again on
+/// the renewer's first tick.
+pub(crate) async fn note_role_stores_at_startup(host: &impl InboxHost) {
+    let Ok(teams) = host.synced_teams().await else {
+        return;
+    };
+    for team in teams {
+        let Ok(store) = host.team_store(&team).await else {
+            continue;
+        };
+        if let Ok(paths) = RoleStorePaths::from_team_store(store, &team.team) {
+            for path in paths.paths() {
+                host.note_role_store(path);
+            }
+        }
+    }
+}
+
 /// Start the app's role renewer: every [`ROLE_RENEW_INTERVAL`], keep each running
 /// session's role registrations alive and release those of sessions that ended.
 pub(crate) fn spawn_role_renewer(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
+        note_role_stores_at_startup(&AppInboxHost { app: app.clone() }).await;
         loop {
             tokio::time::sleep(ROLE_RENEW_INTERVAL).await;
             renew_roles_once(&app).await;
@@ -623,6 +827,26 @@ fn _types_used() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A store noted while a renewal tick ran (a registration committing then) outlives that
+    /// tick's finding the store empty: forgetting it left the new registration unrenewed, so its
+    /// role lapsed one TTL after launch.
+    #[test]
+    fn a_store_noted_during_a_tick_is_kept_when_that_tick_found_it_empty() {
+        let stores = RoleRenewalStores::default();
+        let path = PathBuf::from("/org/team/weft.sqlite3");
+        stores.note(path.clone());
+        let read = stores.noted_paths();
+        assert_eq!(read.len(), 1);
+        // A session registers in the store while the tick reads it as empty.
+        stores.note(path.clone());
+        stores.forget(&path, read[0].1);
+        assert_eq!(stores.noted_paths().len(), 1, "the new note is kept");
+        // A later tick that finds it empty, with no note since, forgets it.
+        let read = stores.noted_paths();
+        stores.forget(&path, read[0].1);
+        assert!(stores.noted_paths().is_empty());
+    }
     use crate::mcp::session_list::{SessionListRow, SessionState};
     use crate::weft::role_inbox::SessionLiveness;
 
@@ -643,6 +867,7 @@ mod tests {
             workspace: None,
             role: None,
             avatar: None,
+            persona: None,
             agent: None,
             machine_id: None,
             workspace_handle: None,
@@ -679,6 +904,22 @@ mod tests {
         assert_eq!(session_liveness(&rows, "s-gone"), SessionLiveness::Ended);
         assert_eq!(session_liveness(&rows, "s-off"), SessionLiveness::Unknown);
         assert_eq!(session_liveness(&rows, "nobody"), SessionLiveness::Unknown);
+
+        // A launch still starting (staged, not listed yet) keeps its roles; once listed, the
+        // list decides.
+        let starting = std::collections::HashSet::from(["s-new".to_string(), "s-gone".to_string()]);
+        assert_eq!(
+            starting_session_liveness(&rows, &starting, "s-new"),
+            SessionLiveness::Live
+        );
+        assert_eq!(
+            starting_session_liveness(&rows, &starting, "s-gone"),
+            SessionLiveness::Ended
+        );
+        assert_eq!(
+            starting_session_liveness(&rows, &starting, "nobody"),
+            SessionLiveness::Unknown
+        );
 
         // A headless run is listed while it runs; one the list no longer holds has ended.
         let rows = vec![row(
@@ -909,10 +1150,9 @@ mod tests {
             assert_eq!(retry["status"], "sent");
             assert_eq!(retry["messageId"], first["messageId"]);
         }
-        let stored =
-            crate::weft::inbox::inbox_get(&store, first["messageId"].as_i64().unwrap())
-                .unwrap()
-                .unwrap();
+        let stored = crate::weft::inbox::inbox_get(&store, first["messageId"].as_i64().unwrap())
+            .unwrap()
+            .unwrap();
         assert_eq!(stored.story_id.as_deref(), Some("DEMO-5"));
         let refused = RoleSend {
             request_id: None,
@@ -927,7 +1167,7 @@ mod tests {
     #[test]
     fn the_renewer_ticks_well_inside_the_local_ttl() {
         assert!(
-            ROLE_RENEW_INTERVAL.as_secs() * 3 <= role_inbox::DEFAULT_REGISTRATION_TTL_SECS as u64
+            ROLE_RENEW_INTERVAL.as_secs() * 3 <= role_inbox::SESSION_REGISTRATION_TTL_SECS as u64
         );
     }
 }

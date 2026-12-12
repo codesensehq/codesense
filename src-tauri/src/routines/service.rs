@@ -39,7 +39,7 @@ use serde::Serialize;
 use crate::context_repo::org_slug::validate_org_slug;
 use crate::context_repo::scoped_key::BUILTIN_ORG;
 use crate::context_repo::scratch_space::{self, is_scratch_team, SCRATCH_TEAM};
-use crate::context_repo::{path_to_org_root, path_to_team_config_dir};
+use crate::context_repo::{path_to_org_root, team_view_dir, DirKind};
 use crate::domain::Principal;
 
 use super::admit::{self, Admission, Fire};
@@ -551,7 +551,7 @@ pub(crate) fn config_dir_of(
             .map(|space| space.config_dir())
             .map_err(|e| RoutineError::InvalidLocation(e.to_string()));
     }
-    Ok(path_to_team_config_dir(org_root, team))
+    Ok(team_view_dir(org_root, team, DirKind::Config))
 }
 
 /// The `config/` dir of the space `key` lives in (its team's, or its org's
@@ -589,9 +589,7 @@ pub(crate) fn key_content_dir(
     }
     let org_root =
         path_to_org_root(codesense_home, principal, &key.org).map_err(RoutineError::Io)?;
-    Ok(crate::context_repo::path_to_team_content_dir(
-        &org_root, &key.team,
-    ))
+    Ok(team_view_dir(&org_root, &key.team, DirKind::Content))
 }
 
 /// Map a key to its directory, rejecting anything that could escape the orgs
@@ -822,7 +820,7 @@ fn resolve_placement(
             Ok((
                 org.clone(),
                 team.clone(),
-                path_to_team_config_dir(&org_root, team),
+                team_view_dir(&org_root, team, DirKind::Config),
             ))
         }
     }

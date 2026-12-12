@@ -2,6 +2,7 @@
 import { describe, it, expect } from "vitest";
 import {
   flattenNavTree,
+  flattenByStage,
   buildNavSearchFilter,
   collectPinTargets,
   collectTreePinTargets,
@@ -602,6 +603,137 @@ describe("flattenNavTree", () => {
 });
 
 // ----- SW-LNS-1: left-nav search overlay ----------------------------------
+// -- A folder with a manifest is one file of its type, among the files ---------
+describe("typed folders: a dir with a manifest sits in the file run", () => {
+  const root = "/ctx/content";
+  const dir = (name: string, parent = root, has_manifest = false) =>
+    makeEntry(name, parent, {
+      is_dir: true,
+      extension: null,
+      ...(has_manifest ? { has_manifest } : {}),
+    });
+  const labels = (items: FlatNavItem[]) =>
+    items.map((i) => {
+      if (i.type === "generic-dir" || i.type === "generic-file") return `${i.type}:${i.entry.name}`;
+      return i.type;
+    });
+
+  it("lists a manifest dir with the files by name, after the plain folders", () => {
+    const out = flattenNavTree(
+      defaultArgs({
+        tree: buildTree("", { absoluteDirPath: root }),
+        viewerRootEntries: [
+          dir("assets"),
+          dir("demo-board", root, true),
+          makeEntry("config.yaml", root, { extension: "yaml" }),
+          makeEntry("zeta.json", root, { extension: "json" }),
+        ],
+      }),
+    );
+    expect(labels(out)).toEqual([
+      "generic-dir:assets",
+      "generic-file:config.yaml",
+      "generic-dir:demo-board",
+      "generic-file:zeta.json",
+    ]);
+  });
+
+  it("keeps a dir that only holds an index.html an ordinary folder", () => {
+    const out = flattenNavTree(
+      defaultArgs({
+        tree: buildTree("", { absoluteDirPath: root }),
+        viewerRootEntries: [dir("plain-site"), makeEntry("a.json", root, { extension: "json" })],
+      }),
+    );
+    expect(labels(out)).toEqual(["generic-dir:plain-site", "generic-file:a.json"]);
+  });
+
+  it("shows a manifest dir the scanner made a sub-epic of as the typed row, not a folder header", () => {
+    const board = buildTree("demo-board", {
+      absoluteDirPath: `${root}/demo-board`,
+      dirPath: "demo-board",
+    });
+    const out = flattenNavTree(
+      defaultArgs({
+        tree: buildTree("", { absoluteDirPath: root, subEpics: [board] }),
+        viewerRootEntries: [dir("demo-board", root, true)],
+      }),
+    );
+    expect(labels(out)).toEqual(["generic-dir:demo-board"]);
+  });
+
+  it("shows a manifest dir nested one level in a sub-epic as the typed row, not a folder header", () => {
+    const dashboards = `${root}/dashboards`;
+    const board = buildTree("mission-control", {
+      absoluteDirPath: `${dashboards}/mission-control`,
+      dirPath: "dashboards/mission-control",
+    });
+    const plain = buildTree("notes", {
+      absoluteDirPath: `${dashboards}/notes`,
+      dirPath: "dashboards/notes",
+    });
+    const parent = buildTree("dashboards", {
+      absoluteDirPath: dashboards,
+      dirPath: "dashboards",
+      subEpics: [board, plain],
+    });
+    const out = flattenNavTree(
+      defaultArgs({
+        tree: buildTree("", { absoluteDirPath: root, subEpics: [parent] }),
+        expandedPaths: new Set([dashboards]),
+        genericChildrenByPath: new Map([
+          [dashboards, [dir("mission-control", dashboards, true), dir("notes", dashboards)]],
+        ]),
+      }),
+    );
+    expect(labels(out)).toEqual(["folder-header", "folder-header", "generic-dir:mission-control"]);
+    expect(out[2]).toMatchObject({ depth: 1, expanded: false });
+  });
+
+  it("lists a manifest dir among the files of an expanded folder, and lists its own files when expanded", () => {
+    const outer = dir("outer");
+    const board = dir("demo-board", outer.path, true);
+    const out = flattenNavTree(
+      defaultArgs({
+        tree: buildTree("", { absoluteDirPath: root }),
+        viewerRootEntries: [outer],
+        genericExpandedPaths: new Set([outer.path, board.path]),
+        genericChildrenByPath: new Map([
+          [
+            outer.path,
+            [
+              dir("zeta-folder", outer.path),
+              board,
+              makeEntry("notes.json", outer.path, { extension: "json" }),
+            ],
+          ],
+          [board.path, [makeEntry("dashboard.yml", board.path, { extension: "yml" })]],
+        ]),
+      }),
+    );
+    expect(labels(out)).toEqual([
+      "generic-dir:outer",
+      "generic-dir:zeta-folder",
+      "generic-dir:demo-board",
+      "generic-file:dashboard.yml",
+      "generic-file:notes.json",
+    ]);
+    expect(out.map((i) => ("depth" in i ? i.depth : -1))).toEqual([0, 1, 1, 2, 1]);
+    const typed = out.find((i) => i.type === "generic-dir" && i.entry.name === "demo-board");
+    expect(typed).toMatchObject({ expanded: true });
+  });
+
+  it("shows no typed row for a manifest dir when the nav is drilled into another folder", () => {
+    const out = flattenNavTree(
+      defaultArgs({
+        isDrilledIn: true,
+        viewerRootEntries: [dir("demo-board", root, true)],
+      }),
+    );
+    expect(out).toEqual([]);
+  });
+});
+
 describe("buildNavSearchFilter + flattenNavTree(search)", () => {
   it("returns null for an empty / whitespace-only query", () => {
     const tree = buildTree("");
@@ -623,6 +755,41 @@ describe("buildNavSearchFilter + flattenNavTree(search)", () => {
         isDrilledIn: false,
       }),
     ).toBeNull();
+  });
+
+  it("keeps only rows whose path passes the path filter, with or without text", () => {
+    const docsEpic = buildTree("docs", {
+      absoluteDirPath: "/ctx/_bmad-output/docs",
+      dirPath: "docs",
+      stories: [
+        buildStoryRef("green-finder.md", {
+          documentType: "story",
+          status: "todo",
+          absolutePath: "/ctx/_bmad-output/docs/green-finder.md",
+        }),
+        buildStoryRef("green-other.md", {
+          documentType: "story",
+          status: "todo",
+          absolutePath: "/ctx/_bmad-output/docs/green-other.md",
+        }),
+      ],
+    });
+    const tree = buildTree("", { absoluteDirPath: "/ctx/_bmad-output", subEpics: [docsEpic] });
+    const filter = (query: string) =>
+      buildNavSearchFilter({
+        query,
+        tree,
+        viewerRootEntries: [],
+        genericChildrenByPath: new Map(),
+        isDrilledIn: false,
+        pathFilter: (path) => !path.endsWith("green-other.md"),
+      });
+    for (const query of ["", "green"]) {
+      const search = filter(query);
+      expect(search).not.toBeNull();
+      expect([...search!.matchedFilePaths]).toEqual(["/ctx/_bmad-output/docs/green-finder.md"]);
+      expect(search!.ancestorDirPaths.has("/ctx/_bmad-output/docs")).toBe(true);
+    }
   });
 
   it("surfaces a matching story and auto-expands its ancestor sub-epic", () => {
@@ -799,5 +966,129 @@ describe("nav filter by story id", () => {
     expect(items.find((i) => i.type === "story")).toMatchObject({
       story: { fileName: "alpha.md" },
     });
+  });
+});
+
+describe("pending rows", () => {
+  const ROOT = "/ctx/pipe";
+  const pendingDoc = (name: string) => ({
+    fileName: name,
+    filePath: `${ROOT}/${name}`,
+    pending: true,
+  });
+  const progress = { filesSeen: 4, filesPending: 1, dirsPending: 1, stopped: false };
+  const partial = buildTree("", {
+    stories: [buildStoryRef("a.md"), buildStoryRef("c.md")],
+    docs: [pendingDoc("b.md"), { fileName: "z.md", filePath: `${ROOT}/z.md` }],
+  });
+  const labels = (items: FlatNavItem[]) =>
+    items.map((i) =>
+      i.type === "story" ? `story ${i.story.fileName}` : `${i.type} ${"label" in i ? i.label : ""}`,
+    );
+
+  it("puts an unparsed file in the story run by name, where its story will sit", () => {
+    const before = flattenNavTree(defaultArgs({ tree: { ...partial, progress } }));
+    expect(labels(before)).toEqual(["story a.md", "doc b", "story c.md", "doc z"]);
+    expect(before[1]).toMatchObject({ type: "doc", pending: true });
+    const final = buildTree("", {
+      stories: [buildStoryRef("a.md"), buildStoryRef("b.md"), buildStoryRef("c.md")],
+      docs: [{ fileName: "z.md", filePath: `${ROOT}/z.md` }],
+    });
+    const after = flattenNavTree(defaultArgs({ tree: final }));
+    expect(labels(after)).toEqual(["story a.md", "story b.md", "story c.md", "doc z"]);
+  });
+
+  it("an open folder not listed yet loads while reading, and says Not listed yet once the read ends", () => {
+    const later = { ...buildTree("later", { dirPath: "later" }), pending: true };
+    const tree = { ...buildTree("", { subEpics: [later] }), progress };
+    const open = new Set([later.absoluteDirPath]);
+    const reading = flattenNavTree(defaultArgs({ tree, expandedPaths: open, reading: true }));
+    expect(reading[1]).toEqual({
+      type: "generic-loading",
+      depth: 1,
+      parentPath: later.absoluteDirPath,
+    });
+    const stopped = flattenNavTree(defaultArgs({ tree, expandedPaths: open }));
+    expect(stopped[1]).toMatchObject({
+      type: "section-note",
+      tone: "note",
+      text: "Not listed yet",
+    });
+    expect(stopped).toHaveLength(2);
+    // A filter shows the folder's name match, never a placeholder under it.
+    const search = buildNavSearchFilter({
+      query: "later",
+      tree,
+      viewerRootEntries: [],
+      genericChildrenByPath: new Map(),
+      isDrilledIn: false,
+    })!;
+    expect(flattenNavTree(defaultArgs({ tree, search, reading: true }))).toHaveLength(1);
+  });
+
+  it("keeps an unparsed file while only stories are listed: it may be one", () => {
+    const tree = { ...partial, progress };
+    const search = buildNavSearchFilter({
+      query: "",
+      tree,
+      viewerRootEntries: [],
+      genericChildrenByPath: new Map(),
+      isDrilledIn: false,
+      storiesOnly: true,
+    })!;
+    expect(labels(flattenNavTree(defaultArgs({ tree, search })))).toEqual([
+      "story a.md",
+      "doc b",
+      "story c.md",
+    ]);
+  });
+
+  it("closes the stage list with Details pending, open, and its files by name", () => {
+    const tree = {
+      ...buildTree("", {
+        stories: [buildStoryRef("a.md", { status: "done" })],
+        docs: [pendingDoc("d.md"), pendingDoc("b.md")],
+      }),
+      progress,
+    };
+    const args = {
+      tree,
+      graph: buildPipelineGraph(tree),
+      keep: () => true,
+      groupOf: () => "off" as const,
+      doneOpen: false,
+    };
+    const items = flattenByStage(args);
+    expect(items.slice(-3)).toEqual([
+      expect.objectContaining({
+        type: "stage-group",
+        key: "pending",
+        label: "Details pending",
+        count: 2,
+        collapsed: false,
+      }),
+      expect.objectContaining({ type: "doc", label: "b", pending: true, depth: 0 }),
+      expect.objectContaining({ type: "doc", label: "d", pending: true, depth: 0 }),
+    ]);
+    const filtered = flattenByStage({ ...args, keepPending: (path) => path.endsWith("/d.md") });
+    expect(labels(filtered.slice(-2))).toEqual(["stage-group Details pending", "doc d"]);
+    expect(flattenByStage({ ...args, tree: buildTree("") })).toEqual([]);
+  });
+
+  it("counts never see an unparsed file", () => {
+    const later = {
+      ...buildTree("later", { dirPath: "later", docs: [pendingDoc("later/x.md")] }),
+      pending: true,
+    };
+    const tree = {
+      ...buildTree("", {
+        stories: [buildStoryRef("a.md", { status: "todo" })],
+        docs: [pendingDoc("b.md")],
+        subEpics: [later],
+      }),
+      progress,
+    };
+    expect(computeCountsByAbsPath(tree).get(ROOT)).toMatchObject({ total: 1 });
+    expect(computeCountsByAbsPath(tree).get(later.absoluteDirPath)?.total ?? 0).toBe(0);
   });
 });

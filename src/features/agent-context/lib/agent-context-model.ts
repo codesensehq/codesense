@@ -5,16 +5,16 @@ import type { SourceRepoSlug } from "@/shared/types/domain";
 /**
  * SW-XS-15 — the left nav's context pivot maps to an AGENT.
  *
- * The pivot answers "what does this agent get here?": either **Team (everything)** (the raw
- * context repo, implying nothing about delivery) or **Context for ‹Agent›**, optionally
- * **· in ‹Repo›**. This module is the pure model behind it: the persisted selection, the
+ * The pivot answers "what does this agent get here?": either **Everything** (the raw context
+ * repo, implying nothing about delivery; the trigger then reads **For agent**) or **For agent:
+ * ‹Agent›**, optionally **· in ‹Repo›**. This module is the pure model behind it: the persisted selection, the
  * header words, which nav paths are in the agent's want set (and from which tier), and a
  * PREDICTION of what a right-click "Add to / Remove from ‹Agent›'s context" will do, so the
  * menu can say why an edit is unavailable. The server applies the edit itself
  * (`agent_context_update`, `agents/context_edit.rs`); these rules mirror it.
  */
 
-/** The persisted per-team selection. Absent = Team (everything). */
+/** The persisted per-team selection. Absent = Everything. */
 export interface AgentContextSelection {
   /** The agent's key, as `agents_list` returns it. */
   agentKey: string;
@@ -23,12 +23,16 @@ export interface AgentContextSelection {
   repoSlug?: string;
 }
 
-/** The pivot's first option: the raw context repo. */
-export const TEAM_EVERYTHING_LABEL = "Team (everything)";
+/** The trigger with no agent picked: a pivot, off. */
+export const FOR_AGENT_LABEL = "For agent";
 
-/** "Context for Barb" / "Context for Barb · in codesense". */
+/** The pivot's first option: the raw context repo. */
+export const EVERYTHING_LABEL = "Everything";
+
+/** "For agent: Barb" / "For agent: Barb · in codesense". */
 export function contextHeaderLabel(agentName: string, repoName?: string | null): string {
-  return repoName ? `Context for ${agentName} · in ${repoName}` : `Context for ${agentName}`;
+  const label = `${FOR_AGENT_LABEL}: ${agentName}`;
+  return repoName ? `${label} · in ${repoName}` : label;
 }
 
 /** A byte count in the units a person reads (one decimal from KB up). */
@@ -261,6 +265,26 @@ export function buildContextMembership(
       return removedInside(rel) ? { state: "partial" } : { state: "in" };
     }
     return OUT;
+  };
+}
+
+/**
+ * One membership over several agents' want sets (the nav's "Agent context" filter): a path is
+ * `in` when any agent's set holds it, `partial` when none holds it whole and some hold part of
+ * it, else `out`. The tier is dropped: a path in two agents' sets is one row.
+ */
+export function unionMembership(
+  views: ReadonlyArray<Parameters<typeof buildContextMembership>[0]>,
+): (rel: string) => ContextMembership {
+  const each = views.map(buildContextMembership);
+  return (rel) => {
+    let partial = false;
+    for (const membership of each) {
+      const { state } = membership(rel);
+      if (state === "in") return { state: "in" };
+      if (state === "partial") partial = true;
+    }
+    return partial ? { state: "partial" } : OUT;
   };
 }
 

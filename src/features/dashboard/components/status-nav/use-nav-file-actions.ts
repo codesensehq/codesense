@@ -11,12 +11,10 @@ import { beginContextNavigation } from "@/shared/lib/context-navigation";
 // ---------------------------------------------------------------------------
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { createFile, createScratchFile, readFile, writeContentFile } from "@/tauri/commands";
+import { createFile, readFile, writeContentFile } from "@/tauri/commands";
 import { markContentPathChanged } from "@/shared/stores/file-refresh-store";
 import {
   baseName,
-  createContent,
-  createContentUnique,
   deleteContent,
   ingestFile,
   ingestFileUnique,
@@ -24,12 +22,15 @@ import {
   renameContent,
 } from "@/features/dashboard/lib/structural-ops";
 import { dirname } from "@/shared/lib/path";
-import { ONLY_ME, resolveAudience, type AudienceTeam } from "@/shared/components/who-can-use-it";
+import { createNew } from "@/features/dashboard/lib/new-doc-create";
+import { beginInlineRename, openNewDoc } from "@/features/dashboard/lib/new-doc-flow";
+import type { NewPick } from "@/features/dashboard/lib/new-doc-types";
 import { openManagementTab } from "@/shared/lib/open-management-tab";
 import { parseTeamKey } from "@/shared/lib/team-key";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useScratchTeamUseState } from "@/shared/stores/scratch-team-use-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { showFileInNav } from "@/features/workspaces-nav/lib/left-nav-view";
 import { closeItem, remapItem } from "@/shared/windows/remap";
 import type { DerivedPipelineTree, StoryRef } from "@/shared/lib/pipeline-graph/types";
 import { canExportCanvas, createCanvasForDoc } from "@/features/dashboard/lib/create-canvas";
@@ -97,57 +98,93 @@ export function useNavFileActions({
   // picker. Collisions surface a Replace confirm; a cross-scope move surfaces a
   // "changes which team owns this file" warning. All writes route through the gated
   // `create_file`/`move_content_file` commands via `structural-ops.ts`.
-  const [newFileDir, setNewFileDirState] = useState<string | null>(null);
-  const [newFileBusy, setNewFileBusy] = useState(false);
-  // SLW-PT-21: "Who can use it" — the team (default) or only me (the scratch space).
-  const [newFileChoice, setNewFileAudience] = useState<string | null>(null);
-  const newFileTeams: AudienceTeam[] = useMemo(
-    () => (activeTeamName ? [{ value: "team", label: activeTeamName }] : []),
-    [activeTeamName],
-  );
-  // The team unless the user picked Only me (or there is no team).
-  const newFileAudience = resolveAudience(newFileChoice, newFileTeams);
   // "Use my private items in ‹Team›" off: an Only me file won't apply in this team.
   const scratchOrg = useOrgStore((s) => s.activeOrgSlug);
   const scratchOn = useScratchTeamUseState(scratchOrg, activeTeamName);
   const newFileScratchOffFor = scratchOn === false ? activeTeamName : null;
   const cloneContentPath = useContentSource(repoPath)?.teamContentPath;
   const privateSource = useViewerStore((s) => s.navLens[teamKey]?.source?.kind === "private");
-  const setNewFileDir = useCallback(
-    (dir: string | null) => {
-      setNewFileAudience(privateSource ? ONLY_ME : null);
-      setNewFileDirState(dir);
-    },
-    [privateSource],
-  );
-  // SW-XS-20: "New file…" from a row. A file row targets its folder, a folder row
+  // SW-XS-20: "New" from a row. A file row targets its folder, a folder row
   // itself — always the ACTIVE team's copy of that folder. A row inherited from a
   // parent team lives in the parent's folder, so it maps to the same folder in
   // the active team (created on write); Only me then gets the team's folder too.
-  const newFileFromRow = useCallback(
-    (path: string) => {
+  // Returns the folder, or null (after saying why) when there is none.
+  const newDirFromRow = useCallback(
+    (path: string): string | null => {
       const kind = navNodeKind(tree, path);
       const isFile = kind === "file" || (kind === null && /\.[^/]+$/.test(path));
-      if (!isFile) {
-        setNewFileDir(path);
-        return;
-      }
+      if (!isFile) return path;
       const team = parentTeamOf(tree, path, activeTeamName);
-      if (!team) {
-        setNewFileDir(dirname(path));
-        return;
-      }
+      if (!team) return dirname(path);
       const copy = teamCopyPath(path, team, rootAnchor);
       if (!copy) {
         toast.error(`Couldn't find that folder in ${activeTeamName ?? "the team"}'s content.`);
+        return null;
+      }
+      return dirname(copy);
+    },
+    [tree, activeTeamName, rootAnchor],
+  );
+  // New: creates `pick` in `dir` at once under a free starting name and starts naming its row.
+  // A team file whose folder is a private one maps to the team's copy of it; Only me (the default
+  // in a Private source) creates it in the private space at the folder's place in the team.
+  const createNewIn = useCallback(
+    async (dir: string, pick: NewPick, opts?: { onlyMe?: boolean }): Promise<void> => {
+      const onlyMe = opts?.onlyMe ?? privateSource;
+      const teamDir =
+        privateSource && !onlyMe && cloneContentPath && dir.startsWith(rootAnchor)
+          ? `${cloneContentPath}${dir.slice(rootAnchor.length)}`
+          : dir;
+      const orgSlug = useOrgStore.getState().activeOrgSlug ?? parseTeamKey(teamKey).orgSlug;
+      const team = activeTeamName ?? parseTeamKey(teamKey).teamName;
+      if (onlyMe && (!orgSlug || !team)) {
+        toast.error("Couldn't create: open a team first");
         return;
       }
-      setNewFileDir(dirname(copy));
+      const result = await createNew({
+        dir: teamDir,
+        pick,
+        onlyMe: onlyMe ? { org: orgSlug!, team: team! } : null,
+      });
+      if (!result.ok) {
+        toast.error(`Couldn't create ${result.name}`, {
+          description: result.error,
+          action: { label: "Try again", onClick: () => void createNewIn(dir, pick, opts) },
+        });
+        return;
+      }
+      markContentPathChanged(repoPath, result.path);
+      if (onlyMe) {
+        const saved = baseName(result.path);
+        toast.success(
+          newFileScratchOffFor
+            ? `Saved to Private as '${saved}' — private items are off for ${newFileScratchOffFor}, so it won't apply there`
+            : `Saved to Private as '${saved}' — only you see it`,
+        );
+      }
+      showFileInNav(teamKey, result.path);
+      const open = onlyMe ? openManagementTab : onFileSelect;
+      if (!result.isDir) openNewDoc(teamKey, result.path, open);
+      beginInlineRename({
+        teamKey,
+        repoPath,
+        dir: onlyMe ? dirname(result.path) : teamDir,
+        path: result.path,
+        startName: result.name,
+        isDir: result.isDir,
+        open,
+      });
     },
-    [tree, activeTeamName, rootAnchor, setNewFileDir],
-  );
-  const [newFileCollision, setNewFileCollision] = useState<{ dir: string; name: string } | null>(
-    null,
+    [
+      privateSource,
+      cloneContentPath,
+      rootAnchor,
+      teamKey,
+      activeTeamName,
+      repoPath,
+      onFileSelect,
+      newFileScratchOffFor,
+    ],
   );
   const [moveTarget, setMoveTarget] = useState<string | null>(null);
   const [moveBusy, setMoveBusy] = useState(false);
@@ -211,96 +248,6 @@ export function useNavFileActions({
     },
     [renameTarget, repoPath, teamKey],
   );
-
-  // SW-VE-6 (AC-1): create a new empty file in the target dir; open it read-only
-  // on success, or surface a Replace/Cancel resolution on a name collision.
-  const confirmNewFile = useCallback(
-    async (name: string) => {
-      const chosenDir = newFileDir;
-      if (!chosenDir) return;
-      // Choosing a team explicitly maps this private folder to that team's copy.
-      const dir =
-        privateSource &&
-        newFileAudience !== ONLY_ME &&
-        cloneContentPath &&
-        chosenDir.startsWith(rootAnchor)
-          ? `${cloneContentPath}${chosenDir.slice(rootAnchor.length)}`
-          : chosenDir;
-      if (newFileAudience === ONLY_ME) {
-        // Only me: the file goes in the scratch space at this folder's place in the
-        // team, never into the team's own files.
-        const orgSlug = useOrgStore.getState().activeOrgSlug ?? parseTeamKey(teamKey).orgSlug;
-        const team = activeTeamName ?? parseTeamKey(teamKey).teamName;
-        setNewFileBusy(true);
-        try {
-          if (!orgSlug || !team) throw new Error("open a team first");
-          const path = await createScratchFile(orgSlug, team, dir, name);
-          markContentPathChanged(repoPath, path);
-          setNewFileDir(null);
-          const saved = baseName(path);
-          const as = saved === name ? "" : ` as '${saved}'`;
-          toast.success(
-            newFileScratchOffFor
-              ? `Saved to Private${as} — private items are off for ${newFileScratchOffFor}, so it won't apply there`
-              : `Saved to Private${as} — only you see it`,
-          );
-          openManagementTab(path);
-        } catch (e) {
-          toast.error(`Couldn't create: ${e instanceof Error ? e.message : String(e)}`);
-        } finally {
-          setNewFileBusy(false);
-        }
-        return;
-      }
-      setNewFileBusy(true);
-      const result = await createContent(dir, name);
-      setNewFileBusy(false);
-      setNewFileDir(null);
-      if (result.ok) {
-        toast.success("File created");
-        markContentPathChanged(repoPath, result.path ?? dir);
-        if (result.path) onFileSelect(result.path); // opens read-only (not edit mode)
-      } else if (result.collision) {
-        setNewFileCollision({ dir, name }); // → Replace / Cancel
-      } else {
-        toast.error(`Couldn't create: ${result.error}`);
-      }
-    },
-    [
-      newFileDir,
-      privateSource,
-      cloneContentPath,
-      rootAnchor,
-      newFileAudience,
-      newFileScratchOffFor,
-      teamKey,
-      activeTeamName,
-      setNewFileDir,
-      repoPath,
-      onFileSelect,
-    ],
-  );
-
-  // SW-VE-6 (AC-1): NON-destructive collision resolution — "Keep both" creates a
-  // numbered copy (`name-2.md`) and never deletes/overwrites the existing file.
-  // This avoids the destructive-Replace hazards entirely (no data-loss window,
-  // no worktree-fan-out divergence): to actually replace, the user Deletes the
-  // old file explicitly (Delete is right here in the menu).
-  const confirmKeepBothNewFile = useCallback(async () => {
-    const c = newFileCollision;
-    if (!c) return;
-    setNewFileCollision(null);
-    setNewFileBusy(true);
-    const result = await createContentUnique(c.dir, c.name);
-    setNewFileBusy(false);
-    if (result.ok) {
-      toast.success("File created");
-      markContentPathChanged(repoPath, result.path ?? c.dir);
-      if (result.path) onFileSelect(result.path);
-    } else {
-      toast.error(`Couldn't create: ${result.error}`);
-    }
-  }, [newFileCollision, repoPath, onFileSelect]);
 
   // SW-VE-6 (AC-2): the actual move, shared by the same-scope and cross-scope
   // paths. A same-scope move keeps the file in the visible tree, so the open tab
@@ -629,18 +576,10 @@ export function useNavFileActions({
     renameKeepsInherited,
     renameFromParent,
     confirmRename,
-    // New file
-    newFileDir,
-    setNewFileDir,
-    newFileAudience,
-    setNewFileAudience,
-    newFileTeams,
+    // New
+    createNewIn,
+    newOnlyMeDefault: privateSource,
     newFileScratchOffFor,
-    newFileBusy,
-    confirmNewFile,
-    newFileCollision,
-    setNewFileCollision,
-    confirmKeepBothNewFile,
     // Move
     moveTarget,
     setMoveTarget,
@@ -669,7 +608,7 @@ export function useNavFileActions({
     menuInherited,
     menuFileGestures,
     menuNodeKind,
-    newFileFromRow,
+    newDirFromRow,
     activeTeamName,
     // Misc
     handleCopyPath,

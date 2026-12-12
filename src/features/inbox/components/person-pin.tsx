@@ -67,7 +67,8 @@ export function PinButton({
 export function PinFoot({ pins, m }: { pins: PersonPins; m: ConversationMessage }) {
   const { pinnedBy } = pins.stateOf(m);
   const mid = msgKey(m);
-  const note = pins.note?.mid === mid ? pins.note : null;
+  // An Unpin made in the Pinned bar shows its note there (PinBarNote).
+  const note = pins.note?.mid === mid && !pins.noteInBar ? pins.note : null;
   const chooser = pins.chooser?.mid === mid ? pins.chooser : null;
   return (
     <>
@@ -80,6 +81,15 @@ export function PinFoot({ pins, m }: { pins: PersonPins; m: ConversationMessage 
         </div>
       )}
       {chooser && <PinChooser pins={pins} chooser={chooser} />}
+      {note && <PinNoteLine pins={pins} note={note} />}
+    </>
+  );
+}
+
+/** A message's pin note: the cap, a pin or unpin that failed, the Undo of an unpin or a replace. */
+function PinNoteLine({ pins, note }: { pins: PersonPins; note: NonNullable<PersonPins["note"]> }) {
+  return (
+    <>
       {note?.kind === "cap" && (
         <div className="ibx-pin-note" role="note" data-testid="ibx-pin-note" data-kind="cap">
           <Ico icon={Info} sm />
@@ -140,6 +150,11 @@ export function PinFoot({ pins, m }: { pins: PersonPins; m: ConversationMessage 
         )}
     </>
   );
+}
+
+/** The note of an Unpin made in the Pinned bar (its Undo, or why it failed), under the bar. */
+export function PinBarNote({ pins }: { pins: PersonPins }) {
+  return pins.noteInBar && pins.note ? <PinNoteLine pins={pins} note={pins.note} /> : null;
 }
 
 /**

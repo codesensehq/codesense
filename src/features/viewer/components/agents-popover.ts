@@ -13,6 +13,15 @@ export interface PopoverSize {
   height: number;
 }
 
+/** The agent popup's size before a person resizes it, in its chat and its CLI alike (one size, so
+ *  a switch never jumps): wide and tall enough to read the CLI's recent output, not only its
+ *  prompt. The resized size is remembered on this Mac, under `storageKey`, for both views. */
+export const AGENT_POPUP_SIZE = {
+  storageKey: "codesense.agents.popover.size",
+  defaultSize: { width: 620, height: 460 },
+  minSize: { width: 380, height: 260 },
+} as const;
+
 const EDGE_PX = 8;
 /** The gap between the row and the popup, which its arrow spans. */
 const GAP_PX = 8;
@@ -426,7 +435,7 @@ export function useRowPopover({
     const onDown = (e: MouseEvent) => {
       if (pressedInside.current) return;
       const target = e.target as Node;
-      if (anchor.closest(".ag-row")?.contains(target)) return;
+      if ((anchor.closest(".ag-row") ?? anchor).contains(target)) return;
       if (dialogRef.current?.contains(target)) return;
       // A portal the popup opened (a menu, a select) whose press React does not carry through
       // the popup (its own root, or a press it stopped) is inside too.

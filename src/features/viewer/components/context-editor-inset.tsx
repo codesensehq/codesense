@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Check, Columns2, Save, TriangleAlert } from "lucide-react";
 
 import { basename } from "@/shared/lib/path";
@@ -15,14 +15,25 @@ import { FileDeletedPlaceholder } from "@/shared/components/file-deleted-placeho
 import { closeActiveFileTab } from "@/shared/lib/close-active-file-tab";
 import { writeContentFile } from "@/tauri/commands";
 import { markContentPathChanged } from "@/shared/stores/file-refresh-store";
+import {
+  clearOutsideUpdate,
+  noteOwnWrite,
+  outsideUpdateOf,
+  OUTSIDE_WRITER,
+} from "@/shared/tiling/file-save-state";
 import { InfoTip } from "@/components/ui/tooltip";
 import { EditingInScope } from "@/features/dashboard/components/scope-badge";
 import type { FileScope } from "@/features/dashboard/lib/file-scope";
 
 import { isTooLargeToView, looksBinary, utf8ByteLength } from "../lib/worktree-file-view";
-import { useFileEditor, useScopedChangeNonce } from "../lib/use-file-editor";
+import { createAutosave } from "../lib/autosave";
+import { useFrameSaveState } from "../lib/use-frame-save-state";
+import type { TileFlush } from "../lib/tile-save-flush";
+import { describeFileError, useFileEditor, useScopedChangeNonce } from "../lib/use-file-editor";
 import { FileWarningPlaceholder } from "./file-warning-placeholder";
 import { ReconcileBar, ReconcileErrorBanner, StaleConflictBanner } from "./conflict-banners";
+import { FLASH_MS } from "./file-tile-footer";
+import { OutsideChangeBar } from "./outside-change-bar";
 import { ChromeIconButton } from "./overlay-shell";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 
@@ -100,9 +111,15 @@ interface ContextEditorInsetProps {
    *  which the editor's cursor/scroll is snapshotted across an unmount→remount.
    *  Absent → no snapshotting. */
   viewStateKey?: string;
-  /** A count the caller raises to ask the inset to leave, as its Done does (a file tile's tab
-   *  Done); each new value asks once. */
-  exitAsk?: number;
+  /** The inset sits in a tile's frame: the tab bar shows the save state, so it draws no header, no
+   *  Save, Done or discard dialog, and saves by itself 1 s after the last edit. An outside change
+   *  to the file under unsaved edits asks through a thin bar, and autosave waits for the answer. */
+  frame?: boolean;
+  /** Frame only: hands the caller how to save now (a close, leaving edit mode), and null when it
+   *  unmounts. */
+  registerFlush?: (flush: TileFlush | null) => void;
+  /** Frame only: hands the caller the text editor once it has loaded, and null when it leaves. */
+  onEditorHandle?: (handle: CodeEditorHandle | null) => void;
 }
 
 /**
@@ -124,16 +141,30 @@ export function ContextEditorInset({
   onDirtyChange,
   active = true,
   viewStateKey,
-  exitAsk = 0,
+  frame = false,
+  registerFlush,
+  onEditorHandle,
 }: ContextEditorInsetProps) {
   // SW-VE-4: the per-file change nonce driving the reconcile — advances only when
   // an agent write implicates THIS file (per-path precision the raw per-repo
   // refresh key lacks).
   const changedNonce = useScopedChangeNonce(filePath, refreshKey, changedPaths);
 
+  // Why the last write failed, in words; null once one lands. A save's caller reads it, as the
+  // editor's own copy of it only reaches a render later.
+  const writeFailure = useRef<string | null>(null);
   const editor = useFileEditor({ path: filePath, size: null }, changedNonce, {
     write: async (path, content, baseline) => {
-      await writeContentFile(path, content, baseline);
+      // The watcher's stamp for this write must not read as an outside change.
+      noteOwnWrite(path);
+      try {
+        await writeContentFile(path, content, baseline);
+      } catch (e) {
+        writeFailure.current = describeFileError(e);
+        throw e;
+      }
+      writeFailure.current = null;
+      noteOwnWrite(path);
       markContentPathChanged("", path);
     },
     seed: viewableCacheContent,
@@ -157,6 +188,61 @@ export function ContextEditorInset({
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
 
+  const editable = state.kind === "editable";
+
+  // In a tile's frame the file saves by itself: 1 s after the last edit, ⌘S at once, a close or
+  // leaving Source first. What the save needs is read through a ref, as the timer outlives renders.
+  const latest = useRef({ buffer, save, stale: editor.stale, getDraft: editor.getDraft });
+  useLayoutEffect(() => {
+    latest.current = { buffer, save, stale: editor.stale, getDraft: editor.getDraft };
+  });
+  const autosave = useMemo(
+    () =>
+      createAutosave(async () => {
+        const now = latest.current;
+        if (now.getDraft().dirty) await now.save(now.buffer);
+      }),
+    [],
+  );
+  useEffect(() => {
+    if (frame && editable && dirty) autosave.touch();
+  }, [frame, editable, dirty, buffer, autosave]);
+  // An outside change under unsaved edits holds autosave until the person answers the bar.
+  const holding = editor.stale || reconciling;
+  useEffect(() => {
+    autosave.pause(holding);
+  }, [autosave, holding]);
+  useEffect(() => () => autosave.cancel(), [autosave]);
+  useEffect(() => {
+    if (!frame || !registerFlush) return;
+    registerFlush(async () => {
+      autosave.cancel();
+      const now = latest.current;
+      if (!now.getDraft().dirty) return null;
+      await now.save(now.buffer);
+      if (!latest.current.getDraft().dirty) return null;
+      return (
+        writeFailure.current ??
+        "The file changed on disk. Review the changes or keep yours, then close."
+      );
+    });
+    return () => registerFlush(null);
+  }, [frame, registerFlush, autosave]);
+
+  // The save state the tab bar reads: Edited, Saving…, Saved after a save, or the error in words.
+  useFrameSaveState(filePath, frame, {
+    editable,
+    dirty,
+    saving: editor.saving,
+    saveError,
+  });
+  // The person's own edit, or its save, ends the outside change's footer.
+  const wasDirty = useRef(false);
+  useEffect(() => {
+    if (frame && dirty !== wasDirty.current && (dirty || !holding)) clearOutsideUpdate(filePath);
+    wasDirty.current = dirty;
+  }, [frame, dirty, holding, filePath]);
+
   // SW-VE-4: a handle to the merge view (null until CM6 loads) — "Keep mine"
   // NO-OPs while loading so we never resolve (clobber the agent) against a disk
   // the user hasn't seen. Once ready it writes the editable right side (the buffer
@@ -178,13 +264,14 @@ export function ContextEditorInset({
   const handleEditorRef = useCallback(
     (h: CodeEditorHandle | null) => {
       editorRef.current = h;
+      onEditorHandle?.(h);
       if (h && viewStateKey && lastRestoredKeyRef.current !== viewStateKey) {
         const snap = useViewerStore.getState().readViewState(viewStateKey);
         if (snap) h.applyViewSnapshot(snap);
         lastRestoredKeyRef.current = viewStateKey;
       }
     },
-    [viewStateKey],
+    [viewStateKey, onEditorHandle],
   );
   const captureEditorState = useCallback(
     (snap: ViewSnapshot) => {
@@ -225,15 +312,6 @@ export function ContextEditorInset({
     onExit();
   }, [dirty, onExit, reconciling, backOutOfReconcile]);
 
-  // Each new `exitAsk` leaves as Done does; the value it mounted with asks nothing.
-  const askedExit = useRef(exitAsk);
-  useEffect(() => {
-    if (exitAsk === askedExit.current) return;
-    askedExit.current = exitAsk;
-    requestExit();
-  }, [exitAsk, requestExit]);
-
-  const editable = state.kind === "editable";
   const filename = basename(filePath);
   // SW-VE-8 + SW-VE-11: all per-type editor affordances (gutter, line-wrap,
   // folding, whitespace, tab size, prose vs mono font) resolved in ONE shared
@@ -296,69 +374,73 @@ export function ContextEditorInset({
           e.stopPropagation();
           return;
         }
+        // In a tile's frame there is nothing to exit: the tile saves by itself.
+        if (frame) return;
         // Escape exits the editor (dirty-guarded via requestExit).
         e.stopPropagation();
         requestExit();
       }}
     >
-      <div className="flex select-none items-center gap-1.5 border-b border-[var(--border)] px-2.5 py-1.5 text-xs">
-        {/* AC-1: dirty dot beside the file name. */}
-        {editable && dirty && (
-          <InfoTip label="Unsaved changes" side="bottom">
-            <span
-              data-testid="context-editor-dirty-dot"
-              aria-label="Unsaved changes"
-              className="size-1.5 shrink-0 rounded-full bg-sky-500"
-            />
+      {!frame && (
+        <div className="flex select-none items-center gap-1.5 border-b border-[var(--border)] px-2.5 py-1.5 text-xs">
+          {/* AC-1: dirty dot beside the file name. */}
+          {editable && dirty && (
+            <InfoTip label="Unsaved changes" side="bottom">
+              <span
+                data-testid="context-editor-dirty-dot"
+                aria-label="Unsaved changes"
+                className="size-1.5 shrink-0 rounded-full bg-sky-500"
+              />
+            </InfoTip>
+          )}
+          <InfoTip label={filePath} side="bottom">
+            <span className="min-w-0 flex-1 truncate font-mono text-[0.7rem] text-muted-foreground">
+              {filename}
+            </span>
           </InfoTip>
-        )}
-        <InfoTip label={filePath} side="bottom">
-          <span className="min-w-0 flex-1 truncate font-mono text-[0.7rem] text-muted-foreground">
-            {filename}
-          </span>
-        </InfoTip>
-        {scope && <EditingInScope scope={scope} />}
-        {/* SW-VE-10: markdown-only rendered-preview toggle. Hidden while
+          {scope && <EditingInScope scope={scope} />}
+          {/* SW-VE-10: markdown-only rendered-preview toggle. Hidden while
             reconciling (the merge view owns the surface then). Opt-in, default
             off; `active` gating lives in `previewOpen`, not here, so the button
             stays visible/tabbable even under a hidden inset. */}
-        {editable && !reconciling && previewEligible && (
-          <ChromeIconButton
-            testId="context-editor-preview-toggle"
-            ariaLabel={showPreview ? "Hide rendered preview" : "Show rendered preview"}
-            tooltip="Rendered preview"
-            active={showPreview}
-            onClick={() => setShowPreview((v) => !v)}
-          >
-            <Columns2 size={13} />
-          </ChromeIconButton>
-        )}
-        {/* Hidden while reconciling: the plain save is guarded (stale) and the
+          {editable && !reconciling && previewEligible && (
+            <ChromeIconButton
+              testId="context-editor-preview-toggle"
+              ariaLabel={showPreview ? "Hide rendered preview" : "Show rendered preview"}
+              tooltip="Rendered preview"
+              active={showPreview}
+              onClick={() => setShowPreview((v) => !v)}
+            >
+              <Columns2 size={13} />
+            </ChromeIconButton>
+          )}
+          {/* Hidden while reconciling: the plain save is guarded (stale) and the
             merge view owns the resolving write (⌘S / Keep mine). */}
-        {editable && !reconciling && (
+          {editable && !reconciling && (
+            <ChromeIconButton
+              testId="context-editor-save"
+              ariaLabel="Save"
+              tooltip={`Save · ${formatKeystrokeDisplay("CmdOrCtrl+S")}`}
+              onClick={() => void save(buffer)}
+            >
+              <Save size={13} className={cn(!dirty && "opacity-40")} />
+            </ChromeIconButton>
+          )}
           <ChromeIconButton
-            testId="context-editor-save"
-            ariaLabel="Save"
-            tooltip={`Save · ${formatKeystrokeDisplay("CmdOrCtrl+S")}`}
-            onClick={() => void save(buffer)}
+            testId="context-editor-done"
+            ariaLabel="Done editing"
+            tooltip="Done · Esc"
+            onClick={requestExit}
           >
-            <Save size={13} className={cn(!dirty && "opacity-40")} />
+            <Check size={13} />
           </ChromeIconButton>
-        )}
-        <ChromeIconButton
-          testId="context-editor-done"
-          ariaLabel="Done editing"
-          tooltip="Done · Esc"
-          onClick={requestExit}
-        >
-          <Check size={13} />
-        </ChromeIconButton>
-      </div>
+        </div>
+      )}
 
       {/* AC-6: cautionary agent-ownership advisory — non-blocking, dismissible,
           once per file per session. Cautionary for EVERY file (no ownership
           signal exists — README #3). */}
-      {showAdvisory && (
+      {!frame && showAdvisory && (
         <div
           role="note"
           data-testid="context-editor-advisory"
@@ -384,7 +466,18 @@ export function ContextEditorInset({
           banner blocks the clobbering save; the reconcile bar drives the
           `CodeMergeView`. Hidden appropriately: banner while not reconciling, bar
           while the merge view is up. */}
-      {showStaleBanner && !reconciling && (
+      {frame && showStaleBanner && !reconciling && (
+        <OutsideChangeBar
+          name={outsideUpdateOf(filePath)?.name ?? OUTSIDE_WRITER}
+          onReview={startReconcile}
+          onKeepMine={() => {
+            // The merge's own save over what the other writer left: mine, locked to it.
+            startReconcile();
+            void resolveSave(buffer);
+          }}
+        />
+      )}
+      {!frame && showStaleBanner && !reconciling && (
         <StaleConflictBanner
           testIdPrefix="context-editor"
           onResolve={startReconcile}
@@ -427,7 +520,7 @@ export function ContextEditorInset({
       )}
 
       {/* AC-4 (VE-3): inline discard confirm — never a native blocking dialog. */}
-      {pendingDiscard && (
+      {!frame && pendingDiscard && (
         <div
           role="alertdialog"
           aria-label="Discard unsaved changes?"
@@ -540,8 +633,12 @@ export function ContextEditorInset({
                 tabSize={affordances.tabSize}
                 fontFamily={affordances.fontFamily}
                 search
+                // In a tile, a clean reload on an outside write flashes the lines it changed.
+                flashOutsideChangeMs={frame ? FLASH_MS : undefined}
                 height="100%"
                 ariaLabel={`Editor for ${filename}`}
+                // An empty Markdown doc (a new one) says where to start.
+                placeholder={previewEligible ? "Start writing…" : undefined}
                 onBeforeDestroy={captureEditorState}
               />
             </div>

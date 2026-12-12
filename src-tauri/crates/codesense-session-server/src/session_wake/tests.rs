@@ -2331,6 +2331,75 @@ pub(crate) mod wire {
             .is_some_and(|input| input.draft.is_none())));
     }
 
+    // The app reads the stamp through `Host::input_draft`: a draft is on screen
+    // while the stamp names the agent's current turn, a lone Ctrl-C clears it, and
+    // a submit (a new turn) makes it stale.
+    #[test]
+    fn the_host_reports_a_draft_until_ctrl_c_or_a_new_turn() {
+        let server = TestServer::start();
+        server.host().start_activity(server.root()).unwrap();
+        server.enable_wake();
+        let mut client = Client::open(server.root(), "desk-a");
+        let (writer, pid) = agent_session(&mut client, &server, "d2", "stty -isig; exec cat");
+        started(&server, &writer, pid);
+        let session = PtySessionId::new("d2");
+        let mut input = codesense_pty_core::protocol::Inputs::default();
+        let mut rid = 2000;
+        let mut send = |client: &mut Client, bytes: &[u8]| {
+            rid += 2;
+            for frame in input.write(&session, rid, bytes, || rid + 1).unwrap() {
+                write_frame(&mut client.socket, &frame).unwrap();
+            }
+        };
+        assert!(!server.host().input_draft(&session), "nothing typed yet");
+
+        send(&mut client, b"half a thought");
+        assert!(wait_until(|| server.host().input_draft(&session)));
+        // The same answer over the wire, as the app asks it.
+        assert_eq!(
+            client.call(Request::InputDraft {
+                session: session.clone()
+            }),
+            Ok(Reply::InputDraft { draft: true })
+        );
+        send(&mut client, b"\x03");
+        assert!(wait_until(|| !server.host().input_draft(&session)));
+
+        // Typed again, then the agent starts a new turn: the stamp is stale.
+        send(&mut client, b"another thought");
+        assert!(wait_until(|| server.host().input_draft(&session)));
+        server
+            .host()
+            .terminal()
+            .activity()
+            .report_for_test(
+                &writer,
+                pid,
+                Report {
+                    provider: AgentCli::Claude,
+                    event: Event::Submitted,
+                    scope: Scope::Main,
+                    report_id: "submit".into(),
+                    provider_session: Some("p1".into()),
+                    turn: Some("t1".into()),
+                    tool: None,
+                    tool_name: None,
+                    reason: None,
+                    agent: None,
+                    subagents: None,
+                },
+            )
+            .unwrap();
+        assert!(
+            !server.host().input_draft(&session),
+            "a new turn voids the stamped draft"
+        );
+        assert!(
+            !server.host().input_draft(&PtySessionId::new("never-seen")),
+            "an unknown session has no draft"
+        );
+    }
+
     // The whole path on a real PTY: an observed, idle claude-like process in
     // the foreground, a delivery through `HostWakePort` and the input queue,
     // its paste on screen, the agent's submit confirming it, and the outcome

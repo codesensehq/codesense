@@ -96,11 +96,6 @@ api.HtmlViewer = HtmlViewer;
 api.mountTextEditor = mountTextEditor;
 api.mountNativeEditors = (mode: string) => {
   api.nativeRenames = [];
-  useViewerStore.setState({
-    customGroupsByTeam: {
-      "fixture:dev": [{ id: "fixture-group", name: "Original", workspaceIds: [] }],
-    },
-  });
   const node = document.createElement("div");
   document.body.prepend(node);
   createRoot(node).render(

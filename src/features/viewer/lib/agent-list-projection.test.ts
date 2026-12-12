@@ -19,6 +19,7 @@ vi.mock("@/features/dashboard/lib/live-hub", () => ({
   },
 }));
 import {
+  agentListUpdate,
   joinAgentList,
   watchAgentList,
   useAgentListProjectionStore,
@@ -237,4 +238,68 @@ it("uses a session map when reconciling large owner snapshots", () => {
   useAgentListProjectionStore.setState({ sessions: previous });
   expect(() => useAgentListProjectionStore.setState({ sessions: rows })).not.toThrow();
   useAgentListProjectionStore.setState({ sessions: null });
+});
+
+it("logs, once, the first references and how many are the home team's", async () => {
+  const { logger } = await import("@/shared/lib/logger");
+  const info = vi.spyOn(logger, "info");
+  const stop = watchAgentList();
+  try {
+    const state = { rowType: "state", ready: false, homeTeam: "org:a", teamOrder: ["org:a"] };
+    const rows = [
+      state,
+      { sessionRef: "s1", teamKey: "org:a" },
+      { sessionRef: "s2", teamKey: "org:b" },
+    ];
+    transport.callbacks.get("agentList")!({ snapshot: rows });
+    transport.callbacks.get("agentList")!({ snapshot: rows });
+    const lines = info.mock.calls.filter(([, line]) => String(line).includes("first references"));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toEqual([
+      "boot",
+      expect.stringMatching(
+        /^agents list first references: \d+ ms after the window loaded \(2, 1 in home team org:a\)$/,
+      ),
+    ]);
+  } finally {
+    stop();
+    info.mockRestore();
+  }
+});
+
+describe("an agent-list change keeps what it did not change", () => {
+  const state = { rowType: "state", ready: true, homeTeam: "acme:dev", teamOrder: ["acme:dev"] };
+  const ref = { sessionRef: "s1", teamKey: "acme:dev" };
+  const spend = { rowType: "spend", scopeKind: "team", key: "acme:dev", spend: { capUsd: 5 } };
+  const cost = (costUsd: number) => ({ rowType: "sessionCost", sessionRef: "s1", costUsd });
+  const empty = { spend: {}, sessionCost: {}, homeTeam: null, teamOrder: [], references: [] };
+
+  it("a new cost leaves the references, order and spend as they were", () => {
+    const first = agentListUpdate(empty, [state, ref, spend, cost(1)] as never);
+    // The hub keeps the rows a change did not touch: only the cost row is new.
+    const second = agentListUpdate(first as never, [state, ref, spend, cost(2)] as never);
+    expect(second.references).toBe(first.references);
+    expect(second.teamOrder).toBe(first.teamOrder);
+    expect(second.spend).toBe(first.spend);
+    expect(second.sessionCost).not.toBe(first.sessionCost);
+    expect(second.sessionCost).toEqual({ s1: { costUsd: 2, unpricedModels: undefined } });
+  });
+
+  it("carries why the roster couldn't be read, and clears it on a full read", () => {
+    const failed = { ...state, ready: false, rosterError: "team state is busy" };
+    const first = agentListUpdate(empty, [failed, ref] as never);
+    expect(first.error).toBe("team state is busy");
+    expect(first.partial).toBe(true);
+    const second = agentListUpdate(first as never, [state, ref] as never);
+    expect(second.error).toBeNull();
+    expect(second.partial).toBe(false);
+  });
+
+  it("the same rows again keep every fact as it was", () => {
+    const rows = [state, ref, spend, cost(1)] as never;
+    const first = agentListUpdate(empty, rows);
+    const second = agentListUpdate(first as never, rows);
+    for (const key of ["spend", "sessionCost", "teamOrder", "references"] as const)
+      expect(second[key]).toBe(first[key]);
+  });
 });

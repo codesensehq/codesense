@@ -35,16 +35,7 @@ fn managed_prefs_writers_file_ingress_and_principal_boundaries_feed_live_consume
         json!({"viewer":{"settings":{"editorLineWrap":"off"},"activeWorkspace":{"acme:dev":"first"},"workspaces":{"acme:dev":[{"id":"first","kind":"story","cwd":"/first","status":"ready"}]}},"shortcuts":{"version":2,"shortcuts":{}},"dashboardPolicy":{"preset":"open"}}),
     );
     let state = app.state::<crate::commands::watch::WatcherState>();
-    let watcher = std::sync::Arc::new(
-        crate::content_engine::Watcher::new(
-            crate::content_engine::WatchSetup { dirs: vec![] },
-            state.dispatcher.clone(),
-        )
-        .unwrap(),
-    );
-    *state.watcher.lock().unwrap() = Some(watcher.clone());
-    crate::commands::scratch_watch::register_configuration_file_watch(app.handle(), &state, &path);
-    watcher.unwatch(&data).unwrap();
+    crate::commands::scratch_watch::register_configuration_file(app.handle(), &state, &path);
     let principal = Principal::from(42u64);
     // Prepared as the webview prepares them, so the window holds both views.
     let held = |scope| {
@@ -94,7 +85,8 @@ fn managed_prefs_writers_file_ingress_and_principal_boundaries_feed_live_consume
     outside["localProfileWorkspacesV1"]["42"]["dashboardPolicy"] =
         json!({"preset":"team-safe","switches":{"confirmTeamSendAsYou":true}});
     std::fs::write(&path, serde_json::to_vec(&outside).unwrap()).unwrap();
-    state.dispatcher.dispatch(&path);
+    // An outside write reaches the hub on the next focus, with no watch on the folder.
+    crate::commands::scratch_watch::recheck_configuration_files(&state);
     write(
         "42",
         json!({"viewer":{"settings":{"editorLineWrap":"on"},"activeWorkspace":{"acme:dev":"second"},"workspaces":{"acme:dev":[{"id":"second","kind":"story","cwd":"/second","status":"ready"}]}},"dashboardPolicy":{"switches":{"confirmMessageDestructive":true}}}),

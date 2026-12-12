@@ -28,15 +28,18 @@ import {
   labelOf,
   msgKey,
   normalizeMessage,
+  reuseMessages,
   replyTarget,
   roleSummaries,
   routingHint,
+  waitingHint,
   replyKeyFor,
   sendCheck,
   sessionRole,
   formatClock,
   arrivalNote,
   dayHeads,
+  sessionHeads,
   newArrivals,
   unseenBelow,
   threadLanes,
@@ -174,6 +177,34 @@ describe("message identity", () => {
     };
     expect(normalizeMessage(withdrawn)).toMatchObject({ toRole: "reviewer", to: null });
     expect(normalizeMessage(messages[0]!)).toBe(messages[0]);
+    // One message normalizes to one object, so its row keeps its props.
+    expect(normalizeMessage(withdrawn)).toBe(normalizeMessage(withdrawn));
+  });
+
+  it("keys a message the person sent by the id it was sent under", () => {
+    const m = messages[0]!;
+    expect(msgKey({ ...m, clientId: "c-1" })).toBe("c:c-1");
+    expect(msgKey(m)).toBe(`${m.team.org}/${m.team.team}#${m.id}`);
+  });
+
+  it("keeps the message objects of a read that did not change them", () => {
+    const read = (texts: string[]) => ({
+      handle: "h",
+      roles: [],
+      messages: texts.map((text, i) => ({ ...messages[0]!, id: i + 1, text })),
+    });
+    const first = read(["a", "b"]);
+    const next = read(["a", "b", "c"]);
+    const kept = reuseMessages(first, next);
+    expect(kept.messages[0]).toBe(first.messages[0]);
+    expect(kept.messages[1]).toBe(first.messages[1]);
+    expect(kept.messages[2]).toBe(next.messages[2]);
+    // A message that changed is the new one.
+    const edited = reuseMessages(first, read(["a", "B"]));
+    expect(edited.messages[0]).toBe(first.messages[0]);
+    expect(edited.messages[1]!.text).toBe("B");
+    // Nothing to keep: the read as it came.
+    expect(reuseMessages(null, next)).toBe(next);
   });
 });
 
@@ -319,6 +350,24 @@ describe("sending to an ended or offline session", () => {
     expect(routingHint(FX.rev, d, fixtureRoles()).text).toBe("Delivered when buildbox reconnects");
   });
 
+  it("words why a sent message waits, on its Queued mark or claim badge", () => {
+    const d = withRows({ [FX.rev]: { state: "offline" } });
+    const toRev = { ...messages[0]!, from: HUMAN, to: FX.rev, toRole: null };
+    expect(waitingHint(toRev, d, fixtureRoles())).toBe(
+      "Queued for review-DEMO-4. Delivered when buildbox reconnects.",
+    );
+    // A live agent has nothing to wait for.
+    expect(waitingHint({ ...toRev, to: FX.child }, d, fixtureRoles())).toBeNull();
+    const roles = roleSummaries(d, messages, fixtureRoles());
+    const toRole = { ...toRev, to: null, toRole: "reviewer" };
+    expect(waitingHint(toRole, dir, roles)).toMatch(
+      /^Queued on #reviewer\. .* holds? |decides to claim it/,
+    );
+    expect(waitingHint({ ...toRole, toRole: "architect" }, dir, roles)).toBe(
+      "Queued on #architect. No live holder yet; it stays queued until an agent claims it.",
+    );
+  });
+
   it("allows an unknown or live session, a role and the human, with no warning", () => {
     expect(sendCheck("someone-never-seen", dir, messages)).toEqual({ kind: "ok" });
     expect(sendCheck(FX.child, dir, messages)).toEqual({ kind: "ok" });
@@ -398,6 +447,56 @@ describe("long logs: day dividers and the jump to latest", () => {
   it("gives lines with no valid time one divider between them, as before", () => {
     const log = [msg(1, NaN), msg(2, NaN), msg(3, at(5, 7))];
     expect(dayHeads(log, NOW).filter(Boolean)).toHaveLength(2);
+  });
+
+  it("marks where each later session of a role begins, counted from its first", () => {
+    const sessions = [
+      { sessionId: "s1", startedAtMs: at(4, 8) },
+      { sessionId: "s2", startedAtMs: at(5, 9) },
+      { sessionId: "s3", startedAtMs: at(5, 12) },
+    ];
+    const log = [msg(1, at(4, 9)), msg(2, at(4, 10)), msg(3, at(5, 10)), msg(4, at(5, 11))];
+    const { before, after } = sessionHeads(log, sessions);
+    // The first session only anchors a jump; it draws no row.
+    expect(before[0]).toEqual([{ sessionId: "s1", label: "" }]);
+    expect(before[1]).toBeNull();
+    expect(before[2]).toEqual([
+      {
+        sessionId: "s2",
+        label: `New session at ${formatClock(at(5, 9))} (session 2) · same conversation`,
+      },
+    ]);
+    expect(before[3]).toBeNull();
+    // A session that has said nothing yet still shows it began, after the newest message.
+    expect(after.map((h) => h.label)).toEqual([
+      `New session at ${formatClock(at(5, 12))} (session 3) · same conversation`,
+    ]);
+  });
+
+  it("draws no session divider for one session, and only the shown one at the top", () => {
+    const one = sessionHeads([msg(1, at(5, 9))], [{ sessionId: "s1", startedAtMs: at(5, 8) }]);
+    expect(one).toEqual({ before: [null], after: [] });
+    // A short tile's last messages, all from session 2: its divider only, never session 1's.
+    const tail = sessionHeads(
+      [msg(3, at(5, 10)), msg(4, at(5, 11))],
+      [
+        { sessionId: "s1", startedAtMs: at(4, 8) },
+        { sessionId: "s2", startedAtMs: at(5, 9) },
+      ],
+    );
+    expect(tail.before[0]?.map((h) => h.sessionId)).toEqual(["s2"]);
+    expect(tail.before[1]).toBeNull();
+    expect(tail.after).toEqual([]);
+    // Mail older than the first recorded start belongs to the first session.
+    const early = sessionHeads(
+      [msg(1, at(4, 7)), msg(2, at(4, 9))],
+      [
+        { sessionId: "s1", startedAtMs: at(4, 8) },
+        { sessionId: "s2", startedAtMs: at(5, 9) },
+      ],
+    );
+    expect(early.before).toEqual([[{ sessionId: "s1", label: "" }], null]);
+    expect(early.after.map((h) => h.sessionId)).toEqual(["s2"]);
   });
 
   it("counts lines below the reader that someone else sent since they scrolled up", () => {

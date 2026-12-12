@@ -4,7 +4,7 @@
  * new tree, rects relative to the root, and listeners told only of a change. A body's wrapper
  * is placed by style, so a resize renders no body.
  */
-import { act, render } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { createRef, useContext, useEffect, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -77,15 +77,34 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("the host's dividers", () => {
+  it("are the tiles' divider, never today's handle", () => {
+    mount(row("a", "b"));
+    const handle = screen.getByTestId("handle");
+    expect(handle.hasAttribute("data-tile-divider")).toBe(true);
+    // Its hit area is drawn in the body layer, above the bodies that cover the seam's sides.
+    expect(handle.querySelector("[data-divider-hit]")).toBeNull();
+    expect(document.querySelector("[data-tile-layer] [data-divider-hit]")).not.toBeNull();
+  });
+});
+
 describe("the host's rects", () => {
   it("are relative to the root, and get and subscribe agree", () => {
     const { handle } = mount(row("a", "b"));
-    expect(handle.getTileRect("a")).toEqual({ x: 0, y: 0, width: 400, height: 600, folded: false });
+    expect(handle.getTileRect("a")).toEqual({
+      x: 0,
+      y: 0,
+      width: 400,
+      height: 600,
+      foot: 0,
+      folded: false,
+    });
     expect(handle.getTileRect("b")).toEqual({
       x: 400,
       y: 0,
       width: 400,
       height: 600,
+      foot: 0,
       folded: false,
     });
     expect(handle.getTileRect("none")).toBeNull();
@@ -93,7 +112,7 @@ describe("the host's rects", () => {
     const stop = handle.subscribeTileRect("a", (rect) => seen.push(rect));
     boxes.set("a", { x: 100, y: 50, width: 300, height: 600 });
     FakeObserver.made[0].fire();
-    expect(seen).toEqual([{ x: 0, y: 0, width: 300, height: 600, folded: false }]);
+    expect(seen).toEqual([{ x: 0, y: 0, width: 300, height: 600, foot: 0, folded: false }]);
     stop();
     boxes.set("a", { x: 100, y: 50, width: 200, height: 600 });
     FakeObserver.made[0].fire();
@@ -143,9 +162,24 @@ describe("the host's rects", () => {
       y: 0,
       width: 400,
       height: 600,
+      foot: 0,
       folded: true,
     });
     expect(wrapper("b").style.width).toBe("400px");
+  });
+
+  it("a body that leaves the tree is inert at its last size, and not inert once shown again", () => {
+    const { handle, update } = mount(row("a", "b"));
+    expect(wrapper("b").inert).toBe(false);
+    update(row("a"));
+    expect(wrapper("b").dataset.tileShown).toBe("false");
+    expect(wrapper("b").inert).toBe(true);
+    expect(wrapper("b").style.width).toBe("400px");
+    expect(wrapper("b").style.height).toBe("600px");
+    expect(handle.getTileRect("b")).toMatchObject({ width: 400, height: 600 });
+    update(row("a", "b"));
+    expect(wrapper("b").dataset.tileShown).toBe("true");
+    expect(wrapper("b").inert).toBe(false);
   });
 
   it("a resize renders no body", () => {

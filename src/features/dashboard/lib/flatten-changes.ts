@@ -129,6 +129,11 @@ function rowName(item: FlatNavItem): string {
  * one breadcrumb (`repos › widgets`). Changes outside `tree` (another drill scope) are left out.
  * Pure.
  */
+/** Where a change sits in the tree: its path in the worktree clone the list reads, else its own. */
+export function changePathInTree(change: NavChange, cloneRoot?: string | null): string {
+  return cloneRoot ? join(cloneRoot, change.relPath) : change.absPath;
+}
+
 export function flattenChanges(args: {
   tree: DerivedPipelineTree;
   graph: PipelineGraph;
@@ -162,7 +167,7 @@ export function flattenChanges(args: {
   };
 
   for (const c of changes) {
-    const pathInTree = args.cloneRoot ? join(args.cloneRoot, c.relPath) : c.absPath;
+    const pathInTree = changePathInTree(c, args.cloneRoot);
     if (!relative(rootPath, pathInTree)) continue;
     const known = index.get(pathInTree);
     const parent = dirname(pathInTree);

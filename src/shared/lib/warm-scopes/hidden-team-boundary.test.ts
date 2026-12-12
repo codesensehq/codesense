@@ -26,15 +26,55 @@ const GLOBAL_SITE =
   /\b(?:document|window)\.(?:addEventListener|querySelectorAll|querySelector|getElementById)\s*(?:<[^>(]*>)?\(/g;
 
 const SITES: Record<string, { count: number; reason: string }> = {
+  "src/features/notes/lib/note-tile-handoff.ts": {
+    count: 1,
+    reason:
+      "while a clicked note's viewer hands over to its editor, keys typed are kept for the editor; the capture starts on that click in a shown note tile and is removed when the editor takes them or a moment passes.",
+  },
+  "src/features/viewer/components/agents-popover.ts": {
+    count: 7,
+    reason:
+      "an agents popover, anchored to the control the user opened; closes on its own outside press and acts on its own DOM, never by id.",
+  },
+  "src/features/presence/components/agent-cursors.tsx": {
+    count: 1,
+    reason:
+      "window resize re-measures the agents' cursors; mounted once in App, never in a team subtree.",
+  },
+  "src/features/presence/components/chat-tether.tsx": {
+    count: 2,
+    reason:
+      "the tether finds its agent's cursor and open chat by their session data attribute, read-only, to draw the line between them; mounted once per agent in App, never in a team subtree.",
+  },
+  "src/features/presence/components/cursor-chat.tsx": {
+    count: 3,
+    reason:
+      "a drag of the chat by its header follows pointermove and ends on pointerup, and a window resize places the chat again; each is removed when the drag ends or the chat unmounts. The chat is App's, never in a team subtree.",
+  },
+  "src/features/presence/lib/cursor-arrivals.ts": {
+    count: 1,
+    reason:
+      "reads whether an agent's cursor is drawn (its session data attribute), read-only, before waiting for it to arrive; a hidden team draws no cursor.",
+  },
+  "src/features/presence/lib/presence-follow.ts": {
+    count: 2,
+    reason:
+      "the person's own click or Esc ends following; mounted once in App with the cursors, only while they follow an agent.",
+  },
+  "src/features/browser/lib/browser-shortcuts.ts": {
+    count: 1,
+    reason:
+      "finds the stage of the one Browser tile showing tab `key` (a tab's own unique key, not a repeating id) to replay a press on its page; a press comes only from a page on screen, since a hidden team's native page view is hidden.",
+  },
   "src/features/dashboard/components/hosted-menu-rect.ts": {
     count: 1,
     reason:
       "window message listener; answers only the frame whose window sent it (event.source), never by a repeating id.",
   },
   "src/features/dashboard/components/html-viewer.tsx": {
-    count: 4,
+    count: 3,
     reason:
-      "visibilitychange (page-level), focusin that only records the focus owner (no action), window blur that only clears this viewer's own focus hand-off flag when the app loses focus (no input, no id lookup), and a message listener matched on event.source.",
+      "focusin that only records the focus owner (no action), window blur that only clears this viewer's own focus hand-off flag when the app loses focus (no input, no id lookup), and a message listener matched on event.source. Its visibilitychange is the shared useDocumentVisible hook's.",
   },
   "src/features/dashboard/components/markdown-viewer.tsx": {
     count: 1,
@@ -87,6 +127,46 @@ const SITES: Record<string, { count: number; reason: string }> = {
     reason:
       "the open pin's overlay only: keydown (Esc), a capture pointerdown and window blur that collapse it, and one lookup of its own body by tile key, which is unique to the window; mounted once by the workbench, outside every team, and attached only while an overlay is open.",
   },
+  "src/features/dashboard/components/status-nav/inline-rename-row.tsx": {
+    count: 1,
+    reason:
+      "a capture pointerdown that only records the person clicking away from the open name field; the field is mounted once in the nav, outside every team, and the listener exists only while it is open.",
+  },
+  "src/features/dashboard/lib/new-doc-flow.ts": {
+    count: 4,
+    reason:
+      "two lookups of the open doc's body by path and a capture pointerdown and keydown that record the person's own input, all for about a second after a new doc opens; the window shows one body per path, outside every team, so no hidden team can answer.",
+  },
+  "src/features/shell/components/tile-host-mount.tsx": {
+    count: 1,
+    reason:
+      "window keydown for ⌘R on the focused app tile; installed only while the host's scope is active (useScopeActive), so a warm hidden team never takes it.",
+  },
+  "src/features/shell/components/tile-drop-handler.ts": {
+    count: 3,
+    reason:
+      "three lookups of the window's one title bar, one file-area row and the hidden area's \"‹n› tabs\" show button by test id, read once at drop time for the user's own drag; all exist once per window, outside every team, so no hidden team can answer.",
+  },
+  "src/features/shell/components/workbench.tsx": {
+    count: 1,
+    reason:
+      "window resize listener that re-measures the workbench's own element for the one window-level bar over it; it reads geometry only and takes no input, and is mounted once by the workbench outside every team.",
+  },
+  "src/features/shell/file-area/file-area-hint.tsx": {
+    count: 2,
+    reason:
+      "pointerover and pointerout only record whether the pointer is on a nav file row, to hide the hint (no action, no id lookup); the hint is mounted once with the file area, outside every team.",
+  },
+  "src/features/shell/file-area/file-area-region.tsx": {
+    count: 2,
+    reason:
+      "focusin and focusout only record whether focus is inside the file area (no action, no id lookup); the area is one window-level region beside main's slot, outside every team.",
+  },
+  "src/features/shell/file-area/file-area.ts": {
+    count: 3,
+    reason:
+      "lookups of the window's one file-area tab list and its tabs by role and the area's own data attribute, and of the focused element; the area is one window-level region, outside every team, so no hidden team holds a match.",
+  },
   "src/features/shell/components/status-line.tsx": {
     count: 1,
     reason:
@@ -96,15 +176,10 @@ const SITES: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: "window resize measurement; no input, no id lookup.",
   },
-  "src/features/viewer/components/agents-popover.ts": {
-    count: 7,
-    reason:
-      "an agents popover, anchored to the control the user opened; closes on its own outside press and acts on its own DOM, never by id.",
-  },
   "src/features/viewer/components/agents-tree-view.tsx": {
-    count: 1,
+    count: 2,
     reason:
-      "closes this view's own filter menu on an outside press; only while that menu is open, on its own field ref.",
+      "closes this view's own filter menu on an outside press, and places it again on a window resize; only while that menu is open, on its own refs.",
   },
   "src/features/viewer/components/fullscreen-overlay-shell.tsx": {
     count: 4,
@@ -130,14 +205,10 @@ const SITES: Record<string, { count: number; reason: string }> = {
     reason:
       "focusin and pointerdown only record whether focus was last inside this overlay's own shell ref (no action); its keys and watch use useScopeActive.",
   },
-  "src/features/viewer/components/story-hud.tsx": {
-    count: 2,
-    reason:
-      "Gated: the Escape keydown and the outside pointerdown both install only while ownsKeys (useScopeActive).",
-  },
   "src/shared/tiling/tile-group.tsx": {
-    count: 2,
-    reason: "drag-end listeners installed only for the duration of the user's own pointer drag.",
+    count: 5,
+    reason:
+      "drag-end listeners installed only for the duration of the user's own pointer drag (the panel resize and the divider's held readout); a window resize re-places a divider's hit strip, drawn by ScopedPortal, so nothing while its team is hidden.",
   },
   "src/features/viewer/hooks/use-session-prompt.ts": {
     count: 1,
@@ -146,6 +217,10 @@ const SITES: Record<string, { count: number; reason: string }> = {
   "src/features/viewer/hooks/use-sprint-registry.ts": {
     count: 1,
     reason: "window focus refresh of registry data; no input, no id lookup.",
+  },
+  "src/features/viewer/hooks/use-tile-find-edit-keys.ts": {
+    count: 2,
+    reason: "Gated: the ⌘F and ⇧⌘V keydowns each start with `!isScopeActive(teamKey)`.",
   },
   "src/features/viewer/hooks/use-tray-reorder.ts": {
     count: 8,
@@ -181,9 +256,9 @@ const SITES: Record<string, { count: number; reason: string }> = {
     reason: "singleton window focus/blur tracker for OS attention.",
   },
   "src/features/viewer/lib/tile-focus-feed.ts": {
-    count: 1,
+    count: 4,
     reason:
-      "Gated: the focusin listener returns when its target is in a hidden team (isInHiddenTeam); it only records which tile of the team on screen has focus.",
+      "Gated: the focusin and pointerdown listeners and the frames' focus messages all go through one check that returns when the target (or the frame that posted) is in a hidden team (isInHiddenTeam); the iframe lookup only finds which frame posted. It only records which tile of the team on screen has focus.",
   },
   "src/features/viewer/lib/tile-file-focus.ts": {
     count: 1,
@@ -197,6 +272,11 @@ const SITES: Record<string, { count: number; reason: string }> = {
   "src/features/viewer/stores/session-timers-store.ts": {
     count: 1,
     reason: "pagehide flush; page-level.",
+  },
+  "src/features/viewer/lib/focus-cascade.ts": {
+    count: 2,
+    reason:
+      "capture pointerdown and keydown while a requested terminal focus is retried; they only set a flag that ends the retry, do no id lookup, and are removed when the retry ends.",
   },
   "src/features/viewer/views/team-workspace-view.tsx": {
     count: 4,
@@ -226,6 +306,11 @@ const SITES: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason:
       "e2e control surface installed only under the test harness; not rendered in a team view.",
+  },
+  "src/app/e2e-windows-control.ts": {
+    count: 1,
+    reason:
+      "two-window e2e door registered only by the webdriver build; its seed waits for main's one tile host to mount, and reads nothing inside a team view.",
   },
   "src/app/hooks/use-dashboard-stream.ts": {
     count: 2,
@@ -275,6 +360,16 @@ const SITES: Record<string, { count: number; reason: string }> = {
     count: 2,
     reason:
       "the outside press closes this composer's own popup, and the suggestion id is derived from the instance's own list id; the Inbox is not a retained team view.",
+  },
+  "src/features/inbox/components/message-reactions.tsx": {
+    count: 1,
+    reason:
+      "closes this message's own who-reacted list on a press outside it; only while that list is open, tested against its own root ref, no id lookup.",
+  },
+  "src/features/workspaces-nav/components/workspaces-list.tsx": {
+    count: 2,
+    reason:
+      "dragend and drop clear this list's own drag state, installed only for the duration of the user's own drag; no input, no id lookup.",
   },
   "src/features/inbox/hooks/use-document-visible.ts": {
     count: 1,
@@ -355,6 +450,16 @@ const SITES: Record<string, { count: number; reason: string }> = {
     reason:
       "the one app-level shortcut handler, mounted once by App; reads the active team from the store.",
   },
+  "src/test/insert-text-stub.ts": {
+    count: 1,
+    reason:
+      "a test stub of the browser's insertText; tests install it and remove its one input listener, and the app never loads it.",
+  },
+  "src/shared/windows/satellite-shortcuts.ts": {
+    count: 1,
+    reason:
+      "a satellite's one shortcut handler, mounted once by its root; a satellite renders no hidden team.",
+  },
   "src/shared/hooks/use-window-focused.ts": {
     count: 4,
     reason: "records window and page focus state; no action, no id lookup.",
@@ -383,9 +488,9 @@ const SITES: Record<string, { count: number; reason: string }> = {
     reason: "diagnostic page-level listeners; no input.",
   },
   "src/shared/terminal/terminal-manager.ts": {
-    count: 3,
+    count: 5,
     reason:
-      "the singleton parking element and window blur/focus bookkeeping over owned displays; no team input.",
+      "the singleton parking element, window blur/focus bookkeeping over owned displays, and the page-shown redraw of displays on screen (a hidden team's are not); no team input.",
   },
   "src/shared/terminal/terminal-render-probe.ts": {
     count: 1,
@@ -397,6 +502,16 @@ const SITES: Record<string, { count: number; reason: string }> = {
 const PORTAL_SITE = /\bcreatePortal\s*(?:<[^>(]*>)?\(/g;
 
 const PORTAL_SITES: Record<string, { count: number; reason: string }> = {
+  "src/features/presence/components/agent-cursors.tsx": {
+    count: 6,
+    reason:
+      "an agent's cursor, its dock button, bubble chat, open chat and tab-pill face portal into the shown tile or pill they point at (found through queryShown) or into App's layer, and a leaving cursor floats in document.body as it goes; a hidden team's tiles are never a target.",
+  },
+  "src/features/presence/components/chat-tether.tsx": {
+    count: 1,
+    reason:
+      "the tether line between an agent's cursor and its chat is one SVG over the whole window, in document.body; App's, never in a team subtree.",
+  },
   "src/shared/lib/warm-scopes/owning-scope.tsx": {
     count: 1,
     reason:
@@ -405,6 +520,16 @@ const PORTAL_SITES: Record<string, { count: number; reason: string }> = {
   "src/features/shell/host-menu-layer.tsx": {
     count: 1,
     reason: "one app-level layer mounted outside every team; it serves the single shown request.",
+  },
+  "src/shared/tiling/tile-host.tsx": {
+    count: 1,
+    reason:
+      "portals the tile bodies into the main row's one body layer; the host mounts for the active team only.",
+  },
+  "src/shared/tiling/mosaic-view.tsx": {
+    count: 1,
+    reason:
+      "keepLeavesMounted portals each leaf into its own detached element, which a cell of the same mosaic adopts; it never reaches the body, so a hidden team's leaves stay inside its hidden wrapper.",
   },
   "src/features/shell/right-pane/use-reparenting-panel-bodies.tsx": {
     count: 1,
@@ -429,6 +554,16 @@ const PORTAL_SITES: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: "one app-level provider mounted in main.tsx outside every team; one request at a time.",
   },
+  "src/features/viewer/components/shared-workspace-tray.tsx": {
+    count: 1,
+    reason:
+      "puts the open-work strip in the full-screen title-bar switcher slot; the shared tray is mounted once for the active team, so no hidden team renders into it.",
+  },
+  "src/features/viewer/components/tile-tab-frame.tsx": {
+    count: 1,
+    reason:
+      "portals a tile's tab bar into the column bar its own tile host drew in that host's top row, not to the body; the bar and its tile stay inside the team's hidden wrapper.",
+  },
   "src/features/viewer/components/workspace-tray.tsx": {
     count: 1,
     reason:
@@ -438,6 +573,11 @@ const PORTAL_SITES: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason:
       "portals the team's right pane into that team's own right-pane host in the workbench, which is hidden with the team; the pane keeps its state, so it cannot unmount.",
+  },
+  "src/features/workspaces-nav/components/left-nav-views.tsx": {
+    count: 1,
+    reason:
+      "portals the team's file list into a node the team's own nav made, which moves between that nav's Context pane and Files section; both sit inside the team's hidden wrapper.",
   },
 };
 
@@ -522,7 +662,7 @@ describe("hidden-team boundary", () => {
     ["an ungated keydown listener", 'document.addEventListener("keydown", onKey);'],
     ["a singular querySelector", 'document.querySelector("[data-viewer-content]");'],
     ["a querySelectorAll", 'document.querySelectorAll("[data-viewer-content]");'],
-    ["a getElementById", 'document.getElementById("story-hud-toggle");'],
+    ["a getElementById", 'document.getElementById("some-toggle");'],
     ["a typed window listener", 'window.addEventListener<"pointerdown">("pointerdown", on);'],
   ])("%s", (_name, site) => {
     it("fails in an existing retained file", () => {

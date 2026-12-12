@@ -31,10 +31,8 @@ vi.mock("@/shared/windows/listen-scoped", () => ({
   },
 }));
 const reads = vi.hoisted(() => ({
-  getPublishSet: vi.fn(),
   sourceChangeset: vi.fn(),
 }));
-vi.mock("./publish-set-source", () => ({ getPublishSet: reads.getPublishSet }));
 vi.mock("./source-redline-source", () => ({ sourceChangeset: reads.sourceChangeset }));
 
 // The 14:02 fixture's story 431: its context worktree, its source worktree, and its
@@ -154,6 +152,11 @@ async function settle() {
   });
 }
 
+/** How many times the context worktree's changeset was read. */
+function contextReads(): number {
+  return reads.sourceChangeset.mock.calls.filter(([repo]) => repo.cwd === CTX_PATH).length;
+}
+
 function moveHead(repoPath = ORG_ROOT) {
   act(() => {
     for (const h of moved.handlers) h({ payload: { repoPath, kinds: ["head"] } });
@@ -163,15 +166,12 @@ function moveHead(repoPath = ORG_ROOT) {
 beforeEach(() => {
   renders = 0;
   moved.handlers = [];
-  reads.getPublishSet.mockReset().mockResolvedValue({
-    buckets: [{ workspaceRef: { id: "x", label: "x", kind: "story" }, count: 2, files: [] }],
-    general: { count: 10, files: [] },
-  });
   reads.sourceChangeset
     .mockReset()
-    .mockImplementation(async (repo: { kind: string }) =>
-      repo.kind === "remote" ? [{}, {}, {}] : [],
-    );
+    .mockImplementation(async (repo: { kind: string; cwd?: string }) => {
+      if (repo.kind === "remote") return [{}, {}, {}];
+      return repo.cwd === CTX_PATH ? Array.from({ length: 12 }, () => ({})) : [];
+    });
   setScene();
 });
 
@@ -220,7 +220,7 @@ describe("useStoryWorktrees", () => {
     render(<Probe shown />);
     await settle();
     expect(latest.rows.map((r) => [r.count, r.error])).toEqual([
-      [12, null],
+      [1, null],
       [1, null],
       [undefined, "machine read failed"],
     ]);
@@ -243,12 +243,12 @@ describe("useStoryWorktrees", () => {
   it("reads nothing until shown", async () => {
     const view = render(<Probe shown={false} />);
     await settle();
-    expect(reads.getPublishSet).toHaveBeenCalledTimes(0);
+    expect(contextReads()).toBe(0);
     expect(reads.sourceChangeset).toHaveBeenCalledTimes(0);
     expect(latest.rows.every((r) => r.count === undefined)).toBe(true);
     view.rerender(<Probe shown />);
     await settle();
-    expect(reads.getPublishSet).toHaveBeenCalledTimes(1);
+    expect(contextReads()).toBe(1);
   });
 
   it("ignores the active team and another team's worktree", async () => {
@@ -275,29 +275,29 @@ describe("useStoryWorktrees", () => {
   it("recounts once on a head move while shown, and marks stale while hidden", async () => {
     const view = render(<Probe shown />);
     await settle();
-    expect(reads.getPublishSet).toHaveBeenCalledTimes(1);
+    expect(contextReads()).toBe(1);
     // The app never reports a worktree's own path or another org's root.
     moveHead(CTX_PATH);
     moveHead("/orgs/other");
     await settle();
-    expect(reads.getPublishSet).toHaveBeenCalledTimes(1);
+    expect(contextReads()).toBe(1);
     moveHead();
     await settle();
-    expect(reads.getPublishSet).toHaveBeenCalledTimes(2);
+    expect(contextReads()).toBe(2);
     view.rerender(<Probe shown={false} />);
     moveHead();
     await settle();
-    expect(reads.getPublishSet).toHaveBeenCalledTimes(2);
+    expect(contextReads()).toBe(2);
     expect(latest.stale).toBe(true);
     view.rerender(<Probe shown />);
     await settle();
-    expect(reads.getPublishSet).toHaveBeenCalledTimes(3);
+    expect(contextReads()).toBe(3);
     expect(latest.stale).toBe(false);
     // Showing again with nothing moved reads nothing.
     view.rerender(<Probe shown={false} />);
     view.rerender(<Probe shown />);
     await settle();
-    expect(reads.getPublishSet).toHaveBeenCalledTimes(3);
+    expect(contextReads()).toBe(3);
   });
 
   it("does not re-render on a store update for another team's agent", async () => {

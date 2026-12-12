@@ -4,6 +4,7 @@ import { Lock } from "lucide-react";
 import type { ResolvedNavSource } from "@/shared/hooks/use-nav-source";
 import { useMemo } from "react";
 
+import { NewMenuButton } from "./new-menu";
 import { AgentContextPivot } from "@/features/agent-context/components/agent-context-pivot";
 import type { AgentContextPivot as PivotState } from "@/features/agent-context/hooks/use-agent-context";
 import type { NavAgentContext } from "@/features/agent-context/lib/nav-agent-context";
@@ -19,15 +20,18 @@ import { useContextGit } from "@/features/git-sync/store/use-context-git-store";
 import { useTeamRepoGlyphMap } from "@/shared/lib/pipeline-graph";
 import { NO_TEAM_SENTINEL, useActiveTeamKey } from "@/shared/lib/team-key";
 import { useIsLightViewerTheme } from "@/shared/lib/viewer-theme";
+import { openChangeInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
 /**
  * The left nav's scope row: whose view of the team the tree shows on the left, the context
  * repo's status button on the right (`⎇ branch | ↑N ↓M`).
  *
- * The org/team identity and its switcher live only in the title bar, so this row never restates
- * them. A two-column grid and an `@container`: the scope label sheds its qualifiers below 18rem,
+ * The org/team identity and its switcher live only in the window bar above it (or the title bar,
+ * where there still is one), so this row never restates them. A two-column grid and an `@container`: the scope label sheds its qualifiers below 18rem,
  * the status button sheds its words, and an agent's context summary spans the line below both.
+ * The row is one line at any nav width: the buttons' column shrinks too, and each label that
+ * can't fit ends in an ellipsis with its full text in its tooltip.
  * The row has no divider of its own: it reads as one block with the filter row underneath.
  *
  * It also mounts the one reader of the team's context repo (changed files + status) that the
@@ -65,27 +69,34 @@ export function LeftNavHeader({
     if (!orgRoot) return;
     const v = useViewerStore.getState();
     v.setNavLens(teamKey, { view: "changes" });
-    v.openChangeTab(teamKey, navRepoPath, joinOrgPath(orgRoot, relPath), true);
+    const filePath = joinOrgPath(orgRoot, relPath);
+    // With tiles on, the change opens as a tile tab showing its Changes, as the Changes rows do.
+    if (openChangeInTiles(teamKey, navRepoPath, filePath)) return;
+    v.openChangeTab(teamKey, navRepoPath, filePath, true);
   };
 
   return (
     <div
-      className="@container grid flex-shrink-0 select-none grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 px-2 pt-1.5 pb-1"
+      className="@container grid flex-shrink-0 select-none grid-cols-[minmax(0.75rem,1fr)_minmax(0,max-content)] items-center gap-x-2 px-2 pt-1.5 pb-1"
       data-testid="left-nav-scope-row"
     >
       {resolvedSource?.source.kind === "private" ? (
         <span
-          className="flex items-center gap-1 text-xs"
+          className="flex min-w-0 items-center gap-1 text-xs"
           title="Your private files. Only you see them. Choose main · your clone in the View menu to see the team files."
+          data-testid="left-nav-private-label"
         >
-          <Lock size={12} aria-hidden />
-          Private <span className="text-muted-foreground @max-[18rem]:hidden">· only you</span>
+          <Lock size={12} className="flex-none" aria-hidden />
+          <span className="min-w-0 truncate">
+            Private <span className="text-muted-foreground @max-[18rem]:hidden">· only you</span>
+          </span>
         </span>
       ) : (
         <ScopePicker pivot={pivot} />
       )}
-      <div className="col-start-2 row-start-1 flex min-w-0 items-center gap-1.5">
+      <div className="col-start-2 row-start-1 flex min-w-0 items-center gap-1.5 @max-[12rem]:gap-1">
         {teamKey !== NO_TEAM_SENTINEL && <UnsavedTeamEditsButton teamKey={teamKey} />}
+        {teamKey !== NO_TEAM_SENTINEL && <NewMenuButton teamKey={teamKey} />}
         {resolvedSource?.source.kind === "private" ? (
           <PrivateRepoStatusButton
             orgName={org}

@@ -49,6 +49,12 @@ vi.mock("@/shared/lib/open-management-tab", () => ({
   openManagementTab: (path: string) => openTabs.push(path),
 }));
 
+const { tiles } = vi.hoisted(() => ({ tiles: { on: false } }));
+vi.mock("@/features/shell/lib/use-tiles-flag", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/shell/lib/use-tiles-flag")>()),
+  useTilesFlag: () => tiles.on,
+}));
+
 const TRIAGE = "acme/backend/triage";
 const SCRIBE = "acme/backend/scribe";
 
@@ -58,6 +64,7 @@ let events: MockEventBus;
 let activeAccounts: Partial<Record<"claude" | "codex", string>>;
 
 beforeEach(() => {
+  tiles.on = false;
   useAgentListProjectionStore.setState({ spend: {} });
   useRoleEditorStore.setState({ teamKey: null, role: null, dirty: false, pendingLeave: null });
   openTabs.length = 0;
@@ -151,6 +158,42 @@ it("keeps a routine seed through the real agent choice and opens its filled form
     routineOwner: SCRIBE,
     creating: true,
     createSeed: seed,
+  });
+});
+
+describe("Agents tab: the list beside the definition", () => {
+  /** The tab on its own: the sidebar's list is not rendered here. */
+  function renderTabAlone() {
+    return render(
+      <TooltipProvider>
+        <AgentsTab filePath="virtual://agents" teamContentPath="" />
+      </TooltipProvider>,
+    );
+  }
+
+  it("lists the agents, with New agent, beside the selected agent's definition", async () => {
+    renderTabAlone();
+    await waitFor(() => expect(useAgentsStore.getState().rows?.length).toBeGreaterThan(0));
+    act(() => showAgent(TRIAGE));
+    await screen.findByTestId("agent-overview");
+    const panel = document.getElementById("agents-panel-agents")!;
+    expect(within(panel).getByTestId("agent-list-column")).toBeInTheDocument();
+    expect(within(panel).getAllByTestId("agent-row").length).toBeGreaterThan(0);
+    expect(within(panel).getByRole("button", { name: "New agent" })).toBeInTheDocument();
+    // Schedule and Roles still switch as before.
+    fireEvent.mouseDown(screen.getByTestId("agents-view-schedule"), { button: 0 });
+    await waitFor(() => expect(document.getElementById("agents-panel-schedule")).not.toBeNull());
+    expect(document.getElementById("agents-panel-agents")).toBeNull();
+    fireEvent.mouseDown(screen.getByTestId("agents-view-roles"), { button: 0 });
+    await waitFor(() => expect(useAgentsStore.getState().tabView).toBe("roles"));
+    expect(screen.queryByRole("button", { name: "New agent" })).toBeNull();
+  });
+
+  it("with no agent selected, the empty state points to the Agents list in the sidebar", async () => {
+    renderTabAlone();
+    const empty = await screen.findByTestId("agent-detail-empty");
+    expect(empty).toHaveTextContent("Agents list in the sidebar");
+    expect(empty.textContent).not.toMatch(/on the left/);
   });
 });
 
@@ -256,7 +299,75 @@ describe("Agents tab", () => {
     }
   });
 
-  it("groups Mine then one group per team, each by name, every row with its facts", async () => {
+  it("with tiles on, lists the same agents in one flat list with no Mine or team headings", async () => {
+    await loaded();
+    const grouped = rowKeys();
+    cleanup();
+    tiles.on = true;
+    await loaded();
+    expect(rowKeys()).toEqual(grouped);
+    expect(screen.queryByRole("region", { name: "Mine" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Shared" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Mine" })).toBeNull();
+    // The groups' order, concatenated: Mine first, then the shared agents by name.
+    expect(grouped.slice(0, 4)).toEqual([
+      "_personal/1/personal/dev",
+      "acme/backend/reviewer",
+      SCRIBE,
+      TRIAGE,
+    ]);
+    expect(screen.getByTestId("agent-list").querySelector(".overflow-y-auto")).toHaveClass(
+      "pt-1.5",
+    );
+    expect(
+      within(rowOf(TRIAGE)).getByRole("button", { name: "Launch Triage" }),
+    ).toBeInTheDocument();
+  });
+
+  describe("the open context repo", () => {
+    const elsewhere = () => {
+      const row = useAgentsStore.getState().rows!.find((r) => r.key === TRIAGE)!;
+      return { ...row, key: "elsewhere/ops/outsider", org: "elsewhere", name: "Outsider" };
+    };
+    const addOutsider = () =>
+      act(() => useAgentsStore.setState((s) => ({ rows: [...(s.rows ?? []), elsewhere()] })));
+
+    it("with tiles on, lists Mine and the open repo's agents, not another repo's", async () => {
+      tiles.on = true;
+      await loaded();
+      addOutsider();
+      expect(rowKeys()).not.toContain("elsewhere/ops/outsider");
+      expect(rowKeys()).toEqual(expect.arrayContaining(["_personal/1/personal/dev", TRIAGE]));
+      // Opening another repo changes the list with no reload; the store keeps every row.
+      act(() => useOrgStore.setState({ activeOrgSlug: "elsewhere" }));
+      await waitFor(() => expect(rowKeys()).toContain("elsewhere/ops/outsider"));
+      expect(rowKeys()).not.toContain(TRIAGE);
+      expect(rowKeys()).toContain("_personal/1/personal/dev");
+      expect(useAgentsStore.getState().rows!.some((r) => r.key === TRIAGE)).toBe(true);
+    });
+
+    it("with tiles off, lists every repo's agents in the one Shared group", async () => {
+      await loaded();
+      addOutsider();
+      const shared = screen.getByRole("region", { name: "Shared" });
+      expect(
+        within(shared)
+          .getAllByTestId("agent-row")
+          .map((r) => r.dataset.agentKey),
+      ).toContain("elsewhere/ops/outsider");
+      expect(screen.getAllByTestId("agent-shared-group")).toHaveLength(1);
+    });
+  });
+
+  it("with tiles on and no agents, still says there are none", async () => {
+    tiles.on = true;
+    await loaded();
+    act(() => useAgentsStore.setState({ rows: [] }));
+    expect(await screen.findByTestId("agent-list-empty")).toHaveTextContent("No agents yet");
+    expect(screen.queryByTestId("agent-shared-group")).toBeNull();
+  });
+
+  it("groups Mine then Shared, each by name, every row with its facts", async () => {
     await loaded();
     const mine = screen.getByRole("region", { name: "Mine" });
     expect(
@@ -264,7 +375,7 @@ describe("Agents tab", () => {
         .getAllByTestId("agent-row")
         .map((r) => r.dataset.agentKey),
     ).toEqual(["_personal/1/personal/dev"]);
-    const team = screen.getByRole("region", { name: "backend · acme" });
+    const team = screen.getByRole("region", { name: "Shared" });
     expect(
       within(team)
         .getAllByTestId("agent-row")
@@ -616,6 +727,60 @@ describe("Agents tab", () => {
     expect(s.workspacePanelCollapsed).toBe(false);
     // The right pane is for user surfaces: the link no longer opens it.
     expect(s.rightPaneOpen).toBe(false);
+  });
+
+  describe("with tiles on, N running never opens the bottom pane", () => {
+    const { terminalLayout: flagOff, terminalSplitRatio } = useViewerStore.getState();
+    const tilesOn = () => ({ ...flagOff, tiles: true });
+    afterEach(() => useViewerStore.setState({ terminalLayout: flagOff, terminalSplitRatio }));
+
+    it.each(["agent-running-action", "agent-running"])(
+      "%s with the pane collapsed shows the definition and leaves the pane collapsed",
+      async (testId) => {
+        useViewerStore.setState({ terminalLayout: tilesOn() });
+        await loaded();
+        const layout: string[] = [];
+        const stop = useViewerStore.subscribe((s) =>
+          layout.push(`${s.layoutMode}:${s.terminalVisible}`),
+        );
+        fireEvent.click(within(rowOf(TRIAGE)).getByTestId(testId));
+        stop();
+        const s = useViewerStore.getState();
+        // Not even one frame expanded: no store write ever showed the terminal.
+        expect(layout.filter((l) => l !== "viewer:false")).toEqual([]);
+        expect(s.workspacePanelCollapsed).toBe(true);
+        // The filter would wait in a list nobody sees: it stays unset.
+        expect(s.agentsListFilter).toBeNull();
+        // The definition shows in the Agents tab, which is already open here.
+        expect(useAgentsStore.getState().selectedKey).toBe(TRIAGE);
+      },
+    );
+
+    it("with the pane open, it unfolds the filtered list and keeps the pane's mode and height", async () => {
+      useViewerStore.setState({
+        terminalLayout: tilesOn(),
+        layoutMode: "shared",
+        terminalVisible: true,
+        terminalSplitRatio: 0.37,
+      });
+      await loaded();
+      fireEvent.click(within(rowOf(TRIAGE)).getByTestId("agent-running-action"));
+      const s = useViewerStore.getState();
+      expect(s.agentsListFilter).toEqual({ agentKey: TRIAGE, name: "Triage" });
+      expect(s.workspacePanelCollapsed).toBe(false);
+      expect(s.layoutMode).toBe("shared");
+      expect(s.terminalVisible).toBe(true);
+      expect(s.terminalSplitRatio).toBe(0.37);
+    });
+
+    it("with the CLI full screen, it stays full screen", async () => {
+      useViewerStore.setState({ terminalLayout: tilesOn(), layoutMode: "console" });
+      await loaded();
+      fireEvent.click(within(rowOf(TRIAGE)).getByTestId("agent-running"));
+      const s = useViewerStore.getState();
+      expect(s.layoutMode).toBe("console");
+      expect(s.agentsListFilter).toEqual({ agentKey: TRIAGE, name: "Triage" });
+    });
   });
 
   it("links N routines to Agents → Schedule filtered to the agent (SPEC §10)", async () => {

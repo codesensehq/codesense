@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { ReloadStateCapture } from "../lib/reload-state";
+import { UNDER_PANEL_PAD } from "@/shared/lib/panel-behaviour";
 import { useOwningScope } from "@/shared/lib/warm-scopes";
 import { basename, isAbsolute, join } from "@/shared/lib/path";
 import { FrameOutbox } from "../lib/frame-outbox";
@@ -14,6 +15,7 @@ import {
 import { usePaneFileDrop } from "../hooks/use-pane-file-drop";
 import { deliverMenuAction } from "./menu-action-delivery";
 import { hostedMenuRect } from "./hosted-menu-rect";
+import { useFrameShown } from "./use-frame-shown";
 import { HostMenuContext, type HostMenuRequest } from "@/features/shell/host-menu-context";
 import {
   registerFrame,
@@ -26,13 +28,24 @@ import { focusActiveWorkspaceTerminal } from "@/features/viewer/lib/focus-cascad
 import { buildTeamKey, parseTeamKey } from "@/shared/lib/team-key";
 import { useViewerStore, selectFocusedSession } from "@/shared/stores/viewer-store";
 import { messageFrameHeight } from "@/features/weft/lib/inbox-message-frame";
-import { matchShortcut } from "@/shared/hooks/use-shortcut-handler";
-import { dispatchFrameShortcut, getMenuActionGate } from "@/app/menu-action-dispatch";
+import {
+  matchShortcut,
+  sayUnavailable,
+  windowDispatchGate,
+} from "@/shared/hooks/handle-shortcut-keydown";
+import { unavailableHere } from "@/shared/lib/shortcuts/is-dispatchable";
+import { dispatchFrameShortcut } from "@/app/menu-action-dispatch";
 import { useShortcutsStore } from "@/shared/stores/shortcuts-store";
 import {
   registerRenderedDocument,
   type RenderedDocumentFormat,
 } from "@/shared/hooks/use-rendered-document-bridge";
+import {
+  registerAppActionTarget,
+  registerAppSettingsTarget,
+  registerDriveTarget,
+} from "@/shared/hooks/use-app-action-bridge";
+import { registerSnapshotTrigger } from "@/shared/lib/snapshot-request";
 import { releaseFrame, type FrameRecord, type RenderedDocumentCapture } from "@/tauri/commands";
 import {
   useState,
@@ -40,6 +53,7 @@ import {
   useEffect,
   useLayoutEffect,
   useCallback,
+  useId,
   useMemo,
   useRef,
   type ReactNode,
@@ -52,14 +66,37 @@ import {
   type SlotId,
 } from "@/features/shell/slots/slot-registry";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Camera } from "lucide-react";
 import { toast } from "sonner";
-import { bridgeResolveOpenTarget, getHttpApiPort, writeContentFile } from "@/tauri/commands";
+import {
+  bridgeOpenTargetUpstream,
+  bridgeResolveOpenTarget,
+  getHttpApiPort,
+  writeContentFile,
+} from "@/tauri/commands";
 import { switchContext } from "@/features/viewer/lib/context-switch";
+import { docsPageHistory, stepDocsPage } from "@/features/viewer/lib/docs-page-nav";
+import { subscribePageHistory } from "@/features/viewer/lib/tile-page-history";
+import { tileLinkNavigate } from "@/features/viewer/lib/tile-link-navigate";
+import { isNotFound, openFromRemote } from "@/features/viewer/lib/remote-file-view";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
 import { isMainWindow } from "@/shared/lib/current-window";
+import { dispatchSatelliteMenuAction } from "@/shared/windows/menu-listener";
+import {
+  closeSatelliteForCmdW,
+  satelliteClaims,
+  satelliteGate,
+} from "@/shared/windows/satellite-shortcuts";
 import { openInMain } from "@/shared/windows/move-commands";
+import { opensInMain } from "@/shared/windows/viewer-target";
 import { useOrgStore } from "@/shared/stores/org-store";
+import { EmptyState } from "@/shared/components/empty-state";
+import {
+  agentPageHint,
+  openAgentFullView,
+  teamAgentPage,
+} from "@/features/inbox/lib/agent-full-view";
+import { useDocumentVisible } from "@/features/inbox/hooks/use-document-visible";
+import { useProjectedTeamAgents } from "@/features/viewer/lib/agent-list-projection";
 import {
   BASELINE_SANDBOX,
   HTML_FRAME_ALLOW,
@@ -84,7 +121,7 @@ import { useRegisterDashboardLaunchController } from "./dashboard-launch-control
 import { type DocTheme } from "./doc-theme";
 import { usePaneFirstPaint } from "./pane-startup-surface";
 import { useNavSelectionPush, type NavSelection } from "./nav-selection";
-import { dashboardPrefsKey } from "../lib/dashboard-prefs";
+import { dashboardPrefsKey, onPrefsWritten, paneEntryPrefsKey } from "../lib/dashboard-prefs";
 import { pageSdk } from "../lib/page-sdk";
 import { FRAME_PRESENTATION_UNAVAILABLE } from "../lib/frame-presentation";
 import { READ_VERBS, resolveFrameCall, type BridgeMessageIdentity } from "./html-bridge";
@@ -92,6 +129,13 @@ import { hasMod, keydownEvent, modifiersFrom } from "@/shared/lib/shortcuts/keys
 import { pageNamesKeysAsMac } from "@/shared/lib/local-machine";
 import { focusTileTab } from "@/shared/tiling/hosted-frame";
 import { closePinOverlay } from "@/features/shell/lib/pinned-edge-store";
+import type { DriveStep } from "@/features/dashboard/lib/tile-driver/step-events";
+import { awaitArrival } from "@/features/presence/lib/cursor-arrivals";
+import {
+  frameStep,
+  placeFrameStep,
+  stepEmitter,
+} from "@/features/dashboard/lib/tile-driver/step-emitter";
 
 // SW-SD-1: cap the wait for a doc to answer a `codesense:snapshot-request` so a
 // wedged/never-responding doc can't strand a pending correlation entry or leave
@@ -99,6 +143,10 @@ import { closePinOverlay } from "@/features/shell/lib/pinned-edge-store";
 /** A frame whose page never acks its theme still reveals after this. */
 const THEME_ACK_FALLBACK_MS = 500;
 const SNAPSHOT_TIMEOUT_MS = 10_000;
+/** A view action's handler gets 5 s in the tile; the parent waits a little longer for its answer. */
+const APP_ACTION_TIMEOUT_MS = 5_500;
+/** A tile driver op (an agent's read or generic action): paced typing of a long text takes a while. */
+const DRIVE_TIMEOUT_MS = 19_000;
 
 // Child-frame focus does not bubble into the host document.
 const focusOwner: {
@@ -136,6 +184,9 @@ const LIVE_SANDBOX =
 // when this file is in the changed set.
 type HtmlViewerProps = CommonViewerProps & {
   viewStateKey?: string;
+  /** The app tile instance this frame shows (AD-23), when the host names one: its settings
+   *  outlive the frame. */
+  instanceId?: string;
   pendingHash?: string | null;
   onPendingHashConsumed?: () => void;
   frameTitle?: string;
@@ -171,13 +222,13 @@ type HtmlViewerProps = CommonViewerProps & {
    * side of the diff toggle) from the git blob instead of the working tree.
    */
   baselineSource?: { orgRoot: string; relPath: string; tree?: string } | null;
-  /** Draw the Snapshot band on a live doc (default true). A host showing the doc
+  /** Offer Snapshot on a live doc, from its file tab's ⋯ menu (default true). A host showing the doc
    *  beside another (a side-by-side diff) turns it off so both start level. */
   snapshot?: boolean;
   /**
    * Render a custom right pane: the file `fileName` in `panesDir` on the `/pane`
    * route, with the SDK's reads bound to `contentRoot`. A pane has no Snapshot
-   * band and does not close the centre tab on ⌘W.
+   * item and does not close the centre tab on ⌘W.
    */
   pane?: {
     contentRoot: string;
@@ -225,7 +276,7 @@ type HtmlViewerProps = CommonViewerProps & {
    * gets. `filePath` is then the message's doc key ({@link messageDocKey}), which
    * the action gate and launch controller key on, and `teamContentPath` is the
    * message's team content root (bridge reads anchor there). Like a pane, it has
-   * no Snapshot band and does not close the centre tab on ⌘W.
+   * no Snapshot and does not close the centre tab on ⌘W.
    */
   message?: BridgeMessageIdentity | null;
   /** Told the doc's laid-out height whenever it changes (message docs report it),
@@ -260,55 +311,37 @@ export type FrameShortcutHandler = (
   textFieldTarget: boolean,
 ) => boolean;
 
-/** Match a key forwarded from a frame against the registry with the host's UI gate,
- *  and run what it finds. */
-function dispatchFrameKey(
+/** Match a key forwarded from a frame against the registry with this window's gate, and run
+ *  what it finds: `main` runs it, a satellite dispatches it by the forward rule as its own keys
+ *  do (`satellite-shortcuts.ts`). */
+export function dispatchFrameKey(
   key: KeyboardEventInit & { key: string; code: string },
   editorTarget = false,
   textFieldTarget = false,
 ): boolean {
+  const main = isMainWindow();
+  const gate = main ? windowDispatchGate() : satelliteGate();
   const action = matchShortcut(
     keydownEvent(key),
     useShortcutsStore.getState().shortcuts,
-    getMenuActionGate(),
+    gate,
     editorTarget,
     textFieldTarget,
   );
-  if (action) dispatchFrameShortcut(action.id);
-  return !!action;
-}
-
-/** What a doc's `sessions()` would return now, as a comparable key. Every live
- *  viewer asks on every roster write (heartbeats included), so the key is built
- *  once per change of either store, not once per viewer. */
-/** Whether `frame` is laid out on screen: false while it or an ancestor is
- *  `display:none` (an inactive kept-alive tab, a collapsed section) or it has no
- *  area. True where
- *  the browser can't tell. */
-function useFrameShown(frame: HTMLIFrameElement | null): boolean {
-  const [shown, setShown] = useState(true);
-  useEffect(() => {
-    if (!frame || typeof IntersectionObserver !== "function") return;
-    const observer = new IntersectionObserver((entries) => {
-      const entry = entries[entries.length - 1];
-      if (entry)
-        setShown(entry.boundingClientRect.width > 0 && entry.boundingClientRect.height > 0);
-    });
-    observer.observe(frame);
-    return () => observer.disconnect();
-  }, [frame]);
-  return shown;
-}
-
-/** Whether the app window itself is on screen. */
-function useDocumentVisible(): boolean {
-  const [shown, setShown] = useState(() => document.visibilityState !== "hidden");
-  useEffect(() => {
-    const onChange = () => setShown(document.visibilityState !== "hidden");
-    document.addEventListener("visibilitychange", onChange);
-    return () => document.removeEventListener("visibilitychange", onChange);
-  }, []);
-  return shown;
+  if (!action) return false;
+  // A key that can't act here says why, in this window: forwarded, it would act on `main`'s own.
+  const reason = unavailableHere(action, gate);
+  if (reason) {
+    sayUnavailable(action, reason);
+    return true;
+  }
+  if (main) {
+    dispatchFrameShortcut(action.id);
+    return true;
+  }
+  if (!satelliteClaims(action)) return false;
+  void dispatchSatelliteMenuAction(action.id, "frame");
+  return true;
 }
 
 /** How long a doc whose load pre-check failed at the network level (no HTTP
@@ -385,6 +418,7 @@ const heldReadKey = (command: unknown, args: unknown): string | null => {
 
 export function HtmlViewer({
   filePath,
+  instanceId,
   frameTitle,
   captureUnavailable,
   presented = true,
@@ -526,6 +560,7 @@ export function HtmlViewer({
           documentPath: frameDocumentPath,
           contentRoot: pane?.contentRoot ?? teamContentPath,
           slot: slotId,
+          ...(instanceId ? { instance: instanceId } : {}),
           ...(pane?.builtinTeam ? { builtinTeam: pane.builtinTeam } : {}),
           ...(message && !baselineSource
             ? { message: { org: message.org, team: message.team, messageId: message.messageId } }
@@ -610,6 +645,24 @@ export function HtmlViewer({
     >(),
   );
   const snapshotIdRef = useRef(0);
+  // View actions (`tile_act`): the parent→tile round trip, by the parent's own id.
+  const appActionWaitersRef = useRef(
+    new Map<number, { resolve: () => void; reject: (e: Error) => void; timer: number }>(),
+  );
+  const appActionIdRef = useRef(0);
+  // Generic agent control: the tile driver's answers, by the parent's own id.
+  const driveWaitersRef = useRef(
+    new Map<
+      number,
+      {
+        resolve: (v: unknown) => void;
+        reject: (e: Error) => void;
+        timer: number;
+        /** The op's step emitter, when the engine sent its event: steps become action events. */
+        onStep?: ((step: DriveStep) => void) | null;
+      }
+    >(),
+  );
   const rejectCaptures = useCallback(() => {
     snapshotWaitersRef.current.forEach((w) => {
       clearTimeout(w.timer);
@@ -757,9 +810,17 @@ export function HtmlViewer({
   // other tree, shown for comparison, never a running dashboard.
   const live = !baselineSource;
   const isPane = !!pane;
-  // A pane or a message sits inside another surface: no Snapshot band, no ⌘W tab
+  // A pane or a message sits inside another surface: no Snapshot, no ⌘W tab
   // close, themed to where it sits, links resolve from the team content root.
   const embedded = isPane || !!message;
+  // The file tab's ⋯ "Snapshot to context" runs this same trigger. A baseline render, a pane or a
+  // message has no snapshot archive, so only a live, hosted-as-a-file doc offers it.
+  const canSnapshot = live && !embedded && snapshot && presented && !!filePath;
+  useEffect(() => {
+    if (!canSnapshot) return;
+    return registerSnapshotTrigger(filePath, handleSnapshotClick);
+  }, [canSnapshot, filePath, handleSnapshotClick]);
+
   const messageOrg = message?.org;
   const messageTeam = message?.team;
   const messageId = message?.messageId;
@@ -830,6 +891,102 @@ export function HtmlViewer({
     baseViewerUrl && candidateAtBoot
       ? `${baseViewerUrl}${baseViewerUrl.includes("?") ? "&" : "?"}codesenseCandidate=1`
       : baseViewerUrl;
+
+  const deliverAppAction = useCallback(
+    (action: string, args: Record<string, unknown>): Promise<void> => {
+      const cw = iframeRef.current?.contentWindow;
+      if (!cw || typeof port !== "number")
+        return Promise.reject(new Error("the tile is not ready"));
+      const id = ++appActionIdRef.current;
+      return new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(() => {
+          if (appActionWaitersRef.current.delete(id)) reject(new Error("timeout"));
+        }, APP_ACTION_TIMEOUT_MS);
+        appActionWaitersRef.current.set(id, { resolve, reject, timer });
+        cw.postMessage({ type: "codesense:app-action", id, action, args }, frameOrigin ?? "*");
+      });
+    },
+    [port, frameOrigin],
+  );
+
+  const driveTile = useCallback(
+    (request: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> => {
+      const cw = iframeRef.current?.contentWindow;
+      if (!cw || typeof port !== "number")
+        return Promise.reject(new Error("the tile is not ready"));
+      const id = ++appActionIdRef.current;
+      // The op's event (its agent, why) stays in the host: the page gets the op alone.
+      const { event, ...op } = request;
+      const emit = stepEmitter(event);
+      // The agent whose cursor shows this action: the frame presses once it is there.
+      const session = (event as { by?: { session?: unknown } } | undefined)?.by?.session;
+      const cursor = typeof session === "string" && session !== "" ? session : null;
+      const onStep =
+        emit &&
+        ((step: DriveStep) => {
+          emit(placeFrameStep(step, iframeRef.current));
+          if (cursor && step.step === "moving" && !step.follow)
+            void awaitArrival(cursor, Date.now()).then(() =>
+              cw.postMessage({ type: "codesense:drive-arrived", id }, frameOrigin ?? "*"),
+            );
+        });
+      return new Promise<unknown>((resolve, reject) => {
+        const timer = window.setTimeout(() => {
+          if (driveWaitersRef.current.delete(id))
+            reject(new Error("the tile did not answer; it may not take agent control"));
+        }, DRIVE_TIMEOUT_MS);
+        driveWaitersRef.current.set(id, { resolve, reject, timer, onStep });
+        cw.postMessage(
+          { type: "codesense:drive", id, op, cursor: !!(onStep && cursor) },
+          frameOrigin ?? "*",
+        );
+        // The person paused the acting agent: the frame stops at its next yield point.
+        const pause = () =>
+          cw.postMessage({ type: "codesense:drive-pause", id }, frameOrigin ?? "*");
+        if (signal?.aborted) pause();
+        else signal?.addEventListener("abort", pause, { once: true });
+      });
+    },
+    [port, frameOrigin],
+  );
+
+  useEffect(() => {
+    const frameId = frameRecord?.frameId;
+    if (!live || !frameId || !viewerUrl) return;
+    const unregisterDrive = registerDriveTarget(frameId, driveTile);
+    const drivers = driveWaitersRef.current;
+    return () => {
+      unregisterDrive();
+      drivers.forEach((w) => {
+        clearTimeout(w.timer);
+        w.reject(new Error("the tile closed before it answered"));
+      });
+      drivers.clear();
+    };
+  }, [live, frameRecord?.frameId, viewerUrl, driveTile]);
+
+  useEffect(() => {
+    const frameId = frameRecord?.frameId;
+    if (!live || !frameId || !viewerUrl) return;
+    const unregister = registerAppActionTarget(frameId, deliverAppAction);
+    // Settings changed by the tile, an agent or another frame of the instance (onSettings).
+    const unregisterSettings = registerAppSettingsTarget(frameId, (settings) => {
+      iframeRef.current?.contentWindow?.postMessage(
+        { type: "codesense:app-settings", settings },
+        frameOrigin ?? "*",
+      );
+    });
+    const waiters = appActionWaitersRef.current;
+    return () => {
+      unregister();
+      unregisterSettings();
+      waiters.forEach((w) => {
+        clearTimeout(w.timer);
+        w.reject(new Error("the tile closed before it answered"));
+      });
+      waiters.clear();
+    };
+  }, [live, frameRecord?.frameId, viewerUrl, deliverAppAction, frameOrigin]);
 
   useEffect(() => {
     if (!presented || !live || !filePath || !viewerUrl || fileDeleted) return;
@@ -1063,19 +1220,17 @@ export function HtmlViewer({
   // SW-DNS-2: which dashboard instance this is, for its own `prefs`: a pane's own
   // file (a team and a private pane of one id differ), a message's id, else the
   // doc's path. Never something the doc names.
+  // This viewer, as the writer of its page's prefs: its own write is never pushed back to it.
+  const viewerId = useId();
   const prefsKey = useMemo(
     () =>
-      live
-        ? dashboardPrefsKey({
-            docPath: filePath ?? undefined,
-            dashboardRef: pane?.dashboardRef,
-            pane: pane ? { panesDir: pane.panesDir, fileName: pane.fileName } : undefined,
-            message:
-              messageOrg !== undefined && messageTeam !== undefined && messageId !== undefined
-                ? { org: messageOrg, team: messageTeam, messageId }
-                : undefined,
-          })
-        : null,
+      !live
+        ? null
+        : messageOrg !== undefined && messageTeam !== undefined && messageId !== undefined
+          ? dashboardPrefsKey({ message: { org: messageOrg, team: messageTeam, messageId } })
+          : pane
+            ? paneEntryPrefsKey(pane)
+            : dashboardPrefsKey({ docPath: filePath ?? undefined }),
     [live, filePath, pane, messageOrg, messageTeam, messageId],
   );
   // `openFile` opens a file in the team on screen through the host's own opener.
@@ -1106,7 +1261,7 @@ export function HtmlViewer({
       controller: launchController,
       liveFrame,
       prefsSource: pane?.dashboardRef?.installedFrom,
-      ...(prefsKey ? { prefsKey } : {}),
+      ...(prefsKey ? { prefsKey, prefsWriter: viewerId } : {}),
       ...(queryAnchor ? { docPath: queryAnchor } : {}),
       ...(onNavigate ? { navigate: onNavigate } : {}),
       ...(frameRecord?.message
@@ -1124,6 +1279,7 @@ export function HtmlViewer({
       liveFrame,
       pane?.dashboardRef?.installedFrom,
       prefsKey,
+      viewerId,
       queryAnchor,
       onNavigate,
     ],
@@ -1147,6 +1303,19 @@ export function HtmlViewer({
   // The doc's theme, read where its frame sits, and whether it is on screen. Both
   // are pushed on change and answered when the shim announces itself, so a doc
   // that reloads hears them again.
+  // Another open frame of this entry wrote its prefs (the same Inbox message shown in two
+  // places): this page hears them as `codesense:prefs-changed` (`onPrefsChanged`), never its own.
+  useEffect(() => {
+    if (!live || !frameRecord || !prefsKey) return;
+    return onPrefsWritten(prefsKey, (prefs, writer) => {
+      if (writer === viewerId || !docReadyRef.current) return;
+      endpoint()?.contentWindow?.postMessage(
+        { type: "codesense:prefs-changed", prefs, token: frameRecord.token },
+        frameRecord.origin,
+      );
+    });
+  }, [live, frameRecord, prefsKey, viewerId, endpoint]);
+
   // Every live doc gets the theme's tokens and the server sets its initial UA
   // scheme before content. Later bridge updates only apply that scheme to panes
   // and centre docs marked theme-aware, preserving authored looks.
@@ -1337,6 +1506,18 @@ export function HtmlViewer({
   const teamKey =
     hostTeamKey ?? (contextTeam ? buildTeamKey(contextTeam.org, contextTeam.team) : "_none");
   const focusedSession = useViewerStore((s) => selectFocusedSession(s, teamKey));
+  const orgs = useOrgStore((s) => s.orgs);
+  const teamAgents = useProjectedTeamAgents(
+    teamKey,
+    contextTeam !== null && teamAgentPage(orgs, contextTeam.org, contextTeam.team) === filePath,
+  );
+  const hint = agentPageHint({
+    orgs,
+    team: contextTeam,
+    filePath: filePath ?? "",
+    hash: pendingHash ?? routeRef.current.hash,
+    agents: teamAgents,
+  });
   // The one owner of this frame, for lifecycle, visibility and commands: the team whose view mounts
   // it (the owning scope), never the grant's team (an inherited pane's grant names its source, a
   // rebinding dock's the team it is leaving). Only a frame kept for another org's dock stays bound
@@ -1416,16 +1597,16 @@ export function HtmlViewer({
       pane && filePath
         ? () => {
             if (onNavigate) onNavigate(filePath, { openInNewTab: true });
-            // A satellite holds one item: its opens go to `main`.
-            else if (!isMainWindow())
+            // A one-item satellite's opens go to `main`; a shell window opens it in itself.
+            else if (opensInMain())
               void openInMain({ team: teamKey, path: filePath, openInNewTab: true });
             else useViewerStore.getState().openFile(teamKey, teamContentPath, filePath);
           }
         : undefined,
-    // Hidden in a satellite: its item is read-only there, and an edit here would land on
-    // whichever tab is active in this window's store.
+    // Hidden in a one-item satellite: its item is read-only there, and an edit here would land
+    // on whichever tab is active in this window's store. A shell window edits in itself.
     editSource:
-      !message && filePath && paneRef?.scope !== "built-in" && isMainWindow()
+      !message && filePath && paneRef?.scope !== "built-in" && !opensInMain()
         ? () => {
             if (onNavigate) onNavigate(filePath, { openInNewTab: true });
             else useViewerStore.getState().openFile(teamKey, teamContentPath, filePath);
@@ -1714,6 +1895,20 @@ export function HtmlViewer({
     onContentSizeRef.current = onContentSize;
   }, [onBadge, onContentSize]);
 
+  // A docs page's ‹ › follow its tab's history: the page asks on load (`codesense:page-history`),
+  // and is told again on every change, which also reaches a page kept alive in a hidden tab.
+  // A page that is not a docs tab in the tiles is told nothing.
+  const pageHistorySent = useRef("");
+  const syncPageHistory = useCallback(() => {
+    if (!live || !frameRecord || embedded || !filePath) return;
+    const history = docsPageHistory(owningScope ?? teamKey, teamKey, filePath);
+    const next = JSON.stringify(history);
+    if (next === pageHistorySent.current || (!history && !pageHistorySent.current)) return;
+    pageHistorySent.current = next;
+    postToFrame(endpoint(), { type: "codesense:page-history-state", history });
+  }, [live, frameRecord, embedded, filePath, owningScope, teamKey, endpoint, postToFrame]);
+  useEffect(() => subscribePageHistory(syncPageHistory), [syncPageHistory]);
+
   // Bind before a newly committed frame can run its shim and post its first call.
   useLayoutEffect(() => {
     if (!filePath) return;
@@ -1777,7 +1972,10 @@ export function HtmlViewer({
         // A maximized surface in front closes first, as ⌘W does from its chrome.
         if (exitTopmostOverlay(focusElement)) return;
         // A pane or a message is not a tab: ⌘W inside it must not close the centre tab.
-        if (!embedded) closeActiveFileTab(filePath);
+        if (embedded) return;
+        // A satellite closes its item, or itself when empty, as its own ⌘W does.
+        if (isMainWindow()) closeActiveFileTab(filePath);
+        else closeSatelliteForCmdW();
         return;
       }
 
@@ -1965,9 +2163,12 @@ export function HtmlViewer({
       if (type === "codesense:key-escape") {
         if (dispatchFrameKey({ key: "Escape", code: "Escape" })) return;
         const overlay = focusElement?.closest('[data-fullscreen="true"]');
-        if (overlay) requestOverlayExit(overlay);
-        // A frame in a pin's open overlay collapses it, as Esc does on the page.
-        else if (focusElement?.closest("[data-tile-overlay]")) closePinOverlay();
+        // Esc never leaves a global pane's full screen (`data-esc-exits="false"`).
+        if (overlay) {
+          if (overlay.getAttribute("data-esc-exits") !== "false") requestOverlayExit(overlay);
+        }
+        // A frame in the right bar open over the tiles closes it, as Esc does on the page.
+        else if (focusElement?.closest('[data-tile-pane="over"]')) closePinOverlay();
         // A tile's frame hands focus back to its tile, not to the terminal beside the right pane.
         else if (focusTileTab(focusElement)) return;
         else if (
@@ -2023,6 +2224,28 @@ export function HtmlViewer({
         const textFieldTarget = data.textFieldTarget === true;
         if (onFrameShortcutRef.current?.(key, editorTarget, textFieldTarget)) return;
         dispatchFrameKey(key, editorTarget, textFieldTarget);
+        return;
+      }
+
+      // A docs page's ‹ › (`_shared/nav.js`): it asks for its tab's history state, or steps it.
+      // The frame reaches only its own tab's history, through the same token and origin check as
+      // every frame message; a page that is not a docs tab in the tiles is told it has none.
+      if (type === "codesense:page-history") {
+        const op = data.op;
+        if (!live || !frameRecord || embedded) return;
+        const scope = owningScope ?? teamKey;
+        if (op === "back" || op === "forward") {
+          stepDocsPage(scope, teamKey, filePath, op === "back" ? -1 : 1);
+          return;
+        }
+        if (op !== "state") return;
+        (event.source as Window).postMessage(
+          {
+            type: "codesense:page-history-state",
+            history: docsPageHistory(scope, teamKey, filePath),
+          },
+          frameRecord.origin,
+        );
         return;
       }
 
@@ -2108,6 +2331,50 @@ export function HtmlViewer({
       // SW-SD-1: the doc's answer to a chrome-button `snapshot-request`. Correlate
       // to the pending waiter (numeric id, `event.source`-guarded above) and
       // settle it; the `.then` chain in `handleSnapshotClick` archives + toasts.
+      // A tile's answer to a view action the parent delivered (`tile_act`).
+      if (type === "codesense:app-action-result") {
+        const id = data.id;
+        if (typeof id !== "number") return;
+        if (!live || typeof port !== "number" || event.origin !== frameOrigin) return;
+        const waiter = appActionWaitersRef.current.get(id);
+        if (!waiter) return;
+        clearTimeout(waiter.timer);
+        appActionWaitersRef.current.delete(id);
+        if (data.ok === true) waiter.resolve();
+        else
+          waiter.reject(
+            new Error(typeof data.error === "string" ? data.error : "the tile refused the action"),
+          );
+        return;
+      }
+
+      // A step of an agent's generic action in progress: where it is, for presence.
+      if (type === "codesense:drive-step") {
+        const id = data.id;
+        if (typeof id !== "number") return;
+        if (!live || typeof port !== "number" || event.origin !== frameOrigin) return;
+        const step = frameStep(data);
+        if (step) driveWaitersRef.current.get(id)?.onStep?.(step);
+        return;
+      }
+
+      // The tile driver's answer to an agent's read or generic action (`tile_read`, `tile_act`).
+      if (type === "codesense:drive-result") {
+        const id = data.id;
+        if (typeof id !== "number") return;
+        if (!live || typeof port !== "number" || event.origin !== frameOrigin) return;
+        const waiter = driveWaitersRef.current.get(id);
+        if (!waiter) return;
+        clearTimeout(waiter.timer);
+        driveWaitersRef.current.delete(id);
+        if (data.ok === true) waiter.resolve(data.result ?? null);
+        else
+          waiter.reject(
+            new Error(typeof data.error === "string" ? data.error : "the tile refused the action"),
+          );
+        return;
+      }
+
       if (type === "codesense:snapshot-result") {
         const id = data.id;
         if (typeof id !== "number") return;
@@ -2209,7 +2476,14 @@ export function HtmlViewer({
       if (typeof href !== "string") return;
 
       if (type === "codesense:navigate") {
-        if (!onNavigate) return;
+        // A host that gives no opener (a tile) has its team's links open in the tiles with
+        // tiles on.
+        const openLink =
+          onNavigate ??
+          (teamKey === "_none"
+            ? undefined
+            : tileLinkNavigate(teamKey, { scope: owningScope ?? teamKey, filePath }));
+        if (!openLink) return;
         // PTS-2: pass teamContentPath as the fallback root for absolute hrefs.
         // A pane lives beside content/, not in it, and sees content the way a
         // dashboard at its root does, so its links resolve from there.
@@ -2219,10 +2493,16 @@ export function HtmlViewer({
         const fragment = href.split("#")[1];
         const openInNewTab = hasMod(event.data);
         const navigate = (path: string) =>
-          onNavigate(path, {
+          openLink(path, {
             ...(openInNewTab ? { openInNewTab: true } : {}),
             ...(fragment ? { hash: `#${fragment}` } : {}),
           });
+        // A file on the team's remote but not on this Mac yet shows from there, read-only
+        // (D74); when the remote lacks it too, the link opens as before and says it is gone.
+        const fromRemote = (path: string) =>
+          openFromRemote(path, (p) => bridgeOpenTargetUpstream(queryAnchor ?? filePath, p)).catch(
+            () => navigate(resolved),
+          );
         // A full filesystem path outside this doc's own root (a row's `path` in
         // another team) opens in that team when it is inside a known team content
         // root; anything else resolves against this doc's root as before.
@@ -2230,8 +2510,9 @@ export function HtmlViewer({
         if (live && isAbsolute(hrefPath) && resolved !== hrefPath) {
           bridgeResolveOpenTarget(queryAnchor ?? filePath, hrefPath)
             .then((target) => {
-              // A satellite has no active team to compare: it sends every such open to `main`.
-              if (!isMainWindow()) {
+              // A one-item satellite has no active team to compare: it sends every such open
+              // to `main`. A shell window opens it in itself.
+              if (opensInMain()) {
                 return openInMain({
                   team: buildTeamKey(target.org, target.team),
                   path: target.path,
@@ -2249,7 +2530,15 @@ export function HtmlViewer({
                 });
               }
             })
-            .catch(() => navigate(resolved));
+            .catch((e: unknown) => (isNotFound(e) ? fromRemote(hrefPath) : navigate(resolved)));
+          return;
+        }
+        if (live) {
+          // Checked first, so a file not on this Mac yet opens from the remote.
+          bridgeResolveOpenTarget(queryAnchor ?? filePath, resolved).then(
+            () => navigate(resolved),
+            (e: unknown) => (isNotFound(e) ? fromRemote(resolved) : navigate(resolved)),
+          );
           return;
         }
         navigate(resolved);
@@ -2276,6 +2565,8 @@ export function HtmlViewer({
   }, [
     filePath,
     onNavigate,
+    owningScope,
+    teamKey,
     teamContentPath,
     live,
     port,
@@ -2426,6 +2717,25 @@ export function HtmlViewer({
   );
 
   if (hostedFrame) return null;
+  if (hint) {
+    return (
+      <EmptyState
+        size="page"
+        testId="agent-page-hint"
+        title={`Agent page for ${hint.label} · open an agent to see it`}
+        body={hint.handle ? undefined : "No agent is running in this team."}
+        action={{
+          label: "Open an agent",
+          disabled: !hint.handle || !contextTeam,
+          onClick: () => {
+            if (hint.handle && contextTeam)
+              openAgentFullView({ ...contextTeam, handle: hint.handle, page: filePath ?? "" });
+          },
+          testId: "agent-page-hint-open",
+        }}
+      />
+    );
+  }
   if (!filePath) {
     return (
       <div className="flex items-center justify-center h-full text-muted-foreground text-sm">
@@ -2471,26 +2781,8 @@ export function HtmlViewer({
     <div
       ref={firstPaint.ref}
       style={embedded ? firstPaint.style : { ...firstPaint.style, colorScheme: undefined }}
-      className="flex h-full w-full flex-col"
+      className={`flex h-full w-full flex-col ${hostedFrame ? "" : UNDER_PANEL_PAD}`}
     >
-      {/* SW-SD-1: universal Snapshot affordance — freeze the current render into
-          the git-versioned context repo. Hidden on a baseline render: its
-          opaque-origin frame can't be reached by the request. SW-FX-62: docked in
-          a normal-flow toolbar band ABOVE the iframe (right-aligned) instead of
-          floating over the content — so no control overlays the HTML doc. */}
-      {live && !embedded && snapshot && (
-        <div className="flex flex-shrink-0 items-center justify-end px-2 py-1">
-          <button
-            type="button"
-            onClick={handleSnapshotClick}
-            aria-label="Snapshot this dashboard to context"
-            className="flex items-center gap-1.5 rounded-md border border-border bg-popover px-2 py-1 text-xs text-foreground shadow-sm transition-colors hover:bg-popover/80"
-          >
-            <Camera size={14} />
-            Snapshot
-          </button>
-        </div>
-      )}
       {children.map(
         (child) =>
           child.message && (
@@ -2528,6 +2820,9 @@ export function HtmlViewer({
         // The sandbox/origin are fixed at load time, so toggling the baseline view
         // remounts the frame rather than swapping `sandbox` on a live frame.
         key={live ? (frameRecord?.frameId ?? "live-pending") : "baseline"}
+        // The engine's frame id, so an agent naming the tile that holds this frame reaches the
+        // frame's own tile driver (`tile_read` / `tile_act`).
+        data-cs-frame-id={live ? frameRecord?.frameId : undefined}
         sandbox={live ? LIVE_SANDBOX : BASELINE_SANDBOX}
         allow={HTML_FRAME_ALLOW}
         src={initialFrameSrc}

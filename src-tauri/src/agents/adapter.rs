@@ -321,6 +321,13 @@ fn strings(tokens: &[&str]) -> Vec<String> {
     tokens.iter().map(|t| t.to_string()).collect()
 }
 
+/// The resume args for a saved workspace record from before records kept their own:
+/// only Claude was resumed by the old `cli_session_id`, so any other agent key has none.
+pub(crate) fn legacy_resume_args(agent_key: &str, cli_session_id: String) -> Option<Vec<String>> {
+    let claude = Iterator::next(&mut str::rsplit(agent_key, '/')) == Some("claude");
+    bool::then_some(claude, vec!["--resume".into(), cli_session_id])
+}
+
 /// Expand an interactive session-id argv template, refusing anything but exactly one
 /// standalone `{session_id}` token among plain ones.
 pub(crate) fn expand_session_id_argv(
@@ -328,16 +335,13 @@ pub(crate) fn expand_session_id_argv(
     session_id: &str,
 ) -> Result<Vec<String>, String> {
     if template.is_empty() {
-        return Err("structured_transcript.interactive.session_id_argv is empty".to_string());
+        return Err("conversation.id_argv is empty".to_string());
     }
     let mut placeholder_count = 0;
     let mut expanded = Vec::with_capacity(template.len());
     for token in template {
         if token.is_empty() {
-            return Err(
-                "structured_transcript.interactive.session_id_argv contains an empty token"
-                    .to_string(),
-            );
+            return Err("conversation.id_argv contains an empty token".to_string());
         }
         if token == "{session_id}" {
             placeholder_count += 1;
@@ -345,7 +349,7 @@ pub(crate) fn expand_session_id_argv(
         } else {
             if token.contains('{') || token.contains('}') {
                 return Err(format!(
-                    "structured_transcript.interactive.session_id_argv token {token:?} contains an unsupported or embedded placeholder"
+                    "conversation.id_argv token {token:?} contains an unsupported or embedded placeholder"
                 ));
             }
             expanded.push(token.clone());
@@ -353,7 +357,7 @@ pub(crate) fn expand_session_id_argv(
     }
     if placeholder_count != 1 {
         return Err(format!(
-            "structured_transcript.interactive.session_id_argv must contain exactly one standalone {{session_id}} token (found {placeholder_count})"
+            "conversation.id_argv must contain exactly one standalone {{session_id}} token (found {placeholder_count})"
         ));
     }
     Ok(expanded)
@@ -434,6 +438,10 @@ pub struct ResolvedLaunchProfile {
     /// Never crosses to the webview.
     #[serde(skip)]
     pub structured_interactive: Option<InteractiveStructured>,
+    /// How the CLI's own conversation is named, for a launch to give it one. Never crosses to
+    /// the webview.
+    #[serde(skip)]
+    pub conversation: Option<codesense_pty_core::agent_cli::Conversation>,
     /// The launching user's raw-terminal consent, from their agent binding, for an
     /// interactive agent launch. Always off for headless.
     #[serde(skip)]
@@ -471,6 +479,7 @@ impl ResolvedLaunchProfile {
                 .output()
                 .transcript
                 .and_then(|s| s.interactive.clone()),
+            conversation: Option::clone(&descriptor.conversation),
             capture_raw_terminal: false,
         }
     }
@@ -518,8 +527,8 @@ pub struct LaunchDescriptor {
     /// The headless structured-transcript mechanism, or `None` (the run stays on the text
     /// floor). The interactive arm is read at session end, not at launch.
     pub structured_headless: Option<HeadlessStructured>,
-    /// The argv that gives a freshly spawned interactive CLI a CodeSense-minted session id, or `None`.
-    pub session_id_argv: Option<Vec<String>>,
+    /// How the CLI's own conversation is named, for a launch to give it one, or `None`.
+    pub conversation: Option<codesense_pty_core::agent_cli::Conversation>,
     /// How the CLI's own telemetry is pointed at CodeSense's local receiver, or `None`.
     pub telemetry: Option<codesense_pty_core::agent_cli::TelemetryExport>,
 }
@@ -536,11 +545,7 @@ impl LaunchDescriptor {
                 .output()
                 .transcript
                 .and_then(|s| s.headless.clone()),
-            session_id_argv: adapter(cli)
-                .output()
-                .transcript
-                .and_then(|s| s.interactive.as_ref())
-                .and_then(|i| i.session_id_argv.clone()),
+            conversation: Option::clone(&descriptor.conversation),
             telemetry: descriptor.telemetry.clone(),
         }
     }

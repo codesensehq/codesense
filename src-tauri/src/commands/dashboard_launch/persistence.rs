@@ -84,6 +84,49 @@ pub(crate) struct PersistedLaunch {
         skip_serializing_if = "Option::is_none"
     )]
     pub work_item: Option<crate::work_item::WorkItemId>,
+    /// The session's launch identity: its displayed name, face and persona, and
+    /// whether a person set the name. Display-only ride-alongs; the live tab's launch tags
+    /// are what a restore reads them from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub name_set_by_person: bool,
+    /// What the tab's agent CLI needs to resume its own conversation after the app or the Mac
+    /// restarts. Kept until the tab is closed, so the tab can come back by itself.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "resume_or_none"
+    )]
+    pub resume: Option<ResumeFacts>,
+}
+
+/// An agent tab's CLI conversation, as a relaunch resumes it (`claude --resume <id>`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ResumeFacts {
+    /// The CLI the tab runs.
+    pub cli: codesense_pty_core::agent_cli::AgentCli,
+    /// The CLI's own conversation id.
+    pub cli_session_id: String,
+    /// Where the conversation ran: the CLI keeps its transcripts by working directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<PathBuf>,
+}
+
+/// A record's conversation, or none when it names one this build can't resume (a CLI it does
+/// not know), so the rest of the record still loads.
+fn resume_or_none<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<ResumeFacts>, D::Error> {
+    let value = <Option<serde_json::Value> as Deserialize>::deserialize(deserializer)?;
+    Ok(Option::and_then(value, |value| {
+        Result::ok(serde_json::from_value(value))
+    }))
 }
 
 /// The full on-disk document. `launches` is keyed by handle to match the
@@ -119,20 +162,22 @@ pub(crate) fn registry_path(codesense_home: &Path, principal: &Principal) -> Pat
 /// still run.
 ///
 /// A schema version mismatch is logged and treated as empty: a format-breaking
-/// bump means an older reader cannot trust the newer file's shape, and
-/// discarding it just means launched-by rebind degrades back to the behaviour
-/// before this file existed.
+/// bump means an older reader cannot trust the newer file's shape.
+///
+/// Either way the file is set aside first ([`set_aside`]): it holds every agent tab's resume
+/// facts, and the store's next write would otherwise replace it.
 pub(crate) fn load_registry(path: &Path) -> PersistedRegistry {
     match read_json::<PersistedRegistry>(path) {
         Ok(registry) if registry.version == SCHEMA_VERSION => registry,
         Ok(other) => {
             log::warn!(
                 target: "agents",
-                "launch registry at {} has unsupported version {} (expected {}); ignoring",
+                "launch registry at {} has unsupported version {} (expected {}); set aside",
                 path.display(),
                 other.version,
                 SCHEMA_VERSION,
             );
+            set_aside(path);
             PersistedRegistry::default()
         }
         Err(JsonIoError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -141,11 +186,29 @@ pub(crate) fn load_registry(path: &Path) -> PersistedRegistry {
         Err(error) => {
             log::warn!(
                 target: "agents",
-                "launch registry at {} could not be read ({error}); starting empty",
+                "launch registry at {} could not be read ({error}); set aside, starting empty",
                 path.display(),
             );
+            set_aside(path);
             PersistedRegistry::default()
         }
+    }
+}
+
+/// Moves a registry this build can't read to `<file>.unreadable`, or `.unreadable.1`, `.2`…
+/// when that is taken, so an earlier one is kept too.
+fn set_aside(path: &Path) {
+    let mut name = std::ffi::OsString::from(path.as_os_str());
+    std::ffi::OsString::push(&mut name, ".unreadable");
+    let base = PathBuf::from(name);
+    let mut to = PathBuf::clone(&base);
+    let mut n = 0;
+    while Path::exists(&to) {
+        n += 1;
+        to = PathBuf::from(format!("{}.{n}", base.display()));
+    }
+    if let Err(error) = std::fs::rename(path, &to) {
+        log::warn!(target: "agents", "launch registry at {}: not set aside ({error})", path.display());
     }
 }
 
@@ -280,6 +343,34 @@ mod tests {
         assert!(registry.launches.is_empty());
     }
 
+    /// A registry this build can't read (another version's, or a broken file) holds every agent
+    /// tab's resume facts: it is set aside before the store starts empty, so the next write
+    /// never replaces it, and a second one never replaces the first.
+    #[test]
+    fn an_unreadable_registry_is_set_aside_and_never_written_over() {
+        let (dir, path) = tmp_registry();
+        let newer = r#"{"version": 99, "launches": {"H": {"handle": "H"}}}"#;
+        std::fs::write(&path, newer).unwrap();
+        assert!(load_registry(&path).launches.is_empty());
+        let aside = |n: &str| {
+            dir.path()
+                .join(format!("{REGISTRY_FILENAME}.unreadable{n}"))
+        };
+        assert_eq!(std::fs::read_to_string(aside("")).unwrap(), newer);
+
+        let mut store = Store::new(path.clone(), PersistedRegistry::default());
+        store.upsert("seat", PersistedLaunch::default()).unwrap();
+        assert_eq!(std::fs::read_to_string(aside("")).unwrap(), newer);
+
+        std::fs::write(&path, "{this is not json").unwrap();
+        assert!(load_registry(&path).launches.is_empty());
+        assert_eq!(std::fs::read_to_string(aside("")).unwrap(), newer);
+        assert_eq!(
+            std::fs::read_to_string(aside(".1")).unwrap(),
+            "{this is not json"
+        );
+    }
+
     #[test]
     fn round_trip_preserves_launched_by() {
         let (_dir, path) = tmp_registry();
@@ -296,11 +387,46 @@ mod tests {
                 session_id: None,
                 worktree_dir: None,
                 work_item: None,
+                display_name: None,
+                avatar: None,
+                persona: None,
+                name_set_by_person: false,
+                resume: None,
             },
         );
         write_registry(&path, &registry).unwrap();
         let loaded = load_registry(&path);
         assert_eq!(loaded.launches, registry.launches);
+    }
+
+    /// The launch identity rides along, and an older file without it reads.
+    #[test]
+    fn round_trip_preserves_the_launch_identity() {
+        let (_dir, path) = tmp_registry();
+        let mut registry = PersistedRegistry::default();
+        registry.launches.insert(
+            "coordinator".into(),
+            PersistedLaunch {
+                launched_by: Some("lead".into()),
+                handle: "coordinator".into(),
+                display_name: Some("Coordinator".into()),
+                avatar: Some("#ff8800".into()),
+                persona: Some("coordinator".into()),
+                name_set_by_person: true,
+                ..Default::default()
+            },
+        );
+        write_registry(&path, &registry).unwrap();
+        let loaded = load_registry(&path);
+        assert_eq!(loaded.launches, registry.launches);
+        std::fs::write(
+            &path,
+            r#"{"version": 1, "launches": {"H": {"launchedBy": "M", "handle": "H"}}}"#,
+        )
+        .unwrap();
+        let older = load_registry(&path).launches.remove("H").unwrap();
+        assert_eq!(older.persona, None);
+        assert!(!older.name_set_by_person);
     }
 
     #[test]
@@ -376,6 +502,11 @@ mod tests {
                     session_id: None,
                     worktree_dir: None,
                     work_item: None,
+                    display_name: None,
+                    avatar: None,
+                    persona: None,
+                    name_set_by_person: false,
+                    resume: None,
                 },
             )
             .unwrap();
@@ -406,6 +537,11 @@ mod tests {
                 session_id: None,
                 worktree_dir: None,
                 work_item: None,
+                display_name: None,
+                avatar: None,
+                persona: None,
+                name_set_by_person: false,
+                resume: None,
             },
         );
         write_registry(&path, &registry).unwrap();
@@ -440,6 +576,11 @@ mod tests {
                 session_id: None,
                 worktree_dir: None,
                 work_item: None,
+                display_name: None,
+                avatar: None,
+                persona: None,
+                name_set_by_person: false,
+                resume: None,
             },
         );
         let store = Store::new(path, registry);

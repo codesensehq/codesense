@@ -272,6 +272,27 @@ export const WV_ASSERTION_REVOKED_EVENT = "mcp:wv-assertion-revoked" as const;
  */
 export const OPEN_WORKSPACE_REVEAL_EVENT = "mcp:open-workspace-reveal" as const;
 
+/** `apply_canvas` wrote the canvas at `path`; the main window opens it as a tile tab when it
+ *  is in a team's content. Matches the Rust `CANVAS_APPLIED_EVENT` literal. */
+export const CANVAS_APPLIED_EVENT = "mcp:canvas-applied" as const;
+
+/** Payload for {@link CANVAS_APPLIED_EVENT}. */
+export interface CanvasAppliedPayload {
+  path: string;
+}
+
+/** An MCP workspace tool asks the named-workspace store to act; the viewer answers through
+ *  `resolveNamedWorkspaceRequest`. Payload {@link NamedWorkspaceRequestPayload}. */
+export const NAMED_WORKSPACE_REQUEST_EVENT = "named-workspaces:request" as const;
+
+/** Payload for {@link NAMED_WORKSPACE_REQUEST_EVENT}. */
+export interface NamedWorkspaceRequestPayload {
+  requestId: string;
+  /** `list`, `ensure`, `addAgent`, `save` or `close`. */
+  op: string;
+  args?: Record<string, unknown>;
+}
+
 /** How far a story workspace's preparation on a machine has got. Mirrors the
  *  Rust `REMOTE_WORKSPACE_PROGRESS_EVENT` (`mcp/remote_story_workspace.rs`). */
 export const REMOTE_WORKSPACE_PROGRESS_EVENT = "remote-workspace-progress" as const;
@@ -444,6 +465,45 @@ export const WINDOW_PINS_CHANGED_EVENT = "window-pins-changed" as const;
 
 export interface WindowPinsChangedPayload {
   org: string;
+}
+
+/** An agent's `tile_open` landed in the landing window's group. Payload
+ *  `{org, groupId, tileKey, landing, agent, rev, join, cell, teamKey}`, `agent` its display name:
+ *  the window marks the tab and posts the status line. With `join` nothing was written and the
+ *  window adds the tab itself, to `cell` of `teamKey` (its focused tile when `cell` is null).
+ *  Emitted to that window only (`src-tauri/src/mcp`). */
+export const TILES_AGENT_OPENED_EVENT = "tiles:agent-opened" as const;
+
+export interface TilesAgentOpenedPayload {
+  org: string;
+  groupId: string;
+  tileKey: string;
+  landing: "besideAgent" | "backgroundTab" | "pinned" | "agentTile" | "focusedTile";
+  agent: string;
+  rev: number;
+  join?: boolean;
+  cell?: string | null;
+  teamKey?: string | null;
+  /** The person asked to be taken to it (`tile_open`'s `focus`): focus the opened tile. */
+  focus?: boolean;
+  /** The opening agent's own tile key: its focus move may land while the person types there. */
+  agentTile?: string | null;
+  /** A joined tab becomes its tile's shown tab: only for an agent the engine let move the
+   *  person's view (`tile_open`'s `activate`). Otherwise it is added behind. */
+  activate?: boolean;
+}
+
+/** An agent tried to open a ref from another context repo that the window has not pinned, and
+ *  nothing was written. Payload `{org, groupId, tileKey, repo, agent}`, `repo` that repo's org:
+ *  the window asks the person to pin it. Emitted to the landing window only. */
+export const TILES_PIN_FIRST_EVENT = "tiles:pin-first" as const;
+
+export interface TilesPinFirstPayload {
+  org: string;
+  groupId: string;
+  tileKey: string;
+  repo: string;
+  agent: string;
 }
 
 /** An agent thread's pin list changed. Payload `{org, team, agentId, storyId}`: the team

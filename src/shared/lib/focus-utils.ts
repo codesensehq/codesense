@@ -8,7 +8,7 @@
  */
 
 import { isInHiddenTeam, queryAllShown } from "@/shared/lib/warm-scopes";
-import { hasCmd, isNonLatinLetterOn } from "@/shared/lib/shortcuts/keystroke";
+import { hasCmd, isMac, isNonLatinLetterOn } from "@/shared/lib/shortcuts/keystroke";
 
 export type PaneType = "file" | "terminal" | "scratch-note";
 
@@ -81,6 +81,14 @@ export function editorOwnsShortcut(
   editorTarget = isTextEditorTarget(target),
 ): boolean {
   return (actionId === "nav.context-back" || actionId === "nav.context-forward") && editorTarget;
+}
+
+/** Whether Back and Forward (⌘[ and ⌘]) step tabs instead: on macOS, with keyboard focus in a tile,
+ *  its group's frame or the body of one of its tabs. Off macOS their ⌥← and ⌥→ stay Back and
+ *  Forward everywhere. */
+export function backForwardStepTabs(): boolean {
+  const active = typeof document === "undefined" ? null : document.activeElement;
+  return isMac() && active?.closest("[data-tile-frame], [data-tile-body]") != null;
 }
 
 const OVERLAY = '[data-fullscreen="true"]';

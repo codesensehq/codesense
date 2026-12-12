@@ -111,17 +111,19 @@ export async function renameContent(
  * before issuing the command. The backend errors on an existing file, surfaced
  * here as `{ ok: false, path }` so the caller can offer Replace on the resolved
  * path (never a bespoke write). Returns the composed `path` on success so the
- * caller can open the new file read-only.
+ * caller can open the new file read-only. `content` is what the file starts
+ * with (empty unless a starter is given).
  */
 export async function createContent(
   dirPath: string,
   name: string,
   deps: { createFile: typeof createFile } = { createFile },
+  content = "",
 ): Promise<StructuralResult & { path?: string; collision?: boolean }> {
   const path = computeChildTarget(dirPath, name);
   if (!path) return { ok: false, error: "Invalid name" };
   try {
-    await deps.createFile(path, "");
+    await deps.createFile(path, content);
     return { ok: true, path };
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
@@ -145,16 +147,18 @@ export function suffixName(name: string, n: number): string {
  * on a name collision, retry with `name-2`, `name-3`, … until one succeeds.
  * Never deletes or overwrites an existing file — so it needs no structural
  * fan-out reasoning and can never lose data (unlike a destructive Replace).
- * Stops on any non-collision error. Returns the created `path`.
+ * Stops on any non-collision error. Returns the created `path`. `content` is what
+ * the file starts with.
  */
 export async function createContentUnique(
   dirPath: string,
   name: string,
   deps: { createFile: typeof createFile } = { createFile },
+  content = "",
 ): Promise<StructuralResult & { path?: string }> {
   for (let n = 1; n <= 99; n++) {
     const candidate = n === 1 ? name : suffixName(name, n);
-    const r = await createContent(dirPath, candidate, deps);
+    const r = await createContent(dirPath, candidate, deps, content);
     if (r.ok || !r.collision) return r; // created, or a real (non-collision) error
   }
   return { ok: false, error: "Too many files with that name" };

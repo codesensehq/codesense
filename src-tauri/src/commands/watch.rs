@@ -380,9 +380,10 @@ impl WatchDirs {
 fn team_content_dir_for_watch(config: &WatchConfig) -> Option<PathBuf> {
     let (team, _, _) = capture::parse_context_repo_parts(&config.context_repo_path)?;
     let org_root = crate::context_repo::derive_org_root(&config.context_repo_path)?;
-    Some(crate::context_repo::path_to_team_content_dir(
+    Some(crate::context_repo::team_view_dir(
         Path::new(org_root),
         &team,
+        crate::context_repo::DirKind::Content,
     ))
 }
 
@@ -1667,7 +1668,8 @@ pub fn register_team_context_watch<R: tauri::Runtime>(
     org_root: &Path,
     team: &str,
 ) {
-    let new_dir = crate::context_repo::path_to_team_content_dir(org_root, team);
+    let new_dir =
+        crate::context_repo::team_view_dir(org_root, team, crate::context_repo::DirKind::Content);
 
     let Some(watcher) = state.watcher_handle() else {
         debug!(

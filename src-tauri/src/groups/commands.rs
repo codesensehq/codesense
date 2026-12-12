@@ -12,8 +12,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::move_tile::{MoveError, Moved, Side, TileMove};
 use super::not_found::NotFound;
-use super::ops::parse_op;
+use super::ops::{parse_op, KitOp};
 use super::shape::{ClosedEntry, OwnerKind, SavedNode};
 use super::store::{GroupStore, StoreError, StoreWrite, Writer};
 use super::verb::Reply;
@@ -117,6 +118,121 @@ pub fn commit(
     }
 }
 
+/// What `window_move_tile` did: the new revisions when the move was written, `{conflict}` when
+/// a base was stale and nothing was written, `{refused}` when the tile may not move.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum MoveReply {
+    Moved(MovedReply),
+    Conflict { conflict: MoveConflict },
+    Refused { refused: MoveRefusal },
+}
+
+/// A written move: the source's revision, the target's unless it already held the tile
+/// (`alreadyThere`, so the caller focuses its window).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MovedReply {
+    pub from_rev: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to_rev: Option<u64>,
+    pub already_there: bool,
+}
+
+/// A stale move: which file is stale (`from` or `to`) and its head, and the tile keys an agent's
+/// write took when `collided`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveConflict {
+    pub file: &'static str,
+    pub current_revision: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub collided: Option<Vec<String>>,
+}
+
+/// Why a tile may not move: `reason` is the body check's (`dirty`, `moving`, `no_ack`, the
+/// remote or capability reasons) or `otherRepo` or `noWindow`; `text` when the check wrote one.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MoveRefusal {
+    pub reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+impl MoveReply {
+    pub fn refused(reason: &str, text: Option<String>) -> Self {
+        Self::Refused {
+            refused: MoveRefusal {
+                reason: reason.to_owned(),
+                text,
+            },
+        }
+    }
+}
+
+/// `window_move_tile`'s result for a store's `moved`: a stale base is a `{conflict}` to replay or
+/// drop, any other refusal an error.
+pub fn move_reply(moved: Result<Moved, MoveError>) -> Result<MoveReply, String> {
+    let conflict = |file: Side, current_revision: u64, collided: Option<Vec<String>>| {
+        Ok(MoveReply::Conflict {
+            conflict: MoveConflict {
+                file: if file == Side::From { "from" } else { "to" },
+                current_revision,
+                collided,
+            },
+        })
+    };
+    match moved {
+        Ok(moved) => Ok(MoveReply::Moved(MovedReply {
+            from_rev: moved.from.rev,
+            already_there: Option::is_none(&moved.to),
+            to_rev: Option::map(moved.to, |placed| placed.rev),
+        })),
+        Err(MoveError {
+            side,
+            error: StoreError::Conflict { current_revision },
+        }) => conflict(side, current_revision, None),
+        Err(MoveError {
+            side,
+            error: StoreError::Collided(collision),
+        }) => conflict(side, collision.current_revision, Some(collision.keys)),
+        Err(MoveError { error, .. }) => Err(error.to_string()),
+    }
+}
+
+/// The move `window_move_tile` asks of the store: the tile `leaf_id` out of `from_file`, written
+/// at `from_rev`, into `to_file` at `to_rev` (the head when `None`), beside the `zone` leaf when
+/// there is one (a kit op's `target`: `{targetWorkspaceId, axis, side}`).
+pub fn tile_move(
+    from_file: &GroupFileRef,
+    from_rev: u64,
+    to_file: &GroupFileRef,
+    to_rev: Option<u64>,
+    leaf_id: &str,
+    zone: Option<&serde_json::Value>,
+) -> Result<TileMove, String> {
+    let zone = match zone {
+        None | Some(serde_json::Value::Null) => None,
+        Some(zone) => {
+            let op = serde_json::json!({ "op": "move", "leafId": leaf_id, "target": zone });
+            match parse_op(&op).map_err(|why| format!("refused: {why}"))? {
+                KitOp::Move { target, .. } => Some(target),
+                _ => None,
+            }
+        }
+    };
+    Ok(TileMove {
+        from: from_file.id.clone(),
+        from_owner: from_file.owner,
+        from_rev,
+        to: to_file.id.clone(),
+        to_owner: to_file.owner,
+        to_rev,
+        leaf_id: leaf_id.to_owned(),
+        zone,
+    })
+}
+
 /// What `window_pins_write` did: `{ok: true}`, or `{refused}` with why nothing was written.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
@@ -129,8 +245,8 @@ pub enum PinsReply {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PinsRefusal {
-    /// The window already holds three pins.
-    Fourth,
+    /// The window already holds [`PINS_MAX`](super::store::PINS_MAX) pins.
+    Full,
     /// The tiles flag is off.
     FlagOff,
     /// No org is active, so there is no group folder to hold them.
@@ -175,14 +291,14 @@ pub fn write_pins(
             refused: PinsRefusal::FlagOff,
         }),
         Err(StoreError::PinsFull) => Ok(PinsReply::Refused {
-            refused: PinsRefusal::Fourth,
+            refused: PinsRefusal::Full,
         }),
         Err(error) => Err(error.to_string()),
     }
 }
 
 /// The store of the active org, or `None` when no org is active.
-fn active_store<R: tauri::Runtime>(
+pub(crate) fn active_store<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     tiles: bool,
 ) -> Result<Option<GroupStore>, String> {
@@ -195,7 +311,7 @@ fn active_store<R: tauri::Runtime>(
 }
 
 /// The store of the active profile's private layer for the context repo `org`.
-pub(super) fn store_for<R: tauri::Runtime>(
+pub(crate) fn store_for<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     tiles: bool,
     org: &str,
@@ -265,6 +381,110 @@ pub async fn group_commit(
     .await
 }
 
+/// Refuses a cross-window move with tiles off, before any window is asked.
+fn move_gate(tiles: bool) -> Result<(), String> {
+    if !tiles {
+        return Err(StoreError::TilesOff.to_string());
+    }
+    Ok(())
+}
+
+/// Moves the tile `leaf_id` out of the group file `from_file` and into `to_file`, both of the
+/// context repo `org`, as the person at the calling window: the one write every cross-window
+/// move goes through (the Move to ▸ menu and a drop). The body check
+/// (`window_can_move_bodies`'s) runs here first, before the store's lock, so an agent's move is
+/// refused the same cases; `tab` is the tile's tab item, as that command takes it. A `to_org` of
+/// another repo is refused `otherRepo`. A stale base is a `{conflict}` the caller replays once
+/// from the heads (a `collided` one never), and nothing is written then.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn window_move_tile(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    flag: tauri::State<'_, crate::flags::TilesFlag>,
+    org: String,
+    to_org: Option<String>,
+    from_file: GroupFileRef,
+    from_rev: u64,
+    to_file: GroupFileRef,
+    to_rev: Option<u64>,
+    leaf_id: String,
+    zone: Option<serde_json::Value>,
+    tab: Option<crate::windows::item_key::ItemKey>,
+) -> Result<MoveReply, String> {
+    use crate::windows::item_key::{ItemKey, TerminalTabRow};
+    use crate::windows::moves::{body_facts, can_move_bodies, CanMoveChecks};
+    use crate::windows::registry::WindowRegistry;
+    use tauri::Manager;
+    let tiles = flag.is_on();
+    move_gate(tiles)?;
+    if Option::is_some_and(Option::as_deref(&to_org), |other| other != org) {
+        return Ok(MoveReply::refused("otherRepo", None));
+    }
+    let mv = tile_move(&from_file, from_rev, &to_file, to_rev, &leaf_id, zone.as_ref())?;
+    let registry = app.state::<WindowRegistry>();
+    let Some(to_window) = WindowRegistry::showing(&registry, &org, &to_file.id) else {
+        return Ok(MoveReply::refused("noWindow", None));
+    };
+    let teams: std::collections::HashMap<String, String> = {
+        let mirror = app.state::<crate::mcp::state::McpViewerState>();
+        let viewer = crate::mcp::state::McpViewerState::get(&mirror);
+        let rows: Vec<TerminalTabRow> =
+            serde_json::from_value(viewer["terminalTabs"].clone()).unwrap_or_default();
+        rows.into_iter().map(|row| (row.id, row.team)).collect()
+    };
+    // A tile with no key has its body in `main` and nothing to ask.
+    if let Some(key) = ItemKey::for_tile(&leaf_id, &teams) {
+        let facts = body_facts(&app, &key, tab).await;
+        let checks = app.state::<CanMoveChecks>();
+        let answers = can_move_bodies(&app, &registry, &checks, &[(key, facts)], &to_window).await;
+        if let Some(no) = answers.into_iter().find(|answer| !answer.ok) {
+            return Ok(MoveReply::refused(
+                no.reason.as_deref().unwrap_or("refused"),
+                no.text,
+            ));
+        }
+    }
+    let writer = Writer::Person {
+        window: String::from(tauri::Window::label(&window)),
+    };
+    await_blocking("window_move_tile", move || {
+        let store = store_for(&app, tiles, &org)?;
+        let reply = move_reply(GroupStore::move_tile(&store, &mv, &writer))?;
+        if let MoveReply::Moved(_) = reply {
+            for id in [&mv.to, &mv.from] {
+                if let Err(e) = crate::live_hub::groups::publish_change(&app, &store, id) {
+                    log::warn!(target: "group_store", "could not publish a group change: {e}");
+                }
+            }
+        }
+        Ok(reply)
+    })
+    .await
+}
+
+/// The older Notes tile (`notes:scratch`) in `org`'s group files names the note `id` now
+/// (`notes:<id>`): tile trees and closed entries, never a window's pins. The front end runs it at
+/// every launch with the note that tile showed; once nothing holds the old key it writes nothing.
+/// Returns how many groups it wrote: 0 with the tiles flag off.
+#[tauri::command]
+pub async fn notes_tile_follow(
+    app: tauri::AppHandle,
+    flag: tauri::State<'_, crate::flags::TilesFlag>,
+    org: String,
+    id: String,
+) -> Result<usize, String> {
+    if !crate::records::notes::is_valid_note_id(&id) {
+        return Err(String::from("A notes id is a local id."));
+    }
+    let tiles = crate::flags::TilesFlag::is_on(&flag);
+    await_blocking("notes_tile_follow", move || {
+        let store = store_for(&app, tiles, &org)?;
+        super::rewrite_refs::follow_notes_tile(&app, &store, &id)
+    })
+    .await
+}
+
 /// The calling window's pins, from the active org's group folder: none when no org is active.
 /// Refused with tiles off.
 #[tauri::command]
@@ -295,6 +515,37 @@ pub async fn window_pins_write(
     await_blocking("window_pins_write", move || {
         let store = active_store(&app, tiles)?;
         write_pins(tiles, store.as_ref(), &label, keys)
+    })
+    .await
+}
+
+/// Where the group file `id` is, for Open file on a group row that can't be read: the existing
+/// file the id names, checked by the store. Refused with tiles off.
+pub fn reveal_target(
+    tiles: bool,
+    store: &GroupStore,
+    id: &str,
+) -> Result<std::path::PathBuf, String> {
+    if !tiles {
+        return Err("tiles are off".into());
+    }
+    store.file_to_reveal(id).map_err(|e| e.to_string())
+}
+
+/// Selects the group file `id` of the context repo `org` in the file manager. Never opens it and
+/// never writes it.
+#[tauri::command]
+pub async fn group_reveal(
+    app: tauri::AppHandle,
+    flag: tauri::State<'_, crate::flags::TilesFlag>,
+    org: String,
+    id: String,
+) -> Result<(), String> {
+    let tiles = flag.is_on();
+    await_blocking("group_reveal", move || {
+        let path = reveal_target(tiles, &store_for(&app, tiles, &org)?, &id)?;
+        crate::shared::opener::open(crate::shared::opener::Open::Reveal(&path))
+            .map_err(|e| format!("failed to open the file manager: {e}"))
     })
     .await
 }

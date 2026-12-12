@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 
 use serde::Serialize;
 use unicode_normalization::UnicodeNormalization;
@@ -670,7 +670,13 @@ fn tiers(
     if let Some(root) = repo_tier_root(reader, home, principal, target, warnings) {
         let team_root = roots::org_root(home, principal, &target.org, target.context_root.as_ref())
             .ok()
-            .map(|r| crate::context_repo::path_to_team_content_dir(&r, &target.team));
+            .map(|r| {
+                crate::context_repo::team_view_dir(
+                    &r,
+                    &target.team,
+                    crate::context_repo::DirKind::Content,
+                )
+            });
         out.push(Tier {
             tier: ContextTier::Repo {
                 org: target.org.clone(),
@@ -959,6 +965,8 @@ fn walk(
     let mut stack = vec![dir.to_string()];
     let mut first_problem = None;
     let rules = if bulk { tier.root.ignore_rules() } else { None };
+    // Files are asked about once, after the walk: one git process per walk, not one per folder.
+    let mut found = Vec::new();
     while let Some(dir) = stack.pop() {
         let names = match tier.root.list(reader, &dir) {
             Ok(names) => names,
@@ -974,11 +982,6 @@ fn walk(
             .collect();
         *skipped += total - names.len();
         names.sort();
-        let logicals: Vec<String> = names.iter().map(|name| format!("{dir}/{name}")).collect();
-        let ignored = rules
-            .as_ref()
-            .map(|rules| rules.ignored(&logicals))
-            .unwrap_or_default();
         for name in names.into_iter().rev() {
             let logical = format!("{dir}/{name}");
             if !carried(tier, team_excludes, &logical) {
@@ -991,9 +994,9 @@ fn walk(
             match tier.root.node(reader, &logical) {
                 Ok(node) => match node.kind {
                     NodeKind::Dir => stack.push(logical),
-                    // Git-ignored output is expected, not an unusable name, so it is not counted as skipped.
-                    NodeKind::File if ignored.contains(&logical) => {}
-                    NodeKind::File if tier.root.admits(&logical) => out.push((logical, node.mode)),
+                    NodeKind::File if tier.root.admits(&logical) => {
+                        found.push((logical, node.mode))
+                    }
                     NodeKind::File => {}
                     NodeKind::Symlink => {
                         first_problem.get_or_insert(format!("{logical} is a symlink"));
@@ -1006,6 +1009,17 @@ fn walk(
             }
         }
     }
+    // Git-ignored output is expected, not an unusable name, so it is not counted as skipped.
+    let logicals: Vec<String> = found.iter().map(|(logical, _)| logical.clone()).collect();
+    let ignored = rules
+        .as_ref()
+        .map(|rules| rules.ignored(&logicals))
+        .unwrap_or_default();
+    out.extend(
+        found
+            .into_iter()
+            .filter(|(logical, _)| !ignored.contains(logical)),
+    );
     out.sort();
     match first_problem {
         Some(why) => Err(why),
@@ -1023,8 +1037,21 @@ pub(crate) struct IgnoreRules {
 }
 
 impl IgnoreRules {
+    /// A root found inside a repository is remembered, so `rev-parse` runs once per root. A
+    /// repository removed later makes `check-ignore` fail, which reads as "nothing ignored",
+    /// the same as no rules; a root outside any repository is asked again each time.
     pub(crate) fn for_root(root: &Path) -> Option<Self> {
-        git_output(root, &["rev-parse", "--show-toplevel"])?;
+        let known = REPO_ROOTS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(root);
+        if !known {
+            git_output(root, &["rev-parse", "--show-toplevel"])?;
+            REPO_ROOTS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(root.to_path_buf());
+        }
         Some(Self {
             root: root.to_path_buf(),
         })
@@ -1037,6 +1064,9 @@ impl IgnoreRules {
         if logicals.is_empty() {
             return HashSet::new();
         }
+        let _slot = GitSlot::take();
+        #[cfg(test)]
+        tests::CHECK_IGNORE_RUNS.with(|runs| runs.set(runs.get() + 1));
         let Ok(mut child) = git_command(
             &self.root,
             &[
@@ -1075,6 +1105,44 @@ impl IgnoreRules {
     }
 }
 
+/// Roots known to be inside a git repository (see [`IgnoreRules::for_root`]).
+static REPO_ROOTS: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// At most this many git processes from the context resolver run at once, app-wide. A burst
+/// of previews waits for a slot instead of starting hundreds of processes.
+const GIT_SLOTS: usize = 4;
+
+static GIT_RUNNING: Mutex<usize> = Mutex::new(0);
+static GIT_SLOT_FREED: Condvar = Condvar::new();
+
+/// One of the [`GIT_SLOTS`], held while a git process runs and given back on drop.
+struct GitSlot;
+
+impl GitSlot {
+    fn take() -> Self {
+        let mut running = GIT_RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+        while *running >= GIT_SLOTS {
+            running = GIT_SLOT_FREED
+                .wait(running)
+                .unwrap_or_else(|e| e.into_inner());
+        }
+        *running += 1;
+        #[cfg(test)]
+        tests::note_git_started();
+        GitSlot
+    }
+}
+
+impl Drop for GitSlot {
+    fn drop(&mut self) {
+        #[cfg(test)]
+        tests::note_git_ended();
+        let mut running = GIT_RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+        *running -= 1;
+        GIT_SLOT_FREED.notify_one();
+    }
+}
+
 /// The git binary: the first `git` on PATH, or in the usual install places,
 /// since an app launched from Finder gets a minimal PATH.
 fn git_program() -> PathBuf {
@@ -1108,6 +1176,7 @@ fn git_command(root: &Path, args: &[&str]) -> Command {
 }
 
 fn git_output(root: &Path, args: &[&str]) -> Option<String> {
+    let _slot = GitSlot::take();
     let output = git_command(root, args).output().ok()?;
     output
         .status

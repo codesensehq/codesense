@@ -76,6 +76,31 @@ describe("the line", () => {
     expect(line()).toBeNull();
   });
 
+  it("shows a secondary action beside the action, and each closes the line once", async () => {
+    const show = vi.fn();
+    const undo = vi.fn();
+    render(<StatusLine />);
+    post({
+      text: "dev opened Board",
+      kind: "offer",
+      action: { label: "Show", run: show },
+      secondary: { label: "Undo", run: undo, keyHint: "⌥⌘Z" },
+    });
+    expect(screen.getByRole("button", { name: "Show" })).toBeInTheDocument();
+    const secondary = screen.getByRole("button", { name: "Undo ⌥⌘Z" });
+    expect(within(secondary).getByText("⌥⌘Z").tagName).toBe("KBD");
+    await user.dblClick(secondary);
+    expect(undo).toHaveBeenCalledTimes(1);
+    expect(show).not.toHaveBeenCalled();
+    expect(line()).toBeNull();
+  });
+
+  it("renders a post without a secondary with the action alone", () => {
+    render(<StatusLine />);
+    post({ text: "Offer", kind: "offer", action: { label: "Show", run: vi.fn() } });
+    expect(within(line()!).getAllByRole("button")).toHaveLength(1);
+  });
+
   it("pauses on hover and resumes with the remaining time on leave", async () => {
     render(<StatusLine />);
     post({ text: "review agent opened Routines", kind: "offer" });
@@ -123,6 +148,14 @@ describe("the line", () => {
     await user.keyboard("{Escape}");
     expect(line()).toBeNull();
     expect(screen.getByRole("button", { name: "Before" })).toHaveFocus();
+  });
+
+  it('in the left nav\'s foot shows the line without the "+N waiting" menu', () => {
+    render(<StatusLine waitingMenu={false} />);
+    post({ text: "Offer 1", kind: "offer", action: { label: "Show", run: vi.fn() } });
+    post({ text: "Offer 2", kind: "offer", action: { label: "Show", run: vi.fn() } });
+    expect(screen.getAllByText("Offer 1").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: /waiting/ })).toBeNull();
   });
 
   it("returns focus to Before after the waiting menu is opened and closed", async () => {

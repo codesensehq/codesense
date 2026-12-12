@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import type { AgentMood } from "@/shared/lib/agent-mood";
 import type { AgentIdentityChoice } from "@/shared/lib/agent-identity-choice";
 import { rendererPrincipal } from "@/shared/lib/local-profile-session";
 import { isMainWindow } from "@/shared/lib/current-window";
@@ -284,8 +285,20 @@ export const saveAppState = async (state: string, patch = false) => {
 export const patchAppStateKeys = async (state: string) =>
   invoke<void>("patch_app_state_keys", { state, expectedPrincipal: await rendererPrincipal() });
 
-export const loadAppState = async () =>
-  invoke<string>("load_app_state", { expectedPrincipal: await rendererPrincipal() });
+/** The app state read in flight, per profile: the config and org stores both read it at launch,
+ *  and share the one read. A read after it settles reads afresh. */
+const appStateReads = new Map<string | null, Promise<string>>();
+export const loadAppState = async (): Promise<string> => {
+  const expectedPrincipal = await rendererPrincipal();
+  let read = appStateReads.get(expectedPrincipal);
+  if (!read) {
+    read = invoke<string>("load_app_state", { expectedPrincipal }).finally(() =>
+      appStateReads.delete(expectedPrincipal),
+    );
+    appStateReads.set(expectedPrincipal, read);
+  }
+  return read;
+};
 
 /** Which kind of space a custom right pane lives in. */
 export type PaneScope = "team" | "private";
@@ -473,13 +486,14 @@ export interface NavMenuEntry {
 }
 
 /** `labels`: the name each listed menu item shows in place of its default (⌘J's follows the tiles
- *  flag). */
+ *  flag). `hidden`: the items gone for this session, left out of the menu rather than disabled. */
 export const rebuildMenu = (
   overrides: Record<string, string>,
   panels: PanelMenuEntry[] = [],
   nav: NavMenuEntry[] = [],
   labels: Record<string, string> = {},
-) => invoke<void>("rebuild_menu", { overrides, panels, nav, labels });
+  hidden: string[] = [],
+) => invoke<void>("rebuild_menu", { overrides, panels, nav, labels, hidden });
 
 // === MCP Viewer State ===
 
@@ -773,8 +787,13 @@ export const terminalShellInfo = () => invoke<TerminalShellInfo>("terminal_shell
 export const setTerminalShellOverride = (shell?: string) =>
   invoke<TerminalShellInfo>("set_terminal_shell_override", { shell: shell?.trim() || null });
 
-export const writePty = (sessionId: RuntimeSessionReference, data: string) =>
-  invoke<void>("write_pty", { sessionId, data });
+/**
+ * Write `data` into a session as typed. A page's automatic write (a chat bind's prime and its
+ * Enter nudges) passes `"agent"`: it is refused `askOpen` while the session waits on a
+ * permission ask, and never counts as the person's keystroke.
+ */
+export const writePty = (sessionId: RuntimeSessionReference, data: string, origin?: "agent") =>
+  invoke<void>("write_pty", { sessionId, data, ...(origin ? { origin } : {}) });
 
 /**
  * SW-GS-23: reliably submit a single line to an agent CLI's PTY. Unlike
@@ -791,6 +810,10 @@ export const writePty = (sessionId: RuntimeSessionReference, data: string) =>
  * "left the box" from "still held"; callers that must know (the guarded auto-inject
  * path) map `submitted:false` to a distinct `send-not-submitted` reason. Callers
  * that don't care (the user chat/conflict send) ignore the result.
+ *
+ * `origin` is who the line comes from: an agent's or a page's (the default) is refused
+ * `askOpen` while the session waits on a permission ask; the person's own composer
+ * passes `"person"`.
  */
 export const submitPtyLine = (
   sessionId: RuntimeSessionReference,
@@ -800,6 +823,7 @@ export const submitPtyLine = (
     confirmMs?: number;
     timeoutMs?: number;
     maxNudges?: number;
+    origin?: "person" | "agent";
   } = {},
 ) =>
   invoke<{ submitted: boolean }>("submit_pty_line", {
@@ -809,6 +833,7 @@ export const submitPtyLine = (
     confirmMs: opts.confirmMs ?? SUBMIT_CONFIRM_MS,
     timeoutMs: opts.timeoutMs ?? SUBMIT_TIMEOUT_MS,
     maxNudges: opts.maxNudges ?? SUBMIT_MAX_NUDGES,
+    origin: opts.origin ?? "agent",
   });
 
 /** What became of a person's prompt (`send_prompt_to_agent`). `unknown` may have
@@ -929,6 +954,25 @@ export const dashboardRegisterSession = (
 export const dashboardResolveSession = (handle: string) =>
   invoke<string>("dashboard_resolve_session", { handle });
 
+/** How a restored agent tab comes back: its conversation's resume, or why it can't have one
+ *  (mirror of Rust `AgentTabResume`). */
+export interface AgentTabResume {
+  /** The launch the tab ran under, which its relaunch rebinds. */
+  handle: string;
+  /** The args appended to the relaunch that resume its conversation; absent when it can't. */
+  resumeArgs?: string[];
+  /** Why its conversation can't be resumed, when it can't. */
+  cantResume?: string;
+  /** The CLI binary the tab ran, when its launch named one. */
+  binary?: string;
+  /** Where it ran: where its conversation did, else where its launch did. */
+  cwd?: string;
+}
+
+/** How each of `handles` comes back: its resume, or why it can't have one. */
+export const dashboardAgentTabResumes = (handles: string[]) =>
+  invoke<AgentTabResume[]>("dashboard_agent_tab_resumes", { handles });
+
 /** SW-DX-17a: one live agent session in the "Running agents" panel (mirror of
  *  Rust `SessionRow`). `sessionId` is null in the brief `begin`→`bind` window;
  *  `kind` is `"dashboard-launched"` (cap-holding), `"registered"` (cap-free), or
@@ -1016,6 +1060,12 @@ export interface AgentSessionRow {
   story?: string | null;
   /** The managed dir the session runs in, when the launch recorded one. */
   workspace?: string | null;
+  /** The work group the agent set itself (`work_group_set`), kept for the session's life;
+   *  absent when it set none. */
+  workGroup?: string | null;
+  /** Its lead closed its work group (`work_group_set` with `closed`): the work is done, and the
+   *  nav's By work list drops the group. */
+  workGroupClosed?: boolean;
   /** The role the launch named for this session ("manager", "worker", or a free label such as
    *  "reviewer"). Display only. */
   role?: string | null;
@@ -1085,6 +1135,8 @@ export interface InboxMediaAttachment {
   provider?: "giphy" | "klipy";
   providerId?: string;
   onloadSent?: boolean;
+  /** Sent by the person from the built-in Inbox pane, so the reading agent sees it. */
+  inboxPane?: boolean;
 }
 export const loadInboxMedia = (team: InboxTeam, messageId: number) =>
   invoke<void>("load_inbox_media", { team, messageId });
@@ -1216,8 +1268,19 @@ export interface AgentPin {
   preview?: AgentPinPreview;
   /** When the preview was last sent, so a pin that stops updating can say since when. */
   previewAtMs?: number;
-  /** What its message says, so every seat of the thread names the pin, its own mail or not. */
-  message: AgentPinMessage;
+  /** What its message says, so every seat of the thread names the pin, its own mail or not.
+   *  Absent on a tile pin. */
+  message?: AgentPinMessage;
+  /** The tile a tile pin opens; its `messageId` is negative. Absent on a message pin. */
+  tile?: AgentPinTile;
+}
+
+/** A pinned tile: its tile key (the ref `tile_open` takes) and the name and kind the engine
+ *  read from it. Mirror of Rust `PinnedTile`. */
+export interface AgentPinTile {
+  key: string;
+  name: string;
+  kind: string;
 }
 
 /** A pinned message as its pin names it: its sender (a handle) and time, how it renders, its
@@ -1419,7 +1482,8 @@ export interface HumanMedia {
 }
 
 /** The human answers message `messageId` of `team`'s inbox; the reply goes to its
- *  sender, who is nudged. With `media`, `text` may be blank. */
+ *  sender, who is nudged. With `media`, `text` may be blank. `frameId` is the frame the
+ *  reply came from, so the host can tell the built-in Inbox pane. */
 export const replyAsHuman = (
   team: InboxTeam,
   messageId: number,
@@ -1427,6 +1491,7 @@ export const replyAsHuman = (
   contentType: MessageContentType | null = null,
   summary: string | null = null,
   media: HumanMedia | null = null,
+  frameId: string | null = null,
 ) =>
   invoke<InboxSendResult>("reply_as_human", {
     team,
@@ -1435,6 +1500,7 @@ export const replyAsHuman = (
     contentType,
     summary,
     media,
+    frameId,
   });
 
 /** SW-BSI-UX: an agent → UI progress notification persisted for the Inbox's
@@ -1530,6 +1596,8 @@ export interface SessionProgress {
   step?: number;
   total?: number;
   note?: string;
+  /** How the agent says it is going; absent is steady. */
+  mood?: AgentMood;
   /** When it reported (epoch ms). */
   atMs: number;
 }
@@ -1689,7 +1757,7 @@ export const agentReadRoles = (
 
 /** The outcome of the human's send from a dashboard. */
 export type HumanSendResult =
-  | { status: "sent"; messageId: number; deliveryId?: number }
+  | { status: "sent"; messageId: number; deliveryId?: number; clientId?: string }
   | { status: "invalid"; message: string };
 
 /** The human sends to `to`: `@session` (handle or session id), `#role`, or a bare name
@@ -1697,7 +1765,13 @@ export type HumanSendResult =
  *  `replyTo` (a running session, `human` or `role:<id>`) is where replies go instead of
  *  to the human. `summary` is the message's one-line list preview. `inReplyTo` is the
  *  message of `team`'s inbox it answers (marked read for the human). `media` is a picture
- *  sent with it (then `text` may be blank); a role queue refuses it. */
+ *  sent with it (then `text` may be blank); a role queue refuses it. `frameId` is the frame
+ *  the send came from, so the host can tell the built-in Inbox pane; `appInbox` is set
+ *  only by the app's own inbox composer, which has no frame. `clientId` is the
+ *  caller's own name for the message: stored with it, echoed on the result and on every
+ *  later read of it, and a repeat send under the same id and text replays the first.
+ *  `imageTokens` are the single-use tokens of the images the composer staged from a drop or a
+ *  paste, in order, up to 8 (`appInbox` only; never with `media`). */
 export const sendInboxAsHuman = (
   team: InboxTeam,
   to: string,
@@ -1709,6 +1783,10 @@ export const sendInboxAsHuman = (
   summary: string | null = null,
   inReplyTo: number | null = null,
   media: HumanMedia | null = null,
+  frameId: string | null = null,
+  appInbox = false,
+  clientId: string | null = null,
+  imageTokens: readonly string[] | null = null,
 ) =>
   invoke<HumanSendResult>("send_inbox_as_human", {
     team,
@@ -1721,6 +1799,11 @@ export const sendInboxAsHuman = (
     summary,
     inReplyTo,
     media,
+    frameId,
+    appInbox,
+    clientId,
+    // Only images from the app's own inbox composer carry any.
+    ...(imageTokens?.length ? { imageTokens } : {}),
   });
 
 /** One message as a session's conversation and the rollup show it (mirror of Rust
@@ -1766,6 +1849,8 @@ export type ConversationMessage = {
   kind: MessageKind;
   /** Its emoji reactions, as {@link InboxMessageRow.reactions}. */
   reactions?: InboxReaction[];
+  /** The id the human's send gave it, so the sender's pending row is matched to it. */
+  clientId?: string;
 };
 
 /** One session's conversation across its own and every synced team (mirror of Rust `SessionInboxDto`). */
@@ -1815,6 +1900,29 @@ export type ThreadInboxDto = SessionInboxDto & {
  *  Marks nothing read, claims nothing. Refetch on `agent-inbox-changed`. */
 export const listThreadInbox = (agentId: string, storyId: string | null, session?: string) =>
   invoke<ThreadInboxDto>("list_thread_inbox", { agentId, storyId, session });
+
+/** One session of a role's chat (mirror of Rust `RoleChatSessionDto`). `endedAtMs` is null
+ *  while it runs. */
+export type RoleChatSession = {
+  sessionId: string;
+  handle: string;
+  startedAtMs: number;
+  endedAtMs: number | null;
+};
+
+/** A role's chat across its handoffs (mirror of Rust `RoleChatDto`): every session of the
+ *  role, oldest first, and their mail in time order. */
+export type RoleChatDto = {
+  sessions: RoleChatSession[];
+  messages: ConversationMessage[];
+};
+
+/** The chat of the role `sessionId` (a tab session id or a handle) took last: every session that
+ *  held it, across handoffs however long they took, and the mail queued for it. A session that
+ *  never took a role is its own chat. Marks nothing read, claims nothing. Refetch on
+ *  `agent-inbox-changed`. */
+export const listRoleChat = (sessionId: string) =>
+  invoke<RoleChatDto>("list_role_chat", { sessionId });
 
 /** Every synced team's messages and role queues, for the full-screen rollup. */
 export const listInboxRollup = (frameId?: string, page?: string) =>
@@ -2360,6 +2468,12 @@ export const dashboardProbeSessionsAlive = (sessionIds: string[]) =>
  *  line). A handle with no live binding is a typed no-op, never an error. */
 export const dashboardKillByHandle = (handle: string) =>
   invoke<void>("dashboard_kill_by_handle", { handle });
+
+/** Record on session `sessionId` that a click adopted it into named workspace `workspaceId`
+ *  (`ws:<slug>`): its session names that workspace from then on, its Party room moves there,
+ *  and the session rows are re-emitted. */
+export const dashboardAdoptSessionWorkspace = (sessionId: string, workspaceId: string) =>
+  invoke<void>("dashboard_adopt_session_workspace", { sessionId, workspaceId });
 
 /** SW-DX-17d (AC-1/AC-3b): BRING TO FOREGROUND — release the background-limit slot
  *  held by `handle` as it becomes an attended tab (keeps the entry addressable).
@@ -3319,11 +3433,46 @@ export interface FileEntry {
    *  SLW-WDE-1 §B: lets the in-app editor gate an oversized file to a
    *  placeholder before reading it. */
   size: number | null;
+  /** A directory holding `dashboard.yml`: the nav shows it as one dashboard file. Absent when false. */
+  has_manifest?: boolean;
 }
 
 export const checkPathExists = (path: string) => invoke<boolean>("check_path_exists", { path });
 
 export const readFile = (path: string) => invoke<string>("read_file", { path });
+/** The person opened `path` from outside every context (a drop, Finder, a file picker, Recent):
+ *  the app's own reader may read that one file for this run. Answers its canonical path. */
+export const grantPersonOpen = (path: string) => invoke<string>("grant_person_open", { path });
+
+/** Whether `path` is in a context the app reads (a context root or a registered worktree). */
+export const fileInContext = (path: string) => invoke<boolean>("file_in_context", { path });
+
+/** The files Finder opened with the app ("Open With") that the main window hasn't taken yet;
+ *  taking them empties the queue. Each is already readable (granted as the person's open). */
+export const takeFinderOpens = () => invoke<string[]>("take_finder_opens");
+
+/** Where an app tile (`app:` key) is: its page, the content folder it is served from, and its tab
+ *  name from its app's manifest. */
+export interface ResolvedAppTile {
+  path: string;
+  contentRoot: string;
+  title: string;
+}
+
+/** Resolves an app tile key (`app:private:<org>/<app>/<tile>` or `app:team:…`) to its page. */
+export const resolveAppTile = (key: string) => invoke<ResolvedAppTile>("resolve_app_tile", { key });
+
+/** One installed app's tile, as the + menus list it: its tile key, its tab name from the app's
+ *  manifest, and the package's icon as a data URI when it has one. */
+export interface InstalledAppTile {
+  key: string;
+  title: string;
+  icon: string | null;
+}
+
+/** Every installed app's tiles in `org`'s Private content and `team`'s, read fresh each call. */
+export const listAppTiles = (org: string, team: string | null) =>
+  invoke<InstalledAppTile[]>("list_app_tiles", { org, team });
 
 /** One raster image's bytes (base64) for a team edit's rendered diff, under the same
  *  roots `readFile` reads. `null` with `tooLarge` past the size cap; a missing file
@@ -3446,6 +3595,48 @@ export const deleteContentFile = (path: string) => invoke<void>("delete_content_
 export const moveContentFile = (fromPath: string, toPath: string) =>
   invoke<void>("move_content_file", { fromPath, toPath });
 
+/** A file that moved or was copied. */
+export interface FileMove {
+  from: string;
+  to: string;
+}
+
+/** One revision of a file: a commit that changed it, `at` in unix milliseconds. */
+export interface FileRevision {
+  sha: string;
+  shortSha: string;
+  author: string;
+  at: number;
+  subject: string;
+}
+
+/** Renames a file in its folder to `newName` (a bare name); a context file moves as
+ *  {@link moveContentFile} does, so its projections and saved groups follow. */
+export const fileRename = (path: string, newName: string) =>
+  invoke<FileMove>("file_rename", { path, newName });
+
+/** Copies a file to a free "‹name› copy" beside it. */
+export const fileDuplicate = (path: string) => invoke<FileMove>("file_duplicate", { path });
+
+/** The commits that changed a file, newest first (30 unless `limit`, at most 100); none for a
+ *  file outside a repository or never committed. */
+export const fileHistory = (path: string, limit?: number) =>
+  invoke<FileRevision[]>("file_history", { path, limit });
+
+/** The text of a file as revision `sha` held it, for the history's preview. */
+export const fileRevisionText = (path: string, sha: string) =>
+  invoke<string>("file_revision_text", { path, sha });
+
+/** Writes revision `sha` of a file over it. */
+export const fileRestoreRevision = (path: string, sha: string) =>
+  invoke<void>("file_restore_revision", { path, sha });
+
+/** Opens a file in the app the OS has for its type; a program or script is refused. */
+export const fileOpenDefault = (path: string) => invoke<void>("file_open_default", { path });
+
+/** Selects a file in the OS file manager. */
+export const fileReveal = (path: string) => invoke<void>("file_reveal", { path });
+
 /**
  * SW-SC-14: reply leg of the `render_canvas` MCP render bridge. The frontend
  * render listener calls this after rendering a canvas, routing the base64 PNG
@@ -3466,6 +3657,50 @@ export const resolveRenderedDocument = (
   error: string | null,
 ) => invoke<void>("resolve_rendered_document", { requestId, capture, error });
 
+/** The main window's answer to an agent's `tile_act` or `tile_read`: the tile's handler
+ *  finished (with what the tile driver returned, for a generic action or a read), or why not. */
+/** The person pauses one agent from its bubble: its next `tile_act` waits, and an action in
+ *  flight stops at its next character or step. True when that changed anything. */
+export const presencePause = (session: string, agent?: string) =>
+  invoke<boolean>("presence_pause", { session, agent: agent ?? null });
+
+/** The person resumes an agent they paused. True when it was paused. */
+export const presenceResume = (session: string, agent?: string) =>
+  invoke<boolean>("presence_resume", { session, agent: agent ?? null });
+
+/** Who may use the person's apps and whose face is hidden, per role (`roleKeyOf`). Roles with
+ *  neither are left out. The host sends the same snapshot as `presence:present-changed`. */
+export interface PresentSnapshot {
+  byRole: Record<string, { present: boolean; hidden: boolean }>;
+}
+
+/** The present set now, read against the running sessions: an agent that ended is not present. */
+export const presencePresentGet = () => invoke<PresentSnapshot>("presence_present_get");
+
+/** Let a role use the person's apps or take it back (`present`), or hide or show its face
+ *  (`hidden`); each only when given. */
+export const presenceControlSet = (role: string, patch: { present?: boolean; hidden?: boolean }) =>
+  invoke<PresentSnapshot>("presence_control_set", {
+    role,
+    present: patch.present ?? null,
+    hidden: patch.hidden ?? null,
+  });
+
+/** Take back all: no agent may use the person's apps; hidden faces stay hidden. */
+export const presenceTakeBackAll = () => invoke<PresentSnapshot>("presence_take_back_all");
+
+export const resolveAppAction = (
+  requestId: string,
+  ok: boolean,
+  error: string | null,
+  result: unknown = null,
+) => invoke<void>("resolve_app_action", { requestId, ok, error, result });
+
+/** Answers an agent's `open_terminal_tab` with tiles on: where its new terminal landed in the
+ *  tiles (`placeOpenedTerminalInTile`). */
+export const resolveTerminalTilePlacement = (requestId: string, placement: unknown) =>
+  invoke<void>("resolve_terminal_tile_placement", { requestId, placement });
+
 export const resolveCanvasRender = (
   requestId: string,
   pngBase64: string | null,
@@ -3479,6 +3714,15 @@ export const resolveCanvasRender = (
  */
 export const resolveOpenWorkspaceMachine = (requestId: string, error: string | null) =>
   invoke<void>("resolve_open_workspace_machine", { requestId, error });
+
+/** Reply leg of an MCP named-workspace tool (`workspace_list`, `workspace_save`,
+ *  `workspace_close`, `open_workspace {target:"workspace"}`): the store's `result`, or the
+ *  `error` it hit. Unanswered, the tool fails after 20 seconds. */
+export const resolveNamedWorkspaceRequest = (
+  requestId: string,
+  result: unknown,
+  error: string | null,
+) => invoke<void>("resolve_named_workspace_request", { requestId, result, error });
 
 /**
  * SW-AW-4: reply leg of the blocking `ask_user` MCP verb. The answer bridge
@@ -4315,6 +4559,89 @@ export const whyLine = (params: WhyLineParams, frameId?: string, page?: string) 
     ...(frameId !== undefined ? { frameId } : {}),
     ...(page !== undefined ? { page } : {}),
   });
+
+/** `mcp.tools` for a hub server: its tools, or an MCP call error value. */
+export const mcpTools = (server: string, frameId?: string) =>
+  invoke<unknown>("mcp_tools", { server, ...(frameId !== undefined ? { frameId } : {}) });
+
+/** `mcp.call` for a hub server: the tool's result, or an MCP call error value. */
+export const mcpCall = (server: string, tool: string, args: unknown, frameId?: string) =>
+  invoke<unknown>("mcp_call", {
+    server,
+    tool,
+    args,
+    ...(frameId !== undefined ? { frameId } : {}),
+  });
+
+/** `app.call` for an app tile: one declared data verb's answer, `cancelled`, or an error value. */
+export const appCall = (verb: string, args: unknown, why?: string, frameId?: string) =>
+  invoke<unknown>("app_call", {
+    verb,
+    args,
+    ...(why !== undefined ? { why } : {}),
+    ...(frameId !== undefined ? { frameId } : {}),
+  });
+
+/** `app.cancel` for an app tile: ends its held call of `verb`. */
+export const appCancel = (verb: string, frameId?: string) =>
+  invoke<unknown>("app_cancel", { verb, ...(frameId !== undefined ? { frameId } : {}) });
+
+/** An agent's cursor as a Browser tab's native overlay draws it: its point (relative to the tab,
+ *  top-left CSS px), the move's length, and its name, colour, face (a PNG data URL) and bubble. */
+export interface BrowserPointerView {
+  session: string;
+  x: number;
+  y: number;
+  ms: number;
+  name: string;
+  color: string;
+  face: string | null;
+  bubble: string | null;
+  pressing: boolean;
+  faded: boolean;
+}
+
+/** Shows `session`'s cursor over a Browser tab's page, or takes it off (`null`). */
+export const browserPointer = (tile: string, session: string, view: BrowserPointerView | null) =>
+  invoke<void>("browser_pointer", { tile, session, view });
+
+/** The agent's cursor reached its target over a Browser tab: the act waiting on it goes ahead. */
+export const browserCursorArrived = (tile: string) =>
+  invoke<void>("browser_cursor_arrived", { tile });
+
+/** The person takes a Browser tab back from the agent driving it: its op in flight stops. */
+export const browserTakeOver = (tile: string) => invoke<void>("browser_take_over", { tile });
+
+/** `app.read` for an app tile: the tool's result, or an MCP call error value. */
+export const appRead = (tool: string, args: unknown, frameId?: string) =>
+  invoke<unknown>("app_read", { tool, args, ...(frameId !== undefined ? { frameId } : {}) });
+
+/** `app.view` for an app tile: what it shows now, kept for `tile_read`. */
+export const appView = (view: unknown, frameId?: string) =>
+  invoke<unknown>("app_view", { view, ...(frameId !== undefined ? { frameId } : {}) });
+
+/** `app.settings()` for an app tile: this instance's effective settings. */
+export const appSettings = (frameId?: string) =>
+  invoke<unknown>("app_settings", { ...(frameId !== undefined ? { frameId } : {}) });
+
+/** `app.setSettings(patch)` for an app tile: change this instance's settings. */
+export const appSetSettings = (patch: unknown, frameId?: string) =>
+  invoke<unknown>("app_set_settings", { patch, ...(frameId !== undefined ? { frameId } : {}) });
+
+/** `app.signIn({server?})` for an app tile: sign the person in again to one of its sources. */
+export const appSignIn = (server?: string, frameId?: string) =>
+  invoke<unknown>("app_sign_in", {
+    ...(server !== undefined ? { server } : {}),
+    ...(frameId !== undefined ? { frameId } : {}),
+  });
+
+/** `app.sources()` for an app tile: its sources, each with its sign-in state. */
+export const appSources = (frameId?: string) =>
+  invoke<unknown>("app_sources", { ...(frameId !== undefined ? { frameId } : {}) });
+
+/** `mcp.tools("codesense")`: the tools a page may call in-process, with their descriptions. */
+export const mcpInProcessTools = (frameId?: string) =>
+  invoke<unknown>("mcp_in_process_tools", { ...(frameId !== undefined ? { frameId } : {}) });
 
 /** This machine's attribution and capture status, as MCP describe_setup reports it. */
 export const setupStatus = () => invoke<unknown>("setup");
@@ -5948,6 +6275,8 @@ export interface GitStatus {
   available: boolean;
   path: string | null;
   version: string | null;
+  /** Still being found at launch (off the main thread): neither available nor missing yet. */
+  resolving?: boolean;
 }
 
 /** The GitHub CLI, detected like git. Whether it is signed in is not part of this status.
@@ -6119,14 +6448,22 @@ export type GroupCommitReply =
 /** The group file's head, or null when it never existed. Refused with tiles off. */
 export const groupRead = (org: string, file: GroupFileRef) =>
   invoke<GroupHead | null>("group_read", { org, file });
+/** Selects the group file `id` in the file manager, never opening or writing it. Refused with
+ *  tiles off and for an id the store refuses or that names no file. */
+export const groupReveal = (org: string, id: string) => invoke<void>("group_reveal", { org, id });
 /** Writes a gesture's kit ops on the rev the window last read. Refused with tiles off. */
 export const groupCommit = (org: string, file: GroupFileRef, baseRev: number, ops: KitOp[]) =>
   invoke<GroupCommitReply>("group_commit", { org, file, baseRev, ops });
 /** Why a window's pins write wrote nothing. */
-export type WindowPinsRefusal = "fourth" | "flag-off" | "no-org";
+export type WindowPinsRefusal = "full" | "flag-off" | "no-org";
 /** The calling window's pins, from the active org's group folder. The host keys them by the
  *  window that calls, never by a label the page passes. */
 export const windowPinsRead = () => invoke<string[]>("window_pins_read");
+/** The older Notes tile (`notes:scratch`) in `org`'s group files names the note `id` now: tile
+ *  trees and closed entries, never a window's pins. How many groups it wrote; 0 once nothing
+ *  holds the old key, and with the tiles flag off. */
+export const notesTileFollow = (org: string, id: string) =>
+  invoke<number>("notes_tile_follow", { org, id });
 /** Replaces the calling window's pins with `keys`, in one write. */
 export const windowPinsWrite = (keys: string[]) =>
   invoke<{ ok: true } | { refused: WindowPinsRefusal }>("window_pins_write", { keys });
@@ -7241,10 +7578,17 @@ export interface AgentLaunchOpenArgs {
   launchedBy?: string;
   role?: string;
   avatar?: string;
+  /** The role whose persona it wears (a role id with a persona); null for none. */
+  persona?: string | null;
+  /** The person typed the name (a role claim never renames a session either way). */
+  nameSetByPerson?: boolean;
   /** The machine a story launch runs on (`"local"`: This Mac). A story's workspace stays
    *  where it was created: this picks where a new one is created, and must match an
    *  existing one. Story launches only. */
   machineId?: string;
+  /** The named workspace (`ws:<slug>`) the agent launches into; its chat room is that
+   *  workspace's. */
+  workspace?: string;
 }
 
 /** The launch's outcome; `invalid`, `alreadyLive` and `busy` carry a plain sentence. */
@@ -10131,6 +10475,51 @@ export const bridgeResolveOpenTarget = (
     frameId,
   });
 
+/** A file a page's open found missing on this Mac, as the team's remote has it: read from
+ *  origin's default branch after a fetch (the clone itself is never changed). */
+export interface BridgeUpstreamFile extends BridgeOpenTarget {
+  /** The remote branch it was read from, e.g. `origin/main`. */
+  branch: string;
+  text: string;
+}
+
+/** `bridgeResolveOpenTarget` for a path it found missing: fetch the team's remote and read the
+ *  file from there (rejects `refused:` / `not-found:`, the latter when it is missing there too). */
+export const bridgeOpenTargetUpstream = (
+  page: string,
+  path: string,
+  team?: string,
+  frameId?: string,
+) =>
+  invoke<BridgeUpstreamFile>("bridge_open_target_upstream", {
+    page,
+    path,
+    team: team ?? null,
+    frameId,
+  });
+
+/** The inbox's story open for a story this Mac does not have: the active org's remote is fetched
+ *  (the clone itself never changes) and searched for the story's file by its id. Rejects
+ *  `unavailable:` when the remote lacks it too. */
+export const resolveStoryUpstream = (storyId: string) =>
+  invoke<BridgeUpstreamFile>("resolve_story_upstream", { storyId });
+
+/** Exactly which build runs, as the build stamped it: `unknown` for a part it could not read. */
+export interface BuildInfo {
+  version: string;
+  /** The commit built, 9 hex characters. */
+  sha: string;
+  branch: string;
+  /** UTC, `YYYY-MM-DDTHH:MMZ`. */
+  builtAt: string;
+  /** The cargo features built in, e.g. `browser-engine`. */
+  features: string[];
+  /** `debug` or `release`. */
+  profile: string;
+}
+
+export const getBuildInfo = () => invoke<BuildInfo>("get_build_info");
+
 /** A frontmatter value `updateFrontmatter` can write; `null` removes the key. */
 export type FrontmatterValue = string | number | boolean | null | Array<string | number | boolean>;
 
@@ -10265,12 +10654,29 @@ export interface WorkspaceChatMessage {
   attachments?: InboxMediaAttachment[];
   onClick?: MessageOnClick | null;
   contentType?: MessageContentType | null;
+  /** The id the human's send gave it, so the sender's pending row is matched to it. */
+  clientId?: string | null;
   workspaceId: string;
   kind: "chat" | "system";
   /** The sender's team, whose media config governs `attachments`. */
   mediaTeam?: InboxTeam;
   /** Where the image stands on this Mac. */
   mediaState?: WorkspaceChatMediaState;
+  /** The emoji reactions on it, grouped by emoji in first-seen order, as the inbox rows carry them. */
+  reactions?: InboxReaction[];
+  /** The role this speaks as, written by the app from the poster's role registration. */
+  fromRole?: string;
+  /** Who held `fromRole` when it spoke. */
+  roleHolder?: WorkspaceChatRoleHolder;
+}
+
+export interface WorkspaceChatRoleHolder {
+  /** The holding session's name. */
+  session: string;
+  /** The holder's build, `key@rev`. */
+  build?: string;
+  /** The role persona's avatar, which stands in for the agent's face. */
+  avatar?: string;
 }
 
 /** A chat message's image on this Mac: admitted to load and not fetched yet, held for a
@@ -10316,6 +10722,8 @@ export interface WorkspaceChatSendResult {
   messageId: number;
   createdAtMs: number;
   headId: number;
+  /** The `clientId` the send named, echoed; absent when it named none. */
+  clientId?: string;
 }
 
 /** Result of a `workspace_chat_read`. Messages are OLDEST-FIRST regardless of
@@ -10349,6 +10757,12 @@ export const workspaceChatSend = (
     primaryFile?: string;
     media?: HumanMedia;
     team?: InboxTeam;
+    /** The caller's own name for the message, stored on it and echoed on every read. */
+    clientId?: string;
+    /** The token of an image staged with `workspaceChatIngestDrop` or `…Paste`; sent with
+     *  `team` like `media`, never with it. `imageTokens` is the same for several. */
+    imageToken?: string;
+    imageTokens?: readonly string[];
   },
 ) =>
   invoke<WorkspaceChatSendResult>("workspace_chat_send", {
@@ -10359,7 +10773,31 @@ export const workspaceChatSend = (
     primaryFile: options?.primaryFile ?? null,
     media: options?.media ?? null,
     team: options?.team ?? null,
+    clientId: options?.clientId ?? null,
+    imageToken: options?.imageToken ?? null,
+    ...(options?.imageTokens?.length ? { imageTokens: options.imageTokens } : {}),
   });
+
+/** An image the person staged in a chat composer: the host keeps it in the media cache, and
+ *  the send carries its single-use `token` (10 minutes). `preview` is a `data:` URL. */
+export interface IngestedImage {
+  token: string;
+  alt: string;
+  mime: string;
+  width: number;
+  height: number;
+  bytes: number;
+  preview: string;
+}
+
+/** Stage the image the OS dropped at `path` on the main window. The host reads it only when
+ *  that window's drag-drop delivered the path in the last minute, once. */
+export const workspaceChatIngestDrop = (path: string) =>
+  invoke<IngestedImage>("workspace_chat_ingest_drop", { path });
+
+/** Stage a pasted image from its bytes, sent as the raw IPC body. */
+export const workspaceChatIngestPaste = (bytes: Uint8Array) =>
+  invoke<IngestedImage>("workspace_chat_ingest_paste", bytes);
 
 /** Read a window of chat messages. `since = null` returns the tail (last
  *  `limit` messages). `since = k` returns messages with id > k up to `limit`. */
@@ -10372,6 +10810,21 @@ export const workspaceChatRead = (
     workspaceId,
     since: since ?? null,
     limit: limit ?? null,
+  });
+
+/** The person reacts to a message in a workspace's chat: `remove` omitted toggles, `false` adds,
+ *  `true` removes. Resolves to what it did; a refused emoji or message rejects. */
+export const workspaceChatReact = (
+  workspaceId: string,
+  messageId: number,
+  emoji: string,
+  remove: boolean | null = null,
+) =>
+  invoke<"added" | "removed" | "unchanged">("workspace_chat_react", {
+    workspaceId,
+    messageId,
+    emoji,
+    remove,
   });
 
 export const workspaceChatMarkViewed = (workspaceId: string, throughId: number) =>
@@ -10471,7 +10924,13 @@ export interface GifPageCandidate {
   previewData?: string;
 }
 export type GifSearchPageResult =
-  | { status: "ok"; provider: GifProvider; candidates: GifPageCandidate[] }
+  | {
+      status: "ok";
+      provider: GifProvider;
+      candidates: GifPageCandidate[];
+      /** The `cursor` of the next page of the same `query` search; null when there is none. */
+      next: number | null;
+    }
   | {
       status: "error";
       error:
@@ -10487,14 +10946,15 @@ export type GifSearchPageResult =
     };
 /** The Inbox pane's GIF search: exactly one of `query` and `ids`, as `gif_search` takes them.
  *  With `provider`, it is refused as `badQuery` before the key read unless that provider is
- *  still the active one. */
+ *  still the active one. With `cursor`, a `query` search returns the page starting there. */
 export const gifSearchPage = (
   team: InboxTeam,
   query: string | null,
   ids: string[] | null,
   limit: number | null,
   provider: GifProvider | null = null,
-) => invoke<GifSearchPageResult>("gif_search_page", { team, query, ids, limit, provider });
+  cursor: number | null = null,
+) => invoke<GifSearchPageResult>("gif_search_page", { team, query, ids, limit, provider, cursor });
 
 export type GifProviderPageResult =
   | { status: "ok"; provider: GifProvider }
@@ -10581,6 +11041,14 @@ export interface RoleConfig {
   name: string;
   icon: string | null;
   defaultHandler: string | null;
+  /** The role record: `global`, `story:<id>` or `workspace:<id>`. Left out keeps the saved value. */
+  scope?: string;
+  createdAt?: number;
+  note?: string;
+  /** Saved-agent keys that may take the role, or `any`. */
+  takers?: string[] | "any";
+  /** A name and face the role speaks with in chat, beside its own name. */
+  persona?: { name: string; avatar?: string | null };
 }
 export const rolesList = (teamKey: string) => invoke<RoleConfig[]>("roles_list", { teamKey });
 export const roleSave = (teamKey: string, config: RoleConfig) =>
@@ -10644,6 +11112,8 @@ export interface MintFrameArgs {
   slot: string;
   message?: { org: string; team: string; messageId: number };
   policy?: FramePolicy;
+  /** The app tile instance the frame shows: the tile key and the opening workspace's id. */
+  instance?: string;
 }
 export const mintFrame = (args: MintFrameArgs) => invoke<FrameRecord>("mint_frame", { args });
 export const releaseFrame = (frameId: string) => invoke<void>("release_frame", { frameId });
@@ -10731,16 +11201,6 @@ export function dismissAgentMark(
   return invoke("dismiss_agent_mark", { sessionId, crashId, requestId, ...frame });
 }
 
-export const workspaceGroupEdit = async (
-  teamKey: string,
-  edit: import("@/features/viewer/lib/workspace-groups").GroupEdit,
-) =>
-  invoke<import("@/features/viewer/lib/workspace-groups").GroupResult>("workspace_group_edit", {
-    teamKey,
-    edit,
-    expectedPrincipal: await rendererPrincipal(),
-  });
-
 export interface RoutineCommandPreview {
   argv: string[];
   error: string | null;
@@ -10771,6 +11231,14 @@ export const recordsPrepareView = (frameId: string, collection: string) =>
  *  `liveHub.watch("records", viewKey)` (the native Notes list). */
 export const recordsPrepareNativeView = (orgSlug: string, collection: string) =>
   invoke<string>("records_prepare_native_view", { orgSlug, collection });
+/** The person's own records call on a collection a native tile keeps (the Browser tile's
+ *  `bookmarks` and `history`), in `orgSlug`'s Private content: the records engine's operations
+ *  and args, with `args.collection` naming the collection. */
+export const recordsNativeCall = (
+  orgSlug: string,
+  operation: string,
+  args: Record<string, unknown> & { collection: string },
+) => invoke<unknown>("records_native_call", { orgSlug, operation, args });
 
 export interface BudgetUsd {
   perDay?: number | null;
@@ -10972,6 +11440,44 @@ export interface WindowRow {
 /** Every ready window (Go to Window, Next Window), from any window. */
 export const windowList = () => invoke<WindowRow[]>("window_list");
 
+/** A window a tile of one context repo can move to: a `WindowRow` plus the repo and the Layout
+ *  (`<repo>:<file id>`) it shows. */
+export interface MoveTarget extends WindowRow {
+  repo: string;
+  shows: string;
+}
+
+/** The windows a tile of `repo` can move to, from any window: ready windows on `repo` that show a
+ *  workspace or group, minimized ones included, without the caller. */
+export const windowMoveTargets = (repo: string) =>
+  invoke<MoveTarget[]>("window_move_targets", { repo });
+
+/** What `window_move_tile` did: the new revisions of the written files (`toRev` is missing when
+ *  the target already held the tile, `alreadyThere`), a stale base (`conflict`: `file` is the stale
+ *  file, `collided` the tile keys an agent's write took; a collided move is never replayed), or
+ *  why the tile may not move (`refused`: a body check's reason, `otherRepo` or `noWindow`). */
+export type WindowMoveTileReply =
+  | { fromRev: number; toRev?: number; alreadyThere: boolean }
+  | {
+      conflict: { file: "from" | "to"; currentRevision: number; collided?: string[] };
+    }
+  | { refused: { reason: string; text?: string } };
+
+/** Moves the tile `leafId` out of group file `fromFile` and into `toFile`, both of the context
+ *  repo `org`, as this window's person. `toRev` is the target's base (its head when missing: the
+ *  menu); `zone` is a drop's `{targetWorkspaceId, axis, side}`; `tab` is the tile's tab item. */
+export const windowMoveTile = (args: {
+  org: string;
+  toOrg?: string;
+  fromFile: GroupFileRef;
+  fromRev: number;
+  toFile: GroupFileRef;
+  toRev?: number;
+  leafId: string;
+  zone?: { targetWorkspaceId: string; axis: "row" | "column"; side: "before" | "after" };
+  tab?: import("@/shared/windows/item-key").ItemKey | null;
+}) => invoke<WindowMoveTileReply>("window_move_tile", args);
+
 /** Brings a window forward: unminimized, shown and focused; `main` through Show Main Window. */
 export const windowFocus = (label: string) => invoke<void>("window_focus", { label });
 
@@ -11004,13 +11510,23 @@ export const windowReturnAll = () => invoke<ReturnedAll>("window_return_all");
 /** Clears the profile switch's freeze on window membership after a failed switch. Main-only. */
 export const windowUnfreezeMembership = () => invoke<void>("window_unfreeze_membership");
 
-/** Sets `label`'s Layout (a window sets its own; `main` any), or focuses the window
- *  that already holds `layoutRef`. */
-export const windowSetLayout = (label: string, layoutRef: string | null) =>
+/** Sets `label`'s Layout (a window sets its own; `main` any), or names the window that
+ *  already shows `layoutRef`, focused unless `auto` (a show the app makes on its own). */
+export const windowSetLayout = (
+  label: string,
+  layoutRef: string | null,
+  opts: { auto?: boolean } = {},
+) =>
   invoke<import("@/shared/windows/window-slice").SetLayoutOutcome>("window_set_layout", {
     label,
     layoutRef,
+    auto: opts.auto ?? false,
   });
+
+/** Sets the context repo `label` is on. Main-only; refused `repoNotAttached` for a repo that
+ *  is not a registered attachment. */
+export const windowSetRepo = (label: string, repo: string) =>
+  invoke<"repoNotAttached" | null>("window_set_repo", { label, repo });
 
 /** Focuses the satellite that owns `key`; resolves to its label, or `null` when `main`
  *  owns it. */
@@ -11054,6 +11570,69 @@ export const windowCloseItem = (key: import("@/shared/windows/item-key").ItemKey
 /** Moves `key` from this window to `to`: `"new"`, `"main"` or a window's label. */
 export const windowMoveItem = (key: import("@/shared/windows/item-key").ItemKey, to: string) =>
   invoke<import("@/shared/windows/window-slice").MoveStart>("window_move_item", { key, to });
+
+/** Opens the workspace or group file `layoutRef` (its file id) of the context repo `repo` in a
+ *  new window titled with `name`; resolves once the open has ended. */
+export const windowOpen = (repo: string, layoutRef: string, name?: string) =>
+  invoke<import("@/shared/windows/window-slice").WindowOpenResult>("window_open", {
+    repo,
+    layoutRef,
+    name,
+  });
+
+/** Whether each key may move to `to` now, before anything changes: locks and each kind's
+ *  check in Rust, then each owner's answer to `window:can-move-check`. `tabs`, parallel to
+ *  `keys`, gives a tile key the tab item this window shows it through (`canMoveBodies` in
+ *  `bring-body.ts` fills it). */
+export const windowCanMoveBodies = (
+  keys: readonly import("@/shared/windows/item-key").ItemKey[],
+  to: string,
+  tabs?: readonly (import("@/shared/windows/item-key").ItemKey | null)[],
+) =>
+  invoke<import("@/shared/windows/move-commands").CanMoveResult[]>("window_can_move_bodies", {
+    keys,
+    tabs,
+    to,
+  });
+
+/** This window's answer to `window:can-move-check`; false when it was not asked or is late. */
+export const windowCanMoveCheckAck = (
+  checkId: string,
+  results: readonly import("@/shared/windows/move-commands").CanMoveResult[],
+) => invoke<boolean>("window_can_move_check_ack", { checkId, results });
+
+/** The session server forgets this window's view of `session`: a terminal tile moved out. */
+export const terminalDetachView = (session: string) =>
+  invoke<void>("terminal_detach_view", { session });
+
+/** Bring here: moves `key`'s live body into this window and resolves with the move's end. */
+export const windowBringItem = (
+  key: import("@/shared/windows/item-key").ItemKey,
+  tab: import("@/shared/windows/item-key").ItemKey | null = null,
+) => invoke<import("@/shared/windows/window-slice").BringEnd>("window_bring_item", { key, tab });
+
+/** Go to window: focuses the window holding `key`'s live body. */
+export const windowFocusBodyOwner = (
+  key: import("@/shared/windows/item-key").ItemKey,
+  tab: import("@/shared/windows/item-key").ItemKey | null = null,
+) => invoke<void>("window_focus_body_owner", { key, tab });
+
+/** Claims `key`'s live body for this window, which shows it; resolves with how the claim ended. */
+export const windowClaimItem = (
+  key: import("@/shared/windows/item-key").ItemKey,
+  tab: import("@/shared/windows/item-key").ItemKey | null = null,
+) => invoke<import("@/shared/windows/window-slice").ClaimEnd>("window_claim_item", { key, tab });
+
+/** This window stopped showing `key`: its claim on the body is dropped. */
+export const windowClaimWithdraw = (key: import("@/shared/windows/item-key").ItemKey) =>
+  invoke<void>("window_claim_withdraw", { key });
+
+/** This window owns `key`'s body, which a claim waits on, and the body can move now. */
+export const windowBodyMovable = (key: import("@/shared/windows/item-key").ItemKey) =>
+  invoke<void>("window_body_movable", { key });
+
+/** Marks this window shown, then shows it natively; only through `showWindow()`. */
+export const windowShowSelf = () => invoke<void>("window_show_self");
 
 /** This window's answer to `window:hand-off`. */
 export const windowHandOffAck = (ack: import("@/shared/windows/window-slice").HandOffAck) =>

@@ -3381,3 +3381,154 @@ fn gif_provider_reads_the_settings_alone_with_no_key_read_network_call_or_token(
     assert_eq!(h.transport.requests(), 0, "no network call");
     assert!(!dir.join(bucket::FILE).exists(), "no bucket token");
 }
+
+// ---- Paging: GIPHY's offset and KLIPY's page, and the `next` cursor ----
+
+/// The GIPHY adapter on a recorded transport.
+fn giphy_adapter() -> (Giphy, Arc<Recorded>) {
+    let wire = Arc::new(Recorded::default());
+    let transport: Arc<dyn Transport> = wire.clone();
+    (Giphy::new(Secret::new(KEY), transport, START_MS), wire)
+}
+
+fn has_pair(pairs: &[(String, String)], name: &str, value: &str) -> bool {
+    pairs.contains(&(name.to_string(), value.to_string()))
+}
+
+#[tokio::test]
+async fn giphy_first_page_sends_no_offset_and_next_advances_by_what_was_fetched() {
+    let (giphy, wire) = giphy_adapter();
+    // The fixture holds 8 results; limit 2 asks for 4, so the page is full.
+    wire.reply(200, None, SEARCH);
+    let page = GifProvider::search_gifs_page(&giphy, "ship it", Rating::Pg, 2, None)
+        .await
+        .unwrap();
+    let pairs = wire.last_pairs();
+    assert!(has_pair(&pairs, "limit", "4"));
+    assert!(pairs.iter().all(|(name, _)| name != "offset"), "{pairs:?}");
+    assert_eq!(page.found.len(), 2, "limit still caps what is kept");
+    assert_eq!(
+        page.next,
+        Some(8),
+        "the offset advances by the 8 fetched, not the 2 kept"
+    );
+}
+
+#[tokio::test]
+async fn giphy_next_page_sends_the_cursor_as_offset() {
+    let (giphy, wire) = giphy_adapter();
+    wire.reply(200, None, SEARCH);
+    let page = GifProvider::search_gifs_page(&giphy, "ship it", Rating::Pg, 2, Some(8))
+        .await
+        .unwrap();
+    assert!(has_pair(&wire.last_pairs(), "offset", "8"));
+    assert_eq!(page.next, Some(16));
+}
+
+#[tokio::test]
+async fn giphy_short_or_empty_page_has_no_next() {
+    let (giphy, wire) = giphy_adapter();
+    // 8 results for the 12 asked: the last page.
+    wire.reply(200, None, SEARCH);
+    let short = GifProvider::search_gifs_page(&giphy, "ship it", Rating::Pg, 6, Some(12))
+        .await
+        .unwrap();
+    assert_eq!(short.next, None);
+    wire.reply(200, None, r#"{"data":[]}"#);
+    let empty = GifProvider::search_gifs_page(&giphy, "ship it", Rating::Pg, 2, Some(16))
+        .await
+        .unwrap();
+    assert!(empty.found.is_empty());
+    assert_eq!(empty.next, None);
+}
+
+#[tokio::test]
+async fn giphy_offset_stops_at_the_largest_one_it_takes() {
+    let (giphy, wire) = giphy_adapter();
+    wire.reply(200, None, SEARCH);
+    let page = GifProvider::search_gifs_page(&giphy, "ship it", Rating::Pg, 2, Some(4995))
+        .await
+        .unwrap();
+    assert!(has_pair(&wire.last_pairs(), "offset", "4995"));
+    assert_eq!(page.next, None, "4995 + 8 is past offset 4999");
+}
+
+#[tokio::test]
+async fn klipy_first_page_is_page_1_and_has_next_follows_the_reply() {
+    let (klipy, wire) = klipy_adapter(KEY, None);
+    wire.reply(200, None, KLIPY_SEARCH);
+    let page = GifProvider::search_gifs_page(&klipy, "hello", Rating::Pg, 6, None)
+        .await
+        .unwrap();
+    assert!(has_pair(&wire.last_pairs(), "page", "1"));
+    assert_eq!(page.next, Some(2), "the fixture says has_next");
+    let ids: Vec<&str> = page.found.iter().map(|f| f.candidate.id.as_str()).collect();
+    assert_eq!(ids, KLIPY_KEPT[..6]);
+}
+
+#[tokio::test]
+async fn klipy_next_page_sends_the_cursor_as_page() {
+    let (klipy, wire) = klipy_adapter(KEY, None);
+    wire.reply(200, None, KLIPY_SEARCH);
+    let page = GifProvider::search_gifs_page(&klipy, "hello", Rating::Pg, 6, Some(2))
+        .await
+        .unwrap();
+    assert!(has_pair(&wire.last_pairs(), "page", "2"));
+    assert!(has_pair(&wire.last_pairs(), "per_page", "8"));
+    assert_eq!(page.next, Some(3));
+}
+
+#[tokio::test]
+async fn klipy_last_or_empty_page_has_no_next() {
+    let (klipy, wire) = klipy_adapter(KEY, None);
+    // The items fixture says `has_next: false`.
+    wire.reply(200, None, KLIPY_ITEMS);
+    let last = GifProvider::search_gifs_page(&klipy, "hello", Rating::Pg, 6, Some(3))
+        .await
+        .unwrap();
+    assert_eq!(last.next, None);
+    wire.reply(200, None, KLIPY_EMPTY);
+    let empty = GifProvider::search_gifs_page(&klipy, "hello", Rating::Pg, 6, Some(4))
+        .await
+        .unwrap();
+    assert!(empty.found.is_empty());
+    assert_eq!(empty.next, None);
+}
+
+#[tokio::test]
+async fn search_page_result_carries_the_next_cursor_and_takes_one() {
+    let h = klipy_harness();
+    let stills = Stills::default();
+    h.transport.reply(200, None, KLIPY_SEARCH);
+    let args = SearchArgs {
+        query: Some("hello"),
+        cursor: Some(2),
+        ..Default::default()
+    };
+    let result = page::search_page(
+        &h.service,
+        &crate::media::Config::default(),
+        args,
+        &stills,
+        Duration::from_secs(3),
+    )
+    .await;
+    assert_eq!(result["status"], "ok");
+    assert_eq!(result["next"], 3);
+    assert!(has_pair(&h.transport.last_pairs(), "page", "2"));
+    h.transport.reply(200, None, KLIPY_EMPTY);
+    let last = page::search_page(
+        &h.service,
+        &crate::media::Config::default(),
+        SearchArgs {
+            query: Some("hello"),
+            cursor: Some(3),
+            ..Default::default()
+        },
+        &stills,
+        Duration::from_secs(3),
+    )
+    .await;
+    assert_eq!(last["candidates"], serde_json::json!([]));
+    assert_eq!(last["next"], serde_json::Value::Null);
+}

@@ -26,7 +26,7 @@ import { isAgentSession } from "@/features/viewer/lib/hand-agents";
 import { isTypedByHand, TYPED_BY_HAND_TAB } from "@/features/viewer/lib/session-states";
 import { useFaceTag, useTabTeamOf } from "@/features/viewer/hooks/use-face-tags";
 import { useAgentIdentityChoice } from "@/features/viewer/hooks/use-listed-agents";
-import { CHROME_NEW_TAB_W } from "../lib/tile-chrome-fit";
+import { CHROME_NEW_TAB_W, TAB_GAP_W } from "../lib/tile-chrome-fit";
 import { TERMINAL_TAB_ID_ATTR } from "../lib/terminal-tab-keys";
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 import {
@@ -57,8 +57,8 @@ export interface SelectTabOptions {
 interface TerminalTabBarProps {
   tabs: TerminalTab[];
   activeTabId: string | undefined;
-  /** The active tab's fill: the surface directly below the bar (the per-tab
-   *  caption), so the selected tab reads as joined to what it controls. */
+  /** What a face's status dot on the active tab is cut out of, before the tab's own fill
+   *  (`styles/tile-focus.css`) applies. */
   activeTabBg?: string;
   /** The strip's own background, behind the inactive tabs. */
   chromeBg?: string;
@@ -284,20 +284,19 @@ export function TerminalTabBar({
 
   // SW-EW-34: compact (in-body) size tokens — the only remaining form.
   const iconSize = 11;
-  const activeH = "h-7";
-  const inactiveH = "h-6";
+  const tabH = "h-6";
   const tabPx = "px-2.5";
   const tabGap = "gap-1.5";
   const newBtnSize = "h-6 w-6";
-  const wrapperFlex = "select-none min-w-0 flex items-end";
+  const wrapperFlex = "select-none min-w-0 flex items-center";
 
   return (
     <div
       data-testid="terminal-tab-strip"
-      className={`flex items-end gap-0 flex-1 min-w-0 ${pillMinWidth == null ? "overflow-x-auto overflow-y-hidden" : ""}`}
+      className={`flex items-center gap-0.5 flex-1 min-w-0 ${pillMinWidth == null ? "overflow-x-auto overflow-y-hidden" : ""}`}
       style={
         pillMinWidth != null
-          ? { minWidth: tabs.length * pillMinWidth + CHROME_NEW_TAB_W }
+          ? { minWidth: tabs.length * (pillMinWidth + TAB_GAP_W) + CHROME_NEW_TAB_W }
           : undefined
       }
       // SLW-FX-20: the WHOLE tab strip owns its pointer — reorder is tab-location
@@ -336,7 +335,12 @@ export function TerminalTabBar({
         cancelDrag();
       }}
     >
-      <div role="tablist" aria-label="Terminal tabs" className="flex items-end min-w-0">
+      <div
+        role="tablist"
+        aria-label="Terminal tabs"
+        data-terminal-tabs=""
+        className="flex items-center gap-0.5 min-w-0"
+      >
         {tabs.map((tab, idx) => {
           const isActive = tab.id === activeTabId;
           const tabColor = tabColors[idx] ?? null;
@@ -349,7 +353,6 @@ export function TerminalTabBar({
           const machineWordsId = `${idBase}-${idx}-machine`;
           const timersId = `${idBase}-${idx}-timers`;
           const mailId = `${idBase}-${idx}-mail`;
-          const hideRightDivider = isActive || idx === activeIdx - 1;
           const showDropIndicator =
             dragOverIdx === idx && dragState.current && dragState.current.idx !== idx;
 
@@ -365,7 +368,7 @@ export function TerminalTabBar({
                     }}
                     {...{ [TERMINAL_TAB_ID_ATTR]: tab.id }}
                     role="presentation"
-                    className={`group relative ${wrapperFlex} ${showDropIndicator ? "border-l-2 border-accent" : ""} ${!isActive && !hideRightDivider ? "border-r border-[#30363d]" : ""}`}
+                    className={`group relative ${wrapperFlex} ${showDropIndicator ? "border-l-2 border-accent" : ""}`}
                     style={
                       pillMinWidth != null || tabFace
                         ? { minWidth: Math.max(pillMinWidth ?? 0, tabFace ? TAB_PILL_MIN_W : 0) }
@@ -390,20 +393,19 @@ export function TerminalTabBar({
                       aria-haspopup={onContextMenu ? "menu" : undefined}
                       aria-expanded={onContextMenu ? menuOpenTabId === tab.id : undefined}
                       onKeyDown={(e) => onPillKeyDown(e, tab, idx)}
-                      className={`flex grow items-center ${tabGap} ${tabPx} ${CLOSE_BUTTON_ROOM} text-xs transition-colors min-w-0 ${
+                      className={`${isActive ? "cs-edge-bar-bottom " : ""}flex grow items-center ${tabGap} ${tabPx} ${CLOSE_BUTTON_ROOM} ${tabH} rounded-[6px] text-xs transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 min-w-0 ${
                         isActive
-                          ? `text-foreground font-medium ${activeH} rounded-t-md border-t border-x border-[#30363d] -mb-[1px] relative z-10`
-                          : `text-muted-foreground hover:text-foreground hover:bg-foreground/5 hover:rounded-md ${tabTint ? "rounded-md" : ""} ${inactiveH} mb-0.5 mx-0.5`
+                          ? "text-foreground font-medium"
+                          : "text-muted-foreground hover:text-foreground hover:bg-foreground/[0.07]"
                       }`}
                       data-machine-tint={tabTint ? "" : undefined}
                       style={{
-                        ...(isActive ? { backgroundColor: activeTabBg } : {}),
                         // What a face's status dot is cut out of, and the active face's ring.
                         // (Over a remote tab's wash, the same wash over that ground.)
                         ["--ag-tab-cut" as string]: tabColor
-                          ? `color-mix(in srgb, ${tabColor} ${Math.round(TAB_TINT * 100)}%, ${isActive ? activeTabBg : chromeBg})`
+                          ? `color-mix(in srgb, ${tabColor} ${Math.round(TAB_TINT * 100)}%, ${isActive ? `var(--cs-tab-fill, ${activeTabBg})` : chromeBg})`
                           : isActive
-                            ? activeTabBg
+                            ? `var(--cs-tab-fill, ${activeTabBg})`
                             : chromeBg,
                         ["--ag-tab-ring" as string]: tabRingColor(teamHue),
                         // A remote tab wears its Machine's color: a faint wash over
@@ -566,7 +568,7 @@ export function TerminalTabBar({
                         data-testid={`tab-${tab.id}-close`}
                         // A 24px square around the 12px glyph (the pointer-target
                         // floor), inside the room the tab reserves at its right edge.
-                        className={`absolute right-1 ${isActive ? "bottom-[2px]" : "bottom-0"} z-20 flex h-6 w-6 items-center justify-center rounded cursor-pointer opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring text-muted-foreground hover:text-foreground transition-opacity`}
+                        className={`absolute right-1 top-0 z-20 flex h-6 w-6 items-center justify-center rounded cursor-pointer opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring text-muted-foreground hover:text-foreground transition-opacity`}
                       >
                         <X size={12} />
                       </button>
@@ -598,7 +600,7 @@ export function TerminalTabBar({
               : undefined
           }
           aria-label="New terminal"
-          className={`text-muted-foreground hover:text-foreground hover:bg-foreground/5 transition-colors ${newBtnSize} mb-0.5 rounded flex items-center justify-center flex-shrink-0 cursor-pointer`}
+          className={`text-muted-foreground hover:text-foreground hover:bg-foreground/5 transition-colors ${newBtnSize} rounded flex items-center justify-center flex-shrink-0 cursor-pointer`}
         >
           <span className="text-base leading-none">+</span>
         </button>
@@ -701,7 +703,7 @@ export function useTabFace(sessionId: string): TabFaceView | null {
  *  color beside the tab name — dimmed, with an amber dot, while offline (so
  *  offline is never told by color alone). Hovering names the machine and its
  *  address. */
-function RemoteTabBadge({
+export function RemoteTabBadge({
   id,
   machineId,
   offline,
@@ -753,7 +755,7 @@ function RemoteTabBadge({
 /** A tab typed by hand whose CLI armed no inbox waiter wears a mail-off glyph after its name:
  *  mail waits there and nothing wakes it. Its name and tooltip are the same words. Foreground
  *  at 88%, since it is the tab's only cue and muted ink is under 3:1 on light tab bars. */
-function TabMailGlyph({ tab, id }: { tab: TerminalTab; id: string }) {
+export function TabMailGlyph({ tab, id }: { tab: TerminalTab; id: string }) {
   const typed = useAgentListProjectionStore((s) => {
     const row = s.sessions?.find((r) => r.sessionId === tab.sessionId);
     return !!row && isTypedByHand(row);
@@ -779,7 +781,15 @@ function TabMailGlyph({ tab, id }: { tab: TerminalTab; id: string }) {
  * glyph — no text, so the pill keeps its width — and says in words, inside the
  * tab's name, how many and when the next is due.
  */
-function TabTimersGlyph({ tab, id, active }: { tab: TerminalTab; id: string; active: boolean }) {
+export function TabTimersGlyph({
+  tab,
+  id,
+  active,
+}: {
+  tab: TerminalTab;
+  id: string;
+  active: boolean;
+}) {
   const key = timerTargetKey({ sessionId: tab.sessionId, machineId: tab.origin?.machineId });
   const allRows = useSessionTimersStore((s) => (tab.exit ? undefined : s.bySession[key]?.rows));
   const cancelling = useSessionTimersStore((s) => s.cancelling[key]);

@@ -1,5 +1,5 @@
 {
-  "count": 30,
+  "count": 31,
   "capabilities": [
     {
       "name": "sessions:read",
@@ -672,6 +672,22 @@
       "conditionalVerbs": []
     },
     {
+      "name": "apps:tile",
+      "teamSafe": true,
+      "messageSafe": false,
+      "verbs": [
+        "app.call",
+        "app.cancel",
+        "app.read",
+        "app.setSettings",
+        "app.settings",
+        "app.signIn",
+        "app.sources",
+        "app.view"
+      ],
+      "conditionalVerbs": []
+    },
+    {
       "name": "admin",
       "teamSafe": false,
       "messageSafe": false,
@@ -690,6 +706,7 @@
     "terminal:control"
   ],
   "messageExcluded": [
+    "apps:tile",
     "records:write:team",
     "sessions:send",
     "sessions:stop",
@@ -731,6 +748,7 @@
       "terminal:view",
       "terminal:control",
       "commands:run",
+      "apps:tile",
       "admin"
     ],
     "dock": [
@@ -755,7 +773,8 @@
       "machines:read",
       "dashboards:publish:team",
       "terminal:view",
-      "commands:run"
+      "commands:run",
+      "apps:tile"
     ],
     "file-nav": [
       "sessions:read",
@@ -787,6 +806,7 @@
       "terminal:view",
       "terminal:control",
       "commands:run",
+      "apps:tile",
       "admin"
     ]
   },
@@ -806,15 +826,15 @@
     ]
   },
   "policySource": {
-    "scopeAllows": "\n    known(capability)\n        && (!matches!(scope, \"team\" | \"message\") || !TEAM_EXCLUDED.contains(&capability))\n        && (scope != \"message\" || !MESSAGE_EXCLUDED.contains(&capability))\n",
-    "slotAllows": "\n    known(capability)\n        && (slot != \"dock\" || scope_allows(\"team\", capability))\n        && records_allows(slot, \"private\", capability)\n",
+    "scopeAllows": "\n    known(capability)\n        && (!matches!(scope, \"team\" | \"message\") || !TEAM_EXCLUDED.contains(&capability))\n        && (scope != \"message\" || !MESSAGE_EXCLUDED.contains(&capability))\n        // Policy: message content never gets `mcp:call:*`. Team content may declare it; the hub\n        // then lets it call only the server's `read_tools` (`Caller::Tile::team_page`).\n        && (scope != \"message\" || !is_mcp_call(capability))\n",
+    "slotAllows": "\n    known(capability)\n        && (!matches!(slot, \"message\" | \"dock\") || !is_mcp_call(capability))\n        && (slot != \"dock\" || scope_allows(\"team\", capability))\n        && records_allows(slot, \"private\", capability)\n",
     "recordsAllows": "\n    !matches!(capability, \"records:read:own\" | \"records:write:own\")\n        || (!matches!(slot, \"centre\" | \"dock\" | \"message\") && !matches!(scope, \"team\" | \"message\"))\n"
   },
   "sources": {
-    "src-tauri/src/verbs/capabilities.rs": "ca4e62d053beef566662fe42095839cd4768b44b716aef8d6e4e9a1a5b054c04",
-    "src-tauri/src/verbs/registry.generated.json": "65fea72cbaea6c0bbeb94b03039a69c009fd2a8a032d559b16f4165d302aa15d",
-    "src-tauri/src/verbs/registry.rs": "ced05d80c2f82e3cbfab8967f1bb26960fa46655b6afcf11de3ce4284e25933a",
-    "src-tauri/src/records/binding.rs": "f6bb288c03608c270bce422c59582ec59b4eb6132d759b6f2760db242217ddd5",
-    "src-tauri/src/records/schema.rs": "36ed3b3ae3547e1e622f007c2480d3fad19c463e3b3636242fb94edcb4286a29"
+    "src-tauri/src/verbs/capabilities.rs": "10c0c384d62bdb80e7b74b6355b1ea35baa01fdd2319ef408462afc6508c386c",
+    "src-tauri/src/verbs/registry.generated.json": "281da58dc6661f0eed914b620c2f638745f8d0a05bccef019350957cfabca7c3",
+    "src-tauri/src/verbs/registry.rs": "687ebaab60b95f3ffd55653c38bd9405f417dd3c43276efb60767fc2be7cd86b",
+    "src-tauri/src/records/binding.rs": "35ae79f6dcba7a9f58835f2ee553a54a1eeb774e6716dfcc184adf459a14788f",
+    "src-tauri/src/records/schema.rs": "b1cbeb5f2d07f27fd46f099af5d496d45a1d1af5ee6d19b175993e771c95cc09"
   }
 }

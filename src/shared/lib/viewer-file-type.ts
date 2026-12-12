@@ -2,6 +2,7 @@
 import {
   basename,
   dirname,
+  isAbsolute,
   join,
   normalize,
   relative,
@@ -25,7 +26,15 @@ export const BASELINE_SANDBOX = "allow-scripts";
  */
 
 /** Viewer file types supported by the renderer routing layer. */
-export type ViewerFileType = "markdown" | "html" | "excalidraw" | "image" | "code";
+export type ViewerFileType =
+  | "markdown"
+  | "html"
+  | "excalidraw"
+  | "image"
+  | "code"
+  | "pdf"
+  | "doc"
+  | "sheet";
 
 /**
  * Map of lowercase file extensions (without leading dot) to their viewer
@@ -69,6 +78,12 @@ export const VIEWER_EXTENSIONS = {
   gif: "image",
   webp: "image",
   svg: "image",
+  // PDF, Word and Excel open read-only, each as its own app (`file-app.ts`), served as bytes by
+  // `buildViewerUrl` like an image. Keep in sync with VIEWABLE_EXTENSIONS in file_index.rs.
+  pdf: "pdf",
+  docx: "doc",
+  xlsx: "sheet",
+  xls: "sheet",
   // SW-VE-2: code / config / data files render read-only + syntax-highlighted
   // in the CM6 `CodeEditor` (the `code` render case in renderViewer). This is
   // the explicit named set; an UNKNOWN text extension still routes to `code`
@@ -396,7 +411,14 @@ export function isKnownBinaryPath(filePath: string): boolean {
  * a listed text file renders, a listed binary shows a placeholder.
  */
 export function isPreviewableFilePath(filePath: string): boolean {
-  return !isKnownBinaryPath(filePath);
+  // A binary document with a viewer of its own (PDF, Word, Excel) previews as that viewer.
+  return !isKnownBinaryPath(filePath) || isBinaryDocumentViewerPath(filePath);
+}
+
+/** True for the binary documents the viewer draws as an app of their own: PDF, Word, Excel. */
+function isBinaryDocumentViewerPath(filePath: string): boolean {
+  const type = getViewerFileType(filePath);
+  return type === "pdf" || type === "doc" || type === "sheet";
 }
 
 /**
@@ -520,12 +542,16 @@ export function buildViewerUrl(
   filePath: string,
   params?: { v?: number; origin?: string; theme?: string },
 ): string {
-  // The `/`-joined path within the root. A file outside it falls back to its
+  // An absolute file outside the root (one the person opened from elsewhere) is served from its
+  // own folder.
+  const servedFrom =
+    relative(rootPath, filePath) === null && isAbsolute(filePath) ? dirname(filePath) : rootPath;
+  // The `/`-joined path within the root. A relative file falls back to its
   // own segments, never a leading separator, so Rust's PathBuf::join doesn't
   // discard the root.
-  const relPath = relative(rootPath, filePath) ?? split(filePath).join("/");
+  const relPath = relative(servedFrom, filePath) ?? split(filePath).join("/");
 
-  let url = `${params?.origin ?? `http://localhost:${port}`}/viewer/${encodeViewerRoot(rootPath)}/${encodeViewerRelPath(relPath)}`;
+  let url = `${params?.origin ?? `http://localhost:${port}`}/viewer/${encodeViewerRoot(servedFrom)}/${encodeViewerRelPath(relPath)}`;
   const query: string[] = [];
   if (params?.v != null) query.push(`v=${params.v}`);
   appendThemeQuery(query, params?.theme);

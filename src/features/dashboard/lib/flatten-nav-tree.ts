@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import type { ReactNode } from "react";
 import type { FileEntry } from "@/tauri/commands";
-import type { DerivedPipelineTree, StoryRef } from "@/shared/lib/pipeline-graph/types";
+import type { DerivedPipelineTree, DocRef, StoryRef } from "@/shared/lib/pipeline-graph/types";
 import type { PipelineGraph } from "@/shared/lib/pipeline-graph/pipeline-graph";
 import type { BlockedDep } from "@/shared/lib/pipeline-graph/resolve-nav-readiness";
 import { isInstalledNavPath } from "@/shared/lib/pipeline-graph/composite-to-repo-scan";
@@ -11,9 +11,12 @@ import { storyMetadataTitle } from "@/shared/lib/pipeline-graph/story-display-ti
 import { compareNavNames, navTextMatches, orderSubEpics, type NodeCounts } from "./nav-ordering";
 import { normalizePinPath, type NavPinMeta, type PinnedNavItem } from "./nav-pins";
 import { STAGE_GROUPS } from "@/shared/lib/nav-lens";
+import { DETAILS_PENDING, NOT_LISTED_YET } from "@/shared/lib/pipeline-graph/read-state-copy";
 
 /** A stage group's key: Needs you, a taxonomy role, or no stage (off-taxonomy). */
 export type StageGroupKey = (typeof STAGE_GROUPS)[number]["key"];
+/** A stage group row's key: a stage, or the files a read hasn't parsed yet (always last). */
+export type StageGroupRowKey = StageGroupKey | "pending";
 
 // ---------------------------------------------------------------------------
 // FlatNavItem — the discriminated union the virtualized renderer switches on.
@@ -50,6 +53,8 @@ export type FlatNavItem =
       // SLW-MD-1: `false` ⇒ render the amber invalid-metadata badge (AC-11/16).
       metadataValid?: boolean;
       metadataInvalidReason?: string | null;
+      // A file the read found but hasn't parsed yet: it may turn out a story or a doc.
+      pending?: boolean;
     }
   | { type: "generic-dir"; entry: FileEntry; depth: number; expanded: boolean }
   | { type: "generic-file"; entry: FileEntry; depth: number }
@@ -70,7 +75,7 @@ export type FlatNavItem =
   | {
       type: "stage-group";
       depth: number;
-      key: StageGroupKey;
+      key: StageGroupRowKey;
       label: string;
       count: number;
       collapsed: boolean;
@@ -173,6 +178,8 @@ export interface FlattenNavTreeArgs {
   /** SW-LNS-1: when set, the left-nav search filter overlays the normal walk
    *  (non-matching rows hidden, matched subtrees auto-expanded). */
   search?: NavSearchFilter;
+  /** A scan is reading: an open folder it hasn't listed yet shows a loading row, else `Not listed yet`. */
+  reading?: boolean;
 }
 
 /**
@@ -208,20 +215,25 @@ export function buildNavSearchFilter(args: {
   storyFilter?: (story: StoryRef) => boolean;
   /** Stories only: every row that is not a story drops out. */
   storiesOnly?: boolean;
+  /** Only rows whose absolute path passes match (`agent:` keeps an agent's context). */
+  pathFilter?: (absPath: string) => boolean;
 }): NavSearchFilter | null {
   const q = args.query.trim().toLowerCase();
   const storyFilter = args.storyFilter;
   const storiesOnly = !!args.storiesOnly || !!storyFilter;
-  if (!q && !storiesOnly) return null;
+  const pathFilter = args.pathFilter;
+  if (!q && !storiesOnly && !pathFilter) return null;
   const matchedFilePaths = new Set<string>();
   const matchedDirPaths = new Set<string>();
   const ancestorDirPaths = new Set<string>();
 
-  const matches = (name: string): boolean => navTextMatches(q, name);
+  const inPath = (path: string): boolean => !pathFilter || pathFilter(path);
+  const matches = (name: string, path: string): boolean => navTextMatches(q, name) && inPath(path);
   /** A non-story row matches only by name, and only while files are listed at all. */
-  const fileMatches = (name: string): boolean => !storiesOnly && matches(name);
+  const fileMatches = (name: string, path: string): boolean => !storiesOnly && matches(name, path);
   const storyMatches = (s: StoryRef): boolean =>
     (!storyFilter || storyFilter(s)) &&
+    inPath(s.filePath) &&
     (!q || navTextMatches(q, s.fileName, storyMetadataTitle(s), s.storyId));
 
   const markAncestors = (parents: readonly string[]) => {
@@ -236,21 +248,26 @@ export function buildNavSearchFilter(args: {
       }
     }
     for (const d of node.docs ?? []) {
-      if (fileMatches(d.fileName)) {
+      // A pending file may turn out a story, so it stays while only stories are listed.
+      if (
+        d.pending
+          ? !storyFilter && matches(d.fileName, d.filePath)
+          : fileMatches(d.fileName, d.filePath)
+      ) {
         matchedFilePaths.add(d.filePath);
         markAncestors(parents);
       }
     }
     if (node.mainDoc) {
       const mdName = basename(node.mainDoc.filePath);
-      if (fileMatches(mdName)) {
+      if (fileMatches(mdName, node.mainDoc.filePath)) {
         matchedFilePaths.add(node.mainDoc.filePath);
         markAncestors(parents);
       }
     }
     for (const sub of node.subEpics) {
       const subParents = [...parents, sub.absoluteDirPath];
-      if (fileMatches(sub.dirName)) {
+      if (fileMatches(sub.dirName, sub.absoluteDirPath)) {
         matchedDirPaths.add(sub.absoluteDirPath);
         markAncestors(parents);
       }
@@ -265,12 +282,12 @@ export function buildNavSearchFilter(args: {
     if (!kids) return;
     for (const child of kids) {
       if (child.is_dir) {
-        if (matches(child.name)) {
+        if (matches(child.name, child.path)) {
           matchedDirPaths.add(child.path);
           markAncestors(myParents);
         }
         walkGeneric(child, myParents);
-      } else if (matches(child.name)) {
+      } else if (matches(child.name, child.path)) {
         matchedFilePaths.add(child.path);
         markAncestors(myParents);
       }
@@ -281,9 +298,9 @@ export function buildNavSearchFilter(args: {
     for (const entry of args.viewerRootEntries) {
       if (entry.is_dir) {
         if (subEpicDirPaths.has(entry.path)) continue;
-        if (matches(entry.name)) matchedDirPaths.add(entry.path);
+        if (matches(entry.name, entry.path)) matchedDirPaths.add(entry.path);
         walkGeneric(entry, []);
-      } else if (matches(entry.name)) {
+      } else if (matches(entry.name, entry.path)) {
         matchedFilePaths.add(entry.path);
       }
     }
@@ -303,8 +320,25 @@ function walkSubEpic(
   const items: FlatNavItem[] = [];
   const search = args.search;
 
+  // A folder with a manifest is one typed file of the file run below, even when the scanner made
+  // it a sub-epic. The viewer root lists them at depth 0; deeper, the listing of the expanded
+  // parent does (`FileEntry.has_manifest`; an expanded sub-epic is in `genericChildrenByPath`).
+  const rootLists = depth === 0 && !args.isDrilledIn;
+  const nestedManifestDirs = rootLists
+    ? []
+    : (args.genericChildrenByPath.get(node.absoluteDirPath) ?? []).filter(
+        (e) =>
+          e.is_dir && e.has_manifest && node.subEpics.some((s) => s.absoluteDirPath === e.path),
+      );
+  const manifestDirPaths = new Set(
+    rootLists
+      ? args.viewerRootEntries.filter((e) => e.is_dir && e.has_manifest).map((e) => e.path)
+      : nestedManifestDirs.map((e) => e.path),
+  );
+
   // Sub-epic folders (header, then optional recursive expansion).
   for (const sub of orderSubEpics(node.subEpics)) {
+    if (manifestDirPaths.has(sub.absoluteDirPath)) continue;
     const dirMatched = search?.matchedDirPaths.has(sub.absoluteDirPath) ?? false;
     const dirAncestor = search?.ancestorDirPaths.has(sub.absoluteDirPath) ?? false;
     if (search && !dirMatched && !dirAncestor) continue;
@@ -315,14 +349,29 @@ function walkSubEpic(
     };
     const subInstalled = installed || isInstalledNavPath(sub.absoluteDirPath);
     items.push({ type: "folder-header", node: sub, depth, expanded, total, done });
-    if (expanded) items.push(...walkSubEpic(sub, depth + 1, args, subInstalled));
+    if (expanded && sub.pending) {
+      // Found but not listed: nothing inside it is known yet.
+      if (search) continue;
+      const parentPath = sub.absoluteDirPath;
+      items.push(
+        args.reading
+          ? { type: "generic-loading", depth: depth + 1, parentPath }
+          : {
+              type: "section-note",
+              depth: depth + 1,
+              key: `not-listed:${parentPath}`,
+              tone: "note",
+              text: NOT_LISTED_YET,
+            },
+      );
+    } else if (expanded) items.push(...walkSubEpic(sub, depth + 1, args, subInstalled));
   }
 
   if (depth === 0 && !args.isDrilledIn) {
     const subEpicDirPaths = new Set(node.subEpics.map((s) => s.absoluteDirPath));
     for (const entry of args.viewerRootEntries) {
       if (!entry.is_dir) continue;
-      if (subEpicDirPaths.has(entry.path)) continue;
+      if (subEpicDirPaths.has(entry.path) || manifestDirPaths.has(entry.path)) continue;
       const dirMatched = search?.matchedDirPaths.has(entry.path) ?? false;
       const dirAncestor = search?.ancestorDirPaths.has(entry.path) ?? false;
       if (search && !dirMatched && !dirAncestor) continue;
@@ -332,9 +381,18 @@ function walkSubEpic(
     }
   }
 
-  const sortedStories = [...node.stories].sort((a, b) => compareNavNames(a.fileName, b.fileName));
-  for (const s of sortedStories) {
-    if (search && !search.matchedFilePaths.has(s.filePath)) continue;
+  // Files the read hasn't parsed yet sit in the story run by name, so a parsed story stays put.
+  const storyRun: Array<{ name: string; story?: StoryRef; pending?: DocRef }> = [
+    ...node.stories.map((story) => ({ name: story.fileName, story })),
+    ...(node.docs ?? []).filter((d) => d.pending).map((d) => ({ name: d.fileName, pending: d })),
+  ].sort((a, b) => compareNavNames(a.name, b.name));
+  for (const { story: s, pending } of storyRun) {
+    if (pending) {
+      if (search && !search.matchedFilePaths.has(pending.filePath)) continue;
+      items.push(docItem(pending, depth, installed));
+      continue;
+    }
+    if (!s || (search && !search.matchedFilePaths.has(s.filePath))) continue;
     const { ready, blockedBy } = args.graph.readiness(s, node.dirPath);
     items.push({
       type: "story",
@@ -351,31 +409,12 @@ function walkSubEpic(
   // whichever array the scanner placed each file in. Retired the legacy
   // `useOrphanFilesByPath` hook (was redundant once scanner ownership of
   // md/html became total).
-  const sortedDocs = [...(node.docs ?? [])].sort((a, b) => compareNavNames(a.fileName, b.fileName));
+  const sortedDocs = (node.docs ?? [])
+    .filter((d) => !d.pending)
+    .sort((a, b) => compareNavNames(a.fileName, b.fileName));
   for (const d of sortedDocs) {
     if (search && !search.matchedFilePaths.has(d.filePath)) continue;
-    // SLW-NC-1 Phase 3: after the flat merge, a source-repo doc can sit inside a
-    // context dir, so browse-only + provenance ride the per-`DocRef` marker, not
-    // ancestor propagation. `installed` stays true inside a source-only subtree
-    // too (belt-and-suspenders).
-    const source = d.installedSourceRepo;
-    items.push({
-      type: "doc",
-      filePath: d.filePath,
-      // stripViewerExtension covers md/html/htm (identical to the pipeline
-      // strip) plus `.excalidraw` supporting docs.
-      label: stripViewerExtension(d.fileName),
-      depth,
-      installed: installed || source != null,
-      sourceRepo: source,
-      shadows: d.shadowsTeamFile,
-      // SW-XS-19: the owning team, for the inherited marker.
-      sourceTeam: d.sourceTeam,
-      overrides: d.overridesTeam,
-      // SLW-MD-1: plain-doc invalid-metadata badge (AC-16).
-      metadataValid: d.metadataValid,
-      metadataInvalidReason: d.metadataInvalidReason,
-    });
+    items.push(docItem(d, depth, installed));
   }
 
   if (node.mainDoc) {
@@ -391,14 +430,74 @@ function walkSubEpic(
     }
   }
 
+  for (const entry of withTypedDirs(nestedManifestDirs)) pushTypedDir(items, entry, depth, args);
+
   if (depth === 0 && !args.isDrilledIn) {
-    for (const entry of args.viewerRootEntries.filter((e) => !e.is_dir)) {
+    const runEntries = args.viewerRootEntries.filter(
+      (e) => !e.is_dir || manifestDirPaths.has(e.path),
+    );
+    for (const entry of withTypedDirs(runEntries)) {
+      if (entry.is_dir) {
+        pushTypedDir(items, entry, depth, args);
+        continue;
+      }
       if (search && !search.matchedFilePaths.has(entry.path)) continue;
       items.push({ type: "generic-file", entry, depth });
     }
   }
 
   return items;
+}
+
+/** `entries` with its manifest dirs placed among the files by name (a stable merge: with none, the
+ *  order is untouched). */
+function withTypedDirs(entries: FileEntry[]): FileEntry[] {
+  return entries.some((e) => e.is_dir)
+    ? [...entries].sort((a, b) => compareNavNames(a.name, b.name))
+    : entries;
+}
+
+/** A manifest dir as a `generic-dir` row, the row component drawing it as one typed file; its
+ *  files follow when it is expanded (`walkGenericChildren`). */
+function pushTypedDir(
+  items: FlatNavItem[],
+  entry: FileEntry,
+  depth: number,
+  args: FlattenNavTreeArgs,
+): void {
+  const search = args.search;
+  const dirMatched = search?.matchedDirPaths.has(entry.path) ?? false;
+  const dirAncestor = search?.ancestorDirPaths.has(entry.path) ?? false;
+  if (search && !dirMatched && !dirAncestor) return;
+  const expanded = search ? true : args.genericExpandedPaths.has(entry.path);
+  items.push({ type: "generic-dir", entry, depth, expanded });
+  if (expanded) items.push(...walkGenericChildren(entry, depth + 1, args));
+}
+
+function docItem(d: DocRef, depth: number, installed: boolean): FlatNavItem {
+  // SLW-NC-1 Phase 3: after the flat merge, a source-repo doc can sit inside a
+  // context dir, so browse-only + provenance ride the per-`DocRef` marker, not
+  // ancestor propagation. `installed` stays true inside a source-only subtree
+  // too (belt-and-suspenders).
+  const source = d.installedSourceRepo;
+  return {
+    type: "doc",
+    filePath: d.filePath,
+    // stripViewerExtension covers md/html/htm (identical to the pipeline
+    // strip) plus `.excalidraw` supporting docs.
+    label: stripViewerExtension(d.fileName),
+    depth,
+    installed: installed || source != null,
+    sourceRepo: source,
+    shadows: d.shadowsTeamFile,
+    // SW-XS-19: the owning team, for the inherited marker.
+    sourceTeam: d.sourceTeam,
+    overrides: d.overridesTeam,
+    // SLW-MD-1: plain-doc invalid-metadata badge (AC-16).
+    metadataValid: d.metadataValid,
+    metadataInvalidReason: d.metadataInvalidReason,
+    ...(d.pending ? { pending: true } : {}),
+  };
 }
 
 /** The file paths of every story in `tree` that is ready to start, read through `graph`. */
@@ -416,16 +515,20 @@ export function collectReadyPaths(tree: DerivedPipelineTree, graph: PipelineGrap
 /**
  * Arranged by stage: every story `keep` admits, flat and grouped — Needs you first, then each
  * stage, Done last. Each group is a header followed by its stories (by name, with the ones
- * ready to start first); Done stays collapsed until `doneOpen`. Empty groups are left out. Pure.
+ * ready to start first); Done stays collapsed until `doneOpen`. Empty groups are left out. The
+ * files a read hasn't parsed yet close the list as `Details pending`. Pure.
  */
 export function flattenByStage(args: {
   tree: DerivedPipelineTree;
   graph: PipelineGraph;
   keep: (story: StoryRef) => boolean;
+  /** Which unparsed files show (`keep` reads stories only). Default: all of them. */
+  keepPending?: (filePath: string) => boolean;
   groupOf: (story: StoryRef) => StageGroupKey;
   doneOpen: boolean;
 }): FlatNavItem[] {
   const byGroup = new Map<StageGroupKey, Array<{ story: StoryRef; dirPath: string }>>();
+  const pending: DocRef[] = [];
   const walk = (node: DerivedPipelineTree) => {
     for (const story of node.stories) {
       if (!args.keep(story)) continue;
@@ -433,6 +536,9 @@ export function flattenByStage(args: {
       const list = byGroup.get(key) ?? [];
       list.push({ story, dirPath: node.dirPath });
       byGroup.set(key, list);
+    }
+    for (const doc of node.docs ?? []) {
+      if (doc.pending && (args.keepPending?.(doc.filePath) ?? true)) pending.push(doc);
     }
     for (const sub of node.subEpics) walk(sub);
   };
@@ -455,6 +561,19 @@ export function flattenByStage(args: {
     for (const { story, ready, blockedBy } of rows) {
       items.push({ type: "story", story, depth: 0, isReady: ready, blockedBy });
     }
+  }
+  if (pending.length > 0) {
+    const key = "pending";
+    items.push({
+      type: "stage-group",
+      depth: 0,
+      key,
+      label: DETAILS_PENDING,
+      count: pending.length,
+      collapsed: false,
+    });
+    pending.sort((a, b) => compareNavNames(a.fileName, b.fileName));
+    for (const doc of pending) items.push(docItem(doc, 0, false));
   }
   return items;
 }
@@ -583,8 +702,13 @@ function walkGenericChildren(
     if (!search) items.push({ type: "generic-empty", depth, parentPath: entry.path });
     return items;
   }
-  for (const child of children) {
-    if (child.is_dir) {
+  // Plain folders first, then the files, with manifest dirs among them by name.
+  const folders = children.filter((c) => c.is_dir && !c.has_manifest);
+  const fileRun = withTypedDirs(children.filter((c) => !c.is_dir || c.has_manifest));
+  for (const child of [...folders, ...fileRun]) {
+    if (child.is_dir && child.has_manifest) {
+      pushTypedDir(items, child, depth, args);
+    } else if (child.is_dir) {
       const dirMatched = search?.matchedDirPaths.has(child.path) ?? false;
       const dirAncestor = search?.ancestorDirPaths.has(child.path) ?? false;
       if (search && !dirMatched && !dirAncestor) continue;

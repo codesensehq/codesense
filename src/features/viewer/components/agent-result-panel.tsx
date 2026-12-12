@@ -35,11 +35,7 @@ import { useCopyToClipboard } from "@/shared/hooks/use-copy-to-clipboard";
 import { useRovingTabs } from "@/shared/hooks/use-roving-tabs";
 import { createListenerGroup } from "@/shared/lib/tauri-listeners";
 import { useNowClock } from "@/features/viewer/hooks/use-now-clock";
-import {
-  useAgentResultStore,
-  type RunDetailView,
-  type TerminalLayoutSnapshot,
-} from "@/shared/stores/use-agent-result-store";
+import { useAgentResultStore, type RunDetailView } from "@/shared/stores/use-agent-result-store";
 import { useManagedSessionStore } from "@/shared/stores/use-managed-session-store";
 import {
   hasRawTerminalSnapshot,
@@ -55,6 +51,8 @@ import { toast } from "sonner";
 
 import { getActiveTeamKey, teamKeyHasTeam } from "@/shared/lib/team-key";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { offerBottomPane } from "@/features/viewer/lib/reveal-keeps-panes";
+import { isTerminalColumnShown } from "@/features/viewer/lib/terminal-column";
 
 /** SW-OR-13 (AC-1b): the live-tail render cap, mirroring the Rust `tail_bounded` budget
  *  (`run_artifact.rs`) — keep the LAST ~1 MiB (the end holds the outcome), prefixed with a
@@ -259,6 +257,20 @@ function ResolvedWorkProduct({ value }: { value: RunWorkProduct }) {
  *  history) and a "Jump to end" affordance re-pins. ONE element renders both the live tail and the
  *  persisted artifact — swapping the text keeps the same node (and its scroll), so the live→final
  *  swap has no remount / no flicker (AC-1). */
+/**
+ * The shared "last output Ns ago" label, identical in cadence to the fleet-row heartbeat (both
+ * call `formatLastOutput`), so the view and the row never contradict. It owns its one-second
+ * clock, so the tick re-renders this label and not the run's output around it.
+ */
+function LastOutput({ at }: { at: number }) {
+  const now = useNowClock(1000);
+  return (
+    <span className="text-[11px] text-muted-foreground" data-testid="agent-result-heartbeat">
+      {formatLastOutput(at, now)}
+    </span>
+  );
+}
+
 function TailPre({ text }: { text: string }) {
   const ref = useRef<HTMLPreElement>(null);
   const [pinned, setPinned] = useState(true);
@@ -520,7 +532,7 @@ export function AgentResultContent({
   sessionId,
   liveSummary,
   liveStatus,
-  heartbeat,
+  lastOutputAt = null,
   rawAvailable = false,
   rawPresenceError = false,
   retryRawPresence = () => undefined,
@@ -536,7 +548,8 @@ export function AgentResultContent({
   liveSummary?: string;
   /** The in-flight run's live status, read the way the agents list reads it. */
   liveStatus?: AgentStatus;
-  heartbeat?: string | null;
+  /** While the run streams, when its last output came: shown as a ticking "last output Ns ago". */
+  lastOutputAt?: number | null;
   rawAvailable?: boolean;
   rawPresenceError?: boolean;
   retryRawPresence?: () => void;
@@ -576,14 +589,7 @@ export function AgentResultContent({
           ) : (
             <span className="text-xs text-muted-foreground">No status</span>
           )}
-          {heartbeat && (
-            <span
-              className="text-[11px] text-muted-foreground"
-              data-testid="agent-result-heartbeat"
-            >
-              {heartbeat}
-            </span>
-          )}
+          {lastOutputAt !== null && <LastOutput at={lastOutputAt} />}
         </div>
         {summary && <p className="text-sm text-foreground break-words">{summary}</p>}
       </div>
@@ -822,10 +828,6 @@ export function AgentRunOutputBody({
   // once the first chunk has arrived — before that the body's "Waiting for output…" carries the
   // state, so the heartbeat doesn't duplicate it.
   const streaming = !terminal && sessionId !== null;
-  const now = useNowClock(1000, streaming);
-  // The shared "last output Ns ago" label — identical cadence to the fleet-row heartbeat (both call
-  // `formatLastOutput`), so the view and the row never contradict.
-  const heartbeat = streaming && lastChunkAt !== null ? formatLastOutput(lastChunkAt, now) : null;
 
   // Open a Findings-row file in the viewer, where the workspace-tile diff overlay surfaces the
   // worktree diff — no second diff surface.
@@ -846,7 +848,7 @@ export function AgentRunOutputBody({
       sessionId={sessionId}
       liveSummary={liveSummary}
       liveStatus={liveStatus}
-      heartbeat={heartbeat}
+      lastOutputAt={streaming ? lastChunkAt : null}
       rawAvailable={rawPresence.available}
       rawPresenceError={rawPresence.error}
       retryRawPresence={rawPresence.retry}
@@ -877,38 +879,6 @@ export function AgentRunOutputBody({
   );
 }
 
-/** The live watch on the revealed terminal column, while a restore is pending. */
-let stopWatchingLayout: (() => void) | null = null;
-
-function stopLayoutWatch(): void {
-  stopWatchingLayout?.();
-  stopWatchingLayout = null;
-}
-
-function terminalEntries(): TerminalLayoutSnapshot {
-  const viewer = useViewerStore.getState();
-  return { mode: viewer.layoutMode, visible: viewer.terminalVisible };
-}
-
-/** Put the terminal column back exactly as it was before the output revealed it. */
-function restoreTerminalLayout(prior: TerminalLayoutSnapshot): void {
-  stopLayoutWatch();
-  useViewerStore.setState({ layoutMode: prior.mode, terminalVisible: prior.visible });
-  useViewerStore.getState().persistState();
-}
-
-/** Any change to the terminal column after the reveal is the user's, so it forfeits the
- *  restore: closing the output must never undo a layout the user chose. */
-function watchRevealedLayout(): void {
-  stopLayoutWatch();
-  const revealed = terminalEntries();
-  stopWatchingLayout = useViewerStore.subscribe((s) => {
-    if (s.layoutMode === revealed.mode && s.terminalVisible === revealed.visible) return;
-    stopLayoutWatch();
-    useAgentResultStore.getState().forfeitRestore();
-  });
-}
-
 /**
  * Open a run's output in the bottom agent area of the active team. `run_id` is the durable key
  * (always present); `sessionId` is optional live enrichment while the run is in-flight. `story_id`
@@ -929,41 +899,24 @@ export function openAgentResult(target: {
     toast("Open a team to view this run's output.");
     return;
   }
-  const current = useAgentResultStore.getState();
-  const sameTeam = current.runId !== null && current.teamKey === teamKey;
-  const viewer = useViewerStore.getState();
-  const hidden = viewer.layoutMode === "viewer" || !viewer.terminalVisible;
-  // The column is one for every team (D39), so the output keeps the first open's pending restore
-  // when it switches runs or follows the active team: closing returns the column to how it was
-  // before any output opened.
-  const pending = current.teamKey ? current.restoreTerminal : null;
-  const restore = sameTeam || pending ? pending : hidden ? terminalEntries() : null;
-  current.setTarget(
-    target.run_id,
-    target.sessionId ?? null,
-    target.story_id ?? null,
-    target.defaultView,
-    teamKey,
-    restore,
-    target.preserveFocus,
-  );
-  // Show the terminal column without rewriting the user's saved terminal mode: the output takes the
-  // place of the CLI tiles there.
-  viewer.revealTerminalInPlace();
-  if (restore && !sameTeam) watchRevealedLayout();
+  useAgentResultStore
+    .getState()
+    .setTarget(
+      target.run_id,
+      target.sessionId ?? null,
+      target.story_id ?? null,
+      target.defaultView,
+      teamKey,
+      target.preserveFocus,
+    );
+  // The output takes the place of the CLI tiles in the bottom pane; a hidden pane stays hidden and
+  // is offered.
+  if (!isTerminalColumnShown(useViewerStore.getState()))
+    offerBottomPane(teamKey, "This run's output", { focusTerminal: false });
 }
 
-/** Close the open run output and hand the agent area back as it was: a terminal column the output
- *  had to reveal is hidden again, unless the user has changed the column since. */
+/** Close the open run output, handing the agent area back to the CLI tiles. The panes stay as
+ *  they are. */
 export function closeAgentResult(): void {
-  const { teamKey, restoreTerminal, close } = useAgentResultStore.getState();
-  close();
-  if (teamKey && restoreTerminal) restoreTerminalLayout(restoreTerminal);
-  else stopLayoutWatch();
-}
-
-/** Close the run output and keep the terminal column as it is now — for a jump into a terminal. */
-export function dismissAgentResult(): void {
-  stopLayoutWatch();
   useAgentResultStore.getState().close();
 }

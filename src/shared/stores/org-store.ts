@@ -337,6 +337,14 @@ function patchTeamInOrgs(
  *  Nothing else writes `org` (satellites never do), so no pre-write load is needed. */
 let persistedOrg: unknown;
 
+/** Set once in a satellite: its active org follows its window's repo and is never saved. */
+let satelliteWindow = false;
+
+/** Marks this window's store as a satellite's, so its org changes never write `org`. */
+export function markSatelliteOrgStore(): void {
+  satelliteWindow = true;
+}
+
 const debouncedPersist = createDebouncedAction(
   () =>
     serializeAppStateWrite(async () => {
@@ -1124,7 +1132,7 @@ export const useOrgStore = create<OrgState>((set, get) => ({
     // block before `loadPersistedState` reads it. Once `stateLoaded`
     // flips true, `loadPersistedState` itself triggers a flush to
     // capture any intervening setter writes.
-    if (!get().stateLoaded) {
+    if (!get().stateLoaded || satelliteWindow) {
       return;
     }
     debouncedPersist.trigger();
@@ -1424,6 +1432,11 @@ const renamesInFlight = new Map<string, Promise<void>>();
 
 /** The team deletions running now, by team key. */
 const deletionsInFlight = new Map<string, Promise<void>>();
+
+/** Whether this window is deleting `teamKey` now: set before the registry hears of it. */
+export function teamDeletionInFlight(teamKey: string): boolean {
+  return deletionsInFlight.has(teamKey);
+}
 
 function forgetDeletedTeam(orgSlug: string, teamName: string): Promise<void> {
   // The UI's own delete and the registry-change event both land here for one deletion: the

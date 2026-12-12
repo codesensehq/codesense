@@ -120,6 +120,34 @@
       "expected": "doc:new/x/old/content/a.md"
     },
     {
+      "name": "agent tile id of an org",
+      "path": "agent:acme:old/lead",
+      "oldName": "old",
+      "newName": "new",
+      "expected": "agent:acme:new/lead"
+    },
+    {
+      "name": "doc tile id of a nested org",
+      "path": "doc:acme/app:old/notes/a.md",
+      "oldName": "old",
+      "newName": "new",
+      "expected": "doc:acme/app:new/notes/a.md"
+    },
+    {
+      "name": "agent tile of an org's old-2",
+      "path": "agent:acme:old-2/lead",
+      "oldName": "old",
+      "newName": "new",
+      "expected": "agent:acme:old-2/lead"
+    },
+    {
+      "name": "doc tile of an org with old later",
+      "path": "doc:acme:other/old/a.md",
+      "oldName": "old",
+      "newName": "new",
+      "expected": "doc:acme:other/old/a.md"
+    },
+    {
       "name": "name with a regex character",
       "path": "/home/me/acme/a.b/content/a.md",
       "oldName": "a.b",

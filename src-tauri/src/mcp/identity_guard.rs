@@ -79,6 +79,7 @@ const NO_IDENTITY_TOOLS: &[&str] = &[
     "connect_machine",
     "copy_between_contexts",
     "create_content_file",
+    "doc_edit",
     "create_dashboard",
     "create_local_organization",
     "create_team",
@@ -121,6 +122,7 @@ const NO_IDENTITY_TOOLS: &[&str] = &[
     "notes_search",
     "open_terminal_tab",
     "pack_validate",
+    "pane_close",
     "pane_list",
     "pane_open",
     "pane_write",
@@ -150,6 +152,8 @@ const NO_IDENTITY_TOOLS: &[&str] = &[
     "restart_machine_terminal_server",
     "restart_terminal_server",
     "retry_machine",
+    "role_create",
+    "role_get",
     "role_save",
     "role_state",
     "roles_list",
@@ -193,13 +197,10 @@ const NO_IDENTITY_TOOLS: &[&str] = &[
     "update_workspace_base",
     "validate_live_data_doc",
     "validate_story",
-    "workspace_group_add",
-    "workspace_group_create",
-    "workspace_group_delete",
-    "workspace_group_list",
-    "workspace_group_remove",
-    "workspace_group_rename",
-    "workspace_group_set_members",
+    "workspace_close",
+    "workspace_delete",
+    "workspace_list",
+    "workspace_move",
     "write_worktree_config",
     "wv_audit_prune",
     "wv_audit_query",
@@ -224,6 +225,8 @@ const NO_IDENTITY_TOOLS: &[&str] = &[
     "wv_wait",
     "wv_watch_list",
     "wv_write_dispatch",
+    "group_get",
+    "group_list",
 ];
 
 // These callers carry identity only in the connection. Enumerate their data
@@ -233,6 +236,74 @@ const CONNECTION_ONLY_IDENTITY_TOOLS: &[(&str, &[&str])] = &[
     ("mark_unread", &["messageIds", "org", "team"]),
     ("inbox_post", &["title", "context", "backlink", "need"]),
     ("send_to_session", &["handle", "text"]),
+    ("permission_ask_read", &["handle"]),
+    ("permission_answer", &["handle", "askId", "choice"]),
+    (
+        "tile_open",
+        &[
+            "ref",
+            "mode",
+            "at",
+            "focus",
+            "activate",
+            "target",
+            "target.window",
+            "target.group",
+            "target.side",
+            "target.workspace",
+        ],
+    ),
+    ("file_rename", &["path", "newName"]),
+    ("file_duplicate", &["path"]),
+    ("file_history", &["path", "limit"]),
+    ("file_export", &["path", "format", "dest"]),
+    ("sheet_read", &["path", "range"]),
+    ("sheet_write", &["path", "sheet", "cells"]),
+    ("mcp_list", &[]),
+    ("mcp_status", &["id"]),
+    ("mcp_login", &["id"]),
+    ("mcp_approve", &["id"]),
+    ("mcp_import", &["source", "dry_run", "ids"]),
+    ("tile_list", &["workspace"]),
+    (
+        "tile_read",
+        &["tile", "app", "views", "view", "offset", "limit"],
+    ),
+    ("tile_act", &["tile", "action", "args", "why"]),
+    ("tile_settings", &["tile", "patch"]),
+    ("app_list", &["app", "org", "team"]),
+    ("app_validate", &["app", "org", "team"]),
+    ("app_describe", &["app", "org", "team"]),
+    ("app_call", &["app", "verb", "args", "why", "org", "team"]),
+    ("tile_rename", &["tileId", "name"]),
+    // `session` names the agent paused or resumed; the caller is the verified connection.
+    ("presence_pause", &["session"]),
+    ("presence_resume", &["session"]),
+    // `roles` names the agents made present; the caller is the verified connection.
+    ("present_set", &["roles", "mode"]),
+    (
+        "tile_move",
+        &[
+            "tab",
+            "group",
+            "to",
+            "to.group",
+            "to.side",
+            "to.workspace",
+            "to.before",
+            "to.after",
+            "to.index",
+            "to.direction",
+            "workspace",
+            // A session in the active team's terminal strip to show as a tile tab: layout only.
+            // It names no caller, reads or writes nothing of the session (its scrollback and
+            // input stay where they are), and reaches no other window or org; `tab` already moves
+            // any tile tab the same way. `handle` names that same session by its handle instead.
+            "sessionId",
+            "handle",
+        ],
+    ),
+    ("tile_close", &["tab", "group", "workspace"]),
 ];
 
 fn classify(name: &str) -> Option<Class> {
@@ -379,6 +450,8 @@ fn target_field(name: &str, field: &Field) -> bool {
     (TARGET_TOOLS.contains(&name) && ["sessionId", "session_id"].contains(&key))
         || (["list_sessions", "session_usage"].contains(&name) && ["launchedBy", "launched_by"].contains(&key))
         || (name == "wv_upsert_attention" && key == "owner")
+        // group_list's `owner` filters by the kind of file (workspace, group or starter).
+        || (name == "group_list" && key == "owner")
         || ([
             "routine_run",
             "routine_cancel",
@@ -402,7 +475,7 @@ pub(super) fn check_tool(name: &str, schema: &Value) -> Result<(), String> {
             .find(|(tool, _)| *tool == name)
             .expect("explicit connection-only classification");
         for field in &fields {
-            if field.path.len() != 1 || !data_keys.contains(&field.path[0].as_str()) {
+            if !data_keys.contains(&field.path.join(".").as_str()) {
                 return Err(format!(
                     "{name}{}: undeclared argument on connection-only identity tool",
                     pointer(&field.path)
@@ -492,7 +565,10 @@ mod tests {
     fn why_line_has_no_caller_or_target_session_identity() {
         assert!(!TARGET_TOOLS.contains(&"why_line"));
         assert!(NO_IDENTITY_TOOLS.contains(&"why_line"));
-        let schema = serde_json::to_value(rmcp::schemars::schema_for!(crate::attribution::why_line::Params)).unwrap();
+        let schema = serde_json::to_value(rmcp::schemars::schema_for!(
+            crate::attribution::why_line::Params
+        ))
+        .unwrap();
         check_tool("why_line", &schema).unwrap();
     }
 
@@ -563,5 +639,32 @@ mod tests {
             &json!({"properties":{"renamedCaller":{"type":"string"}}})
         )
         .is_err());
+    }
+
+    /// Every tool the inventories name is still served, so a removed tool leaves no stale entry.
+    /// The dashboard tools are served only in the `dashboard-publish` build.
+    #[test]
+    fn every_classified_tool_is_served() {
+        const PUBLISH_ONLY: &[&str] = &[
+            "create_dashboard",
+            "publish_dashboard",
+            "unpublish_dashboard",
+            "share_dashboard",
+        ];
+        let router = crate::mcp::handler::CodesenseHandler::served_tool_router();
+        let listed = TARGET_TOOLS
+            .iter()
+            .chain(WORKSPACE_TARGET_TOOLS)
+            .chain(NO_IDENTITY_TOOLS)
+            .chain(CONNECTION_ONLY_IDENTITY_TOOLS.iter().map(|(tool, _)| tool));
+        for name in listed {
+            if !cfg!(feature = "dashboard-publish") && PUBLISH_ONLY.contains(name) {
+                continue;
+            }
+            assert!(
+                router.get(name).is_some(),
+                "{name} is listed but not served"
+            );
+        }
     }
 }

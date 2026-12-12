@@ -23,8 +23,8 @@ export const GESTURE_IDS = [
   "tile.dragJoin",
   "tile.dragSplit",
   "tile.dragReorder",
-  "tile.dragSwap",
   "layout.undo",
+  "layout.redo",
   "tile.open",
   "tile.pin",
   "tile.unpin",
@@ -36,15 +36,31 @@ export const GESTURE_IDS = [
   "notFound.openMatch",
   "notFound.remove",
   "docTile.openSide",
+  "group.saveAs",
+  "tile.moveKey",
+  "tile.spanKey",
+  "sizes.evenOut",
+  "sizes.divider",
+  "sizes.closeTile",
 ] as const;
 
 type GestureId = (typeof GESTURE_IDS)[number];
 
 /**
  * The layout saves no person gesture makes: a key moves, so the layout is saved under the new one,
- * or a terminal's move into a new tile fails and the tile is taken back out.
+ * a terminal's move into a new tile fails and the tile is taken back out, or a launch finds no
+ * group file and saves the one tile it shows, or a workspace drawn only as the active one is kept
+ * when another tile's workspace becomes active, or a workspace leaving a slot area folds its tree
+ * into its own leaf.
  */
-export const SYSTEM_SAVES = ["rekey.workspace", "rekey.team", "rollback.tileMove"] as const;
+export const SYSTEM_SAVES = [
+  "rekey.workspace",
+  "rekey.team",
+  "rollback.tileMove",
+  "launch.oneTile",
+  "focus.keepTiles",
+  "workspace.flatten",
+] as const;
 
 type SystemSave = (typeof SYSTEM_SAVES)[number];
 

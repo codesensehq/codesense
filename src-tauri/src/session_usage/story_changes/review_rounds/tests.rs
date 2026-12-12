@@ -209,3 +209,53 @@ fn machine_wording_follows_the_os() {
         "the story's team declares no review-rounds collection on this computer"
     );
 }
+
+fn teams_of(team: &str) -> BTreeSet<(String, String)> {
+    BTreeSet::from([("acme/ctx".to_owned(), team.to_owned())])
+}
+
+fn declare(content: &Path) {
+    let schema = content.join("schema");
+    std::fs::create_dir_all(&schema).unwrap();
+    std::fs::write(schema.join(format!("{COLLECTION}.yaml")), "name: x\n").unwrap();
+}
+
+fn org_root_in(home: &Path) -> PathBuf {
+    let principal = crate::context_repo::org_enumeration::principals(home)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| crate::domain::Principal::from(1u64));
+    crate::context_repo::path_to_org_root(home, &principal, "acme/ctx").unwrap()
+}
+
+#[test]
+fn an_old_repos_team_root_is_the_team_folder() {
+    let home = tempfile::tempdir().unwrap();
+    let org_root = org_root_in(home.path());
+    declare(&org_root.join("alpha/content"));
+    std::fs::create_dir_all(org_root.join("beta/content")).unwrap();
+    assert_eq!(
+        team_roots(home.path(), &teams_of("alpha")),
+        vec![org_root.join("alpha")]
+    );
+    assert!(team_roots(home.path(), &teams_of("beta")).is_empty());
+}
+
+#[test]
+fn a_new_repos_team_root_is_its_one_root() {
+    let home = tempfile::tempdir().unwrap();
+    let org_root = org_root_in(home.path());
+    std::fs::create_dir_all(org_root.join("agents")).unwrap();
+    declare(&org_root.join("content"));
+    crate::context_repo::invalidate_layout(&org_root);
+    assert_eq!(
+        team_roots(home.path(), &teams_of("alpha")),
+        vec![org_root.clone()]
+    );
+    // Two teams of this repo share the one root: it is listed once.
+    let both = BTreeSet::from([
+        ("acme/ctx".to_owned(), "alpha".to_owned()),
+        ("acme/ctx".to_owned(), "beta".to_owned()),
+    ]);
+    assert_eq!(team_roots(home.path(), &both), vec![org_root]);
+}

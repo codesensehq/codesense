@@ -1,0 +1,18 @@
+{
+  "build": {
+    "beforeBundleCommand": "bash scripts/stage-cef-helpers.sh"
+  },
+  "bundle": {
+    "macOS": {
+      "entitlements": "entitlements/app.plist",
+      "frameworks": ["resources/fetched/cef/Chromium Embedded Framework.framework"],
+      "files": {
+        "Frameworks/CodeSense Helper.app": "resources/fetched/cef-helpers/CodeSense Helper.app",
+        "Frameworks/CodeSense Helper (GPU).app": "resources/fetched/cef-helpers/CodeSense Helper (GPU).app",
+        "Frameworks/CodeSense Helper (Renderer).app": "resources/fetched/cef-helpers/CodeSense Helper (Renderer).app",
+        "Frameworks/CodeSense Helper (Plugin).app": "resources/fetched/cef-helpers/CodeSense Helper (Plugin).app",
+        "Frameworks/CodeSense Helper (Alerts).app": "resources/fetched/cef-helpers/CodeSense Helper (Alerts).app"
+      }
+    }
+  }
+}

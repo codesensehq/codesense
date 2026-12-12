@@ -97,7 +97,17 @@ Install & Restart.
   after it expires (as the provider's `Cache-Control` says, at most 24 hours).
   It is downloaded again by itself only when an agent in one of this app's tabs
   sent it, `remote` is `auto` and its host is on the list; otherwise it waits
-  for your click. Other pictures are kept in the app's cache folder
+  for your click. When an agent reads a picture you sent it from the Inbox
+  pane or the app's quick chat, or one you posted in a workspace chat (every
+  agent in that chat reads it, each once), the app may download that GIPHY or
+  KLIPY picture again into memory to show it to the agent; when it is too
+  large, it downloads the picture's small still from GIPHY or KLIPY instead.
+  Both requests reach the provider's servers, which see your IP address and
+  which picture, as for any download; the app sends no view ping for an
+  agent's read. An agent in a remote tab gets the picture over its
+  connection to that machine. The output a background run saves keeps only
+  `[image omitted]` where a picture it was shown would be. Other pictures are kept
+  in the app's cache folder
   (`inbox-media`, 256 MiB at most, oldest removed first). On the first start
   after this update, the app deletes GIPHY and KLIPY pictures that earlier
   versions saved in that folder.
@@ -112,8 +122,13 @@ Install & Restart.
   download pictures, or `remote: ask` to download them only when you click.
   The same file can change the list of hosts.
 - **Code:** `src-tauri/src/media/mod.rs` (`fetch`),
-  `src-tauri/src/media/state.rs` (`fetch`, `fetch_or_cached`),
-  `src-tauri/src/commands/agent_inbox.rs` (`fetch_media`),
+  `src-tauri/src/media/state.rs` (`fetch`, `fetch_or_cached`, `read_unserved`),
+  `src-tauri/src/media/preview.rs` (`still_bytes`),
+  `src-tauri/src/mcp/agent_media.rs` (`blocks`, `show`),
+  `src-tauri/src/mcp/caller_tools.rs` (`read_messages`),
+  `src-tauri/src/mcp/workspace_chat_tools.rs` (`read_answer`),
+  `src-tauri/src/commands/agent_inbox.rs` (`fetch_media`, and `AppInboxHost`'s
+  `agent_media` and `agent_still`),
   `src/features/weft/components/inbox-message-content.tsx` (`sanitizeInboxHtml`,
   `MARKDOWN_COMPONENTS`).
 
@@ -350,8 +365,8 @@ ones you trust; see
   `src/features/weft/components/inbox-message-dashboard.tsx`
   (`InboxMessageDashboard`), `src/shared/lib/markdown-worker/parse.worker.ts`
   (`processor`), `src/features/dashboard/components/markdown-viewer.tsx`
-  (`MarkdownViewer`), `src/features/viewer/components/story-hud.tsx`
-  (`StoryHudExpanded`), `src/features/git-sync/components/redline-prose.tsx`
+  (`MarkdownViewer`), `src/features/inbox/components/story-pin.tsx`
+  (`StoryPin`, `StorySheet`), `src/features/git-sync/components/redline-prose.tsx`
   (`RedlineProse`), `src/features/viewer/components/markdown-preview-pane.tsx`
   (`MarkdownPreviewBody`), `src/shared/components/person-avatar.tsx`
   (`PersonAvatar`), `src/features/dashboard/components/excalidraw-canvas.tsx`
@@ -387,3 +402,8 @@ CodeSense starts the agent CLIs, shells and commands you choose. Whatever they
 do on the network is theirs: for example, Claude Code and Codex talk to their
 own services under your accounts. The agent CLI runs CodeSense starts on its
 own, for accounts you add, are in section 10.
+
+A picture you send an agent, from the Inbox pane or in its workspace chat, is
+shown to that agent when it reads its messages. The agent's CLI then sends the
+picture to its model provider (for example Anthropic or OpenAI) along with the
+rest of the conversation, under that provider's terms.

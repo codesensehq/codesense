@@ -34,12 +34,13 @@ export type MachinesPanel =
 
 interface UiState {
   /** SW-OC-28: the title bar's identity menu, opened by a click (focus lands on the
-   *  first section). The two flags below open the SAME menu with focus in their
-   *  section — the switch shortcuts set them. */
+   *  first section). The two flags below open the SAME menu with focus in its
+   *  context-repo section. */
   identityMenuOpen: boolean;
   /** The identity menu, open at its Context repo section (`nav.switch-org`). */
   orgSwitcherOpen: boolean;
-  /** The identity menu, open at its Team section (`nav.switch-team`). */
+  /** The identity menu, open at its Context repo section, from the dashboard's
+   *  "Switch context repo" on a team this repo doesn't have. */
   teamSwitcherOpen: boolean;
   machinesPanel: MachinesPanel | null;
   /** SW-UX (app-flow redesign): how the team-management tab (`virtual://manage-teams`)
@@ -89,6 +90,18 @@ interface UiState {
    *  console. Deliberately NOT in CLOSED_SIBLINGS — opening a switcher dialog
    *  must not clear the slot. */
   consoleSwitcherSlot: HTMLElement | null;
+  /** The title bar's workspace cell, over main's column, that main's workspace pills are portaled
+   *  into while main is a slot. `null` while the title bar draws no such cell. */
+  topRowWorkspaceSlot: HTMLElement | null;
+  /** Main's column as the window lays it out (its left edge and width in CSS px), so the title
+   *  bar's cells sit over their columns. `null` while main is not a slot. */
+  mainColumn: { left: number; width: number } | null;
+  /** The title bar's cell over the file area's column, that the area's tabs draw in (its column
+   *  tab bar) while it is open. `null` while the title bar draws no such cell. */
+  topRowFileTabsSlot: HTMLElement | null;
+  /** The file area's column as the window lays it out, as `mainColumn`. `null` while it is
+   *  closed. */
+  fileAreaColumn: { left: number; width: number } | null;
   /** SW-UX (app-flow redesign): how the source-repos tab (`virtual://source-repos`)
    *  should open when an entry point requests it — `"add"` expands the add-repo
    *  reserve, `"list"` just focuses the list. `null` once the tab has consumed it.
@@ -111,7 +124,6 @@ interface UiState {
   setOrgSwitcherOpen: (open: boolean) => void;
   toggleOrgSwitcher: () => void;
   setTeamSwitcherOpen: (open: boolean) => void;
-  toggleTeamSwitcher: () => void;
   setMachinesPanel: (panel: MachinesPanel | null) => void;
   setManageTeamsIntent: (intent: "list" | "create" | null) => void;
   /** SW-FU-B7: open (or focus) `path` in the no-team tab host. */
@@ -127,6 +139,10 @@ interface UiState {
   setHeadingJumpOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setConsoleSwitcherSlot: (el: HTMLElement | null) => void;
+  setTopRowWorkspaceSlot: (el: HTMLElement | null) => void;
+  setMainColumn: (column: { left: number; width: number } | null) => void;
+  setTopRowFileTabsSlot: (el: HTMLElement | null) => void;
+  setFileAreaColumn: (column: { left: number; width: number } | null) => void;
   closeSettings: () => void;
   setSourceReposIntent: (intent: "list" | "add" | null) => void;
   /** SW-LNS-1: bump `leftNavSearchFocusNonce` — the shortcut registry's
@@ -148,6 +164,12 @@ const CLOSED_SIBLINGS = {
   settingsInitialRow: null as string | null,
 };
 
+/** Whether two measured columns are the same, so an unchanged measure writes nothing. */
+const sameColumn = (
+  a: { left: number; width: number } | null,
+  b: { left: number; width: number } | null,
+) => a?.left === b?.left && a?.width === b?.width;
+
 export const useUiStore = create<UiState>((set) => ({
   identityMenuOpen: false,
   orgSwitcherOpen: false,
@@ -167,6 +189,10 @@ export const useUiStore = create<UiState>((set) => ({
   settingsInitialRow: null,
   settingsJump: 0,
   consoleSwitcherSlot: null,
+  topRowWorkspaceSlot: null,
+  mainColumn: null,
+  topRowFileTabsSlot: null,
+  fileAreaColumn: null,
   sourceReposIntent: null,
   leftNavSearchFocusNonce: 0,
 
@@ -190,12 +216,6 @@ export const useUiStore = create<UiState>((set) => ({
 
   setTeamSwitcherOpen: (open) =>
     set(open ? { ...CLOSED_SIBLINGS, teamSwitcherOpen: true } : { teamSwitcherOpen: false }),
-  toggleTeamSwitcher: () =>
-    set((s) =>
-      s.teamSwitcherOpen
-        ? { teamSwitcherOpen: false }
-        : { ...CLOSED_SIBLINGS, teamSwitcherOpen: true },
-    ),
 
   setMachinesPanel: (panel) => set({ machinesPanel: panel }),
 
@@ -240,6 +260,12 @@ export const useUiStore = create<UiState>((set) => ({
     set(open ? { ...CLOSED_SIBLINGS, commandPaletteOpen: true } : { commandPaletteOpen: false }),
 
   setConsoleSwitcherSlot: (el) => set({ consoleSwitcherSlot: el }),
+  setTopRowWorkspaceSlot: (el) => set({ topRowWorkspaceSlot: el }),
+  setMainColumn: (column) =>
+    set((s) => (sameColumn(s.mainColumn, column) ? s : { mainColumn: column })),
+  setTopRowFileTabsSlot: (el) => set({ topRowFileTabsSlot: el }),
+  setFileAreaColumn: (column) =>
+    set((s) => (sameColumn(s.fileAreaColumn, column) ? s : { fileAreaColumn: column })),
 
   closeSettings: () =>
     set({

@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  boundSplitRatio,
   DEFAULT_CLI_CHROME,
   applyCliChromePatch,
   sanitizeCliChrome,
@@ -205,15 +206,25 @@ describe("applyCliChromePatch: an agent's write is honoured as asked (the agent 
   });
 });
 
-it("clamps saved and MCP geometry to the actual divider limits", () => {
-  expect(sanitizeCliChrome({ splitRatio: 0.01, agentsDockWidth: 1 })).toMatchObject({
-    splitRatio: 0.1,
+it("clamps saved and MCP geometry to the actual divider limits, the split to the slot's wider ones", () => {
+  expect(sanitizeCliChrome({ splitRatio: 0.001, agentsDockWidth: 1 })).toMatchObject({
+    splitRatio: 0.01,
     agentsDockWidth: 236,
   });
+  // A slot dragged to main's floor keeps its size across a relaunch.
+  expect(sanitizeCliChrome({ splitRatio: 0.06 }).splitRatio).toBe(0.06);
   expect(applyCliChromePatch(shared, { splitRatio: 4, agentsDockWidth: 999 })).toMatchObject({
-    splitRatio: 0.9,
+    splitRatio: 0.99,
     agentsDockWidth: 400,
   });
+});
+
+it("holds the split within the pane's 0.1-0.9, or the slot's 0.01-0.99", () => {
+  expect(boundSplitRatio(0.05, false)).toBe(0.1);
+  expect(boundSplitRatio(0.95, false)).toBe(0.9);
+  expect(boundSplitRatio(0.05, true)).toBe(0.05);
+  expect(boundSplitRatio(0.001, true)).toBe(0.01);
+  expect(boundSplitRatio(0.999, true)).toBe(0.99);
 });
 it("a visibility-only reveal pairs the shown pane with its reopen mode", () => {
   expect(

@@ -65,6 +65,8 @@ import {
   selectRunningTerminalTabIndex,
   useViewerStore,
 } from "@/shared/stores/viewer-store";
+import { focusTabKeepingPanes, revealKeepingPanes } from "@/features/viewer/lib/reveal-keeps-panes";
+import { isMainSlot } from "@/features/viewer/lib/terminal-column";
 import { readShowInputs, resolveAgentShow, runShowPlan } from "@/features/viewer/lib/show-agent";
 import { showNewTab, whereTheUserIs } from "@/features/viewer/lib/terminal-tab-keys";
 import { useManagedSessionStore } from "@/shared/stores/use-managed-session-store";
@@ -242,15 +244,6 @@ function bindAndArm(
   return dashboardLaunchBind(handle, sessionId, launcher, scope);
 }
 
-/** Focus the launched terminal: make it the active tab and put the terminal on
- *  screen WITHOUT changing the user's layout mode (SW-LN-B38) — a collapsed pane
- *  expands to the bottom pane; `shared`/`console` stay as they are. */
-function focusLaunchedTab(teamKey: string, sessionId: string, workspaceId: string): void {
-  const store = useViewerStore.getState();
-  store.revealTerminalInPlace(teamKey);
-  store.setActiveTerminalTab(teamKey, sessionId, workspaceId);
-}
-
 /** Open (or focus) `teamKey`'s generic workspace tile for `cwd` without a shell of its own,
  *  so an agent launched there has a visible home; returns its workspace id. Only a viewer
  *  workspace record renders as a tile: a tab opened under a bare launch handle runs out of
@@ -296,7 +289,8 @@ async function connectInTile<T>(
 /** Put a headed launch's agent session on screen through the one Show: focus it where a tile
  *  shows it, put a Hidden one back on its tile, else move it from its out-of-sight launch
  *  workspace into the tile for its directory. A session no tab holds yet (its tab is still on
- *  its way) only reveals the terminal column of `teamKey`, the launch's team. */
+ *  its way) only reveals `teamKey`'s active workspace, the launch's team. No pane opens for it
+ *  (`revealKeepingPanes`). */
 function revealAgentSession(teamKey: string, sessionId: string): void {
   const row = {
     handle: sessionId,
@@ -311,11 +305,14 @@ function revealAgentSession(teamKey: string, sessionId: string): void {
   const inputs = { ...readShowInputs(row, teamKey), rosterAlive: undefined };
   const plan = resolveAgentShow(row, inputs);
   if (plan.kind === "adopt" && !plan.dir) {
-    useViewerStore.getState().revealTerminalInPlace(teamKey);
+    revealKeepingPanes(teamKey, undefined, "The agent");
     return;
   }
   void runShowPlan(plan, row, { name: "The agent", teamKey, stayInTeam: true });
 }
+
+// For tests: a headed launch's reveal, as the launch paths run it.
+export const __test_revealAgentSession = revealAgentSession;
 
 // ── SW-GW-5 shared liveness/reap seams (story + branch deps both consume) ─────
 
@@ -504,7 +501,15 @@ const realAdoptDeps: AdoptDeps = {
  * adopted existing session prepares nothing and records no agent.
  */
 export async function connectNamedAgent(
-  p: { teamKey: string; cwd: string; role: string; workspaceKey: string; title?: string },
+  p: {
+    teamKey: string;
+    cwd: string;
+    role: string;
+    workspaceKey: string;
+    title?: string;
+    /** The args that resume the agent's earlier CLI conversation (a reopened workspace's). */
+    resumeArgs?: (agentPath: string) => string[];
+  },
   agent: AgentLaunchRequest,
   launchDeps: LaunchDeps = makeRealLaunchDeps(async () => {}),
   prepare: typeof agentLaunchPrepare = agentLaunchPrepare,
@@ -534,6 +539,7 @@ export async function connectNamedAgent(
         workspaceKey: p.workspaceKey,
         title: p.title,
         headless: agent.headless,
+        ...(p.resumeArgs ? { resumeArgs: p.resumeArgs } : {}),
         prepare: async (sessionId) => {
           prepared = await prepare({
             agentKey: agent.agent,
@@ -601,8 +607,20 @@ export function typedPrepareError(error: unknown): Error {
   return new Error(`invalid: ${message}`);
 }
 
+/** A failed submit into a session as the typed reason a page sees: a session waiting on a
+ *  permission ask refused it (`askOpen`) and is still live; anything else reads as a session
+ *  that isn't, keeping its cause for the audit and log. */
+export function sessionSendError(error: unknown): Error {
+  const cause = error instanceof Error ? error.message : String(error);
+  if (cause.startsWith("askOpen")) {
+    return new Error("askOpen: waiting on a permission ask; ask the person to answer on its card");
+  }
+  return new Error(`unavailable: session not live${cause ? ` (${cause})` : ""}`);
+}
+
 /** Submit `text` into a live agent session with the agent-aware submit, keeping whether it
- *  landed. A session whose tab is gone rejects with the typed dead-session reason. */
+ *  landed. A session whose tab is gone rejects with the typed dead-session reason, one waiting
+ *  on a permission ask with `askOpen`. */
 async function sendLineToSession(sessionId: string, text: string): Promise<{ submitted: boolean }> {
   let outcome;
   try {
@@ -615,8 +633,7 @@ async function sendLineToSession(sessionId: string, text: string): Promise<{ sub
     // `submit_pty_line` rejection also means the turn couldn't be delivered.
     // Surface the typed dead-session reject (AC-8) but PRESERVE the underlying
     // cause so the audit/log keeps fidelity instead of a flattened message.
-    const cause = e instanceof Error ? e.message : String(e);
-    throw new Error(`unavailable: session not live${cause ? ` (${cause})` : ""}`);
+    throw sessionSendError(e);
   }
   return { submitted: outcome.ok };
 }
@@ -724,6 +741,43 @@ function sharedManagedSessionSeams(
   };
 }
 
+/** Relaunches saved agent `agent` under its earlier launch `handle`, so it comes back with the
+ *  same name, inbox thread and tile, its CLI given `resumeArgs` to pick its conversation up
+ *  again. Its tab opens unfocused; its tile takes it in (`settleRestoredTerminals`). */
+export function relaunchAgentUnderHandle(input: {
+  teamKey: string;
+  workspaceKey: string;
+  handle: string;
+  agent: string;
+  cwd: string;
+  title?: string;
+  resumeArgs: string[];
+}) {
+  const { teamKey, workspaceKey, handle, agent, cwd, title, resumeArgs } = input;
+  const role = `restore:${handle}`;
+  return launchAgentSession(handle, false, {
+    ...sharedManagedSessionSeams(askAgentPathPerLaunch, "restore"),
+    bind: (h, sessionId, agentRevision) =>
+      bindAndArm(h, sessionId, "restore", { teamKey, agentRevision }),
+    ensureCwd: async () => cwd,
+    connect: (path) =>
+      connectNamedAgent(
+        {
+          teamKey,
+          cwd: path,
+          workspaceKey,
+          role,
+          ...(title ? { title } : {}),
+          resumeArgs: () => resumeArgs,
+        },
+        { agent },
+      ),
+    sendLine: sendLineToSession,
+    focus: () => {},
+    emptyCwdError: "The agent's folder is unknown",
+  });
+}
+
 /** New terminal uses the shared managed spine while keeping the chosen workspace.
  * The directory launcher creates a generic tile, so it cannot serve this entry unchanged. */
 export function launchAgentInWorkspace(input: {
@@ -751,7 +805,18 @@ export function launchAgentInWorkspace(input: {
       connectNamedAgent({ teamKey, cwd: path, workspaceKey, role }, { agent, newInstance: true }),
     sendLine: sendLineToSession,
     focus: (sessionId) => {
-      focusLaunchedTab(teamKey, sessionId, workspaceKey);
+      useViewerStore.getState().setActiveTerminalTab(teamKey, sessionId, workspaceKey);
+      // With tiles on, every launch is a tile tab, as an agent's own launches are. Loaded on use:
+      // the tile helpers reach the story launcher, which reaches this controller. The reveal waits
+      // for where the tab lands: a tile of the team's own tiles is in sight when main is a slot;
+      // one left in its workspace is judged there.
+      void import("@/features/viewer/lib/tile-new-shell")
+        .then(({ placeOpenedTerminalInTile }) => placeOpenedTerminalInTile(teamKey, sessionId))
+        .catch(() => null)
+        .then((placement) => {
+          if (placement?.placed && isMainSlot(useViewerStore.getState())) return;
+          revealKeepingPanes(teamKey, workspaceKey);
+        });
       // Use the same grid placement and focus boundary as ordinary new tabs.
       void showNewTab(
         teamKey,
@@ -1015,7 +1080,7 @@ export function makeRealDashboardLaunchDeps(
       return trackAgentLaunch(launchTracking(teamKey, workspaceKey, agent.agent), launch);
     },
     focus: (teamKey, sessionId, storyFilePath) =>
-      focusLaunchedTab(teamKey, sessionId, storyIdFromPath(storyFilePath)),
+      focusTabKeepingPanes(teamKey, storyIdFromPath(storyFilePath), sessionId),
     // Fire into the live agent (gate "none") with the reliable agent-aware
     // submit (the shared re-orient path).
     injectLine: async (sessionId, line) => {

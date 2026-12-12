@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { screen } from "@testing-library/react";
+import { act, screen } from "@testing-library/react";
 import { renderWithProviders as render } from "../../../../tests/support/helpers/render-with-providers";
 import userEvent from "@testing-library/user-event";
 
@@ -393,6 +393,26 @@ describe("TitleBar", () => {
       useViewerStore.setState({ layoutMode: "viewer" });
       render(<TitleBar />);
       expect(screen.getByTestId("stub-viewer-tabs")).toBeInTheDocument();
+    });
+
+    it("hides ViewerTabs with main's slot on: files open as tiles there, not in a viewer", () => {
+      seedActiveWorkspace();
+      useViewerStore.setState((s) => ({
+        layoutMode: "shared",
+        openTabs: { "/r": [{ path: "a.md", name: "a.md", preview: true }] },
+        terminalLayout: { ...s.terminalLayout, bottomSlot: true, mainSlot: true },
+      }));
+      render(<TitleBar />);
+      expect(screen.queryByTestId("stub-viewer-tabs")).toBeNull();
+      act(() =>
+        useViewerStore.setState((s) => ({
+          terminalLayout: { ...s.terminalLayout, mainSlot: false },
+        })),
+      );
+      expect(screen.getByTestId("stub-viewer-tabs")).toBeInTheDocument();
+      useViewerStore.setState((s) => ({
+        terminalLayout: { ...s.terminalLayout, bottomSlot: false },
+      }));
     });
 
     // SW-EW-34 v2: console (full-screen CLI) is its own immersive terminal mode —

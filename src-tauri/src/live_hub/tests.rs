@@ -3452,6 +3452,38 @@ mod call_time_read {
     }
 
     #[test]
+    fn a_host_no_longer_admitted_takes_no_read_and_leaves_no_read_state() {
+        let mut model = Model::default();
+        for key in ["local:1", "local:2"] {
+            model
+                .hosts
+                .insert(key.into(), (local_reply("s"), Ok(Vec::new())));
+            assert!(model.begin_host_read(key));
+            assert!(!model.begin_host_read(key), "a rerun is queued");
+            model.host_read_timed_out(key);
+        }
+        assert!(model.admits_host_read("local:1"));
+        // The admission moves on to revision 2: revision 1 goes, with all its read state.
+        model.retain_hosts(&HashSet::from(["local:2".to_string()]));
+        assert!(!model.hosts.contains_key("local:1"));
+        for state in [
+            &model.reading,
+            &model.refresh_again,
+            &model.stranded,
+            &model.stall_warned,
+        ] {
+            assert!(!state.contains("local:1"));
+        }
+        assert!(
+            model.stranded.contains("local:2"),
+            "an admitted host keeps its own"
+        );
+        // A slow read of the removed host finishing now is not stored.
+        assert!(!model.admits_host_read("local:1"));
+        assert!(model.admits_host_read("local:2"));
+    }
+
+    #[test]
     fn a_timed_out_host_read_frees_its_slot_keeps_its_tabs_and_strands_the_host() {
         let mut model = Model::default();
         model
@@ -4034,4 +4066,32 @@ async fn a_failed_patch_keeps_the_queued_re_reads() {
         .unwrap();
     assert!(!hub.model.lock().unwrap().inbox_pending.contains_key(&key));
     assert_eq!(card().unwrap().text, "decide the release");
+}
+
+#[test]
+fn the_agent_list_state_row_says_why_its_roster_could_not_be_read() {
+    use super::*;
+    let mut model = Model::default();
+    // Read in full: no reason, so the list may be ready.
+    assert_eq!(agent_meta(&model)["rosterError"], serde_json::Value::Null);
+    // The durable roster failed to read: the row carries why, and stays not ready.
+    model.agent_roster_error = Some("team state is busy".into());
+    let meta = agent_meta(&model);
+    assert_eq!(meta["rosterError"], "team state is busy");
+    assert_eq!(meta["ready"], false);
+}
+
+#[test]
+fn a_roster_read_before_the_scope_is_restored_waits_and_never_errs() {
+    use super::*;
+    use crate::routines::wake::Restore;
+    // The boot race: the scope isn't restored yet, so the read waits (the list loads on).
+    assert_eq!(roster_read(false, Restore::Pending), RosterRead::Pending);
+    assert_eq!(roster_read(false, Restore::GaveUp), RosterRead::Pending);
+    // Once the scope is set, the roster is read, whatever the restore's state.
+    assert_eq!(roster_read(true, Restore::Pending), RosterRead::Read);
+    assert_eq!(roster_read(true, Restore::Settled), RosterRead::Read);
+    // Settled with no scope open: said in the scope's words, never "pick a team".
+    assert_eq!(roster_read(false, Restore::Settled), RosterRead::NoScope);
+    assert!(!NO_SCOPE.contains("team"));
 }

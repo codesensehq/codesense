@@ -19,8 +19,17 @@
  * A headless agent has no terminal: its tile shows the run output, with no composer and no
  * switch. An agent that exited shows the ended placeholder (Resume, Remove), since opening a
  * workspace never launches one; one the session list does not know yet renders nothing.
+ *
+ * While the agent comes back (`useAgentResume`: "Reconnecting…" as the app starts, "Resuming" as a
+ * workspace opens) the body says so over what it has and reports loading, so the host shows the
+ * tile's last frame or its skeleton under the label, never a blank tile. An agent the session
+ * list still has no row for a while after it was read says it isn't running, with Launch.
+ *
+ * A key whose handle no session has had shows a live session of its agent (a worker runs under
+ * `<name>-<date>`), and the tab takes that session's key (`agent-tab-retarget.ts`).
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { logger } from "@/shared/lib/logger";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { AgentChatStateContext } from "@/features/inbox/components/agent-chat-state";
@@ -34,6 +43,7 @@ import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
 import { useCarriesAsk } from "@/shared/stores/agent-state-store";
 import { cellHoldingTab, cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { TileBodyContext } from "@/shared/tiling/tile-host";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
@@ -45,12 +55,30 @@ import { useMergedFacts } from "../hooks/use-merged-facts";
 import { useSessionTeamKey } from "../lib/cli-workspace/store/terminal-selectors";
 import { useSessionAiStatus } from "../lib/cli-workspace/store/terminal-tab-selectors";
 import { useAgentListProjectionStore } from "../lib/agent-list-projection";
+import {
+  AgentMissingLine,
+  AgentResumeLabel,
+  useAgentResume,
+  useResumeLoading,
+} from "../lib/agent-resume";
 import { closeKeyInTiles } from "../lib/tile-key-actions";
+import { scopeHoldingCell } from "../lib/tile-scope";
 import { isHeadlessSession } from "../lib/agent-row-presentation";
 import { agentKeyOfRevision } from "../lib/agent-rows";
 import { useAgentWaiting, useKeepWaitingAgents } from "../lib/agent-waiting";
-import { handleOfAgentKey, runningSessionOfAgentKey } from "../lib/session-of-agent-key";
-import { applyStoredAgentTileView, useAgentTileView } from "../stores/agent-tile-view";
+import { retargetAgentTab } from "../lib/agent-tab-retarget";
+import { startAgentFresh, useCantResume } from "../lib/agent-tab-restore";
+import {
+  handleOfAgentKey,
+  liveKeyOfAgentKey,
+  runningSessionOfAgentKey,
+  shownHandleOfAgentKey,
+} from "../lib/session-of-agent-key";
+import {
+  applyStoredAgentTileView,
+  carryAgentTileView,
+  useAgentTileView,
+} from "../stores/agent-tile-view";
 import { useWorktreeRosterStore } from "../stores/worktree-roster-store";
 import { AgentCaughtUpPill } from "./agent-caught-up-pill";
 import { AgentFlipHint } from "./agent-flip-hint";
@@ -65,7 +93,7 @@ const SHORT_TILE_MESSAGES = 3;
 
 /** The agents list's row for the agent `tileKey` names, or undefined, read now. */
 export function agentRowOfKey(tileKey: string): AgentSessionRow | undefined {
-  const handle = handleOfAgentKey(tileKey);
+  const handle = shownHandleOfAgentKey(tileKey, useInboxSessionsStore.getState().sessions);
   const rows = useAgentListProjectionStore.getState().sessions;
   return handle ? rows?.find((row) => row.handle === handle) : undefined;
 }
@@ -77,7 +105,8 @@ export function useAgentRowFields<T>(
   tileKey: string,
   pick: (row: AgentSessionRow | undefined) => T,
 ): T {
-  const handle = handleOfAgentKey(tileKey);
+  // The row of the session the tile shows, which a handoff moves to the successor's handle.
+  const handle = useInboxSessionsStore((s) => shownHandleOfAgentKey(tileKey, s.sessions));
   return useAgentListProjectionStore(
     useShallow((s) => pick(handle ? s.sessions?.find((row) => row.handle === handle) : undefined)),
   );
@@ -147,12 +176,32 @@ export function AgentTileBody({
   context: TileBodyContext;
   place: { team: FrameTeam | null };
 }) {
+  const headless = useAgentRowFields(tileKey, (row) => row !== undefined && isHeadlessSession(row));
+  const running = useRunningSessionOfAgentKey(tileKey);
+  const resume = useAgentResume(tileKey, { headless, running });
+  useResumeLoading(context, resume);
+  const label =
+    resume === "missing" ? (
+      <AgentMissingLine tileKey={tileKey} />
+    ) : resume ? (
+      <AgentResumeLabel resume={resume} />
+    ) : null;
   // The team whose tree the tile was in when it first mounted: a key in one team's tile never
   // shows another team's agent.
   const tileTeam = place.team ? buildTeamKey(place.team.org, place.team.team) : null;
-  const headless = useAgentRowFields(tileKey, (row) => row !== undefined && isHeadlessSession(row));
-  const running = useRunningSessionOfAgentKey(tileKey);
-  const tabId = headless ? "" : running;
+  // A key no session has had points at its agent's live session: the tab takes that session's
+  // own key, so the session keeps one key wherever it shows.
+  const ownKey = useInboxSessionsStore((s) => liveKeyOfAgentKey(tileKey, s.sessions));
+  useEffect(() => {
+    if (ownKey && tileTeam) retargetAgentTab(tileTeam, tileKey, ownKey);
+  }, [ownKey, tileKey, tileTeam]);
+  const listed = headless ? "" : running;
+  // The session list is read again as agents start and end; a read that has no row for this agent
+  // yet (Resuming, not yet missing) keeps the pane on the session it last showed, so the chat and
+  // the terminal never unmount for a list that is about to name it again.
+  const [lastListed, setLastListed] = useState("");
+  if (listed && listed !== lastListed) setLastListed(listed);
+  const tabId = listed || (resume === "resuming" ? lastListed : "");
   const teamKey = useSessionTeamKey(tabId);
   const view = useAgentTileView(tileKey, tabId);
   const focused = useAgentTileFocused(tileKey, tileTeam);
@@ -165,7 +214,7 @@ export function AgentTileBody({
   const interrupt = useAgentTileInterrupt(tileKey, waiting !== null);
   const lastMessages = short ? SHORT_TILE_MESSAGES : null;
   const chatState = useMemo(
-    // The activity row above the composer already says "Waiting for you · ‹question›", so the
+    // The activity row above the composer already says "Waiting on you · ‹question›", so the
     // chat draws no second Waiting line in a tile.
     () => ({ interrupt, waiting: null, lastMessages }),
     [interrupt, lastMessages],
@@ -187,8 +236,13 @@ export function AgentTileBody({
     [tileKey, tabId, live, cardShown, crashed, name],
   );
   // In a tile, the view the person left it on comes back as it mounts.
+  // A handoff moves the tile to the successor's session: the view carries over with it.
+  const lastTab = useRef("");
   useEffect(() => {
-    if (tabId) applyStoredAgentTileView(tileKey, tabId);
+    if (!tabId) return;
+    if (lastTab.current && lastTab.current !== tabId) carryAgentTileView(lastTab.current, tabId);
+    lastTab.current = tabId;
+    applyStoredAgentTileView(tileKey, tabId);
   }, [tileKey, tabId]);
 
   if (headless) {
@@ -196,8 +250,8 @@ export function AgentTileBody({
       <HeadlessAgentTileBody tileKey={tileKey} teamKey={tileTeam} context={context} />
     ) : null;
   }
-  if (!tabId && tileTeam) return <EndedAgentTile tileKey={tileKey} teamKey={tileTeam} />;
-  if (!tabId || !teamKey || teamKey !== tileTeam) return null;
+  if (!tabId && tileTeam && !label) return <EndedAgentTile tileKey={tileKey} teamKey={tileTeam} />;
+  if (!tabId || !teamKey || teamKey !== tileTeam) return label;
   return (
     <div
       data-session-id={tabId}
@@ -221,16 +275,21 @@ export function AgentTileBody({
         </ChatOverlayExtrasContext.Provider>
       </AgentChatStateContext.Provider>
       <AgentCaughtUpPill sessionId={tabId} shown={view === "cli"} />
+      {label}
     </div>
   );
 }
 
-/** Whether the tile-focus store focuses the cell that holds `tileKey` in `teamKey`'s tiles. */
+/** Whether the tile-focus store focuses the cell that holds `tileKey` in `teamKey`'s tiles, in
+ *  the scope whose tree holds it. */
 function useAgentTileFocused(tileKey: string, teamKey: string | null): boolean {
-  const focused = useTileFocus((s) => (teamKey ? focusOfTeam(s.byTeam, teamKey).focused : null));
   const cell = useTileCellTabs((s) =>
     teamKey ? cellHoldingTab(cellsOfTeam(s.byTeam, teamKey), tileKey) : null,
   );
+  const scope = useViewerStore((s) =>
+    teamKey ? scopeHoldingCell(s, teamKey, cell ?? tileKey) : null,
+  );
+  const focused = useTileFocus((s) => (scope ? focusOfTeam(s.byTeam, scope).focused : null));
   return focused !== null && (focused === tileKey || focused === cell);
 }
 
@@ -281,6 +340,8 @@ function EndedAgentTile({ tileKey, teamKey }: { tileKey: string; teamKey: string
   const rosterRead = useWorktreeRosterStore((s) => s.rows !== null && s.error === null);
   const isGone = !!ended?.story && rosterRead && worktrees.rows.length === 0;
   const merged = useMergedFacts(ended?.story ?? "", isGone);
+  // A restart that couldn't bring it back with its conversation says why.
+  const cantResume = useCantResume((s) => (handle ? s.byHandle[handle] : undefined));
   if (!ended) return null;
   const gone = isGone ? { pr: merged.pr } : null;
   return (
@@ -290,6 +351,21 @@ function EndedAgentTile({ tileKey, teamKey }: { tileKey: string; teamKey: string
       storyId={ended.story}
       row={row}
       worktreeGone={gone}
+      {...(cantResume
+        ? {
+            cantResume: {
+              reason: cantResume.reason,
+              ...(cantResume.cwd
+                ? {
+                    startFresh: () =>
+                      void startAgentFresh(handle!).catch((error: unknown) =>
+                        logger.warn("viewer", `starting ${handle} fresh failed: ${String(error)}`),
+                      ),
+                  }
+                : {}),
+            },
+          }
+        : {})}
       onRemove={() => closeKeyInTiles(teamKey, tileKey)}
     />
   );

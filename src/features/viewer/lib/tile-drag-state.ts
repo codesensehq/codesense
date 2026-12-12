@@ -7,8 +7,9 @@
  */
 import { useSyncExternalStore } from "react";
 
+import { TILE_DRAGGING_ATTR } from "@/shared/tiling/tile-group";
 import type { TileDragSource } from "@/shared/tiling/tile-drops";
-import type { DragZoneHit, ZoneTile } from "@/shared/tiling/zones";
+import type { DragZoneHit, ZoneRect, ZoneTile } from "@/shared/tiling/zones";
 
 export interface TileDragView {
   source: TileDragSource;
@@ -21,6 +22,13 @@ export interface TileDragView {
   zone: DragZoneHit | null;
   /** A tab moved along its own bar: the gap it would drop in, by the bar's tile. */
   gap: { cell: string; index: number } | null;
+  /** The pinned edge, offered to a one-tab tile while a pinned edge is in the window: its band,
+   *  live while the pointer is in it, and what a drop there does. Absent otherwise. */
+  pinEdge?: { rect: ZoneRect; live: boolean; label: string } | null;
+  /** The closed file area, offered to a file while the area is closed: a band in the top row
+   *  over where the area will open, live while the pointer is on it, with the landing outline
+   *  of the area then. Absent otherwise. */
+  areaBand?: { rect: ZoneRect; live: boolean; label: string; landing: ZoneRect | null } | null;
 }
 
 let view: TileDragView | null = null;
@@ -30,6 +38,8 @@ const listeners = new Set<() => void>();
 export function setTileDragView(next: TileDragView | null): void {
   if (next === view) return;
   view = next;
+  // A divider's hit area over the bodies takes no pointer while a drag is live.
+  document.documentElement.toggleAttribute(TILE_DRAGGING_ATTR, next !== null);
   for (const listener of listeners) listener();
 }
 
@@ -58,6 +68,8 @@ export function useTileDropGap(cell: string): number | null {
  *  the drag is one of its tabs. */
 export function useTileDragKey(cell: string): string | null {
   const keyOf = () =>
-    view?.source.kind === "tab" && view.source.cell === cell ? view.source.key : null;
+    (view?.source.kind === "tab" || view?.source.kind === "outside") && view.source.cell === cell
+      ? view.source.key
+      : null;
   return useSyncExternalStore(subscribe, keyOf, keyOf);
 }

@@ -6,8 +6,8 @@ import { useWindowVisible } from "@/shared/hooks/use-window-focused";
 import { trimTrailingSeparators } from "@/shared/lib/path";
 import { createListenerGroup } from "@/shared/lib/tauri-listeners";
 import { useFileRefreshStore } from "@/shared/stores/file-refresh-store";
+import { navDrawnCollapsed } from "@/shared/stores/nav-drawn";
 import { useViewerStore } from "@/shared/stores/viewer-store";
-import { useNavSolverFolded } from "@/shared/stores/nav-solver-fold";
 import type { ContextRepoStatus } from "@/tauri/commands";
 import {
   CONTEXT_GIT_MOVED_EVENT,
@@ -98,8 +98,7 @@ export function useContextGitSource(
     resolved?.source.kind === "private" ? (resolved.content?.teamContentPath ?? "") : navRepoPath;
   const fileChanges = useFileRefreshStore((s) => s.fileRefreshKeys[refreshPath] ?? 0);
   const windowVisible = useWindowVisible();
-  const navSolverFolded = useNavSolverFolded(teamKey);
-  const navOpen = useViewerStore((s) => !(s.navCollapsed[teamKey] ?? false)) && !navSolverFolded;
+  const navOpen = useViewerStore((s) => !navDrawnCollapsed(s, teamKey));
 
   const [cloneStatus, setCloneStatus] = useState<ContextRepoStatus | null>(null);
   const [readError, setReadError] = useState<string | null>(null);

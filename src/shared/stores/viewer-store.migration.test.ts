@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import "@/test/prefs-state-fixture";
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { useViewerStore } from "./viewer-store";
+import { openViewerPastStuckLoad, useViewerStore } from "./viewer-store";
 import { useOrgStore } from "./org-store";
 import * as commands from "@/tauri/commands";
 
@@ -607,6 +607,56 @@ describe("T.4 migration — schemaVersion 1 → 2 slice re-bucketing", () => {
     expect(s.layoutMode).toBe("console");
   });
 
+  it("the boot watchdog shows the window, but no save writes until the load has finished", async () => {
+    // A slow load (a big prefs file on a loaded machine) outlasts the 12 s watchdog: a save then
+    // would write defaults over the saved state the load hasn't applied yet.
+    useViewerStore.setState({ stateLoaded: false });
+    let release!: (json: string) => void;
+    loadAppStateMock.mockReturnValueOnce(new Promise<string>((resolve) => (release = resolve)));
+    const loading = useViewerStore.getState().loadPersistedState();
+    openViewerPastStuckLoad();
+    expect(useViewerStore.getState().stateLoaded).toBe(true);
+    useViewerStore.getState().persistState();
+    await useViewerStore.getState().flushPersist();
+    expect(saveAppStateMock).not.toHaveBeenCalled();
+
+    release(
+      JSON.stringify({
+        viewer: {
+          schemaVersion: 4,
+          openedTeams: [TEAM_KEY],
+          openTabs: { [TEAM_KEY]: [{ path: "a.md", name: "a" }] },
+        },
+      }),
+    );
+    await loading;
+    expect(useViewerStore.getState().openTabs[TEAM_KEY]).toHaveLength(1);
+    await useViewerStore.getState().flushPersist();
+    const nulled = saveAppStateMock.mock.calls.some(
+      ([json]) => JSON.parse(String(json))?.viewer?.openTabs?.[TEAM_KEY] === null,
+    );
+    expect(nulled).toBe(false);
+  });
+
+  it("after a load that fails, no save writes defaults over the saved state", async () => {
+    // The load threw: memory holds defaults (or part of the saved state), so any save would put
+    // them over what is on disk, or patch every field it missed to null.
+    loadAppStateMock.mockResolvedValue("NOT_JSON!!!");
+    await useViewerStore.getState().loadPersistedState();
+    expect(useViewerStore.getState().stateLoaded).toBe(true);
+    useViewerStore.getState().persistState();
+    await useViewerStore.getState().flushPersist();
+    expect(saveAppStateMock).not.toHaveBeenCalled();
+
+    // A later load that succeeds opens saves again.
+    loadAppStateMock.mockResolvedValue(
+      JSON.stringify({ viewer: { schemaVersion: 4, openedTeams: [TEAM_KEY] } }),
+    );
+    await useViewerStore.getState().loadPersistedState();
+    await useViewerStore.getState().flushPersist();
+    expect(saveAppStateMock).toHaveBeenCalled();
+  });
+
   it("pruneTeamKeyed drops unknown outer keys when workspaceRepos is non-empty", async () => {
     // T.4 Phase 10 review (Round 2 MED #4): when workspaceRepos is empty,
     // pruneTeamKeyed identity-prunes (preserves everything) to avoid data
@@ -633,7 +683,8 @@ describe("T.4 migration — schemaVersion 1 → 2 slice re-bucketing", () => {
       viewer: {
         schemaVersion: 3,
         openTabs: {
-          [TEAM_KEY]: [{ path: "stale.md", name: "stale" }],
+          "acme:gone": [{ path: "stale.md", name: "stale" }],
+          [TEAM_KEY]: [{ path: "other.md", name: "other" }],
           [ANOTHER_TEAM_KEY]: [{ path: "kept.md", name: "kept" }],
           "_no_team:_none": [{ path: "sentinel.md", name: "sentinel" }],
         },
@@ -644,8 +695,17 @@ describe("T.4 migration — schemaVersion 1 → 2 slice re-bucketing", () => {
     await useViewerStore.getState().loadPersistedState();
 
     const s = useViewerStore.getState();
-    // TEAM_KEY ("acme:default") isn't in workspaceRepos → pruned.
-    expect(s.openTabs[TEAM_KEY]).toBeUndefined();
+    // A team no org has any more ("acme:gone") is pruned.
+    expect(s.openTabs["acme:gone"]).toBeUndefined();
+    // A team the org store knows that isn't the active one (only another team's repos are
+    // loaded) keeps its state: a relaunch must not drop it, nor the next save delete it.
+    expect(s.openTabs[TEAM_KEY]).toHaveLength(1);
+    // Nor does the first save delete it from disk (a patch's null removes a field).
+    await useViewerStore.getState().flushPersist();
+    const nulled = saveAppStateMock.mock.calls.some(
+      ([json]) => JSON.parse(String(json))?.viewer?.openTabs?.[TEAM_KEY] === null,
+    );
+    expect(nulled).toBe(false);
     // ANOTHER_TEAM_KEY matches the seeded workspaceRepo → preserved.
     expect(s.openTabs[ANOTHER_TEAM_KEY]).toHaveLength(1);
     // Sentinel bucket is always valid.

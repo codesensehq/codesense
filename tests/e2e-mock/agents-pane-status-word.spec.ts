@@ -3,9 +3,9 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 /**
- * SV-ENG-115 (r2 L8, r3 M): line one of a live row gives way in one order at every Agents pane
- * width, hovered (so its actions show) or not: a launch prompt first, then the name down to a
- * few characters, and never the status word. Measured in real layout.
+ * A live row at every Agents pane width, hovered (so its actions show) or not: line one is the
+ * name, which gives way down to a few characters; the status line under it gives way prompt
+ * first and never cuts the status word. Measured in real layout.
  */
 
 const WIDTHS = [236, 268, 330, 400];
@@ -40,7 +40,7 @@ const CASES: Case[] = [
       startedWith: null,
       rowNames: { primary: LONG_NAME, secondary: null, full: LONG_NAME },
     },
-    word: " · Activity unknown",
+    word: "Activity unknown",
     prompt: false,
   },
   {
@@ -52,7 +52,7 @@ const CASES: Case[] = [
       startedWith: LONG_PROMPT,
       rowNames: { primary: "builder", secondary: null, full: "builder" },
     },
-    word: " · Thinking",
+    word: "Thinking",
     prompt: true,
   },
   {
@@ -76,7 +76,7 @@ const CASES: Case[] = [
       startedWith: LONG_PROMPT,
       rowNames: { primary: LONG_NAME, secondary: null, full: LONG_NAME },
     },
-    word: " · Thinking",
+    word: "Thinking",
     prompt: true,
     crowded: true,
   },
@@ -99,7 +99,7 @@ async function setRow(page: Page, handle: string, fields: Record<string, unknown
 async function measure(row: Locator) {
   return row.evaluate((rowEl) => {
     const q = (s: string) => rowEl.querySelector<HTMLElement>(s);
-    const title = q(".ag-title-line")!;
+    const title = q(".ag-status")!;
     const name = q(".ag-title-name")!;
     const word = q(".ag-title-word");
     const more = q(".ag-title-more");
@@ -129,7 +129,7 @@ async function measure(row: Locator) {
   });
 }
 
-test("line one gives way prompt first, then name, never the status word, at every width", async ({
+test("the name gives way on line one; the status line gives way prompt first, never the word", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -181,25 +181,17 @@ test("line one gives way prompt first, then name, never the status word, at ever
           expect(m.promptInsideTitle, `prompt overflows its line: ${where}`).toBe(true);
           // A prompt this long never fits whole: it shows an ellipsis, never a hard cut.
           expect(m.promptClipped, `prompt not ellipsized: ${where}`).toBe(true);
-          // The name gives way only once the prompt has given all its room.
-          if (m.nameClipped)
-            expect(m.promptWidth, `name cut before prompt: ${where}`).toBeLessThanOrEqual(1);
-          if (c.crowded && CROWDED_WIDTHS.includes(width)) {
-            // Out of room: the prompt has given all of its, the name gives way down to its floor
-            // and no further, and the word stays whole (asserted above).
-            expect(
-              m.promptWidth,
-              `prompt kept room on a crowded row: ${where}`,
-            ).toBeLessThanOrEqual(1);
-            expect(m.nameClipped, `name not giving way on a crowded row: ${where}`).toBe(true);
-            expect(m.nameWidth, `name below its floor: ${where}`).toBeGreaterThanOrEqual(
-              m.nameFloor - 0.5,
-            );
-          }
-        } else {
-          // No prompt: the long name is what gives way.
-          expect(m.nameClipped, `name gives way first: ${where}`).toBe(true);
         }
+        if (c.crowded && CROWDED_WIDTHS.includes(width)) {
+          // Out of room: the name gives way down to its floor and no further, and the word
+          // stays whole (asserted above).
+          expect(m.nameClipped, `name not giving way on a crowded row: ${where}`).toBe(true);
+          expect(m.nameWidth, `name below its floor: ${where}`).toBeGreaterThanOrEqual(
+            m.nameFloor - 0.5,
+          );
+        }
+        // The long name is what gives way on line one.
+        if (!c.prompt) expect(m.nameClipped, `name gives way: ${where}`).toBe(true);
       }
     }
   }

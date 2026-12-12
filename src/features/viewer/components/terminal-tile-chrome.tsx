@@ -21,7 +21,6 @@ import {
   Minimize,
   Minus,
   X,
-  PanelTopOpen,
   ChevronDown,
   FolderKanban,
   FileDiff,
@@ -39,7 +38,6 @@ import type {
 import { cn } from "@/lib/utils";
 import { getViewerState } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
 import {
-  useStoryHudShown,
   useSourceDiffShown,
   useWorktreeEditorOpen,
   useEditorChoice,
@@ -95,6 +93,7 @@ import {
   MAX_VISIBLE_TABS,
   MAX_VISIBLE_TABS_ZOOMED,
   TAB_PILL_MIN_W,
+  TAB_PILL_SLOT_W,
   fitTileChrome,
   overflowLabel,
 } from "../lib/tile-chrome-fit";
@@ -143,7 +142,7 @@ const CHROME_ICON_BUTTON =
  *  `diffCapable` so no need to OR it in. */
 function hasViewOptions(kind: Workspace["kind"]): boolean {
   const caps = getKindCapabilities(kind);
-  return Boolean(caps.hudToggle || caps.sourceCapable);
+  return caps.sourceCapable;
 }
 
 /** A control folded into the ⋮ menu when the tile is too narrow to show it. */
@@ -174,8 +173,9 @@ export interface TerminalTileChromeProps {
   glyphColor?: string;
   tabs: TerminalTab[];
   activeTabId: string | undefined;
-  /** The terminal theme's chrome colour — the per-tab caption below this bar.
-   *  The active tab takes it so tab and caption read as one piece. */
+  /** The terminal theme's chrome colour — the per-tab caption below this bar. The selected
+   *  tab is a pill in the tile tabs' fill; this is only the fill a status mark cuts out with
+   *  before that rule applies. */
   chromeBg?: string;
   /** The terminal theme's background; the tab bar is this, darkened by the
    *  `--cs-terminal-tabbar-*` tokens. */
@@ -220,8 +220,9 @@ export interface TerminalTileChromeProps {
   /** SW-EW-4 AC-1: this tile is zoomed (full-region). Flips the toggle to
    *  "restore" and reveals the "+N hidden" hint. */
   isZoomed?: boolean;
-  /** SW-EW-4 AC-1: toggle zoom for this tile. Absent → no toggle rendered
-   *  (the toggle only exists at N≥2, where the chrome itself shows). */
+  /** SW-EW-4 AC-1: toggle zoom for this tile. Absent → no toggle rendered. The tiles host
+   *  never passes it (SV-TW-331): a group's one expand is its header's, so a pane's chrome draws
+   *  none. */
   onToggleZoom?: () => void;
   /** SW-EW-4 AC-1 (locked rule 6): sibling tiles hidden behind the zoom — the
    *  "+N hidden" hint. Only meaningful while `isZoomed`. */
@@ -388,7 +389,7 @@ export function TerminalTileChrome({
   // SW-EW-25 AC-1: an EPIC (integration) workspace has no `storyId` — left to
   // its own devices the chrome would render the raw `integration:/…/epic.md`
   // path id. `useWorkspaceLabel` shows the epic doc's real H1 title (matching
-  // the epic HUD heading), falling back to the prettified epic-dir leaf
+  // the epic's pinned README heading), falling back to the prettified epic-dir leaf
   // (`epic-workspaces` → `Epic Workspaces`) until the title resolves — through
   // the SAME label span a story tile uses.
   const isEpic = ws.kind === "epic";
@@ -492,7 +493,7 @@ export function TerminalTileChrome({
         // The row is the TAB BAR: `cs-terminal-tabbar` paints it a step darker
         // than the terminal surface (design tokens in index.css), so it reads
         // apart from the app title bar above it in every app theme. The
-        // active tab takes the caption's colour below it, joining the two.
+        // selected tab is a pill with a fill and an even ring (`tile-focus.css`).
         data-surface="terminal"
         className="cs-terminal-tabbar flex items-stretch h-8 border-b flex-shrink-0"
         style={{ ["--cs-tile-terminal-bg" as string]: terminalBg }}
@@ -535,7 +536,7 @@ export function TerminalTileChrome({
               </span>
             )}
             {/* SW-EW-35: an epic's identity glyph is its DIR icon (`FolderKanban`,
-              the same icon the pipeline nav + HUD use for an epic), NOT a
+              the same icon the pipeline nav uses for an epic), NOT a
               rolled-up lifecycle-status dot. An epic isn't a single settable
               story, so a status icon here read as a stray blue dot; agent
               activity belongs on the per-tab notification dots (like a story
@@ -569,8 +570,7 @@ export function TerminalTileChrome({
             <WorkspaceMachineMark workspace={ws} testId={`tile-machine-${ws.id}`} />
             {/* SW-EW-35: the `Epic` badge was dropped — the leading dir icon
               already marks an epic tile, so the badge was redundant chrome eating
-              horizontal space. The story-HUD toggle moved to the right controls
-              cluster (below) to keep the identity block compact. */}
+              horizontal space. */}
           </div>
         )}
 
@@ -590,10 +590,10 @@ export function TerminalTileChrome({
             the strip reserves room for exactly the pills the fit hands it, plus
             the "+". (Unmeasured, it clips rather than paint over the controls.) */}
         <div
-          className={`flex items-end flex-1 min-w-0 ${chromeWidth === null ? "overflow-hidden" : ""}`}
+          className={`flex items-center flex-1 min-w-0 ${chromeWidth === null ? "overflow-hidden" : ""}`}
           style={
             chromeWidth !== null
-              ? { minWidth: visibleTabs.length * TAB_PILL_MIN_W + CHROME_NEW_TAB_W }
+              ? { minWidth: visibleTabs.length * TAB_PILL_SLOT_W + CHROME_NEW_TAB_W }
               : undefined
           }
         >
@@ -670,7 +670,7 @@ export function TerminalTileChrome({
               </PopoverContent>
             </Popover>
           )}
-          {/* The tile's view toggles (story summary / source diff / hydration)
+          {/* The tile's view toggles (source diff / hydration)
               collapse into one ⋮ menu, which also takes the window controls and
               (narrowest) the tab list when the tile can't fit them inline. */}
           {fit.showKebab && (
@@ -862,7 +862,7 @@ export function TerminalTileChrome({
 
 // ---------------------------------------------------------------------------
 // TileViewOptionsMenu — the per-tile "view options" overflow (⋮). Collects the
-// tile's view toggles (story summary / source diff / hydration) into one kebab
+// tile's view toggles (source diff / hydration) into one kebab
 // so the chrome stays legible as more toggles are added. Each entry is a
 // descriptor gated by the workspace kind's capability flag; the kebab hides
 // entirely when the kind qualifies for none. Adding a future toggle is one more
@@ -917,7 +917,6 @@ function TileViewOptionsMenu({
   // Hooks run unconditionally over the fixed toggle set; the capability flags
   // below decide which descriptors actually render. Actions are read via
   // getState() (stable refs — no per-tile subscription needed).
-  const storyHudShown = useStoryHudShown(ws.id);
   // Per-tab visibility keys on sessionId — fall back to a benign empty string
   // on a tile with no active tab yet (toggle actions below bail on falsy).
   const sourceDiffShown = useSourceDiffShown(activeTabId);
@@ -937,22 +936,11 @@ function TileViewOptionsMenu({
     [sourceDiffShown, preMenuFocus, ws.id, teamKey],
   );
   const codeEditorOpen = useWorktreeEditorOpen(activeTabId);
-  const hudShortcut = useEffectiveShortcut("viewer.toggle-story-hud");
   const sourceDiffShortcut = useEffectiveShortcut("viewer.toggle-source-diff");
   // SLW-DV-3: the code-editor view toggle's rebindable hint.
   const codeEditorShortcut = useEffectiveShortcut("viewer.toggle-code-editor");
 
   const options: TileViewOption[] = [
-    caps.hudToggle && {
-      key: "story-hud",
-      icon: PanelTopOpen,
-      // The HUD renders the epic README on an epic tile, the story doc otherwise.
-      label: ws.kind === "epic" ? "Epic summary" : "Story summary",
-      shown: storyHudShown,
-      shortcut: hudShortcut,
-      onToggle: () => getViewerState().toggleStoryHudShown(ws.id),
-      testId: `story-hud-toggle-${ws.id}`,
-    },
     // SW-VE-12: source-diff tracks `diffCapable` (root/story/generic);
     // code-editor tracks `sourceCapable` (every live kind). The overlay
     // surfaces its own empty-state matrix downstream (no repository /

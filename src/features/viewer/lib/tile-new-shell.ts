@@ -4,8 +4,8 @@
  * the focused tile, and + New tab's Terminal and Agent… rows open one as a tile's front tab. It
  * starts as a tab of the team's active workspace, as ⌘T's shell or the new terminal chooser's
  * agent does, then moves into the tile through the one open of a terminal into a tile
- * (`openTerminalInTile`), the same session. Once the tile shows it, the
- * change is recorded once for layout undo and keyboard focus goes to it.
+ * (`openTerminalInTile`), the same session. The open is recorded once for layout undo as it
+ * happens; once the tile shows it, keyboard focus goes to it.
  *
  * ⌘T over a focused tile that holds an agent opens a shell as that tile's front tab, on this Mac
  * even when the agent runs on another machine or that machine is offline. The tile's workspace
@@ -23,24 +23,27 @@ import { activeWorkspaceIdForTeam, getActiveTeamKey } from "@/shared/lib/team-ke
 import { postStatusLine } from "@/shared/stores/status-line-store";
 import {
   createTerminalTab,
-  selectForegroundTileRoot,
+  selectScopeTileRoot,
   selectSessionHome,
   useViewerStore,
 } from "@/shared/stores/viewer-store";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
-import { tabsOf } from "@/shared/tiling/tile-tabs";
+import { openTab, tabsOf } from "@/shared/tiling/tile-tabs";
 
 import {
   focusTileCell,
   focusedTabTileOf,
   recordTileLayoutChange,
+  tileForNewTab,
   tileKeysOn,
   tileLayoutOf,
+  tileNameOf,
 } from "./tile-key-actions";
 import { terminalTileKeyOf } from "./session-of-agent-key";
 import { onceTerminalShown, onceTiles } from "./tile-shown-wait";
 import { openTerminalInTile, type TileTarget } from "./tile-terminals";
+import { asAgent } from "@/shared/lib/unasked-focus";
 
 /** How long a new terminal may take to start and get a home before it is given up; its tile then
  *  has the wait of any terminal opened into one (`onceTerminalShown`). */
@@ -53,12 +56,25 @@ const STARTED_WITHIN_MS = 10_000;
  * on screen, no active workspace to start the shell in, or a start or move that was refused (the
  * status line says why a move was).
  */
-export function openNewShellInTile(teamKey: string, target: TileTarget): Promise<boolean> {
-  return openStartedInTile(teamKey, target, "a shell", async (workspaceId) => {
-    const tab = createTerminalTab();
-    await useViewerStore.getState().addTerminalTab(teamKey, tab, workspaceId);
-    return tab.sessionId;
-  });
+export function openNewShellInTile(
+  teamKey: string,
+  target: TileTarget,
+  /** A shell that is restarting: its name, its folder and the workspace it ran in. */
+  again?: { name?: string; cwd?: string; workspaceId?: string },
+): Promise<boolean> {
+  return openStartedInTile(
+    teamKey,
+    target,
+    "a shell",
+    async (workspaceId) => {
+      const tab = { ...createTerminalTab(), ...(again?.name ? { name: again.name } : {}) };
+      await useViewerStore
+        .getState()
+        .addTerminalTab(teamKey, tab, workspaceId, again?.cwd ? { cwd: again.cwd } : undefined);
+      return tab.sessionId;
+    },
+    again?.workspaceId,
+  );
 }
 
 /**
@@ -80,6 +96,17 @@ export function openNewAgentInTile(
   });
 }
 
+/** The workspace of `teamKey` a new terminal starts in: the active one, else (when none is active
+ *  or the active one is no longer open, as a group outside any workspace has) the first open one.
+ *  Null when the team has no open workspace. */
+function startingWorkspaceOf(teamKey: string, preferred?: string): string | null {
+  const s = useViewerStore.getState();
+  const open = s.workspaces[teamKey] ?? [];
+  if (preferred && open.some((w) => w.id === preferred)) return preferred;
+  const active = activeWorkspaceIdForTeam(teamKey, s.activeWorkspace, s.workspaces);
+  return open.find((w) => w.id === active)?.id ?? open[0]?.id ?? null;
+}
+
 /** Starts a terminal with `start` in `teamKey`'s active workspace (it resolves the terminal's
  *  session), then opens it in the tiles at `target`, recorded once and focused once shown. Once
  *  started, a failure says so on the status line ("Couldn't open `what` in this tile"), so a
@@ -89,15 +116,22 @@ async function openStartedInTile(
   target: TileTarget,
   what: string,
   start: (workspaceId: string) => Promise<string>,
+  preferredWorkspace?: string,
 ): Promise<boolean> {
-  if (!tileKeysOn() || !selectForegroundTileRoot(useViewerStore.getState(), teamKey)) return false;
-  const s = useViewerStore.getState();
-  const workspaceId = activeWorkspaceIdForTeam(teamKey, s.activeWorkspace, s.workspaces);
-  if (!s.workspaces[teamKey]?.some((w) => w.id === workspaceId)) return false;
+  if (!tileKeysOn() || !selectScopeTileRoot(useViewerStore.getState(), teamKey)) return false;
   const failed = () => {
     postStatusLine({ kind: "info", text: `Couldn't open ${what} in this tile` });
     return false;
   };
+  const workspaceId = startingWorkspaceOf(teamKey, preferredWorkspace);
+  if (!workspaceId) {
+    // A press always says what it did: with no open workspace there is nowhere to start one.
+    postStatusLine({
+      kind: "info",
+      text: `Couldn't open ${what} in this tile: this team has no open workspace to start it in`,
+    });
+    return false;
+  }
   let session: string;
   try {
     session = await start(workspaceId);
@@ -105,30 +139,102 @@ async function openStartedInTile(
     logger.warn("tiles", `starting a terminal for a tile failed: ${getErrorMessage(e)}`);
     return failed();
   }
+  const moved = await moveStartedIntoTile(teamKey, session, () => target);
+  if (moved.status === "refused") {
+    postStatusLine({ kind: "info", text: moved.reason });
+    return false;
+  }
+  return moved.status === "shown" || failed();
+}
+
+/** What `moveStartedIntoTile` did: shown in tile `cell`, refused with a reason for the status
+ *  line, or given up (it never got a home, or its tile never showed it). */
+type StartedMove =
+  | { status: "shown"; cell: string }
+  | { status: "refused"; reason: string }
+  | { status: "failed" };
+
+/** Waits for the started terminal `session` to get a home, then opens it in the tiles at the
+ *  target `targetOf` picks for its tile key, recorded once for layout undo as it opens; once its
+ *  tile shows it, keyboard focus goes to it. */
+async function moveStartedIntoTile(
+  teamKey: string,
+  session: string,
+  targetOf: (key: string) => TileTarget | null,
+  { focus = true, byAgent = false }: { focus?: boolean; byAgent?: boolean } = {},
+): Promise<StartedMove> {
   const homed = await new Promise<boolean>((done) =>
     onceTiles(() => !!selectSessionHome(useViewerStore.getState(), session), done, {
       within: STARTED_WITHIN_MS,
     }),
   );
-  if (!homed) return failed();
+  if (!homed) return { status: "failed" };
   const before = tileLayoutOf(teamKey);
   // An agent's terminal is held by its agent's key when the session list names it, as a drag's is.
   const rows = useInboxSessionsStore.getState().sessions;
-  const ref = tileRefOfKey(terminalTileKeyOf(session, rows)) ?? { kind: "shell", tabId: session };
+  const key = terminalTileKeyOf(session, rows);
+  const ref = tileRefOfKey(key) ?? { kind: "shell", tabId: session };
+  const target = targetOf(key);
+  if (!target) return { status: "refused", reason: "Every tile is full." };
+  // Added behind (a hidden or background launch): its tile keeps the tab it had in front.
+  const frontBefore =
+    !focus && "cell" in target
+      ? tabsOf(cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey), target.cell).active
+      : null;
   const opened = openTerminalInTile(teamKey, ref, target, rows);
-  if (opened.status === "refused") {
-    postStatusLine({ kind: "info", text: opened.reason });
-    return false;
-  }
+  if (opened.status === "refused") return opened;
+  // The step is the open itself, recorded now: a change made while the terminal comes up is its
+  // own step, never folded into this one.
+  recordTileLayoutChange(teamKey, before);
   const into = "cell" in target ? target.cell : null;
   const shown = await new Promise<boolean>((done) =>
     onceTerminalShown(teamKey, opened.key, into, done),
   );
-  if (!shown) return failed();
+  if (!shown) return { status: "failed" };
   const cell = into ?? opened.key;
-  recordTileLayoutChange(teamKey, before);
-  focusTileCell(teamKey, cell);
-  return true;
+  // An agent's open moves focus only where the keyboard is free; the person's own ⌘D takes it.
+  if (focus && byAgent) asAgent(() => focusTileCell(teamKey, cell));
+  else if (focus) focusTileCell(teamKey, cell);
+  else if (frontBefore && into)
+    useTileCellTabs.getState().update(teamKey, (c) => openTab(c, into, frontBefore));
+  return { status: "shown", cell };
+}
+
+/** Where an agent's `open_terminal_tab` landed with tiles on: a tab of tile `tile` (named
+ *  `tileName`), or not placed, with why, left where it opened (its workspace's terminals). */
+export type OpenedTerminalPlacement =
+  | { placed: true; tile: string; tileName: string }
+  | { placed: false; reason: string };
+
+/**
+ * An agent's `open_terminal_tab` with tiles on: the terminal `session` it just opened in one of
+ * `teamKey`'s workspaces moves into the tiles as a tab of the focused tile, else the tile focused
+ * last, else the first with room (as any open into the tiles picks, `tileForNewTab`), the way + New
+ * tab's Terminal row puts a new shell in a tile. Not placed, and left where it opened, with the
+ * flag off, no tile on screen, every tile full, or a move that was refused or never showed.
+ */
+export async function placeOpenedTerminalInTile(
+  teamKey: string,
+  session: string,
+  { focus = true }: { focus?: boolean } = {},
+): Promise<OpenedTerminalPlacement> {
+  if (!tileKeysOn() || !selectScopeTileRoot(useViewerStore.getState(), teamKey))
+    return { placed: false, reason: "no tile is on screen" };
+  const moved = await moveStartedIntoTile(
+    teamKey,
+    session,
+    (key) => {
+      const cell = tileForNewTab(teamKey, key);
+      return cell ? { cell } : null;
+    },
+    { focus, byAgent: true },
+  );
+  if (moved.status === "shown")
+    return { placed: true, tile: moved.cell, tileName: tileNameOf(teamKey, moved.cell) };
+  return {
+    placed: false,
+    reason: moved.status === "refused" ? moved.reason : "its tile did not show it in time",
+  };
 }
 
 /**
@@ -152,6 +258,17 @@ export function newShellInFocusedAgentTile(teamKey = getActiveTeamKey()): boolea
     const { keys } = tabsOf(cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey), cell);
     return keys.some((key) => tileKindOf(key) === "agent") ? { cell } : null;
   });
+}
+
+/**
+ * ⌘T with tiles on and no workspace focused: a new shell as the front tab of the focused tile,
+ * as + New tab's Terminal row opens one; the status line says when it can't start. False, opening
+ * nothing, with the flag off, this window without focus, or no tile with tabs of its own focused.
+ */
+export function newShellInFocusedTile(teamKey = getActiveTeamKey()): boolean {
+  // A satellite's ⌘T forwarded here would act on this window's stale focused tile.
+  if (!document.hasFocus()) return false;
+  return newShellFromFocusedTile(teamKey, (cell) => ({ cell }));
 }
 
 /** Opens a new shell at `target` of the focused tile with tabs of its own. False, opening

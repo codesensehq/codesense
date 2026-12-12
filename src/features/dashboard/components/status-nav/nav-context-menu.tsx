@@ -13,6 +13,8 @@ import {
   CalendarPlus,
   Download,
   FilePlus,
+  FolderClosed,
+  FolderOpen,
   FolderInput,
   GitMerge,
   ImageDown,
@@ -39,7 +41,9 @@ import { canCreateCanvas, canExportCanvas } from "@/features/dashboard/lib/creat
 import { exportCanvas } from "@/features/dashboard/lib/export-canvas";
 import type { PinnedNavItem } from "@/features/dashboard/lib/nav-pins";
 import type { SprintTargetOption } from "@/shared/lib/pipeline-graph/sprint-targets";
+import { basename, dirname } from "@/shared/lib/path";
 import type { NavContextMenuState } from "./types";
+import { NewSubmenu } from "./new-submenu";
 import type { useNavFileActions } from "./use-nav-file-actions";
 import { LaunchAgentButtonList } from "@/features/story-launch/launch-agent-menu";
 import { StarterPageMenuItems } from "@/features/viewer/components/starter-page-menu-items";
@@ -108,13 +112,22 @@ interface NavContextMenuProps {
   // mark CP-24 would reject.
   mergeMark?: { marked: boolean; onToggle: () => void };
   // SW-XS-15: "Add to / Remove from ‹Agent›'s context" (and "… for ‹Repo› only") for the
-  // right-clicked team-content row. Omitted (Team (everything), a pinned or repo-tier row)
+  // right-clicked team-content row. Omitted (Everything, a pinned or repo-tier row)
   // → no items.
   agentContext?: { context: NavAgentContext; rel: string };
+  // A dashboard folder's row has no chevron, so its menu lists or folds its files. Omitted → no item.
+  contents?: { expanded: boolean; onToggle: () => void };
   // Story authoring on an epic row: "New story…". Omitted → no item.
   storyAuthoring?: {
     onNewStory: (epicDirAbs: string) => void;
   };
+}
+
+/** The folder a right-click New lands in, by name: a file row's own folder, a folder row itself. */
+function newFolderLabel(path: string, kind: string | null | undefined): string {
+  const isFile = kind ? kind === "file" : /\.[^/]+$/.test(path);
+  const dir = isFile ? dirname(path) : path;
+  return basename(dir) || dir;
 }
 
 export function NavContextMenu({
@@ -127,6 +140,7 @@ export function NavContextMenu({
   sprint,
   mergeMark,
   agentContext,
+  contents,
   storyAuthoring,
 }: NavContextMenuProps) {
   // Alias the bundle members back to the body's original local names so the JSX
@@ -137,7 +151,10 @@ export function NavContextMenu({
     activeTeamName,
     copyIntoActiveTeam: onCopyIntoTeam,
     menuFileGestures,
-    newFileFromRow,
+    newDirFromRow,
+    createNewIn,
+    newOnlyMeDefault,
+    menuNodeKind,
     attachCanvas,
     canvasAttach,
     handleCreateCanvas: onCreateCanvas,
@@ -222,6 +239,22 @@ export function NavContextMenu({
       {!menu?.pin && (
         <>
           {menu && <OpenToTheSideMenuItem teamKey={teamKey} path={menu.path} onClose={onClose} />}
+          {contents && (
+            <PositionedMenuItem
+              className="flex items-center gap-2"
+              onClick={() => {
+                contents.onToggle();
+                onClose();
+              }}
+            >
+              {contents.expanded ? (
+                <FolderClosed size={14} className="flex-shrink-0" />
+              ) : (
+                <FolderOpen size={14} className="flex-shrink-0" />
+              )}
+              {contents.expanded ? "Hide Contents" : "Show Contents"}
+            </PositionedMenuItem>
+          )}
           {onOpenTrail && menu && isStoryFilePath?.(menu.path) && (
             <PositionedMenuItem
               onClick={() => {
@@ -458,19 +491,19 @@ export function NavContextMenu({
           )}
           {menu && (
             <>
-              {/* New file — available on any tree row; a file row targets its
+              {/* New ▸ — available on any tree row; a file row targets its
                   folder, a dir row itself, always in the active team (SW-XS-20). */}
-              <PositionedMenuItem
-                className="flex items-center gap-2"
-                onClick={() => {
+              <NewSubmenu
+                folderLabel={newFolderLabel(menu.path, menuNodeKind)}
+                dir={menu.path}
+                onlyMeDefault={newOnlyMeDefault}
+                onPick={(pick, opts) => {
                   const p = menu.path;
                   onClose();
-                  newFileFromRow(p);
+                  const dir = newDirFromRow(p);
+                  if (dir) void createNewIn(dir, pick, opts);
                 }}
-              >
-                <FilePlus size={14} className="flex-shrink-0" />
-                New file&hellip;
-              </PositionedMenuItem>
+              />
               {/* SW-CP-14 + SW-VE-6: file-node gestures (a basename with an
                   extension) so an epic/dir header isn't casually moved/deleted via
                   a right-click — directory structural ops are available via MCP. */}

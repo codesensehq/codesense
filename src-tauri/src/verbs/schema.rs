@@ -6,13 +6,22 @@ pub fn args_schema(name: &str) -> Value {
         return json!({"type":"object","properties":{"repo":{"type":"string"},"rev":{"type":"string"},"path":{"type":"string"},"storyId":{"type":"string"},"range":{"type":"object","properties":{"start":{"type":"integer","minimum":1},"end":{"type":"integer","minimum":1},"side":{"enum":["after"]}},"required":["start","end"],"additionalProperties":false}},"required":["repo","rev","path"],"additionalProperties":false});
     }
     if name == "storyChanges" {
-        return serde_json::to_value(rmcp::schemars::schema_for!(crate::session_usage::story_changes::Params)).expect("story changes schema");
+        return serde_json::to_value(rmcp::schemars::schema_for!(
+            crate::session_usage::story_changes::Params
+        ))
+        .expect("story changes schema");
     }
     if name == "storyTotals" {
-        return serde_json::to_value(rmcp::schemars::schema_for!(crate::session_usage::story_totals::Params)).expect("story totals schema");
+        return serde_json::to_value(rmcp::schemars::schema_for!(
+            crate::session_usage::story_totals::Params
+        ))
+        .expect("story totals schema");
     }
     if name == "whyLine" {
-        return serde_json::to_value(rmcp::schemars::schema_for!(crate::attribution::why_line::Params)).expect("why line schema");
+        return serde_json::to_value(rmcp::schemars::schema_for!(
+            crate::attribution::why_line::Params
+        ))
+        .expect("why line schema");
     }
     if name == "openGifSettings" {
         return json!({"type":"object","properties":{},"additionalProperties":false});
@@ -24,7 +33,10 @@ pub fn args_schema(name: &str) -> Value {
         return json!({"type":"object","properties":{"sessionId":{"type":"string","minLength":1}},"required":["sessionId"],"additionalProperties":false});
     }
     if name == "sessionRead" {
-        return serde_json::to_value(rmcp::schemars::schema_for!(crate::session_usage::session_read::Params)).expect("session read schema");
+        return serde_json::to_value(rmcp::schemars::schema_for!(
+            crate::session_usage::session_read::Params
+        ))
+        .expect("session read schema");
     }
     let string = || json!({"type":"string"});
     if name.starts_with("records.") {
@@ -51,6 +63,18 @@ pub fn args_schema(name: &str) -> Value {
             json!({"scope":{"enum":["team","private","story","agent"]},"team":string(),"storyId":string(),"agentId":string(),"dir":string()})
         }
         "files.read" => json!({"path":string(),"maxBytes":{"type":"integer","minimum":0}}),
+        "mcp.tools" => json!({"server":string()}),
+        "mcp.call" => json!({"server":string(),"tool":string(),"args":{"type":"object"}}),
+        "app.read" => json!({"tool":string(),"args":{"type":"object"}}),
+        "app.call" => json!({"verb":string(),"args":{"type":"object"},"why":string()}),
+        "app.cancel" => json!({"verb":string()}),
+        "app.settings" => json!({}),
+        "app.signIn" => json!({"server":string()}),
+        "app.sources" => json!({}),
+        "app.setSettings" => json!({"patch":{"type":"object"}}),
+        "app.view" => {
+            json!({"collection":string(),"rows":{"type":"array","items":{"type":"object"}},"query":{},"selected":{"type":["string","null"]},"state":{"type":"object"}})
+        }
         "files.move" => json!({"from":string(),"to":string()}),
         "files.delete" => json!({"path":string()}),
         "files.create" => {
@@ -114,6 +138,7 @@ pub fn args_schema(name: &str) -> Value {
             "ids":{"type":"array","minItems":1,"maxItems":crate::gif::MAX_IDS,"items":{"type":"string","pattern":crate::gif::ID_PATTERN}},
             "limit":{"type":"integer","minimum":1,"maximum":crate::gif::MAX_LIMIT},
             "provider":{"enum":["giphy","klipy"]},
+            "cursor":{"type":"integer","minimum":1},
             "org":string(),"team":string()
         }),
         "gifProvider" => json!({"org":string(),"team":string()}),
@@ -179,6 +204,12 @@ pub fn args_schema(name: &str) -> Value {
         "loadMedia" => &["messageId"],
         "gifPicked" => &["provider", "id"],
         "files.read" | "files.delete" => &["path"],
+        "mcp.tools" => &["server"],
+        "mcp.call" => &["server", "tool"],
+        "app.read" => &["tool"],
+        "app.call" | "app.cancel" => &["verb"],
+        "app.view" => &["collection", "rows"],
+        "app.setSettings" => &["patch"],
         "files.move" => &["from", "to"],
         "files.create" => &["path", "onCollision"],
         "markUnread" | "unarchive" => &["messageIds"],
@@ -234,7 +265,41 @@ pub fn result_schema(name: &str) -> Value {
     if name == "openDiff" {
         return json!({"oneOf":[{"type":"object","properties":{"status":{"const":"opened"}},"required":["status"]},{"type":"object","properties":{"status":{"const":"commitNotLocal"},"reason":{"type":"string"},"fetchCommand":{"type":"string"}},"required":["status","reason","fetchCommand"]},{"type":"object","properties":{"status":{"enum":["worktreeRemoved","refused","unavailable"]},"reason":{"type":"string"}},"required":["status","reason"]}]});
     }
+    // A refused or failed MCP call: `McpCallError::to_value`.
+    let mcp_error = || json!({"type":"object","properties":{"status":{"const":"error"},"error":{"enum":["not-granted","unknown-server","needs-login","tool-refused","upstream","timeout"]},"message":{"type":"string"},"server":{"type":"string"}},"required":["status","error","message"]});
     match name {
+        "mcp.tools" => json!({"oneOf":[
+            {"type":"object","properties":{"tools":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"description":{"type":"string"},"inputSchema":{"type":"object"},"readOnly":{"type":"boolean"}},"required":["name","description","inputSchema","readOnly"]}}},"required":["tools"]},
+            mcp_error()
+        ]}),
+        "mcp.call" | "app.read" => json!({"oneOf":[
+            {"type":"object","properties":{"content":{"type":"array"},"structuredContent":{"type":"object"},"isError":{"type":"boolean"}},"required":["content","isError"]},
+            mcp_error()
+        ]}),
+        "app.call" => json!({"oneOf":[
+            {"type":"object","properties":{"status":{"const":"ok"},"result":{"type":"object"}},"required":["status","result"]},
+            {"type":"object","properties":{"status":{"const":"cancelled"}},"required":["status"]},
+            {"type":"object","properties":{"status":{"const":"error"},"error":{"enum":["not-granted","unknown-verb","invalid-args","unknown-server","needs-login","tool-refused","upstream","timeout"]},"message":{"type":"string"},"server":{"type":"string"}},"required":["status","error","message"]}
+        ]}),
+        "app.cancel" => {
+            json!({"type":"object","properties":{"status":{"const":"ok"},"cancelled":{"type":"boolean"}},"required":["status","cancelled"]})
+        }
+        "app.settings" | "app.setSettings" => json!({"oneOf":[
+            {"type":"object","properties":{"status":{"const":"ok"},"settings":{"type":"object"}},"required":["status","settings"]},
+            {"type":"object","properties":{"status":{"const":"error"},"error":{"enum":["not-granted","unavailable","invalid-settings"]},"message":{"type":"string"}},"required":["status","error","message"]}
+        ]}),
+        "app.signIn" => json!({"oneOf":[
+            {"type":"object","properties":{"status":{"const":"ok"},"started":{"type":"boolean"},"signedIn":{"type":"boolean"}},"required":["status","started","signedIn"]},
+            {"type":"object","properties":{"status":{"const":"error"},"error":{"enum":["not-granted","unknown-server","upstream","unknown-source","which-source","sign-in-failed"]},"message":{"type":"string"}},"required":["status","error","message"]}
+        ]}),
+        "app.sources" => json!({"oneOf":[
+            {"type":"object","properties":{"status":{"const":"ok"},"sources":{"type":"array","items":{"type":"object","properties":{"server":{"type":"string"},"signIn":{"type":"object","properties":{"state":{"enum":["signed-in","needs-sign-in","unknown"]},"checkedAt":{"type":["integer","null"]}},"required":["state","checkedAt"]}},"required":["server","signIn"]}}},"required":["status","sources"]},
+            {"type":"object","properties":{"status":{"const":"error"},"error":{"enum":["not-granted","unknown-server","upstream"]},"message":{"type":"string"}},"required":["status","error","message"]}
+        ]}),
+        "app.view" => json!({"oneOf":[
+            {"type":"object","properties":{"status":{"const":"ok"},"rows":{"type":"integer"},"cached":{"type":"integer"}},"required":["status","rows","cached"]},
+            {"type":"object","properties":{"status":{"const":"error"},"error":{"enum":["not-granted","invalid-view"]},"message":{"type":"string"}},"required":["status","error","message"]}
+        ]}),
         "files.list" => {
             json!({"type":"object","properties":{"rows":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"path":{"type":"string"},"name":{"type":"string"},"kind":{"enum":["dir","file","story","epic"]},"size":{"type":["number","null"]},"mtime":{"type":["number","null"]},"inheritedFrom":{"type":"string"},"gitState":{"type":"string"}},"required":["id","path","name","kind"]}}},"required":["rows"]})
         }
@@ -258,7 +323,7 @@ pub fn result_schema(name: &str) -> Value {
                 "previewData":{"type":"string","pattern":"^data:image/(gif|png|webp|jpeg);base64,"}
             },"required":["provider","id","title","url","previewUrl","width","height","autoLoads"]});
             json!({"oneOf":[
-                {"type":"object","properties":{"status":{"const":"ok"},"provider":{"enum":["giphy","klipy"]},"candidates":{"type":"array","maxItems":crate::gif::MAX_LIMIT,"items":candidate}},"required":["status","provider","candidates"]},
+                {"type":"object","properties":{"status":{"const":"ok"},"provider":{"enum":["giphy","klipy"]},"candidates":{"type":"array","maxItems":crate::gif::MAX_LIMIT,"items":candidate},"next":{"type":["integer","null"],"minimum":1}},"required":["status","provider","candidates"]},
                 {"type":"object","properties":{"status":{"const":"error"},"error":{"enum":["noProvider","keychainUnavailable","invalidKey","rateLimited","providerUnavailable","badQuery","mediaOff"]},"message":{"type":"string"},"retryAfter":{"type":"integer","minimum":1}},"required":["status","error","message"]}
             ]})
         }

@@ -3,15 +3,14 @@ import { SquareTerminal } from "lucide-react";
 
 import { TerminalServerNotice } from "@/features/shell/components/terminal-server-notice";
 import { AppButton } from "@/shared/components/app-button";
-import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
-import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 
 import { CliShortcutsHint } from "./cli-shortcuts-hint";
 
 interface TerminalEmptyStateProps {
   /** Opens the workspace picker so the user can start a story / epic-integration
-   *  workspace (the only things that live in the CLI). */
-  onOpenWorkspace: () => void;
+   *  workspace (the only things that live in the CLI). With `onStartAgent` absent too, the state
+   *  offers no action and its copy names none. */
+  onOpenWorkspace?: () => void;
   /** Starts a fresh agent terminal in the team, the empty CLI's first action. Absent, only
    *  "Open workspace" is offered. */
   onStartAgent?: () => void;
@@ -38,8 +37,6 @@ export function TerminalEmptyState({
   backgroundCount = 0,
 }: TerminalEmptyStateProps) {
   const hasBackground = backgroundCount > 0;
-  // The live binding for View → Toggle Terminal: follows a rebind, empty when unbound.
-  const hideKey = formatKeystrokeDisplay(useEffectiveShortcut("viewer.toggle-terminal"));
   return (
     <div
       data-testid="terminal-empty-state"
@@ -52,13 +49,16 @@ export function TerminalEmptyState({
       <SquareTerminal size={28} className="opacity-40" aria-hidden="true" />
       <div className="max-w-xs px-6">
         <p className="text-sm text-[var(--foreground)]">No workspace open</p>
-        <p className="mt-1 text-xs text-muted-foreground">
-          {hasBackground
-            ? `${backgroundCount} workspace${backgroundCount === 1 ? "" : "s"} still running in the background — open one to bring it forward, or start another.`
-            : onStartAgent
-              ? "Start an agent here, or open a story's workspace."
-              : "Open a story's workspace to start a terminal here."}
-        </p>
+        {/* Its line names only the actions it draws: with none, it says nothing more. */}
+        {(onOpenWorkspace || onStartAgent) && (
+          <p className="mt-1 text-xs text-muted-foreground">
+            {hasBackground
+              ? `${backgroundCount} workspace${backgroundCount === 1 ? "" : "s"} still running in the background — open one to bring it forward, or start another.`
+              : onStartAgent
+                ? "Start an agent here, or open a story's workspace."
+                : "Open a story's workspace to start a terminal here."}
+          </p>
+        )}
       </div>
       <div className="flex items-center gap-2">
         {onStartAgent && (
@@ -72,28 +72,20 @@ export function TerminalEmptyState({
             Start an agent
           </AppButton>
         )}
-        <button
-          type="button"
-          data-testid="terminal-empty-state-open"
-          onClick={onOpenWorkspace}
-          className="rounded border border-[var(--border)] px-3 py-1.5 text-xs text-[var(--muted-foreground)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--foreground)]"
-        >
-          Open workspace
-        </button>
+        {onOpenWorkspace && (
+          <button
+            type="button"
+            data-testid="terminal-empty-state-open"
+            onClick={onOpenWorkspace}
+            className="rounded border border-[var(--border)] px-3 py-1.5 text-xs text-[var(--muted-foreground)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--foreground)]"
+          >
+            Open workspace
+          </button>
+        )}
       </div>
       {startAgentUnavailable && (
         <p role="status" className="text-xs text-muted-foreground">
           {startAgentUnavailable}
-        </p>
-      )}
-      {/* Stays after the one-time shortcuts hint is dismissed: the way out of an
-          empty pane, since the shortcut hides it when there is nothing to focus. */}
-      {hideKey && (
-        <p data-testid="terminal-empty-state-hide-hint" className="text-xs text-muted-foreground">
-          <kbd className="rounded border border-b-2 border-[var(--border)] px-1 font-mono text-[10px]">
-            {hideKey}
-          </kbd>{" "}
-          hides the terminal
         </p>
       )}
       <CliShortcutsHint />

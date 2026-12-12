@@ -3,8 +3,12 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
+  globalOnlyReason,
+  isFileAreaPageKey,
   checkTileOpen,
   LIVE_ELSEWHERE_REASON,
+  PAGE_REF_REASON,
+  pageTileKey,
   parseTileRef,
   TILE_KINDS,
   tileKeyOf,
@@ -21,12 +25,21 @@ const REFS: Record<string, TileRef> = {
   dashboard: { kind: "dashboard", ref: { scope: "team", org: "acme", team: "core", id: "board" } },
   "markdown file": { kind: "file", org: "acme", team: "core", path: "notes/plan.md" },
   "HTML file": { kind: "file", org: "acme", team: "core", path: "dashboards/status.html" },
+  "file outside content": {
+    kind: "path",
+    org: "acme",
+    team: "core",
+    path: "/home/me/code/app/src/main.ts",
+  },
+  "app tile": { kind: "app", scope: "private", org: "acme", app: "gmail", tile: "inbox" },
   "story page": { kind: "story", storyId: "DEMO-63" },
   diff: { kind: "diff", worktree: { kind: "source", id: "wt-demo-63" } },
   notes: { kind: "notes" },
   inbox: { kind: "inbox", org: "acme" },
   agent: { kind: "agent", org: "acme", team: "team-2", name: "review.bot_1" },
   shell: { kind: "shell", tabId: "tab_7F3e" },
+  party: { kind: "party", room: "story:DEMO-63" },
+  browser: { kind: "browser", id: "k3x9q2" },
 };
 
 // Host tiles by what they already hold: agents only, content only, both, one shell.
@@ -55,8 +68,11 @@ describe("checkTileOpen: every kind is a tab in every tile", () => {
     expect(check).toEqual({ status: "open", ref, key: tileKeyOf(ref), leavesCliWorkspace: false });
   });
 
-  it("covers every kind", () => {
-    expect(new Set(Object.values(REFS).map((ref) => ref.kind))).toEqual(new Set(TILE_KINDS));
+  // A page opens from the app, never by ref (`page` below).
+  it("covers every kind but a page", () => {
+    expect(new Set(Object.values(REFS).map((ref) => ref.kind))).toEqual(
+      new Set(TILE_KINDS.filter((kind) => kind !== "page")),
+    );
   });
 });
 
@@ -171,6 +187,100 @@ describe("tileKeyOf and tileKindOf", () => {
   });
 });
 
+describe("party", () => {
+  it.each(["story:DEMO-63", "remote:ws-1a2b3c", "ws:bug-hunt", "generic:/home/me/a:b"])(
+    "keys room %s as party:<room>, the rest after the first colon verbatim",
+    (room) => {
+      const key = tileKeyOf({ kind: "party", room });
+      expect(key).toBe(`party:${room}`);
+      expect(tileRefOfKey(key)).toEqual({ kind: "party", room });
+    },
+  );
+
+  it.each(["", "DEMO-63", "story:a/b", "ws:Bug", "root:acme/app", "generic:rel/dir"])(
+    "refuses room %j",
+    (room) => {
+      expect(parseTileRef({ kind: "party", room }).ok).toBe(false);
+    },
+  );
+});
+
+describe("page", () => {
+  const diffPath = `virtual://source-diff/${encodeURIComponent(
+    JSON.stringify({ repo: "acme/app", path: "src/main.ts" }),
+  )}`;
+  // The virtual paths the app opens, and the key each one is held by.
+  it.each([
+    ["virtual://settings", "page:settings"],
+    ["virtual://manage-teams", "page:manage-teams"],
+    ["virtual://routines?agent=acme/infra/barb", "page:routines/%3Fagent%3Dacme/infra/barb"],
+    [
+      "virtual://inbox-message/acme/mail/7/Ada%20Lovelace",
+      "page:inbox-message/acme/mail/7/Ada%2520Lovelace",
+    ],
+    [
+      "virtual://machine-file/devbox-01/home/dev/src/server.rs",
+      "page:machine-file/devbox-01/home/dev/src/server.rs",
+    ],
+    [
+      diffPath,
+      `page:source-diff/${diffPath.slice("virtual://source-diff/".length).replaceAll("%", "%25")}`,
+    ],
+  ])("keys %s and reads it back exactly", (path, key) => {
+    expect(pageTileKey(path)).toBe(key);
+    expect(tileRefOfKey(key)).toEqual({ kind: "page", path });
+    expect(tileKindOf(key)).toBe("page");
+    expect(tileKeyOf({ kind: "page", path })).toBe(key);
+  });
+
+  it.each([
+    ["no virtual path", "/home/me/notes.md"],
+    ["no name", "virtual://"],
+    ["an upper-case name", "virtual://Settings"],
+    ["a name over 64 characters", `virtual://${"a".repeat(65)}`],
+    ["a name run on with a character no name holds", "virtual://git_sync"],
+    ["a trailing slash", "virtual://settings/"],
+    ["an empty segment", "virtual://a/b//c"],
+    ["a . segment", "virtual://a/./b"],
+    ["a .. segment", "virtual://a/b/../c"],
+    // `virtual://a?x` is keyed `page:a/%3Fx`, so this path has no key of its own.
+    ["a rest that starts with ? after its slash", "virtual://a/?x"],
+    ["a control character", "virtual://a/b\u0001"],
+    ["a rest over 1024 characters once encoded", `virtual://a/${" ".repeat(342)}`],
+  ])("refuses to key %s", (_name, path) => {
+    expect(pageTileKey(path)).toBeNull();
+  });
+
+  it.each([
+    "page:",
+    "page:Settings",
+    "page:a/",
+    "page:/a",
+    "page:a/%",
+    "page:a/%2",
+    "page:a/%zz",
+    "page:a/%2f",
+    "page:a/%41",
+    "page:a/%2F",
+    "page:a/b?c",
+    "page:a/../b",
+    "page:a/%01",
+    "page:a/%FF",
+    `page:a/${"b".repeat(1025)}`,
+  ])("reads no page from %s", (key) => {
+    expect(tileRefOfKey(key)).toBeNull();
+  });
+
+  it("refuses a page ref, from an agent or a drop, with its reason", () => {
+    const ref = { kind: "page", path: "virtual://settings" };
+    expect(parseTileRef(ref)).toEqual({ ok: false, reason: PAGE_REF_REASON });
+    expect(checkTileOpen(ref, context("c1", []))).toEqual({
+      status: "refused",
+      reason: PAGE_REF_REASON,
+    });
+  });
+});
+
 describe("tileRefOfKey", () => {
   it.each(Object.values(REFS))("reads back $kind from its key", (ref) => {
     const key = tileKeyOf(ref);
@@ -211,15 +321,27 @@ describe("tile keys and the leaf-id grammar", () => {
     },
   );
 
-  it("keeps a worktree's diff and a scratch note out of a shared layer", () => {
-    for (const ref of [REFS.diff, REFS.notes])
+  it("keeps a worktree's diff, a scratch note, a chat room and an outside file out of a shared layer", () => {
+    for (const ref of [
+      REFS.diff,
+      REFS.notes,
+      REFS.party,
+      REFS["file outside content"],
+      REFS["app tile"],
+    ])
       expect(validIn(tileKeyOf(ref), "shared")).toBe(false);
     for (const ref of [REFS["story page"], REFS.inbox, REFS.dashboard])
       expect(validIn(tileKeyOf(ref), "shared")).toBe(true);
   });
 
+  it("keeps a page in the private layer", () => {
+    const key = pageTileKey("virtual://settings")!;
+    expect(validIn(key, "private")).toBe(true);
+    expect(rows.some((r) => r.leaf === key && r.layer === "shared" && !r.valid)).toBe(true);
+  });
+
   // A workspace's prefixed id is valid in a group file but is not a tab kind.
-  const WORKSPACE_PREFIXES = ["generic:", "root:", "story:", "integration:"];
+  const WORKSPACE_PREFIXES = ["generic:", "root:", "story:", "ws:", "integration:"];
   const isWorkspaceKey = (leaf: string) => WORKSPACE_PREFIXES.some((p) => leaf.startsWith(p));
 
   // Every private-layer row, and every row valid in a shared layer, is valid in the private
@@ -238,4 +360,42 @@ describe("tile keys and the leaf-id grammar", () => {
       expect(tileRefOfKey(leaf)).toBeNull();
     },
   );
+});
+
+describe("a file outside its team's content", () => {
+  const ref = REFS["file outside content"];
+
+  it("is keyed by its absolute path and reads back as itself", () => {
+    const key = tileKeyOf(ref);
+    expect(key).toBe("docpath:acme:core//home/me/code/app/src/main.ts");
+    expect(tileRefOfKey(key)).toEqual(ref);
+    expect(tileKindOf(key)).toBe("path");
+  });
+
+  it.each(["code/app/main.ts", "/home/me/../secret.md", "/home/./me.md", ""])(
+    "refuses the path %j",
+    (path) => {
+      expect(parseTileRef({ ...ref, path }).ok).toBe(false);
+    },
+  );
+});
+
+describe("the pages that open in the file area", () => {
+  it("are Agents, Settings and machine settings, with or without an argument", () => {
+    for (const key of ["page:agents", "page:agents/scout", "page:settings", "page:machines"])
+      expect(isFileAreaPageKey(key), key).toBe(true);
+    for (const key of ["page:scratch", "page:workspaces", "inbox:acme", "page:"])
+      expect(isFileAreaPageKey(key), key).toBe(false);
+  });
+
+  it("mark Settings and machine settings as global-only, with the reason", () => {
+    expect(globalOnlyReason("page:settings")).toBe(
+      "Settings apply to the whole app, so they open here only.",
+    );
+    expect(globalOnlyReason("page:machines")).toBe(
+      "Machine settings apply to this machine, so they open here only.",
+    );
+    expect(globalOnlyReason("page:agents")).toBeNull();
+    expect(globalOnlyReason("doc:acme:core/a.md")).toBeNull();
+  });
 });

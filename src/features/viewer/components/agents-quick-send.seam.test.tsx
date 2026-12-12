@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 /**
- * Seam test: the quick view and the CLI's tiles share one display per session through the real
- * terminal manager and real `TerminalSlot`s. Only the terminal server is faked. The popup never
- * takes a terminal a shown tile holds (that tile would go blank), and borrows one the CLI does
- * not show, including every terminal while the CLI column is hidden.
+ * Seam test: the quick view and the CLI's tiles show one session live through the real terminal
+ * manager and real `TerminalSlot`s. Only the terminal server is faked. A shown tile keeps its
+ * display and the popup mirrors it (both live); a terminal the CLI does not show, including every
+ * terminal while the CLI column is hidden, the popup borrows and gives back.
  */
-import { act, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { QuickSendPopover } from "@/features/viewer/components/agents-quick-send";
@@ -54,12 +54,11 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // The popup is portalled into the body: unmount it before clearing the body.
+  cleanup();
   manager.dispose("s1");
   document.body.innerHTML = "";
 });
-
-/** Whether a tile's reveal may take focus (the app's rule says no while focus is in a popup). */
-let tileTakesFocus = true;
 
 /** A CLI tile showing session s1, shown or hidden (the CLI column, or another tab in front). */
 function Tile({ shown }: { shown: boolean }) {
@@ -69,21 +68,24 @@ function Tile({ shown }: { shown: boolean }) {
       sessionId="s1"
       display={DISPLAY}
       active={shown}
-      focusOnReveal={() => tileTakesFocus}
+      focusOnReveal
       manager={manager}
     />
   );
 }
 
+/** The row the popup opened from, made once for every render. */
+const ROW = document.createElement("button");
+
 function Popup({ open }: { open: boolean }) {
-  const anchor = document.getElementById("row") as HTMLElement;
   return open ? (
     <QuickSendPopover
+      agent={{ kind: "agent", teamKey: "acme:backend", handle: "worker" }}
+      anchor={ROW}
       name="Worker"
       statusWord="Working"
       workspace={null}
       sessionId="s1"
-      anchor={anchor}
       onClose={() => {}}
       onShowInCli={() => {}}
       manager={manager}
@@ -92,9 +94,6 @@ function Popup({ open }: { open: boolean }) {
 }
 
 async function mount(tileShown: boolean, popupOpen = true) {
-  const row = document.createElement("button");
-  row.id = "row";
-  document.body.appendChild(row);
   const view = render(
     <>
       <Tile shown={tileShown} />
@@ -118,12 +117,21 @@ async function mount(tileShown: boolean, popupOpen = true) {
   };
 }
 
-describe("the quick view and the CLI's tiles share one display", () => {
-  it("a session shown in a tile (focused or not) is not borrowed: the popup links to it", async () => {
-    const { tile } = await mount(true);
-    expect(screen.getByText("Worker's terminal is on screen in the CLI.")).toBeInTheDocument();
-    expect(document.querySelector(".ag-quick-send-terminal")).toBeNull();
+describe("the quick view and the CLI's tiles show one session live", () => {
+  /** The popup's mirror, once its snapshot is in. */
+  const mirrorIn = async (slot: () => HTMLElement | undefined) => {
+    await act(async () => {
+      await vi.waitFor(() => expect(manager.terminal("s1", slot()!)).not.toBeNull());
+    });
+    return manager.terminal("s1", slot()!)!;
+  };
+
+  it("a session shown in a tile stays in it, and the popup mirrors it live", async () => {
+    const { tile, popupSlot } = await mount(true);
     expect(manager.holds("s1", tile())).toBe(true);
+    const mirror = await mirrorIn(popupSlot);
+    expect(popupSlot()!.contains(mirror.element!)).toBe(true);
+    expect(tile().contains(manager.terminal("s1")!.element!)).toBe(true);
   });
 
   it("with the CLI column hidden, the popup shows the live terminal and gives it back on close", async () => {
@@ -134,13 +142,21 @@ describe("the quick view and the CLI's tiles share one display", () => {
     expect(manager.holds("s1", tile())).toBe(true);
   });
 
-  it("a tile shown while the popup has its terminal takes it back, and the popup links to it", async () => {
-    const { tile, rerender } = await mount(false);
-    expect(document.querySelector(".ag-quick-send-terminal")).not.toBeNull();
+  it("a tile shown while the popup has its terminal takes it back, and the popup mirrors it", async () => {
+    const { tile, popupSlot, rerender } = await mount(false);
     act(() => rerender(true));
     expect(manager.holds("s1", tile())).toBe(true);
-    expect(document.querySelector(".ag-quick-send-terminal")).toBeNull();
-    expect(screen.getByRole("button", { name: "Show in CLI" })).toBeInTheDocument();
+    await mirrorIn(popupSlot);
+  });
+
+  it("the popup closed while a tile shows the session leaves the tile live", async () => {
+    const { tile, popupSlot, rerender } = await mount(true);
+    const slot = popupSlot()!;
+    await mirrorIn(popupSlot);
+    act(() => rerender(true, false));
+    expect(manager.terminal("s1", slot)).toBeNull();
+    expect(manager.holds("s1", tile())).toBe(true);
+    expect(manager.holdsVisible("s1")).toBe(true);
   });
 
   const nextFrame = () =>
@@ -148,31 +164,11 @@ describe("the quick view and the CLI's tiles share one display", () => {
       await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
     });
 
-  it("a terminal typed into here that a shown tile takes keeps focus in that tile, and says it moved", async () => {
+  it("a terminal typed into here that a shown tile takes keeps focus in that tile", async () => {
     const { tile, rerender } = await mount(false);
     manager.terminal("s1")!.textarea!.focus();
     act(() => rerender(true));
     await nextFrame();
     expect(tile().contains(document.activeElement)).toBe(true);
-    expect(screen.getByRole("button", { name: "Show in CLI" })).not.toHaveFocus();
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Worker's terminal moved to its tile in the CLI.",
-    );
-  });
-
-  it("with focus on the popup's own controls, the way to the tile takes it on the next frame", async () => {
-    const { rerender } = await mount(false);
-    tileTakesFocus = false;
-    try {
-      screen.getByRole("button", { name: "Close" }).focus();
-      act(() => rerender(true));
-      const show = screen.getByRole("button", { name: "Show in CLI" });
-      // Not at once: a key on its way to the terminal must not press the button.
-      expect(show).not.toHaveFocus();
-      await nextFrame();
-      expect(show).toHaveFocus();
-    } finally {
-      tileTakesFocus = true;
-    }
   });
 });

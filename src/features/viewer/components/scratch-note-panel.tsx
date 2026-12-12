@@ -92,6 +92,7 @@ import { scrollToHeadingBySlug } from "../lib/note-headings";
 import { formatKeystrokeDisplay, hasMod } from "@/shared/lib/shortcuts/keystroke";
 import { join } from "@/shared/lib/path";
 import { ActionKbd } from "@/features/notes/components/action-kbd";
+import { takeNoteHandoff } from "@/features/notes/lib/note-tile-handoff";
 import { localMachinePhrase } from "@/shared/lib/local-machine";
 
 const lowlight = createLowlight(all);
@@ -202,6 +203,10 @@ function NotesPane() {
   const deleteNote = useViewerStore((s) => s.deleteNote);
   const setNotePinned = useViewerStore((s) => s.setNotePinned);
   const noteSavedAt = useViewerStore((s) => s.noteSavedAt);
+  const saveFailed = useViewerStore(
+    (s) => s.noteSave?.state === "failed" && s.noteSave.id === s.activeNoteId,
+  );
+  const retryNoteSave = useViewerStore((s) => s.retryNoteSave);
   // SW-SN-6: publish the live headings (read-model for the go-to-heading modal,
   // which mounts without the editor) + consume the modal's jump signal here,
   // where the editor lives.
@@ -372,6 +377,17 @@ function NotesPane() {
     return () => clearTimeout(t);
   }, [editor, scratchNoteLoadStatus, activeNoteId]);
 
+  // A click or keystroke on this note's tile while it showed read-only: the editor takes focus,
+  // and the keys typed while it opened land at the end of the note, after its body loaded above.
+  useEffect(() => {
+    if (!editor || activeNoteId == null || scratchNoteLoadStatus === "pending") return;
+    const typed = takeNoteHandoff(activeNoteId);
+    if (typed === null) return;
+    editor.setEditable(true);
+    const chain = editor.chain().focus("end");
+    (typed ? chain.insertContent({ type: "text", text: typed }) : chain).run();
+  }, [editor, scratchNoteLoadStatus, activeNoteId]);
+
   // SW-SN-12 AC-4: commit the editor's latest content the instant focus leaves.
   useEffect(() => {
     if (!editor) return;
@@ -507,7 +523,7 @@ function NotesPane() {
         toast.error(outcome.message);
         return;
       }
-      if (outcome.kind === "uncertain") {
+      if (outcome.kind === "uncertain" || outcome.kind === "typed") {
         toast.warning(outcome.message);
         return;
       }
@@ -1110,6 +1126,23 @@ function NotesPane() {
               )}
             </div>
           </div>
+          {saveFailed && (
+            <div
+              role="alert"
+              data-testid="note-save-failed"
+              className="flex flex-shrink-0 items-center gap-2 border-t border-border px-3 py-1.5 text-xs text-needs-ink"
+            >
+              <span>Couldn’t save</span>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                className="font-semibold underline underline-offset-2 hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => void retryNoteSave()}
+              >
+                Try again
+              </button>
+            </div>
+          )}
         </div>
         {wide && !showEmpty && headings.length > 0 && (
           <nav className="nt-toc" aria-label="On this note">

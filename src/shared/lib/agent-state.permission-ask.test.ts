@@ -19,7 +19,7 @@ import {
   type CarriedAskInput,
   type ClaudeHookEvent,
 } from "./agent-state";
-import { asPermissionAsk, type PermissionAsk } from "./permission-ask";
+import { asAgentAnswer, asPermissionAsk, type PermissionAsk } from "./permission-ask";
 
 const ASK: PermissionAsk = {
   runtime: "claude",
@@ -254,6 +254,50 @@ describe("the carried permission ask", () => {
     expect(advanceCarriedAsk(stale, { kind: "answered", askAt: 999 }, 20), "another ask").toBe(
       stale,
     );
+  });
+
+  it("is answered by another agent when its clearing hook names that agent's answer to it", () => {
+    const answer = { by: "design-2", choiceLabel: "Allow once", atMs: 1_500, askAtMs: ASK.at_ms };
+    const cleared = { kind: "hook", event: "PostToolUse", answeredBy: answer } as const;
+    expect(run(...asked(), cleared)).toEqual({
+      cleared: {
+        ask: ASK,
+        by: "PostToolUse",
+        atMs: 13,
+        agent: { by: "design-2", choice: "Allow once" },
+      },
+    });
+    const earlier = { ...cleared, answeredBy: { ...answer, askAtMs: 999 } };
+    expect(run(...asked(), earlier), "an answer to another ask").toEqual({
+      cleared: { ask: ASK, by: "PostToolUse", atMs: 13 },
+    });
+    expect(
+      asAgentAnswer(
+        JSON.parse(JSON.stringify({ askId: "ask-1", choiceId: "allow-once", ...answer })),
+      ),
+    ).toEqual(answer);
+    expect(asAgentAnswer({ ...answer, by: 7 })).toBeNull();
+  });
+
+  it("is answered by another agent's reject, which no hook follows, only for the ask it names", () => {
+    const answer = {
+      by: "design-2",
+      choiceLabel: "No, tell it what to do",
+      atMs: 1_500,
+      askAtMs: ASK.at_ms,
+    };
+    expect(run(...asked(), { kind: "agent-answered", answer })).toEqual({
+      cleared: {
+        ask: ASK,
+        by: "agent",
+        atMs: 13,
+        agent: { by: "design-2", choice: "No, tell it what to do" },
+      },
+    });
+    const open = run(...asked());
+    const other = { kind: "agent-answered", answer: { ...answer, askAtMs: 999 } } as const;
+    expect(advanceCarriedAsk(open, other, 20), "an answer to another ask").toBe(open);
+    expect(advanceCarriedAsk(undefined, { kind: "agent-answered", answer }, 20)).toBeUndefined();
   });
 
   it("stays answered when a failed write comes after something else moved it on", () => {

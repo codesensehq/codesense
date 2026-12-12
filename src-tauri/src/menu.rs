@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! macOS menu bar for C.16.
 //!
-//! Menu structure: `CodeSense | Edit | View | Go | Window`. The app (`CodeSense`)
+//! Menu structure: `CodeSense | File | Edit | View | Go | Window | Help`. The `File` menu is the
+//! tiles' alone (it holds Send to Workspace…), so it is left out with them off. The app (`CodeSense`)
 //! submenu hosts `Settings…` between About and Services, per macOS
 //! HIG. The hardcoded item ids in `MENU_ITEMS` mirror `SHORTCUT_ACTIONS`
 //! in `src/shared/lib/shortcuts/registry.ts` and MUST stay in sync.
@@ -13,14 +14,14 @@
 //! NOT in `MENU_ITEMS` — there is no hardcoded Rust duplicate of a nav
 //! label or keystroke — so rebinding/relabelling a nav command in
 //! Settings updates the menu on the next rebuild with no Rust change.
-//! The pushed nav group renders above the hardcoded org/team switchers.
+//! The pushed nav group renders above the hardcoded org switcher.
 //!
 //! Accelerators ARE displayed — each item shows the user's current
 //! effective keystroke. The menu is rebuilt whenever the user rebinds
 //! a shortcut in Settings via the `rebuild_menu` Tauri command, so
 //! the displayed accelerators never go stale.
 //!
-//! The `Window` menu is last: `WINDOW_MENU_ITEMS` (macOS's own Minimize, Zoom and Bring All
+//! The `Window` menu follows `Go`: `WINDOW_MENU_ITEMS` (macOS's own Minimize, Zoom and Bring All
 //! to Front), and [`install_menu`] makes it the app's windows menu, so macOS lists every open
 //! window there, focuses the one chosen and cycles them with ⌘`. Every menu goes in through
 //! [`install_menu`], at startup and on each `rebuild_menu`.
@@ -83,7 +84,31 @@ pub const MENU_ITEMS: &[(&str, &str, &str)] = &[
         "Toggle Right Pane",
         "CmdOrCtrl+J",
     ),
-    ("viewer.toggle-pane-full-screen", "Toggle Pane Full Screen", ""),
+    // View → Chat with tiles on: the Inbox wherever it is. A native item, so ⇧⌘I reaches it from a
+    // Browser page too, whose view keeps plain ⌘ chords from the window's listeners.
+    ("viewer.toggle-inbox-rollup", "Chat", "CmdOrCtrl+Shift+I"),
+    // The file area and the window's regions, with tiles on: ⌥⌘B hides or shows the area (its
+    // label follows the area, pushed), ⇧⌘S sends its shown tab (also in File), F6 and ⇧F6 move
+    // focus between the regions.
+    (
+        "viewer.toggle-file-area",
+        "Hide File Area",
+        "CmdOrCtrl+Alt+B",
+    ),
+    (
+        "viewer.send-to-workspace",
+        "Send to Workspace…",
+        "CmdOrCtrl+Shift+S",
+    ),
+    // ⌘N with tiles on: a new empty note, opened as its own tab.
+    ("viewer.new-note", "New Note", "CmdOrCtrl+N"),
+    ("viewer.focus-landmark-next", "Next Region", "F6"),
+    ("viewer.focus-landmark-prev", "Previous Region", "Shift+F6"),
+    (
+        "viewer.toggle-pane-full-screen",
+        "Toggle Pane Full Screen",
+        "",
+    ),
     // SW-EW-35: full-screen / console toggle (rebindable). Replaced the dead
     // `nav.switch-workspace` entry (retired from the TS registry in SW-EW-33 —
     // it emitted a `menu:action` with no `run()` handler).
@@ -94,10 +119,13 @@ pub const MENU_ITEMS: &[(&str, &str, &str)] = &[
     ),
     // View → Dashboard: the focused story's dashboard (a toast says why when none is in focus).
     ("viewer.open-story-dashboard", "Dashboard", ""),
+    // View → Show Agents Dock: the classic Agents dock back on screen (gone with the bottom slot).
+    ("viewer.show-agents-dock", "Show Agents Dock", ""),
     ("nav.switch-org", "Switch Context Repo", "CmdOrCtrl+Shift+O"),
-    ("nav.switch-team", "Switch Team", "CmdOrCtrl+Alt+Shift+T"),
     // View → Show Main Window: the way back to a `main` hidden while a satellite is open.
     ("window.show-main", "Show Main Window", ""),
+    // Help → CodeSense Help: opens the CodeSense docs as a tile. No default key.
+    ("help.docs", "CodeSense Help", ""),
 ];
 
 /// One item of the `Window` menu. Each is a predefined macOS item: the OS runs it, so no
@@ -258,6 +286,89 @@ fn build_nav_items<R: Runtime>(
         .collect()
 }
 
+/// The View menu's items above its Panels submenu, in order.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const VIEW_ITEM_IDS: &[&str] = &[
+    "viewer.toggle-terminal",
+    "viewer.toggle-right-pane",
+    "viewer.toggle-inbox-rollup",
+    "viewer.toggle-file-area",
+    "viewer.send-to-workspace",
+    "viewer.new-note",
+    "viewer.focus-landmark-next",
+    "viewer.focus-landmark-prev",
+    "viewer.toggle-pane-full-screen",
+    "viewer.toggle-console",
+    "viewer.open-story-dashboard",
+    "viewer.show-agents-dock",
+];
+
+/// The File menu's items, in order: the tiles' Send to Workspace….
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const FILE_ITEM_IDS: &[&str] = &["viewer.send-to-workspace"];
+
+/// The items only the tiles have: Chat, the file area's toggle and Send, and F6's regions. Left out
+/// with tiles off, where the Inbox has its own Panels item and there is no area and no region to
+/// move between.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const TILES_ONLY_ITEM_IDS: &[&str] = &[
+    "viewer.toggle-inbox-rollup",
+    "viewer.toggle-file-area",
+    "viewer.send-to-workspace",
+    "viewer.new-note",
+    "viewer.focus-landmark-next",
+    "viewer.focus-landmark-prev",
+];
+
+/// Whether the View menu lists Toggle Pane Full Screen: not with tiles on, which have no right
+/// pane to maximise. Tiles are fixed for the session, so the startup menu leaves it out before
+/// the frontend's first rebuild.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn pane_full_screen_listed(tiles: bool) -> bool {
+    !tiles
+}
+
+/// The View items a build draws: every one but those the frontend says are gone for this
+/// session (`hidden`) and, with tiles on, the pane full screen, so a gone action has no item
+/// rather than a dead one.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn visible_menu_ids(hidden: &[String], tiles: bool) -> Vec<&'static str> {
+    VIEW_ITEM_IDS
+        .iter()
+        .copied()
+        .filter(|id| !hidden.iter().any(|h| h == id))
+        .filter(|id| *id != "viewer.toggle-pane-full-screen" || pane_full_screen_listed(tiles))
+        .filter(|id| tiles || !TILES_ONLY_ITEM_IDS.contains(id))
+        .collect()
+}
+
+/// The File items a build draws: Send to Workspace… with tiles on, unless the frontend says it is
+/// gone; none (and so no File menu) with them off.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn visible_file_ids(hidden: &[String], tiles: bool) -> Vec<&'static str> {
+    FILE_ITEM_IDS
+        .iter()
+        .copied()
+        .filter(|id| tiles && !hidden.iter().any(|h| h == id))
+        .collect()
+}
+
+/// The View items `app`'s menu draws, with the session's tiles flag (off when none is managed).
+#[cfg(target_os = "macos")]
+fn view_item_ids<R: Runtime>(app: &AppHandle<R>, hidden: &[String]) -> Vec<&'static str> {
+    let tiles =
+        tauri::Manager::try_state::<crate::flags::TilesFlag>(app).is_some_and(|flag| flag.is_on());
+    visible_menu_ids(hidden, tiles)
+}
+
+/// The File items `app`'s menu draws, with the session's tiles flag as for the View items.
+#[cfg(target_os = "macos")]
+fn file_item_ids<R: Runtime>(app: &AppHandle<R>, hidden: &[String]) -> Vec<&'static str> {
+    let tiles =
+        tauri::Manager::try_state::<crate::flags::TilesFlag>(app).is_some_and(|flag| flag.is_on());
+    visible_file_ids(hidden, tiles)
+}
+
 /// Build the full menu tree from `MENU_ITEMS` + the user's overrides and
 /// pushed labels + the registry-driven panel and nav lists. Used by both the
 /// startup builder (empty overrides and labels + no panels/nav) and the
@@ -269,6 +380,7 @@ fn build_menu_internal<R: Runtime>(
     labels: &HashMap<String, String>,
     panels: &[PanelMenuEntry],
     nav: &[NavMenuEntry],
+    hidden: &[String],
 ) -> tauri::Result<Menu<R>> {
     let items = ItemSettings { overrides, labels };
     // CodeSense submenu: About, (sep), Settings…, (sep), Services,
@@ -310,12 +422,22 @@ fn build_menu_internal<R: Runtime>(
         .select_all()
         .build()?;
 
-    let mut view_builder = SubmenuBuilder::new(app, "View")
-        .item(&build_item(app, "viewer.toggle-terminal", items)?)
-        .item(&build_item(app, "viewer.toggle-right-pane", items)?)
-        .item(&build_item(app, "viewer.toggle-pane-full-screen", items)?)
-        .item(&build_item(app, "viewer.toggle-console", items)?)
-        .item(&build_item(app, "viewer.open-story-dashboard", items)?);
+    // The File menu, the tiles' alone: it holds the items they add.
+    let file_ids = file_item_ids(app, hidden);
+    let file_sub = if file_ids.is_empty() {
+        None
+    } else {
+        let mut file_builder = SubmenuBuilder::new(app, "File");
+        for id in file_ids {
+            file_builder = file_builder.item(&build_item(app, id, items)?);
+        }
+        Some(file_builder.build()?)
+    };
+    // The View items, less those gone for this session.
+    let mut view_builder = SubmenuBuilder::new(app, "View");
+    for id in view_item_ids(app, hidden) {
+        view_builder = view_builder.item(&build_item(app, id, items)?);
+    }
     // SW-RP-1: append the registry-driven Panels submenu (close/re-open panels)
     // when the frontend has supplied panels. Built wholesale on each rebuild.
     let panels_sub = if panels.is_empty() {
@@ -332,8 +454,8 @@ fn build_menu_internal<R: Runtime>(
         .build()?;
 
     // Go submenu: the registry-driven nav representatives (pushed from the
-    // frontend) grouped above the org/team switchers. The switchers stay
-    // hardcoded in MENU_ITEMS so they render at first menu build, before the
+    // frontend) grouped above the org switcher. The switcher stays
+    // hardcoded in MENU_ITEMS so it renders at first menu build, before the
     // frontend's first post-rehydrate push; the nav group appears once that
     // push arrives (empty at startup — no leading separator then).
     let nav_items = build_nav_items(app, nav)?;
@@ -346,10 +468,9 @@ fn build_menu_internal<R: Runtime>(
     }
     let go_sub = go_builder
         .item(&build_item(app, "nav.switch-org", items)?)
-        .item(&build_item(app, "nav.switch-team", items)?)
         .build()?;
 
-    // Window submenu, last (after Go): its own items, and the open windows macOS lists once
+    // Window submenu, after Go: its own items, and the open windows macOS lists once
     // `install_menu` makes it the app's windows menu.
     let mut window_builder = SubmenuBuilder::with_id(app, WINDOW_SUBMENU_ID, "Window");
     for item in WINDOW_MENU_ITEMS {
@@ -363,12 +484,21 @@ fn build_menu_internal<R: Runtime>(
     }
     let window_sub = window_builder.build()?;
 
-    MenuBuilder::new(app)
-        .item(&app_sub)
+    // Help submenu, last, per macOS convention.
+    let help_sub = SubmenuBuilder::new(app, "Help")
+        .item(&build_item(app, "help.docs", items)?)
+        .build()?;
+
+    let mut menu_builder = MenuBuilder::new(app).item(&app_sub);
+    if let Some(ref sub) = file_sub {
+        menu_builder = menu_builder.item(sub);
+    }
+    menu_builder
         .item(&edit_sub)
         .item(&view_sub)
         .item(&go_sub)
         .item(&window_sub)
+        .item(&help_sub)
         .build()
 }
 
@@ -396,7 +526,7 @@ pub fn install_menu<R: Runtime>(app: &AppHandle<R>, menu: Menu<R>) -> tauri::Res
 /// within the first render cycle after startup.
 #[cfg(target_os = "macos")]
 pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
-    build_menu_internal(app, &HashMap::new(), &HashMap::new(), &[], &[])
+    build_menu_internal(app, &HashMap::new(), &HashMap::new(), &[], &[], &[])
 }
 
 /// Installs the startup menu ([`build_menu`] through [`install_menu`]), from `.setup()`.
@@ -433,7 +563,8 @@ pub fn on_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
 /// Rebuild the macOS menu with the user's current shortcut overrides and the
 /// labels the frontend pushes. Called by the frontend after the shortcuts
 /// store rehydrates, once the tiles flag is read, and on every successful
-/// `setShortcut` / `resetShortcut` / `resetAll`.
+/// `setShortcut` / `resetShortcut` / `resetAll`. `hidden` names the View items gone for this
+/// session (the right bar's toggles under the right slot); they are left out, not disabled.
 ///
 /// Windows/Linux: no-op (macOS-only menu).
 #[tauri::command]
@@ -444,11 +575,13 @@ pub async fn rebuild_menu<R: Runtime>(
     panels: Vec<PanelMenuEntry>,
     nav: Vec<NavMenuEntry>,
     labels: Option<HashMap<String, String>>,
+    hidden: Option<Vec<String>>,
 ) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         let labels = labels.unwrap_or_default();
-        let menu = build_menu_internal(&app, &overrides, &labels, &panels, &nav)
+        let hidden = hidden.unwrap_or_default();
+        let menu = build_menu_internal(&app, &overrides, &labels, &panels, &nav, &hidden)
             .map_err(|e| format!("{e}"))?;
         install_menu(&app, menu).map_err(|e| format!("{e}"))?;
         log::info!(
@@ -467,7 +600,7 @@ mod items {
     use super::*;
 
     // MENU_ITEMS holds ONLY the statically-built items (app/view toggles + the
-    // Go org/team switchers). The curated nav commands are pushed dynamically as
+    // Go org switcher and Help docs). The curated nav commands are pushed dynamically as
     // `NavMenuEntry`s and are intentionally NOT here — the frontend
     // `buildNavMenuEntries` test pins that set.
     #[test]
@@ -479,14 +612,96 @@ mod items {
                 "settings.open",
                 "viewer.toggle-terminal",
                 "viewer.toggle-right-pane",
+                "viewer.toggle-inbox-rollup",
+                "viewer.toggle-file-area",
+                "viewer.send-to-workspace",
+                "viewer.new-note",
+                "viewer.focus-landmark-next",
+                "viewer.focus-landmark-prev",
                 "viewer.toggle-pane-full-screen",
                 "viewer.toggle-console",
                 "viewer.open-story-dashboard",
+                "viewer.show-agents-dock",
                 "nav.switch-org",
-                "nav.switch-team",
                 "window.show-main",
+                "help.docs",
             ],
         );
+    }
+
+    #[test]
+    fn visible_menu_ids_draws_every_view_item_with_none_hidden() {
+        assert_eq!(
+            visible_menu_ids(&[], false),
+            vec![
+                "viewer.toggle-terminal",
+                "viewer.toggle-right-pane",
+                "viewer.toggle-pane-full-screen",
+                "viewer.toggle-console",
+                "viewer.open-story-dashboard",
+                "viewer.show-agents-dock",
+            ],
+        );
+    }
+
+    #[test]
+    fn visible_menu_ids_adds_the_file_area_items_beside_the_slot_toggles_with_tiles_on() {
+        assert_eq!(
+            visible_menu_ids(&[], true),
+            vec![
+                "viewer.toggle-terminal",
+                "viewer.toggle-right-pane",
+                "viewer.toggle-inbox-rollup",
+                "viewer.toggle-file-area",
+                "viewer.send-to-workspace",
+                "viewer.new-note",
+                "viewer.focus-landmark-next",
+                "viewer.focus-landmark-prev",
+                "viewer.toggle-console",
+                "viewer.open-story-dashboard",
+                "viewer.show-agents-dock",
+            ],
+        );
+    }
+
+    #[test]
+    fn the_file_menu_holds_send_to_workspace_with_tiles_on_and_nothing_with_them_off() {
+        assert_eq!(
+            visible_file_ids(&[], true),
+            vec!["viewer.send-to-workspace"]
+        );
+        assert!(visible_file_ids(&[], false).is_empty());
+        let hidden = ["viewer.send-to-workspace".to_string()];
+        assert!(visible_file_ids(&hidden, true).is_empty());
+    }
+
+    #[test]
+    fn visible_menu_ids_omits_the_hidden_items_and_ignores_unknown_ids() {
+        let hidden = [
+            "viewer.toggle-right-pane".to_string(),
+            "viewer.toggle-pane-full-screen".to_string(),
+            "no.such-item".to_string(),
+        ];
+        assert_eq!(
+            visible_menu_ids(&hidden, false),
+            vec![
+                "viewer.toggle-terminal",
+                "viewer.toggle-console",
+                "viewer.open-story-dashboard",
+                "viewer.show-agents-dock",
+            ],
+        );
+    }
+
+    #[test]
+    fn pane_full_screen_is_listed_only_with_tiles_off() {
+        assert!(pane_full_screen_listed(false));
+        assert!(!pane_full_screen_listed(true));
+    }
+
+    #[test]
+    fn visible_menu_ids_leaves_out_the_pane_full_screen_with_tiles_on() {
+        assert!(!visible_menu_ids(&[], true).contains(&"viewer.toggle-pane-full-screen"));
     }
 
     #[test]
@@ -538,6 +753,11 @@ mod items {
     fn show_main_window_has_a_row_with_no_accelerator() {
         assert!(MENU_ITEMS.contains(&("window.show-main", "Show Main Window", "")));
     }
+
+    #[test]
+    fn help_docs_has_a_row_with_no_accelerator() {
+        assert!(MENU_ITEMS.contains(&("help.docs", "CodeSense Help", "")));
+    }
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -568,6 +788,29 @@ mod tests {
         }
     }
 
+    /// The View items an app's menu draws, with its tiles flag managed `on` (or none managed).
+    fn view_items_with(tiles: Option<bool>) -> Vec<&'static str> {
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        if let Some(on) = tiles {
+            tauri::Manager::manage(&app, crate::flags::TilesFlag::fixed(on));
+        }
+        view_item_ids(app.handle(), &[])
+    }
+
+    #[test]
+    fn the_view_menu_leaves_out_the_pane_full_screen_with_tiles_on() {
+        assert!(!view_items_with(Some(true)).contains(&"viewer.toggle-pane-full-screen"));
+        assert!(view_items_with(Some(true)).contains(&"viewer.toggle-console"));
+    }
+
+    #[test]
+    fn the_view_menu_lists_the_pane_full_screen_with_tiles_off_or_unread() {
+        assert!(view_items_with(Some(false)).contains(&"viewer.toggle-pane-full-screen"));
+        assert!(view_items_with(None).contains(&"viewer.toggle-pane-full-screen"));
+    }
+
     #[test]
     fn pane_full_screen_has_no_default_accelerator() {
         assert!(MENU_ITEMS.contains(&(
@@ -580,8 +823,10 @@ mod tests {
     #[test]
     fn every_bound_default_accelerator_uses_cmd_or_ctrl() {
         for (id, _, accel) in MENU_ITEMS {
+            // F6 and ⇧F6 move focus between regions: function keys take no modifier of their own.
+            let function_key = accel.trim_start_matches("Shift+").starts_with('F');
             assert!(
-                accel.is_empty() || accel.starts_with("CmdOrCtrl"),
+                accel.is_empty() || accel.starts_with("CmdOrCtrl") || function_key,
                 "{id}: accelerator {accel:?} should start with CmdOrCtrl",
             );
         }

@@ -11,6 +11,9 @@
 //!
 //!   An agent or doc ref names its org, `<owner>/<name>` or `<name>`, because two orgs can each
 //!   hold a team of one name and their agents and files are not one tile.
+//! - `docpath:<org>:<team>/<absolute path>`: a file outside its team's content (a source repo's
+//!   or a worktree's), opened from that team. The path is held to the generic directory's rules
+//!   below. Machine-local, valid only in the private layer.
 //! - `generic:<absolute directory>`: the id of a generic workspace, machine-local and valid
 //!   only in the private layer. The directory is absolute (`/…` or a drive letter), local (no
 //!   leading `//`, `/\`, `\\` or `\/`, which Windows reads as a network share) and holds no
@@ -30,8 +33,21 @@
 //!     valid in any layer;
 //!   - `dashboard:<scope>:<org>[:<team>]/<pane id>`: a `built-in` or `team` dashboard is
 //!     portable; a `private` one names the person's own pane and stays in the private layer;
-//!   - `diff:<context|source>:<worktree id>` (a worktree's diff) and `notes:<note id>` (a
-//!     scratch note): machine-local, valid only in the private layer.
+//!   - `diff:<context|source>:<worktree id>` (a worktree's diff), `notes:<note id>` (a
+//!     scratch note) and `party:<room>` (a workspace's chat room: `story:<story id>`,
+//!     `remote:<workspace id>`, `ws:<named workspace slug>` or `generic:<absolute directory>`):
+//!     machine-local, valid only in the private layer. The room is the rest after `party:`,
+//!     verbatim. A Browser tab, `browser:<local id>`, is machine-local too.
+//!   - `app:private:<org>/<app>/<tile>` and `app:team:<org>:<team>/<app>/<tile>`: an app's tile
+//!     (`content/apps/<app>/tiles/<tile>.html` in the person's Private content or a team's), the
+//!     one identity of that tile however its file is opened. A team's is portable; a private one
+//!     stays in the private layer. The app is a team name's shape and the tile a local id.
+//!   - `page:<name>[/<rest>]`: a page the app draws (Settings, Agents, a message, a diff route),
+//!     by its virtual path `virtual://<name>…`; machine-local, valid only in the private layer.
+//!     The name is `[a-z0-9][a-z0-9-]{0,63}`. The rest is the path after the name's `/` (or
+//!     its `?` or `#`, kept as `%3F` or `%23`), percent-encoded: at most 1024 characters of
+//!     `[A-Za-z0-9._~/-]` and `%XX` (upper-case hex, never a kept character), no empty, `.` or
+//!     `..` segment, and UTF-8 with no control character once decoded.
 //!
 //!   A story, worktree or note id keeps the local id's charset and length bound; an org is
 //!   `<owner>/<name>` or `<name>`, each part a local id; a pane id is `[a-z0-9][a-z0-9-]*`.
@@ -49,6 +65,7 @@ pub enum Layer {
 
 const AGENT_PREFIX: &str = "agent:";
 const DOC_PREFIX: &str = "doc:";
+const DOCPATH_PREFIX: &str = "docpath:";
 const GENERIC_PREFIX: &str = "generic:";
 const ROOT_PREFIX: &str = "root:";
 const STORY_PREFIX: &str = "story:";
@@ -58,9 +75,16 @@ const INBOX_PREFIX: &str = "inbox:";
 const DASHBOARD_PREFIX: &str = "dashboard:";
 const DIFF_PREFIX: &str = "diff:";
 const NOTES_PREFIX: &str = "notes:";
+const BROWSER_PREFIX: &str = "browser:";
+const PARTY_PREFIX: &str = "party:";
+const PAGE_PREFIX: &str = "page:";
+const APP_PREFIX: &str = "app:";
+const REMOTE_PREFIX: &str = "remote:";
+const NAMED_PREFIX: &str = "ws:";
 const GENERIC_PATH_MAX: usize = 4096;
 const LOCAL_ID_MAX: usize = 128;
 const SEGMENT_MAX: usize = 64;
+const PAGE_ARG_MAX: usize = 1024;
 
 /// Why `leaf` can't be stored in `layer`, or `None` when it can.
 pub fn leaf_ref_problem(leaf: &str, layer: Layer) -> Option<String> {
@@ -79,6 +103,20 @@ pub fn leaf_ref_problem(leaf: &str, layer: Layer) -> Option<String> {
             return Some(format!("{leaf:?}: a doc ref is doc:<org>:<team>/<path>"));
         };
         return org_team_problem(leaf, org, team).or_else(|| doc_path_problem(leaf, path));
+    }
+    if let Some(rest) = leaf.strip_prefix(DOCPATH_PREFIX) {
+        let Some((org, team, path)) = org_team_rest(rest) else {
+            return Some(format!(
+                "{leaf:?}: a docpath ref is docpath:<org>:<team>/<absolute path>"
+            ));
+        };
+        if let Some(why) = org_team_problem(leaf, org, team) {
+            return Some(why);
+        }
+        if let Some(why) = generic_dir_problem(path) {
+            return Some(format!("{leaf:?}: {why}"));
+        }
+        return machine_local(leaf, layer);
     }
     if let Some(problem) = content_tab_problem(leaf) {
         return match problem {
@@ -103,8 +141,8 @@ pub fn leaf_ref_problem(leaf: &str, layer: Layer) -> Option<String> {
         return machine_local(leaf, layer);
     }
     Some(format!(
-        "{leaf:?}: not a tile ref (agent:, doc:, story-page:, inbox:, dashboard:, diff:, notes:, \
-         generic:, root:, story:, integration:, a workspace or a terminal tab id)"
+        "{leaf:?}: not a tile ref (agent:, doc:, docpath:, app:, story-page:, inbox:, dashboard:, diff:, notes:, party:, \
+         page:, browser:, generic:, root:, story:, ws:, integration:, a workspace or a terminal tab id)"
     ))
 }
 
@@ -152,6 +190,33 @@ fn content_tab_problem(leaf: &str) -> Option<Result<Reach, &'static str>> {
             "a notes ref is notes:<note id>",
         );
     }
+    if let Some(id) = leaf.strip_prefix(BROWSER_PREFIX) {
+        return check(
+            is_local_id(id),
+            Reach::Private,
+            "a browser ref is browser:<local id>",
+        );
+    }
+    if let Some(room) = leaf.strip_prefix(PARTY_PREFIX) {
+        return check(
+            is_room_id(room),
+            Reach::Private,
+            "a party ref is party:<story:id|remote:id|ws:slug|generic:absolute directory>",
+        );
+    }
+    if let Some(rest) = leaf.strip_prefix(PAGE_PREFIX) {
+        return check(
+            is_page_rest(rest),
+            Reach::Private,
+            "a page ref is page:<name>[/<percent-encoded rest>]",
+        );
+    }
+    if let Some(rest) = leaf.strip_prefix(APP_PREFIX) {
+        return Some(app_reach(rest).ok_or(
+            "an app tile ref is app:private:<org>/<app>/<tile> or \
+             app:team:<org>:<team>/<app>/<tile>",
+        ));
+    }
     if let Some(rest) = leaf.strip_prefix(DASHBOARD_PREFIX) {
         return Some(dashboard_reach(rest).ok_or(
             "a dashboard ref is dashboard:<built-in|private>:<org>/<pane id> or \
@@ -161,11 +226,94 @@ fn content_tab_problem(leaf: &str) -> Option<Result<Reach, &'static str>> {
     None
 }
 
-/// Where a `dashboard:` ref's rest may be stored, or `None` when it is not valid. An org may
-/// hold `/`; a pane id never does.
-fn dashboard_reach(rest: &str) -> Option<Reach> {
+/// A workspace's chat room id: `story:<story id>`, `remote:<workspace id>`, `ws:<slug>` (a named
+/// workspace, `[a-z0-9][a-z0-9-]{0,63}`) or `generic:<absolute directory>`.
+fn is_room_id(room: &str) -> bool {
+    if let Some(slug) = room.strip_prefix(NAMED_PREFIX) {
+        return is_room_slug(slug);
+    }
+    if let Some(id) = room.strip_prefix(STORY_PREFIX) {
+        return is_local_id(id);
+    }
+    if let Some(id) = room.strip_prefix(REMOTE_PREFIX) {
+        return is_local_id(id);
+    }
+    room.strip_prefix(GENERIC_PREFIX)
+        .is_some_and(|dir| generic_dir_problem(dir).is_none())
+}
+
+/// A named workspace's slug: `[a-z0-9][a-z0-9-]{0,63}`.
+fn is_room_slug(slug: &str) -> bool {
+    let mut chars = slug.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    slug.len() <= SEGMENT_MAX
+        && (first.is_ascii_lowercase() || first.is_ascii_digit())
+        && !chars.any(|c| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
+}
+
+/// A `page:` ref's rest: `<name>` or `<name>/<arg>`, the name a named workspace's slug's shape.
+fn is_page_rest(rest: &str) -> bool {
+    match rest.split_once('/') {
+        Some((name, arg)) => is_room_slug(name) && is_page_arg(arg),
+        None => is_room_slug(rest),
+    }
+}
+
+/// A page's encoded rest: at most 1024 characters, the kept characters and `%XX` (upper-case
+/// hex, never a kept character), no empty, `.` or `..` segment, and UTF-8 with no control
+/// character once decoded.
+fn is_page_arg(arg: &str) -> bool {
+    if arg.is_empty() || arg.len() > PAGE_ARG_MAX {
+        return false;
+    }
+    if arg
+        .split('/')
+        .any(|segment| matches!(segment, "" | "." | ".."))
+    {
+        return false;
+    }
+    let bytes = arg.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if is_page_kept(bytes[i]) {
+            decoded.push(bytes[i]);
+            i += 1;
+            continue;
+        }
+        let byte = bytes
+            .get(i + 1..i + 3)
+            .filter(|hex| {
+                bytes[i] == b'%' && hex.iter().all(|c| matches!(c, b'0'..=b'9' | b'A'..=b'F'))
+            })
+            .and_then(|hex| u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok());
+        match byte {
+            Some(byte) if !is_page_kept(byte) => decoded.push(byte),
+            _ => return false,
+        }
+        i += 3;
+    }
+    String::from_utf8(decoded).is_ok_and(|text| !text.chars().any(char::is_control))
+}
+
+/// A character a page's rest keeps as it is: `[A-Za-z0-9._~/-]`.
+fn is_page_kept(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || b"._~/-".contains(&byte)
+}
+
+/// A `dashboard:` ref's rest as its scope, its owner (an org, or `org:team` for a team's board)
+/// and its pane id. An org may hold `/`; a pane id never does.
+pub(crate) fn dashboard_parts(rest: &str) -> Option<(&str, &str, &str)> {
     let (scope, owner) = rest.split_once(':')?;
     let (owner, id) = owner.rsplit_once('/')?;
+    Some((scope, owner, id))
+}
+
+/// Where a `dashboard:` ref's rest may be stored, or `None` when it is not valid.
+fn dashboard_reach(rest: &str) -> Option<Reach> {
+    let (scope, owner, id) = dashboard_parts(rest)?;
     if !crate::panes::is_valid_pane_id(id) {
         return None;
     }
@@ -180,13 +328,33 @@ fn dashboard_reach(rest: &str) -> Option<Reach> {
     }
 }
 
+/// Where an `app:` ref's rest may be stored, or `None` when it is not valid: an app's tile, one
+/// identity however its file was opened (`crate::apps::view::app_tile_key`). The app is a team
+/// name's shape and the tile its file's stem in `tiles/`; an org may hold `/`.
+fn app_reach(rest: &str) -> Option<Reach> {
+    let (scope, owner) = rest.split_once(':')?;
+    let (owner, tile) = owner.rsplit_once('/')?;
+    let (owner, app) = owner.rsplit_once('/')?;
+    if !is_segment(app) || !is_local_id(tile) {
+        return None;
+    }
+    match scope {
+        "private" => is_repo_slug(owner).then_some(Reach::Private),
+        "team" => {
+            let (org, team) = owner.rsplit_once(':')?;
+            (is_repo_slug(org) && is_segment(team)).then_some(Reach::Portable)
+        }
+        _ => None,
+    }
+}
+
 /// A key that names this machine's or this person's own things: the private layer only.
 fn private_only(leaf: &str, layer: Layer) -> Option<String> {
     match layer {
         Layer::Private => None,
         Layer::Shared => Some(format!(
-            "{leaf:?}: a diff, notes or private dashboard ref is this machine's or this person's \
-             own and stays in the private layer"
+            "{leaf:?}: a diff, notes, party, page, browser, private dashboard or private app ref is this machine's or \
+             this person's own and stays in the private layer"
         )),
     }
 }
@@ -196,7 +364,7 @@ fn machine_local(leaf: &str, layer: Layer) -> Option<String> {
     match layer {
         Layer::Private => None,
         Layer::Shared => Some(format!(
-            "{leaf:?}: a workspace or terminal tab id is machine-local and stays in the private layer"
+            "{leaf:?}: a workspace id, terminal tab id or docpath ref is machine-local and stays in the private layer"
         )),
     }
 }
@@ -228,7 +396,7 @@ fn generic_dir_problem(dir: &str) -> Option<&'static str> {
         .then_some("the generic workspace directory holds a . or .. segment")
 }
 
-/// For a viewer workspace id with a `root:`, `story:` or `integration:` prefix, why its rest is
+/// For a viewer workspace id with a `root:`, `story:`, `ws:` or `integration:` prefix, why its rest is
 /// refused (`Some(None)` when it is valid); `None` for any other ref.
 fn prefixed_workspace_problem(leaf: &str) -> Option<Option<&'static str>> {
     if let Some(rest) = leaf.strip_prefix(ROOT_PREFIX) {
@@ -239,6 +407,12 @@ fn prefixed_workspace_problem(leaf: &str) -> Option<Option<&'static str>> {
     }
     if let Some(rest) = leaf.strip_prefix(STORY_PREFIX) {
         return Some((!is_local_id(rest)).then_some("a story workspace ref is story:<local id>"));
+    }
+    if let Some(slug) = leaf.strip_prefix(NAMED_PREFIX) {
+        return Some(
+            (!is_room_slug(slug))
+                .then_some("a named workspace ref is ws:<slug>, the slug [a-z0-9][a-z0-9-]{0,63}"),
+        );
     }
     if let Some(rest) = leaf.strip_prefix(INTEGRATION_PREFIX) {
         // The viewer keys an epic's workspace on its doc path, absolute on this machine, and a
@@ -274,7 +448,7 @@ fn is_segment(segment: &str) -> bool {
 
 /// An agent or doc ref's rest, `<org>:<team>/<rest>`, as its org, team and rest. An org may
 /// hold `/` but never `:`, so the org ends at the first `:` and the team at the next `/`.
-pub(super) fn org_team_rest(rest: &str) -> Option<(&str, &str, &str)> {
+pub(crate) fn org_team_rest(rest: &str) -> Option<(&str, &str, &str)> {
     let (org, rest) = rest.split_once(':')?;
     let (team, rest) = rest.split_once('/')?;
     Some((org, team, rest))
@@ -398,7 +572,14 @@ mod tests {
             "integration:demo:acme/app",
             "diff:context:ctx-demo",
             "notes:scratch",
+            "browser:k3x9q2",
+            "party:story:DEMO-63",
+            "party:remote:ws-1a2b",
+            "party:ws:bug-hunt",
+            "party:generic:/home/me/code",
             "dashboard:private:acme/board",
+            "page:settings",
+            "page:routines/%3Fagent%3Dacme/infra/barb",
         ] {
             assert_eq!(leaf_ref_problem(leaf, Layer::Private), None);
             assert!(leaf_ref_problem(leaf, Layer::Shared).is_some());
@@ -453,6 +634,31 @@ mod tests {
             }
         }
         assert!(checked > 1000);
+    }
+
+    /// Every page the app registers has a name the grammar keeps.
+    #[test]
+    fn every_registered_page_name_is_a_page_name() {
+        for name in [
+            "settings",
+            "workspaces",
+            "manage-teams",
+            "machines",
+            "agents",
+            "dashboards",
+            "scratch",
+            "source-repos",
+            "routines",
+            "inbox-message",
+            "machine-file",
+            "source-diff",
+            "git-sync",
+        ] {
+            assert_eq!(
+                leaf_ref_problem(&format!("page:{name}"), Layer::Private),
+                None
+            );
+        }
     }
 
     #[test]

@@ -384,7 +384,11 @@ fn config_sync_cached_until_config_path_noted() {
     assert_eq!(config_in(&dir).remote, Remote::Off);
     assert_eq!(config_in(&dir).remote, Remote::Off);
     let reads = CONFIGS.reads(&dir);
-    assert_eq!((reads.stamps, reads.loads), (1, 1), "second read: no file read");
+    assert_eq!(
+        (reads.stamps, reads.loads),
+        (1, 1),
+        "second read: no file read"
+    );
 
     std::fs::write(dir.join("inbox.yml"), "media: {remote: ask}").unwrap();
     note_config_path(
@@ -394,7 +398,11 @@ fn config_sync_cached_until_config_path_noted() {
         "team",
         &dir.join("inbox.yml"),
     );
-    assert_eq!(config_in(&dir).remote, Remote::Ask, "a noted write shows at once");
+    assert_eq!(
+        config_in(&dir).remote,
+        Remote::Ask,
+        "a noted write shows at once"
+    );
 
     std::fs::write(dir.join("inbox.yml"), "media: {remote: auto, hosts: []}").unwrap();
     CONFIGS.expire();
@@ -1012,6 +1020,45 @@ async fn concurrent_misses_on_one_sha_make_one_fetch() {
     assert_eq!(fetch.calls().len(), 1);
 }
 
+#[tokio::test]
+async fn a_refetch_finishes_when_its_only_reader_gives_up() {
+    let fetch = Arc::new(FakeFetch::default());
+    let url = "https://i.giphy.com/dropped.gif";
+    let bytes = gif(11);
+    fetch.serve(url, &bytes, url, None);
+    let gate = fetch.hold();
+    let (_dir, state) = state_over(&fetch);
+    let sha = sha_of(&bytes);
+    state.note(
+        &owner("a", 1),
+        1,
+        &[cached_ref(url, true, &sha, MediaProvider::Giphy)],
+    );
+    let config = Config::default();
+    // The reader's deadline passes while the fetch is held, dropping its waiter.
+    let gave_up = tokio::time::timeout(
+        std::time::Duration::from_millis(50),
+        read(&state, &config, &sha),
+    )
+    .await;
+    assert!(gave_up.is_err());
+    assert_eq!(fetch.calls().len(), 1);
+    gate.notify_one();
+    for _ in 0..200 {
+        if state.memory.contains(&sha, std::time::Instant::now()) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(state.memory.contains(&sha, std::time::Instant::now()));
+    // The next reader takes the bytes from memory, with no second fetch.
+    assert_eq!(
+        read(&state, &config, &sha).await.unwrap().as_ref(),
+        bytes.as_slice()
+    );
+    assert_eq!(fetch.calls().len(), 1);
+}
+
 /// A reader's path: admission from the index, then memory, disk or a re-fetch.
 async fn read(
     state: &Arc<MediaState>,
@@ -1561,4 +1608,76 @@ async fn previews_take_at_most_ten_stills_in_order() {
     assert!(data[..10].iter().all(Option::is_some));
     assert!(data[10..].iter().all(Option::is_none));
     assert_eq!(*stills.calls.lock().unwrap(), urls[..10]);
+}
+
+// ---- an agent's read (no serve) and a still's bytes ----
+
+#[tokio::test]
+async fn read_unserved_skips_the_serve_hook_and_read_calls_it() {
+    let fetch = Arc::new(FakeFetch::default());
+    let url = "https://i.giphy.com/unserved.gif";
+    fetch.serve(url, &gif(11), url, None);
+    let (_dir, state) = state_over(&fetch);
+    let served = Arc::new(std::sync::Mutex::new(0usize));
+    let count = served.clone();
+    state.when_served(Arc::new(move |_: &str| *count.lock().unwrap() += 1));
+    let config = Config::default();
+    let a = state
+        .fetch(&config, remote(url, true), false)
+        .await
+        .unwrap();
+    state.note(&owner("a", 1), 1, std::slice::from_ref(&a));
+    let bytes = state.read_unserved(&config, &a).await.unwrap();
+    assert_eq!(&bytes[..], &gif(11)[..]);
+    assert_eq!(*served.lock().unwrap(), 0, "an agent's read is not a serve");
+    state.read(&config, &a).await.unwrap();
+    assert_eq!(*served.lock().unwrap(), 1);
+}
+
+#[tokio::test]
+async fn still_bytes_checks_host_address_and_image() {
+    let stills = Stills {
+        bytes: gif(3),
+        ..Default::default()
+    };
+    let url = "https://media1.giphy.com/m/200w_s.gif";
+    assert_eq!(
+        preview::still_bytes(&stills, GIPHY_HOSTS, url)
+            .await
+            .unwrap(),
+        (gif(3), "image/gif")
+    );
+    for (hosts, url, reason) in [
+        (GIPHY_HOSTS, "https://example.com/still.gif", "host"),
+        (GIPHY_HOSTS, "http://media.giphy.com/still.gif", "host"),
+        (&["127.0.0.1"][..], "https://127.0.0.1/still.gif", "address"),
+    ] {
+        let error = preview::still_bytes(&stills, hosts, url).await.unwrap_err();
+        assert_eq!(error.reason, reason, "{url}");
+    }
+    assert_eq!(
+        stills.calls.lock().unwrap().len(),
+        1,
+        "a refused URL is never fetched"
+    );
+    let junk = Stills {
+        bytes: b"not an image".to_vec(),
+        ..Default::default()
+    };
+    assert!(preview::still_bytes(&junk, GIPHY_HOSTS, url).await.is_err());
+}
+
+#[test]
+fn the_config_dir_is_the_teams_in_an_old_repo_and_the_roots_in_a_new_one() {
+    use crate::context_repo::{test_repo, ContextLayout};
+    let old = test_repo(ContextLayout::Old, &["web"]);
+    assert_eq!(
+        team_config_dir(old.path(), "web"),
+        old.path().join("web/config")
+    );
+    let new = test_repo(ContextLayout::New, &[]);
+    assert_eq!(
+        team_config_dir(new.path(), "web"),
+        new.path().join("config")
+    );
 }

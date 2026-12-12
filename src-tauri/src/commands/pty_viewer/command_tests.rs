@@ -36,9 +36,10 @@ fn at(haystack: &str, needle: &str) -> usize {
 
 const PTY: &str = include_str!("../pty.rs");
 const LAYOUT: &str = include_str!("../pty_layout.rs");
+const VIEWER: &str = include_str!("../pty_viewer.rs");
 
 /// (source, signature, the helper the command resolves its caller with).
-const COMMANDS: [(&str, &str, &str); 7] = [
+const COMMANDS: [(&str, &str, &str); 8] = [
     (PTY, "pub async fn resize_pty(", "window_viewer(&window)"),
     (
         PTY,
@@ -68,6 +69,11 @@ const COMMANDS: [(&str, &str, &str); 7] = [
     (
         LAYOUT,
         "pub async fn terminal_set_view_hint(",
+        "window_viewer(&window)",
+    ),
+    (
+        VIEWER,
+        "pub async fn terminal_detach_view(",
         "window_viewer(&window)",
     ),
 ];

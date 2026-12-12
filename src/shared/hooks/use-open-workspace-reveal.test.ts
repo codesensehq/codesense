@@ -2,7 +2,16 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 
 import { logger } from "@/shared/lib/logger";
+import {
+  closeNamedWorkspace,
+  createNamedWorkspace,
+  openNamedWorkspace,
+  resetNamedWorkspacesForTests,
+  setNamedWorkspaceTabs,
+} from "@/shared/stores/named-workspaces";
+import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { tabsOf } from "@/shared/tiling/tile-tabs";
 import { revealOpenedWorkspace } from "./use-open-workspace-reveal";
 
 const showAgent = vi.hoisted(() => vi.fn(async () => ({ shown: "adopted" as const })));
@@ -40,7 +49,21 @@ describe("revealOpenedWorkspace — show the story an MCP open_workspace opened"
     });
     expect(showAgent).toHaveBeenCalledWith(
       expect.objectContaining({ handle: "SW-9", sessionId: "shell-7", alive: true }),
-      { teamKey: "acme/app:core", stayInTeam: true },
+      { teamKey: "acme/app:core", stayInTeam: true, preserveFocus: false },
+    );
+  });
+
+  it("a session revealed without focus is shown where it is, leaving keyboard focus alone", async () => {
+    await revealOpenedWorkspace({
+      target: "session",
+      handle: "SW-9",
+      teamKey: "acme/app:core",
+      sessionId: "shell-7",
+      focus: false,
+    });
+    expect(showAgent).toHaveBeenLastCalledWith(
+      expect.objectContaining({ handle: "SW-9", sessionId: "shell-7" }),
+      { teamKey: "acme/app:core", stayInTeam: true, preserveFocus: true },
     );
   });
 
@@ -55,7 +78,7 @@ describe("revealOpenedWorkspace — show the story an MCP open_workspace opened"
     });
     expect(showAgent).toHaveBeenLastCalledWith(
       expect.objectContaining({ kind: "headless", provenance: { runId: "run-1", storyId: "" } }),
-      { teamKey: "acme/app:core", stayInTeam: true },
+      { teamKey: "acme/app:core", stayInTeam: true, preserveFocus: false },
     );
   });
 
@@ -209,4 +232,46 @@ it("two team agents reveal one retained context-worktree pill without spawning a
     }),
   ]);
   useViewerStore.setState({ workspaces: {}, activeWorkspace: {} });
+});
+
+it("an agent opened into a named workspace reveals it as that named workspace", async () => {
+  const openWorkspace = vi.fn();
+  useViewerStore.setState({ openWorkspace });
+  await revealOpenedWorkspace({
+    target: "team-workspace",
+    teamKey: "acme:core",
+    handle: "_worker/acme/core/ws-research",
+    workspaceId: "ws:research",
+    workspaceKind: "named",
+    cwd: "/content",
+    focus: true,
+  });
+  expect(openWorkspace).toHaveBeenCalledWith(
+    expect.objectContaining({ workspaceId: "ws:research", kind: "named" }),
+  );
+});
+
+it("a saved named workspace an MCP open reopens gets back its joined tabs", async () => {
+  resetNamedWorkspacesForTests();
+  useTileCellTabs.setState({ byTeam: {} });
+  const id = createNamedWorkspace({ name: "Research", createdBy: "person" });
+  setNamedWorkspaceTabs(id, { keys: ["party:ws:lobby"], active: "party:ws:lobby" });
+  closeNamedWorkspace(id);
+  openNamedWorkspace(id);
+  useViewerStore.setState({ openWorkspace: vi.fn() });
+  await revealOpenedWorkspace({
+    target: "team-workspace",
+    teamKey: "acme:core",
+    handle: "_worker/acme/core/ws-research",
+    workspaceId: id,
+    workspaceKind: "named",
+    cwd: "/content",
+    focus: true,
+  });
+  expect(tabsOf(cellsOfTeam(useTileCellTabs.getState().byTeam, "acme:core"), id)).toEqual({
+    keys: [id, "party:ws:lobby"],
+    active: "party:ws:lobby",
+  });
+  resetNamedWorkspacesForTests();
+  useTileCellTabs.setState({ byTeam: {} });
 });

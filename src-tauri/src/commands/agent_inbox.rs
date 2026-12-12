@@ -109,6 +109,34 @@ pub(crate) trait InboxHost: Send + Sync {
     ) -> Result<Vec<u8>, String> {
         Err("no media cache".into())
     }
+    /// The bytes of `attachment` for an agent reading it, as [`Self::cached_media`] finds
+    /// them but not served: an agent's read is not a view of the GIF, so no view ping.
+    async fn agent_media(
+        &self,
+        _team: &LaunchTeam,
+        _attachment: &crate::media::Attachment,
+    ) -> Result<Vec<u8>, String> {
+        Err("no media cache".into())
+    }
+    /// The URL of the provider still for `attachment`, from a GIF search held in memory
+    /// that returned its GIF at its url; `None` when no search holds it.
+    fn agent_still_url(&self, _attachment: &crate::media::Attachment) -> Option<String> {
+        None
+    }
+    /// The still at `url`, from `provider`'s hosts only, held in memory only.
+    async fn agent_still(
+        &self,
+        _provider: crate::media::MediaProvider,
+        _url: &str,
+    ) -> Result<Vec<u8>, String> {
+        Err("no still client".into())
+    }
+    /// What each chat picture got for each agent reading it, while the app runs.
+    fn chat_shown(&self) -> &crate::mcp::agent_media::ChatShown {
+        static SHOWN: std::sync::LazyLock<crate::mcp::agent_media::ChatShown> =
+            std::sync::LazyLock::new(Default::default);
+        &SHOWN
+    }
     /// A message's attachments changed (sent, fetched): the media sha index records them.
     async fn note_media(
         &self,
@@ -244,6 +272,10 @@ pub(crate) trait InboxHost: Send + Sync {
     async fn sessions(&self) -> Result<KnownSessions, String>;
     /// Whether the launch registry holds `handle`.
     fn has_handle(&self, handle: &str) -> bool;
+    /// The tab session a prior app run recorded `handle` under, if any.
+    fn recorded_session(&self, _handle: &str) -> Option<String> {
+        None
+    }
     /// The name the session under `handle` was launched with, if any.
     fn display_name(&self, handle: &str) -> Option<String>;
     /// Tell the viewer the inbox changed. `changes` names, per team, the messages the change
@@ -850,15 +882,59 @@ pub(crate) async fn resolve_caller<'a>(
 
 /// A recipient as the inbox stores it: `human`, or a session's handle (its session id is
 /// accepted for it). A session that is not running may still be written to: its mail
-/// waits. `None` for an address nobody holds.
-fn recipient_address(host: &dyn InboxHost, sessions: &KnownSessions, to: &str) -> Option<String> {
+/// waits. An address this app run does not hold (a launch handle or name from before a
+/// restart whose launch restore has not run) reaches the one running session it names:
+/// the tab session a prior run recorded for it, else the running session of that name.
+/// `Err` says why none can be used: nobody holds it, or more than one session could.
+fn recipient_address(
+    host: &dyn InboxHost,
+    sessions: &KnownSessions,
+    to: &str,
+) -> Result<String, String> {
     let to = to.trim();
     // `Human` / `HUMAN` is the human, as a bare name is everywhere else.
     if to.eq_ignore_ascii_case(HUMAN) {
-        return Some(HUMAN.to_string());
+        return Ok(HUMAN.to_string());
     }
     let handle = session_handle(host, to, Some(sessions));
-    (sessions.find(to).is_some() || host.has_handle(&handle)).then_some(handle)
+    if sessions.find(to).is_some() || host.has_handle(&handle) {
+        return Ok(handle);
+    }
+    let no_session =
+        || format!("no session '{to}'; pass a handle from list_sessions, or \"human\"");
+    if let Some(live) = host
+        .recorded_session(to)
+        .and_then(|session| sessions.find(&session))
+        .filter(|s| s.running)
+    {
+        return Ok(live.handle.clone());
+    }
+    let name = last_segment(to);
+    if name.is_empty() {
+        return Err(no_session());
+    }
+    let named: Vec<&str> = sessions
+        .iter()
+        .filter(|s| {
+            s.running
+                && (s.name.trim().eq_ignore_ascii_case(name)
+                    || last_segment(&s.handle).eq_ignore_ascii_case(name))
+        })
+        .map(|s| s.handle.as_str())
+        .collect();
+    match named.as_slice() {
+        [] => Err(no_session()),
+        [one] => Ok((*one).to_string()),
+        many => Err(format!(
+            "'{to}' names more than one running session: {}; pass one of these handles",
+            many.join(", ")
+        )),
+    }
+}
+
+/// The last `/`- or `#`-separated part of an address: the name a launch handle ends in.
+fn last_segment(address: &str) -> &str {
+    address.rsplit(['/', '#']).next().unwrap_or(address).trim()
 }
 
 /// The address a session names. A captured session list takes precedence over the
@@ -1039,11 +1115,65 @@ pub(crate) async fn offer_queued_role(host: &dyn InboxHost, team: &LaunchTeam, r
     }
 }
 
+/// The content hashes of a send's own images, for its request hash: one image hashes as its
+/// sha alone, as it always has, several as the list.
+fn image_shas(images: &[crate::media::Attachment]) -> serde_json::Value {
+    match images {
+        [] => serde_json::Value::Null,
+        [image] => serde_json::json!(image.sha256.as_deref()),
+        many => serde_json::json!(many.iter().map(|a| a.sha256.as_deref()).collect::<Vec<_>>()),
+    }
+}
+
+/// [`store_message_with`] for a send that carries no pre-ingested image.
+#[allow(clippy::too_many_arguments)]
+async fn store_message(
+    host: &Arc<dyn InboxHost>,
+    location: InboxLocation,
+    from: String,
+    to: String,
+    text: &str,
+    reply_to: Option<(i64, InboxReplyTeam)>,
+    attach_file: Option<String>,
+    on_click: Option<MessageOnClick>,
+    content_type: Option<inbox::MessageContentType>,
+    replies_go_to: Option<String>,
+    summary: Option<String>,
+    kind: Option<inbox::MessageKind>,
+    request_id: Option<&str>,
+    request_hash: Option<String>,
+    media: Option<&crate::media::MediaInput>,
+    owner: MediaOwner,
+    story_id: Option<String>,
+) -> Result<(SendResult, Option<StoredMedia>), String> {
+    store_message_with(
+        host,
+        location,
+        from,
+        to,
+        text,
+        reply_to,
+        attach_file,
+        on_click,
+        content_type,
+        replies_go_to,
+        summary,
+        kind,
+        request_id,
+        request_hash,
+        media,
+        owner,
+        story_id,
+        Vec::new(),
+    )
+    .await
+}
+
 /// Store a message to the already-resolved `to` in the store at `path`. `story_id` comes
 /// normalized by the caller ([`inbox::normalize_story_id`]) and is not part of any request
 /// hash.
 #[allow(clippy::too_many_arguments)]
-async fn store_message(
+async fn store_message_with(
     host: &Arc<dyn InboxHost>,
     location: InboxLocation,
     from: String,
@@ -1062,9 +1192,12 @@ async fn store_message(
     media: Option<&crate::media::MediaInput>,
     owner: MediaOwner,
     story_id: Option<String>,
+    local_images: Vec<crate::media::Attachment>,
 ) -> Result<(SendResult, Option<StoredMedia>), String> {
     let request_hash = request_hash.or_else(|| {
-        media?;
+        if media.is_none() && local_images.is_empty() {
+            return None;
+        }
         request_id.map(|_| {
             inbox::request_payload_hash(&serde_json::json!([
                 from,
@@ -1077,7 +1210,8 @@ async fn store_message(
                 replies_go_to,
                 summary,
                 kind,
-                media
+                media,
+                image_shas(&local_images)
             ]))
         })
     });
@@ -1086,10 +1220,30 @@ async fn store_message(
             return Ok((result, None));
         }
     }
-    let prepared = if let Some(input) = media {
+    // The person's own images, already ingested and cached on this Mac (see
+    // `media::ingest`): nothing to fetch, and only the app's own inbox composer sends them.
+    let mut prepared: Vec<(crate::media::Attachment, bool)> = Vec::new();
+    if !local_images.is_empty() {
+        if media.is_some() {
+            return Ok((
+                SendResult::invalid("send a picture or a GIF, not both"),
+                None,
+            ));
+        }
+        for mut attachment in local_images {
+            if owner != MediaOwner::InboxPane
+                || attachment.state != "cached"
+                || attachment.source_url.is_some()
+            {
+                return Ok((SendResult::invalid("not an ingested image"), None));
+            }
+            attachment.inbox_pane = true;
+            prepared.push((attachment, false));
+        }
+    } else if let Some(input) = media {
         let own = input.url.is_some()
             && match owner {
-                MediaOwner::Human => true,
+                MediaOwner::Human | MediaOwner::InboxPane => true,
                 MediaOwner::Sender => host.own_media_sender(&from).await,
             };
         let scope = host.caller_scope(&from).await;
@@ -1104,13 +1258,16 @@ async fn store_message(
             )
             .await
         {
-            Ok(prepared) => Some(prepared),
+            Ok(mut one) => {
+                one.0.inbox_pane = owner == MediaOwner::InboxPane;
+                prepared.push(one);
+            }
             Err(e) => return Ok((SendResult::invalid(e), None)),
         }
-    } else {
-        None
-    };
-    let attachments = prepared.as_ref().map(|(a, _)| vec![a.clone()]);
+    }
+    let attachments = (!prepared.is_empty())
+        .then(|| prepared.iter().map(|(a, _)| a.clone()).collect::<Vec<_>>());
+    let to_store = attachments.clone();
     let fetch_location = location.clone();
     let text = text.to_string();
     let recipient = to.clone();
@@ -1132,7 +1289,7 @@ async fn store_message(
             kind,
             request_id.as_deref(),
             request_hash.as_deref(),
-            attachments.as_deref(),
+            to_store.as_deref(),
             story_id.as_deref(),
         )
     })
@@ -1146,10 +1303,10 @@ async fn store_message(
     }
     let mut newly = None;
     if inserted {
-        if let Some((attachment, _)) = &prepared {
-            host.note_media(&location.team, message_id, std::slice::from_ref(attachment))
-                .await;
-            newly = Some(StoredMedia {
+        if let Some(all) = &attachments {
+            host.note_media(&location.team, message_id, all).await;
+            // Registration (a GIF's) concerns the first slot only.
+            newly = all.first().map(|attachment| StoredMedia {
                 team: location.team.clone(),
                 message_id,
                 slot: MEDIA_SLOT,
@@ -1157,8 +1314,10 @@ async fn store_message(
                 chat: None,
             });
         }
-        if let Some((attachment, true)) = prepared {
-            start_media_fetch(host.clone(), fetch_location, message_id, attachment);
+        for (attachment, fetch) in prepared {
+            if fetch {
+                start_media_fetch(host.clone(), fetch_location.clone(), message_id, attachment);
+            }
         }
         host.inbox_event(InboxEvent::new(
             InboxChange::Stored,
@@ -1498,10 +1657,7 @@ pub(crate) async fn send_message_request_with_story<'a>(
     Ok(result)
 }
 
-/// [`send_message`], recording the message it answers (`in_reply_to`: its id and the
-/// team whose inbox holds it), with the media attachment it newly stored, if any.
-/// `reply_to` is the new message's own Reply-To address; `owner` says whose machine a
-/// `url` picture counts as. `story_id` is stored on the message and is not hashed.
+/// [`send_message_stored_with`] for a send that carries no pre-ingested image.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn send_message_stored(
     host: &Arc<dyn InboxHost>,
@@ -1520,7 +1676,51 @@ pub(crate) async fn send_message_stored(
     owner: MediaOwner,
     story_id: Option<&str>,
 ) -> Result<(SendResult, Option<StoredMedia>), String> {
-    if text.trim().is_empty() && media.is_none() {
+    send_message_stored_with(
+        host,
+        session_id,
+        to,
+        text,
+        attach_file,
+        on_click,
+        content_type,
+        in_reply_to,
+        reply_to,
+        summary,
+        kind,
+        request_id,
+        media,
+        owner,
+        story_id,
+        Vec::new(),
+    )
+    .await
+}
+
+/// [`send_message`], recording the message it answers (`in_reply_to`: its id and the
+/// team whose inbox holds it), with the media attachment it newly stored, if any.
+/// `reply_to` is the new message's own Reply-To address; `owner` says whose machine a
+/// `url` picture counts as. `story_id` is stored on the message and is not hashed.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn send_message_stored_with(
+    host: &Arc<dyn InboxHost>,
+    session_id: Caller<'_>,
+    to: &str,
+    text: &str,
+    attach_file: Option<&str>,
+    on_click: Option<MessageOnClick>,
+    content_type: Option<inbox::MessageContentType>,
+    in_reply_to: Option<(i64, InboxReplyTeam)>,
+    reply_to: Option<&str>,
+    summary: Option<&str>,
+    kind: Option<inbox::MessageKind>,
+    request_id: Option<&str>,
+    media: Option<&crate::media::MediaInput>,
+    owner: MediaOwner,
+    story_id: Option<&str>,
+    local_images: Vec<crate::media::Attachment>,
+) -> Result<(SendResult, Option<StoredMedia>), String> {
+    if text.trim().is_empty() && media.is_none() && local_images.is_empty() {
         return Ok((SendResult::invalid("the text is blank"), None));
     }
     let story_id = match inbox::normalize_story_id(story_id) {
@@ -1545,17 +1745,46 @@ pub(crate) async fn send_message_stored(
                 .unwrap()
                 .push(serde_json::json!(media));
         }
+        match local_images.as_slice() {
+            [] => {}
+            [image] => {
+                if let Some(sha) = image.sha256.as_deref() {
+                    payload.as_array_mut().unwrap().push(serde_json::json!(sha));
+                }
+            }
+            _ => payload
+                .as_array_mut()
+                .unwrap()
+                .push(image_shas(&local_images)),
+        }
         inbox::request_payload_hash(&payload)
     });
     let sessions = host.sessions().await?;
-    let Some(to) = recipient_address(&**host, &sessions, to) else {
-        return Ok((
-            SendResult::invalid(format_args!(
-                "no session '{}'; pass a handle from list_sessions, or \"human\"",
-                to.trim()
-            )),
-            None,
-        ));
+    // `role:<id>` is the role's queue, not a session: it reaches the current holder, or
+    // waits for the next one. `role:human` is the human, as it is for a `replyTo`.
+    let mut to = to;
+    if let ReplyTo::Role(role) = ReplyTo::parse(to) {
+        if role.eq_ignore_ascii_case(HUMAN) {
+            to = HUMAN;
+        } else {
+            let send = RoleMail {
+                role,
+                text,
+                attach_file,
+                on_click,
+                content_type,
+                reply_to,
+                summary,
+                request_id,
+                story_id: story_id.as_deref(),
+                has_media: media.is_some() || !local_images.is_empty(),
+            };
+            return Ok((send_to_role(host, &sessions, session_id, send).await?, None));
+        }
+    }
+    let to = match recipient_address(&**host, &sessions, to) {
+        Ok(to) => to,
+        Err(message) => return Ok((SendResult::invalid(message), None)),
     };
     let sender = match caller_handle(&sessions, session_id) {
         Ok(sender) => sender,
@@ -1602,7 +1831,7 @@ pub(crate) async fn send_message_stored(
     let from = sender.unwrap_or_else(|| HUMAN.to_string());
     let effective =
         inbox::MessageKind::effective(stored_kind, replies_go_to.as_deref(), None, &from);
-    let (result, stored) = store_message(
+    let (result, stored) = store_message_with(
         host,
         path.clone(),
         from.clone(),
@@ -1620,6 +1849,7 @@ pub(crate) async fn send_message_stored(
         media,
         owner,
         story_id,
+        local_images,
     )
     .await?;
     if matches!(result, SendResult::Sent { .. }) {
@@ -1635,6 +1865,83 @@ pub(crate) async fn send_message_stored(
         result
     };
     Ok((result, stored))
+}
+
+/// What `send_message` hands to a role's queue.
+struct RoleMail<'a> {
+    role: &'a str,
+    text: &'a str,
+    attach_file: Option<&'a str>,
+    on_click: Option<MessageOnClick>,
+    content_type: Option<inbox::MessageContentType>,
+    reply_to: Option<&'a str>,
+    summary: Option<&'a str>,
+    request_id: Option<&'a str>,
+    story_id: Option<&'a str>,
+    has_media: bool,
+}
+
+/// Queue a `send_message` for the role `mail.role` in the sender's team, exactly as
+/// `send_role_message` does: the current holder is offered the mail and claims it, and with
+/// no holder it waits for the next `register_role` or `role_take`. A clashing role id
+/// (`<team>/<role>`) reaches the team that owns it.
+async fn send_to_role(
+    host: &Arc<dyn InboxHost>,
+    sessions: &KnownSessions,
+    caller: Caller<'_>,
+    mail: RoleMail<'_>,
+) -> Result<SendResult, String> {
+    if mail.role.is_empty() {
+        return Ok(SendResult::invalid(
+            "\"role:\" names no role; pass role:<id>",
+        ));
+    }
+    if mail.has_media {
+        return Ok(SendResult::invalid(
+            "a picture can't go to a role's queue; send it to a session",
+        ));
+    }
+    let sender = match caller_handle(sessions, caller) {
+        Ok(sender) => sender,
+        Err(message) => return Ok(SendResult::invalid(message)),
+    };
+    let location = match sender.as_deref() {
+        Some(sender) => session_store(&**host, sender).await?,
+        None => active_store(&**host).await?,
+    };
+    let reply_to = match reply_to_address(&**host, sessions, mail.reply_to) {
+        Ok(address) => address,
+        Err(message) => return Ok(SendResult::invalid(message)),
+    };
+    let from = sender.unwrap_or_else(|| HUMAN.to_string());
+    let (team, path, role) =
+        super::role_inbox::route_send(location.team, location.path, mail.role.to_string()).await?;
+    let send = super::role_inbox::RoleSend {
+        sender: from.clone(),
+        role,
+        text: mail.text.to_string(),
+        request_id: mail.request_id.map(str::to_string),
+        attach_file: mail
+            .attach_file
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        on_click: mail.on_click,
+        content_type: mail.content_type,
+        reply_to,
+        summary: mail.summary.map(str::to_string),
+        story_id: mail.story_id.map(str::to_string),
+    };
+    let outcome = super::role_inbox::send_role_and_notify(path, send, |role, message_id| {
+        host.inbox_event(InboxEvent::new(InboxChange::Stored, &team, [message_id]));
+        host.role_message_queued(&team, role, message_id, &from);
+        host.roles_changed();
+    })
+    .await?;
+    Ok(match outcome["status"].as_str() {
+        Some("sent") => SendResult::sent(outcome["messageId"].as_i64().unwrap_or_default()),
+        Some("conflict") => SendResult::invalid("that requestId was used for a different message"),
+        _ => SendResult::invalid(outcome["message"].as_str().unwrap_or("the role mail was refused")),
+    })
 }
 
 /// Return the original stored lane and hint before any live-session or role checks.
@@ -1760,7 +2067,7 @@ async fn reply_as(
             .await?
         }
         // The person's picture goes to a session or the human, never a role queue (v1).
-        ReplyTo::Role(_) if owner == MediaOwner::Human && media.is_some() => (
+        ReplyTo::Role(_) if owner != MediaOwner::Sender && media.is_some() => (
             SendResult::invalid("media can't go to a role queue"),
             None,
         ),
@@ -1860,6 +2167,12 @@ async fn queue_role_reply(
     media: Option<&crate::media::MediaInput>,
     story_id: Option<&str>,
 ) -> Result<(SendResult, Option<StoredMedia>), String> {
+    // A `<team>/<role>` name for a settled clash lands in that team's store, as every role send
+    // does: kept in the replier's own store, no claim of the role would ever find it.
+    let (team, path, role) =
+        super::role_inbox::route_send(own.team.clone(), own.path.clone(), role.to_string()).await?;
+    let routed = InboxLocation { team, path };
+    let (own, role) = (&routed, role.as_str());
     let queued_role = role.to_string();
     let story_id = story_id.map(str::to_string);
     let queued_sender = from.to_string();
@@ -2125,8 +2438,10 @@ pub(crate) async fn reply_request_with_story<'a>(
 /// team, never a later UI-active team. `media` is an optional GIF or image: the person's
 /// `url` media is admitted as this machine's own; `path` media and a reply that would go
 /// to a role queue are `invalid`, with nothing stored. A newly stored provider GIF is
-/// registered once.
-pub(crate) async fn reply_from_human_with_media(
+/// registered once. `owner` is [`MediaOwner::InboxPane`] when the reply came from the
+/// built-in Inbox pane.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn reply_from_human_as(
     host: &Arc<dyn InboxHost>,
     team: &LaunchTeam,
     message_id: i64,
@@ -2134,6 +2449,7 @@ pub(crate) async fn reply_from_human_with_media(
     content_type: Option<inbox::MessageContentType>,
     summary: Option<&str>,
     media: Option<&crate::media::MediaInput>,
+    owner: MediaOwner,
 ) -> Result<SendResult, String> {
     if let Some(message) = media.and_then(human_media_refusal) {
         return Ok(SendResult::invalid(message));
@@ -2151,7 +2467,7 @@ pub(crate) async fn reply_from_human_with_media(
         None,
         None,
         media,
-        MediaOwner::Human,
+        owner,
         None,
     )
     .await?;
@@ -2174,6 +2490,54 @@ pub(crate) fn human_media_refusal(media: &crate::media::MediaInput) -> Option<St
         .then(|| "media from the person must be a url".to_string())
 }
 
+/// An agent's read of `attachment`'s bytes, a picture on a message in `team`: as the
+/// person's view reads them ([`MediaState::read`](crate::media::MediaState::read)) but
+/// never served, so no provider hears of a view.
+pub(crate) async fn agent_read(
+    host: &dyn InboxHost,
+    media: &Arc<crate::media::MediaState>,
+    team: &LaunchTeam,
+    attachment: &crate::media::Attachment,
+) -> Result<Vec<u8>, String> {
+    // The team is indexed before its media is read.
+    crate::media::index_new_teams(media, host, std::slice::from_ref(team)).await;
+    media
+        .read_unserved(&host.media_config(team), attachment)
+        .await
+        .map(|bytes| bytes.to_vec())
+}
+
+/// The URL of the provider still for `attachment`: the one a GIF search held in
+/// `analytics` at `now_ms` returned beside the GIF, when that search returned the GIF at
+/// the attachment's own URL.
+pub(crate) fn held_still_url(
+    analytics: &crate::gif::analytics::Analytics,
+    attachment: &crate::media::Attachment,
+    now_ms: i64,
+) -> Option<String> {
+    let provider = match attachment.provider? {
+        crate::media::MediaProvider::Giphy => crate::gif::Provider::Giphy,
+        crate::media::MediaProvider::Klipy => crate::gif::Provider::Klipy,
+        crate::media::MediaProvider::None => return None,
+    };
+    let id = attachment.provider_id.as_deref()?;
+    let url = attachment.source_url.as_deref()?;
+    let entry = analytics.held_entry(provider, id, now_ms)?;
+    entry.binds(url).then_some(entry.preview_url)
+}
+
+/// The still at `url` through `fetch`, from `provider`'s hosts only.
+pub(crate) async fn fetch_still(
+    fetch: &dyn crate::media::preview::PreviewFetch,
+    provider: crate::media::MediaProvider,
+    url: &str,
+) -> Result<Vec<u8>, String> {
+    crate::media::preview::still_bytes(fetch, provider.host_list(), url)
+        .await
+        .map(|(bytes, _)| bytes)
+        .map_err(|f| f.reason.to_string())
+}
+
 /// Whose machine a send's `url` media counts as: the sending session's (when it runs on
 /// this Mac), or the person's. The human paths run only from this Mac's own Tauri
 /// commands, so their pictures are always this machine's. An unbound MCP caller that
@@ -2182,6 +2546,49 @@ pub(crate) fn human_media_refusal(media: &crate::media::MediaInput) -> Option<St
 pub(crate) enum MediaOwner {
     Sender,
     Human,
+    /// The person, from the app's own inbox: the built-in Inbox pane or the app's inbox
+    /// composer (the quick chat), the places their picture is shown to the agent that
+    /// reads it. Another pane's send is [`MediaOwner::Human`].
+    InboxPane,
+}
+
+/// The person's media owner for a send from frame `frame_id`, or with no frame from the
+/// app's own inbox composer when `app_inbox`: see [`send_owner`].
+pub(crate) fn human_media_owner(
+    app: &tauri::AppHandle,
+    frame_id: Option<&str>,
+    app_inbox: bool,
+) -> MediaOwner {
+    use tauri::Manager;
+    let frame = frame_id.map(|id| {
+        app.try_state::<Arc<crate::dashboard_stream::frame::FrameStore>>()
+            .and_then(|frames| frames.by_id(id))
+    });
+    send_owner(frame.as_ref().map(Option::as_ref), app_inbox)
+}
+
+/// The person's media owner for a send from `frame` (`None`: the send named no frame;
+/// `Some(None)`: it named one that isn't known): [`MediaOwner::InboxPane`] for the built-in
+/// Inbox pane, as minted (no message, no parent, the right pane), or for no frame at all
+/// when the app's own inbox composer sent it (`app_inbox`, which the dashboard bridge never
+/// passes). Anything else is [`MediaOwner::Human`].
+pub(crate) fn send_owner(
+    frame: Option<Option<&crate::dashboard_stream::frame::FrameRecord>>,
+    app_inbox: bool,
+) -> MediaOwner {
+    match frame {
+        Some(Some(frame)) if is_built_in_inbox_pane(frame) => MediaOwner::InboxPane,
+        None if app_inbox => MediaOwner::InboxPane,
+        _ => MediaOwner::Human,
+    }
+}
+
+pub(crate) fn is_built_in_inbox_pane(frame: &crate::dashboard_stream::frame::FrameRecord) -> bool {
+    frame.kind == crate::dashboard_stream::frame::FrameCallerKind::Builtin
+        && frame.policy.inbox_media
+        && frame.message.is_none()
+        && frame.parent_frame.is_none()
+        && frame.grant.slot == "right-pane"
 }
 
 /// Record that `text` was typed into the terminal of the session under `target` (a
@@ -2250,6 +2657,13 @@ pub(crate) fn is_party(m: &inbox::InboxMessage, who: &str) -> bool {
     m.role.is_some() || m.from == who || m.to == who || m.reply_to.as_deref() == Some(who)
 }
 
+/// Whether `reactor` reacting to `m` would be a reaction to its own message that could add
+/// one. Taking a reaction back (`remove: true`) is always allowed, so a self-reaction made
+/// earlier can still be removed; a toggle could add, so it is refused.
+fn refuses_self_reaction(m: &inbox::InboxMessage, reactor: &str, remove: Option<bool>) -> bool {
+    m.from == reactor && remove != Some(true)
+}
+
 /// React as `reactor` to message `message_id` in the store at `own`. A caller that is a
 /// session (`party`) reacts only to mail it sent, received or is the reply target of, or
 /// to a role queue; the human's pane reacts to anything it shows.
@@ -2266,8 +2680,16 @@ async fn react_in(
     let emoji = emoji.to_string();
     let stored = with_store("react", path, move |store| {
         if party {
-            if !inbox::inbox_get(store, message_id)?.is_some_and(|m| is_party(&m, &reactor)) {
+            let Some(message) =
+                inbox::inbox_get(store, message_id)?.filter(|m| is_party(m, &reactor))
+            else {
                 return Ok(Err(format!("no message {message_id}")));
+            };
+            if refuses_self_reaction(&message, &reactor, remove) {
+                return Ok(Err(format!(
+                    "message {message_id} is your own: you can't react to a message you sent. \
+                     To take back a reaction you already made, pass remove:true"
+                )));
             }
         }
         match reactions::reaction_react(store, message_id, &reactor, &emoji, remove) {
@@ -2376,18 +2798,19 @@ pub(crate) async fn take_reaction_notices<'a>(
     Ok(found)
 }
 
-/// `read_messages`: the caller's unread messages, oldest first, each returned once. A
-/// caller with no handle has no inbox and reads nothing (the human reads in the app).
-pub(crate) async fn read_messages<'a>(
+/// `read_messages`: the caller's unread messages, oldest first, each returned once, with
+/// its inbox team, which governs the messages' media. A caller with no handle has no inbox
+/// and reads nothing (the human reads in the app): `None`.
+pub(crate) async fn read_messages_in_team<'a>(
     host: &dyn InboxHost,
     session_id: impl Into<Caller<'a>>,
-) -> Result<Vec<ReadMessage>, String> {
+) -> Result<(Option<LaunchTeam>, Vec<ReadMessage>), String> {
     let session_id = session_id.into();
     let sessions = host.sessions().await?;
     let me = match caller_handle(&sessions, session_id) {
         Ok(Some(me)) => me,
         // The human, or a session that is not running: nothing to read.
-        Ok(None) | Err(_) => return Ok(Vec::new()),
+        Ok(None) | Err(_) => return Ok((None, Vec::new())),
     };
     let InboxLocation { team, path } = session_store(host, &me).await?;
     let reader = me.clone();
@@ -2444,29 +2867,40 @@ pub(crate) async fn read_messages<'a>(
             story_id: m.story_id,
         });
     }
-    Ok(results)
+    Ok((Some(team), results))
 }
 
 /// `text` as `read_messages` hands it to an agent: one suffix per picture, in order,
 /// `[GIF: <alt>]` for provider media or an `image/gif`, else `[Image: <alt>]`, so an agent
 /// that reads only `text` still knows what was sent. The alt is cleaned like a GIF title,
-/// its square brackets turned to parentheses so it can't close the suffix. The stored text
-/// is unchanged.
+/// its square brackets turned to parentheses so it can't close the suffix. Images that are
+/// not GIFs end with one more line, `(N image)`, the marker the CLI view shows for them.
+/// The stored text is unchanged.
 pub(crate) fn text_with_media(text: String, attachments: &[crate::media::Attachment]) -> String {
     use crate::media::MediaProvider;
     let named = |p: Option<MediaProvider>| p.is_some_and(|p| p != MediaProvider::None);
-    let suffixes: Vec<String> = attachments
+    let mut images = 0;
+    let mut suffixes: Vec<String> = attachments
         .iter()
         .map(|a| {
             let gif = named(a.provider)
                 || named(a.media_provider)
                 || a.mime.as_deref() == Some("image/gif");
+            if !gif {
+                images += 1;
+            }
             let alt = crate::gif::clean_title(&a.alt)
                 .replace('[', "(")
                 .replace(']', ")");
             format!("[{}: {alt}]", if gif { "GIF" } else { "Image" })
         })
         .collect();
+    if images > 0 {
+        suffixes.push(format!(
+            "({images} {})",
+            if images == 1 { "image" } else { "images" }
+        ));
+    }
     if suffixes.is_empty() {
         text
     } else if text.trim().is_empty() {
@@ -3483,6 +3917,41 @@ impl InboxHost for AppInboxHost {
             .await
             .map(|bytes| bytes.to_vec())
     }
+    async fn agent_media(
+        &self,
+        team: &LaunchTeam,
+        attachment: &crate::media::Attachment,
+    ) -> Result<Vec<u8>, String> {
+        let media = crate::media::app_state(&self.app).ok_or("media unavailable")?;
+        agent_read(self, &media, team, attachment).await
+    }
+    fn agent_still_url(&self, attachment: &crate::media::Attachment) -> Option<String> {
+        let Ok(gif) = crate::gif::service(&self.app) else {
+            return None;
+        };
+        held_still_url(
+            &gif.analytics,
+            attachment,
+            inbox::now_ms(),
+        )
+    }
+    async fn agent_still(
+        &self,
+        provider: crate::media::MediaProvider,
+        url: &str,
+    ) -> Result<Vec<u8>, String> {
+        // Only a client that was built is kept: a failed build is tried again next time.
+        static CLIENT: std::sync::OnceLock<crate::media::preview::Http> =
+            std::sync::OnceLock::new();
+        let client = match CLIENT.get() {
+            Some(client) => client,
+            None => {
+                let built = crate::media::preview::Http::new()?;
+                CLIENT.get_or_init(|| built)
+            }
+        };
+        fetch_still(client, provider, url).await
+    }
     async fn note_media(
         &self,
         team: &LaunchTeam,
@@ -3705,6 +4174,10 @@ impl InboxHost for AppInboxHost {
         self.launch().is_some_and(|l| l.has_handle(handle))
     }
 
+    fn recorded_session(&self, handle: &str) -> Option<String> {
+        self.launch()?.persisted_session_id(handle)
+    }
+
     async fn sessions(&self) -> Result<KnownSessions, String> {
         let rows = crate::mcp::session_list::read_session_list(&self.app, None).await?;
         Ok(KnownSessions::new(
@@ -3920,8 +4393,10 @@ pub async fn inbox_reply_recipient(
 /// The human replies to message `message_id` of `team`'s inbox from the Agents panel
 /// or a dashboard. `content_type` is how the reply renders (markdown by default);
 /// `summary` is its optional one-line list preview; `media` an optional GIF or image by
-/// url, which the action gate admits from the Inbox pane only.
+/// url, which the action gate admits from the Inbox pane only. `frame_id` is the frame the
+/// reply came from: only the built-in Inbox pane's picture is shown to the agent that reads it.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn reply_as_human(
     app: tauri::AppHandle,
     team: InboxTeam,
@@ -3930,8 +4405,10 @@ pub async fn reply_as_human(
     content_type: Option<inbox::MessageContentType>,
     summary: Option<String>,
     media: Option<crate::media::MediaInput>,
+    frame_id: Option<String>,
 ) -> Result<SendResult, String> {
-    reply_from_human_with_media(
+    let owner = human_media_owner(&app, frame_id.as_deref(), false);
+    reply_from_human_as(
         &AppInboxHost::port(app),
         &team.into(),
         message_id,
@@ -3939,6 +4416,7 @@ pub async fn reply_as_human(
         content_type,
         summary.as_deref(),
         media.as_ref(),
+        owner,
     )
     .await
 }

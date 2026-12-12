@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { InfoTip } from "@/components/ui/tooltip";
 import { useDragResize, type DragResizeOptions } from "@/features/viewer/views/use-drag-resize";
 import { getEffectiveShortcut, useShortcutsStore } from "@/shared/stores/shortcuts-store";
@@ -21,6 +21,9 @@ export interface PaneSize {
   /** Arrow-key step, and the Shift+arrow step. */
   step: number;
   largeStep: number;
+  /** The Page Up / Page Down step, which grow and shrink like the arrows. Omitted ⇒ those keys
+   *  do nothing. */
+  pageStep?: number;
   /** Spoken form of a size (aria-valuetext), e.g. `(n) => \`${n} pixels\``. */
   format?: (now: number) => string;
   /** Map the drag's value (whatever `resize.computeRatio` returns) to this
@@ -47,6 +50,9 @@ const HIT_PADDING_PX = 7;
  *  of a drag *end* so a resize never also collapses. */
 const CLICK_AFTER_DRAG_MS = 250;
 
+/** The slot edge's band: 4px above and 3px below the 1px line, 8px in all. */
+const SLOT_EDGE_HIT_PADDING = { start: 4, end: 3 };
+
 /** Collapsed-state colors — foreground-tinted (not the near-invisible
  *  `--border`) so the kept edge + grab handle read against the window chrome. */
 const GRIP_COLOR = "color-mix(in srgb, var(--foreground) 55%, transparent)";
@@ -59,8 +65,8 @@ interface PaneCollapseDividerProps {
   edge: PaneEdge;
   /** Whether the owning pane is currently collapsed (size 0). */
   collapsed: boolean;
-  /** Toggle the pane's collapsed state (wired to the border click). */
-  onToggle: () => void;
+  /** Toggle the pane's collapsed state (wired to the border click). A slot edge has none. */
+  onToggle?: () => void;
   /** Shortcut action id whose live binding is shown in the tooltip/label.
    *  Omitted for a pane with no toggle shortcut (the Agents list). */
   hotkeyActionId?: string;
@@ -77,6 +83,9 @@ interface PaneCollapseDividerProps {
    *  right/bottom) the 1px line. Defaults to `HIT_PADDING_PX` both sides; a pane
    *  whose neighbours carry dense controls right at the edge narrows it. */
   hitPadding?: { start: number; end: number };
+  /** The whole hit area (px) under a coarse pointer (`(pointer: coarse)`), centred on the
+   *  line. Omitted ⇒ `hitPadding` for every pointer. */
+  coarseHitPx?: number;
   /** A short status shown on the border while it applies (e.g. "Release to
    *  close" once a drag is in a snap zone). */
   dragHint?: string;
@@ -86,6 +95,16 @@ interface PaneCollapseDividerProps {
   flushStartWhenCollapsed?: boolean;
   /** Counts and pane names supplied by the owning surface. */
   collapsedBadge?: { count: number; label: string };
+  /** A slot's edge: an 8px band with a grip always drawn, always a separator. With no `onToggle`
+   *  it only resizes: nothing (click, Enter or Space) collapses it. */
+  slotEdge?: boolean;
+  /** How much further the open edge sits back from its place in the flow (a CSS length): a panel
+   *  that opens over main has its edge out at its far side, over main. */
+  offsetStart?: string;
+  /** A double-click on the divider, typically a way back to the default size. */
+  onDoubleClick?: () => void;
+  /** While collapsed, a drag still runs `resize` (a folded pane that opens to the dragged size). */
+  dragWhenCollapsed?: boolean;
   "data-testid"?: string;
 }
 
@@ -124,21 +143,32 @@ interface PaneCollapseDividerProps {
  */
 export function PaneCollapseDivider({
   edge,
-  collapsed,
+  collapsed: collapsedProp,
   onToggle,
   hotkeyActionId,
   paneLabel,
   resize,
   size,
   borderColor = "var(--border)",
-  hitPadding,
+  hitPadding: hitPaddingProp,
+  coarseHitPx,
   dragHint,
   flushStartWhenCollapsed = false,
   collapsedBadge,
+  slotEdge = false,
+  offsetStart,
+  onDoubleClick,
+  dragWhenCollapsed = false,
   "data-testid": testId,
 }: PaneCollapseDividerProps) {
-  const padStart = hitPadding?.start ?? HIT_PADDING_PX;
-  const padEnd = hitPadding?.end ?? HIT_PADDING_PX;
+  const collapsed = !slotEdge && collapsedProp;
+  // A slot's edge with no toggle only resizes.
+  const resizeOnly = slotEdge && !onToggle;
+  const hitPadding = hitPaddingProp ?? (slotEdge ? SLOT_EDGE_HIT_PADDING : undefined);
+  const coarse = useCoarsePointer(coarseHitPx !== undefined);
+  const coarsePad = coarse && coarseHitPx !== undefined ? (coarseHitPx - 1) / 2 : null;
+  const padStart = coarsePad ?? hitPadding?.start ?? HIT_PADDING_PX;
+  const padEnd = coarsePad ?? hitPadding?.end ?? HIT_PADDING_PX;
   const descriptionId = useId();
   // Timestamp of the last drag's end. Using a timestamp (not a sticky flag)
   // self-heals: a drag that ends WITHOUT a trailing click (pointercancel /
@@ -205,26 +235,34 @@ export function PaneCollapseDivider({
       ? `Open ${paneLabel}: ${collapsedBadge.label}${hint}`
       : `Expand ${paneLabel}${hint}`
     : `Resize ${paneLabel}`;
-  const tooltip = collapsed ? ariaLabel : `Click to collapse · drag to resize${hint}`;
-  const keyboardHelp = `${tooltip}. Arrow keys resize, Shift for larger steps; Home and End go to the limits; Enter collapses.`;
+  const tooltip = resizeOnly
+    ? "Drag to resize"
+    : collapsed
+      ? ariaLabel
+      : `Click to collapse · drag to resize${hint}`;
+  const pageKeys = size.pageStep ? "; Page Up and Page Down by larger steps" : "";
+  const keyboardHelp = `${tooltip}. Arrow keys resize, Shift for larger steps${pageKeys}; Home and End go to the limits${resizeOnly ? "" : "; Enter collapses"}.`;
   const now = Math.min(size.max, Math.max(size.min, liveNow ?? size.now));
 
   const handleToggle = () => {
     // Swallow the trailing click emitted right after a resize-drag; a genuine
     // click (no recent drag) toggles.
     if (performance.now() - dragEndedAtRef.current < CLICK_AFTER_DRAG_MS) return;
-    onToggle();
+    onToggle?.();
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "Enter" || e.key === " ") {
+    if (!resizeOnly && (e.key === "Enter" || e.key === " ")) {
       e.preventDefault();
-      onToggle();
+      onToggle?.();
       return;
     }
     if (collapsed) return;
-    const [grow, shrink] = GROW_SHRINK_KEYS[edge];
-    const step = e.shiftKey ? size.largeStep : size.step;
+    const [arrowGrow, arrowShrink] = GROW_SHRINK_KEYS[edge];
+    const paged = size.pageStep !== undefined && (e.key === "PageUp" || e.key === "PageDown");
+    const grow = paged ? "PageUp" : arrowGrow;
+    const shrink = paged ? "PageDown" : arrowShrink;
+    const step = paged ? size.pageStep! : e.shiftKey ? size.largeStep : size.step;
     let next: number;
     if (e.key === grow) next = size.now + step;
     else if (e.key === shrink) next = size.now - step;
@@ -243,13 +281,14 @@ export function PaneCollapseDivider({
   // Wide invisible hit area around the 1px line; negative margins keep the
   // layout footprint ~1px. Collapsed top-edge sits flush (margin 0) so it
   // doesn't overlap the viewer content above.
+  const startMargin = offsetStart ? `calc(${-padStart}px - ${offsetStart})` : -padStart;
   const hitStyle: CSSProperties = isVertical
     ? {
         boxSizing: "content-box",
         width: "1px",
         paddingLeft: padStart,
         paddingRight: padEnd,
-        marginLeft: collapsed && flushStartWhenCollapsed ? 0 : -padStart,
+        marginLeft: collapsed && flushStartWhenCollapsed ? 0 : startMargin,
         marginRight: -padEnd,
         zIndex: 20,
       }
@@ -258,7 +297,7 @@ export function PaneCollapseDivider({
         height: "1px",
         paddingTop: padStart,
         paddingBottom: padEnd,
-        marginTop: collapsed ? 0 : -padStart,
+        marginTop: collapsed ? 0 : startMargin,
         marginBottom: collapsed ? 0 : -padEnd,
         zIndex: 20,
       };
@@ -278,7 +317,14 @@ export function PaneCollapseDivider({
     // The tip is held shut for the drag: it would otherwise hang mid-viewport
     // where the drag began.
     <>
-      <InfoTip label={tooltip} open={tipOpen && !dragging} onOpenChange={setTipOpen}>
+      {/* The bubble opens at once over the line, and its arrow reaches into the hit band: it
+      takes no pointer, so a press that opened it still lands its release on the border. */}
+      <InfoTip
+        label={tooltip}
+        open={tipOpen && !dragging}
+        onOpenChange={setTipOpen}
+        contentClassName="pointer-events-none"
+      >
         <div
           tabIndex={0}
           {...(collapsed
@@ -295,13 +341,14 @@ export function PaneCollapseDivider({
           aria-label={ariaLabel}
           data-dragging={dragging || undefined}
           onKeyDown={onKeyDown}
-          onClick={handleToggle}
+          onClick={resizeOnly ? undefined : handleToggle}
+          onDoubleClick={onDoubleClick}
           data-testid={testId}
           // Arm handlers always wired (see destructure); drag handlers only when
           // expanded — a collapsed pane has nothing to size.
           onPointerEnter={onPointerEnter}
           onPointerLeave={onPointerLeave}
-          {...(collapsed ? {} : dragHandlers)}
+          {...(collapsed && !dragWhenCollapsed ? {} : dragHandlers)}
           // `select-none`: the divider is the press anchor; its hit zone overlaps
           // the neighbouring panes, so without this a drag started here anchors a
           // native text selection and highlights the adjacent content instead of
@@ -309,7 +356,23 @@ export function PaneCollapseDivider({
           className={`group relative flex-shrink-0 touch-none select-none outline-none ${isVertical ? "self-stretch" : "w-full"}`}
           style={{ position: "relative", cursor, ...hitStyle }}
         >
-          {collapsed ? (
+          {slotEdge ? (
+            <>
+              {/* The slot edge: the line, and a grip always drawn on it (muted at rest, the
+              accent while hovered, focused or dragged), since nothing else says it moves. */}
+              <div
+                aria-hidden="true"
+                className={`pointer-events-none absolute group-focus-visible:!bg-[var(--ring)] ${isVertical ? "inset-y-0 w-px -translate-x-1/2" : "inset-x-0 h-px -translate-y-1/2"}`}
+                style={{ ...onLine, backgroundColor: borderColor }}
+              />
+              <div
+                aria-hidden="true"
+                data-slot-grip=""
+                className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--muted-foreground)] opacity-50 group-hover:bg-[var(--primary)] group-hover:opacity-100 group-focus-visible:bg-[var(--ring)] group-focus-visible:opacity-100 group-data-[dragging]:bg-[var(--primary)] group-data-[dragging]:opacity-100 ${isVertical ? "top-1/2 h-8 w-[3px]" : "left-1/2 h-[3px] w-8"}`}
+                style={onLine}
+              />
+            </>
+          ) : collapsed ? (
             <>
               {/* Accent edge: a touch thicker + foreground-tinted so the collapsed
               border stands out from the window chrome (the bare --border line
@@ -396,4 +459,21 @@ function useShortcutHint(actionId: string | undefined): string {
   useShortcutsStore((s) => (actionId ? s.shortcuts[actionId] : undefined));
   const binding = actionId ? getEffectiveShortcut(actionId) : "";
   return binding ? ` (${formatKeystrokeDisplay(binding)})` : "";
+}
+
+/** Whether the pointer is coarse (touch), read only when `wanted`, and followed as it changes. */
+function useCoarsePointer(wanted: boolean): boolean {
+  const query = "(pointer: coarse)";
+  const [coarse, setCoarse] = useState(
+    () => wanted && typeof window.matchMedia === "function" && window.matchMedia(query).matches,
+  );
+  useEffect(() => {
+    if (!wanted || typeof window.matchMedia !== "function") return;
+    const list = window.matchMedia(query);
+    const changed = () => setCoarse(list.matches);
+    changed();
+    list.addEventListener("change", changed);
+    return () => list.removeEventListener("change", changed);
+  }, [wanted]);
+  return wanted && coarse;
 }

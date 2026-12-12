@@ -15,7 +15,10 @@
 //!   bench seam: the paint (the root's entries), the fill (each child folder's
 //!   entries and one status scoped to the root) and, on a tree the harness
 //!   owns, edits to one listed file. Per-folder listings time a folder's rows
-//!   and its git status both whole and scoped to the folder.
+//!   and its git status both whole and scoped to the folder. A generated tree
+//!   is a team's content in a team-shaped org ([`super::team_tree`]), and the
+//!   file view runs twice on it: as a person lists it, and as the app lists a
+//!   team's folder, through the team's view with that team as the caller.
 //! - **Equality.** The cached scan's tree must equal an uncached scan's, JSON
 //!   for JSON. It is checked once per tree, outside the timed region.
 //!
@@ -29,6 +32,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 use super::shaped_tree::{settle, ShapeMix, ShapedTree};
+use super::team_tree;
 use crate::commands::file_surface::{self, ContentAccess};
 use crate::commands::pipeline_scanner::{
     self, scan_for_bench, BenchScanCache, MetadataValidityConfig, ScanCounts,
@@ -146,7 +150,11 @@ pub struct TreeReport {
     pub stories: usize,
     pub docs: usize,
     pub classic: Vec<Scenario>,
+    /// The file view as a person lists the tree.
     pub html: HtmlReport,
+    /// The file view as the app lists a team's folder: through the team's view, with that team
+    /// as the caller. A generated tree's only; `None` on a `--root` run.
+    pub html_team: Option<HtmlReport>,
 }
 
 /// One classic-view scenario's runs.
@@ -230,8 +238,67 @@ pub struct FolderReport {
     pub list_p50_ms: f64,
     pub list_p95_ms: f64,
     pub warm_files_read: usize,
+    /// One more warm listing, outside the timed runs, split by phase.
+    pub split: ListSplit,
     pub whole: TintCall,
     pub scoped: TintCall,
+}
+
+/// One warm listing of a folder by phase. Its clock reads add time, so it is not one of the
+/// timed runs. The four shares sum to about `total_ms`, the folder's own entries: the child
+/// folders' listings for their summaries are in neither.
+#[derive(Debug, Serialize)]
+pub struct ListSplit {
+    /// The folder's admit, its readdir, its entries' stat and their sort.
+    pub enumerate_ms: f64,
+    /// Each row's admit.
+    pub admit_ms: f64,
+    /// Each row's stat.
+    pub stat_ms: f64,
+    /// The rest of each row: its head and its JSON.
+    pub build_ms: f64,
+    pub total_ms: f64,
+    /// The canonicalizes the folder's own entries made, every admission's together.
+    pub canonicalizes: usize,
+    /// `canonicalizes` over the folder's rows.
+    pub canonicalizes_per_row: f64,
+}
+
+impl ListSplit {
+    fn of(split: file_surface::RowSplit, rows: usize) -> Self {
+        Self {
+            enumerate_ms: ms(split.enumerate),
+            admit_ms: ms(split.admit),
+            stat_ms: ms(split.stat),
+            build_ms: ms(split.build),
+            total_ms: ms(split.total),
+            canonicalizes: split.canonicalizes,
+            canonicalizes_per_row: split.canonicalizes as f64 / usize::max(rows, 1) as f64,
+        }
+    }
+}
+
+/// Who lists the tree in [`measure_html`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Listing {
+    /// A person, with no view: every path in the root.
+    Human,
+    /// The app's listing of a team's own folder: the team's view, that team the caller.
+    Team,
+}
+
+impl Listing {
+    /// The access this listing reads `root`, a canonical content folder, through.
+    fn access(self, root: &Path) -> Result<ContentAccess, String> {
+        match self {
+            Self::Human => Ok(ContentAccess::new(
+                root.to_path_buf(),
+                None,
+                CallerScope::Human,
+            )),
+            Self::Team => team_tree::access(root),
+        }
+    }
 }
 
 /// One `git_tints` call shape.
@@ -251,9 +318,8 @@ pub fn run(args: &Args) -> Result<Report, String> {
     let mut trees = Vec::new();
     for &files in &args.generate {
         let work = work_dir(args)?;
-        let root = work.path().join("content");
         let mix = ShapeMix::measured();
-        let tree = ShapedTree::write_with(&root, files, &mix, args.seed)
+        let tree = team_tree::write_with(&work.path().join("org"), files, &mix, args.seed)
             .map_err(|error| format!("writing the {files}-file tree: {error}"))?;
         let cache_dir = work.path().join("scan-cache");
         trees.push(measure_generated(tree, &mix, args.runs, &cache_dir)?);
@@ -297,12 +363,18 @@ fn measure_generated(
     let mut folders = vec![String::new()];
     folders.extend(mix.wide_folder().map(str::to_owned));
     folders.push(mix.review_folders()[0].to_owned());
-    let html = measure_html(tree.root(), &folders, runs, Some(tree.root()))?;
-    if html.dirty != dirtied {
-        return Err(format!(
-            "git reports {} dirty paths, not {dirtied}",
-            html.dirty
-        ));
+    let html = measure_html(
+        tree.root(),
+        &folders,
+        runs,
+        Some(tree.root()),
+        Listing::Human,
+    )?;
+    let html_team = measure_html(tree.root(), &folders, runs, None, Listing::Team)?;
+    for dirty in [html.dirty, html_team.dirty] {
+        if dirty != dirtied {
+            return Err(format!("git reports {dirty} dirty paths, not {dirtied}"));
+        }
     }
     Ok(TreeReport {
         source: "generated",
@@ -311,6 +383,7 @@ fn measure_generated(
         docs,
         classic,
         html,
+        html_team: Some(html_team),
     })
 }
 
@@ -357,7 +430,7 @@ fn measure_root(root: &Path, args: &Args) -> Result<TreeReport, String> {
     let mut folders = vec![String::new()];
     folders.extend(by_size.into_iter().take(2).map(|(folder, _)| folder));
     // The root is read only: the edits run on the copy, or not at all.
-    let html = measure_html(&root, &folders, args.runs, copy.as_deref())?;
+    let html = measure_html(&root, &folders, args.runs, copy.as_deref(), Listing::Human)?;
     Ok(TreeReport {
         source: "root",
         files: story_count + doc_count,
@@ -365,6 +438,7 @@ fn measure_root(root: &Path, args: &Args) -> Result<TreeReport, String> {
         docs: doc_count,
         classic,
         html,
+        html_team: None,
     })
 }
 
@@ -506,6 +580,39 @@ fn assert_cache_matches_uncached(root: &Path, index: &FrontmatterCache) -> Resul
     Ok(())
 }
 
+/// How many of a folder's rows [`assert_rows_match_per_row`] compares.
+const SAMPLED_ROWS: usize = 500;
+
+/// Up to [`SAMPLED_ROWS`] of `folder`'s listed rows, spread over the listing, each equal to the
+/// row [`ContentAccess::row_for_logical_path`] gives its path: [`ContentAccess::row_for_path`]'s,
+/// in the nearest layer holding it. A view's listing builds its folder rows itself, so only its
+/// file rows are compared, and the whole listing must equal today's per-row loop's. Outside the
+/// timed runs. The unit tests check this on Linux; here it runs on the harness's filesystem,
+/// whose name case and Unicode normalisation may differ.
+fn assert_rows_match_per_row(access: &ContentAccess, folder: &str) -> Result<(), String> {
+    let rows = access.lite_rows(Some(folder))?;
+    if access.view.is_some() && rows != access.per_row_view_rows(Some(folder))? {
+        return Err(format!(
+            "{folder:?}: the listing differs from the per-row loop's"
+        ));
+    }
+    let step = usize::max(usize::div_ceil(rows.len(), SAMPLED_ROWS), 1);
+    for row in rows.iter().step_by(step) {
+        if access.view.is_some() && row["kind"] == "dir" {
+            continue;
+        }
+        let relative =
+            serde_json::Value::as_str(&row["relativePath"]).ok_or("a row has no relative path")?;
+        let expected = access.row_for_logical_path(Path::new(relative))?;
+        if *row != expected {
+            return Err(format!(
+                "{folder:?}: the listed row for {relative} differs from the row for its path"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Commit the whole tree in a new repository at its root, then dirty
 /// [`DIRTY_FILES`] docs, [`DIRTY_IN_WIDE`] of them in `wide` when the tree has
 /// one. Returns how many it dirtied.
@@ -549,20 +656,21 @@ fn commit_and_dirty(tree: &ShapedTree, wide: Option<&str>) -> Result<usize, Stri
     Ok(dirty.len())
 }
 
-/// The file view on `root`: the first paint and each of `folders`, then the
-/// edits on `edit_tree`, a tree the harness may write.
+/// The file view on `root` as `listing` lists it: the first paint and each of
+/// `folders`, then the edits on `edit_tree`, a tree the harness may write.
 fn measure_html(
     root: &Path,
     folders: &[String],
     runs: usize,
     edit_tree: Option<&Path>,
+    listing: Listing,
 ) -> Result<HtmlReport, String> {
     // Canonical, so a symlinked root (a macOS `/var` temp dir) still gives the
     // scoped status a pathspec inside git's work tree.
     let root = root
         .canonicalize()
         .map_err(|error| format!("{}: {error}", root.display()))?;
-    let access = ContentAccess::new(root.clone(), None, CallerScope::Human);
+    let access = listing.access(&root)?;
     let dirty = ContentAccess::git_tints(&access, None).len();
 
     let mut first_paint = first_paint(&access, runs)?;
@@ -583,6 +691,9 @@ fn measure_html(
         let files_read = file_surface::ROW_READS.take();
         let (rows, list) = time_runs(runs, listed)?;
         let warm_files_read = file_surface::ROW_READS.take();
+        let (profiled, split) = file_surface::RowTimes::profile(listed);
+        profiled?;
+        assert_rows_match_per_row(&access, folder)?;
         let (whole_tints, whole) = time_runs(runs, || Ok(ContentAccess::git_tints(&access, None)))?;
         let (scoped_tints, scoped) = time_runs(runs, || {
             Ok(ContentAccess::git_tints(&access, Some(&absolute)))
@@ -606,6 +717,7 @@ fn measure_html(
             list_p50_ms: percentile(&list, 50),
             list_p95_ms: percentile(&list, 95),
             warm_files_read,
+            split: ListSplit::of(split, rows.len()),
             whole: tint_call(None, whole_tints.len(), &whole),
             scoped: tint_call(pathspec, scoped_tints.len(), &scoped),
         });
@@ -962,46 +1074,69 @@ impl Report {
                     scenario.over_10s
                 ));
             }
-            let paint = &tree.html.first_paint;
-            out.push_str(&format!(
-                "file view first paint: cold {:.1} ms, warm p50 {:.1} / p95 {:.1} ms, fill {:.1} \
-                 ms, edit p50 {}, {} rows, {} files read; {} dirty; {} files' row metadata kept\n",
-                paint.paint_ms,
-                paint.warm_p50_ms,
-                paint.warm_p95_ms,
-                paint.fill_ms,
-                paint
-                    .edit_ms
-                    .map_or_else(|| "n/a".to_owned(), |edit| format!("{edit:.1} ms")),
-                paint.rows,
-                paint.files_read,
-                tree.html.dirty,
-                tree.html.row_meta_len
-            ));
-            for folder in &tree.html.folders {
-                out.push_str(&format!(
-                    "  {:<24} {:>7} rows {:>7} reads, list cold {:>9.1} ms, warm p50 {:>9.1} ms \
-                     ({} reads); status whole {} paths p50 {:.1} ms, scoped {:?} {} paths p50 \
-                     {:.1} ms\n",
-                    if folder.folder.is_empty() {
-                        "(root)"
-                    } else {
-                        folder.folder.as_str()
-                    },
-                    folder.rows,
-                    folder.files_read,
-                    folder.cold_ms,
-                    folder.list_p50_ms,
-                    folder.warm_files_read,
-                    folder.whole.paths,
-                    folder.whole.p50_ms,
-                    folder.scoped.pathspec.as_deref().unwrap_or("(none)"),
-                    folder.scoped.paths,
-                    folder.scoped.p50_ms,
-                ));
+            push_html(&mut out, "file view", &tree.html);
+            if let Some(html) = &tree.html_team {
+                push_html(&mut out, "team file view", html);
             }
         }
         out
+    }
+}
+
+/// One file view's lines of [`Report::table`], each first paint line led by `label`.
+fn push_html(out: &mut String, label: &str, html: &HtmlReport) {
+    let paint = &html.first_paint;
+    out.push_str(&format!(
+        "{label} first paint: cold {:.1} ms, warm p50 {:.1} / p95 {:.1} ms, fill {:.1} \
+         ms, edit p50 {}, {} rows, {} files read; {} dirty; {} files' row metadata kept\n",
+        paint.paint_ms,
+        paint.warm_p50_ms,
+        paint.warm_p95_ms,
+        paint.fill_ms,
+        paint
+            .edit_ms
+            .map_or_else(|| "n/a".to_owned(), |edit| format!("{edit:.1} ms")),
+        paint.rows,
+        paint.files_read,
+        html.dirty,
+        html.row_meta_len
+    ));
+    for folder in &html.folders {
+        out.push_str(&format!(
+            "  {:<24} {:>7} rows {:>7} reads, list cold {:>9.1} ms, warm p50 {:>9.1} ms \
+             ({} reads); status whole {} paths p50 {:.1} ms, scoped {:?} {} paths p50 \
+             {:.1} ms\n",
+            if folder.folder.is_empty() {
+                "(root)"
+            } else {
+                folder.folder.as_str()
+            },
+            folder.rows,
+            folder.files_read,
+            folder.cold_ms,
+            folder.list_p50_ms,
+            folder.warm_files_read,
+            folder.whole.paths,
+            folder.whole.p50_ms,
+            folder.scoped.pathspec.as_deref().unwrap_or("(none)"),
+            folder.scoped.paths,
+            folder.scoped.p50_ms,
+        ));
+        let split = &folder.split;
+        String::push_str(
+            out,
+            &format!(
+                "  {:<24} split: enumerate {:.1}, admit {:.1}, stat {:.1}, build {:.1} of \
+                 {:.1} ms; {:.1} canonicalizes a row\n",
+                "",
+                split.enumerate_ms,
+                split.admit_ms,
+                split.stat_ms,
+                split.build_ms,
+                split.total_ms,
+                split.canonicalizes_per_row,
+            ),
+        );
     }
 }
 

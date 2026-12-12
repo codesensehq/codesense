@@ -22,6 +22,15 @@ export type FakeTauriOptions = {
   runs?: import("../../../src/shared/lib/run-outcome").RunOutcomeRead[];
   runReads?: Record<string, import("../../../src/tauri/commands").RunRead>;
   records?: Array<{ id: string; title: string; body: string; pinned?: boolean }>;
+  /** Further records collections, as declared schemas, each seeded with these records. Drive
+   *  them with `recordFixture.set` and `recordFixture.remove`, which push records deltas. */
+  recordCollections?: Array<{
+    name: string;
+    scope?: "private" | "team";
+    records?: Array<{ id: string; fields: Record<string, unknown> }>;
+  }>;
+  /** Collections no schema declares, even built-in mock ones: reading one is an unknown collection. */
+  undeclaredCollections?: string[];
   /** The caller kind minted frames get. */
   kind?: "private" | "team" | "builtin" | "message";
   /** The frame record's effective grant; omitted, the frame record has none. */
@@ -48,6 +57,33 @@ export type FakeTauriOptions = {
   /** The rollup carries only this many newest messages, as the real window does; history
    *  reads then filter by conversation and `before`, newest first. Omitted: every message. */
   rollupWindow?: number;
+  /** Hub MCP servers by id: what `mcp_tools` answers, and each tool's answers to `mcp_call`.
+   *  A call takes the first rule whose `when` entries all equal its args, and that rule's
+   *  `results` in order (the last one repeats). Omitted, every server is unknown. */
+  mcp?: Record<string, FakeMcpServer>;
+  /** An app tile's reads (`app_read`): each tool's answers, chosen like `mcp` calls. Omitted,
+   *  every read answers `not-granted`, as for a page outside an app package. A published view
+   *  (`app_view`) is recorded in `window.calls` and answers ok. */
+  appReads?: FakeMcpServer["calls"];
+  /** An app tile's data verbs (`app_call`): each verb's answers, chosen by its args like
+   *  `appReads`. Omitted, every call answers `not-granted`. `app_cancel` answers ok and is
+   *  recorded in `window.calls`; the fake has no hold, so a call answers at once. */
+  appCalls?: FakeMcpServer["calls"];
+  /** An app tile instance's saved settings (`app.settings`), and the declared defaults they are
+   *  merged with. `app.setSettings` merges a patch (`null` clears a key back to its default) and
+   *  hands the effective settings to `appSettingsChanged`, as the engine's change event does. */
+  appSettings?: Record<string, unknown>;
+  appSettingsDefaults?: Record<string, unknown>;
+  /** What `app.signIn` answers. Omitted: a server that runs its own sign-in has started it. */
+  appSignIn?: unknown;
+  /** What `app.sources` answers: the tile's sources and their sign-in state. Omitted: one
+   *  `google-workspace` source whose state is unknown. */
+  appSources?: unknown;
+};
+
+export type FakeMcpServer = {
+  tools: unknown;
+  calls?: Record<string, Array<{ when?: Record<string, unknown>; results: unknown[] }>>;
 };
 
 const session = {
@@ -87,6 +123,8 @@ export function installFakeTauri(options: FakeTauriOptions = {}) {
   api.dispatches = [];
   api.answers = [];
   const pending = new Map<string, { verb: string; args: unknown }>();
+  /** How many answers each MCP call rule has given. */
+  const mcpAnswers = new Map<object, number>();
   const grants = new Map<string, unknown>();
   const frameRecords = new Map<string, any>();
   let rebound = 0;
@@ -141,6 +179,18 @@ export function installFakeTauri(options: FakeTauriOptions = {}) {
   };
   const inboxMessages = () =>
     topics.inbox.filter((row): row is InboxFixtureRow => row.rowType === "message");
+  // An app tile instance's settings: what was saved, over the declared defaults.
+  const savedSettings: Record<string, unknown> = { ...(options.appSettings ?? {}) };
+  const effectiveSettings = () => ({ ...(options.appSettingsDefaults ?? {}), ...savedSettings });
+  const setAppSettings = (patch: Record<string, unknown>) => {
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null) delete savedSettings[key];
+      else savedSettings[key] = value;
+    }
+    const settings = effectiveSettings();
+    api.appSettingsChanged?.(settings);
+    return settings;
+  };
   const emit = (event: string, payload: unknown) => {
     for (const id of listeners.get(event) ?? []) callbacks.get(id)?.({ event, id, payload });
   };
@@ -188,6 +238,7 @@ export function installFakeTauri(options: FakeTauriOptions = {}) {
     }
   };
   api.emit = emit;
+  api.setAppSettings = setAppSettings;
   /** The committed inbox change, naming the rows the projection pass touched (none: a
    *  change that names no rows). */
   const inboxChanged = (team: unknown, messageIds: number[]) =>
@@ -307,6 +358,58 @@ export function installFakeTauri(options: FakeTauriOptions = {}) {
         return { ...call, callId: crypto.randomUUID(), allowAlways: false };
       }
       if (command === "verb_settle") return null;
+      if (command === "mcp_tools" || command === "mcp_call") {
+        const server = options.mcp?.[args.server];
+        if (!server)
+          return { status: "error", error: "unknown-server", message: "No MCP server has that id." };
+        if (command === "mcp_tools") return server.tools;
+        const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+        const rule = (server.calls?.[args.tool] ?? []).find((r) =>
+          Object.entries(r.when ?? {}).every(([key, value]) => same(args.args?.[key], value)),
+        );
+        if (!rule) return { status: "error", error: "upstream", message: "No fixture answer." };
+        const taken = mcpAnswers.get(rule) ?? 0;
+        mcpAnswers.set(rule, taken + 1);
+        return rule.results[Math.min(taken, rule.results.length - 1)];
+      }
+      if (command === "app_read") {
+        if (!options.appReads)
+          return { status: "error", error: "not-granted", message: "Not an app tile." };
+        const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+        const rule = (options.appReads[args.tool] ?? []).find((r) =>
+          Object.entries(r.when ?? {}).every(([key, value]) => same(args.args?.[key], value)),
+        );
+        if (!rule) return { status: "error", error: "upstream", message: "No fixture answer." };
+        const taken = mcpAnswers.get(rule) ?? 0;
+        mcpAnswers.set(rule, taken + 1);
+        return rule.results[Math.min(taken, rule.results.length - 1)];
+      }
+      if (command === "app_call") {
+        if (!options.appCalls)
+          return { status: "error", error: "not-granted", message: "Not an app tile." };
+        const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+        const rule = (options.appCalls[args.verb] ?? []).find((r) =>
+          Object.entries(r.when ?? {}).every(([key, value]) => same(args.args?.[key], value)),
+        );
+        if (!rule) return { status: "error", error: "upstream", message: "No fixture answer." };
+        const taken = mcpAnswers.get(rule) ?? 0;
+        mcpAnswers.set(rule, taken + 1);
+        return rule.results[Math.min(taken, rule.results.length - 1)];
+      }
+      if (command === "app_cancel") return { status: "ok", cancelled: false };
+      if (command === "app_settings") return { status: "ok", settings: effectiveSettings() };
+      if (command === "app_set_settings") return { status: "ok", settings: setAppSettings(args.patch ?? {}) };
+      if (command === "app_sign_in")
+        return options.appSignIn ?? { status: "ok", started: true, signedIn: false };
+      if (command === "app_sources")
+        return (
+          options.appSources ?? {
+            status: "ok",
+            sources: [{ server: "google-workspace", signIn: { state: "unknown", checkedAt: null } }],
+          }
+        );
+      if (command === "app_view")
+        return { status: "ok", rows: args.view?.rows?.length ?? 0, cached: 0 };
       if (command === "run_read_list") return options.runs ?? [];
       if (command === "run_read") return options.runReads?.[args.runId] ?? null;
       if (command === "agent_read_roles") return { roles: options.roles ?? [] };
@@ -553,7 +656,7 @@ export function installFakeTauri(options: FakeTauriOptions = {}) {
   });
   for (const topic of Object.keys(topics))
     liveHub.seed({ topic, viewKey: "all", rev: 1, snapshot: [...topics[topic]] });
-  if (options.records) {
+  if (options.records || options.recordCollections || options.undeclaredCollections) {
     const invoke = api.__TAURI_INTERNALS__.invoke;
     const commands = recordsHandlers(
       { emit } as MockEventBus,
@@ -567,6 +670,20 @@ export function installFakeTauri(options: FakeTauriOptions = {}) {
           "live_hub_window",
         ].map((name) => [name, (args: Record<string, unknown>) => invoke(name, args)]),
       ),
+      (builtin) => [
+        // A built-in collection keeps its own declaration; seeding only adds records to it.
+        ...builtin.filter((c) => !options.undeclaredCollections?.includes(c.name)),
+        ...(options.recordCollections ?? [])
+          .filter((c) => !builtin.some((b) => b.name === c.name))
+          .map((c) => ({
+            name: c.name,
+            scope: c.scope ?? ("private" as const),
+            id: "slug" as const,
+            fields: {},
+            order: [],
+            options: { humanOnly: [] },
+          })),
+      ],
     );
     let seedFrame: any;
     let failWrites = false;
@@ -589,8 +706,44 @@ export function installFakeTauri(options: FakeTauriOptions = {}) {
           slot: "right-pane",
         },
       });
-      for (const note of options.records!) await createNote(note);
+      for (const note of options.records ?? []) await createNote(note);
+      for (const c of options.recordCollections ?? [])
+        for (const record of c.records ?? []) await setRecord(c.name, record.id, record.fields);
     })();
+    const setRecord = async (collection: string, id: string, fields: Record<string, unknown>) => {
+      const args = { collection, id, fields };
+      const exists = await Promise.resolve()
+        .then(() =>
+          commands.records_call({
+            frameId: seedFrame.frameId,
+            operation: "read",
+            args: { collection, id },
+          }),
+        )
+        .then(
+          () => true,
+          () => false,
+        );
+      return commands.records_call({
+        frameId: seedFrame.frameId,
+        operation: exists ? "setFields" : "create",
+        args: exists ? args : { ...args, body: "" },
+      });
+    };
+    api.recordFixture = {
+      set: async (collection: string, id: string, fields: Record<string, unknown>) => {
+        await ready;
+        return setRecord(collection, id, fields);
+      },
+      remove: async (collection: string, id: string) => {
+        await ready;
+        return commands.records_call({
+          frameId: seedFrame.frameId,
+          operation: "delete",
+          args: { collection, id },
+        });
+      },
+    };
     let releasePrompt: (() => void) | undefined;
     api.noteFixture = {
       create: async (note: NonNullable<FakeTauriOptions["records"]>[number]) => {

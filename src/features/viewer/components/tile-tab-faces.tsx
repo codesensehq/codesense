@@ -7,8 +7,19 @@
  *
  * Faces are pure: the window reads a tab's data and hands it in.
  */
-import { createContext, useContext } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, Lock } from "lucide-react";
+import { createContext, useContext, type ReactNode } from "react";
+import {
+  Bot,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Image as ImageIcon,
+  Lock,
+  Monitor,
+  PenTool,
+  Settings,
+  Users,
+} from "lucide-react";
 
 import {
   DropdownMenu,
@@ -20,12 +31,19 @@ import type { DocBadge, DocBadgeSeverity } from "@/features/dashboard/components
 import { dashboardRefOfKey } from "@/features/dashboard/lib/dashboard-ref";
 import type { SourceRepo } from "@/features/git-sync/lib/source-redline-source";
 import { worktreeActions } from "@/features/git-sync/lib/use-story-worktrees";
+import { useRoomUnreadForYou } from "@/features/workspace-chat/hooks/use-room-unread-for-you";
 import { StageRail } from "@/shared/components/stage-rail";
+import { BrowserTabIcon } from "@/features/browser/components/browser-tab-icon";
 import { useCopyToClipboard } from "@/shared/hooks/use-copy-to-clipboard";
+import { isExcalidrawFile, isImageFile } from "@/features/viewer/lib/tile-doc-file";
 import { basename, dirname } from "@/shared/lib/path";
-import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { scopeNameOf } from "@/shared/lib/scope-name";
+import { resolveVirtualTabTitle } from "@/shared/lib/virtual-viewer-registry";
+import { pageNameOfKey, tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { revealPath, type FrameTeam } from "@/tauri/commands";
 
+import { appTileNameOfKey } from "../lib/app-tile-title";
+import { terminalTabNameOf } from "../lib/tab-names-by-session";
 import { MiddleTruncate } from "./middle-truncate";
 import type { TileTab } from "./tile-tab-bar";
 
@@ -52,7 +70,8 @@ export function storyTabFace({
   };
 }
 
-/** A file in a team's content: its name, its folder muted after it, its path in full. */
+/** A file in a team's content: its name, its folder muted after it, its path in full; an image
+ *  wears the image glyph, an Excalidraw drawing the pen. */
 export function fileTabFace({ key, path }: { key: string; path: string }): TileTab {
   return {
     key,
@@ -60,23 +79,26 @@ export function fileTabFace({ key, path }: { key: string; path: string }): TileT
     name: basename(path),
     folder: dirname(path) || undefined,
     fullName: path,
+    ...(isImageFile(path) ? { icon: <ImageIcon size={12} className="opacity-70" /> } : {}),
+    ...(isExcalidrawFile(path) ? { icon: <PenTool size={12} className="opacity-70" /> } : {}),
   };
 }
 
-/** An HTML file: its title and where it comes from, its team's chip and its unread badge. */
+/** An HTML file: its title and where it comes from, its context repo's chip and its unread
+ *  badge. */
 export function htmlTabFace({
   key,
   name,
   source,
-  team,
+  scope,
   badge,
 }: {
   key: string;
   name: string;
-  /** Where the file comes from: its team's content, a pane folder, a pack. */
+  /** Where the file comes from: its context repo, a pane folder, a pack. */
   source: string;
-  /** Its team, for a file from another team than the one on screen. */
-  team?: string | null;
+  /** Its context repo's name, for a file of another context repo than the one on screen. */
+  scope?: string | null;
   badge?: DocBadge | null;
 }): TileTab {
   const unread = badge && badge.count > 0 ? unreadLabel(badge) : null;
@@ -84,9 +106,9 @@ export function htmlTabFace({
     key,
     kind: "file",
     name,
-    fullName: [`${name} · ${source}`, team, unread].filter(Boolean).join(" · "),
+    fullName: [`${name} · ${source}`, scope, unread].filter(Boolean).join(" · "),
     badge: badge && badge.count > 0 ? <UnreadBadge badge={badge} /> : undefined,
-    chip: team ? <TeamChip team={team} /> : undefined,
+    chip: scope ? <ScopeChip scope={scope} /> : undefined,
   };
 }
 
@@ -95,41 +117,83 @@ export function diffTabFace({ key, row }: { key: string; row?: DiffWorktreeRow }
   return {
     key,
     kind: "diff",
-    name: row ? `Diff ${row.branch}` : "Diff",
+    name: row ? `Diff ${row.branch || row.id}` : "Diff",
     fullName: row ? `Diff ${worktreeLabel(row)}` : undefined,
   };
 }
 
-/** A tab's face from its key, for a tab whose data the window has not read: with the team on
- *  screen, an HTML file from another team shows that team's chip, and with its frame's badge,
- *  its unread count. */
+/** A workspace's Party room: the users glyph in the room's violet, and the person's unread count
+ *  in the room, which every surface showing the room shares. */
+function partyTabFace({ key, room }: { key: string; room: string }): TileTab {
+  return {
+    key,
+    kind: "party",
+    name: "Party",
+    fullName: "Party chat",
+    icon: <Users size={12} aria-hidden style={{ color: "var(--theme-chat-party-bg)" }} />,
+    badge: <PartyUnreadBadge room={room} />,
+  };
+}
+
+function PartyUnreadBadge({ room }: { room: string }) {
+  const unread = useRoomUnreadForYou(room);
+  if (unread <= 0) return null;
+  return (
+    <span
+      data-tile-tab-badge=""
+      data-party-unread=""
+      aria-label={`${unread} unread`}
+      className="rounded px-1 text-[0.65rem] font-semibold tabular-nums"
+      style={{ background: "var(--theme-chat-party-bg)", color: "var(--theme-chat-party-fg)" }}
+    >
+      {unread > 99 ? "99+" : unread}
+    </span>
+  );
+}
+
+/** A tab's face from its key, for a tab whose data the window has not read: an HTML file or an
+ *  agent of another context repo than the one on screen shows that repo's chip, and an HTML file
+ *  with its frame's badge, its unread count. */
 export function tabFaceOfKey(
   key: string,
   seen: { onScreen?: FrameTeam | null; badge?: DocBadge | null } = {},
 ): TileTab {
   // A key no tab kind reads (a workspace leaf's own id) faces as a terminal does.
   const kind = tileKindOf(key) ?? "shell";
+  // An app's tile is named by its app, never by its file, its extension or its folder.
+  const app = kind === "file" || kind === "path" || kind === "app" ? appTileNameOfKey(key) : null;
+  if (app) return { key, kind, name: app, fullName: app, badge: unreadBadge(seen.badge) };
   switch (kind) {
     case "dashboard": {
       const ref = dashboardRefOfKey(key);
-      const owner = ref?.scope === "team" ? ref.team : ref?.org;
-      return { key, kind, name: ref?.id ?? key, fullName: ref ? `${ref.id} · ${owner}` : key };
+      return {
+        key,
+        kind,
+        name: ref?.id ?? key,
+        fullName: ref ? `${ref.id} · ${scopeNameOf(ref.org)}` : key,
+      };
     }
     case "file": {
       const ref = tileRefOfKey(key);
-      const { org = "", team = "", path = key } = ref?.kind === "file" ? ref : {};
-      const elsewhere =
-        !!seen.onScreen && (seen.onScreen.org !== org || seen.onScreen.team !== team);
+      const { org = "", path = key } = ref?.kind === "file" ? ref : {};
+      const elsewhere = !!seen.onScreen && seen.onScreen.org !== org;
       return /\.html?$/i.test(path)
         ? htmlTabFace({
             key,
             name: basename(path),
-            source: team,
-            team: elsewhere ? team : null,
+            source: scopeNameOf(org),
+            scope: elsewhere ? scopeNameOf(org) : null,
             badge: seen.badge,
           })
         : fileTabFace({ key, path });
     }
+    case "path": {
+      // A file outside its team's content: its base name, its absolute path in full.
+      const ref = tileRefOfKey(key);
+      return fileTabFace({ key, path: ref?.kind === "path" ? ref.path : key });
+    }
+    case "app":
+      return { key, kind, name: appTileNameOfKey(key) ?? key };
     case "story":
       return storyTabFace({ key, storyId: key.slice("story-page:".length) });
     case "diff":
@@ -140,28 +204,52 @@ export function tabFaceOfKey(
       return { key, kind, name: "Inbox", fullName: `Inbox · ${key.slice("inbox:".length)}` };
     case "agent": {
       const [, org = "", agent = key] = /^agent:([^:]+):(.+)$/.exec(key) ?? [];
-      const team = agent.slice(0, Math.max(0, agent.indexOf("/")));
-      // An agent of another team than the one on screen shows its team's chip.
-      const elsewhere =
-        !!seen.onScreen && !!team && (seen.onScreen.org !== org || seen.onScreen.team !== team);
+      const name = agent.slice(agent.indexOf("/") + 1);
+      // An agent of another context repo than the one on screen shows that repo's chip.
+      const elsewhere = !!seen.onScreen && !!org && seen.onScreen.org !== org;
       return {
         key,
         kind,
-        name: agent.slice(agent.indexOf("/") + 1),
-        fullName: org ? `${agent} · ${org}` : agent,
-        chip: elsewhere ? <TeamChip team={team} /> : undefined,
+        name,
+        fullName: org ? `${name} · ${scopeNameOf(org)}` : name,
+        chip: elsewhere ? <ScopeChip scope={scopeNameOf(org)} /> : undefined,
       };
     }
     case "shell":
-      return { key, kind, name: key };
+      // The terminal's own name once its tab is known; a bare id may also be a workspace's.
+      return { key, kind, name: terminalTabNameOf(key) ?? key };
+    case "party":
+      return partyTabFace({ key, room: key.slice("party:".length) });
+    case "browser":
+      // The page's title once it names itself; the window passes it in (`use-cell-tabs`). The
+      // page's favicon once known (`browser:favicon`), else a globe.
+      return { key, kind, name: "New tab", icon: <BrowserTabIcon tileKey={key} /> };
+    case "page": {
+      // A page faces as its viewer tab did: the title its registration gives.
+      const ref = tileRefOfKey(key);
+      const path = ref?.kind === "page" ? ref.path : key;
+      const icon = PAGE_ICONS[pageNameOfKey(key) ?? ""];
+      return { key, kind, name: resolveVirtualTabTitle(path) ?? path, ...(icon ? { icon } : {}) };
+    }
   }
 }
+
+/** The icons the file area's pages wear on their tabs: the ones their menu rows show. */
+const PAGE_ICONS: Record<string, ReactNode> = {
+  agents: <Bot size={12} className="opacity-70" />,
+  settings: <Settings size={12} className="opacity-70" />,
+  machines: <Monitor size={12} className="opacity-70" />,
+};
 
 const SEVERITY_CLASS: Record<DocBadgeSeverity, string> = {
   info: "bg-muted text-muted-foreground",
   warning: "bg-warning-wash text-warning-ink",
   error: "bg-destructive/20 text-destructive",
 };
+
+function unreadBadge(badge?: DocBadge | null): ReactNode {
+  return badge && badge.count > 0 ? <UnreadBadge badge={badge} /> : undefined;
+}
 
 function unreadLabel(badge: DocBadge): string {
   return badge.severity === "info"
@@ -182,8 +270,9 @@ function UnreadBadge({ badge }: { badge: DocBadge }) {
   );
 }
 
-/** A file tab whose tile shows a private file over the team's: its "Private override" chip,
- *  after any team chip, and the words in its full name. */
+/** A file tab whose tile shows a private file over the team's: its lock chip, "Private", after
+ *  any team chip, and the words in its full name. The chip is short, and the tab clips its
+ *  content, so the lock, the name and ✕ never overlap in a narrow tab (SV-TW-331). */
 export function withPrivateOverride(face: TileTab): TileTab {
   return {
     ...face,
@@ -194,20 +283,21 @@ export function withPrivateOverride(face: TileTab): TileTab {
         <span
           aria-hidden
           data-private-override=""
+          title="Private override"
           className="ml-1 inline-flex items-center gap-0.5 rounded bg-foreground/5 px-1 text-[0.65rem] text-muted-foreground ring-1 ring-inset ring-border"
         >
           <Lock size={9} />
-          Private override
+          Private
         </span>
       </>
     ),
   };
 }
 
-function TeamChip({ team }: { team: string }) {
+function ScopeChip({ scope }: { scope: string }) {
   return (
     <span aria-hidden className="rounded bg-foreground/5 px-1 text-[0.65rem] text-muted-foreground">
-      {team}
+      {scope}
     </span>
   );
 }
@@ -248,7 +338,9 @@ export const diffKeyOfRow = (row: Pick<DiffWorktreeRow, "kind" | "id">) =>
 
 /** A row as the picker names it: "branch (context)", or "machine, branch" for a machine's. */
 function worktreeLabel(row: DiffWorktreeRow): string {
-  return row.machine ? `${row.machine}, ${row.branch}` : `${row.branch} (${row.kind})`;
+  // A folder no story owns has no branch to name: its folder does.
+  const name = row.branch || row.id;
+  return row.machine ? `${row.machine}, ${name}` : row.branch ? `${name} (${row.kind})` : name;
 }
 
 /** What a row says after its name: its file count, "remote", or its machine's offline state. */

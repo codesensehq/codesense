@@ -10,7 +10,7 @@ const flag = vi.hoisted(() => ({ on: true }));
 vi.mock("@/tauri/commands", () => commands);
 vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: () => Promise.resolve(flag.on) }));
 
-import { readWindowPins, writeWindowPins } from "./window-pins";
+import { WINDOW_PINS_MAX, readWindowPins, writeWindowPins } from "./window-pins";
 
 beforeEach(() => {
   flag.on = true;
@@ -31,10 +31,12 @@ describe("a window's pins", () => {
     expect(commands.windowPinsWrite).toHaveBeenCalledWith(keys);
   });
 
-  it("refuse a fourth pin, as the store says", async () => {
-    commands.windowPinsWrite.mockResolvedValue({ refused: "fourth" });
-    const four = ["a", "b", "c", "d"].map((k) => `ws-${k}`);
-    expect(await writeWindowPins(four)).toEqual({ refused: "fourth" });
+  it("take a 64th pin and refuse a 65th, as the store says", async () => {
+    const keys = (n: number) => Array.from({ length: n }, (_, i) => `ws-${i}`);
+    expect(await writeWindowPins(keys(WINDOW_PINS_MAX))).toEqual({ ok: true });
+    commands.windowPinsWrite.mockResolvedValue({ refused: "full" });
+    expect(await writeWindowPins(keys(WINDOW_PINS_MAX + 1))).toEqual({ refused: "full" });
+    expect(WINDOW_PINS_MAX).toBe(64);
   });
 
   it("refuse a write with no active org", async () => {

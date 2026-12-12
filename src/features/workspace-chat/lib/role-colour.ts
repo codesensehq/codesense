@@ -31,6 +31,31 @@ function hashHandle(handle: string): number {
   return h >>> 0;
 }
 
+/**
+ * The colour of each named role, read as a label beside a sender's name. Mid-lightness hues, so
+ * the label (mixed toward the chat's text colour) reads in both themes; researcher and reviewer
+ * are far apart (lime vs teal).
+ */
+const ROLE_COLOURS: Readonly<Record<string, string>> = {
+  researcher: "#a8d64a", // lime
+  reviewer: "#56d4bc", // teal
+  tester: "#e86aa6", // pink
+  writer: "#9c7cf0", // violet
+  builder: "#e8a63a", // amber
+};
+
+/** The colour of a named role (case-insensitive, a leading `#` allowed); null for an unknown one. */
+export function colourForRole(role: string | null | undefined): string | null {
+  const key = role?.trim().replace(/^#/, "").toLowerCase();
+  if (!key || !Object.hasOwn(ROLE_COLOURS, key)) return null;
+  return ROLE_COLOURS[key];
+}
+
+/** A role's colour, else the handle's hashed one for a role nobody mapped. */
+export function roleLabelColour(role: string, handle: string): string {
+  return colourForRole(role) ?? colourForHandle(handle);
+}
+
 /** Pick a stable role colour from the handle. */
 export function colourForHandle(handle: string): string {
   if (!handle) return PALETTE[0];

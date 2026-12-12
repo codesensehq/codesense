@@ -95,36 +95,6 @@ describe("foregroundLayout — setters", () => {
   });
 });
 
-describe("expandTerminalOnOpen (SW-FX-35) — pair-safe show-the-terminal", () => {
-  it("from a cold viewer layoutMode, sets the gate pair (visible + non-viewer)", () => {
-    useViewerStore.setState({ layoutMode: "viewer", lastTerminalMode: "shared" });
-    useViewerStore.getState().expandTerminalOnOpen();
-    const s = useViewerStore.getState();
-    expect(s.terminalVisible).toBe(true);
-    expect(s.layoutMode).toBe("shared"); // unset lastTerminalMode → shared
-  });
-
-  it("restores the user's last terminal mode ('console')", () => {
-    useViewerStore.setState({
-      layoutMode: "viewer",
-      lastTerminalMode: "console",
-    });
-    useViewerStore.getState().expandTerminalOnOpen();
-    expect(useViewerStore.getState().layoutMode).toBe("console");
-  });
-
-  it("is a no-downgrade when already shared (idempotent for the already-open case)", () => {
-    useViewerStore.setState({
-      layoutMode: "shared",
-      lastTerminalMode: "shared",
-    });
-    useViewerStore.getState().expandTerminalOnOpen();
-    const s = useViewerStore.getState();
-    expect(s.layoutMode).toBe("shared");
-    expect(s.terminalVisible).toBe(true);
-  });
-});
-
 describe("foregroundLayout — persistence", () => {
   it("round-trips sizes + direction through persist → reload", async () => {
     useViewerStore.getState().setForegroundDirection(TEAM, "column");
@@ -277,8 +247,17 @@ describe("foregroundLayout — expanded (global, D68) + preset", () => {
   });
 
   it("defaultForegroundLayout derives preset from direction (legacy entries)", () => {
+    useViewerStore.getState().setForegroundDirection(TEAM, "row");
+    // A direction alone leaves "row" → preset "columns".
+    expect(useViewerStore.getState().foregroundLayout[TEAM]?.preset).toBe("columns");
+  });
+
+  it("a dragged divider makes the arrangement the person's own: it reads Custom", () => {
+    useViewerStore.getState().setForegroundPanelSizes(TEAM, [70, 30]);
+    expect(useViewerStore.getState().foregroundLayout[TEAM]?.direction).toBe("row");
+    expect(useViewerStore.getState().foregroundLayout[TEAM]?.preset).toBe("custom");
+    // Dragged back to an even split, it is the preset again.
     useViewerStore.getState().setForegroundPanelSizes(TEAM, [50, 50]);
-    // sizes-only setter leaves direction "row" → preset "columns".
     expect(useViewerStore.getState().foregroundLayout[TEAM]?.preset).toBe("columns");
   });
 });

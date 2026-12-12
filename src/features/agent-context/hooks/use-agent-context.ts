@@ -40,6 +40,8 @@ export interface PivotAgent {
   name: string;
   /** The face its definition picked, if any (else one is dealt from its key). */
   avatar: string | null;
+  /** The definition's revision, once the list has landed. */
+  revision?: number;
 }
 
 export type ContextEditAction = "add" | "remove";
@@ -50,8 +52,8 @@ export interface AgentContextPivot {
   agents: PivotAgent[];
   /** The team's source repos, for "· in ‹Repo›". */
   repos: SourceRepoSlug[];
-  /** The effective selection; `null` = Team (everything). A persisted agent or repo that is
-   *  gone reads as Team (everything) / no repo, with no write. */
+  /** The effective selection; `null` = Everything. A persisted agent or repo that is
+   *  gone reads as Everything / no repo, with no write. */
   agent: PivotAgent | null;
   repo: SourceRepoSlug | null;
   select: (next: AgentContextSelection | null) => void;
@@ -82,7 +84,12 @@ function teamAgentsOf(rows: AgentRow[] | null, org: string, team: string | null)
   if (!rows || !team) return [];
   return rows
     .filter((r) => r.scope === "team" && r.org === org && r.team === team && !r.archived)
-    .map((r) => ({ key: r.key, name: r.name.trim() || idOfKey(r.key), avatar: r.avatar }))
+    .map((r) => ({
+      key: r.key,
+      name: r.name.trim() || idOfKey(r.key),
+      avatar: r.avatar,
+      revision: r.revision,
+    }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -109,7 +116,7 @@ function touchesWantSet(
 const FILE_CHANGE_SETTLE_MS = 300;
 
 /**
- * SW-XS-15 — the left nav's "Context for ‹Agent› · in ‹Repo›" pivot for one team view: the
+ * SW-XS-15 — the left nav's "For agent: ‹Agent› · in ‹Repo›" pivot for one team view: the
  * persisted selection (`viewer-store.selectedAgentContext[teamKey]`), the agent's resolved
  * want set (`agent_context_preview`, re-resolved when the agent changes elsewhere or a file
  * under its want set changes), and the right-click edits (`agent_context_update`, one
@@ -133,7 +140,7 @@ export function useAgentContext(teamKey: string, enabled = true): AgentContextPi
   const agents = useMemo(() => teamAgentsOf(rows, orgSlug, teamName), [rows, orgSlug, teamName]);
 
   // Read-time coercion: until the list lands, trust the persisted key (named by its id);
-  // after, an agent that is gone reads as Team (everything).
+  // after, an agent that is gone reads as Everything.
   const agent = useMemo<PivotAgent | null>(() => {
     if (!raw) return null;
     if (rows === null) return { key: raw.agentKey, name: idOfKey(raw.agentKey), avatar: null };

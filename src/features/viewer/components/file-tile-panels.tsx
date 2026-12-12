@@ -6,8 +6,10 @@
  * isn't editing (raw edit is the one frontmatter writer, as in the viewer); and the "Relate a
  * file…" picker. A click anywhere in the tile outside a frame focuses its panels, which focuses
  * the tile (`tile-focus-feed.ts`), as a click in the viewer focuses its content. The body keeps its place in the tree as a
- * panel opens or closes, so it never remounts. A file tile never holds a read-only layered doc,
- * so the band opens writable.
+ * panel opens or closes, so it never remounts. Under the body, a line says when an outside change
+ * reloaded the file (`FileTileFooter`). A file tile never holds a read-only layered doc,
+ * so the band opens writable. A file app's slots (`file-app.ts`) sit around the body: its bar
+ * above, its status line below.
  */
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
@@ -20,8 +22,15 @@ import { useOrgStore } from "@/shared/stores/org-store";
 import { listSourceReposForTeam, type SourceRepoOption } from "@/tauri/commands";
 
 import type { TileDocFile } from "../lib/tile-doc-file";
+import { useFileCopy } from "../lib/tile-file-copy";
+import { useDirtyTileFiles } from "../lib/tile-dirty-guard";
 import { useTileFileEditing } from "../lib/tile-file-edit";
 import { setTileFilePanel, useTileFilePanel } from "../lib/tile-file-panels";
+import { takeReveal, useRevealRequest, type RevealTarget } from "../lib/tile-file-reveal";
+import { fileAppOf } from "@/shared/tiling/file-app";
+import "./file-app-slots";
+import { FileTileFooter } from "./file-tile-footer";
+import { FileHistoryDialog } from "./file-history-dialog";
 import { FindBar } from "./find-bar";
 import { MetadataBand } from "./metadata-band";
 import { QuickOpenDialog } from "./quick-open-dialog";
@@ -36,20 +45,49 @@ interface Props {
 export function FileTilePanels({ tileKey, file, children }: Props) {
   const metadataOpen = useTileFilePanel(tileKey, "metadata");
   const findOpen = useTileFilePanel(tileKey, "find");
-  const editing = useTileFileEditing(tileKey);
+  const historyOpen = useTileFilePanel(tileKey, "history");
+  const copy = useFileCopy();
+  // A code tile is always its editor: no Rendered side, so find is the editor's own.
+  const spec = fileAppOf(file.filePath);
+  const editing = useTileFileEditing(tileKey, copy) || spec?.id === "code";
+  const AppBar = spec?.appBar;
+  const StatusLine = spec?.statusLine;
+  const dirty = useDirtyTileFiles(copy).has(tileKey);
   const panelsRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   // Edit closes find: the editor has its own, and find's marks never land in it.
   useEffect(() => {
     if (editing) setTileFilePanel(tileKey, "find", false);
   }, [editing, tileKey]);
+  const reveal = useRevealRequest(tileKey);
+  // A code tile's editor takes its own line, a PDF its page and a sheet its cell; the other types take theirs here.
+  useEffect(() => {
+    if (!reveal || spec?.id === "code" || spec?.id === "pdf" || spec?.id === "sheet") return;
+    let tries = 0;
+    const attempt = () => {
+      const body = bodyRef.current;
+      if (body && revealIn(body, reveal.target, editing)) return takeReveal(tileKey, reveal.id);
+      if ((tries += 1) >= REVEAL_TRIES) return takeReveal(tileKey, reveal.id);
+      timer = window.setTimeout(attempt, REVEAL_RETRY_MS);
+    };
+    let timer = window.setTimeout(attempt, 0);
+    return () => window.clearTimeout(timer);
+  }, [reveal, spec?.id, editing, tileKey]);
   return (
     <div
       ref={panelsRef}
       tabIndex={-1}
       data-file-tile-panels=""
+      // The file the tile shows, for the engine's scope check when an agent reads or drives it;
+      // what it shows of the file is upstream content, the bars around it the host's own.
+      data-cs-file={file.filePath}
       className="flex h-full min-h-0 flex-col outline-none"
     >
+      {AppBar && (
+        <div data-cs-trusted="" className="contents">
+          <AppBar tileKey={tileKey} />
+        </div>
+      )}
       <FindBar
         visible={findOpen && !editing}
         onClose={() => {
@@ -61,12 +99,51 @@ export function FileTilePanels({ tileKey, file, children }: Props) {
         scopeName={basename(file.filePath)}
       />
       {metadataOpen && !editing && <TileMetadataBand tileKey={tileKey} file={file} />}
-      <div ref={bodyRef} className="relative min-h-0 flex-1">
-        {children}
-      </div>
+      <FileTileFooter path={file.filePath} dirty={dirty}>
+        <div ref={bodyRef} className="relative h-full min-h-0">
+          {children}
+        </div>
+      </FileTileFooter>
+      {StatusLine && <StatusLine tileKey={tileKey} />}
       <TileRelatePicker tileKey={tileKey} file={file} />
+      {historyOpen && (
+        <FileHistoryDialog
+          path={file.filePath}
+          onClose={() => setTileFilePanel(tileKey, "history", false)}
+        />
+      )}
     </div>
   );
+}
+
+/** How long a reveal waits for the body to draw the line or heading it names. */
+const REVEAL_TRIES = 10;
+const REVEAL_RETRY_MS = 100;
+
+/** Scrolls `body` to `target`: a heading in the rendered page, or a line of the Source editor (a
+ *  line, or the heading's own line). False while what it names is not drawn yet. */
+function revealIn(body: HTMLElement, target: RevealTarget, source: boolean): boolean {
+  // A page is a PDF's and a cell a sheet's: their own bodies take them.
+  if ("page" in target || "cell" in target) return true;
+  let el: Element | undefined;
+  if (source) {
+    const lines = [...body.querySelectorAll(".cm-line")];
+    el =
+      "line" in target
+        ? lines[target.line - 1]
+        : lines.find((l) => (l.textContent ?? "").replace(/^#+\s*/, "").trim() === target.heading);
+  } else if ("heading" in target) {
+    const want = target.heading.toLowerCase();
+    el = [...body.querySelectorAll("h1,h2,h3,h4,h5,h6")].find(
+      (h) => (h.textContent ?? "").trim().toLowerCase() === want,
+    );
+  } else {
+    // A rendered page has no lines to land on: the open shows it from the top.
+    return true;
+  }
+  if (!el) return false;
+  el.scrollIntoView({ block: "start" });
+  return true;
 }
 
 function TileMetadataBand({ tileKey, file }: { tileKey: string; file: TileDocFile }) {

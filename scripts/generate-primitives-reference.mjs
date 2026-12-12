@@ -809,9 +809,8 @@ const INVOKE_META = {
 
 // ---------------------------------------------------------------------------
 // Kit SDK — the shortcuts the viewer shim binds onto `window.codesense`.
-// Driven by the inventory + the `LINK_INTERCEPTOR_JS` / `DATA_READS_JS` method
-// list in `viewer.rs`. The parser below checks that every method named here
-// still appears in the shim source (so a removed method surfaces loudly).
+// The members come from the page SDK; this table only describes them, and
+// `staleMetaWarnings` names an entry whose member is gone.
 // ---------------------------------------------------------------------------
 const KIT = [
   {
@@ -1127,6 +1126,14 @@ const KIT = [
       "Nudge callback — fires with no payload whenever the host pushes `codesense:inbox-changed`.",
     example:
       'codesense.onInboxChanged(async () => {\n  const items = await codesense.inbox({ scope: "team" });\n  renderInbox(items);\n});',
+  },
+  {
+    name: "codesense.onPrefsChanged",
+    category: "data-read",
+    wraps: "codesense:prefs-changed listener",
+    description:
+      "Fires with the prefs another open frame of the same entry wrote (the same Inbox message shown in two places), never for the page's own `setPrefs`. Re-render from them, so a card answered in one place shows the answer in both.",
+    example: "codesense.onPrefsChanged((prefs) => render(prefs));",
   },
   {
     name: "codesense.routines",
@@ -1817,6 +1824,14 @@ const EVENT_META = {
       "Internal focus notification: the host records frame ownership and delivers focus-in for ordinary entry. A return from host UI preserves the focus-return anchor.",
     example: "// Posted automatically by the shim.",
   },
+  "codesense:frame-press": {
+    direction: "doc-to-parent",
+    payload: "{}",
+    timing: "On a trusted primary-button press inside the child document",
+    description:
+      "Internal tile focus notification: the host focuses the tile holding the frame, even when the frame already had focus. It sends no focus-in, so a press is not a second entry.",
+    example: "// Posted automatically by the shim.",
+  },
   "codesense:key-escape": {
     direction: "doc-to-parent",
     payload: "{}",
@@ -1982,6 +1997,14 @@ const EVENT_META = {
     description:
       "Nudge for `watchInbox` / `onInboxChanged` listeners. Inbox changes only: a sessions change never fires it.",
     example: "codesense.onInboxChanged(() => codesense.inbox({}).then(render));",
+  },
+  "codesense:prefs-changed": {
+    direction: "parent-to-doc",
+    payload: "`{prefs}`: the prefs as the other frame wrote them.",
+    timing: "On another open frame's `setPrefs` to the same entry",
+    description:
+      "Nudge for `onPrefsChanged` listeners: another open frame of this page's prefs entry (the same Inbox message open in two places) wrote its prefs. Never sent for the page's own write.",
+    example: "codesense.onPrefsChanged((prefs) => render(prefs));",
   },
   "codesense:agent-activity-changed": {
     direction: "parent-to-doc",
@@ -2223,6 +2246,27 @@ function verbCategory(verb, lanes) {
 // ---------------------------------------------------------------------------
 
 /**
+ * A warning for each INVOKE_META or KIT entry that describes nothing: its verb or member is no
+ * longer in the page SDK, so the entry is dead and goes.
+ */
+export function staleMetaWarnings(verbNames, memberNames) {
+  const verbs = new Set(verbNames);
+  const members = new Set(memberNames);
+  const stale = [];
+  for (const name of Object.keys(INVOKE_META))
+    if (!verbs.has(name) && !verbs.has(`inbox.${name}`))
+      stale.push(
+        `generate-primitives-reference: INVOKE_META entry '${name}' names no page SDK verb; delete it.`,
+      );
+  for (const { name } of KIT)
+    if (!members.has(name))
+      stale.push(
+        `generate-primitives-reference: KIT entry '${name}' names no page SDK member; delete it.`,
+      );
+  return stale;
+}
+
+/**
  * Pure build — reads the source models, returns `{ doc, warnings }`. Export it
  * for the test harness; `main()` writes / compares the committed file.
  */
@@ -2276,6 +2320,12 @@ export function buildManifest(root = ROOT) {
     group.push(member);
     memberGroups.set(name, group);
   }
+  warnings.push(
+    ...staleMetaWarnings(
+      sdk.verbs.map((verb) => verb.name),
+      memberGroups.keys(),
+    ),
+  );
   const kit = [...memberGroups].map(([name, members]) => {
     const meta = KIT.find((k) => k.name === name);
     return {

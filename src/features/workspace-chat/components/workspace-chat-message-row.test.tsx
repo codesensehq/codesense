@@ -9,10 +9,12 @@ import { WorkspaceChatMessageRow } from "./workspace-chat-message-row";
 
 const readWorkspaceChatMedia = vi.hoisted(() => vi.fn());
 const loadWorkspaceChatMedia = vi.hoisted(() => vi.fn());
+const workspaceChatReact = vi.hoisted(() => vi.fn());
 vi.mock("@/tauri/commands", async (original) => ({
   ...(await original<typeof import("@/tauri/commands")>()),
   readWorkspaceChatMedia,
   loadWorkspaceChatMedia,
+  workspaceChatReact,
 }));
 vi.mock("@/features/weft/components/inbox-message-content", () => ({
   InboxMessageContent: ({ text }: { text: string }) => (
@@ -151,6 +153,20 @@ describe("WorkspaceChatMessageRow media bubble", () => {
     expect(figure.style.getPropertyValue("--max-h")).toBe("160px");
     expect(screen.queryByRole("button", { name: /Load/ })).toBeNull();
     expect(readWorkspaceChatMedia).not.toHaveBeenCalled();
+  });
+});
+
+describe("WorkspaceChatMessageRow several images", () => {
+  it("shows every image of a message, in order, each read by its own hash", async () => {
+    const shas = ["1", "2", "3"].map((c) => c.repeat(64));
+    row({
+      text: "three",
+      attachments: shas.map((sha256, i) => gif({ sha256, alt: `pic ${i + 1}`, mime: "image/png" })),
+      mediaState: "cached",
+    });
+    const alts = (await screen.findAllByRole("img")).map((i) => i.getAttribute("alt"));
+    expect(alts).toEqual(["pic 1", "pic 2", "pic 3"]);
+    expect(readWorkspaceChatMedia.mock.calls.map((c) => c[2])).toEqual(shas);
   });
 });
 
@@ -344,5 +360,81 @@ describe("WorkspaceChatMessageRow failed and blocked", () => {
     );
     expect(screen.queryByRole("button", { name: /Load/ })).toBeNull();
     expect(readWorkspaceChatMedia).not.toHaveBeenCalled();
+  });
+});
+
+describe("WorkspaceChatMessageRow lone emoji", () => {
+  it("draws one to three emoji alone large", () => {
+    const { container } = row({ text: "👍" });
+    expect(container.querySelector(".wc-msg__lone")?.textContent).toBe("👍");
+  });
+
+  it("draws an emoji beside words as it always has", () => {
+    const { container } = row({ text: "thanks 👍" });
+    expect(container.querySelector(".wc-msg__lone")).toBeNull();
+    expect(screen.getByTestId("inbox-content").textContent).toBe("thanks 👍");
+  });
+
+  it("draws an emoji caption on a GIF as a caption", () => {
+    const { container } = row({ text: "👍", ...cached });
+    expect(container.querySelector(".wc-msg__lone")).toBeNull();
+  });
+});
+
+describe("WorkspaceChatMessageRow reactions", () => {
+  beforeEach(() => workspaceChatReact.mockReset().mockResolvedValue("added"));
+
+  it("draws the message's reactions as tapbacks with their counts, mine marked", () => {
+    row({
+      reactions: [
+        { emoji: "🦀", count: 2, reactors: ["human", "agent-a"] },
+        { emoji: "👍", count: 1, reactors: ["agent-a"] },
+      ],
+    });
+    const chips = [...document.querySelectorAll<HTMLElement>(".ibx-tapback")];
+    expect(chips.map((c) => c.dataset.e)).toEqual(["🦀", "👍"]);
+    expect(chips[0].classList.contains("mine")).toBe(true);
+    expect(chips[0].getAttribute("aria-label")).toBe("🦀 by you and agent-a");
+    expect(chips[0].querySelector("[data-testid=tapback-count]")?.textContent).toBe("2");
+    expect(chips[1].querySelector("[data-testid=tapback-count]")).toBeNull();
+  });
+
+  it("removes my reaction from the list a click on my own tapback opens", async () => {
+    row({ reactions: [{ emoji: "🦀", count: 1, reactors: ["human"] }] });
+    fireEvent.click(document.querySelector<HTMLElement>('.ibx-tapback[data-e="🦀"]')!);
+    expect(screen.getByRole("group", { name: "Reacted 🦀" }).textContent).toContain("you");
+    fireEvent.click(screen.getByRole("button", { name: "Remove your reaction" }));
+    await waitFor(() =>
+      expect(workspaceChatReact).toHaveBeenCalledWith("story:ws-1", 7, "🦀", true),
+    );
+  });
+
+  it("adds a reaction from the strip, any emoji the strip or picker gives", async () => {
+    row({});
+    fireEvent.click(screen.getByRole("button", { name: /^React to/ }));
+    fireEvent.click(
+      await waitFor(() => {
+        const b = document.querySelector<HTMLElement>('.ibx-rx-strip button[data-e="✅"]');
+        expect(b).not.toBeNull();
+        return b!;
+      }),
+    );
+    await waitFor(() =>
+      expect(workspaceChatReact).toHaveBeenCalledWith("story:ws-1", 7, "✅", false),
+    );
+    await waitFor(() => expect(document.querySelector('.ibx-tapback[data-e="✅"]')).not.toBeNull());
+  });
+
+  it("says a refused reaction failed", async () => {
+    workspaceChatReact.mockReset().mockRejectedValueOnce(new Error("no message 7"));
+    row({ reactions: [{ emoji: "🦀", count: 1, reactors: ["agent-a"] }] });
+    fireEvent.click(document.querySelector<HTMLElement>('.ibx-tapback[data-e="🦀"]')!);
+    fireEvent.click(screen.getByRole("button", { name: "React 🦀 too" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Couldn’t save 🦀");
+  });
+
+  it("offers no reaction on a system row", () => {
+    row({ kind: "system", from: "system" });
+    expect(screen.queryByRole("button", { name: /^React to/ })).toBeNull();
   });
 });

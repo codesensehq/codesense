@@ -368,11 +368,15 @@ mod tests {
             name: None,
             role: None,
             avatar: None,
+            persona: None,
+            name_set_by_person: false,
             story: None,
+            workspace: None,
             chat_workspace_id: None,
             routine_key: None,
             deadline_ms: None,
             work_item: None,
+            hand_chat: Default::default(),
         };
         assert!(after.restore_launch(&launch, None, None));
 
@@ -432,11 +436,15 @@ mod tests {
             name: None,
             role: None,
             avatar: None,
+            persona: None,
+            name_set_by_person: false,
             story: None,
+            workspace: None,
             chat_workspace_id: None,
             routine_key: None,
             deadline_ms: None,
             work_item: None,
+            hand_chat: Default::default(),
         };
         assert!(after.restore_launch(&launch, None, None));
 

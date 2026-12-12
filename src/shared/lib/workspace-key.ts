@@ -34,6 +34,11 @@ export function workspaceKey(teamKey: string, ws: WorkspaceKeySource): string {
   return `${teamKey}${WORKSPACE_KEY_SEPARATOR}${workspaceForm(ws)}`;
 }
 
+/** Whether `id` is a workspace key rather than a team key, which never holds the separator. */
+export function isWorkspaceKey(id: string): boolean {
+  return id.includes(WORKSPACE_KEY_SEPARATOR);
+}
+
 /** Split a key into its team and workspace form (`null` for a key this app
  *  did not mint). A team key never holds the separator, so the first one
  *  splits. */

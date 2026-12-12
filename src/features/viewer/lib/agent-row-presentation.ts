@@ -83,6 +83,20 @@ export function agentRowNames(
   return { primary, secondary: null, full: primary };
 }
 
+/**
+ * The row's names when its session holds a role: the role is the primary label (it is who the
+ * person talks with, and it stays when another session takes over), and the session's own name
+ * moves to the tooltip. A row that holds no role, or whose name already is the role, is as it was.
+ */
+export function roleRowNames(
+  names: NonNullable<AgentSessionRow["rowNames"]>,
+  holds: readonly { label: string }[],
+): NonNullable<AgentSessionRow["rowNames"]> {
+  const role = holds[0]?.label.trim();
+  if (!role || role === names.primary) return names;
+  return { ...names, primary: role, full: `${role} (session: ${names.full})` };
+}
+
 /** Compact primary label for surfaces that need a single string. */
 export function agentRowLabel(session: Parameters<typeof agentRowNames>[0]): string {
   return agentRowNames(session).primary;

@@ -148,6 +148,31 @@ describe("useDashboardStream", () => {
     });
   });
 
+  it("mcp:agent-progress carries the mood onto the retained progress; steady reads as none", async () => {
+    renderHook(() => useDashboardStream());
+    await act(async () => {});
+
+    await act(async () => {
+      emit("mcp:agent-progress", {
+        sessionId: "s1",
+        phase: "dev",
+        note: "wip",
+        mood: "struggling",
+      });
+    });
+    expect(useViewerStore.getState().progressBySession["s1"]?.mood).toBe("struggling");
+
+    await act(async () => {
+      emit("mcp:agent-progress", { sessionId: "s1", phase: "dev", mood: "steady" });
+    });
+    expect(useViewerStore.getState().progressBySession["s1"]?.mood).toBeUndefined();
+
+    await act(async () => {
+      emit("mcp:agent-progress", { sessionId: "s1", phase: "dev", mood: "bogus" });
+    });
+    expect(useViewerStore.getState().progressBySession["s1"]?.mood).toBeUndefined();
+  });
+
   it("SW-AM-4 (AC-4): mcp:agent-done settles the retained progress with the summary", async () => {
     useViewerStore.setState({ progressBySession: { s1: { phase: "dev", note: "wip" } } });
     renderHook(() => useDashboardStream());

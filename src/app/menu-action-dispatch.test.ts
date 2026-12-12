@@ -20,7 +20,12 @@ const h = vi.hoisted(() => ({
   runSettings: vi.fn(),
   runBack: vi.fn(),
   runForward: vi.fn(),
+  runUnavailable: vi.fn(),
+  unavailable: null as string | null,
+  toast: vi.fn(),
 }));
+
+vi.mock("sonner", () => ({ toast: h.toast }));
 
 vi.mock("@/features/shell/right-pane/panel-menu", () => ({
   handlePanelMenuAction: (id: string) => h.handlePanel(id),
@@ -59,6 +64,10 @@ vi.mock("@/shared/lib/shortcuts/registry", async (importOriginal) => {
     // Its real run: the case below checks what it changes.
     real.SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-nav")!,
     make("act.global", "global", h.runGlobal),
+    {
+      ...make("act.unavailable", "team", h.runUnavailable),
+      unavailableReason: () => h.unavailable,
+    },
   ];
   return {
     SHORTCUT_ACTIONS: actions,
@@ -66,7 +75,29 @@ vi.mock("@/shared/lib/shortcuts/registry", async (importOriginal) => {
   };
 });
 
+import { useViewerStore } from "@/shared/stores/viewer-store";
 import { dispatchMenuAction } from "./menu-action-dispatch";
+
+describe("Toggle Terminal with the bottom slot", () => {
+  afterEach(() => {
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+    h.toast.mockClear();
+    h.runToggleTerminal.mockClear();
+  });
+
+  it("toggles the slot, with no refusal", () => {
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+    dispatchMenuAction("viewer.toggle-terminal");
+    expect(h.runToggleTerminal).toHaveBeenCalledOnce();
+    expect(h.toast).not.toHaveBeenCalled();
+  });
+
+  it("toggles as today without it", () => {
+    dispatchMenuAction("viewer.toggle-terminal");
+    expect(h.runToggleTerminal).toHaveBeenCalledOnce();
+    expect(h.toast).not.toHaveBeenCalled();
+  });
+});
 
 describe("dispatchMenuAction", () => {
   beforeEach(() => {
@@ -108,6 +139,20 @@ describe("dispatchMenuAction", () => {
       expect(h.runWorkspace).not.toHaveBeenCalled();
       expect(h.runTeam).not.toHaveBeenCalled();
       expect(h.runGlobal).not.toHaveBeenCalled();
+    });
+
+    it("one that can't act where focus is passes through, as every other action does: no reason, no run", () => {
+      focusPopup();
+      h.toast.mockClear();
+      h.runUnavailable.mockClear();
+      h.unavailable = "Not here yet.";
+      try {
+        dispatchMenuAction("act.unavailable");
+        expect(h.runUnavailable).not.toHaveBeenCalled();
+        expect(h.toast).not.toHaveBeenCalled();
+      } finally {
+        h.unavailable = null;
+      }
     });
 
     it("the Toggle Terminal accelerator still toggles the CLI", () => {
@@ -208,6 +253,21 @@ describe("dispatchMenuAction", () => {
     expect(h.runWorkspace).not.toHaveBeenCalled();
     expect(h.runTeam).not.toHaveBeenCalled();
     expect(h.runGlobal).not.toHaveBeenCalled();
+  });
+
+  it("an action that can't act where focus is says why and doesn't run, as its key does", () => {
+    h.toast.mockClear();
+    h.runUnavailable.mockClear();
+    h.unavailable = "Not here yet.";
+    try {
+      dispatchMenuAction("act.unavailable");
+      expect(h.runUnavailable).not.toHaveBeenCalled();
+      expect(h.toast).toHaveBeenCalledWith("Not here yet.", { id: "unavailable:act.unavailable" });
+    } finally {
+      h.unavailable = null;
+    }
+    dispatchMenuAction("act.unavailable");
+    expect(h.runUnavailable).toHaveBeenCalledOnce();
   });
 
   it("ignores an unknown action id", () => {

@@ -18,6 +18,8 @@ fn setup() -> (WorkspaceChatStore, TempDir) {
 
 fn user_post(workspace: &str, text: &str) -> ChatAppend {
     ChatAppend {
+        role: None,
+        client_id: None,
         workspace_id: workspace.into(),
         from: HUMAN.into(),
         from_name: "Sam".into(),
@@ -34,6 +36,8 @@ fn user_post(workspace: &str, text: &str) -> ChatAppend {
 fn system_message_can_be_the_first_line_in_the_log() {
     let (store, _tmp) = setup();
     let sys = ChatAppend {
+        role: None,
+        client_id: None,
         workspace_id: "story:a".into(),
         from: MessageKind::SYSTEM_FROM.into(),
         from_name: MessageKind::SYSTEM_FROM_NAME.into(),
@@ -130,6 +134,8 @@ fn archive_stamp_blocks_non_system_append_but_allows_system_rows() {
 
     // System row still writes.
     let sys = ChatAppend {
+        role: None,
+        client_id: None,
         workspace_id: "story:a".into(),
         from: MessageKind::SYSTEM_FROM.into(),
         from_name: MessageKind::SYSTEM_FROM_NAME.into(),
@@ -262,7 +268,8 @@ fn lifecycle_and_own_posts_do_not_count_or_need_notices() {
 }
 
 #[test]
-fn scoped_positions_prune_only_after_two_missing_snapshots() {
+fn positions_prune_only_after_a_handle_is_missing_for_the_idle_bound() {
+    use std::time::{Duration, Instant};
     let (store, _tmp) = setup();
     store.append(user_post("story:a", "post"), 1).unwrap();
     store.position("story:a", "here", "here").unwrap();
@@ -270,15 +277,42 @@ fn scoped_positions_prune_only_after_two_missing_snapshots() {
     store.position("story:a", "gone", "gone").unwrap();
     store.note_read("story:a", "gone", "gone", 1).unwrap();
     let live = ["here".to_string()].into_iter().collect();
-    store.prune_positions(&live).unwrap();
-    assert_eq!(store.position("story:a", "gone", "gone").unwrap().read, 1);
-    store.prune_positions(&live).unwrap();
-    assert_eq!(store.position("story:a", "gone", "gone").unwrap().read, 0);
-    assert_eq!(store.position("story:a", "here", "here").unwrap().read, 1);
+    let all = ["here".to_string(), "gone".to_string()]
+        .into_iter()
+        .collect();
+    let t0 = Instant::now();
+    let read = |h: &str| store.position("story:a", h, h).unwrap().read;
+    // A few sweeps without the handle keep its cursor.
+    for minute in 0..3 {
+        store
+            .prune_positions_at(&live, t0 + Duration::from_secs(minute * 60))
+            .unwrap();
+    }
+    assert_eq!(read("gone"), 1);
+    // Back in a listing: the missing clock starts over.
+    store
+        .prune_positions_at(&all, t0 + Duration::from_secs(300))
+        .unwrap();
+    store
+        .prune_positions_at(&live, t0 + Duration::from_secs(660))
+        .unwrap();
+    store
+        .prune_positions_at(&live, t0 + Duration::from_secs(1100))
+        .unwrap();
+    assert_eq!(
+        read("gone"),
+        1,
+        "ten minutes have not passed since it was last missing"
+    );
+    store
+        .prune_positions_at(&live, t0 + Duration::from_secs(1300))
+        .unwrap();
+    assert_eq!(read("gone"), 0);
+    assert_eq!(read("here"), 1);
 }
 
 #[test]
-fn chat_positions_keep_a_reattached_session_but_reset_a_relaunched_handle() {
+fn chat_positions_keep_a_reattached_session_and_keep_read_across_a_relaunched_handle() {
     let (store, tmp) = setup();
     store.append(user_post("story:a", "first"), 1).unwrap();
     store
@@ -317,7 +351,8 @@ fn chat_positions_keep_a_reattached_session_but_reset_a_relaunched_handle() {
             .unannounced("story:a", "story-handle", "session-2")
             .unwrap()
             .count,
-        2
+        1,
+        "the new session is told only what follows the kept read position"
     );
     reattached
         .note_told("story:a", "story-handle", "session-1", 2)
@@ -327,8 +362,8 @@ fn chat_positions_keep_a_reattached_session_but_reset_a_relaunched_handle() {
         .unwrap();
     assert_eq!(
         (p.read, p.told),
-        (0, 0),
-        "late old-session confirmations stay isolated"
+        (1, 1),
+        "the relaunch keeps read; late old-session confirmations stay isolated"
     );
 }
 
@@ -341,7 +376,10 @@ fn media_post(workspace: &str, text: &str) -> ChatAppend {
     )
     .unwrap();
     ChatAppend {
+        role: None,
+        client_id: None,
         media: Some(super::store::ChatAppendMedia {
+            more: Vec::new(),
             team: crate::commands::dashboard_launch::LaunchTeam {
                 org: "acme".into(),
                 team: "default".into(),
@@ -373,6 +411,13 @@ fn log_lines(tmp: &TempDir, workspace: &str) -> Vec<String> {
 fn sidecar(tmp: &TempDir, workspace: &str) -> std::path::PathBuf {
     super::index::chats_dir(tmp.path()).join(format!(
         "{}.media.json",
+        super::index::workspace_slug(workspace)
+    ))
+}
+
+fn reactions_sidecar(tmp: &TempDir, workspace: &str) -> std::path::PathBuf {
+    super::index::chats_dir(tmp.path()).join(format!(
+        "{}.reactions.json",
         super::index::workspace_slug(workspace)
     ))
 }
@@ -569,7 +614,7 @@ mod human_send {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
-    use super::super::commands::human_send_error;
+    use super::super::commands::{human_send_error_for, SentMedia};
     use super::super::media::{ChatSender, MediaRefusal, MAX_ALT_BYTES, MAX_URL_BYTES};
     use super::super::model::{ChatMediaState, MessageKind, WorkspaceChatMessage, HUMAN};
     use super::super::send::{send, ChatPost, SendRefusal};
@@ -578,6 +623,11 @@ mod human_send {
     use crate::commands::agent_inbox::InboxHost;
     use crate::context_repo::caller_scope::CallerScope;
     use crate::media::{Config, FakeFetch, MediaInput, MediaProvider, Remote};
+
+    /// The person's refusal text for a send of a GIF (`with_media`) or text alone.
+    fn human_send_error(refusal: &SendRefusal, with_media: bool) -> String {
+        human_send_error_for(refusal, with_media.then_some(SentMedia::Gif))
+    }
 
     const WS: &str = "story:human";
     const URL: &str = "https://media.giphy.com/media/g1/giphy.gif";
@@ -607,6 +657,8 @@ mod human_send {
 
     fn post(text: &str, media: Option<MediaInput>) -> ChatPost {
         ChatPost {
+            role: None,
+            client_id: None,
             workspace: WS.into(),
             from_name: "Sam".into(),
             text: text.into(),
@@ -614,6 +666,7 @@ mod human_send {
             on_click: None,
             primary_file: None,
             media,
+            local_images: Vec::new(),
         }
     }
 
@@ -632,6 +685,8 @@ mod human_send {
             anchor
                 .append_if_first(
                     ChatAppend {
+                        role: None,
+                        client_id: None,
                         workspace_id: WS.into(),
                         from: MessageKind::SYSTEM_FROM.into(),
                         from_name: MessageKind::SYSTEM_FROM_NAME.into(),
@@ -652,6 +707,70 @@ mod human_send {
         })
         .await;
         (result, fanouts.load(Ordering::SeqCst))
+    }
+
+    #[tokio::test]
+    async fn a_client_id_is_stored_on_the_message_and_read_back() {
+        let fake = FakeHost::new();
+        let host = port(&fake);
+        let store = fake.chat().clone();
+        let named = ChatPost {
+            role: None,
+            client_id: Some("c-1".into()),
+            ..post("hi", None)
+        };
+        let sent = send(&host, &store, human(None), named, async {}, |_| {})
+            .await
+            .unwrap();
+        assert_eq!(sent.client_id.as_deref(), Some("c-1"));
+        let unnamed = send(&host, &store, human(None), post("yo", None), async {}, |_| {})
+            .await
+            .unwrap();
+        assert_eq!(unnamed.client_id, None);
+
+        let page = fake.chat().read(WS, None, None).unwrap();
+        let json = serde_json::to_value(&page.messages).unwrap();
+        assert_eq!(json[0]["clientId"], "c-1", "the re-read names it");
+        assert!(json[1].get("clientId").is_none(), "absent when not sent");
+    }
+
+    #[tokio::test]
+    async fn a_retry_under_the_same_client_id_is_the_message_that_landed() {
+        let fake = FakeHost::new();
+        let host = port(&fake);
+        let store = fake.chat().clone();
+        let named = |text: &str, id: &str| ChatPost {
+            role: None,
+            client_id: Some(id.into()),
+            ..post(text, None)
+        };
+        let fanouts = AtomicUsize::new(0);
+        let count = |_: &WorkspaceChatMessage| {
+            fanouts.fetch_add(1, Ordering::SeqCst);
+        };
+        let first = send(&host, &store, human(None), named("hi", "c-1"), async {}, count)
+            .await
+            .unwrap();
+        // The reply was lost, so the person retries: the same message comes back.
+        let again = send(&host, &store, human(None), named("hi", "c-1"), async {}, count)
+            .await
+            .unwrap();
+        assert_eq!(again.message_id, first.message_id);
+        assert_eq!(again.client_id.as_deref(), Some("c-1"));
+        assert_eq!(fanouts.load(Ordering::SeqCst), 1, "announced once");
+        let page = fake.chat().read(WS, None, None).unwrap();
+        assert_eq!(page.messages.len(), 1, "one line in the log, not two");
+
+        // Another id is another message; no id is never matched.
+        let other = send(&host, &store, human(None), named("hi", "c-2"), async {}, count)
+            .await
+            .unwrap();
+        assert_ne!(other.message_id, first.message_id);
+        let bare = send(&host, &store, human(None), post("hi", None), async {}, count)
+            .await
+            .unwrap();
+        assert_ne!(bare.message_id, other.message_id);
+        assert_eq!(fake.chat().read(WS, None, None).unwrap().messages.len(), 3);
     }
 
     /// The chat is untouched: no anchor row, no message, nothing registered.
@@ -740,6 +859,105 @@ mod human_send {
             assert!(methods.contains(&method), "{method} in {methods:?}");
         }
         assert_eq!(fanouts, 1);
+    }
+
+    /// A PNG the person pasted, ingested through a real media state and resolved from
+    /// its token, as `workspace_chat_send` does.
+    fn ingested_png(dir: &std::path::Path) -> crate::media::Attachment {
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        png.extend_from_slice(&[0, 0, 0, 2, 0, 0, 0, 3, 8, 6, 0, 0, 0]);
+        let media = crate::media::MediaState::for_test(dir.into(), Arc::new(FakeFetch::default()));
+        let tokens = crate::media::ingest::IngestTokens::default();
+        let now = std::time::Instant::now();
+        let image = crate::media::ingest::ingest_paste(&media, &tokens, png, now).unwrap();
+        tokens.take(&image.token, now).unwrap()
+    }
+
+    async fn send_local(
+        fake: &Arc<FakeHost>,
+        sender: ChatSender,
+        text: &str,
+        media: Option<MediaInput>,
+        image: crate::media::Attachment,
+    ) -> Result<WorkspaceChatMessage, SendRefusal> {
+        let host = port(fake);
+        let store = fake.chat().clone();
+        let post = ChatPost {
+            role: None,
+            local_images: vec![image],
+            ..post(text, media)
+        };
+        send(&host, &store, sender, post, async {}, |_| {}).await
+    }
+
+    #[tokio::test]
+    async fn the_persons_ingested_image_is_stored_cached_with_no_fetch() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = FakeHost::new();
+        let image = ingested_png(dir.path());
+        let sent = send_local(&fake, human(Some("default")), "", None, image.clone())
+            .await
+            .unwrap();
+        assert_eq!(sent.media_team, Some(launch_team("default")));
+        assert_eq!(sent.attachments, vec![image]);
+        assert_eq!(sent.media_state, Some(ChatMediaState::Cached));
+        assert!(fake.prepare_calls().is_empty(), "no url or path prepared");
+    }
+
+    #[tokio::test]
+    async fn several_ingested_images_are_stored_on_one_message_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = FakeHost::new();
+        let images: Vec<_> = (0..3)
+            .map(|i| crate::media::Attachment {
+                alt: format!("{i}.png"),
+                ..ingested_png(dir.path())
+            })
+            .collect();
+        let host = port(&fake);
+        let store = fake.chat().clone();
+        let post = ChatPost {
+            role: None,
+            local_images: images.clone(),
+            ..post("look", None)
+        };
+        let sent = send(&host, &store, human(Some("default")), post, async {}, |_| {})
+            .await
+            .unwrap();
+        assert_eq!(sent.attachments, images);
+        assert_eq!(sent.media_state, Some(ChatMediaState::Cached));
+        assert!(fake.prepare_calls().is_empty(), "no url or path prepared");
+    }
+
+    #[tokio::test]
+    async fn a_local_image_is_refused_from_a_session_with_a_gif_or_with_no_team() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = ingested_png(dir.path());
+        let session = ChatSender::Session {
+            handle: "H1".into(),
+            remote: false,
+        };
+        for (sender, media, want) in [
+            (session, None, "Invalid"),
+            (human(Some("default")), Some(gif()), "Invalid"),
+            (human(None), None, "NoTeam"),
+        ] {
+            let fake = FakeHost::new();
+            let err = send_local(&fake, sender, "hi", media, image.clone())
+                .await
+                .unwrap_err();
+            assert!(format!("{err:?}").contains(want), "{err:?}");
+            untouched(&fake);
+        }
+    }
+
+    #[test]
+    fn a_refused_image_send_says_image() {
+        let err = SendRefusal::Media(MediaRefusal::Invalid("x".into()));
+        assert_eq!(
+            human_send_error_for(&err, Some(SentMedia::Image)),
+            "This image can't be sent. Add it again, or send text."
+        );
     }
 
     #[tokio::test]
@@ -966,4 +1184,180 @@ mod human_send {
             ChatStoreError::TooLong.to_string()
         );
     }
+}
+
+#[test]
+fn a_new_session_on_a_handle_keeps_the_read_position() {
+    let (store, _tmp) = setup();
+    for n in 1..=57 {
+        store
+            .append(user_post("story:a", &format!("m{n}")), n)
+            .unwrap();
+    }
+    store
+        .read_for_session("story:a", "h", "a", Some(0), Some(100))
+        .unwrap();
+    assert_eq!(store.position("story:a", "h", "a").unwrap().read, 57);
+    let read = store
+        .read_for_session("story:a", "h", "b", None, None)
+        .unwrap();
+    assert!(read.messages.is_empty(), "no old rows without since");
+    assert_eq!(store.unread("story:a", "h", "b").unwrap().count, 0);
+    assert_eq!(store.unannounced("story:a", "h", "b").unwrap().count, 0);
+    store.append(user_post("story:a", "m58"), 58).unwrap();
+    assert_eq!(store.unannounced("story:a", "h", "b").unwrap().count, 1);
+}
+
+#[test]
+fn a_cursor_saved_without_a_session_id_survives_its_first_read() {
+    let (store, tmp) = setup();
+    for n in 1..=3 {
+        store
+            .append(user_post("story:a", &format!("m{n}")), n)
+            .unwrap();
+    }
+    // Replace the sidecar with one whose cursor has no session id.
+    let path = super::index::chats_dir(tmp.path()).join(format!(
+        "{}.positions.json",
+        super::index::workspace_slug("story:a")
+    ));
+    std::fs::write(&path, r#"{"sessions":{"h":{"read":3,"told":3}},"human":0}"#).unwrap();
+    let restored = WorkspaceChatStore::default();
+    restored.install(tmp.path());
+    let p = restored.position("story:a", "h", "s").unwrap();
+    assert_eq!((p.read, p.told), (3, 3));
+}
+
+#[test]
+fn a_session_change_never_moves_the_persons_watermark_back() {
+    let (store, _tmp) = setup();
+    for n in 1..=5 {
+        store
+            .append(user_post("story:a", &format!("m{n}")), n)
+            .unwrap();
+    }
+    store.note_human_read("story:a", 5).unwrap();
+    store.position("story:a", "h", "a").unwrap();
+    store.position("story:a", "h", "b").unwrap();
+    store.note_human_read("story:a", 2).unwrap();
+    assert_eq!(store.human_read_id("story:a").unwrap(), 5);
+    let live = std::collections::HashSet::new();
+    store.prune_positions(&live).unwrap();
+    assert_eq!(store.human_read_id("story:a").unwrap(), 5);
+}
+
+#[test]
+fn chat_reactions_add_remove_group_and_survive_a_restart() {
+    use crate::weft::reactions::{ReactOutcome, ReactionGroup};
+    let (store, tmp) = setup();
+    store.append(user_post("story:a", "first"), 1).unwrap();
+    store.append(user_post("story:a", "second"), 2).unwrap();
+    let before = log_lines(&tmp, "story:a");
+    let react = |reactor: &str, id: i64, emoji: &str, remove: Option<bool>| {
+        store.react("story:a", id, reactor, emoji, remove)
+    };
+
+    assert_eq!(react(HUMAN, 1, "🦀", None).unwrap(), ReactOutcome::Added);
+    assert_eq!(
+        react("builder", 1, "🦀", Some(false)).unwrap(),
+        ReactOutcome::Added
+    );
+    assert_eq!(react(HUMAN, 1, "👍", None).unwrap(), ReactOutcome::Added);
+    // Asking for the state already there changes nothing.
+    assert_eq!(
+        react(HUMAN, 1, "🦀", Some(false)).unwrap(),
+        ReactOutcome::Unchanged
+    );
+    assert_eq!(
+        react(HUMAN, 2, "🦀", Some(true)).unwrap(),
+        ReactOutcome::Unchanged
+    );
+
+    let grouped = |s: &WorkspaceChatStore| s.read("story:a", None, None).unwrap().messages;
+    let rows = grouped(&store);
+    assert_eq!(
+        rows[0].reactions,
+        vec![
+            ReactionGroup {
+                emoji: "🦀".into(),
+                count: 2,
+                reactors: vec![HUMAN.into(), "builder".into()]
+            },
+            ReactionGroup {
+                emoji: "👍".into(),
+                count: 1,
+                reactors: vec![HUMAN.into()]
+            },
+        ]
+    );
+    assert!(rows[1].reactions.is_empty());
+
+    // The log is never rewritten, and a restart reads the same reactions back.
+    assert_eq!(log_lines(&tmp, "story:a"), before);
+    let reopened = WorkspaceChatStore::default();
+    reopened.install(tmp.path());
+    assert_eq!(grouped(&reopened), rows);
+
+    // A toggle removes my own, and the last reactor leaving drops the group.
+    assert_eq!(react(HUMAN, 1, "🦀", None).unwrap(), ReactOutcome::Removed);
+    assert_eq!(
+        react(HUMAN, 1, "👍", Some(true)).unwrap(),
+        ReactOutcome::Removed
+    );
+    let rows = grouped(&store);
+    assert_eq!(
+        rows[0].reactions,
+        vec![ReactionGroup {
+            emoji: "🦀".into(),
+            count: 1,
+            reactors: vec!["builder".into()]
+        }]
+    );
+}
+
+#[test]
+fn chat_reactions_refuse_a_bad_emoji_reactor_or_message() {
+    use super::store::ChatStoreError;
+    let (store, _tmp) = setup();
+    store.append(user_post("story:a", "first"), 1).unwrap();
+    for emoji in ["", "x", "👍👍", "👍 ", "\n"] {
+        assert!(
+            matches!(
+                store.react("story:a", 1, HUMAN, emoji, None),
+                Err(ChatStoreError::InvalidReaction(_))
+            ),
+            "{emoji:?}"
+        );
+    }
+    assert!(matches!(
+        store.react("story:a", 1, "  ", "🦀", None),
+        Err(ChatStoreError::InvalidReaction(_))
+    ));
+    assert!(matches!(
+        store.react("story:a", 9, HUMAN, "🦀", None),
+        Err(ChatStoreError::UnknownMessage(9))
+    ));
+    assert!(matches!(
+        store.react("story:none", 1, HUMAN, "🦀", None),
+        Err(ChatStoreError::UnknownMessage(1))
+    ));
+    assert!(store.read("story:a", None, None).unwrap().messages[0]
+        .reactions
+        .is_empty());
+}
+
+#[test]
+fn chat_reactions_sidecar_unreadable_reads_as_none_and_the_next_write_replaces_it() {
+    let (store, tmp) = setup();
+    store.append(user_post("story:a", "first"), 1).unwrap();
+    store.react("story:a", 1, HUMAN, "🦀", None).unwrap();
+    let sidecar = reactions_sidecar(&tmp, "story:a");
+    std::fs::write(&sidecar, b"{ not json").unwrap();
+    assert!(store.read("story:a", None, None).unwrap().messages[0]
+        .reactions
+        .is_empty());
+    store.react("story:a", 1, HUMAN, "👍", None).unwrap();
+    let rows = store.read("story:a", None, None).unwrap().messages;
+    assert_eq!(rows[0].reactions.len(), 1);
+    assert_eq!(rows[0].reactions[0].emoji, "👍");
 }

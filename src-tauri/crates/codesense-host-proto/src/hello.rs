@@ -171,6 +171,20 @@ pub enum Capability {
     /// (`RetainViewers`), so a closed window never owns a session's size
     /// again. Gated by this capability alone (no protocol-minor bump).
     ViewerDetachV1,
+    /// Takes who is typing with every automatic write (`WriteInput`, and the
+    /// `origin` of `SubmitLine` and `SubmitShellLine`) and refuses an agent's
+    /// input while the session asks, checked before every keystroke. Gated by
+    /// this capability alone (no protocol-minor bump).
+    InputOriginV1,
+    /// Answers whether a session's prompt holds typed, unsent text (`InputDraft`),
+    /// so the app can wait out a person who is typing. Gated by this capability
+    /// alone (no protocol-minor bump).
+    InputDraftV1,
+    /// Moves a tab's place (strip position, grid pane and own folder) from one session
+    /// to another (`InheritSlot`), and holds a session's guarded inbox recovery back
+    /// (`InboxRecoveryHold`), so a role's holder can be swapped for a fresh session in
+    /// the same tab slot. Gated by this capability alone (no protocol-minor bump).
+    InheritSlotV1,
     #[serde(other)]
     Unsupported,
 }

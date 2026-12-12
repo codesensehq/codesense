@@ -59,8 +59,15 @@ jobs:
       - name: Set up Rust
         # Matches ci.yml; rustup's proxies read the channel in rust-toolchain.toml.
         run: rustup toolchain install stable --profile minimal
+      - name: Restore the browser engine
+        # The pinned CEF in its machine-wide store, which the fetch below links when it holds this pin.
+        id: cef-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/codesense/cef
+          key: cef-${{ hashFiles('src-tauri/pins/cef-macos-arm64.pin') }}
       - name: Build app
-        # Sidecars, git-ai, the ad-hoc signed bundle and its zip: see the script.
+        # Sidecars, git-ai, the browser engine, the ad-hoc signed bundle and its zip: see the script.
         run: bash scripts/ci/unsigned-bundle.sh macos
       - name: Write manifest
         run: bash scripts/ci/bundle-manifest.sh target/release/bundle/macos/CodeSense.app > "$RUNNER_TEMP/bundle-manifest.txt"
@@ -147,7 +154,7 @@ jobs:
         run: rustup toolchain install stable --profile minimal
       - name: Check scripts
         # All of them, here: macOS runners ship no shellcheck.
-        run: shellcheck -x scripts/ci/unsigned-bundle.sh scripts/ci/bundle-manifest.sh scripts/ci/smoke-linux.sh scripts/fetch-pinned.sh scripts/fetch-bundled.sh scripts/ci/appimage-offset.sh scripts/ci/repair-appimage.sh
+        run: shellcheck -x scripts/ci/unsigned-bundle.sh scripts/ci/bundle-manifest.sh scripts/ci/smoke-linux.sh scripts/fetch-pinned.sh scripts/fetch-bundled.sh scripts/fetch-cef.sh scripts/stage-cef-helpers.sh scripts/sign-cef-helpers.sh scripts/ci/appimage-offset.sh scripts/ci/repair-appimage.sh
       - name: Build app
         env:
           BUNDLES: ${{ matrix.bundles }}

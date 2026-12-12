@@ -30,6 +30,7 @@ import { resolveFileSource } from "@/shared/lib/file-source";
 import { logger } from "@/shared/lib/logger";
 import { renderViewer } from "@/shared/lib/render-viewer";
 import { parseTeamKey } from "@/shared/lib/parse-team-key";
+import { useScopeName } from "@/shared/lib/scope-name";
 import { useFileRefreshStore } from "@/shared/stores/file-refresh-store";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
@@ -47,14 +48,15 @@ import { refreshKeyForItem } from "./path-listeners";
 
 const VIRTUAL_SCHEME = "virtual://";
 
-/** The window title for a tab item: "mockups.html · Docs". */
-export function satelliteItemTitle(key: ItemKey, teamName: string): string {
+/** The window title for a tab item: "mockups.html · Acme Docs", its context repo after it. */
+export function satelliteItemTitle(key: ItemKey, scopeName: string): string {
   const name = tabItemName(key);
-  return teamName ? `${name} · ${teamName}` : name;
+  return scopeName ? `${name} · ${scopeName}` : name;
 }
 
-/** Sets this satellite's native title. Every satellite sets it here, and nothing else does. */
-function useSatelliteTitle(title: string): void {
+/** Sets this satellite's native title: a one-item satellite's here, a shell window's in
+ *  `satellite-shell.tsx`, so each window has one caller. */
+export function useSatelliteTitle(title: string): void {
   useEffect(() => {
     currentWindow()
       .setTitle(title)
@@ -102,7 +104,7 @@ function SatelliteTabBody({ item }: { item: ItemKey }): ReactNode {
   if (!virtual && root.kind === "unavailable") {
     return (
       <div className="flex h-full w-full items-center justify-center text-sm text-muted-foreground">
-        This team isn’t available. Move the tab back to the main window to open it.
+        This context repo isn’t available. Move the tab back to the main window to open it.
       </div>
     );
   }
@@ -135,10 +137,10 @@ function SatelliteTabBody({ item }: { item: ItemKey }): ReactNode {
   );
 }
 
-/** The slim bar above the item: its name, its team, and ⋯. It is the drag region. */
+/** The slim bar above the item: its name, its context repo, and ⋯. It is the drag region. */
 function SatelliteCaptionBar({ item }: { item: ItemKey }): ReactNode {
   const name = tabItemName(item);
-  const team = parseTeamKey(item.team).teamName ?? "";
+  const scope = useScopeName(item.team);
   const closeKey = useEffectiveShortcut(CLOSE_ITEM_ACTION.id);
   return (
     <div
@@ -149,13 +151,13 @@ function SatelliteCaptionBar({ item }: { item: ItemKey }): ReactNode {
       <span data-tauri-drag-region className="min-w-0 truncate font-medium">
         {name}
       </span>
-      {team && (
+      {scope && (
         <span
-          data-satellite-team
+          data-satellite-scope
           data-tauri-drag-region
           className="shrink-0 rounded bg-muted px-1.5 text-xs text-muted-foreground"
         >
-          {team}
+          {scope}
         </span>
       )}
       <span data-tauri-drag-region className="flex-1 self-stretch" />
@@ -189,7 +191,7 @@ function SatelliteCaptionBar({ item }: { item: ItemKey }): ReactNode {
 
 /** The `tab` kind's renderer: the caption bar over the body, with the window's title. */
 export function SatelliteTabItem({ item }: { item: ItemKey }): ReactNode {
-  useSatelliteTitle(satelliteItemTitle(item, parseTeamKey(item.team).teamName ?? ""));
+  useSatelliteTitle(satelliteItemTitle(item, useScopeName(item.team) ?? ""));
   return (
     <div className="flex h-full w-full flex-col">
       <SatelliteCaptionBar item={item} />

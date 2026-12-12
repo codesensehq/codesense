@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { NavContextMenu, type NavSprintMenu } from "./nav-context-menu";
 import type { NavContextMenuState } from "./types";
 import type { StoryAgentLaunchActions } from "@/features/story-launch/story-agent-launch";
@@ -22,13 +23,14 @@ function stubProps(over: {
       menuInherited: false,
       // The hook reads the tree; a dotted-name path stands in for a file row here.
       menuFileGestures: /\.[^/]+$/.test(over.menu.path),
-      newFileFromRow: vi.fn(),
+      newDirFromRow: vi.fn(),
+      createNewIn: vi.fn(),
+      newOnlyMeDefault: false,
       menuScope: null,
       attachCanvas: null,
       canvasAttach: { open: vi.fn() },
       handleCreateCanvas: vi.fn(),
       handleCopyPath: vi.fn(),
-      setNewFileDir: vi.fn(),
       setMoveTarget: vi.fn(),
       setRenameTarget: vi.fn(),
       setDeleteTarget: vi.fn(),
@@ -327,7 +329,7 @@ describe("NavContextMenu — SW-XS-5 no directory ownership", () => {
   it("a top-level folder shows no ownership items (role query)", () => {
     renderDirMenu();
     const names = screen.getAllByRole("menuitem").map((el) => el.textContent?.trim());
-    expect(names).toEqual(["Copy path", "New file…"]);
+    expect(names).toEqual(["Copy path", "New"]);
     for (const label of [
       /mark as .*context/i,
       /stop owning/i,
@@ -380,7 +382,7 @@ describe("NavContextMenu — SW-XS-5 no directory ownership", () => {
         "item: New story…",
         "item: Add to sprint…",
         "item: Copy path",
-        "item: New file…",
+        "item: New",
       ]
     `);
     expect(kids.some((k) => /\bown(s|ing)?\b|context/i.test(k))).toBe(false);
@@ -520,7 +522,7 @@ describe("NavContextMenu — SW-XS-15 agent context items", () => {
     expect(screen.getByTestId("nav-agent-context-add-repo")).not.toHaveTextContent("explicit");
   });
 
-  it("no agent picked (Team (everything)) → no agent context items", () => {
+  it("no agent picked (Everything) → no agent context items", () => {
     render(<NavContextMenu {...stubProps({ menu: dirMenu, sprint: sprintBundle() })} />);
     expect(screen.queryByTestId("nav-agent-context")).toBeNull();
   });
@@ -620,5 +622,72 @@ describe("Story trail entry", () => {
       />,
     );
     expect(screen.queryByRole("menuitem", { name: "Trail" })).toBeNull();
+  });
+});
+
+describe("NavContextMenu — New ▸", () => {
+  const folder: NavContextMenuState = { x: 0, y: 0, path: "/ctx/docs", epicDirPath: "docs" };
+
+  function renderNew(menu: NavContextMenuState = folder, dir: string | null = "/ctx/docs") {
+    const props = stubProps({ menu, sprint: sprintBundle() });
+    props.actions.newDirFromRow = vi.fn(() => dir);
+    render(<NavContextMenu {...props} />);
+    return props;
+  }
+
+  it("lists the types, then Folder and Other file…, under 'New in ‹folder›'", async () => {
+    const user = userEvent.setup();
+    renderNew();
+    await user.click(screen.getByTestId("nav-menu-new"));
+    expect(await screen.findByTestId("nav-menu-new-heading")).toHaveTextContent("New in docs");
+    const rows = ["markdown", "excalidraw", "folder", "other"].map((id) =>
+      screen.getByTestId(`nav-menu-new-${id}`),
+    );
+    expect(rows.map((r) => r.textContent?.trim())).toEqual([
+      "Markdown doc",
+      "Excalidraw drawing",
+      "Folder",
+      "Other file…",
+    ]);
+  });
+
+  it("a pick closes the menu and creates in the row's folder", async () => {
+    const user = userEvent.setup();
+    const props = renderNew();
+    await user.click(screen.getByTestId("nav-menu-new"));
+    await user.click(await screen.findByTestId("nav-menu-new-markdown"));
+    expect(props.onClose).toHaveBeenCalled();
+    expect(props.actions.newDirFromRow).toHaveBeenCalledWith("/ctx/docs");
+    expect(props.actions.createNewIn).toHaveBeenCalledWith(
+      "/ctx/docs",
+      expect.objectContaining({ id: "markdown" }),
+      { onlyMe: false },
+    );
+  });
+
+  it("a file row names its folder and creates beside it", async () => {
+    const user = userEvent.setup();
+    const props = renderNew({ x: 0, y: 0, path: "/ctx/docs/a.md" }, "/ctx/docs");
+    await user.click(screen.getByTestId("nav-menu-new"));
+    expect(await screen.findByTestId("nav-menu-new-heading")).toHaveTextContent("New in docs");
+    await user.click(screen.getByTestId("nav-menu-new-excalidraw"));
+    expect(props.actions.newDirFromRow).toHaveBeenCalledWith("/ctx/docs/a.md");
+    expect(props.actions.createNewIn).toHaveBeenCalledWith(
+      "/ctx/docs",
+      expect.objectContaining({ id: "excalidraw" }),
+      { onlyMe: false },
+    );
+  });
+
+  it("a folder that can't take files says why first, and its rows are disabled", async () => {
+    const user = userEvent.setup();
+    const props = renderNew({ x: 0, y: 0, path: "installed://owner/repo/docs" });
+    await user.click(screen.getByTestId("nav-menu-new"));
+    expect(await screen.findByTestId("nav-menu-new-heading")).toHaveTextContent(
+      "Installed files are read-only",
+    );
+    expect(screen.getByTestId("nav-menu-new-markdown")).toHaveAttribute("data-disabled");
+    await user.click(screen.getByTestId("nav-menu-new-markdown"));
+    expect(props.actions.createNewIn).not.toHaveBeenCalled();
   });
 });

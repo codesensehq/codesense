@@ -11,7 +11,7 @@ use super::{
 };
 use crate::commands::dashboard_launch::LaunchTeam;
 use crate::weft::inbox;
-use crate::weft::pins::{self, Pin, PinOutcome, PinPreview, ThreadKey};
+use crate::weft::pins::{self, Pin, PinOutcome, PinPreview, PinnedTile, ThreadKey};
 use crate::weft::sqlite::WvWriteError;
 
 /// Tells the viewer a thread's pin list changed, with [`PinsChanged`] as its payload.
@@ -59,9 +59,15 @@ pub(crate) async fn refresh_pin_threads(
     }
 }
 
-/// A pin as a refusal names it: its message id, and its short name when it has one.
+/// A pin as a refusal names it: its message id, and its short name (a tile pin's tile name
+/// when it has none) when it has one.
 fn pin_label(pin: &Pin) -> String {
-    match pin.preview.as_ref().and_then(|p| p.short_name.clone()) {
+    let name = pin
+        .preview
+        .as_ref()
+        .and_then(|p| p.short_name.clone())
+        .or_else(|| pin.tile.as_ref().map(|t| t.name.clone()));
+    match name {
         Some(name) => format!("{} ({name})", pin.message_id),
         None => format!("{}", pin.message_id),
     }
@@ -110,6 +116,12 @@ pub(crate) enum PinOp {
         position: Option<u32>,
         preview: Option<PinPreview>,
     },
+    /// Pin a tile; it unpins, restores and moves by its [`pins::tile_pin_id`].
+    PinTile {
+        tile: PinnedTile,
+        position: Option<u32>,
+        preview: Option<PinPreview>,
+    },
     Unpin {
         message_id: i64,
     },
@@ -150,14 +162,17 @@ fn refused_with_list(
 
 impl PinOp {
     /// The message a write puts into the list, which a session may name only if it is party
-    /// to it: what a pin, restore or replace pins (or brings back).
+    /// to it: what a pin, restore or replace pins (or brings back). A tile pin's id (negative)
+    /// names no message.
     fn pinned_message(&self) -> Option<i64> {
         match self {
             PinOp::Pin { message_id, .. }
             | PinOp::Restore { message_id }
             | PinOp::Replace { message_id, .. }
-            | PinOp::RestoreReplacing { message_id, .. } => Some(*message_id),
-            PinOp::Read | PinOp::Unpin { .. } | PinOp::Reorder { .. } => None,
+            | PinOp::RestoreReplacing { message_id, .. } => Some(*message_id).filter(|id| *id > 0),
+            PinOp::Read | PinOp::PinTile { .. } | PinOp::Unpin { .. } | PinOp::Reorder { .. } => {
+                None
+            }
         }
     }
 }
@@ -206,6 +221,20 @@ async fn pins_in(
                                 .collect::<Vec<_>>()
                                 .join(", ");
                             return Ok(Err(format!("{}. Pinned now: {held}", reason.0)));
+                        }
+                        Err(other) => return Err(other),
+                    }
+                }
+                PinOp::PinTile {
+                    tile,
+                    position,
+                    preview,
+                } => {
+                    match pins::pin_add_tile(store, &thread, &tile, &by, position, preview.as_ref())
+                    {
+                        Ok(done) => (Some(done), done != PinOutcome::Unchanged),
+                        Err(WvWriteError::Invalid(reason)) => {
+                            return Ok(Err(refused_with_list(store, &thread, &reason.0)?));
                         }
                         Err(other) => return Err(other),
                     }
@@ -341,14 +370,28 @@ impl From<bool> for PinChange {
     }
 }
 
-/// An agent pins (or unpins, or restores) message `message_id` in its own thread: the saved
-/// agent and story its session was launched with, in the store of the team it was
-/// launched in. There is no thread argument, so it can name no other thread. A `preview`
-/// on a message already pinned replaces that pin's preview.
+/// What an agent's pin call names: a message, or a tile by its key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PinTarget {
+    Message(i64),
+    Tile(String),
+}
+
+impl From<i64> for PinTarget {
+    fn from(message_id: i64) -> Self {
+        PinTarget::Message(message_id)
+    }
+}
+
+/// An agent pins (or unpins, or restores) `target`, a message or a tile, in its own thread:
+/// the saved agent and story its session was launched with, in the store of the team it was
+/// launched in. There is no thread argument, so it can name no other thread. A `preview` on
+/// a message or tile already pinned replaces that pin's preview. A tile is named by its tile
+/// key (the ref `tile_open` takes) and unpins or restores by the same key.
 pub(crate) async fn pin_request<'a>(
     host: &dyn InboxHost,
     session_id: impl Into<Caller<'a>>,
-    message_id: i64,
+    target: impl Into<PinTarget>,
     position: Option<u32>,
     preview: Option<PinPreview>,
     change: impl Into<PinChange>,
@@ -368,11 +411,30 @@ pub(crate) async fn pin_request<'a>(
         Ok(thread) => thread,
         Err(error) => return Ok(PinResult::invalid(error.to_string())),
     };
+    let (message_id, tile) = match target.into() {
+        PinTarget::Message(message_id) => (message_id, None),
+        PinTarget::Tile(key) => {
+            let layer = crate::groups::leaf_id::Layer::Private;
+            if let Some(message) = crate::groups::leaf_id::leaf_ref_problem(key.trim(), layer) {
+                return Ok(PinResult::Invalid { message });
+            }
+            match PinnedTile::from_key(&key) {
+                Ok(tile) => (pins::tile_pin_id(&tile.key), Some(tile)),
+                Err(message) => return Ok(PinResult::Invalid { message }),
+            }
+        }
+    };
     let own = session_store(host, &handle).await?;
-    let op = match change.into() {
-        PinChange::Unpin => PinOp::Unpin { message_id },
-        PinChange::Restore => PinOp::Restore { message_id },
-        PinChange::Pin => PinOp::Pin {
+    let change: PinChange = change.into();
+    let op = match (change, tile) {
+        (PinChange::Unpin, _) => PinOp::Unpin { message_id },
+        (PinChange::Restore, _) => PinOp::Restore { message_id },
+        (PinChange::Pin, Some(tile)) => PinOp::PinTile {
+            tile,
+            position,
+            preview,
+        },
+        (PinChange::Pin, None) => PinOp::Pin {
             message_id,
             position,
             preview,

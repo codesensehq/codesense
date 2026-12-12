@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
 vi.mock("@/tauri/commands", () => ({
   getTilesEnabled: vi.fn(async () => h.tiles),
   windowMoveItem: vi.fn(),
+  windowCanMoveBodies: vi.fn(),
   windowFocusOwner: vi.fn(),
   windowOpenInMain: vi.fn(async () => undefined),
   windowTeamContentRoot: vi.fn(async (team: string) => {
@@ -33,6 +34,7 @@ import { toast } from "sonner";
 import { useWorktreeRosterStore } from "@/features/viewer/stores/worktree-roster-store";
 import { resetTilesEnabledForTests } from "@/shared/lib/tiles-enabled";
 import {
+  windowCanMoveBodies,
   windowFocusOwner,
   windowMoveItem,
   windowOpenInMain,
@@ -76,6 +78,7 @@ const TAB_REASONS = [
   ["quit", "Couldn’t move mockups.html"],
 ] as const;
 const moveItem = vi.mocked(windowMoveItem);
+const canMoveCheck = vi.mocked(windowCanMoveBodies);
 const toastError = vi.mocked(toast.error);
 
 const OTHER_MACHINE =
@@ -96,6 +99,7 @@ beforeEach(() => {
     return () => {};
   });
   moveItem.mockResolvedValue({ status: "started", moveId: "m1", target: "pane-1" });
+  canMoveCheck.mockImplementation(async (keys) => keys.map((key) => ({ key, ok: true })));
   resetTilesEnabledForTests();
   resetMoveCommandsForTests();
 });
@@ -213,6 +217,15 @@ describe("aborts", () => {
     h.aborted?.({ payload: { key: tile, moveId: "m1", reason } });
     expect(toastError).toHaveBeenCalledExactlyOnceWith(text);
   });
+
+  it("an open in a new window's abort shows nothing: its answer does", async () => {
+    await moveItemToNewWindow(tab);
+    const layout: ItemKey = { kind: "layout", team: "acme", id: "fg-morning" };
+    for (const reason of ["dirty", "timeout", "no_ack", "gone"]) {
+      h.aborted?.({ payload: { key: layout, moveId: "m1", reason } });
+    }
+    expect(toastError).not.toHaveBeenCalled();
+  });
 });
 
 describe("a tab's reasons", () => {
@@ -287,6 +300,27 @@ describe("refusals", () => {
     expect(await moveItemToNewWindow(shell, { check })).toBeNull();
     expect(moveItem).not.toHaveBeenCalled();
     expect(toastError).toHaveBeenCalledExactlyOnceWith(OLD_SERVER);
+  });
+
+  it("a move runs the up-front can-move check with the key, the target and its tab", async () => {
+    const tile: ItemKey = { kind: "tile", team: "acme:docs", id: "shell-1" };
+    await moveItemTo(tile, "pane-3");
+    expect(canMoveCheck).toHaveBeenCalledExactlyOnceWith([tile], "pane-3", [null]);
+    expect(moveItem).toHaveBeenCalledExactlyOnceWith(tile, "pane-3");
+  });
+
+  it("an up-front refusal shows the move's toast text and never calls window_move_item", async () => {
+    canMoveCheck.mockResolvedValue([{ key: shell, ok: false, reason: "moving" }]);
+    expect(await moveItemToNewWindow(shell)).toBeNull();
+    expect(moveItem).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledExactlyOnceWith("shell-1 is already moving");
+  });
+
+  it("an up-front check that fails leaves the move to its own checks", async () => {
+    canMoveCheck.mockRejectedValue(new Error("ipc down"));
+    await moveItemToNewWindow(shell);
+    expect(moveItem).toHaveBeenCalledExactlyOnceWith(shell, "new");
+    expect(toastError).not.toHaveBeenCalled();
   });
 
   it("a refusal at move time shows as the toast", async () => {
@@ -374,7 +408,7 @@ describe("openInMain", () => {
     await openInMain({ team: "acme:gone", path: "/elsewhere/a.md" });
     expect(openMain).not.toHaveBeenCalled();
     expect(toastError).toHaveBeenCalledExactlyOnceWith(
-      "Couldn’t open a.md: that team isn’t available",
+      "Couldn’t open a.md: its context repo isn’t available",
     );
   });
 

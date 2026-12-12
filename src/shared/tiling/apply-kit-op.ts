@@ -8,6 +8,8 @@
  * An op that can't run (its leaf or split is gone, or the leaf it adds is already placed)
  * returns `KIT_OP_FAILED`. Closing a leaf that is gone and placing one already there succeed and
  * change nothing. `applyClosed` is the twin of `apply_closed`: what an op does to the closed list.
+ * A `tabs` op leaves the tree as it is: the window's tree holds no tabs. Like a close, it runs on a
+ * leaf that is gone as nothing.
  */
 import type { KitOp } from "./kit-op";
 import {
@@ -24,7 +26,7 @@ import {
   swapLeaves,
   type MosaicNode,
 } from "./mosaic-tree";
-import type { ClosedEntry } from "./tile-keys";
+import { isMinimizedEntry, type ClosedEntry } from "./tile-keys";
 
 /** The result of an op that can't run on the tree it was given. */
 export const KIT_OP_FAILED = Symbol("kit op failed");
@@ -51,6 +53,7 @@ const KEYS: Record<KitOp["op"], [string[], string[]]> = {
   remember: [["entry"], []],
   forget: [["entry"], []],
   reopen: [["entry", "leafId"], []],
+  tabs: [["leafId", "tabs", "active"], []],
 };
 
 const isRef = (v: unknown) => typeof v === "string" && v !== "";
@@ -68,8 +71,14 @@ const isSizes = (v: unknown) =>
   v.every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0);
 const isIndex = (v: unknown) =>
   typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= INDEX_MAX;
-const hasKeys = (v: unknown, keys: string[]): v is Record<string, unknown> =>
-  isRecord(v) && Object.keys(v).length === keys.length && keys.every((k) => Object.hasOwn(v, k));
+const hasKeys = (
+  v: unknown,
+  keys: string[],
+  optional: string[] = [],
+): v is Record<string, unknown> =>
+  isRecord(v) &&
+  keys.every((k) => Object.hasOwn(v, k)) &&
+  Object.keys(v).every((k) => keys.includes(k) || optional.includes(k));
 
 /** Why `place` is not a closed tile's place: its split's path, its index, axis and sizes. */
 function placeProblem(place: unknown): string | null {
@@ -96,8 +105,15 @@ function entryProblem(entry: unknown): string | null {
     return isIndex(entry.index) ? null : '"index" is a whole number from 0 to 4096';
   }
   if (kind !== "tile") return '"entry" is a closed tile or tab';
-  if (!hasKeys(entry, ["kind", "tileKey", "tabs", "active", "place"])) {
+  if (!hasKeys(entry, ["kind", "tileKey", "tabs", "active", "place"], ["minimized", "name"])) {
     return "a closed tile holds kind, tileKey, tabs, active, place";
+  }
+  if (Object.hasOwn(entry, "minimized") && entry.minimized !== true) return '"minimized" is true';
+  if (
+    Object.hasOwn(entry, "name") &&
+    !(typeof entry.name === "string" && entry.name !== "" && [...entry.name].length <= 200)
+  ) {
+    return '"name" is text of 1 to 200 characters';
   }
   const { tabs } = entry;
   if (!Array.isArray(tabs) || tabs.length === 0 || tabs.length > INDEX_MAX || !tabs.every(isRef)) {
@@ -107,6 +123,17 @@ function entryProblem(entry: unknown): string | null {
   if (!isRef(entry.tileKey) || !isRef(entry.active)) return "a closed tile's refs are non-empty";
   if (!tabs.includes(entry.active)) return '"active" is one of "tabs"';
   return entry.place === null ? null : placeProblem(entry.place);
+}
+
+/** Why `tabs` and `active` are not a tile's tabs and the one it shows: up to 4096 refs listed
+ *  once with `active` among them, or none with an empty `active`; the twin of `tabs_at`. */
+function tabsProblem(tabs: unknown, active: unknown): string | null {
+  if (!Array.isArray(tabs) || tabs.length > INDEX_MAX) return '"tabs" is a list of tile refs';
+  if (!tabs.every(isRef)) return '"tabs" is a non-empty tile ref';
+  if (new Set(tabs).size !== tabs.length) return '"tabs" lists each ref once';
+  if (typeof active !== "string") return '"active" is text';
+  const shown = tabs.length === 0 ? active === "" : tabs.includes(active);
+  return shown ? null : '"active" is one of "tabs", or empty with none';
 }
 
 /** Why `value` is not a kit op, or null when it is one. */
@@ -144,6 +171,7 @@ export function kitOpProblem(value: unknown): string | null {
   if (Object.hasOwn(value, "sizes") && !isSizes(value.sizes)) {
     return '"sizes" is a list of two or more sizes';
   }
+  if (kind === "tabs") return tabsProblem(value.tabs, value.active);
   if (Object.hasOwn(value, "entry")) {
     const problem = entryProblem(value.entry);
     if (problem !== null || kind !== "reopen") return problem;
@@ -199,6 +227,7 @@ function canApply(root: MosaicNode | null, op: KitOp): boolean {
       return op.from === op.to || (has(op.from) && !has(op.to));
     case "remember":
     case "forget":
+    case "tabs":
       return true;
     case "reopen":
       return op.entry.kind === "tab" || !has(op.leafId);
@@ -222,6 +251,7 @@ export function applyKitOp(
     case "unpin":
     case "remember":
     case "forget":
+    case "tabs":
       return root;
     case "reopen":
       return reopen(root, op.entry, op.leafId);
@@ -281,14 +311,32 @@ function sameEntry(a: ClosedEntry, b: ClosedEntry): boolean {
         p.axis === q.axis &&
         sameList(p.parent, q.parent) &&
         sameList(p.sizes, q.sizes);
-  return a.tileKey === b.tileKey && a.active === b.active && sameList(a.tabs, b.tabs) && samePlace;
+  return (
+    a.tileKey === b.tileKey &&
+    a.active === b.active &&
+    sameList(a.tabs, b.tabs) &&
+    samePlace &&
+    (a.minimized ?? false) === (b.minimized ?? false) &&
+    (a.name ?? "") === (b.name ?? "")
+  );
+}
+
+/** `closed` with the oldest past {@link CLOSED_KEPT} dropped, never a tile parked in the bottom
+ *  bar. */
+function keepNewest(closed: readonly ClosedEntry[]): readonly ClosedEntry[] {
+  let over = closed.length - CLOSED_KEPT;
+  return closed.filter((entry) => {
+    if (over <= 0 || isMinimizedEntry(entry)) return true;
+    over -= 1;
+    return false;
+  });
 }
 
 /** `closed` after `op`: the entry it remembers added as the newest (the oldest past
  *  {@link CLOSED_KEPT} dropped), or the newest copy of the one it forgets or reopens dropped. Any
  *  other op returns `closed` itself. */
 export function applyClosed(closed: readonly ClosedEntry[], op: KitOp): readonly ClosedEntry[] {
-  if (op.op === "remember") return [...closed, op.entry].slice(-CLOSED_KEPT);
+  if (op.op === "remember") return keepNewest([...closed, op.entry]);
   if (op.op !== "forget" && op.op !== "reopen") return closed;
   for (let at = closed.length - 1; at >= 0; at--) {
     if (sameEntry(closed[at], op.entry)) return closed.filter((_, i) => i !== at);

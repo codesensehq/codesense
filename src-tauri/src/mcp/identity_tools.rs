@@ -79,6 +79,9 @@ pub(crate) struct WhoAmI {
     pub role: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
+    /// The role whose persona it wears (a role id), when its launch chose one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub persona: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
     pub launched_by: Option<String>,
@@ -102,6 +105,7 @@ pub(crate) fn who_am_i_in(rows: &[SessionListRow], session_id: &str) -> Result<W
         story: row.story.clone(),
         role: row.role.clone(),
         avatar: row.avatar.clone(),
+        persona: row.persona.clone(),
         agent: row.agent.clone(),
         launched_by: row.launched_by.clone(),
         state: row.state,
@@ -114,7 +118,7 @@ pub(crate) async fn who_am_i(app: &tauri::AppHandle, session_id: &str) -> Result
     who_am_i_in(&rows, session_id)
 }
 
-pub(crate) const WHO_AM_I_DESCRIPTION: &str = "Who you are in CodeSense. {session_id} is optional: omitted, it is the tab this MCP connection runs in; pass your $CODESENSE_TAB_SESSION_ID to name a session (on a remote machine it is your remote tab's session id). Returns {handle, sessionId, displayName, machine, machineId?, workspaceHandle?, workspace, story?, role?, avatar?, agent?, launchedBy, state}: your own list_sessions row. `displayName` is your tab's current name — your inbox messages (send_message, reply) show as that name; rename yourself with rename_terminal_tab and the new name shows from then on. `handle` is how others address you (send_message {to}). `machine` is \"This Mac\" for a tab on this Mac. `machineId` is the id of a remote tab's machine (what machine tools address it by); it is absent on this Mac. Errors when the session is not running (exited, or its machine is not connected).";
+pub(crate) const WHO_AM_I_DESCRIPTION: &str = "Who you are in CodeSense. {session_id} is optional: omitted, it is the tab this MCP connection runs in; pass your $CODESENSE_TAB_SESSION_ID to name a session (on a remote machine it is your remote tab's session id). Returns {handle, sessionId, displayName, machine, machineId?, workspaceHandle?, workspace, story?, role?, avatar?, persona?, agent?, launchedBy, state}: your own list_sessions row. `displayName` is your tab's current name — your inbox messages (send_message, reply) show as that name; claiming a role (register_role, role_take) never changes it; rename yourself with rename_terminal_tab and the new name shows from then on. `persona` is the role whose persona (name and face) your launch chose, if any; `handle` never changes with the name. `workspace` is your workspace's id: open_terminal_tab accepts it for your own workspace. `handle` is how others address you (send_message {to}). `machine` is \"This Mac\" for a tab on this Mac. `machineId` is the id of a remote tab's machine (what machine tools address it by); it is absent on this Mac. Errors when the session is not running (exited, or its machine is not connected).";
 
 #[cfg(test)]
 mod tests {
@@ -140,6 +144,7 @@ mod tests {
             workspace: Some("root".into()),
             role: None,
             avatar: None,
+            persona: None,
             agent: None,
             machine_id: None,
             workspace_handle: None,
@@ -175,6 +180,7 @@ mod tests {
         remote.role = Some("worker".into());
         let mut launched = row("SW-1", "pty-launched", "Lead", SessionState::Running);
         launched.story = Some("SW-1".into());
+        launched.persona = Some("sv-story-lead:SW-1".into());
         vec![
             // A tab a person opened by hand: its handle is its session id.
             row("pty-hand", "pty-hand", "Terminal 3", SessionState::Running),
@@ -191,6 +197,44 @@ mod tests {
     }
 
     #[test]
+    fn a_role_key_is_the_claimed_role_else_the_tab_handle() {
+        let mut tab = row("team/dev", "tab-1", "Dev", SessionState::Running);
+        assert_eq!(super::super::session_list::role_key_of(&tab), "team/dev");
+        tab.queue_role = Some("reviewer".into());
+        assert_eq!(super::super::session_list::role_key_of(&tab), "reviewer");
+        tab.queue_role = Some("  ".into());
+        assert_eq!(super::super::session_list::role_key_of(&tab), "team/dev");
+    }
+
+    /// One session, one name: claiming roles (a session may hold several) never renames it.
+    /// It keeps its launch name, or the one a person or the agent set; its roles show beside
+    /// that name. register_role and role_take both claim through `register_role_inner`; the
+    /// guard reads that method's own body, not the helpers it calls.
+    #[test]
+    fn claiming_a_role_never_renames_the_session() {
+        let handler = include_str!("handler.rs");
+        let start = handler
+            .find("async fn register_role_inner(")
+            .expect("register_role_inner");
+        // To the method's own closing brace: its body is indented deeper, so the first line
+        // that is four spaces and `}` ends it (it is the impl's last method).
+        let body = &handler[start..];
+        let body = &body[..body.find("\n    }\n").expect("its end")];
+        for rename in [
+            "role_identity",
+            "show_claimed_role",
+            "rename_tab",
+            "set_display_name",
+            "mark_name_set_by_person",
+        ] {
+            assert!(
+                !body.contains(rename),
+                "a role claim renames the session: {rename}"
+            );
+        }
+    }
+
+    #[test]
     fn who_am_i_answers_for_a_hand_opened_local_tab_by_its_session() {
         let me = who_am_i_in(&rows(), " pty-hand ").unwrap();
         assert_eq!(me.handle, "pty-hand");
@@ -202,6 +246,12 @@ mod tests {
         assert_eq!(
             (launched.handle.as_str(), launched.story.as_deref()),
             ("SW-1", Some("SW-1"))
+        );
+        // The persona its launch chose is reported with the row.
+        assert_eq!(launched.persona.as_deref(), Some("sv-story-lead:SW-1"));
+        assert_eq!(
+            serde_json::to_value(&launched).unwrap()["persona"],
+            serde_json::json!("sv-story-lead:SW-1")
         );
     }
 

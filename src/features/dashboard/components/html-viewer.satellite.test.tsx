@@ -2,7 +2,8 @@
 /**
  * A live dashboard in a satellite: its item is read-only there, so the host menu offers no
  * Edit source (`main`, the control, offers it); and a satellite holds one item, so the menu's
- * Open as Tab and a link into another team open in `main` (`openInMain`).
+ * Open as Tab and a link into another team open in `main` (`openInMain`). A satellite that
+ * renders a workspace or group (`shell: true`) edits and opens in itself instead.
  */
 import { HostMenuContext } from "@/features/shell/host-menu-context";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
@@ -24,7 +25,9 @@ vi.mock("@/shared/windows/move-commands", async (original) => ({
   openInMain: vi.fn(async () => {}),
 }));
 
+import { useViewerStore } from "@/shared/stores/viewer-store";
 import { openInMain } from "@/shared/windows/move-commands";
+import { installSliceSource } from "@/shared/windows/slice";
 
 import { HtmlViewer } from "./html-viewer";
 
@@ -64,7 +67,15 @@ beforeEach(() => {
     vi.fn(async () => ({ status: 200 })),
   );
 });
+let uninstall = () => {};
+/** Makes this window a shell window, showing `layoutRef`. */
+function inShellWindow(layoutRef: string | null) {
+  const slice = { label: "pane-3", layoutRef, items: [], shell: true };
+  uninstall = installSliceSource({ current: () => slice, subscribe: () => () => {} });
+}
+
 afterEach(() => {
+  uninstall();
   cleanup();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
@@ -164,4 +175,49 @@ it("a satellite sends a link into another team's content to main", async () => {
     }),
   );
   expect(onNavigate).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["showing a group", "acme:fg-morning"],
+  ["that shows nothing", null],
+])("a shell window %s offers Edit source and opens a pane as a tab in itself", async (_, shows) => {
+  inShellWindow(shows);
+  const openFile = vi.spyOn(useViewerStore.getState(), "openFile").mockImplementation(() => {});
+  const dashboard = await menuDashboard({
+    hostTeamKey: "acme:docs",
+    pane: { contentRoot: "/ctx/content", panesDir: "/ctx/panes", fileName: "board.html" },
+  });
+  expect(dashboard.editSource).toEqual(expect.any(Function));
+  dashboard.openAsTab();
+  expect(openFile).toHaveBeenCalledWith("acme:docs", "/ctx/content", record.documentPath);
+  expect(openInMain).not.toHaveBeenCalled();
+  openFile.mockRestore();
+});
+
+it("a shell window opens a link into another team in itself, not in main", async () => {
+  inShellWindow("acme:fg-morning");
+  const source = await liveDashboard(
+    <HtmlViewer
+      filePath={record.documentPath}
+      teamContentPath="/ctx/content"
+      onNavigate={vi.fn()}
+    />,
+  );
+  window.dispatchEvent(
+    new MessageEvent("message", {
+      source,
+      origin: record.origin,
+      data: {
+        type: "codesense:navigate",
+        token: record.token,
+        href: `${OPS_PLAN.path}#risks`,
+        metaKey: true,
+      },
+    }),
+  );
+  await waitFor(() =>
+    expect(h.ipc).toHaveBeenCalledWith("bridge_resolve_open_target", expect.anything()),
+  );
+  await act(async () => {});
+  expect(openInMain).not.toHaveBeenCalled();
 });

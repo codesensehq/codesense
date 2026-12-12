@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
+import { toast } from "sonner";
+
 import { beginContextNavigation } from "@/shared/lib/context-navigation";
 import { handlePanelMenuAction } from "@/features/shell/right-pane/panel-menu";
-import { isRowPopupFocused, editorOwnsShortcut } from "@/shared/lib/focus-utils";
-import { isDispatchable } from "@/shared/lib/shortcuts/is-dispatchable";
+import { editorOwnsShortcut } from "@/shared/lib/focus-utils";
+import { isDispatchable, unavailableHere } from "@/shared/lib/shortcuts/is-dispatchable";
 import { findShortcutAction } from "@/shared/lib/shortcuts/registry";
-import { NO_TEAM_SENTINEL } from "@/shared/lib/team-key";
-import { getActiveWorkspaceContext } from "@/shared/hooks/use-active-workspace-context";
-import { useUiStore } from "@/shared/stores/ui-store";
+import { sayUnavailable, windowDispatchGate } from "@/shared/hooks/handle-shortcut-keydown";
 
 /** Where a dispatch came from: the native menu (`menu:action`) or a key a frame forwarded. */
 type DispatchSource = "menu" | "frame";
@@ -31,7 +31,7 @@ let lastRun: { id: string; source: DispatchSource; at: number } | null = null;
  * different source pairs: a repeat by the same path is a real second press and always runs.
  * A recognised copy consumes the pair, so a later arrival starts afresh.
  */
-function isTwinOfLastRun(id: string, source: DispatchSource, now: number): boolean {
+export function isTwinOfLastRun(id: string, source: DispatchSource, now: number): boolean {
   const last = lastRun;
   const elapsed = last ? now - last.at : 0;
   if (
@@ -73,9 +73,20 @@ export function dispatchMenuAction(payload: string, source: DispatchSource = "me
   const action = findShortcutAction(payload);
   if (!action || editorOwnsShortcut(action.id, document.activeElement)) return;
 
+  // A menu item that does nothing in this layout says what to do instead rather than nothing. Its key, which no
+  // handler takes then, reaches the menu as its accelerator and says the same, once.
+  const unlisted = action.unlisted?.();
+  if (unlisted) {
+    toast(unlisted, { id: `unlisted:${action.id}` });
+    return;
+  }
   // The active team's focused workspace (`focusedWorkspaceOf`), the same read the keyboard
   // handler gates on.
-  const dispatchable = isDispatchable(action, getMenuActionGate());
+  const gate = windowDispatchGate();
+  // One that can't act where focus is, and only for that, says why, as its key does.
+  const reason = unavailableHere(action, gate);
+  if (reason) return sayUnavailable(action, reason);
+  const dispatchable = isDispatchable(action, gate);
   if (!dispatchable) return;
 
   if (isTwinOfLastRun(action.id, source, Date.now())) return;
@@ -86,15 +97,4 @@ export function dispatchMenuAction(payload: string, source: DispatchSource = "me
 /** Run an action for a key a frame forwarded; the other half of a keystroke the menu also saw. */
 export function dispatchFrameShortcut(payload: string): void {
   dispatchMenuAction(payload, "frame");
-}
-
-/** Read the current UI gate for imperative menu and iframe shortcut handlers. */
-export function getMenuActionGate() {
-  const { teamKey, workspace } = getActiveWorkspaceContext();
-  return {
-    settingsPanelOpen: useUiStore.getState().settingsPanelOpen,
-    hasActiveWorkspace: workspace !== null,
-    hasTeam: teamKey !== NO_TEAM_SENTINEL,
-    rowPopupFocused: isRowPopupFocused(),
-  };
 }

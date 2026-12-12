@@ -7,7 +7,6 @@
 // ---------------------------------------------------------------------------
 import { ConfirmActionDialog } from "@/features/settings/components/confirm-action-dialog";
 import { RenameContentDialog } from "@/features/dashboard/components/rename-content-dialog";
-import { WhoCanUseItField } from "@/shared/components/who-can-use-it";
 import { QuickOpenDialog } from "@/features/viewer/components/quick-open-dialog";
 import { baseName, suffixName } from "@/features/dashboard/lib/structural-ops";
 import type { useNavFileActions } from "./use-nav-file-actions";
@@ -31,19 +30,6 @@ export function NavDialogs({ actions }: NavDialogsProps) {
     deleteRevealsParent,
     setDeleteTarget,
     confirmDelete,
-    // New file
-    newFileDir,
-    newFileBusy,
-    setNewFileDir,
-    newFileAudience,
-    setNewFileAudience,
-    newFileTeams,
-    newFileScratchOffFor,
-    confirmNewFile,
-    // New-file name collision
-    newFileCollision,
-    setNewFileCollision,
-    confirmKeepBothNewFile,
     // Dropped-file (OS ingest) collision queue
     ingestQueue,
     ingestBusy,
@@ -97,47 +83,6 @@ export function NavDialogs({ actions }: NavDialogsProps) {
         loading={deleteBusy}
         variant="destructive"
         onConfirm={() => void confirmDelete()}
-      />
-      {/* SW-VE-6 (AC-1): New file name prompt (reuses the SW-CP-14 name dialog). */}
-      <RenameContentDialog
-        key={newFileDir ?? "no-new-file"}
-        open={newFileDir !== null}
-        onOpenChange={(o) => {
-          if (!o) setNewFileDir(null);
-        }}
-        currentName=""
-        loading={newFileBusy}
-        onConfirm={(name) => void confirmNewFile(name)}
-        title="New file"
-        description="Create a new empty file in this folder. It opens read-only — switch to edit deliberately."
-        confirmLabel="Create"
-        loadingLabel="Creating…"
-      >
-        <WhoCanUseItField
-          value={newFileAudience}
-          onChange={setNewFileAudience}
-          teams={newFileTeams}
-          scratchOffFor={newFileScratchOffFor}
-        />
-      </RenameContentDialog>
-      {/* SW-VE-6 (AC-1): name collision → non-destructive "Keep both" / Cancel.
-          Keep both creates a numbered copy; the existing file is untouched. */}
-      <ConfirmActionDialog
-        open={newFileCollision !== null}
-        onOpenChange={(o) => {
-          if (!o) setNewFileCollision(null);
-        }}
-        title="File already exists"
-        description={
-          newFileCollision
-            ? `"${newFileCollision.name}" already exists in this folder. Keep both? A numbered copy (e.g. "${suffixName(newFileCollision.name, 2)}") is created — the existing file is left untouched.`
-            : ""
-        }
-        confirmLabel="Keep both"
-        loadingLabel="Creating…"
-        loading={newFileBusy}
-        variant="default"
-        onConfirm={() => void confirmKeepBothNewFile()}
       />
       {/* SW-VE-7 (AC-4): dropped-file name collision → non-destructive "Keep both"
           / Cancel (default Cancel). The head of the queue drives one dialog;

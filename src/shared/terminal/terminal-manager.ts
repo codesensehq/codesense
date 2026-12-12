@@ -112,6 +112,7 @@ import {
   terminalSessionReference,
   type TerminalDisplayReference,
 } from "./terminal-display-reference";
+import { createOrderedWriter } from "@/shared/lib/ordered-writer";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { useMachinesStore } from "@/features/machines/stores/machines-store";
 export type {
@@ -320,14 +321,16 @@ export interface TerminalManager {
    *  (a grid cell or an expanded view over a tile). `borrow`: `slot` only borrows
    *  it (the Agents pane's quick view) from whichever slot held it, shown or
    *  hidden. While it is borrowed, a hidden slot that attaches lends it too; a
-   *  shown one takes it, and the borrower gets nothing back. */
+   *  shown one takes it, and the borrower gets nothing back. `mirror`: `slot` gets a live view
+   *  of its own beside the display (the quick view while a tile shows the session), which
+   *  takes input but never moves the display or resizes the PTY; `detach` closes it. */
   attach(
     sessionId: TerminalDisplayReference,
     slot: HTMLElement,
-    opts: { focus: FocusPolicy; visible?: boolean; borrow?: boolean },
+    opts: { focus: FocusPolicy; visible?: boolean; borrow?: boolean; mirror?: boolean },
   ): void;
   /** Park the display, if `slot` still holds it, unless a slot that lent it is still in the
-   *  page: then it goes back to the last of those. */
+   *  page: then it goes back to the last of those. A mirror's slot closes its mirror. */
   detach(sessionId: TerminalDisplayReference, slot: HTMLElement): void;
   /** The slot holding the display, or one that lent it, is shown or hidden (an
    *  ancestor's display). */
@@ -357,6 +360,8 @@ export interface TerminalManager {
   sized(sessionId: TerminalDisplayReference): Promise<void>;
   /** Whether `slot` is the one slot holding the session's display. */
   holds(sessionId: TerminalDisplayReference, slot: HTMLElement): boolean;
+  /** The session's display is still attaching: its snapshot is not written yet. */
+  attaching(sessionId: TerminalDisplayReference): boolean;
   /** End the display for good: its tab closed. */
   dispose(sessionId: TerminalDisplayReference): void;
   /** Release the session's display if it is hidden and idle; its session
@@ -366,8 +371,9 @@ export interface TerminalManager {
   /** The display's buffer and counters, after every item queued before it. */
   debugDump(sessionId: TerminalDisplayReference): Promise<DisplayDump>;
 
-  /** The session's live xterm, or `null` (none, or disposed). */
-  terminal(sessionId: TerminalDisplayReference): Terminal | null;
+  /** The session's live xterm, or `null` (none, or disposed). With `slot`, the xterm of the
+   *  mirror in that slot, once built. */
+  terminal(sessionId: TerminalDisplayReference, slot?: HTMLElement): Terminal | null;
   /** SW-AGR-6: the live xterm of `sessionId` on `machineId` (`local` for this
    *  Mac), shown or parked, or `null` (none, evicted, or disposed). */
   terminalFor(machineId: string, sessionId: string): Terminal | null;
@@ -443,6 +449,24 @@ interface Display {
   disposed: boolean;
 }
 
+/** Another live view of a session beside its display: the quick view while a tile shows the
+ *  session. Its own xterm, built from a host snapshot and fed by its own live stream, so it is at
+ *  the PTY's size; it never resizes the PTY and answers no query (the display does), and the
+ *  person's input goes through the session's one ordered writer. */
+interface Mirror {
+  readonly slot: HTMLElement;
+  visible: boolean;
+  /** Built once its snapshot arrives. */
+  term: Terminal | null;
+  host: HTMLElement | null;
+  keys: TerminalKeyHandler | null;
+  stream: LiveStream | null;
+  /** Its output and resizes, applied in arrival order. */
+  applied: Promise<void>;
+  readonly disposables: IDisposable[];
+  closed: boolean;
+}
+
 /** Where the reader was in a display a reconnect replaces. */
 interface ReadingPosition {
   atBottom: boolean;
@@ -466,6 +490,8 @@ interface Lender {
 
 interface SessionEntry {
   reference: TerminalDisplayReference;
+  /** The person's input to the session, one write at a time in the order typed. */
+  input?: (data: string) => void;
   readonly sessionId: string;
   life: number;
   created: number;
@@ -501,6 +527,8 @@ interface SessionEntry {
   lenders: Lender[];
   /** `slot` only borrows the display (the quick view over a CLI tab). */
   borrowed: boolean;
+  /** The session's other live views, by slot (`attach` with `mirror`). */
+  mirrors: Map<HTMLElement, Mirror>;
   /** {@link TerminalManager.holdsVisible} as its watchers last heard it. */
   heardShown: boolean;
   /** Lines of output that arrived while the display was parked, until it is shown again. Kept
@@ -542,6 +570,9 @@ export interface TerminalManagerDeps {
 
 const leakedDisplays: unknown[] = [];
 const PARKED_OUTPUT_MAX_CHARS = 2 * 1024 * 1024;
+/** The smallest font a mirror shrinks to so the PTY's columns fit its slot; narrower than that,
+ *  it scrolls sideways. */
+const MIRROR_MIN_FONT_PX = 9;
 /** Bytes per UTF-16 code unit of parked output, for the memory estimate. */
 const PARKED_BYTES_PER_CHAR = 2;
 
@@ -721,6 +752,7 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
       for (const entry of sessions.values()) {
         const d = entry.display;
         d?.keys.clearRepeat();
+        for (const m of entry.mirrors.values()) m.keys?.clearRepeat();
         if (!d || !entry.slot || !entry.visible) continue;
         const buffer = d.term.buffer.active;
         saved.set(d, { viewportY: buffer.viewportY, pinned: buffer.viewportY >= buffer.baseY });
@@ -972,10 +1004,160 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
     return !!entry.slot && entry.visible;
   }
 
+  // --- mirrors: more live views of one session ------------------------------
+
+  /** Open a mirror in `slot`: its own snapshot and live stream, like a display. */
+  function openMirror(entry: SessionEntry, slot: HTMLElement, visible: boolean): Mirror {
+    const m: Mirror = {
+      slot,
+      visible,
+      term: null,
+      host: null,
+      keys: null,
+      stream: null,
+      applied: Promise.resolve(),
+      disposables: [],
+      closed: false,
+    };
+    entry.mirrors.set(slot, m);
+    void attachTerminal(entry.sessionId, {
+      open: () => openSessionStream(entry),
+      isAborted: () => m.closed || sessions.get(entry.sessionId) !== entry,
+    }).then((result) => {
+      if (!result?.attached) return;
+      if (m.closed) result.stream.close();
+      else buildMirror(entry, m, result.snapshot, result.stream);
+    });
+    return m;
+  }
+
+  /** The mirror's xterm, at the snapshot's size and history: the snapshot written, then the
+   *  stream's output and resizes in arrival order. */
+  function buildMirror(
+    entry: SessionEntry,
+    m: Mirror,
+    snapshot: TerminalSnapshot,
+    stream: LiveStream,
+  ): void {
+    const term = terminalFromSnapshot(entry, snapshot);
+    answerNoQueries(term);
+    const host = document.createElement("div");
+    host.className = "cs-terminal-display cs-terminal-mirror";
+    host.style.width = "100%";
+    host.style.height = "100%";
+    // A slot narrower than the PTY at the smallest readable size scrolls sideways.
+    host.style.overflowX = "auto";
+    m.slot.appendChild(host);
+    term.open(host);
+    const deliver = (data: string) => {
+      if (!m.closed) deliverInput(entry, data);
+    };
+    m.term = term;
+    m.host = host;
+    m.stream = stream;
+    m.keys = attachKeys(term, host, deliver);
+    const resizes = new ResizeObserver(() => fitMirror(entry, m));
+    resizes.observe(m.slot);
+    m.disposables.push(term.onData(deliver), { dispose: () => resizes.disconnect() });
+    // A step queued before the mirror closed never touches its disposed xterm.
+    const apply = (run: (done: () => void) => void) => {
+      m.applied = m.applied.then(() => (m.closed ? undefined : new Promise<void>(run)));
+    };
+    apply((done) => applyOutput(term, snapshot.vt, done));
+    stream.begin((item) => {
+      if (m.closed || !isLiveStreamCurrent(stream)) return;
+      if (item.kind === "output") apply((done) => applyOutput(term, item.data, done));
+      else
+        apply((done) => {
+          term.resize(item.cols, item.rows);
+          fitMirror(entry, m);
+          done();
+        });
+    });
+    apply((done) => {
+      term.scrollToBottom();
+      fitMirror(entry, m);
+      done();
+    });
+  }
+
+  /** Fit the mirror's columns to its slot's width: the session's font size, or smaller down to
+   *  {@link MIRROR_MIN_FONT_PX}. */
+  function fitMirror(entry: SessionEntry, m: Mirror): void {
+    const term = m.term;
+    const width = m.slot.clientWidth;
+    const drawn = term?.element?.scrollWidth ?? 0;
+    if (!term || width <= 0 || drawn <= 0) return;
+    const font = term.options.fontSize ?? entry.appearance.fontSizePx;
+    const fitted = Math.max(
+      MIRROR_MIN_FONT_PX,
+      Math.min(entry.appearance.fontSizePx, Math.floor((font * width) / drawn)),
+    );
+    if (fitted !== font) term.options.fontSize = fitted;
+  }
+
+  /** A reconnect lost the mirrors' streams with the display's: each opens again in its slot. */
+  function reopenLostMirrors(entry: SessionEntry): void {
+    for (const m of [...entry.mirrors.values()]) {
+      if (!m.stream || isLiveStreamCurrent(m.stream)) continue;
+      closeMirror(entry, m);
+      openMirror(entry, m.slot, m.visible);
+    }
+  }
+
+  function closeMirror(entry: SessionEntry, m: Mirror): void {
+    if (m.closed) return;
+    m.closed = true;
+    if (entry.mirrors.get(m.slot) === m) entry.mirrors.delete(m.slot);
+    m.stream?.close();
+    m.keys?.clearRepeat();
+    for (const disposable of m.disposables) disposable.dispose();
+    m.host?.remove();
+    m.term?.dispose();
+  }
+
+  /** Only the display answers the program's queries (the ones {@link TERMINAL_QUERY} names): a
+   *  mirror parses the same stream, and a second answer would reach the PTY. */
+  function answerNoQueries(term: Terminal): void {
+    const swallow = () => true;
+    for (const id of [
+      { final: "n" },
+      { prefix: "?", final: "n" },
+      { final: "c" },
+      { prefix: ">", final: "c" },
+      { prefix: "=", final: "c" },
+      { intermediates: "$", final: "p" },
+      { prefix: "?", intermediates: "$", final: "p" },
+      { prefix: "?", final: "u" },
+    ])
+      term.parser.registerCsiHandler(id, swallow);
+    term.parser.registerDcsHandler({ intermediates: "$", final: "q" }, swallow);
+    for (const osc of [4, 10, 11, 12])
+      term.parser.registerOscHandler(osc, (data) => data.includes("?"));
+  }
+
   /** On screen in a slot of its own: while borrowed, in a shown slot that lent it. */
   function holdsVisible(entry: SessionEntry): boolean {
     if (entry.borrowed) return entry.lenders.some((l) => l.visible && l.slot.isConnected);
     return shown(entry);
+  }
+
+  // The page shown again (the main window stays hidden until boot is done, and a minimized or
+  // covered window hides it too) redraws every shown display once. WebKit can drop a canvas it
+  // never put on screen, and no slot changed size or visibility, so an idle display would stay
+  // black until its next output.
+  if (typeof document !== "undefined") {
+    const redrawShown = () => {
+      if (document.visibilityState !== "visible") return;
+      requestAnimationFrame(() => {
+        for (const entry of sessions.values()) {
+          const d = entry.display;
+          if (d && !d.disposed && holdsVisible(entry)) d.term.refresh(0, d.term.rows - 1);
+        }
+      });
+    };
+    document.addEventListener("visibilitychange", redrawShown);
+    window.addEventListener("pageshow", redrawShown);
   }
 
   /** Write what a parked display held, in order, through the normal pipeline. */
@@ -1115,11 +1297,56 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
     if (!currentTerminalDisplay(entry.reference)) return;
     notePersonInput(entry.sessionId, data);
     if (entry.route && typeof entry.reference === "string") entry.route(data);
-    else writePty(terminalSessionReference(entry.reference), data).catch(() => {});
+    else
+      (entry.input ??= createOrderedWriter((d) =>
+        writePty(terminalSessionReference(entry.reference), d),
+      ))(data);
   }
 
-  /** The one place a display's xterm is constructed: at the snapshot's size
-   *  and history length, the session's spawn-time values. */
+  /** The one place an xterm is constructed for a session, a display's or a mirror's: at the
+   *  snapshot's size and history (the session's spawn-time values), with the backend emulator's
+   *  parser setup, so both parse the stream into the same cells. */
+  function terminalFromSnapshot(entry: SessionEntry, snapshot: TerminalSnapshot): Terminal {
+    const term = new Terminal({
+      ...buildTerminalOptions({ ...entry.appearance, scrollback: snapshot.scrollback }),
+      cols: snapshot.cols,
+      rows: snapshot.rows,
+    });
+    activateTerminalParser(term);
+    term.options.linkHandler = { activate: (_event, uri) => openExternal(uri) };
+    return term;
+  }
+
+  /** `term`'s key shortcuts (Shift+Enter, line jumps, scrolling, copy and paste), writing
+   *  through `deliver`. */
+  /** `term`'s key handler, drawn in `host`. A held key's repeat stops when composition starts
+   *  or focus leaves `host` for anywhere else in the app: the keyup then goes there, never to the
+   *  terminal, and the repeat would write on until the next key. */
+  function attachKeys(
+    term: Terminal,
+    host: HTMLElement,
+    deliver: (data: string) => void,
+  ): TerminalKeyHandler {
+    const keys = createTerminalKeyHandler(deliver, {
+      isApplicationCursorMode: () => term.modes.applicationCursorKeysMode,
+      isNormalScreen: () => term.buffer.active.type === "normal",
+      scrollToTop: () => term.scrollToTop(),
+      scrollToBottom: () => term.scrollToBottom(),
+      scrollLines: (n) => term.scrollLines(n),
+      scrollPages: (n) => term.scrollPages(n),
+      copySelection: () => void copySelectionToClipboard(term),
+      paste: () => void pasteFromClipboard(term),
+    });
+    term.attachCustomKeyEventHandler(keys.handler);
+    host.addEventListener("compositionstart", () => keys.clearRepeat());
+    host.addEventListener("focusout", (event) => {
+      if (!(event.relatedTarget instanceof Node && host.contains(event.relatedTarget)))
+        keys.clearRepeat();
+    });
+    return keys;
+  }
+
+  /** A display: its xterm (`terminalFromSnapshot`), host, keys and output pipeline. */
   function createDisplay(
     entry: SessionEntry,
     reason: DisplayCreateReason,
@@ -1127,18 +1354,11 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
     stream: LiveStream,
   ): Display {
     const doneTiming = beginOpenSpan("xterm construction");
-    const term = new Terminal({
-      ...buildTerminalOptions({ ...entry.appearance, scrollback: snapshot.scrollback }),
-      cols: snapshot.cols,
-      rows: snapshot.rows,
-    });
+    const term = terminalFromSnapshot(entry, snapshot);
     const fit = new FitAddon();
     const search = new SearchAddon();
     term.loadAddon(fit);
-    // Same parser setup as the backend emulator, so both parse the stream into the same cells.
-    activateTerminalParser(term);
     term.loadAddon(search);
-    term.options.linkHandler = { activate: (_event, uri) => openExternal(uri) };
 
     const host = document.createElement("div");
     host.className = "cs-terminal-display";
@@ -1149,23 +1369,9 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
 
     // A frozen display's key shortcuts (Shift+Enter, line jumps, repeats) write
     // around `onData`: they are dropped with it.
-    const keys = createTerminalKeyHandler(
-      (data) => {
-        if (!display.frozen) deliverInput(entry, data);
-      },
-      {
-        isApplicationCursorMode: () => term.modes.applicationCursorKeysMode,
-        isNormalScreen: () => term.buffer.active.type === "normal",
-        scrollToTop: () => term.scrollToTop(),
-        scrollToBottom: () => term.scrollToBottom(),
-        scrollLines: (n) => term.scrollLines(n),
-        scrollPages: (n) => term.scrollPages(n),
-        copySelection: () => void copySelectionToClipboard(term),
-        paste: () => void pasteFromClipboard(term),
-      },
-    );
-    term.attachCustomKeyEventHandler(keys.handler);
-    host.addEventListener("compositionstart", () => keys.clearRepeat());
+    const keys = attachKeys(term, host, (data) => {
+      if (!display.frozen) deliverInput(entry, data);
+    });
     host.addEventListener("focusin", () => leases.focus(display.instanceId));
 
     const display: Display = {
@@ -1303,6 +1509,44 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
 
   /** Subscribe and restore. A superseded attempt (a newer restore, a
    *  dispose) gives up and closes what it opened. */
+  /** A live stream of `entry`'s session, for its display or a mirror: listened to before it is
+   *  subscribed, in this window only, and dropped by a private authority change. */
+  function openSessionStream(entry: SessionEntry) {
+    const remoteEpoch = () =>
+      typeof entry.reference === "string" ? undefined : entry.reference.privateAuthorityEpoch;
+    return openLiveStream({
+      reserve: reserveTerminalStream,
+      listen: (channel, onEvent) =>
+        listenScoped<TerminalStreamEvent>(
+          channel,
+          "this-window",
+          (event) => {
+            if (!currentTerminalDisplay(entry.reference)) return;
+            const epoch = remoteEpoch();
+            if (epoch !== undefined && event.payload.privateAuthorityEpoch !== epoch) return;
+            onEvent(event.payload);
+          },
+          () =>
+            typeof entry.reference === "string"
+              ? ownsSession(entry.reference)
+              : ownsTerminalLayout(),
+        ),
+      subscribe: async (streamId) => {
+        const reply = await subscribeTerminal(terminalSessionReference(entry.reference), streamId);
+        const epoch = remoteEpoch();
+        if (
+          !currentTerminalDisplay(entry.reference) ||
+          (epoch !== undefined && reply.privateAuthorityEpoch !== epoch)
+        )
+          throw new Error("Terminal authority changed while attaching");
+        return reply;
+      },
+      unsubscribe: (streamId) => {
+        unsubscribeTerminal(streamId).catch(() => {});
+      },
+    });
+  }
+
   function connect(
     entry: SessionEntry,
     reason: DisplayCreateReason,
@@ -1313,45 +1557,9 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
       sessions.get(entry.sessionId) === entry &&
       entry.attempt === attempt &&
       currentTerminalDisplay(entry.reference);
-    const remoteEpoch = () =>
-      typeof entry.reference === "string" ? undefined : entry.reference.privateAuthorityEpoch;
     const run = async (n: number): Promise<DisplayHandle | null> => {
       const result = await attachTerminal(entry.sessionId, {
-        open: () =>
-          openLiveStream({
-            reserve: reserveTerminalStream,
-            listen: (channel, onEvent) =>
-              listenScoped<TerminalStreamEvent>(
-                channel,
-                "this-window",
-                (event) => {
-                  if (!currentTerminalDisplay(entry.reference)) return;
-                  const epoch = remoteEpoch();
-                  if (epoch !== undefined && event.payload.privateAuthorityEpoch !== epoch) return;
-                  onEvent(event.payload);
-                },
-                () =>
-                  typeof entry.reference === "string"
-                    ? ownsSession(entry.reference)
-                    : ownsTerminalLayout(),
-              ),
-            subscribe: async (streamId) => {
-              const reply = await subscribeTerminal(
-                terminalSessionReference(entry.reference),
-                streamId,
-              );
-              const epoch = remoteEpoch();
-              if (
-                !currentTerminalDisplay(entry.reference) ||
-                (epoch !== undefined && reply.privateAuthorityEpoch !== epoch)
-              )
-                throw new Error("Terminal authority changed while attaching");
-              return reply;
-            },
-            unsubscribe: (streamId) => {
-              unsubscribeTerminal(streamId).catch(() => {});
-            },
-          }),
+        open: () => openSessionStream(entry),
         isAborted: () => !current(),
       });
       if (!current()) return null;
@@ -1475,6 +1683,7 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
       restoreReadingPosition(incoming.term, outgoing.position);
       teardown(entry, outgoing.display);
     }
+    reopenLostMirrors(entry);
     if (slot) notifyPlaced(entry);
     notify(entry, (l) => l.rebuilt?.(handleOf(entry)));
   }
@@ -1608,6 +1817,7 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
           visible: false,
           lenders: [],
           borrowed: false,
+          mirrors: new Map(),
           heardShown: false,
           heldLines: 0,
           heldNotifyQueued: false,
@@ -1643,6 +1853,12 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
       const entry = sessions.get(sessionId);
       if (!entry || !currentTerminalDisplay(entry.reference)) return;
       const visible = opts.visible ?? true;
+      if (opts.mirror) {
+        const m = entry.mirrors.get(slot) ?? openMirror(entry, slot, visible);
+        m.visible = visible;
+        if (permitsFocus(opts.focus)) m.term?.focus();
+        return;
+      }
       if (opts.borrow) {
         if (!(entry.borrowed && entry.slot === slot)) lendFrom(entry, slot, true);
         entry.borrowed = true;
@@ -1668,6 +1884,11 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
       const sessionId = terminalDisplayKey(reference);
       const entry = sessions.get(sessionId);
       if (!entry) return;
+      const mirror = entry.mirrors.get(slot);
+      if (mirror) {
+        closeMirror(entry, mirror);
+        return;
+      }
       if (entry.slot !== slot) {
         // A slot that no longer holds it lets go: it wants nothing back. Nothing is on screen
         // differently unless it was a lender.
@@ -1720,6 +1941,8 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
 
     repaint(reference, slot) {
       const entry = sessions.get(terminalDisplayKey(reference));
+      const mirror = entry?.mirrors.get(slot)?.term;
+      if (mirror) mirror.refresh(0, mirror.rows - 1);
       if (!entry || entry.slot !== slot || !entry.display) return;
       const term = entry.display.term;
       term.refresh(0, term.rows - 1);
@@ -1729,6 +1952,14 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
       const sessionId = terminalDisplayKey(reference);
       const entry = sessions.get(sessionId);
       if (!entry) return;
+      const mirror = entry.mirrors.get(slot);
+      if (mirror) {
+        if (mirror.visible === visible) return;
+        mirror.visible = visible;
+        // A canvas can come back from `display:none` with an empty drawing buffer.
+        if (visible && mirror.term) mirror.term.refresh(0, mirror.term.rows - 1);
+        return;
+      }
       // A lender's shown state is kept, so the display goes back to it shown or hidden as it is now.
       const lender = entry.lenders.find((l) => l.slot === slot);
       if (lender && lender.visible !== visible) {
@@ -1809,6 +2040,10 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
       return sessions.get(sessionId)?.slot === slot;
     },
 
+    attaching(reference) {
+      return !!sessions.get(terminalDisplayKey(reference))?.opening;
+    },
+
     holdsVisible(reference) {
       const entry = sessions.get(terminalDisplayKey(reference));
       return !!entry && holdsVisible(entry);
@@ -1851,6 +2086,7 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
       sessions.delete(sessionId);
       dropOutgoing(entry);
       if (entry.display) teardown(entry, entry.display);
+      for (const mirror of [...entry.mirrors.values()]) closeMirror(entry, mirror);
       entry.listeners.clear();
       for (const waiter of [...entry.sizeWaiters]) waiter();
       unregisterHarnessEntry(sessionId);
@@ -1891,9 +2127,10 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
         });
       });
     },
-    terminal(reference) {
-      const sessionId = terminalDisplayKey(reference);
-      return sessions.get(sessionId)?.display?.term ?? null;
+    terminal(reference, slot) {
+      const entry = sessions.get(terminalDisplayKey(reference));
+      if (slot) return entry?.mirrors.get(slot)?.term ?? null;
+      return entry?.display?.term ?? null;
     },
     terminalFor(machineId, sessionId) {
       for (const entry of sessions.values()) {
@@ -1952,6 +2189,14 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
       if (!entry) return;
       entry.appearance = appearance;
       applyAppearance(entry);
+      for (const mirror of entry.mirrors.values()) {
+        const term = mirror.term;
+        if (!term) continue;
+        const theme = appearance.themeConfig?.theme;
+        if (theme && term.options.theme !== theme) term.options.theme = theme;
+        term.options.fontSize = appearance.fontSizePx;
+        fitMirror(entry, mirror);
+      }
     },
 
     clearTextureAtlas(reference) {

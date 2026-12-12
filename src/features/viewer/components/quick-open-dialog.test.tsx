@@ -147,7 +147,7 @@ describe("QuickOpenDialog @P2 — P2-014 keyboard navigation", () => {
     fireEvent.keyDown(input, { key: "Enter" });
 
     // Then onSelect is called with the first item's id and onClose is called
-    expect(props.onSelect).toHaveBeenCalledWith(sampleFiles[0].id);
+    expect(props.onSelect).toHaveBeenCalledWith(sampleFiles[0].id, { alt: false });
     expect(props.onClose).toHaveBeenCalled();
   });
 
@@ -176,7 +176,7 @@ describe("QuickOpenDialog @P2 — P2-014 keyboard navigation", () => {
     fireEvent.keyDown(input, { key: "Enter" });
 
     // Then the second file is selected
-    expect(props.onSelect).toHaveBeenCalledWith(sampleFiles[1].id);
+    expect(props.onSelect).toHaveBeenCalledWith(sampleFiles[1].id, { alt: false });
   });
 });
 
@@ -218,6 +218,20 @@ describe("QuickOpenDialog @P2 — P2-015 max 15 visible results", () => {
 });
 
 describe("QuickOpenDialog @P1 — auto-focus on open", () => {
+  it("draws over the page from the body, not inside the tile that opened it", () => {
+    render(
+      <div data-tile-body="t" data-focus-tile="tile-t" className="isolate">
+        <QuickOpenDialog open onClose={vi.fn()} onSelect={vi.fn()} items={sampleFiles} />
+      </div>,
+    );
+    const root = screen.getByRole("combobox").closest(".fixed.inset-0.z-50")!;
+    expect(root.parentElement).toBe(document.body);
+    expect(root.closest("[data-tile-body]")).toBeNull();
+    // Focus in it still counts as in the tile that opened it.
+    expect(root.getAttribute("data-focus-tile")).toBe("tile-t");
+    expect(root.hasAttribute("data-focus-pane")).toBe(false);
+  });
+
   it("returns null when closed", () => {
     // Given open=false
     const { container } = render(
@@ -245,7 +259,7 @@ describe("QuickOpenDialog @P1 — auto-focus on open", () => {
     await userEvent.click(buttons[0]);
 
     // Then onSelect and onClose are called
-    expect(props.onSelect).toHaveBeenCalledWith(sampleFiles[0].id);
+    expect(props.onSelect).toHaveBeenCalledWith(sampleFiles[0].id, { alt: false });
     expect(props.onClose).toHaveBeenCalled();
   });
 
@@ -381,7 +395,7 @@ describe("QuickOpenDialog @P1 — SW-FX-45 identity-tracked selection", () => {
     expect(buttons[0]).toHaveTextContent("Beta");
     expect(buttons[0].className).toContain("bg-accent");
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(props.onSelect).toHaveBeenCalledWith("b");
+    expect(props.onSelect).toHaveBeenCalledWith("b", { alt: false });
   });
 
   it("AC-1: highlight stays put when the list grows asynchronously (SW-SN-11 append)", () => {
@@ -415,7 +429,7 @@ describe("QuickOpenDialog @P1 — SW-FX-45 identity-tracked selection", () => {
     expect(buttons[0]).toHaveTextContent("Alpha");
     expect(buttons[0].className).toContain("bg-accent");
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(props.onSelect).toHaveBeenCalledWith("a");
+    expect(props.onSelect).toHaveBeenCalledWith("a", { alt: false });
   });
 
   it("hover sets the selection identity, so a subsequent reorder follows the hovered item", () => {
@@ -494,7 +508,7 @@ describe("visible, deliberate quick-open selection", () => {
     fireEvent.mouseMove(rows[2]);
     expect(rows[2]).toHaveClass("bg-accent");
     fireEvent.keyDown(screen.getByPlaceholderText("Search files..."), { key: "Enter" });
-    expect(props.onSelect).toHaveBeenCalledWith(sampleFiles[2].id);
+    expect(props.onSelect).toHaveBeenCalledWith(sampleFiles[2].id, { alt: false });
   });
 
   it("stops at the last rendered result and Enter opens that visible row", () => {
@@ -504,7 +518,7 @@ describe("visible, deliberate quick-open selection", () => {
     for (let i = 0; i < 20; i++) fireEvent.keyDown(input, { key: "ArrowDown" });
     expect(screen.getAllByRole("option")[14]).toHaveClass("bg-accent");
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(props.onSelect).toHaveBeenCalledWith(items[14].id);
+    expect(props.onSelect).toHaveBeenCalledWith(items[14].id, { alt: false });
   });
 
   it("exposes the active option and resets it synchronously when typing", () => {
@@ -530,7 +544,7 @@ describe("visible, deliberate quick-open selection", () => {
     rerender(<QuickOpenDialog {...props} items={[...items.slice(2), items[0], items[1]]} />);
     expect(screen.getAllByRole("option")[0]).toHaveClass("bg-accent");
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(props.onSelect).toHaveBeenCalledWith(items[2].id);
+    expect(props.onSelect).toHaveBeenCalledWith(items[2].id, { alt: false });
   });
 });
 
@@ -545,5 +559,50 @@ describe("QuickOpenDialog — a row with something waiting", () => {
     const rows = screen.getAllByRole("option");
     expect(rows[0].querySelector('[data-testid="palette-row-waiting"]')).not.toBeNull();
     expect(rows[1].querySelector('[data-testid="palette-row-waiting"]')).toBeNull();
+  });
+});
+
+describe("QuickOpenDialog — the keys a pick takes", () => {
+  it("⌥↵ picks with ⌥, so the caller can open it in a group of its own", () => {
+    const { props } = renderDialog();
+    fireEvent.keyDown(screen.getByPlaceholderText("Search files..."), {
+      key: "Enter",
+      altKey: true,
+    });
+    expect(props.onSelect).toHaveBeenCalledWith(sampleFiles[0].id, { alt: true });
+  });
+
+  it("⇧↵ and a click pick: nothing in it has a quick look", () => {
+    const { props } = renderDialog();
+    fireEvent.keyDown(screen.getByPlaceholderText("Search files..."), {
+      key: "Enter",
+      shiftKey: true,
+    });
+    expect(props.onSelect).toHaveBeenCalledWith(sampleFiles[0].id, { alt: false });
+    fireEvent.click(screen.getAllByRole("option")[2]);
+    expect(props.onSelect).toHaveBeenLastCalledWith(sampleFiles[2].id, { alt: false });
+  });
+
+  it("shows the hint under the results", () => {
+    renderDialog({ hint: "Enter open" });
+    expect(screen.getByText("Enter open")).toBeTruthy();
+  });
+});
+
+describe("QuickOpenDialog — rows shown only for some queries", () => {
+  it("shows a row with `when` only while it holds, in its tier", () => {
+    const app: QuickPickerItem = {
+      id: "new:note",
+      label: "New Note",
+      sublabel: "An Untitled note",
+      tier: -1,
+      when: (q) => q.length >= 2 && "note".startsWith(q.toLowerCase()),
+    };
+    renderDialog({ items: [makeFile("notes.md", "notes.md"), app] });
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).not.toContain(
+      "New NoteAn Untitled note",
+    );
+    fireEvent.change(screen.getByPlaceholderText("Search files..."), { target: { value: "no" } });
+    expect(screen.getAllByRole("option")[0].textContent).toContain("New Note");
   });
 });

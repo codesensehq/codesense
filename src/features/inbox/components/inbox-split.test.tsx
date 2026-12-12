@@ -9,6 +9,8 @@ import {
   closeAgentInboxRail,
   markOpenedAsAgent,
   openAgentInboxRail,
+  showAgentChat,
+  showAgentCli,
   useAgentInboxRailStore,
 } from "@/features/viewer/stores/agent-inbox-rail-store";
 
@@ -18,6 +20,7 @@ vi.mock("./chat-overlay", () => ({
     style: React.CSSProperties;
     size: { width: number; height: number };
     slot?: React.ReactNode;
+    composerClosed?: React.ReactNode;
   }) => {
     const [selected, setSelected] = useState(false);
     return (
@@ -31,9 +34,20 @@ vi.mock("./chat-overlay", () => ({
         <button onClick={() => setSelected(true)}>
           {selected ? "Selected conversation" : "Select conversation"}
         </button>
+        {p.composerClosed}
       </aside>
     );
   },
+}));
+
+const fresh = vi.hoisted(() => ({ start: vi.fn() }));
+vi.mock("@/features/viewer/lib/agent-tile-actions", async (orig) => ({
+  ...(await orig<typeof import("@/features/viewer/lib/agent-tile-actions")>()),
+  freshAgentSession: () => fresh.start,
+}));
+vi.mock("@/shared/stores/viewer-store", async (orig) => ({
+  ...(await orig<typeof import("@/shared/stores/viewer-store")>()),
+  selectSessionHome: () => ({ teamKey: "o:t", workspaceId: "w" }),
 }));
 
 import { InboxSplit } from "./inbox-split";
@@ -89,7 +103,24 @@ describe("InboxSplit", () => {
     expect(rail).toContainElement(screen.getByTestId("card"));
   });
 
-  it("hides during recovery without remounting the selected conversation", async () => {
+  it("stays shown through a re-read without remounting the selected conversation", async () => {
+    const snapshot = (revision: number) => ({
+      session: TAB.sessionId,
+      identity: {
+        hostBootId: "split-host",
+        sessionIncarnation: "split-shell",
+        invocationId: "split-agent",
+      },
+      revision,
+      turnGeneration: 0,
+      provider: "codex" as const,
+      state: "idle" as const,
+      observed: true,
+      limited: false,
+      exit: null,
+      asks: [],
+    });
+    act(() => useAgentStateStore.getState().recordActivity(snapshot(1), 0));
     render(
       <div data-surface="terminal">
         <InboxSplit tab={TAB} teamKey="o:t">
@@ -106,28 +137,10 @@ describe("InboxSplit", () => {
     );
     fireEvent.click(screen.getByText("Select conversation"));
     act(() => useAgentStateStore.getState().activityUnavailable([TAB.sessionId], "recovering"));
-    expect(rail).not.toBeVisible();
-    act(() =>
-      useAgentStateStore.getState().recordActivity(
-        {
-          session: TAB.sessionId,
-          identity: {
-            hostBootId: "split-host",
-            sessionIncarnation: "split-shell",
-            invocationId: crypto.randomUUID(),
-          },
-          revision: 1,
-          turnGeneration: 0,
-          provider: "codex",
-          state: "idle",
-          observed: true,
-          limited: false,
-          exit: null,
-          asks: [],
-        },
-        0,
-      ),
-    );
+    expect(screen.getByTestId("chat-overlay")).toBe(rail);
+    expect(rail).toBeVisible();
+    expect(screen.getByText("Selected conversation")).toBeVisible();
+    act(() => useAgentStateStore.getState().recordActivity(snapshot(2), 0));
     expect(screen.getByTestId("chat-overlay")).toBe(rail);
     expect(rail).toBeVisible();
     expect(screen.getByText("Selected conversation")).toBeVisible();
@@ -159,6 +172,41 @@ describe("InboxSplit", () => {
     });
     await screen.findByTestId("chat-overlay");
     expect(mounts).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows an ended agent's chat, its history, when asked for it over the ended CLI", async () => {
+    useAgentStateStore.setState({ processAgentBySession: {} });
+    render(
+      <InboxSplit tab={TAB} teamKey="o:t">
+        <Terminal />
+      </InboxSplit>,
+    );
+    act(() => showAgentChat(TAB.sessionId, "keep"));
+    expect(screen.queryByTestId("chat-overlay")).toBeNull();
+    act(() => showAgentChat(TAB.sessionId, "keep", { ended: true }));
+    expect(await screen.findByTestId("chat-overlay")).toBeVisible();
+    expect(screen.getByTestId("terminal").parentElement).toHaveAttribute("inert");
+    act(() => showAgentCli(TAB.sessionId, "keep"));
+    expect(screen.queryByTestId("chat-overlay")).toBeNull();
+    expect(screen.getByTestId("terminal").parentElement).not.toHaveAttribute("inert");
+  });
+
+  it("offers Start a fresh session in an ended agent's chat, and none while the agent runs", async () => {
+    render(
+      <InboxSplit tab={TAB} teamKey="o:t">
+        <Terminal />
+      </InboxSplit>,
+    );
+    act(() => openAgentInboxRail(TAB.sessionId));
+    await screen.findByTestId("chat-overlay");
+    expect(screen.queryByText("Start a fresh session")).toBeNull();
+    expect(screen.queryByTestId("agent-composer-ended")).toBeNull();
+
+    act(() => useAgentStateStore.setState({ processAgentBySession: {} }));
+    act(() => showAgentChat(TAB.sessionId, "keep", { ended: true }));
+    expect(await screen.findByTestId("agent-composer-ended")).toHaveTextContent("ended.");
+    fireEvent.click(screen.getByRole("button", { name: "Start a fresh session" }));
+    expect(fresh.start).toHaveBeenCalledTimes(1);
   });
 
   it.each(AGENT_RUNTIMES)(
@@ -247,6 +295,46 @@ describe("InboxSplit", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("keeps a shown chat mounted while its pane is hidden, and shows it again without a remount", async () => {
+    const at = (visible: boolean) => (
+      <InboxSplit tab={TAB} teamKey="o:t" visible={visible}>
+        <Terminal />
+      </InboxSplit>
+    );
+    const view = render(at(true));
+    act(() => openAgentInboxRail(TAB.sessionId));
+    const rail = await screen.findByTestId("chat-overlay");
+    fireEvent.click(screen.getByText("Select conversation"));
+
+    view.rerender(at(false));
+    // Out of sight, with its state, not gone.
+    expect(screen.getByTestId("chat-overlay")).toBe(rail);
+    expect(rail).not.toBeVisible();
+
+    view.rerender(at(true));
+    expect(screen.getByTestId("chat-overlay")).toBe(rail);
+    expect(rail).toBeVisible();
+    expect(screen.getByText("Selected conversation")).toBeVisible();
+    expect(mounts).toHaveBeenCalledTimes(1);
+  });
+
+  it("mounts no chat for a pane never shown, and lets a hidden chat go once its CLI exits", async () => {
+    const at = (visible: boolean) => (
+      <InboxSplit tab={TAB} teamKey="o:t" visible={visible}>
+        <Terminal />
+      </InboxSplit>
+    );
+    const view = render(at(false));
+    act(() => openAgentInboxRail(TAB.sessionId));
+    expect(screen.queryByTestId("chat-overlay")).toBeNull();
+    view.rerender(at(true));
+    await screen.findByTestId("chat-overlay");
+    view.rerender(at(false));
+    act(() => closeAgentInboxRail(TAB.sessionId));
+    act(() => useAgentStateStore.setState({ processAgentBySession: {} }));
+    expect(screen.queryByTestId("chat-overlay")).toBeNull();
   });
 
   it("takes the covered terminal's keys while the chat covers the tab, and gives them back", async () => {

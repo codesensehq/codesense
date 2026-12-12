@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: MIT
+import { WindowBar } from "@/features/shell/components/window-bar";
+import { StatusLine } from "@/features/shell/components/status-line";
+import { TerminalServersBrokenNotice } from "@/features/machines/components/terminal-servers-notice";
+import { useNoTopBar } from "@/features/shell/lib/no-top-bar";
+import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
 import { FileNavSlotMount } from "@/features/shell/slots/file-nav-slot-host";
+import { selectNavClick, useNavFollow } from "@/features/viewer/lib/nav-follow";
+import { useNavFollowedFile } from "@/shared/stores/nav-followed-file";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useRetiringFrames } from "@/features/dashboard/components/use-retiring-frames";
 import { hasLiveFrames, type LiveFrame } from "@/features/dashboard/lib/frame-lifecycle";
@@ -7,6 +14,7 @@ import { frameOf } from "@/features/dashboard/lib/frame-of";
 import { ScratchTreeBadge } from "@/features/viewer/components/scratch-file-badge";
 import { usePrivateNavFiles } from "@/features/scratch-space/lib/use-private-nav-files";
 import { Lock } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { privateFile } from "@/shared/lib/private-file";
 import { resolveFileSource } from "@/shared/lib/file-source";
 import { useNavSource } from "@/shared/hooks/use-nav-source";
@@ -23,7 +31,7 @@ import { useTeamPipelineRepoPath } from "@/shared/hooks/use-team-pipeline-repo-p
 import { useInstanceCount } from "@/shared/hooks/use-instance-count";
 import { openEpicWorkspaceFor } from "../lib/epic-workspace-opener";
 import { buildSyntheticRepoPathFromPrompt } from "@/shared/lib/build-synthetic-repo";
-import { useActiveTeamKey, parseTeamKey } from "@/shared/lib/team-key";
+import { NO_TEAM_SENTINEL, useActiveTeamKey, parseTeamKey } from "@/shared/lib/team-key";
 import { OwningScopeProvider, isScopeActive } from "@/shared/lib/warm-scopes";
 import { useOrgStore } from "@/shared/stores/org-store";
 // SW-VE-5 / SW-XS-20: resolve the active tab's scope from the loaded scans and
@@ -36,6 +44,7 @@ import {
   useViewerStore,
   promptIdentityFromRepoPath,
 } from "@/shared/stores/viewer-store";
+import { navDrawnCollapsed } from "@/shared/stores/nav-drawn";
 import type { WorkspaceLocationChoice } from "@/shared/lib/workspace-location";
 import { OpenCliMenuItem } from "@/features/dashboard/components/status-nav/open-cli-menu-item";
 import {
@@ -49,7 +58,8 @@ import { useContextMoveRowSlot } from "@/features/context-mobility/context-mobil
 import { useSprintRegistry } from "@/features/viewer/hooks/use-sprint-registry";
 import { LeftNavHeader } from "@/features/dashboard/components/left-nav-header";
 import { findScopedSubtree } from "@/shared/lib/pipeline-graph/pipeline-utils";
-import { withoutPendingRows } from "@/shared/lib/pipeline-graph/without-pending-rows";
+import { deriveReadState, type NavReadState } from "@/shared/lib/pipeline-graph/read-state";
+import { parseScanFailure } from "@/shared/lib/pipeline-graph/parse-scan-failure";
 import { useStrandedDrillFallback } from "../hooks/use-stranded-drill-fallback";
 import { buildPipelineGraph } from "@/shared/lib/pipeline-graph/pipeline-graph";
 import type { DerivedPipelineTree, PipelineStatus } from "@/shared/lib/pipeline-graph/types";
@@ -57,7 +67,6 @@ import { renderViewer } from "@/shared/lib/render-viewer";
 import { useWorktreeRosterStore } from "../stores/worktree-roster-store";
 import { FileViewerToolbar } from "../components/file-viewer-toolbar";
 import type { TabDiff } from "@/shared/stores/viewer-store";
-import { useNavSolverFolded } from "@/shared/stores/nav-solver-fold";
 import { isWindowClosing } from "@/shared/windows/closing";
 import { useContextGit } from "@/features/git-sync/store/use-context-git-store";
 import { isVirtualTabPath } from "@/shared/lib/virtual-viewer-registry";
@@ -85,13 +94,16 @@ import { exportViewerToPdf } from "../lib/export-pdf";
 import { FindBar } from "../components/find-bar";
 import { useWorkspaceBarCallbacks } from "../hooks/use-workspace-bar-callbacks";
 import { useFocusActiveWorkspaceDoc } from "../hooks/use-focus-active-workspace-doc";
+import { useTileFindEditKeys } from "../hooks/use-tile-find-edit-keys";
 import { toastError, withErrorToast } from "@/shared/lib/with-error-toast";
 import { WorktreeSetupApprovalModal } from "../components/worktree-setup-approval-modal";
 import { NoLocalCloneModal } from "../components/no-local-clone-modal";
 import { QuickOpenDialog } from "../components/quick-open-dialog";
 import { handleQuickOpenFileSelect } from "../lib/quick-open-select";
-import { editFocusedFileTile, openFindInFocusedFileTile } from "../lib/tile-file-focus";
-import { openFileInTiles } from "../lib/tile-key-actions";
+import { focusedTabTileOf, openFileInTiles } from "../lib/tile-key-actions";
+import { isBuiltInItem, useQuickOpenBuiltIns } from "../lib/quick-open-built-ins";
+import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
+import { openNavFileInFileArea } from "@/features/shell/file-area/file-area";
 import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
 import { useGesturePaneScope } from "@/shared/hooks/use-gesture-pane-scope";
 import {
@@ -103,9 +115,12 @@ import {
 } from "../lib/focus-cascade";
 import { buildWorkspacePickerItems, decodePickerId } from "../lib/workspace-picker-items";
 import { NoteSwitcherMount } from "../components/note-switcher-mount";
+import { QuickOpenGroupStep } from "../components/quick-open-group-step";
 import { HeadingJumpMount } from "../components/heading-jump-mount";
 import { openGenericWorkspace } from "../lib/open-generic-workspace";
-import { getActivePaneType, isRowPopupFocused, type PaneType } from "@/shared/lib/focus-utils";
+import { getActivePaneType, isRowPopupFocused } from "@/shared/lib/focus-utils";
+import { cyclePanesOf, isMainSlot } from "../lib/terminal-column";
+import { cycleMainSlotPanes } from "../lib/main-slot-cycle";
 import { readFile, type ContextFile } from "@/tauri/commands";
 import { writePipelineStatus } from "@/shared/lib/pipeline-status-writer";
 import { fileContentCache } from "@/shared/lib/file-content-cache";
@@ -132,6 +147,10 @@ import {
 } from "@/shared/lib/pipeline-graph";
 import { useAgentContext } from "@/features/agent-context/hooks/use-agent-context";
 import {
+  useAgentContextUnion,
+  type NavAgentContextUnion,
+} from "@/features/agent-context/hooks/use-agent-context-union";
+import {
   navRelResolver,
   repoGroupName,
   repoTierFiles,
@@ -146,23 +165,36 @@ import { getEffectiveTreeFontPx } from "@/shared/lib/font-sizes";
 import { useTrailingDebounce } from "@/shared/lib/use-trailing-debounce";
 import { PaneCollapseDivider, type PaneSize } from "../components/pane-collapse-divider";
 import type { DragResizeOptions } from "./use-drag-resize";
-import { hasCmd, hasMod } from "@/shared/lib/shortcuts/keystroke";
-import { basename } from "@/shared/lib/path";
+import { hasCmd } from "@/shared/lib/shortcuts/keystroke";
+import { basename, isWithin, samePath } from "@/shared/lib/path";
+import { workspaceFolderOf } from "@/features/workspaces-nav/lib/workspace-folder";
+import { LeftNavViews } from "@/features/workspaces-nav/components/left-nav-views";
+import { useLeftNavView, useNavViewsOn } from "@/features/workspaces-nav/lib/left-nav-view";
 
 const EMPTY_PATHS: string[] = [];
 
 /** The nav's width range: History reads as columns past 640px, so on a big
  *  enough window the nav may be dragged (or arrowed) that wide. */
 const NAV_MIN_WIDTH_PX = 150;
+/** Files' root crumb: the open workspace's own folder (the header already names the team). */
+const FILES_ROOT_LABEL = "Files";
 function navMaxWidthPx(): number {
   return Math.max(500, Math.round((typeof window !== "undefined" ? window.innerWidth : 0) * 0.6));
 }
 
 interface TeamWorkspaceViewProps {
   teamKey: string;
+  /** Whether the view draws its viewer beside the nav. With main's slot on it draws the nav
+   *  alone: files open as tiles in main, and the viewer's keys, history and preload are off. */
+  viewer?: boolean;
 }
 
-export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
+/** ⌘P's footer with tiles on: the keys a pick takes, drawn through the keystroke formatter. */
+const QUICK_OPEN_HINT = [
+  `${formatKeystrokeDisplay("Enter")} open`,
+  `${formatKeystrokeDisplay("Alt+Enter")} pick a group`,
+].join(" · ");
+export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewProps) {
   // RF-perf-4 (AC-1): count this mounted team subtree for the gated memory line.
   // RF-perf-10 unmounts hidden teams (active ∨ dirty ∨ retained), so this tracks
   // exactly the kept-mounted team count that gates all the sub-surface counts.
@@ -209,11 +241,23 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
   // Built here (in the full app context) and handed to the nav as a render-prop,
   // so the nav stays decoupled from the pivot stores.
   const moveActionSlot = useContextMoveRowSlot(teamKey, navRepoPath);
-  const repoName = repo?.repoName;
-  const rootDisplayName = repoName;
 
   // T.4 Phase 5: file-tab slices are team-keyed; use `teamKey`.
-  const activeTabPath = useViewerStore((s) => s.activeTab[teamKey]) ?? "";
+  const activeViewerTab = useViewerStore((s) => s.activeTab[teamKey]) ?? "";
+  // With tiles on, the nav selects the file the person last focused, or revealed from a tab; a
+  // viewer tab opened since is the selection again.
+  const tilesOn = useTilesFlag() === true;
+  const builtIns = useQuickOpenBuiltIns(teamKey);
+  // ⌘P's pick waiting for ⌥↵'s group choice.
+  const [groupFor, setGroupFor] = useState<string | null>(null);
+  const navFollowed = useNavFollowedFile((s) => s.byTeam[teamKey]);
+  useEffect(() => {
+    useNavFollowedFile.getState().setFollowed(teamKey, null);
+  }, [teamKey, activeViewerTab]);
+  const onScreen = useActiveTeamKey() === teamKey;
+  useNavFollow(teamKey, tilesOn && onScreen);
+  const activeTabPath = activeViewerTab;
+  const navSelectedPath = (tilesOn && navFollowed) || activeTabPath;
   const privateFiles = usePrivateNavFiles(
     teamKey,
     isPrivate
@@ -239,9 +283,7 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
   // presses).
   const findContainerKey = useTrailingDebounce(activeTabPath, 50);
   const sidebarWidth = useViewerStore((s) => s.settings?.sidebarWidth) ?? 240;
-  // The tiles' width floor may hold the nav collapsed, drawn only (`nav-solver-fold`).
-  const navSolverFolded = useNavSolverFolded(teamKey);
-  const navCollapsed = useViewerStore((s) => s.navCollapsed[teamKey] ?? false) || navSolverFolded;
+  const navCollapsed = useViewerStore((s) => navDrawnCollapsed(s, teamKey));
   // SW-EW-33: the left workspace panel (collapse/width state) is retired; its
   // persisted fields are left inert (D4). The tray replaces it.
   const treeFontSize = useViewerStore((s) => s.settings?.treeFontSize) ?? "large";
@@ -263,6 +305,11 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
   const navRefreshKey = useFileRefreshStore((s) => s.fileRefreshKeys[navRefreshPath]) ?? 0;
 
   const isActiveView = useActiveTeamKey() === teamKey;
+  // With no app-wide top bar the nav holds its items, in the active team's view only.
+  const noTopBar = useNoTopBar() && isActiveView;
+  // With tiles on, the nav switches between Context, Agents and Workspaces.
+  const navViewsOn = useNavViewsOn();
+  const [navView, setNavView] = useLeftNavView();
   // F.4: single full-tree scan (scope="") shared by the nav, the viewer tabs
   // and the right pane (scoped views derived client-side).
   const {
@@ -271,6 +318,7 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
     error: fullTreeError,
     partialTree: fullPartialTree,
     stopped: fullTreeStopped,
+    stalled: fullTreeStalled,
     refetch: refetchTree,
   } = usePipelineTree(navRepoPath, "", undefined, isActiveView, teamKey);
   // The shell's surfaces for the active team (the shared tray, the epic repos overlay) read this
@@ -309,16 +357,43 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
   );
   const selectedFullTree = isPrivate ? privateTree.tree : fullPipelineTree;
   const selectedStopped = isPrivate ? privateTree.stopped : fullTreeStopped;
-  // While a scan runs with no complete tree yet, the nav shows its latest partial, with the rows
-  // still being read left out. Every other consumer keeps `selectedFullTree`.
+  // The nav alone reads the raw partial (its unread rows included) ahead of the full tree: while a
+  // scan runs, after a stop (the full tree is the stopped one, stripped) and after a failure partway.
+  // Every other consumer keeps `selectedFullTree`.
   const selectedPartialTree = isPrivate ? privateTree.partialTree : fullPartialTree;
   const selectedTreeError = isPrivate ? privateTree.error : fullTreeError;
-  const shownPartialTree = useMemo(
-    () =>
-      selectedPartialTree && !selectedTreeError ? withoutPendingRows(selectedPartialTree) : null,
-    [selectedPartialTree, selectedTreeError],
-  );
-  const navSourceTree = selectedFullTree ?? shownPartialTree;
+  const selectedLoading = isPrivate ? privateTree.loading : fullTreeLoading;
+  const selectedStalled = isPrivate ? privateTree.stalled : fullTreeStalled;
+  const selectedRefetch = isPrivate ? privateTree.refetch : refetchTree;
+  const navSourceTree = selectedPartialTree ?? selectedFullTree;
+  const readState = useMemo<NavReadState | null>(() => {
+    const { kind, reading } = deriveReadState({
+      tree: selectedFullTree,
+      partialTree: selectedPartialTree,
+      loading: selectedLoading,
+      error: selectedTreeError,
+      stalled: selectedStalled,
+    });
+    if (!kind) return null;
+    return {
+      kind,
+      reading,
+      progress: navSourceTree?.progress,
+      stalled: !!selectedStalled,
+      failure: selectedTreeError ? parseScanFailure(selectedTreeError, navSourceTree) : null,
+      source: isPrivate ? "private" : "team",
+      retry: selectedRefetch,
+    };
+  }, [
+    selectedFullTree,
+    selectedPartialTree,
+    selectedLoading,
+    selectedTreeError,
+    selectedStalled,
+    selectedRefetch,
+    navSourceTree,
+    isPrivate,
+  ]);
   const scopedPipelineTree = useMemo(() => {
     if (!navSourceTree) return null;
     const scoped = findScopedSubtree(navSourceTree, pipelineScope);
@@ -457,6 +532,18 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
   const [quickOpenLoading, setQuickOpenLoading] = useState(false);
   const quickOpenRoot =
     (isPrivate ? navSource.content?.teamContentPath : repo?.teamContentPath) ?? "";
+  /** Opens a ⌘P pick in the focused group: a built-in or a + New row, else a file. */
+  const openQuickPick = (id: string) => {
+    if (isBuiltInItem(id)) return void builtIns.pick(id);
+    // SW-FX-49: ⌘P is a fast peek — open the file (+ reveal the viewer in
+    // console mode) and nothing else. It intentionally does NOT boot the
+    // story's CLI workspace; that stays a deliberate gesture (⌘K palette).
+    // Logic lives in a store-slice-narrowed helper so the workspace
+    // side-effect is unreachable from here by construction. With tiles on, it opens in
+    // the tiles.
+    if (openFileInTiles(teamKey, id, privateFiles.get(id))) return;
+    handleQuickOpenFileSelect(useViewerStore.getState(), teamKey, navRepoPath, id);
+  };
   const effectiveQuickOpenFiles = useMemo(
     () => quickOpenContentFiles(quickOpenFiles, isPrivate ? privateTree.tree : fullPipelineTree),
     [quickOpenFiles, isPrivate, privateTree.tree, fullPipelineTree],
@@ -669,22 +756,18 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
       // A row popup of the Agents pane (the quick view, the inbox chat) is not the viewer or a CLI
       // tab: find, pane cycling and tab cycling do nothing there.
       const inPopup = isRowPopupFocused();
-
-      if (hasMod(e) && e.key === "f" && !inPopup) {
-        e.preventDefault();
-        // SW-VE-8: single-owner ⌘F. When a SEARCH-CAPABLE CM6 editor holds focus
-        // (the deliberate-edit inset — marked `data-cm-search`) its own in-editor
-        // find (searchKeymap) owns ⌘F — do NOT also open the viewer FindBar (two
-        // find UIs from one keypress). CM6's keymap preventDefaults but doesn't
-        // stopPropagation, so this document-level handler must bow out itself
-        // Gated on the marker,
-        // NOT a bare `.cm-editor`, so the READ-ONLY code viewer (focusable, no
-        // search extension) still gets the viewer FindBar.
-        if ((document.activeElement as HTMLElement | null)?.closest?.("[data-cm-search]")) return;
-        // Tiles on: a focused file tile docks find under its own bar, scoped to its file.
-        if (openFindInFocusedFileTile(teamKey)) return;
-        setFindVisible(true);
+      // With no viewer drawn, its find and tab cycling have nothing to act on; under main's slot,
+      // ⌘` cycles main's tiles and the scratch note.
+      if (!viewer) {
+        const state = useViewerStore.getState();
+        if (hasCmd(e) && e.key === "`" && !inPopup && isMainSlot(state)) {
+          e.preventDefault();
+          cycleMainSlotPanes(teamKey, state.rightPaneOpen);
+        }
+        return;
       }
+
+      // ⌘F is `useTileFindEditKeys`'s: a focused file tile's find, else the viewer's.
       // SW-EW-33: ⇧⌘K (open/switch workspace palette) moved to the shortcut
       // registry as `nav.open-workspace` (discoverable + rebindable). It now
       // opens via `ui-store.workspacePaletteOpen`; the handler below is gone.
@@ -692,14 +775,7 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
       if (hasCmd(e) && e.key === "`" && !inPopup) {
         e.preventDefault();
         const state = useViewerStore.getState();
-        const mode = state.layoutMode ?? "shared";
-        const noteOpen = state.rightPaneOpen;
-
-        // Build ordered list of visible panes
-        const visiblePanes: PaneType[] = [];
-        if (mode !== "console") visiblePanes.push("file");
-        if (mode === "console" || mode === "shared") visiblePanes.push("terminal");
-        if (noteOpen) visiblePanes.push("scratch-note");
+        const visiblePanes = cyclePanesOf(state);
 
         // If 0 or 1 visible panes, open terminal as fallback
         if (visiblePanes.length <= 1 && !visiblePanes.includes("terminal")) {
@@ -735,7 +811,7 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
       // SW-VE-8: ⌘E (enter deliberate edit) moved to the canonical shortcut
       // registry (`viewer.edit-file`) — discoverable in Settings → Shortcuts +
       // the File menu and user-rebindable. Its `run()` drives the viewer store
-      // (`requestEditActiveFile`), which the effect below honors through the
+      // (`requestEditActiveFile`), which `useTileFindEditKeys` honors through the
       // same `editEntryRef` gate this inline branch used. No local keydown here.
       // Cmd+Shift+] / Cmd+Shift+[ switch tabs (unshifted, they are the registry's team and
       // workspace back and forward). Excludes Alt so `Cmd+Opt+]` / `Cmd+Opt+[` (workspace-cycle
@@ -748,6 +824,8 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
         e.shiftKey &&
         !e.altKey &&
         getActivePaneType() !== "terminal" &&
+        // A focused tile's own tabs step through the registry's ⇧⌘[ and ⇧⌘].
+        !focusedTabTileOf() &&
         !inPopup &&
         !quickOpenVisible &&
         !findVisible &&
@@ -777,14 +855,15 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `teamKey` is stable for the component lifetime (one mount per team). The handler's `!isScopeActive(teamKey)` early-return keeps non-active-team reads out — only the active team's keystrokes drive viewer actions. Re-registering on workspace switches within the team would churn document listeners for no behavior change.
-  }, [findVisible, quickOpenVisible]);
+  }, [findVisible, quickOpenVisible, viewer]);
 
   // Mouse back/forward button navigation
   // WebKit in Tauri does not emit PointerEvent for auxiliary buttons — use mousedown
   useEffect(() => {
     const handler = (e: MouseEvent) => {
-      // T.6 (Task 8): only the active team responds to mouse-back/forward.
-      if (!isScopeActive(teamKey)) return;
+      // T.6 (Task 8): only the active team responds to mouse-back/forward; the viewer's history
+      // only while it is drawn.
+      if (!isScopeActive(teamKey) || !viewer) return;
       if (e.button === 3) {
         e.preventDefault();
         // T.4 Phase 5: navigate(Back|Forward) take (teamKey, repoPath).
@@ -796,7 +875,7 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
     };
     document.addEventListener("mousedown", handler);
     return () => document.removeEventListener("mousedown", handler);
-  }, [navRepoPath, teamKey]);
+  }, [navRepoPath, teamKey, viewer]);
 
   useEffect(() => {
     const find = (event: Event) => {
@@ -898,6 +977,29 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
     [navRepoPath, teamKey, privateFiles],
   );
 
+  // A nav file click opens the file in the file area beside main's workspace; where the area
+  // doesn't take it (or the click asks for an anchor, a new tab or the layout kept), as today.
+  const handleNavFileSelect = useCallback(
+    (
+      filePath: string,
+      options?: { openInNewTab?: boolean; hash?: string; keepLayout?: boolean },
+    ) => {
+      // The row clicked is already in view: it is selected, and the nav does not follow the focus
+      // the open moves (which would expand a dashboard folder under the click).
+      selectNavClick(teamKey, filePath, () => {
+        if (
+          !options?.hash &&
+          !options?.keepLayout &&
+          !options?.openInNewTab &&
+          openNavFileInFileArea(teamKey, filePath, privateFiles.get(filePath))
+        )
+          return;
+        handleFileSelect(filePath, options);
+      });
+    },
+    [handleFileSelect, teamKey, privateFiles],
+  );
+
   // SLW-FX-22: ⌘P forwarded from a focused HTML iframe (which swallows the
   // keydown) reaches the SAME quick-open the parent keydown handler fires —
   // html↔markdown parity. Memoized (like handleFileSelect) so the HtmlViewer
@@ -930,8 +1032,10 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
       // SW-FX-10: open-or-switch (pins a preview tab). Single-click
       // (`onFileSelect`) and meta-click (terminal) are unchanged; only
       // double-click routes here. With tiles on, it opens in the tiles.
-      if (openFileInTiles(teamKey, filePath, privateFiles.get(filePath))) return;
-      useViewerStore.getState().openFile(teamKey, navRepoPath, filePath);
+      selectNavClick(teamKey, filePath, () => {
+        if (openFileInTiles(teamKey, filePath, privateFiles.get(filePath))) return;
+        useViewerStore.getState().openFile(teamKey, navRepoPath, filePath);
+      });
     },
     [navRepoPath, teamKey, privateFiles],
   );
@@ -1010,11 +1114,36 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
   // re-firing when only render-scoped values change.
   const viewerRootAbsolute =
     (isPrivate ? navSource.content?.teamContentPath : repo?.teamContentPath) ?? "";
-  // Keep the ordinary Source picker available when the first private scan fails.
+  // Files is scoped to the open workspace: rooted at its folder, its breadcrumb starts at "Files".
+  // Drilling moves within that folder and never changes the workspace; switching workspace goes
+  // to the new one's folder.
+  const filesRoot = isPrivate
+    ? viewerRootAbsolute
+    : workspaceFolderOf(activeWorkspaceObj?.cwd, viewerRootAbsolute);
+  const filesDrilled =
+    !!drillPath && !samePath(drillPath, filesRoot) && isWithin(filesRoot, drillPath);
+  // A switch from one workspace to another goes to the new one's folder, or the root when it has
+  // none; the first one read, at launch, keeps the drill it was saved with while that is inside.
+  const seenWorkspaceId = useRef(activeWorkspaceId);
+  useEffect(() => {
+    if (!filesRoot) return;
+    const switched = !!seenWorkspaceId.current && seenWorkspaceId.current !== activeWorkspaceId;
+    seenWorkspaceId.current = activeWorkspaceId;
+    const at = useViewerStore.getState().drillPaths[teamKey];
+    if (switched) {
+      if (!at || !samePath(at, filesRoot)) handleDrillPathChange(filesRoot);
+      return;
+    }
+    if (samePath(filesRoot, viewerRootAbsolute)) return;
+    if (!at || !isWithin(filesRoot, at)) handleDrillPathChange(filesRoot);
+  }, [filesRoot, viewerRootAbsolute, teamKey, activeWorkspaceId, handleDrillPathChange]);
+  // An empty root while nothing is read yet, or nothing could be: the filter row, the Source picker
+  // and the status line stay mounted.
+  const readStateKind = readState?.kind;
   const displayedNavTree = useMemo<DerivedPipelineTree | null>(
     () =>
       navTree ??
-      (isPrivate && privateTree.error
+      (readStateKind === "cold" || readStateKind === "failedEmpty"
         ? {
             dirPath: "",
             dirName: "",
@@ -1026,14 +1155,14 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
             mainDoc: null,
           }
         : null),
-    [navTree, isPrivate, privateTree.error, viewerRootAbsolute],
+    [navTree, readStateKind, viewerRootAbsolute],
   );
-  const navReadError = isPrivate
-    ? privateTree.error
-    : (fullTreeError ?? (teamContent.kind === "unavailable" ? teamContent.error : null));
+  // A team whose context isn't set up: the scan never runs, so this is the only line.
+  const teamUnavailableError =
+    !isPrivate && teamContent.kind === "unavailable" ? teamContent.error : null;
 
   // SW-XS-15: what the nav overlay and its context menu need from the picked agent's
-  // context. Absent on Team (everything): no overlay, no edits.
+  // context. Absent on Everything: no overlay, no edits.
   const {
     agent: contextAgent,
     repo: contextRepo,
@@ -1042,6 +1171,19 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
     plan: contextPlan,
     edit: contextEdit,
   } = agentContext;
+  // The union of every team agent's launch set, for the Files view's default hide and its
+  // "Agent context" filter. Read only while the Files view of the active team is on screen.
+  const filesView = useViewerStore((s) => (s.navLens?.[teamKey]?.view ?? "files") === "files");
+  const isActiveTeam = useActiveTeamKey() === teamKey;
+  const contextUnionSets = useAgentContextUnion(
+    agentContext.agents,
+    !isPrivate && filesView && isActiveTeam,
+    contextView,
+  );
+  const contextUnion = useMemo<NavAgentContextUnion>(
+    () => ({ ...contextUnionSets, relOf: teamRelResolver(viewerRootAbsolute) }),
+    [contextUnionSets, viewerRootAbsolute],
+  );
   const navAgentContext = useMemo<NavAgentContext | undefined>(
     () =>
       contextAgent && contextMembership
@@ -1340,27 +1482,15 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
   useEffect(() => {
     editEntryRef.current = { canEnter: canEditActive && !editingActive, enter: enterEdit };
   }, [canEditActive, editingActive, enterEdit]);
-  // SW-VE-8: honor a `viewer.edit-file` shortcut / File-menu request routed
-  // through the store (the registry `run()` can't reach `editEntryRef`). React
-  // only to THIS team's request, once per nonce, through the SAME gate the ⌘E
-  // keydown used (no-op on read-only / non-editable / already
-  // editing). The ref is seeded with the current nonce so a pre-existing
-  // request never auto-enters edit on mount.
-  const editFileRequest = useViewerStore((s) => s.editFileRequest);
-  const handledEditRequestNonceRef = useRef(editFileRequest?.nonce ?? 0);
-  useEffect(() => {
-    // Skipping the ref update on a teamKey mismatch is safe ONLY because
-    // `requestEditActiveFile` bumps a single GLOBAL-MONOTONIC nonce — a team
-    // never sees a nonce it already handled reappear. If that ever becomes
-    // per-team, record the last-seen nonce regardless of team match.
-    if (!editFileRequest || editFileRequest.teamKey !== teamKey) return;
-    if (editFileRequest.nonce === handledEditRequestNonceRef.current) return;
-    handledEditRequestNonceRef.current = editFileRequest.nonce;
-    // Tiles on: a focused file tile edits its own file.
-    if (editFocusedFileTile(teamKey)) return;
-    const entry = editEntryRef.current;
-    if (entry.canEnter) entry.enter();
-  }, [editFileRequest, teamKey]);
+  // ⌘F and a `viewer.edit-file` request (⌘E, File ▸ Edit File): a focused file tile's first,
+  // else the viewer's find bar and the same edit-entry gate the ⌘E keydown used.
+  useTileFindEditKeys(teamKey, {
+    find: () => setFindVisible(true),
+    edit: () => {
+      const entry = editEntryRef.current;
+      if (entry.canEnter) entry.enter();
+    },
+  });
   useLayoutEffect(() => {
     if (activeTabPath) {
       useViewerStore.getState().touchViewerPath(teamKey, activeTabPath);
@@ -1385,7 +1515,7 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
   // for the user's actual click.
   const hasPreloadedViewers = useRef(false);
   useEffect(() => {
-    if (!isActiveView || hasPreloadedViewers.current) return;
+    if (!isActiveView || !viewer || hasPreloadedViewers.current) return;
     hasPreloadedViewers.current = true;
 
     const tabs = useViewerStore.getState().openTabs[teamKey] ?? [];
@@ -1442,7 +1572,7 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
       cancelled = true;
       if (handle !== null) cancelIdle(handle);
     };
-  }, [isActiveView, navRepoPath, teamKey]);
+  }, [isActiveView, navRepoPath, teamKey, viewer]);
 
   // Synchronization guard: inject the current active path if the
   // store LRU hasn't caught up yet, so there's always a viewer for
@@ -1506,7 +1636,7 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
       <div
         ref={sidebarRefs}
         role="navigation"
-        aria-label="Team"
+        aria-label="Context repo"
         data-surface="sidebar"
         className="h-full flex flex-col flex-shrink-0"
         // SW-FX-8 a11y: when collapsed (width 0, but kept mounted), mark
@@ -1525,118 +1655,144 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
           color: "var(--cs-sidebar-text, var(--foreground))",
         }}
       >
-        {/* The scope row (context pivot + the context repo's status button). The
-                    org/team identity lives only in the title bar. Mounted for the active
+        {/* With no top bar: the traffic lights and the identity menu. The Inbox is an app, opened
+            from a + menu, so the nav has no Inbox entry. */}
+        {noTopBar && <WindowBar testId="nav-window-bar" />}
+        <LeftNavViews
+          on={navViewsOn === true}
+          teamKey={teamKey}
+          view={navView}
+          onChange={setNavView}
+        >
+          {/* The scope row (context pivot + the context repo's status button). The
+                    org/team identity lives only in the window bar or the title bar. Mounted for the active
                     team only, so backgrounded teams don't each read their context repo. */}
-        {isActiveView ? (
-          <LeftNavHeader
-            teamKey={teamKey}
-            navRepoPath={navRepoPath}
-            resolvedSource={navSource}
-            pivot={agentContext}
-            agentContext={isPrivate ? undefined : navAgentContext}
-          />
-        ) : null}
-        {navSource.note && (
-          <p role="status" className="px-2 text-xs text-muted-foreground">
-            {navSource.note}
-          </p>
-        )}
-        {isPrivate && navSource.privateSource?.baselineStarted && (
-          <p role="status" className="px-2 text-xs text-muted-foreground">
-            Started tracking your private files. Edits from now on show here.
-          </p>
-        )}
-        {isPrivate && navSource.privateSource?.baselineError && (
-          <p role="status" className="px-2 text-xs">
-            Couldn't set a starting point ({navSource.privateSource.baselineError}), so every
-            private file shows as new. <button onClick={navSource.retryBaseline}>Try again</button>
-          </p>
-        )}
-        {navReadError && (
-          <div role="alert" className="px-3 py-2 text-sm text-muted-foreground">
-            <p>{navReadError}</p>
-            {!isPrivate && teamContent.kind === "unavailable" ? (
-              <button type="button" onClick={() => useUiStore.getState().setTeamSwitcherOpen(true)}>
-                Choose a team
-              </button>
-            ) : (
-              <button type="button" onClick={isPrivate ? privateTree.refetch : refetchTree}>
-                Retry
-              </button>
-            )}
-          </div>
-        )}
-        {(isPrivate ? privateTree.loading : fullTreeLoading || teamContent.kind === "loading") &&
-          !navTree && (
-            <div role="status" className="px-3 py-2 text-sm text-muted-foreground">
-              Loading team context…
+          {isActiveView ? (
+            <LeftNavHeader
+              teamKey={teamKey}
+              navRepoPath={navRepoPath}
+              resolvedSource={navSource}
+              pivot={agentContext}
+              agentContext={isPrivate ? undefined : navAgentContext}
+            />
+          ) : null}
+          {navSource.note && (
+            <p role="status" className="px-2 text-xs text-muted-foreground">
+              {navSource.note}
+            </p>
+          )}
+          {isPrivate && navSource.privateSource?.baselineStarted && (
+            <p role="status" className="px-2 text-xs text-muted-foreground">
+              Started tracking your private files. Edits from now on show here.
+            </p>
+          )}
+          {isPrivate && navSource.privateSource?.baselineError && (
+            <p role="status" className="px-2 text-xs">
+              Couldn't set a starting point ({navSource.privateSource.baselineError}), so every
+              private file shows as new.{" "}
+              <button onClick={navSource.retryBaseline}>Try again</button>
+            </p>
+          )}
+          {teamUnavailableError && (
+            <div role="alert" className="px-3 py-2 text-sm text-muted-foreground">
+              <p title={teamUnavailableError}>
+                Team {metadataTeamName ?? teamKey} isn&apos;t available in this repo.
+              </p>
+              {/* Opens the identity menu on its context-repo section. */}
+              <Button
+                size="sm"
+                variant="outline"
+                className="mt-2"
+                onClick={() => useUiStore.getState().setTeamSwitcherOpen(true)}
+              >
+                Switch context repo
+              </Button>
             </div>
           )}
-        <FileNavSlotMount teamKey={teamKey} selected={activeTabPath}>
-          {
-            displayedNavTree ? (
-              <PipelineStatusNav
-                teamKey={teamKey}
-                scopeTree={fullPipelineTree ?? undefined}
-                fileProjectionTree={fileProjectionTree ?? undefined}
-                tree={displayedNavTree}
-                // SF-8 review iter-1 (EC-2): the relaxed skeleton gate
-                // can land on this branch with `pipelineGraph === null`
-                // (loading=false, tree=null case). `navTree` being
-                // truthy means `scopedPipelineTree` (→ `fullPipelineTree`)
-                // is truthy → the memo's `pipelineGraph` is non-null in
-                // practice; coerce null to undefined to satisfy the
-                // optional prop type. (SLW-NC-1: `navTree` = context
-                // scoped tree + any installed groups.)
-                // While a scan's partial fills the nav there is no full
-                // tree yet, so the graph is absent.
-                graph={
-                  (isPrivate && privateTree.tree
-                    ? buildPipelineGraph(privateTree.tree)
-                    : pipelineGraph) ?? undefined
-                }
-                repoPath={navRepoPath}
-                selectedPath={activeTabPath}
-                onFileSelect={handleFileSelect}
-                onFileDoubleClick={handleFileDoubleClick}
-                onDrillPathChange={handleDrillPathChange}
-                onStatusChange={handleNavStatusChange}
-                repoName={repo?.repoName}
-                rootDisplayName={isPrivate ? "Private" : rootDisplayName}
-                isDrilledIn={!!drillPath && drillPath !== viewerRootAbsolute}
-                rootPath={viewerRootAbsolute}
-                onOpenStoryWorkspace={openStoryWorkspaceByPath}
-                renderOpenCli={renderOpenCli}
-                onOpenEpicTerminal={handleOpenEpicTerminal}
-                isStoryFilePath={handleIsStoryFilePath}
-                onExportPdf={handleExportPdf}
-                viewerRootPath={viewerRootAbsolute}
-                refreshKey={navRefreshKey}
-                // SLW-NC-1 Phase 2: provenance badge inputs for installed
-                // group headers (P2-AC-3). Memoized/stable — no blocking.
-                provenance={navProvenance}
-                onRelateDrop={handleRelateDrop}
-                sprintRegistry={navSprintRegistry}
-                privateFiles={isPrivate ? privateFiles : undefined}
-                moveActionSlot={
-                  isPrivate
-                    ? (path) => {
-                        const file = privateFiles.get(path);
-                        return file ? <ScratchTreeBadge file={file} /> : null;
-                      }
-                    : moveActionSlot
-                }
-                agentContext={isPrivate ? undefined : navAgentContext}
-              />
-            ) : null
-            /* SF-8: when `fullPipelineTree` is non-null but the scoped
+          <FileNavSlotMount
+            teamKey={teamKey}
+            selected={navSelectedPath}
+            native={navViewsOn === true}
+          >
+            {
+              displayedNavTree ? (
+                <PipelineStatusNav
+                  teamKey={teamKey}
+                  scopeTree={fullPipelineTree ?? undefined}
+                  fileProjectionTree={fileProjectionTree ?? undefined}
+                  tree={displayedNavTree}
+                  // SF-8 review iter-1 (EC-2): the relaxed skeleton gate
+                  // can land on this branch with `pipelineGraph === null`
+                  // (loading=false, tree=null case). `navTree` being
+                  // truthy means `scopedPipelineTree` (→ `fullPipelineTree`)
+                  // is truthy → the memo's `pipelineGraph` is non-null in
+                  // practice; coerce null to undefined to satisfy the
+                  // optional prop type. (SLW-NC-1: `navTree` = context
+                  // scoped tree + any installed groups.)
+                  // While a scan's partial fills the nav there is no full
+                  // tree yet, so the graph is absent.
+                  graph={
+                    (isPrivate && privateTree.tree
+                      ? buildPipelineGraph(privateTree.tree)
+                      : pipelineGraph) ?? undefined
+                  }
+                  repoPath={navRepoPath}
+                  selectedPath={navSelectedPath}
+                  onFileSelect={handleNavFileSelect}
+                  onFileDoubleClick={handleFileDoubleClick}
+                  onDrillPathChange={handleDrillPathChange}
+                  onStatusChange={handleNavStatusChange}
+                  repoName={repo?.repoName}
+                  rootDisplayName={isPrivate ? "Private" : FILES_ROOT_LABEL}
+                  isDrilledIn={filesDrilled}
+                  rootPath={filesRoot}
+                  onOpenStoryWorkspace={openStoryWorkspaceByPath}
+                  renderOpenCli={renderOpenCli}
+                  onOpenEpicTerminal={handleOpenEpicTerminal}
+                  isStoryFilePath={handleIsStoryFilePath}
+                  onExportPdf={handleExportPdf}
+                  viewerRootPath={viewerRootAbsolute}
+                  refreshKey={navRefreshKey}
+                  // SLW-NC-1 Phase 2: provenance badge inputs for installed
+                  // group headers (P2-AC-3). Memoized/stable — no blocking.
+                  provenance={navProvenance}
+                  onRelateDrop={handleRelateDrop}
+                  sprintRegistry={navSprintRegistry}
+                  privateFiles={isPrivate ? privateFiles : undefined}
+                  moveActionSlot={
+                    isPrivate
+                      ? (path) => {
+                          const file = privateFiles.get(path);
+                          return file ? <ScratchTreeBadge file={file} /> : null;
+                        }
+                      : moveActionSlot
+                  }
+                  agentContext={isPrivate ? undefined : navAgentContext}
+                  contextAgents={isPrivate ? undefined : agentContext.agents}
+                  contextUnion={isPrivate ? undefined : contextUnion}
+                  readState={readState}
+                />
+              ) : null
+              /* SF-8: when `fullPipelineTree` is non-null but the scoped
                  subtree is empty (a drilled scope that resolves to no
                  entries), render nothing here — the user already passed
                  the SF-8 skeleton gate, so a layout-shift to a "Loading"
                  placeholder would be misleading. */
-          }
-        </FileNavSlotMount>
+            }
+          </FileNavSlotMount>
+        </LeftNavViews>
+        {/* With no top bar, the nav's foot: the status line (without "+N waiting") and, only while
+            a terminal server is broken, its notice. Nothing is drawn while neither has anything to
+            say. */}
+        {noTopBar && (
+          <div
+            data-testid="nav-foot"
+            className="flex min-w-0 shrink-0 items-center gap-1.5 overflow-hidden border-t border-border px-2 py-1 text-xs empty:hidden"
+          >
+            <StatusLine waitingMenu={false} />
+            {teamKey !== NO_TEAM_SENTINEL && <TerminalServersBrokenNotice teamKey={teamKey} />}
+          </div>
+        )}
       </div>
 
       {/* SW-FX-8: nav resize + collapse affordance — the border IS the
@@ -1654,275 +1810,276 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
         data-testid="nav-collapse-divider"
       />
 
-      {/* Markdown viewer */}
-      <div
-        className="flex-1 flex flex-col overflow-hidden"
-        style={{ backgroundColor: "var(--cs-viewer-bg, transparent)" }}
-        data-viewer-content
-        tabIndex={-1}
-      >
-        {/* SW-VE-16: the file-viewer top toolbar is ONE band hosting both zones on
-                    one baseline (AC-7). `FileViewerToolbar` owns the shared chrome; this host
-                    just computes which zones have content. SW-OC-4 (folded from SW-OC-1): a
-                    virtual management tab is a synthetic surface — suppress both zones. */}
-        <FileViewerToolbar
-          hasChips={
-            !isVirtualTabPath(activeTabPath) &&
-            (!!relatedDoc || showMetadataChip || showReadOnlyChip || inheritedActive)
-          }
-          hasDiff={
-            activeSourceMatches &&
-            !isVirtualTabPath(activeTabPath) &&
-            !!activeTabPath &&
-            !!orgRoot &&
-            (!!tabDiff?.[activeTabPath] || changeByPath.has(activeTabPath))
-          }
-          teamKey={teamKey}
-          activeTabPath={activeTabPath}
-          change={changeByPath.get(activeTabPath)}
-          diff={tabDiff?.[activeTabPath] ?? null}
-          relatedDoc={relatedDoc}
-          relateDocActions={relateDocActions}
-          inheritedActive={inheritedActive}
-          activeScope={activeScope}
-          copyIntoTeamName={metadataTeamName}
-          onCopyIntoTeam={() => void copyActiveIntoTeam()}
-          showMetadataChip={showMetadataChip && !editingActive}
-          showReadOnlyChip={showReadOnlyChip}
-          canEditActive={canEditActive}
-          editingActive={editingActive}
-          editDirty={activeEditDirty}
-          onEditActive={enterEdit}
-          metadataOpen={metadataOpen}
-          toggleMetadata={toggleMetadata}
-          metadataValid={metadataValidity?.metadataValid}
-          metadataChipRef={metadataChipRef}
-          regionId="metadata-band-region"
-          onOpenFile={(filePath) =>
-            useViewerStore.getState().openFile(teamKey, navRepoPath, filePath)
-          }
-        />
-
-        {/* SLW-MD-1: the in-file metadata band mounts ABOVE the doc.
-                    As a normal-flow sibling inside the flex-column
-                    `data-viewer-content`, it pushes the flex-1 doc content down
-                    without touching the doc's own scroll container (the per-tab
-                    `h-full` div below), so there's no scroll jump. */}
-        {/* SW-VE-8 (AC-3): raw-source edit is canonical — while a file
-                    is being edited, suppress its editable frontmatter band so it
-                    never co-presents two frontmatter writers. The Metadata chip
-                    is likewise hidden while editing (gated above); it stays a
-                    read-mode convenience otherwise. */}
-        {metadataOpen && showMetadataChip && !editingActive && (
-          <MetadataBand
-            key={`metadata-band-${activeTabPath}`}
-            filePath={activeTabPath}
-            repoPath={navRepoPath}
-            orgRoot={metadataOrgRoot || undefined}
-            orgSlug={metadataOrgSlug || undefined}
-            team={metadataTeamName || undefined}
-            sourceRepoOptions={sourceRepoOptions}
-            knownTeams={knownTeams}
-            readOnly={metadataReadOnly}
-            onClose={closeMetadata}
+      {/* Markdown viewer: not drawn with main's slot on, where files are tiles. */}
+      {viewer && (
+        <div
+          className="flex-1 flex flex-col overflow-hidden"
+          style={{ backgroundColor: "var(--cs-viewer-bg, transparent)" }}
+          data-viewer-content
+          tabIndex={-1}
+        >
+          {/* SW-VE-16: the file-viewer top toolbar is ONE band hosting both zones on
+                      one baseline (AC-7). `FileViewerToolbar` owns the shared chrome; this host
+                      just computes which zones have content. SW-OC-4 (folded from SW-OC-1): a
+                      virtual management tab is a synthetic surface — suppress both zones. */}
+          <FileViewerToolbar
+            hasChips={
+              !isVirtualTabPath(activeTabPath) &&
+              (!!relatedDoc || showMetadataChip || showReadOnlyChip || inheritedActive)
+            }
+            hasDiff={
+              activeSourceMatches &&
+              !isVirtualTabPath(activeTabPath) &&
+              !!activeTabPath &&
+              !!orgRoot &&
+              (!!tabDiff?.[activeTabPath] || changeByPath.has(activeTabPath))
+            }
+            teamKey={teamKey}
+            activeTabPath={activeTabPath}
+            change={changeByPath.get(activeTabPath)}
+            diff={tabDiff?.[activeTabPath] ?? null}
+            relatedDoc={relatedDoc}
+            relateDocActions={relateDocActions}
+            inheritedActive={inheritedActive}
+            activeScope={activeScope}
+            copyIntoTeamName={metadataTeamName}
+            onCopyIntoTeam={() => void copyActiveIntoTeam()}
+            showMetadataChip={showMetadataChip && !editingActive}
+            showReadOnlyChip={showReadOnlyChip}
+            canEditActive={canEditActive}
+            editingActive={editingActive}
+            editDirty={activeEditDirty}
+            onEditActive={enterEdit}
+            metadataOpen={metadataOpen}
+            toggleMetadata={toggleMetadata}
+            metadataValid={metadataValidity?.metadataValid}
+            metadataChipRef={metadataChipRef}
             regionId="metadata-band-region"
+            // A supporting doc opens to keep, in the tiles with tiles on, as a double-click does.
+            onOpenFile={handleFileDoubleClick}
           />
-        )}
-        <div style={{ display: "contents" }}>
-          <FindBar
-            visible={findVisible}
-            onClose={() => setFindVisible(false)}
-            containerRef={viewerContentRef}
-            containerKey={findContainerKey}
-            contentVersion={viewerContentVersion}
-          />
-          <ContextMenu>
-            <ContextMenuTrigger asChild>
-              <div
-                className="flex-1 overflow-hidden relative"
-                data-viewer-text-menu
-                onContextMenuCapture={handleContextMenuCapture}
-              >
-                {/* SW-VE-1/2: a listed file previews unless it is a known
-                            binary (archive/exe/font/media) — text/code/config all
-                            render (code via CodeFileViewer, which is the final
-                            text-vs-binary authority via a content sniff); only true
-                            binaries fall to the "no preview" placeholder. Listing is
-                            not rendering. Sync redline keeps its own path (the
-                            `redline` directive renders the diff regardless). */}
-                {retiringRenderList.map((p) => {
-                  const privatePath = privateFile(p);
-                  const fileSource = resolveFileSource(p, repo, cloneOrgRoot);
-                  const refreshPath = privatePath?.contentRoot ?? navRepoPath;
-                  const contentRefreshKey = contentRefreshKeys[refreshPath] ?? 0;
-                  const lastChangedContextFile = lastChangedContextFiles[refreshPath] ?? null;
-                  const diffOn = showsDiff(p);
-                  const previewable = isPreviewableFilePath(p) || diffOn;
-                  const readOnlyContent = previewable ? (
-                    renderViewer(
-                      {
-                        filePath: p,
-                        hostTeamKey: teamKey,
-                        refreshKey: contentRefreshKey,
-                        teamContentPath: fileSource.contentRoot,
-                        onNavigate: handleFileSelect,
-                      },
-                      {
-                        changedPaths: lastChangedContextFile,
-                        pendingHash: pendingHash?.path === p ? pendingHash.hash : null,
-                        onPendingHashConsumed: handlePendingHashConsumed,
-                        onContentCommitted: bumpViewerContentVersion,
-                        // This file's view-state key: markdown and HTML scroll
-                        // across a tab switch or remount, code scroll across a
-                        // tab switch.
-                        viewStateKey: fileViewKey(teamKey, p),
-                        // SW-DX-5: the already-scanned tree an inline
-                        // `csquery` block first-paints against (reused,
-                        // no second scan — the island stays live via
-                        // onStatus, not via this prop changing).
-                        tree: fullPipelineTree,
-                        // A tab on its Changes renders the file against
-                        // GitHub (once org_root resolves). A renamed doc
-                        // diffs by its old baseline path.
-                        redline:
-                          diffOn && orgRoot
-                            ? redlineFor(tabDiff?.[p], {
-                                orgRoot: fileSource.orgRoot ?? orgRoot,
-                                teamKey,
-                                navRepoPath: privatePath?.contentRoot ?? navRepoPath,
-                                active: p === activeTabPath,
-                              })
-                            : null,
-                      },
-                    )
-                  ) : (
-                    <FileWarningPlaceholder
-                      message="No preview available"
-                      filename={basename(p) || p}
-                      testId="nav-no-preview"
-                    />
-                  );
-                  return (
-                    <div
-                      key={p}
-                      data-viewer-path={p}
-                      ref={p === activeTabPath ? viewerContentRef : undefined}
-                      className="h-full"
-                      style={{ display: p === activeTabPath ? undefined : "none" }}
-                    >
-                      {privatePath && (
-                        <span
-                          className={`inline-flex items-center gap-1 rounded bg-muted px-1.5 text-[0.65rem] text-muted-foreground ${privateFiles.get(p)?.replacesTeam ? "ring-1 ring-inset ring-border" : ""}`}
-                        >
-                          <Lock size={10} aria-hidden />
-                          {privateFiles.get(p)?.replacesTeam
-                            ? "Private · replaces team's"
-                            : "Private"}
-                        </span>
-                      )}
-                      {editingPaths.includes(p) ? (
-                        // SW-VE-3: deliberate edit mode replaces the
-                        // read-only viewer for this file. Kept OUT of the
-                        // shared `renderViewer` (read-only-pure so a review
-                        // surface never gains an editable buffer).
-                        // On its Changes the tab must stay read-only, so we
-                        // render the diff and keep the editor MOUNTED+HIDDEN
-                        // (the buffer survives the round-trip, never
-                        // dropped). `active={!diffOn}` makes the hidden
-                        // editor readOnly so the `display:none` blur can't
-                        // fire a blur-save — no write is reachable there.
-                        <>
-                          <div style={{ display: diffOn ? "none" : "contents" }}>
-                            <ContextEditorInset
-                              filePath={p}
-                              scope={editingScopeByPath[p] ?? null}
-                              refreshKey={contentRefreshKey}
-                              changedPaths={lastChangedContextFile}
-                              onExit={() => exitEdit(p)}
-                              onDirtyChange={(d) => setEditDirtyForPath(p, d)}
-                              active={!diffOn}
-                              // RF-perf-12: same key as the read-only
-                              // viewer for this file (they're mutually
-                              // exclusive in pipeline view) — cursor +
-                              // scroll survive an unmount→remount.
-                              viewStateKey={fileViewKey(teamKey, p)}
-                            />
-                          </div>
-                          {diffOn && readOnlyContent}
-                        </>
-                      ) : (
-                        // SW-CP-29: the active read-only tab gains an
-                        // "Authored | Merged preview" toggle for a
-                        // merge-marked config file (self-hiding otherwise).
-                        // Only the active tab is wrapped so hidden tabs
-                        // don't each load merge marks.
-                        <MergeMarkedViewer
-                          absPath={p}
-                          teamContentPath={repo?.teamContentPath ?? ""}
-                          enabled={!diffOn && p === activeTabPath}
-                        >
-                          {readOnlyContent}
-                        </MergeMarkedViewer>
-                      )}
+
+          {/* SLW-MD-1: the in-file metadata band mounts ABOVE the doc.
+                      As a normal-flow sibling inside the flex-column
+                      `data-viewer-content`, it pushes the flex-1 doc content down
+                      without touching the doc's own scroll container (the per-tab
+                      `h-full` div below), so there's no scroll jump. */}
+          {/* SW-VE-8 (AC-3): raw-source edit is canonical — while a file
+                      is being edited, suppress its editable frontmatter band so it
+                      never co-presents two frontmatter writers. The Metadata chip
+                      is likewise hidden while editing (gated above); it stays a
+                      read-mode convenience otherwise. */}
+          {metadataOpen && showMetadataChip && !editingActive && (
+            <MetadataBand
+              key={`metadata-band-${activeTabPath}`}
+              filePath={activeTabPath}
+              repoPath={navRepoPath}
+              orgRoot={metadataOrgRoot || undefined}
+              orgSlug={metadataOrgSlug || undefined}
+              team={metadataTeamName || undefined}
+              sourceRepoOptions={sourceRepoOptions}
+              knownTeams={knownTeams}
+              readOnly={metadataReadOnly}
+              onClose={closeMetadata}
+              regionId="metadata-band-region"
+            />
+          )}
+          <div style={{ display: "contents" }}>
+            <FindBar
+              visible={findVisible}
+              onClose={() => setFindVisible(false)}
+              containerRef={viewerContentRef}
+              containerKey={findContainerKey}
+              contentVersion={viewerContentVersion}
+            />
+            <ContextMenu>
+              <ContextMenuTrigger asChild>
+                <div
+                  className="flex-1 overflow-hidden relative"
+                  data-viewer-text-menu
+                  onContextMenuCapture={handleContextMenuCapture}
+                >
+                  {/* SW-VE-1/2: a listed file previews unless it is a known
+                              binary (archive/exe/font/media) — text/code/config all
+                              render (code via CodeFileViewer, which is the final
+                              text-vs-binary authority via a content sniff); only true
+                              binaries fall to the "no preview" placeholder. Listing is
+                              not rendering. Sync redline keeps its own path (the
+                              `redline` directive renders the diff regardless). */}
+                  {retiringRenderList.map((p) => {
+                    const privatePath = privateFile(p);
+                    const fileSource = resolveFileSource(p, repo, cloneOrgRoot);
+                    const refreshPath = privatePath?.contentRoot ?? navRepoPath;
+                    const contentRefreshKey = contentRefreshKeys[refreshPath] ?? 0;
+                    const lastChangedContextFile = lastChangedContextFiles[refreshPath] ?? null;
+                    const diffOn = showsDiff(p);
+                    const previewable = isPreviewableFilePath(p) || diffOn;
+                    const readOnlyContent = previewable ? (
+                      renderViewer(
+                        {
+                          filePath: p,
+                          hostTeamKey: teamKey,
+                          refreshKey: contentRefreshKey,
+                          teamContentPath: fileSource.contentRoot,
+                          onNavigate: handleFileSelect,
+                        },
+                        {
+                          changedPaths: lastChangedContextFile,
+                          pendingHash: pendingHash?.path === p ? pendingHash.hash : null,
+                          onPendingHashConsumed: handlePendingHashConsumed,
+                          onContentCommitted: bumpViewerContentVersion,
+                          // This file's view-state key: markdown and HTML scroll
+                          // across a tab switch or remount, code scroll across a
+                          // tab switch.
+                          viewStateKey: fileViewKey(teamKey, p),
+                          // SW-DX-5: the already-scanned tree an inline
+                          // `csquery` block first-paints against (reused,
+                          // no second scan — the island stays live via
+                          // onStatus, not via this prop changing).
+                          tree: fullPipelineTree,
+                          // A tab on its Changes renders the file against
+                          // GitHub (once org_root resolves). A renamed doc
+                          // diffs by its old baseline path.
+                          redline:
+                            diffOn && orgRoot
+                              ? redlineFor(tabDiff?.[p], {
+                                  orgRoot: fileSource.orgRoot ?? orgRoot,
+                                  teamKey,
+                                  navRepoPath: privatePath?.contentRoot ?? navRepoPath,
+                                  active: p === activeTabPath,
+                                })
+                              : null,
+                        },
+                      )
+                    ) : (
+                      <FileWarningPlaceholder
+                        message="No preview available"
+                        filename={basename(p) || p}
+                        testId="nav-no-preview"
+                      />
+                    );
+                    return (
+                      <div
+                        key={p}
+                        data-viewer-path={p}
+                        ref={p === activeTabPath ? viewerContentRef : undefined}
+                        className="h-full"
+                        style={{ display: p === activeTabPath ? undefined : "none" }}
+                      >
+                        {privatePath && (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded bg-muted px-1.5 text-[0.65rem] text-muted-foreground ${privateFiles.get(p)?.replacesTeam ? "ring-1 ring-inset ring-border" : ""}`}
+                          >
+                            <Lock size={10} aria-hidden />
+                            {privateFiles.get(p)?.replacesTeam
+                              ? "Private · replaces team's"
+                              : "Private"}
+                          </span>
+                        )}
+                        {editingPaths.includes(p) ? (
+                          // SW-VE-3: deliberate edit mode replaces the
+                          // read-only viewer for this file. Kept OUT of the
+                          // shared `renderViewer` (read-only-pure so a review
+                          // surface never gains an editable buffer).
+                          // On its Changes the tab must stay read-only, so we
+                          // render the diff and keep the editor MOUNTED+HIDDEN
+                          // (the buffer survives the round-trip, never
+                          // dropped). `active={!diffOn}` makes the hidden
+                          // editor readOnly so the `display:none` blur can't
+                          // fire a blur-save — no write is reachable there.
+                          <>
+                            <div style={{ display: diffOn ? "none" : "contents" }}>
+                              <ContextEditorInset
+                                filePath={p}
+                                scope={editingScopeByPath[p] ?? null}
+                                refreshKey={contentRefreshKey}
+                                changedPaths={lastChangedContextFile}
+                                onExit={() => exitEdit(p)}
+                                onDirtyChange={(d) => setEditDirtyForPath(p, d)}
+                                active={!diffOn}
+                                // RF-perf-12: same key as the read-only
+                                // viewer for this file (they're mutually
+                                // exclusive in pipeline view) — cursor +
+                                // scroll survive an unmount→remount.
+                                viewStateKey={fileViewKey(teamKey, p)}
+                              />
+                            </div>
+                            {diffOn && readOnlyContent}
+                          </>
+                        ) : (
+                          // SW-CP-29: the active read-only tab gains an
+                          // "Authored | Merged preview" toggle for a
+                          // merge-marked config file (self-hiding otherwise).
+                          // Only the active tab is wrapped so hidden tabs
+                          // don't each load merge marks.
+                          <MergeMarkedViewer
+                            absPath={p}
+                            teamContentPath={repo?.teamContentPath ?? ""}
+                            enabled={!diffOn && p === activeTabPath}
+                          >
+                            {readOnlyContent}
+                          </MergeMarkedViewer>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {!activeTabPath && teamContent.kind !== "no-teams" && (
+                    <div className="absolute inset-0 flex items-center justify-center px-8 text-center text-sm text-muted-foreground">
+                      {(fullTreeLoading && !fullPartialTree) || teamContent.kind === "loading"
+                        ? "Loading team context…"
+                        : (fullTreeError && !fullPartialTree) || teamContent.kind === "unavailable"
+                          ? "Your context is unavailable. See the sidebar for recovery."
+                          : "Open a file from the sidebar, or create a document to build your team context."}
                     </div>
-                  );
-                })}
-                {!activeTabPath && teamContent.kind !== "no-teams" && (
-                  <div className="absolute inset-0 flex items-center justify-center px-8 text-center text-sm text-muted-foreground">
-                    {fullTreeLoading || teamContent.kind === "loading"
-                      ? "Loading team context…"
-                      : fullTreeError || teamContent.kind === "unavailable"
-                        ? "Your context is unavailable. See the sidebar for recovery."
-                        : "Open a file from the sidebar, or create a document to build your team context."}
-                  </div>
+                  )}
+                  {/* SW-FX-62: the SW-VE-5 read-only explainer + the Related /
+                              Versions / Metadata / SW-VE-2 Read-only chips no longer float
+                              here — they moved into the docked FileViewerToolbar band
+                              above the content region so nothing overlays the doc. */}
+                </div>
+              </ContextMenuTrigger>
+              <ContextMenuContent>
+                {contextMenuTarget ? (
+                  <>
+                    <ContextMenuItem
+                      onSelect={() => {
+                        if (!contextMenuTarget) return;
+                        if (contextMenuTarget.external) {
+                          void openUrl(contextMenuTarget.path);
+                          return;
+                        }
+                        handleFileSelect(contextMenuTarget.path, {
+                          openInNewTab: true,
+                          ...(contextMenuTarget.hash ? { hash: contextMenuTarget.hash } : {}),
+                        });
+                      }}
+                    >
+                      {contextMenuTarget.external ? "Open link" : "Open in new tab"}
+                    </ContextMenuItem>
+                    <ContextMenuItem
+                      onSelect={() => {
+                        if (!contextMenuTarget) return;
+                        const text = contextMenuTarget.hash
+                          ? `${contextMenuTarget.path}${contextMenuTarget.hash}`
+                          : contextMenuTarget.path;
+                        navigator.clipboard?.writeText(text).catch(() => {
+                          /* clipboard unavailable */
+                        });
+                      }}
+                    >
+                      Copy link
+                    </ContextMenuItem>
+                  </>
+                ) : (
+                  <ContextMenuItem onSelect={() => setFindVisible(true)}>
+                    Find in document
+                  </ContextMenuItem>
                 )}
-                {/* SW-FX-62: the SW-VE-5 read-only explainer + the Related /
-                            Versions / Metadata / SW-VE-2 Read-only chips no longer float
-                            here — they moved into the docked FileViewerToolbar band
-                            above the content region so nothing overlays the doc. */}
-              </div>
-            </ContextMenuTrigger>
-            <ContextMenuContent>
-              {contextMenuTarget ? (
-                <>
-                  <ContextMenuItem
-                    onSelect={() => {
-                      if (!contextMenuTarget) return;
-                      if (contextMenuTarget.external) {
-                        void openUrl(contextMenuTarget.path);
-                        return;
-                      }
-                      handleFileSelect(contextMenuTarget.path, {
-                        openInNewTab: true,
-                        ...(contextMenuTarget.hash ? { hash: contextMenuTarget.hash } : {}),
-                      });
-                    }}
-                  >
-                    {contextMenuTarget.external ? "Open link" : "Open in new tab"}
-                  </ContextMenuItem>
-                  <ContextMenuItem
-                    onSelect={() => {
-                      if (!contextMenuTarget) return;
-                      const text = contextMenuTarget.hash
-                        ? `${contextMenuTarget.path}${contextMenuTarget.hash}`
-                        : contextMenuTarget.path;
-                      navigator.clipboard?.writeText(text).catch(() => {
-                        /* clipboard unavailable */
-                      });
-                    }}
-                  >
-                    Copy link
-                  </ContextMenuItem>
-                </>
-              ) : (
-                <ContextMenuItem onSelect={() => setFindVisible(true)}>
-                  Find in document
-                </ContextMenuItem>
-              )}
-            </ContextMenuContent>
-          </ContextMenu>
+              </ContextMenuContent>
+            </ContextMenu>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Quick-open file search */}
       <QuickOpenDialog
@@ -1931,21 +2088,25 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
         error={quickOpenError ?? fullTreeError}
         emptyLabel={quickOpenError ?? fullTreeError ?? "No files found"}
         onClose={() => setQuickOpenVisible(false)}
-        onSelect={(fullPath) =>
-          // SW-FX-49: ⌘P is a fast peek — open the file (+ reveal the viewer in
-          // console mode) and nothing else. It intentionally does NOT boot the
-          // story's CLI workspace; that stays a deliberate gesture (⌘K palette).
-          // Logic lives in a store-slice-narrowed helper so the workspace
-          // side-effect is unreachable from here by construction. With tiles on, it opens in
-          // the tiles.
-          openFileInTiles(teamKey, fullPath, privateFiles.get(fullPath)) ||
-          handleQuickOpenFileSelect(useViewerStore.getState(), teamKey, navRepoPath, fullPath)
-        }
-        items={effectiveQuickOpenFiles.map((f) => ({
-          id: f.fullPath,
-          label: f.name,
-          sublabel: f.relativePath,
-        }))}
+        // ⌥↵ asks which group first (`groupFor`); with tiles off there are no groups to ask about.
+        onSelect={(id, how) => (how.alt && tilesOn ? setGroupFor(id) : openQuickPick(id))}
+        hint={tilesOn ? QUICK_OPEN_HINT : undefined}
+        items={[
+          ...(tilesOn ? builtIns.items : []),
+          ...effectiveQuickOpenFiles.map((f) => ({
+            id: f.fullPath,
+            label: f.name,
+            sublabel: f.relativePath,
+          })),
+        ]}
+      />
+
+      {/* ⌘P's ⌥↵: the groups on screen; the pick opens in the one chosen. */}
+      <QuickOpenGroupStep
+        teamKey={teamKey}
+        pick={isActiveView ? groupFor : null}
+        onPick={openQuickPick}
+        onClose={() => setGroupFor(null)}
       />
 
       {/* SW-EW-2 AC-5: quick-switch workspace picker (panel search affordance). */}

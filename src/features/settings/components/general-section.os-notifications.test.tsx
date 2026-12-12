@@ -16,6 +16,8 @@ vi.mock("next-themes", () => ({
   useTheme: () => ({ theme: "system", setTheme: vi.fn() }),
 }));
 vi.mock("@/tauri/commands", () => ({
+  // Showing the window natively goes through Rust, which marks it shown.
+  windowShowSelf: vi.fn(() => Promise.resolve()),
   readDashboardProfile: vi.fn(async () => null),
   writeDashboardProfile: vi.fn(async (_org, profile) => profile),
   detectTools: vi.fn().mockResolvedValue({ editors: [], terminals: [] }),

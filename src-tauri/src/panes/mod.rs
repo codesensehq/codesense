@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 use crate::commands::pipeline_format::entities::{decode_entities, decode_title, NamedSet};
 use crate::content_engine::validate_path_segment;
 use crate::context_repo::scratch_space::{self, is_scratch_team};
-use crate::context_repo::{path_to_org_root, path_to_team_content_dir, path_to_team_panes_dir};
+use crate::context_repo::{path_to_org_root, team_scoped_dir, team_view_dir, DirKind};
 use crate::domain::Principal;
 
 /// The event a pane change on disk is emitted as.
@@ -646,7 +646,7 @@ pub(crate) fn discover_team_panes(
     }
     let view = crate::context_repo::inheritance::team_view(org_root, org, reader);
     let (dir, allowed) = if reader == owner {
-        (path_to_team_panes_dir(org_root, reader), None)
+        (team_view_dir(org_root, reader, DirKind::Panes), None)
     } else {
         let Some(layer) = view.inherited.iter().find(|l| l.team() == owner) else {
             return Default::default();
@@ -865,10 +865,15 @@ impl PaneTarget {
         match self {
             PaneTarget::Team { org, team } => {
                 let org_root = path_to_org_root(home, principal, org)?;
-                if !org_root.join(team).is_dir() {
+                // A New repo has no team folder: the repo itself being cloned is the check.
+                let synced = match team_scoped_dir(&org_root, team, DirKind::Panes) {
+                    Some(_) => org_root.join(team).is_dir(),
+                    None => org_root.is_dir(),
+                };
+                if !synced {
                     return Err(format!("team {org}/{team} is not synced on this machine"));
                 }
-                Ok(path_to_team_panes_dir(&org_root, team))
+                Ok(team_view_dir(&org_root, team, DirKind::Panes))
             }
             PaneTarget::Private { org } => scratch_space::ensure_org_space(home, principal, org)
                 .map(|(space, _)| space.panes_dir())

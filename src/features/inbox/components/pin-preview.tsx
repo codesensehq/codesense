@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
-import { forwardRef } from "react";
-import { LayoutDashboard, Quote } from "lucide-react";
+import { forwardRef, type ReactNode } from "react";
+import { LayoutDashboard, PinOff, Quote } from "lucide-react";
 
 import type { AgentPin, AgentPinChart, AgentPinStatus } from "@/tauri/commands";
 
 import type { OverlayPinShape } from "../lib/overlay-layout";
 
 /** How many key lines each shape shows (a tile on a pane 600+ tall shows 2). */
-const LINES: Record<OverlayPinShape, number> = { tiles: 1, rows: 2, rail: 1, line: 0 };
+const LINES: Record<OverlayPinShape, number> = { tiles: 1, rows: 2, line: 0 };
 
 const hhmm = (ms: number) => {
   const d = new Date(ms);
@@ -53,11 +53,13 @@ function Chart({ chart }: { chart: AgentPinChart }) {
 /**
  * What a pin sent without a preview (the person's) shows of its message: a quote card for
  * text (its first sentence as the title, then who said it, when and who pinned it, then the
- * rest quoted), or a name card for HTML ("Dashboard from <sender> · <time>").
+ * rest quoted), a name card for HTML ("Dashboard from <sender> · <time>"), or a tile card for
+ * a tile pin: its tab's icon and name.
  */
 export type OwnPinCard =
   | { kind: "quote"; meta: string; rest: string }
-  | { kind: "name"; meta: string };
+  | { kind: "name"; meta: string }
+  | { kind: "tile"; meta: string; icon: ReactNode };
 
 /**
  * One pin, drawn as the preview its agent sent: a status dot, its short name (else `title`),
@@ -82,11 +84,32 @@ export const PinPreview = forwardRef<
     fresh?: boolean;
     /** The pin the open chooser's current row would replace: marked, and said. */
     replacing?: boolean;
+    /** Unpin it from here, so the original message need not be found. */
+    onUnpin?: () => void;
   }
 >(function PinPreview(
-  { pin, shape, title, tall, open, onOpen, own = null, fresh = false, replacing = false },
+  { pin, shape, title, tall, open, onOpen, own = null, fresh = false, replacing = false, onUnpin },
   ref,
 ) {
+  // Beside the pin's button, not in it: a button holds no other button.
+  const withUnpin = (button: React.JSX.Element) =>
+    onUnpin ? (
+      <span className="ibx-pk-cell">
+        {button}
+        <button
+          type="button"
+          className="ibx-pk-unpin"
+          aria-label={`Unpin ${title}`}
+          title="Unpin"
+          data-testid={`chat-overlay-unpin-${pin.messageId}`}
+          onClick={onUnpin}
+        >
+          <PinOff size={12} aria-hidden />
+        </button>
+      </span>
+    ) : (
+      button
+    );
   const isNew = {
     ...(fresh ? { "data-new": "true" } : {}),
     ...(replacing ? { "data-replacing": "true" } : {}),
@@ -98,8 +121,17 @@ export const PinPreview = forwardRef<
     </>
   );
   if (!pin.preview && own) {
+    // A tile pin wears its tab's icon.
     const Glyph = own.kind === "quote" ? Quote : LayoutDashboard;
-    return (
+    const glyph =
+      own.kind === "tile" ? (
+        <span className="ibx-pk-g" aria-hidden>
+          {own.icon}
+        </span>
+      ) : (
+        <Glyph className="ibx-pk-g" aria-hidden size={12} />
+      );
+    return withUnpin(
       <button
         ref={ref}
         type="button"
@@ -111,7 +143,7 @@ export const PinPreview = forwardRef<
         onClick={onOpen}
         {...isNew}
       >
-        <Glyph className="ibx-pk-g" aria-hidden size={12} />
+        {glyph}
         <span className="ibx-pk-t" title={title}>
           {title}
         </span>
@@ -119,12 +151,12 @@ export const PinPreview = forwardRef<
         {shape !== "line" && (
           <span className="ibx-pk-ls">
             <span className="ibx-pk-l ibx-pk-meta">{own.meta}</span>
-            {own.kind === "quote" && own.rest && shape !== "rail" && (
+            {own.kind === "quote" && own.rest && (
               <span className="ibx-pk-l ibx-pk-q">&ldquo;{own.rest}&rdquo;</span>
             )}
           </span>
         )}
-      </button>
+      </button>,
     );
   }
   const p = pin.preview ?? {};
@@ -139,7 +171,7 @@ export const PinPreview = forwardRef<
       ? "stopped"
       : `stopped ${hhmm(pin.previewAtMs)}`;
   const statusWord = !stopped && p.status ? STATUS_WORD[p.status] : undefined;
-  return (
+  return withUnpin(
     <button
       ref={ref}
       type="button"
@@ -174,6 +206,6 @@ export const PinPreview = forwardRef<
           ))}
         </span>
       )}
-    </button>
+    </button>,
   );
 });

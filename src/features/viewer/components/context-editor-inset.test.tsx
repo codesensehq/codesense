@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, act } from "@/test-utils";
 import type React from "react";
 
@@ -152,6 +152,8 @@ vi.mock("@/shared/lib/close-active-file-tab", () => ({
   closeActiveFileTab: (p: string) => closeActiveFileTabMock(p),
 }));
 
+import { fileSaveStateOf, resetFileSaveStateForTests } from "@/shared/tiling/file-save-state";
+import type { TileFlush } from "../lib/tile-save-flush";
 import { ContextEditorInset, resetAgentOwnershipAdvisoryForTests } from "./context-editor-inset";
 
 const PATH = "/ctx/team/config.yaml";
@@ -467,26 +469,6 @@ describe("ContextEditorInset — exit safety (AC-5)", () => {
     fireEvent.click(screen.getByTestId("context-editor-done"));
     fireEvent.click(screen.getByTestId("context-editor-discard-confirm-yes"));
     expect(onExit).toHaveBeenCalledTimes(1);
-  });
-
-  it("a new exit ask from outside leaves as Done does, once per ask", async () => {
-    const onExit = vi.fn();
-    const props = { filePath: PATH, scope: OWN_SCOPE, onExit, refreshKey: 0, changedPaths: null };
-    const { rerender } = render(<ContextEditorInset {...props} exitAsk={0} />);
-    const textarea = await screen.findByTestId("editor-textarea");
-    expect(onExit).not.toHaveBeenCalled();
-
-    rerender(<ContextEditorInset {...props} exitAsk={1} />);
-    expect(onExit).toHaveBeenCalledTimes(1);
-
-    fireEvent.change(textarea, { target: { value: "key: v2\n" } });
-    rerender(<ContextEditorInset {...props} exitAsk={2} />);
-    expect(screen.getByTestId("context-editor-discard-confirm")).toBeInTheDocument();
-    expect(onExit).toHaveBeenCalledTimes(1);
-
-    fireEvent.click(screen.getByTestId("context-editor-discard-confirm-no"));
-    rerender(<ContextEditorInset {...props} exitAsk={2} />);
-    expect(screen.queryByTestId("context-editor-discard-confirm")).not.toBeInTheDocument();
   });
 
   it("exiting a clean buffer leaves immediately (no confirm)", async () => {
@@ -942,5 +924,167 @@ describe("SW-VE-10 — live-preview pane", () => {
     // Restoring active brings the (still-toggled-on) preview back.
     setActive(true);
     expect(screen.getByTestId("markdown-preview-pane")).toBeInTheDocument();
+  });
+});
+
+// A file tile's frame: no Edit/Done/Save/discard, and the file saves by itself. The tab bar reads
+// the save state this reports.
+describe("ContextEditorInset in a tile's frame", () => {
+  async function openFrame() {
+    let flush: TileFlush | null = null;
+    let refreshKey = 0;
+    const base = { filePath: PATH, scope: null, onExit: vi.fn() };
+    const view = (changed: Set<string> | null) => (
+      <ContextEditorInset
+        {...base}
+        frame
+        refreshKey={refreshKey}
+        changedPaths={changed}
+        registerFlush={(f) => {
+          flush = f;
+        }}
+      />
+    );
+    const utils = render(view(null));
+    const textarea = await screen.findByTestId("editor-textarea");
+    // The file's own read lands first: an edit made before it would be overwritten by it.
+    await waitFor(() => expect(textarea).toHaveValue("key: v1\n"));
+    const agentWrites = (content: string) => {
+      readFileMock.mockResolvedValue(content);
+      refreshKey += 1;
+      act(() => utils.rerender(view(new Set([PATH]))));
+    };
+    return { textarea, agentWrites, flush: () => flush!, onExit: base.onExit };
+  }
+
+  beforeEach(() => resetFileSaveStateForTests());
+  afterEach(() => vi.useRealTimers());
+
+  it("has no Edit, Save, Done or discard dialog", async () => {
+    const { textarea } = await openFrame();
+    fireEvent.change(textarea, { target: { value: "key: v2\n" } });
+    expect(screen.queryByTestId("context-editor-done")).toBeNull();
+    expect(screen.queryByTestId("context-editor-save")).toBeNull();
+    expect(screen.queryByTestId("context-editor-discard-confirm")).toBeNull();
+    fireEvent.keyDown(textarea, { key: "Escape" });
+    expect(screen.queryByTestId("context-editor-discard-confirm")).toBeNull();
+  });
+
+  it("saves 1 s after the last edit: Edited, then Saving…, then Saved", async () => {
+    const { textarea } = await openFrame();
+    vi.useFakeTimers();
+    fireEvent.change(textarea, { target: { value: "key: v2\n" } });
+    expect(fileSaveStateOf(PATH).kind).toBe("edited");
+    // Typing again restarts the wait.
+    await act(async () => {
+      vi.advanceTimersByTime(900);
+    });
+    fireEvent.change(textarea, { target: { value: "key: v3\n" } });
+    await act(async () => {
+      vi.advanceTimersByTime(900);
+    });
+    expect(writeContentFileMock).not.toHaveBeenCalled();
+    let release!: () => void;
+    writeContentFileMock.mockImplementationOnce(
+      (_p, c) =>
+        new Promise<void>((resolve) => {
+          release = () => {
+            readFileMock.mockResolvedValue(c);
+            resolve();
+          };
+        }),
+    );
+    await act(async () => {
+      vi.advanceTimersByTime(100);
+    });
+    // The save reaches the write after an async step that may need more than a microtask.
+    await vi.waitFor(() => expect(writeContentFileMock).toHaveBeenCalledTimes(1));
+    expect(writeContentFileMock.mock.calls[0]?.[1]).toBe("key: v3\n");
+    expect(fileSaveStateOf(PATH).kind).toBe("saving");
+    await act(async () => {
+      release();
+    });
+    expect(fileSaveStateOf(PATH).kind).toBe("saved");
+  });
+
+  it("⌘S saves at once, before the second is up", async () => {
+    const { textarea } = await openFrame();
+    vi.useFakeTimers();
+    fireEvent.change(textarea, { target: { value: "key: now\n" } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("editor-cmd-s"));
+    });
+    await vi.waitFor(() => expect(writeContentFileMock).toHaveBeenCalledTimes(1));
+    expect(writeContentFileMock.mock.calls[0]?.[1]).toBe("key: now\n");
+  });
+
+  it("a flush saves a pending edit and says nothing when it lands (a close with no dialog)", async () => {
+    const { textarea, flush } = await openFrame();
+    fireEvent.change(textarea, { target: { value: "key: typed\n" } });
+    await expect(flush()()).resolves.toBeNull();
+    expect(writeContentFileMock).toHaveBeenCalledTimes(1);
+    expect(writeContentFileMock.mock.calls[0]?.[1]).toBe("key: typed\n");
+  });
+
+  it("a flush with nothing pending writes nothing", async () => {
+    const { flush } = await openFrame();
+    await expect(flush()()).resolves.toBeNull();
+    expect(writeContentFileMock).not.toHaveBeenCalled();
+  });
+
+  it("a flush that fails says why in words and the save state shows the error", async () => {
+    const { textarea, flush } = await openFrame();
+    writeContentFileMock.mockRejectedValue(new Error("Disk is full."));
+    fireEvent.change(textarea, { target: { value: "key: typed\n" } });
+    await expect(flush()()).resolves.toBe("Disk is full.");
+    await waitFor(() =>
+      expect(fileSaveStateOf(PATH)).toEqual({ kind: "error", message: "Disk is full." }),
+    );
+    // The edit is still in the editor: nothing was lost.
+    expect(screen.getByTestId("editor-textarea")).toHaveValue("key: typed\n");
+  });
+
+  it("an outside write to a clean tile reloads it in place, with no bar", async () => {
+    const { textarea, agentWrites } = await openFrame();
+    expect(textarea).toHaveValue("key: v1\n");
+    agentWrites("key: agent\n");
+    await waitFor(() => expect(screen.getByTestId("editor-textarea")).toHaveValue("key: agent\n"));
+    expect(screen.queryByTestId("outside-change-bar")).toBeNull();
+  });
+
+  it("an outside write under unsaved edits shows the bar and holds autosave", async () => {
+    const { textarea, agentWrites } = await openFrame();
+    fireEvent.change(textarea, { target: { value: "key: mine\n" } });
+    agentWrites("key: agent\n");
+    expect(await screen.findByTestId("outside-change-bar")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Review changes" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Keep mine" })).toBeInTheDocument();
+    vi.useFakeTimers();
+    await act(async () => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(writeContentFileMock).not.toHaveBeenCalled();
+    expect(screen.getByTestId("editor-textarea")).toHaveValue("key: mine\n");
+  });
+
+  it("Keep mine saves the person's text over the outside change", async () => {
+    const { textarea, agentWrites } = await openFrame();
+    fireEvent.change(textarea, { target: { value: "key: mine\n" } });
+    agentWrites("key: agent\n");
+    fireEvent.click(await screen.findByRole("button", { name: "Keep mine" }));
+    await waitFor(() => expect(writeContentFileMock).toHaveBeenCalledTimes(1));
+    expect(writeContentFileMock.mock.calls[0]?.[1]).toBe("key: mine\n");
+  });
+
+  it("Review changes opens the merge view with no write", async () => {
+    const { textarea, agentWrites } = await openFrame();
+    fireEvent.change(textarea, { target: { value: "key: mine\n" } });
+    agentWrites("key: agent\n");
+    fireEvent.click(await screen.findByRole("button", { name: "Review changes" }));
+    expect(await screen.findByTestId("mock-merge-view")).toHaveAttribute(
+      "data-disk",
+      "key: agent\n",
+    );
+    expect(writeContentFileMock).not.toHaveBeenCalled();
   });
 });

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { liveHub } from "@/features/dashboard/lib/live-hub";
+import { noteSentTo } from "@/features/viewer/lib/session-of-agent-key";
 import { type SessionListRow } from "@/tauri/commands";
-import type { HumanSendResult, InboxTeam } from "@/tauri/commands";
+import type { HumanMedia, HumanSendResult, InboxTeam } from "@/tauri/commands";
 
 import { fixtureRollup, fixtureSessionInbox, fixtureSessions } from "./fixtures";
 
@@ -110,13 +111,20 @@ export function wireRecipient(to: string): string {
   return `@${to}`;
 }
 
-/** Send as the human to a session, a role queue or yourself, optionally replying to a message. */
+/** Send as the human to a session, a role queue or yourself, optionally replying to a message
+ *  and with one GIF or staged images (`imageTokens`, up to 8). This is the app's own inbox
+ *  composer, so the agent that reads the picture sees it. */
 export function sendAsHuman(
   team: InboxTeam,
   to: string,
   text: string,
   inReplyTo: number | null = null,
+  media: HumanMedia | null = null,
+  clientId: string | null = null,
+  imageTokens: readonly string[] | null = null,
 ): Promise<HumanSendResult> {
+  // The session the person talks to is the one an agent's tile shows of several.
+  noteSentTo(to);
   return sendInboxAsHuman(
     team,
     wireRecipient(to),
@@ -127,5 +135,10 @@ export function sendAsHuman(
     null,
     null,
     inReplyTo,
+    media,
+    null,
+    true,
+    clientId,
+    imageTokens,
   );
 }

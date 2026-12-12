@@ -32,6 +32,12 @@ pub(crate) enum Open<'a> {
     Folder(&'a Path),
     /// A file, in the user's text editor. Never with the file's own handler, which could run it.
     Text(&'a Path),
+    /// A file, selected in the file manager (its folder, where the manager can't select). Never
+    /// opened.
+    Reveal(&'a Path),
+    /// A file, in the app the OS has for its type. Never a program, a script or a package, which
+    /// would run.
+    Default(&'a Path),
 }
 
 /// One program to start, as argv (never a shell string).
@@ -145,7 +151,7 @@ impl HostFacts {
             _ => Err(TextDefaultMissing::NotQueried),
         };
         Self {
-            is_wsl: linux && matches!(req, Open::Folder(_)) && host_is_wsl(read),
+            is_wsl: linux && matches!(req, Open::Folder(_) | Open::Reveal(_)) && host_is_wsl(read),
             xdg_data_home: data_home(env("XDG_DATA_HOME").as_deref(), home),
             xdg_data_dirs: data_dirs(env("XDG_DATA_DIRS").as_deref()),
             text_default,
@@ -253,6 +259,8 @@ pub(crate) enum OpenError {
     NotAbsolute(PathBuf),
     NotADirectory(PathBuf),
     NotAFile(PathBuf),
+    /// A file its own handler would run, not show.
+    WouldRun(PathBuf),
     Unsupported {
         os: String,
     },
@@ -292,6 +300,11 @@ impl fmt::Display for OpenError {
             Self::NotAbsolute(path) => write!(f, "{} is not an absolute path", path.display()),
             Self::NotADirectory(path) => write!(f, "{} is not a folder", path.display()),
             Self::NotAFile(path) => write!(f, "{} is not a file", path.display()),
+            Self::WouldRun(path) => write!(
+                f,
+                "{} is a program or script, which opening would run",
+                path.display()
+            ),
             Self::Unsupported { os } => {
                 write!(f, "opening folders and files isn't supported on {os} yet")
             }
@@ -407,6 +420,39 @@ pub(crate) fn plans(
                     .collect(),
             })
         }
+        Open::Reveal(file) => {
+            if !file.is_absolute() {
+                return Err(OpenError::NotAbsolute(file.into()));
+            }
+            if !fs.exists(file) || fs.is_dir(file) {
+                return Err(OpenError::NotAFile(file.into()));
+            }
+            match (os, file.parent()) {
+                ("macos", _) => Ok(vec![Launch::new(
+                    "/usr/bin/open",
+                    [OsStr::new("-R"), file.as_os_str()],
+                )]),
+                (_, Some(dir)) => plans(os, Open::Folder(dir), facts, fs),
+                (_, None) => Err(OpenError::NotAFile(file.into())),
+            }
+        }
+        Open::Default(file) => {
+            if !file.is_absolute() {
+                return Err(OpenError::NotAbsolute(file.into()));
+            }
+            if !fs.exists(file) || fs.is_dir(file) {
+                return Err(OpenError::NotAFile(file.into()));
+            }
+            if runs_when_opened(file) {
+                return Err(OpenError::WouldRun(file.into()));
+            }
+            Ok(match os {
+                "macos" => {
+                    vec![Launch::new("/usr/bin/open", [file.as_os_str()]).waited(LAUNCH_LIMIT)]
+                }
+                _ => vec![Launch::new("xdg-open", [file.as_os_str()])],
+            })
+        }
         Open::Text(file) => {
             if !file.is_absolute() {
                 return Err(OpenError::NotAbsolute(file.into()));
@@ -451,6 +497,23 @@ pub(crate) fn plans(
             }
         }
     }
+}
+
+/// Extensions a launcher runs rather than shows.
+const RUNS_WHEN_OPENED: &[&str] = &[
+    "app", "command", "sh", "bash", "zsh", "csh", "ksh", "fish", "pl", "py", "rb", "scpt",
+    "workflow", "action", "pkg", "dmg", "exe", "bat", "cmd", "com", "msi", "ps1", "vbs", "jar",
+    "desktop", "appimage", "run", "terminal", "webloc", "url", "inetloc",
+];
+
+/// Whether opening `file` with its own handler would run it: a program or script by its
+/// extension, or any file with an executable bit.
+fn runs_when_opened(file: &Path) -> bool {
+    let by_name = file
+        .extension()
+        .and_then(OsStr::to_str)
+        .is_some_and(|ext| RUNS_WHEN_OPENED.contains(&ext.to_ascii_lowercase().as_str()));
+    by_name || codesense_platform::fs::is_executable(file)
 }
 
 /// A desktop-file ID: `^[A-Za-z0-9][A-Za-z0-9._-]*\.desktop$` with no `..`, so it names a file

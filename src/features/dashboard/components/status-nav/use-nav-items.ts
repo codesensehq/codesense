@@ -28,9 +28,8 @@ import {
   buildNavSearchFilter,
   collectPinTargets,
   collectTreePinTargets,
-  prependPinnedSection,
 } from "@/features/dashboard/lib/flatten-nav-tree";
-import { partitionPinnedNav, normalizePinPath } from "@/features/dashboard/lib/nav-pins";
+import { normalizePinPath } from "@/features/dashboard/lib/nav-pins";
 import { useGenericChildrenByPath } from "@/features/dashboard/lib/use-generic-children-by-path";
 import type { DerivedPipelineTree, StoryRef } from "@/shared/lib/pipeline-graph/types";
 import { normalizeStatus } from "@/shared/lib/pipeline-graph/pipeline-utils";
@@ -44,7 +43,10 @@ import {
   type LensStory,
   type NavLensState,
 } from "@/shared/lib/nav-lens";
-import type { NavAgentContext } from "@/features/agent-context/lib/nav-agent-context";
+import {
+  withoutAgentContext,
+  type NavAgentContext,
+} from "@/features/agent-context/lib/nav-agent-context";
 import type { PinnedNavItem } from "@/features/dashboard/lib/nav-pins";
 import type { NavSurface } from "@/features/dashboard/lib/use-nav-surface";
 import { flattenChanges } from "@/features/dashboard/lib/flatten-changes";
@@ -53,6 +55,7 @@ import type { NavChange } from "@/features/git-sync/lib/nav-changes";
 // SLW-NC-7: stable empty-array identity so the store default + team-pins default
 // don't spawn a new [] each render (would thrash memos).
 const EMPTY_PINS: string[] = [];
+const NO_ENTRIES: FileEntry[] = [];
 // Soft cap on TEAM pins — allowed past it, but the write nudges with a toast.
 const TEAM_PIN_SOFT_CAP = 20;
 
@@ -71,6 +74,11 @@ interface UseNavItemsArgs {
   onDrillPathChange?: (absolutePath: string) => void;
   /** SW-LNS-1: live left-nav search query. Empty / whitespace ⇒ unfiltered. */
   searchQuery?: string;
+  /** Only rows whose absolute path passes show (the search's `agent:` token). */
+  pathFilter?: (absPath: string) => boolean;
+  /** Rows wholly in this membership are left out of the Files tree: the default view hides the
+   *  files agents get at launch. Absent while it has not resolved, so nothing hides on a guess. */
+  hideContext?: Pick<NavAgentContext, "relOf" | "membership">;
   /** The team's lens: which stories show, and how they are arranged. */
   view: NavLensState;
   /** The picked agent's context: its lenses count and show only what that agent gets. */
@@ -81,6 +89,10 @@ interface UseNavItemsArgs {
   changesCloneRoot?: string | null;
   /** Folders collapsed in the Changes view. */
   changesCollapsed: ReadonlySet<string>;
+  /** A scan is reading: open folders it hasn't listed yet show a loading row. */
+  reading?: boolean;
+  /** Nothing read yet: disk folders wait for the tree, so they don't flash in and then remount. */
+  cold?: boolean;
 }
 
 export function useNavItems({
@@ -97,11 +109,15 @@ export function useNavItems({
   onFileSelect,
   onDrillPathChange,
   searchQuery,
+  pathFilter,
+  hideContext,
   view,
   agentContext,
   changes,
   changesCloneRoot,
   changesCollapsed,
+  reading = false,
+  cold = false,
 }: UseNavItemsArgs) {
   // List non-scanner content at the viewer root.
   // R-14: scanner walks all of viewerRoot, so .md and .html files (scanner-
@@ -110,9 +126,12 @@ export function useNavItems({
   // scanner walks. `CLAUDE.md` likewise becomes a DocRow via the scanner.
   // Non-scanner content (images, json, etc.) still lands here as
   // `generic-dir` / `generic-file`.
-  const [viewerRootEntries, setViewerRootEntries] = useState<FileEntry[]>([]);
+  const [listedRootEntries, setViewerRootEntries] = useState<FileEntry[]>([]);
+  const viewerRootEntries = cold ? NO_ENTRIES : listedRootEntries;
+  // The list's own root: a workspace's own folder at the top of its Files, else the team's root.
+  const listedRoot = rootPath ?? viewerRootPath;
   useEffect(() => {
-    if (!viewerRootPath || isDrilledIn) {
+    if (!listedRoot || isDrilledIn) {
       // Synchronous reset on filter change so stale entries don't
       // flash before the async listDirectory below resolves. The
       // entries are populated from a side-effectful IPC call so they
@@ -123,7 +142,7 @@ export function useNavItems({
       return;
     }
     let stale = false;
-    listDirectory(viewerRootPath)
+    listDirectory(listedRoot)
       .then((entries) => {
         if (stale) return;
         const filtered = entries.filter((e) => {
@@ -163,7 +182,7 @@ export function useNavItems({
     return () => {
       stale = true;
     };
-  }, [viewerRootPath, isDrilledIn, refreshKey]);
+  }, [listedRoot, isDrilledIn, refreshKey]);
 
   // Lifted side effects: per-folder listDirectory calls live here now.
   // PTS-2 follow-up: useOrphanFilesByPath retired. Md/html files in expanded
@@ -244,9 +263,11 @@ export function useNavItems({
         isDrilledIn: !!isDrilledIn,
         storyFilter: byStage ? undefined : storyFilter,
         storiesOnly: view.storiesOnly,
+        pathFilter,
       }),
     [
       searchQuery,
+      pathFilter,
       tree,
       viewerRootEntries,
       genericChildrenByPath,
@@ -261,8 +282,14 @@ export function useNavItems({
   const query = (searchQuery ?? "").trim().toLowerCase();
   const shownChanges = useMemo(
     () =>
-      query ? changes.filter((c) => basename(c.absPath).toLowerCase().includes(query)) : changes,
-    [changes, query],
+      query || pathFilter
+        ? changes.filter(
+            (c) =>
+              (!query || basename(c.absPath).toLowerCase().includes(query)) &&
+              (!pathFilter || pathFilter(c.absPath)),
+          )
+        : changes,
+    [changes, query, pathFilter],
   );
 
   // Flat list of the real tree (before the SLW-NC-7 Pinned section is prepended).
@@ -284,6 +311,7 @@ export function useNavItems({
               keep: (st) =>
                 (storyFilter?.(st) ?? true) &&
                 (!search || search.matchedFilePaths.has(st.filePath)),
+              keepPending: (path) => !search || search.matchedFilePaths.has(path),
               groupOf: (st) => stageGroupOf(lensStoryOf(st)),
               doneOpen: view.doneOpen,
             })
@@ -297,6 +325,7 @@ export function useNavItems({
               countsByAbsPath,
               isDrilledIn: !!isDrilledIn,
               search: search ?? undefined,
+              reading,
             }),
     [
       changesView,
@@ -316,21 +345,22 @@ export function useNavItems({
       countsByAbsPath,
       isDrilledIn,
       search,
+      reading,
     ],
   );
 
-  // SLW-NC-7 — the "Pinned" section. Pins are stored repo-relative (to `rootAnchor`)
-  // so a git-shared TEAM pin resolves for every teammate regardless of their clone
-  // path; `toRel`/`toAbs` bridge that key space and the nav's absolute paths.
+  // SLW-NC-7 — the "Pinned" section. Pins are stored repo-relative so a git-shared TEAM pin
+  // resolves for every teammate regardless of their clone path; `toRel`/`toAbs` bridge that
+  // key space and the nav's absolute paths. They are relative to the team's root, not the
+  // list's (`rootAnchor`): Files rooted at a workspace's own folder keys pins and merge marks
+  // as every other workspace does.
   const rootAnchor = useMemo(
     () => trimTrailingSeparators(rootPath ?? tree.absoluteDirPath),
     [rootPath, tree.absoluteDirPath],
   );
-  const toRel = useCallback(
-    (abs: string): string | null => relative(rootAnchor, abs),
-    [rootAnchor],
-  );
-  const toAbs = useCallback((rel: string) => join(rootAnchor, rel), [rootAnchor]);
+  const keyAnchor = viewerRootPath ? trimTrailingSeparators(viewerRootPath) : rootAnchor;
+  const toRel = useCallback((abs: string): string | null => relative(keyAnchor, abs), [keyAnchor]);
+  const toAbs = useCallback((rel: string) => join(keyAnchor, rel), [keyAnchor]);
 
   // Personal pins: local per-team app-state (never committed). Team pins: git-shared
   // in `designations.yml`, re-fetched on the SLW-NC-5 composite-refresh nonce so a
@@ -380,21 +410,14 @@ export function useNavItems({
       new Map([...collectTreePinTargets(tree, toRel), ...collectPinTargets(baseFlatItems, toRel)]),
     [tree, baseFlatItems, toRel],
   );
-  // Merge team + personal into the ordered/deduped/stale-aware section, then prepend.
-  const pinnedItems = useMemo(
-    () => (pinsEnabled ? partitionPinnedNav(teamPins, personalPins, pinResolvable) : []),
-    [pinsEnabled, teamPins, personalPins, pinResolvable],
-  );
-  // SW-LNS-1: while searching, hide the Pinned shortcut section — pins are a
-  // one-click jump, not search results, and leaving them stacked above the match
-  // list reads as noise. The pin maps + toggles are still built so the context
-  // menu's pin/unpin item stays accurate on the matched rows.
+  // The context view is one normal file list: the Pinned section is no longer prepended to it.
+  // Pins stay in the data and the API (the menu's pin/unpin, the rows' pin state).
   const flatItems = useMemo(
     () =>
-      search || byStage || changesView
-        ? baseFlatItems
-        : prependPinnedSection(baseFlatItems, pinnedItems, pinnedCollapsed),
-    [baseFlatItems, pinnedItems, pinnedCollapsed, search, byStage, changesView],
+      hideContext && !changesView && !byStage
+        ? withoutAgentContext(baseFlatItems, hideContext)
+        : baseFlatItems,
+    [baseFlatItems, hideContext, changesView, byStage],
   );
 
   // Is the row currently team- / personally-pinned? (drives the menu's pin vs unpin).

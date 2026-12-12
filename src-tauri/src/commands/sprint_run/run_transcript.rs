@@ -593,6 +593,7 @@ fn persist_structured_to(
     stderr: &[u8],
 ) -> Option<String> {
     let redacted_stdout = redact_secrets(&String::from_utf8_lossy(stdout));
+    let redacted_stdout = super::run_artifact::omit_images(&redacted_stdout);
     let redacted_stderr = redact_secrets(&String::from_utf8_lossy(stderr));
     let artifact_ref = super::run_artifact::write_artifact_text(
         dir,
@@ -638,7 +639,8 @@ fn persist_session_record_to(
     run_id: &str,
     record: &codesense_pty_core::agent_cli::output::SessionRecord,
 ) -> Option<String> {
-    let bounded = super::run_artifact::tail_bounded(record.raw.as_bytes(), PARSE_MAX_BYTES);
+    let raw = super::run_artifact::omit_images(&record.raw);
+    let bounded = super::run_artifact::tail_bounded(raw.as_bytes(), PARSE_MAX_BYTES);
     let redacted = redact_secrets(&bounded);
     if let Some(mut transcript) = parse_transcript(record.format, &redacted) {
         transcript.session_id = Some(record.session_id.clone());
@@ -674,6 +676,62 @@ mod tests {
 {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu_1","content":"file contents here"}]}}
 {"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Done."}],"usage":{"output_tokens":5}}}
 {"type":"result","subtype":"success","result":"Fixed the bug in auth.py","usage":{"input_tokens":12,"output_tokens":39}}"#;
+
+    #[test]
+    fn a_runs_turns_keep_no_picture_an_agent_was_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let b64 = super::super::run_artifact::picture_base64(20 * 1024);
+        let output = serde_json::to_string(
+            &serde_json::json!([{"type":"image","data":b64,"mimeType":"image/gif"}]).to_string(),
+        )
+        .unwrap();
+        let record = codesense_pty_core::agent_cli::output::SessionRecord {
+            session_id: "picture-run".into(),
+            format: codesense_pty_core::agent_cli::adapter(codesense_pty_core::agent_cli::AgentCli::Codex)
+                .output()
+                .transcript
+                .unwrap()
+                .interactive
+                .as_ref()
+                .unwrap()
+                .format,
+            raw: format!(
+                "{}\n{{\"type\":\"response_item\",\"payload\":{{\"type\":\"function_call_output\",\"call_id\":\"call-1\",\"output\":{output}}}}}\n",
+                r#"{"type":"response_item","payload":{"type":"function_call","call_id":"call-1","name":"read_messages","arguments":"{}"}}"#
+            ),
+        };
+        assert_eq!(
+            persist_session_record_to(dir.path(), "run-pic", &record).as_deref(),
+            Some("run-artifacts/run-pic.turns.json")
+        );
+        let turns = std::fs::read_to_string(dir.path().join("run-pic.turns.json")).unwrap();
+        assert!(
+            !super::super::run_artifact::keeps_any_of(&turns, &b64),
+            "picture bytes reached the turns"
+        );
+        assert!(turns.contains("read_messages"));
+    }
+
+    #[test]
+    fn a_structured_runs_log_and_turns_keep_no_picture() {
+        let dir = tempfile::tempdir().unwrap();
+        let b64 = super::super::run_artifact::picture_base64(20 * 1024);
+        let stream = format!(
+            r#"{{"type":"tool_use","timestamp":2,"sessionID":"s","part":{{"tool":"read_messages","callID":"c2","state":{{"status":"completed","input":{{}},"output":"{{\"type\":\"image\",\"data\":\"{b64}\"}}"}}}}}}"#
+        );
+        persist_structured_to(
+            dir.path(),
+            "run-oc",
+            TranscriptFormat::OpenCodeRunJson,
+            stream.as_bytes(),
+            b"",
+        );
+        let log = std::fs::read_to_string(dir.path().join("run-oc.log")).unwrap();
+        assert!(!super::super::run_artifact::keeps_any_of(&log, &b64));
+        let turns = std::fs::read_to_string(dir.path().join("run-oc.turns.json")).unwrap();
+        assert!(!super::super::run_artifact::keeps_any_of(&turns, &b64));
+        assert!(turns.contains("read_messages"));
+    }
 
     #[test]
     fn cx4_native_persistence_redacts_both_structured_and_bounded_text_fallback() {

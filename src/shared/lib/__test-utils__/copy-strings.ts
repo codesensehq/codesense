@@ -11,17 +11,22 @@ import ts from "typescript";
 const TEST_DIRS = ["__tests__", "mock", "fixtures"] as const;
 
 /**
- * Every non-test `.ts`/`.tsx` file under `dir`. Directories named in `skipDirs` are skipped
- * anywhere in the tree; by default the test, mock and fixture dirs. A guard that must reach
- * those dirs passes its own list (often `[]`) and filters the paths it means to leave out.
+ * Every non-test `.ts`/`.tsx` file under `dir`, or every file of the kinds `kinds` matches.
+ * Directories named in `skipDirs` are skipped anywhere in the tree; by default the test, mock and
+ * fixture dirs. A guard that must reach those dirs passes its own list (often `[]`) and filters
+ * the paths it means to leave out.
  */
-export function sourceFiles(dir: string, skipDirs: readonly string[] = TEST_DIRS): string[] {
+export function sourceFiles(
+  dir: string,
+  skipDirs: readonly string[] = TEST_DIRS,
+  kinds: RegExp = /\.tsx?$/,
+): string[] {
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
     if (statSync(path).isDirectory()) {
-      return skipDirs.includes(name) ? [] : sourceFiles(path, skipDirs);
+      return skipDirs.includes(name) ? [] : sourceFiles(path, skipDirs, kinds);
     }
-    return /\.tsx?$/.test(name) && !/\.(test|spec)\.tsx?$/.test(name) && !name.endsWith(".d.ts")
+    return kinds.test(name) && !/\.(test|spec)\.tsx?$/.test(name) && !name.endsWith(".d.ts")
       ? [path]
       : [];
   });

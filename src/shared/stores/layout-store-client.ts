@@ -26,43 +26,82 @@
  * save a close and its reopen with `saveLayout`'s `closes` ops, in the same commit as their tree
  * op, and `closedOf` shows them at once, before the commit's reply.
  *
+ * A foreground's file keeps each tile's tabs and the one it shows (`tile-cell-tabs.ts`), so they
+ * come back at launch. Each tree save carries a `tabs` op for every tile whose tabs differ from
+ * the file's, in the same commit, so a tab moved into a tile of its own never sits in two; a tab
+ * change alone is saved after 300 ms, or at once by `flushGroupCommits`. A terminal's and an
+ * agent's tab are kept too: their sessions outlive the app, and come back in that tile. At launch the window puts the tabs back as a saved
+ * workspace's joined tabs come back (`restoreCellTabs`), as it does for a file it first reads
+ * later. Only a window that hydrated its layouts puts tabs back, and only its tiles' tabs are
+ * the file's to save: a window that never did (a satellite) keeps the tabs a file holds through
+ * its own saves. A tile is one cell in every foreground holding it (the flat one and its rails),
+ * so a tab change saves to each, and none keeps a tab the person closed.
+ *
  * With the flag on, `app-state.json` keeps the roots it held at launch as a read-only fallback:
  * `savedRoot` hands them back to the store's persist, so its bytes for them never change. With
  * the flag off nothing here reads or writes a group file, and `app-state.json` saves the layout
  * as before.
  */
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
+import {
+  cellsOfTeam,
+  restoreCellTabs,
+  restoredShellKeys,
+  restoredTerminalKeys,
+  savesTab,
+  useTileCellTabs,
+} from "@/shared/stores/tile-cell-tabs";
 import { logger } from "@/shared/lib/logger";
 import { parseTeamKey } from "@/shared/lib/parse-team-key";
-import { parseWorkspaceKey } from "@/shared/lib/workspace-key";
+import { parseWorkspaceKey, workspaceKey } from "@/shared/lib/workspace-key";
 import { applyClosed, applyKitOp, KIT_OP_FAILED, kitOpProblem } from "@/shared/tiling/apply-kit-op";
 import { isLayoutCause, type LayoutCause } from "@/shared/tiling/gestures";
 import type { KitOp } from "@/shared/tiling/kit-op";
 import {
+  appendLeaf,
+  leafPlace,
+  nodeAt,
+  replaceLeafWorkspaceId,
+  splitAt,
+  type Axis,
+  type SplitSide,
   parseMosaicNode,
+  presetOfTree,
+  pruneLeaf,
+  restoreLeaf,
   serializeMosaicNode,
   type MosaicNode,
   type SavedMosaicNode,
 } from "@/shared/tiling/mosaic-tree";
-import type { ClosedEntry } from "@/shared/tiling/tile-keys";
-import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { isMinimizedEntry, type ClosedEntry } from "@/shared/tiling/tile-keys";
+import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { closeTab, TABS_MAX, tabsOf, withCell, type CellTabsMap } from "@/shared/tiling/tile-tabs";
 import { groupCommit, groupRead, type GroupFileRef, type GroupHead } from "@/tauri/commands";
 import { CONTEXT_INDEX_CHANGED_EVENT, type ContextIndexChangedPayload } from "@/tauri/events";
 import { listenScoped } from "@/shared/windows/listen-scoped";
 import type { HubRow } from "@/features/dashboard/lib/live-hub";
 import type { ViewerState } from "./viewer-store";
 import { resetNotFoundForTests, setNotFound, type NotFoundRow } from "./not-found-store";
+import { setUnreadableGroupFiles } from "./unreadable-group-files";
 
 /** The layout a group file holds: a team's foreground (`railKey` null when flat, else the
- *  rail's key) or the tab grid of the workspace with that store key. */
+ *  rail's key), the tab grid of the workspace with that store key, or that workspace's own tile
+ *  tree while a slot area shows it. */
 export type LayoutTarget =
   | { kind: "foreground"; teamKey: string; railKey: string | null }
-  | { kind: "tabGrid"; workspaceKey: string };
+  | { kind: "tabGrid"; workspaceKey: string }
+  | { kind: "workspace"; workspaceKey: string };
 
 /** The window store's slices this client reads and seeds. */
 export type LayoutSlices = Pick<
   ViewerState,
-  "workspaces" | "foregroundLayout" | "foregroundLayoutByRail" | "tabGridLayout"
+  | "workspaces"
+  | "activeWorkspace"
+  | "foregroundLayout"
+  | "foregroundLayoutByRail"
+  | "tabGridLayout"
+  | "gridsAsTabs"
+  | "workspaceTileLayout"
 >;
 
 /** Applies a seed to the window store. */
@@ -73,6 +112,8 @@ const COALESCE_MS = 100;
 const REPLAYS = 3;
 /** How long the context index is let settle before the heads are re-read. */
 const INDEX_SETTLE_MS = 300;
+/** How long a tab change waits for the ones after it before it is saved. */
+const TABS_SETTLE_MS = 300;
 /** Hex digits of the sha-256 kept in a file id. */
 const ID_HEX = 32;
 
@@ -97,7 +138,38 @@ export async function layoutFileRef(
   }
   const teamKey = parseWorkspaceKey(target.workspaceKey)?.teamKey ?? target.workspaceKey;
   const id = await digest(target.workspaceKey);
-  return { org: parseTeamKey(teamKey).orgSlug, file: { owner: "workspace", id: `ws-${id}` } };
+  const prefix = target.kind === "workspace" ? "wt" : "ws";
+  return {
+    org: parseTeamKey(teamKey).orgSlug,
+    file: { owner: "workspace", id: `${prefix}-${id}` },
+  };
+}
+
+/** The team whose cells hold `target`'s tiles' tabs: a foreground's, or a workspace tree's
+ *  workspace's team. None for a tab grid, whose tabs are its workspace's own. */
+function teamOfTarget(target: LayoutTarget): string | null {
+  if (target.kind === "foreground") return target.teamKey;
+  if (target.kind === "tabGrid") return null;
+  return parseWorkspaceKey(target.workspaceKey)?.teamKey ?? null;
+}
+
+/**
+ * The tree a workspace's own file holds, as the window takes it for workspace `workspaceId`:
+ * null unless it holds the workspace's own leaf, and without the leaves `held` names (tiles a
+ * foreground or another workspace's tree already holds), since a head holding them is stale. A
+ * crash between a flatten's two writes leaves such a head.
+ */
+export function workspaceTreeOfHead(
+  head: MosaicNode | null,
+  workspaceId: string,
+  held: ReadonlySet<string>,
+): MosaicNode | null {
+  if (!head || !leafIds(head).includes(workspaceId)) return null;
+  let tree: MosaicNode | null = head;
+  for (const leaf of leafIds(head)) {
+    if (leaf !== workspaceId && held.has(leaf) && tree) tree = pruneLeaf(tree, leaf);
+  }
+  return tree;
 }
 
 function firstLeaf(node: MosaicNode): string {
@@ -172,6 +244,179 @@ interface LayoutFile {
   closed: readonly ClosedEntry[];
   /** Closed-list ops saved but not yet settled, shown on top of `closed`. */
   unsent: KitOp[];
+  /** The leaves another writer's head brought, with the count of heads shown when each came
+   *  (`headsShown`): a save asked for before then never saw them. */
+  arrived: Map<string, number>;
+  /** A leaf another writer's head put in another's place (one in, one out), by the new id: the
+   *  old id it replaced. */
+  replaced: Map<string, string>;
+  /** Each tile's tabs as the head holds them, by leaf id; a tile with one tab has none. */
+  tabs: ReadonlyMap<string, SavedTabs>;
+  /** Whether the window put the file's tabs back in its cells, so the cells are what to save. */
+  restored: boolean;
+  /** The head holds a tree this build can't read (a newer build's, or damaged): the window shows
+   *  what it had and writes nothing over it. */
+  unparsed: boolean;
+}
+
+/** A tile's tabs as its leaf keeps them: in order, with the one it shows. */
+export interface SavedTabs {
+  tabs: readonly string[];
+  active: string;
+}
+
+const ONE_TAB: SavedTabs = { tabs: [], active: "" };
+
+/** Each tile's tabs in the saved tree `root`, by leaf id: the id `parseMosaicNode` reads the leaf
+ *  as (`workspaceId`, else `id`), so the tabs stay with the tile the tree shows. */
+function tabsOfSaved(root: unknown, into = new Map<string, SavedTabs>()): Map<string, SavedTabs> {
+  if (!root || typeof root !== "object") return into;
+  const node = root as {
+    id?: unknown;
+    workspaceId?: unknown;
+    tabs?: unknown;
+    active?: unknown;
+    children?: unknown;
+  };
+  const leaf =
+    typeof node.workspaceId === "string" && node.workspaceId.length > 0
+      ? node.workspaceId
+      : node.id;
+  if (Array.isArray(node.children)) {
+    for (const child of node.children) tabsOfSaved(child, into);
+  } else if (typeof leaf === "string" && Array.isArray(node.tabs) && node.tabs.length > 0) {
+    const tabs = node.tabs.filter((tab): tab is string => typeof tab === "string");
+    into.set(leaf, { tabs, active: typeof node.active === "string" ? node.active : leaf });
+  }
+  return into;
+}
+
+/** `tabs` after `ops`, as the store keeps them: set by a `tabs` op, gone with a closed leaf, and
+ *  renamed with a replaced one. */
+function foldTabs(
+  tabs: ReadonlyMap<string, SavedTabs>,
+  ops: readonly KitOp[],
+): ReadonlyMap<string, SavedTabs> {
+  const next = new Map(tabs);
+  for (const op of ops) {
+    if (op.op === "tabs") {
+      if (op.tabs.length === 0) next.delete(op.leafId);
+      else next.set(op.leafId, { tabs: op.tabs, active: op.active });
+    } else if (op.op === "close" || op.op === "closeToNeighbour") {
+      next.delete(op.leafId);
+    } else if (op.op === "replace" && op.from !== op.to) {
+      const held = next.get(op.from);
+      next.delete(op.from);
+      const renamed = (key: string) => (key === op.from ? op.to : key);
+      if (held) next.set(op.to, { tabs: held.tabs.map(renamed), active: renamed(held.active) });
+    }
+  }
+  return next;
+}
+
+/** What leaf `leaf`'s tabs in `cells` save as: the tabs a launch puts back, none another tile
+ *  already `claimed`, with its own ref; none for a tile left with one tab. A tab the file held
+ *  (`filed`) of a kind this build can't read (a newer build's) is never put in a cell, so it is
+ *  kept after the others: an older build's save never drops it. */
+function savedTabsOf(
+  cells: CellTabsMap,
+  leaf: string,
+  claimed: ReadonlySet<string>,
+  filed: SavedTabs | undefined,
+): SavedTabs {
+  const held = tabsOf(cells, leaf);
+  const tabs = held.keys.filter((key) => key === leaf || (savesTab(key) && !claimed.has(key)));
+  if (!tabs.includes(leaf)) tabs.unshift(leaf);
+  for (const key of filed?.tabs ?? [])
+    if (tileKindOf(key) === null && !tabs.includes(key) && !claimed.has(key)) tabs.push(key);
+  tabs.splice(TABS_MAX);
+  if (tabs.length === 1) return ONE_TAB;
+  return { tabs, active: tabs.includes(held.active) ? held.active : leaf };
+}
+
+const sameTabs = (a: SavedTabs, b: SavedTabs) =>
+  a.active === b.active &&
+  a.tabs.length === b.tabs.length &&
+  a.tabs.every((t, i) => t === b.tabs[i]);
+
+/** The `tabs` ops that make `held`, the tabs a foreground's file holds for the tree `root`, the
+ *  team's cells. Cells the file's tabs were never put back in save nothing: each tile keeps the
+ *  tabs the file held, so a rebuild's closes drop none. None for a tab grid. */
+function tabsOps(f: LayoutFile, root: MosaicNode | null, held: ReadonlyMap<string, SavedTabs>) {
+  const teamKey = teamOfTarget(f.target);
+  if (teamKey === null || !root) return [];
+  const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey);
+  const leaves = leafIds(root);
+  const claimed = new Set(leaves);
+  const ops: KitOp[] = [];
+  for (const leaf of leaves) {
+    const want = f.restored
+      ? savedTabsOf(cells, leaf, claimed, held.get(leaf) ?? f.tabs.get(leaf))
+      : (held.get(leaf) ?? f.tabs.get(leaf) ?? ONE_TAB);
+    for (const tab of want.tabs) claimed.add(tab);
+    if (sameTabs(want, held.get(leaf) ?? ONE_TAB)) continue;
+    ops.push({ op: "tabs", leafId: leaf, tabs: [...want.tabs], active: want.active });
+  }
+  return ops;
+}
+
+/** Saves the tabs `f`'s tiles show that its file doesn't hold, once the window put them back. */
+async function sendTabs(f: LayoutFile): Promise<void> {
+  if (!f.restored) return;
+  const ops = tabsOps(f, f.tree, f.tabs);
+  if (ops.length > 0) await commit(f, ops);
+}
+
+/** Puts back the tabs `f`'s file holds in the cells of its team, in a window that hydrated its
+ *  layouts; from then on its cells are what the file saves. */
+function restoreTabs(f: LayoutFile): void {
+  const teamKey = teamOfTarget(f.target);
+  if (seed === null || teamKey === null) return;
+  f.restored = true;
+  if (!f.tree) return;
+  // A shell tile of its own is put back too: its place outlasts its session.
+  for (const leaf of leafIds(f.tree))
+    if (tileRefOfKey(leaf)?.kind === "shell") restoredShellKeys.add(leaf);
+  const shown = new Set(leafIds(f.tree));
+  useTileCellTabs.getState().update(teamKey, (cells) => {
+    let next = cells;
+    for (const [leaf, saved] of f.tabs) {
+      if (!shown.has(leaf)) continue;
+      next = restoreCellTabs(next, leaf, { keys: saved.tabs, active: saved.active }, shown).cells;
+    }
+    // An agent's tile saved with no tabs of its own is put back as its one tab, so its session
+    // settles into it.
+    for (const leaf of shown)
+      if (tileRefOfKey(leaf)?.kind === "agent" && !next.has(leaf)) {
+        next = withCell(next, leaf, { keys: [leaf], active: leaf });
+        restoredTerminalKeys.add(leaf);
+      }
+    return next;
+  });
+}
+
+/** Takes into the cells of a window whose tabs were put back (`restored`) the tab changes between
+ *  the head `f` held (`before`) and the newer one it holds now, another writer's (an agent, another
+ *  window): a tab the head added joins its tile, one it dropped leaves it. A tab the cells hold
+ *  that neither head named, the person's own not saved yet, stays. Without this the next cell
+ *  save would write the cells back over the newer head's tabs. */
+function takeHeadTabs(f: LayoutFile, before: ReadonlyMap<string, SavedTabs>): void {
+  const teamKey = teamOfTarget(f.target);
+  if (!f.restored || teamKey === null || !f.tree) return;
+  const shown = new Set(leafIds(f.tree));
+  useTileCellTabs.getState().update(teamKey, (cells) => {
+    let next = cells;
+    for (const leaf of shown) {
+      const was = before.get(leaf) ?? ONE_TAB;
+      const now = f.tabs.get(leaf) ?? ONE_TAB;
+      if (sameTabs(was, now)) continue;
+      for (const key of was.tabs)
+        if (key !== leaf && !now.tabs.includes(key)) next = closeTab(next, leaf, key).cells;
+      if (now.tabs.length > 0)
+        next = restoreCellTabs(next, leaf, { keys: now.tabs, active: now.active }, shown).cells;
+    }
+    return next;
+  });
 }
 
 const CLOSED_OPS: ReadonlySet<KitOp["op"]> = new Set(["remember", "forget", "reopen"]);
@@ -192,20 +437,37 @@ let lane: Promise<void> = Promise.resolve();
 let seed: Seed | null = null;
 /** The roots `app-state.json` held at launch, by `slotKey`; set once the flag reads on. */
 let launchRoots: Map<string, unknown> | null = null;
+/** A launch is reading the group files (`hydrateLayouts`) and hasn't shown them yet. Meanwhile
+ *  the store holds the trees `app-state.json` kept, so a save asked for then would write them
+ *  over the files. A window that never hydrates (a satellite) saves as ever. */
+let hydrating = false;
+/** The layouts whose file the launch couldn't read: the store shows `app-state.json`'s tree for
+ *  them, so no save is made from it until the file is read and shown. */
+let unread = new Set<string>();
 /** Stops the context index listener, once it is made. */
 let indexWatch: Promise<() => void> | null = null;
 let indexTimer: ReturnType<typeof setTimeout> | null = null;
 let indexChange: IndexChange | null = null;
 /** The orgs of the doc refs in the head each file was read at, by `fileKey`. */
 let headDocOrgs = new Map<string, Set<string>>();
-/** Stops each live-hub watch the client holds. */
+/** Stops each org index watch the client holds. */
 let watches: Array<() => void> = [];
+/** Stops each file's own watch, by `fileKey`, so a file let go stops being heard. */
+let fileWatches = new Map<string, () => void>();
+/** Stops the cell tabs' listener, once it is made. */
+let stopTabs: (() => void) | null = null;
+let tabsTimer: ReturnType<typeof setTimeout> | null = null;
+/** The teams whose cells changed since their tabs were last saved. */
+let tabTeams = new Set<string>();
 /** The orgs whose `groups` view is watched. */
 let watchedOrgs = new Set<string>();
 
 /** A saved layout slot: the store slice that holds it (a rail's slice names its team too) and
  *  its key there. */
 const slotKey = (slice: string, key: string) => `${slice}\n${key}`;
+
+/** The tab grids `app-state.json` held at launch, as it held them; set once the flag reads on. */
+let launchTabGrids: Record<string, unknown> = {};
 
 /** Every saved root in `viewer`, the viewer section `app-state.json` held at launch. */
 function rootsOf(viewer: Record<string, unknown>): Map<string, unknown> {
@@ -240,6 +502,18 @@ export function savedRoot(
   return (launchRoots.get(slotKey(slice, key)) ?? null) as SavedMosaicNode | null;
 }
 
+/**
+ * The tab grids `app-state.json` held at launch that `shown` (the store's) leaves out, as it held
+ * them: with the flag on the store shows no tab grid that has no group file, and its persist still
+ * saves the one it read. None with the flag off.
+ */
+export function heldTabGrids(shown: Record<string, unknown>): Record<string, unknown> {
+  if (!launchRoots) return {};
+  return Object.fromEntries(
+    Object.entries(launchTabGrids).filter(([key]) => !Object.hasOwn(shown, key)),
+  );
+}
+
 /** Whether the group files own each layout's root: the flag was on when the layouts hydrated. */
 export function groupFilesOwnRoots(): boolean {
   return launchRoots !== null;
@@ -256,7 +530,29 @@ function inLane<T>(step: () => Promise<T>): Promise<T | undefined> {
 }
 
 const targetKey = (t: LayoutTarget) =>
-  t.kind === "foreground" ? `fg\n${t.teamKey}\n${t.railKey ?? "\0"}` : `ws\n${t.workspaceKey}`;
+  t.kind === "foreground"
+    ? `fg\n${t.teamKey}\n${t.railKey ?? "\0"}`
+    : `${t.kind === "workspace" ? "wt" : "ws"}\n${t.workspaceKey}`;
+
+/** How many times this window took another writer's head, so a save knows which it was asked
+ *  before. */
+let headsShown = 0;
+
+/** Notes the leaves a head another writer wrote brought into `f` (`f.tree` now), against the
+ *  tree the window held at `held.rev`. A file's first read (rev 0) brings none: nothing the
+ *  window saved is older than it. */
+function noteArrived(f: LayoutFile, held: { rev: number; tree: MosaicNode | null }): void {
+  if (held.rev === 0) return;
+  headsShown += 1;
+  const had = new Set(held.tree ? leafIds(held.tree) : []);
+  const now = f.tree ? leafIds(f.tree) : [];
+  const came = now.filter((id) => !had.has(id));
+  for (const id of came) f.arrived.set(id, headsShown);
+  // One leaf in for one out is a replace (a doc ref that moved, say): a save that still holds
+  // the old id takes the new one in its place.
+  const went = [...had].filter((id) => !now.includes(id));
+  if (came.length === 1 && went.length === 1) f.replaced.set(came[0], went[0]);
+}
 
 /** The key `f`'s not-found rows are kept by. */
 function fileKey(f: LayoutFile): string {
@@ -269,17 +565,28 @@ async function readHead(f: LayoutFile): Promise<void> {
 
 function takeHead(f: LayoutFile, head: GroupHead | null): void {
   headDocOrgs.set(fileKey(f), docOrgsOfSaved(head?.tree));
+  const tabsBefore = f.tabs;
+  const held = { rev: f.rev, tree: f.tree };
   f.rev = head?.rev ?? 0;
   f.tree = parseMosaicNode(head?.tree ?? null);
+  noteArrived(f, held);
+  f.unparsed = head?.tree != null && f.tree === null;
   f.shown = f.tree;
   f.closed = closedOfHead(head?.closed);
+  f.tabs = tabsOfSaved(head?.tree);
+  takeHeadTabs(f, tabsBefore);
   setNotFound(fileKey(f), head?.notFound);
+  closedChanged();
 }
 
 async function fileFor(target: LayoutTarget): Promise<LayoutFile> {
   const key = targetKey(target);
   const known = files.get(key);
-  if (known) return known;
+  if (known) {
+    // A file read before the launch (a save that ran first) has its tabs put back once it has.
+    if (!known.restored) restoreTabs(known);
+    return known;
+  }
   const ref = await layoutFileRef(target);
   const f: LayoutFile = {
     target,
@@ -291,9 +598,17 @@ async function fileFor(target: LayoutTarget): Promise<LayoutFile> {
     timer: null,
     closed: [],
     unsent: [],
+    arrived: new Map(),
+    replaced: new Map(),
+    tabs: new Map(),
+    restored: false,
+    unparsed: false,
   };
   await readHead(f);
+  restoreTabs(f);
   files.set(key, f);
+  // Its closed list is readable only now it is held.
+  closedChanged();
   await watchFile(f);
   return f;
 }
@@ -302,7 +617,8 @@ async function fileFor(target: LayoutTarget): Promise<LayoutFile> {
  *  loaded on first use: the window store reaches this module before the hub is built. */
 async function watchFile(f: LayoutFile): Promise<void> {
   const { liveHub } = await import("@/features/dashboard/lib/live-hub");
-  watches.push(
+  fileWatches.set(
+    fileKey(f),
     liveHub.watch("group", `${f.org}:${f.file.id}`, (view) => {
       void inLane(() => applyFile(f, view.snapshot[0]));
     }),
@@ -338,15 +654,24 @@ async function applyFile(f: LayoutFile, row: HubRow | undefined): Promise<void> 
   } else {
     if (file.rev <= f.rev) return;
     headDocOrgs.set(fileKey(f), docOrgsOfSaved(file.root));
+    const tabsBefore = f.tabs;
+    const held = { rev: f.rev, tree: f.tree };
     f.rev = file.rev;
     f.tree = parseMosaicNode(file.root);
+    noteArrived(f, held);
+    f.unparsed = file.root != null && f.tree === null;
     f.closed = closedOfHead(file.closed);
+    f.tabs = tabsOfSaved(file.root);
+    takeHeadTabs(f, tabsBefore);
+    closedChanged();
   }
   reshow(f, before);
 }
 
-/** Re-reads each file of `org` whose index row is past the rev the window holds. */
+/** Notes the files of `org` the store can't read, then re-reads each file whose index row is
+ *  past the rev the window holds. */
 async function applyIndex(org: string, rows: HubRow[]): Promise<void> {
+  setUnreadableGroupFiles(org, rows);
   for (const f of files.values()) {
     if (f.org !== org) continue;
     const row = rows.find((r) => r.id === f.file.id);
@@ -444,22 +769,37 @@ function watchIndex(): void {
   });
 }
 
-/** The store's slices with `target` showing `root`. */
+/** The store's slices with `target` showing `root`; a foreground shown as `custom` unless
+ *  `keepPreset`, which keeps the preset it held. */
 function seeded(
   s: LayoutSlices,
   target: LayoutTarget,
   root: MosaicNode | null,
+  keepPreset = false,
 ): Partial<LayoutSlices> {
   if (target.kind === "tabGrid") {
     const saved = s.tabGridLayout[target.workspaceKey];
     if (!saved || root?.kind !== "split") return {};
     return { tabGridLayout: { ...s.tabGridLayout, [target.workspaceKey]: { ...saved, root } } };
   }
+  if (target.kind === "workspace") {
+    // Only a workspace a slot area shows has a tree on screen: a head for one that left it, or
+    // one that doesn't hold the workspace, shows nothing.
+    const key = target.workspaceKey;
+    const parsed = parseWorkspaceKey(key);
+    const ws =
+      parsed &&
+      (s.workspaces[parsed.teamKey] ?? []).find((w) => workspaceKey(parsed.teamKey, w) === key);
+    if (!ws || !Object.hasOwn(s.workspaceTileLayout, key)) return {};
+    const tree = workspaceTreeOfHead(root, ws.id, heldElsewhere(s, key));
+    if (!tree || sameTree(tree, s.workspaceTileLayout[key])) return {};
+    return { workspaceTileLayout: { ...s.workspaceTileLayout, [key]: tree } };
+  }
   const { teamKey, railKey } = target;
   const layout = (prior: ViewerState["foregroundLayout"][string] | undefined) => ({
     sizes: prior?.sizes ?? [],
     direction: prior?.direction ?? ("row" as const),
-    preset: root ? ("custom" as const) : (prior?.preset ?? ("columns" as const)),
+    preset: root && !keepPreset ? presetOfTree(root) : (prior?.preset ?? ("columns" as const)),
     root,
   });
   if (railKey === null) {
@@ -522,6 +862,8 @@ async function place(f: LayoutFile, ops: KitOp[]): Promise<Placed> {
       f.rev = reply.rev;
       f.tree = after;
       f.closed = foldClosed(f.closed, ops);
+      f.tabs = foldTabs(f.tabs, ops);
+      closedChanged();
       const shown = applyAll(after, [...f.pending.values()]);
       f.shown = shown === KIT_OP_FAILED ? after : shown;
       return replay === 0 ? "placed" : "replayed";
@@ -569,13 +911,32 @@ export function saveLayout(
   const unsent = [...(gesture ? [gesture] : []), ...closes].filter((op) => CLOSED_OPS.has(op.op));
   const held = files.get(targetKey(target));
   held?.unsent.push(...unsent);
+  if (held && unsent.length > 0) closedChanged();
+  // Asked for while the files are being read, `next` is drawn from the launch's stale trees.
+  const early = hydrating;
+  // The heads shown so far: a tile a later one brings is one `next` never saw.
+  const asked = headsShown;
   const placed = inLane(async (): Promise<Placed> => {
     try {
       // Nothing is saved, so nothing contradicts the screen.
       if (!(await tilesEnabled())) return "placed";
-      return await save(await fileFor(target), next, gesture, [...closes]);
+      // The file's own tree is about to show: writing this one over it would undo it.
+      if (early) return "dropped";
+      const f = await fileFor(target);
+      // Not read at launch, the store still shows `app-state.json`'s tree, which `next` is drawn
+      // from: the file shows in its place instead.
+      if (unread.delete(targetKey(target))) {
+        show(f);
+        return "dropped";
+      }
+      // Its file holds a tree this build can't read: any write would be built over nothing.
+      if (f.unparsed) return "dropped";
+      return await save(f, next, gesture, [...closes], asked);
     } finally {
-      if (held) held.unsent = held.unsent.filter((op) => !unsent.includes(op));
+      if (held) {
+        held.unsent = held.unsent.filter((op) => !unsent.includes(op));
+        if (unsent.length > 0) closedChanged();
+      }
     }
   }).then((outcome) => outcome ?? "dropped");
   for (const op of unsent) placedBy.set(op, placed);
@@ -594,6 +955,7 @@ async function save(
   next: MosaicNode | null,
   gesture: KitOp | undefined,
   closes: KitOp[],
+  asked: number,
 ): Promise<Placed> {
   const made = gesture ? applyAll(f.shown, [gesture]) : KIT_OP_FAILED;
   const resizes = gesture?.op === "resize" && closes.length === 0;
@@ -604,8 +966,15 @@ async function save(
     return "placed";
   }
   await sendPending(f);
-  if (sameTree(f.tree, next)) return closes.length > 0 ? commit(f, closes) : "placed";
+  if (sameTree(f.tree, next)) {
+    const rest = [...closes, ...tabsOps(f, f.tree, f.tabs)];
+    return rest.length > 0 ? commit(f, rest) : "placed";
+  }
   const replays = gesture && made !== KIT_OP_FAILED && sameTree(made, next);
+  // A rebuild keeps the tiles another writer added after this save was asked for: the gesture
+  // never saw them, so it can't have meant to close them. (The screen shows them already, from
+  // that writer's head.)
+  if (!replays) next = withArrivedSince(f, next, asked);
   const ops = replays
     ? [gesture]
     : [
@@ -615,7 +984,97 @@ async function save(
         ...(gesture?.op === "reopen" ? [{ op: "forget", entry: gesture.entry } as const] : []),
       ];
   f.shown = next;
-  return commit(f, [...ops, ...closes]);
+  const tabs = tabsOps(f, next, foldTabs(f.tabs, ops));
+  return commit(f, [...ops, ...closes, ...tabs]);
+}
+
+/** `next` with each leaf the head holds that came after `asked` (`LayoutFile.arrived`), and
+ *  `next` lacks, put back where the head has it. */
+function withArrivedSince(
+  f: LayoutFile,
+  next: MosaicNode | null,
+  asked: number,
+): MosaicNode | null {
+  if (!f.tree) return next;
+  let tree = next;
+  const has = new Set(tree ? leafIds(tree) : []);
+  for (const id of leafIds(f.tree)) {
+    if ((f.arrived.get(id) ?? 0) <= asked || has.has(id)) continue;
+    has.add(id);
+    const old = f.replaced.get(id);
+    if (tree && old !== undefined && has.has(old)) {
+      tree = replaceLeafWorkspaceId(tree, old, id);
+      has.delete(old);
+      continue;
+    }
+    // Beside the tile it sits beside in the head, wherever the gesture moved that one.
+    const beside = neighbourOf(f.tree, id);
+    if (tree && beside && has.has(beside.anchor)) {
+      tree = splitAt(tree, beside.anchor, beside.axis, beside.side, id);
+      continue;
+    }
+    const place = leafPlace(f.tree, id);
+    tree = !tree
+      ? { kind: "leaf", id }
+      : ((place && restoreLeaf(tree, place, id)?.tree) ?? appendLeaf(tree, id));
+  }
+  return tree;
+}
+
+/** The leaf `id` sits beside in `head` (the sibling before it, else the one after), with the
+ *  axis and the side of it `id` is on; null for a root leaf or one alone in its split. */
+function neighbourOf(
+  head: MosaicNode,
+  id: string,
+): { anchor: string; axis: Axis; side: SplitSide } | null {
+  const place = leafPlace(head, id);
+  const parent = place ? nodeAt(head, place.parent) : null;
+  if (!place || parent?.kind !== "split") return null;
+  const before = parent.children[place.index - 1];
+  const after = parent.children[place.index + 1];
+  if (before) return { anchor: leafIds(before).at(-1)!, axis: parent.axis, side: "after" };
+  if (after) return { anchor: leafIds(after)[0], axis: parent.axis, side: "before" };
+  return null;
+}
+
+let closedVersion = 0;
+const closedListeners = new Set<() => void>();
+
+function closedChanged(): void {
+  closedVersion += 1;
+  for (const listener of closedListeners) listener();
+}
+
+/** Calls `listener` whenever a file's closed list changes (a close, a reopen, a read of a newer
+ *  head); returns its unsubscribe. With `closedVersion`, the `useSyncExternalStore` pair. */
+export function subscribeClosed(listener: () => void): () => void {
+  closedListeners.add(listener);
+  return () => {
+    closedListeners.delete(listener);
+  };
+}
+
+/** A number that changes with every change to any file's closed list. */
+export function closedVersionOf(): number {
+  return closedVersion;
+}
+
+/** Whether a launch is reading the group files and hasn't shown them yet (`hydrateLayouts`):
+ *  meanwhile the store holds `app-state.json`'s trees, so a tile the files hold reads as gone. */
+export function layoutsHydrating(): boolean {
+  return hydrating;
+}
+
+/** Every tab key of every tile any file holds parked in the bottom bar: they stay open, so
+ *  nothing returns them to a tray or lets the keep-alive unload them. */
+export function minimizedTileKeys(): Set<string> {
+  const keys = new Set<string>();
+  for (const f of files.values()) {
+    for (const entry of foldClosed(f.closed, f.unsent)) {
+      if (isMinimizedEntry(entry)) for (const key of entry.tabs) keys.add(key);
+    }
+  }
+  return keys;
 }
 
 /** What closed in `target`'s file, newest last, with the closes saved since on top. Empty before
@@ -629,6 +1088,20 @@ function leafIds(node: MosaicNode): string[] {
   return node.kind === "leaf" ? [node.id] : node.children.flatMap(leafIds);
 }
 
+/** The leaves of every tree but workspace `key`'s own that its team's stored layouts hold: each
+ *  foreground (flat and per rail) and each other workspace's tree. */
+export function heldElsewhere(s: LayoutSlices, key: string): Set<string> {
+  const teamKey = parseWorkspaceKey(key)?.teamKey ?? "";
+  const roots = [
+    s.foregroundLayout[teamKey]?.root,
+    ...Object.values(s.foregroundLayoutByRail[teamKey] ?? {}).map((l) => l?.root),
+    ...Object.entries(s.workspaceTileLayout)
+      .filter(([other]) => other !== key && parseWorkspaceKey(other)?.teamKey === teamKey)
+      .map(([, root]) => root),
+  ];
+  return new Set(roots.flatMap((root) => (root ? leafIds(root) : [])));
+}
+
 /**
  * Sends every pending coalesced commit now (of every file, or of `target`'s) and resolves when
  * each reply has come back, a conflict's after its reload and replay. With nothing pending it
@@ -637,8 +1110,61 @@ function leafIds(node: MosaicNode): string[] {
 export function flushGroupCommits(target?: LayoutTarget): Promise<void> {
   return inLane(async () => {
     const key = target && targetKey(target);
-    for (const [k, f] of files) if (key === undefined || k === key) await sendPending(f);
+    for (const [k, f] of files) {
+      if (key !== undefined && k !== key) continue;
+      await sendPending(f);
+      await sendTabs(f);
+    }
   });
+}
+
+/** Saves, after {@link TABS_SETTLE_MS}, the tabs of each team whose cells change. */
+function watchTabs(): void {
+  stopTabs ??= useTileCellTabs.subscribe((s, prev) => {
+    if (s.byTeam === prev.byTeam) return;
+    for (const teamKey of Object.keys(s.byTeam)) {
+      if (cellsOfTeam(s.byTeam, teamKey) !== cellsOfTeam(prev.byTeam, teamKey)) {
+        tabTeams.add(teamKey);
+      }
+    }
+    if (tabTeams.size === 0 || tabsTimer !== null) return;
+    tabsTimer = setTimeout(() => {
+      tabsTimer = null;
+      const teams = tabTeams;
+      tabTeams = new Set();
+      void inLane(async () => {
+        for (const f of files.values()) {
+          const teamKey = teamOfTarget(f.target);
+          if (teamKey !== null && teams.has(teamKey)) await sendTabs(f);
+        }
+      });
+    }, TABS_SETTLE_MS);
+  });
+}
+
+/** The file `target` lives in and the rev this window holds of it, after every pending commit is
+ *  sent: what a write across two files (`window_move_tile`) names as its source base. Undefined
+ *  with the flag off. */
+export function layoutHead(
+  target: LayoutTarget,
+): Promise<{ org: string; file: GroupFileRef; rev: number } | undefined> {
+  return inLane(async () => {
+    if (!(await tilesEnabled())) return undefined;
+    const f = await fileFor(target);
+    await sendPending(f);
+    return { org: f.org, file: f.file, rev: f.rev };
+  }).then((head) => head ?? undefined);
+}
+
+/** Reads `target`'s head and shows it: after a write this client didn't make (a tile moved out
+ *  to another window), so the next save is on a rev the store holds. */
+export function reloadLayout(target: LayoutTarget): Promise<void> {
+  return inLane(async () => {
+    const f = await fileFor(target);
+    const before = f.shown;
+    await readHead(f);
+    reshow(f, before);
+  }).then(() => undefined);
 }
 
 /** The layouts `state` holds: each team's foreground and rails, and each saved tab grid. */
@@ -650,39 +1176,126 @@ function targetsOf(state: LayoutSlices): LayoutTarget[] {
       Object.keys(rails).map((railKey): LayoutTarget => ({ kind: "foreground", teamKey, railKey })),
     ),
     ...Object.keys(state.tabGridLayout).map(
-      (workspaceKey): LayoutTarget => ({ kind: "tabGrid", workspaceKey }),
+      (workspaceKey): LayoutTarget => ({
+        kind: "tabGrid",
+        workspaceKey,
+      }),
     ),
   ];
 }
 
+/** The one tile a team's flat foreground starts as with no group file: its active workspace, or
+ *  none with no workspace open. A rail starts with none. */
+function oneTile(state: LayoutSlices, target: LayoutTarget): MosaicNode | null {
+  if (target.kind !== "foreground" || target.railKey !== null) return null;
+  const active = state.activeWorkspace[target.teamKey];
+  const open = (state.workspaces[target.teamKey] ?? []).some((w) => w.id === active);
+  return open ? { kind: "leaf", id: active } : null;
+}
+
 /**
  * Reads the group file of every layout `state` holds and shows each tree found through `set`,
- * which also shows a head a later conflict reloads. A layout with no group file keeps what
- * `app-state.json` restored. `launch` is the viewer section `app-state.json` held, whose roots
- * the store then saves unchanged.
+ * which also shows a head a later conflict reloads. `app-state.json`'s roots are never shown: a
+ * foreground with no group file starts as one tile (`oneTile`), saved as its file, keeping its
+ * preset, and a tab grid with none is not shown, so each workspace with no tab-grid file shows its
+ * terminals as tabs. `launch` is the viewer section `app-state.json` held, whose roots and unshown
+ * tab grids (`heldTabGrids`) the store then saves unchanged, so a flag-off launch reads the
+ * section it left.
  */
 export function hydrateLayouts(
   state: LayoutSlices,
   set: Seed,
   launch: Record<string, unknown> = {},
 ): Promise<void> {
+  hydrating = true;
   return inLane(async () => {
     if (!(await tilesEnabled())) return;
     launchRoots = rootsOf(launch);
+    const grids = launch.terminalTabGridSizes;
+    launchTabGrids = grids && typeof grids === "object" ? { ...grids } : {};
     seed = set;
     watchIndex();
+    const fresh: LayoutTarget[] = [];
+    const filedGrids = new Set<string>();
     for (const target of targetsOf(state)) {
-      const f = await fileFor(target);
-      if (f.tree) show(f);
+      // One file the store can't read leaves the rest to read; it is neither seeded nor saved
+      // over until it reads (`unread`).
+      const f = await fileFor(target).catch((error: unknown) => {
+        logger.warn("tiling", `Layout file not read at launch: ${String(error)}`);
+        unread.add(targetKey(target));
+        return null;
+      });
+      if (!f) continue;
+      if (f.unparsed) logger.warn("tiling", "A layout's file holds a tree this build can't read");
+      else if (!f.tree) fresh.push(target);
+      else {
+        show(f);
+        if (target.kind === "tabGrid") filedGrids.add(target.workspaceKey);
+      }
     }
+    watchTabs();
+    const tiles: Array<[LayoutTarget, MosaicNode]> = [];
+    set((s) => {
+      const grids = { ...s.tabGridLayout };
+      let next: Partial<LayoutSlices> = {};
+      for (const target of fresh) {
+        if (target.kind === "tabGrid") {
+          delete grids[target.workspaceKey];
+          continue;
+        }
+        const tile = oneTile(s, target);
+        if (tile) tiles.push([target, tile]);
+        next = { ...next, ...seeded({ ...s, ...next }, target, tile, true) };
+      }
+      const asTabs = Object.fromEntries(
+        Object.entries(s.workspaces).flatMap(([teamKey, list]) =>
+          list
+            .map((ws) => workspaceKey(teamKey, ws))
+            .filter((key) => !filedGrids.has(key))
+            .map((key) => [key, true as const]),
+        ),
+      );
+      return { ...next, tabGridLayout: grids, gridsAsTabs: asTabs };
+    });
+    hydrating = false;
+    // Queued behind this step, so each save reads the head this step read.
+    for (const [target, tile] of tiles) saveLayout(target, tile, { system: "launch.oneTile" });
+  }).finally(() => {
+    hydrating = false;
   });
+}
+
+/**
+ * Lets go of the window's copy of workspace layout `target`, once every commit before it is sent:
+ * its head, its watch and its notes, so a workspace that left its slot area holds nothing for the
+ * rest of the session. Its file stays as it is; showing the workspace in an area again reads it
+ * afresh. Only while `unbound` still holds when its turn comes: a workspace sent to an area again
+ * meanwhile keeps its copy.
+ */
+export function releaseLayout(target: LayoutTarget, unbound: () => boolean): Promise<void> {
+  return inLane(async () => {
+    if (target.kind !== "workspace") return;
+    const key = targetKey(target);
+    const f = files.get(key);
+    if (!f || !unbound()) return;
+    await sendPending(f);
+    if (f.timer !== null) clearTimeout(f.timer);
+    files.delete(key);
+    fileWatches.get(fileKey(f))?.();
+    fileWatches.delete(fileKey(f));
+    headDocOrgs.delete(fileKey(f));
+    closedChanged();
+  }).then(() => undefined);
 }
 
 /** Forgets every file, pending commit and watch, so a test starts clean. */
 export function resetLayoutClientForTests(): void {
+  headsShown = 0;
   for (const f of files.values()) if (f.timer !== null) clearTimeout(f.timer);
   for (const stop of watches) stop();
   watches = [];
+  for (const stop of fileWatches.values()) stop();
+  fileWatches = new Map();
   watchedOrgs = new Set();
   void indexWatch?.then((stop) => stop());
   indexWatch = null;
@@ -690,11 +1303,45 @@ export function resetLayoutClientForTests(): void {
   indexTimer = null;
   indexChange = null;
   headDocOrgs = new Map();
+  stopTabs?.();
+  stopTabs = null;
+  if (tabsTimer !== null) clearTimeout(tabsTimer);
+  tabsTimer = null;
+  tabTeams = new Set();
   files = new Map();
+  unread = new Set();
   lane = Promise.resolve();
   seed = null;
   launchRoots = null;
+  hydrating = false;
+  launchTabGrids = {};
   resetNotFoundForTests();
 }
+/**
+ * A workspace's own group file as it is on disk now, for a workspace no area shows: its tile tree
+ * (null when the file holds none for `workspaceId`) and each tile's saved tabs by leaf id. Reads
+ * only: it keeps no head, watches nothing and puts no tab back in a cell. Rejects when the file
+ * can't be read.
+ */
+export async function peekWorkspaceLayout(
+  workspaceKey: string,
+  workspaceId: string,
+  held: ReadonlySet<string> = new Set(),
+): Promise<{
+  tree: MosaicNode | null;
+  tabs: ReadonlyMap<string, SavedTabs>;
+  /** The groups parked in the bottom bar, as the head keeps them. */
+  minimized: readonly Extract<ClosedEntry, { kind: "tile" }>[];
+}> {
+  const { org, file } = await layoutFileRef({ kind: "workspace", workspaceKey });
+  const head = await groupRead(org, file);
+  const tree = workspaceTreeOfHead(parseMosaicNode(head?.tree ?? null), workspaceId, held);
+  return {
+    tree,
+    tabs: tree ? tabsOfSaved(head?.tree) : new Map(),
+    minimized: tree ? closedOfHead(head?.closed).filter(isMinimizedEntry) : [],
+  };
+}
+
 /** The tree `target`'s group file holds, read once and then kept (undefined when unread). */
 export const readLayout = (t: LayoutTarget) => inLane(async () => (await fileFor(t)).tree);

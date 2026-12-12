@@ -2129,6 +2129,12 @@ it("a tile's dashboard that catches up within the grace never says it stopped", 
   expect(screen.queryByText(/^Not updating since/)).toBeNull();
 });
 
+it("a right pane dashboard tracks no stale state: only a tile's shows it", async () => {
+  render(<SlotDashboardHost slotId="right-pane" entry={boardEntry} contentRoot="/ctx" visible />);
+  await act(async () => {});
+  expect(props.current.onDocStale).toBeUndefined();
+});
+
 it("a right pane dashboard keeps its strip: the problem bodies are a tile's", async () => {
   render(<SlotDashboardHost slotId="right-pane" entry={boardEntry} contentRoot="/ctx" visible />);
   await act(async () => props.current.onDocProblem({ kind: "script", message: "broken page" }));

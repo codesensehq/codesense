@@ -19,6 +19,8 @@ use crate::context_query::model::Layer;
 #[cfg(test)]
 mod caller_scope_tests;
 mod guide_story;
+#[cfg(test)]
+mod upstream_tests;
 
 /// Where a page or file sits in the footprint.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -189,6 +191,170 @@ pub(crate) fn resolve_open_target_for(
     team: Option<&str>,
     scope: &crate::context_repo::caller_scope::CallerScope,
 ) -> Result<OpenTarget, String> {
+    let (root, file) = locate_open_target(roots, page, path, team)?;
+    if !matches!(scope, crate::context_repo::caller_scope::CallerScope::Human) {
+        scope.existing(&file)?;
+    }
+    let real =
+        std::fs::canonicalize(&file).map_err(|_| format!("not-found: {}", path_str(&file)))?;
+    let real_root = std::fs::canonicalize(&root.dir)
+        .map_err(|_| format!("not-found: {}", path_str(&root.dir)))?;
+    if !real.starts_with(&real_root) {
+        return Err(format!(
+            "refused: {} links outside the team's content root",
+            str::trim(path)
+        ));
+    }
+    if !real.is_file() {
+        return Err(format!("not-found: {} is not a file", path_str(&file)));
+    }
+    let (Some(org), Some(team)) = (root.org.clone(), root.team.clone()) else {
+        return Err("refused: the content root has no team".into());
+    };
+    Ok(OpenTarget {
+        path: path_str(&file),
+        org,
+        team,
+        content_root: path_str(&root.dir),
+    })
+}
+
+/// A file a page asked to open that this Mac's clone lacks, as the team's remote has it: read
+/// from origin's default branch after a fetch, never written to the clone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpstreamFile {
+    #[serde(flatten)]
+    pub target: OpenTarget,
+    /// The remote branch it was read from, e.g. `origin/main`.
+    pub branch: String,
+    pub text: String,
+}
+
+/// How long the fetch before an upstream read may take.
+const UPSTREAM_FETCH_BOUND: std::time::Duration = std::time::Duration::from_secs(20);
+/// The largest file shown from the remote.
+const UPSTREAM_MAX_BYTES: usize = 4 * 1024 * 1024;
+
+/// What [`resolve_open_target_for`] would open, for a file the clone here lacks: the remote is
+/// fetched (fetch only: the working tree, index and branches stay as they are; agents do the
+/// git), then the file is read from origin's default branch. `not-found` when it is missing
+/// there too, with why the fetch failed when it did.
+pub(crate) fn resolve_upstream_file(
+    home: &Path,
+    roots: &[IndexRoot],
+    page: &str,
+    path: &str,
+    team: Option<&str>,
+    scope: &crate::context_repo::caller_scope::CallerScope,
+) -> Result<UpstreamFile, String> {
+    let (root, file) = locate_open_target(roots, page, path, team)?;
+    if !matches!(scope, crate::context_repo::caller_scope::CallerScope::Human) {
+        crate::context_repo::caller_scope::CallerScope::require(scope, &file)?;
+    }
+    let missing = || format!("not-found: {}", path_str(&file));
+    if Path::exists(&file) {
+        return Err(format!(
+            "refused: {} is on this Mac; open it there",
+            path_str(&file)
+        ));
+    }
+    let (Some(org), Some(team)) = (root.org.clone(), root.team.clone()) else {
+        return Err("refused: the content root has no team".into());
+    };
+    let repo = git2::Repository::discover(&root.dir).map_err(|_| missing())?;
+    let workdir = git2::Repository::workdir(&repo)
+        .ok_or_else(missing)?
+        .to_path_buf();
+    drop(repo);
+    // The file's path in the repo: the content root's place in the checkout, then the file's
+    // place in the root (both lexical below the root, which `locate_open_target` checked).
+    let real_root = std::fs::canonicalize(&root.dir).map_err(|_| missing())?;
+    let real_work = std::fs::canonicalize(&workdir).map_err(|_| missing())?;
+    let rel = Path::join(
+        Path::strip_prefix(&real_root, &real_work).map_err(|_| missing())?,
+        Path::strip_prefix(&file, &root.dir).map_err(|_| missing())?,
+    );
+    let fetch_failed = crate::attribution::history::HistorySource::at(&workdir)
+        .ok_or_else(missing)?
+        .fetch(home, None, UPSTREAM_FETCH_BOUND)
+        .err();
+    let unreachable = || match fetch_failed {
+        Some(reason) => format!(
+            "{} (the team's remote could not be read: {reason})",
+            missing()
+        ),
+        None => missing(),
+    };
+    // Opened after the fetch, so its objects are seen.
+    let repo = git2::Repository::open(&workdir).map_err(|_| missing())?;
+    let (refname, oid) =
+        crate::attribution::history::default_branch_ref(&repo).ok_or_else(unreachable)?;
+    let tree =
+        git2::Commit::tree(&git2::Repository::find_commit(&repo, oid).map_err(|_| unreachable())?)
+            .map_err(|_| unreachable())?;
+    let entry = git2::Tree::get_path(&tree, &rel).map_err(|_| unreachable())?;
+    let blob = git2::Repository::find_blob(&repo, git2::TreeEntry::id(&entry))
+        .map_err(|_| format!("not-found: {} is not a file", path_str(&file)))?;
+    let bytes = git2::Blob::content(&blob);
+    if <[u8]>::len(bytes) > UPSTREAM_MAX_BYTES {
+        return Err(format!(
+            "refused: {} is on the team's remote, but it is too large to show before it is on this Mac",
+            path_str(&file)
+        ));
+    }
+    let text = Result::ok(std::str::from_utf8(bytes))
+        .filter(|text| !str::contains(text, '\0'))
+        .ok_or_else(|| {
+            format!(
+                "refused: {} is on the team's remote, but only text files show before they are on this Mac",
+                path_str(&file)
+            )
+        })?;
+    Ok(UpstreamFile {
+        target: OpenTarget {
+            path: path_str(&file),
+            org,
+            team,
+            content_root: path_str(&root.dir),
+        },
+        branch: format!(
+            "origin/{}",
+            crate::attribution::history::default_branch_name(&refname)
+        ),
+        text: str::to_owned(text),
+    })
+}
+
+/// `codesense.openFile`, for a file the page's open found missing here: fetch the team's
+/// remote and read it from there (see [`resolve_upstream_file`]). Opening it is the app's job.
+#[tauri::command]
+pub async fn bridge_open_target_upstream<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    page: String,
+    path: String,
+    team: Option<String>,
+    frame_id: Option<String>,
+) -> Result<UpstreamFile, String> {
+    let scope =
+        crate::context_repo::caller_scope::for_page(&app, Some(&page), frame_id.as_deref())?;
+    let (home, _) = super::route_to_context::resolve_ambient(&app).await?;
+    super::await_blocking("bridge_open_target_upstream", move || {
+        let roots = crate::context_query::known_roots(&app);
+        resolve_upstream_file(&home, &roots, &page, &path, team.as_deref(), &scope)
+    })
+    .await
+}
+
+/// The team content root and the file inside it that `path` names for the page at `page`,
+/// before anything reads the disk: what [`resolve_open_target_for`] and
+/// [`resolve_upstream_file`] both check first.
+fn locate_open_target<'a>(
+    roots: &'a [IndexRoot],
+    page: &str,
+    path: &str,
+    team: Option<&str>,
+) -> Result<(&'a IndexRoot, PathBuf), String> {
     let path = path.trim();
     if path.is_empty() {
         return Err("refused: a file path is required".into());
@@ -242,30 +408,7 @@ pub(crate) fn resolve_open_target_for(
             "refused: {path} is not inside the team's content root"
         ));
     }
-    if !matches!(scope, crate::context_repo::caller_scope::CallerScope::Human) {
-        scope.existing(&file)?;
-    }
-    let real =
-        std::fs::canonicalize(&file).map_err(|_| format!("not-found: {}", path_str(&file)))?;
-    let real_root = std::fs::canonicalize(&root.dir)
-        .map_err(|_| format!("not-found: {}", path_str(&root.dir)))?;
-    if !real.starts_with(&real_root) {
-        return Err(format!(
-            "refused: {path} links outside the team's content root"
-        ));
-    }
-    if !real.is_file() {
-        return Err(format!("not-found: {} is not a file", path_str(&file)));
-    }
-    let (Some(org), Some(team)) = (root.org.clone(), root.team.clone()) else {
-        return Err("refused: the content root has no team".into());
-    };
-    Ok(OpenTarget {
-        path: path_str(&file),
-        org,
-        team,
-        content_root: path_str(&root.dir),
-    })
+    Ok((root, file))
 }
 
 /// What `codesense.openFile` resolves for a page. The pinned setup page (`guide`) may open a

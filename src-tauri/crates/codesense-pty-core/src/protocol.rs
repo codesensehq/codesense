@@ -32,8 +32,8 @@ use codesense_host_proto::{
 use serde::{Deserialize, Serialize};
 
 use crate::domain::{
-    ClientBootId, DebugDump, PtySessionId, SubscribeResult, TerminalDomainEvent, TerminalText,
-    ViewerId, ViewportId, WorkspaceKey,
+    ClientBootId, DebugDump, InputOrigin, PtySessionId, SubscribeResult, TerminalDomainEvent,
+    TerminalText, ViewerId, ViewportId, WorkspaceKey,
 };
 use crate::emulator::TextMode;
 use crate::layout::{
@@ -110,6 +110,12 @@ pub fn client_hello(instance_id: String, agent_version: &str, viewer: &ViewerId)
         pid: std::process::id(),
         ..Hello::default()
     }
+}
+
+/// The origin of a submit from a client that predates origins: it was
+/// automatic input, so the host checks it as an agent's.
+fn automatic_origin() -> InputOrigin {
+    InputOrigin::Agent
 }
 
 /// The operations a client drives on the hosted runtime. Each maps to exactly
@@ -283,6 +289,14 @@ pub enum Request {
     CloseInput {
         channel: u32,
     },
+    /// Write `data` to `session` from `origin`, in order with its input
+    /// channel's writes. The channel carries the person's typing; an
+    /// automatic write comes here, so the host checks who it is from.
+    WriteInput {
+        session: PtySessionId,
+        data: Vec<u8>,
+        origin: InputOrigin,
+    },
     /// Resize on behalf of `viewer`, under the host's most-recently-active
     /// viewer policy.
     Resize {
@@ -314,6 +328,9 @@ pub enum Request {
         confirm_ms: u64,
         timeout_ms: u64,
         max_nudges: u32,
+        /// Who is typing; an older client that sends none is an agent.
+        #[serde(default = "automatic_origin")]
+        origin: InputOrigin,
     },
     /// The bare-shell submit protocol. Answered with [`Reply::Flag`].
     SubmitShellLine {
@@ -321,6 +338,9 @@ pub enum Request {
         line: String,
         quiet_ms: u64,
         timeout_ms: u64,
+        /// Who is typing; an older client that sends none is an agent.
+        #[serde(default = "automatic_origin")]
+        origin: InputOrigin,
     },
     /// Hand a warm-pool member off to a frontend session.
     HandoffWarmMember {
@@ -512,6 +532,12 @@ pub enum Request {
     AgentsAlive {
         queries: Vec<(PtySessionId, String)>,
     },
+    /// Whether text typed into `session`'s prompt is still unsent: the host's input
+    /// stamp names the agent's current invocation and turn. Gated by
+    /// `Capability::InputDraftV1`. Answered with [`Reply::InputDraft`].
+    InputDraft {
+        session: PtySessionId,
+    },
     /// Answered with [`Reply::Pids`].
     LiveChildPids {
         sessions: Vec<PtySessionId>,
@@ -611,6 +637,18 @@ pub enum Request {
     RenameTab {
         session: PtySessionId,
         name: String,
+    },
+    /// `to` takes `from`'s place in the layout (strip position, grid pane, folder) and
+    /// `from`'s entry is removed. Gated by `Capability::InheritSlotV1`.
+    InheritSlot {
+        from: PtySessionId,
+        to: PtySessionId,
+    },
+    /// Holds `session`'s guarded inbox recovery back (or lifts the hold), so no inbox
+    /// notice is typed into its terminal. Gated by `Capability::InheritSlotV1`.
+    InboxRecoveryHold {
+        session: PtySessionId,
+        held: bool,
     },
     MoveTab {
         session: PtySessionId,
@@ -832,6 +870,9 @@ pub enum Reply {
     },
     AgentsAlive {
         alive: Vec<bool>,
+    },
+    InputDraft {
+        draft: bool,
     },
     Pids {
         pids: Vec<Option<u32>>,
@@ -1238,6 +1279,41 @@ mod tests {
 
     fn session(id: &str) -> PtySessionId {
         PtySessionId::new(id)
+    }
+
+    #[test]
+    fn a_submit_without_an_origin_is_an_agents_and_a_write_names_its_own() {
+        let line: Request = serde_json::from_value(serde_json::json!({
+            "op": "submit_line", "session": "s", "line": "1", "quiet_ms": 0,
+            "confirm_ms": 0, "timeout_ms": 0, "max_nudges": 0
+        }))
+        .unwrap();
+        assert!(matches!(
+            line,
+            Request::SubmitLine {
+                origin: InputOrigin::Agent,
+                ..
+            }
+        ));
+        let shell: Request = serde_json::from_value(serde_json::json!({
+            "op": "submit_shell_line", "session": "s", "line": "1", "quiet_ms": 0, "timeout_ms": 0
+        }))
+        .unwrap();
+        assert!(matches!(
+            shell,
+            Request::SubmitShellLine {
+                origin: InputOrigin::Agent,
+                ..
+            }
+        ));
+        let write = Request::WriteInput {
+            session: session("s"),
+            data: b"\x1b".to_vec(),
+            origin: InputOrigin::PermissionAnswer,
+        };
+        let wire = serde_json::to_value(&write).unwrap();
+        assert_eq!(wire["origin"], "permissionAnswer");
+        assert_eq!(serde_json::from_value::<Request>(wire).unwrap(), write);
     }
 
     fn output(id: &str, data: &str, seq: u64) -> TerminalDomainEvent {
@@ -1962,6 +2038,14 @@ mod tests {
                 session: session("s1"),
                 name: "build".into(),
             },
+            Request::InheritSlot {
+                from: session("s1"),
+                to: session("s2"),
+            },
+            Request::InboxRecoveryHold {
+                session: session("s1"),
+                held: true,
+            },
             Request::MoveTab {
                 session: session("s1"),
                 to_index: 2,
@@ -2011,7 +2095,7 @@ mod tests {
         ];
         assert_eq!(
             requests.len(),
-            23,
+            25,
             "layout verbs, viewer detach, writable ownership and uncertain reservation reconciliation"
         );
         for request in requests {

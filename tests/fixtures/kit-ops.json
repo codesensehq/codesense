@@ -626,6 +626,75 @@
       "valid": true
     },
     {
+      "name": "remember a minimized tile",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null,
+          "minimized": true,
+          "name": "Witty Raven"
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "remember a tile with a minimized flag off",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null,
+          "minimized": false
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "remember a tile with an empty name",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null,
+          "name": ""
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "remember a tile with a name that isn't text",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null,
+          "name": 3
+        }
+      },
+      "valid": false
+    },
+    {
       "name": "remember a tile of two tabs",
       "op": {
         "op": "remember",
@@ -1098,6 +1167,99 @@
           "index": 1,
           "tab": "ws-t"
         }
+      },
+      "valid": false
+    },
+    {
+      "name": "tabs",
+      "op": {
+        "op": "tabs",
+        "leafId": "ws-a",
+        "tabs": [
+          "ws-a",
+          "story-page:DEMO-63"
+        ],
+        "active": "story-page:DEMO-63"
+      },
+      "valid": true
+    },
+    {
+      "name": "tabs cleared",
+      "op": {
+        "op": "tabs",
+        "leafId": "ws-a",
+        "tabs": [],
+        "active": ""
+      },
+      "valid": true
+    },
+    {
+      "name": "tabs whose active is not one of them",
+      "op": {
+        "op": "tabs",
+        "leafId": "ws-a",
+        "tabs": [
+          "ws-a",
+          "notes:scratch"
+        ],
+        "active": "ws-b"
+      },
+      "valid": false
+    },
+    {
+      "name": "tabs none but an active one",
+      "op": {
+        "op": "tabs",
+        "leafId": "ws-a",
+        "tabs": [],
+        "active": "ws-a"
+      },
+      "valid": false
+    },
+    {
+      "name": "tabs listing a ref twice",
+      "op": {
+        "op": "tabs",
+        "leafId": "ws-a",
+        "tabs": [
+          "ws-a",
+          "ws-a"
+        ],
+        "active": "ws-a"
+      },
+      "valid": false
+    },
+    {
+      "name": "tabs with an empty ref",
+      "op": {
+        "op": "tabs",
+        "leafId": "ws-a",
+        "tabs": [
+          "ws-a",
+          ""
+        ],
+        "active": "ws-a"
+      },
+      "valid": false
+    },
+    {
+      "name": "tabs that are not a list",
+      "op": {
+        "op": "tabs",
+        "leafId": "ws-a",
+        "tabs": "ws-a",
+        "active": "ws-a"
+      },
+      "valid": false
+    },
+    {
+      "name": "tabs with no active",
+      "op": {
+        "op": "tabs",
+        "leafId": "ws-a",
+        "tabs": [
+          "ws-a"
+        ]
       },
       "valid": false
     }
@@ -4238,6 +4400,180 @@
         "id": "ws-t",
         "workspaceId": "ws-t"
       }
+    },
+    {
+      "name": "tabs set a leaf's tabs and the one it shows",
+      "before": {
+        "kind": "split",
+        "axis": "row",
+        "sizes": [
+          50,
+          50
+        ],
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          }
+        ]
+      },
+      "op": {
+        "op": "tabs",
+        "leafId": "ws-a",
+        "tabs": [
+          "ws-a",
+          "story-page:DEMO-63",
+          "notes:scratch"
+        ],
+        "active": "notes:scratch"
+      },
+      "after": {
+        "kind": "split",
+        "axis": "row",
+        "sizes": [
+          50,
+          50
+        ],
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a",
+            "tabs": [
+              "ws-a",
+              "story-page:DEMO-63",
+              "notes:scratch"
+            ],
+            "active": "notes:scratch"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          }
+        ]
+      }
+    },
+    {
+      "name": "tabs cleared leave the one tab",
+      "before": {
+        "kind": "split",
+        "axis": "row",
+        "sizes": [
+          50,
+          50
+        ],
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a",
+            "tabs": [
+              "ws-a",
+              "story-page:DEMO-63",
+              "notes:scratch"
+            ],
+            "active": "notes:scratch"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          }
+        ]
+      },
+      "op": {
+        "op": "tabs",
+        "leafId": "ws-a",
+        "tabs": [],
+        "active": ""
+      },
+      "after": {
+        "kind": "split",
+        "axis": "row",
+        "sizes": [
+          50,
+          50
+        ],
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          }
+        ]
+      }
+    },
+    {
+      "name": "tabs on a gone leaf do nothing",
+      "before": {
+        "kind": "split",
+        "axis": "row",
+        "sizes": [
+          50,
+          50
+        ],
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          }
+        ]
+      },
+      "op": {
+        "op": "tabs",
+        "leafId": "ws-x",
+        "tabs": [],
+        "active": ""
+      },
+      "after": {
+        "kind": "split",
+        "axis": "row",
+        "sizes": [
+          50,
+          50
+        ],
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          }
+        ]
+      }
+    },
+    {
+      "name": "tabs on no tree do nothing",
+      "before": null,
+      "op": {
+        "op": "tabs",
+        "leafId": "ws-a",
+        "tabs": [],
+        "active": ""
+      },
+      "after": null
     }
   ],
   "closed": [
@@ -4604,6 +4940,56 @@
           ],
           "active": "ws-a",
           "place": null
+        }
+      ]
+    },
+    {
+      "name": "a minimized tile is remembered and forgotten like any other",
+      "before": [
+        {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null
+        }
+      ],
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-c",
+          "tabs": [
+            "ws-c"
+          ],
+          "active": "ws-c",
+          "place": null,
+          "minimized": true,
+          "name": "Misty Reef"
+        }
+      },
+      "after": [
+        {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null
+        },
+        {
+          "kind": "tile",
+          "tileKey": "ws-c",
+          "tabs": [
+            "ws-c"
+          ],
+          "active": "ws-c",
+          "place": null,
+          "minimized": true,
+          "name": "Misty Reef"
         }
       ]
     }

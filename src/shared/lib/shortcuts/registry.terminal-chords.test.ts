@@ -33,6 +33,22 @@ const GENERATED_UNCHANGED: ReadonlyArray<[string, string]> = [
   ["viewer.move-tab-down", "CmdOrCtrl+Alt+Shift+ArrowDown"],
   ["viewer.move-tab-earlier", "CmdOrCtrl+Alt+Shift+,"],
   ["viewer.move-tab-later", "CmdOrCtrl+Alt+Shift+."],
+  ["viewer.move-tile-group-left", "Ctrl+CmdOrCtrl+Alt+ArrowLeft"],
+  ["viewer.move-tile-group-right", "Ctrl+CmdOrCtrl+Alt+ArrowRight"],
+  ["viewer.move-tile-group-up", "Ctrl+CmdOrCtrl+Alt+ArrowUp"],
+  ["viewer.move-tile-group-down", "Ctrl+CmdOrCtrl+Alt+ArrowDown"],
+  ["viewer.span-tile-group-left", "Ctrl+CmdOrCtrl+ArrowLeft"],
+  ["viewer.span-tile-group-right", "Ctrl+CmdOrCtrl+ArrowRight"],
+  ["viewer.span-tile-group-up", "Ctrl+CmdOrCtrl+ArrowUp"],
+  ["viewer.span-tile-group-down", "Ctrl+CmdOrCtrl+ArrowDown"],
+  ["viewer.even-out-tiles", "CmdOrCtrl+Alt+="],
+  ["viewer.full-width-tile-left", "Ctrl+CmdOrCtrl+Shift+ArrowLeft"],
+  ["viewer.full-width-tile-right", "Ctrl+CmdOrCtrl+Shift+ArrowRight"],
+  ["viewer.full-height-tile-up", "Ctrl+CmdOrCtrl+Shift+ArrowUp"],
+  ["viewer.full-height-tile-down", "Ctrl+CmdOrCtrl+Shift+ArrowDown"],
+  ["viewer.close-tile", "CmdOrCtrl+Alt+Shift+W"],
+  ["viewer.undo-tile-layout", "CmdOrCtrl+Alt+Z"],
+  ["viewer.redo-tile-layout", "CmdOrCtrl+Alt+Shift+Z"],
 ];
 
 /** [action id, default binding, terminal chord off macOS]. */
@@ -44,16 +60,22 @@ const TABLE: ReadonlyArray<[string, string, string]> = [
   ["nav.open-workspaces", "CmdOrCtrl+Alt+W", "CmdOrCtrl+Alt+W"],
   ["nav.open-workspace", "CmdOrCtrl+K", "CmdOrCtrl+Shift+K"],
   ["nav.quick-open", "CmdOrCtrl+P", "CmdOrCtrl+Shift+P"],
+  ["nav.show-context", "CmdOrCtrl+Alt+X", "CmdOrCtrl+Alt+X"],
+  ["nav.show-agents", "CmdOrCtrl+Alt+I", "CmdOrCtrl+Alt+I"],
+  ["nav.show-workspaces", "CmdOrCtrl+Alt+S", "CmdOrCtrl+Alt+S"],
   ["nav.open-note-switcher", "CmdOrCtrl+O", "CmdOrCtrl+Shift+O"],
   ["nav.goto-heading", "CmdOrCtrl+Shift+O", ""],
   ["nav.open-command-palette", "CmdOrCtrl+Shift+P", ""],
   ["nav.focus-left-search", "CmdOrCtrl+Shift+F", ""],
+  ["nav.new-in-context", "CmdOrCtrl+Alt+N", "CmdOrCtrl+Alt+N"],
   ["nav.switch-org", "CmdOrCtrl+Shift+G", "CmdOrCtrl+Shift+G"],
-  ["nav.switch-team", "CmdOrCtrl+Alt+Shift+T", "CmdOrCtrl+Alt+Shift+T"],
+  ["help.docs", "", ""],
   ["viewer.toggle-terminal", "CmdOrCtrl+\\", "CmdOrCtrl+Shift+\\"],
   ["viewer.toggle-nav", "CmdOrCtrl+B", "CmdOrCtrl+Shift+B"],
   ["viewer.toggle-right-pane", "CmdOrCtrl+J", "CmdOrCtrl+Shift+J"],
+  ["viewer.toggle-right-full-screen", "CmdOrCtrl+Alt+J", "CmdOrCtrl+Alt+J"],
   ["viewer.toggle-pane-full-screen", "", ""],
+  ["viewer.show-agents-dock", "", ""],
   ["viewer.toggle-console", "CmdOrCtrl+Shift+\\", ""],
   ["viewer.open-story-dashboard", "", ""],
   ["window.show-main", "", ""],
@@ -64,7 +86,6 @@ const TABLE: ReadonlyArray<[string, string, string]> = [
   ["viewer.cycle-foreground-layout", "CmdOrCtrl+Shift+L", "CmdOrCtrl+Shift+L"],
   ["weft.jump-to-next-needs-you", "CmdOrCtrl+Alt+Shift+J", "CmdOrCtrl+Alt+Shift+J"],
   ["viewer.focus-tile-question", "CmdOrCtrl+Shift+J", ""],
-  ["viewer.toggle-story-hud", "CmdOrCtrl+Shift+H", "CmdOrCtrl+Shift+H"],
   ["viewer.toggle-story-hud-size", "CmdOrCtrl+Shift+U", "CmdOrCtrl+Shift+U"],
   ["viewer.toggle-source-diff", "CmdOrCtrl+Shift+D", ""],
   ["viewer.toggle-code-editor", "CmdOrCtrl+Shift+C", ""],
@@ -91,8 +112,16 @@ const TABLE: ReadonlyArray<[string, string, string]> = [
   ["viewer.split-tile-tab-right", "", ""],
   ["viewer.split-tile-tab-down", "", ""],
   ["viewer.move-tile-tab-to", "", ""],
+  ["viewer.change-bottom-workspace", "", ""],
+  ["viewer.panel-mode-bottom", "", ""],
+  ["viewer.panel-mode-right", "", ""],
+  ["viewer.change-right-workspace", "", ""],
   ["viewer.split-terminal", "CmdOrCtrl+D", "CmdOrCtrl+Shift+D"],
   ["viewer.reopen-closed-tab", "CmdOrCtrl+Shift+T", ""],
+  ["viewer.send-to-workspace", "CmdOrCtrl+Shift+S", "CmdOrCtrl+Shift+S"],
+  ["viewer.new-note", "CmdOrCtrl+N", ""],
+  ["viewer.toggle-file-area", "CmdOrCtrl+Alt+B", "CmdOrCtrl+Alt+B"],
+  ["viewer.toggle-file-metadata", "CmdOrCtrl+Alt+P", "CmdOrCtrl+Alt+P"],
   ["viewer.rename-terminal-tab", "F2", "F2"],
   ["viewer.focus-landmark-next", "F6", "F6"],
   ["viewer.focus-landmark-prev", "Shift+F6", "Shift+F6"],
@@ -140,6 +169,18 @@ describe("default bindings", () => {
     for (const [id, , chord] of TABLE) expect(bindings.get(id)?.terminalKeystroke, id).toBe(chord);
   });
 
+  it("off macOS in a terminal, New Note has no key and New Terminal On… keeps ⌃⇧N", () => {
+    for (const platform of ["Win32", "Linux x86_64"]) {
+      setPlatform(platform);
+      const bindings = resolveBindings({});
+      expect(bindings.get("viewer.new-note")?.keystroke, platform).toBe("CmdOrCtrl+N");
+      expect(bindings.get("viewer.new-note")?.terminalKeystroke, platform).toBe("");
+      expect(bindings.get("viewer.new-terminal-on-machine")?.terminalKeystroke, platform).toBe(
+        "CmdOrCtrl+Shift+N",
+      );
+    }
+  });
+
   it("off macOS the actions with no key in a terminal are the ones the shell or the terminal keeps", () => {
     setPlatform("Win32");
     const bindings = resolveBindings({});
@@ -156,6 +197,7 @@ describe("default bindings", () => {
         "viewer.clear-terminal",
         "viewer.export-pdf",
         "viewer.focus-tile-question",
+        "viewer.new-note",
         "viewer.reopen-closed-tab",
         "viewer.toggle-code-editor",
         "viewer.toggle-console",

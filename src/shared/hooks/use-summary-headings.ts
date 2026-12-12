@@ -3,8 +3,8 @@ import { useViewerStore, DEFAULT_SUMMARY_HEADINGS } from "@/shared/stores/viewer
 
 /**
  * SW-EW-32: the configured summary-section headings (first match wins) with the
- * default fallback applied. The single read-site shared by the story HUD and the
- * settings row — so the
+ * default fallback applied. The single read-site shared by the nav story cards, the
+ * tab and workspace labels and the settings row — so the
  * `?? DEFAULT_SUMMARY_HEADINGS` fallback lives in exactly one place.
  *
  * Returns a referentially-stable array: the store hands back the same reference

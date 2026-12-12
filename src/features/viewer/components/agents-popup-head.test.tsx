@@ -2,52 +2,109 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { fireEvent, render, screen } from "@/test-utils";
-import { PopupHead } from "./agents-popup-head";
+import { useRef } from "react";
 
-describe("PopupHead", () => {
-  it("names the agent, its status and its workspace, with the question it waits on above", () => {
-    const { container } = render(
-      <PopupHead
-        name="Worker"
-        statusWord="Working · 2 subagents"
-        workspace="Auth flow"
-        ask="Ship it?"
-        onClose={() => {}}
-      />,
-    );
-    const ask = screen.getByRole("note", { name: "Worker asks" });
-    expect(ask).toHaveTextContent("Ship it?");
-    expect(container.querySelector(".ag-quick-send-name")).toHaveTextContent("Worker");
-    expect(container.querySelector(".ag-quick-send-meta")).toHaveTextContent(
-      "Working · 2 subagents · Auth flow",
-    );
-    // The question comes first, before the head.
-    expect(ask.compareDocumentPosition(container.querySelector(".ag-quick-send-head")!)).toBe(
-      Node.DOCUMENT_POSITION_FOLLOWING,
+import {
+  AgentAsk,
+  AgentHeadFace,
+  AgentHeadStatus,
+  PopupViewSwitch,
+  usePopupViewKey,
+} from "./agents-popup-head";
+
+const isMac = () => /Mac/.test(navigator.platform);
+
+describe("AgentAsk", () => {
+  it("names the question the agent waits on as its ask", () => {
+    render(<AgentAsk name="Worker" ask="Ship it?" />);
+    expect(screen.getByRole("note", { name: "Worker asks" })).toHaveTextContent(
+      "Waiting on you · Ship it?",
     );
   });
 
-  it("without a workspace or a question, shows neither", () => {
-    const { container } = render(
-      <PopupHead name="Worker" statusWord="Ready" workspace={null} onClose={() => {}} />,
-    );
+  it("without a question, shows nothing", () => {
+    const { container } = render(<AgentAsk name="Worker" ask={null} />);
     expect(screen.queryByRole("note")).toBeNull();
+    expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe("AgentHeadFace", () => {
+  it("draws the agent's initials when it has no face, with its status mark", () => {
+    const { container } = render(<AgentHeadFace name="Worker" mark="thinking" />);
+    expect(container.querySelector(".ag-quick-send-face .ag-face")).toBeInTheDocument();
+    expect(
+      container.querySelector('.ag-quick-send-face [data-mark="thinking"]'),
+    ).toBeInTheDocument();
+  });
+
+  it("without a mark, draws the face alone", () => {
+    const { container } = render(<AgentHeadFace name="Worker" />);
+    expect(container.querySelector(".ag-quick-send-face .ag-face")).toBeInTheDocument();
+    expect(container.querySelector("[data-mark]")).toBeNull();
+  });
+});
+
+describe("AgentHeadStatus", () => {
+  it("names the agent's status and its workspace", () => {
+    const { container } = render(<AgentHeadStatus statusWord="Working" workspace="Auth flow" />);
+    expect(container.querySelector(".ag-quick-send-meta")).toHaveTextContent("Working · Auth flow");
+  });
+
+  it("without a workspace, shows only the status", () => {
+    const { container } = render(<AgentHeadStatus statusWord="Ready" workspace={null} />);
     expect(container.querySelector(".ag-quick-send-meta")!.textContent).toBe("Ready");
   });
 
-  it("draws its actions before the close button, which closes it", () => {
-    const onClose = vi.fn();
-    render(
-      <PopupHead name="Worker" statusWord="Ready" workspace={null} onClose={onClose}>
-        <button type="button">Open in CLI</button>
-      </PopupHead>,
-    );
-    const buttons = screen.getAllByRole("button");
-    expect(buttons.map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual([
-      "Open in CLI",
-      "Close",
+  it("marks the subagents running as part of the status", () => {
+    render(<AgentHeadStatus statusWord="Working" subagents={3} workspace={null} />);
+    expect(screen.getByRole("img", { name: "3 subagents running" })).toBeInTheDocument();
+  });
+});
+
+describe("PopupViewSwitch", () => {
+  it("draws Chat | CLI as icons with names and the ⌘I tooltip, the shown one pressed", () => {
+    const onChange = vi.fn();
+    render(<PopupViewSwitch shown="chat" onChange={onChange} />);
+    const chat = screen.getByRole("button", { name: "Chat" });
+    const cli = screen.getByRole("button", { name: "CLI" });
+    expect(chat).toHaveAttribute("aria-pressed", "true");
+    expect(cli).toHaveAttribute("aria-pressed", "false");
+    // Icon-only: the names are labels, not text.
+    expect(chat.textContent).toBe("");
+    expect(chat.title).toMatch(/^Chat · .+I$/);
+    expect(cli.title).toMatch(/^CLI · .+I$/);
+    expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Chat",
+      "CLI",
     ]);
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.click(cli);
+    expect(onChange).toHaveBeenCalledWith("cli");
+  });
+});
+
+describe("usePopupViewKey", () => {
+  function Popup({ onChange }: { onChange: (view: "chat" | "cli") => void }) {
+    const ref = useRef<HTMLDivElement>(null);
+    const view = { shown: "chat" as const, onChange };
+    usePopupViewKey(ref, view);
+    return (
+      <div ref={ref} data-testid="popup">
+        <textarea aria-label="composer" />
+      </div>
+    );
+  }
+
+  it("⌘I inside the popover flips its view, before the field under it sees the key", () => {
+    const onChange = vi.fn();
+    const outer = vi.fn();
+    render(<Popup onChange={onChange} />);
+    const box = screen.getByRole("textbox", { name: "composer" });
+    box.addEventListener("keydown", outer);
+    fireEvent.keyDown(box, { key: "i", code: "KeyI", metaKey: true, ctrlKey: !isMac() });
+    expect(onChange).toHaveBeenCalledWith("cli");
+    expect(outer).not.toHaveBeenCalled();
+    fireEvent.keyDown(box, { key: "i", code: "KeyI" });
+    expect(onChange).toHaveBeenCalledTimes(1);
   });
 });

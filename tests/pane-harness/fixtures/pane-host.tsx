@@ -21,11 +21,37 @@ import {
   DOCK_FRAME_PANEL_ID,
   FILE_NAV_FRAME_PANEL_ID,
 } from "../../../src/features/shell/slots/slot-registry";
+import {
+  paneEntryPrefsKey,
+  readDashboardPrefs,
+  updateDashboardPrefs,
+} from "../../../src/features/dashboard/lib/dashboard-prefs";
+import { fromTuples, toTuples } from "../../../src/features/workspace-chat/lib/emoji-prefs";
 import { installFakeTauri } from "../../frame-security/fixtures/fake-tauri";
+import {
+  appActionTargets,
+  runAppActionRequest,
+  runAppSettingsChange,
+} from "../../../src/shared/hooks/use-app-action-bridge";
 import type { PaneHostFixtures, PaneTheme } from "../harness";
 
 const fixtures: PaneHostFixtures | undefined = (window as any).paneFixtures;
 const api = installFakeTauri(fixtures ?? {});
+// A settings change reaches the one open tile the way the main window relays the engine's event.
+api.appSettingsChanged = (settings: Record<string, unknown>) => {
+  const [frameId] = appActionTargets();
+  if (frameId) runAppSettingsChange({ frameIds: [frameId], settings });
+};
+if (fixtures?.activeTeam !== undefined) {
+  useOrgStore.setState({
+    activeOrgSlug: fixtures.activeTeam?.org ?? null,
+    activeTeamName: fixtures.activeTeam?.team ?? null,
+  });
+  // The team's terminal, as fixture/dev has one: Esc from the pane returns to it.
+  useViewerStore.setState((s) => ({
+    activeWorkspace: { ...s.activeWorkspace, [getActiveTeamKey()]: "terminal" },
+  }));
+}
 
 /** The app's own theme palette, plus any host CSS variables the fixture overrides;
  *  the real host reads them into the pane's `--cs-*` theme. */
@@ -56,6 +82,9 @@ registerPanel({
 });
 if (fixtures?.ui)
   await liveHub.writeUi(`ui:${fixtures.slotId ?? "right-pane"}`, "all", fixtures.ui);
+
+const prefsKey = () =>
+  paneEntryPrefsKey({ panesDir: `/fixture/${fixtures!.id}`, fileName: fixtures!.file });
 
 function Host() {
   const [visible, show] = useState(true);
@@ -111,6 +140,48 @@ function Host() {
       },
       setTheme,
       sendIntent: (next: Record<string, unknown>) => setIntent({ ...next }),
+      // A view action, delivered the way the main window delivers the engine's `tile_act`, to
+      // the one open tile; resolves with the answer the engine would get.
+      act: async (action: string, args: Record<string, unknown>) => {
+        const [frameId] = appActionTargets();
+        if (!frameId) return { ok: false, error: "no open tile takes actions" };
+        let answer: { ok: boolean; error: string | null } = { ok: false, error: "no answer" };
+        await runAppActionRequest({ requestId: "harness", frameId, action, args }, async (_, ok, error) => {
+          answer = { ok, error };
+        });
+        return answer.ok ? { ok: true } : { ok: false, error: answer.error };
+      },
+      // A tile driver op, delivered the way the main window delivers the engine's generic
+      // `tile_read` / `tile_act`; resolves with the driver's answer.
+      drive: async (op: Record<string, unknown>) => {
+        const [frameId] = appActionTargets();
+        if (!frameId) return { ok: false, error: "no open tile takes actions" };
+        let answer: { ok: boolean; error: string | null; result?: unknown } = {
+          ok: false,
+          error: "no answer",
+        };
+        await runAppActionRequest(
+          { requestId: "harness-drive", frameId, kind: "drive", op },
+          async (_, ok, error, result) => {
+            answer = { ok, error, result };
+          },
+        );
+        return answer.ok ? { ok: true, result: answer.result } : { ok: false, error: answer.error };
+      },
+      // An agent's tile_settings patch on the open tile, through the same store as the page's own.
+      setSettings: async (patch: Record<string, unknown>) => {
+        api.setAppSettings(patch);
+      },
+      // The pane's own prefs entry, and a pick in a React chat composer written to it the way
+      // the app's composers write theirs (the harness entry has no dashboard ref: a `pane:` key).
+      panePrefs: () => readDashboardPrefs(prefsKey()),
+      composerPick: (e: string, name: string) =>
+        updateDashboardPrefs(prefsKey(), (data) => ({
+          reactionRecents: toTuples([
+            { e, name, toneable: 0 },
+            ...fromTuples(data.reactionRecents).filter((r) => r.e !== e),
+          ]),
+        })),
     };
   }, []);
   if (!fixtures) return null;

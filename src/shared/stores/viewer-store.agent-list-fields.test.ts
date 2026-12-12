@@ -51,6 +51,40 @@ describe("the viewer's mirror fields", () => {
     expect(fields).toHaveProperty("activeTab");
   });
 
+  it("carry each running terminal tab's id, team and Machine, stable while they are", () => {
+    const tab = (id: string, machineId?: string) => ({
+      id,
+      name: id,
+      sessionId: id,
+      ...(machineId ? { origin: { machineId, member: `${machineId}/m`, handle: "h" } } : {}),
+    });
+    const layout = (tabs: ReturnType<typeof tab>[], hiddenTabs: ReturnType<typeof tab>[] = []) =>
+      ({ tabs, hiddenTabs }) as never;
+    const seed = (active: string) =>
+      useViewerStore.setState({
+        stateLoaded: true,
+        terminalLayout: {
+          ...useViewerStore.getState().terminalLayout,
+          byKey: {
+            "org:team|w1": {
+              ...(layout([tab("shell-1"), tab("shell-2", "box")], [tab("shell-3")]) as object),
+              active,
+            } as never,
+          },
+        },
+      });
+    seed("shell-1");
+    const rows = viewerMirrorFields(useViewerStore.getState()).terminalTabs;
+    expect(rows).toEqual([
+      { id: "shell-1", team: "org:team" },
+      { id: "shell-2", team: "org:team", machineId: "box" },
+      { id: "shell-3", team: "org:team" },
+    ]);
+    // A tab switch changes the layout, not the rows: nothing new to push.
+    seed("shell-2");
+    expect(viewerMirrorFields(useViewerStore.getState()).terminalTabs).toBe(rows);
+  });
+
   it("are what a full push carries beside the agent-list fields", () => {
     pushViewerState.mockClear();
     useViewerStore.setState({ stateLoaded: true, workspaceTraySeenCoachmark: true });
@@ -60,5 +94,25 @@ describe("the viewer's mirror fields", () => {
     for (const key of Object.keys(viewerMirrorFields(useViewerStore.getState()))) {
       expect(pushed).toHaveProperty(key);
     }
+  });
+});
+
+describe("the mirror under the right slot", () => {
+  beforeEach(() => {
+    pushViewerState.mockClear();
+    useViewerStore.setState({ stateLoaded: true });
+  });
+
+  it("says the right slot is on, pushed when it turns on and off, so MCP can refuse rightPaneOpen", async () => {
+    expect(viewerMirrorFields(useViewerStore.getState())).not.toHaveProperty("rightSlot");
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+    useViewerStore.getState().applyLayout({ kind: "rightSlot", on: true });
+    expect(viewerMirrorFields(useViewerStore.getState()).rightSlot).toBe(true);
+    await vi.waitFor(() => expect(pushViewerState.mock.lastCall?.[0]?.rightSlot).toBe(true));
+    useViewerStore.getState().applyLayout({ kind: "rightSlot", on: false });
+    await vi.waitFor(() =>
+      expect(pushViewerState.mock.lastCall?.[0]).not.toHaveProperty("rightSlot"),
+    );
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
   });
 });

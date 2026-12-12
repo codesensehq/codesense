@@ -351,12 +351,6 @@ export interface RemoteTabInput {
   headed?: boolean;
 }
 
-/** Bring an already-open tab of a workspace forward. */
-export function focusRemoteTab(teamKey: string, workspaceId: string, session: string): void {
-  getViewerState().revealTerminalInPlace(teamKey);
-  getViewerState().setActiveTerminalTab(teamKey, session, workspaceId);
-}
-
 /** Open a new tab on `machineId` in the workspace: a shell (or Claude, Codex)
  *  in the remote account's home. The tab shows once its host places it and
  *  takes the focus; until then the workspace lists it as opening. */

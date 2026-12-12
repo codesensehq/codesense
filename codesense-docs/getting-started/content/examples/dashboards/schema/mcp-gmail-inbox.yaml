@@ -1,0 +1,29 @@
+# The Private records collection the Gmail sync tile (gmail-sync.html) writes and inbox pages
+# subscribe to. Place it at content/schema/mcp-gmail-inbox.yaml in your Private content, never in
+# team content: a team collection is committed to the team's repository.
+#
+# One record per inbox message, its id the Gmail message id, with an empty body: no message body
+# or snippet is ever stored. One more record, sync-status, holds the sync's own state.
+collection: mcp-gmail-inbox
+scope: private
+folder: records/mcp-gmail-inbox
+id: slug
+title: subject
+fields:
+  # A message.
+  threadId: { type: text }
+  from: { type: text }
+  subject: { type: text }
+  # An ISO 8601 instant (UTC). A `date` field holds a day only, so this one is text.
+  date: { type: text }
+  unread: { type: yes-no }
+  # A list of Gmail label ids, such as INBOX and UNREAD. No type, so a list is allowed.
+  labels: {}
+  # The sync-status record.
+  kind: { type: choice, allowed_values: [status] }
+  state: { type: choice, allowed_values: [ok, needs-login, needs-approval, needs-setup, error] }
+  message: { type: text }
+  lastSyncAt: { type: text }
+  unreadCount: { type: number }
+  unreadCapped: { type: yes-no }
+order: [date desc]

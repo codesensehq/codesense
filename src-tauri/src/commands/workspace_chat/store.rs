@@ -19,19 +19,22 @@ use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use super::index::{
     chat_root, chats_dir, index_path, load_index, log_path, workspace_slug, write_index,
     ChatIndexEntry, PersistedIndex,
 };
 use super::model::{ChatMediaState, MessageKind, WorkspaceChatMessage, MAX_TEXT_BYTES};
-use super::state::{ChatPosition, ChatPositions, ChatUnread};
+use super::roles::RoleHold;
+use super::state::{ChatPosition, ChatPositions, ChatUnread, RoleChatPosition};
 use crate::commands::dashboard_launch::LaunchTeam;
 use crate::media::Attachment;
 use crate::shared::json_io::JsonIoError;
 use crate::weft::inbox::{MessageContentType, MessageOnClick};
 
 mod media;
+mod reactions;
 pub(crate) use media::mark_failed;
 pub use media::ChatMediaEntry;
 
@@ -68,6 +71,10 @@ pub enum ChatStoreError {
     /// (CR3-7). System rows bypass this gate so a lifecycle anchor can
     /// still land on an archived workspace.
     Archived,
+    /// A reaction's emoji or reactor is not accepted (`weft::reactions`'s rule).
+    InvalidReaction(String),
+    /// The reaction names a message the log does not hold.
+    UnknownMessage(i64),
 }
 
 impl std::fmt::Display for ChatStoreError {
@@ -88,6 +95,8 @@ impl std::fmt::Display for ChatStoreError {
                 "message exceeds the log's {MAX_LINE_BYTES}-byte line bound once encoded"
             ),
             Self::Archived => write!(f, "workspace archived"),
+            Self::InvalidReaction(reason) => write!(f, "reaction invalid: {reason}"),
+            Self::UnknownMessage(id) => write!(f, "no message {id}"),
         }
     }
 }
@@ -139,10 +148,16 @@ struct Inner {
     home: Option<PathBuf>,
     index: PersistedIndex,
     positions: HashMap<String, ChatPositions>,
-    missing_once: HashSet<(String, String)>,
+    /// When each saved cursor's handle was first missing from a live listing, in a row.
+    missing_since: HashMap<(String, String), Instant>,
     /// Media messages appended pending whose fetch this process has not finished.
     fetching: HashSet<(String, i64)>,
+    /// The roles each session holds, by session id, as last told to [`WorkspaceChatStore::set_role_holds`].
+    role_holds: HashMap<String, Vec<RoleHold>>,
 }
+
+/// How long a handle must be missing from the live listing before its read cursor goes.
+const PRUNE_AFTER: Duration = Duration::from_secs(10 * 60);
 
 impl Default for WorkspaceChatStore {
     fn default() -> Self {
@@ -151,8 +166,9 @@ impl Default for WorkspaceChatStore {
                 home: None,
                 index: PersistedIndex::default(),
                 positions: HashMap::new(),
-                missing_once: HashSet::new(),
+                missing_since: HashMap::new(),
                 fetching: HashSet::new(),
+                role_holds: HashMap::new(),
             })),
         }
     }
@@ -199,8 +215,12 @@ pub struct ChatAppend {
     pub content_type: Option<MessageContentType>,
     pub on_click: Option<MessageOnClick>,
     pub primary_file: Option<String>,
+    /// The sender's own name for the message, kept on it.
+    pub client_id: Option<String>,
     /// The message's image, prepared and admitted by the send path.
     pub media: Option<ChatAppendMedia>,
+    /// The role the sender speaks as, set by the server alone.
+    pub role: Option<super::roles::RoleVoice>,
 }
 
 /// An image to store on an appended message.
@@ -209,6 +229,9 @@ pub struct ChatAppendMedia {
     /// The sender session's team, whose media config governs the image.
     pub team: LaunchTeam,
     pub attachment: Attachment,
+    /// The message's further images, in order after `attachment`: the person's own, all
+    /// cached. Empty for any other message.
+    pub more: Vec<Attachment>,
     /// What the send admitted: `pending` (it fetches now), `tapToLoad` or `cached`.
     pub state: ChatMediaState,
 }
@@ -216,6 +239,8 @@ pub struct ChatAppendMedia {
 pub struct SessionChatRead {
     pub page: ChatReadResult,
     pub unread_remaining: u32,
+    /// The session's read watermark before this read: a message past it is new to it.
+    pub read_before: i64,
 }
 impl std::ops::Deref for SessionChatRead {
     type Target = ChatReadResult;
@@ -241,6 +266,17 @@ impl WorkspaceChatStore {
                 Err(JsonIoError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
                     ChatPositions::default()
                 }
+                // A file that can't be parsed (cut short, emptied) starts over, as the chat index
+                // does: failing every read and write left the chat with no reads or notices, and
+                // no write could ever repair it.
+                Err(JsonIoError::Deserialize(e)) => {
+                    log::warn!(
+                        target: "workspace_chat",
+                        "chat positions at {} could not be read ({e}); starting empty",
+                        path.display(),
+                    );
+                    ChatPositions::default()
+                }
                 Err(e) => return Err(e.into()),
             };
             inner.positions.insert(workspace.clone(), positions);
@@ -256,21 +292,28 @@ impl WorkspaceChatStore {
         Ok(result)
     }
 
-    /// A handle may be reused for a new launch. Only the same live session owns
-    /// its saved cursors; restores and reconnects retain that session identity.
+    /// A handle may be reused for a new launch (a handoff, restart or role change). The
+    /// new session keeps the handle's `read` position, clamped to the chat's head, and is
+    /// told only what comes after it; a cursor saved without a session id is adopted as is.
+    /// Only the session that owns the cursor can advance it (see `note_read`, `note_told`).
     pub fn position(
         &self,
         workspace: &str,
         handle: &str,
         session: &str,
     ) -> Result<ChatPosition, ChatStoreError> {
+        if let Some(hold) = self.role_hold(session, workspace) {
+            return self.role_position(workspace, &hold);
+        }
+        let head = self.head_id(workspace);
         self.with_positions(workspace, true, |p| {
             let owned = p.cursors.entry(handle.into()).or_default();
             if owned.session_id != session {
-                *owned = super::state::SessionChatPosition {
-                    session_id: session.into(),
-                    ..Default::default()
-                };
+                if !owned.session_id.is_empty() {
+                    owned.position.read = owned.position.read.min(head);
+                    owned.position.told = owned.position.read;
+                }
+                owned.session_id = session.into();
             }
             owned.position
         })
@@ -282,6 +325,11 @@ impl WorkspaceChatStore {
         session: &str,
         through: i64,
     ) -> Result<(), ChatStoreError> {
+        if let Some(hold) = self.role_hold(session, workspace) {
+            return self.note_role(workspace, &hold.role, hold.lease, |p| {
+                p.read = p.read.max(through)
+            });
+        }
         self.with_positions(workspace, true, |p| {
             if let Some(owned) = p
                 .cursors
@@ -299,6 +347,11 @@ impl WorkspaceChatStore {
         session: &str,
         through: i64,
     ) -> Result<(), ChatStoreError> {
+        if let Some(hold) = self.role_hold(session, workspace) {
+            return self.note_role(workspace, &hold.role, hold.lease, |p| {
+                p.told = p.told.max(through)
+            });
+        }
         self.with_positions(workspace, true, |p| {
             // A delayed confirmation from a closed session cannot acknowledge
             // retained posts on behalf of a new session reusing its handle.
@@ -308,6 +361,107 @@ impl WorkspaceChatStore {
                 .filter(|p| p.session_id == session)
             {
                 owned.position.told = owned.position.told.max(through);
+            }
+        })
+    }
+
+    /// Tell the store which roles `session` holds, replacing what it knew.
+    pub fn set_role_holds(&self, session: &str, holds: Vec<RoleHold>) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if holds.is_empty() {
+            inner.role_holds.remove(session);
+        } else {
+            inner.role_holds.insert(session.to_string(), holds);
+        }
+    }
+
+    /// The roles `session` holds, as last told.
+    pub fn role_holds(&self, session: &str) -> Vec<RoleHold> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.role_holds.get(session).cloned().unwrap_or_default()
+    }
+
+    /// Drop each hold `live` does not name: `(session, role, lease)`.
+    pub fn retain_role_holds(&self, live: &HashSet<(String, String, i64)>) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.role_holds.retain(|session, holds| {
+            holds.retain(|h| live.contains(&(session.clone(), h.role.clone(), h.lease)));
+            !holds.is_empty()
+        });
+    }
+
+    /// `(id, name)` of every role some session is known to hold.
+    pub fn held_role_names(&self) -> Vec<(String, String)> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut out: Vec<(String, String)> = inner
+            .role_holds
+            .values()
+            .flatten()
+            .map(|h| (h.role.clone(), h.name.clone()))
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// The role whose cursor `session` reads and is told by in chat `workspace`.
+    fn role_hold(&self, session: &str, workspace: &str) -> Option<RoleHold> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let holds = inner.role_holds.get(session)?;
+        super::roles::pick(holds, workspace, None).ok().flatten().cloned()
+    }
+
+    /// The role's position in `workspace`. On first use it starts at the furthest
+    /// position of the sessions that held the role; a take with a newer lease keeps
+    /// the position and takes the lease over.
+    pub(crate) fn role_position(
+        &self,
+        workspace: &str,
+        hold: &RoleHold,
+    ) -> Result<ChatPosition, ChatStoreError> {
+        let head = self.head_id(workspace);
+        self.with_positions(workspace, true, |p| {
+            if !p.roles.contains_key(&hold.role) {
+                let mut seed = ChatPosition::default();
+                for owned in p
+                    .cursors
+                    .values()
+                    .filter(|c| hold.former_sessions.contains(&c.session_id))
+                {
+                    seed.read = seed.read.max(owned.position.read);
+                    seed.told = seed.told.max(owned.position.told);
+                }
+                seed.read = seed.read.min(head);
+                seed.told = seed.told.min(head).max(seed.read);
+                p.roles.insert(
+                    hold.role.clone(),
+                    RoleChatPosition {
+                        lease: hold.lease,
+                        position: seed,
+                    },
+                );
+            }
+            let owned = p.roles.get_mut(&hold.role).expect("seeded above");
+            if hold.lease > owned.lease {
+                owned.lease = hold.lease;
+            }
+            owned.position
+        })
+    }
+
+    /// Move the role's position with `apply`, unless `lease` is older than the lease
+    /// the position has seen: a holder that was replaced cannot move it.
+    pub(crate) fn note_role(
+        &self,
+        workspace: &str,
+        role: &str,
+        lease: i64,
+        apply: impl FnOnce(&mut ChatPosition),
+    ) -> Result<(), ChatStoreError> {
+        self.with_positions(workspace, true, |p| {
+            if let Some(owned) = p.roles.get_mut(role).filter(|o| lease >= o.lease) {
+                owned.lease = lease;
+                apply(&mut owned.position);
             }
         })
     }
@@ -324,6 +478,7 @@ impl WorkspaceChatStore {
         &self,
         workspace: &str,
         handle: &str,
+        role: Option<&str>,
         after: i64,
         read_id: i64,
     ) -> Result<ChatUnread, ChatStoreError> {
@@ -345,7 +500,11 @@ impl WorkspaceChatStore {
         };
         for m in rows
             .into_iter()
-            .filter(|m| m.kind != MessageKind::System && m.from != handle)
+            .filter(|m| {
+                m.kind != MessageKind::System
+                    && m.from != handle
+                    && !(role.is_some() && m.from_role.as_deref() == role)
+            })
         {
             unread.count += 1;
             unread.through_id = m.message_id;
@@ -359,7 +518,8 @@ impl WorkspaceChatStore {
         session: &str,
     ) -> Result<ChatUnread, ChatStoreError> {
         let p = self.position(workspace, handle, session)?;
-        self.unread_after(workspace, handle, p.read, p.read)
+        let role = self.role_hold(session, workspace).map(|h| h.role);
+        self.unread_after(workspace, handle, role.as_deref(), p.read, p.read)
     }
     pub fn unannounced(
         &self,
@@ -368,11 +528,12 @@ impl WorkspaceChatStore {
         session: &str,
     ) -> Result<ChatUnread, ChatStoreError> {
         let p = self.position(workspace, handle, session)?;
-        self.unread_after(workspace, handle, p.read.max(p.told), p.read)
+        let role = self.role_hold(session, workspace).map(|h| h.role);
+        self.unread_after(workspace, handle, role.as_deref(), p.read.max(p.told), p.read)
     }
     pub fn human_unread(&self, workspace: &str) -> Result<ChatUnread, ChatStoreError> {
         let read = self.human_read_id(workspace)?;
-        self.unread_after(workspace, super::model::HUMAN, read, read)
+        self.unread_after(workspace, super::model::HUMAN, None, read, read)
     }
     pub fn read_for_session(
         &self,
@@ -395,9 +556,21 @@ impl WorkspaceChatStore {
         Ok(SessionChatRead {
             page,
             unread_remaining,
+            read_before: read,
         })
     }
     pub fn prune_positions(&self, live: &HashSet<String>) -> Result<(), ChatStoreError> {
+        self.prune_positions_at(live, Instant::now())
+    }
+
+    /// Drop the cursors of handles that have had no live session for [`PRUNE_AFTER`]. A
+    /// handle missing from one listing, or a few, keeps its cursor: a handoff can leave it
+    /// out of a sweep, and losing the cursor re-announces the whole chat as new.
+    pub(crate) fn prune_positions_at(
+        &self,
+        live: &HashSet<String>,
+        now: Instant,
+    ) -> Result<(), ChatStoreError> {
         let workspaces: Vec<_> = self.list().into_iter().map(|w| w.workspace_id).collect();
         for ws in workspaces {
             let handles = self.with_positions(&ws, false, |p| {
@@ -409,10 +582,13 @@ impl WorkspaceChatStore {
                 for handle in handles {
                     let key = (ws.clone(), handle.clone());
                     if live.contains(&handle) {
-                        inner.missing_once.remove(&key);
-                    } else if !inner.missing_once.insert(key.clone()) {
+                        inner.missing_since.remove(&key);
+                        continue;
+                    }
+                    let since = *inner.missing_since.entry(key.clone()).or_insert(now);
+                    if now.saturating_duration_since(since) >= PRUNE_AFTER {
                         remove.push(handle);
-                        inner.missing_once.remove(&key);
+                        inner.missing_since.remove(&key);
                     }
                 }
             }
@@ -533,6 +709,23 @@ impl WorkspaceChatStore {
             .map(|opt| opt.expect("append without only_if_first always writes"))
     }
 
+    /// The message `from` sent under `client_id`, when it is in the log's last page: a send that
+    /// landed but whose reply was lost, so its retry is the same message and not a second one.
+    pub fn find_client_id(
+        &self,
+        workspace_id: &str,
+        from: &str,
+        client_id: &str,
+    ) -> Result<Option<WorkspaceChatMessage>, ChatStoreError> {
+        let page: ChatReadResult = self.read(workspace_id, None, Some(u32::MAX))?;
+        for m in page.messages.iter().rev() {
+            if m.from == from && m.client_id.as_deref() == Some(client_id) {
+                return Ok(Some(m.clone()));
+            }
+        }
+        Ok(None)
+    }
+
     /// Append `at` as `message_id = 1` iff the workspace's log is empty. If
     /// the log already has any messages, no write happens and the method
     /// returns `Ok(None)` — the caller's "first-use anchor" row was lost in a
@@ -619,8 +812,14 @@ impl WorkspaceChatStore {
         {
             let mut file = std::fs::OpenOptions::new()
                 .create(true)
+                .read(true)
                 .append(true)
                 .open(&path)?;
+            // A line a crash cut short has no newline: this one starts a line of its own, or
+            // the two would read as one corrupt line and this message would be lost.
+            if ends_mid_line(&mut file)? {
+                line.insert(0, b'\n');
+            }
             file.write_all(&line)?;
             file.sync_data()?;
         }
@@ -717,6 +916,7 @@ impl WorkspaceChatStore {
             read_messages(&path, since, effective_limit)?
         };
         self.overlay_media(&workspace_id, &mut messages);
+        self.overlay_reactions(&workspace_id, &mut messages);
         Ok(ChatReadResult {
             workspace_id,
             messages,
@@ -828,10 +1028,17 @@ fn message_of(
     now_ms: i64,
 ) -> WorkspaceChatMessage {
     let (attachments, media_team, media_state) = match at.media {
-        Some(m) => (vec![m.attachment], Some(m.team), Some(m.state)),
+        Some(m) => (
+            std::iter::once(m.attachment).chain(m.more).collect(),
+            Some(m.team),
+            Some(m.state),
+        ),
         None => (Vec::new(), None, None),
     };
     WorkspaceChatMessage {
+        from_role: at.role.as_ref().map(|r| r.role.clone()),
+        role_holder: at.role.map(|r| r.holder),
+        client_id: at.client_id,
         message_id,
         from: at.from,
         from_name: at.from_name,
@@ -842,6 +1049,7 @@ fn message_of(
         on_click: at.on_click,
         content_type: at.content_type,
         attachments,
+        reactions: Vec::new(),
         workspace_id: workspace_id.to_string(),
         kind: at.kind,
         media_team,
@@ -938,6 +1146,19 @@ fn read_bounded_lines<R: BufRead>(mut reader: R, path: &Path) -> Vec<String> {
 /// Scan the tail of a log file for the last message's id and timestamp.
 /// Returns `None` for an empty / missing file. A corrupt last line (crash
 /// mid-append) is parse-skipped; the second-to-last valid line wins.
+/// Whether `file`'s last byte is not a newline: a write cut short by a crash or a full disk.
+fn ends_mid_line(file: &mut std::fs::File) -> std::io::Result<bool> {
+    use std::io::Read;
+    let len = file.metadata()?.len();
+    if len == 0 {
+        return Ok(false);
+    }
+    file.seek(SeekFrom::Start(len - 1))?;
+    let mut last = [0u8];
+    file.read_exact(&mut last)?;
+    Ok(last[0] != b'\n')
+}
+
 fn tail_scan(path: &Path) -> std::io::Result<Option<(i64, i64)>> {
     let mut file = match std::fs::File::open(path) {
         Ok(f) => f,
@@ -1057,6 +1278,8 @@ mod tests {
 
     fn chat_append(workspace: &str, text: &str, from: &str) -> ChatAppend {
         ChatAppend {
+            role: None,
+            client_id: None,
             workspace_id: workspace.into(),
             from: from.into(),
             from_name: from.into(),
@@ -1067,6 +1290,28 @@ mod tests {
             primary_file: None,
             media: None,
         }
+    }
+
+    #[test]
+    fn a_positions_file_that_cannot_be_parsed_starts_over_and_is_repaired() {
+        let (store, tmp) = setup();
+        let workspace = "story:a";
+        store.append(chat_append(workspace, "one", "h"), 1).unwrap();
+        let path =
+            chats_dir(tmp.path()).join(format!("{}.positions.json", workspace_slug(workspace)));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // Emptied by a crash mid-write.
+        std::fs::write(&path, "").unwrap();
+        assert_eq!(
+            store.position(workspace, "triage", "sid").unwrap(),
+            ChatPosition::default()
+        );
+        assert_eq!(store.unread(workspace, "triage", "sid").unwrap().count, 1);
+        store.note_read(workspace, "triage", "sid", 1).unwrap();
+        // The next write repairs the file: a new store reads it back.
+        let again = WorkspaceChatStore::default();
+        again.install(tmp.path());
+        assert_eq!(again.position(workspace, "triage", "sid").unwrap().read, 1);
     }
 
     #[test]
@@ -1240,6 +1485,8 @@ mod tests {
         let first = store
             .append_if_first(
                 ChatAppend {
+                    role: None,
+                    client_id: None,
                     workspace_id: "story:a".to_string(),
                     from: MessageKind::SYSTEM_FROM.to_string(),
                     from_name: MessageKind::SYSTEM_FROM_NAME.to_string(),
@@ -1259,6 +1506,8 @@ mod tests {
         let second = store
             .append_if_first(
                 ChatAppend {
+                    role: None,
+                    client_id: None,
                     workspace_id: "story:a".to_string(),
                     from: MessageKind::SYSTEM_FROM.to_string(),
                     from_name: MessageKind::SYSTEM_FROM_NAME.to_string(),
@@ -1398,6 +1647,39 @@ mod tests {
     }
 
     #[test]
+    fn a_post_after_a_torn_line_is_kept_and_its_id_is_never_reused() {
+        let tmp = TempDir::new().unwrap();
+        {
+            let store = WorkspaceChatStore::default();
+            store.install(tmp.path());
+            store.append(chat_append("story:a", "one", "h"), 1).unwrap();
+            // A crash cut the next write short: no newline after it.
+            let path = log_path(tmp.path(), &workspace_slug("story:a"));
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap();
+            f.write_all(b"{\"messageId\":2,\"te").unwrap();
+            let two = store.append(chat_append("story:a", "two", "h"), 2).unwrap();
+            let read = store.read("story:a", None, None).unwrap();
+            let texts: Vec<_> = read.messages.iter().map(|m| m.text.as_str()).collect();
+            assert_eq!(
+                texts,
+                ["one", "two"],
+                "the post after the torn line is kept"
+            );
+            assert_eq!(two.message_id, 2);
+        }
+        // After a restart the next post takes a new id, not the one already used.
+        let store = WorkspaceChatStore::default();
+        store.install(tmp.path());
+        let three = store
+            .append(chat_append("story:a", "three", "h"), 3)
+            .unwrap();
+        assert_eq!(three.message_id, 3);
+    }
+
+    #[test]
     fn install_reconciles_index_against_log_tail() {
         let tmp = TempDir::new().unwrap();
         {
@@ -1430,6 +1712,97 @@ mod tests {
             m.text.contains("[redacted]") || m.text == text,
             "either the scanner redacted or the fixture didn't match a known pattern — got: {}",
             m.text,
+        );
+    }
+
+    fn hold(lease: i64, former: &[&str]) -> RoleHold {
+        RoleHold {
+            role: "boss".into(),
+            lease,
+            scope: "global".into(),
+            name: "Boss".into(),
+            persona: None,
+            former_sessions: former.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    fn fill(store: &WorkspaceChatStore, workspace: &str, n: usize) {
+        for i in 0..n {
+            store
+                .append(chat_append(workspace, &format!("m{i}"), "h"), 1)
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn a_role_reader_keeps_its_cursor_by_role_and_a_session_reader_by_session() {
+        let (store, tmp) = setup();
+        let ws = "story:a";
+        fill(&store, ws, 6);
+        store.position(ws, "plain", "sid-plain").unwrap();
+        store.note_read(ws, "plain", "sid-plain", 2).unwrap();
+
+        store.set_role_holds("sid-1", vec![hold(1, &["sid-1"])]);
+        store.position(ws, "h1", "sid-1").unwrap();
+        store.note_read(ws, "h1", "sid-1", 5).unwrap();
+        store.note_told(ws, "h1", "sid-1", 4).unwrap();
+
+        assert_eq!(
+            store.position(ws, "plain", "sid-plain").unwrap(),
+            ChatPosition { read: 2, told: 0 }
+        );
+        assert_eq!(
+            store.position(ws, "h1", "sid-1").unwrap(),
+            ChatPosition { read: 5, told: 4 }
+        );
+        let saved: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(
+                chats_dir(tmp.path()).join(format!("{}.positions.json", workspace_slug(ws))),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(saved["roles"]["boss"]["read"], 5);
+        assert!(saved["sessions"].get("h1").is_none(), "no session cursor for a role reader");
+    }
+
+    #[test]
+    fn a_new_holder_starts_where_the_furthest_former_holder_stopped() {
+        let (store, _tmp) = setup();
+        let ws = "story:a";
+        fill(&store, ws, 9);
+        for (handle, sid, read, told) in [("a", "sid-a", 3, 3), ("b", "sid-b", 7, 8), ("c", "sid-c", 9, 9)] {
+            store.position(ws, handle, sid).unwrap();
+            store.note_read(ws, handle, sid, read).unwrap();
+            store.note_told(ws, handle, sid, told).unwrap();
+        }
+        // `sid-c` never held the role.
+        store.set_role_holds("sid-new", vec![hold(2, &["sid-a", "sid-b", "sid-new"])]);
+        assert_eq!(
+            store.position(ws, "new", "sid-new").unwrap(),
+            ChatPosition { read: 7, told: 8 }
+        );
+    }
+
+    #[test]
+    fn a_write_from_a_replaced_holder_is_ignored() {
+        let (store, _tmp) = setup();
+        let ws = "story:a";
+        fill(&store, ws, 8);
+        store.set_role_holds("old", vec![hold(1, &["old"])]);
+        store.position(ws, "old-h", "old").unwrap();
+        store.note_read(ws, "old-h", "old", 3).unwrap();
+
+        store.set_role_holds("new", vec![hold(2, &["old", "new"])]);
+        assert_eq!(store.position(ws, "new-h", "new").unwrap().read, 3);
+        store.note_read(ws, "new-h", "new", 6).unwrap();
+
+        // The old session still believes it holds the role, at the older lease.
+        store.note_read(ws, "old-h", "old", 8).unwrap();
+        store.note_told(ws, "old-h", "old", 8).unwrap();
+        assert_eq!(
+            store.position(ws, "new-h", "new").unwrap(),
+            ChatPosition { read: 6, told: 0 }
         );
     }
 }

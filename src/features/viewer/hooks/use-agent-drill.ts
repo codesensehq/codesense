@@ -4,6 +4,7 @@ import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { useCallback } from "react";
 
 import { focusActiveWorkspaceTerminal } from "@/features/viewer/lib/focus-cascade";
+import { revealKeepingPanes } from "@/features/viewer/lib/reveal-keeps-panes";
 import type { SessionStory } from "@/features/viewer/lib/session-story";
 import { showAgent } from "@/features/viewer/lib/show-agent";
 import type { PipelineStatus } from "@/shared/lib/pipeline-graph/types";
@@ -40,7 +41,6 @@ export function useAgentDrill(
   teamKey: string | null,
   onAfterForeground?: () => void,
 ): UseAgentDrill {
-  const expandTerminalOnOpen = useViewerStore((s) => s.expandTerminalOnOpen);
   const openStoryDocForTeam = useViewerStore((s) => s.openStoryDocForTeam);
   const changeStoryStatus = useViewerStore((s) => s.changeStoryStatus);
 
@@ -55,9 +55,12 @@ export function useAgentDrill(
   const onBringToForeground = onLocate;
 
   // SW-AM-2: open the story doc a session is attached to. Pure in-memory store
-  // action — no Tauri/PTY call, so it can't block the UI thread or spin the CLI.
+  // action — no Tauri/PTY call, so it can't block the UI thread or spin the CLI. It opens in
+  // the main view, tiles on or off.
   const onOpenStory = useCallback(
-    (story: SessionStory) => openStoryDocForTeam(story.teamKey, story.storyFilePath),
+    (story: SessionStory) => {
+      openStoryDocForTeam(story.teamKey, story.storyFilePath);
+    },
     [openStoryDocForTeam],
   );
 
@@ -75,10 +78,10 @@ export function useAgentDrill(
       if (!teamKey) return;
       switchContext({ teamKey, workspaceId, tabId }, "agent");
       if (getActiveTeamKey() !== teamKey) return;
-      expandTerminalOnOpen(teamKey);
+      revealKeepingPanes(teamKey, workspaceId);
       focusActiveWorkspaceTerminal(teamKey);
     },
-    [teamKey, expandTerminalOnOpen],
+    [teamKey],
   );
 
   return {

@@ -2454,34 +2454,6 @@ fn schedule_unreadable_grace(
     note.repaired
 }
 
-pub(crate) async fn observe_external_registry(
-    app: tauri::AppHandle,
-    seq: super::host_connection_manager::ObservationSeq,
-    hinted_ids: std::collections::BTreeSet<String>,
-    broad: bool,
-    event_revisions: Vec<registry::FileRevision>,
-) -> Result<(), String> {
-    let env = env_of(&app).await?;
-    let (records, unreadable) =
-        crate::commands::await_blocking("machine_manager_registry", move || manager_records(&env))
-            .await?;
-    let manager = app.state::<super::host_connection_manager::HostConnectionManager>();
-    manager
-        .observe_external_keeping(
-            seq,
-            records,
-            hinted_ids,
-            broad,
-            event_revisions,
-            &unreadable,
-        )
-        .await;
-    let repaired = schedule_unreadable_grace(&app, &unreadable);
-    resume_repaired(&manager, &repaired);
-    schedule_auto_connects(&app, manager.auto_connect_candidates());
-    Ok(())
-}
-
 /// Background connects run at most this many at once, so a launch with many
 /// machines to bring back doesn't open every SSH connection together.
 const BACKGROUND_CONNECTS: usize = 3;
@@ -2513,14 +2485,14 @@ fn schedule_auto_connects(app: &tauri::AppHandle, machine_ids: Vec<String>) {
     }
 }
 
-/// Rebuild the connection manager's members from the registry and keep
-/// watching it. Runs at startup and whenever a webview (re)registers: the
-/// startup attempt can fail before the active profile is readable, and a
-/// profile switch moves the registry root, so neither may be the last word.
+/// Rebuild the connection manager's members from the registry. Runs at
+/// startup and whenever a webview (re)registers: the startup attempt can fail
+/// before the active profile is readable, and a profile switch moves the
+/// registry root, so neither may be the last word. Nothing watches the
+/// registry; a change made outside CodeSense lands on [`refresh_on_focus`].
 pub(crate) async fn sync_connection_manager(app: &tauri::AppHandle) -> Result<(), String> {
     let env = env_of(app).await?;
     let manager = app.state::<super::host_connection_manager::HostConnectionManager>();
-    manager.watch_registry(app.clone(), &env.registry.watch_root())?;
     let writer_app = app.clone();
     manager.set_open_tabs_writer(std::sync::Arc::new(move |machine_id, open_tabs| {
         let app = writer_app.clone();
@@ -2531,6 +2503,19 @@ pub(crate) async fn sync_connection_manager(app: &tauri::AppHandle) -> Result<()
         });
     }));
     reconcile_manager(&manager, env).await?;
+    schedule_auto_connects(app, manager.auto_connect_candidates());
+    Ok(())
+}
+
+/// Re-read the registry when a window gains focus, so a machine another
+/// process saved (the CLI, a teammate's pull) shows without a watch over the
+/// profile folder: that watch put every write under it through fseventsd.
+pub(crate) async fn refresh_on_focus(app: &tauri::AppHandle) -> Result<(), String> {
+    let env = env_of(app).await?;
+    let manager = app.state::<super::host_connection_manager::HostConnectionManager>();
+    let unreadable = reconcile_manager_returning(&manager, env).await.1?;
+    let repaired = schedule_unreadable_grace(app, &unreadable);
+    resume_repaired(&manager, &repaired);
     schedule_auto_connects(app, manager.auto_connect_candidates());
     Ok(())
 }
@@ -2560,14 +2545,18 @@ pub(crate) async fn reconcile_manager(
     manager: &super::host_connection_manager::HostConnectionManager,
     env: Env,
 ) -> Result<(), String> {
-    reconcile_manager_returning(manager, env).await.1
+    reconcile_manager_returning(manager, env).await.1.map(drop)
 }
 
-/// [`reconcile_manager`], handing `env` back for a follow-up read.
+/// [`reconcile_manager`], handing `env` back for a follow-up read, and the
+/// machines whose files didn't read.
 async fn reconcile_manager_returning(
     manager: &super::host_connection_manager::HostConnectionManager,
     env: Env,
-) -> (Option<Env>, Result<(), String>) {
+) -> (
+    Option<Env>,
+    Result<std::collections::BTreeSet<String>, String>,
+) {
     let seq = manager.reserve_observation();
     let read = crate::commands::await_blocking("machine_manager_registry", move || {
         let records = manager_records(&env);
@@ -2590,7 +2579,7 @@ async fn reconcile_manager_returning(
                     &unreadable,
                 )
                 .await;
-            (Some(env), Ok(()))
+            (Some(env), Ok(unreadable))
         }
         Err(error) => (Some(env), Err(error)),
     }
@@ -2607,9 +2596,6 @@ pub(crate) async fn ensure_manager_member(
         return Ok(());
     }
     let env = env_of(app).await?;
-    if let Err(error) = manager.watch_registry(app.clone(), &env.registry.watch_root()) {
-        log::warn!(target: "machines", "watch machine registry: {error}");
-    }
     ensure_member(&manager, env, machine_id).await?;
     schedule_auto_connects(app, manager.auto_connect_candidates());
     Ok(())

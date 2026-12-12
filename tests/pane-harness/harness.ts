@@ -33,6 +33,8 @@ export type PaneTheme = {
 export type PaneFixtures = Pick<
   FakeTauriOptions,
   | "records"
+  | "recordCollections"
+  | "undeclaredCollections"
   | "runs"
   | "runReads"
   | "sessions"
@@ -43,8 +45,18 @@ export type PaneFixtures = Pick<
   | "budgetDenied"
   | "confirm"
   | "rollupWindow"
+  | "mcp"
+  | "appReads"
+  | "appCalls"
+  | "appSettings"
+  | "appSettingsDefaults"
+  | "appSignIn"
+  | "appSources"
 > & {
   slotId?: "right-pane" | "dock" | "file-nav";
+  /** The app's active team before the pane mounts, as `setTeam` sets it. Default: fixture/dev.
+   *  The built-in agent list shows only this team's agents; `null` (no active team) shows all. */
+  activeTeam?: { org: string; team: string } | null;
   title?: string;
   intent?: Record<string, unknown>;
   theme?: PaneTheme;
@@ -105,8 +117,24 @@ export type MountedPane = {
   flush: (deadlineMs?: number) => Promise<void>;
   setTheme: (theme: PaneTheme) => Promise<void>;
   sendIntent: (intent: Record<string, unknown>) => Promise<void>;
+  /** A view action (`tile_act`) delivered to the open tile: `{ok: true}`, or the refusal. */
+  act: (
+    action: string,
+    args?: Record<string, unknown>,
+  ) => Promise<{ ok: true } | { ok: false; error: string | null }>;
+  /** A tile driver op (generic agent control) delivered as the engine's `tile_read` /
+   *  `tile_act` delivers it: `{ok: true, result}` with the driver's answer, or the refusal. */
+  drive: (
+    op: Record<string, unknown>,
+  ) => Promise<{ ok: true; result: any } | { ok: false; error: string | null }>;
   /** Replace or add a row of a topic and push the delta to the pane. */
   upsert: (topic: string, row: Row) => Promise<void>;
+  /** Create or update a record of a `recordCollections` collection, pushing its records delta. */
+  setRecord: (collection: string, id: string, fields: Record<string, unknown>) => Promise<void>;
+  /** An agent's `tile_settings` patch on the open app tile: saved, then pushed to the tile. */
+  setSettings: (patch: Record<string, unknown>) => Promise<void>;
+  /** Delete a record of a `recordCollections` collection, pushing its records delta. */
+  removeRecord: (collection: string, id: string) => Promise<void>;
   /** The windows the pane has requested for a topic, in order. */
   windows: (topic: string) => Promise<[number, number][]>;
   /** Verbs the pane called, with their args, in order. */
@@ -120,6 +148,8 @@ const AVATARS = resolve("src/assets/avatar-packs");
 const KIT_TAGS =
   '<link rel="stylesheet" href="/kit/v1/tokens.css"><link rel="stylesheet" href="/kit/v1/kit.css">' +
   '<script src="/kit/v1/kit.js"></script><script src="/kit/v1/virtual-list.js"></script>';
+// The tile driver, as the viewer links it into a frame an agent may drive (tile_driver_tag()).
+const DRIVER_TAG = '<script src="/kit/v1/tile-driver.js"></script>';
 // Test-only: what this document heard from the host, and an id that changes on every load.
 const PROBE =
   "<script>window.__harness={boot:Math.random().toString(36).slice(2),messages:[],invocations:[]};" +
@@ -171,8 +201,10 @@ function avatar(path: string): string | undefined {
   return file ? inside(AVATARS, `${pack}/${file}`) : undefined;
 }
 
-/** The committed file behind a kit route: the app serves `editor.min.js` as `/kit/v1/editor.js`. */
-const kitFile = (name: string) => (name === "editor.js" ? "editor.min.js" : name);
+/** The committed file behind a kit route: the app serves `editor.min.js` as `/kit/v1/editor.js`
+ *  and `tile-driver.min.js` as `/kit/v1/tile-driver.js`. */
+const kitFile = (name: string) =>
+  name === "editor.js" ? "editor.min.js" : name === "tile-driver.js" ? "tile-driver.min.js" : name;
 
 function servePane(url: string): { type: string; body: string | Buffer } | undefined {
   const path = decodeURIComponent(url.split("?")[0]);
@@ -203,6 +235,7 @@ function servePane(url: string): { type: string; body: string | Buffer } | undef
     body:
       style +
       `<script>window.__codesenseProxy={token:${JSON.stringify(basename(file))}}</script>` +
+      DRIVER_TAG +
       PROBE +
       `<script>${shimSource()}</script>${INVOCATION_PROBE}${KIT_TAGS}` +
       readFileSync(file, "utf8"),
@@ -295,6 +328,15 @@ export const test = base.extend<
         flush: (deadlineMs = 500) => control("flushAll", deadlineMs),
         setTheme: (theme) => control("setTheme", theme),
         sendIntent: (intent) => control("sendIntent", intent),
+        setSettings: (patch) => control("setSettings", patch) as Promise<void>,
+        act: (action, args = {}) =>
+          control("act", action, args) as Promise<
+            { ok: true } | { ok: false; error: string | null }
+          >,
+        drive: (op) =>
+          control("drive", op) as Promise<
+            { ok: true; result: any } | { ok: false; error: string | null }
+          >,
         upsert: (topic, row) =>
           page.evaluate(
             ([t, r]) => {
@@ -307,6 +349,19 @@ export const test = base.extend<
             },
             [topic, row] as const,
           ),
+        setRecord: async (collection, id, fields) => {
+          await page.evaluate(([c, i, f]) => (window as any).recordFixture.set(c, i, f), [
+            collection,
+            id,
+            fields,
+          ] as const);
+        },
+        removeRecord: async (collection, id) => {
+          await page.evaluate(([c, i]) => (window as any).recordFixture.remove(c, i), [
+            collection,
+            id,
+          ] as const);
+        },
         windows: (topic) =>
           page.evaluate(
             (t) =>

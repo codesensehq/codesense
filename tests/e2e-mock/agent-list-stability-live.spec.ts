@@ -21,7 +21,6 @@ for (const burst of [false, true]) {
       fixture.startAgentPane();
       const { liveHub } = await import("/src/features/dashboard/lib/live-hub.ts");
       await liveHub.writeUi("ui:dock", "all", {
-        arrange: "teams",
         folds: {},
         pins: {},
         search: { query: "", status: "all" },

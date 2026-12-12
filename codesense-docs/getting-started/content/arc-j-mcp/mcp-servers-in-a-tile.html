@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="cs:type" content="content" />
+    <meta name="codesense:icon" content="mail" />
+    <title>CodeSense — An MCP server in a tile</title>
+    <link rel="stylesheet" href="../_shared/cs-docs.css" />
+    <script src="../_shared/nav.js" defer></script>
+    <style>
+      body[data-page="arc-j-mcp/mcp-servers-in-a-tile"] .cs-main {
+        max-width: 880px;
+      }
+      body[data-page="arc-j-mcp/mcp-servers-in-a-tile"] h1 {
+        font-size: clamp(30px, 4vw, 44px);
+        line-height: 1.08;
+        letter-spacing: -0.025em;
+        font-weight: 600;
+        margin: 20px 0 var(--cs-docs-space-3);
+      }
+      body[data-page="arc-j-mcp/mcp-servers-in-a-tile"] .lede {
+        font-size: 16px;
+        line-height: 1.6;
+        max-width: 62ch;
+        margin: 0 0 var(--cs-docs-space-5);
+      }
+    </style>
+  </head>
+  <body class="cs-page cs-docs" data-page="arc-j-mcp/mcp-servers-in-a-tile">
+    <nav class="cs-topnav" aria-label="CodeSense docs navigation"></nav>
+    <main class="cs-main">
+      <section
+        data-hero
+        data-search="An MCP server in a tile: inbox glance, mcp-servers.yml, mcp_login, mcp_approve"
+        id="hero"
+      >
+        <h1>An MCP server in a tile.</h1>
+        <p class="lede">
+          A dashboard tile can read from any MCP server your team lists, through
+          <code>codesense.mcp.tools</code> and <code>codesense.mcp.call</code>. CodeSense holds
+          the connection and the login, so the tile never sees a token. The
+          <a href="../examples/dashboards/inbox-glance.html">Inbox glance</a> example shows your
+          unread count and newest mail this way.
+        </p>
+      </section>
+
+      <section data-search="Add the server to config/mcp-servers.yml" id="add-the-server">
+        <h2>1. Add the server</h2>
+        <p>
+          List it in your team's <code>config/mcp-servers.yml</code>. A remote server has a
+          <code>url</code>; a local one has a <code>command</code>. A tile may call only the tools
+          the server marks read-only, or the ones you name in <code>read_tools</code>. A tile in
+          team content may call only the ones in <code>read_tools</code>.
+        </p>
+        <pre><code>servers:
+  # A local server that runs on your Mac and owns its own Google login.
+  - id: google-workspace
+    command: /absolute/path/to/your/launcher-script
+    read_tools: [search_gmail_messages, get_gmail_messages_content_batch]
+    # How to sign in again when its Google login expires (see step 2).
+    sign_in:
+      tool: start_google_auth
+      args: { service_name: Gmail }
+      when: [start_google_auth, "ACTION REQUIRED: Google Authentication"]
+
+  # A remote server that you log in to with OAuth.
+  - id: linear
+    url: https://mcp.example.com/mcp
+    auth: oauth</code></pre>
+        <p>
+          Keep secrets out of this file. A command entry's <code>env</code> takes
+          <code>"$NAME"</code> references to your environment, so put the secret in your
+          environment or in your launcher script. To copy servers you already use in Claude, ask an
+          agent to run <code>mcp_import</code>: a dry run first, then the ids you pick.
+        </p>
+      </section>
+
+      <section data-search="Log in with mcp_login, or approve a command with mcp_approve" id="log-in">
+        <h2>2. Log in, or approve the command</h2>
+        <ul>
+          <li>
+            <strong>A <code>url</code> server with <code>auth: oauth</code></strong>: ask an agent to
+            run <code>mcp_login &lt;id&gt;</code>. Your browser opens the server's sign-in page, and
+            CodeSense keeps the login in your Keychain.
+          </li>
+          <li>
+            <strong>A <code>command</code> server</strong>: ask an agent to run
+            <code>mcp_approve &lt;id&gt;</code>. It shows the exact command line, and the server
+            starts only after you approve it. A changed command needs approval again. The server
+            handles its own login.
+          </li>
+          <li>
+            <strong>A server that handles its own login</strong>: give it a
+            <code>sign_in</code> entry naming the tool that starts its sign-in, its
+            <code>args</code>, and the texts of its sign-in errors in <code>when</code> (by default
+            the tool's name). When the server answers with one, a call says
+            <code>needs-login</code>, and <code>mcp_login &lt;id&gt;</code> calls that tool. The
+            server opens your browser; finish there, then retry.
+          </li>
+        </ul>
+        <p>
+          <code>mcp_list</code> shows where each server stands: <code>Needs login</code>,
+          <code>Needs approval</code>, <code>Connected · N tools</code> or
+          <code>Error: &lt;reason&gt;</code>. Its <code>sign_in</code> says whether the last call
+          or login found you signed in, signed out or not yet known, and when.
+        </p>
+      </section>
+
+      <section data-search="Open the tile; the mcp:call capability; Private or team content" id="open-the-tile">
+        <h2>3. Open the tile</h2>
+        <p>
+          Copy <code>inbox-glance.html</code> into your <strong>Private</strong> content or your
+          team's content and open it. The page declares the server it calls:
+        </p>
+        <pre><code>&lt;meta name="codesense:capabilities" content="mcp:call:google-workspace" /&gt;</code></pre>
+        <ul>
+          <li>
+            <strong>In your Private content</strong>, it reaches the servers of the team you have
+            open, and calls the tools the server marks read-only or lists in
+            <code>read_tools</code>.
+          </li>
+          <li>
+            <strong>In team content</strong>, a teammate wrote the page, so it reaches only that
+            team's servers and calls only the tools listed in <code>read_tools</code>. A command
+            server still runs only after you approve it on your Mac, and a login stays yours. For
+            any other tool, add it to <code>read_tools</code> or move the page to your Private
+            content.
+          </li>
+        </ul>
+        <p>
+          A page in a message, or on a published dashboard, can never call a server.
+        </p>
+        <p>
+          workspace-mcp asks for your Google address, so set <code>USER_EMAIL</code> at the top of
+          the tile. To read a different server, change <code>SERVER</code> and the capability, and
+          add an adapter for its tools. For a server it has no adapter for, the tile says so.
+        </p>
+        <p>
+          For a server with no adapter, start from
+          <a href="../examples/dashboards/mcp-tool-rows.html">MCP tool rows</a> instead: a table of
+          the rows one read tool returns. Set <code>SERVER</code> and the capability, and
+          <code>TOOL</code> if it should not pick a <code>list_*</code> tool itself. To have an agent
+          build the tile, see "A tile over an MCP server" in the handbook guide
+          <em>Have an agent build a dashboard</em>.
+        </p>
+      </section>
+
+      <section data-search="What the tile shows: states, refresh, no token, no mail body" id="states">
+        <h2>What the tile shows</h2>
+        <ul>
+          <li>The unread count and the 10 newest inbox messages: sender, subject and time. It never reads a message body.</li>
+          <li>
+            <em>Log in to &lt;server&gt;</em> or <em>Approve &lt;server&gt;</em>, with the tool to
+            run, when the hub needs you first.
+          </li>
+          <li>An empty inbox, and a readable error with <em>Retry</em>.</li>
+          <li>It loads when it opens and when you press <em>Refresh</em>. It never polls.</li>
+        </ul>
+        <p>
+          A failed call returns <code>{status: "error", error, message}</code>, where
+          <code>error</code> is one of <code>not-granted</code>, <code>unknown-server</code>,
+          <code>needs-login</code>, <code>tool-refused</code>, <code>upstream</code> or
+          <code>timeout</code>. A command server that hasn't been approved answers
+          <code>upstream</code>, and its message names <code>mcp_approve</code>.
+        </p>
+      </section>
+
+      <section
+        data-search="Live inbox: Gmail sync tile, records collection mcp-gmail-inbox, subscribe, sync-status"
+        id="live-inbox"
+      >
+        <h2>A live inbox: sync into records</h2>
+        <p>
+          Inbox glance loads only when you ask. For an inbox that updates within seconds of new
+          mail, split the work in two. The <a href="../examples/dashboards/gmail-sync.html">Gmail sync</a>
+          tile reads the server and writes into your Private records. Any page that subscribes to
+          those records redraws on each change, without polling.
+        </p>
+        <ol>
+          <li>
+            Copy
+            <a href="../examples/dashboards/schema/mcp-gmail-inbox.yaml"><code>schema/mcp-gmail-inbox.yaml</code></a>
+            to <code>schema/mcp-gmail-inbox.yaml</code> in your <strong>Private</strong> content.
+            Never put it in team content: a team collection is committed to the team's repository,
+            where every teammate can read your senders and subjects.
+          </li>
+          <li>
+            Copy <code>gmail-sync.html</code> into your Private content, set
+            <code>USER_EMAIL</code>, and open it beside the page that shows the inbox, in the same
+            workspace. Keep it open: <strong>updates are live only while the Gmail sync tile is
+            open.</strong> When it is closed, pages show the last synced state.
+          </li>
+          <li>
+            The page that shows the inbox subscribes to the collection:
+          </li>
+        </ol>
+        <pre><code>&lt;meta name="codesense:capabilities" content="records:read:own" /&gt;
+cs.subscribe('records', {collection: 'mcp-gmail-inbox', onChange: render})
+  .then(render);</code></pre>
+        <p>
+          Each message is one record, its id the Gmail message id, with the fields
+          <code>threadId</code>, <code>from</code>, <code>subject</code>, <code>date</code> (an ISO
+          8601 instant), <code>unread</code> and <code>labels</code>, and an empty body. One more
+          record, <code>sync-status</code>, holds <code>state</code> (<code>ok</code>,
+          <code>needs-login</code>, <code>needs-approval</code>, <code>needs-setup</code> or
+          <code>error</code>), a short <code>message</code> saying what to do,
+          <code>lastSyncAt</code> and <code>unreadCount</code>.
+        </p>
+        <p>
+          While open, the sync checks every 15 seconds. Each check is two searches for message ids
+          only, never with <code>include_headers</code>, which also returns a snippet of each body.
+          It then fetches headers only for ids it hasn't seen, with <code>format: "metadata"</code>.
+          It writes only rows that changed: a new message, a message read or unread, or one that
+          left the newest 25. A quiet inbox makes no writes. After an error it waits longer each
+          time, up to five minutes, and <em>Sync now</em> tries again at once. Private records keep
+          their history in your local Private repository, which is never pushed.
+        </p>
+        <p>
+          <strong>From shared team content.</strong> An inbox page in team content can read your
+          Private <code>mcp-gmail-inbox</code> collection when:
+        </p>
+        <ul>
+          <li>your dashboard policy is <em>Open</em>, the default;</li>
+          <li>the team is in the same org as your Private space; and</li>
+          <li>
+            the collection is declared only in Private. A name declared in both places is ambiguous.
+          </li>
+        </ul>
+        <p>
+          It reads your own records, so each teammate who opens it sees their own inbox. The
+          <em>Team-safe</em> policy keeps Private records out of team pages, so there the page
+          cannot read the collection, even with a per-dashboard grant. The Gmail sync tile can
+          also run from team content, where it calls only the tools in the server's
+          <code>read_tools</code>, so list both tools there.
+        </p>
+      </section>
+
+      <section
+        data-search="Apps: app packages, app.yaml, headless sync, app_list, app_validate, read_tools, enabled"
+        id="apps"
+      >
+        <h2>Apps: sync without a tile</h2>
+        <p>
+          To build one, start with
+          <a href="make-an-app.md">Make a CodeSense app in 5 minutes</a>: copy the starter
+          package, validate it and open its tile.
+        </p>
+        <p>
+          An app is a folder <code>apps/&lt;id&gt;/</code> in your Private content or a team's
+          content, with an <code>app.yaml</code> that names its MCP server, the read tools its sync
+          may call, and the records collections it keeps. CodeSense runs each app's sync on its
+          own, every few minutes, whether or not any tile is open.
+        </p>
+        <ul>
+          <li>
+            An app syncs only while its <code>&lt;id&gt;-sync</code> collection has a
+            <code>settings</code> record with <code>enabled: true</code>. Write it with
+            <code>records_create</code>, or set it back to <code>false</code> to stop.
+          </li>
+          <li>
+            Its sync calls only the tools <code>app.yaml</code> lists in <code>read_tools</code>,
+            and only those the server marks read-only or the server's entry lists in its own
+            <code>read_tools</code> in <code>config/mcp-servers.yml</code>. It never reaches a
+            tool that changes anything.
+          </li>
+          <li>
+            After each run, the <code>status</code> record in the same collection says
+            <code>ok</code>, <code>needs-login</code>, <code>needs-approval</code>,
+            <code>needs-setup</code> or <code>error</code>, with what to do. A failing app waits
+            longer each time, up to 30 minutes. The status never holds a token, a URL or any
+            content from the server.
+          </li>
+          <li>
+            <code>app_list</code> shows each app, whether it is valid and on, and its last status.
+            <code>app_validate</code> with the app's folder name lists every problem in its
+            <code>app.yaml</code>. An app with a problem keeps no collections and never runs.
+          </li>
+        </ul>
+        <p>
+          The <code>&lt;id&gt;-sync</code> collection is local state on this Mac: the switch, the
+          last status and where each sync left off.
+        </p>
+      </section>
+
+      <section
+        data-search="App tiles and agents: app_describe, tile_read, tile_act, view actions, onAction, how_to"
+        id="app-tiles-and-agents"
+      >
+        <h2>App tiles and agents</h2>
+        <p>
+          Anything an app tile shows, an agent can read, and an agent can ask an open tile to
+          change its view. An app says how in its <code>app.yaml</code>:
+        </p>
+        <pre><code>how_to: "What the app is for and how an agent uses it."
+tiles:
+  - file: tiles/inbox.html
+    actions:
+      mail.filter:
+        description: "Show only threads matching a query."
+        args: { query: text, unread: boolean }
+    anchors: [thread]</code></pre>
+        <p>
+          <code>how_to</code> is required. Each tile lists its <code>actions</code>, even when
+          there are none (<code>{}</code>). An action is named
+          <code>&lt;app&gt;.&lt;name&gt;</code>, says what it does, and types its arguments like
+          fields. <code>app_validate</code> refuses a package that leaves any of this out.
+          <code>anchors</code> are optional hints: CodeSense finds what an agent points at from
+          the tile's view and the page itself.
+        </p>
+        <ul>
+          <li>
+            <code>app_describe</code> with the app's folder name answers everything in one call:
+            the collections with their fields and modes, the folder a file-cached collection's
+            rows are written to, each tile's actions and anchors, the data verbs with their
+            confirm rule, and <code>how_to</code>.
+          </li>
+          <li>
+            <code>tile_read</code> lists the open app tiles and shows what one shows: its rows,
+            query, selection and view <code>state</code>.
+          </li>
+          <li>
+            <code>tile_act</code> with a tile's id, an action and its arguments asks the open tile
+            to take the action. The engine checks the action and the arguments against
+            <code>app.yaml</code> before the tile sees anything. A view action changes only what
+            you see, never anything upstream, and you can drive only a tile you may read. Pass
+            <code>why</code>, one short line on why: CodeSense shows each action with its why to
+            the person following along, so an app needs no code of its own for that.
+          </li>
+        </ul>
+        <p>The tile handles each action it declares and republishes its view afterwards:</p>
+        <pre><code>codesense.app.onAction('mail.filter', async ({query, unread}) =&gt; {
+  render(await search(query, unread));
+  codesense.app.view({collection: 'mail-threads', rows, state: {filter: {query, unread}}});
+});</code></pre>
+        <p>
+          The handler resolves when done, or throws to refuse with its message. It gets 5 seconds;
+          an action the tile has no handler for is refused. For <code>state</code>, use
+          <code>view</code>, <code>filter</code>, <code>query</code>, <code>selection</code> and
+          <code>scrollAnchor</code> where they fit, so agents read every app's view the same way.
+        </p>
+      </section>
+
+      <section
+        data-search="App instance settings: settings schema, defaults, setSettings, onSettings, tile_settings, per workspace"
+        id="app-instance-settings"
+      >
+        <h2>Settings for each open tile</h2>
+        <p>
+          One app can be open in several places, each showing something different: one inbox
+          focused on a few senders, another on unread mail. Each open instance keeps its own
+          settings, declared per tile in <code>app.yaml</code> and typed like action arguments:
+        </p>
+        <pre><code>tiles:
+  - file: tiles/inbox.html
+    actions: {}
+    settings:
+      label: { type: choice, allowedValues: [inbox, unread, sent], default: inbox }
+      focusSenders: list
+      refreshSeconds: { type: number, default: 60 }</code></pre>
+        <p>The tile reads and changes its own settings, and renders from every change:</p>
+        <pre><code>codesense.app.onSettings(render);
+render((await codesense.app.settings()).settings);
+codesense.app.setSettings({label: 'unread'});</code></pre>
+        <ul>
+          <li>
+            Reads give the defaults merged with what was saved. <code>null</code> in a change
+            clears a value back to its default. A key the schema doesn't declare, or a value of
+            the wrong type, is refused.
+          </li>
+          <li>
+            An agent reads or changes them with <code>tile_settings</code>, and
+            <code>tile_read</code> shows them beside what the tile shows. Every open frame of the
+            instance hears each change, whoever made it.
+          </li>
+          <li>
+            Settings are kept on this Mac in your own CodeSense folder, never in a context
+            repository, so a personal setting in a team workspace's tile stays with you. A
+            setting an older version of the app saved is kept and ignored, so editing
+            <code>app.yaml</code> never breaks what was saved.
+          </li>
+          <li>
+            For now an instance is the tile together with the workspace it was opened in. The
+            same app tile shown in two workspaces shares the settings of the workspace that
+            opened it first.
+          </li>
+        </ul>
+      </section>
+
+      <p style="margin-top: 24px">
+        <a href="./index.html">← Arc J index</a> · Previous:
+        <a href="./adding-the-mcp-to-your-agent.html">Adding the MCP to your agent</a>
+      </p>
+    </main>
+    <footer class="cs-footer">
+      <div class="cs-footer__inner">
+        <span>CodeSense docs · Arc J · An MCP server in a tile</span>
+      </div>
+    </footer>
+  </body>
+</html>

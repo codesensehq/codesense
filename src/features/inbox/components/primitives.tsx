@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
 import { Ico } from "./ico";
 import { InboxRole } from "./inbox-role";
 import {
@@ -19,12 +19,21 @@ import {
 import { isLiveInboxMessage } from "@/features/weft/lib/live-inbox-message";
 import { InboxMessageContent } from "@/features/weft/components/inbox-message-content";
 import type { InboxLens } from "@/features/viewer/stores/agent-inbox-rail-store";
+import { openTargetInTiles } from "@/features/viewer/lib/open-target-in-tiles";
+import { hasMod } from "@/shared/lib/shortcuts/keystroke";
+import { sendTextToTerminal } from "@/shared/lib/send-to-terminal";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
+import { isNotFound, openFromRemote } from "@/features/viewer/lib/remote-file-view";
 import { join } from "@/shared/lib/path";
 import { resolveOpenPath } from "@/shared/lib/resolve-open-path";
 import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
 import { useOrgStore } from "@/shared/stores/org-store";
-import { bridgeResolveOpenTarget, loadInboxMedia, readInboxMedia } from "@/tauri/commands";
+import {
+  bridgeOpenTargetUpstream,
+  bridgeResolveOpenTarget,
+  loadInboxMedia,
+  readInboxMedia,
+} from "@/tauri/commands";
 
 import type { ConversationMessage } from "../api";
 import {
@@ -39,6 +48,7 @@ import {
   type Directory,
 } from "../model";
 import { MessageMedia, type MediaLoader } from "./message-media";
+import { isLoneEmoji } from "../../../../src-tauri/src/http/routes/dashboard_kit/chat/emoji-core.js";
 
 /** A key that belongs to an IME composition in progress: ↵ there picks a candidate. */
 export function isComposing(e: React.KeyboardEvent): boolean {
@@ -145,17 +155,32 @@ export function StaleNotice({
 
 export { Ico };
 
-/** A square initials avatar with a state dot; `#` for a role queue, the viewer's mark for the human. */
+/**
+ * The directory as it is now, for the one part of a message row that shows an agent's state, its
+ * dot. The rows read a view kept while what they draw is unchanged, and the state is not part of
+ * that, so the dot reads it from here: a state change redraws the dots, not the rows.
+ */
+export const LiveDirectory = createContext<Directory | null>(null);
+
+function StateDot({ k, dir }: { k: string; dir: Directory }) {
+  const live = useContext(LiveDirectory);
+  return <span className={`ibx-dot st ${dotClass(participant(live ?? dir, k).state)}`} />;
+}
+
+/** A square initials avatar with a state dot; `#` for a role queue, the viewer's mark for the human.
+ *  `liveDot`: the dot reads the state from [`LiveDirectory`] and not from `dir`. */
 export function Avatar({
   k,
   dir,
   sm,
   team,
+  liveDot = false,
 }: {
   k: string;
   dir: Directory;
   sm?: boolean;
   team?: ConversationMessage["team"] | null;
+  liveDot?: boolean;
 }) {
   const size = sm ? " sm" : "";
   if (isRoleKey(k)) {
@@ -176,7 +201,11 @@ export function Avatar({
   return (
     <span className={`ibx-av${size}`} style={{ background: p.color }} aria-hidden>
       {initials(p.name)}
-      <span className={`ibx-dot st ${dotClass(p.state)}`} />
+      {liveDot ? (
+        <StateDot k={k} dir={dir} />
+      ) : (
+        <span className={`ibx-dot st ${dotClass(p.state)}`} />
+      )}
     </span>
   );
 }
@@ -323,20 +352,29 @@ export function MessageBody({
       ? m.onClick.agent_id.slice(0, -4)
       : null;
   const media = m.attachments?.[0];
+  const pictures = m.attachments ?? [];
   return (
     <>
       {!media ? (
-        <InboxMessageContent text={m.text} contentType={m.contentType} live={live} />
+        // One to three emoji alone read as a reaction: large, with no bubble (inbox.css).
+        m.contentType !== "html" && isLoneEmoji(m.text) ? (
+          <div className="ibx-lone">
+            <InboxMessageContent text={m.text} contentType={m.contentType} live={live} />
+          </div>
+        ) : (
+          <InboxMessageContent text={m.text} contentType={m.contentType} live={live} />
+        )
       ) : (
         m.text.trim() && <InboxMessageContent text={m.text} contentType="markdown" />
       )}
-      {media && (
+      {pictures.map((a, i) => (
         <MessageMedia
-          a={media}
+          key={`${i}:${a.sha256 ?? a.alt}`}
+          a={a}
           loader={inboxMediaLoader(m)}
           sender={{ name: m.fromName, atMs: m.createdAtMs }}
         />
-      )}
+      ))}
       {capTarget && (
         <button
           type="button"
@@ -365,14 +403,18 @@ export function inboxMediaLoader(m: ConversationMessage): MediaLoader {
   };
 }
 
-/** The file a message names (its primary file, else its open-file click) as a chip that opens
- *  it in a viewer tab. The path is resolved inside the message's team, as the Inbox pane's
- *  chip resolves it, and opened as the person's own open (it may switch team). */
+/** The file a message names (its primary file, else its open-file click) as a chip. A click opens
+ *  it in its file viewer tile as a preview, and ↵, a double click or ⌘-click opens it kept; with
+ *  tiles off it opens in a viewer tab. ⌥-click puts its path in the active session's prompt. The path is resolved inside the message's team, as the Inbox
+ *  pane's chip resolves it, and opened as the person's own open (it may switch team). */
 export function OpenFileChip({ m }: { m: ConversationMessage }) {
   const [error, setError] = useState<string | null>(null);
   const file = m.primaryFile || (m.onClick?.type === "open-file" ? m.onClick.path : null);
   if (!file) return null;
-  const open = () => {
+  // A click (or Space) opens it as a preview; ↵, a double click or ⌘-click opens it kept; ⌥-click
+  // puts the file's path in the active session's prompt, as the nav's rows do.
+  const open = (how: "preview" | "go" | "insert") => {
+    const direct = how === "go";
     setError(null);
     const { org, team } = m.team;
     const known = useOrgStore
@@ -384,12 +426,36 @@ export function OpenFileChip({ m }: { m: ConversationMessage }) {
     }
     const page = join(pathToTeamContentDirSync(known.org_root, team), "inbox.html");
     resolveOpenPath(file, (path) => bridgeResolveOpenTarget(page, path, team))
-      .then(({ target, hash }) => openFileInTeam(target, hash ? { hash } : {}))
+      .then(({ target, hash }) => {
+        if (how === "insert") {
+          sendTextToTerminal(target.path);
+          return;
+        }
+        // With tiles on, the file opens in the tiles on screen, another team's too.
+        if (openTargetInTiles(target, { preview: !direct, ...(hash ? { hash } : {}) })) return;
+        openFileInTeam(target, hash ? { hash } : {});
+      })
+      .catch(async (e: unknown) => {
+        // On the team's remote but not on this Mac yet: shown from there, read-only (D74).
+        if (!isNotFound(e)) throw e;
+        await openFromRemote(file, (path) => bridgeOpenTargetUpstream(page, path, team));
+      })
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   };
   return (
     <div className="ibx-files">
-      <button type="button" className="ibx-chip" title={`Open ${file}`} onClick={open}>
+      <button
+        type="button"
+        className="ibx-chip"
+        title={`Open ${file}`}
+        onClick={(e) => open(e.altKey ? "insert" : hasMod(e) ? "go" : "preview")}
+        onDoubleClick={() => open("go")}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" || e.shiftKey || e.altKey) return;
+          e.preventDefault();
+          open("go");
+        }}
+      >
         {file}
       </button>
       {error && (
@@ -446,11 +512,11 @@ export function RepliesVia({
 }
 
 /** A role message's claim state (`badge`, from `claimBadge`): queued (violet) or claimed (green). */
-export function ClaimVia({ badge }: { badge: ClaimBadge | null }) {
+export function ClaimVia({ badge, hint }: { badge: ClaimBadge | null; hint?: string | null }) {
   if (!badge) return null;
   const cls = badge.kind === "claimed" ? "claimed" : badge.kind === "queued" ? "queued" : "";
   return (
-    <span className={`ibx-via ${cls}`} data-testid="ibx-claim">
+    <span className={`ibx-via ${cls}`} data-testid="ibx-claim" title={hint ?? undefined}>
       <Ico icon={badge.kind === "claimed" ? Check : Reply} sm />
       {badge.label}
     </span>

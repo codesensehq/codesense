@@ -38,6 +38,19 @@ describe("beginTileDrag", () => {
     expect(cb.onCancel).not.toHaveBeenCalled();
   });
 
+  it("clears a running text selection when the drag goes live, not on the press", () => {
+    const text = document.body.appendChild(document.createElement("p"));
+    text.textContent = "A note's text";
+    const selectText = () => window.getSelection()!.selectAllChildren(text);
+    selectText();
+    beginTileDrag({ x: 100, y: 100, pointerId: 1 }, callbacks());
+    window.dispatchEvent(pointer("pointermove", 101, 100));
+    expect(window.getSelection()!.isCollapsed).toBe(false);
+    window.dispatchEvent(pointer("pointermove", 120, 100));
+    expect(window.getSelection()!.rangeCount).toBe(0);
+    text.remove();
+  });
+
   it("a press released before the threshold is a click: nothing starts, drops or cancels", () => {
     const cb = callbacks();
     const drag = beginTileDrag({ x: 100, y: 100, pointerId: 1 }, cb);
@@ -115,6 +128,25 @@ describe("beginTileDrag", () => {
     document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     document.removeEventListener("keydown", heard);
     expect(heard).not.toHaveBeenCalled();
+  });
+
+  it("an OS file drag entering the window ends a drag whose release was lost, and lights nothing", () => {
+    const fileDrag = (types: string[]) => {
+      const e = new Event("dragenter", { bubbles: true, cancelable: true });
+      Object.defineProperty(e, "dataTransfer", { value: { types } });
+      return e;
+    };
+    const { cb } = liveDrag();
+    // An in-app drag (no files) is not the OS's: the tile drag goes on.
+    window.dispatchEvent(fileDrag(["text/plain"]));
+    expect(cb.onCancel).not.toHaveBeenCalled();
+    window.dispatchEvent(fileDrag(["Files"]));
+    expect(cb.onCancel).toHaveBeenCalledTimes(1);
+    expect(document.documentElement.classList.contains("dragging")).toBe(false);
+    // Nothing follows: the file drag's moves start no tile drag.
+    window.dispatchEvent(pointer("pointermove", 200, 200));
+    expect(cb.onMove).not.toHaveBeenCalled();
+    expect(cb.onDrop).not.toHaveBeenCalled();
   });
 
   it("cancel() is the one cancel path a caller uses, say for a tile closed mid-drag", () => {

@@ -35,12 +35,13 @@ import {
   resetBootReturnForTests,
   takeAppliedSeqs,
 } from "./boot-return";
-import { itemKeyForTab, type ItemKey } from "./item-key";
+import { canonicalItemKey, itemKeyForTab, type ItemKey } from "./item-key";
 import {
   applyReturnedItems,
   receiveItemsReturned,
   resetWaitingItemsForTests,
 } from "./items-returned";
+import { resetOwnerMapForTests } from "./owner-map";
 import { createSliceHolder, startRegistryClient } from "./registry-client";
 
 const applied = vi.mocked(windowMainStateApplied);
@@ -298,6 +299,28 @@ describe("returned items reach main through its load and its applied report", ()
     expect(tabs(DOCS)).toEqual([B_DOC]);
     await flush();
     expect(confirm.mock.calls).toEqual([[[12]]]);
+  });
+
+  it("an item in both a restored satellite and main's saved state opens only in the satellite", async () => {
+    // A crash mid-move left B in main's app-state.json and in a satellite's entry; the boot
+    // restored the satellite with B, so main's hydrate pull reads B as satellite-owned.
+    vi.mocked(windowGetSlice).mockResolvedValueOnce({
+      label: "main",
+      kind: "main",
+      number: 1,
+      version: 2,
+      layoutRef: null,
+      items: [],
+      pending: false,
+      owners: { [canonicalItemKey(B)]: "pane-0b8e4e2a-5b2a-4c1e-9f3a-7d6c5b4a3f21" },
+    });
+    journal([]);
+    try {
+      await reload(saved([B_DOC]));
+      expect(tabs(DOCS)).toEqual([]);
+    } finally {
+      resetOwnerMapForTests();
+    }
   });
 
   it("reload_with_outstanding_entry_opens_once", async () => {

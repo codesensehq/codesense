@@ -19,6 +19,11 @@ import { hasMod } from "@/shared/lib/shortcuts/keystroke";
 export const APPEARANCE_ROW_SPECS: SettingRowSpec[] = [
   { key: "mode", label: "Mode", keywords: ["light", "dark", "system", "appearance"] },
   {
+    key: "agentCursor",
+    label: "Agent cursor",
+    keywords: ["agent", "cursor", "pointer", "glide", "jump", "motion", "animation"],
+  },
+  {
     key: "appTheme",
     label: "Theme",
     keywords: [
@@ -113,6 +118,7 @@ export function AppearanceSection({ query }: { query: string }) {
   const id = useViewerStore((s) => s.settings.appTheme) ?? DEFAULT_APP_THEME;
   const terminalChoice = useViewerStore((s) => s.settings.terminalTheme);
   const update = useViewerStore((s) => s.updateSettings);
+  const agentCursor = useViewerStore((s) => s.settings.agentCursor);
   const root = useRef<HTMLDivElement>(null),
     origin = useRef<AppTheme | null>(null),
     settle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -211,6 +217,28 @@ export function AppearanceSection({ query }: { query: string }) {
                     onChange={() => setTheme(value)}
                   />
                   <span>{value[0].toUpperCase() + value.slice(1)}</span>
+                </label>
+              ))}
+            </fieldset>
+          </SettingRow>
+        </div>
+      )}
+      {show("agentCursor") && (
+        <div className="appearance-mode-row">
+          {/* How an agent's pointer moves between targets in the tiles; reduced motion jumps. */}
+          <SettingRow label="Agent cursor">
+            <fieldset className="appearance-modes">
+              <legend className="sr-only">Agent cursor</legend>
+              {(["glide", "jump"] as const).map((value) => (
+                <label key={value}>
+                  <input
+                    type="radio"
+                    name="agent-cursor"
+                    value={value}
+                    checked={(agentCursor ?? "glide") === value}
+                    onChange={() => update({ agentCursor: value })}
+                  />
+                  <span>{value === "glide" ? "Glide" : "Jump"}</span>
                 </label>
               ))}
             </fieldset>

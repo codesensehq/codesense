@@ -1109,6 +1109,8 @@ impl Launcher for AppLauncher {
                         "busy: a session is already active for handle '{handle}'"
                     ));
                 }
+                // A visible routine is a tile tab, added behind: it takes no focus.
+                crate::mcp::terminal_tile::place_launch_in_tile(&self.app, &handle, false);
                 self.app
                     .state::<DashboardLaunchState>()
                     .resolve(&handle)

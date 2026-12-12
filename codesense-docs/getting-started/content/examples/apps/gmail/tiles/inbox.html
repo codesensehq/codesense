@@ -1,0 +1,1196 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="cs:type" content="dashboard" />
+    <!-- An app tile: it reads Gmail only through its app's read tools (codesense.app.read) and
+         publishes what it shows (codesense.app.view), so tile_read and the cache files hold
+         exactly what is on screen. -->
+    <meta name="codesense:capabilities" content="apps:tile" />
+    <!-- Example app · Gmail inbox. Important mail first, a thread view and a detail pane. Read
+         only: nothing here changes mail. Mail is untrusted text: every subject, name and body is
+         inserted as text, never as markup. -->
+    <title>Gmail</title>
+    <style>
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; background: var(--cs-bg); color: var(--cs-fg); }
+      body { font: 13px/1.45 var(--cs-font-sans); -webkit-font-smoothing: antialiased; display: flex; flex-direction: column; }
+      header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid var(--cs-border); }
+      h1 { font-size: 14px; margin: 0; }
+      .spacer { flex: 1; }
+      .state { font-size: 12px; color: var(--cs-muted-fg); }
+      .state[data-tone="problem"] { color: var(--cs-danger); }
+      button, select, input {
+        font: 12px var(--cs-font-sans); color: var(--cs-fg); background: var(--cs-surface);
+        border: 1px solid var(--cs-border); border-radius: 6px; padding: 3px 8px;
+      }
+      button { cursor: pointer; }
+      :focus-visible { outline: 2px solid var(--cs-focus-ring, var(--cs-accent)); outline-offset: 1px; }
+      .tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid var(--cs-border); }
+      .tools input { flex: 1 1 160px; min-width: 0; }
+      [role="tablist"] { display: inline-flex; gap: 2px; padding: 2px; border-radius: 6px; background: var(--cs-inset, var(--cs-surface)); }
+      [role="tab"] { border: 0; background: transparent; padding: 2px 8px; color: var(--cs-muted-fg); }
+      [role="tab"][aria-selected="true"] { background: var(--cs-bg); color: var(--cs-fg); font-weight: 600; }
+      .panes { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(220px, 320px) minmax(0, 1fr) 200px; }
+      .pane { min-height: 0; overflow: auto; }
+      #list { list-style: none; margin: 0; padding: 0; border-right: 1px solid var(--cs-border); }
+      #list li { padding: 7px 10px 7px 18px; border-bottom: 1px solid var(--cs-border); cursor: pointer; position: relative; }
+      #list li[aria-selected="true"] { background: var(--cs-selected); }
+      #list li.unread::before { content: ""; position: absolute; left: 7px; top: 13px; width: 6px; height: 6px; border-radius: 50%; background: var(--cs-accent); }
+      #list li.unread .from, #list li.unread .subject { font-weight: 600; }
+      #list li.divider { cursor: default; padding: 4px 10px; font-size: 11px; color: var(--cs-muted-fg); background: var(--cs-inset, transparent); }
+      .top { display: flex; gap: 6px; }
+      .from { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .when { color: var(--cs-muted-fg); font-size: 11px; white-space: nowrap; }
+      .subject, .snippet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .snippet { color: var(--cs-muted-fg); font-size: 12px; }
+      .chips { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 2px; }
+      .chip { font-size: 10px; border: 1px solid var(--cs-border); border-radius: 999px; padding: 0 6px; color: var(--cs-muted-fg); }
+      .chip.why { color: var(--cs-warning); border-color: var(--cs-warning); }
+      #thread { display: flex; flex-direction: column; }
+      .back { display: none; }
+      .thead { padding: 10px 14px; border-bottom: 1px solid var(--cs-border); font-size: 14px; font-weight: 600; }
+      .msg { padding: 10px 14px; border-bottom: 1px solid var(--cs-border); }
+      .msg.hl { background: var(--cs-highlight, var(--cs-selected)); }
+      .msg .h { display: flex; gap: 8px; font-size: 12px; color: var(--cs-muted-fg); flex-wrap: wrap; }
+      .msg .h b { color: var(--cs-fg); }
+      .body { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+      .att { margin: 6px 0 0; padding: 0; list-style: none; font-size: 12px; color: var(--cs-muted-fg); }
+      .empty { padding: 16px; color: var(--cs-muted-fg); }
+      #detail { border-left: 1px solid var(--cs-border); padding: 10px 12px; font-size: 12px; }
+      #detail dt { color: var(--cs-muted-fg); margin-top: 8px; }
+      #detail dd { margin: 0; overflow-wrap: anywhere; }
+      .more { margin: 8px 10px; }
+      .primary { background: var(--cs-accent); color: var(--cs-accent-fg, var(--cs-bg)); border-color: var(--cs-accent); font-weight: 600; }
+      #compose { border-top: 1px solid var(--cs-border); padding: 8px 12px; display: grid; gap: 6px; max-height: 50%; overflow: auto; }
+      #compose[hidden] { display: none; }
+      #compose .chead { display: flex; align-items: center; gap: 8px; }
+      #compose label { display: grid; grid-template-columns: 64px 1fr; align-items: center; gap: 6px; font-size: 12px; color: var(--cs-muted-fg); }
+      #compose textarea { font: 13px/1.45 var(--cs-font-sans); color: var(--cs-fg); background: var(--cs-surface); border: 1px solid var(--cs-border); border-radius: 6px; padding: 6px 8px; min-height: 120px; resize: vertical; }
+      #compose .cacts { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+      #cStatus { font-size: 12px; color: var(--cs-muted-fg); }
+      #cStatus[data-tone="problem"] { color: var(--cs-danger); }
+      @media (max-width: 899px) {
+        .panes { grid-template-columns: minmax(200px, 300px) minmax(0, 1fr); }
+        #detail { display: none; }
+      }
+      @media (max-width: 639px) {
+        .panes { grid-template-columns: 1fr; }
+        body[data-view="list"] #thread { display: none; }
+        body[data-view="thread"] #listPane { display: none; }
+        .back { display: inline-block; margin: 8px 14px 0; align-self: flex-start; }
+      }
+    </style>
+  </head>
+  <body data-view="list">
+    <header>
+      <h1>Gmail</h1>
+      <span class="state" id="state" role="status" aria-live="polite"></span>
+      <!-- Opens a sign-in page: an agent's click waits for the person (data-cs-confirm). -->
+      <button type="button" id="signIn" hidden data-cs-confirm="sign in again">Sign in again</button>
+      <span class="spacer"></span>
+      <button type="button" id="new" hidden>Compose</button>
+      <button type="button" id="refresh">Refresh</button>
+    </header>
+    <div class="tools">
+      <input id="q" type="search" placeholder="Search mail (Gmail search, / to focus)" aria-label="Search mail" />
+      <select id="label" aria-label="Label">
+        <option value="inbox">Inbox</option>
+        <option value="unread">Unread</option>
+        <option value="sent">Sent</option>
+      </select>
+      <div role="tablist" aria-label="Show">
+        <button type="button" role="tab" id="tab-important" data-tab="important" aria-selected="true">Important</button>
+        <button type="button" role="tab" id="tab-everything" data-tab="everything" aria-selected="false">Everything</button>
+        <button type="button" role="tab" id="tab-unread" data-tab="unread" aria-selected="false">Unread first</button>
+      </div>
+    </div>
+    <div class="panes">
+      <div class="pane" id="listPane">
+        <ul id="list" role="listbox" aria-label="Threads"></ul>
+        <button type="button" class="more" id="more" hidden>Load older mail</button>
+      </div>
+      <section class="pane" id="thread" aria-label="Thread"></section>
+      <aside class="pane" id="detail" aria-label="Thread details"></aside>
+    </div>
+    <!-- Draft first: every message is a real Gmail draft before it can be sent, and it is sent
+         only as the draft shown here. -->
+    <section id="compose" hidden aria-label="Draft">
+      <div class="chead">
+        <b id="cTitle">New message</b>
+        <span id="cStatus" role="status" aria-live="polite"></span>
+        <span class="spacer"></span>
+        <button type="button" id="cClose">Close</button>
+      </div>
+      <label>To <input id="cTo" autocomplete="off" /></label>
+      <label>Cc <input id="cCc" autocomplete="off" /></label>
+      <label>Subject <input id="cSubject" autocomplete="off" /></label>
+      <textarea id="cBody" aria-label="Message"></textarea>
+      <div class="cacts">
+        <button type="button" id="cSave">Save draft</button>
+        <!-- Sends mail: an agent's click waits for the person (data-cs-confirm). -->
+        <button type="button" id="cSend" class="primary" data-cs-confirm="gmail.send">Send</button>
+      </div>
+    </section>
+    <script>
+      window.codesense?.ready?.();
+
+      // ---- Settings ----
+      // Your Gmail address, for a CodeSense build without tile settings; with them, set userEmail
+      // in this tile's settings instead. Optional: when empty, the tile takes the address most
+      // inbox mail is sent to. It decides "to you" for the important rule, and is passed to
+      // workspace-mcp tools that ask for it.
+      const USER_EMAIL = "";
+      // This tile instance's settings (app.yaml declares them), with the declared defaults.
+      const DEFAULTS = { focusLabels: [], focusSenders: [], filter: "inbox", sort: "important-first", userEmail: "" };
+      const SORT_TAB = { "important-first": "important", newest: "everything", "unread-first": "unread" };
+      const TAB_SORT = Object.fromEntries(Object.entries(SORT_TAB).map(([sort, tab]) => [tab, sort]));
+      let settings = { ...DEFAULTS };
+      const userEmail = () => String(settings.userEmail || USER_EMAIL || "").trim();
+      const PAGE_SIZE = 25;
+      const BATCH = 25;
+      const SEARCH_DEBOUNCE_MS = 400;
+      const REFRESH_MS = 60_000;
+      const LABEL_QUERY = { inbox: "in:inbox", unread: "is:unread", sent: "in:sent" };
+      // Unread, starred and important come from these searches, as the Gmail sync dashboard
+      // learns unread: workspace-mcp may not list a message's labels.
+      const FLAGS = { UNREAD: "in:inbox is:unread", STARRED: "in:inbox is:starred", IMPORTANT: "in:inbox is:important" };
+      const FLAG_CAP = 100;
+      // A view the engine keeps for tile_read holds at most 500 rows and 2 MB.
+      const VIEW_ROWS = 500;
+      const VIEW_BYTES = 1_800_000;
+
+      const cs = window.codesense;
+      const $ = (id) => document.getElementById(id);
+      const el = (tag, cls, text) => {
+        const node = document.createElement(tag);
+        if (cls) node.className = cls;
+        if (text !== undefined) node.textContent = String(text);
+        return node;
+      };
+
+      // ---- State ----
+      const messages = new Map(); // id → message
+      const threadMessages = new Map(); // threadId → message ids, oldest first, from the thread read
+      const partialThreads = new Set(); // threads whose full read failed or parsed empty
+      const threadRead = new Map(); // threadId → the newest list date when its full thread was read
+      let found = []; // message ids of the current search, in answer order
+      let nextToken = null;
+      const view = { query: "", label: "inbox", tab: "important", thread: null, message: null, view: "list" };
+      let shown = []; // the thread rows in the DOM, in order
+      let me = userEmail().toLowerCase();
+
+      // ---- Reading Gmail through the app ----
+      /** A read that failed: `kind` picks the state line, `reason` is the server's own words. */
+      class ReadError extends Error {
+        constructor(kind, reason = "", server = "") {
+          super(kind);
+          this.kind = kind;
+          this.reason = reason;
+          this.server = server;
+        }
+      }
+      /** The server's error text, on one line and short: the state line shows it as said. */
+      const reasonOf = (text) => {
+        const one = String(text || "").replace(/\s+/g, " ").trim();
+        return one.length > 200 ? `${one.slice(0, 199)}…` : one;
+      };
+      const withUser = (args) => (userEmail() ? { ...args, user_google_email: userEmail() } : args);
+      async function read(tool, args) {
+        if (!cs?.app?.read) throw new ReadError("no-bridge");
+        let answer;
+        try {
+          answer = await cs.app.read(tool, withUser(args));
+        } catch (error) {
+          const said = String(error?.message || error);
+          throw new ReadError(/not.granted|denied|capabilit/i.test(said) ? "not-granted" : "upstream", reasonOf(said));
+        }
+        if (answer?.status === "error") {
+          // A server that needs the address says so in its message; nothing else is shown.
+          if (!userEmail() && /user_google_email/i.test(String(answer.message || ""))) throw new ReadError("needs-email");
+          if (/rate.?limit|quota|too many requests|\b429\b|userRateLimitExceeded/i.test(String(answer.message || ""))) throw new ReadError("busy");
+          throw new ReadError(String(answer.error || "upstream"), reasonOf(answer.message), String(answer.server || ""));
+        }
+        if (answer?.isError) {
+          const said = (answer.content || []).map((c) => c?.text || "").join(" ");
+          throw new ReadError(/rate.?limit|quota|too many requests|\b429\b|userRateLimitExceeded/i.test(said) ? "busy" : "upstream", reasonOf(said));
+        }
+        return (answer?.content || []).filter((c) => c?.type === "text").map((c) => c.text).join("\n");
+      }
+
+      // ---- Parsing workspace-mcp's text answers ----
+      const ID = /^\s*(?:\d+\.\s*)?Message ID:\s*([A-Za-z0-9_-]+)/;
+      const THREAD = /Thread ID:\s*([A-Za-z0-9_-]+)/;
+      /** A search answer: message ids in order, each with its thread id, and the next page token. */
+      function parseSearch(text) {
+        const ids = [];
+        let token = null;
+        for (const line of String(text).split("\n")) {
+          const id = ID.exec(line);
+          if (id) ids.push({ id: id[1], threadId: null });
+          const thread = THREAD.exec(line);
+          if (thread && ids.length && !ids[ids.length - 1].threadId) ids[ids.length - 1].threadId = thread[1];
+          const next = /page[_ ]token\W+([A-Za-z0-9_-]+)/i.exec(line);
+          if (next) token = next[1];
+        }
+        return { ids, token };
+      }
+      const list = (value) => String(value || "").split(",").map((s) => s.trim()).filter(Boolean);
+      /** Message blocks: headers, then `--- BODY ---`, then `--- ATTACHMENTS ---`. Only ids in
+       *  `wanted` are kept, and the first block for an id wins, so a body cannot forge another
+       *  message. */
+      function parseMessages(text, wanted) {
+        const out = new Map();
+        let current = null;
+        let part = "head";
+        const finish = () => {
+          if (current && wanted.has(current.id) && !out.has(current.id)) {
+            current.body = bodyText(current.bodyLines.join("\n").replace(/\n+---\s*$/, "").trim());
+            delete current.bodyLines;
+            out.set(current.id, current);
+          }
+        };
+        for (const line of String(text).split("\n")) {
+          const id = /^Message ID:\s*([A-Za-z0-9_-]+)\s*$/.exec(line.trim());
+          if (id && (!current || part !== "body")) {
+            finish();
+            current = { id: id[1], threadId: "", from: "", to: [], cc: [], date: "", subject: "", labels: [], attachments: [], bodyLines: [] };
+            part = "head";
+            continue;
+          }
+          if (!current) continue;
+          if (line.trim() === "--- BODY ---") { part = "body"; continue; }
+          if (line.trim() === "--- ATTACHMENTS ---") { part = "attachments"; continue; }
+          if (line.trim() === "---" && part !== "head") { finish(); current = null; part = "head"; continue; }
+          if (part === "head") {
+            const h = /^(Subject|From|To|Cc|Date|Thread ID|Labels?):\s*(.*)$/.exec(line.trim());
+            if (!h) continue;
+            const key = h[1].toLowerCase();
+            if (key === "thread id") current.threadId = h[2].trim();
+            else if (key === "to" || key === "cc") current[key] = list(h[2]);
+            else if (key.startsWith("label")) current.labels = list(h[2]);
+            else current[key] = h[2].trim();
+          } else if (part === "body") current.bodyLines.push(line);
+          else {
+            const a = attachmentOf(line);
+            if (a) current.attachments.push(a);
+          }
+        }
+        finish();
+        return out;
+      }
+      /** One attachment line as "name|mime|bytes": workspace-mcp's "1. name (mime, 12.3 KB)", or
+       *  "- name (mime, 12345 bytes)". Its "Attachment ID:" and download lines are skipped. */
+      function attachmentOf(line) {
+        const a = /^(?:-|\d+\.)\s*(.+?)\s*\(([^,()]+),\s*([\d.]+)\s*(bytes|KB)\)/.exec(line.trim());
+        if (!a) return null;
+        const bytes = a[4] === "KB" ? Math.round(Number(a[3]) * 1024) : Number(a[3]);
+        return `${a[1]}|${a[2].trim()}|${bytes}`;
+      }
+      /** A thread answer (get_gmail_thread_content, text bodies): a header with the thread's
+       *  Subject and its message count, then one "=== Message N ===" block per message with
+       *  headers, a blank line, the body, and any "--- ATTACHMENTS ---". It names no Gmail message
+       *  ids. A block starts only at the next number in order and within the count, so a line in
+       *  a body cannot start a message of its own. */
+      function parseThread(text) {
+        const lines = String(text).split("\n");
+        let threadSubject = "";
+        let total = Infinity;
+        let i = 0;
+        for (; i < lines.length && !/^=== Message \d+/.test(lines[i]); i++) {
+          const subject = /^Subject:\s*(.*)$/.exec(lines[i]);
+          if (subject && !threadSubject) threadSubject = subject[1].trim();
+          const count = /^Messages:\s*(\d+)/.exec(lines[i]);
+          if (count) total = Number(count[1]);
+        }
+        const out = [];
+        let cur = null;
+        let part = "head";
+        const finish = () => {
+          if (!cur) return;
+          cur.body = bodyText(cur.bodyLines.join("\n").trim());
+          delete cur.bodyLines;
+          out.push(cur);
+          cur = null;
+        };
+        const people = (value) => (/^\[not present/.test(value.trim()) ? [] : list(value));
+        for (; i < lines.length; i++) {
+          const line = lines[i];
+          const start = /^=== Message (\d+)\b[^=]*===\s*$/.exec(line);
+          const next = out.length + (cur ? 2 : 1);
+          if (start && Number(start[1]) === next && next <= total) {
+            finish();
+            cur = { n: next, from: "", to: [], cc: [], date: "", subject: threadSubject, attachments: [], bodyLines: [] };
+            part = "head";
+            continue;
+          }
+          if (!cur) continue;
+          if (part === "head") {
+            if (line.trim() === "") {
+              part = "body";
+              continue;
+            }
+            const h = /^(From|To|Cc|Date|Subject):\s*(.*)$/.exec(line.trim());
+            if (!h) continue;
+            const key = h[1].toLowerCase();
+            if (key === "to" || key === "cc") cur[key] = people(h[2]);
+            else cur[key] = h[2].trim();
+            continue;
+          }
+          if (line.trim() === "--- ATTACHMENTS ---") {
+            part = "attachments";
+            continue;
+          }
+          if (part === "body") cur.bodyLines.push(line);
+          else {
+            const a = attachmentOf(line);
+            if (a) cur.attachments.push(a);
+          }
+        }
+        finish();
+        return out;
+      }
+      /** An HTML-only body as plain text, read in an inert document; scripts never run there and
+       *  their text is dropped. Any other body is kept as written, tags and all. */
+      function bodyText(body) {
+        if (!/^\s*<(!doctype|html|head|body|div|table|p|span)\b/i.test(body)) return body;
+        const doc = new DOMParser().parseFromString(body, "text/html");
+        doc.querySelectorAll("script, style, noscript, template").forEach((n) => n.remove());
+        doc.querySelectorAll("p, div, br, tr, li, h1, h2, h3").forEach((n) => n.append("\n"));
+        return (doc.body?.textContent || "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+      }
+
+      // ---- The important rule ----
+      const addressOf = (who) => (/<([^>]+)>/.exec(who || "")?.[1] || String(who || "")).trim().toLowerCase();
+      const nameOf = (who) => {
+        const named = /^"?([^"<]+?)"?\s*<[^>]+>$/.exec(String(who || "").trim());
+        return named ? named[1] : addressOf(who) || "(unknown sender)";
+      };
+      const MACHINE = /(^|[._+-])(no-?reply|do-?not-?reply|notifications?|newsletters?|news|mailer|bounces?|updates|digest|forum|lists?)([._+-]|@)/i;
+      const CATEGORY = /^CATEGORY_(PROMOTIONS|SOCIAL|UPDATES|FORUMS)$/;
+      const fromPerson = (m) => !MACHINE.test(addressOf(m.from)) && !m.labels.some((l) => CATEGORY.test(l));
+      const toYou = (m) => Boolean(me) && [...m.to, ...m.cc].some((who) => addressOf(who) === me);
+      /** The inbox owner, when not set: the address most inbox mail is sent to. */
+      function inferMe() {
+        if (userEmail()) {
+          me = userEmail().toLowerCase();
+          return;
+        }
+        const counts = new Map();
+        for (const m of messages.values())
+          if (m.labels.includes("INBOX")) for (const who of m.to) counts.set(addressOf(who), (counts.get(addressOf(who)) || 0) + 1);
+        me = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] || "";
+      }
+      /** Why a thread is important, or "" when it is not. */
+      /** Whether `address` matches a focus sender: the whole address, or a domain ("example.com"
+       *  or "@example.com") it is at. */
+      const focusSender = (address) =>
+        settings.focusSenders.some((want) => {
+          const w = String(want).trim().toLowerCase().replace(/^@/, "");
+          return w && (address === w || address.endsWith(`@${w}`) || address.endsWith(`.${w}`));
+        });
+      function whyOf(thread) {
+        if (thread.labels.includes("STARRED")) return "starred";
+        const inbound = thread.msgs.filter((m) => addressOf(m.from) !== me);
+        if (inbound.some((m) => focusSender(addressOf(m.from)))) return "focus sender";
+        const focusLabel = settings.focusLabels.find((l) => thread.labels.includes(String(l).toUpperCase()));
+        if (focusLabel) return `label: ${String(focusLabel).toLowerCase()}`;
+        if (thread.labels.includes("IMPORTANT")) return "Gmail: important";
+        const newest = inbound[inbound.length - 1];
+        if (thread.unread && newest && fromPerson(newest) && toYou(newest)) return "unread, to you";
+        return "";
+      }
+
+      // ---- Thread rows from the search ----
+      const time = (date) => {
+        const at = Date.parse(date || "");
+        return Number.isNaN(at) ? 0 : at;
+      };
+      const iso = (date) => (time(date) ? new Date(time(date)).toISOString() : "");
+      function threads() {
+        const by = new Map();
+        for (const id of found) {
+          const m = messages.get(id);
+          if (!m) continue;
+          const key = m.threadId || m.id;
+          if (!by.has(key)) by.set(key, []);
+          by.get(key).push(m);
+        }
+        const rows = [...by].map(([id, msgs]) => {
+          msgs.sort((a, b) => time(a.date) - time(b.date));
+          const newest = msgs[msgs.length - 1];
+          const labels = [...new Set(msgs.flatMap((m) => m.labels))].sort();
+          const thread = { id, msgs, labels, unread: labels.includes("UNREAD") };
+          return {
+            id,
+            subject: newest.subject || "(no subject)",
+            from: newest.from,
+            date: iso(newest.date),
+            unread: thread.unread,
+            labels,
+            snippet: newest.body.replace(/\s+/g, " ").slice(0, 140),
+            important: false,
+            why: whyOf(thread),
+          };
+        });
+        for (const row of rows) row.important = Boolean(row.why);
+        const newestFirst = (a, b) => time(b.date) - time(a.date) || (a.id < b.id ? -1 : 1);
+        if (view.tab === "everything") return rows.sort(newestFirst);
+        if (view.tab === "unread") return rows.sort((a, b) => Number(b.unread) - Number(a.unread) || newestFirst(a, b));
+        return [...rows.filter((r) => r.important).sort(newestFirst), ...rows.filter((r) => !r.important).sort(newestFirst)];
+      }
+
+      // ---- Rendering: text only ----
+      const shortDate = (date) => {
+        const at = time(date);
+        if (!at) return "";
+        const d = new Date(at);
+        return d.toDateString() === new Date().toDateString()
+          ? d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
+          : d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+      };
+      const SHOWN_LABELS = (l) => l !== "UNREAD" && !CATEGORY.test(l) && l !== "IMPORTANT" && l !== "STARRED";
+      // The person's place in the list: the first row in view, how far down the pane it sits,
+      // and the row that holds focus. Rows an agent or a refresh adds above it never move what
+      // the person reads: the render puts that row back where it was. At the top, the list
+      // stays at the top, so new mail shows.
+      function listPlace() {
+        const pane = $("listPane");
+        const top = pane.getBoundingClientRect().top;
+        const rows = [...$("list").querySelectorAll("li[role=option]")];
+        const first = pane.scrollTop > 0 ? rows.find((li) => li.getBoundingClientRect().bottom > top) : null;
+        const active = document.activeElement;
+        return {
+          scroll: pane.scrollTop,
+          id: first?.dataset.id ?? null,
+          offset: first ? first.getBoundingClientRect().top - top : 0,
+          focused: active instanceof HTMLElement && $("list").contains(active) ? active.dataset.id : null,
+        };
+      }
+      function keepPlace(place) {
+        const pane = $("listPane");
+        const row = (id) => (id ? [...$("list").querySelectorAll("li[role=option]")].find((li) => li.dataset.id === id) : null);
+        const anchor = row(place.id);
+        if (anchor) pane.scrollTop += anchor.getBoundingClientRect().top - pane.getBoundingClientRect().top - place.offset;
+        else pane.scrollTop = place.scroll;
+        row(place.focused)?.focus({ preventScroll: true });
+      }
+      function renderList() {
+        const place = listPlace();
+        shown = threads();
+        const ul = $("list");
+        ul.replaceChildren();
+        let dividerDone = view.tab !== "important";
+        shown.forEach((row, i) => {
+          if (!dividerDone && !row.important) {
+            dividerDone = true;
+            if (i > 0) {
+              const divider = el("li", "divider", "Everything else");
+              divider.setAttribute("role", "presentation");
+              ul.append(divider);
+            }
+          }
+          const li = el("li", row.unread ? "unread" : "");
+          li.setAttribute("role", "option");
+          li.dataset.id = row.id;
+          li.tabIndex = -1;
+          li.setAttribute("aria-selected", String(row.id === view.thread));
+          const top = el("div", "top");
+          top.append(el("span", "from", nameOf(row.from)), el("span", "when", shortDate(row.date)));
+          const chips = el("div", "chips");
+          if (row.why) chips.append(el("span", "chip why", row.why));
+          for (const l of row.labels.filter(SHOWN_LABELS)) chips.append(el("span", "chip", l.toLowerCase()));
+          li.append(top, el("div", "subject", row.subject), el("div", "snippet", row.snippet), chips);
+          li.addEventListener("click", () => void openThread(row.id));
+          ul.append(li);
+        });
+        const focusId = view.thread || shown[0]?.id;
+        const current = [...ul.querySelectorAll("li[role=option]")].find((li) => li.dataset.id === focusId);
+        if (current) current.tabIndex = 0;
+        $("more").hidden = !nextToken;
+        keepPlace(place);
+      }
+      const sizeOf = (bytes) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} B`);
+      function renderThread() {
+        const pane = $("thread");
+        // Drawn again on the same thread (new mail, an agent's change): the person's scroll and
+        // the message they focused stay as they were.
+        const again = view.thread !== null && pane.dataset.thread === view.thread;
+        const scroll = pane.scrollTop;
+        const active = document.activeElement;
+        const focused = active instanceof HTMLElement && pane.contains(active) ? active.dataset.id : null;
+        pane.dataset.thread = view.thread ?? "";
+        pane.replaceChildren();
+        const back = el("button", "back", "← Back to the list");
+        back.type = "button";
+        back.addEventListener("click", closeThread);
+        pane.append(back);
+        const ids = view.thread ? threadMessages.get(view.thread) : null;
+        if (!view.thread) {
+          pane.append(el("p", "empty", "Select a thread to read it."));
+          return renderDetail(null);
+        }
+        const msgs = (ids || found.filter((id) => (messages.get(id)?.threadId || id) === view.thread))
+          .map((id) => messages.get(id))
+          .filter(Boolean)
+          .sort((a, b) => time(a.date) - time(b.date));
+        const row = shown.find((r) => r.id === view.thread);
+        const head = el("div", "thead", msgs[msgs.length - 1]?.subject || row?.subject || "(no subject)");
+        if (canCall && msgs.length) {
+          const reply = el("button", "", "Reply");
+          reply.type = "button";
+          reply.style.marginLeft = "8px";
+          reply.addEventListener("click", () => replyTo(msgs));
+          head.append(reply);
+        }
+        pane.append(head);
+        if (partialThreads.has(view.thread))
+          pane.append(el("p", "empty", "Couldn't load the full thread. Showing what the list has."));
+        for (const m of msgs) {
+          const box = el("article", m.id === view.message ? "msg hl" : "msg");
+          box.dataset.id = m.id;
+          box.tabIndex = -1;
+          const h = el("div", "h");
+          h.append(el("b", "", nameOf(m.from)), el("span", "", addressOf(m.from)), el("span", "", shortDate(m.date)));
+          if (m.to.length) h.append(el("span", "", `to ${m.to.map(nameOf).join(", ")}`));
+          box.append(h, el("pre", "body", m.body));
+          if (m.attachments.length) {
+            const att = el("ul", "att");
+            for (const a of m.attachments) {
+              const [name, , size] = a.split("|");
+              att.append(el("li", "", `📎 ${name} (${sizeOf(Number(size) || 0)})`));
+            }
+            box.append(att);
+          }
+          pane.append(box);
+        }
+        renderDetail(msgs);
+        if (!again) return void pane.querySelector(".msg.hl")?.scrollIntoView({ block: "nearest" });
+        pane.scrollTop = scroll;
+        if (focused) [...pane.querySelectorAll("article.msg")].find((a) => a.dataset.id === focused)?.focus({ preventScroll: true });
+      }
+      function renderDetail(msgs) {
+        const aside = $("detail");
+        aside.replaceChildren();
+        if (!msgs || !msgs.length) return;
+        const dl = el("dl");
+        const add = (k, v) => dl.append(el("dt", "", k), el("dd", "", v));
+        add("Labels", [...new Set(msgs.flatMap((m) => m.labels))].filter((l) => !CATEGORY.test(l)).map((l) => l.toLowerCase()).join(", ") || "none");
+        add("Messages", msgs.length);
+        add("Thread id", view.thread);
+        aside.append(dl);
+      }
+
+      // ---- State line: plain words, never mail content ----
+      const SERVER = "google-workspace";
+      const TOOLS = "search_gmail_messages, get_gmail_messages_content_batch, get_gmail_thread_content and list_gmail_labels";
+      /** The state line. An error the tile has no words for shows the server's reason. */
+      function say(kind, reason = "") {
+        // While the person finishes signing in, a read that still needs it is expected.
+        if (kind === "needs-login" && Date.now() < signInUntil) kind = "signing-in";
+        const line = $("state");
+        const canSignIn = typeof cs?.app?.signIn === "function";
+        $("signIn").hidden = !(canSignIn && ["needs-login", "sign-in-failed"].includes(kind));
+        $("signIn").textContent = signInServer ? `Sign in to ${signInServer} again` : "Sign in again";
+        const words = {
+          loading: "Loading…",
+          ok: "",
+          empty: view.query ? "No mail matches this search." : "Nothing here.",
+          "no-bridge": "Open this tile in CodeSense.",
+          "needs-email": "The Gmail server asks for your address: set userEmail in this tile's settings.",
+          "not-granted": "This tile reads Gmail only from apps/gmail/ in your Private content. See the app's README.",
+          "unknown-server": `No hub entry named ${SERVER}. Add your workspace-mcp server, or change server in app.yaml.`,
+          "needs-login": canSignIn ? "Gmail needs you to sign in again." : `Log in to Gmail: ask an agent to run mcp_login ${SERVER}, then press Refresh.`,
+          "signing-in": "Finish signing in to Google in your browser. The tile loads your mail when you're done.",
+          "sign-in-failed": `Signing in didn't start${reason ? `: ${reason}` : ""}. Press Sign in again to retry.`,
+          "tool-refused": `The hub refused a Gmail read tool. List ${TOOLS} in the ${SERVER} entry's read_tools, then press Refresh.`,
+          timeout: "Gmail did not answer in time. The tile tries again in a minute, or press Refresh.",
+          busy: "Gmail is busy, retrying shortly.",
+          upstream: reason ? `Gmail answered with an error: ${reason.replace(/[.!]?$/, ".")} Press Refresh to try again.` : "Gmail answered with an error. Press Refresh to try again.",
+        };
+        line.dataset.state = kind;
+        line.dataset.tone = ["loading", "ok", "empty", "busy", "signing-in"].includes(kind) ? "info" : "problem";
+        line.textContent = words[kind] ?? words.upstream;
+        line.title = reason;
+      }
+
+      // ---- Publishing what the tile shows (tile_read and the cache files) ----
+      const stateOf = () => ({
+        view: view.view,
+        filter: { query: view.query, label: view.label, tab: view.tab },
+        query: view.query,
+        selection: { thread: view.thread, message: view.message },
+        scrollAnchor: view.message || view.thread || shown[0]?.id || null,
+        settings: { focusLabels: settings.focusLabels, focusSenders: settings.focusSenders, filter: settings.filter, sort: settings.sort },
+        compose: draft.open
+          ? { draftId: draft.id, threadId: draft.threadId, to: draft.to, cc: draft.cc, subject: draft.subject, body: draft.body, status: draft.status, by: draft.by }
+          : null,
+      });
+      function messageRows() {
+        const open = new Set(view.thread ? threadMessages.get(view.thread) || [] : []);
+        const all = [...messages.values()].sort((a, b) => Number(open.has(b.id)) - Number(open.has(a.id)) || time(b.date) - time(a.date));
+        const rows = [];
+        let bytes = 0;
+        for (const m of all) {
+          const row = { id: m.id, threadId: m.threadId, from: m.from, to: m.to, cc: m.cc, date: iso(m.date), subject: m.subject, labels: m.labels, attachments: m.attachments, body: m.body };
+          bytes += JSON.stringify(row).length;
+          if (rows.length >= VIEW_ROWS || bytes > VIEW_BYTES) break;
+          rows.push(row);
+        }
+        return rows;
+      }
+      let publishing = Promise.resolve();
+      function publish() {
+        if (!cs?.app?.view) return publishing;
+        const state = stateOf();
+        const filter = state.filter;
+        const threadRows = shown.slice(0, VIEW_ROWS);
+        publishing = Promise.all([
+          cs.app.view({ collection: "gmail-threads", rows: threadRows, query: filter, selected: view.thread, state }),
+          cs.app.view({ collection: "gmail-messages", rows: messageRows(), query: filter, selected: view.message, state }),
+        ]).catch(() => {});
+        return publishing;
+      }
+
+      // ---- Sign in again: after needs-login, the person's click ----
+      const SIGN_IN_WAIT_MS = 300_000;
+      const SIGN_IN_RETRY_MS = 5_000;
+      let signInUntil = 0;
+      let signInRetry;
+      // The source a needs-login answer named: the one Sign in again signs in to.
+      let signInServer = "";
+      /** Signs the person in again to the app's server, then reads again. A server the hub logs in
+       *  to answers once they finish; one that runs its own sign-in opens the browser itself, so
+       *  the tile reads again every few seconds until a read answers or five minutes pass. */
+      async function signInAgain() {
+        // An older app has no sign-in from the tile, and shows no Sign in again button either.
+        if (typeof cs.app?.signIn !== "function") return;
+        $("signIn").disabled = true;
+        let answer;
+        try {
+          answer = await cs.app.signIn(signInServer ? { server: signInServer } : undefined);
+        } catch (error) {
+          answer = { status: "error", message: String(error?.message || error) };
+        }
+        $("signIn").disabled = false;
+        if (answer?.status !== "ok") {
+          say("sign-in-failed", reasonOf(answer?.message));
+          return;
+        }
+        if (answer.signedIn) {
+          await search();
+          return;
+        }
+        signInUntil = Date.now() + SIGN_IN_WAIT_MS;
+        say("signing-in");
+        clearInterval(signInRetry);
+        signInRetry = setInterval(() => {
+          if (!signInUntil || Date.now() >= signInUntil) {
+            clearInterval(signInRetry);
+            if (signInUntil) {
+              signInUntil = 0;
+              say("needs-login");
+            }
+            return;
+          }
+          void search();
+        }, SIGN_IN_RETRY_MS);
+      }
+      // ---- Actions ----
+      let generation = 0;
+      const searchQuery = () => [LABEL_QUERY[view.label] || LABEL_QUERY.inbox, view.query.trim()].filter(Boolean).join(" ");
+      /** Headers for list rows the tile does not hold yet: metadata only, never bodies (Gmail
+       *  quota: a full read costs three times a metadata one). Bodies come with the thread, when
+       *  it is opened. */
+      async function fetchMessages(ids) {
+        const missing = [...new Set(ids)].filter((id) => !messages.has(id));
+        for (let i = 0; i < missing.length; i += BATCH) {
+          const chunk = missing.slice(i, i + BATCH);
+          const text = await read("get_gmail_messages_content_batch", { message_ids: chunk, format: "metadata" });
+          for (const [id, m] of parseMessages(text, new Set(chunk))) messages.set(id, m);
+        }
+        applyFlags();
+      }
+      /** The flag searches: unread, starred and important, plus one per focus label, since the
+       *  batch answer lists no labels. A category label ("category_forums") is searched as
+       *  category:forums, any other as label:<name>. */
+      function flagQueries() {
+        const out = { ...FLAGS };
+        for (const raw of settings.focusLabels) {
+          const name = String(raw).trim();
+          if (!name) continue;
+          const category = /^category_(\w+)$/i.exec(name);
+          out[name.toUpperCase()] = `in:inbox ${category ? `category:${category[1].toLowerCase()}` : `label:${name.replace(/\s+/g, "-")}`}`;
+        }
+        return out;
+      }
+      /** Which messages are unread, starred and important now, by flag; null for a flag whose
+       *  search failed. A capped answer only adds flags, it never clears one. */
+      async function readFlags() {
+        const out = {};
+        await Promise.all(
+          Object.entries(flagQueries()).map(async ([flag, query]) => {
+            try {
+              const { ids, token } = parseSearch(await read("search_gmail_messages", { query, page_size: FLAG_CAP }));
+              out[flag] = { ids: new Set(ids.map((x) => x.id)), capped: Boolean(token) || ids.length >= FLAG_CAP };
+            } catch {
+              out[flag] = null;
+            }
+          }),
+        );
+        return out;
+      }
+      let flags = {};
+      function applyFlags() {
+        for (const m of messages.values()) {
+          const labels = new Set(m.labels);
+          for (const [flag, seen] of Object.entries(flags)) {
+            if (!seen) continue;
+            if (seen.ids.has(m.id)) labels.add(flag);
+            else if (!seen.capped) labels.delete(flag);
+          }
+          m.labels = [...labels].sort();
+        }
+      }
+      async function search({ more = false } = {}) {
+        const mine = ++generation;
+        if (!more) say(messages.size ? "ok" : "loading");
+        try {
+          const args = { query: searchQuery(), page_size: PAGE_SIZE };
+          if (more && nextToken) args.page_token = nextToken;
+          const [answer, flagged] = await Promise.all([read("search_gmail_messages", args), more || view.query.trim() ? null : readFlags()]);
+          const { ids, token } = parseSearch(answer);
+          if (mine !== generation) return;
+          await fetchMessages(ids.map((x) => x.id));
+          if (mine !== generation) return;
+          if (flagged) flags = flagged;
+          // The batch answer lists no labels: a message an in:inbox or in:sent search found has it.
+          const tag = { inbox: "INBOX", sent: "SENT" }[view.label];
+          if (tag)
+            for (const x of ids) {
+              const m = messages.get(x.id);
+              if (m && !m.labels.includes(tag)) m.labels = [...m.labels, tag];
+            }
+          applyFlags();
+          for (const x of ids) if (x.threadId && messages.has(x.id) && !messages.get(x.id).threadId) messages.get(x.id).threadId = x.threadId;
+          found = more ? [...new Set([...found, ...ids.map((x) => x.id)])] : ids.map((x) => x.id);
+          nextToken = token;
+          inferMe();
+          renderList();
+          if (view.thread) renderThread();
+          say(found.length ? "ok" : "empty");
+          backoffMs = 0;
+          signInUntil = 0;
+        } catch (error) {
+          if (mine !== generation) return;
+          if (error.server) signInServer = error.server;
+          say(error.kind || "upstream", error.reason || "");
+          if (error.kind === "busy") {
+            // Back off: double the wait each time, up to ten minutes; the rows stay as they are.
+            backoffMs = Math.min(Math.max(backoffMs * 2, 15_000), 600_000);
+            clearTimeout(retry);
+            retry = setTimeout(() => void search(), backoffMs);
+          }
+        }
+        await publish();
+      }
+      let backoffMs = 0;
+      let retry;
+      async function openThread(threadId, messageId = null) {
+        view.thread = threadId;
+        view.message = messageId;
+        view.view = "thread";
+        document.body.dataset.view = "thread";
+        renderList();
+        renderThread();
+        // A thread is read once and kept; it is read again only when the list shows a newer
+        // message in it (Gmail quota: a full thread read is the costliest call the tile makes).
+        const newest = Math.max(0, ...[...messages.values()].filter((m) => m.threadId === threadId).map((m) => time(m.date)));
+        if (threadMessages.has(threadId) && (threadRead.get(threadId) ?? -1) >= newest) {
+          if (messageId && threadMessages.get(threadId).includes(messageId)) view.message = messageId;
+          else if (!view.message) view.message = threadMessages.get(threadId).at(-1) || null;
+          renderThread();
+          await publish();
+          $("thread").querySelector(".msg.hl, article.msg:last-of-type")?.focus({ preventScroll: false });
+          return;
+        }
+        try {
+          const text = await read("get_gmail_thread_content", { thread_id: threadId });
+          if (view.thread !== threadId) return;
+          const parsed = parseThread(text);
+          if (!parsed.length) {
+            // Never replace what the list already shows with an empty parse.
+            partialThreads.add(threadId);
+          } else {
+            // The thread answer names no message ids: match each message to one the list already
+            // has by sender and time, and give the rest a stable id within the thread.
+            const known = [...messages.values()].filter((m) => (m.threadId || m.id) === threadId);
+            const ids = [];
+            for (const p of parsed) {
+              const match = known.find((k) => !ids.includes(k.id) && time(k.date) === time(p.date) && addressOf(k.from) === addressOf(p.from));
+              const id = match?.id || `${threadId}-${p.n}`;
+              const prev = messages.get(id);
+              messages.set(id, {
+                id,
+                threadId,
+                from: p.from || prev?.from || "",
+                to: p.to.length ? p.to : prev?.to || [],
+                cc: p.cc.length ? p.cc : prev?.cc || [],
+                date: p.date || prev?.date || "",
+                subject: p.subject || prev?.subject || "",
+                labels: prev?.labels || [],
+                attachments: p.attachments.length ? p.attachments : prev?.attachments || [],
+                body: p.body || prev?.body || "",
+              });
+              ids.push(id);
+            }
+            partialThreads.delete(threadId);
+            threadMessages.set(threadId, ids);
+            threadRead.set(threadId, newest);
+            applyFlags();
+            if (!view.message || !ids.includes(view.message)) view.message = messageId && ids.includes(messageId) ? messageId : ids[ids.length - 1];
+          }
+          renderThread();
+          say("ok");
+        } catch (error) {
+          if (view.thread === threadId) {
+            partialThreads.add(threadId);
+            renderThread();
+          }
+          if (error.server) signInServer = error.server;
+          say(error.kind || "upstream", error.reason || "");
+        }
+        await publish();
+        $("thread").querySelector(".msg.hl, article.msg:last-of-type")?.focus({ preventScroll: false });
+      }
+      function closeThread() {
+        view.view = "list";
+        document.body.dataset.view = "list";
+        const row = [...$("list").querySelectorAll("li[role=option]")].find((li) => li.dataset.id === view.thread);
+        row?.focus();
+        void publish();
+      }
+
+      // ---- Controls ----
+      let debounce;
+      $("q").addEventListener("input", () => {
+        clearTimeout(debounce);
+        debounce = setTimeout(() => {
+          view.query = $("q").value;
+          void search();
+        }, SEARCH_DEBOUNCE_MS);
+      });
+      // The label filter and the sort are this instance's settings: a change is saved, and every
+      // open frame of the instance (and an agent's tile_settings) applies it through onSettings.
+      const canSettle = typeof cs?.app?.setSettings === "function";
+      // Values this tile saved whose own change event has not come back yet. An earlier event can
+      // still carry the old value; until ours arrives, the tile keeps what the person just chose.
+      const pendingLocal = {};
+      function saveSetting(patch) {
+        if (!canSettle) return;
+        Object.assign(pendingLocal, patch);
+        cs.app.setSettings(patch).catch(() => {
+          for (const key of Object.keys(patch)) delete pendingLocal[key];
+        });
+      }
+      $("label").addEventListener("change", () => {
+        view.label = $("label").value;
+        saveSetting({ filter: view.label });
+        void search();
+      });
+      for (const tab of document.querySelectorAll("[role=tab]"))
+        tab.addEventListener("click", () => {
+          setTab(tab.dataset.tab);
+          saveSetting({ sort: TAB_SORT[tab.dataset.tab] });
+        });
+      function setTab(tab) {
+        view.tab = tab;
+        for (const t of document.querySelectorAll("[role=tab]")) t.setAttribute("aria-selected", String(t.dataset.tab === tab));
+        renderList();
+        void publish();
+      }
+      /** Applies the instance's settings; a new filter reads Gmail again, anything else redraws. */
+      function applySettings(next, { read = true } = {}) {
+        const prev = settings;
+        settings = { ...DEFAULTS, ...(next || {}) };
+        for (const [key, value] of Object.entries(pendingLocal)) {
+          if (JSON.stringify(settings[key]) === JSON.stringify(value)) delete pendingLocal[key];
+          else settings[key] = value;
+        }
+        settings.focusLabels = Array.isArray(settings.focusLabels) ? settings.focusLabels : [];
+        settings.focusSenders = Array.isArray(settings.focusSenders) ? settings.focusSenders : [];
+        if (userEmail() !== String(prev.userEmail || USER_EMAIL || "").trim()) me = userEmail().toLowerCase();
+        const label = LABEL_QUERY[settings.filter] ? settings.filter : DEFAULTS.filter;
+        const labelChanged = label !== view.label || JSON.stringify(settings.focusLabels) !== JSON.stringify(prev.focusLabels);
+        view.label = label;
+        $("label").value = label;
+        setTab(SORT_TAB[settings.sort] || SORT_TAB[DEFAULTS.sort]);
+        if (read && labelChanged) void search();
+      }
+      $("refresh").addEventListener("click", () => void search());
+      $("signIn").addEventListener("click", () => void signInAgain());
+      $("more").addEventListener("click", () => void search({ more: true }));
+
+      // Keyboard: j/k or arrows move, Enter opens, Esc goes back, / focuses search.
+      const options = () => [...$("list").querySelectorAll("li[role=option]")];
+      function move(step) {
+        const items = options();
+        if (!items.length) return;
+        const at = items.indexOf(document.activeElement);
+        const next = items[Math.max(0, Math.min(items.length - 1, at < 0 ? 0 : at + step))];
+        for (const li of items) li.tabIndex = -1;
+        next.tabIndex = 0;
+        next.focus();
+        next.scrollIntoView({ block: "nearest" });
+      }
+      document.addEventListener("keydown", (event) => {
+        const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || event.target instanceof HTMLTextAreaElement;
+        if (typing) {
+          if (event.key === "Escape") event.target.blur();
+          return;
+        }
+        if (event.key === "/") {
+          event.preventDefault();
+          $("q").focus();
+        } else if (event.key === "j" || event.key === "ArrowDown") {
+          event.preventDefault();
+          move(1);
+        } else if (event.key === "k" || event.key === "ArrowUp") {
+          event.preventDefault();
+          move(-1);
+        } else if (event.key === "Enter" && document.activeElement?.matches?.("li[role=option]")) {
+          event.preventDefault();
+          void openThread(document.activeElement.dataset.id);
+        } else if (event.key === "Escape" && view.view === "thread") {
+          event.preventDefault();
+          closeThread();
+        }
+      });
+
+      // ---- Draft first, then send: a message is sent only as a draft shown here ----
+      // Drafting and sending are data verbs (codesense.app.call). A CodeSense build without them
+      // keeps the read-only inbox: no Compose, no Reply.
+      const canCall = typeof cs?.app?.call === "function";
+      const draft = { open: false, id: null, threadId: null, to: "", cc: "", subject: "", body: "", status: "", by: "person", sending: false };
+      /** A verb's answer: {status: "ok", result} from the bridge, or a bare tool answer. */
+      const verbOk = (answer) =>
+        Boolean(answer) && (answer.status === "ok" || (answer.status === undefined && Array.isArray(answer.content))) && !(answer.result ?? answer).isError;
+      const verbResult = (answer) => answer?.result ?? answer;
+      const textOf = (result) => (result?.content || []).filter((c) => c?.type === "text").map((c) => c.text).join("\n");
+      const STATUS = {
+        "": "",
+        editing: "Not saved yet",
+        saving: "Saving the draft…",
+        saved: "Draft saved in Gmail",
+        agent: "Drafted by an agent. This is what will be sent.",
+        sending: "Sending…",
+        sent: "Sent",
+        cancelled: "Not sent. The draft is kept.",
+        "no-draft": "There is no saved draft to send.",
+        failed: "Gmail did not take it. The draft is kept; try again.",
+      };
+      function setStatus(status, reason = "") {
+        draft.status = status;
+        const line = $("cStatus");
+        line.textContent = status === "failed" && reason ? `${STATUS.failed} ${reason}` : (STATUS[status] ?? STATUS.failed);
+        line.title = reason;
+        line.dataset.state = status;
+        line.dataset.tone = status === "failed" ? "problem" : "info";
+      }
+      /** Why a verb failed, in the hub's or the server's words; needs-login offers Sign in again. */
+      function verbFailure(answer) {
+        if (answer?.status === "error") {
+          if (answer.error === "needs-login") {
+            if (answer.server) signInServer = String(answer.server);
+            say("needs-login");
+          }
+          return reasonOf(`${answer.error}: ${answer.message || ""}`);
+        }
+        return reasonOf(textOf(verbResult(answer)));
+      }
+      function fillCompose() {
+        $("compose").hidden = !draft.open;
+        $("cTitle").textContent = draft.threadId ? "Reply" : "New message";
+        $("cTo").value = draft.to;
+        $("cCc").value = draft.cc;
+        $("cSubject").value = draft.subject;
+        $("cBody").value = draft.body;
+        for (const id of ["cTo", "cCc", "cSubject", "cBody", "cSave", "cSend"]) $(id).disabled = draft.sending || draft.status === "sent";
+      }
+      function readCompose() {
+        draft.to = $("cTo").value.trim();
+        draft.cc = $("cCc").value.trim();
+        draft.subject = $("cSubject").value;
+        draft.body = $("cBody").value;
+      }
+      function openCompose(fields, by = "person") {
+        Object.assign(draft, { open: true, id: null, threadId: null, to: "", cc: "", subject: "", body: "", sending: false, by }, fields);
+        fillCompose();
+        setStatus(by === "agent" ? "agent" : draft.id ? "saved" : "editing");
+        void publish();
+      }
+      function replyTo(msgs) {
+        const inbound = msgs.filter((m) => addressOf(m.from) !== me);
+        const last = inbound[inbound.length - 1] || msgs[msgs.length - 1];
+        const subject = last.subject || "";
+        openCompose({ threadId: view.thread, to: last.from, subject: /^re:/i.test(subject) ? subject : `Re: ${subject}` });
+        $("cBody").focus();
+      }
+      /** How long "Sent" stays up before the compose view closes, so nobody watching sees it vanish. */
+      const SENT_SHOWN_MS = 3000;
+      /** Marks the draft sent, then closes the compose view after SENT_SHOWN_MS, unless another
+       *  draft has opened in its place by then. */
+      function markSent() {
+        setStatus("sent");
+        fillCompose();
+        const sentId = draft.id;
+        setTimeout(() => {
+          if (!draft.open || draft.status !== "sent" || draft.id !== sentId) return;
+          draft.open = false;
+          fillCompose();
+          void publish();
+        }, SENT_SHOWN_MS);
+      }
+      /** Creates or updates the real Gmail draft. Nothing leaves the account. */
+      async function saveDraft() {
+        if (!cs?.app?.call) return false;
+        readCompose();
+        const args = { action: draft.id ? "update" : "create", to: draft.to, subject: draft.subject, body: draft.body };
+        if (draft.cc) args.cc = draft.cc;
+        if (draft.id) args.draft_id = draft.id;
+        if (draft.threadId) args.thread_id = draft.threadId;
+        setStatus("saving");
+        let answer;
+        try {
+          answer = await cs.app?.call?.("gmail.draft", args, "save the draft shown in the Gmail tile");
+        } catch {
+          answer = null;
+        }
+        if (!verbOk(answer)) {
+          setStatus("failed", answer ? verbFailure(answer) : "");
+          void publish();
+          return false;
+        }
+        draft.id = /Draft ID:\s*([A-Za-z0-9_-]+)/.exec(textOf(verbResult(answer)))?.[1] || draft.id;
+        draft.by = "person";
+        setStatus("saved");
+        void publish();
+        return Boolean(draft.id);
+      }
+      /** Sends the saved draft as it stands: the verb passes only its id, so nothing is sent that
+       *  was not first a draft shown here. */
+      async function sendDraft() {
+        if (!cs?.app?.call) return;
+        readCompose();
+        if (!(await saveDraft())) return;
+        draft.sending = true;
+        fillCompose();
+        setStatus("sending");
+        void publish();
+        let answer;
+        try {
+          answer = await cs.app?.call?.("gmail.send", { draftId: draft.id }, "send the draft shown in the Gmail tile");
+        } catch {
+          answer = null;
+        }
+        draft.sending = false;
+        if (verbOk(answer)) markSent();
+        else {
+          if (answer?.status === "cancelled") setStatus("cancelled");
+          else setStatus("failed", answer ? verbFailure(answer) : "");
+          fillCompose();
+        }
+        void publish();
+      }
+      $("new").hidden = !canCall;
+      $("new").addEventListener("click", () => {
+        openCompose({});
+        $("cTo").focus();
+      });
+      $("cClose").addEventListener("click", () => {
+        draft.open = false;
+        fillCompose();
+        void publish();
+      });
+      for (const id of ["cTo", "cCc", "cSubject", "cBody"])
+        $(id).addEventListener("input", () => {
+          readCompose();
+          if (draft.status !== "editing") setStatus("editing");
+        });
+      $("cSave").addEventListener("click", () => void saveDraft());
+      $("cSend").addEventListener("click", () => void sendDraft());
+
+      // ---- View actions for agents (tile_act) ----
+      const offs = [];
+      if (cs?.app?.onAction) {
+        offs.push(
+          cs.app.onAction("gmail.open", async (args) => {
+            const id = String(args?.messageId || "");
+            if (!id) throw new Error("messageId is required");
+            if (!messages.has(id)) await fetchMessages([id]);
+            const m = messages.get(id);
+            if (!m) throw new Error("no such message");
+            await openThread(m.threadId || id, id);
+          }),
+          // An agent drafts in the open: the draft fills the compose view for the person to read,
+          // edit, save and send. A view action changes nothing in Gmail by itself.
+          cs.app.onAction("gmail.showDraft", async (args) => {
+            if (!canCall) throw new Error("this CodeSense build cannot draft yet");
+            if (draft.sending) throw new Error("a send is waiting for the person");
+            const same = draft.open && args?.draftId && args.draftId === draft.id;
+            if (args?.sent === true) {
+              if (!same) throw new Error("show the draft before marking it sent");
+              markSent();
+              await publish();
+              return;
+            }
+            openCompose(
+              {
+                id: String(args?.draftId || (same ? draft.id : "")) || null,
+                threadId: String(args?.threadId || "") || null,
+                to: String(args?.to || ""),
+                cc: String(args?.cc || ""),
+                subject: String(args?.subject || ""),
+                body: String(args?.body || ""),
+              },
+              "agent",
+            );
+          }),
+          cs.app.onAction("gmail.filter", async (args) => {
+            view.query = String(args?.query || "");
+            const label = String(args?.label || "").toLowerCase();
+            view.label = LABEL_QUERY[label] ? label : "inbox";
+            $("q").value = view.query;
+            $("label").value = view.label;
+            await search();
+          }),
+        );
+      }
+
+      // ---- Always current: on open, on Refresh, and every minute while visible ----
+      const tick = setInterval(() => {
+        if (!document.hidden && !backoffMs) void search();
+      }, REFRESH_MS);
+      cs?.onTeardown?.(() => {
+        clearInterval(tick);
+        clearInterval(signInRetry);
+        clearTimeout(debounce);
+        clearTimeout(retry);
+        for (const off of offs) if (typeof off === "function") off();
+      });
+      renderThread();
+      async function start() {
+        if (typeof cs?.app?.settings === "function") {
+          try {
+            const answer = await cs.app.settings();
+            if (answer?.status === "ok") applySettings(answer.settings, { read: false });
+          } catch {}
+          if (typeof cs.app.onSettings === "function") offs.push(cs.app.onSettings((next) => applySettings(next)));
+        }
+        await search();
+      }
+      void start();
+    </script>
+  </body>
+</html>

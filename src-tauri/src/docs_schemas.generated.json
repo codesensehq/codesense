@@ -1513,8 +1513,57 @@
       "type": "object"
     },
     "role-yaml": {
+      "$defs": {
+        "AnyTaker": {
+          "enum": [
+            "any"
+          ],
+          "type": "string"
+        },
+        "RolePersona": {
+          "description": "A persona: the name and face a role chats under, beside its own name.",
+          "properties": {
+            "avatar": {
+              "description": "A face as launches name one: `pack:id`, `#rrggbb` or an emoji.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "Takers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AnyTaker"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "description": "Who may take a role: any session, or only the listed saved-agent keys."
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "createdAt": {
+          "description": "When the record was first made, epoch milliseconds.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "defaultHandler": {
           "default": null,
           "type": [
@@ -1534,6 +1583,42 @@
         },
         "name": {
           "type": "string"
+        },
+        "note": {
+          "description": "The role's state note; the handoff packet lives here.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "persona": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RolePersona"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How the role shows in chat when it has a face of its own."
+        },
+        "scope": {
+          "description": "`global`, `story:<id>` or `workspace:<id>`; absent reads as `global`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "takers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Takers"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who may take the role: saved-agent keys, or `any`."
         }
       },
       "required": [
@@ -2606,19 +2691,19 @@
   "sources": {
     "src-tauri/crates/codesense-host-proto/src/agent_cli.rs": "347a6af97cd7ffa3206fc00c7972bbb89a04e954f679269182674f86a4c54ef5",
     "src-tauri/src/agents/adapter.rs": "10d8c50d348345b40aa3bc2ba736dc1dab7c5d2a2b95226b432079c8d2e04333",
-    "src-tauri/src/agents/adapter/claude.rs": "619766703f1845e23c03b1f9c7b3db9cd64935d23f63808406f274b9c8d59325",
-    "src-tauri/src/agents/adapter/codex.rs": "c70e6f3191823dae3d0fde46d684bddb6048fa57850c61593bdac7931e304cdd",
-    "src-tauri/src/agents/adapter/hermes.rs": "d9202dcc38723fbc4bacd15d3d844095c728ce0915e7d352d3b2ce9bd3ed1ec5",
-    "src-tauri/src/agents/adapter/opencode.rs": "0e50d5648e3ebbd53025aaf60d83bdff20eb85b57b65e142a147303dbf62304b",
+    "src-tauri/src/agents/adapter/claude.rs": "d3cb3688419ab475caeb61de26defe6430d39f3d0f3a0e62982f730422e5d4f5",
+    "src-tauri/src/agents/adapter/codex.rs": "f62d654bf76ae518197c8c9d961aca2d22b7e1012f3ac6ff842f017283a56bcc",
+    "src-tauri/src/agents/adapter/hermes.rs": "58629d4e42710f9d3f96f48fc13caa6a50adebfac8b12778c7542d29573fe11a",
+    "src-tauri/src/agents/adapter/opencode.rs": "9e54d538d72daff23dda1f16150aa1ff4897d84484747d27b2406a0011b3ecb8",
     "src-tauri/src/agents/context.rs": "9b2215e069a9c9d859ebbd39f60f12357adb856db393768788ad77fa9fa3d32e",
-    "src-tauri/src/agents/model.rs": "9ddda042c3b36d6d4c7191b4f07743f85c53e023d8232518481d942d227ef853",
+    "src-tauri/src/agents/model.rs": "98789496b4d372333441e1b094c7c33770f70c8ddd7e3a791757848ac53401c6",
     "src-tauri/src/context_query/model.rs": "4e81c3eaa7ed4ea0dc93fe5017c7defe77655b124f0d5bc447557b646f42d345",
     "src-tauri/src/docs_schemas.rs": "e8a6d0363948894ef6d39d9518757b5a43a9abe31c08af8736e200ac8c46a185",
     "src-tauri/src/packs/lock.rs": "11d8c045d499420318d3a487b92be97234b63c6172ac1e29b56028b74d04b66c",
     "src-tauri/src/packs/manifest.rs": "cbefe924e32f030e301da71b9162d7d5bff7e98894d1782f7a43bd7a45b35a62",
-    "src-tauri/src/queue_roles.rs": "6fc6f267cb42bcb9fd9cb2080d4164f63ba0b3d9830a721b986677e818ac6aa8",
+    "src-tauri/src/queue_roles.rs": "5636b0d166720999d8e9590c4843cbab3f26c705870397d743656dd2678ee945",
     "src-tauri/src/routines/model.rs": "7e58ebd53b3cd85bbbca9e4b3dea4de90c2a5432c64d9a903e7f6c31a795c60e",
-    "src-tauri/src/session_usage/spend_caps.rs": "d93e86963f2e8ee7354a56935ec19e2f33cde17005d16966ebada13716dcf0c1",
-    "src-tauri/src/team_registry.rs": "77fbac2e867a84414192d52d81eea6db5766f0e881efbdadd0c8b7ec35e40a38"
+    "src-tauri/src/session_usage/spend_caps.rs": "a9437191973a8a19242a189bd494233b1fd5a3e9ff5f9ea9e01d0033f0193fe0",
+    "src-tauri/src/team_registry.rs": "ebdc6952f24ee7e79414f66020114b861945780085472c696ff3c08e3719e0a1"
   }
 }

@@ -70,8 +70,10 @@ import {
   newShellInFocusedAgentTile,
   openNewAgentInTile,
   openNewShellInTile,
+  placeOpenedTerminalInTile,
   splitFocusedTileWithShell,
 } from "./tile-new-shell";
+import { moveStripSession } from "./tile-strip-session";
 
 installTerminalLayoutHarness();
 
@@ -146,6 +148,21 @@ describe("⌘D with tiles on", () => {
     expect(focused()).toBe(shell);
     await settle();
     expect(undo.record).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes the keyboard from the tile the person pressed it in", async () => {
+    seed();
+    // The person's keyboard is in the board's frame, as when they press ⌘D there.
+    const frame = document.body.appendChild(document.createElement("div"));
+    frame.dataset.tileFrame = BOARD;
+    frame.appendChild(document.createElement("input")).focus();
+    try {
+      expect(splitFocusedTileWithShell(TEAM)).toBe(true);
+      await vi.waitFor(() => expect(undo.record).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(focused()).toBe(opened()[0]));
+    } finally {
+      frame.remove();
+    }
   });
 
   it("says so on the status line when the shell fails to start", async () => {
@@ -297,6 +314,46 @@ describe("a new shell into a tile", () => {
     expect(undo.record).toHaveBeenCalledTimes(1);
   });
 
+  it("starts in the first open workspace when none is the team's active one", async () => {
+    seed();
+    // A group outside any workspace: the team has none active (or its active one is not open).
+    useViewerStore.setState({ activeWorkspace: {} });
+    await expect(openNewShellInTile(TEAM, { cell: BOARD })).resolves.toBe(true);
+    const shell = opened()[0];
+    expect(tabsOf(cells(), BOARD).active).toBe(shell);
+    useViewerStore.setState({ activeWorkspace: { [TEAM]: "gone" } });
+    await expect(openNewShellInTile(TEAM, { cell: BOARD })).resolves.toBe(true);
+    expect(opened()).toHaveLength(2);
+  });
+
+  it("restarts a shell with its name and folder, in the workspace it ran in", async () => {
+    seed();
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [ws("w1"), ws("w2")] },
+      activeWorkspace: { [TEAM]: "w1" },
+    });
+    await expect(
+      openNewShellInTile(
+        TEAM,
+        { cell: BOARD },
+        { name: "Trevor's terminal", cwd: "/w2/sub", workspaceId: "w2" },
+      ),
+    ).resolves.toBe(true);
+    expect(terminalHost().opened[0]).toMatchObject({
+      workspace: `${TEAM}|w2`,
+      name: "Trevor's terminal",
+      spawn: { targetCwd: "/w2/sub" },
+    });
+  });
+
+  it("says why on the status line when the team has no open workspace", async () => {
+    seed();
+    useViewerStore.setState({ workspaces: { [TEAM]: [] }, activeWorkspace: {} });
+    await expect(openNewShellInTile(TEAM, { cell: BOARD })).resolves.toBe(false);
+    expect(opened()).toEqual([]);
+    expect(statusText()).toContain("no open workspace");
+  });
+
   it("opens nothing with the flag off", async () => {
     backend.tiles = false;
     resetTilesEnabledForTests();
@@ -367,5 +424,125 @@ describe("a new agent into a tile", () => {
       false,
     );
     expect(launch.agent).not.toHaveBeenCalled();
+  });
+});
+
+describe("an agent's open_terminal_tab", () => {
+  /** The shell the agent opened, `t2`, a tab of workspace w1 beside `t1`. */
+  function seedOpened(focus: string = BOARD) {
+    seed(focus);
+    seedTerminalTabs(TEAM, "w1", ["t2"], { active: "t2" });
+  }
+
+  it("with tiles on goes on as a tab of the focused tile, says where, recorded once", async () => {
+    seedOpened();
+    await expect(placeOpenedTerminalInTile(TEAM, "t2")).resolves.toEqual({
+      placed: true,
+      tile: BOARD,
+      tileName: expect.any(String),
+    });
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, "t2", NOTES], active: "t2" });
+    expect(selectWorkspaceTabs(s(), TEAM, "w1").map((t) => t.id)).toEqual(["t1"]);
+    expect(leaves()).toEqual(["w1", BOARD]);
+    expect(undo.record).toHaveBeenCalledTimes(1);
+  });
+
+  it("a background launch is added behind: its tile keeps its front tab, and focus stays", async () => {
+    seedOpened();
+    const front = tabsOf(cells(), BOARD).active;
+    const before = focused();
+    await expect(placeOpenedTerminalInTile(TEAM, "t2", { focus: false })).resolves.toMatchObject({
+      placed: true,
+      tile: BOARD,
+    });
+    expect(tabsOf(cells(), BOARD).keys).toContain("t2");
+    expect(tabsOf(cells(), BOARD).active).toBe(front);
+    expect(focused()).toBe(before);
+    expect(selectWorkspaceTabs(s(), TEAM, "w1").map((t) => t.id)).toEqual(["t1"]);
+  });
+
+  it("never takes the keyboard from the tile the person is typing in", async () => {
+    seedOpened();
+    // The person types in the workspace tile w1, beside the tile the shell lands in.
+    const frame = document.createElement("div");
+    frame.dataset.tileFrame = "w1";
+    const input = document.createElement("input");
+    frame.append(input);
+    document.body.append(frame);
+    input.focus();
+    useTileFocus.getState().focusTile(TEAM, "w1");
+    try {
+      await expect(placeOpenedTerminalInTile(TEAM, "t2")).resolves.toMatchObject({ placed: true });
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      expect(document.activeElement).toBe(input);
+      expect(focused()).toBe("w1");
+    } finally {
+      frame.remove();
+    }
+  });
+
+  it("with focus on a workspace goes to the tile focused last", async () => {
+    seedOpened();
+    useTileFocus.getState().focusTile(TEAM, "w1");
+    await expect(placeOpenedTerminalInTile(TEAM, "t2")).resolves.toMatchObject({
+      placed: true,
+      tile: BOARD,
+    });
+    expect(tabsOf(cells(), BOARD).active).toBe("t2");
+  });
+
+  it("with tiles off stays in its workspace", async () => {
+    backend.tiles = false;
+    resetTilesEnabledForTests();
+    resetTileKeysForTests();
+    await readTileKeysFlag();
+    seedOpened();
+    await expect(placeOpenedTerminalInTile(TEAM, "t2")).resolves.toMatchObject({ placed: false });
+    expect(selectWorkspaceTabs(s(), TEAM, "w1").map((t) => t.id)).toEqual(["t1", "t2"]);
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
+    expect(undo.record).not.toHaveBeenCalled();
+  });
+});
+
+describe("tile_move's sessionId: a strip session into the tiles", () => {
+  const AGENT = { kind: "agent", id: "dev" } as const;
+  function seedStrip(focus: string = BOARD) {
+    seed(focus);
+    seedTerminalTabs(TEAM, "w1", ["t2"], { active: "t2" });
+  }
+
+  it("moves the same session from its strip into the tile a new tab opens in, focus kept", () => {
+    seedStrip();
+    const before = focused();
+    expect(moveStripSession("t2", { group: null, side: null }, AGENT)).toMatchObject({
+      moved: true,
+      session: "t2",
+      tab: "t2",
+      tileId: BOARD,
+    });
+    expect(tabsOf(cells(), BOARD).keys).toContain("t2");
+    // The strip no longer shows it, and nothing opened anew.
+    expect(selectWorkspaceTabs(s(), TEAM, "w1").map((t) => t.id)).toEqual(["t1"]);
+    expect(opened()).not.toContain("t2");
+    expect(undo.record).toHaveBeenCalledTimes(1);
+    expect(focused()).toBe(before);
+  });
+
+  it("splits it out beside a named group", () => {
+    seedStrip();
+    const result = moveStripSession("t2", { group: BOARD, side: "right" }, AGENT);
+    expect(result.tileId).toBe("t2");
+    expect(leaves()).toEqual(["w1", BOARD, "t2"]);
+  });
+
+  it("refuses a session that is not running in a strip, or is a tile tab already", () => {
+    seedStrip();
+    expect(() => moveStripSession("nope", { group: null, side: null }, AGENT)).toThrow(
+      /no running session nope/,
+    );
+    moveStripSession("t2", { group: null, side: null }, AGENT);
+    expect(() => moveStripSession("t2", { group: null, side: null }, AGENT)).toThrow(
+      /tile tab already/,
+    );
   });
 });

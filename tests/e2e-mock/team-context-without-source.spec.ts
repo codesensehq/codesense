@@ -39,6 +39,21 @@ test("a zero-source team builds context without connecting code", async ({ page 
             }
             return;
           }
+          if (command === "move_content_file") {
+            const from = String(args.fromPath);
+            files[String(args.toPath)] = files[from] ?? "";
+            delete files[from];
+            localStorage.setItem("sv1-files", JSON.stringify(files));
+            for (const [id, listener] of listeners) {
+              if (listener.event === "context-file-change")
+                internals.runCallback(listener.callback, {
+                  event: listener.event,
+                  id,
+                  payload: { repo_path: "", file_path: String(args.toPath) },
+                });
+            }
+            return;
+          }
           if (command === "read_file" && path in files) return files[path];
           if (command === "scan_pipeline_tree")
             return {
@@ -78,11 +93,13 @@ test("a zero-source team builds context without connecting code", async ({ page 
   await expect(page.getByText("Connect your code", { exact: true })).toHaveCount(0);
   await expect(page.getByTestId("left-nav-empty")).toBeVisible();
   await page.getByRole("button", { name: "New file", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "New file" })).toBeVisible();
-  await page.getByRole("textbox", { name: "File name" }).fill("idea.md");
-  await expect(page.getByRole("button", { name: "Create", exact: true })).toBeEnabled();
-  await page.getByRole("button", { name: "Create", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "New file" })).toHaveCount(0);
+  // No dialog: Untitled.md is made at once and named in its row.
+  const nameField = page.getByTestId("nav-inline-rename").getByRole("textbox");
+  await expect(nameField).toHaveValue("Untitled.md");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await nameField.fill("idea.md");
+  await nameField.press("Enter");
+  await expect(page.getByTestId("nav-inline-rename")).toHaveCount(0);
   await expect(page.getByTestId("left-nav-empty")).toHaveCount(0);
   await expect(
     page.getByRole("list").getByRole("button", { name: "idea", exact: true }),

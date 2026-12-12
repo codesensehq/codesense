@@ -45,6 +45,8 @@ import {
 } from "../../lib/use-file-editor";
 import { WORKTREE_MAX_VIEW_BYTES } from "../../lib/worktree-file-view";
 import type { WorktreeEditorBackend } from "../../lib/worktree-editor-backend";
+import { OutsideChangeBar } from "../outside-change-bar";
+import { OUTSIDE_WRITER, outsideUpdateOf } from "@/shared/tiling/file-save-state";
 import { ReconcileBar, ReconcileErrorBanner, StaleConflictBanner } from "../conflict-banners";
 import { FileWarningPlaceholder } from "../file-warning-placeholder";
 import { EditorSkeleton, EditorStateMessage } from "./editor-states";
@@ -138,6 +140,10 @@ export interface WorktreeFilePaneProps {
   /** Whether the file is a story file hydrated from the team's context (only
    *  then does html render); `null` until the worktree's set is known. */
   hydrated: boolean | null;
+  /** The pane is a file tile's code body: a file it won't open says what a code tile always has
+   *  ("File too large to view", "Binary file — no preview"), `onEdited` hears each edit (the tile
+   *  autosaves from it) and `flashOutsideChangeMs` flashes the lines an outside write changed. */
+  tile?: { onEdited?: () => void; flashOutsideChangeMs?: number };
 }
 
 /**
@@ -161,6 +167,7 @@ export const WorktreeFilePane = memo(function WorktreeFilePane({
   registerApi,
   wrapOverride,
   hydrated,
+  tile,
 }: WorktreeFilePaneProps) {
   const editor = useFileEditor(file, changedNonce, {
     write: backend.write,
@@ -511,14 +518,22 @@ export const WorktreeFilePane = memo(function WorktreeFilePane({
           }
         />
       )}
-      {state.kind === "placeholder" && state.message === TOO_LARGE_MESSAGE && (
+      {state.kind === "placeholder" && state.message === TOO_LARGE_MESSAGE && !tile && (
         <TooLargeState name={name} size={file.size} />
       )}
-      {state.kind === "placeholder" && state.message !== TOO_LARGE_MESSAGE && (
+      {state.kind === "placeholder" && (state.message !== TOO_LARGE_MESSAGE || tile) && (
         <FileWarningPlaceholder
-          message={state.message}
+          message={
+            tile && state.message === TOO_LARGE_MESSAGE ? "File too large to view" : state.message
+          }
           filename={name}
-          testId="worktree-file-placeholder"
+          testId={
+            !tile
+              ? "worktree-file-placeholder"
+              : state.message === TOO_LARGE_MESSAGE
+                ? "code-view-too-large"
+                : "code-view-binary"
+          }
         />
       )}
       {state.kind === "removed" && (
@@ -542,9 +557,13 @@ export const WorktreeFilePane = memo(function WorktreeFilePane({
           key={id}
           ref={attachEditor}
           value={buffer}
-          onChange={setBuffer}
+          onChange={(next) => {
+            setBuffer(next);
+            tile?.onEdited?.();
+          }}
           onSave={save}
           path={file.path}
+          flashOutsideChangeMs={tile?.flashOutsideChangeMs}
           gutters
           lineWrap={lineWrap}
           folding={affordances.folding}
@@ -572,7 +591,19 @@ export const WorktreeFilePane = memo(function WorktreeFilePane({
       data-testid={active ? "worktree-pane-active" : "worktree-pane"}
       data-path={file.path}
     >
-      {showStaleBanner && !reconciling && (
+      {tile && showStaleBanner && !reconciling && (
+        // A file tile's outside change reads and acts as every file tile's: the thin bar, whose
+        // Keep mine saves the tile's text over what the other writer left.
+        <OutsideChangeBar
+          name={outsideUpdateOf(file.path)?.name ?? OUTSIDE_WRITER}
+          onReview={startReconcile}
+          onKeepMine={() => {
+            startReconcile();
+            void resolveSave(buffer);
+          }}
+        />
+      )}
+      {!tile && showStaleBanner && !reconciling && (
         <StaleConflictBanner
           testIdPrefix="worktree"
           where={backend.remote ? "on the machine" : "on disk"}

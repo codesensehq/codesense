@@ -62,6 +62,10 @@ describe("runningInstances", () => {
     expect(where({ story: "SV-REL-4" })).toBe("Story SV-REL-4");
     expect(where({ workspace: "feat-x" })).toBe("feat-x");
     expect(where({})).toBe("Team folder");
+    expect(
+      runningInstances({ agentKey: KEY, sessions: [session({})], startedAt: {}, teamless: true })[0]
+        .where,
+    ).toBe("Shared folder");
   });
 
   describe("the machine it runs on", () => {

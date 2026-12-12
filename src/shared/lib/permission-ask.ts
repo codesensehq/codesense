@@ -103,3 +103,29 @@ export function asPermissionAsk(raw: unknown): PermissionAsk | null {
     at_ms: r.at_ms,
   };
 }
+
+/** Another agent's answer to an ask, as the status event of the hook that cleared it reports. */
+export interface AgentAnswer {
+  /** The answering agent's handle. */
+  by: string;
+  choiceLabel: string;
+  /** When it answered (ms); the card shows when the hook cleared the ask, a moment later. */
+  atMs: number;
+  /** When the ask it answered arrived (ms): the ask's `at_ms`. */
+  askAtMs: number;
+}
+
+/** The agent's answer, or null for anything off-shape. Its text is kept as text. */
+export function asAgentAnswer(raw: unknown): AgentAnswer | null {
+  if (raw === null || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  if (
+    !isString(r.by) ||
+    !isString(r.choiceLabel) ||
+    typeof r.atMs !== "number" ||
+    typeof r.askAtMs !== "number"
+  ) {
+    return null;
+  }
+  return { by: r.by, choiceLabel: r.choiceLabel, atMs: r.atMs, askAtMs: r.askAtMs };
+}

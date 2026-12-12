@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="cs:type" content="dashboard" />
+    <!-- The one MCP server this tile calls. Keep it in step with SERVER below. In your Private
+         content it calls tools the server marks read-only or lists in read_tools; in team content
+         only the tools its team's config/mcp-servers.yml lists in read_tools for the server. -->
+    <meta name="codesense:capabilities" content="mcp:call:google-workspace" />
+    <!-- Example dashboard · Inbox glance. The unread count and the newest inbox messages
+         (sender, subject, time) from a team MCP server, through codesense.mcp.tools and
+         codesense.mcp.call only. The hub holds the login: this page never sees a token, and it
+         never reads a message body. See arc-j-mcp/mcp-servers-in-a-tile.html. -->
+    <title>Inbox glance</title>
+    <style>
+      * { box-sizing: border-box; }
+      html, body { margin: 0; background: var(--cs-bg); color: var(--cs-fg); }
+      body { font: 13px/1.5 var(--cs-font-sans); -webkit-font-smoothing: antialiased; }
+      .page { padding: 20px 24px 40px; max-width: 760px; }
+      header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+      h1 { font-size: 16px; margin: 0; }
+      .server { font: 11px var(--cs-font-mono); color: var(--cs-muted-fg); }
+      .spacer { flex: 1; }
+      .unread { font-size: 13px; color: var(--cs-muted-fg); }
+      .unread strong { font-size: 20px; color: var(--cs-fg); font-weight: 600; margin-right: 4px; }
+      button {
+        font: 12px var(--cs-font-sans);
+        color: var(--cs-fg);
+        background: var(--cs-surface);
+        border: 1px solid var(--cs-border);
+        border-radius: 6px;
+        padding: 3px 10px;
+        cursor: pointer;
+      }
+      button:disabled { opacity: 0.6; cursor: default; }
+      .list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--cs-border); border-radius: var(--cs-radius-lg, 10px); overflow: hidden; }
+      .list:empty { display: none; }
+      .row { display: grid; grid-template-columns: minmax(0, 11em) minmax(0, 1fr) auto; gap: 12px; padding: 7px 12px; border-top: 1px solid var(--cs-border); }
+      .row:first-child { border-top: 0; }
+      .from { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .subject { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .when { color: var(--cs-muted-fg); font-size: 12px; white-space: nowrap; }
+      .state { padding: 16px; border: 1px dashed var(--cs-border); border-radius: var(--cs-radius-lg, 10px); color: var(--cs-muted-fg); }
+      .state:empty { display: none; }
+      .state strong { color: var(--cs-fg); font-weight: 500; }
+      .state code { font: 12px var(--cs-font-mono); color: var(--cs-fg); }
+      .state.error strong { color: var(--cs-danger); }
+      .state button { margin-top: 10px; }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header>
+        <h1>Inbox glance</h1>
+        <span class="server" id="server"></span>
+        <span class="spacer"></span>
+        <span class="unread" id="unread" aria-live="polite"></span>
+        <button type="button" id="refresh">Refresh</button>
+      </header>
+      <div class="state" id="state" role="status"></div>
+      <ul class="list" id="list" aria-label="Newest inbox messages"></ul>
+    </div>
+    <script>
+      // Explicit page readiness keeps this example live when copied into a slot.
+      window.codesense?.ready?.();
+
+      // ---- Settings: swap SERVER (and the capability meta above) to read another server. ----
+      // The server id from config/mcp-servers.yml.
+      const SERVER = "google-workspace";
+      // Your Google address, for a server whose tools ask for one (workspace-mcp does).
+      const USER_EMAIL = "";
+      const NEWEST = 10;
+      // Unread messages are counted up to this many; more shows as "100+".
+      const UNREAD_CAP = 100;
+
+      const $ = (id) => document.getElementById(id);
+      const el = (tag, cls, text) => {
+        const node = document.createElement(tag);
+        if (cls) node.className = cls;
+        if (text !== undefined) node.textContent = String(text);
+        return node;
+      };
+
+      /** A state the tile shows instead of the list. `kind` picks the words. */
+      class TileState extends Error {
+        constructor(kind, message) {
+          super(message || kind);
+          this.kind = kind;
+        }
+      }
+
+      /** One tool call. A typed error ({status:"error", error, message}) or a tool's own
+       *  failure (isError) becomes a TileState; a result becomes its text. */
+      async function call(tool, args) {
+        const result = await window.codesense.mcp?.call(SERVER, tool, args);
+        if (result && result.status === "error") throw fromError(result);
+        if (result && result.isError) throw new TileState("error", firstLine(textOf(result)));
+        return textOf(result);
+      }
+
+      function fromError(error) {
+        const message = String(error.message || "");
+        switch (error.error) {
+          case "needs-login":
+            return new TileState("needs-login", message);
+          case "unknown-server":
+            return new TileState("not-set-up", message);
+          case "not-granted":
+            return new TileState("not-granted", message);
+          case "tool-refused":
+            return new TileState("tool-refused", message);
+          case "timeout":
+            return new TileState("error", "The server did not answer in time.");
+          default:
+            // A command server the person has not approved answers upstream with the hub's
+            // approval message.
+            return /approv/i.test(message)
+              ? new TileState("needs-approval", message)
+              : new TileState("error", message || "The server failed.");
+        }
+      }
+
+      const textOf = (result) => {
+        const structured = result && result.structuredContent && result.structuredContent.result;
+        if (typeof structured === "string") return structured;
+        return ((result && result.content) || [])
+          .filter((block) => block && block.type === "text")
+          .map((block) => block.text)
+          .join("\n");
+      };
+      const firstLine = (text) => (String(text).split("\n").find((l) => l.trim()) || "The tool failed.").slice(0, 200);
+
+      // ---- Adapters: how each server's tools answer. One per server id. ----
+      const ADAPTERS = {
+        // workspace-mcp: search_gmail_messages lists ids (with Subject, From and Date when
+        // include_headers is set); get_gmail_messages_content_batch reads headers only with
+        // format "metadata". No message body is asked for or shown.
+        "google-workspace": {
+          title: "Gmail",
+          async load(tools) {
+            const search = tools.find((t) => t.name === "search_gmail_messages");
+            if (!search) throw new TileState("unsupported", "The server lists no search_gmail_messages tool.");
+            const base = withUser(search);
+            const headers = hasInput(search, "include_headers");
+            const [unreadText, inboxText] = await Promise.all([
+              call("search_gmail_messages", { ...base, query: "is:unread in:inbox", page_size: UNREAD_CAP }),
+              call("search_gmail_messages", {
+                ...base,
+                query: "in:inbox",
+                page_size: NEWEST,
+                ...(headers ? { include_headers: true } : {}),
+              }),
+            ]);
+            const unreadIds = messageIds(unreadText);
+            let messages = parseHeaders(inboxText);
+            if (!messages.some((m) => m.subject || m.from)) {
+              const batch = tools.find((t) => t.name === "get_gmail_messages_content_batch");
+              const ids = messageIds(inboxText).slice(0, NEWEST);
+              messages = ids.map((id) => ({ id }));
+              if (batch && ids.length) {
+                const text = await call("get_gmail_messages_content_batch", {
+                  ...withUser(batch),
+                  message_ids: ids,
+                  format: "metadata",
+                });
+                const byId = new Map(parseHeaders(text).map((m) => [m.id, m]));
+                messages = ids.map((id) => byId.get(id) || { id });
+              }
+            }
+            return {
+              unread: { count: unreadIds.length, more: /page_token/.test(unreadText) },
+              messages: messages.slice(0, NEWEST),
+            };
+          },
+        },
+      };
+
+      const hasInput = (tool, name) => Boolean(tool.inputSchema && tool.inputSchema.properties && name in tool.inputSchema.properties);
+      const requires = (tool, name) => Boolean(tool.inputSchema && (tool.inputSchema.required || []).includes(name));
+      function withUser(tool) {
+        if (!hasInput(tool, "user_google_email")) return {};
+        if (USER_EMAIL) return { user_google_email: USER_EMAIL };
+        if (requires(tool, "user_google_email")) throw new TileState("needs-email");
+        return {};
+      }
+
+      const messageIds = (text) => [...String(text).matchAll(/Message ID:\s*([A-Za-z0-9_-]+)/g)].map((m) => m[1]);
+
+      /** Each message's Subject, From and Date lines, by its id. Stops at a body marker, so a
+       *  body line is never read as a header. */
+      function parseHeaders(text) {
+        const out = [];
+        let current = null;
+        let inBody = false;
+        for (const raw of String(text).split("\n")) {
+          const line = raw.trim();
+          const id = /Message ID:\s*([A-Za-z0-9_-]+)/.exec(line);
+          if (id) {
+            current = { id: id[1] };
+            out.push(current);
+            inBody = false;
+            continue;
+          }
+          if (!current) continue;
+          if (/^--- (BODY|RAW MIME|ATTACHMENTS) ---$/.test(line)) inBody = true;
+          if (line === "---") current = null;
+          if (inBody || !current) continue;
+          const header = /^(Subject|From|Date):\s*(.*)$/.exec(line);
+          if (header) current[header[1].toLowerCase()] = header[2];
+        }
+        return out;
+      }
+
+      /** "Ada Lovelace <ada@example.com>" → "Ada Lovelace"; a bare address stays. */
+      const senderName = (from) => {
+        const value = String(from || "").trim();
+        const named = /^"?([^"<]+?)"?\s*<[^>]+>$/.exec(value);
+        return named ? named[1] : value.replace(/^<|>$/g, "") || "(unknown sender)";
+      };
+
+      /** A short relative time ("now", "5m", "3h", "2d"), or the date for older mail. */
+      function relative(date, now = Date.now()) {
+        const at = Date.parse(date || "");
+        if (Number.isNaN(at)) return "";
+        const minutes = Math.max(0, Math.round((now - at) / 60000));
+        if (minutes < 1) return "now";
+        if (minutes < 60) return `${minutes}m`;
+        if (minutes < 24 * 60) return `${Math.round(minutes / 60)}h`;
+        if (minutes < 7 * 24 * 60) return `${Math.round(minutes / 1440)}d`;
+        return new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+      }
+
+      // ---- Rendering ----
+      function showState(kind, detail, retry) {
+        const box = $("state");
+        box.className = kind === "error" ? "state error" : "state";
+        box.dataset.state = kind;
+        box.replaceChildren();
+        const say = (lead, ...rest) => {
+          const p = el("p");
+          p.style.margin = "0";
+          p.append(el("strong", "", lead), ...rest);
+          box.append(p);
+        };
+        const code = (text) => el("code", "", text);
+        switch (kind) {
+          case "loading":
+            box.textContent = "Loading…";
+            break;
+          case "empty":
+            box.textContent = "No messages in the inbox.";
+            break;
+          case "needs-login":
+            say(`Log in to ${SERVER}: `, "ask an agent to run ", code(`mcp_login ${SERVER}`), ".");
+            break;
+          case "needs-approval":
+            say(`Approve ${SERVER}: `, "ask an agent to run ", code(`mcp_approve ${SERVER}`), ".");
+            break;
+          case "not-set-up":
+            say(`${SERVER} is not set up. `, "Add it to ", code("config/mcp-servers.yml"), ".");
+            break;
+          case "not-granted":
+            say("This tile may not call the server. ", "Keep it in your Private or team content, not a message, with ", code(`mcp:call:${SERVER}`), " in its capabilities.");
+            break;
+          case "tool-refused":
+            say(`${SERVER} refused the tool. `, detail || "List the tile's tools in the entry's read_tools.");
+            break;
+          case "needs-email":
+            say("Set USER_EMAIL ", "at the top of this tile to your Google address.");
+            break;
+          case "unsupported":
+            say("This tile has no view for ", code(SERVER), detail ? `. ${detail}` : ".");
+            break;
+          default:
+            say("Could not load the inbox. ", detail || "");
+        }
+        if (retry) {
+          const again = el("button", "", "Retry");
+          again.type = "button";
+          again.addEventListener("click", load);
+          box.append(again);
+        }
+      }
+
+      function render({ unread, messages }) {
+        const count = $("unread");
+        count.replaceChildren(el("strong", "", `${unread.count}${unread.more ? "+" : ""}`), "unread");
+        const list = $("list");
+        list.replaceChildren(
+          ...messages.map((m) => {
+            const row = el("li", "row");
+            row.append(
+              el("span", "from", senderName(m.from)),
+              el("span", "subject", m.subject || "(no subject)"),
+              el("span", "when", relative(m.date)),
+            );
+            if (m.date) row.lastChild.title = m.date;
+            return row;
+          }),
+        );
+        if (messages.length) {
+          $("state").replaceChildren();
+          $("state").dataset.state = "data";
+        } else showState("empty");
+      }
+
+      let generation = 0;
+      async function load() {
+        const mine = ++generation;
+        const button = $("refresh");
+        button.disabled = true;
+        $("list").replaceChildren();
+        $("unread").replaceChildren();
+        try {
+          const adapter = ADAPTERS[SERVER];
+          if (!adapter) throw new TileState("unsupported");
+          $("server").textContent = `${adapter.title} · ${SERVER}`;
+          if (!window.codesense || !window.codesense.mcp) {
+            throw new TileState("error", "Open this in CodeSense; an older app has no codesense.mcp.");
+          }
+          showState("loading");
+          const tools = await window.codesense.mcp.tools(SERVER);
+          if (tools && tools.status === "error") throw fromError(tools);
+          const data = await adapter.load((tools && tools.tools) || []);
+          if (mine === generation) render(data);
+        } catch (error) {
+          if (mine !== generation) return;
+          const kind = error instanceof TileState ? error.kind : "error";
+          const retry = !["unsupported", "needs-email"].includes(kind);
+          // These kinds carry the server's own reason; the others have fixed words.
+          const detail = ["error", "unsupported", "tool-refused"].includes(kind) ? error.message : "";
+          showState(kind, detail, retry);
+        } finally {
+          if (mine === generation) button.disabled = false;
+        }
+      }
+
+      $("refresh").addEventListener("click", load);
+      // Loads on open and on Refresh only: no polling.
+      load();
+    </script>
+  </body>
+</html>

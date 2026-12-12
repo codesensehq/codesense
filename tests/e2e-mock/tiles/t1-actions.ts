@@ -24,7 +24,7 @@ export const OTHER_AGENT = fixtureRefs("agent:").find(
   (key) => !key.startsWith("agent:acme:core/"),
 )!;
 
-/** A pin on the edge: its body mounts for the overlay only, and opens over the tiles. */
+/** A pin on the right bar: its body mounts for the bar only, and shows docked beside the tiles. */
 export const PIN_KEY = "notes:scratch";
 
 /** The story pages the workspace-switch row lays out. */
@@ -45,6 +45,11 @@ export const T1_ACTIONS: TileAction[] = [
       await host.call("width", 700);
       await host.call("width", 1000);
     },
+  },
+  {
+    name: "divider drag",
+    adds: [],
+    run: (host) => host.dragDivider(0, 80),
   },
   {
     name: "sibling close",
@@ -163,10 +168,9 @@ export const T1_ACTIONS: TileAction[] = [
         .then(() => {}),
   },
   {
-    name: "drag a tile onto a centre to swap",
+    name: "move a tile group into the next column",
     adds: [],
-    run: (host) =>
-      host.call("drop", { kind: "tile", cell: "ws-a2" }, "ws-d", "center").then(() => {}),
+    run: (host) => host.call("moveGroup", "ws-a2", "left").then(() => {}),
   },
   {
     name: "drag a tile onto an edge",
@@ -216,10 +220,52 @@ export const T1_ACTIONS: TileAction[] = [
         .call("menuMove", "ws-a", { kind: "tile" }, { tileId: "ws-d", side: "left" })
         .then(() => {}),
   },
+  // A tile's Move group ▸ and ⌃⌥⌘+arrow, then Even out sizes and ⌥⌘=: each the op the menu row
+  // and its key commit.
   {
-    // The pinned edge's overlay is the host's own rect over the right of the tiles: opening and
-    // collapsing it moves no body, the pin's included.
-    name: "open a pin's overlay and collapse it",
+    name: "a tile group's Move group right",
+    adds: [],
+    run: (host) => host.call("moveGroup", "ws-a", "right").then(() => {}),
+  },
+  {
+    name: "even out sizes",
+    adds: [],
+    run: (host) => host.call("evenOut").then(() => {}),
+  },
+  // ⌃⇧⌘←/→ and its tab ⋯ row: the tile spans its row, the tiles beside it hidden, and back.
+  {
+    name: "full width and back",
+    adds: [],
+    run: async (host) => {
+      await host.call("view", "ws-a", "width");
+      await host.call("view", null);
+    },
+  },
+  // Close tile and ⌥⇧⌘W: every tab of the tile closes and the tile beside takes its space; the
+  // tile comes back as a hidden one does.
+  {
+    name: "a tile's Close tile",
+    adds: [],
+    run: async (host) => {
+      await host.call("closeTile", "ws-d");
+      await host.call("append", "ws-d");
+    },
+  },
+  // ⌥⌘Z and ⌥⇧⌘Z: a closed tile comes back where it was, goes again on redo, and comes back.
+  {
+    name: "undo and redo a layout step",
+    adds: [],
+    run: async (host) => {
+      await host.call("closeTile", "ws-d");
+      await host.call("undo");
+      await host.call("redo");
+      await host.call("undo");
+    },
+  },
+  {
+    // The right bar docks beside the tiles and narrows them; its body is drawn from the tiles'
+    // own layer, so opening and closing it remounts no body, the pin's included.
+    name: "show a pin in the docked bar and close it",
     adds: [PIN_KEY],
     run: async (host) => {
       await host.call("pin", PIN_KEY);

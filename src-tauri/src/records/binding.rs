@@ -39,8 +39,18 @@ impl Binding {
         let team_root = team
             .map(|team| {
                 let org_root = crate::context_repo::path_to_org_root(home, profile, org)?;
-                let content = crate::context_repo::path_to_team_content_dir(&org_root, team);
-                Ok::<_, String>(content.is_dir().then(|| org_root.join(team)))
+                let content = crate::context_repo::team_view_dir(
+                    &org_root,
+                    team,
+                    crate::context_repo::DirKind::Content,
+                );
+                // The folder holding `content/`: the team's in an Old repo, the repo's in a New one.
+                Ok::<_, String>(
+                    content
+                        .is_dir()
+                        .then(|| content.parent().map(Path::to_path_buf))
+                        .flatten(),
+                )
             })
             .transpose()?
             .flatten();
@@ -81,9 +91,11 @@ impl Binding {
             .collections()?
             .into_iter()
             .filter(|(_, c)| c.name == name);
-        let (root, collection) = matching
-            .next()
-            .ok_or_else(|| format!("unknown collection: {name}"))?;
+        let Some((root, collection)) = matching.next() else {
+            return Err(self
+                .conflict(name)
+                .unwrap_or_else(|| format!("unknown collection: {name}")));
+        };
         if matching.next().is_some() {
             return Err(format!(
                 "ambiguous collection: {name}; give private and team collections distinct names"
@@ -95,6 +107,22 @@ impl Binding {
             (collection.scope == Scope::Private).then(|| self.scratch_repo.clone()),
         )
         .map(|store| store.for_transport().with_caller(self.caller.clone()))
+    }
+    /// Why `name` is not served when more than one place declares it, if so.
+    fn conflict(&self, name: &str) -> Option<String> {
+        let roots = std::iter::once((&self.private_root, Scope::Private))
+            .chain(self.team_root.iter().map(|root| (root, Scope::Team)));
+        let mut conflicts = roots
+            .filter_map(|(root, scope)| {
+                Result::ok(super::schema::load_collections_with_conflicts(
+                    root,
+                    scope,
+                    &self.caller,
+                ))
+            })
+            .flat_map(|(_, conflicts)| conflicts);
+        Iterator::find(&mut conflicts, |c| c.name == name)
+            .map(|c| super::schema::Conflict::message(&c))
     }
     pub fn view_key(&self, store: &Store) -> String {
         let scope = if store.collection.scope == Scope::Private {
@@ -203,6 +231,19 @@ pub fn execute(
         return serde_json::to_value(collections).map_err(|e| e.to_string());
     }
     let mut store = binding.resolve(required(args, "collection")?)?;
+    if store.collection.mode == super::Mode::Live {
+        return Err(format!(
+            "{} is a live collection: it keeps no records; read what an open tile shows with \
+             tile_read",
+            store.collection.name
+        ));
+    }
+    if is_write(operation) && store.collection.mode == super::Mode::Cached {
+        return Err(format!(
+            "{} is a cached collection: only its app's sync and verbs write it",
+            store.collection.name
+        ));
+    }
     if let Some(frame) = frame {
         require_store_grant(&store, is_write(operation), frame)?;
     }
@@ -292,4 +333,30 @@ pub fn execute(
         _ => return Err(format!("unknown records operation: {operation}")),
     };
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::Principal;
+
+    #[test]
+    fn the_team_root_is_the_teams_folder_in_an_old_repo_and_the_repo_in_a_new_one() {
+        let home = tempfile::tempdir().unwrap();
+        let principal = Principal::from(42u64);
+        let org_root =
+            crate::context_repo::path_to_org_root(home.path(), &principal, "acme/ctx").unwrap();
+        std::fs::create_dir_all(org_root.join("family/content")).unwrap();
+        crate::context_repo::invalidate_layout(&org_root);
+        let old =
+            Binding::from_context(home.path(), &principal, "acme/ctx", Some("family")).unwrap();
+        assert_eq!(old.team_root, Some(org_root.join("family")));
+        std::fs::remove_dir_all(org_root.join("family")).unwrap();
+        std::fs::create_dir_all(org_root.join("content")).unwrap();
+        std::fs::create_dir_all(org_root.join("agents")).unwrap();
+        crate::context_repo::invalidate_layout(&org_root);
+        let new =
+            Binding::from_context(home.path(), &principal, "acme/ctx", Some("family")).unwrap();
+        assert_eq!(new.team_root, Some(org_root.clone()));
+    }
 }

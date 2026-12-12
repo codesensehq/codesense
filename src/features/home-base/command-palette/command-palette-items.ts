@@ -13,11 +13,13 @@
 // pattern mirrors `workspace-picker-items.ts` (a NUL separator that never
 // appears in a name/path); the dialog carries the dispatch kind in `id`.
 
+import { newWorkspaceLabel } from "@/features/viewer/lib/terminal-column";
 import { STORY_DASHBOARD_ACTION_ID } from "@/features/dashboard/lib/story-dashboard-action-id";
 import type { QuickPickerItem } from "@/features/viewer/components/quick-open-dialog";
 import { runsWaitingText } from "@/shared/lib/runs-waiting-text";
 import { basename } from "@/shared/lib/path";
 import { NEXT_WINDOW_ACTION } from "@/shared/windows/next-window-action";
+import { openInNewWindowRow } from "@/shared/windows/open-in-new-window";
 import type { Team } from "@/shared/types/domain";
 import type { WindowRow } from "@/tauri/commands";
 
@@ -52,8 +54,10 @@ export type CommandPaletteSelection =
   | { kind: "open-agents" }
   | { kind: "open-setup" }
   | { kind: "open-scratch-space" }
+  | { kind: "new-named-workspace" }
   | { kind: "add-machine" }
-  | { kind: "window"; label: string };
+  | { kind: "window"; label: string }
+  | { kind: "open-in-new-window"; railKey: string | null };
 
 export function encodeSelection(sel: CommandPaletteSelection): string {
   switch (sel.kind) {
@@ -85,10 +89,14 @@ export function encodeSelection(sel: CommandPaletteSelection): string {
       return "open-setup";
     case "open-scratch-space":
       return "open-scratch-space";
+    case "new-named-workspace":
+      return "new-named-workspace";
     case "add-machine":
       return "add-machine";
     case "window":
       return `window:${sel.label}`;
+    case "open-in-new-window":
+      return `open-in-new-window${SEP}${sel.railKey ?? ""}`;
   }
 }
 
@@ -101,6 +109,7 @@ export function decodeSelection(id: string): CommandPaletteSelection | null {
   if (id === "open-agents") return { kind: "open-agents" };
   if (id === "open-setup") return { kind: "open-setup" };
   if (id === "open-scratch-space") return { kind: "open-scratch-space" };
+  if (id === "new-named-workspace") return { kind: "new-named-workspace" };
   if (id === "add-machine") return { kind: "add-machine" };
   if (id.startsWith("window:")) {
     const label = id.slice("window:".length);
@@ -122,6 +131,9 @@ export function decodeSelection(id: string): CommandPaletteSelection | null {
     return { kind: "epic", teamName: p[1], filePath: p[2] };
   }
   if (p[0] === "pane" && p[1] != null) return { kind: "open-pane", panelId: p[1] };
+  if (p[0] === "open-in-new-window" && p[1] != null) {
+    return { kind: "open-in-new-window", railKey: p[1] === "" ? null : p[1] };
+  }
   if (p[0] === "command" && p[1] != null) return { kind: "command", actionId: p[1] };
   if (p[0] === "account" && p[1] != null) {
     const userId = Number(p[1]);
@@ -190,6 +202,22 @@ export interface StaticIndexInputs {
   windows?: WindowRow[];
   /** Next Window's current chord for display; empty when it has none. */
   nextWindowChord?: string;
+  /** Tiles are on in a team view, so "New workspace" can open one. */
+  canNewWorkspace?: boolean;
+  /** A new workspace opens in the bottom slot (`opensInBottom`): "New workspace" names it. */
+  bottomSlot?: boolean;
+  /** With tiles on in a team view: what can open in a new window, the showing item first, then
+   *  each group. */
+  openInNewWindow?: PaletteOpenRow[];
+  /** Whether the palette offers teams: "Create team…" and a row per team. Off with tiles on, where
+   *  the context repo is the only switch. Unset, it does. */
+  offerTeams?: boolean;
+}
+
+/** A team's Home (`railKey` null) or group, offered as "Open ‹name› in New Window". */
+interface PaletteOpenRow {
+  railKey: string | null;
+  name: string;
 }
 
 /** A command the palette can run: an active slot-dashboard command, or an app action the
@@ -235,12 +263,15 @@ export function buildStaticItems(inputs: StaticIndexInputs): QuickPickerItem[] {
   }
 
   // Setup actions (tier 1). Leading verb distinguishes them from objects (G3).
-  items.push({
-    id: encodeSelection({ kind: "create-team" }),
-    label: "Create team…",
-    sublabel: "action · create a new team",
-    tier: CP_TIER.action,
-  });
+  const offerTeams = inputs.offerTeams !== false;
+  if (offerTeams) {
+    items.push({
+      id: encodeSelection({ kind: "create-team" }),
+      label: "Create team…",
+      sublabel: "action · create a new team",
+      tier: CP_TIER.action,
+    });
+  }
   // Discoverability launcher (OC-17): opens Settings → Shortcuts, where the
   // keyboard-nav axes are listed with their live bindings. Always offered — the
   // shortcuts surface is global, so it works from the hub and inside a team.
@@ -291,6 +322,24 @@ export function buildStaticItems(inputs: StaticIndexInputs): QuickPickerItem[] {
     sublabel: "action · open what only you see",
     tier: CP_TIER.action,
   });
+  // A new "Untitled ‹n›" workspace at the team's folder (tiles on, in a team).
+  if (inputs.canNewWorkspace) {
+    items.push({
+      id: encodeSelection({ kind: "new-named-workspace" }),
+      label: newWorkspaceLabel(inputs.bottomSlot === true),
+      sublabel: "action · open an Untitled workspace",
+      tier: CP_TIER.action,
+    });
+  }
+  // No default shortcut: the rows run from the palette alone.
+  for (const row of inputs.openInNewWindow ?? []) {
+    items.push({
+      id: encodeSelection({ kind: "open-in-new-window", railKey: row.railKey }),
+      label: openInNewWindowRow(row.name),
+      sublabel: "action · open in a window of its own",
+      tier: CP_TIER.action,
+    });
+  }
   // The Foreman is global: its page lives in the bundled docs, whichever team is open.
   items.push({
     id: encodeSelection({ kind: "open-foreman" }),
@@ -345,13 +394,15 @@ export function buildStaticItems(inputs: StaticIndexInputs): QuickPickerItem[] {
 
   // Objects (tier 2 — one tier so teams/repos/epic-files inter-rank by fuzzy).
   for (const team of inputs.teams) {
-    const n = repoCount(team);
-    items.push({
-      id: encodeSelection({ kind: "team", teamName: team.name }),
-      label: team.name,
-      sublabel: `team · ${n} ${n === 1 ? "repo" : "repos"}`,
-      tier: CP_TIER.object,
-    });
+    if (offerTeams) {
+      const n = repoCount(team);
+      items.push({
+        id: encodeSelection({ kind: "team", teamName: team.name }),
+        label: team.name,
+        sublabel: `team · ${n} ${n === 1 ? "repo" : "repos"}`,
+        tier: CP_TIER.object,
+      });
+    }
     // Deduped source repos (AC-3).
     const seen = new Set<string>();
     for (const slug of team.source_repos) {
@@ -366,7 +417,7 @@ export function buildStaticItems(inputs: StaticIndexInputs): QuickPickerItem[] {
           repo: slug.repo,
         }),
         label: `${slug.owner}/${slug.repo}`,
-        sublabel: `repo · ${team.name}`,
+        sublabel: "repo",
         tier: CP_TIER.object,
       });
     }
@@ -408,7 +459,7 @@ function epicFileItem(e: EpicFileEntry): QuickPickerItem {
   return {
     id: encodeSelection({ kind: "epic", teamName: e.teamName, filePath: e.fullPath }),
     label: e.name,
-    sublabel: `${e.teamName} · ${e.relativePath}`,
+    sublabel: e.relativePath,
     tier: CP_TIER.object,
   };
 }
@@ -448,10 +499,13 @@ export interface CommandPaletteHandlers {
   openAgents: () => void;
   openSetup: () => void;
   openScratchSpace: () => void;
+  newNamedWorkspace: () => void;
   openForeman: () => void;
   addMachine: () => void;
   /** Brings a window forward (`window_focus`). */
   focusWindow: (label: string) => void;
+  /** Opens the active team's Home (`null`) or group rail `railKey` in a new window. */
+  openInNewWindow: (railKey: string | null) => void;
 }
 
 /**
@@ -512,11 +566,17 @@ export function dispatchSelection(
     case "open-scratch-space":
       handlers.openScratchSpace();
       return true;
+    case "new-named-workspace":
+      handlers.newNamedWorkspace();
+      return true;
     case "add-machine":
       handlers.addMachine();
       return true;
     case "window":
       handlers.focusWindow(sel.label);
+      return true;
+    case "open-in-new-window":
+      handlers.openInNewWindow(sel.railKey);
       return true;
   }
 }

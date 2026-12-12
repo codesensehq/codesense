@@ -161,7 +161,7 @@ beforeEach(() => {
     return { ok: present, status: present ? 200 : 404, statusText: "" };
   });
   useOrgStore.setState({
-    orgs: [{ slug: ORG } as unknown as Org],
+    orgs: [{ slug: ORG, teams: [{ name: TEAM }] } as unknown as Org],
     activeOrgSlug: ORG,
     activeTeamName: TEAM,
   });

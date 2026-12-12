@@ -119,6 +119,21 @@ describe("createFlashController (AC-3)", () => {
     }
   });
 
+  it("flashes under the class it is given, apart from the live-follow flash", async () => {
+    const cm = await getCodeMirror();
+    const flash = createFlashController(cm, { className: "cm-outside-flash-line", fadeMs: 3000 });
+    const view = new cm.EditorView({ doc: "a\nb", extensions: [flash.extension] });
+    document.body.appendChild(view.dom);
+    try {
+      flash.flash(view, 0, 1, 3000);
+      expect(view.dom.querySelectorAll(".cm-outside-flash-line").length).toBe(1);
+      expect(view.dom.querySelectorAll(".cm-live-flash-line").length).toBe(0);
+    } finally {
+      flash.dispose();
+      view.destroy();
+    }
+  });
+
   it("dispose() cancels pending clear timers (no dispatch against a torn-down view)", async () => {
     const cm = await getCodeMirror();
     vi.useFakeTimers();

@@ -131,7 +131,9 @@ export function RunDetailViews({
               }}
               className={cn(
                 "relative px-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                "aria-selected:font-medium aria-selected:text-foreground aria-selected:shadow-[inset_0_-2px_0_currentColor]",
+                "aria-selected:font-medium aria-selected:text-foreground",
+                // The selected tab's indicator: inset 2px, with rounded ends.
+                "after:absolute after:inset-x-0.5 after:bottom-0 after:h-0.5 after:rounded-full after:bg-current after:opacity-0 aria-selected:after:opacity-100",
                 // A hidden Endorse tab collapses out of view but stays in the DOM
                 // (aria-hidden + non-focusable) so the append-only tab order holds.
                 hidden && "pointer-events-none w-0 overflow-hidden p-0 opacity-0",

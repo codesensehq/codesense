@@ -284,6 +284,14 @@ pub(super) fn started_after(start: u64, time: Duration) -> bool {
         .is_some_and(|since| u128::from(since / 10) >= time.as_micros())
 }
 
+/// No process groups on Windows: the child is left as std starts it.
+pub(super) fn lead_own_group(_command: &mut Command) {}
+
+/// No process groups on Windows: nothing to kill.
+pub(super) fn kill_led_group(_leader: u32) -> io::Result<()> {
+    Ok(())
+}
+
 pub(super) fn terminate_pid(pid: u32) -> io::Result<()> {
     // SAFETY: opening a process to terminate it has no other effect.
     let process = Handle::new(unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) })?;
@@ -315,4 +323,9 @@ pub(super) fn has_file_open(
     _canonical: &std::path::Path,
 ) -> bool {
     false
+}
+
+/// Not read on Windows: only the macOS browser engine asks.
+pub(super) fn own_thread_count() -> Option<usize> {
+    None
 }

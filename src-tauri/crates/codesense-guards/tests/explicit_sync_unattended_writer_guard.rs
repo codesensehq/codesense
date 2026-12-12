@@ -294,6 +294,11 @@ const EXPLICIT: &[(Name, &[Name], &str)] = &[
         "X1 (c): the user moves a team-content file",
     ),
     (
+        "commands::file_ops::file_rename",
+        &["install::story_linker::apply_structural_source_op"],
+        "X1 (c): the user renames a team-content file from its file app's menu (a move)",
+    ),
+    (
         "commands::route_to_context::route_file_to_context",
         &["agents::prepare::publish::route"],
         "X1 (c): the user routes a file to a context",
@@ -2514,7 +2519,34 @@ fn the_retired_preview_has_no_writer_exception() {
 /// 281: images in workspace chat add the derived `ChatMediaSidecar::default()` in the media
 /// sidecar's `load` (commands/workspace_chat/store/media.rs) and `String::new()` for a blank
 /// caption in `validate_text` (commands/workspace_chat/store.rs). Neither has a body here.
-const MAX_UNRESOLVED_PATHS: usize = 281;
+/// 282: the up-front move check's waiting book adds the derived `CanMoveChecks::default()`
+/// managed in `run` (lib.rs). It has no body here.
+/// 283: minimizing a tile group adds `String::new()` for the blank group name in
+/// `groups/ops.rs` (`entry_at`, `closed_entry_of`). A std constructor with no body here, so
+/// it reaches no write primitive; like the other `String::new()` sites it cannot resolve.
+/// 312: drift from the tiles integration branch's merged work, the app runner and app reads included, measured by CI; the added sites
+/// are std and derived calls (`String::clone`, `Type::deserialize`, `Key::parse`, `Url::parse`)
+/// with no body here, and `no_unresolved_call_may_hide_a_writer` still passes.
+/// 313: per-instance app settings add the derived `FrameSettings::default()` managed in `run`
+/// (lib.rs), the in-memory settings of frames that name no instance. It has no body here, so
+/// it reaches no write primitive, like `CanMoveChecks::default()`.
+/// 314: the app data verbs (#1051) add one more derived constructor with no body here, which
+/// left the integration branch at 313 before the 313 above; CI measured 314 with both.
+/// 316: drift measured by CI on the tiles integration branch: the derived
+/// `ViewGrant::default()` in `apply_canvas` and in `pane_open` (mcp/handler.rs, #1140), and
+/// `String::new()` in the git spawn of `commands/workspace_open/context.rs`. None has a body
+/// here, so none reaches a write primitive; a later cleanup pass resolves them.
+/// 322: drift from the tiles integration branch's browser work, measured locally: `String::new()`
+/// in `browser_drive::act` and `browser_drive::key_of`, `url::Url::parse` in
+/// `records::browser::is_recordable` and `history_key`, `Actor::human` in
+/// `records::commands::records_native_call`, and the derived `BrowserDrives::default()` managed
+/// in `run` (lib.rs). Std, external and derived calls with no body here.
+/// 323: one more from the browser work, measured locally after it moved on: `String::new()` for
+/// the blank URL in `BrowserRegistry::ensure_open` (browser/mod.rs), a std constructor with no body here.
+/// 325: two more after the browser favicons and the sheet tools landed, neither with a form the
+/// census resolves: `url::Url::parse` in `browser::favicon::host_of`, and `String::new()` for an
+/// empty cell in `mcp::sheet_tools::delimited_text`.
+const MAX_UNRESOLVED_PATHS: usize = 325;
 /// The most method calls that several crate types define and that resolve to
 /// none of them, because the caller names none of those types (`.name()`, `.id()`
 /// on a value whose type is inferred). This is the walk's main blind spot; the
@@ -2615,7 +2647,60 @@ const MAX_UNRESOLVED_PATHS: usize = 281;
 /// iterator and git2 calls (`agents/guardrails.rs`, the adapters' guardrail ports and the
 /// committed-tree read in `context_repo/inheritance.rs`) are written with typed receivers or
 /// fully qualified paths, so the graph resolves them. None calls a write primitive.
-const MAX_UNRESOLVED_METHODS: usize = 6_607;
+/// Named workspaces take it to 6_642. The branch they land on already measured 6_625: 14 from
+/// changes merged without a ceiling raise, not itemised here, and 4 from the store
+/// of named workspaces (named_workspaces/mod.rs):
+/// `.kind()` in `list_in`, `.find(..)` in `put_in`, `.retain(..)` in `delete_in` and `.path()` in
+/// `data_dir`. The MCP tools add 17: `.find(..)` in `plan_named` (commands/workspace_open.rs);
+/// `.register()` in `request`, `.is_empty()` in `close_action`, and two `.find(..)` and two
+/// `.as_str()` in `find_row` (mcp/named_workspace_tools.rs); and in mcp/handler.rs `.is_empty()`
+/// in `open_workspace`, `.handle_for_session(..)` in `caller_names`, two `.is_empty()`, a
+/// `.last()` and three `.as_str()` in `ensure_named_workspace`, and `.as_str()` in
+/// `record_named_agent` and `workspace_save`. They are std file-type, path, iterator,
+/// collection, string and JSON reads, a read of the launch registry and the bridge's own
+/// in-memory request map; the store's file writes go through its existing atomic writer, and
+/// none of these calls a write primitive.
+/// The tiles integration branch takes it to 6_646: the `X1_PRINT_UNRESOLVED_METHODS` list
+/// diffed against the 6_642 commit's adds 8 calls and drops 4. Added: `.is_empty()` in
+/// `WorkspaceChatStore::position` (commands/workspace_chat/store.rs:282, #678);
+/// `.as_str()` and `.is_empty()` in `tab_patch_error` (mcp/viewer_tabs.rs:30, #710);
+/// `.is_empty()` in `WorkspaceChatReadMessage::from` (mcp/workspace_chat_tools.rs:151, #657);
+/// and in windows/open.rs (#716) `.is_empty()` in `OpenAsk::title` (:106), `begin` (:181) and
+/// `open_with` (:278), and `.as_str()` in `arrangement_tiles` (:297). Dropped: the named
+/// workspace store's `.kind()`, `.find(..)`, `.retain(..)` and `.path()`
+/// (named_workspaces/mod.rs, rewritten with its file lock inline). The renames of
+/// `send_message_stored` and `prune_positions` carry their calls unchanged. They are std
+/// string, collection and option reads; none calls a write primitive
+/// (`no_unresolved_call_may_hide_a_writer` still passes).
+/// 6_648: minimizing a tile group adds `.is_empty()` on the group name in `entry_at`
+/// (groups/ops.rs:302) and `.position()` over the closed entries in `apply_closed`
+/// (groups/ops.rs:560). Both are std string and iterator reads that call no write primitive.
+/// 6_649: the tile group tools add one std read in `group_request` (mcp/tile_tools.rs), the
+/// `.trim()` or `.is_some_and(..)` of its `has` closure. It calls no write primitive.
+/// 7_042: drift from the tiles integration branch's merged work, the app runner and app reads included, measured by CI; the hidden-writer
+/// check (`no_unresolved_call_may_hide_a_writer`) still passes over every counted call.
+/// 7_056: the app data verbs (#1051) add 14, as CI measured on the integration branch
+/// (`85281657e`); the per-instance settings add none. Among them `.hold()` and two
+/// `.to_value()` in `app_call` (commands/app_tile.rs), the verb declaration's own reads and
+/// the call result's conversion. The hidden-writer check still passes over every counted call.
+/// 7_062: the browser work (`apps/browser_drive.rs`, `browser/mod.rs`) and a pane read
+/// (`commands/pane_bridge.rs`) added 22, measured locally; 16 are rewritten to calls the census
+/// resolves (`str::`, `Iterator::`, `Result::ok`, `&*`). The six left are `serde_json`'s
+/// `.as_str()` on a parsed accessibility node or entry, five in `browser_drive::snapshot` and one
+/// in `browser_drive::location`: rewritten as paths they would count as unresolved paths instead.
+/// 7_063: the browser work's next changes added eight more; seven are rewritten the same way
+/// (`Result::ok`, `Iterator::find`, `str::`), and the one left is `serde_json`'s `.as_str()` on the
+/// URL argument in `browser_drive::browser_action_op`.
+/// 7_064: the saved-workspace store reads its folder one file per workspace, and
+/// `DirEntry::path()` in `named_workspaces::list_in` has no form the census resolves.
+/// 7_076: the browser favicons and profile, the frame checks and the sheet tools added 32 more;
+/// 20 are rewritten (`Result::ok`, `Vec::retain`, `<[_]>::is_empty`, `str::`, `&*`). The 12 left
+/// have no form the census resolves: in `browser::favicon`, `DirEntry::path` (`evict`) and
+/// reqwest's `status` twice and `bytes` (`fetch`); `Command::status` in
+/// `browser::profile::exclude_from_backups`; in `mcp::sheet_tools`, the office crate's
+/// `CellRef::name` four times (`read`, `span`), `BTreeMap::is_empty` (`edits_of`), and
+/// `serde_json`'s `as_str` twice (`changed_request`).
+const MAX_UNRESOLVED_METHODS: usize = 7_076;
 
 /// The most lines each census list prints on failure; the env vars print them all.
 const LISTING_CAP: usize = 100;

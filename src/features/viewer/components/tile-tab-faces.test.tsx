@@ -3,6 +3,8 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { useViewerStore } from "@/shared/stores/viewer-store";
+import { registerVirtualTab } from "@/shared/lib/virtual-viewer-registry";
 import { tabBarFit } from "@/shared/tiling/size-class";
 import { TabBarFitContext } from "@/shared/tiling/use-tile-size-class";
 import { revealPath } from "@/tauri/commands";
@@ -12,7 +14,6 @@ import {
   DiffNavControls,
   DiffTabMenu,
   DiffWorktreePicker,
-  HtmlSourceIdentity,
   diffTabFace,
   fileTabFace,
   htmlTabFace,
@@ -64,35 +65,25 @@ describe("story page tab", () => {
 });
 
 describe("HTML tab", () => {
-  it("shows its source, team and unread badge", () => {
+  it("shows its source, its context repo and unread badge", () => {
     bar({
       tabs: [
         htmlTabFace({
-          key: "doc:acme:alpha/panes/board.html",
+          key: "doc:beta:alpha/panes/board.html",
           name: "Board",
           source: "alpha panes",
-          team: "alpha",
+          scope: "Beta Docs",
           badge: { count: 3, severity: "info" },
         }),
       ],
     });
-    const tab = screen.getByRole("tab", { name: "Board · alpha panes · alpha · 3 unread" });
-    expect(tab).toHaveAttribute("title", "Board · alpha panes · alpha · 3 unread");
-    expect(tab.querySelector("[data-tile-tab-chip]")).toHaveTextContent("alpha");
+    const tab = screen.getByRole("tab", { name: "Board · alpha panes · Beta Docs · 3 unread" });
+    expect(tab).toHaveAttribute("title", "Board · alpha panes · Beta Docs · 3 unread");
+    expect(tab.querySelector("[data-tile-tab-chip]")).toHaveTextContent("Beta Docs");
     expect(tab.querySelector("[data-tile-tab-badge]")).toHaveTextContent("3");
   });
 
-  it("names its source in the bar, in full when cut off", () => {
-    const source = "alpha/panes/reports/quarterly";
-    bar({
-      tabs: [htmlTabFace({ key: "doc:acme:alpha/board.html", name: "Board", source })],
-      identity: <HtmlSourceIdentity source={source} />,
-    });
-    const identity = screen.getByTestId("tile-tab-bar").querySelector("[data-tile-identity]")!;
-    expect(within(identity as HTMLElement).getByLabelText(source)).toHaveAttribute("title", source);
-  });
-
-  it("draws no badge with nothing unread and no chip for the team on screen", () => {
+  it("draws no badge with nothing unread and no chip for the context repo on screen", () => {
     bar({
       tabs: [
         htmlTabFace({
@@ -174,14 +165,16 @@ function diffBar(
   const nav = { onPrev: vi.fn(), onNext: vi.fn() };
   bar({
     tabs,
-    identity: (
-      <DiffWorktreePicker
-        rows={[ctxRow, picked.machine ? picked : machineRow]}
-        picked={picked}
-        onPick={onPick}
-      />
+    controls: (
+      <>
+        <DiffWorktreePicker
+          rows={[ctxRow, picked.machine ? picked : machineRow]}
+          picked={picked}
+          onPick={onPick}
+        />
+        <DiffNavControls {...nav} />
+      </>
     ),
-    controls: <DiffNavControls {...nav} />,
     menuOf: () => <DiffTabMenu row={picked} />,
   });
   return { onPick, nav };
@@ -251,20 +244,41 @@ describe("diff tab", () => {
 
 describe("a tab's face from its key", () => {
   it.each([
-    ["dashboard:team:acme:core/board", "dashboard", "board", "board · core"],
+    ["dashboard:team:acme:core/board", "dashboard", "board", "board · acme"],
     ["dashboard:built-in:acme/inbox", "dashboard", "inbox", "inbox · acme"],
     ["doc:acme:core/notes/plan.md", "file", "plan.md", "notes/plan.md"],
-    ["doc:acme:core/dashboards/status.html", "file", "status.html", "status.html · core"],
+    ["doc:acme:core/dashboards/status.html", "file", "status.html", "status.html · acme"],
+    ["docpath:acme:core//home/me/app/src/main.ts", "file", "main.ts", "/home/me/app/src/main.ts"],
     ["story-page:DEMO-63", "story", "DEMO-63", "DEMO-63"],
     ["diff:context:ctx-demo", "diff", "Diff", undefined],
     ["notes:scratch", "notes", "Notes", undefined],
     ["inbox:acme", "inbox", "Inbox", "Inbox · acme"],
-    ["agent:acme:team-2/review.bot_1", "agent", "review.bot_1", "team-2/review.bot_1 · acme"],
-    ["agent:acme/app:core/dev", "agent", "dev", "core/dev · acme/app"],
+    ["agent:acme:team-2/review.bot_1", "agent", "review.bot_1", "review.bot_1 · acme"],
+    ["agent:acme/app:core/dev", "agent", "dev", "dev · acme/app"],
     ["tab_7F3e", "shell", "tab_7F3e", undefined],
   ])("%s is a %s tab named %s", (key, kind, name, fullName) => {
     const face = tabFaceOfKey(key);
     expect(face).toMatchObject({ key, kind, name });
     expect(face.fullName).toBe(fullName);
+  });
+
+  it("names a shell by its terminal tab's name once its tab is known", () => {
+    const tab = { id: "shell-mcp-1", sessionId: "shell-mcp-1", name: "Trevor's terminal" };
+    useViewerStore.setState({
+      terminalLayout: {
+        ...useViewerStore.getState().terminalLayout,
+        byKey: { w: { tabs: [tab] } },
+      },
+    } as never);
+    expect(tabFaceOfKey("shell-mcp-1")).toMatchObject({ kind: "shell", name: "Trevor's terminal" });
+  });
+
+  it("names a page as its viewer tab did, by its registered title", () => {
+    registerVirtualTab("virtual://inbox-message", "Message", () => <p />);
+    expect(tabFaceOfKey("page:inbox-message/acme/mail/7/Ada%2520Lovelace")).toMatchObject({
+      kind: "page",
+      name: "Message",
+    });
+    expect(tabFaceOfKey("page:nowhere")).toMatchObject({ kind: "page", name: "virtual://nowhere" });
   });
 });

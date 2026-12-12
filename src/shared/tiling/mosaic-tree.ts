@@ -185,7 +185,7 @@ export function splitAt(
 }
 
 /** The node at an index path (inverse of findLeafPath). */
-function nodeAt(node: MosaicNode, path: number[]): MosaicNode | null {
+export function nodeAt(node: MosaicNode, path: number[]): MosaicNode | null {
   let cur: MosaicNode = node;
   for (const i of path) {
     if (cur.kind !== "split") return null;
@@ -231,8 +231,10 @@ export function leafPlace(root: MosaicNode | null, workspaceId: string): LeafPla
   };
 }
 
-/** The sibling that takes a leaf's share when it leaves: the one before it, else the one after. */
-const takerOf = (index: number) => (index > 0 ? index - 1 : 1);
+/** The sibling that takes a leaf's share when it leaves: the one on `side` of it when there is
+ *  one, else the one on the other side. */
+const takerOf = (index: number, count: number, side: SplitSide = "before") =>
+  side === "after" ? (index + 1 < count ? index + 1 : index - 1) : index > 0 ? index - 1 : 1;
 
 /** Removes a leaf as `pruneLeaf` does, except that its share goes to the sibling beside it (the
  *  one before it, else the one after) and its other siblings keep theirs. */
@@ -240,10 +242,20 @@ export function pruneLeafToNeighbour(
   root: MosaicNode | null,
   workspaceId: string,
 ): MosaicNode | null {
+  return pruneLeafToward(root, workspaceId, "before");
+}
+
+/** Removes a leaf as `pruneLeafToNeighbour` does, its share going to the sibling on `side` of it
+ *  (else the one on the other side), and its other siblings keeping theirs. */
+export function pruneLeafToward(
+  root: MosaicNode | null,
+  workspaceId: string,
+  side: SplitSide,
+): MosaicNode | null {
   const place = leafPlace(root, workspaceId);
   if (!root || !place || place.sizes.length === 2) return pruneLeaf(root, workspaceId);
   const parent = nodeAt(root, place.parent) as Extract<MosaicNode, { kind: "split" }>;
-  const taker = takerOf(place.index);
+  const taker = takerOf(place.index, place.sizes.length, side);
   const sizes = place.sizes
     .map((s, i) => (i === taker ? s + place.sizes[place.index] : s))
     .filter((_, i) => i !== place.index);
@@ -286,7 +298,7 @@ export function restoreLeaf(
   const current = at.children.map((_, i) => at.sizes[i] ?? 100 / n);
   const taker = place.index > 0 ? index - 1 : 0;
   const left = place.sizes
-    .map((s, i) => (i === takerOf(place.index) ? s + size : s))
+    .map((s, i) => (i === takerOf(place.index, place.sizes.length) ? s + size : s))
     .filter((_, i) => i !== place.index);
   const exact = n === place.sizes.length - 1 && sameSizes(normalizeSizes(left), current);
   let sizes: number[];
@@ -428,11 +440,13 @@ export function dedupeLeaves(root: MosaicNode | null): MosaicNode | null {
 }
 
 /** Commit new sizes for the split node at `path` ([] = root). No-ops on a leaf,
- *  a bad path, a length mismatch (defends against a stale commit) or sizes that
- *  equal the current ones once normalized; a no-op returns `root`. */
+ *  a bad path, a length mismatch (defends against a stale commit), a size that isn't a finite
+ *  number ≥ 0 (a drag's NaN would make the tree unsaveable) or sizes that equal the current ones
+ *  once normalized; a no-op returns `root`. */
 export function setNodeSizes(root: MosaicNode, path: number[], sizes: number[]): MosaicNode {
   const target = nodeAt(root, path);
   if (target?.kind !== "split" || sizes.length !== target.children.length) return root;
+  if (!sizes.every((n) => Number.isFinite(n) && n >= 0)) return root;
   const next = normalizeSizes(sizes);
   return sameSizes(next, target.sizes) ? root : withNodeAt(root, path, { ...target, sizes: next });
 }
@@ -544,6 +558,34 @@ export function buildPresetTree(
   const rows: MosaicNode[] = [];
   for (let i = 0; i < n; i += cols) rows.push(seedTreeFromFlat(ids.slice(i, i + cols), "row")!);
   return { kind: "split", axis: "column", children: rows, sizes: evenSplit(rows.length) };
+}
+
+/** Arrange ▾'s layouts, in order: its menu rows, ⌘⇧L's cycle, and which of two that agree
+ *  `presetOfTree` names. */
+export const ARRANGEMENTS: readonly LayoutPreset[] = ["columns", "rows", "grid"];
+
+/** The arrangements offered for `count` tiles: Grid from three, as two in a grid are side by
+ *  side. */
+export function arrangementsFor(count: number): readonly LayoutPreset[] {
+  return count < 3 ? ARRANGEMENTS.filter((preset) => preset !== "grid") : ARRANGEMENTS;
+}
+
+/** Whether `root` already is `even`, an even arrangement of its own leaves: the same shape, with
+ *  even splits. */
+export function isArrangedAs(root: MosaicNode, even: MosaicNode | null): boolean {
+  return sameMosaicStructure(root, even) && evenSizes(root) === root;
+}
+
+/** Whether `root` is `preset`'s even arrangement of its own leaves, in their order. */
+export function isPresetTree(root: MosaicNode, preset: LayoutPreset): boolean {
+  return isArrangedAs(root, buildPresetTree(preset, leafWorkspaceIds(root)));
+}
+
+/** The preset `root` is laid out as, or `"custom"` when none lays it out so (a drag or a resize
+ *  since). Where two agree (two tiles side by side are also a grid) the first in `ARRANGEMENTS`
+ *  names it. */
+export function presetOfTree(root: MosaicNode): LayoutPreset | "custom" {
+  return ARRANGEMENTS.find((preset) => isPresetTree(root, preset)) ?? "custom";
 }
 
 /** The `grid` preset: a balanced ⌈√N⌉ arrangement — a column of rows. Degenerate

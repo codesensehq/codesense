@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: MIT
 import { useEffect } from "react";
 
-import { focusedWorkspaceOf } from "@/shared/hooks/use-active-workspace-context";
-import { isRowPopupFocused, editorOwnsShortcut } from "@/shared/lib/focus-utils";
-import { isDispatchable } from "@/shared/lib/shortcuts/is-dispatchable";
+import { sayUnavailable, windowDispatchGate } from "@/shared/hooks/handle-shortcut-keydown";
+import { editorOwnsShortcut } from "@/shared/lib/focus-utils";
+import {
+  isDispatchable,
+  unavailableHere,
+  type DispatchGateState,
+} from "@/shared/lib/shortcuts/is-dispatchable";
 import { matchesKeystroke } from "@/shared/lib/shortcuts/keystroke";
-import { resolveBindings, SHORTCUT_ACTIONS } from "@/shared/lib/shortcuts/registry";
+import {
+  resolveBindings,
+  SHORTCUT_ACTIONS,
+  type ShortcutAction,
+} from "@/shared/lib/shortcuts/registry";
 import { isTerminalBracketKey } from "@/shared/lib/shortcuts/terminal-chord";
-import { getActiveTeamKey, NO_TEAM_SENTINEL } from "@/shared/lib/team-key";
 import { useShortcutsStore } from "@/shared/stores/shortcuts-store";
-import { useUiStore } from "@/shared/stores/ui-store";
-import { getViewerState } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
 
-import { CLI_HOST_SELECTOR } from "../lib/cli-host";
+import { CLI_HOST_SELECTOR, inTerminalArea } from "../lib/cli-host";
 
 /**
  * Document-level capture-phase keydown intercept for the navigation shortcuts
@@ -81,6 +86,11 @@ export const PTY_INTERCEPTED_ACTION_IDS: readonly string[] = [
   "viewer.move-tab-down",
   "viewer.move-tab-earlier",
   "viewer.move-tab-later",
+  // A tile group's moves and spans (⌃⌥⌘ and ⌃⌘ arrows), tiles on and macOS only, as above.
+  ...["left", "right", "up", "down"].flatMap((way) => [
+    `viewer.move-tile-group-${way}`,
+    `viewer.span-tile-group-${way}`,
+  ]),
   // F6 and ⇧F6 leave the terminal for the next or previous region (tiles on only, as above).
   "viewer.focus-landmark-next",
   "viewer.focus-landmark-prev",
@@ -90,7 +100,23 @@ export const PTY_INTERCEPTED_ACTION_IDS: readonly string[] = [
   "viewer.open-to-the-side",
 ];
 
-export function useWorkspaceCycleIntercept(repoPath: string | null): void {
+/** How the intercept gates a chord and runs what it matches. A window that hosts its own
+ *  terminal passes its own; pass a stable object, as the listener re-registers when it changes. */
+export interface WorkspaceCycleInterceptDeps {
+  gate(): DispatchGateState;
+  run(action: ShortcutAction): void;
+}
+
+/** `main`'s: its stores' gate, and the action's own `run`. */
+const MAIN_DEPS: WorkspaceCycleInterceptDeps = {
+  gate: windowDispatchGate,
+  run: (action) => action.run(),
+};
+
+export function useWorkspaceCycleIntercept(
+  repoPath: string | null,
+  deps: WorkspaceCycleInterceptDeps = MAIN_DEPS,
+): void {
   useEffect(() => {
     if (repoPath === null) return;
 
@@ -98,35 +124,35 @@ export function useWorkspaceCycleIntercept(repoPath: string | null): void {
       if (event.isComposing) return;
       // Ctrl+[ is Escape for terminal programs; user overrides must preserve it too.
       if (isTerminalBracketKey(event)) return;
-      // Only intercept inside terminal host elements belonging to this repo.
+      // Only intercept inside this repo's terminal host, or a terminal's tile: the window's
+      // tiles show the team on screen, whose repo this is.
       const target = event.target as Element | null;
-      const host = target?.closest?.(CLI_HOST_SELECTOR);
-      if (!host || host.getAttribute("data-repo-path") !== repoPath) return;
+      if (!(target instanceof Element) || !inTerminalArea(target)) return;
+      const host = target.closest(CLI_HOST_SELECTOR);
+      if (host && host.getAttribute("data-repo-path") !== repoPath) return;
 
-      const teamKey = getActiveTeamKey();
-      const gate = {
-        hasTeam: teamKey !== NO_TEAM_SENTINEL,
-        hasActiveWorkspace: focusedWorkspaceOf(getViewerState(), teamKey) !== null,
-        settingsPanelOpen: useUiStore.getState().settingsPanelOpen,
-        rowPopupFocused: isRowPopupFocused(),
-      };
+      // The gate is read once a chord matches: every other key is typing for the shell.
+      let gate: DispatchGateState | undefined;
       const bindings = resolveBindings(useShortcutsStore.getState().shortcuts);
       for (const id of PTY_INTERCEPTED_ACTION_IDS) {
         const action = SHORTCUT_ACTIONS.find((a) => a.id === id);
-        if (!action || !isDispatchable(action, gate) || editorOwnsShortcut(id, event.target))
-          continue;
+        if (!action || editorOwnsShortcut(id, event.target)) continue;
         const keystroke = bindings.get(id)?.terminalKeystroke;
         // ⌘ only on macOS: a Control chord from the terminal is shell input.
-        if (keystroke && matchesKeystroke(event, keystroke, { macCmdOnly: true })) {
-          event.preventDefault();
-          event.stopPropagation();
-          action.run();
-          return;
-        }
+        if (!keystroke || !matchesKeystroke(event, keystroke, { macCmdOnly: true })) continue;
+        gate ??= deps.gate();
+        // A key that can't act here still keeps the chord from the shell, and says why.
+        const reason = unavailableHere(action, gate);
+        if (!reason && !isDispatchable(action, gate)) continue;
+        event.preventDefault();
+        event.stopPropagation();
+        if (reason) sayUnavailable(action, reason);
+        else deps.run(action);
+        return;
       }
     };
 
     document.addEventListener("keydown", handler, { capture: true });
     return () => document.removeEventListener("keydown", handler, { capture: true });
-  }, [repoPath]);
+  }, [repoPath, deps]);
 }

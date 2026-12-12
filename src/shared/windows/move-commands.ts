@@ -32,7 +32,8 @@ import { relative } from "@/shared/lib/path";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { windowMoveItem, windowOpenInMain, windowTeamContentRoot } from "@/tauri/commands";
 
-import { itemKeyForTab, itemName, TAB_ITEM_KIND, type ItemKey } from "./item-key";
+import { canMoveBodies } from "./bring-body";
+import { itemKeyForTab, itemName, LAYOUT_ITEM_KIND, TAB_ITEM_KIND, type ItemKey } from "./item-key";
 import { isItemDirty } from "./hand-off";
 import { isRehydratable, NOT_REHYDRATABLE_TEXT } from "./rehydratable";
 import { takeRefusalShown } from "./shown-refusals";
@@ -77,8 +78,7 @@ const TAB_REASONS = new Map([
 ]);
 
 /** The text a refusal or an abort shows for `key`, or `null` for one that shows nothing. */
-function refusalText(reason: string, key: ItemKey): string | null {
-  const name = itemName(key);
+function refusalText(reason: string, key: ItemKey, name = itemName(key)): string | null {
   if (key.kind === TAB_ITEM_KIND && reason !== "occupied") {
     const why = TAB_REASONS.get(reason);
     return why ? `Couldn’t move ${name}: ${why}` : `Couldn’t move ${name}`;
@@ -107,6 +107,13 @@ function refusalText(reason: string, key: ItemKey): string | null {
     default:
       return `Couldn’t move ${name}`;
   }
+}
+
+/** Shows a move's refusal of `key`: the refusing check's own `text`, else the reason's, with the
+ *  item called `name`. A reason with no text shows nothing. */
+export function showMoveRefusal(key: ItemKey, reason: string, text?: string, name?: string): void {
+  const shown = text ?? refusalText(reason, key, name);
+  if (shown) toast.error(shown);
 }
 
 /** The first refusal's text in `check`, or `null` when every answer passes. */
@@ -166,6 +173,17 @@ export async function moveItemTo(
     toast.error(refused);
     return null;
   }
+  // The up-front check; a failed one leaves the move's own checks to refuse it.
+  let upFrontRefusal: string | null = null;
+  try {
+    upFrontRefusal = checkRefusal(await canMoveBodies([key], to), key);
+  } catch {
+    // Not a refusal: the move itself still checks.
+  }
+  if (upFrontRefusal) {
+    toast.error(upFrontRefusal);
+    return null;
+  }
   await listenForAborts();
   let start: MoveStart;
   try {
@@ -196,6 +214,8 @@ let abortListener: Promise<unknown> | null = null;
 function listenForAborts(): Promise<unknown> {
   abortListener ??= currentWebviewWindow()
     .listen<MoveAborted>(MOVE_ABORTED_EVENT, ({ payload }) => {
+      // An open in a new window shows its end from `window_open`'s answer.
+      if (payload.key.kind === LAYOUT_ITEM_KIND) return;
       if (takeRefusalShown(payload.key)) return;
       const text = refusalText(payload.reason, payload.key);
       if (text) toast.error(text);
@@ -246,7 +266,7 @@ export async function openInMain({ team, path, ...options }: OpenInMainOptions):
   try {
     root = await teamContentRoot(team);
   } catch {
-    toast.error(`Couldn’t open ${name}: that team isn’t available`);
+    toast.error(`Couldn’t open ${name}: its context repo isn’t available`);
     return;
   }
   const inside = relative(root, path);

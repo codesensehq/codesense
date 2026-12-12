@@ -3,7 +3,7 @@ import { expect, test, type MountedPane } from "./harness";
 import { AGENT_LIST_PANE, agentListFixtures } from "./agent-list-fixtures";
 
 function fixtures() {
-  const f = agentListFixtures(30, "teams");
+  const f = agentListFixtures(30);
   f.width = 236;
   const state = f.topics!.agentList.find((row) => row.rowType === "state")!;
   state.pane = {

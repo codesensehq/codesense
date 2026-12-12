@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { useNavShowsAgents } from "@/features/workspaces-nav/lib/left-nav-view";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { OwningScopeProvider } from "@/shared/lib/warm-scopes";
 import { useDocumentVisible } from "@/features/inbox/hooks/use-document-visible";
@@ -55,6 +56,9 @@ function clampWidth(px: number): number {
   return Math.min(DOCK_MAX_WIDTH_PX, Math.max(DOCK_MIN_WIDTH_PX, Math.round(px)));
 }
 
+/** The dock's width from its saved one, kept in range. */
+export const dockWidth = (saved?: number) => clampWidth(saved ?? DOCK_DEFAULT_WIDTH_PX);
+
 export const dockChoice = () => singleSlotChoice("dock");
 
 /**
@@ -67,11 +71,13 @@ export function DockSlotHost({ teamKey, visible }: { teamKey: string; visible: b
   const setCollapsed = useViewerStore((s) => s.setWorkspacePanelCollapsed);
   const savedWidth = useViewerStore((s) => s.workspacePanelWidth ?? undefined);
   const setSavedWidth = useViewerStore((s) => s.setWorkspacePanelWidth);
-  const width = clampWidth(savedWidth ?? DOCK_DEFAULT_WIDTH_PX);
+  const width = dockWidth(savedWidth);
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const shownWidth = dragWidth ?? width;
   const narrow = shownWidth < SLOT_REGISTRY.dock.narrowBelowPx;
-  const open = visible && !collapsed;
+  // The nav's Agents view is the agents' one list: while it shows, the dock steps aside.
+  const navShowsAgents = useNavShowsAgents(teamKey);
+  const open = visible && !collapsed && !navShowsAgents;
   const documentVisible = useDocumentVisible();
   const dashboard = useSingleSlotDashboard("dock", open && documentVisible);
   const activeOrg = useOrgStore((s) => s.activeOrgSlug);
@@ -263,6 +269,7 @@ export function DockSlotHost({ teamKey, visible }: { teamKey: string; visible: b
         })}
       </div>
       {visible &&
+        !navShowsAgents &&
         (collapsed ? (
           // Folded, the body is hidden but its border stays, like every other pane's:
           // its grip (or the tray's Agents control) brings it back.

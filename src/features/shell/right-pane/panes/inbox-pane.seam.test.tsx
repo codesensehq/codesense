@@ -140,6 +140,10 @@ const KIT_CHAT = readFileSync(
   "utf8",
 );
 const PANE_WITH_GIFS = `<script>window.codesense.kit = window.codesense.kit || {};</script><script>${KIT_CHAT}</script>${PANE}`;
+// The pane's reactions are the kit's, so every pane boots behind the bundle; this one has no GIF picker.
+const PANE_WITHOUT_GIFS = `<script>window.codesense.kit = window.codesense.kit || {};</script><script>${KIT_CHAT}</script><script>delete window.codesense.kit.chat.gifPicker;</script>${PANE}`;
+// The recipe the docs ship, behind the same kit bundle as the pane.
+const INBOX_RECIPE = `<script>window.codesense.kit = window.codesense.kit || {};</script><script>${KIT_CHAT}</script><script>delete window.codesense.kit.chat.gifPicker;</script>${recipePane("inbox")}`;
 /** The pane's declared commands, as discovery reads its `codesense:commands` meta. */
 const PANE_COMMANDS = JSON.parse(
   /name="codesense:commands"\s+content='([^']*)'/.exec(PANE)![1],
@@ -673,7 +677,7 @@ it("does not leak the candidate focus wrapper through happy-dom's shared element
 
 async function openInbox(
   waitForRows = true,
-  html = PANE,
+  html = PANE_WITHOUT_GIFS,
   beforeReady?: () => Promise<void>,
   repoPath = "",
 ): Promise<PaneDoc> {
@@ -763,6 +767,7 @@ describe("human inbox pane through the real bridge", () => {
       expect(calls("reply_as_human").at(-1)?.[1]).toMatchObject({
         messageId: 1,
         text: "Reply to the first message",
+        frameId: expect.any(String),
       }),
     );
   });
@@ -931,7 +936,7 @@ describe("human inbox pane through the real bridge", () => {
       ).toContain("/pane/"),
     );
     const frame = screen.getByTestId("pane-body").querySelector("iframe")!;
-    const p = bootPaneDoc(frame, PANE);
+    const p = bootPaneDoc(frame, PANE_WITHOUT_GIFS);
     docs.push(p);
     await waitFor(() => expect(p.doc.querySelectorAll(".ib-row")).toHaveLength(2));
     await pressInboxKey();
@@ -945,7 +950,7 @@ describe("human inbox pane through the real bridge", () => {
     revealSlot("right-pane", { dashboard: PANEL, intent: { conversation: "Mia" } });
     revealSlot("right-pane", { dashboard: PANEL, intent: { conversation: "Ori" } });
     // The pane never reports ready here, so the old frame stays until the new one goes live.
-    const delayed = PANE.replace("cs.ready?.();", "").replace(
+    const delayed = PANE_WITHOUT_GIFS.replace("cs.ready?.();", "").replace(
       "cs.onIntent(applyIntent);",
       `window.intentDeliveries = [];
        window.subscribeIntent = () => cs.onIntent(intent => {
@@ -1007,7 +1012,11 @@ describe("human inbox pane through the real bridge", () => {
     const frame = screen
       .getByTestId("pane-body")
       .querySelector<HTMLIFrameElement>("[data-pane-current] iframe")!;
-    const reloaded = bootPaneDoc(frame, PANE, mintedFrames.get(new URL(frame.src).origin));
+    const reloaded = bootPaneDoc(
+      frame,
+      PANE_WITHOUT_GIFS,
+      mintedFrames.get(new URL(frame.src).origin),
+    );
     docs.push(reloaded);
     await waitFor(() => expect(reloaded.doc.querySelectorAll(".ib-row")).toHaveLength(2));
     await waitFor(() => {
@@ -1138,6 +1147,8 @@ describe("human inbox pane through the real bridge", () => {
       expect(calls("send_inbox_as_human").at(-1)?.[1]).toMatchObject({
         to: "@Lee",
         text: "Lee draft",
+        frameId: expect.any(String),
+        appInbox: false,
       }),
     );
     act(() => revealSlot("right-pane", { dashboard: PANEL, intent: { conversation: "Kim" } }));
@@ -1415,6 +1426,51 @@ describe("human inbox pane through the real bridge", () => {
       to: name === "You" ? "human" : name === "Mia" ? "@Mia" : name,
       text: "Hello",
       inReplyTo: null,
+    });
+  });
+
+  describe("a role's thread", () => {
+    const holding = (live: boolean) => async (cmd: string, args?: Record<string, any>) =>
+      cmd === "agent_read_roles"
+        ? {
+            roles: [
+              {
+                role: "docs",
+                roleName: "Docs",
+                registrations: [{ live, instanceId: "Mia", instanceName: "Mia" }],
+              },
+            ],
+          }
+        : stubTauri(cmd, args);
+
+    it("files the holder's conversation under the role, names the holder and replies to the role", async () => {
+      messages = [
+        row(1, "Mia"),
+        row(2, "human", null, { toHuman: false, unread: false, delivery: { state: "pending" } }),
+      ];
+      messages[1]!.to = "role:docs";
+      tauriInvoke.mockImplementation(holding(true));
+      const p = await openInbox(false);
+      await waitFor(() => expect(p.doc.querySelectorAll(".ib-row")).toHaveLength(1));
+      await openThread(p, "#docs");
+      expect(el(p, "thread-meta").textContent).toContain("held by Mia");
+      expect(el(p, "recipient").textContent).toBe("#docs");
+      type(p, "Go ahead");
+      fireEvent.click(el(p, "send"));
+      await waitFor(() => expect(calls("send_inbox_as_human")).toHaveLength(1));
+      expect(calls("send_inbox_as_human")[0][1]).toMatchObject({ to: "#docs", text: "Go ahead" });
+    });
+
+    it("says no one holds the role and messages will wait", async () => {
+      messages = [
+        row(2, "human", null, { toHuman: false, unread: false, delivery: { state: "pending" } }),
+      ];
+      messages[0]!.to = "role:docs";
+      tauriInvoke.mockImplementation(holding(false));
+      const p = await openInbox(false);
+      await waitFor(() => expect(p.doc.querySelectorAll(".ib-row")).toHaveLength(1));
+      await openThread(p, "#docs");
+      expect(el(p, "thread-meta").textContent).toContain("no one right now · messages will wait");
     });
   });
 
@@ -2189,7 +2245,12 @@ describe("cross-team inbox pane through the real bridge", () => {
   it.each([false, true])(
     "switches a hidden cross-team target without saving it (reduced motion=%s)",
     async (reduced) => {
-      const p = await openInbox(true, PANE, undefined, `workspace:${ORG}:${TEAM}:owner/repo`);
+      const p = await openInbox(
+        true,
+        PANE_WITHOUT_GIFS,
+        undefined,
+        `workspace:${ORG}:${TEAM}:owner/repo`,
+      );
       setPreview(true);
       await chooseFilter(p, TEAM);
       const key = `dashboard:private:${ORG}/inbox`;
@@ -2373,7 +2434,7 @@ describe("cross-team inbox pane through the real bridge", () => {
     useViewerStore.getState().setLayoutMode("shared");
     const unregister = registerTerminalSection(section);
     try {
-      await openInbox(true, PANE, undefined, `workspace:${ORG}:${TEAM}:owner/repo`);
+      await openInbox(true, PANE_WITHOUT_GIFS, undefined, `workspace:${ORG}:${TEAM}:owner/repo`);
       const maximize = screen.getByLabelText("Maximize panel");
       maximize.focus();
       fireEvent.click(maximize);
@@ -2443,7 +2504,12 @@ it("renders a minted inline HTML child through the real shim, HtmlViewer and mes
   messages[0].contentType = "html";
   messages[0].text =
     "<button id=\"reply\" onclick=\"codesense.act('replyAsHuman',{messageId:1,text:'From the dashboard'})\">Reply</button>";
-  const p = await openInbox(true, PANE, undefined, `workspace:${ORG}:${TEAM}:owner/repo`);
+  const p = await openInbox(
+    true,
+    PANE_WITHOUT_GIFS,
+    undefined,
+    `workspace:${ORG}:${TEAM}:owner/repo`,
+  );
   await openThread(p);
   await waitFor(() => expect(el(p, "log").querySelector("iframe")).not.toBeNull());
   const childFrame = el(p, "log").querySelector("iframe")!;
@@ -2538,7 +2604,12 @@ it("returns docked cross-team message Escape to the host terminal while actions 
   document.body.append(cli);
   const terminal = cli.querySelector("textarea")!;
   try {
-    const p = await openInbox(true, PANE, undefined, `workspace:${ORG}:${TEAM}:owner/repo`);
+    const p = await openInbox(
+      true,
+      PANE_WITHOUT_GIFS,
+      undefined,
+      `workspace:${ORG}:${TEAM}:owner/repo`,
+    );
     await openThread(p);
     await waitFor(() => expect(el(p, "log").querySelector("iframe")).not.toBeNull());
     const frame = el(p, "log").querySelector("iframe")!;
@@ -2618,7 +2689,7 @@ it("hands focus to the list on reveal, restores it on close, and forwards unhand
   button.focus();
   const p = await openInbox(
     true,
-    PANE,
+    PANE_WITHOUT_GIFS,
     async () => {
       act(() => revealSlot("right-pane", { surface: "inbox", intent: { focusList: true } }));
     },
@@ -2771,7 +2842,7 @@ it.each([
 it("gives hosted message children the pane theme and subsequent theme changes", async () => {
   messages[0].contentType = "html";
   let surface: HTMLElement;
-  const p = await openInbox(true, PANE, async () => {
+  const p = await openInbox(true, PANE_WITHOUT_GIFS, async () => {
     surface = screen.getByTestId("pane-body").querySelector<HTMLElement>("[data-slot-id]")!;
     surface.style.setProperty("--background", "#ffffff");
     await act(async () => {
@@ -3939,7 +4010,7 @@ it.each([true, false])(
     const fallbackRecord = [...mintedFrames.values()].find(
       (record) => record.documentPath === builtin.path,
     )!;
-    const fallback = bootPaneDoc(fallbackFrame, PANE, fallbackRecord);
+    const fallback = bootPaneDoc(fallbackFrame, PANE_WITHOUT_GIFS, fallbackRecord);
     docs.push(fallback);
     await waitFor(() => expect(fallback.doc.querySelectorAll(".ib-row")).toHaveLength(2));
     await waitFor(() => expect(usePaneStore.getState().badges[PANEL]?.count).toBe(2));
@@ -3958,7 +4029,9 @@ it.each([true, false])(
       (record) => record.documentPath === team.panes[0].path,
     )!;
     // A real custom fork may read and send mail without publishing a panel badge.
-    const retryHtml = publishesBadge ? PANE : PANE.replace("cs.setBadge(", "void(");
+    const retryHtml = publishesBadge
+      ? PANE_WITHOUT_GIFS
+      : PANE_WITHOUT_GIFS.replace("cs.setBadge(", "void(");
     const retry = bootPaneDoc(retryFrame, retryHtml, retryRecord);
     docs.push(retry);
     await waitFor(() => expect(retry.doc.querySelectorAll(".ib-row")).toHaveLength(2));
@@ -4116,7 +4189,7 @@ it.each([false, true])(
       expect(frame).toBeDefined();
       return frame!;
     });
-    const fallback = bootPaneDoc(fallbackFrame, PANE, record);
+    const fallback = bootPaneDoc(fallbackFrame, PANE_WITHOUT_GIFS, record);
     docs.push(fallback);
     await waitFor(() => expect(fallback.doc.querySelectorAll(".ib-row")).toHaveLength(2));
     await waitFor(() => expect(usePaneStore.getState().pendingIntents[PANEL]).toBeUndefined());
@@ -4153,7 +4226,7 @@ it("mounts the real bundled reader when its registered attached checkout is unav
     registry,
     JSON.stringify({ attachments: { [ORG]: { slug: ORG, display_name: "Acme", root: attached } } }),
   );
-  writeFileSync(join(bundled, "inbox.html"), PANE);
+  writeFileSync(join(bundled, "inbox.html"), PANE_WITHOUT_GIFS);
   renameSync(attached, join(temp, "unmounted-volume"));
   expect(existsSync(root)).toBe(false);
   const builtin = {
@@ -4271,7 +4344,7 @@ it("drains dirty badge work after a visible refresh finishes while hidden", asyn
 });
 
 it("keeps a YAML-only resolved live badge current without a DOM declaration", async () => {
-  const html = PANE.replace(/<meta name="codesense:badge" content="live" \/>/, "");
+  const html = PANE_WITHOUT_GIFS.replace(/<meta name="codesense:badge" content="live" \/>/, "");
   expect(html).not.toContain('name="codesense:badge"');
   const p = await openInbox(true, html);
   await new Promise((resolve) => setTimeout(resolve, 80));
@@ -4311,7 +4384,7 @@ it("applies the shipped Inbox recipe: fixed team, needs-you summaries, replies a
     }
     return stubTauri(cmd, args);
   });
-  const p = await openInbox(false, recipePane("inbox"));
+  const p = await openInbox(false, INBOX_RECIPE);
   await waitFor(() => expect(p.doc.querySelectorAll(".ib-row")).toHaveLength(1));
   expect(el(p, "conversations").textContent).toContain("Choose the backend plan");
   expect(el(p, "conversations").textContent).not.toMatch(
@@ -4353,7 +4426,7 @@ it("pages the Inbox recipe through 500 newer sent messages to recover a reply ou
       row(index + 103, "human", "Other", { kind: "update", unread: false }),
     ),
   ];
-  const p = await openInbox(false, recipePane("inbox"));
+  const p = await openInbox(false, INBOX_RECIPE);
   await waitFor(() => expect(p.doc.querySelectorAll(".ib-row")).toHaveLength(1));
   await openThread(p);
   const reads = () =>
@@ -4386,7 +4459,7 @@ it("keeps the Inbox recipe thread populated when more than one page of updates a
     row(1, "Mia", "human", { kind: "needs-you", text: "Decision in the list" }),
     row(2, "human", "Mia", { kind: "update", text: "First reply", unread: false }),
   ];
-  const p = await openInbox(false, recipePane("inbox"));
+  const p = await openInbox(false, INBOX_RECIPE);
   await waitFor(() => expect(p.doc.querySelectorAll(".ib-row")).toHaveLength(1));
   await openThread(p);
   await waitFor(() => expect(el(p, "log").textContent).toContain("First reply"));
@@ -4416,8 +4489,8 @@ it("serves the private canonical Inbox fork and falls back to built-in after its
   const builtinPath = join(temp, "builtin", "panes", "inbox.html");
   mkdirSync(join(temp, "private", "panes"), { recursive: true });
   mkdirSync(join(temp, "builtin", "panes"), { recursive: true });
-  writeFileSync(privatePath, recipePane("inbox"));
-  writeFileSync(builtinPath, PANE);
+  writeFileSync(privatePath, INBOX_RECIPE);
+  writeFileSync(builtinPath, PANE_WITHOUT_GIFS);
   messages.forEach((message) => {
     message.kind = "needs-you";
   });
@@ -4491,7 +4564,7 @@ it("serves the private canonical Inbox fork and falls back to built-in after its
     )!;
     expect(frame).toBeDefined();
     expect(record.documentPath).toBe(builtinPath);
-    expect(readFileSync(record.documentPath, "utf8")).toBe(PANE);
+    expect(readFileSync(record.documentPath, "utf8")).toBe(PANE_WITHOUT_GIFS);
   } finally {
     cleanup();
     rmSync(temp, { recursive: true, force: true });
@@ -4802,11 +4875,11 @@ describe("Mark all read, the row menu, the toast and row keys", () => {
   });
 
   // The pane with a short toast, so the 6 s rules run in well under a second.
-  const SHORT_TOAST = PANE.replace("const TOAST_MS = 6000;", "const TOAST_MS = 250;");
+  const SHORT_TOAST = PANE_WITHOUT_GIFS.replace("const TOAST_MS = 6000;", "const TOAST_MS = 250;");
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
   it("pauses the toast while pointed at or focused and re-arms it on leave and blur", async () => {
-    expect(SHORT_TOAST).not.toBe(PANE);
+    expect(SHORT_TOAST).not.toBe(PANE_WITHOUT_GIFS);
     const p = await openInbox(true, SHORT_TOAST);
     await act(async () => el(p, "mark-all-read").click());
     await waitFor(() => expect(undo(p)).toBeTruthy());
@@ -5538,21 +5611,17 @@ describe("the composer's GIF button", () => {
     expect(el(bare, "gif").hidden).toBe(true);
   });
 
-  it("sends a picked GIF alone as media with its alt text, once picked, and clears the stage", async () => {
+  it("sends a picked GIF alone as media, described by its title, and clears the stage", async () => {
     const p = await openInbox(true, PANE_WITH_GIFS);
     await openThread(p);
     await stageGif(p);
     expect(gifCalls()).toEqual(["gif_provider_page", "gif_search_page", "gif_picked"]);
     expect(calls("gif_picked")[0][1]).toEqual({ provider: "giphy", id: "g1" });
-    const alt = p.doc.querySelector<HTMLInputElement>(".gs-in")!;
-    expect(p.doc.activeElement).toBe(alt);
-    expect(alt.value).toBe("Ship It Dog");
+    // The pick goes back to the message; no field asks for anything.
+    expect(p.doc.activeElement).toBe(el(p, "draft"));
+    expect(p.doc.querySelector(".gs-in")).toBeNull();
+    expect(p.doc.querySelector(".gs-desc")!.textContent).toBe("Ship It Dog");
     expect((el(p, "draft") as HTMLTextAreaElement).value).toBe("");
-    // A GIF alone is sendable; with no alt text it is not.
-    expect((el(p, "send") as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.input(alt, { target: { value: " " } });
-    expect((el(p, "send") as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.input(alt, { target: { value: "A dog ships it" } });
     expect((el(p, "send") as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(el(p, "send"));
     await waitFor(() => expect(sends()).toHaveLength(1));
@@ -5560,7 +5629,7 @@ describe("the composer's GIF button", () => {
       text: "",
       media: {
         url: "https://media.giphy.com/media/g1/giphy.gif",
-        alt: "A dog ships it",
+        alt: "Ship It Dog",
         provider: "giphy",
         providerId: "g1",
       },
@@ -5569,23 +5638,29 @@ describe("the composer's GIF button", () => {
     expect((el(p, "send") as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("while the alt field has focus the hint row says Enter goes to the message, and Enter there does", async () => {
+  it("⋯ › Edit description changes what is sent; Enter there goes back to the message and never sends", async () => {
     const p = await openInbox(true, PANE_WITH_GIFS);
     await openThread(p);
     const hint = el(p, "composer-hint");
-    expect(hint.textContent).toBe("Enter to send · Shift+Enter for a new line");
     await stageGif(p);
-    const alt = p.doc.querySelector<HTMLInputElement>(".gs-in")!;
-    expect(p.doc.activeElement).toBe(alt);
-    expect(hint.textContent).toBe("Enter to go to your message");
-    fireEvent.keyDown(alt, { key: "Enter" });
+    fireEvent.click(p.doc.querySelector(".gs-more")!);
+    const items = [...p.doc.querySelectorAll<HTMLButtonElement>('.gs-menu [role="menuitem"]')];
+    expect(items.map((b) => b.textContent)).toEqual(["Edit description", "Remove GIF"]);
+    fireEvent.click(items[0]);
+    const field = p.doc.querySelector<HTMLInputElement>(".gs-in")!;
+    expect(p.doc.activeElement).toBe(field);
+    expect(hint.textContent).toBe("Enter to send · Shift+Enter for a new line");
+    // Emptied, Send stays on and the title is kept.
+    field.value = " ";
+    fireEvent.input(field);
+    expect((el(p, "send") as HTMLButtonElement).disabled).toBe(false);
+    field.value = "A dog ships it";
+    fireEvent.keyDown(field, { key: "Enter" });
     expect(p.doc.activeElement).toBe(el(p, "draft"));
-    expect(hint.textContent).toBe("Enter to send · Shift+Enter for a new line");
     expect(sends()).toHaveLength(0);
-    alt.focus();
-    expect(hint.textContent).toBe("Enter to go to your message");
-    fireEvent.click(p.doc.querySelector(".gs-x")!);
-    expect(hint.textContent).toBe("Enter to send · Shift+Enter for a new line");
+    fireEvent.click(el(p, "send"));
+    await waitFor(() => expect(sends()).toHaveLength(1));
+    expect(sends()[0][1]).toMatchObject({ media: { alt: "A dog ships it" } });
   });
 
   it("a reply carries the GIF through replyAsHuman, with the text", async () => {
@@ -5630,4 +5705,304 @@ describe("the composer's GIF button", () => {
     expect(el(p, "gif").getAttribute("aria-expanded")).toBe("false");
     expect(p.doc.activeElement).toBe(el(p, "draft"));
   });
+});
+
+describe("the composer's emoji picker inserts through the browser", () => {
+  const EMOJI = JSON.parse(
+    readFileSync(
+      resolve(__dirname, "../../../../../src-tauri/src/http/routes/dashboard_kit/emoji.json"),
+      "utf8",
+    ),
+  );
+  async function pickFromPicker(p: PaneDoc, typed?: () => void) {
+    (p.win as unknown as { fetch: unknown }).fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => EMOJI,
+    });
+    type(p, "hi there");
+    const draft = el(p, "draft") as HTMLTextAreaElement;
+    draft.setSelectionRange(3, 8);
+    // The typing's own debounced save lands first, so a count starts from the pick.
+    await new Promise((r) => setTimeout(r, 300));
+    typed?.();
+    fireEvent.click(el(p, "emoji"));
+    const cell = await waitFor(() => {
+      const c = p.doc.querySelector<HTMLElement>('.ep [role="gridcell"], .ep [role="option"]');
+      expect(c).not.toBeNull();
+      return c!;
+    });
+    const glyph = cell.textContent!.trim();
+    fireEvent.click(cell);
+    return { draft, glyph };
+  }
+
+  it("takes the pick over the selection as one insertText, one input event and one draft save", async () => {
+    const p = await openInbox(true, PANE_WITH_GIFS);
+    await openThread(p);
+    const exec = vi.fn((_command: string, _ui: boolean, text: string) => {
+      const box = p.doc.activeElement as HTMLTextAreaElement;
+      box.setRangeText(text, box.selectionStart, box.selectionEnd, "end");
+      box.dispatchEvent(new p.win.Event("input", { bubbles: true }) as unknown as Event);
+      return true;
+    });
+    (p.doc as unknown as { execCommand: unknown }).execCommand = exec;
+    const inputs = vi.fn();
+    el(p, "draft").addEventListener("input", inputs);
+    const { draft, glyph } = await pickFromPicker(p, () => inputs.mockClear());
+    expect(inputs).toHaveBeenCalledTimes(1);
+    expect(exec).toHaveBeenCalledTimes(1);
+    expect(exec).toHaveBeenCalledWith("insertText", false, glyph);
+    expect(draft.value).toBe(`hi ${glyph}`);
+    // The input event and the pick's own call share the debounce: the draft is saved once, with
+    // the glyph in it.
+    const withGlyph = () =>
+      calls("save_app_state").filter((c) => JSON.stringify(c[1]).includes(`hi ${glyph}`)).length;
+    await waitFor(() => expect(withGlyph()).toBe(1));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(withGlyph()).toBe(1);
+  }, 20000);
+
+  it.each([
+    ["there is no execCommand", undefined],
+    ["it declines", () => false],
+  ])(
+    "writes the value once when %s",
+    async (_name, exec) => {
+      const p = await openInbox(true, PANE_WITH_GIFS);
+      await openThread(p);
+      (p.doc as unknown as { execCommand: unknown }).execCommand = exec;
+      const { draft, glyph } = await pickFromPicker(p);
+      expect(draft.value).toBe(`hi ${glyph}`);
+      expect(draft.selectionStart).toBe(3 + glyph.length);
+    },
+    20000,
+  );
+});
+
+describe("Recent and the skin tone, shared with the app's chat composers", () => {
+  const KEY = `dashboard:team:${ORG}:${TEAM}/inbox`;
+  const stored = () => JSON.parse(appState).dashboardPrefs?.[KEY]?.data ?? {};
+  /** What a React composer's pick does to the entry while the pane is open. */
+  const composerWrites = (data: Record<string, unknown>) => {
+    const all = JSON.parse(appState);
+    all.dashboardPrefs ??= {};
+    all.dashboardPrefs[KEY] = { data: { ...stored(), ...data }, at: Date.now() };
+    appState = JSON.stringify(all);
+  };
+  /** React with a message's first strip button; returns its emoji. */
+  const reactInPane = async (p: PaneDoc) => {
+    const b = p.doc.querySelector<HTMLButtonElement>(".ib-react button[data-e]")!;
+    await act(async () => b.click());
+    return b.dataset.e!;
+  };
+  const visibility = (p: PaneDoc, visible: boolean) =>
+    act(async () =>
+      p.win.dispatchEvent(
+        new p.win.MessageEvent("message", {
+          source: p.win.parent,
+          data: { type: "codesense:visibility", visible },
+        }),
+      ),
+    );
+
+  it("a reaction in the pane keeps a composer's pick made while it was open", async () => {
+    const p = await openInbox();
+    await openThread(p);
+    composerWrites({ reactionRecents: [["🚀", "rocket", 0]], drafts: { x: { text: "kept" } } });
+    const emoji = await reactInPane(p);
+    await waitFor(() =>
+      expect(stored().reactionRecents?.map((r: string[]) => r[0])).toEqual([emoji, "🚀"]),
+    );
+    expect(stored().drafts.x).toEqual({ text: "kept" });
+  });
+
+  it("draft saves carry neither Recent nor the tone", async () => {
+    const p = await openInbox();
+    await openThread(p);
+    await reactInPane(p);
+    await waitFor(() => expect(stored().reactionRecents).toBeDefined());
+    type(p, "A draft after a reaction");
+    await waitFor(() => expect(appState).toContain("A draft after a reaction"));
+    const draftSaves = calls("save_app_state")
+      .map((c) => (c[1] as { state: string }).state)
+      .filter((s) => s.includes("A draft after a reaction"));
+    expect(draftSaves.length).toBeGreaterThan(0);
+    for (const s of draftSaves) {
+      expect(s).not.toContain("reactionRecents");
+      expect(s).not.toContain("skinTone");
+    }
+  });
+
+  it("an unreadable state keeps the pick for the next save and shows no draft error", async () => {
+    const p = await openInbox(true, PANE_WITH_GIFS);
+    await openThread(p);
+    let unreadable = true;
+    tauriInvoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "load_app_state" && unreadable) throw new Error("Prefs unavailable");
+      return stubTauri(cmd, args);
+    });
+    const first = await reactInPane(p);
+    await new Promise((r) => setTimeout(r, 30));
+    // (The fake host doesn't take the reaction itself; that error is the reaction's own.)
+    expect(el(p, "composer-error").textContent).not.toContain("Draft not saved");
+    expect(stored().reactionRecents).toBeUndefined();
+    unreadable = false;
+    // The next emoji save (a tone change in the composer's picker) carries the pick too.
+    const emojiData = readFileSync(
+      resolve(process.cwd(), "src-tauri/src/http/routes/dashboard_kit/emoji.json"),
+      "utf8",
+    );
+    (p.win as unknown as { fetch: unknown }).fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => JSON.parse(emojiData),
+    });
+    fireEvent.click(el(p, "emoji"));
+    await waitFor(() => expect(p.doc.querySelector(".ep .ep-tone")).not.toBeNull());
+    await act(async () => p.doc.querySelector<HTMLElement>(".ep .ep-tone")!.click());
+    await act(async () =>
+      p.doc.querySelector<HTMLElement>('.ep [role="radio"][aria-label="Medium"]')!.click(),
+    );
+    await waitFor(() => expect(stored().skinTone).toBe(3));
+    expect(stored().reactionRecents[0][0]).toBe(first);
+  });
+
+  it("shown again, it re-reads Recent and the tone a composer changed", async () => {
+    const p = await openInbox();
+    await openThread(p);
+    await visibility(p, false);
+    composerWrites({ reactionRecents: [["👍", "thumbs up", 1]], skinTone: 2 });
+    await visibility(p, true);
+    await waitFor(() =>
+      expect(p.doc.querySelector(".ib-react button[data-e]")?.textContent).toBe("👍🏼"),
+    );
+  });
+
+  it("leaves room for the worst-case Recent and tone, so a draft still saves", async () => {
+    const data = JSON.parse(
+      readFileSync(
+        resolve(process.cwd(), "src-tauri/src/http/routes/dashboard_kit/emoji.json"),
+        "utf8",
+      ),
+    ) as { e: unknown[][] };
+    const bytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).length;
+    const worst = data.e
+      .map((x) => [x[1], x[2], x[4] ?? 0])
+      .sort((a, b) => bytes(b) - bytes(a))
+      .slice(0, 16);
+    const emoji = { reactionRecents: worst, skinTone: 5 };
+    // The reserve covers the two keys at their largest, with the comma that joins them.
+    const reserve = Number(/const EMOJI_RESERVE = (\d+);/.exec(PANE)![1]);
+    expect(bytes(emoji) - 2 + 1).toBeLessThanOrEqual(reserve);
+    const drafts = Object.fromEntries(
+      Array.from({ length: 15 }, (_, i) => [
+        `old-${i}`,
+        { text: "d".repeat(950), to: "Mia", at: i + 1 },
+      ]),
+    );
+    appState = JSON.stringify({
+      dashboardPrefs: { [KEY]: { data: { drafts, ...emoji }, at: Date.now() } },
+    });
+    const p = await openInbox();
+    await openThread(p);
+    type(p, "Saved next to a full Recent");
+    await waitFor(() => expect(appState).toContain("Saved next to a full Recent"));
+    expect(bytes(stored())).toBeLessThanOrEqual(16384);
+    expect(stored().reactionRecents).toEqual(worst);
+    expect(el(p, "composer-error").hidden).toBe(true);
+  });
+});
+
+describe("the All emoji grid on a message's reactions", () => {
+  const EMOJI = JSON.parse(
+    readFileSync(
+      resolve(__dirname, "../../../../../src-tauri/src/http/routes/dashboard_kit/emoji.json"),
+      "utf8",
+    ),
+  );
+  /** The thread with Mia open, and message 1's All emoji grid open over it. */
+  async function openGrid() {
+    const p = await openInbox(true, PANE_WITH_GIFS);
+    (p.win as unknown as { fetch: unknown }).fetch = async (url: string) => {
+      expect(String(url)).toContain("/kit/v1/emoji.json");
+      return { ok: true, status: 200, json: async () => EMOJI };
+    };
+    await openThread(p);
+    await menuAction(p, "react", { kind: "message", messageId: 1 });
+    const bar = el(p, "message-1").querySelector<HTMLElement>(".ib-react")!;
+    fireEvent.click(bar.querySelector(".more")!);
+    await waitFor(() =>
+      expect(p.doc.querySelector('#emoji-picker [role="gridcell"]')).not.toBeNull(),
+    );
+    return { p, bar };
+  }
+  const cell = (p: PaneDoc, glyph: string) =>
+    [...p.doc.querySelectorAll<HTMLElement>('#emoji-picker [role="gridcell"]')].find(
+      (c) => c.textContent === glyph,
+    );
+
+  it("shows my reaction as pressed, and a react with it open in the next redraw", async () => {
+    messages[0]!.reactions = [{ emoji: "👍", reactors: ["human"] }];
+    const { p, bar } = await openGrid();
+    expect(cell(p, "👍")!.getAttribute("aria-pressed")).toBe("true");
+    const other = [...bar.querySelectorAll<HTMLButtonElement>("button[data-e]")].find(
+      (b) => b.getAttribute("aria-pressed") === "false",
+    )!;
+    const glyph = other.textContent!;
+    expect(cell(p, glyph)?.getAttribute("aria-pressed") ?? "false").toBe("false");
+    fireEvent.click(other);
+    await waitFor(() => expect(cell(p, glyph)!.getAttribute("aria-pressed")).toBe("true"));
+    expect(cell(p, "👍")!.getAttribute("aria-pressed")).toBe("true");
+  }, 20000);
+
+  it("reacts with a keyboard pick", async () => {
+    const { p } = await openGrid();
+    const search = p.doc.querySelector<HTMLInputElement>('#emoji-picker input[type="search"]')!;
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    const first = p.doc.activeElement as HTMLElement;
+    expect(first.getAttribute("role")).toBe("gridcell");
+    const glyph = first.textContent!;
+    tauriInvoke.mockClear();
+    fireEvent.keyDown(first, { key: "Enter" });
+    await waitFor(() =>
+      expect(p.doc.querySelector("#emoji-picker")!.hasAttribute("hidden")).toBe(true),
+    );
+    await waitFor(() =>
+      expect(
+        tauriInvoke.mock.calls.some((c) =>
+          JSON.stringify(c[1] ?? null).includes(`"emoji":"${glyph}"`),
+        ),
+      ).toBe(true),
+    );
+    expect(el(p, "message-1").querySelector(".ib-rx")?.textContent).toContain(glyph);
+  }, 20000);
+
+  it("keeps an emoji the composer's picker put mid-text in the saved draft", async () => {
+    const p = await openInbox(true, PANE_WITH_GIFS);
+    (p.win as unknown as { fetch: unknown }).fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => EMOJI,
+    });
+    await openThread(p);
+    (p.doc as unknown as { execCommand: unknown }).execCommand = undefined;
+    type(p, "hi there");
+    const draft = el(p, "draft") as HTMLTextAreaElement;
+    draft.setSelectionRange(2, 2);
+    fireEvent.click(el(p, "emoji"));
+    const first = await waitFor(() => {
+      const c = p.doc.querySelector<HTMLElement>('#composer [role="gridcell"]');
+      expect(c).not.toBeNull();
+      return c!;
+    });
+    const glyph = first.textContent!;
+    fireEvent.click(first);
+    expect(draft.value).toBe(`hi${glyph} there`);
+    await waitFor(() =>
+      expect(
+        calls("save_app_state").some((c) => JSON.stringify(c[1]).includes(`hi${glyph} there`)),
+      ).toBe(true),
+    );
+  }, 20000);
 });

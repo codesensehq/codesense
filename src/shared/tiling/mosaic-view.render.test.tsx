@@ -32,7 +32,17 @@ vi.mock("@/components/ui/resizable", () => ({
       {children}
     </div>
   ),
-  ResizableHandle: () => <div data-testid="handle" />,
+  ResizableHandle: ({
+    withHandle: _withHandle,
+    className: _className,
+    children,
+    elementRef,
+    ...rest
+  }: any) => (
+    <div data-testid="handle" ref={elementRef} {...rest}>
+      {children}
+    </div>
+  ),
 }));
 
 const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
@@ -205,7 +215,7 @@ describe("MosaicView without index paths", () => {
       group.pointerDown();
       group.changed({ c: 30, d: 70 });
     });
-    expect(onSizesCommit).toHaveBeenCalledWith([0, 3], [30, 70]);
+    expect(onSizesCommit).toHaveBeenCalledWith([0, 3], [30, 70], "release");
   });
 
   it("zooms a leaf through split keys, and keeps it zoomed after a reorder", () => {
@@ -223,5 +233,113 @@ describe("MosaicView without index paths", () => {
     update(grown, [0, 3, 1]);
     expect(zoom("d")).toBe("active");
     expect(zoom("x")).toBe("collapsed");
+  });
+});
+
+describe("MosaicView's divider", () => {
+  it("draws today's handle at every split without the prop", () => {
+    render(<MosaicView node={build()} renderLeaf={(id) => id} onSizesCommit={vi.fn()} />);
+    expect(screen.getAllByTestId("handle").length).toBeGreaterThan(0);
+    expect(document.querySelector("[data-tile-divider]")).toBeNull();
+  });
+
+  it("passes the tiles' divider to every split with the prop", () => {
+    render(
+      <MosaicView
+        node={build()}
+        renderLeaf={(id) => id}
+        onSizesCommit={vi.fn()}
+        tileDivider={{}}
+      />,
+    );
+    const handles = screen.getAllByTestId("handle");
+    expect(handles.length).toBeGreaterThan(0);
+    for (const handle of handles) expect(handle.hasAttribute("data-tile-divider")).toBe(true);
+  });
+});
+
+describe("MosaicView with keepLeavesMounted", () => {
+  /** Each leaf's content holds a focusable input, and says whether it was in the document when
+   *  its layout effects ran (a terminal attaches and measures there). */
+  const attachedInDocument: Record<string, boolean> = {};
+  function Body({ id }: { id: string }) {
+    useEffect(() => {
+      leafMounts[id] = (leafMounts[id] ?? 0) + 1;
+    }, [id]);
+    return (
+      <div data-testid={`cell-${id}`}>
+        <input
+          aria-label={id}
+          ref={(el) => {
+            if (el && !(id in attachedInDocument)) attachedInDocument[id] = el.isConnected;
+          }}
+        />
+      </div>
+    );
+  }
+  const renderBody = (id: string): ReactNode => <Body id={id} />;
+  const Kept = ({ node }: { node: MosaicNode | null }) => (
+    <MosaicView node={node} renderLeaf={renderBody} onSizesCommit={vi.fn()} keepLeavesMounted />
+  );
+  const grid = (ids: string[], perRow: number) => {
+    const rows: MosaicNode[] = [];
+    for (let i = 0; i < ids.length; i += perRow)
+      rows.push(split("row", ids.slice(i, i + perRow).map(leaf)));
+    return split("column", rows);
+  };
+  const IDS = Array.from({ length: 12 }, (_, i) => `t${i}`);
+
+  beforeEach(() => {
+    resetCounts();
+    for (const id of Object.keys(attachedInDocument)) delete attachedInDocument[id];
+  });
+
+  it("mounts each leaf once, in the document, and keeps it across a preset's reshape", () => {
+    const view = render(<Kept node={split("row", IDS.map(leaf))} />);
+    expect(leafMounts).toEqual(Object.fromEntries(IDS.map((id) => [id, 1])));
+    expect(Object.values(attachedInDocument).every(Boolean)).toBe(true);
+    const before = IDS.map((id) => screen.getByTestId(`cell-${id}`));
+
+    view.rerender(<Kept node={grid(IDS, 4)} />);
+    view.rerender(<Kept node={split("column", IDS.map(leaf))} />);
+    view.rerender(<Kept node={grid(IDS, 3)} />);
+
+    expect(leafMounts).toEqual(Object.fromEntries(IDS.map((id) => [id, 1])));
+    IDS.forEach((id, i) => {
+      const cell = screen.getByTestId(`cell-${id}`);
+      expect(cell).toBe(before[i]);
+      // In its own leaf's panel, not another's.
+      expect(cell.closest(`[data-testid="panel-${id}"]`)).not.toBeNull();
+    });
+  });
+
+  it("keeps focus inside a leaf that moved", () => {
+    const view = render(<Kept node={split("row", IDS.map(leaf))} />);
+    const input = screen.getByLabelText("t5");
+    act(() => input.focus());
+    view.rerender(<Kept node={grid(IDS, 4)} />);
+    expect(document.activeElement).toBe(input);
+  });
+
+  it("unmounts a leaf that left the tree, and drops its element", () => {
+    const view = render(<Kept node={grid(IDS, 4)} />);
+    view.rerender(<Kept node={grid(IDS.slice(1), 4)} />);
+    expect(screen.queryByTestId("cell-t0")).toBeNull();
+    expect(document.querySelector('[data-mosaic-leaf-host="t0"]')).toBeNull();
+    expect(leafMounts.t1).toBe(1);
+  });
+
+  it("without the prop, a reshape mounts the moved leaves again", () => {
+    const view = render(
+      <MosaicView
+        node={split("row", IDS.map(leaf))}
+        renderLeaf={renderBody}
+        onSizesCommit={vi.fn()}
+      />,
+    );
+    view.rerender(
+      <MosaicView node={grid(IDS, 4)} renderLeaf={renderBody} onSizesCommit={vi.fn()} />,
+    );
+    expect(Object.values(leafMounts).every((n) => n === 2)).toBe(true);
   });
 });

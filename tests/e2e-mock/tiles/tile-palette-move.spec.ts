@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "@playwright/test";
 
-import { activeTeamKey, holdLayout, layoutRev, writeLayout } from "./fixtures/app-layout";
+import {
+  activeTeamKey,
+  holdLayout,
+  layoutRev,
+  skipForemanLanding,
+  writeLayout,
+} from "./fixtures/app-layout";
 import { leaf, split, type SavedNode } from "./fixtures/tile-host";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * The tab menu's moves from the command palette, with tiles on (`?tiles=on`). With the notes tile
@@ -57,7 +65,7 @@ const statusText = (page: Page) =>
 async function open(page: Page) {
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.goto("/?agents=team&tiles=on");
-  await expect.poll(() => activeTeamKey(page)).toBe(TEAM_KEY);
+  await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
   await expect
     .poll(() =>
       page.evaluate(() => {
@@ -110,7 +118,7 @@ test("the palette moves the acting tile's tab: Move Tab to… and Split Tab Righ
   await menu.getByRole("menuitem", { name: "Move to", exact: true }).click();
   await page
     .locator("[data-tile-move-menu]")
-    .getByRole("menuitem", { name: /'s tile$/ })
+    .getByRole("menuitem", { name: /^(?!New tile)/ })
     .click();
 
   await expect.poll(async () => leavesOf(await shownTree(page))).toEqual([CONTENT_WS, INBOX]);

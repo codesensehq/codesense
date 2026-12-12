@@ -16,6 +16,9 @@ import { openNativeMenu } from "@/features/shell/native-menu-openers";
 import { describe, it, expect, vi, beforeEach, onTestFinished } from "vitest";
 import { render, screen, fireEvent, within } from "@/test-utils";
 import { PipelineStatusNav } from "./pipeline-status-nav";
+import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { useOrgStore } from "@/shared/stores/org-store";
+import type { Org } from "@/shared/types/domain";
 import type { StoryRef, DerivedPipelineTree } from "@/shared/lib/pipeline-graph/types";
 import {
   buildStoryRef,
@@ -741,7 +744,7 @@ describe("PipelineStatusNav", () => {
     expect(onFileDoubleClick).toHaveBeenCalledWith("/repo/F-1-my-story.md");
   });
 
-  it("meta-click on a story row sends to terminal, not onFileSelect (SW-FX-10 AC-7)", () => {
+  it("⌥-click on a story row puts its path in the active session, not onFileSelect", () => {
     const tree = makeTree({
       stories: [makeStory("F-1-my-story.md", "todo", { title: "My Story" })],
     });
@@ -755,14 +758,15 @@ describe("PipelineStatusNav", () => {
       />,
     );
 
-    fireEvent.click(screen.getByText("My Story"), { metaKey: true });
+    fireEvent.click(screen.getByText("My Story"), { altKey: true });
     expect(mockSendTextToTerminal).toHaveBeenCalledWith("/repo/F-1-my-story.md");
     expect(onFileSelect).not.toHaveBeenCalled();
   });
 
-  it("off macOS, ctrl-click on a story row sends to terminal and meta-click does not", () => {
+  it("⌘-click on a story row goes there (ctrl-click off macOS), as a double click does", () => {
     setPlatform("Win32");
     onTestFinished(restorePlatform);
+    const onFileDoubleClick = vi.fn();
     const tree = makeTree({
       stories: [makeStory("F-1-my-story.md", "todo", { title: "My Story" })],
     });
@@ -772,13 +776,17 @@ describe("PipelineStatusNav", () => {
         repoPath="/repo"
         selectedPath={null}
         onFileSelect={onFileSelect}
+        onFileDoubleClick={onFileDoubleClick}
       />,
     );
 
-    fireEvent.click(screen.getByText("My Story"), { metaKey: true });
-    expect(mockSendTextToTerminal).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText("My Story"), { ctrlKey: true });
-    expect(mockSendTextToTerminal).toHaveBeenCalledWith("/repo/F-1-my-story.md");
+    expect(onFileDoubleClick).toHaveBeenCalledWith("/repo/F-1-my-story.md");
+    // Off macOS the Meta key isn't the platform key: the click peeks (selects).
+    fireEvent.click(screen.getByText("My Story"), { metaKey: true });
+    expect(onFileSelect).toHaveBeenCalledWith("/repo/F-1-my-story.md");
+    expect(onFileDoubleClick).toHaveBeenCalledTimes(1);
+    expect(mockSendTextToTerminal).not.toHaveBeenCalled();
   });
 
   it("highlights selected file", () => {
@@ -960,8 +968,8 @@ describe("PipelineStatusNav", () => {
 
   // -- N-3: rootDisplayName --
 
-  // At the root the org name is the title bar's job: no breadcrumb row restates it.
-  it("renders no breadcrumb row or root label at the root", () => {
+  // At the top of Files the trail is the root crumb alone, current, with Up dimmed.
+  it("at the top, shows the root crumb alone with Up dimmed", () => {
     const tree = makeTree({
       stories: [makeStory("F-1-story.md", "done", { title: "Done Story" })],
     });
@@ -978,11 +986,12 @@ describe("PipelineStatusNav", () => {
       />,
     );
 
-    expect(screen.queryByTestId("left-nav-breadcrumb-row")).toBeNull();
-    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
-    expect(screen.queryByText("Codesense")).not.toBeInTheDocument();
+    const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(crumbs.textContent).toBe("Codesense");
+    expect(screen.queryByRole("button", { name: "Codesense" })).not.toBeInTheDocument();
     expect(screen.queryByText("codesense (Codesense)")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Up one level" })).not.toBeInTheDocument();
+    const up = screen.getByRole("button", { name: "Up: already at the top" });
+    expect(up).toBeDisabled();
   });
 
   it("uses rootDisplayName as the root crumb once drilled in (N-3 AC-1)", () => {
@@ -1131,7 +1140,7 @@ describe("PipelineStatusNav", () => {
       );
 
       expect(screen.queryByRole("button", { name: "Back to root" })).not.toBeInTheDocument();
-      fireEvent.click(screen.getByRole("button", { name: "Up one level" }));
+      fireEvent.click(screen.getByRole("button", { name: "Up to foo" }));
       expect(onDrillPathChange).toHaveBeenCalledWith("/repo/foo");
     });
 
@@ -1447,7 +1456,7 @@ describe("PipelineStatusNav", () => {
     expect(screen.queryByTestId("pinned-section-header")).toBeNull();
   });
 
-  it("renders a personal pin as a leaf row at the top of the nav", () => {
+  it("adds no Pinned section to the context view, though a path is pinned", () => {
     mockStatusNavPinnedPaths = { "/repo": ["fixes"] };
     render(
       <PipelineStatusNav
@@ -1457,113 +1466,10 @@ describe("PipelineStatusNav", () => {
         onFileSelect={onFileSelect}
       />,
     );
-    expect(screen.getByTestId("pinned-section-header")).toBeInTheDocument();
-    const rows = screen.getAllByTestId("pinned-row");
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toHaveTextContent("fixes");
-    // Personal pin → no "Pinned for the team" marker.
-    expect(rows[0].querySelector('[aria-label="Pinned for the team"]')).toBeNull();
-  });
-
-  it("clicking a pinned DIR reveals the folder by drilling into it (not open-as-file)", () => {
-    mockStatusNavPinnedPaths = { "/repo": ["fixes"] };
-    render(
-      <PipelineStatusNav
-        tree={treeWithFixes()}
-        repoPath="/repo"
-        selectedPath={null}
-        onFileSelect={onFileSelect}
-        onDrillPathChange={onDrillPathChange}
-      />,
-    );
-    fireEvent.click(screen.getByTestId("pinned-row"));
-    expect(onDrillPathChange).toHaveBeenCalledWith("/repo/fixes");
-    // A dir must NOT be routed through onFileSelect (would try to open a dir as a file).
-    expect(onFileSelect).not.toHaveBeenCalled();
-  });
-
-  it("clicking a pinned FILE opens it (onFileSelect with the abs path)", () => {
-    // A top-level doc is a file pin target.
-    const tree = makeTree({ docs: [{ fileName: "readme.md", filePath: "/repo/readme.md" }] });
-    mockStatusNavPinnedPaths = { "/repo": ["readme.md"] };
-    render(
-      <PipelineStatusNav
-        tree={tree}
-        repoPath="/repo"
-        selectedPath={null}
-        onFileSelect={onFileSelect}
-        onDrillPathChange={onDrillPathChange}
-      />,
-    );
-    fireEvent.click(screen.getByTestId("pinned-row"));
-    expect(onFileSelect).toHaveBeenCalledWith("/repo/readme.md");
-    expect(onDrillPathChange).not.toHaveBeenCalled();
-  });
-
-  it("a pin whose target is gone renders dimmed (stale)", () => {
-    mockStatusNavPinnedPaths = { "/repo": ["ghost/epic"] };
-    render(
-      <PipelineStatusNav
-        tree={treeWithFixes()}
-        repoPath="/repo"
-        selectedPath={null}
-        onFileSelect={onFileSelect}
-      />,
-    );
-    const row = screen.getByTestId("pinned-row");
-    expect(row).toHaveTextContent("epic");
-    expect(row.className).toContain("opacity-50");
-  });
-
-  it("the hover unpin icon on a personal pin toggles it off", () => {
-    mockStatusNavPinnedPaths = { "/repo": ["fixes"] };
-    render(
-      <PipelineStatusNav
-        tree={treeWithFixes()}
-        repoPath="/repo"
-        selectedPath={null}
-        onFileSelect={onFileSelect}
-      />,
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Unpin" }));
-    expect(mockToggleStatusNavPinPersonal).toHaveBeenCalledWith("/repo", "fixes");
-  });
-
-  it("collapsing the Pinned section hides the rows but keeps a count badge", () => {
-    mockStatusNavPinnedPaths = { "/repo": ["fixes"] };
-    render(
-      <PipelineStatusNav
-        tree={treeWithFixes()}
-        repoPath="/repo"
-        selectedPath={null}
-        onFileSelect={onFileSelect}
-      />,
-    );
-    expect(screen.getAllByTestId("pinned-row")).toHaveLength(1);
-    fireEvent.click(screen.getByTestId("pinned-section-header"));
+    expect(screen.queryByTestId("pinned-section-header")).toBeNull();
     expect(screen.queryByTestId("pinned-row")).toBeNull();
-    // Count badge (collapsed) shows "1".
-    expect(screen.getByTestId("pinned-section-header")).toHaveTextContent("1");
-  });
-
-  it("right-clicking a pinned FILE row shows unpin only — no tree gestures (Delete/Rename)", () => {
-    const tree = makeTree({ docs: [{ fileName: "readme.md", filePath: "/repo/readme.md" }] });
-    mockStatusNavPinnedPaths = { "/repo": ["readme.md"] };
-    render(
-      <PipelineStatusNav
-        tree={tree}
-        repoPath="/repo"
-        selectedPath={null}
-        onFileSelect={onFileSelect}
-      />,
-    );
-    fireEvent.contextMenu(screen.getByTestId("pinned-row"));
-    // The pinned-row menu offers Unpin, and NOT the tree-row gestures that would
-    // misfire on a repo-relative pin path.
-    expect(screen.getByText("Unpin")).toBeInTheDocument();
-    expect(screen.queryByText("Delete")).toBeNull();
-    expect(screen.queryByText("Rename…")).toBeNull();
-    expect(screen.queryByText("Pin for me only")).toBeNull();
+    // The folder is still one ordinary row of the list.
+    expect(screen.getByText("fixes")).toBeInTheDocument();
   });
 
   it('context menu on a dir row offers "Pin for me only" and writes the personal pin', () => {
@@ -1690,5 +1596,110 @@ describe("PipelineStatusNav", () => {
       "title",
       "1 of 3 stories done",
     );
+  });
+
+  it("a file not parsed yet sits among the stories and offers no file actions", () => {
+    const tree = makeTree({
+      stories: [makeStory("alpha.md", "todo"), makeStory("gamma.md", "todo")],
+      docs: [{ fileName: "beta.md", filePath: "/repo/beta.md", pending: true }],
+      progress: { filesSeen: 3, filesPending: 1, dirsPending: 0, stopped: false },
+    });
+    render(
+      <PipelineStatusNav
+        tree={tree}
+        repoPath="/repo"
+        selectedPath={null}
+        onFileSelect={onFileSelect}
+      />,
+    );
+    const names = screen.getAllByRole("listitem").map((row) => row.textContent ?? "");
+    const at = (name: string) => names.findIndex((text) => text.includes(name));
+    expect(at("alpha")).toBeLessThan(at("beta"));
+    expect(at("beta")).toBeLessThan(at("gamma"));
+    fireEvent.contextMenu(screen.getByText("beta"));
+    expect(screen.queryByRole("menu", { name: "File actions" })).toBeNull();
+    fireEvent.contextMenu(screen.getByText("alpha"));
+    expect(screen.getByRole("menu", { name: "File actions" })).toBeInTheDocument();
+  });
+});
+
+describe("Files: going up and the open-file marks", () => {
+  const epicTree = () =>
+    makeTree({
+      subEpics: [
+        buildTree("epic", {
+          absoluteDirPath: "/repo/epic",
+          dirPath: "epic",
+          mainDoc: { filePath: "/repo/epic/README.md", supportingDocs: null, purposeText: null },
+        }),
+      ],
+    });
+  const folderRow = () =>
+    screen.getByText("epic", { selector: "span" }).closest("button") as HTMLElement;
+
+  it("keeps the folder you came up from selected", () => {
+    const onDrill = vi.fn();
+    const props = {
+      repoPath: "/repo",
+      repoName: "codesense",
+      rootDisplayName: "Files",
+      rootPath: "/repo",
+      selectedPath: null,
+      onFileSelect: vi.fn(),
+      onDrillPathChange: onDrill,
+    };
+    const { rerender } = render(
+      <PipelineStatusNav
+        {...props}
+        tree={makeTree({ absoluteDirPath: "/repo/epic" })}
+        isDrilledIn
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Up to Files" }));
+    expect(onDrill).toHaveBeenCalledWith("/repo");
+    rerender(<PipelineStatusNav {...props} tree={epicTree()} isDrilledIn={false} />);
+    expect(folderRow().className).toContain("cs-sidebar-item-selected");
+  });
+
+  it("marks a folder holding a file open in a tile with a hollow dot", () => {
+    // acme's core team keeps its content at /ctx/core/content.
+    const root = "/ctx/core/content";
+    useOrgStore.setState({
+      orgs: [{ slug: "acme", org_root: "/ctx", teams: [{ name: "core" }] } as unknown as Org],
+    });
+    const key = "doc:acme:core/epic/README.md";
+    useTileCellTabs.setState({
+      byTeam: { "acme:core": new Map([["cell-1", { keys: [key], active: key }]]) },
+    });
+    onTestFinished(() => {
+      useTileCellTabs.setState({ byTeam: {} });
+      useOrgStore.setState({ orgs: [] });
+    });
+    render(
+      <PipelineStatusNav
+        teamKey="acme:core"
+        tree={makeTree({
+          absoluteDirPath: root,
+          subEpics: [
+            buildTree("epic", {
+              absoluteDirPath: `${root}/epic`,
+              dirPath: "epic",
+              mainDoc: {
+                filePath: `${root}/epic/README.md`,
+                supportingDocs: null,
+                purposeText: null,
+              },
+            }),
+          ],
+        })}
+        repoPath="/ctx"
+        viewerRootPath={root}
+        selectedPath={null}
+        onFileSelect={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByRole("img", { name: "Holds a file that is open in a tile" }).dataset.openTile,
+    ).toBe("folder");
   });
 });

@@ -23,6 +23,7 @@ pub async fn attach_context_repository(
     clone_path: String,
 ) -> Result<super::org::ConnectOrgResult, String> {
     let (home, principal) = attachment_identity_without_start(&app).await?;
+    let (team_home, team_principal) = (home.clone(), principal.clone());
     let result = super::await_blocking("attach context repository", move || {
         let attachment =
             context_attachments::attach(&home, &principal, &PathBuf::from(clone_path))?;
@@ -35,6 +36,9 @@ pub async fn attach_context_repository(
         })
     })
     .await?;
+    // A repo with no team gets one; a repo with teams keeps them.
+    let result =
+        super::default_team::ensure_default_team(&app, &team_home, &team_principal, result).await;
     // SW-OC-26: the footprint changed — re-index it.
     crate::context_query::reset_footprint(&app);
     app.emit(CONTEXT_ATTACHMENTS_CHANGED_EVENT, ())
@@ -178,7 +182,21 @@ pub async fn detach_context_repository(app: AppHandle, org_slug: String) -> Resu
         Ok(())
     })
     .await?;
-    // Every window's items of the org's teams come back to `main`, which opens none of them.
+    // The shell windows on the repo close through their round first (a dirty one stays); then
+    // every other window's items of the org's teams come back to `main`, which opens none of them.
+    if let (Some(registry), Some(life)) = (
+        app.try_state::<crate::windows::registry::WindowRegistry>(),
+        app.try_state::<crate::windows::lifecycle::Lifecycle>(),
+    ) {
+        crate::windows::lifecycle::repo_removed(
+            &app,
+            &registry,
+            &life,
+            &detached_slug,
+            crate::windows::moves::HAND_OFF_MS,
+        )
+        .await;
+    }
     if let Some(registry) = app.try_state::<crate::windows::registry::WindowRegistry>() {
         crate::windows::registry::WindowRegistry::team_removed_in_org(
             &registry,

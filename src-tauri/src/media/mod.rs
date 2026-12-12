@@ -3,10 +3,12 @@
 //! Provider media (GIPHY, KLIPY) is held in memory only, never on disk, as their terms
 //! require; everything else keeps the content-addressed disk cache.
 pub(crate) mod index;
+pub(crate) mod ingest;
 pub(crate) mod memory;
 pub(crate) mod preview;
 pub(crate) mod purge;
 mod state;
+mod strip;
 #[cfg(test)]
 pub(crate) use state::{FakeFetch, Fetch};
 pub(crate) use state::{MediaState, ServeHook};
@@ -281,6 +283,10 @@ pub struct Attachment {
     /// its first view on the sending machine. Missing reads as false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub onload_sent: bool,
+    /// The person sent it from the built-in Inbox pane, so an agent that reads its message
+    /// is shown the picture. Missing reads as false. Kept out of what an agent reads.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inbox_pane: bool,
 }
 impl Attachment {
     pub fn remote(url: &str, alt: &str, config: &Config, own: bool) -> Result<Self, Failure> {
@@ -308,7 +314,7 @@ impl Attachment {
         a.own_sender = own;
         Ok(a)
     }
-    fn empty(alt: &str) -> Self {
+    pub(crate) fn empty(alt: &str) -> Self {
         Self {
             kind: "image".into(),
             sha256: None,
@@ -327,6 +333,7 @@ impl Attachment {
             provider: None,
             provider_id: None,
             onload_sent: false,
+            inbox_pane: false,
         }
     }
     /// `self` with `input`'s provider claim, once [`MediaInput::validate`] has passed it.
@@ -655,9 +662,14 @@ pub(crate) async fn config(
     };
     let root =
         crate::context_repo::path_to_org_root(&ctx.codesense_home, &ctx.principal(), &team.org)?;
-    let dir = crate::context_repo::path_to_team_config_dir(&root, &team.team);
+    let dir = team_config_dir(&root, &team.team);
     crate::commands::await_blocking("media.config", move || Ok(Config::load(&dir))).await
 }
+/// The media config dir for `team`: its own `config/` in an Old repo, the repo's in a New one.
+fn team_config_dir(root: &Path, team: &str) -> PathBuf {
+    crate::context_repo::team_view_dir(root, team, crate::context_repo::DirKind::Config)
+}
+
 pub(crate) async fn prepare(
     app: &tauri::AppHandle,
     team: &crate::commands::dashboard_launch::LaunchTeam,
@@ -1009,9 +1021,7 @@ pub(crate) fn config_sync<R: tauri::Runtime>(
         let profile = crate::commands::local_profile::active(app).ok()?;
         let root =
             crate::context_repo::path_to_org_root(&home, &profile.principal, &team.org).ok()?;
-        Some(crate::context_repo::path_to_team_config_dir(
-            &root, &team.team,
-        ))
+        Some(team_config_dir(&root, &team.team))
     })();
     dir.map(|dir| config_in(&dir)).unwrap_or_else(|| Config {
         remote: Remote::Off,

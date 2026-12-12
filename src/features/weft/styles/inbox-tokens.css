@@ -127,6 +127,10 @@
   --ibx-mtag: var(--theme-compat-ibx-mtag);
   --ibx-out-bg: var(--theme-compat-ibx-out-bg);
   --ibx-out-line: var(--theme-compat-ibx-out-line);
+  /* Your message's bubble, texting-style: the app accent held to a lightness white text reads on
+     (4.5:1 and better), with white text. Every theme's accent keeps its hue. */
+  --ibx-bubble-out: oklch(from var(--accent) min(l, 0.56) c h);
+  --ibx-bubble-out-fg: oklch(from var(--accent) 1 0 0);
   --ibx-lifeline: var(--theme-compat-ibx-lifeline);
   --ibx-shadow: var(--theme-compat-ibx-shadow);
   --ibx-sans: "Geist Variable", "Geist", ui-sans-serif, system-ui, -apple-system, sans-serif;

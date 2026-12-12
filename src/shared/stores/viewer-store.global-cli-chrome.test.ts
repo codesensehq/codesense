@@ -41,6 +41,12 @@ vi.mock("@/shared/lib/logger", () => ({
 }));
 
 import { useViewerStore, type Workspace } from "./viewer-store";
+import {
+  cyclePanesOf,
+  isConsoleLayout,
+  isTerminalColumnShown,
+  isTerminalSplitShown,
+} from "@/features/viewer/lib/terminal-column";
 import { useOrgStore } from "./org-store";
 import * as commands from "@/tauri/commands";
 import type { RepoState } from "./config-store";
@@ -204,7 +210,9 @@ describe("D39: the CLI chrome is one setting for every team", () => {
       layoutMode: "viewer",
       lastTerminalMode: "console",
     });
-    useViewerStore.getState().expandTerminalOnOpen();
+    // The bottom pane's own toggle (⌘\) reopens it in its last terminal mode.
+    const reopen = useViewerStore.getState();
+    reopen.setLayoutMode(reopen.lastTerminalMode);
     expect(chrome()).toMatchObject({ terminalVisible: true, layoutMode: "console" });
   });
 
@@ -348,7 +356,9 @@ describe("D39: the CLI chrome is one setting for every team", () => {
     await loadSaved(JSON.parse(saved));
     expect(chrome()).toMatchObject({ layoutMode: "console", lastTerminalMode: "shared" });
     useViewerStore.getState().setLayoutMode("viewer");
-    useViewerStore.getState().expandTerminalOnOpen(TEAM_A);
+    // The bottom pane's own toggle (⌘\) reopens it in its last terminal mode.
+    const reopen = useViewerStore.getState();
+    reopen.setLayoutMode(reopen.lastTerminalMode);
     expect(chrome()).toMatchObject({ layoutMode: "shared", terminalVisible: true });
   });
 
@@ -468,10 +478,8 @@ describe("D39: the CLI chrome is one setting for every team", () => {
     useViewerStore.getState().closeWorkspace(TEAM_B, "B-1");
     expect(chrome()).toEqual(before);
 
-    // A workspace opened later keeps it too; the user's toggle leaves it.
+    // The user's toggle leaves it.
     useViewerStore.setState({ lastTerminalMode: "shared" });
-    useViewerStore.getState().expandTerminalOnOpen();
-    expect(chrome()).toMatchObject({ layoutMode: "console", terminalVisible: true });
     useViewerStore.getState().toggleConsoleShared();
     expect(chrome()).toMatchObject({ layoutMode: "shared", terminalVisible: true });
   });
@@ -494,6 +502,94 @@ describe("D39: the CLI chrome is one setting for every team", () => {
     useViewerStore.getState().reopenSoftClosedWorkspace(TEAM_A, "A-2");
     expect(chrome()).toMatchObject({ layoutMode: "shared", lastTerminalMode: "shared" });
   });
+  it("the bottom slot hides with a saved hidden CLI, fills the window for a full-screen one, and saves no slot", async () => {
+    try {
+      for (const cliChrome of [
+        { layoutMode: "viewer", visible: false },
+        { layoutMode: "console", visible: true, lastTerminalMode: "shared" },
+      ]) {
+        resetViewer();
+        await loadSaved({ viewer: { schemaVersion: 15, cliChrome } });
+        useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+        const shown = (on = true) => {
+          const s = useViewerStore.getState();
+          expect(isTerminalColumnShown(s), cliChrome.layoutMode).toBe(on);
+          expect(isTerminalSplitShown(s), cliChrome.layoutMode).toBe(
+            on && cliChrome.layoutMode !== "console",
+          );
+          expect(isConsoleLayout(s), cliChrome.layoutMode).toBe(cliChrome.layoutMode === "console");
+        };
+        // Hidden, as ⌘\\ hid the pane; a saved full screen is the slot's full screen.
+        shown(cliChrome.layoutMode !== "viewer");
+        // Turning the slot on writes none of the saved chrome.
+        expect(chrome()).toMatchObject({ layoutMode: cliChrome.layoutMode });
+        // The slot is this session's: no save carries it, and turning it off changes no chrome
+        // (a save is a patch of what changed).
+        expect(await persistedPayload()).not.toContain("bottomSlot");
+        useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+        expect(JSON.parse(await persistedPayload()).viewer?.cliChrome).toBeUndefined();
+        useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+        // A launch's reveal still writes the chrome, and the slot still shows.
+        useViewerStore.setState({ workspaces: { [TEAM_A]: [story("A-1")] } });
+        useViewerStore.getState().revealTerminalInPlace(TEAM_A);
+        shown();
+        useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+      }
+    } finally {
+      useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+    }
+  });
+
+  it("a first run that settles before the bottom slot lands still starts the slot shown", () => {
+    try {
+      // No saved layout and no workspace: the pane would start hidden.
+      useViewerStore.setState({ layoutMode: null });
+      useViewerStore.getState().settleInitialLayout(TEAM_A);
+      expect(chrome()).toMatchObject({ layoutMode: "viewer" });
+      useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+      expect(chrome()).toMatchObject({ layoutMode: "shared", terminalVisible: true });
+      expect(isTerminalSplitShown(useViewerStore.getState())).toBe(true);
+
+      // A toggle made before the slot lands is kept.
+      useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+      useViewerStore.setState({ layoutMode: null });
+      useViewerStore.getState().settleInitialLayout(TEAM_A);
+      useViewerStore.getState().setLayoutMode("shared");
+      useViewerStore.getState().setLayoutMode("viewer");
+      useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+      expect(chrome()).toMatchObject({ layoutMode: "viewer" });
+    } finally {
+      useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+    }
+  });
+
+  it("with the slot over a saved hidden or full-screen CLI, ⌘` cycles what shows and writes no layout", () => {
+    try {
+      for (const layoutMode of ["viewer", "console"] as const) {
+        useViewerStore.setState({ layoutMode, rightPaneOpen: false });
+        // The classic pane: one pane shows, so ⌘` would restore the last terminal layout.
+        expect(cyclePanesOf(useViewerStore.getState()), layoutMode).toHaveLength(1);
+        useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+        const setLayoutMode = vi.spyOn(useViewerStore.getState(), "setLayoutMode");
+        // Full screen hides main, as the classic pane's does.
+        const main = layoutMode === "console" ? [] : ["file"];
+        expect(cyclePanesOf(useViewerStore.getState()), layoutMode).toEqual([...main, "terminal"]);
+        useViewerStore.setState({ rightPaneOpen: true });
+        expect(cyclePanesOf(useViewerStore.getState()), layoutMode).toEqual([
+          ...main,
+          "terminal",
+          "scratch-note",
+        ]);
+        expect(setLayoutMode).not.toHaveBeenCalled();
+        expect(useViewerStore.getState().layoutMode).toBe(layoutMode);
+        setLayoutMode.mockRestore();
+        useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+      }
+    } finally {
+      useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+    }
+  });
+
   it("background opens, reveals, and expansion keep global chrome unchanged", () => {
     useViewerStore.setState({
       workspaces: { [TEAM_B]: [story("B-1")] },
@@ -502,7 +598,6 @@ describe("D39: the CLI chrome is one setting for every team", () => {
       cliExpanded: false,
     });
     const before = chrome();
-    useViewerStore.getState().expandTerminalOnOpen(TEAM_B);
     useViewerStore.getState().revealTerminalInPlace(TEAM_B);
     useViewerStore.getState().expandWorkspace(TEAM_B, "B-1");
     useViewerStore.getState().openWorkspace({

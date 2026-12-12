@@ -331,6 +331,11 @@ pub(crate) mod tests {
             .as_array()
             .unwrap()
             .is_empty());
+        // A new repo comes with its one default team.
+        assert_eq!(
+            created["loaded_org"]["org"]["teams"][0]["name"],
+            commands::default_team::DEFAULT_CONTEXT_TEAM_NAME
+        );
         for (name, forged) in [("engineering", false), ("design", true)] {
             let edit = if forged {
                 serde_json::json!({"type":"CreateTeam", "team_name":name, "creator_id":42, "creator_username":"Forged", "creator_display_name":"Forged"})
@@ -349,7 +354,7 @@ pub(crate) mod tests {
         let loaded = crate::domain::load_org("local-example", &root, None);
         assert!(loaded.file_errors.is_empty(), "{:?}", loaded.file_errors);
         let org = loaded.org.unwrap();
-        assert_eq!(org.teams.len(), 2);
+        assert_eq!(org.teams.len(), 3);
         assert_eq!(org.people.len(), 1);
         assert!(!std::fs::read_to_string(root.join("people.yml"))
             .unwrap()
@@ -390,7 +395,7 @@ pub(crate) mod tests {
             .is_none());
         let described =
             super::super::setup_tools::describe_orgs(&home, &Principal::local_guest()).unwrap();
-        assert_eq!(described[0].teams.len(), 2);
+        assert_eq!(described[0].teams.len(), 3);
     }
 
     #[tokio::test]

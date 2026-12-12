@@ -19,11 +19,16 @@ vi.mock("@/features/viewer/components/diff-tile-body", () => ({
   diffNavigatorOf: () => nav,
 }));
 
+vi.mock("@/features/viewer/lib/tile-doc-file", () => ({
+  useTileDocFile: (key: string) => ({
+    filePath: `/orgs/acme/core/content/${key.split("/").pop()}`,
+  }),
+}));
 vi.mock("@/features/viewer/components/file-tab-menu", () => ({
   FileTabMenu: ({ tileKey }: { tileKey: string }) => <div data-file-menu-of={tileKey} />,
 }));
 
-import { controlsOfTab, menuOfTab } from "./cell-tab-parts";
+import { controlsOfTab, menuOfTab, tabMenuOf } from "./cell-tab-parts";
 
 const KEY = "diff:source:wt-demo-63";
 
@@ -76,11 +81,25 @@ describe("a diff tab's ‹ › in a narrow tile", () => {
 });
 
 describe("a file tab's controls", () => {
-  it("are the file's Edit on a markdown file, and none on an HTML file", () => {
-    render(<div data-testid="md">{controlsOfTab("doc:acme:core/notes.md", vi.fn())}</div>);
-    expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
-    const { container } = render(<>{controlsOfTab("doc:acme:core/board.html", vi.fn())}</>);
-    expect(container).toBeEmptyDOMElement();
+  it("are the mode switch then the save state, with no Edit or Done: nothing is said of an untouched file", () => {
+    for (const key of ["doc:acme:core/notes.md", "doc:acme:core/board.html"]) {
+      const view = render(<div>{controlsOfTab(key, vi.fn())}</div>);
+      expect(screen.queryByRole("button", { name: /^(Edit|Done)$/ })).toBeNull();
+      expect(screen.queryByTestId("file-save-state")).toBeNull();
+      expect(screen.getAllByRole("radio").map((r) => r.textContent)).toEqual([
+        "Rendered",
+        "Source",
+      ]);
+      view.unmount();
+    }
+  });
+
+  it("are the save state alone for a code file, in a team's content or outside it", () => {
+    for (const key of ["doc:acme:core/app.ts", "docpath:acme:core/repo/app.ts"]) {
+      const view = render(<div>{controlsOfTab(key, vi.fn())}</div>);
+      expect(screen.queryByRole("radio")).toBeNull();
+      view.unmount();
+    }
   });
 });
 
@@ -97,5 +116,32 @@ describe("a file tab's own items", () => {
       "doc:acme:core/notes.md",
       "doc:acme:core/board.html",
     ]);
+  });
+});
+
+describe("a tab's Move to file area", () => {
+  function menuOf(key: string) {
+    render(
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button type="button">More</button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent>{tabMenuOf("acme:core", "cell-1", key)}</DropdownMenuContent>
+      </DropdownMenu>,
+    );
+    openMenu();
+  }
+
+  it("is a live row on a file's tab menu", async () => {
+    menuOf("doc:acme:core/notes.md");
+    const row = await screen.findByRole("menuitem", { name: "Move to file area" });
+    expect(row.getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("is disabled with its reason on a page only the area holds", async () => {
+    menuOf("page:settings");
+    const row = await screen.findByRole("menuitem", { name: /^Move to file area/ });
+    expect(row.getAttribute("aria-disabled")).toBe("true");
+    expect(row.textContent).toContain("Settings apply to the whole app");
   });
 });

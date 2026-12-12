@@ -6,9 +6,9 @@ import type { MockEventBus } from "../mock-events";
 import type { HandlerRegistry } from "../mock-router";
 
 /** One row of the `needsYou` topic, as the host publishes it. */
-type NeedsYouRow = {
+export type NeedsYouRow = {
   id: string;
-  kind: "question" | "permission" | "merge" | "capped" | "failed";
+  kind: "question" | "permission" | "merge" | "capped" | "failed" | "attention" | "blocked";
   session: string;
   org: string | null;
   team: string | null;
@@ -50,6 +50,9 @@ const AGENT_KINDS: Record<string, NeedsYouRow["kind"]> = {
   permission: "permission",
   failed: "failed",
   crashed: "failed",
+  attention: "attention",
+  startup: "attention",
+  blocked: "blocked",
 };
 
 /** The day's needs-you set as topic rows, derived from its agents and Inbox as the host derives
@@ -104,38 +107,49 @@ function admits(viewKey: string, row: NeedsYouRow): boolean {
   return row.org !== null && row.team !== null && viewKey === `team:${row.org}/${row.team}`;
 }
 
-/** The mock backend's `needsYou` topic, served from the 14:02 sample day or another `day`.
- *  With `events`, `window.__mockNeedsYou` puts and removes rows of the topic's `all` view, as
- *  the host's hooks would, for the e2e worlds. */
+/** The mock backend's `needsYou` topic, served from the 14:02 sample day or another `day`, plus
+ *  the `world`'s own agents' items (the team world's ask and approval). With `events`,
+ *  `window.__mockNeedsYou` puts and removes rows of the topic's `all` view and the row's team view,
+ *  as the host's hooks would, for the e2e worlds. */
 export function needsYouHandlers(
   fallback: HandlerRegistry,
   day: SampleDay = SAMPLE_DAY,
   events?: MockEventBus,
+  world: readonly NeedsYouRow[] = [],
 ): HandlerRegistry {
   const added = new Map<string, NeedsYouRow>();
-  let rev = 1;
+  const removed = new Set<string>();
+  const revs: Record<string, number> = {};
+  const revOf = (viewKey: string) => revs[viewKey] ?? 1;
   const rowsOf = () => [
-    ...needsYouRows(day).filter((row) => !added.has(row.id)),
+    ...[...needsYouRows(day), ...world].filter((row) => !added.has(row.id) && !removed.has(row.id)),
     ...added.values(),
   ];
   if (events && typeof window !== "undefined") {
-    const send = (upserts: NeedsYouRow[], removes: string[]) =>
-      events.emit("codesense:delta", {
-        topic: "needsYou",
-        viewKey: "all",
-        rev: ++rev,
-        upserts,
-        removes,
-      });
+    // The `all` view, and the row's own team view, as the host updates every view that admits it.
+    const send = (row: NeedsYouRow, upserts: NeedsYouRow[], removes: string[]) => {
+      const views = ["all", ...(row.org && row.team ? [`team:${row.org}/${row.team}`] : [])];
+      for (const viewKey of views)
+        events.emit("codesense:delta", {
+          topic: "needsYou",
+          viewKey,
+          rev: (revs[viewKey] = revOf(viewKey) + 1),
+          upserts,
+          removes,
+        });
+    };
     Object.assign(window, {
       __mockNeedsYou: {
         put: (row: NeedsYouRow) => {
+          removed.delete(row.id);
           added.set(row.id, row);
-          send([row], []);
+          send(row, [row], []);
         },
         remove: (id: string) => {
+          const row = rowsOf().find((r) => r.id === id);
           added.delete(id);
-          send([], [id]);
+          removed.add(id);
+          if (row) send(row, [], [id]);
         },
       },
     });
@@ -147,7 +161,7 @@ export function needsYouHandlers(
       const snapshot: HubSnapshot = {
         topic: "needsYou",
         viewKey,
-        rev,
+        rev: revOf(viewKey),
         snapshot: rowsOf().filter((row) => admits(viewKey, row)),
       };
       return snapshot;

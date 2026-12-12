@@ -8,6 +8,9 @@ useDefault = true
 description = "reviewed false positives in generated, vendored and test files: identifier-like keys, base64 test bytes and secret-scanner test inputs"
 paths = [
   '''(^|/)codesense-docs/getting-started/content/generated/live-hub\.json$''',
+  # the MCP reference seal: each input file's path and its SHA-256, so a path like
+  # mcp/hub/credentials.rs beside a hash reads as a key
+  '''(^|/)codesense-docs/getting-started/content/generated/mcp-tools\.inputs\.json$''',
   '''(^|/)codesense-docs/getting-started/content/generated/tokens\.json$''',
   '''(^|/)patches/@xterm__addon-webgl@0\.19\.0\.patch$''',
   '''(^|/)src-tauri/src/dashboard_publish/agents/tests\.rs$''',
@@ -44,6 +47,9 @@ paths = [
   '''(^|/)src-tauri/src/shared/secret_scan\.rs$''',
   # shortcut identifiers (`defaultKeystroke` values), not credentials
   '''(^|/)src/shared/lib/shortcuts/registry\.ts$''',
+  # shortcut keystrokes (`key` values), not credentials
+  '''(^|/)src/shared/lib/shortcuts/registry\.file-area-keys\.test\.ts$''',
+  '''(^|/)src/shared/tiling/file-app\.ts$''',
 ]
 
 [[allowlists]]
@@ -52,3 +58,10 @@ condition = "AND"
 commits = ["39d8ebd872d81d499bd304e7ca840da6dd73e16f"]
 paths = ['''(^|/)src-tauri/src/routines/machine_arm_app\.rs$''']
 regexes = ['''acme/api/nightly''']
+
+[[allowlists]]
+description = "fixture agent handles (org/team/name) in a test's `key` field, in two commits already on the integration branch; no credential, and the current file builds them so no scanner reads them as keys"
+condition = "AND"
+commits = ["13d18b6793833167c8b5fa5325542a22294317bb", "be56e91e8a934179c7625a55d85c991f853e563c"]
+paths = ['''(^|/)src/features/agent-context/hooks/use-agent-context-union\.test\.ts$''']
+regexes = ['''^alderco/default/(?:blossom|bubbles|buttercup)$''']

@@ -5,7 +5,10 @@
 //! store a pin lives in is the team half of its key. A pin whose message is archived or
 //! withdrawn stays in the table but drops out of [`pins_list`], and returns if the
 //! message is restored. A thread shows at most [`PIN_CAP`] pins; each may carry a
-//! [`PinPreview`], the headline its view shows while folded.
+//! [`PinPreview`], the headline its view shows while folded. A pin may instead hold a tile
+//! (a file, a doc, a dashboard: [`PinnedTile`]); its id is the negative [`tile_pin_id`] of
+//! the tile's key, so every verb that takes a message id takes a tile pin's too, and the
+//! cap counts both kinds.
 
 use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
 
@@ -178,10 +181,11 @@ impl PinPreview {
     }
 }
 
-/// One live pin of a thread, in its place in the list.
+/// One live pin of a thread, in its place in the list: a message's, or a tile's.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Pin {
+    /// The pinned message's id; a tile pin's is its key's [`tile_pin_id`].
     pub message_id: i64,
     pub position: u32,
     pub pinned_by: String,
@@ -192,8 +196,72 @@ pub struct Pin {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preview_at_ms: Option<i64>,
     /// What its message says, so every seat of the thread names the pin the same way,
-    /// whether or not the message is in that seat's own mail.
-    pub message: PinnedMessage,
+    /// whether or not the message is in that seat's own mail. Absent on a tile pin.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<PinnedMessage>,
+    /// The tile a tile pin opens. Absent on a message pin.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tile: Option<PinnedTile>,
+}
+
+/// A pinned tile: its tile key (the ref `tile_open` takes), and the name and kind its face
+/// shows, read from the key.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PinnedTile {
+    pub key: String,
+    pub name: String,
+    pub kind: String,
+}
+
+/// The longest tile key a pin holds.
+const TILE_KEY_MAX: usize = 1024;
+
+impl PinnedTile {
+    /// The tile `key` names, its face read from the key: the kind is the part before the
+    /// first `:`, the name the key's last path segment. Refuses a blank or overlong key, or
+    /// one with no kind.
+    pub fn from_key(key: &str) -> Result<Self, String> {
+        let key = key.trim();
+        if key.is_empty() {
+            return Err("a tile pin needs a tile key".into());
+        }
+        if key.len() > TILE_KEY_MAX {
+            return Err(format!("a tile key is at most {TILE_KEY_MAX} bytes"));
+        }
+        let Some((kind, rest)) = key.split_once(':') else {
+            return Err(format!(
+                "{key:?} is not a tile key, such as doc:<org>:<team>/<path>"
+            ));
+        };
+        if kind.is_empty() || rest.is_empty() {
+            return Err(format!(
+                "{key:?} is not a tile key, such as doc:<org>:<team>/<path>"
+            ));
+        }
+        let name = rest
+            .trim_end_matches('/')
+            .rsplit(['/', ':'])
+            .next()
+            .filter(|n| !n.is_empty())
+            .unwrap_or(rest);
+        Ok(Self {
+            key: key.to_owned(),
+            name: name.to_owned(),
+            kind: kind.to_owned(),
+        })
+    }
+}
+
+/// The pin id of the tile `key`: negative, so it never meets a message id, and the same for
+/// the same key every time (FNV-1a), so a tile pins once per thread and unpins by its key.
+pub fn tile_pin_id(key: &str) -> i64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in key.trim().bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    -((hash >> 1) as i64) - 1
 }
 
 /// A pinned message as its pin names it: who sent it and when, how it renders, the sender's
@@ -230,8 +298,10 @@ fn invalid(msg: &str) -> super::sqlite::WvWriteError {
     WvValidation(msg.to_string()).into()
 }
 
-const LIVE: &str = "EXISTS (SELECT 1 FROM wv_inbox m WHERE m.id = p.message_id \
-                    AND m.archived_at IS NULL AND m.withdrawn_at IS NULL)";
+/// A pin row is live while its message is: a tile pin always is.
+const LIVE: &str = "(p.tile IS NOT NULL OR EXISTS (SELECT 1 FROM wv_inbox m \
+                    WHERE m.id = p.message_id AND m.archived_at IS NULL \
+                    AND m.withdrawn_at IS NULL))";
 
 /// The thread's pinned message ids in list order: the shown ones (live, at most
 /// [`PIN_CAP`]) first, then the rest: live past the cap (a restore can bring one back
@@ -292,22 +362,57 @@ pub fn pin_add(
     position: Option<u32>,
     preview: Option<&PinPreview>,
 ) -> WvWriteResult<PinOutcome> {
+    add(
+        store, thread, message_id, None, pinned_by, position, preview,
+    )
+}
+
+/// Pin `tile` into `thread` as [`pin_add`] pins a message: at `position`, with an optional
+/// `preview`, within [`PIN_CAP`] counted across both kinds. Pinning a tile already pinned
+/// leaves it where it is, replacing its preview when one is given. Its pin id is
+/// [`tile_pin_id`] of its key.
+pub fn pin_add_tile(
+    store: &WeftStore,
+    thread: &ThreadKey,
+    tile: &PinnedTile,
+    pinned_by: &str,
+    position: Option<u32>,
+    preview: Option<&PinPreview>,
+) -> WvWriteResult<PinOutcome> {
+    let id = tile_pin_id(&tile.key);
+    add(store, thread, id, Some(tile), pinned_by, position, preview)
+}
+
+fn add(
+    store: &WeftStore,
+    thread: &ThreadKey,
+    message_id: i64,
+    tile: Option<&PinnedTile>,
+    pinned_by: &str,
+    position: Option<u32>,
+    preview: Option<&PinPreview>,
+) -> WvWriteResult<PinOutcome> {
     let pinned_by = pinned_by.trim();
     if str::is_empty(pinned_by) {
         return Err(invalid("pinned_by is blank"));
     }
     let preview = preview.map(PinPreview::stored).transpose()?;
+    let tile = tile
+        .map(|t| serde_json::to_string(t).map_err(|e| invalid(&e.to_string())))
+        .transpose()?;
     let now = chrono::Utc::now().timestamp_millis();
     let mut conn = WeftStore::conn(store)?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let live = tx
-        .query_row(
-            "SELECT 1 FROM wv_inbox WHERE id = ?1 AND archived_at IS NULL AND withdrawn_at IS NULL",
-            params![message_id],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some();
+    let live = tile.is_some()
+        || tx
+            .query_row(
+                "SELECT 1 FROM wv_inbox WHERE id = ?1 AND archived_at IS NULL \
+                 AND withdrawn_at IS NULL",
+                params![message_id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
     if !live {
         return Err(invalid(&format!("no message {message_id}")));
     }
@@ -344,8 +449,8 @@ pub fn pin_add(
     )?;
     tx.execute(
         "INSERT INTO wv_pins \
-         (agent_id, story_id, message_id, position, pinned_by, created_at, preview, preview_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+         (agent_id, story_id, message_id, position, pinned_by, created_at, preview, preview_at, \
+         tile) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             thread.agent_id,
             thread.story_id,
@@ -354,7 +459,8 @@ pub fn pin_add(
             pinned_by,
             now,
             preview,
-            preview_at
+            preview_at,
+            tile
         ],
     )?;
     write_audit_public(&tx, PINS, "append", tx.last_insert_rowid())?;
@@ -612,10 +718,11 @@ pub fn pins_list(store: &WeftStore, thread: &ThreadKey) -> WvWriteResult<Vec<Pin
     let conn = WeftStore::conn(store)?;
     let mut stmt = conn.prepare_cached(
         "SELECT p.message_id, p.pinned_by, p.created_at, p.preview, p.preview_at, \
-         m.sender, m.created_at, substr(m.text, 1, ?4), m.content_type, m.summary \
-         FROM wv_pins p JOIN wv_inbox m ON m.id = p.message_id \
+         m.sender, m.created_at, substr(m.text, 1, ?4), m.content_type, m.summary, p.tile \
+         FROM wv_pins p LEFT JOIN wv_inbox m ON m.id = p.message_id AND p.tile IS NULL \
          WHERE p.agent_id = ?1 AND p.story_id = ?2 AND p.removed_at IS NULL \
-         AND m.archived_at IS NULL AND m.withdrawn_at IS NULL \
+         AND (p.tile IS NOT NULL \
+         OR (m.id IS NOT NULL AND m.archived_at IS NULL AND m.withdrawn_at IS NULL)) \
          ORDER BY p.position, p.id LIMIT ?3",
     )?;
     let rows = stmt
@@ -627,12 +734,18 @@ pub fn pins_list(store: &WeftStore, thread: &ThreadKey) -> WvWriteResult<Vec<Pin
                 PINNED_TEXT_MAX_CHARS as i64
             ],
             |r| {
-                let message = PinnedMessage {
-                    from: r.get(5)?,
-                    created_at_ms: r.get(6)?,
-                    text: r.get(7)?,
-                    content_type: r.get(8)?,
-                    summary: r.get(9)?,
+                let tile = r
+                    .get::<_, Option<String>>(10)?
+                    .and_then(|json| serde_json::from_str::<PinnedTile>(&json).ok());
+                let message = match tile {
+                    Some(_) => None,
+                    None => Some(PinnedMessage {
+                        from: r.get(5)?,
+                        created_at_ms: r.get(6)?,
+                        text: r.get(7)?,
+                        content_type: r.get(8)?,
+                        summary: r.get(9)?,
+                    }),
                 };
                 Ok((
                     r.get::<_, i64>(0)?,
@@ -641,6 +754,7 @@ pub fn pins_list(store: &WeftStore, thread: &ThreadKey) -> WvWriteResult<Vec<Pin
                     r.get::<_, Option<String>>(3)?,
                     r.get::<_, Option<i64>>(4)?,
                     message,
+                    tile,
                 ))
             },
         )?
@@ -649,7 +763,10 @@ pub fn pins_list(store: &WeftStore, thread: &ThreadKey) -> WvWriteResult<Vec<Pin
         .into_iter()
         .enumerate()
         .map(
-            |(position, (message_id, pinned_by, pinned_at_ms, preview, preview_at_ms, message))| {
+            |(
+                position,
+                (message_id, pinned_by, pinned_at_ms, preview, preview_at_ms, message, tile),
+            )| {
                 Pin {
                     message_id,
                     position: position as u32,
@@ -658,6 +775,7 @@ pub fn pins_list(store: &WeftStore, thread: &ThreadKey) -> WvWriteResult<Vec<Pin
                     preview: preview.and_then(|json| Result::ok(serde_json::from_str(&json))),
                     preview_at_ms,
                     message,
+                    tile,
                 }
             },
         )
@@ -719,6 +837,77 @@ mod tests {
             .iter()
             .map(|p| p.message_id)
             .collect()
+    }
+
+    fn tile(key: &str) -> PinnedTile {
+        PinnedTile::from_key(key).unwrap()
+    }
+
+    #[test]
+    fn a_tile_key_reads_as_its_face_and_a_stable_negative_id() {
+        assert_eq!(
+            tile(" doc:acme:core/reports/q3.xlsx "),
+            PinnedTile {
+                key: "doc:acme:core/reports/q3.xlsx".into(),
+                name: "q3.xlsx".into(),
+                kind: "doc".into(),
+            }
+        );
+        assert_eq!(tile("dashboard:team:acme:core/spend").name, "spend");
+        assert_eq!(tile("story-page:DEMO-1").name, "DEMO-1");
+        for bad in ["", "  ", "plain", ":x", "doc:"] {
+            assert!(PinnedTile::from_key(bad).is_err(), "{bad:?}");
+        }
+        let id = tile_pin_id("doc:acme:core/a.md");
+        assert!(id < 0);
+        assert_eq!(id, tile_pin_id(" doc:acme:core/a.md"));
+        assert_ne!(id, tile_pin_id("doc:acme:core/b.md"));
+    }
+
+    #[test]
+    fn tile_pins_share_the_list_and_cap_with_message_pins_and_never_drop_out() {
+        let (_d, store) = open_temp();
+        let t = thread(Some("DEMO-1"));
+        let (a, b) = (message(&store), message(&store));
+        let sheet = tile("doc:acme:core/q3.xlsx");
+        pin_add(&store, &t, a, "agent", None, None).unwrap();
+        assert_eq!(
+            pin_add_tile(&store, &t, &sheet, "agent", Some(0), None).unwrap(),
+            PinOutcome::Pinned
+        );
+        assert_eq!(
+            pin_add_tile(&store, &t, &sheet, "agent", None, None).unwrap(),
+            PinOutcome::Unchanged
+        );
+        let sheet_id = tile_pin_id(&sheet.key);
+        assert_eq!(ids(&store, &t), vec![sheet_id, a]);
+        let listed = pins_list(&store, &t).unwrap();
+        assert_eq!(listed[0].tile.as_ref(), Some(&sheet));
+        assert!(listed[0].message.is_none());
+        assert!(listed[1].tile.is_none() && listed[1].message.is_some());
+        pin_add(&store, &t, b, "agent", None, None).unwrap();
+        let err = pin_add_tile(
+            &store,
+            &t,
+            &tile("doc:acme:core/plan.md"),
+            "agent",
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("at most 3"), "{err}");
+        // Unpin, restore and reorder take the tile pin's id as a message id.
+        pin_remove(&store, &t, sheet_id).unwrap();
+        assert_eq!(ids(&store, &t), vec![a, b]);
+        assert_eq!(
+            pin_restore(&store, &t, sheet_id).unwrap(),
+            PinOutcome::Restored
+        );
+        assert!(pins_reorder(&store, &t, &[a, b, sheet_id]).unwrap());
+        assert_eq!(ids(&store, &t), vec![a, b, sheet_id]);
+        // Archiving every message leaves the tile pin.
+        inbox_mark_archived_many(&store, &[a, b]).unwrap();
+        assert_eq!(ids(&store, &t), vec![sheet_id]);
     }
 
     #[test]

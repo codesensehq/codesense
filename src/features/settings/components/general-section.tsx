@@ -3,12 +3,23 @@ import { AGENT_RUNTIMES, registeredCliOfBinary } from "@/shared/lib/agent-runtim
 import { PreviewBadge } from "@/shared/components/preview-badge";
 import { missingCliRow } from "@/shared/lib/agent-cli-names";
 import { buildTeamKey } from "@/shared/lib/team-key";
+import { tilesEnabled } from "@/shared/lib/tiles-enabled";
+import { contextTabShown } from "@/features/workspaces-nav/lib/left-nav-view";
+import {
+  PANEL_LABELS,
+  PANEL_MODES,
+  panelModeLabel,
+  type PanelId,
+  type PanelMode,
+} from "@/shared/lib/panel-behaviour";
+import { setPanelMode, usePanelMode } from "@/shared/stores/panel-behaviour";
 import { useFieldDraft } from "../lib/use-field-draft";
 import { commitTextEditOnBlur } from "@/shared/lib/text-menu-focus";
 import { dashboardSelected, resolveSlot, servesSurface } from "@/features/shell/slots/reveal-slot";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { buildCopy, buildLine } from "@/features/settings/lib/build-line";
 import { getVersion } from "@tauri-apps/api/app";
 import { listenScoped } from "@/shared/windows/listen-scoped";
 
@@ -40,6 +51,8 @@ import {
 } from "@/shared/lib/worktree/background-setup-fanout";
 import { useDetectedEditors } from "@/shared/hooks/use-detected-editors";
 import {
+  getBuildInfo,
+  type BuildInfo,
   checkForUpdate,
   getDependencyStatus,
   recheckDependencies,
@@ -67,6 +80,7 @@ import {
   setSlotDashboard,
 } from "@/features/dashboard/lib/dashboard-profile";
 import { dashboardRefKey } from "@/features/dashboard/lib/dashboard-ref";
+import { isBottomSlot, isRightSlot } from "@/features/viewer/lib/terminal-column";
 import { dockChoice } from "@/features/shell/slots/dock-slot-host";
 import { dashboardIdentity } from "@/features/shell/slots/slot-fallback-strip";
 import { usePaneStore } from "@/features/shell/right-pane/panes/pane-store";
@@ -87,6 +101,8 @@ import { downloadUrl, isBetaChannel, readBuildChannel } from "@/features/license
 import { UpdatesSection } from "@/features/license/UpdatesSection";
 import { SectionHeader } from "./section-header";
 import { SettingRow } from "./setting-row";
+import { Button } from "@/components/ui/button";
+import { ClearBrowsingDataDialog } from "@/features/browser/components/clear-browsing-data-dialog";
 import { TerminalServerSection } from "./terminal-server-section";
 import { localMachineNoun, quitOnCloseFooter, trayPlaceName } from "@/shared/lib/local-machine";
 
@@ -316,6 +332,11 @@ const GENERAL_ROW_SPECS = {
       "keep running",
     ],
   },
+  browserData: {
+    key: "browserData",
+    label: "Browser data",
+    keywords: ["browser", "cookies", "cache", "clear", "history", "sign out", "privacy", "data"],
+  },
   summaryHeadings: {
     key: "summaryHeadings",
     label: "Summary section headings",
@@ -366,6 +387,26 @@ const GENERAL_ROW_SPECS = {
     key: "dockDashboard",
     label: "Agents list",
     keywords: ["agents", "list", "dock", "dashboard", "cli", "built-in", "html", "sidebar"],
+  },
+  tiles: {
+    key: "tiles",
+    label: "Tiles (workspaces with tiles)",
+    keywords: ["tiles", "tile", "workspace", "split", "window", "windows", "layout", "grid"],
+  },
+  contextTab: {
+    key: "contextTab",
+    label: "Context tab",
+    keywords: ["context", "tab", "nav", "sidebar", "files", "hide", "workspace"],
+  },
+  bottomPanelMode: {
+    key: "bottomPanelMode",
+    label: PANEL_LABELS.bottom,
+    keywords: ["bottom", "slot", "panel", "over", "overlay", "push", "main", "terminal", "cli"],
+  },
+  rightPanelMode: {
+    key: "rightPanelMode",
+    label: PANEL_LABELS.right,
+    keywords: ["right", "slot", "area", "panel", "over", "overlay", "push", "main", "workspace"],
   },
   openForemanOnStart: {
     key: "openForemanOnStart",
@@ -444,6 +485,8 @@ export function GeneralSection({ query }: { query: string }) {
   );
   const visibleCount = visibleKeys.length;
   const visibleSet = new Set(visibleKeys);
+  const bottomSlot = useViewerStore(isBottomSlot);
+  const rightSlot = useViewerStore(isRightSlot);
   const announcement = query.trim().length > 0 ? `${visibleCount} settings shown` : "";
 
   return (
@@ -507,8 +550,25 @@ export function GeneralSection({ query }: { query: string }) {
             />
           )}
           {visibleSet.has("dockDashboard") && <AgentsListRow />}
+          {visibleSet.has("tiles") && <TilesRow />}
+          {visibleSet.has("contextTab") && <ContextTabRow />}
+          {visibleSet.has("bottomPanelMode") && (
+            <PanelModeRow
+              panel="bottom"
+              label={GENERAL_ROW_SPECS.bottomPanelMode.label}
+              wired={bottomSlot}
+            />
+          )}
+          {visibleSet.has("rightPanelMode") && (
+            <PanelModeRow
+              panel="right"
+              label={GENERAL_ROW_SPECS.rightPanelMode.label}
+              wired={rightSlot}
+            />
+          )}
           {visibleSet.has("summaryHeadings") && <SummaryHeadingsRow />}
           {visibleSet.has("focusWorkspaceDoc") && <FocusWorkspaceDocRow />}
+          {visibleSet.has("browserData") && <BrowserDataRow />}
           {visibleSet.has("about") && <AboutRow />}
           {visibleSet.has("about") && <UpdatesSection />}
         </>
@@ -710,10 +770,10 @@ function EditorRow() {
 }
 
 // SW-EW-32: the ordered, comma-separated list of section headings the summary
-// extraction keys off (first match wins) — applied to the nav story cards and
-// the story HUD. A local draft string lets the user type commas/spaces freely;
-// it parses + commits on blur (trim, drop blanks, fall back to defaults if
-// empty) so the backend never receives a list that blanks every doc.
+// extraction keys off (first match wins) — applied to the nav story cards. A
+// local draft string lets the user type commas/spaces freely; it parses +
+// commits on blur (trim, drop blanks, fall back to defaults if empty) so the
+// backend never receives a list that blanks every doc.
 function SummaryHeadingsRow() {
   const summaryHeadings = useSummaryHeadings();
   const updateSettings = useViewerStore((s) => s.updateSettings);
@@ -752,6 +812,29 @@ function SummaryHeadingsRow() {
           matches; falls back to the document title.
         </p>
       </div>
+    </SettingRow>
+  );
+}
+
+/** The Browser's profile on this Mac: Clear browsing data (All time). */
+function BrowserDataRow() {
+  const [open, setOpen] = useState(false);
+  return (
+    <SettingRow label={GENERAL_ROW_SPECS.browserData.label}>
+      <div className="space-y-1.5">
+        <Button
+          size="xs"
+          variant="outline"
+          data-testid="settings-clear-browsing-data"
+          onClick={() => setOpen(true)}
+        >
+          Clear browsing data…
+        </Button>
+        <p className="text-[11px] leading-snug text-muted-foreground">
+          Cookies, cached files and history from the Browser tab. Bookmarks are kept.
+        </p>
+      </div>
+      <ClearBrowsingDataDialog open={open} onOpenChange={setOpen} />
     </SettingRow>
   );
 }
@@ -1787,6 +1870,18 @@ function OpenForemanOnStartRow() {
   const raw = useViewerStore((s) => s.settings.openForemanOnStart);
   const active = raw ?? true;
   const updateSettings = useViewerStore((s) => s.updateSettings);
+  // With tiles on every start opens the Foreman workspace, so the choice has nothing to set.
+  const [tiles, setTiles] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    void tilesEnabled().then((on) => {
+      if (live) setTiles(on);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (tiles !== false) return null;
   return (
     <RadioGroupRow
       label={GENERAL_ROW_SPECS.openForemanOnStart.label}
@@ -1800,6 +1895,102 @@ function OpenForemanOnStartRow() {
       onChange={(v) => updateSettings({ openForemanOnStart: v === "on" })}
       gridClassName="grid-cols-2"
       buttonPaddingClassName="px-2 py-1.5"
+    />
+  );
+}
+
+// ---------- Tiles (the tiles release flag's local setting) ----------
+
+function TilesRow() {
+  // undefined means "use default (on)". The app reads the setting once at launch, so a change
+  // acts the next time CodeSense opens.
+  const active = useViewerStore((s) => s.settings.tiles) ?? true;
+  const updateSettings = useViewerStore((s) => s.updateSettings);
+  return (
+    <RadioGroupRow
+      label={GENERAL_ROW_SPECS.tiles.label}
+      ariaLabel={GENERAL_ROW_SPECS.tiles.label}
+      testId="settings-tiles"
+      value={active ? "on" : "off"}
+      options={[
+        { value: "on", label: "On" },
+        { value: "off", label: "Off" },
+      ]}
+      onChange={(v) => updateSettings({ tiles: v === "on" })}
+      gridClassName="grid-cols-2"
+      buttonPaddingClassName="px-2 py-1.5"
+      footer={
+        <p className="mt-1 text-[10px] text-muted-foreground">
+          Splits a workspace into tiles you can move and tear off into other windows. Takes effect
+          the next time you open CodeSense.
+        </p>
+      }
+    />
+  );
+}
+
+// ---------- The left nav's Context tab ----------
+
+function ContextTabRow() {
+  const shown = useViewerStore((s) => contextTabShown(s.settings));
+  const updateSettings = useViewerStore((s) => s.updateSettings);
+  return (
+    <RadioGroupRow
+      label={GENERAL_ROW_SPECS.contextTab.label}
+      ariaLabel={GENERAL_ROW_SPECS.contextTab.label}
+      testId="settings-context-tab"
+      value={shown ? "shown" : "hidden"}
+      options={[
+        { value: "shown", label: "Shown" },
+        { value: "hidden", label: "Hidden" },
+      ]}
+      onChange={(v) => updateSettings({ contextTab: v === "shown" })}
+      gridClassName="grid-cols-2"
+      buttonPaddingClassName="px-2 py-1.5"
+      footer={
+        <p className="mt-1 text-[10px] text-muted-foreground">
+          Hidden, the context files are in the workspace view&apos;s Files section, and Show Context
+          Tab opens them there. With tiles on.
+        </p>
+      }
+    />
+  );
+}
+
+// ---------- A panel's mode ----------
+
+const PANEL_MODE_FOOTERS: Record<PanelId, string> = {
+  nav: "Over main, the sidebar leaves main its width; pushing, main narrows beside it.",
+  right:
+    "Over main, the right area opens at its width and main keeps its size; pushing, main narrows beside it.",
+  bottom:
+    "Over main, the bottom slot opens at its height and main keeps its size; pushing, main shrinks above it.",
+};
+
+/** Why a panel's mode is off while that panel doesn't follow it. */
+const PANEL_MODE_UNWIRED: Record<PanelId, string> = {
+  nav: "The sidebar pushes main aside for now.",
+  right: "Applies while the right is a workspace slot.",
+  bottom: "Applies while the bottom is a workspace slot.",
+};
+
+/** One panel's mode, over main or pushing it, set through the panel behaviour module as the
+ *  panel's edge menu and ⌘K set it. Off with its reason while the panel doesn't follow it
+ *  (`wired`), as ⌘K's switch is. */
+function PanelModeRow({ panel, label, wired }: { panel: PanelId; label: string; wired: boolean }) {
+  const mode = usePanelMode(panel);
+  return (
+    <RadioGroupRow<PanelMode>
+      label={label}
+      ariaLabel={label}
+      testId={`settings-panel-mode-${panel}`}
+      value={mode}
+      options={PANEL_MODES.map((m) => ({ value: m, label: panelModeLabel(panel, m) }))}
+      onChange={(m) => setPanelMode(panel, m)}
+      gridClassName="grid-cols-2"
+      buttonPaddingClassName="px-2 py-1.5"
+      footer={<p className="mt-1 text-[10px] text-muted-foreground">{PANEL_MODE_FOOTERS[panel]}</p>}
+      disabledBy={wired ? undefined : { value: mode, reason: PANEL_MODE_UNWIRED[panel] }}
     />
   );
 }
@@ -2001,6 +2192,7 @@ function BackgroundAgentLimitRow() {
 function AboutRow() {
   const [appVersion, setAppVersion] = useState<string>("");
   const [versionError, setVersionError] = useState(false);
+  const [build, setBuild] = useState<BuildInfo | null>(null);
   const [updateChecking, setUpdateChecking] = useState(false);
   const manualToastIdRef = useRef<string | number | null>(null);
   // The GitHub update path exists only in the internal channel; beta builds update
@@ -2016,6 +2208,13 @@ function AboutRow() {
       .catch(() => {
         if (!cancelled) setVersionError(true);
       });
+    // A build id that can't be read leaves the line out; About still works.
+    Promise.resolve()
+      .then(() => getBuildInfo())
+      .then((id) => {
+        if (!cancelled) setBuild(id);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
       if (manualToastIdRef.current !== null) {
@@ -2063,9 +2262,26 @@ function AboutRow() {
   return (
     <SettingRow label={GENERAL_ROW_SPECS.about.label}>
       <div className="flex items-center gap-3">
-        <span className="text-xs text-muted-foreground" data-testid="settings-about-version">
-          CodeSense {versionText}
-        </span>
+        <div className="flex flex-col items-start gap-0.5">
+          <span className="text-xs text-muted-foreground" data-testid="settings-about-version">
+            CodeSense {versionText}
+          </span>
+          {build && (
+            <button
+              type="button"
+              data-testid="settings-about-build"
+              title="Copy the build id"
+              onClick={() => {
+                void navigator.clipboard
+                  ?.writeText(buildCopy(build))
+                  .then(() => toast("Build id copied", { duration: 2000 }));
+              }}
+              className="whitespace-nowrap rounded px-1 font-mono text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {buildLine(build)}
+            </button>
+          )}
+        </div>
         {!beta && (
           <button
             type="button"

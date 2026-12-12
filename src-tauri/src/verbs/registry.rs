@@ -42,7 +42,9 @@ impl Registry {
                 "processes",
                 "agent",
                 "commands",
-                "files"
+                "files",
+                "mcp",
+                "app"
             ]
             .contains(&module),
             "unknown resource module"
@@ -56,7 +58,8 @@ impl Registry {
     fn register_existing(&mut self, module: &str, mut spec: VerbSpec) {
         spec.module = module.into();
         assert!(
-            super::capabilities::known(&spec.grant),
+            super::capabilities::known(&spec.grant)
+                || spec.grant == super::capabilities::MCP_CALL_GRANT,
             "unknown capability {:?}",
             spec.grant
         );
@@ -194,27 +197,50 @@ fn capability_for_verb(name: &str) -> &'static str {
         );
     }
     match name {
-        "agent" | "agents" | "gotoAgent" | "sessions" | "sessions.watchText"
-        | "sessions.unwatchText" | "sessionRead" | "whyLine" | "storyChanges" | "storyTotals" | "sessionUsage" | "sessionRecord" | "modelRates" | "canPasteToTerminal" | "prefs"
-        | "setPrefs" | "setUiState" | "subscribe" | "unsubscribe" | "page" | "moveWorkspace"
-        | "openLauncher" | "openRoutineDraft" | "launchUnder" | "dismiss_agent_mark"
-        | "showMenu" | "showPopover" | "focusOut" | "focusTerminal" | "commands.register" => {
-            "sessions:read"
-        }
+        "agent"
+        | "agents"
+        | "gotoAgent"
+        | "sessions"
+        | "sessions.watchText"
+        | "sessions.unwatchText"
+        | "sessionRead"
+        | "whyLine"
+        | "storyChanges"
+        | "storyTotals"
+        | "sessionUsage"
+        | "sessionRecord"
+        | "modelRates"
+        | "canPasteToTerminal"
+        | "prefs"
+        | "setPrefs"
+        | "setUiState"
+        | "subscribe"
+        | "unsubscribe"
+        | "page"
+        | "moveWorkspace"
+        | "openLauncher"
+        | "openRoutineDraft"
+        | "launchUnder"
+        | "dismiss_agent_mark"
+        | "showMenu"
+        | "showPopover"
+        | "focusOut"
+        | "focusTerminal"
+        | "commands.register" => "sessions:read",
         "openDiff" => "repo:read",
         "commands.list" | "commands.run" => "commands:run",
         "sendPrompt" | "sendToSession" | "sendToWorkspaceTab" | "runPrompt" => "sessions:send",
         "closeTerminalTab" | "closeWorkspace" | "stopSession" => "sessions:stop",
         "openTab" | "openWorkspace" | "runSkill" => "launch",
         "humanStatus" | "inbox" | "roles" | "updates" | "watchInbox" | "watchAgentInbox"
-        | "watchAgentActivity" | "openMessage" | "embedMessage" | "openAgentInbox"
-        | "pins" => "inbox:read:team",
+        | "watchAgentActivity" | "openMessage" | "embedMessage" | "openAgentInbox" | "pins" => {
+            "inbox:read:team"
+        }
         "inboxRollup" => "inbox:read:all-teams",
         "loadMedia" | "gifSearch" | "gifProvider" | "gifPicked" | "openGifSettings" | "archive"
-        | "unarchive" | "markRead" | "markUnread" | "postMessage" | "replyAsHuman" | "react" | "sendAsHuman"
-        | "setHumanStatus" | "pin" | "unpin" | "restorePin" | "replacePin" | "reorderPins" => {
-            "inbox:write"
-        }
+        | "unarchive" | "markRead" | "markUnread" | "postMessage" | "replyAsHuman" | "react"
+        | "sendAsHuman" | "setHumanStatus" | "pin" | "unpin" | "restorePin" | "replacePin"
+        | "reorderPins" => "inbox:write",
         "analyze" | "context" | "getDocDir" | "getEpicHandle" | "openFile" | "queryContext"
         | "validateYaml" => "context:read",
         "draft" | "routeToContext" | "setField" | "setStatus" => "context:write",
@@ -227,6 +253,9 @@ fn capability_for_verb(name: &str) -> &'static str {
         "getWorkspaceStatus" | "setup" | "worktrees" => "repo:read",
         "getDependencyStatus" | "machines" | "setupState" => "machines:read",
         "setModelRate" => "accounts:manage",
+        "mcp.tools" | "mcp.call" => super::capabilities::MCP_CALL_GRANT,
+        "app.read" | "app.view" | "app.call" | "app.cancel" | "app.settings"
+        | "app.setSettings" | "app.signIn" | "app.sources" => "apps:tile",
         _ => panic!("no capability for verb {name}"),
     }
 }
@@ -237,7 +266,22 @@ fn capability_for_verb(name: &str) -> &'static str {
 pub const HOST_ONLY: &str = "host-only";
 
 impl VerbSpec {
-    pub fn required_capability(&self, caller: &super::Caller, args: &Value) -> &str {
+    pub fn required_capability(
+        &self,
+        caller: &super::Caller,
+        args: &Value,
+    ) -> std::borrow::Cow<'_, str> {
+        use std::borrow::Cow;
+        // The `mcp.*` verbs need the grant for the server they name; a missing or malformed
+        // `server` names the family itself, which no frame holds.
+        if matches!(self.name.as_str(), "mcp.tools" | "mcp.call") {
+            return match args["server"].as_str() {
+                Some(server) if super::capabilities::valid_server_id(server) => {
+                    Cow::Owned(format!("{}{server}", super::capabilities::MCP_CALL_PREFIX))
+                }
+                _ => Cow::Borrowed(super::capabilities::MCP_CALL_GRANT),
+            };
+        }
         // A group's tree names every tile a person has arranged: those topics are the host's.
         if matches!(
             &*self.name,
@@ -246,12 +290,12 @@ impl VerbSpec {
             &args["topic"],
             Value::String(topic) if crate::live_hub::projection::host_only(topic)
         ) {
-            return HOST_ONLY;
+            return Cow::Borrowed(HOST_ONLY);
         }
         if matches!(self.name.as_str(), "subscribe" | "unsubscribe" | "page")
             && args["topic"] == "files"
         {
-            return "files:read";
+            return Cow::Borrowed("files:read");
         }
         if self.name.starts_with("records.")
             || (matches!(self.name.as_str(), "subscribe" | "unsubscribe" | "page")
@@ -266,10 +310,13 @@ impl VerbSpec {
                 })
                 .map(|s| s.collection.scope)
                 .unwrap_or(crate::records::Scope::Private);
-            return crate::records::binding::capability(scope, self.class == Class::Metadata);
+            return Cow::Borrowed(crate::records::binding::capability(
+                scope,
+                self.class == Class::Metadata,
+            ));
         }
         if matches!(&*self.name, "subscribe" | "unsubscribe" | "page") && args["topic"] == "pins" {
-            return "inbox:read:team";
+            return Cow::Borrowed("inbox:read:team");
         }
         // Where the human's messages to sessions stand, and the needs-you set that carries
         // their cards' text, read like the inbox they come from.
@@ -278,13 +325,13 @@ impl VerbSpec {
                 || args["topic"] == "messageDelivery"
                 || args["topic"] == "needsYou")
         {
-            if caller.scope == "team" {
+            Cow::Borrowed(if caller.scope == "team" {
                 "inbox:read:team"
             } else {
                 "inbox:read:all-teams"
-            }
+            })
         } else {
-            &self.grant
+            Cow::Borrowed(&self.grant)
         }
     }
 }
@@ -381,6 +428,101 @@ fn register_resources(registry: &mut Registry) {
             None,
             true,
             true,
+        ),
+    );
+    // The server is an argument, so admission asks for `mcp:call:<server>`; see
+    // `VerbSpec::required_capability`. Their twins are the MCP meta tools that find and call a tool.
+    for (name, twin) in [
+        ("mcp.tools", "codesense_search_tools"),
+        ("mcp.call", "codesense_call_tool"),
+    ] {
+        registry.register(
+            "mcp",
+            spec(name, Class::Read, false, Some(twin), None, false, false),
+        );
+    }
+    // An app tile's live reads and what it shows. The host admits only a page inside an app
+    // package (`crate::apps::view::app_tile`); agents read the same through `tile_read`.
+    for name in ["app.read", "app.view"] {
+        registry.register(
+            "app",
+            spec(
+                name,
+                Class::Read,
+                false,
+                Some("tile_read"),
+                None,
+                false,
+                false,
+            ),
+        );
+    }
+    // An app tile's data verbs: one declared verb, run through the hub for its one tool. The
+    // manifest, not the policy, decides whether the person confirms (`dispatch_frame`).
+    registry.register(
+        "app",
+        spec(
+            "app.call",
+            Class::Send,
+            false,
+            Some("app_call"),
+            None,
+            false,
+            false,
+        ),
+    );
+    registry.register(
+        "app",
+        spec(
+            "app.cancel",
+            Class::Read,
+            false,
+            None,
+            Some("ends a held call of the page's own app.call; an agent has no held call"),
+            false,
+            false,
+        ),
+    );
+    // An app tile instance's own settings (`crate::apps::settings`); agents read and change the
+    // same through `tile_settings`.
+    for name in ["app.settings", "app.setSettings"] {
+        registry.register(
+            "app",
+            spec(
+                name,
+                Class::Read,
+                false,
+                Some("tile_settings"),
+                None,
+                false,
+                false,
+            ),
+        );
+    }
+    // Signs the person in again to the app's own server; agents use `mcp_login`.
+    registry.register(
+        "app",
+        spec(
+            "app.signIn",
+            Class::Read,
+            false,
+            None,
+            Some("signs the person in to the tile's own server; an agent uses mcp_login"),
+            false,
+            false,
+        ),
+    );
+    // Which of the tile's sources need sign-in; agents read the same in mcp_list.
+    registry.register(
+        "app",
+        spec(
+            "app.sources",
+            Class::Read,
+            false,
+            None,
+            Some("the tile's own sources and their sign-in state; an agent reads mcp_list"),
+            false,
+            false,
         ),
     );
     for name in ["showMenu", "showPopover", "focusOut", "focusTerminal"] {
@@ -1152,7 +1294,15 @@ fn register_resources(registry: &mut Registry) {
     );
     registry.register_existing(
         "records",
-        spec("setup", Class::Read, false, Some("describe_setup"), None, false, false),
+        spec(
+            "setup",
+            Class::Read,
+            false,
+            Some("describe_setup"),
+            None,
+            false,
+            false,
+        ),
     );
     registry.register_existing(
         "records",
@@ -1345,17 +1495,52 @@ mod agent {
         );
         registry.register(
             "agent",
-            spec("storyChanges", Class::Read, false, Some("story_changes"), None, false, false),
+            spec(
+                "storyChanges",
+                Class::Read,
+                false,
+                Some("story_changes"),
+                None,
+                false,
+                false,
+            ),
         );
         Registry::register(
             registry,
             "agent",
-            spec("storyTotals", Class::Read, false, Some("story_totals"), None, false, false),
+            spec(
+                "storyTotals",
+                Class::Read,
+                false,
+                Some("story_totals"),
+                None,
+                false,
+                false,
+            ),
         );
-        registry.register("agent", spec("openDiff", Class::Spawn, false, None, Some("Opens a read-only source diff tab in the Mac viewer."), true, true));
         registry.register(
             "agent",
-            spec("whyLine", Class::Read, false, Some("why_line"), None, false, false),
+            spec(
+                "openDiff",
+                Class::Spawn,
+                false,
+                None,
+                Some("Opens a read-only source diff tab in the Mac viewer."),
+                true,
+                true,
+            ),
+        );
+        registry.register(
+            "agent",
+            spec(
+                "whyLine",
+                Class::Read,
+                false,
+                Some("why_line"),
+                None,
+                false,
+                false,
+            ),
         );
         registry.register(
             "agent",

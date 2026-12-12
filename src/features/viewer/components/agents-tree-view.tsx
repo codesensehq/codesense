@@ -2,14 +2,14 @@
 import { questionFor } from "@/shared/lib/managed-session";
 export { questionFor } from "@/shared/lib/managed-session";
 import { appPopoverBounds } from "@/shared/lib/popover-bounds";
+import { closeQuickView, quickViewTarget } from "@/features/viewer/lib/quick-view-store";
+import { queryShown } from "@/shared/lib/warm-scopes";
 import { activityLine } from "../lib/agent-list-search";
 export { searchTextOf, activityLine, type SearchIdentity } from "../lib/agent-list-search";
-import { customRailKey } from "../lib/workspace-groups";
 import { RowMenu } from "./agent-row-menu";
-import { Identity, teamNameOf, type IdentityContext } from "./agent-row-identity-context";
+import { Identity, type IdentityContext } from "./agent-row-identity-context";
 export { Identity, teamNameOf, type IdentityContext } from "./agent-row-identity-context";
 import {
-  useAgentListProjectionStore,
   useAgentStatusOrder,
   projectedStatusNodes,
 } from "@/features/viewer/lib/agent-list-projection";
@@ -22,6 +22,13 @@ import { ContextRepoMark } from "@/features/shell/components/context-repo-mark";
 import { InboxChatPopover } from "@/features/viewer/components/agents-inbox-chat";
 import { rowInView } from "@/features/viewer/components/agents-popover";
 import { QuickSendPopover } from "@/features/viewer/components/agents-quick-send";
+import { PopupFacts } from "@/features/viewer/components/agents-popup-facts";
+import { ManagedQuestionPanel } from "@/shared/components/managed-question-panel";
+import {
+  agentPopoverView,
+  rememberAgentPopoverView,
+  type AgentPopoverView,
+} from "@/features/viewer/lib/agent-popover-view";
 import { useWorkspaceCardDrag } from "@/features/viewer/hooks/use-workspace-card-drag";
 import {
   CARD_MOVE_REFUSED,
@@ -36,6 +43,7 @@ import {
   type PaneRowPlace,
   type PaneRowSemantics,
 } from "@/features/viewer/lib/agents-pane-rows";
+import { closedWorkKey, useClosedWorkGroups } from "@/features/viewer/lib/closed-work-groups";
 import { useAgentChatEligible } from "@/features/viewer/lib/agent-inbox-actions";
 import {
   stepSlot,
@@ -44,13 +52,7 @@ import {
 } from "@/features/viewer/lib/workspace-order";
 import { getManagedTreeAccent } from "@/shared/lib/pipeline-graph/epic-colors";
 import { useIsLightViewerTheme } from "@/shared/lib/viewer-theme";
-import {
-  managerFoldKey,
-  teamFoldKey,
-  workspaceFoldKey,
-  workspaceGroupKey,
-} from "@/shared/lib/workspace-key";
-import { useOrgStore } from "@/shared/stores/org-store";
+import { managerFoldKey, workspaceFoldKey, workspaceGroupKey } from "@/shared/lib/workspace-key";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   memo,
@@ -66,12 +68,12 @@ import {
 } from "react";
 import { toast } from "sonner";
 import { useShallow } from "zustand/react/shallow";
-import { railInfo } from "../lib/group-workspaces-by-epic";
 import { SessionRoleChips } from "./session-role-chips";
 
 import {
   AlarmClock,
   ChevronDown,
+  Eye,
   EyeOff,
   Filter,
   GripVertical,
@@ -79,15 +81,30 @@ import {
   ListFilter,
   MessageSquare,
   Pin,
-  PinOff,
   ScrollText,
   Search,
-  Terminal,
   WifiOff,
   X,
 } from "lucide-react";
 
-import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import { DropdownMenu, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import {
+  PresenceMenuContent,
+  presenceMenuActions,
+} from "@/features/presence/components/presence-face-menu";
+import { usePresenceControl } from "@/features/presence/lib/presence-control";
+import { openAgentQuickLook } from "@/features/presence/lib/presence-quick-look";
+import { useUsingApp } from "../hooks/use-using-app";
+import { usePresenceFollow } from "@/features/presence/lib/presence-follow";
+import { roleKeyOf } from "@/features/presence/lib/presence-item";
+import { appIdTitle } from "@/features/viewer/lib/app-tile-title";
 import {
   flattenNodes,
   NO_WORKSPACE_ID,
@@ -123,10 +140,10 @@ import {
   agentRowNames,
   formatElapsed,
   isHeadlessSession,
+  roleRowNames,
 } from "@/features/viewer/lib/agent-row-presentation";
 import type {
   PanePlan,
-  PaneRailFilter,
   PaneTeam,
   PaneWorkspaceFilter,
   PlannedTeam,
@@ -150,20 +167,19 @@ import { cn } from "@/lib/utils";
 import { RepoGlyph } from "@/shared/components/repo-glyph";
 import { StageRail } from "@/shared/components/stage-rail";
 import { StatusMark } from "@/shared/components/status-mark";
+import { AgentMoodBadge } from "@/features/viewer/components/agent-mood-badge";
+import { readAgentMood } from "@/shared/lib/agent-mood";
 import { StatusSelectorPopover } from "@/shared/components/status-selector-popover";
 import { activityQualifier, withActivityQualifiers } from "@/shared/lib/agent-activity-words";
 import { type AgentIdentityChoice } from "@/shared/lib/agent-identity-choice";
 import { agentRowKey } from "@/shared/lib/agent-pins";
-import {
-  AGENT_STATUS_WORDS,
-  isNeedsYouStatus,
-  type AgentStatus,
-} from "@/shared/lib/agent-status-config";
+import { AGENT_STATUS_WORDS, type AgentStatus } from "@/shared/lib/agent-status-config";
 import { type FaceSource } from "@/shared/lib/avatar-packs";
 import {
   hasAnyModifier,
   hasCommandModifier,
   hasMod,
+  hasPlatformMod,
   isMac,
 } from "@/shared/lib/shortcuts/keystroke";
 import {
@@ -175,7 +191,6 @@ import {
   topMark,
   type StatusMarkKind,
 } from "@/shared/lib/status-mark";
-import { NO_TEAM_SENTINEL, parseTeamKey } from "@/shared/lib/team-key";
 import {
   agentStatusWord,
   agentStatusWords,
@@ -189,10 +204,16 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
 import { type AgentSessionRow, type RoutineRow } from "@/tauri/commands";
 import { isRemoteMachineId } from "@/features/machines/lib/machine-offline";
 
+/** The row's quick look: it goes to the agent, as the one present agent, with its chat. */
+const QUICK_LOOK_HINT = "Quick look: go to where it works, with its chat";
+
 /** Left inset of a row. */
 const ROW_INSET_PX = 2;
 /** Horizontal step per launch level: a worker sits under its launcher's chevron. */
 const TREE_INDENT_PX = 18;
+/** The step in a tree that draws rails: half a face (13) plus 14, so a worker's face starts 14px
+ *  right of its launcher's centre and the rounded elbow into it stays visible. */
+const RAIL_INDENT_PX = 27;
 /** An agent in a workspace card sits this far in, so it reads as part of that card. */
 const WORKSPACE_INDENT_PX = 10;
 /** The avatar size of a row. */
@@ -200,9 +221,6 @@ const AVATAR_PX = 26;
 /** The ink a role piece wears in the pane: neutral, since the pane's colours mean status and
  *  machine. */
 const NEUTRAL_PIECE = "var(--ag-piece-ink)";
-/** A row's role badge: smaller than the face's 45%, so the three corners it shares with the
- *  number tag and the status dot each keep the face between them. */
-const ROW_PIECE_PX = 11;
 /** The in-avatar status dot. The CSS inflates its visual halo on `running` so the pulse reads
  *  from across the pane. */
 const STATUS_DOT_PX = 10;
@@ -239,6 +257,8 @@ interface RowActions {
   onMessage?: (session: AgentSessionRow) => void;
   /** Open this agent's per-tab inbox rail on messages (no composer focus). */
   onOpenInbox?: (session: AgentSessionRow) => void;
+  /** Select the agent's saved definition in Agent management (Live's menu offers it). */
+  onShowInManagement?: (session: AgentSessionRow) => void;
   /** Open the quick-send popup for this row's agent (of `teamKey`), anchored to the row's button. */
   onQuickSend?: (
     session: AgentSessionRow,
@@ -302,9 +322,10 @@ function WorkspaceWaitNote({
 }
 
 /**
- * The agents pane's list: the filter field, then every visible team as team › workspace
- * › agent, or by status. `planAgentsPane` decides what shows; this view draws it and owns only
- * row selection, explicit workspace reveal and the list's arrow-key movement.
+ * The agents pane's list: the filter field, then every team's agents together, by workspace,
+ * status, manager or work, with no team layer. `planAgentsPane` decides what shows; this view
+ * draws it and owns only row selection, explicit workspace reveal and the list's arrow-key
+ * movement.
  */
 export interface AgentsTreeViewProps extends RowActions {
   /** The team a node that names none belongs to (the pane's home team): the default place a row's
@@ -313,23 +334,11 @@ export interface AgentsTreeViewProps extends RowActions {
   /** The team the empty state's Launch agent opens the sheet in (the viewer's); defaults to
    *  `teamKey`. */
   launchTeamKey?: string;
-  /** Every team with live agents, in the pane's fixed team order, hidden ones too: the whole,
-   *  unfiltered trees (the plan says what shows). */
+  /** Every team with live agents, in the pane's fixed team order: the whole, unfiltered trees
+   *  (the plan says what shows). */
   teams: readonly PaneTeam[];
-  /** Every team the user has open (for the Teams checklist, which lists them all). */
-  openTeamKeys: readonly string[];
   /** What shows, from `planAgentsPane`. */
   plan: PanePlan;
-  hiddenTeams: readonly string[];
-  onSetTeamHidden: (teamKey: string, hidden: boolean) => void;
-  onShowAllTeams: () => void;
-  /** Team headers offer a funnel (more than one team can show). */
-  teamFunnel?: boolean;
-  /** The team the hide list narrows the pane to, if it leaves only one showing. */
-  focusedTeam?: string | null;
-  /** A team header's funnel: show only that team, or (when it is the one shown) put back what was
-   *  hidden before. */
-  onToggleTeamFocus?: (teamKey: string) => void;
   query: string;
   onQueryChange: (query: string) => void;
   status: AgentStatusFilter;
@@ -340,20 +349,28 @@ export interface AgentsTreeViewProps extends RowActions {
   /** The filtered workspace has not shown its agents yet: they are still loading, or it runs on
    *  a machine whose layout isn't read. An empty list says so rather than that nothing matches. */
   workspaceWait?: WorkspaceWait | null;
+  /** The roster has not loaded in full yet: an empty list says it is loading, never that there
+   *  are no agents. */
+  loading?: boolean;
+  /** Why the roster couldn't be read: an empty list says so, with Retry, instead of loading. */
+  rosterError?: string | null;
+  /** Reads the roster again, by the path every source change takes. */
+  onRetryRoster?: () => void;
   onWorkspaceChange: (workspace: PaneWorkspaceFilter | null) => void;
-  /** Clears the search, the Show filter, the workspace arrow filter and the agent chip, and shows
-   *  every team. */
+  /** Clears the search, the Show filter, the workspace arrow filter and the agent chip. */
   onClearAll: () => void;
   arrange: AgentListArrange;
   arrangeAnchor?: { key: string; within: number; offset: number } | null;
   onArrangeAnchorConsumed?: () => void;
-  railScope?: PaneRailFilter | null;
-  onRailScopeChange?: (scope: PaneRailFilter | null) => void;
   onArrangeChange: (arrange: AgentListArrange) => void;
+  /** The arrangements its menu offers; omitted, the status and manager ones. */
+  arrangeChoices?: readonly AgentListArrange[];
   statusOf: (row: AgentSessionRow) => AgentStatus;
+  /** Whether a row's agent waits on the person: the host's needs-you set (`waitsOn`). */
+  waits: (row: AgentSessionRow) => boolean;
   /** The agents that need a person, by `agentRowKey` (one handle can run in two teams). */
   needs: ReadonlySet<string>;
-  /** Folded teams and workspaces, by fold key. */
+  /** Folded workspaces and managers, by fold key. */
   collapsed: Readonly<Record<string, boolean>> | undefined;
   onToggleChildren: (key: string, collapse: boolean) => void;
   nowMs: number;
@@ -364,7 +381,35 @@ export interface AgentsTreeViewProps extends RowActions {
   pinned?: readonly PinnedEntry[];
   workspaceReveal: { teamKey: string; workspaceId: string; nonce: number } | null;
   onWorkspaceRevealDone: () => void;
+  /** Live offers no Pin: rows draw no Pin button or menu item. Default true. */
+  pinning?: boolean;
+  /** A session's cost cell on its second line: its text ("$2.05", or {@link UNPRICED_COST}), or
+   *  undefined for none (the dock draws none). */
+  costOf?: (row: AgentSessionRow) => string | undefined;
+  /** The count the search field shows at its trailing edge ("3", or "3/12" while filtered);
+   *  undefined for none. */
+  count?: string;
 }
+
+/** `text` with each case-insensitive match of `query` in bold. */
+function Marked({ text, query }: { text: string; query?: string }): React.JSX.Element {
+  const q = query?.trim().toLowerCase();
+  if (!q) return <>{text}</>;
+  const out: React.ReactNode[] = [];
+  const lower = text.toLowerCase();
+  let at = 0;
+  for (let hit = lower.indexOf(q); hit >= 0; hit = lower.indexOf(q, at)) {
+    if (hit > at) out.push(text.slice(at, hit));
+    out.push(<b key={hit}>{text.slice(hit, hit + q.length)}</b>);
+    at = hit + q.length;
+  }
+  if (at < text.length) out.push(text.slice(at));
+  return <>{out}</>;
+}
+
+/** A session cost cell with no price to show. */
+const UNPRICED_COST = "—";
+const UNPRICED_COST_HINT = "No rate for this session's model yet";
 
 /** How long a via chip's reveal or an arrow key's focus waits for its row to be drawn. */
 const ROW_REQUEST_MS = 1000;
@@ -389,24 +434,22 @@ const SHOW_EMPTY_WORDS: Record<Exclude<AgentStatusFilter, "all">, string> = {
   idle: "No agents ready",
 };
 
-const ARRANGE_OPTIONS: readonly { id: AgentListArrange; label: string }[] = [
-  { id: "teams", label: "By team" },
-  { id: "status", label: "By status" },
-  { id: "manager", label: "By manager" },
-];
+const ARRANGE_LABELS: Record<AgentListArrange, string> = {
+  work: "By work",
+  teams: "By workspace",
+  status: "By status",
+  manager: "By manager",
+};
+/** The dock's arrangements. */
+const ARRANGE_CHOICES: readonly AgentListArrange[] = ["status", "manager"];
 
 export function AgentsTreeView({
+  pinning = true,
+  costOf,
   teamKey,
   launchTeamKey,
   teams,
-  openTeamKeys,
   plan,
-  hiddenTeams,
-  onSetTeamHidden,
-  onShowAllTeams,
-  teamFunnel = false,
-  focusedTeam = null,
-  onToggleTeamFocus,
   query,
   onQueryChange,
   status,
@@ -414,15 +457,19 @@ export function AgentsTreeView({
   workspace,
   workspaceLabel,
   workspaceWait = null,
+  loading = false,
+  rosterError = null,
+  onRetryRoster,
   onWorkspaceChange,
   onClearAll,
   arrange,
   arrangeAnchor,
   onArrangeAnchorConsumed,
-  railScope,
-  onRailScopeChange,
   onArrangeChange,
+  arrangeChoices = ARRANGE_CHOICES,
+  count,
   statusOf,
+  waits,
   needs,
   collapsed,
   onToggleChildren,
@@ -490,7 +537,6 @@ export function AgentsTreeView({
   const reorderWorkspace = useViewerStore((st) => st.reorderWorkspace);
   // The tray's epic groups, so a newly opened workspace lands beside its own epic as it does there.
   const railKeys = useViewerStore((st) => st.railKeyByWorkspaceId);
-  const customGroups = useViewerStore((st) => st.customGroupsByTeam);
   const trayModes = useViewerStore((st) => st.trayMode);
   const orderIdsByTeam = useMemo(() => {
     const out: Record<string, string[]> = {};
@@ -505,7 +551,7 @@ export function AgentsTreeView({
     }
     return out;
   }, [plan.teams, baseOrders, allWorkspaces, softClosed, storedOrders, railKeys]);
-  // Cards move only in the team arrangement with nothing narrowing the list: a search, Show
+  // Cards move only in the workspace arrangement with nothing narrowing the list: a search, Show
   // filter, workspace chip or agent chip hides cards, which would make a drop's place ambiguous.
   const canReorder = arrange === "teams" && !plan.filtering;
   const rowsRef = useRef<readonly PaneRow[]>([]);
@@ -587,20 +633,6 @@ export function AgentsTreeView({
     : null;
   const draggingTeam = draggingCard?.teamKey ?? null;
   const draggingId = draggingCard?.workspaceId ?? null;
-  // A folded team's count says how many of its agents need you, whatever a Show filter, search or
-  // chip leaves in view: it is read from the team's whole tree.
-  const teamNeedCounts = useMemo(
-    () =>
-      Object.fromEntries(
-        teams.map((t) => [
-          t.teamKey,
-          flattenNodes(t.nodes).filter((n) =>
-            needs.has(agentRowKey(n.teamKey ?? t.teamKey, n.row.handle)),
-          ).length,
-        ]),
-      ),
-    [teams, needs],
-  );
   const [revealUnfolded, setRevealUnfolded] = useState<string[]>([]);
   const effectiveCollapsed = useMemo(() => {
     const folds = { ...collapsed };
@@ -611,9 +643,12 @@ export function AgentsTreeView({
     setRevealUnfolded((keys) => keys.filter((entry) => entry !== key));
     onToggleChildren(key, fold);
   };
+  const closedWork = useClosedWorkGroups((s) => s.closed);
   const paneRows = useMemo(
     () =>
       buildPaneRows({
+        closedWork,
+        highlight: arrange === "work" ? query : undefined,
         pinned: shownPinned,
         pinnedExpanded,
         pinnedVisibleMax: PINNED_VISIBLE_MAX,
@@ -622,12 +657,10 @@ export function AgentsTreeView({
         statusRows,
         collapsed: effectiveCollapsed,
         needs,
-        teamNeedCounts,
         arrowFilter: workspace,
         filtering: plan.freezesFolds,
         workspaceOrder: orderIdsByTeam,
         workspaceRails: railKeys,
-        customGroups,
         groupedTeams: trayModes,
         dragging:
           draggingTeam !== null && draggingId !== null
@@ -642,14 +675,14 @@ export function AgentsTreeView({
       statusRows,
       effectiveCollapsed,
       needs,
-      teamNeedCounts,
       workspace,
       orderIdsByTeam,
       railKeys,
       trayModes,
-      customGroups,
       draggingTeam,
       draggingId,
+      closedWork,
+      query,
     ],
   );
   // What each row says to a screen reader (its place in the list, its heading level, an agent's
@@ -777,14 +810,11 @@ export function AgentsTreeView({
   const workspaceNonce = workspaceReveal?.nonce;
   useLayoutEffect(() => {
     if (!workspaceReveal) return;
-    if (arrange === "manager") {
+    if (arrange === "manager" || arrange === "work") {
       onWorkspaceRevealDone();
       return;
     }
-    setRevealUnfolded([
-      teamFoldKey(workspaceReveal.teamKey),
-      workspaceFoldKey(workspaceReveal.teamKey, workspaceReveal.workspaceId),
-    ]);
+    setRevealUnfolded([workspaceFoldKey(workspaceReveal.teamKey, workspaceReveal.workspaceId)]);
     revealReq.request({
       kind: "workspace",
       teamKey: workspaceReveal.teamKey,
@@ -805,11 +835,7 @@ export function AgentsTreeView({
       const name = agentNameOf(teams, managerTeam, handle);
       if (filtering) {
         toast(`${name} is hidden by the current search or filter.`, {
-          action: { label: "Clear search, filters and teams", onClick: onClearAll },
-        });
-      } else if (hiddenTeams.includes(managerTeam)) {
-        toast(`${name} is in a team the pane hides.`, {
-          action: { label: "Show team", onClick: () => onSetTeamHidden(managerTeam, false) },
+          action: { label: "Clear search and filters", onClick: onClearAll },
         });
       } else {
         toast(`${name} is not listed right now.`);
@@ -822,7 +848,6 @@ export function AgentsTreeView({
       ancestors.push(managerFoldKey(hit.teamKey, parent));
     setRevealUnfolded([
       ...ancestors,
-      teamFoldKey(hit.teamKey),
       workspaceFoldKey(hit.teamKey, hit.node.workspace?.id ?? NO_WORKSPACE_ID),
     ]);
     // The chip picks the manager the way a row click does: its CLI comes up.
@@ -903,13 +928,11 @@ export function AgentsTreeView({
       );
       const row = focused ? paneRows[Number(focused.dataset.rowIndex)] : undefined;
       const key =
-        row?.kind === "team"
-          ? teamFoldKey(row.teamKey)
-          : row?.kind === "ws"
-            ? workspaceFoldKey(row.teamKey, row.group.workspaceId)
-            : row?.kind === "agent" && row.managerCanFold
-              ? managerFoldKey(row.teamKey, row.node.row.handle)
-              : null;
+        row?.kind === "ws"
+          ? workspaceFoldKey(row.teamKey, row.group.workspaceId)
+          : row?.kind === "agent" && row.managerCanFold
+            ? managerFoldKey(row.teamKey, row.node.row.handle)
+            : null;
       if (key && !plan.freezesFolds) {
         e.preventDefault();
         if (!e.repeat) toggleFold(key, e.key === "ArrowLeft");
@@ -983,9 +1006,11 @@ export function AgentsTreeView({
   useLayoutEffect(() => {
     identityRef.current = identityNow;
   });
-  // One row popup at a time: the quick view (the agent's CLI) or the inbox chat.
+  // One row popover at a time, on the agent's chat or its CLI (its view, switched in place).
   const [quickSend, setQuickSend] = useState<{
-    kind: "cli" | "chat";
+    kind: AgentPopoverView;
+    /** Switched to this view in the open view: it redraws in place, with no entrance. */
+    switched?: boolean;
     row: AgentSessionRow;
     /** The agent's own team: one handle can run in two. */
     teamKey: string;
@@ -1003,6 +1028,7 @@ export function AgentsTreeView({
     launchUnder: actions.onLaunchUnder !== undefined,
     message: actions.onMessage !== undefined,
     openInbox: actions.onOpenInbox !== undefined,
+    showInManagement: actions.onShowInManagement !== undefined,
   };
   const rowActions = useMemo((): RowActions => {
     const now = () => latest.current.actions;
@@ -1037,10 +1063,21 @@ export function AgentsTreeView({
         : undefined,
       onMessage: offers.message ? (row) => now().onMessage?.(row) : undefined,
       onOpenInbox: offers.openInbox ? (row) => now().onOpenInbox?.(row) : undefined,
-      onQuickSend: (row, rowTeam, anchor, ask) => openPopup("cli", row, rowTeam, anchor, ask),
+      onShowInManagement: offers.showInManagement
+        ? (row) => now().onShowInManagement?.(row)
+        : undefined,
+      // The quick view opens on the view the person last left this agent on, else its chat.
+      onQuickSend: (row, rowTeam, anchor, ask) =>
+        openPopup(agentPopoverView(rowTeam, row.handle), row, rowTeam, anchor, ask),
       onChat: (row, rowTeam, anchor, ask) => openPopup("chat", row, rowTeam, anchor, ask),
     };
-  }, [offers.hideTab, offers.launchUnder, offers.message, offers.openInbox]);
+  }, [
+    offers.hideTab,
+    offers.launchUnder,
+    offers.message,
+    offers.openInbox,
+    offers.showInManagement,
+  ]);
   const stableSelectHandle = useCallback(
     (handle: string, managerTeam: string) => selectHandleRef.current(handle, managerTeam),
     [],
@@ -1063,6 +1100,19 @@ export function AgentsTreeView({
   // The popup's header says the status as the row does (the same read), with the subagent mark.
   const quickStatus: AgentStatus = quickRow ? statusOf(quickRow) : "unknown";
   const quickSubagents = shownSubagents(quickStatus, useSubagentsOpen(quickRow?.sessionId));
+  // Under the popover's head, in its chat and its CLI alike: the facts line, then the agent's
+  // question with its answers when it waits on one.
+  const quickDetails = quickRow ? (
+    <>
+      <PopupFacts
+        row={quickRow}
+        workspace={quickNode?.workspace?.label ?? quickSend?.workspace ?? null}
+      />
+      {quickRow.sessionId && (
+        <ManagedQuestionPanel sessionId={quickRow.sessionId} className="ag-popup-ask" />
+      )}
+    </>
+  ) : null;
   // Only the agent leaving its team's tree (it ended, or moved team) closes it.
   useEffect(() => {
     if (
@@ -1093,6 +1143,13 @@ export function AgentsTreeView({
   useLayoutEffect(() => {
     quickSendRef.current = quickSend;
   });
+  // The popover's Chat | CLI switch: the same popover, the other view, remembered for this agent.
+  const switchQuickSendView = useCallback((view: AgentPopoverView) => {
+    const open = quickSendRef.current;
+    if (!open || open.kind === view) return;
+    rememberAgentPopoverView(open.teamKey, open.row.handle, view);
+    setQuickSend({ ...open, kind: view, switched: true });
+  }, []);
   const closeQuickSend = useCallback((restoreFocus: boolean) => {
     const open = quickSendRef.current;
     quickSendRef.current = null;
@@ -1124,128 +1181,48 @@ export function AgentsTreeView({
     nowMs,
     needs,
     statusOf,
+    waits,
     actions: rowActions,
     onSelectHandle: stableSelectHandle,
-    onTogglePin: togglePin,
+    onTogglePin: pinning ? togglePin : undefined,
+    costOf,
     nameOf: (rowTeam, handle) =>
       agentNames.get(`${rowTeam ?? ""}|${handle}`) ?? agentNames.get(`|${handle}`),
-    multiTeam: teams.length > 1,
+    nodeOf: (teamKey, handle) => (handle ? teamNode(teams, teamKey, handle) : null),
   };
 
   const anyAgents = teams.some((t) => t.nodes.length > 0);
-  // The agent chip's agent has nothing running in the teams in view, and no other filter is on:
-  // the list says so, as it does with no agents at all, or that it runs only in a hidden team.
+  // The agent chip's agent has nothing running, and no other filter is on: the list says so, as
+  // it does with no agents at all.
   const chipEmpty =
     agentFilterName !== null &&
     plan.visible === 0 &&
     query.trim() === "" &&
     status === "all" &&
-    workspace === null &&
-    !railScope;
-  // Every team the Teams checklist lists is unchecked. An empty open team still checked shows
-  // the pane's usual empty state instead.
-  const checklistTeams = [...new Set([...openTeamKeys, ...teams.map((t) => t.teamKey)])].filter(
-    (k) => k !== NO_TEAM_SENTINEL,
-  );
-  const everyTeamHidden =
-    checklistTeams.length > 0 && checklistTeams.every((k) => hiddenTeams.includes(k));
-  // Nothing in view and nothing narrows it: the teams shown have no agents (theirs run in teams
-  // the checklist hides).
+    workspace === null;
+  // Nothing in view and nothing narrows it.
   const noAgentsShown = plan.visible === 0 && !plan.filtering && shownPinned.length === 0;
-  // The hidden teams that have agents: with none shown, the empty state offers to show them.
-  const hiddenTeamsWithAgents = noAgentsShown
-    ? teams
-        .filter((t) => t.nodes.length > 0 && hiddenTeams.includes(t.teamKey))
-        .map((t) => t.teamKey)
-    : [];
   // Only the Show filter narrows the list: an empty list says which bucket is empty.
   const showFilterOnly =
-    status !== "all" &&
-    query.trim() === "" &&
-    workspace === null &&
-    agentFilterName === null &&
-    !railScope;
-  // The chip's agent runs only in hidden teams: its note and its Clear agent filter win over
-  // "Every team is hidden", which offers neither.
-  const chipInHiddenTeams = chipEmpty && plan.chipHiddenTeams.length > 0;
+    status !== "all" && query.trim() === "" && workspace === null && agentFilterName === null;
 
   return (
     <>
-      {onRailScopeChange && (
-        <label className="ag-group-scope">
-          <span>Group</span>
-          <select
-            aria-label="Workspace group scope"
-            value={railScope ? JSON.stringify([railScope.teamKey, railScope.railKey]) : ""}
-            onChange={(e) => {
-              if (!e.target.value) onRailScopeChange(null);
-              else {
-                const [teamKey, railKey] = JSON.parse(e.target.value) as [string, string];
-                onRailScopeChange({ teamKey, railKey });
-              }
-            }}
-          >
-            <option value="">All workspace groups</option>
-            {railScope &&
-              (!checklistTeams.includes(railScope.teamKey) ||
-                ![
-                  ...Object.values(railKeys?.[railScope.teamKey] ?? {}),
-                  ...(customGroups?.[railScope.teamKey] ?? []).map((g) => customRailKey(g.id)),
-                ].includes(railScope.railKey)) && (
-                <option value={JSON.stringify([railScope.teamKey, railScope.railKey])}>
-                  {identityNow.teamLabelOf(railScope.teamKey)} ·{" "}
-                  {
-                    railInfo(
-                      railScope.teamKey,
-                      railScope.railKey,
-                      customGroups?.[railScope.teamKey],
-                    ).title
-                  }{" "}
-                  (no workspaces)
-                </option>
-              )}
-            {checklistTeams.flatMap((teamKey) =>
-              [
-                ...new Set([
-                  ...Object.values(railKeys?.[teamKey] ?? {}),
-                  ...(customGroups?.[teamKey] ?? []).map((g) => customRailKey(g.id)),
-                ]),
-              ].map((key) => {
-                const info = railInfo(teamKey, key, customGroups?.[teamKey]);
-                return (
-                  <option
-                    key={JSON.stringify([teamKey, key])}
-                    value={JSON.stringify([teamKey, key])}
-                  >
-                    {identityNow.teamLabelOf(teamKey)} · {info.title}
-                    {info.kind === "custom" ? " (custom group)" : ""}
-                  </option>
-                );
-              }),
-            )}
-          </select>
-        </label>
-      )}
       <FilterField
         query={query}
         onQueryChange={onQueryChange}
         status={status}
         onStatusChange={onStatusChange}
         plan={plan}
-        teams={teams}
-        openTeamKeys={openTeamKeys}
-        hiddenTeams={hiddenTeams}
-        onSetTeamHidden={onSetTeamHidden}
-        onShowAllTeams={onShowAllTeams}
-        focusedTeam={focusedTeam}
-        onToggleTeamFocus={onToggleTeamFocus}
         workspace={workspace}
         workspaceLabel={workspaceLabel}
         onWorkspaceChange={onWorkspaceChange}
         arrange={arrange}
         onArrangeChange={onArrangeChange}
+        arrangeChoices={arrangeChoices}
         agentFilterName={agentFilterName}
         onClearAgentFilter={onClearAgentFilter}
+        count={count}
       />
       <div
         ref={scrollRef}
@@ -1262,8 +1239,27 @@ export function AgentsTreeView({
         status === "all" &&
         agentFilterName === null ? (
           <WorkspaceWaitNote wait={workspaceWait} onClear={() => onWorkspaceChange(null)} />
-        ) : ((!anyAgents && !railScope) || chipEmpty || noAgentsShown) &&
-          (!everyTeamHidden || chipInHiddenTeams) ? (
+        ) : rosterError !== null && !anyAgents ? (
+          // A roster that couldn't be read says why, never that it is still loading.
+          <div role="alert" data-testid="agents-roster-error" className="px-[15px] py-3">
+            <p className="text-[12px] font-medium text-[var(--ag-text)]">Couldn't load agents</p>
+            <p className="mt-1 text-[11px] leading-[15px] text-[var(--ag-faint)]">{rosterError}</p>
+            {onRetryRoster && (
+              <button type="button" className="ag-link mt-1.5" onClick={onRetryRoster}>
+                Retry
+              </button>
+            )}
+          </div>
+        ) : loading && !anyAgents ? (
+          // Until the roster's first full read, an empty list is a list still loading.
+          <p
+            role="status"
+            data-testid="agents-loading"
+            className="px-[15px] py-3 text-[12px] text-[var(--ag-faint)]"
+          >
+            Loading agents…
+          </p>
+        ) : !anyAgents || chipEmpty || noAgentsShown ? (
           <>
             {paneRows.map((row, index) =>
               row.kind === "pinned" ? (
@@ -1289,22 +1285,9 @@ export function AgentsTreeView({
             )}
             <EmptyState
               filtered={chipEmpty ? agentFilterName : null}
-              hiddenTeams={chipEmpty ? plan.chipHiddenTeams : hiddenTeamsWithAgents}
-              onShowTeam={(team) => onSetTeamHidden(team, false)}
-              onClearAgentFilter={onClearAgentFilter}
               onLaunch={() => openLaunchSheet({ teamKey: launchTeamKey ?? teamKey })}
             />
           </>
-        ) : plan.visible === 0 && everyTeamHidden ? (
-          <div className="px-[15px] py-3" data-testid="agents-all-hidden">
-            <p className="text-[12px] font-medium text-[var(--ag-text)]">Every team is hidden</p>
-            <p className="mt-1 text-[11px] leading-[15px] text-[var(--ag-faint)]">
-              Show a team from the Teams checklist.
-            </p>
-            <button type="button" className="ag-link mt-1.5" onClick={onShowAllTeams}>
-              Show all teams
-            </button>
-          </div>
         ) : plan.visible === 0 && shownPinned.length === 0 && showFilterOnly ? (
           <div className="px-[15px] py-3" data-testid="agents-show-empty">
             <p className="text-[12px] font-medium text-[var(--ag-text)]">
@@ -1321,10 +1304,10 @@ export function AgentsTreeView({
           <div className="px-[15px] py-3" data-testid="agents-no-match">
             <p className="text-[12px] font-medium text-[var(--ag-text)]">Nothing matches</p>
             <p className="mt-1 text-[11px] leading-[15px] text-[var(--ag-faint)]">
-              No agent in these teams matches the current search and filters.
+              No agent matches the current search and filters.
             </p>
             <button type="button" className="ag-link mt-1.5" onClick={onClearAll}>
-              Clear search, filters and teams
+              Clear search and filters
             </button>
           </div>
         ) : (
@@ -1388,20 +1371,6 @@ export function AgentsTreeView({
                       ...(row.kind === "ws"
                         ? { paddingBlock: `${WS_GAP_PX}px ${WS_GAP_BELOW_PX}px` }
                         : null),
-                      // A team header gets air above it, so it does not sit against the team above.
-                      // The first header sits just under the find field.
-                      ...(row.kind === "team"
-                        ? {
-                            paddingTop:
-                              virtualRow.index === 0
-                                ? FIRST_TEAM_GAP_PX
-                                : paneRows[virtualRow.index - 1]?.kind === "pinned"
-                                  ? PINNED_TEAM_GAP_PX
-                                  : paneRows[virtualRow.index - 1]?.kind === "team"
-                                    ? FOLDED_TEAM_GAP_PX
-                                    : TEAM_GAP_PX,
-                          }
-                        : null),
                       // A status section after the first opens with air, like a card does.
                       ...(row.kind === "status-head" && virtualRow.index > 0
                         ? { paddingTop: STATUS_GAP_PX }
@@ -1413,11 +1382,6 @@ export function AgentsTreeView({
                       semantics={semantics}
                       tree={tree}
                       needs={needs}
-                      teamFocus={
-                        teamFunnel && onToggleTeamFocus
-                          ? { focused: focusedTeam, onToggle: onToggleTeamFocus }
-                          : undefined
-                      }
                       filtering={plan.freezesFolds}
                       reorder={
                         row.kind === "ws" && row.group.workspaceId !== NO_WORKSPACE_ID
@@ -1447,6 +1411,7 @@ export function AgentsTreeView({
         <InboxChatPopover
           // The pair as JSON: a team key or a handle can hold the separator a plain join uses.
           key={`chat:${JSON.stringify([quickSend.teamKey, quickSend.row.handle])}`}
+          agent={{ kind: "agent", teamKey: quickSend.teamKey, handle: quickSend.row.handle }}
           name={quickSend.label}
           statusWord={agentStatusWords(quickStatus, quickSubagents)}
           ask={quickSend.ask}
@@ -1454,8 +1419,11 @@ export function AgentsTreeView({
           handle={quickSend.row.handle}
           teamKey={quickSend.teamKey}
           offlineMachine={identityNow.offlineMachineOf(quickRow ?? quickSend.row)}
-          anchor={quickSend.anchor}
           onClose={closeQuickSend}
+          view={{ shown: "chat", onChange: switchQuickSendView }}
+          details={quickDetails}
+          anchor={quickSend.anchor}
+          switched={quickSend.switched}
           onOpenInCli={
             (quickRow?.sessionId ?? quickSend.row.sessionId)
               ? () => {
@@ -1472,6 +1440,7 @@ export function AgentsTreeView({
       {quickSend?.kind === "cli" && (
         <QuickSendPopover
           key={`cli:${JSON.stringify([quickSend.teamKey, quickSend.row.handle])}`}
+          agent={{ kind: "agent", teamKey: quickSend.teamKey, handle: quickSend.row.handle }}
           name={quickSend.label}
           face={resolveAgentFace(quickRow ?? quickSend.row, {
             name: quickSend.label,
@@ -1483,7 +1452,6 @@ export function AgentsTreeView({
               ? "offline"
               : markOfAgentStatus(quickStatus)
           }
-          bounds={appPopoverBounds}
           statusWord={agentStatusWord(quickStatus, quickSubagents)}
           nativeSubagents={quickSubagents}
           ask={quickSend.ask}
@@ -1495,8 +1463,11 @@ export function AgentsTreeView({
               ? null
               : (quickRow?.sessionId ?? quickSend.row.sessionId)
           }
-          anchor={quickSend.anchor}
           onClose={closeQuickSend}
+          view={{ shown: "cli", onChange: switchQuickSendView }}
+          details={quickDetails}
+          anchor={quickSend.anchor}
+          switched={quickSend.switched}
           onShowInCli={() => {
             // Close the popup first, so its terminal is given back before the CLI takes the tab.
             closeQuickSend(false);
@@ -1507,6 +1478,12 @@ export function AgentsTreeView({
       )}
     </>
   );
+}
+
+/** Whether the quick view shows `teamKey`'s agent `handle`. */
+function isPeeked(teamKey: string, handle: string): boolean {
+  const shown = quickViewTarget();
+  return shown?.kind === "agent" && shown.teamKey === teamKey && shown.handle === handle;
 }
 
 /** The name an agent of `teamKey` shows, found among the teams' nodes; the handle when it is not
@@ -1524,6 +1501,22 @@ function agentNameOf(teams: readonly PaneTeam[], teamKey: string, handle: string
 
 /** The node of `teamKey`'s agent `handle` in the whole trees, whatever the filters leave in view
  *  (one handle can run in two teams). */
+/** How long a role's new session shows "fresh context" after it took over. */
+const FRESH_CONTEXT_MS = 15_000;
+/** A handoff: the row was launched by a session of the same kind and name that has since exited,
+ *  and started a moment ago. */
+function isFreshHandoff(
+  node: AgentTreeNode,
+  parent: AgentTreeNode | null | undefined,
+  nowMs: number,
+): boolean {
+  const row = node.row;
+  if (!parent || parent.row.alive || !row.startedAtMs) return false;
+  if (row.launchedBy !== parent.row.handle || row.kind !== parent.row.kind) return false;
+  if ((row.displayName ?? null) !== (parent.row.displayName ?? null)) return false;
+  return nowMs - row.startedAtMs < FRESH_CONTEXT_MS;
+}
+
 function teamNode(
   teams: readonly PaneTeam[],
   teamKey: string,
@@ -1619,7 +1612,6 @@ function launcherNameOf(tree: TreeProps, node: AgentTreeNode): string | undefine
 /** Each row kind's height before it is measured, in px. */
 const ROW_ESTIMATE_PX: Record<PaneRow["kind"], number> = {
   pinned: 120,
-  team: 30,
   ws: 34,
   agent: 52,
   "manager-head": 26,
@@ -1632,14 +1624,6 @@ const ROW_ESTIMATE_PX: Record<PaneRow["kind"], number> = {
 const WS_GAP_PX = 10;
 /** The air below a workspace card, a little less than above it. */
 const WS_GAP_BELOW_PX = 6;
-/** The air above a team header: more than above a card, so teams read as the larger break. */
-const TEAM_GAP_PX = 18;
-/** The air above the list's first team header, under the find field. */
-const FIRST_TEAM_GAP_PX = 4;
-/** The air above the first team header under the Pinned group, whose rows already end in air. */
-const PINNED_TEAM_GAP_PX = 12;
-/** The air above a team header right under a folded one: folded teams stack as a short list. */
-const FOLDED_TEAM_GAP_PX = 4;
 /** The air above a status section's heading, after the first. */
 const STATUS_GAP_PX = 8;
 
@@ -1666,15 +1650,12 @@ function PaneRowView({
   onWorkspaceChange,
   onToggleChildren,
   onTogglePinnedExpanded,
-  teamFocus,
 }: {
   row: PaneRow;
   /** The row's heading level and its agents' places, from {@link paneRowSemantics}. */
   semantics: PaneRowSemantics | undefined;
   tree: TreeProps;
   needs: ReadonlySet<string>;
-  /** Team headers' funnel, when the pane offers one. */
-  teamFocus?: { focused: string | null; onToggle: (teamKey: string) => void };
   /** Folds are frozen (a search or the workspace chip): headers cannot fold now. */
   filtering: boolean;
   /** A workspace card that can be dragged to a new place: starts the press on its head row. */
@@ -1685,7 +1666,7 @@ function PaneRowView({
   onToggleChildren: (key: string, collapse: boolean) => void;
   onTogglePinnedExpanded: () => void;
 }): React.JSX.Element | null {
-  const { nowMs, statusOf } = tree;
+  const { nowMs, statusOf, waits } = tree;
   const identity = useContext(Identity);
   const pinnedLabelId = useId();
   const isLight = useIsLightViewerTheme();
@@ -1713,12 +1694,14 @@ function PaneRowView({
                   node={node}
                   facts={rowFactsOf(identity, node)}
                   status={statusOf(node.row)}
+                  needsYou={waits(node.row)}
                   depth={0}
                   elapsed={formatElapsed(node.row.startedAtMs, nowMs)}
                   nowMs={statusOf(node.row) === "stalled" ? nowMs : 0}
                   inPinned
                   onSelectHandle={tree.onSelectHandle}
                   onTogglePin={tree.onTogglePin}
+                  cost={tree.costOf?.(node.row)}
                   {...tree.actions}
                 />
               </li>
@@ -1734,19 +1717,6 @@ function PaneRowView({
             </button>
           )}
         </div>
-      );
-    case "team":
-      return (
-        <TeamHead
-          headingLevel={level}
-          teamKey={row.teamKey}
-          needCount={row.needCount}
-          folded={row.folded}
-          frozen={filtering}
-          onToggleFold={(folded) => onToggleChildren(teamFoldKey(row.teamKey), folded)}
-          funnelOn={teamFocus?.focused === row.teamKey}
-          onFunnel={teamFocus ? () => teamFocus.onToggle(row.teamKey) : undefined}
-        />
       );
     case "ws":
       return (
@@ -1781,6 +1751,7 @@ function PaneRowView({
           node={row.node}
           facts={rowFactsOf(identity, row.node, row.teamKey)}
           status={statusOf(row.node.row)}
+          needsYou={waits(row.node.row)}
           depth={row.depth}
           inWorkspace={row.managerCanFold === undefined && row.workspaceId !== null}
           managerView={row.managerCanFold !== undefined}
@@ -1789,7 +1760,34 @@ function PaneRowView({
               ? getManagedTreeAccent(`${row.teamKey}|${row.treeHandle}`, isLight)
               : undefined
           }
+          railCont={row.railCont}
+          lastChild={row.lastChild}
+          hasKids={row.hasKids}
+          railColours={
+            row.treeHandle
+              ? row.railOwners?.map((h) => getManagedTreeAccent(`${row.teamKey}|${h}`, isLight))
+              : undefined
+          }
+          ownColour={
+            row.treeHandle
+              ? getManagedTreeAccent(`${row.teamKey}|${row.node.row.handle}`, isLight)
+              : undefined
+          }
+          needsBelow={flattenRows(row.node.children).some((child) =>
+            needs.has(agentRowKey(row.teamKey, child.handle)),
+          )}
+          freshContext={isFreshHandoff(
+            row.node,
+            tree.nodeOf?.(row.teamKey, row.parentHandle),
+            nowMs,
+          )}
           managerFolded={row.managerFolded}
+          work={row.work}
+          quiet={row.byWork === true}
+          highlight={row.match}
+          closeGroupKey={
+            row.work === undefined ? undefined : closedWorkKey(row.teamKey, row.node.row, row.work)
+          }
           foldedNeeds={
             flattenRows(row.node.children).filter((child) =>
               needs.has(agentRowKey(row.teamKey, child.handle)),
@@ -1821,17 +1819,13 @@ function PaneRowView({
           launcherName={launcherNameOf(tree, row.node)}
           onSelectHandle={tree.onSelectHandle}
           onTogglePin={tree.onTogglePin}
+          cost={tree.costOf?.(row.node.row)}
           {...tree.actions}
         />
       );
     case "rail-head":
       return (
-        <PaneHeading
-          level={level}
-          className="ag-rail-head"
-          data-group-kind={row.railKind}
-          aria-label={row.railKind === "custom" ? `Custom group ${row.title}` : undefined}
-        >
+        <PaneHeading level={level} className="ag-rail-head" data-group-kind={row.railKind}>
           {row.title}
         </PaneHeading>
       );
@@ -1855,7 +1849,7 @@ function PaneRowView({
           node={row.node}
           facts={rowFactsOf(identity, row.node, row.teamKey)}
           status={statusOf(row.node.row)}
-          showTeam={tree.multiTeam}
+          needsYou={waits(row.node.row)}
           depth={0}
           elapsed={formatElapsed(row.node.row.startedAtMs, nowMs)}
           nowMs={statusOf(row.node.row) === "stalled" ? nowMs : 0}
@@ -1863,62 +1857,95 @@ function PaneRowView({
           launcherName={launcherNameOf(tree, row.node)}
           onSelectHandle={tree.onSelectHandle}
           onTogglePin={tree.onTogglePin}
+          cost={tree.costOf?.(row.node.row)}
           {...tree.actions}
         />
       );
   }
 }
 
+/** The filter menu's gap to the find field, and its margin to the window's chrome. */
+const FILTER_MENU_GAP = 6;
+const FILTER_MENU_MARGIN = 8;
+/** Its tallest, with room to spare. */
+const FILTER_MENU_MAX = 420;
+
+type FilterMenuPlace = { up: boolean; edge: number; right: number; maxHeight: number };
+
+/**
+ * Where the filter menu goes: below the field when it fits there whole, else on the side with more
+ * room, between the title bar and the workspace bar (or its controls bar), its right edge on
+ * the field's. `edge` is its top when it opens down and its bottom's distance from the window's
+ * bottom when it opens up.
+ */
+function filterMenuPlace(field: HTMLElement, menu: HTMLElement): FilterMenuPlace {
+  const f = field.getBoundingClientRect();
+  const bounds = appPopoverBounds();
+  const strip = queryShown("[data-testid='workspace-bar-chrome']")?.getBoundingClientRect();
+  const floor = strip && strip.height > 0 ? Math.min(bounds.bottom, strip.top) : bounds.bottom;
+  const below = floor - f.bottom - FILTER_MENU_GAP - FILTER_MENU_MARGIN;
+  const above = f.top - FILTER_MENU_GAP - FILTER_MENU_MARGIN - bounds.top;
+  // Its height with nothing scrolled away.
+  const region = menu.querySelector<HTMLElement>(".ag-fm-scroll");
+  const whole = menu.offsetHeight + (region ? region.scrollHeight - region.clientHeight : 0);
+  const up = whole > below && above > below;
+  return {
+    up,
+    edge: up ? window.innerHeight - f.top + FILTER_MENU_GAP : f.bottom + FILTER_MENU_GAP,
+    right: window.innerWidth - f.right,
+    maxHeight: Math.max(0, Math.min(FILTER_MENU_MAX, up ? above : below)),
+  };
+}
+
+/** A scroll region with more below it fades at its foot. */
+function fadeFoot(region: HTMLElement | null) {
+  region?.toggleAttribute(
+    "data-more",
+    region.scrollTop + region.clientHeight < region.scrollHeight - 1,
+  );
+}
+
 /** The find field: search, the chips that name each active filter, and the filter menu. */
 function FilterField({
-  openTeamKeys,
   query,
   onQueryChange,
   status,
   onStatusChange,
   plan,
-  teams,
-  hiddenTeams,
-  onSetTeamHidden,
-  onShowAllTeams,
-  focusedTeam,
-  onToggleTeamFocus,
   workspace,
   workspaceLabel,
   onWorkspaceChange,
   arrange,
   onArrangeChange,
+  arrangeChoices,
   agentFilterName,
   onClearAgentFilter,
+  count,
 }: {
   query: string;
   onQueryChange: (query: string) => void;
   status: AgentStatusFilter;
   onStatusChange: (status: AgentStatusFilter) => void;
   plan: PanePlan;
-  teams: readonly PaneTeam[];
-  /** Every team the user has open, so the checklist lists them even with no agents yet. */
-  openTeamKeys: readonly string[];
-  hiddenTeams: readonly string[];
-  onSetTeamHidden: (teamKey: string, hidden: boolean) => void;
-  onShowAllTeams: () => void;
-  /** The team a header's funnel (or the checklist) narrows the pane to: its chip names it. */
-  focusedTeam: string | null;
-  onToggleTeamFocus?: (teamKey: string) => void;
   workspace: PaneWorkspaceFilter | null;
   workspaceLabel: string | null;
   onWorkspaceChange: (workspace: PaneWorkspaceFilter | null) => void;
   arrange: AgentListArrange;
   onArrangeChange: (arrange: AgentListArrange) => void;
+  /** The arrangements its menu offers. */
+  arrangeChoices: readonly AgentListArrange[];
   agentFilterName: string | null;
   onClearAgentFilter: () => void;
+  /** Shown at the trailing edge: how many agents the list holds, or shows of them. */
+  count?: string;
 }): React.JSX.Element {
   const [menuOpen, setMenuOpen] = useState(false);
-  const { teamLabelOf } = useContext(Identity);
   const fieldRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const regionRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
+  const arrangeOptions = arrangeChoices.map((id) => ({ id, label: ARRANGE_LABELS[id] }));
 
   // Opening the menu moves focus into it, onto its first control.
   useEffect(() => {
@@ -1939,47 +1966,35 @@ function FilterField({
     return () => document.removeEventListener("mousedown", onDown);
   }, [menuOpen]);
 
-  // Hidden teams that still have agents: a hidden team with none left is not on the pane.
-  const pickedHidden = hiddenTeams.filter((key) => teams.some((t) => t.teamKey === key));
+  // The menu is fixed to the window, out of the dock's clipping, and opens toward the side with
+  // room for it. Placed before it paints, and again when the window is resized; a drag of the
+  // slot's edge is an outside press, which closes it.
+  const [place, setPlace] = useState<FilterMenuPlace | null>(null);
+  useLayoutEffect(() => {
+    if (!menuOpen) {
+      setPlace(null);
+      return;
+    }
+    const placeMenu = () => {
+      const field = fieldRef.current;
+      const menu = menuRef.current;
+      if (field && menu) setPlace(filterMenuPlace(field, menu));
+    };
+    placeMenu();
+    window.addEventListener("resize", placeMenu);
+    return () => window.removeEventListener("resize", placeMenu);
+  }, [menuOpen]);
+  useLayoutEffect(() => fadeFoot(regionRef.current), [place]);
+
   const wsLabel = workspace ? (workspaceLabel ?? "No workspace") : "";
   const showOption = SHOW_OPTIONS.find((o) => o.id === status);
   const chips: { key: string; label: string; clearLabel: string; onClear: () => void }[] = [];
-  if (focusedTeam && onToggleTeamFocus) {
-    // Only one team shows: the chip names it, as the menu does, and its × shows the others again.
-    const focusName = teamLabelOf(focusedTeam);
-    chips.push({
-      key: "team",
-      label: `Team: ${focusName}`,
-      clearLabel: "Show the other teams",
-      onClear: () => onToggleTeamFocus(focusedTeam),
-    });
-  } else if (pickedHidden.length > 0) {
-    chips.push({
-      key: "teams",
-      // The chip names what is hidden (its × shows them again), not what is shown.
-      label:
-        pickedHidden.length === 1
-          ? `${teamLabelOf(pickedHidden[0]!)} hidden`
-          : `${pickedHidden.length} teams hidden`,
-      clearLabel: pickedHidden.length === 1 ? "Show the hidden team" : "Show the hidden teams",
-      onClear: onShowAllTeams,
-    });
-  }
   if (showOption && status !== "all") {
     chips.push({
       key: "show",
       label: showOption.label,
       clearLabel: `Clear the ${showOption.label} filter`,
       onClear: () => onStatusChange("all"),
-    });
-  }
-  if (arrange === "status") {
-    // The Arrange choice shows as a chip too, so a list that is not drawn by team says so.
-    chips.push({
-      key: "arrange",
-      label: "By status",
-      clearLabel: "Arrange by team",
-      onClear: () => onArrangeChange("teams"),
     });
   }
   if (workspace) {
@@ -1999,31 +2014,38 @@ function FilterField({
     });
   }
 
-  // Teams checklist: every open team, grouped by organisation, in the pane's order. A team with
-  // no agents yet is listed with 0, so opening a context repo is never invisible here.
-  const orgNames = useOrgStore((s) => s.orgs);
-  const orgNameOf = useMemo(
-    () => new Map(orgNames.map((o) => [o.slug, o.display_name])),
-    [orgNames],
+  const showSection = (
+    <>
+      <div className="ag-fm-sec" id={`${menuId}-show`}>
+        Show
+      </div>
+      {/* One choice of several: a radio group, its arrow keys moving the choice. */}
+      <div
+        role="radiogroup"
+        aria-labelledby={`${menuId}-show`}
+        onKeyDown={(e) => radioGroupKeys(e, SHOW_OPTIONS, status, onStatusChange)}
+      >
+        {SHOW_OPTIONS.map((o) => (
+          <button
+            key={o.id}
+            type="button"
+            role="radio"
+            className="ag-fm-item"
+            aria-checked={status === o.id}
+            tabIndex={status === o.id ? 0 : -1}
+            onClick={() => onStatusChange(o.id)}
+          >
+            {/* A menu's marks are examples: they hold still. */}
+            <span className="cs-mark-still" aria-hidden>
+              {o.mark && <StatusMark mark={o.mark} size={8} />}
+            </span>
+            <span>{o.label}</span>
+            <span className="ag-fm-n">{plan.counts[o.id]}</span>
+          </button>
+        ))}
+      </div>
+    </>
   );
-  const orgs = new Map<string, { teamKey: string; count: number }[]>();
-  const countOf = new Map(teams.map((t) => [t.teamKey, countNodes(t.nodes)]));
-  const projectedTeamOrder = useAgentListProjectionStore((state) => state.teamOrder);
-  const checklistKeys = [...new Set([...openTeamKeys, ...teams.map((team) => team.teamKey)])]
-    .filter((key) => key !== NO_TEAM_SENTINEL)
-    .sort((a, b) => projectedTeamOrder.indexOf(a) - projectedTeamOrder.indexOf(b))
-    .map((teamKey) => ({ teamKey }));
-  // The pane always keeps one team in view: the last team the checklist shows checked cannot be
-  // unchecked. Every listed team counts, one with no agents yet included.
-  const lastShown = (teamKey: string) =>
-    !hiddenTeams.includes(teamKey) &&
-    !checklistKeys.some((t) => t.teamKey !== teamKey && !hiddenTeams.includes(t.teamKey));
-  for (const { teamKey } of checklistKeys) {
-    const { orgSlug } = parseTeamKey(teamKey);
-    const list = orgs.get(orgSlug) ?? [];
-    list.push({ teamKey, count: countOf.get(teamKey) ?? 0 });
-    orgs.set(orgSlug, list);
-  }
 
   return (
     <div
@@ -2078,6 +2100,11 @@ function FilterField({
             <X className="size-3" />
           </button>
         )}
+        {count && (
+          <span className="ag-pane-count" data-testid="agents-count">
+            {count}
+          </span>
+        )}
         <button
           ref={buttonRef}
           type="button"
@@ -2097,6 +2124,17 @@ function FilterField({
             role="dialog"
             aria-label="Filter and arrange agents"
             className="ag-fpop"
+            data-side={place?.up ? "up" : "down"}
+            // Placed before it paints (see `filterMenuPlace`).
+            style={
+              place
+                ? {
+                    [place.up ? "bottom" : "top"]: place.edge,
+                    right: place.right,
+                    maxHeight: place.maxHeight,
+                  }
+                : undefined
+            }
             // A click on the menu's own surface keeps focus in it, so only Tab out closes it.
             tabIndex={-1}
             onBlur={(e) => {
@@ -2105,57 +2143,15 @@ function FilterField({
               setMenuOpen(false);
             }}
           >
-            <div className="ag-fm-sec">Teams</div>
-            {[...orgs.entries()].map(([orgSlug, list]) => (
-              <div key={orgSlug} className="ag-fm-org">
-                <div className="ag-fm-orgname">{orgNameOf.get(orgSlug) || orgSlug}</div>
-                {list.map((t) => (
-                  <label
-                    key={t.teamKey}
-                    className="ag-fm-team"
-                    title={
-                      lastShown(t.teamKey) ? "The pane always shows at least one team" : undefined
-                    }
-                  >
-                    <input
-                      type="checkbox"
-                      checked={!hiddenTeams.includes(t.teamKey)}
-                      disabled={lastShown(t.teamKey)}
-                      onChange={(e) => onSetTeamHidden(t.teamKey, !e.target.checked)}
-                    />
-                    <span className="truncate">{teamNameOf(t.teamKey)}</span>
-                    <span className="ag-fm-n">{t.count}</span>
-                  </label>
-                ))}
-              </div>
-            ))}
-            <div className="ag-fm-sec" id={`${menuId}-show`}>
-              Show
-            </div>
-            {/* One choice of several: a radio group, its arrow keys moving the choice. */}
+            {/* With too little room, the Show section scrolls and what follows it stays in view. */}
             <div
-              role="radiogroup"
-              aria-labelledby={`${menuId}-show`}
-              onKeyDown={(e) => radioGroupKeys(e, SHOW_OPTIONS, status, onStatusChange)}
+              ref={regionRef}
+              className="ag-fm-scroll"
+              data-testid="agents-filter-scroll"
+              data-section="Show"
+              onScroll={(e) => fadeFoot(e.currentTarget)}
             >
-              {SHOW_OPTIONS.map((o) => (
-                <button
-                  key={o.id}
-                  type="button"
-                  role="radio"
-                  className="ag-fm-item"
-                  aria-checked={status === o.id}
-                  tabIndex={status === o.id ? 0 : -1}
-                  onClick={() => onStatusChange(o.id)}
-                >
-                  {/* A menu's marks are examples: they hold still. */}
-                  <span className="cs-mark-still" aria-hidden>
-                    {o.mark && <StatusMark mark={o.mark} size={8} />}
-                  </span>
-                  <span>{o.label}</span>
-                  <span className="ag-fm-n">{plan.counts[o.id]}</span>
-                </button>
-              ))}
+              {showSection}
             </div>
             <div className="ag-fm-sec" aria-hidden>
               Arrange
@@ -2164,9 +2160,9 @@ function FilterField({
               role="radiogroup"
               aria-label="Arrange"
               className="ag-fp-seg"
-              onKeyDown={(e) => radioGroupKeys(e, ARRANGE_OPTIONS, arrange, onArrangeChange)}
+              onKeyDown={(e) => radioGroupKeys(e, arrangeOptions, arrange, onArrangeChange)}
             >
-              {ARRANGE_OPTIONS.map((o) => (
+              {arrangeOptions.map((o) => (
                 <button
                   key={o.id}
                   type="button"
@@ -2208,102 +2204,6 @@ function radioGroupKeys<T extends string>(
     at < 0 ? (step > 0 ? 0 : options.length - 1) : (at + step + options.length) % options.length;
   choose(options[next]!.id);
   e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')[next]?.focus();
-}
-
-/** One team's header (`org › team`). It folds on click; its funnel (shown on hover or focus, and
- *  while on) shows only this team. The agents under it are separate rows of the list. */
-function TeamHead({
-  headingLevel = 3,
-  teamKey,
-  needCount,
-  folded,
-  frozen,
-  onToggleFold,
-  funnelOn = false,
-  onFunnel,
-}: {
-  /** The header's heading level in the list. */
-  headingLevel?: 3 | 4 | null;
-  teamKey: string;
-  needCount: number;
-  folded: boolean;
-  /** A search or the workspace chip is on: every group is open, so the fold cannot change now. */
-  frozen: boolean;
-  onToggleFold: (folded: boolean) => void;
-  /** Only this team shows, by the funnel or the Teams checklist. */
-  funnelOn?: boolean;
-  /** The funnel's click; no funnel when the pane has one team to show. */
-  onFunnel?: () => void;
-}): React.JSX.Element {
-  const { orgSlug } = parseTeamKey(teamKey);
-  // The org's saved name ("Codesense"), not its context repo's path.
-  const orgName = useOrgStore((s) => s.orgs.find((o) => o.slug === orgSlug)?.display_name);
-  // A team reads by its name and its rule, in the pane's own ink: colour in the pane means status
-  // and machine, so a team does not take a hue of its own. Its controls name it as "org › team"
-  // where another open team shares the name.
-  const name = teamNameOf(teamKey);
-  const label = useContext(Identity).teamLabelOf(teamKey);
-  return (
-    <div
-      className="ag-team"
-      data-testid="agents-team-group"
-      data-team-key={teamKey}
-      data-funnel={onFunnel ? (funnelOn ? "on" : "off") : undefined}
-    >
-      {/* The heading holds only the fold button, so the funnel beside it stays out of its name. */}
-      <PaneHeading level={headingLevel ?? 3} className="ag-team-title">
-        <button
-          type="button"
-          className="ag-team-head"
-          aria-expanded={!folded}
-          aria-disabled={frozen || undefined}
-          title={
-            frozen
-              ? "Clear the search or the workspace chip to fold this team"
-              : folded
-                ? `Show ${label}`
-                : `Fold ${label}`
-          }
-          onClick={() => {
-            if (!frozen) onToggleFold(!folded);
-          }}
-        >
-          <span className="ag-team-org" title={orgSlug}>
-            {orgName || orgSlug}
-          </span>
-          <span className="ag-team-sep" aria-hidden>
-            ›
-          </span>
-          <span className="ag-team-name truncate">{name}</span>
-          {folded && needCount > 0 && (
-            <span role="img" className="ag-team-need" aria-label={`${needCount} need you`}>
-              <StatusMark mark="question" size={6} />
-              {needCount}
-            </span>
-          )}
-          <ChevronDown
-            className={cn("ag-team-chevron size-3 shrink-0", folded && "-rotate-90")}
-            aria-hidden
-          />
-        </button>
-      </PaneHeading>
-      {onFunnel && (
-        // Beside the header, not inside it (no nested buttons): it takes the chevron's place on
-        // hover or focus, as a workspace card's filter does, and stays while it is on.
-        <button
-          type="button"
-          className="ag-team-funnel"
-          data-testid="agents-team-funnel"
-          aria-label={`Filter to ${label}`}
-          aria-pressed={funnelOn}
-          title={funnelOn ? "Show the other teams again" : `Show only ${label}`}
-          onClick={onFunnel}
-        >
-          <Filter className="size-3" aria-hidden />
-        </button>
-      )}
-    </div>
-  );
 }
 
 /** One workspace's header: its name folds it, its arrow filters the list to it (shown on hover or
@@ -2509,7 +2409,7 @@ function WorkspaceHead({
             />
           </span>
         )}
-        {/* One slot at the card's end: at rest the fold chevron (as on a team header); on hover or
+        {/* One slot at the card's end: at rest the fold chevron; on hover or
             focus the filter button takes its place; while the filter is on, the filter button stays. */}
         <span className="ag-ws-end">
           <ChevronDown className={cn("ag-ws-chevron size-3", folded && "-rotate-90")} aria-hidden />
@@ -2600,17 +2500,20 @@ interface TreeProps {
   needs: ReadonlySet<string>;
   /** Each agent's status: the one read its chip, its filter bucket and its tab dot share. */
   statusOf: (row: AgentSessionRow) => AgentStatus;
+  /** Whether a row's agent waits on the person (`waitsOn`): its Needs you mark and ring. */
+  waits: (row: AgentSessionRow) => boolean;
   /** The rows' actions: the same functions every render, so a memoised row keeps its render. */
   actions: RowActions;
   /** A via chip selects its manager row, in that row's team (scrolling only if it is off screen).
    *  Stable. */
   onSelectHandle?: (handle: string, teamKey: string) => void;
-  /** Pin a row's session, or unpin it. Stable. */
-  onTogglePin: (teamKey: string, row: AgentSessionRow, label: string) => void;
+  /** Pin a row's session, or unpin it. Stable; absent, rows offer no Pin. */
+  onTogglePin?: (teamKey: string, row: AgentSessionRow, label: string) => void;
+  costOf?: (row: AgentSessionRow) => string | undefined;
   /** A listed agent's name by team and handle, for the via chip. */
   nameOf: (teamKey: string | null | undefined, handle: string) => string | undefined;
-  /** The list spans more than one team, so a Status row names its team. */
-  multiTeam: boolean;
+  /** The node of a team's agent, for reading a row's launcher (a handoff). */
+  nodeOf?: (teamKey: string, handle: string | null) => AgentTreeNode | null;
 }
 
 /** What an agent is doing, for the end of its first line. `markApart`: a subagent mark beside the
@@ -2765,6 +2668,67 @@ function AvatarStatusDot({
   );
 }
 
+/** A row's share of its tree's lines, drawn per parent: the parent's rail drops from under its
+ *  face at its centre and, at each child's centre, turns right through a 6px curve into a stub
+ *  that stops just short of the child's face (the face starts 14px right of the rail). The rail
+ *  runs on past a child while later siblings follow and ends at the last child's elbow. */
+const ROW_MAIN_PAD_PX = 4; // the row button's pl-1, before the face
+function TreeRails({
+  base,
+  depth,
+  railCont,
+  lastChild,
+  hasKids,
+  colours,
+  ownColour,
+}: {
+  base: number;
+  depth: number;
+  railCont: boolean[];
+  lastChild: boolean;
+  hasKids: boolean;
+  /** Each level's owner colour, root first: a parent's rail and elbows wear its own colour. */
+  colours: string[];
+  ownColour?: string;
+}): React.JSX.Element {
+  const centreAt = (d: number) => base + d * RAIL_INDENT_PX + ROW_MAIN_PAD_PX + AVATAR_PX / 2;
+  const faceLeft = base + depth * RAIL_INDENT_PX + ROW_MAIN_PAD_PX;
+  const ink = (c: string | undefined): CSSProperties =>
+    c ? ({ "--ag-rail-owner": c } as CSSProperties) : {};
+  return (
+    <span className="ag-tree-guide" data-testid="agent-tree-guide" aria-hidden>
+      {railCont.map((on, j) =>
+        on && j >= 1 && j < depth ? (
+          <span
+            key={j}
+            className="ag-tree-rail"
+            style={{ left: centreAt(j - 1) - 0.5, ...ink(colours[j - 1]) }}
+          />
+        ) : null,
+      )}
+      {depth > 0 && !lastChild && (
+        <span
+          className="ag-tree-rail"
+          style={{ left: centreAt(depth - 1) - 0.5, ...ink(colours[depth - 1]) }}
+        />
+      )}
+      {depth > 0 && (
+        <span
+          className="ag-tree-elbow"
+          style={{
+            left: centreAt(depth - 1) - 0.5,
+            width: faceLeft - centreAt(depth - 1) - 1.5,
+            ...ink(colours[depth - 1]),
+          }}
+        />
+      )}
+      {hasKids && (
+        <span className="ag-tree-stem" style={{ left: centreAt(depth) - 0.5, ...ink(ownColour) }} />
+      )}
+    </span>
+  );
+}
+
 /** The via chip's glyph: a routing curve and an arrowhead, drawn inline to match the approved
  *  mock exactly (Lucide's `CornerDownRight` is close, but not the same). */
 function ViaGlyph(): React.JSX.Element {
@@ -2800,7 +2764,6 @@ export interface RowFacts {
   launched: number;
   choice: AgentIdentityChoice | undefined;
   faces: FaceSource;
-  faceTag: number | undefined;
   current: boolean;
   workspaceCurrent?: boolean;
   hidden: boolean;
@@ -2837,7 +2800,6 @@ export function rowFactsOf(
     launched: identity.launched.get(agentRowKey(rowTeam, row.handle)) ?? 0,
     choice: identity.choicesOf(rowTeam)[row.handle],
     faces: identity.facesOf(rowTeam),
-    faceTag: identity.faceTagsOf(rowTeam).get(row.handle),
     current: row.sessionId !== null && row.sessionId === identity.currentSessionId,
     workspaceCurrent:
       !!node.workspace &&
@@ -2929,7 +2891,29 @@ type AgentListRowProps = {
   inWorkspace?: boolean;
   managerView?: boolean;
   treeAccent?: string;
+  /** Rail geometry from the row builder (see {@link TreeRails}). */
+  railCont?: boolean[];
+  lastChild?: boolean;
+  hasKids?: boolean;
+  /** Each rail level's colour, root first, and the row's own (for the rail under its face). */
+  railColours?: string[];
+  ownColour?: string;
+  /** It waits on the person: the host's needs-you set holds an item from it (`waitsOn`). */
+  needsYou?: boolean;
+  /** Something it launched waits on the person: its status dot rolls up to the needs tone. */
+  needsBelow?: boolean;
+  /** A new session took this role over from an exited one (a handoff) a moment ago. */
+  freshContext?: boolean;
   managerFolded?: boolean;
+  /** By work: a lead's work, shown muted after its name. */
+  work?: string | null;
+  /** By work: a lead's group key, for its menu's "Close group". */
+  closeGroupKey?: string;
+  /** By work's row anatomy (the nav): the name and work, one quiet line two, the ring for the
+   *  state; no status word and no cost. */
+  quiet?: boolean;
+  /** By work's search: its matches in the work and line two show in bold. */
+  highlight?: string;
   foldedNeeds?: number;
   managerFoldsFrozen?: boolean;
   onFoldManager?: () => void;
@@ -2938,16 +2922,16 @@ type AgentListRowProps = {
   nowMs: number;
   /** The row is the Pinned group's copy, not its place in the workspace list. */
   inPinned?: boolean;
-  /** The row names its team on line two (Status view, where the sections span teams). */
-  showTeam?: boolean;
   /** A worker row names the agent that launched it on line two. */
   showManagerPill?: boolean;
   /** That launcher's name, when it is listed. */
   launcherName?: string;
   /** A click on the "via <launcher>" chip selects that manager row. */
   onSelectHandle?: (handle: string, teamKey: string) => void;
-  /** Pin the row's session, or unpin it. */
-  onTogglePin: (teamKey: string, row: AgentSessionRow, label: string) => void;
+  /** Pin the row's session, or unpin it; absent, the row offers no Pin. */
+  onTogglePin?: (teamKey: string, row: AgentSessionRow, label: string) => void;
+  /** The cost cell's text; absent, the row has none. */
+  cost?: string;
 } & RowActions;
 
 // Non-stalled rows keep a stable clock prop and render on elapsed-string changes.
@@ -2961,7 +2945,19 @@ const AgentListRow = memo(function AgentListRow({
   inWorkspace = false,
   managerView = false,
   treeAccent,
+  railCont,
+  lastChild = true,
+  hasKids = false,
+  railColours = [],
+  ownColour,
+  needsYou = false,
+  needsBelow = false,
+  freshContext = false,
   managerFolded,
+  work,
+  closeGroupKey,
+  quiet,
+  highlight,
   foldedNeeds = 0,
   managerFoldsFrozen,
   onFoldManager,
@@ -2975,14 +2971,15 @@ const AgentListRow = memo(function AgentListRow({
   onLaunchUnder,
   onMessage,
   onOpenInbox,
+  onShowInManagement,
   onQuickSend,
   onChat,
   inPinned = false,
-  showTeam = false,
   showManagerPill = false,
   launcherName,
   onSelectHandle,
   onTogglePin,
+  cost,
 }: AgentListRowProps): React.JSX.Element {
   const { row, story } = node;
   const inboxEligible = useAgentChatEligible(row);
@@ -2992,12 +2989,23 @@ const AgentListRow = memo(function AgentListRow({
     row.sessionId ? questionFor(s.pendingAsks, row.sessionId) : undefined,
   );
   const model = useRowModel(row);
-  const needsYou = isNeedsYouStatus(status);
-  const names = agentRowNames(row);
+  const names = roleRowNames(agentRowNames(row), facts.holds);
   const label = names.primary;
   const role = resolveAgentRole(row, { launched: facts.launched, choice: facts.choice });
   const face = resolveAgentFace(row, { name: label, choice: facts.choice, faces: facts.faces });
-  const quickViewHint = `Quick view: ${label}'s terminal in a popup (Q)`;
+  // Whether the person let this agent use their apps (its role's setting), and the app it acts in
+  // while it does: the present ring, and the "using" line while it works there. Parked, done or
+  // waiting on the person, it uses nothing, so the line goes.
+  const presenceRole = roleKeyOf(row);
+  const presenceControl = usePresenceControl({ role: presenceRole });
+  // A running agent's session, so its face menu and row menu offer Follow.
+  const presenceItem = {
+    role: presenceRole,
+    persona: { id: null, name: label, face },
+    ...(row.sessionId && row.alive !== false ? { session: row.sessionId } : {}),
+  };
+  const following = usePresenceFollow((s) => s.session);
+  const usingApp = useUsingApp(row, status);
   const chatHint = `Messages with ${label}: its inbox, without leaving your tab (M)`;
   const rowEl = useRef<HTMLDivElement>(null);
   const ctxAnchor = (): HTMLElement | null =>
@@ -3007,6 +3015,9 @@ const AgentListRow = memo(function AgentListRow({
   // An agent on an offline machine has no live terminal, so it offers no quick view.
   const quickSendFn = offlineMachine ? undefined : onQuickSend;
   const rowMark = markWithAvailability(markOfAgentStatus(status), !!offlineMachine);
+  // The status dot's tone: its own mark's, or the needs tone while the needs-you set holds it or
+  // something it launched.
+  const tone = needsYou || needsBelow ? "needs" : avatarStatusGroup(rowMark);
   // A pinned agent stays in its place in its workspace, dimmed.
   const dimmed = pinned && !inPinned;
   const pinLabel = pinned ? "Unpin" : "Pin";
@@ -3026,11 +3037,12 @@ const AgentListRow = memo(function AgentListRow({
     facts.narrow,
   );
   const showActions = !facts.narrow;
-  // The hover actions drawn: Quick view (not while the machine is offline), Messages (when the
-  // list offers the chat) and Pin.
-  const actionCount = showActions
-    ? (quickSendFn ? 1 : 0) + (inboxEligible && onChat ? 1 : 0) + 1
-    : 0;
+  // The hover actions drawn: Quick look (presence goes to the agent, with its chat) and Messages
+  // (when the list offers the chat). Pin lives in the row's menu.
+  const chatOpen = inboxEligible ? onChat : undefined;
+  // Quick look goes to a live agent where it works; an ended or unreachable one has nowhere to go.
+  const quickLook = rowMark !== "ended" && rowMark !== "crashed" && rowMark !== "offline";
+  const actionCount = showActions ? Number(quickLook) + Number(!!chatOpen) : 0;
   const subagents = useSubagentsOpen(row.sessionId);
   // An unreachable machine's row hides its status word; the prompt it was started with stays.
   const task = offlineMachine ? (row.startedWith ?? "") : rowTask(row, status, subagents);
@@ -3042,16 +3054,13 @@ const AgentListRow = memo(function AgentListRow({
   const viaName = launcherName ?? row.launchedBy ?? "";
   const place = rowWorkspace(node, { routine: facts.routine, tabless: facts.tabless });
   // Line two keeps the role and workspace even when the machine is offline; the Offline tag and
-  // the hint say the rest. A Status row names the team first, since its sections span teams.
+  // the hint say the rest.
   const machine = facts.machine;
   const local = !isRemoteMachineId(facts.machineId);
   const roleWord = role.label.split(" · ")[0] ?? "";
-  const teamWord = showTeam ? facts.teamLabel : null;
-  const detail = [teamWord, agentDetailLine({ role: roleWord, workspace: place, machine, model })]
-    .filter(Boolean)
-    .join(" · ");
-  // Line two leaves out what goes without saying; the tooltip keeps the full line. The piece says
-  // a manager's or a worker's role, an agent on This Mac says nothing about its machine (a remote
+  const detail = agentDetailLine({ role: roleWord, workspace: place, machine, model });
+  // Line two leaves out what goes without saying; the tooltip keeps the full line. A manager's or
+  // a worker's role is the tooltip's (the face wears the mood, not the role), an agent on This Mac says nothing about its machine (a remote
   // one names its machine and shows its mark), and under its workspace card the row leaves the
   // workspace out: the card names it. What runs it and for how long take the room instead; an
   // ended run's clock stops counting, so it shows none (an offline machine's agent runs on).
@@ -3059,7 +3068,6 @@ const AgentListRow = memo(function AgentListRow({
   const stoppedWord =
     rowMark === "ended" || rowMark === "crashed" ? AGENT_STATUS_WORDS[status] : null;
   const { lead: detailHead, tail: detailTail } = agentRowLine({
-    team: teamWord,
     role: names.secondary ?? roleWord,
     pieceShowsRole: !names.secondary && role.piece !== "custom",
     workspace:
@@ -3091,17 +3099,20 @@ const AgentListRow = memo(function AgentListRow({
   // session only, so another session's progress tick leaves the row alone. It also carries the
   // note of a block the agent reports; on the other waiting rows their own ask line wins.
   const progress = useSessionProgress(row.sessionId ?? "");
+  const mood = readAgentMood(progress?.mood);
+  // What it waits on, under the status word (which already says "Waiting on you"): the question
+  // itself, or the approval it asks for; a question with no text adds no line.
   const waiting =
     status === "awaiting-answer"
-      ? (question ?? "Waiting for your answer")
+      ? (question ?? null)
       : status === "paused"
-        ? "Waiting for your approval"
+        ? "Approve a request"
         : status === "blocked"
           ? blockedLine(progress)
           : null;
   // Line one drops the bare status word only where something else on the row already says it:
   // an ask line that says the word itself ("Blocked: …"), or a stopped run whose line two says
-  // Ended. An ask line that shows only the question leaves "Input needed" on line one.
+  // Ended. An ask line that shows only the question leaves the status word in place.
   const statusWord = limited ? LIMITED_WORD : AGENT_STATUS_WORDS[status];
   const askSaysWord = waiting !== null && askLeadsWithWord(waiting, statusWord);
   const lineOneTask =
@@ -3109,7 +3120,7 @@ const AgentListRow = memo(function AgentListRow({
     (lineTask === statusWord || lineTask.startsWith(`${statusWord} · `))
       ? lineTask.slice(statusWord.length + 3)
       : lineTask;
-  // Line one's status word, which never truncates, and the launch prompt after it, which does.
+  // The status line's word, which never truncates, and the launch prompt after it, which does.
   // A line with no status word (an offline machine's row, or nothing reporting) is the prompt
   // alone.
   const prompt = row.startedWith;
@@ -3134,6 +3145,8 @@ const AgentListRow = memo(function AgentListRow({
       : waiting || progress?.phase === "blocked"
         ? null
         : activityLine(progress, names.source === "progress");
+  // By work's line two: what the agent is doing, its progress note or the prompt it started with.
+  const doing = activity ?? row.startedWith ?? "";
   // Shared availability precedence retains known Ended/Crashed outcomes;
   // otherwise a disconnected host replaces the last live mark with Offline.
   const qualifier = useAgentStateStore((s) =>
@@ -3156,6 +3169,8 @@ const AgentListRow = memo(function AgentListRow({
     hidden && HIDDEN_TAB_HINT,
     headless && HEADLESS_HINT,
     quickSendFn ? rowGesturesHint() : OFFLINE_ROW_GESTURES_HINT,
+    // By work's quiet row shows no ask line: the ask is here.
+    quiet && waiting && `Asks: ${waiting}`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -3178,15 +3193,12 @@ const AgentListRow = memo(function AgentListRow({
           data-actions={actionCount || undefined}
           style={
             {
-              ...(treeAccent && {
-                "--ag-guide": treeAccent,
-                "--ag-elbow-width": `${16 + Math.min(depth, MAX_INDENT_LEVELS) * TREE_INDENT_PX}px`,
-              }),
+              ...(treeAccent && { "--ag-guide": treeAccent }),
               paddingLeft:
                 ROW_INSET_PX +
                 (managerView ? 16 : 0) +
                 (inWorkspace ? WORKSPACE_INDENT_PX : 0) +
-                Math.min(depth, MAX_INDENT_LEVELS) * TREE_INDENT_PX,
+                Math.min(depth, MAX_INDENT_LEVELS) * (treeAccent ? RAIL_INDENT_PX : TREE_INDENT_PX),
               // Line one gives this much room to the hover actions, so its text truncates
               // before them instead of running underneath.
               ...(actionCount > 0 && { "--ag-row-actions-n": actionCount }),
@@ -3194,11 +3206,14 @@ const AgentListRow = memo(function AgentListRow({
           }
         >
           {treeAccent && (
-            <span
-              className="ag-tree-guide"
-              data-testid="agent-tree-guide"
-              aria-hidden
-              style={{ left: ROW_INSET_PX + 7 }}
+            <TreeRails
+              base={ROW_INSET_PX + (managerView ? 16 : 0) + (inWorkspace ? WORKSPACE_INDENT_PX : 0)}
+              depth={Math.min(depth, MAX_INDENT_LEVELS)}
+              railCont={railCont ?? []}
+              lastChild={lastChild}
+              hasKids={hasKids}
+              colours={railColours}
+              ownColour={ownColour ?? treeAccent}
             />
           )}
           {onFoldManager && (
@@ -3209,7 +3224,18 @@ const AgentListRow = memo(function AgentListRow({
               aria-expanded={!managerFolded}
               disabled={managerFoldsFrozen}
               onClick={onFoldManager}
-              style={{ left: 2 + Math.min(depth, MAX_INDENT_LEVELS) * TREE_INDENT_PX }}
+              // Left of the rail it hangs from, so it never sits on an elbow.
+              style={{
+                left:
+                  depth > 0
+                    ? ROW_INSET_PX +
+                      16 +
+                      (Math.min(depth, MAX_INDENT_LEVELS) - 1) * RAIL_INDENT_PX +
+                      ROW_MAIN_PAD_PX +
+                      AVATAR_PX / 2 -
+                      16
+                    : 2,
+              }}
             >
               <ChevronDown className="size-3" data-folded={managerFolded || undefined} />
             </button>
@@ -3223,15 +3249,15 @@ const AgentListRow = memo(function AgentListRow({
             aria-description={where ? `${where}\n${tooltip}` : undefined}
             // The agent's own row is the current one; its Pinned copy only repeats it.
             aria-current={(current && !inPinned) || undefined}
+            // A click looks at the agent in its quick look (a second click on it closes it);
+            // ⌘-click or a double click goes to its tab. An agent with no quick look (offline)
+            // shows itself on a click.
             onClick={(e) => {
-              // Option-click opens the quick-send popup; a plain click shows the agent. On an
-              // offline agent Option-click does nothing (no popup, no show).
-              if (e.altKey) {
-                quickSendFn?.(row, rowTeam, e.currentTarget, waiting ?? undefined);
-                return;
-              }
-              onReveal(row);
+              if (hasPlatformMod(e) || !quickSendFn) return onReveal(row);
+              if (isPeeked(rowTeam, row.handle)) return closeQuickView();
+              quickSendFn(row, rowTeam, e.currentTarget, waiting ?? undefined);
             }}
+            onDoubleClick={() => onReveal(row)}
             onKeyDown={(e) => {
               const plainKey = !hasCommandModifier(e);
               // M opens the inbox chat (offline agents too: their inbox keeps the mail).
@@ -3240,9 +3266,14 @@ const AgentListRow = memo(function AgentListRow({
                 if (!e.repeat) onChat(row, rowTeam, e.currentTarget, waiting ?? undefined);
                 return;
               }
-              // Enter, Space and Q open the quick view popup: the keyboard's way to the terminal
-              // without leaving the person's own tab.
-              const opens = e.key === "Enter" || e.key === " " || (/^q$/i.test(e.key) && plainKey);
+              // Enter goes to the agent's tab, as a double click does.
+              if (e.key === "Enter" && plainKey && !e.shiftKey) {
+                e.preventDefault();
+                if (!e.repeat) onReveal(row);
+                return;
+              }
+              // Space and Q look at it in the quick view, without leaving the person's own tab.
+              const opens = e.key === " " || (/^q$/i.test(e.key) && plainKey);
               if (quickSendFn && opens) {
                 e.preventDefault();
                 if (!e.repeat) quickSendFn(row, rowTeam, e.currentTarget, waiting ?? undefined);
@@ -3257,38 +3288,117 @@ const AgentListRow = memo(function AgentListRow({
           >
             {/* The status dot sits on the avatar's bottom-right, inside its box, so its ring
                 reads against the face rather than the row. The trailing markers say the rest. */}
-            <span className="ag-avatar-wrap mt-px" data-tone={avatarStatusGroup(rowMark)}>
-              <AgentAvatar
-                face={face}
-                role={role}
-                pieceTone={NEUTRAL_PIECE}
-                size={AVATAR_PX}
-                pieceSize={ROW_PIECE_PX}
-                tag={facts.faceTag}
-              />
-              <AvatarStatusDot
-                mark={rowMark}
-                sizePx={STATUS_DOT_PX}
-                label={withActivityQualifiers(
-                  rowMark === "offline"
-                    ? MARK_WORDS.offline
-                    : limited
-                      ? LIMITED_WORD
-                      : agentStatusWords(status, subagents),
-                  [qualifier],
-                )}
-              />
-            </span>
+            {/* The face is the presence menu: Let it use my apps, Take it back, Hide. Inside the
+                row's own <button>, so not a control of its own: a click opens the menu instead of
+                showing the agent, and the row's menu offers the same for keys. */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <span
+                  className="ag-avatar-wrap mt-px"
+                  data-tone={tone}
+                  data-present={presenceControl.present || undefined}
+                  data-testid="agent-face-menu"
+                  style={
+                    face.kind === "mark" && face.color
+                      ? ({ "--ag-present": face.color } as CSSProperties)
+                      : undefined
+                  }
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <AgentAvatar face={face} role={null} pieceTone={NEUTRAL_PIECE} size={AVATAR_PX} />
+                  {mood && <AgentMoodBadge mood={mood} topRight={false} />}
+                  {/* A mood takes the corner mark's place; the mark is for screen readers only,
+                      since the status line shows the state. */}
+                  {!mood && (
+                    <AvatarStatusDot
+                      mark={rowMark}
+                      sizePx={STATUS_DOT_PX}
+                      label={withActivityQualifiers(
+                        rowMark === "offline"
+                          ? MARK_WORDS.offline
+                          : limited
+                            ? LIMITED_WORD
+                            : agentStatusWords(status, subagents),
+                        [qualifier],
+                      )}
+                    />
+                  )}
+                </span>
+              </DropdownMenuTrigger>
+              <PresenceMenuContent item={presenceItem} control={presenceControl} />
+            </DropdownMenu>
             <span className="ml-1 flex min-w-0 flex-1 flex-col">
-              <span className="ag-line1 flex min-w-0 items-baseline">
-                {subsAfter ? (
-                  // While subagents run, the title splits so the mark never truncates away: the
-                  // launch prompt gives way first, then the name.
-                  <span className="ag-title ag-title-split min-w-0 flex-1">
-                    <span className="ag-title-lead">
-                      <span className="ag-name" title={names.full} aria-label={names.full}>
+              {quiet ? (
+                // By work (the nav): line one is the name and the lead's work, line two one quiet
+                // line: the status dot, then what it is doing or the app it is using. The ask is
+                // in the row's tooltip; no status word, no cost.
+                <>
+                  <span className="ag-line1 flex min-w-0 items-baseline">
+                    <span className="ag-title ag-title-line min-w-0 flex-1">
+                      <span
+                        className="ag-name ag-title-name"
+                        title={names.full}
+                        aria-label={names.full}
+                      >
                         {label}
                       </span>
+                      {work && (
+                        <span className="ag-work" data-testid="agent-work">
+                          {" · "}
+                          <Marked text={work} query={highlight} />
+                        </span>
+                      )}
+                    </span>
+                  </span>
+                  <span className="ag-doing truncate" data-tone={tone} data-testid="agent-doing">
+                    <span className="ag-status-dot" aria-hidden />
+                    {managerView && onFoldManager && managerFolded && !managerFoldsFrozen && (
+                      <span
+                        className="ag-folded-count"
+                        data-needs={foldedNeeds > 0 || undefined}
+                        role="img"
+                        title={foldedCrewLabel(countNodes(node.children), foldedNeeds)}
+                        aria-label={foldedCrewLabel(countNodes(node.children), foldedNeeds)}
+                      >
+                        {foldedNeeds > 0 && "✋ "}+{countNodes(node.children)}
+                        {doing ? " · " : ""}
+                      </span>
+                    )}
+                    {usingApp ? (
+                      <span className="ag-using" data-testid="agent-using">
+                        using {appIdTitle(usingApp)}
+                      </span>
+                    ) : (
+                      <Marked text={doing} query={highlight} />
+                    )}
+                  </span>
+                </>
+              ) : (
+                <>
+                  {freshContext && (
+                    <span
+                      className="ag-fresh"
+                      title="A new session took this role over; its face, place and chat are kept"
+                    >
+                      fresh context
+                    </span>
+                  )}
+                  <span className="ag-line1 flex min-w-0 items-baseline">
+                    {/* Line one is the name alone (with what it works on and where it runs); the
+                        status sits on its own line below it. */}
+                    <span className="ag-title ag-title-line min-w-0 flex-1">
+                      <span
+                        className="ag-name ag-title-name"
+                        title={names.full}
+                        aria-label={names.full}
+                      >
+                        {label}
+                      </span>
+                      {work && (
+                        <span className="ag-work" data-testid="agent-work">
+                          {` · ${work}`}
+                        </span>
+                      )}
                       {remoteMachine && (
                         <MachineMark
                           identity={remoteMachine}
@@ -3296,172 +3406,196 @@ const AgentListRow = memo(function AgentListRow({
                           testId="agent-row-machine"
                         />
                       )}
-                      <span className="ag-task" data-tone={avatarStatusGroup(rowMark)}>
-                        {` · ${subsAfter}`}
-                      </span>
                     </span>
-                    <span className="ag-task ag-subs-slot" data-tone={avatarStatusGroup(rowMark)}>
-                      <span
-                        onClick={
-                          managerView && quickSendFn
-                            ? (e) => {
-                                e.stopPropagation();
-                                quickSendFn(row, rowTeam, e.currentTarget, waiting ?? undefined);
-                              }
-                            : undefined
-                        }
-                      >
-                        <SubagentMark count={subagentsShown} />
+                    {offlineMachine && (
+                      <span className="ag-offline-tag" title={`${offlineMachine} can't be reached`}>
+                        <WifiOff className="mr-0.5 inline size-2.5" aria-hidden />
+                        Offline
                       </span>
-                    </span>
-                    {lineOneTask.length > subsAfter.length && (
+                    )}
+                    {markers.map((marker) => (
+                      <RowMarkerView
+                        key={marker}
+                        marker={marker}
+                        dueWake={dueWake}
+                        agentName={label}
+                      />
+                    ))}
+                    {managerView && onFoldManager && managerFolded && !managerFoldsFrozen && (
                       <span
-                        className="ag-task ag-title-rest"
-                        data-tone={avatarStatusGroup(rowMark)}
+                        className="ag-folded-count"
+                        data-needs={foldedNeeds > 0 || undefined}
+                        role="img"
+                        title={foldedCrewLabel(countNodes(node.children), foldedNeeds)}
+                        aria-label={foldedCrewLabel(countNodes(node.children), foldedNeeds)}
                       >
-                        {lineOneTask.slice(subsAfter.length)}
+                        {foldedNeeds > 0 && <StatusMark mark="question" size={6} />}+
+                        {countNodes(node.children)}
                       </span>
                     )}
                   </span>
-                ) : (
-                  // The name gives way before the status word, so the hover actions never cut
-                  // the word; a launch prompt after the word truncates.
-                  <span className="ag-title ag-title-line min-w-0 flex-1">
+                  {(subsAfter || lineOneTask || needsBelow) && (
+                    // The status line: a still dot and the status word, then what it is doing.
+                    // While subagents run, their mark follows the word and the prompt gives way.
                     <span
-                      className="ag-name ag-title-name"
-                      title={names.full}
-                      aria-label={names.full}
+                      className="ag-status flex min-w-0 items-baseline"
+                      data-tone={tone}
+                      data-testid="agent-status-line"
                     >
-                      {label}
+                      <span className="ag-status-dot" aria-hidden />
+                      {subsAfter ? (
+                        <>
+                          <span className="ag-task" data-tone={tone}>
+                            {subsAfter}
+                          </span>
+                          <span className="ag-task ag-subs-slot" data-tone={tone}>
+                            <span
+                              onClick={
+                                managerView && quickSendFn
+                                  ? (e) => {
+                                      e.stopPropagation();
+                                      quickSendFn(
+                                        row,
+                                        rowTeam,
+                                        e.currentTarget,
+                                        waiting ?? undefined,
+                                      );
+                                    }
+                                  : undefined
+                              }
+                            >
+                              <SubagentMark count={subagentsShown} />
+                            </span>
+                          </span>
+                          {lineOneTask.length > subsAfter.length && (
+                            <span className="ag-task ag-title-rest" data-tone={tone}>
+                              {lineOneTask.slice(subsAfter.length)}
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <span className="ag-task ag-title-task" data-tone={tone}>
+                          {lineOneWord && <span className="ag-title-word">{lineOneWord}</span>}
+                          {lineOnePrompt && (
+                            <span className="ag-title-more">
+                              {lineOneWord && <span className="ag-title-sep"> · </span>}
+                              {lineOnePrompt}
+                            </span>
+                          )}
+                        </span>
+                      )}
                     </span>
-                    {remoteMachine && (
-                      <MachineMark identity={remoteMachine} size={10} testId="agent-row-machine" />
-                    )}
-                    {lineOneTask && (
-                      <span
-                        className="ag-task ag-title-task"
-                        data-tone={avatarStatusGroup(rowMark)}
-                      >
-                        {lineOneWord && (
-                          <span className="ag-title-word">{` · ${lineOneWord}`}</span>
-                        )}
-                        {lineOnePrompt && (
-                          <span className="ag-title-more">
-                            <span className="ag-title-sep"> · </span>
-                            {lineOnePrompt}
+                  )}
+                  {node.scopeContext && <span className="ag-chosen-manager">Manager context</span>}
+                  {chosenManagerName && (
+                    <span
+                      className="ag-chosen-manager"
+                      title={`Chosen manager: ${chosenManagerName}`}
+                    >
+                      Chosen manager: {chosenManagerName}
+                    </span>
+                  )}
+                  {usingApp && (
+                    <span className="ag-using truncate" data-testid="agent-using">
+                      using {appIdTitle(usingApp)}
+                    </span>
+                  )}
+                  <span className="ag-sub flex min-w-0" data-testid="agent-detail">
+                    {viaShown ? (
+                      // Who launched it follows the role, its name giving way before the role does.
+                      // The rest of line two follows when it fits whole, and wraps out of sight when
+                      // it does not, so the line never ends on a stray "· …".
+                      <span className="ag-via-line">
+                        <span className="ag-via-lead">
+                          {detailHead && <span className="ag-via-head">{`${detailHead} · `}</span>}
+                          {/* Inside the row's own <button>, so not a control of its own: a click
+                          selects the launcher, and the row's menu offers the same for keys. */}
+                          <span
+                            className="ag-via-pill"
+                            data-testid="agent-manager-pill"
+                            data-launcher={row.launchedBy}
+                            data-selects={onSelectHandle ? "true" : undefined}
+                            data-manager-offline={facts.managerOffline ? "true" : undefined}
+                            title={
+                              onSelectHandle
+                                ? `Launched by ${viaName}: click to go to it`
+                                : `Launched by ${viaName}`
+                            }
+                            onClick={(e) => {
+                              if (!onSelectHandle) return;
+                              e.stopPropagation();
+                              onSelectHandle(row.launchedBy!, rowTeam);
+                            }}
+                          >
+                            <ViaGlyph />
+                            <span className="truncate">{viaName}</span>
+                          </span>
+                        </span>
+                        {detailTail && (
+                          <span className="ag-via-rest" style={{ whiteSpace: "pre" }}>
+                            {` · ${detailTail}`}
                           </span>
                         )}
                       </span>
+                    ) : (
+                      <span className="min-w-0 truncate">{shownDetail}</span>
                     )}
-                  </span>
-                )}
-                {offlineMachine && (
-                  <span className="ag-offline-tag" title={`${offlineMachine} can't be reached`}>
-                    <WifiOff className="mr-0.5 inline size-2.5" aria-hidden />
-                    Offline
-                  </span>
-                )}
-                {markers.map((marker) => (
-                  <RowMarkerView key={marker} marker={marker} dueWake={dueWake} agentName={label} />
-                ))}
-                {managerView && onFoldManager && managerFolded && !managerFoldsFrozen && (
-                  <span
-                    className="ag-folded-count"
-                    data-needs={foldedNeeds > 0 || undefined}
-                    role="img"
-                    title={foldedCrewLabel(countNodes(node.children), foldedNeeds)}
-                    aria-label={foldedCrewLabel(countNodes(node.children), foldedNeeds)}
-                  >
-                    {foldedNeeds > 0 && <StatusMark mark="question" size={6} />}+
-                    {countNodes(node.children)}
-                  </span>
-                )}
-              </span>
-              {node.scopeContext && <span className="ag-chosen-manager">Manager context</span>}
-              {chosenManagerName && (
-                <span className="ag-chosen-manager" title={`Chosen manager: ${chosenManagerName}`}>
-                  Chosen manager: {chosenManagerName}
-                </span>
-              )}
-              <span className="ag-sub flex min-w-0" data-testid="agent-detail">
-                {viaShown ? (
-                  // Who launched it follows the role, its name giving way before the role does.
-                  // The rest of line two follows when it fits whole, and wraps out of sight when
-                  // it does not, so the line never ends on a stray "· …".
-                  <span className="ag-via-line">
-                    <span className="ag-via-lead">
-                      {detailHead && <span className="ag-via-head">{`${detailHead} · `}</span>}
-                      {/* Inside the row's own <button>, so not a control of its own: a click
-                          selects the launcher, and the row's menu offers the same for keys. */}
+                    {managerView && (
                       <span
-                        className="ag-via-pill"
-                        data-testid="agent-manager-pill"
-                        data-launcher={row.launchedBy}
-                        data-selects={onSelectHandle ? "true" : undefined}
-                        data-manager-offline={facts.managerOffline ? "true" : undefined}
+                        className="ag-workspace-badge"
+                        data-current-workspace={facts.workspaceCurrent || undefined}
                         title={
-                          onSelectHandle
-                            ? `Launched by ${viaName}: click to go to it`
-                            : `Launched by ${viaName}`
+                          node.workspace?.storyTitle
+                            ? `${node.workspace.label} · ${node.workspace.storyTitle}`
+                            : (node.workspace?.label ?? "No workspace")
                         }
-                        onClick={(e) => {
-                          if (!onSelectHandle) return;
-                          e.stopPropagation();
-                          onSelectHandle(row.launchedBy!, rowTeam);
-                        }}
                       >
-                        <ViaGlyph />
-                        <span className="truncate">{viaName}</span>
+                        {node.workspace?.label ?? "No workspace"}
                       </span>
-                    </span>
-                    {detailTail && (
-                      <span className="ag-via-rest" style={{ whiteSpace: "pre" }}>
-                        {` · ${detailTail}`}
+                    )}
+                    {row.roleJoinError && !holds.some((h) => h.role === row.queueRole) && (
+                      <span
+                        className="rounded border border-dashed border-amber-500 px-1 text-xs text-amber-700 dark:text-amber-400"
+                        title={row.roleJoinError}
+                      >
+                        Not joined: {row.queueRole}
+                      </span>
+                    )}
+                    {cost !== undefined && (
+                      <span
+                        className="ml-auto shrink-0 pl-2 tabular-nums"
+                        data-testid="agent-cost"
+                        data-unpriced={cost === UNPRICED_COST || undefined}
+                        title={cost === UNPRICED_COST ? UNPRICED_COST_HINT : undefined}
+                        aria-label={
+                          cost === UNPRICED_COST ? `Cost: ${UNPRICED_COST_HINT}` : undefined
+                        }
+                      >
+                        {cost}
                       </span>
                     )}
                   </span>
-                ) : (
-                  <span className="min-w-0 truncate">{shownDetail}</span>
-                )}
-                {managerView && (
-                  <span
-                    className="ag-workspace-badge"
-                    data-current-workspace={facts.workspaceCurrent || undefined}
-                    title={
-                      node.workspace?.storyTitle
-                        ? `${node.workspace.label} · ${node.workspace.storyTitle}`
-                        : (node.workspace?.label ?? "No workspace")
-                    }
-                  >
-                    {node.workspace?.label ?? "No workspace"}
-                  </span>
-                )}
-                {row.roleJoinError && !holds.some((h) => h.role === row.queueRole) && (
-                  <span
-                    className="rounded border border-dashed border-amber-500 px-1 text-xs text-amber-700 dark:text-amber-400"
-                    title={row.roleJoinError}
-                  >
-                    Not joined: {row.queueRole}
-                  </span>
-                )}
-              </span>
-              {activity && (
-                // Up to two lines, so a status note reads whole; the hover shows anything longer.
-                <span
-                  className="ag-activity line-clamp-2 break-words"
-                  title={activity}
-                  data-testid="agent-activity"
-                  data-settled={progress?.settled || undefined}
-                >
-                  {activity}
-                </span>
+                  {activity && (
+                    // Up to two lines, so a status note reads whole; the hover shows anything longer.
+                    <span
+                      className="ag-activity line-clamp-2 break-words"
+                      title={activity}
+                      data-testid="agent-activity"
+                      data-settled={progress?.settled || undefined}
+                    >
+                      {activity}
+                    </span>
+                  )}
+                  {waiting && <span className="ag-ask truncate">{waiting}</span>}
+                </>
               )}
-              {waiting && <span className="ag-ask truncate">{waiting}</span>}
             </span>
           </button>
           {/* Its own wrapping lines under the row's button, outside line two's fixed-height,
               clipped via line, so their actions are buttons of their own and a launcher's name
-              or a workspace badge can never squeeze them out. */}
+              or a workspace badge can never squeeze them out: every role it holds, then its
+              notices. */}
+          <SessionRoleChips holds={holds} />
           <SessionNotices
             sessionId={row.sessionId}
             cli={rowCli}
@@ -3482,28 +3616,28 @@ const AgentListRow = memo(function AgentListRow({
               {subagentsShown} native subagents working
             </button>
           )}
-          <SessionRoleChips holds={holds} />
           {/* Narrow, these live in the row's menu only. */}
           {showActions && (
             <span className="ag-row-actions">
-              {quickSendFn && (
-                <span className="ag-row-action" title={quickViewHint}>
+              {quickLook && (
+                <span className="ag-row-action" title={QUICK_LOOK_HINT}>
                   <button
                     type="button"
-                    aria-label="Quick view"
-                    aria-description={quickViewHint}
-                    data-testid="agent-row-cli"
-                    onClick={(e) => {
-                      // The popup only: the CLI stays on the user's current tab, and no inbox
-                      // opens (the chat icon is the inbox's way in).
-                      quickSendFn(row, rowTeam, e.currentTarget, waiting ?? undefined);
-                    }}
+                    aria-label="Quick look"
+                    aria-description={QUICK_LOOK_HINT}
+                    data-testid="agent-row-quick-look"
+                    onClick={() =>
+                      openAgentQuickLook({
+                        role: presenceRole,
+                        session: row.sessionId ?? row.handle,
+                      })
+                    }
                   >
-                    <Terminal className="size-3.5" aria-hidden />
+                    <Eye className="size-3.5" aria-hidden />
                   </button>
                 </span>
               )}
-              {inboxEligible && onChat && (
+              {chatOpen && (
                 <span className="ag-row-action" title={chatHint}>
                   <button
                     type="button"
@@ -3512,34 +3646,38 @@ const AgentListRow = memo(function AgentListRow({
                     data-testid="agent-row-message"
                     onClick={(e) => {
                       // The chat popup only: the CLI stays on the user's current tab.
-                      onChat(row, rowTeam, e.currentTarget, waiting ?? undefined);
+                      chatOpen(row, rowTeam, e.currentTarget, waiting ?? undefined);
                     }}
                   >
                     <MessageSquare className="size-3.5" aria-hidden />
                   </button>
                 </span>
               )}
-              <span className="ag-row-action" title={pinHint}>
-                <button
-                  type="button"
-                  aria-label={pinLabel}
-                  aria-description={pinHint}
-                  aria-pressed={pinned}
-                  data-testid="agent-row-pin"
-                  onClick={() => onTogglePin(rowTeam, row, label)}
-                >
-                  {pinned ? (
-                    <PinOff className="size-3.5" aria-hidden />
-                  ) : (
-                    <Pin className="size-3.5" aria-hidden />
-                  )}
-                </button>
-              </span>
             </span>
           )}
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent>
+        {closeGroupKey !== undefined && (
+          <>
+            {/* The work is done: the group leaves the list; its agents' tabs and chats stay. */}
+            <ContextMenuItem
+              data-testid="agent-close-group"
+              onSelect={() => useClosedWorkGroups.getState().close(closeGroupKey)}
+            >
+              Close group
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+          </>
+        )}
+        {/* The face menu's actions, for keys: the same as clicking the face. */}
+        {presenceMenuActions(presenceItem, presenceControl, following).map((action) => [
+          action.separated && <ContextMenuSeparator key={`${action.label}-sep`} />,
+          <ContextMenuItem key={action.label} onSelect={action.run}>
+            {action.label}
+          </ContextMenuItem>,
+        ])}
+        <ContextMenuSeparator />
         {/* Mounted only while the menu is open, so only an open menu reads the pane's identity. */}
         <RowMenu
           node={node}
@@ -3568,6 +3706,7 @@ const AgentListRow = memo(function AgentListRow({
           onTogglePin={onTogglePin}
           onMessage={onMessage}
           onOpenInbox={onOpenInbox}
+          onShowInManagement={onShowInManagement}
           onOpenStory={story ? () => onOpenStory(story) : undefined}
           onLaunchUnder={onLaunchUnder}
           onStop={onStop}
@@ -3659,69 +3798,14 @@ export function askLeadsWithWord(ask: string, word: string | null | undefined): 
 }
 
 /** Nothing running yet: say what will appear here, and where agents come from. Under the agent
- *  chip, say its agent has nothing running, or that it runs only in a team the pane hides.
- *  Without the chip, `hiddenTeams` are the hidden teams whose agents are all there is: say so,
- *  and offer to show each. */
+ *  chip, say its agent has nothing running. */
 function EmptyState({
   filtered,
-  hiddenTeams = [],
-  onShowTeam,
-  onClearAgentFilter,
   onLaunch,
 }: {
   filtered: string | null;
-  /** The hidden teams the chip's agent runs in or, with no chip, the hidden teams with agents. */
-  hiddenTeams?: readonly string[];
-  onShowTeam?: (teamKey: string) => void;
-  onClearAgentFilter?: () => void;
   onLaunch: () => void;
 }): React.JSX.Element {
-  // A name two open teams share reads as "org › team".
-  const { teamLabelOf } = useContext(Identity);
-  const names = hiddenTeams.map(teamLabelOf);
-  if (!filtered && hiddenTeams.length > 0) {
-    return (
-      <div className="px-[15px] py-3" data-testid="agents-hidden-teams">
-        <p className="text-[12px] font-medium text-[var(--ag-text)]">Agents run in hidden teams</p>
-        <p className="mt-1 text-[11px] leading-[15px] text-[var(--ag-faint)]">
-          The teams shown have no agents running.
-        </p>
-        {onShowTeam && (
-          <div className="mt-1.5 flex flex-wrap gap-x-3">
-            {hiddenTeams.map((team, i) => (
-              <button key={team} type="button" className="ag-link" onClick={() => onShowTeam(team)}>
-                Show {names[i]}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-    );
-  }
-  if (filtered && hiddenTeams.length > 0) {
-    return (
-      <div className="px-[15px] py-3" data-testid="agents-chip-hidden">
-        <p className="text-[12px] font-medium text-[var(--ag-text)]">
-          {hiddenTeams.length === 1
-            ? `${filtered} runs in ${names[0]}, a hidden team`
-            : `${filtered} runs only in hidden teams`}
-        </p>
-        <div className="mt-1.5 flex flex-wrap gap-x-3">
-          {onShowTeam &&
-            hiddenTeams.map((team, i) => (
-              <button key={team} type="button" className="ag-link" onClick={() => onShowTeam(team)}>
-                Show {names[i]}
-              </button>
-            ))}
-          {onClearAgentFilter && (
-            <button type="button" className="ag-link" onClick={onClearAgentFilter}>
-              Clear agent filter
-            </button>
-          )}
-        </div>
-      </div>
-    );
-  }
   return (
     <div className="px-[15px] py-3">
       <p className="text-[12px] font-medium text-[var(--ag-text)]">
@@ -3729,7 +3813,7 @@ function EmptyState({
       </p>
       {!filtered && (
         <p className="mt-1 text-[11px] leading-[15px] text-[var(--ag-faint)]">
-          Agents you or other agents launch show here, grouped by team and workspace.
+          Agents you or other agents launch show here.
         </p>
       )}
       {!filtered && (

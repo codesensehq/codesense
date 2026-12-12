@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 /**
- * An agent's tab in a tile's bar: its face from its own team with its status mark on the face's
- * corner, an accent dot while it has arrived in the background, and a needs-tone rule under the
- * tab while it waits on the person. Its model, folder and what it is doing now follow its name in
- * the tab's tooltip (`tile-tab-live.ts`); nothing about them is drawn in the bar.
+ * An agent's tab in a tile's bar: its round face from its own team, ringed by its status (green
+ * with a slight pulse while it works, yellow when it needs you, green when ready, red when it
+ * failed, grey when it stopped, none while idle), and an accent dot while it has arrived in the
+ * background. While it waits on the person, its face carries `data-tile-tab-needs` and its
+ * yellow ring is what shows it: no line or dot is added. Its model, folder and what it is doing now follow its name in the tab's tooltip
+ * (`tile-tab-live.ts`); nothing about them is drawn in the bar.
  *
  * Every read is this agent's own (its session's face, mark and progress) but whether it waits on
  * the person, which it reads from the one needs-you set, so another agent's change redraws
@@ -16,7 +18,10 @@ import { useMemo } from "react";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { modelLabel, useSessionRecord } from "@/features/inbox/hooks/use-session-record";
 import { useSessionPrompt } from "@/features/viewer/hooks/use-session-prompt";
-import { useSessionProgress } from "@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors";
+import {
+  useScopeMark,
+  useSessionProgress,
+} from "@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors";
 import { useOpenItemOf } from "@/features/weft/hooks/use-needs-you-set";
 import { useActiveTeamKey } from "@/shared/lib/team-key";
 import { cellHoldingTab, cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
@@ -25,8 +30,12 @@ import { tabsOf } from "@/shared/tiling/tile-tabs";
 import { activityLine } from "../lib/agent-list-search";
 import { handleOfAgentKey, runningSessionOfAgentKey } from "../lib/session-of-agent-key";
 import { useReportTileTabDetail, useTabArrived } from "../lib/tile-tab-live";
-import { TabFace } from "./agent-tab-label";
-import { SessionStatusMark } from "./session-status-mark";
+import { tabRingWith } from "../lib/tab-status-ring";
+import { openCursorChat, underFace } from "@/features/presence/lib/cursor-chat-open";
+import { usePresenceStore } from "@/features/presence/lib/presence-store";
+import { usePresenceControl } from "@/features/presence/lib/presence-control";
+import { roleKeyOf } from "@/features/presence/lib/presence-item";
+import { TabFace, TabStatusRing } from "./agent-tab-label";
 import { useTabFace } from "./terminal-tab-bar";
 
 /** Whether `tileKey` is the shown tab of its tile in the team on screen (a tile holding one
@@ -50,17 +59,26 @@ function homeRelative(path: string, home: string | null | undefined): string {
 }
 
 /** What follows the agent's name in its tab's tooltip: its model, its folder and what it is
- *  doing now, each left out while it is not known. */
-function useAgentTabDetail(sessionId: string, handle: string | null): string | null {
-  const facts = useSessionRecord(sessionId ? handle : null, sessionId || null);
-  // The tooltip shows only the folder, which a git move never changes.
-  const prompt = useSessionPrompt(sessionId || undefined, undefined, { followGitMoves: false });
+ *  doing now, each left out while it is not known. A workspace tile's terminal tab reads it too,
+ *  for a shell as well (folder alone), and with `branch` adds its git branch after the folder. */
+export function useAgentTabDetail(
+  sessionId: string,
+  handle: string | null,
+  branch = false,
+): string | null {
+  const facts = useSessionRecord(sessionId && handle ? handle : null, sessionId || null);
+  // Without the branch the tooltip shows only the folder, which a git move never changes.
+  const prompt = useSessionPrompt(sessionId || undefined, undefined, { followGitMoves: branch });
   const progress = useSessionProgress(sessionId);
   const cwd = prompt?.cwd?.trim() ? prompt.cwd : null;
   const model = facts?.model ? modelLabel(facts.model) : null;
   const path = cwd ? homeRelative(cwd, prompt?.home) : null;
+  const git = branch && prompt?.git && !prompt.git.detached ? prompt.git.branch : null;
   const now = activityLine(progress) || null;
-  return useMemo(() => [model, path, now].filter(Boolean).join(" · ") || null, [model, path, now]);
+  return useMemo(
+    () => [model, path, git, now].filter(Boolean).join(" · ") || null,
+    [model, path, git, now],
+  );
 }
 
 export function AgentTabIcon({ tileKey }: { tileKey: string }) {
@@ -69,23 +87,50 @@ export function AgentTabIcon({ tileKey }: { tileKey: string }) {
   );
   const face = useTabFace(sessionId);
   const shown = useAgentTabShown(tileKey);
+  // Let use the person's apps: the present ring, read by its role as the agents list reads it.
+  const role = useInboxSessionsStore((s) => {
+    const row = s.sessions?.find((r) => r.sessionId === sessionId);
+    return row ? roleKeyOf(row) : "";
+  });
+  const present = usePresenceControl({ role }).present;
   // The one needs-you set, the host's, which every needs-you surface reads.
   const needs = useOpenItemOf(sessionId).kind !== null;
   const arrived = useTabArrived(tileKey);
   useReportTileTabDetail(tileKey, useAgentTabDetail(sessionId, handleOfAgentKey(tileKey)));
-  const mark = sessionId ? (
-    <SessionStatusMark sessionId={sessionId} size="sm" data-agent-tab-mark="" />
-  ) : null;
+  // The ring around the face, from the mark the agents list reads, in place of a corner dot; its
+  // yellow is the needs-you set's, as the needs flag is.
+  const status = useScopeMark({ sessionIds: sessionId ? [sessionId] : [] });
+  const kind = sessionId ? tabRingWith(status.mark, needs) : null;
+  const ring = kind && status.mark ? { ring: kind, mark: status.mark, label: status.label } : null;
+  // An agent at work in the person's tiles: its face here opens its cursor chat, docked under it
+  // (C9), rather than switching tabs.
+  const atWork = usePresenceStore((s) => !!sessionId && !!s.bySession[sessionId]);
   return (
     <>
-      <span className="relative flex items-center">
+      <span
+        className="relative flex items-center"
+        data-tile-tab-needs={needs ? "" : undefined}
+        data-agent-tab-face={atWork ? sessionId : undefined}
+        onClick={
+          atWork
+            ? (e) => {
+                e.stopPropagation();
+                openCursorChat(
+                  sessionId,
+                  underFace(e.currentTarget.getBoundingClientRect()),
+                  "tab",
+                );
+              }
+            : undefined
+        }
+      >
         {face ? (
-          <TabFace face={face.face} tag={face.tag} active={shown} status={mark} />
+          <TabFace face={face.face} tag={face.tag} active={shown} ring={ring} present={present} />
         ) : (
-          <>
+          <span className="ag-tab-face" style={{ width: 22, height: 22 }}>
             <Bot size={14} className="opacity-70" />
-            {mark && <span className="absolute -right-0.5 -bottom-0.5">{mark}</span>}
-          </>
+            {ring && <TabStatusRing {...ring} />}
+          </span>
         )}
         {arrived && (
           <span
@@ -94,12 +139,6 @@ export function AgentTabIcon({ tileKey }: { tileKey: string }) {
           />
         )}
       </span>
-      {needs && (
-        <span
-          data-tile-tab-needs=""
-          className="pointer-events-none absolute right-2 bottom-0 left-2 h-0.5 rounded-full bg-[var(--cs-status-needs)]"
-        />
-      )}
     </>
   );
 }

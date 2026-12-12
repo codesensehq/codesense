@@ -211,22 +211,23 @@ describe("openOrFocusEpicWorkspace (SW-EW-1c)", () => {
   });
 });
 
-describe("openOrFocusEpicWorkspace — SW-FX-35 tray pair coherence", () => {
-  it("AC-2: from a cold viewer layoutMode, the tray pair is satisfied (visible + non-viewer)", () => {
+describe("openOrFocusEpicWorkspace — leaves the bottom pane alone", () => {
+  it("from a hidden pane, the pane stays hidden", () => {
     useViewerStore.setState({ layoutMode: "viewer", lastTerminalMode: "shared" });
     useViewerStore.getState().openOrFocusEpicWorkspace(TEAM, "epic-workspaces", "acme/web");
     const s = useViewerStore.getState();
-    expect(s.terminalVisible).toBe(true);
-    expect(s.layoutMode).not.toBe("viewer");
+    expect(s.terminalVisible).toBe(false);
+    expect(s.layoutMode).toBe("viewer");
   });
 
-  it("AC-4: restores lastTerminalMode === 'console'", () => {
+  it("from a hidden pane, the saved mode is kept and the pane stays hidden", () => {
     useViewerStore.setState({
       layoutMode: "viewer",
       lastTerminalMode: "console",
     });
     useViewerStore.getState().openOrFocusEpicWorkspace(TEAM, "epic-workspaces", "acme/web");
-    expect(useViewerStore.getState().layoutMode).toBe("console");
+    expect(useViewerStore.getState().layoutMode).toBe("viewer");
+    expect(useViewerStore.getState().lastTerminalMode).toBe("console");
   });
 });
 

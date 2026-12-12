@@ -72,10 +72,13 @@ fn encode_physical_component(value: &str, field: &'static str) -> Result<String,
     }
     let upper = value.trim_end_matches(['.', ' ']).to_ascii_uppercase();
     let stem = upper.split('.').next().unwrap_or_default();
+    // Compared as bytes: the stem can hold any text, and slicing it as a string could cut a
+    // multibyte character in two.
+    let stem_bytes = stem.as_bytes();
     let reserved = matches!(stem, "CON" | "PRN" | "AUX" | "NUL")
-        || (stem.len() == 4
-            && matches!(&stem[..3], "COM" | "LPT")
-            && matches!(stem.as_bytes()[3], b'1'..=b'9'));
+        || (stem_bytes.len() == 4
+            && matches!(&stem_bytes[..3], b"COM" | b"LPT")
+            && matches!(stem_bytes[3], b'1'..=b'9'));
     let mut encoded = String::new();
     for (index, byte) in folded.iter().copied().enumerate() {
         let final_dot_or_space = index + 1 == folded.len() && matches!(byte, b'.' | b' ');
@@ -412,6 +415,16 @@ mod tests {
     // SW-LN-B29: a local (no-remote) repo's story says `local/fixture-api`; the bare parse
     // reads that as GitHub, which never matches the team's `local`-host slug. Resolving
     // against the team's configured repos yields the team's own slug.
+    // A repo named by a folder can be any text: a four-byte name with a multibyte character
+    // must not be sliced mid-character while it is checked for a reserved device name.
+    #[test]
+    fn a_four_byte_name_with_a_multibyte_character_gets_a_path_key() {
+        for name in ["abé", "éé", "a€", "x日"] {
+            assert!(local(name).physical_path_key().is_ok(), "{name}");
+        }
+        assert!(local("com1").physical_path_key().is_ok());
+    }
+
     #[test]
     fn resolve_against_picks_the_configured_local_slug() {
         let configured = vec![local("fixture-api"), local("fixture-app")];

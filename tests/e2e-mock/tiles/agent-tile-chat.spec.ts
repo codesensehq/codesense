@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
-import { activeTeamKey, holdLayout, writeLayout } from "./fixtures/app-layout";
+import { activeTeamKey, holdLayout, skipForemanLanding, writeLayout } from "./fixtures/app-layout";
 import { flipKey } from "./fixtures/flip-key";
 import { domRendererHost, expect, test, type Page } from "./fixtures/terminal-renderer";
 import type { SavedNode, TileHostPage } from "./fixtures/tile-host";
 import { T1_ACTIONS } from "./t1-actions";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * An agent moved into a tile in the app, with tiles on: its chat covers its parked terminal, the
@@ -62,8 +64,25 @@ const viewerLoaded = (page: Page) =>
 /** The worker's tile body, and every `.xterm` showing its session. */
 const tile = (page: Page) => page.locator(`[data-tile-body="${KEY}"]`);
 const agentDisplays = (page: Page) => page.locator(`[data-focus-pane="${SESSION}"] .xterm`);
-const radio = (page: Page, view: "chat" | "cli") =>
-  page.getByTestId(`chat-cli-switch-${SESSION}-${view}`);
+/** The tile's ⋯. */
+const moreOf = (page: Page) =>
+  page
+    .getByTestId("tile-tab-bar")
+    .filter({ has: page.locator(`[data-tile-tab="${KEY}"]`) })
+    .getByRole("button", { name: /^More for/ });
+/** The tile bar's flip: one icon, the view the tile is not showing; `data-view` is the one it is. */
+const flipOf = (page: Page) => page.getByTestId(`chat-cli-flip-${SESSION}`);
+/** Opens ⋯ to read it, then closes it again. */
+async function withMenu(page: Page, run: () => Promise<void>) {
+  await moreOf(page).click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await run();
+  if (await page.getByRole("menu").isVisible()) await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+}
+/** Picks `view` with the bar's flip, whose button names the view it goes to. */
+const pickView = (page: Page, view: "chat" | "cli") =>
+  flipOf(page).getByTestId(`chat-cli-switch-${SESSION}-${view}`).click();
 
 /** Marks the element `selector` matches as `name`, to tell later whether it is the same one. */
 const mark = (page: Page, selector: string, name: string) =>
@@ -211,13 +230,9 @@ const setNeeds = (page: Page, kind: "permission" | null) =>
     [SESSION, ORG, kind] as const,
   );
 
-/** The tile shows `view`: its switch says so, and its chat covers the terminal or not. */
+/** The tile shows `view`: its flip says so, and its chat covers the terminal or not. */
 async function expectView(page: Page, view: "chat" | "cli") {
-  await expect(radio(page, view)).toHaveAttribute("aria-checked", "true");
-  await expect(radio(page, view === "chat" ? "cli" : "chat")).toHaveAttribute(
-    "aria-checked",
-    "false",
-  );
+  await expect(flipOf(page)).toHaveAttribute("data-view", view);
   const composer = tile(page).getByPlaceholder("Message Scout");
   if (view === "chat") await expect(composer).toBeVisible();
   else await expect(composer).toBeHidden();
@@ -249,12 +264,13 @@ test("an agent in a tile flips Chat and CLI over one display, through the tile g
   await mark(page, XTERM, "xterm");
   await mark(page, SIBLING, "sibling");
 
-  // The switch sits in the tab bar as icons, the body draws no caption, and the chat holds the
-  // whole thread.
-  const group = page.getByTestId(`chat-cli-switch-${SESSION}`);
-  await expect(group).toHaveAttribute("role", "radiogroup");
-  // Icons only: no words, just the Party badge's count of the room's unread posts.
-  await expect(group).toHaveText("2");
+  // The tab bar holds one icon, the view the tile is not showing; with room for it, the ⋯ has no
+  // view row. The chat holds the whole thread.
+  await expect(flipOf(page).getByRole("button")).toHaveCount(1);
+  await expect(flipOf(page).getByTestId(`chat-cli-switch-${SESSION}-cli`)).toBeVisible();
+  await withMenu(page, async () => {
+    await expect(page.getByRole("menu").locator("[data-agent-view-row]")).toHaveCount(0);
+  });
   await expect(page.locator(`[data-testid="terminal-grid-caption-${SESSION}"]`)).toHaveCount(0);
   await expectView(page, "chat");
   await expect(tile(page)).toContainText("Map every caller of the token refresh");
@@ -350,8 +366,8 @@ test("an agent in a tile flips Chat and CLI over one display, through the tile g
         .toEqual([KEY, ...holds]);
       await expect(page.locator(XTERM)).toHaveCount(1);
       expect(await same(page, XTERM, "xterm"), name).toBe(true);
-      // Hiding the section moves the one tile host over the content area: a workspace body is
-      // drawn again there, so only the agent's parked display is held to its node.
+      // Hiding the section takes the tile host down and showing it draws a workspace body again,
+      // so only the agent's parked display is held to its node.
       if (name !== "hide and show") expect(await same(page, SIBLING, "sibling"), name).toBe(true);
       else await mark(page, SIBLING, "sibling");
       await expectView(page, "chat");
@@ -370,7 +386,7 @@ test("an agent in a tile flips Chat and CLI over one display, through the tile g
   await expect.poll(async () => (await displayOf(page)).seq).toBe(start + written.join("").length);
   for (const line of written) expect(await textOf(page)).toContain(line.trimEnd());
   await expect.poll(() => heldLines(page)).toBe(0);
-  await radio(page, "chat").click();
+  await pickView(page, "chat");
   await expectView(page, "chat");
 
   // A permission prompt: the activity row says the CLI needs input, Open its CLI flips to it,
@@ -384,7 +400,7 @@ test("an agent in a tile flips Chat and CLI over one display, through the tile g
   await page.locator(XTERM).click();
   await page.keyboard.type("1");
   await setNeeds(page, null);
-  await radio(page, "chat").click();
+  await pickView(page, "chat");
   await expectView(page, "chat");
   await expect(row).toHaveAttribute("data-state", "working");
   expect(await same(page, XTERM, "xterm")).toBe(true);

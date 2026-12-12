@@ -1,29 +1,35 @@
 // SPDX-License-Identifier: MIT
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { act, fireEvent, render, screen } from "@/test-utils";
+import { act, cleanup, fireEvent, render, screen } from "@/test-utils";
 
 import {
   QuickSendPopover,
   type QuickSendProps,
 } from "@/features/viewer/components/agents-quick-send";
+import { closeQuickView } from "@/features/viewer/lib/quick-view-store";
 import type { TerminalManager } from "@/shared/terminal/terminal-manager";
 import { restorePlatform, setPlatform } from "@/test/platform";
 
 vi.mock("@/shared/terminal/terminal-slot", () => ({
-  TerminalSlot: ({ sessionId }: { sessionId: string }) => (
-    <div data-testid="quick-send-terminal" data-session={sessionId} />
+  TerminalSlot: ({ sessionId, mirror }: { sessionId: string; mirror?: boolean }) => (
+    <div
+      data-testid="quick-send-terminal"
+      data-session={sessionId}
+      data-mode={mirror ? "mirror" : "borrow"}
+    />
   ),
 }));
 
+const AGENT = { kind: "agent", teamKey: "acme:backend", handle: "worker" } as const;
+
 function setup(over: Partial<QuickSendProps> = {}) {
-  const anchor = document.createElement("button");
-  document.body.appendChild(anchor);
   const props: QuickSendProps = {
+    agent: AGENT,
+    anchor: document.body.appendChild(document.createElement("button")),
     name: "Worker",
     statusWord: "Ready",
     workspace: "Auth flow",
     sessionId: "sid-worker",
-    anchor,
     onClose: vi.fn(),
     onShowInCli: vi.fn(),
     ...over,
@@ -36,27 +42,24 @@ describe("QuickSendPopover", () => {
   beforeEach(() => {
     document.body.innerHTML = "";
     localStorage.clear();
+    closeQuickView();
   });
 
-  it("attaches the agent's live terminal when its tab is not on screen", () => {
+  it("borrows the agent's live terminal when no tile shows it", () => {
     setup();
-    expect(screen.getByTestId("quick-send-terminal")).toHaveAttribute("data-session", "sid-worker");
-    expect(screen.queryByRole("button", { name: "Show in CLI" })).toBeNull();
+    const terminal = screen.getByTestId("quick-send-terminal");
+    expect(terminal).toHaveAttribute("data-session", "sid-worker");
+    expect(terminal).toHaveAttribute("data-mode", "borrow");
   });
 
-  it("when its terminal is on screen in the CLI, links to it instead of moving the terminal", () => {
+  it("while a shown tile holds its terminal, shows it live here too, as a mirror", () => {
     const onScreen = {
       holdsVisible: () => true,
       watchShown: () => () => {},
     } as unknown as TerminalManager;
-    const props = setup({ manager: onScreen });
-    expect(screen.queryByTestId("quick-send-terminal")).toBeNull();
-    // The way to it takes focus, and no typing hint shows (there is nothing here to type into).
-    const show = screen.getByRole("button", { name: "Show in CLI" });
-    expect(show).toHaveFocus();
-    expect(screen.queryByText(/Typing goes to/)).toBeNull();
-    fireEvent.click(show);
-    expect(props.onShowInCli).toHaveBeenCalled();
+    setup({ manager: onScreen });
+    expect(screen.getByTestId("quick-send-terminal")).toHaveAttribute("data-mode", "mirror");
+    expect(screen.getByText(/Click the terminal to type to Worker/)).toBeInTheDocument();
   });
 
   it("is labelled as a quick view, and says where typing goes while the terminal is here", () => {
@@ -79,18 +82,21 @@ describe("QuickSendPopover", () => {
     },
   );
 
-  it("keeps Open tab and Close in the header before the terminal", () => {
+  it("keeps Go to tile and Close in the header before the terminal", () => {
     const props = setup({ nativeSubagents: 3 });
-    const header = screen.getByRole("button", { name: "Open tab" }).parentElement!;
-    expect(header).toContainElement(screen.getByRole("button", { name: "Close" }));
+    const header = screen.getByRole("button", { name: "Go to tile" }).parentElement!;
+    expect(header).toContainElement(screen.getByRole("button", { name: "Close (Esc)" }));
     expect(header.querySelector(".ag-face")).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "3 subagents running" })).toBeInTheDocument();
     expect(
       header.compareDocumentPosition(screen.getByTestId("quick-send-terminal")) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Open tab" }));
+    fireEvent.click(screen.getByRole("button", { name: "Go to tile" }));
     expect(props.onShowInCli).toHaveBeenCalledOnce();
+    expect(props.onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Close (Esc)" }));
+    expect(props.onClose).toHaveBeenCalledWith(true);
   });
 
   it("changes the typing hint with terminal focus and leaves Escape to the CLI", () => {
@@ -103,60 +109,8 @@ describe("QuickSendPopover", () => {
     ).toBeInTheDocument();
     fireEvent.keyDown(terminal, { key: "Escape" });
     expect(props.onClose).not.toHaveBeenCalled();
-    act(() => screen.getByRole("button", { name: "Close" }).focus());
+    act(() => screen.getByRole("button", { name: "Go to tile" }).focus());
     expect(screen.getByText(/Click the terminal to type to Worker/)).toBeInTheDocument();
-  });
-
-  it("fits the measured chrome above the host's tab strip", () => {
-    const rect = (top: number, height: number, left = 0, width = 900) => ({
-      top,
-      bottom: top + height,
-      left,
-      right: left + width,
-      width,
-      height,
-      x: left,
-      y: top,
-      toJSON: () => ({}),
-    });
-    const spy = vi
-      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
-      .mockImplementation(function (this: HTMLElement) {
-        if (this.matches('[role="dialog"]'))
-          return rect(
-            0,
-            parseFloat(
-              this.querySelector<HTMLElement>(".ag-quick-send-terminal")?.style.height ?? "0",
-            ) + 94,
-          );
-        if (this.matches(".ag-quick-send-terminal")) return rect(0, parseFloat(this.style.height));
-        return rect(440, 28, 100, 120);
-      });
-    const heightSpy = vi
-      .spyOn(HTMLElement.prototype, "offsetHeight", "get")
-      .mockImplementation(function (this: HTMLElement) {
-        if (this.matches('[role="dialog"]'))
-          return (
-            parseFloat(
-              this.querySelector<HTMLElement>(".ag-quick-send-terminal")?.style.height ?? "0",
-            ) + 94
-          );
-        return this.matches(".ag-quick-send-terminal") ? parseFloat(this.style.height) : 0;
-      });
-    try {
-      setup({ bounds: () => rect(48, 452, 20, 900) });
-      const dialog = screen.getByRole("dialog");
-      expect(dialog.style.top).toBe("56px");
-      expect(
-        parseFloat(dialog.style.top) +
-          parseFloat(screen.getByTestId("quick-send-terminal").parentElement!.style.height) +
-          94,
-      ).toBeLessThanOrEqual(492);
-      expect(parseFloat(dialog.style.left)).toBeGreaterThanOrEqual(28);
-    } finally {
-      heightSpy.mockRestore();
-      spy.mockRestore();
-    }
   });
 
   it("⌘W anywhere in it closes it and asks for focus to return to the row", () => {
@@ -201,11 +155,20 @@ describe("QuickSendPopover", () => {
     expect(props.onClose).toHaveBeenCalledWith(true);
   });
 
-  it("an agent with no live terminal says so, and its Close takes focus", () => {
+  it("opens focused on itself while its live terminal waits for a click", () => {
+    setup();
+    expect(screen.getByRole("dialog")).toHaveFocus();
+  });
+
+  it("an agent with no live terminal says so, and its primary takes focus, before the switch", () => {
     setup({ sessionId: null });
     expect(screen.queryByTestId("quick-send-terminal")).toBeNull();
     expect(screen.getByText(/no live terminal/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Go to tile" })).toHaveFocus();
+    // Its frame is portalled into the body: unmount it rather than clearing the body.
+    cleanup();
+    setup({ sessionId: null, view: { shown: "cli", onChange: vi.fn() } });
+    expect(screen.getByRole("button", { name: "Go to tile" })).toHaveFocus();
   });
 
   it("an agent whose machine is offline says that is why it has no live terminal", () => {
@@ -227,46 +190,40 @@ describe("QuickSendPopover", () => {
 
   it("Escape on its own controls closes it and asks for focus to return to the row", () => {
     const props = setup();
-    screen.getByRole("button", { name: "Close" }).focus();
+    screen.getByRole("button", { name: "Go to tile" }).focus();
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(props.onClose).toHaveBeenCalledWith(true);
   });
 
-  it("a click outside it closes it without moving focus", () => {
+  it("Escape in it closes it, focus back to its row", () => {
     const props = setup();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(props.onClose).toHaveBeenCalledExactlyOnceWith(true);
+  });
+
+  it("a press outside it closes it without moving focus; a press inside does not", () => {
+    const props = setup();
+    fireEvent.mouseDown(screen.getByText("Worker"));
+    expect(props.onClose).not.toHaveBeenCalled();
     fireEvent.mouseDown(document.body);
     expect(props.onClose).toHaveBeenCalledWith(false);
   });
 
-  it("opens tall enough to read recent output, and its corner drags to resize it for next time", () => {
-    setup();
-    const terminal = () => screen.getByTestId("quick-send-terminal").parentElement as HTMLElement;
-    const dialog = screen.getByRole("dialog");
-    expect(terminal().style.height).toBe("520px");
-    expect(dialog.style.width).toBe("680px");
-
-    const grip = screen.getByTestId("agent-quick-send-grip");
-    fireEvent.pointerDown(grip, { button: 0, clientX: 600, clientY: 600, pointerId: 1 });
-    fireEvent.pointerMove(grip, { clientX: 700, clientY: 500, pointerId: 1 });
-    fireEvent.pointerUp(grip, { pointerId: 1 });
-    expect(dialog.style.width).toBe("780px");
-    expect(terminal().style.height).toBe("420px");
-
-    // The next popup opens at the dragged size.
-    document.body.innerHTML = "";
-    setup();
-    expect(screen.getByRole("dialog").style.width).toBe("780px");
+  it("is the one agent the quick look shows: closing the quick look closes it", () => {
+    const props = setup();
+    expect(props.onClose).not.toHaveBeenCalled();
+    act(() => closeQuickView());
+    expect(props.onClose).toHaveBeenCalledExactlyOnceWith(false);
   });
 
-  it("an agent that ends while its terminal is here is not announced as moved to its tile", () => {
-    const anchor = document.createElement("button");
-    document.body.appendChild(anchor);
+  it("an agent that ends while its terminal is here says it has no live terminal", () => {
     const props: QuickSendProps = {
+      agent: AGENT,
+      anchor: document.body.appendChild(document.createElement("button")),
       name: "Worker",
       statusWord: "Working",
       workspace: null,
       sessionId: "sid-worker",
-      anchor,
       onClose: vi.fn(),
       onShowInCli: vi.fn(),
     };
@@ -274,6 +231,6 @@ describe("QuickSendPopover", () => {
     expect(screen.getByTestId("quick-send-terminal")).toBeInTheDocument();
     view.rerender(<QuickSendPopover {...props} statusWord="Ended" sessionId={null} />);
     expect(screen.getByText(/no live terminal/)).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("");
+    expect(screen.queryByTestId("quick-send-terminal")).toBeNull();
   });
 });

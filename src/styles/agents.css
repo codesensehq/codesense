@@ -81,10 +81,16 @@
   border-radius: 6px;
   transition: background-color 140ms cubic-bezier(0.2, 0.7, 0.2, 1);
 }
+.ag-row {
+  /* What the mood disc is filled with: the row's own fill, hover included. */
+  --ag-row-bg: var(--ag-bg);
+}
 .ag-row:hover {
+  --ag-row-bg: var(--ag-hover);
   background-color: var(--ag-hover);
 }
 .ag-row:focus-within:has(:focus-visible) {
+  --ag-row-bg: var(--ag-hover);
   background-color: var(--ag-hover);
 }
 /* A focused row rings the whole row, on the same box its hover fill takes, not just its button. */
@@ -97,7 +103,6 @@
 .ag-row[data-current="true"]::before {
   content: "";
   position: absolute;
-  /* The same x as the needs-you bar, so a row's one bar always sits in one column. */
   left: 3px;
   top: 7px;
   bottom: 7px;
@@ -107,26 +112,6 @@
   opacity: 0.55;
 }
 
-.ag-row[data-needs="true"][data-current="true"]::before {
-  /* The needs-you bar alone marks the row; the open row keeps its fill. */
-  display: none;
-}
-.ag-row[data-needs="true"]::after {
-  content: "";
-  position: absolute;
-  left: 3px;
-  top: 7px;
-  bottom: 7px;
-  width: 2px;
-  background: var(--cs-status-needs);
-  border-radius: 2px;
-  pointer-events: none;
-  transition: width 140ms ease;
-}
-.ag-row[data-needs="true"]:hover::after,
-.ag-row[data-needs="true"]:focus-within::after {
-  width: 3px;
-}
 /* The agent the side panel shows: lit like a selection, ringed so it reads beside a needs wash. */
 .ag-row[data-panel="true"],
 .ag-row[data-panel="true"]:hover {
@@ -149,7 +134,34 @@
   font-weight: 400;
   color: var(--ag-muted);
 }
+/* By work's line two: one quiet line, what the agent is doing or the app it is using. */
+.ag-doing {
+  font-size: 11px;
+  line-height: var(--ag-line2-lh, 15px);
+  color: var(--ag-muted);
+}
+/* By work's quiet line two leads with the status dot, the row's only state cue. */
+.ag-doing > .ag-status-dot {
+  display: inline-block;
+  margin-inline-end: 5px;
+  vertical-align: 1px;
+}
+.ag-doing .ag-folded-count {
+  margin-left: 0;
+}
+/* By work: a lead's work, muted after its name ("Atlas · Q4 invoices"). */
+.ag-work {
+  font-weight: 400;
+  color: var(--ag-muted);
+  white-space: nowrap;
+}
 /* Line two: role, place, machine, model and time, in the faint ink. */
+/* What a present agent is using: the app it last acted in. */
+.ag-using {
+  font-size: 11px;
+  line-height: var(--ag-line2-lh, 15px);
+  color: var(--ag-present, var(--ag-guide, var(--accent)));
+}
 .ag-sub {
   font-size: 11px;
   line-height: var(--ag-line2-lh, 15px);
@@ -227,6 +239,41 @@
   font-weight: 500;
   color: var(--ag-needs-text);
 }
+/* The status line under the name: a still dot in the status tone, the word, then what it is doing
+   (the prompt or tool), which truncates first. */
+.ag-status {
+  margin-top: 1px;
+  gap: 5px;
+  overflow: hidden;
+  font-size: 11.5px;
+  line-height: 15px;
+  white-space: nowrap;
+}
+.ag-status-dot {
+  flex: none;
+  align-self: center;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ag-faint);
+}
+[data-tone="working"] > .ag-status-dot {
+  background: var(--cs-status-busy);
+}
+[data-tone="needs"] > .ag-status-dot {
+  background: var(--cs-status-needs);
+}
+.ag-status .ag-title-task {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+}
+.ag-status .ag-title-word {
+  font-weight: 600;
+}
+.ag-status .ag-title-more {
+  color: var(--ag-muted);
+}
 .ag-task[data-tone="working"] {
   color: var(--cs-status-busy);
 }
@@ -237,7 +284,7 @@
   color: color-mix(in oklab, var(--ag-text) 78%, var(--ag-bg));
 }
 /* Running subagents: a branch glyph and their count right after the status word, in that word's
-   ink, so line one stays "Working" and the name keeps its room. The words are its tooltip. */
+   ink, so the status line stays "Working". The words are its tooltip. */
 .ag-subs {
   display: inline-flex;
   align-items: center;
@@ -255,16 +302,9 @@
   width: 10px;
   height: 10px;
 }
-/* A row whose subagents run splits its title so the mark always shows: the name and "Working"
-   keep their width, the launch prompt after the mark takes what is left and truncates first. */
-.ag-title-split {
-  display: flex;
-  align-items: center;
-  white-space: nowrap;
-}
-/* Line one without subagents. The launch prompt gives way first (it takes only the room left),
-   then the name, down to a few characters; the status word never does. The task's parts sit in
-   the line itself (`display: contents`), so each shrinks on its own terms. */
+/* Line one is the name, which truncates down to a few characters. On the status line the prompt
+   gives way first (it takes only the room left); the status word never does. The task's parts
+   sit in the line itself (`display: contents`), so each shrinks on its own terms. */
 .ag-title-line {
   display: flex;
   align-items: baseline;
@@ -293,18 +333,12 @@
 .ag-title-sep {
   white-space: pre;
 }
-.ag-title-lead,
+/* With subagents running, the prompt after their mark takes what is left and truncates first. */
 .ag-title-rest {
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ag-title-lead {
-  flex: 0 1 auto;
-}
-.ag-title-rest {
-  flex: 1 1 0;
 }
 .ag-subs-slot {
   display: inline-flex;
@@ -340,9 +374,18 @@
 .ag-row[data-pinned="dim"]:where(:hover, :focus-within) .ag-avatar {
   opacity: 0.85;
 }
-/* Who holds a role, after the row's place on line two. */
+/* A session's roles: their own wrapping line under its name, in the text column. */
 .ag-holds {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  padding: 0 8px 6px 40px;
   color: var(--ag-muted);
+}
+.ag-row:has(> .ag-holds) > .ag-main {
+  padding-bottom: 2px;
 }
 /* A row's pin marker. (The Pinned group is a quiet label above its rows; the team header
    below it, with its own rule, closes it.) */
@@ -474,6 +517,46 @@
     inset 0 0 0 1px var(--ag-face-ring),
     0 0 0 1px var(--ag-tab-cut, var(--ag-bg)),
     0 0 0 2.5px var(--ag-tab-ring, var(--ag-muted));
+}
+/* An agent chat tab's status ring, outside the active tab's own ring: green with a slight pulse
+   while it works (the only one that moves), steady yellow when it needs you, steady green when
+   ready, red when it failed, grey when it stopped. Reduced motion stops the pulse. */
+.ag-tab-face-ring {
+  position: absolute;
+  inset: -3px;
+  border-radius: 999px;
+  border: 1.5px solid var(--ag-tab-status-ring);
+  pointer-events: none;
+}
+.ag-tab-face-ring[data-ring="working"],
+.ag-tab-face-ring[data-ring="ready"] {
+  --ag-tab-status-ring: var(--cs-status-done);
+}
+.ag-tab-face-ring[data-ring="needs"] {
+  --ag-tab-status-ring: var(--cs-status-needs);
+}
+.ag-tab-face-ring[data-ring="failed"] {
+  --ag-tab-status-ring: var(--cs-status-failed);
+}
+.ag-tab-face-ring[data-ring="stopped"] {
+  --ag-tab-status-ring: var(--cs-status-idle);
+}
+.ag-tab-face-ring[data-ring="working"] {
+  animation: ag-tab-ring-pulse 1.8s ease-in-out infinite;
+}
+@keyframes ag-tab-ring-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ag-tab-face-ring[data-ring="working"] {
+    animation: none;
+  }
 }
 /* The live status, on the face's lower-right corner, cut out by the tab's own background (a
    hollow dot's hole shows that background, not the face). Nothing shows while there is no
@@ -770,11 +853,6 @@
 .ag-row[data-actions]:focus-within .ag-line1 {
   padding-inline-end: calc(var(--ag-row-actions-n, 3) * 26px);
 }
-/* The Pin action says it while the actions show; the marker would only repeat it. */
-.ag-row[data-actions]:hover .ag-pin-mark,
-.ag-row[data-actions]:focus-within .ag-pin-mark {
-  display: none;
-}
 .ag-row-actions {
   position: absolute;
   /* Centred on line one: the row's 6px top inset plus half of line one, less half a 20px button. */
@@ -929,11 +1007,53 @@
   display: inline-flex;
   flex: none;
 }
-/* In a row the status dot owns the bottom-right corner, so the role piece takes the
-   bottom-left one (the face's number tag is top-left). Cards have no dot and keep it right. */
-.ag-avatar-wrap .ag-piece {
-  right: auto;
-  left: -3px;
+/* The present ring (D51): an agent the person let use their apps wears a bright ring in its own
+   colour. It is the face's only ring: the status line under the name says what it is doing. */
+.ag-avatar-wrap[data-present]::after,
+.ag-tab-face[data-present]::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border-radius: 999px;
+  pointer-events: none;
+  box-shadow: 0 0 0 2px var(--ag-present, var(--ag-guide, var(--accent)));
+}
+/* On a tab's smaller face, the same ring sits closer. */
+.ag-tab-face[data-present]::after {
+  inset: -3px;
+}
+/* The face opens the presence menu. */
+.ag-avatar-wrap[data-testid="agent-face-menu"] {
+  cursor: pointer;
+}
+/* A role's new session (a handoff): a small mark above the name that fades. */
+.ag-fresh {
+  align-self: flex-start;
+  font-size: 10px;
+  line-height: 13px;
+  font-weight: 600;
+  color: var(--cs-accent, var(--accent));
+  animation: ag-fresh-fade 4s ease forwards;
+}
+@keyframes ag-fresh-fade {
+  0%,
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ag-fresh {
+    animation: none;
+  }
+}
+/* The face's corner status mark stays for screen readers only: the status line under the name
+   shows the dot and the word. */
+.ag-avatar-wrap > .ag-avatar-dot {
+  opacity: 0;
+  clip-path: inset(50%);
 }
 .ag-avatar-dot {
   position: absolute;
@@ -963,25 +1083,7 @@
    reads as a pale disc on a light panel. The row's amber bar and ask line keep calling. */
 .ag-avatar-dot .cs-mark-halo {
   opacity: 0.22;
-  animation-name: ag-dot-call;
-}
-@keyframes ag-dot-call {
-  0% {
-    transform: scale(1);
-    opacity: 0.55;
-  }
-  65% {
-    transform: scale(1.45);
-    opacity: 0;
-  }
-  66% {
-    transform: scale(1);
-    opacity: 0;
-  }
-  100% {
-    transform: scale(1);
-    opacity: 0.22;
-  }
+  animation: none;
 }
 @media (prefers-reduced-motion: reduce) {
   .ag-avatar-dot .cs-mark-halo {
@@ -1078,12 +1180,13 @@
   outline-offset: -1px;
 }
 
-/* The filter menu: Teams checklist, Show, Arrange. */
+/* The filter menu: Show, Arrange. Fixed to the window, out of the dock's
+   clipping; the find field places it (top or bottom, right, max-height) toward the side with room. */
 .ag-fpop {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
+  position: fixed;
   z-index: 30;
+  display: flex;
+  flex-direction: column;
   width: 232px;
   max-height: 420px;
   overflow-y: auto;
@@ -1094,6 +1197,23 @@
   box-shadow:
     0 0 0 1px var(--ag-line),
     0 10px 28px rgb(0 0 0 / 0.22);
+}
+/* With too little room the Show section scrolls (at least two rows of it). What follows it stays
+   in view, and more below fades in. */
+.ag-fm-scroll {
+  flex: 0 1 auto;
+  min-height: 72px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.ag-fm-scroll[data-section="Show"] {
+  min-height: 52px;
+}
+.ag-fm-scroll[data-more] {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
+}
+.ag-fpop > :not(.ag-fm-scroll) {
+  flex: none;
 }
 .ag-fm-sec {
   padding: 10px 6px 4px;
@@ -1106,20 +1226,13 @@
 .ag-fm-sec:first-child {
   padding-top: 6px;
 }
-/* Every section after the first opens on the same hairline, so Teams, Show and Arrange read as
-   three equal parts. */
+/* Every section after the first opens on the same hairline, so Show and Arrange read as equal
+   parts. */
 .ag-fm-sec:not(:first-child) {
   margin: 6px 2px 0;
   padding: 10px 4px 4px;
   border-top: 1px solid var(--ag-line);
 }
-.ag-fm-orgname {
-  padding: 2px 6px 2px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--ag-muted);
-}
-.ag-fm-team,
 .ag-fm-item {
   display: flex;
   align-items: center;
@@ -1130,35 +1243,15 @@
   font-size: 12px;
   text-align: left;
 }
-.ag-fm-team:hover,
 .ag-fm-item:hover {
   background: var(--ag-hover);
 }
-.ag-fm-item:focus-visible,
-.ag-fm-team:has(input:focus-visible) {
+.ag-fm-item:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
-.ag-fm-team input:focus-visible {
-  outline: none;
-}
-.ag-fm-team input {
-  flex: none;
-  width: 14px;
-  min-width: 0;
-  height: 14px;
-  margin: 0;
-  accent-color: var(--cs-accent, var(--accent));
-}
-/* The last team shown stays checked: its box reads as fixed, and its title says why. */
-.ag-fm-team:has(input:disabled) {
-  cursor: default;
-}
-.ag-fm-team input:disabled {
-  opacity: 0.55;
-}
-/* One 14px slot for the checkbox or status mark, so Teams and Show labels start at one x. The
-   mark sets its own 8px width inline, so the slot is held by min-width. */
+/* One 14px slot for the status mark, so the Show labels start at one x. The mark sets its own
+   8px width inline, so the slot is held by min-width. */
 .ag-fm-item > :first-child {
   flex: none;
   width: 14px;
@@ -1166,7 +1259,6 @@
   display: grid;
   place-items: center;
 }
-.ag-fm-team > span:nth-child(2),
 .ag-fm-item > span:nth-child(2) {
   flex: 1 1 auto;
   min-width: 0;
@@ -1211,66 +1303,7 @@
   outline-offset: -1px;
 }
 
-/* A team header: org › team, in the pane's ink, over a rule. A team takes no hue: colour in the
-   pane means status (dots, the needs-you amber) and machine (a remote agent's mark). */
-.ag-team + .ag-team {
-  margin-top: 4px;
-}
-/* The team's heading holds only its fold button. */
-.ag-team-title {
-  margin: 0;
-  font: inherit;
-}
-.ag-team-head {
-  position: relative;
-  z-index: 3;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  width: 100%;
-  min-height: 28px;
-  /* The text starts on the column the cards' contents start on (15px); the chevron ends where a
-     card's own chevron does. */
-  padding: 5px 16px 5px 15px;
-  font-size: 11.5px;
-  font-weight: 600;
-  text-align: left;
-  background: var(--ag-bg);
-  /* The rule under the header, a step firmer than a card's edge: the team is the larger break. */
-  box-shadow: 0 1px 0 color-mix(in oklab, var(--ag-text) 26%, var(--ag-bg));
-  transition: background-color 120ms ease;
-}
-.ag-team-head:hover,
-.ag-team:has(.ag-team-funnel:hover) .ag-team-head {
-  background: var(--ag-hover);
-}
-.ag-team-head:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
-}
-.ag-team-org,
-.ag-team-name {
-  white-space: nowrap;
-}
-.ag-team-org {
-  /* A step quieter than the team name, which takes the full ink. */
-  font-weight: 500;
-  color: var(--ag-muted);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.ag-team-name {
-  color: var(--ag-text);
-  font-weight: 650;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.ag-team-sep {
-  color: var(--ag-faint);
-  font-weight: 400;
-}
+/* A needs-you count beside the pane's title. */
 .ag-team-need {
   display: inline-flex;
   align-items: center;
@@ -1280,60 +1313,6 @@
   font-weight: 600;
   color: var(--ag-needs-text);
 }
-.ag-team-chevron {
-  margin-left: auto;
-  color: var(--ag-faint);
-  /* Tailwind's -rotate-90 sets the rotate property; a transform here as well would add to it
-     and turn a folded team's chevron upside down. */
-  transition:
-    opacity 120ms ease,
-    rotate 120ms ease;
-}
-/* A team's funnel: the workspace card's filter, in the same 18px slot over the chevron (the
-   chevron's centre, 16px + 6px in from the right). Hover or focus swaps it in; on, it stays lit. */
-.ag-team {
-  position: relative;
-}
-.ag-team-funnel {
-  position: absolute;
-  z-index: 4;
-  top: 50%;
-  right: 13px;
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  margin-top: -9px;
-  border-radius: 4px;
-  color: var(--ag-faint);
-  opacity: 0;
-  transition:
-    opacity 120ms ease,
-    color 120ms ease,
-    background-color 120ms ease;
-}
-.ag-team:hover .ag-team-funnel,
-.ag-team:focus-within .ag-team-funnel,
-.ag-team-funnel[aria-pressed="true"] {
-  opacity: 1;
-}
-.ag-team[data-funnel]:hover .ag-team-chevron,
-.ag-team[data-funnel]:focus-within .ag-team-chevron,
-.ag-team[data-funnel="on"] .ag-team-chevron {
-  opacity: 0;
-}
-.ag-team-funnel:hover {
-  color: var(--ag-text);
-  background: color-mix(in oklab, var(--ag-text) 10%, transparent);
-}
-.ag-team-funnel[aria-pressed="true"] {
-  color: var(--cs-accent, var(--accent));
-}
-.ag-team-funnel:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -1px;
-}
-
 /* A workspace card: the body folds it, the name folds it too, and the arrow (on hover or focus)
    filters the list to it. The card is not a button, so it holds no nested buttons. */
 .ag-ws-head-row {
@@ -1441,14 +1420,10 @@
     opacity 120ms ease,
     rotate 120ms ease;
 }
-/* Reduced motion: a fold's chevron turns at once, and the needs-you bar does not grow. */
+/* Reduced motion: a fold's chevron turns at once. */
 @media (prefers-reduced-motion: reduce) {
-  .ag-team-chevron,
   .ag-ws-chevron {
     transition: opacity 120ms ease;
-  }
-  .ag-row[data-needs="true"]::after {
-    transition: none;
   }
 }
 .ag-ws-arrow {
@@ -1786,9 +1761,55 @@ html[data-ag-card-drag="refused"] * {
   background: var(--ag-bg);
   border: 1px solid var(--ag-control);
 }
-.ag-quick-send-close {
-  width: 26px;
-  padding: 0;
+/* The popover's Chat | CLI switch: two icons in a segmented control, the shown view raised. */
+.ag-popup-views {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--cs-radius);
+  background: color-mix(in srgb, var(--ag-text) 7%, var(--ag-bg));
+}
+.ag-popup-views > button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 22px;
+  border-radius: calc(var(--cs-radius) - 2px);
+  color: var(--ag-muted);
+}
+.ag-popup-views > button:hover {
+  color: var(--ag-text);
+}
+.ag-popup-views > button[aria-pressed="true"] {
+  background: var(--ag-bg);
+  color: var(--ag-text);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ag-text) 18%, transparent);
+}
+/* The popover's facts line: story, workspace, last active, the app it is using. */
+.ag-popup-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--ag-line);
+  font-size: var(--cs-text-xs);
+  color: var(--ag-muted);
+}
+.ag-popup-facts b {
+  font-weight: 500;
+  color: color-mix(in srgb, var(--ag-text) 84%, var(--ag-bg));
+}
+.ag-popup-using {
+  color: var(--ag-text);
+}
+/* The agent's question, answered in place, under the facts. */
+.ag-popup-ask {
+  margin: 8px 8px 0;
+}
+/* A switch between the popover's views redraws it in place: no entrance again. */
+.ag-quick-send[data-switched] {
+  animation: none;
 }
 .ag-quick-send-terminal {
   position: relative;
@@ -1948,6 +1969,12 @@ html[data-ag-card-drag="refused"] * {
   --ibx-accent-ink: var(--ag-bg);
   --ibx-accent-wash: color-mix(in oklab, var(--ag-text) 7%, transparent);
   --ibx-accent-line: color-mix(in oklab, var(--ag-text) 28%, transparent);
+}
+/* In the quick look's frame the body fills its sized slot: no inset to undo, no rule of its own. */
+.ag-chat-body.ag-chat-body-framed {
+  margin: 0;
+  border-top: 0;
+  border-radius: 0;
 }
 .ag-chat-body :focus-visible {
   outline-color: var(--ring);
@@ -2111,50 +2138,10 @@ html[data-ag-card-drag="refused"] * {
   font-size: 11px;
 }
 
-/* Management is another arrangement of the same session rows. */
-.ag-view-switch {
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  background: var(--ag-hover);
-  border-radius: 5px;
-}
-.ag-view-switch button {
-  padding: 2px 5px;
-  font-size: 11px;
-  color: var(--ag-muted);
-  border-radius: 3px;
-}
-.ag-view-switch button[aria-pressed="true"] {
-  background: var(--ag-bg);
-  color: var(--ag-text);
-  font-weight: 600;
-}
-.ag-view-switch button:hover {
-  color: var(--ag-text);
-}
-.ag-view-switch button:focus-visible,
 .ag-manager-fold:focus-visible,
-.ag-native-detail:focus-visible,
-.ag-group-scope select:focus-visible {
+.ag-native-detail:focus-visible {
   outline: 1px solid var(--ag-text);
   outline-offset: 2px;
-}
-.ag-group-scope {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0 8px 6px;
-  font-size: 11px;
-  color: var(--ag-muted);
-}
-.ag-group-scope select {
-  min-width: 0;
-  flex: 1;
-  color: var(--ag-text);
-  background: var(--ag-bg);
-  border-radius: 3px;
-  padding: 3px;
 }
 .ag-rail-head {
   margin: 8px 15px 3px;
@@ -2168,21 +2155,36 @@ html[data-ag-card-drag="refused"] * {
 .ag-row[data-manager-view] .ag-main {
   flex-basis: calc(100% - 8px);
 }
+/* A tree's lines, per parent: each parent's rail drops from under its face at its centre; at each
+   child's centre a 6px curve turns right into a stub that stops short of the child's face. The
+   face centre sits 20px down a row (6px padding, 1px nudge, half a 26px face); the elbow is 19.5px tall plus its 1px border, so its line lands on that centre. */
 .ag-tree-guide {
   position: absolute;
+  inset: 0;
+  pointer-events: none;
+  --ag-guide-line: color-mix(in oklab, var(--ag-guide) 40%, var(--ag-bg));
+}
+.ag-tree-rail,
+.ag-tree-elbow,
+.ag-tree-stem {
+  position: absolute;
+  /* Each piece wears the colour of the parent whose rail it is, at 40% on the panel. */
+  --ag-guide-line: color-mix(in oklab, var(--ag-rail-owner, var(--ag-guide)) 40%, var(--ag-bg));
+  border-left: 1px solid var(--ag-guide-line);
+}
+.ag-tree-rail {
   top: 0;
   bottom: 0;
-  width: 1px;
-  background: var(--ag-guide);
-  pointer-events: none;
 }
-.ag-tree-guide::after {
-  content: "";
-  position: absolute;
-  top: 20px;
-  height: 1px;
-  width: var(--ag-elbow-width);
-  background: var(--ag-guide);
+.ag-tree-elbow {
+  top: 0;
+  height: 19.5px;
+  border-bottom: 1px solid var(--ag-guide-line);
+  border-bottom-left-radius: 6px;
+}
+.ag-tree-stem {
+  top: 36px;
+  bottom: 0;
 }
 .ag-manager-fold {
   position: absolute;
@@ -2256,14 +2258,6 @@ html[data-ag-card-drag="refused"] * {
     min-height: 38px;
     padding-block: 4px;
   }
-  .ag-view-switch {
-    order: 1;
-    flex-basis: 100%;
-    margin: 3px 6px;
-  }
-  .ag-view-switch button {
-    flex: 1;
-  }
 }
 
 .ag-folded-count {
@@ -2317,4 +2311,34 @@ html[data-ag-card-drag="refused"] * {
 .cs-preview-badge {
   border-color: var(--cs-preview-line, var(--border));
   color: var(--cs-preview-ink, color-mix(in oklab, var(--foreground) 82%, var(--background)));
+}
+
+/* The mood on a row's face: a 14px disc filled with the row's colour, a 1px ring of its own hue
+   and a 12px glyph. Bottom right, or top right while the amber ? holds the bottom corner. A mood
+   takes the status dot's place, so the dot is not drawn beside it. */
+.ag-avatar-wrap .ag-mood {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  z-index: 1;
+  border-radius: 50%;
+  color: var(--ag-mood-color, var(--ag-muted));
+  background: var(--ag-row-bg, var(--ag-bg));
+  box-shadow: inset 0 0 0 1px currentColor;
+  pointer-events: none;
+}
+.ag-avatar-wrap .ag-mood[data-corner="top-right"] {
+  top: -4px;
+  bottom: auto;
+}
+.ag-mood[data-mood="sunny"] {
+  --ag-mood-color: var(--cs-state-ok, #d19a1a);
+}
+.ag-mood[data-mood="struggling"],
+.ag-mood[data-mood="blocked"] {
+  --ag-mood-color: var(--cs-state-failed, #d14343);
 }

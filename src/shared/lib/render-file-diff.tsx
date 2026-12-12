@@ -132,7 +132,11 @@ export function renderFileDiff(args: FileDiffArgs): ReactElement {
     case "image":
     case "excalidraw":
       return <RenderedFileDiff {...args} fileType={fileType} />;
+    // A binary document is a code diff as it was before it had a viewer: the surface gates it.
     case "code":
+    case "pdf":
+    case "doc":
+    case "sheet":
       return <CodeFileDiff {...args} />;
     default: {
       const _exhaustive: never = fileType;

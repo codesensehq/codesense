@@ -2,100 +2,98 @@
 import { test, expect } from "./harness";
 import { AGENT_LIST_PANE, agentListFixtures } from "./agent-list-fixtures";
 
-for (const arrange of ["teams", "manager"]) {
-  test(`subagents override idle and stalled, with needs-you and crash precedence in ${arrange}`, async ({
-    mountPane,
-  }) => {
-    const fixtures = agentListFixtures(6, arrange);
-    fixtures.height = 1000;
-    for (const [i, status, model, subs] of [
-      [0, "idle", "opus", 2],
-      [1, "stalled", "opus", 1],
-      [2, "idle", "codex", 2],
-      [3, "paused", "opus", 1],
-      [4, "crashed", "codex", 2],
-      [5, "blocked", "codex", 1],
-    ] as const) {
-      Object.assign(fixtures.sessions![i], {
-        effectiveStatus: status,
-        model,
-        subagents: subs,
-        needsYouKind: null,
-        pendingAsk: null,
-      });
-    }
-    const pane = await mountPane(AGENT_LIST_PANE, fixtures);
-    for (const [id, count] of [
-      ["s0", 2],
-      ["s1", 1],
-      ["s2", 2],
-    ] as const) {
-      const row = pane.frame.locator(`[data-agent-id="${id}"]`);
-      await expect(row.locator(".al-state")).toContainText("Working");
-      await expect(row.locator(".al-state .al-subs")).toHaveText(String(count));
-      await expect(row.locator(".al-dot")).toHaveAttribute(
-        "aria-label",
-        `Working · ${count} ${count === 1 ? "subagent" : "subagents"}`,
-      );
-    }
-    for (const id of ["s3", "s4", "s5"]) {
-      const row = pane.frame.locator(`[data-agent-id="${id}"]`);
-      await expect(row.locator(".al-state")).not.toContainText("Working");
-      await expect(row.locator(".al-state .al-subs")).toHaveCount(0);
-    }
-  });
-
-  test(`needs-you updates in place in ${arrange}`, async ({ mountPane }) => {
-    const fixtures = agentListFixtures(5, arrange);
-    fixtures.height = 1000;
-    const pane = await mountPane(AGENT_LIST_PANE, fixtures);
-    const order = () =>
-      pane.frame
-        .locator(".al-row")
-        .evaluateAll((rows) => rows.map((r) => (r as HTMLElement).dataset.agentId));
-    await expect(pane.frame.locator('[data-agent-id="s4"]')).toBeVisible();
-    const before = await order();
-    const top = (await pane.frame.locator('[data-agent-id="s3"]').boundingBox())!.y;
-    await pane.upsert("sessions", {
-      ...fixtures.sessions![3],
-      effectiveStatus: "awaiting-answer",
-      needsYouKind: "question",
-      pendingAsk: "Choose a branch",
-    });
-    await expect(pane.frame.locator('[data-agent-id="s3"]')).toHaveAttribute("data-waiting", "");
-    expect(await order()).toEqual(before);
-    expect((await pane.frame.locator('[data-agent-id="s3"]').boundingBox())!.y).toBe(top);
-  });
-
-  for (const action of ["Quick view", "Messages"]) {
-    test(`${action} is available on hover and focus in ${arrange}`, async ({ mountPane }) => {
-      const pane = await mountPane(AGENT_LIST_PANE, agentListFixtures(1, arrange));
-      const row = pane.frame.locator('[data-agent-id="s0"]');
-      await row.locator(".al-main").hover();
-      const button = row.getByRole("button", {
-        name: `${action} ${action === "Quick view" ? "of" : "for"} Agent 0`,
-        exact: true,
-      });
-      await button.focus();
-      await expect(button).toBeFocused();
-      const style = await row.evaluate((r) => ({
-        actions: getComputedStyle(r.querySelector(".al-acts")!).opacity,
-        state: getComputedStyle(r.querySelector(".al-state")!).visibility,
-      }));
-      expect(Number(style.actions)).toBe(1);
-      expect(style.state).toBe("hidden");
-      await button.click();
-      await expect(
-        pane.page.getByTestId(action === "Quick view" ? "agent-quick-send" : "agent-inbox-chat"),
-      ).toBeVisible();
+test(`subagents override idle and stalled, with needs-you and crash precedence`, async ({
+  mountPane,
+}) => {
+  const fixtures = agentListFixtures(6);
+  fixtures.height = 1000;
+  for (const [i, status, model, subs] of [
+    [0, "idle", "opus", 2],
+    [1, "stalled", "opus", 1],
+    [2, "idle", "codex", 2],
+    [3, "paused", "opus", 1],
+    [4, "crashed", "codex", 2],
+    [5, "blocked", "codex", 1],
+  ] as const) {
+    Object.assign(fixtures.sessions![i], {
+      effectiveStatus: status,
+      model,
+      subagents: subs,
+      needsYouKind: null,
+      pendingAsk: null,
     });
   }
+  const pane = await mountPane(AGENT_LIST_PANE, fixtures);
+  for (const [id, count] of [
+    ["s0", 2],
+    ["s1", 1],
+    ["s2", 2],
+  ] as const) {
+    const row = pane.frame.locator(`[data-agent-id="${id}"]`);
+    await expect(row.locator(".al-state")).toContainText("Working");
+    await expect(row.locator(".al-state .al-subs")).toHaveText(String(count));
+    await expect(row.locator(".al-dot")).toHaveAttribute(
+      "aria-label",
+      `Working · ${count} ${count === 1 ? "subagent" : "subagents"}`,
+    );
+  }
+  for (const id of ["s3", "s4", "s5"]) {
+    const row = pane.frame.locator(`[data-agent-id="${id}"]`);
+    await expect(row.locator(".al-state")).not.toContainText("Working");
+    await expect(row.locator(".al-state .al-subs")).toHaveCount(0);
+  }
+});
+
+test(`needs-you updates in place`, async ({ mountPane }) => {
+  const fixtures = agentListFixtures(5);
+  fixtures.height = 1000;
+  const pane = await mountPane(AGENT_LIST_PANE, fixtures);
+  const order = () =>
+    pane.frame
+      .locator(".al-row")
+      .evaluateAll((rows) => rows.map((r) => (r as HTMLElement).dataset.agentId));
+  await expect(pane.frame.locator('[data-agent-id="s4"]')).toBeVisible();
+  const before = await order();
+  const top = (await pane.frame.locator('[data-agent-id="s3"]').boundingBox())!.y;
+  await pane.upsert("sessions", {
+    ...fixtures.sessions![3],
+    effectiveStatus: "awaiting-answer",
+    needsYouKind: "question",
+    pendingAsk: "Choose a branch",
+  });
+  await expect(pane.frame.locator('[data-agent-id="s3"]')).toHaveAttribute("data-waiting", "");
+  expect(await order()).toEqual(before);
+  expect((await pane.frame.locator('[data-agent-id="s3"]').boundingBox())!.y).toBe(top);
+});
+
+for (const action of ["Quick view", "Messages"]) {
+  test(`${action} is available on hover and focus`, async ({ mountPane }) => {
+    const pane = await mountPane(AGENT_LIST_PANE, agentListFixtures(1));
+    const row = pane.frame.locator('[data-agent-id="s0"]');
+    await row.locator(".al-main").hover();
+    const button = row.getByRole("button", {
+      name: `${action} ${action === "Quick view" ? "of" : "for"} Agent 0`,
+      exact: true,
+    });
+    await button.focus();
+    await expect(button).toBeFocused();
+    const style = await row.evaluate((r) => ({
+      actions: getComputedStyle(r.querySelector(".al-acts")!).opacity,
+      state: getComputedStyle(r.querySelector(".al-state")!).visibility,
+    }));
+    expect(Number(style.actions)).toBe(1);
+    expect(style.state).toBe("hidden");
+    await button.click();
+    await expect(
+      pane.page.getByTestId(action === "Quick view" ? "agent-quick-send" : "agent-inbox-chat"),
+    ).toBeVisible();
+  });
 }
 
 test("dealt fallback faces match the host resolver when face facts have not arrived", async ({
   mountPane,
 }) => {
-  const fixtures = agentListFixtures(5, "teams");
+  const fixtures = agentListFixtures(5);
   fixtures.height = 1000;
   fixtures.sessions!.forEach((s, i) => {
     s.subagents = 0;
@@ -124,7 +122,7 @@ test("dealt fallback faces match the host resolver when face facts have not arri
 test("markdown activity is one line and long or missing names stay contained", async ({
   mountPane,
 }) => {
-  const fixtures = agentListFixtures(3, "teams");
+  const fixtures = agentListFixtures(3);
   fixtures.width = 236;
   fixtures.sessions![0].progress = {
     note: "**Review** the `pane`\n- Keep **layout** stable",

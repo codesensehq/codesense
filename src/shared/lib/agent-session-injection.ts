@@ -179,9 +179,12 @@ export const defaultInjectDeps: InjectDeps = {
           ...r,
           activityWrapped: true,
         }))
-      : submitPtyLine(sessionId, line).then((r) => ({ ...r, activityWrapped: false }));
+      : submitPtyLine(sessionId, line, { origin: "agent" }).then((r) => ({
+          ...r,
+          activityWrapped: false,
+        }));
   },
-  submit: (sessionId, line) => submitPtyLine(sessionId, line),
+  submit: (sessionId, line) => submitPtyLine(sessionId, line, { origin: "agent" }),
 };
 
 /**
@@ -274,16 +277,24 @@ export async function injectAgentLine(
   return activityWrapped === undefined ? { ok: true } : { ok: true, activityWrapped };
 }
 
+/** {@link defaultInjectDeps} whose writes are an agent's input, not the person's: the host
+ *  refuses them while the session waits on a permission ask, so they can't answer it. */
+export const agentInjectDeps: InjectDeps = {
+  ...defaultInjectDeps,
+  write: (sessionId, text) => writePty(sessionId, text, "agent"),
+};
+
 /**
  * SW-GS-2d — a bare Enter "nudge" to a CONFIRMED-LIVE agent session. The agent
  * TUI batches a long line as a PASTE and holds the trailing Enter as content; a
  * DISCRETE Enter sent a moment later (outside the paste burst) submits it. Used
  * by the handshake to nudge a prime that landed but didn't submit, retried until
- * the pong confirms. No gating/throwing — fire-and-forget against a live session.
+ * the pong confirms. No gating/throwing — fire-and-forget against a live session. It is an
+ * agent's input, so a session waiting on a permission ask refuses it rather than take it as Yes.
  */
 export function pressEnter(
   sessionId: string,
-  write: (sessionId: string, text: string) => Promise<void> = writePty,
+  write: (sessionId: string, text: string) => Promise<void> = agentInjectDeps.write,
 ): Promise<void> {
   return write(sessionId, ENTER_KEY);
 }

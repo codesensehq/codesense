@@ -552,11 +552,9 @@ describe("a saved ⌃ chord", () => {
   it("setShortcut keeps a Ctrl chord in canonical form", () => {
     const result = useShortcutsStore
       .getState()
-      .setShortcut("settings.open", "Alt+CmdOrCtrl+Ctrl+ArrowRight");
+      .setShortcut("settings.open", "Alt+CmdOrCtrl+Ctrl+K");
     expect(result).toEqual({ ok: true });
-    expect(useShortcutsStore.getState().shortcuts["settings.open"]).toBe(
-      "Ctrl+CmdOrCtrl+Alt+ArrowRight",
-    );
+    expect(useShortcutsStore.getState().shortcuts["settings.open"]).toBe("Ctrl+CmdOrCtrl+Alt+K");
   });
 
   it("setShortcut refuses a ⌃ chord without ⌘", () => {

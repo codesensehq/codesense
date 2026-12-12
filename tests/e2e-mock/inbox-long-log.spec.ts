@@ -71,6 +71,8 @@ async function boot(page: Page) {
           v.invoke = (cmd, args) => {
             if (cmd === "plugin:event|listen" && args?.event === "agent-inbox-changed")
               handlers.push(Number(args.handler));
+            // No role read: the chat falls back to the thread read answered here.
+            if (cmd === "list_role_chat") return Promise.resolve(undefined);
             return cmd === "list_session_inbox" || cmd === "list_thread_inbox"
               ? Promise.resolve(make(String(args?.handle ?? args?.session ?? "x")))
               : orig(cmd, args);

@@ -407,6 +407,7 @@ mod tests {
             workspace: None,
             role: None,
             avatar: None,
+            persona: None,
             agent: Some("acme/delivery/sprint-lead".into()),
             machine_id: None,
             workspace_handle: None,

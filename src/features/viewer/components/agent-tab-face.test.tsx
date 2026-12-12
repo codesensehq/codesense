@@ -2,10 +2,10 @@
 /**
  * An agent's tab in a tile's bar: its face from its own team with its status mark, a chip for an
  * agent of another team (the name shrinks first), its model, folder and what it is doing now in
- * the tooltip, a needs-tone rule while it waits on the person and an accent dot while it has
- * arrived in the background. Nothing on it switches team. A `Profiler` around the bar, and one
- * around the tile's activity row and its switch with the Party badge, shows that another agent's
- * faces, status, progress, mail, needs-you item or room commit nothing here.
+ * the tooltip, a needs marker (no dot, no line) while it waits on the person and an accent dot
+ * while it has arrived in the background. Nothing on it switches team. A `Profiler` around the
+ * bar, and one around the tile's activity row and its switch with the Party badge, shows that
+ * another agent's faces, status, progress, mail, needs-you item or room commit nothing here.
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Profiler } from "react";
@@ -64,7 +64,6 @@ import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 
 import { resetTileTabLiveForTests } from "../lib/tile-tab-live";
 import { AgentActivityRow } from "./agent-activity-row";
-import { AgentTileSwitch } from "./agent-tile-parts";
 import { TileTabBar, type TileTab } from "./tile-tab-bar";
 import { tabFaceOfKey } from "./tile-tab-faces";
 
@@ -205,22 +204,22 @@ beforeEach(() => {
 });
 
 describe("an agent's tab", () => {
-  it("wears its face from its own team, with its status mark on it", async () => {
+  it("wears its face from its own team, ringed by its status in place of a corner dot", async () => {
     await settle([DEV, REVIEWER]);
     expect(faceOf(DEV)).toBe("alpha:face");
     expect(faceOf(REVIEWER)).toBe("beta:face");
-    expect(tabEl(DEV).querySelector("[data-agent-tab-mark]")).not.toBeNull();
+    const ring = tabEl(DEV).querySelector<HTMLElement>("[data-agent-tab-mark]");
+    expect(ring?.classList.contains("ag-tab-face-ring")).toBe(true);
+    expect(ring?.dataset.ring).toMatch(/^(working|needs|ready|failed|stopped)$/);
+    expect(ring?.getAttribute("role")).toBe("img");
+    expect(tabEl(DEV).querySelector(".ag-tab-face-status")).toBeNull();
   });
 
-  it("shows another team's chip after its name, and none for its own team", async () => {
+  it("shows no chip for an agent of another team of the same context repo", async () => {
     await settle([DEV, REVIEWER]);
+    // A chip names only another context repo, never a team.
     expect(tabEl(DEV).querySelector("[data-tile-tab-chip]")).toBeNull();
-    const chip = tabEl(REVIEWER).querySelector<HTMLElement>("[data-tile-tab-chip]")!;
-    expect(chip.textContent).toBe("beta");
-    // The chip never shrinks; the name truncates first.
-    expect(chip.className).toContain("flex-shrink-0");
-    const name = tabEl(REVIEWER).querySelector<HTMLElement>("[data-tile-tab-name]")!;
-    expect(name.compareDocumentPosition(chip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(tabEl(REVIEWER).querySelector("[data-tile-tab-chip]")).toBeNull();
   });
 
   it("puts its model, its folder and what it is doing now in its tooltip", async () => {
@@ -230,21 +229,25 @@ describe("an agent's tab", () => {
     await settle([DEV]);
     await waitFor(() =>
       expect(screen.getByRole("tab").getAttribute("title")).toBe(
-        "alpha/dev · acme · Opus 5.5 · ~/core · Running the tests",
+        "dev · acme · Opus 5.5 · ~/core · Running the tests",
       ),
     );
     expect(
-      screen.getByRole("tab", { name: "alpha/dev · acme · Opus 5.5 · ~/core · Running the tests" }),
+      screen.getByRole("tab", { name: "dev · acme · Opus 5.5 · ~/core · Running the tests" }),
     );
     // Only the folder is shown, and a git move never changes it: the face reads nothing on one.
     expect(promptOptions.get("sa")).toEqual({ followGitMoves: false });
   });
 
-  it("underlines in the needs tone while it waits on the person", async () => {
+  it("marks a tab that waits on the person, adding no dot or underline", async () => {
     await settle([DEV, QA]);
     expect(tabEl(QA).querySelector("[data-tile-tab-needs]")).toBeNull();
+    const dots = () => tabEl(QA).querySelectorAll(".rounded-full").length;
+    const before = dots();
     act(() => needsYou.push!([{ id: "agent:sq:permission", kind: "permission", session: "sq" }]));
     expect(tabEl(QA).querySelector("[data-tile-tab-needs]")).not.toBeNull();
+    // The marker sits on an element already drawn; waiting adds no dot of its own.
+    expect(dots()).toBe(before);
     expect(tabEl(DEV).querySelector("[data-tile-tab-needs]")).toBeNull();
     act(() => needsYou.push!([]));
     expect(tabEl(QA).querySelector("[data-tile-tab-needs]")).toBeNull();
@@ -259,12 +262,11 @@ describe("an agent's tab", () => {
     expect(tabEl(QA).querySelector("[data-tile-tab-arrived]")).toBeNull();
   });
 
-  it("an agent of another team opens with its chip and no team change, and nothing switches team", async () => {
+  it("an agent of another team opens with no team change, and nothing switches team", async () => {
     const setActiveTeam = vi.spyOn(useOrgStore.getState(), "setActiveTeam");
     const setActiveTeamIn = vi.spyOn(useOrgStore.getState(), "setActiveTeamIn");
     await settle([DEV, REVIEWER]);
     fireEvent.click(within(tabEl(REVIEWER)).getByRole("tab"));
-    fireEvent.click(tabEl(REVIEWER).querySelector("[data-tile-tab-chip]")!);
     expect(setActiveTeam).not.toHaveBeenCalled();
     expect(setActiveTeamIn).not.toHaveBeenCalled();
     expect(useOrgStore.getState().activeTeamName).toBe("alpha");
@@ -328,12 +330,12 @@ describe("an agent tile's activity row and switch redraw for their own agent onl
       <Profiler id="tile" onRender={() => void tile++}>
         <TooltipProvider>
           <AgentActivityRow tileKey={DEV} sessionId="sa" live={false} />
-          <AgentTileSwitch tileKey={DEV} />
         </TooltipProvider>
       </Profiler>,
     );
-    // The Party badge has read the rooms: this agent's room counts 2.
-    await waitFor(() => expect(screen.getByRole("radio", { name: /^Chat/ }).textContent).toBe("2"));
+    // The row is up, and the bar carries no Party count: the room's count is on the workspace header.
+    await screen.findByTestId("agent-activity-row");
+    expect(document.querySelector("[data-party-count]")).toBeNull();
     expect(screen.getByTestId("agent-activity-row")).toBeTruthy();
     await act(async () => new Promise((r) => setTimeout(r, 10)));
     tile = 0;
@@ -382,7 +384,7 @@ describe("an agent tab in a narrow tile", () => {
     expect(nameOf(DEV).className).not.toContain("sr-only");
     expect(nameOf(QA).className).toContain("sr-only");
     expect(tabEl(QA).querySelector("[data-agent-tab-mark]")).not.toBeNull();
-    expect(screen.getByRole("tab", { name: /^alpha\/qa/ })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /^qa/ })).toBeTruthy();
     // A file's tab has no face to stand for it, so it keeps its name.
     expect(nameOf(DOC).className).not.toContain("sr-only");
   });
@@ -395,6 +397,27 @@ describe("an agent tab in a narrow tile", () => {
 
   it("+N wears the most urgent mark of the tabs folded into it", async () => {
     barWidth = 250;
+    // The fold is measured: each tab 100 px, "+N" 40, and a lane of 180 px holds only the shown one.
+    const rect = (width: number) => ({
+      width,
+      height: 24,
+      top: 0,
+      left: 0,
+      right: width,
+      bottom: 24,
+    });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.hasAttribute("data-tile-tab")) return rect(100) as DOMRect;
+      if (this.hasAttribute("data-tile-tab-more")) return rect(40) as DOMRect;
+      return rect(0) as DOMRect;
+    });
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.querySelector(":scope > [role='tablist']") ? 180 : 0;
+    });
     useManagedSessionStore.setState({
       pendingAsks: { q1: { sessionId: "so", question: "Ship it?" } },
     } as never);
@@ -404,6 +427,7 @@ describe("an agent tab in a narrow tile", () => {
     expect(more.querySelector("[data-mark]")?.getAttribute("data-mark")).toBe("question");
     act(() => useManagedSessionStore.setState({ pendingAsks: {} }));
     expect(more.querySelector('[data-mark="question"]')).toBeNull();
+    vi.restoreAllMocks();
   });
 
   it("+N wears no mark while every folded tab is a file's", async () => {

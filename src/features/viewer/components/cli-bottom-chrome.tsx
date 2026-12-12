@@ -1,5 +1,14 @@
 // SPDX-License-Identifier: MIT
-import { Columns2, Rows2, LayoutGrid, SquareDashed, PanelBottom, FolderGit2 } from "lucide-react";
+import {
+  Columns2,
+  Rows2,
+  LayoutGrid,
+  LayoutPanelTop,
+  SquareDashed,
+  PanelBottom,
+  FolderGit2,
+  type LucideIcon,
+} from "lucide-react";
 
 import { InfoTip, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -15,6 +24,7 @@ import {
   useEpicReposOpen,
   useTabGridWorkspaceId,
   useTabGridPresetOf,
+  useTilesArrangeLayout,
 } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import { workspaceGroupKey } from "@/shared/lib/workspace-key";
 import { useActiveTeamKey } from "@/shared/lib/team-key";
@@ -27,9 +37,11 @@ import {
   CHROME_ICON_BUTTON,
 } from "@/shared/components/chrome-control";
 
+import { TileArrangeMenu } from "./tile-arrange-menu";
+
 /** Which edge of the window the chrome rides: tooltips and the preset popover open
  *  away from it. */
-type TipSide = "top" | "bottom";
+export type TipSide = "top" | "bottom";
 
 /**
  * SW-EW-35: the CLI's own bottom-chrome controls, rendered as the right-pinned
@@ -40,10 +52,10 @@ type TipSide = "top" | "bottom";
  * width calc is needed (the SW-EW-18 `StatusBar` rendered outside the viewer DOM
  * and had to align its right edge from `rightPaneOpen`/`rightPaneRatio`).
  *
- * Hosts the layout-preset picker, the console / full-screen toggle, and the
- * epic-repos toggle. Shown whenever the terminal is foreground (a workspace is
- * focused and the layout is showing the terminal — shared split OR console
- * full-screen, not the file viewer).
+ * Hosts the layout-preset picker, the console / full-screen toggle, and the epic-repos toggle. Shown
+ * whenever the terminal is foreground (a workspace is focused and the layout is
+ * showing the terminal — shared split OR console full-screen, not the file
+ * viewer).
  *
  * SW-EW-35: the chrome rides the tray in BOTH shared and console mode so the
  * CLI's controls stay put when the terminal goes full-screen. The layout-preset
@@ -115,21 +127,22 @@ function useTerminalForeground(teamKey: string): boolean {
 type PickablePreset = "columns" | "rows" | "grid";
 type ForegroundPreset = PickablePreset | "custom";
 
-/** Trigger icon + label for each preset, so the layout control's button
- *  reflects the active arrangement (not a fixed grid glyph). `"custom"` (after a
- *  manual drag-resize) falls back to the generic grid glyph. */
-const PRESET_META: Record<ForegroundPreset, { label: string; Icon: typeof LayoutGrid }> = {
-  columns: { label: "Columns", Icon: Columns2 },
-  rows: { label: "Rows", Icon: Rows2 },
-  grid: { label: "Grid", Icon: LayoutGrid },
-  custom: { label: "Custom", Icon: LayoutGrid },
+/** The name of each preset, so the layout control's button names the active arrangement;
+ *  `"custom"` is a manual drag-resize. Its glyph is one layout glyph for all of them. */
+const PRESET_META: Record<ForegroundPreset, { label: string }> = {
+  columns: { label: "Columns" },
+  rows: { label: "Rows" },
+  grid: { label: "Grid" },
+  custom: { label: "Custom" },
 };
 
 /** The preset picker (columns / rows / grid), aware of what it arranges — the
  *  same target as the ⌘⇧L cycle: an expanded workspace showing all its tabs at
  *  once arranges those tabs; otherwise the workspace mosaic, shown once it holds
  *  ≥2 tiles. Picking a preset (even the current one) lays it out evenly again.
- *  The trigger glyph + tooltip track the active preset. */
+ *  The trigger glyph + tooltip track the active preset. With tiles on and two tiles or more,
+ *  Arrange ▾ (`TileArrangeMenu`) arranges them instead, unless the workspace's terminals show as a
+ *  grid (`tilesArrangeLayout`, the rule ⌘⇧L reads too). */
 function CliLayoutControl({ teamKey, side }: { teamKey: string; side: TipSide }) {
   // SW-EW-40: reflect the ACTIVE foreground slot (the selected rail's arrangement
   // in grouped mode, the per-team slot in flat) so the preset picker AND the ≥2
@@ -141,6 +154,8 @@ function CliLayoutControl({ teamKey, side }: { teamKey: string; side: TipSide })
   const cycleShortcut = formatKeystrokeDisplay(
     useEffectiveShortcut("viewer.cycle-foreground-layout"),
   );
+  const arrangesTiles = useTilesArrangeLayout(teamKey);
+  if (arrangesTiles) return <TileArrangeMenu teamKey={teamKey} side={side} />;
   const arrangesTabs = tabGridWorkspaceId !== null && tabGridPreset !== null;
   if (!arrangesTabs && tileCount < 2) return null;
 
@@ -150,7 +165,7 @@ function CliLayoutControl({ teamKey, side }: { teamKey: string; side: TipSide })
       ? getViewerState().setTabGridPreset(teamKey, tabGridWorkspaceId, p)
       : getViewerState().setForegroundPreset(teamKey, p);
 
-  const { label: activeLabel, Icon: ActiveIcon } = PRESET_META[preset];
+  const { label: activeLabel } = PRESET_META[preset];
 
   return (
     <Popover>
@@ -164,7 +179,9 @@ function CliLayoutControl({ teamKey, side }: { teamKey: string; side: TipSide })
               aria-label={`Terminal layout: ${activeLabel}`}
               className={CHROME_ICON_BUTTON}
             >
-              <ActiveIcon {...CHROME_ICON} aria-hidden="true" />
+              {/* One layout glyph whatever the layout, so the switch never reads as a panel
+                  toggle (Columns' two panes look like the right pane's); its name says which. */}
+              <LayoutPanelTop {...CHROME_ICON} aria-hidden="true" />
             </button>
           </PopoverTrigger>
         </TooltipTrigger>
@@ -226,6 +243,15 @@ function PresetButton({
   );
 }
 
+/** A panel other than the CLI pane filling the window through the same toggle: whether it does,
+ *  the flip, and what its restore reads and shows. */
+export interface PanelFullScreen {
+  active: boolean;
+  toggle: () => void;
+  restoreLabel: string;
+  restoreIcon: LucideIcon;
+}
+
 /** SW-EW-35 AC-5: the full-screen / console toggle. A genuine toggle of the
  *  store's `toggleConsoleShared` (console↔shared) — NOT a hand-rolled
  *  `lastTerminalMode` round-trip: `setLayoutMode` records `lastTerminalMode` for
@@ -239,13 +265,14 @@ function PresetButton({
  *  SW-EW-34: this is the sole exit-full-screen affordance now (the title-bar
  *  `ConsoleTabs` row was retired). The rebindable `viewer.toggle-console`
  *  keystroke shows in the tooltip. */
-function ConsoleToggle({ side }: { side: TipSide }) {
+export function ConsoleToggle({ side, panel }: { side: TipSide; panel?: PanelFullScreen }) {
   const consoleShortcut = useEffectiveShortcut("viewer.toggle-console");
-  const isConsole = useIsConsole();
-  const onClick = () => getViewerState().toggleConsoleShared();
+  const cliConsole = useIsConsole();
+  const isConsole = panel ? panel.active : cliConsole;
+  const onClick = panel ? panel.toggle : () => getViewerState().toggleConsoleShared();
 
-  const label = isConsole ? "Back to bottom pane" : "Full screen";
-  const Icon = isConsole ? PanelBottom : SquareDashed;
+  const label = isConsole ? (panel?.restoreLabel ?? "Back to bottom pane") : "Full screen";
+  const Icon = isConsole ? (panel?.restoreIcon ?? PanelBottom) : SquareDashed;
 
   return (
     <Tooltip>

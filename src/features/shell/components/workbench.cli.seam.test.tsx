@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 
 import { createPortal } from "react-dom";
 
@@ -14,11 +14,44 @@ import { useOrgStore } from "@/shared/stores/org-store";
 import { registerVirtualTab } from "@/shared/lib/virtual-viewer-registry";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
+import { useRightBarDock } from "@/features/shell/lib/right-bar-dock";
 
 // The team views stand in as plain boxes: this file is about what the workbench itself owns
 // (the CLI, the split divider, the terminal section, the tray and the drag context).
 vi.mock("@/features/viewer/views/team-workspace-view", () => ({
   TeamWorkspaceView: ({ teamKey }: { teamKey: string }) => <div data-team-view={teamKey} />,
+}));
+// Tiles off unless a test turns them on. One promise per value, as the real read keeps one.
+const tilesFlag = vi.hoisted(() => ({
+  on: false,
+  reads: { on: Promise.resolve(true), off: Promise.resolve(false) },
+}));
+vi.mock("@/shared/lib/tiles-enabled", () => ({
+  tilesEnabled: () => (tilesFlag.on ? tilesFlag.reads.on : tilesFlag.reads.off),
+}));
+// The right slot off unless a test turns it on.
+const rightFlag = vi.hoisted(() => ({ on: false }));
+vi.mock("@/shared/lib/tiles-right-slot", () => ({
+  tilesRightSlotEnabled: async () => rightFlag.on,
+}));
+// The launch's tile layouts restore when a test says, and the pin return is only watched.
+const launch = vi.hoisted(() => {
+  const state = { restore: () => {}, restored: Promise.resolve() };
+  return {
+    state,
+    reset() {
+      state.restored = new Promise<void>((resolve) => (state.restore = resolve));
+    },
+    returnPinnedTiles: vi.fn(async (_org: string, _scope: string) => {}),
+  };
+});
+vi.mock("@/shared/stores/viewer-store", async (original) => ({
+  ...(await original<typeof import("@/shared/stores/viewer-store")>()),
+  whenTileLayoutsRestored: () => launch.state.restored,
+}));
+vi.mock("@/features/shell/lib/pinned-edge-store", async (original) => ({
+  ...(await original<typeof import("@/features/shell/lib/pinned-edge-store")>()),
+  returnPinnedTiles: launch.returnPinnedTiles,
 }));
 const cliCrash = vi.hoisted(() => ({ active: false }));
 // The tiles say which team they were given.
@@ -32,6 +65,20 @@ vi.mock("@/features/viewer/components/workspace-terminal-panels", () => ({
   },
   WorkspaceInitOverlay: () => null,
 }));
+
+const trayCrash = vi.hoisted(() => ({ active: false }));
+// The real tray, unless a test makes it throw.
+vi.mock("@/features/viewer/components/shared-workspace-tray", async (importOriginal) => {
+  const real =
+    await importOriginal<typeof import("@/features/viewer/components/shared-workspace-tray")>();
+  return {
+    ...real,
+    SharedWorkspaceTray: (props: { teamKey: string }) => {
+      if (trayCrash.active) throw new Error("tray crashed");
+      return <real.SharedWorkspaceTray {...props} />;
+    },
+  };
+});
 
 // The workbench's DndContext as drawn: a test drives a drag through its own handlers.
 const dnd = vi.hoisted(() => ({
@@ -64,6 +111,8 @@ import {
 } from "@/features/shell/right-pane/panel-maximize-boundary";
 import { registerBuiltinPanels } from "@/features/shell/right-pane/builtin-panels";
 import { revealSlot } from "@/features/shell/slots/reveal-slot";
+import { useSlotAreas, workspaceScopeOf } from "@/features/shell/slots/slot-areas";
+import { MAIN_FLOOR_VAR } from "@/features/viewer/components/terminal-split-divider";
 import { INBOX_PANEL_ID, SCRATCH_PANEL_ID } from "@/features/shell/right-pane/right-pane-layout";
 
 const A = `${MOCK_ORG_SLUG}:default`;
@@ -154,6 +203,7 @@ describe("Workbench: one CLI, one divider, one tray, one drag context", () => {
 
   afterEach(() => {
     cliCrash.active = false;
+    trayCrash.active = false;
     cleanup();
     vi.restoreAllMocks();
     document.body.innerHTML = "";
@@ -243,6 +293,16 @@ describe("Workbench: one CLI, one divider, one tray, one drag context", () => {
     expect(q("[data-testid='workbench-viewer-region']")!.style.display).not.toBe("none");
   });
 
+  it("the pane's divider steps from its bound when the saved split is past it (the bottom slot's)", async () => {
+    seed({ layoutMode: "shared", lastTerminalMode: "shared", terminalSplitRatio: 0.97 });
+    await mount();
+    const handle = q("[data-testid='terminal-drag-handle']")!;
+    expect(handle).toHaveAttribute("aria-valuenow", "10");
+    // One step up from the pane's 10%, not from the slot's 3%.
+    fireEvent.keyDown(handle, { key: "ArrowUp" });
+    expect(useViewerStore.getState().terminalSplitRatio).toBe(0.88);
+  });
+
   it("a CLI render failure leaves the shell and team view available and retries locally", async () => {
     seed({ layoutMode: "console" });
     vi.spyOn(console, "error").mockImplementation(() => {});
@@ -254,6 +314,22 @@ describe("Workbench: one CLI, one divider, one tray, one drag context", () => {
     cliCrash.active = false;
     const retry = q("[data-crashed-team='global-cli'] button")!;
     act(() => retry.click());
+    expect(q("[data-testid='cli-panels']")).not.toBeNull();
+    expect(q("[data-crashed-team='global-cli']")).toBeNull();
+  });
+
+  it("a tray render failure shows its own retry card and leaves the CLI running", async () => {
+    seed();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    trayCrash.active = true;
+    await mount();
+    expect(q("[data-testid='cli-panels']")).not.toBeNull();
+    expect(q("[data-workspace-bar]")).toBeNull();
+    expect(document.querySelectorAll("[data-crashed-team='global-cli']")).toHaveLength(1);
+    trayCrash.active = false;
+    act(() => q("[data-crashed-team='global-cli'] button")!.click());
+    await act(async () => {});
+    expect(q("[data-workspace-bar]")).not.toBeNull();
     expect(q("[data-testid='cli-panels']")).not.toBeNull();
     expect(q("[data-crashed-team='global-cli']")).toBeNull();
   });
@@ -630,5 +706,701 @@ describe("Workbench: one CLI, one divider, one tray, one drag context", () => {
     expect(q("[data-workspace-bar]")).toBeNull();
     expect(q("[data-testid='terminal-drag-handle']")).toBeNull();
     expect(liveInstanceCount("cli")).toBe(1);
+  });
+});
+
+/** Sets the bottom panel's mode, as its Settings row does; unset, its default (pushing main up). */
+const bottomMode = (mode: "over" | "push" | undefined) =>
+  useViewerStore.setState((s) => ({
+    settings: { ...s.settings, panels: mode ? { bottom: { mode } } : undefined },
+  }));
+
+describe("Workbench: the bottom slot", () => {
+  beforeEach(() => {
+    // These rows read the split main and the slot share: the slot pushing main up. Opened over
+    // main, below, main keeps the column.
+    bottomMode("push");
+    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    installMockBackend();
+    registerBuiltinPanels();
+    useOrgStore.setState({ activeOrgSlug: MOCK_ORG_SLUG, activeTeamName: "default" });
+    useTeamSurfaceStore.setState({ trees: {} });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    document.body.innerHTML = "";
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+    useViewerStore.setState({
+      openedTeams: [],
+      layoutMode: null,
+      terminalVisible: false,
+      trayMode: {},
+      workspaces: {},
+      activeWorkspace: {},
+    });
+    bottomMode(undefined);
+    useOrgStore.setState({ activeOrgSlug: null, activeTeamName: null });
+  });
+
+  const slotOn = () =>
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+  const section = () => q("[data-testid='terminal-section']")!;
+
+  it("is one workspace slot: its strip across its top, then the one CLI, with the dock beside it", async () => {
+    seed();
+    slotOn();
+    await mount();
+    expect(section()).toHaveAttribute("data-bottom-slot");
+    const slot = q("[data-workspace-slot='bottom']")!;
+    const bar = q("[data-workspace-bar]")!;
+    const host = q("[data-xterm-host]")!;
+    expect(slot.parentElement).toBe(section());
+    expect(slot.firstElementChild!.contains(bar)).toBe(true);
+    expect(bar.compareDocumentPosition(host) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(slot.contains(host)).toBe(true);
+    expect(all("[data-workspace-bar]")).toHaveLength(1);
+    expect(liveInstanceCount("cli")).toBe(1);
+    // No Agents column sits beside the slot (Live agents is the list), and the slot holds none.
+    expect(q("[data-testid='agents-dock']")).toBeNull();
+    expect(
+      slot.querySelector("[data-testid='agents-dock'], [data-testid='agents-width-divider']"),
+    ).toBeNull();
+  });
+
+  it("shows as a split, with its edge, unless hidden; full screen fills the column, hiding main and the edge", async () => {
+    for (const saved of [
+      { layoutMode: "shared" as const, terminalVisible: false },
+      { layoutMode: "console" as const, terminalVisible: true },
+    ]) {
+      const full = saved.layoutMode === "console";
+      seed(saved);
+      slotOn();
+      await mount();
+      const display = q("[data-testid='workbench-viewer-region']")!.style.display;
+      if (full) expect(display, saved.layoutMode).toBe("none");
+      else expect(display, saved.layoutMode).not.toBe("none");
+      expect(section().style.flex, saved.layoutMode).not.toBe("0 0 0px");
+      if (full) {
+        // The whole column, as the classic pane's full screen: no floor, and no edge to drag.
+        expect(section().style.flex).toBe("1 1 0%");
+        expect(q("[data-testid='terminal-drag-handle']")).toBeNull();
+      } else {
+        // The 160px floor, which the slot's edge scales down in a column too short for two.
+        expect(section().style.minHeight).toBe("var(--cs-slot-floor, 160px)");
+        const edge = q("[data-testid='terminal-drag-handle']")!;
+        expect(edge).toHaveAttribute("role", "separator");
+        expect(edge).toHaveAttribute("aria-label", "Resize bottom");
+      }
+      // The saved fields are untouched, so turning the slot off gives them back.
+      expect(useViewerStore.getState().layoutMode).toBe(saved.layoutMode);
+      expect(useViewerStore.getState().terminalVisible).toBe(saved.terminalVisible);
+      cleanup();
+    }
+  });
+
+  it("⌘\\ hides the slot, giving main the column, then shows it again (tiles on)", async () => {
+    tilesFlag.on = true;
+    try {
+      seed({
+        layoutMode: "shared",
+        terminalVisible: true,
+        lastTerminalMode: "shared",
+        rightPaneOpen: false,
+      });
+      slotOn();
+      await mount();
+      const toggle = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-terminal")!;
+      const region = () => q("[data-testid='workbench-viewer-region']")!;
+      expect(toggle.available?.() ?? true).toBe(true);
+      expect(section().style.flex).not.toBe("0 0 0px");
+
+      act(() => toggle.run());
+      expect(useViewerStore.getState().layoutMode).toBe("viewer");
+      // Hidden: nothing of the slot keeps height, and main takes the whole column.
+      expect(section().style.flex).toBe("0 0 0px");
+      expect(section().style.minHeight).toBe("");
+      // jsdom keeps a var() flex beside the longhands written after it, so read the grow.
+      expect(region().style.flexGrow).toBe("1");
+      // The strip hides with the slot, so its top edge stays as the pane's kept border: a
+      // collapsed button that opens it again.
+      const kept = q("[data-testid='terminal-drag-handle']")!;
+      expect(kept).toHaveAttribute("role", "button");
+      expect(kept).toHaveAttribute("aria-expanded", "false");
+      expect(kept.getAttribute("aria-label")).toMatch(/^Expand bottom slot/);
+
+      act(() => toggle.run());
+      expect(useViewerStore.getState().layoutMode).toBe("shared");
+      expect(section().style.flex).not.toBe("0 0 0px");
+      expect(section().style.minHeight).toBe("var(--cs-slot-floor, 160px)");
+      expect(q("[data-testid='terminal-drag-handle']")).toHaveAttribute("role", "separator");
+    } finally {
+      tilesFlag.on = false;
+    }
+  });
+
+  it("a saved hidden slot starts hidden, and its kept edge opens it at the saved size", async () => {
+    for (const open of ["click", "Enter"] as const) {
+      seed({
+        layoutMode: "viewer",
+        terminalVisible: false,
+        lastTerminalMode: "shared",
+        terminalSplitRatio: 0.6,
+      });
+      slotOn();
+      await mount();
+      expect(section().style.flex, open).toBe("0 0 0px");
+      const kept = q("[data-testid='terminal-drag-handle']")!;
+      expect(kept, open).toHaveAttribute("aria-expanded", "false");
+      if (open === "click") fireEvent.click(kept);
+      else fireEvent.keyDown(kept, { key: "Enter" });
+      expect(useViewerStore.getState().layoutMode, open).toBe("shared");
+      expect(useViewerStore.getState().terminalSplitRatio, open).toBe(0.6);
+      expect(section().style.flex, open).toContain("0.6");
+      expect(q("[data-testid='terminal-drag-handle']"), open).toHaveAttribute("role", "separator");
+      cleanup();
+    }
+  });
+
+  it("a click, Enter or Space on its edge collapses it, as ⌘\\ does: one hidden state", async () => {
+    const toggle = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-terminal")!;
+    const edge = () => q("[data-testid='terminal-drag-handle']")!;
+    for (const collapse of ["click", "Enter", " "] as const) {
+      seed({ lastTerminalMode: "shared", terminalSplitRatio: 0.6 });
+      slotOn();
+      await mount();
+      expect(edge(), collapse).toHaveAttribute("role", "separator");
+      if (collapse === "click") fireEvent.click(edge());
+      else fireEvent.keyDown(edge(), { key: collapse });
+      expect(useViewerStore.getState().layoutMode, collapse).toBe("viewer");
+      expect(section().style.flex, collapse).toBe("0 0 0px");
+      expect(edge(), collapse).toHaveAttribute("aria-expanded", "false");
+      // ⌘\ opens what the edge collapsed, at the saved height.
+      act(() => toggle.run());
+      expect(useViewerStore.getState().layoutMode, collapse).toBe("shared");
+      expect(useViewerStore.getState().terminalSplitRatio, collapse).toBe(0.6);
+      expect(edge(), collapse).toHaveAttribute("role", "separator");
+      // And the edge opens what ⌘\ collapsed.
+      act(() => toggle.run());
+      expect(useViewerStore.getState().layoutMode, collapse).toBe("viewer");
+      fireEvent.click(edge());
+      expect(useViewerStore.getState().layoutMode, collapse).toBe("shared");
+      expect(section().style.flex, collapse).toContain("0.6");
+      cleanup();
+    }
+  });
+
+  it("pushes main up by default", async () => {
+    bottomMode(undefined);
+    seed({ lastTerminalMode: "shared", terminalSplitRatio: 0.6 });
+    slotOn();
+    await mount();
+    expect(section()).toHaveAttribute("data-panel-mode", "push");
+    expect(section().style.zIndex).toBe("");
+  });
+
+  describe("opened over main, as chosen", () => {
+    beforeEach(() => bottomMode("over"));
+    afterEach(() => {
+      tilesFlag.on = false;
+    });
+    const region = () => q("[data-testid='workbench-viewer-region']")!;
+    const edge = () => q("[data-testid='terminal-drag-handle']")!;
+
+    it("main keeps the whole column and the slot draws over its foot; hidden, as pushing", async () => {
+      tilesFlag.on = true;
+      seed({ lastTerminalMode: "shared", terminalSplitRatio: 0.6 });
+      slotOn();
+      await mount();
+      expect(section()).toHaveAttribute("data-panel-mode", "over");
+      expect(region().style.flex).toBe("1 1 0px");
+      expect(region().style.minHeight).toBe("var(--cs-main-floor, 80px)");
+      // Main is its own stacking context, so nothing it layers draws out over the slot; the slot,
+      // positioned and opaque on a layer above main's, paints over its foot.
+      expect(region().style.isolation).toBe("isolate");
+      expect(section().style.position).toBe("relative");
+      expect(section().style.zIndex).toBe("1");
+      expect(section()).toHaveClass("bg-background");
+      // The bottom's own tile bodies, in the main row's layer, draw with it.
+      const layer = await waitFor(() => {
+        const el = q("[data-tile-body-layer]");
+        expect(el).not.toBeNull();
+        return el!;
+      });
+      expect(layer).toHaveClass("z-[1]");
+      // They are the bottom's, not main's: nothing of them is under the bottom.
+      expect(layer.style.getPropertyValue("--cs-under-bottom")).toBe("");
+      expect(section().style.minHeight).toBe("var(--cs-slot-floor, 160px)");
+      expect(edge()).toHaveAttribute("role", "separator");
+      // Hidden, nothing of it keeps height, its kept edge at the column's foot, as pushing.
+      fireEvent.click(edge());
+      expect(useViewerStore.getState().layoutMode).toBe("viewer");
+      expect(section()).not.toHaveAttribute("data-panel-mode");
+      expect(section().style.flex).toBe("0 0 0px");
+      expect(section().style.position).toBe("");
+      expect(section().style.zIndex).toBe("");
+      expect(region().style.isolation).toBe("");
+      expect(edge()).toHaveAttribute("aria-expanded", "false");
+      expect(edge().style.marginTop).toBe("0px");
+    });
+
+    it("its edge's right-click menu switches it to pushing main up and back, as Settings does", async () => {
+      seed({ lastTerminalMode: "shared", terminalSplitRatio: 0.6 });
+      slotOn();
+      await mount();
+      fireEvent.contextMenu(edge());
+      const push = await waitFor(() => {
+        const item = [...document.querySelectorAll("[role='menuitemradio']")].find(
+          (el) => el.textContent === "Pushes main up",
+        );
+        expect(item).toBeDefined();
+        return item as HTMLElement;
+      });
+      const over = [...document.querySelectorAll("[role='menuitemradio']")].find(
+        (el) => el.textContent === "Opens over main",
+      )!;
+      expect(over).toHaveAttribute("aria-checked", "true");
+      fireEvent.click(push);
+      expect(useViewerStore.getState().settings.panels).toEqual({ bottom: { mode: "push" } });
+      expect(section()).toHaveAttribute("data-panel-mode", "push");
+      expect(section().style.flex).toContain("calc(1 - var(--cs-term-split, 0.6))");
+      expect(region().getAttribute("style")).toContain("flex: var(--cs-term-split, 0.6)");
+      expect(section()).not.toHaveClass("bg-background");
+      // ⌘K's switch takes it back over main.
+      const palette = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.panel-mode-bottom")!;
+      expect(palette.available?.()).toBe(true);
+      expect(palette.paletteLabel?.()).toBe("Bottom slot: Opens over main");
+      act(() => palette.run());
+      expect(section()).toHaveAttribute("data-panel-mode", "over");
+      // jsdom keeps a var() flex beside the longhands written after it, so read the grow.
+      expect(region().style.flexGrow).toBe("1");
+    });
+  });
+
+  it("main keeps an 80px floor while the slot shows, and none while it is hidden", async () => {
+    seed();
+    slotOn();
+    await mount();
+    const region = () => q("[data-testid='workbench-viewer-region']")!;
+    expect(region().style.minHeight).toBe("var(--cs-main-floor, 80px)");
+    expect(region().getAttribute("style")).not.toContain("160px");
+    expect(section().style.minHeight).toBe("var(--cs-slot-floor, 160px)");
+    act(() => useViewerStore.getState().setLayoutMode("viewer"));
+    expect(region().style.minHeight).toBe("");
+  });
+
+  it("hidden by its edge, the slot keeps its workspace, and its CLI stays mounted without tiles", async () => {
+    seed();
+    slotOn();
+    await mount();
+    const host = q("[data-xterm-host]");
+    const before = {
+      active: useViewerStore.getState().activeWorkspace,
+      tiles: useViewerStore.getState().workspaceTileLayout,
+    };
+    fireEvent.click(q("[data-testid='terminal-drag-handle']")!);
+    expect(useViewerStore.getState().layoutMode).toBe("viewer");
+    expect(q("[data-xterm-host]")).toBe(host);
+    expect(useViewerStore.getState().activeWorkspace).toEqual(before.active);
+    expect(useViewerStore.getState().workspaceTileLayout).toEqual(before.tiles);
+  });
+
+  describe("focus as it hides and shows", () => {
+    const toggle = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-terminal")!;
+    const frame = () =>
+      act(async () => {
+        await new Promise((r) => requestAnimationFrame(r));
+      });
+    /** The team views are stand-ins here: the viewer the hide lands in. */
+    const viewerContent = () => {
+      const viewer = document.createElement("div");
+      viewer.setAttribute("data-viewer-content", "");
+      viewer.tabIndex = -1;
+      document.body.append(viewer);
+      return viewer;
+    };
+
+    it("hidden with focus in the slot, focus goes to the viewer, not the page body", async () => {
+      seed({ rightPaneOpen: false });
+      slotOn();
+      await mount();
+      const viewer = viewerContent();
+      const inSlot = q("[data-workspace-slot='bottom']")!;
+      inSlot.tabIndex = -1;
+      act(() => inSlot.focus());
+      act(() => toggle.run());
+      await frame();
+      expect(useViewerStore.getState().layoutMode).toBe("viewer");
+      expect(document.activeElement).toBe(viewer);
+    });
+
+    it("hidden by its edge, focus stays on the edge, the way back", async () => {
+      seed({ rightPaneOpen: false });
+      slotOn();
+      await mount();
+      viewerContent();
+      const edge = q("[data-testid='terminal-drag-handle']")!;
+      act(() => edge.focus());
+      fireEvent.keyDown(edge, { key: "Enter" });
+      await frame();
+      expect(useViewerStore.getState().layoutMode).toBe("viewer");
+      expect(document.activeElement).toBe(q("[data-testid='terminal-drag-handle']"));
+    });
+
+    it("hidden with focus elsewhere, focus stays there", async () => {
+      seed({ rightPaneOpen: false });
+      slotOn();
+      await mount();
+      viewerContent();
+      const elsewhere = document.createElement("textarea");
+      document.body.append(elsewhere);
+      act(() => elsewhere.focus());
+      act(() => toggle.run());
+      await frame();
+      expect(useViewerStore.getState().layoutMode).toBe("viewer");
+      expect(document.activeElement).toBe(elsewhere);
+    });
+  });
+
+  it("with no team it is a 28px line, with the CLI kept mounted and no edge", async () => {
+    seed();
+    slotOn();
+    await mount();
+    const host = q("[data-xterm-host]");
+    act(() => useOrgStore.setState({ activeTeamName: null }));
+    expect(q("[data-testid='bottom-slot-no-workspace']")).toHaveTextContent(
+      "Bottom · No workspace",
+    );
+    expect(section().style.flex).toBe("0 0 28px");
+    expect(q("[data-testid='terminal-drag-handle']")).toBeNull();
+    expect(q("[data-workspace-bar]")).toBeNull();
+    expect(q("[data-xterm-host]")).toBe(host);
+  });
+
+  it("with tiles on draws no slot label, and no ▾ while the bottom is the one area", async () => {
+    tilesFlag.on = true;
+    try {
+      seed({ layoutMode: null });
+      slotOn();
+      await mount();
+      // With tiles on there is no strip at all (D79): the classic tray goes, and nothing replaces it.
+      await waitFor(() => expect(q("[data-workspace-bar]")).toBeNull());
+      expect(q("[data-testid=workspace-bar-chrome]")).toBeNull();
+      expect(document.querySelector("[data-slot-label]")).toBeNull();
+      expect(document.querySelector("[data-area-switcher]")).toBeNull();
+    } finally {
+      tilesFlag.on = false;
+    }
+  });
+
+  it("draws no slot label with tiles off or with no context repo open", async () => {
+    seed();
+    slotOn();
+    await mount();
+    const label = () => document.querySelector("[data-slot-label]");
+    // Tiles off: the classic tray, with no label.
+    expect(q("[data-workspace-bar]")).not.toBeNull();
+    expect(label()).toBeNull();
+    act(() => useOrgStore.setState({ activeTeamName: null }));
+    expect(label()).toBeNull();
+  });
+
+  it("turning on keeps the same CLI: it is only laid out again", async () => {
+    seed();
+    await mount();
+    const host = q("[data-xterm-host]");
+    slotOn();
+    expect(q("[data-xterm-host]")).toBe(host);
+    expect(liveInstanceCount("cli")).toBe(1);
+  });
+});
+
+describe("Workbench: the right edge across the four flag states", () => {
+  beforeEach(() => {
+    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    installMockBackend();
+    registerBuiltinPanels();
+    useOrgStore.setState({ activeOrgSlug: MOCK_ORG_SLUG, activeTeamName: "default" });
+    useTeamSurfaceStore.setState({ trees: {} });
+  });
+
+  afterEach(() => {
+    tilesFlag.on = false;
+    rightFlag.on = false;
+    cleanup();
+    vi.restoreAllMocks();
+    document.body.innerHTML = "";
+    useViewerStore.getState().applyLayout({ kind: "rightSlot", on: false });
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+    useViewerStore.setState({
+      openedTeams: [],
+      layoutMode: null,
+      terminalVisible: false,
+      trayMode: {},
+      workspaces: {},
+      activeWorkspace: {},
+    });
+    useOrgStore.setState({ activeOrgSlug: null, activeTeamName: null });
+  });
+
+  const edge = () => ({
+    pane: q("[data-testid='right-pane-column']") !== null,
+    divider: q("[data-testid='scratch-note-width-divider']") !== null,
+    rail: q("[data-testid='pinned-edge']") !== null,
+    layer: q("[data-tile-body-layer]") !== null,
+  });
+
+  it("tiles off: the right pane and its divider, and no tile layer", async () => {
+    seed();
+    await mount();
+    await waitFor(() => expect(q("[data-testid='right-pane-column']")).not.toBeNull());
+    expect(edge()).toEqual({ pane: true, divider: true, rail: false, layer: false });
+  });
+
+  it("tiles on: the right bar's rail over the tile layer, no right pane", async () => {
+    tilesFlag.on = true;
+    seed({ layoutMode: null });
+    await mount();
+    await waitFor(() => expect(q("[data-testid='pinned-edge']")).not.toBeNull());
+    expect(edge()).toEqual({ pane: false, divider: false, rail: true, layer: true });
+  });
+
+  it("tiles and the bottom slot on: the right bar still, over the tile layer", async () => {
+    tilesFlag.on = true;
+    seed({ layoutMode: null });
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+    await mount();
+    await waitFor(() => expect(q("[data-testid='pinned-edge']")).not.toBeNull());
+    expect(edge()).toEqual({ pane: false, divider: false, rail: true, layer: true });
+  });
+
+  it("with the right slot on too: an empty right edge, and the bottom's tile layer still registered", async () => {
+    tilesFlag.on = true;
+    rightFlag.on = true;
+    seed({ layoutMode: null });
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+    await mount();
+    const layer = await waitFor(() => {
+      const el = q("[data-tile-body-layer]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    await act(async () => {});
+    // The right edge is the slim Notes rail: no bar, no pane, no divider.
+    expect(edge()).toEqual({ pane: false, divider: false, rail: true, layer: true });
+    expect(q("[data-right-bar]")).toBeNull();
+    expect(layer).toHaveAttribute("data-tile-area", "bottom");
+    expect(useRightBarDock.getState().layer).toBe(layer);
+  });
+
+  /** Each child of `el`: its test id (else its tag) and the styles that place it. */
+  const shape = (el: Element) =>
+    [...el.children].map((child) => {
+      const { flex, display, minHeight } = (child as HTMLElement).style;
+      return [
+        child.getAttribute("data-testid") ?? child.tagName.toLowerCase(),
+        flex,
+        display,
+        minHeight,
+      ]
+        .filter(Boolean)
+        .join(" | ");
+    });
+
+  it.each([
+    ["shown at rest", true],
+    ["hidden", false],
+  ])(
+    "with the right slot on, %s: the upper row holds main, then right (the edge between while hidden); bottom is under it",
+    async (_name, open) => {
+      tilesFlag.on = true;
+      rightFlag.on = true;
+      seed({ layoutMode: null, rightPaneOpen: open, rightAreaSeeded: true });
+      act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+      await mount();
+      const upper = await waitFor(() => {
+        const el = q("[data-testid='workbench-upper-row']");
+        expect(el).not.toBeNull();
+        return el!;
+      });
+      await act(async () => {});
+      // The right area is registered, so a context-repo or team switch unbinds it.
+      expect(useSlotAreas.getState().areas.map((a) => a.id)).toContain("right");
+      // The bottom's layout over main and main's floor are on the upper row, not on main inside it.
+      expect(upper.style.flex).not.toBe("");
+      expect(upper.style.minHeight).toContain(MAIN_FLOOR_VAR);
+      const region = q("[data-testid='workbench-viewer-region']")!;
+      expect(region.style.minHeight).toBe("");
+      expect(region.style.flex).toBe("1 1 0px");
+      expect({
+        column: shape(upper.parentElement!),
+        upper: shape(upper),
+      }).toMatchSnapshot();
+    },
+  );
+
+  it("with the right slot on and the bottom opened over main, the bottom stops at right's left edge; pushing, it spans under both", async () => {
+    tilesFlag.on = true;
+    rightFlag.on = true;
+    bottomMode("over");
+    seed({ layoutMode: null, rightPaneOpen: true, rightAreaSeeded: true });
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+    await mount();
+    const column = await waitFor(() => {
+      const el = q("[data-testid='right-slot-column']");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    const section = q("[data-testid='terminal-section']")!;
+    expect(section).toHaveAttribute("data-panel-mode", "over");
+    // Unbound, right is at its kept width, and the bottom is the rest of the row's width.
+    expect(column).toBeVisible();
+    expect(section.style.width).toMatch(/^calc\(100% - calc\(\(1 - var\(/);
+    // Hidden, right draws nothing, so the bottom has the whole width.
+    act(() => useViewerStore.setState({ rightPaneOpen: false }));
+    expect(section.style.width).toBe("");
+    act(() => useViewerStore.setState({ rightPaneOpen: true }));
+    act(() => bottomMode("push"));
+    expect(section).toHaveAttribute("data-panel-mode", "push");
+    expect(section.style.width).toBe("");
+    bottomMode(undefined);
+  });
+});
+
+describe("Workbench: the right panel's mode, with a workspace in right", () => {
+  beforeEach(() => {
+    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    installMockBackend();
+    registerBuiltinPanels();
+    useOrgStore.setState({ activeOrgSlug: MOCK_ORG_SLUG, activeTeamName: "default" });
+    useTeamSurfaceStore.setState({ trees: {} });
+  });
+  afterEach(() => {
+    tilesFlag.on = false;
+    rightFlag.on = false;
+    cleanup();
+    vi.restoreAllMocks();
+    document.body.innerHTML = "";
+    useSlotAreas.setState({ bindings: {} });
+    useViewerStore.getState().applyLayout({ kind: "rightSlot", on: false });
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+    useViewerStore.setState((s) => ({
+      settings: { ...s.settings, panels: undefined },
+      openedTeams: [],
+      layoutMode: null,
+      workspaces: {},
+      activeWorkspace: {},
+    }));
+    useOrgStore.setState({ activeOrgSlug: null, activeTeamName: null });
+  });
+
+  async function mountBound(panels: "push" | "over" | "full") {
+    tilesFlag.on = true;
+    rightFlag.on = true;
+    seed({ layoutMode: null, rightPaneOpen: true, rightAreaSeeded: true });
+    useViewerStore.setState((s) => ({
+      settings: {
+        ...s.settings,
+        panels: { right: panels === "full" ? { fullscreen: true } : { mode: panels } } as never,
+      },
+    }));
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+    await mount();
+    await waitFor(() => expect(q("[data-testid='right-slot-column']")).not.toBeNull());
+    act(() => useSlotAreas.setState({ bindings: { right: workspaceScopeOf(A, "a-2")! } }));
+    await act(async () => {});
+  }
+  const column = () => q("[data-testid='right-slot-column']")!;
+  const region = () => q("[data-testid='workbench-viewer-region']")!;
+
+  it("pushing: right sits beside main in the flow, over nothing", async () => {
+    await mountBound("push");
+    expect(column().style.position).toBe("");
+    expect(region().style.isolation).toBe("");
+    expect(q("[data-testid='right-slot-fullscreen']")).toHaveAttribute("data-fullscreen", "false");
+  });
+
+  it("over main: right is drawn on its own layer over main, which keeps the whole row", async () => {
+    await mountBound("over");
+    expect(column().style.position).toBe("relative");
+    expect(column().style.zIndex).toBe("1");
+    expect(region().style.isolation).toBe("isolate");
+    expect(region().style.flex).toBe("1 1 0px");
+  });
+
+  it("full screen: right fills the window through the shared overlay, in the flow", async () => {
+    await mountBound("full");
+    expect(q("[data-testid='right-slot-fullscreen']")).toHaveAttribute("data-fullscreen", "true");
+    expect(column().style.position).toBe("");
+  });
+});
+
+describe("Workbench: the pinned tiles' return at launch", () => {
+  beforeEach(() => {
+    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    installMockBackend();
+    registerBuiltinPanels();
+    useOrgStore.setState({ activeOrgSlug: MOCK_ORG_SLUG, activeTeamName: "default" });
+    useTeamSurfaceStore.setState({ trees: {} });
+    launch.reset();
+    launch.returnPinnedTiles.mockClear();
+    tilesFlag.on = true;
+    seed({ layoutMode: null });
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+  });
+
+  afterEach(() => {
+    tilesFlag.on = false;
+    rightFlag.on = false;
+    cleanup();
+    document.body.innerHTML = "";
+    useViewerStore.getState().applyLayout({ kind: "rightSlot", on: false });
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+    useViewerStore.setState({
+      openedTeams: [],
+      layoutMode: null,
+      workspaces: {},
+      activeWorkspace: {},
+    });
+    useOrgStore.setState({ activeOrgSlug: null, activeTeamName: null });
+    launch.state.restored = Promise.resolve();
+  });
+
+  const slotShown = () =>
+    waitFor(() => expect(useViewerStore.getState().terminalLayout.rightSlot).toBe(true));
+
+  it("under the right slot, returns the org's pins once the tile layouts are restored", async () => {
+    rightFlag.on = true;
+    await mount();
+    await slotShown();
+    await act(async () => {});
+    expect(launch.returnPinnedTiles).not.toHaveBeenCalled();
+    await act(async () => launch.state.restore());
+    await waitFor(() =>
+      expect(launch.returnPinnedTiles).toHaveBeenCalledWith(
+        MOCK_ORG_SLUG,
+        `${MOCK_ORG_SLUG}:default`,
+      ),
+    );
+    expect(launch.returnPinnedTiles).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns nothing for an org the window left before the layouts were restored", async () => {
+    rightFlag.on = true;
+    await mount();
+    await slotShown();
+    act(() => useOrgStore.setState({ activeOrgSlug: "elsewhere", activeTeamName: "default" }));
+    await act(async () => launch.state.restore());
+    await waitFor(() => expect(launch.returnPinnedTiles).toHaveBeenCalled());
+    expect(launch.returnPinnedTiles.mock.calls.map(([org]) => org)).toEqual(["elsewhere"]);
+  });
+
+  it("with the right bar, never returns the pins", async () => {
+    await mount();
+    await waitFor(() => expect(q("[data-testid='pinned-edge']")).not.toBeNull());
+    await act(async () => launch.state.restore());
+    await act(async () => {});
+    expect(launch.returnPinnedTiles).not.toHaveBeenCalled();
   });
 });

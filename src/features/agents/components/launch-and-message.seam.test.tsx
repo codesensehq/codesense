@@ -8,6 +8,7 @@ import {
 import { agentCliLabel } from "@/shared/lib/agent-clis";
 import { seedAgentListFixture } from "@/features/viewer/lib/agent-list-test-fixture";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 import { pickOption } from "./pick-option";
 import { restorePlatform, setPlatform } from "@/test/platform";
 import { resetPlatformCaps, setPlatformCaps } from "@/shared/lib/__test-utils__/platform-caps";
@@ -47,6 +48,12 @@ import { AgentDetailPane } from "./agent-detail";
  * same `window.__TAURI_INTERNALS__` door the app uses: the launch and the role send are real
  * command round-trips, recorded at the router.
  */
+
+const { tiles } = vi.hoisted(() => ({ tiles: { on: false } }));
+vi.mock("@/features/shell/lib/use-tiles-flag", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/shell/lib/use-tiles-flag")>()),
+  useTilesFlag: () => tiles.on,
+}));
 
 const { goTo, pipeline, branchLaunches, gate, openTabs } = vi.hoisted(() => ({
   /** The management tabs the Agents navigation asked to open. */
@@ -157,6 +164,7 @@ function machine(machineId: string, state: string): unknown {
 }
 
 beforeEach(() => {
+  tiles.on = false;
   calls = [];
   refusal = null;
   machines = [];
@@ -266,6 +274,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   cleanup();
   stopDefinitions?.();
   stopDefinitions = undefined;
@@ -458,6 +467,7 @@ describe("launch sheet", () => {
   });
 
   it("launches with everything it was given: target, name, agent, manager, role, face, task", async () => {
+    const success = vi.spyOn(toast, "success");
     const { sheet, onClose } = renderSheet({
       teamKey: TEAM,
       agentKey: TRIAGE,
@@ -479,6 +489,8 @@ describe("launch sheet", () => {
     fireEvent.keyDown(sheet.getByTestId("launch-task"), { key: "Enter", metaKey: true });
 
     await waitFor(() => expect(onClose).toHaveBeenCalled());
+    // The new tile shows the launch: no "is starting" toast.
+    expect(success).not.toHaveBeenCalled();
     expect(launchCalls()).toEqual([
       {
         args: {
@@ -490,6 +502,8 @@ describe("launch sheet", () => {
           launchedBy: "BUG-151#triage",
           queueRole: "qa",
           avatar: face!.dataset.testid!.slice("launch-face-".length),
+          persona: null,
+          nameSetByPerson: true,
           machineId: "local",
         },
       },
@@ -558,6 +572,7 @@ describe("launch sheet", () => {
 
   it("surfaces a refusal from the backend in the sheet and stays open", async () => {
     refusal = "Docs was not opened: too many agent sessions are running.";
+    const success = vi.spyOn(toast, "success");
     const { sheet, onClose } = renderSheet({ teamKey: TEAM });
     await waitFor(() => expect(sheet.getByTestId("launch-agent").textContent).toContain("Claude"));
     fireEvent.change(sheet.getByTestId("launch-name"), { target: { value: "Docs" } });
@@ -567,6 +582,8 @@ describe("launch sheet", () => {
     );
     expect(launchCalls()).toHaveLength(1);
     expect(onClose).not.toHaveBeenCalled();
+    // The refusal stays in the sheet; no success toast either.
+    expect(success).not.toHaveBeenCalled();
   });
 });
 
@@ -1511,6 +1528,8 @@ describe("launch sheet existing controls", () => {
           initialPrompt: "  /resume\nContinue.  ",
           queueRole: "qa",
           avatar: face.dataset.testid!.slice("launch-face-".length),
+          persona: null,
+          nameSetByPerson: true,
         },
       });
     },
@@ -1529,6 +1548,83 @@ describe("launch sheet: context worktrees", () => {
     launchCwd: `/worktrees/${id}/default/content`,
     lastUsedAt,
     agents: [],
+  });
+  describe.each([
+    ["on", true],
+    ["off", false],
+  ])("with tiles %s", (_name, on) => {
+    beforeEach(() => {
+      tiles.on = on;
+    });
+    it("the context-repo note names the team folder only with tiles off", async () => {
+      contextWorktrees = [context("own", "Sprint 1", 2)];
+      const { sheet } = renderSheet({ teamKey: TEAM, contextWorktreeId: "own", agentKey: TRIAGE });
+      const note = await sheet.findByText(/Opens as a new tab in Sprint 1/);
+      expect(note.textContent).toContain("on branch default/own");
+      expect(note.textContent?.includes("default/content")).toBe(!on);
+    });
+    it("the new-worktree note names the team folder only with tiles off", async () => {
+      const { sheet } = renderSheet({ teamKey: TEAM, agentKey: TRIAGE });
+      const note = await sheet.findByText(/from your clone's main/);
+      expect(note.textContent).toContain("Edits stay on that branch");
+      expect(note.textContent?.includes("default/content")).toBe(!on);
+    });
+    it("the agent picker lists Mine and Shared only with tiles off", async () => {
+      // The fixture's team agents live in the repo `acme`.
+      useOrgStore.setState({ activeOrgSlug: "acme" });
+      const { sheet } = renderSheet({ teamKey: TEAM, agentKey: TRIAGE });
+      await waitFor(() => expect(sheet.getByTestId("launch-agent")).toHaveTextContent("Triage"));
+      fireEvent.pointerDown(sheet.getByTestId("launch-agent"), { button: 0, ctrlKey: false });
+      const choices = await screen.findAllByRole("menuitem");
+      const groups = screen.getAllByRole("group");
+      // Every agent is still offered, templates included.
+      expect(choices.some((choice) => choice.textContent?.includes("Triage"))).toBe(true);
+      expect(groups.some((g) => g.getAttribute("aria-label") === "Templates")).toBe(true);
+      expect(screen.queryByText("Mine") !== null).toBe(!on);
+      expect(groups.some((g) => g.getAttribute("aria-label") === "Shared")).toBe(!on);
+      expect(groups.some((g) => (g.getAttribute("aria-label") ?? "").includes(" · "))).toBe(false);
+      if (on) expect(groups.some((g) => g.getAttribute("aria-label") === null)).toBe(true);
+    });
+  });
+  describe("the agent menu follows the open context repo", () => {
+    const outside = (id: string) => {
+      const row = useAgentsStore.getState().rows!.find((r) => r.key === TRIAGE)!;
+      return { ...row, key: `elsewhere/ops/${id}`, org: "elsewhere", name: "Outsider" };
+    };
+    const withOutsider = async () => {
+      useOrgStore.setState({ activeOrgSlug: "acme" });
+      const { sheet } = renderSheet({ teamKey: TEAM, agentKey: TRIAGE });
+      await waitFor(() => expect(sheet.getByTestId("launch-agent")).toHaveTextContent("Triage"));
+      act(() =>
+        useAgentsStore.setState((s) => ({ rows: [...(s.rows ?? []), outside("outsider")] })),
+      );
+      return sheet;
+    };
+    it("with tiles on, leaves another repo's agent out of the menu", async () => {
+      tiles.on = true;
+      const sheet = await withOutsider();
+      fireEvent.pointerDown(sheet.getByTestId("launch-agent"), { button: 0, ctrlKey: false });
+      const choices = await screen.findAllByRole("menuitem");
+      expect(choices.some((c) => c.textContent?.includes("Triage"))).toBe(true);
+      expect(choices.some((c) => c.textContent?.includes("Outsider"))).toBe(false);
+    });
+    it("with tiles off, still lists it", async () => {
+      tiles.on = false;
+      const sheet = await withOutsider();
+      fireEvent.pointerDown(sheet.getByTestId("launch-agent"), { button: 0, ctrlKey: false });
+      const choices = await screen.findAllByRole("menuitem");
+      expect(choices.some((c) => c.textContent?.includes("Outsider"))).toBe(true);
+    });
+    it("with tiles on, a request naming that agent still selects it", async () => {
+      tiles.on = true;
+      useOrgStore.setState({ activeOrgSlug: "acme" });
+      const { sheet } = renderSheet({ teamKey: TEAM, agentKey: "elsewhere/ops/outsider" });
+      await waitFor(() => expect(useAgentsStore.getState().rows).not.toBeNull());
+      act(() =>
+        useAgentsStore.setState((s) => ({ rows: [...(s.rows ?? []), outside("outsider")] })),
+      );
+      await waitFor(() => expect(sheet.getByTestId("launch-agent")).toHaveTextContent("Outsider"));
+    });
   });
   it("waits for placement after sessions before revealing a folded context workspace and keeps its filter", async () => {
     const worktree = context("own", "Sprint 1", 2);
@@ -1621,6 +1717,7 @@ describe("launch sheet: context worktrees", () => {
         org: "acme/widgets",
         name: "Claude",
         agent: "builtin/claude",
+        persona: null,
       },
     });
   });
@@ -1730,6 +1827,8 @@ describe("launch sheet: context worktrees", () => {
           role: "investigator",
           queueRole,
           avatar: "builtin-funny:sysadmin-goblin",
+          persona: null,
+          nameSetByPerson: true,
           launchedBy: MANAGER,
           initialPrompt: "/resume",
         },
@@ -1790,6 +1889,8 @@ describe("launch sheet picker contract", () => {
           launchedBy: MANAGER,
           queueRole: "qa",
           avatar: face.dataset.testid!.slice("launch-face-".length),
+          persona: null,
+          nameSetByPerson: true,
           initialPrompt: "  /resume\nKeep spacing.  ",
         });
     },

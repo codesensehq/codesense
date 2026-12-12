@@ -37,6 +37,7 @@ const LAYOUT: TileLayout = {
 const tab = (cell: string, key: string): TileDragSource => ({ kind: "tab", cell, key });
 const tile = (cell: string): TileDragSource => ({ kind: "tile", cell });
 const terminal = (cell: string, key: string): TileDragSource => ({ kind: "terminal", cell, key });
+const outside = (key: string): TileDragSource => ({ kind: "outside", cell: "area", key });
 
 describe("dropAt: a tab on a centre joins that tile", () => {
   it("becomes the target's shown tab, and its tile keeps the rest", () => {
@@ -134,18 +135,18 @@ describe("dropAt: a tab on an edge splits off into its own tile", () => {
 });
 
 describe("dropAt: a tile by its tab bar", () => {
-  it("swaps on a centre, keeping every size and every tab", () => {
+  it("joins on a centre with every tab it holds, its shown tab shown there, and closes", () => {
     const drop = dropAt(LAYOUT, tile("a"), { tileId: "c", side: "center" })!;
-    expect(drop.cell).toBe("a");
-    expect(drop.layout.cells).toBe(LAYOUT.cells);
-    const root = drop.layout.tree as Extract<MosaicNode, { kind: "split" }>;
-    expect(root.sizes).toEqual([60, 40]);
-    expect(leafWorkspaceIds(root)).toEqual(["c", "b", "a"]);
+    expect(drop.cell).toBe("c");
+    expect(drop.closed).toBe("a");
+    expect(leafWorkspaceIds(drop.layout.tree)).toEqual(["b", "c"]);
+    expect(tabsOf(drop.layout.cells, "c")).toEqual({ keys: ["c", "a", "doc"], active: "doc" });
   });
 
-  it("swaps a one-tab tile as any tile", () => {
+  it("joins a one-tab tile as any tile", () => {
     const drop = dropAt(LAYOUT, tile("b"), { tileId: "a", side: "center" })!;
-    expect(leafWorkspaceIds(drop.layout.tree)).toEqual(["b", "a", "c"]);
+    expect(leafWorkspaceIds(drop.layout.tree)).toEqual(["a", "c"]);
+    expect(tabsOf(drop.layout.cells, "a").keys).toEqual(["a", "doc", "b"]);
   });
 
   it("re-docks on an edge, and refuses the edge it already holds", () => {
@@ -194,6 +195,35 @@ describe("dropAt: a terminal from a workspace's panes", () => {
     expect(dropAt(LAYOUT, terminal("gone", "sh-1"), { tileId: "a", side: "left" })).toBeNull();
     expect(dropAt(LAYOUT, terminal("c", "doc"), { tileId: "b", side: "left" })).toBeNull();
     expect(dropAt(LAYOUT, terminal("c", "b"), { tileId: "a", side: "left" })).toBeNull();
+  });
+});
+
+describe("dropAt: a tab from outside every tree", () => {
+  it("joins a tile's centre as its shown tab, the tree untouched", () => {
+    const drop = dropAt(LAYOUT, outside("doc-x"), { tileId: "b", side: "center" })!;
+    expect(drop.cell).toBe("b");
+    expect(tabsOf(drop.layout.cells, "b")).toEqual({ keys: ["b", "doc-x"], active: "doc-x" });
+    expect(drop.layout.tree).toBe(TREE);
+    expect(drop.closed).toBeNull();
+  });
+
+  it("splits off into a tile of its own on an edge of any tile", () => {
+    const right = dropAt(LAYOUT, outside("doc-x"), { tileId: "a", side: "right" })!;
+    expect(right.cell).toBe("doc-x");
+    expect(leafWorkspaceIds(right.layout.tree)).toEqual(["a", "doc-x", "b", "c"]);
+    const below = dropAt(LAYOUT, outside("doc-x"), { tileId: "c", side: "bottom" })!;
+    expect(leafWorkspaceIds(below.layout.tree)).toEqual(["a", "b", "c", "doc-x"]);
+  });
+
+  it("refuses a key the layout holds, a full tile, and a tile not in the tree", () => {
+    const full: TileLayout = {
+      tree: TREE,
+      cells: cells({ b: { keys: Array.from({ length: TABS_MAX }, (_, i) => `k${i}`) } }),
+    };
+    expect(dropAt(full, outside("doc-x"), { tileId: "b", side: "center" })).toBeNull();
+    expect(dropAt(LAYOUT, outside("doc"), { tileId: "b", side: "center" })).toBeNull();
+    expect(dropAt(LAYOUT, outside("b"), { tileId: "a", side: "left" })).toBeNull();
+    expect(dropAt(LAYOUT, outside("doc-x"), { tileId: "gone", side: "left" })).toBeNull();
   });
 });
 
@@ -291,10 +321,11 @@ describe("dragZoneTiles", () => {
       ]);
       const sidesOf = (source: TileDragSource, id: string) =>
         dragZoneTiles(NARROW, source, rects).find((t) => t.id === id)?.disabledSides;
-      // b and c swap at 675 px each; a stays 150.
+      // b joins c, or a, and gives its width to the tile beside it: a join narrows nothing.
       expect(sidesOf(tile("b"), "c")).not.toContain("center");
-      // Swapping b into a's place narrows b to 150 px.
-      expect(sidesOf(tile("b"), "a")).toContain("center");
+      expect(sidesOf(tile("b"), "a")).not.toContain("center");
+      // Docking b left of a halves a's 150 px.
+      expect(sidesOf(tile("b"), "a")).toContain("left");
       // Stacking b over c leaves a as it is and widens c.
       expect(sidesOf(tile("b"), "c")).not.toContain("top");
     });

@@ -1607,3 +1607,46 @@ fn an_agent_path_names_its_runtime_by_one_stem() {
         Some(AgentCli::Codex)
     );
 }
+
+#[test]
+fn a_client_label_comes_only_from_known_mcp_client_names() {
+    assert_eq!(client_label("claude-code"), Some("Claude"));
+    assert_eq!(client_label("codex-mcp-client"), Some("Codex"));
+    for raw in ["", "System", "Claude", "Claude 2", "claude-code ", "CLAUDE-CODE", "codex\u{1b}"] {
+        assert_eq!(client_label(raw), None, "{raw:?}");
+    }
+}
+
+#[test]
+fn an_opencode_id_is_minted_in_its_own_shape_and_sorts_newest_first() {
+    let id = IdShape::OpenCode.mint(1_765_000_000_000);
+    assert_eq!(id.len(), 4 + 12 + 14, "{id}");
+    assert!(id.starts_with("ses_50dcd4dffffe"), "{id}");
+    assert!(id[16..].bytes().all(|b| b.is_ascii_alphanumeric()), "{id}");
+    // OpenCode lists its sessions by id, newest first: a later id sorts before an earlier one.
+    let later = IdShape::OpenCode.mint(1_765_000_000_001);
+    assert!(later.starts_with("ses_50dcd4dfeffe"), "{later}");
+    assert!(later < id);
+    assert_ne!(IdShape::OpenCode.mint(1_765_000_000_000), id, "random tail");
+}
+
+#[test]
+fn every_cli_that_resumes_names_the_conversation_once() {
+    for cli in [AgentCli::Claude, AgentCli::Codex, AgentCli::OpenCode] {
+        let conversation = descriptor(cli).conversation.as_ref().expect("resumes");
+        for argv in [
+            Some(&conversation.resume_argv),
+            conversation.id_argv.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            assert_eq!(
+                argv.iter().filter(|t| *t == "{session_id}").count(),
+                1,
+                "{cli:?} {argv:?}"
+            );
+        }
+    }
+    assert!(uuid::Uuid::parse_str(&IdShape::Uuid.mint(0)).is_ok());
+}

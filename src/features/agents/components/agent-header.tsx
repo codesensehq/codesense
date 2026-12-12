@@ -41,7 +41,7 @@ import {
   modelWord,
   NEEDS_MODEL_ENDPOINT,
   needsModelEndpoint,
-  STATE_MARK,
+  ROW_MARK,
   type AgentRowState,
 } from "../lib/agent-row-state";
 import { INK } from "../lib/agent-tones";
@@ -51,11 +51,12 @@ import { BuiltinBadge, RuntimeBadge } from "./agent-bits";
 import { localMachineLabel } from "@/shared/lib/local-machine";
 
 function PlaceLine({ row }: { row: AgentRow }) {
+  // No team or org is named: Mine, or Shared.
   const Icon = row.scope === "personal" ? User : Users;
   return (
     <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
       <Icon aria-hidden="true" className="size-3" />
-      {row.scope === "personal" ? "Mine · only you" : `${placeLabel(row)} · shared`}
+      {row.scope === "personal" ? "Mine · only you" : placeLabel(row)}
     </span>
   );
 }
@@ -214,7 +215,7 @@ function stateParts(
   needsYou: number,
   fix: AgentRowStatus["fix"],
 ) {
-  const mark = STATE_MARK[state];
+  const mark = ROW_MARK[state];
   switch (state) {
     case "needs":
       return {

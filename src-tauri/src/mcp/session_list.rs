@@ -61,6 +61,9 @@ pub(crate) struct SessionListRow {
     /// The avatar its launcher assigned, when it assigned one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
+    /// The role whose persona it wears (a role id), when its launch chose one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub persona: Option<String>,
     /// The saved Agent it runs (its `agent_get` id, e.g. `builtin/claude`), when it was
     /// launched from one.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -105,7 +108,7 @@ pub(crate) struct SessionListRow {
     /// tools) and since when (epoch ms). Omitted when nothing holds a notice back.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub held: Option<HeldNotice>,
-    /// Its latest `signal_progress` ({phase, step?, total?, note?, atMs}), when it
+    /// Its latest `signal_progress` ({phase, step?, total?, note?, mood?, atMs}), when it
     /// reported any: where in its task it says it is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress: Option<crate::dashboard_stream::hub::SessionProgress>,
@@ -259,6 +262,16 @@ pub(crate) fn with_held(rows: &mut [SessionListRow], held: impl Fn(&str) -> Opti
         row.held = held(&row.handle);
         mark_held(row);
     }
+}
+
+/// The role a row's session works as: the role it claimed (`register_role` or `role_take`),
+/// which a later session can take over, else its tab's handle, which a session refresh in that
+/// tab keeps. Presence keys its roster and work groups on it.
+pub(crate) fn role_key_of(row: &SessionListRow) -> String {
+    row.queue_role
+        .clone()
+        .filter(|role| !role.trim().is_empty())
+        .unwrap_or_else(|| row.handle.clone())
 }
 
 /// Fill each row's latest `signal_progress` from `latest` (keyed by the tab session
@@ -548,6 +561,7 @@ pub(crate) fn session_list_rows_with_tabs(
                 queue_role: row.meta.queue_role,
                 role_join_error: row.meta.role_join_error,
                 avatar: row.meta.avatar,
+                persona: row.meta.persona,
                 agent: row
                     .agent_revision
                     .as_deref()
@@ -1072,15 +1086,16 @@ mod tests {
             .collect();
         let mut listed = session_list_rows_with_tabs(rows, |_| None, None, |_| None);
         let hub = crate::dashboard_stream::DashboardStreamHub::new();
-        hub.on_session_progress("sess-busy", "dev", Some(1), Some(5), None);
+        hub.on_session_progress("sess-busy", "dev", Some(1), Some(5), None, None);
         hub.on_session_progress(
             "sess-busy",
             "review",
             Some(2),
             Some(5),
             Some("tests".into()),
+            Some("sunny".into()),
         );
-        hub.on_session_progress("sess-quiet", "not-a-phase", None, None, None);
+        hub.on_session_progress("sess-quiet", "not-a-phase", None, None, None, None);
         with_progress(&mut listed, |session| hub.latest_progress(session));
 
         let wire = serde_json::to_value(&listed).unwrap();
@@ -1095,6 +1110,7 @@ mod tests {
         assert_eq!(progress["step"], 2);
         assert_eq!(progress["total"], 5);
         assert_eq!(progress["note"], "tests");
+        assert_eq!(progress["mood"], "sunny");
         assert!(progress["atMs"].as_i64().unwrap() > 0);
         assert!(
             busy.get("session").is_none(),

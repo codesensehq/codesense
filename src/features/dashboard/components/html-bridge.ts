@@ -9,16 +9,36 @@ import {
 import {
   agentLaunchOpen,
   agentReadSessions,
+  type SessionListRow,
   fileSurfaceCall,
   fileSurfacePrepareView,
+  appCall,
+  appCancel,
+  appRead,
+  appSetSettings,
+  appSettings,
+  appSignIn,
+  appSources,
+  appView,
+  mcpCall,
+  mcpInProcessTools,
+  mcpTools,
 } from "@/tauri/commands";
 import { buildTeamKey } from "@/shared/lib/team-key";
-import { isMainWindow } from "@/shared/lib/current-window";
 import { openInMain } from "@/shared/windows/move-commands";
+import { opensInMain } from "@/shared/windows/viewer-target";
 import { openRoutineDraft } from "@/features/routines/routines-virtual-tab";
 import { openSettingsTab } from "@/features/settings/lib/open-settings-tab";
 import { messageDocKey, INITIAL_MESSAGE_HEIGHT } from "@/features/weft/lib/inbox-message-frame";
+import { countRows, joinInboxSessions } from "@/features/inbox/projection";
 import { VERB_REGISTRY } from "../lib/verb-registry.generated";
+import {
+  IN_PROCESS_SERVER,
+  inProcessVerb,
+  mcpCallError,
+  toolFailure,
+  toolResult,
+} from "../lib/mcp-call";
 import { threadOf } from "@/features/inbox/lib/chat-core";
 import { liveHub, type HubFrame } from "../lib/live-hub";
 import { openMessageTab } from "@/features/weft/components/inbox-message-dashboard";
@@ -49,6 +69,7 @@ import {
   queryContext,
   bridgeDocContext,
   checkPathExists,
+  bridgeOpenTargetUpstream,
   bridgeResolveOpenTarget,
   updateFrontmatter,
   agentDefinitionsPrepare,
@@ -118,10 +139,12 @@ import {
   type AgentPinPreview,
 } from "@/tauri/commands";
 import { switchContext } from "@/features/viewer/lib/context-switch";
+import { openTargetInTiles } from "@/features/viewer/lib/open-target-in-tiles";
+import { isNotFound, openFromRemote } from "@/features/viewer/lib/remote-file-view";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
 import { resolveOpenPath } from "@/shared/lib/resolve-open-path";
 import { basename, dirname, join } from "@/shared/lib/path";
-import { readDashboardPrefs, writeDashboardPrefs } from "../lib/dashboard-prefs";
+import { announcePrefs, readDashboardPrefs, writeDashboardPrefs } from "../lib/dashboard-prefs";
 import { setActiveDashboardCommands } from "../lib/dashboard-commands";
 import { FRAME_PRESENTATION_UNAVAILABLE } from "../lib/frame-presentation";
 import type { ContextQuery } from "@/shared/lib/context-query/types";
@@ -222,7 +245,12 @@ export type BridgeContext = {
    *  (a pane's own file, a centre dashboard's path, a message's id), built by the
    *  host from what it renders. Absent: the caller has no prefs. */
   prefsKey?: string;
+  /** The viewer that holds this page, as the writer of its prefs (`onPrefsWritten`). */
+  prefsWriter?: string;
   liveFrame?: () => Promise<HubFrame | null>;
+  /** Runs a page verb for this caller through the same admission as a direct call; `mcp.call`
+   *  uses it for the `codesense` server's tools, which are read verbs. */
+  runVerb?: (verb: string, args: unknown) => Promise<unknown>;
   embedMessage?: (frame: FrameRecord) => void;
   /** Owned message boots inherit the parent’s presentation. */
   presented?: boolean;
@@ -254,6 +282,10 @@ async function subscriptionView(
       views?.delete(collection);
       return viewKey === undefined ? undefined : { viewKey };
     }
+    // A page after the subscription reads the view it already holds: preparing again would
+    // re-read the whole collection and replace every row the view has.
+    const held = verb === "page" ? views?.get(collection) : undefined;
+    if (held !== undefined) return { viewKey: held };
     const viewKey = await recordsPrepareView(ctx!.frame!.frameId, collection);
     // The first key stays until the frame leaves: a later page must not replace the one its
     // subscription holds.
@@ -902,8 +934,13 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
   // frame's localStorage is lost on restart). The entry is the host's `prefsKey`;
   // nothing the doc passes can name another dashboard's.
   prefs: async (_args, ctx) => readDashboardPrefs(ctx?.prefsKey, undefined, ctx?.prefsSource),
-  setPrefs: async (args, ctx) =>
-    writeDashboardPrefs(ctx?.prefsKey, args, undefined, ctx?.prefsSource),
+  // Every other open frame with the same entry (the same Inbox message open in two places)
+  // hears the write as `codesense:prefs-changed`, so a card answered in one shows it in both.
+  setPrefs: async (args, ctx) => {
+    const prefs = await writeDashboardPrefs(ctx?.prefsKey, args, undefined, ctx?.prefsSource);
+    announcePrefs(ctx?.prefsKey, prefs, ctx?.prefsWriter ?? null);
+    return prefs;
+  },
   // [set_model_rate] set a model's rate from a local day, and price the usage it covers:
   // {modelPrefix, effectiveFrom (YYYY-MM-DD), inputPerMtok, outputPerMtok, cacheReadPerMtok?,
   // long?: {fromTokens, inputPerMtok, outputPerMtok, cacheReadPerMtok?}} → the count of costs it changed.
@@ -1030,12 +1067,18 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
       typeof a.requestId === "string" ? a.requestId : undefined,
     );
   },
+  // The hub's session rows with the Inbox's counts joined in, as the window's own lists join
+  // them: one read of what the hub holds, never a second session list.
   sessions: async (_args, ctx) => {
     const frame = await ctx?.liveFrame?.();
-    const snapshot = frame
-      ? await frame.subscribe("sessions")
-      : await liveHub.snapshot("sessions", "all");
-    return liveHub.joinSessions(snapshot.snapshot);
+    const [sessions, inbox] = await Promise.all([
+      frame ? frame.subscribe("sessions") : liveHub.snapshot("sessions", "all"),
+      liveHub.snapshot("inbox", "all"),
+    ]);
+    return joinInboxSessions(
+      sessions.snapshot as unknown as SessionListRow[],
+      countRows(inbox.snapshot),
+    );
   },
   // The prepared view applies the calling frame's grant to the shared catalog.
   agents: async (_args, ctx) => {
@@ -1338,6 +1381,135 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
       page: ctx?.docPath,
       team: ctx?.frame?.grant.team ?? undefined,
     }),
+  // [mcp.tools] A server's tools as {name, description, inputSchema, readOnly}. The grant
+  // `mcp:call:<server>` is the dispatcher's; the host command checks it again.
+  "mcp.tools": async (args, ctx) => {
+    const a = argObject(args, "mcp.tools");
+    if (Object.keys(a).some((key) => key !== "server")) throw new Error("mcp.tools: unknown field");
+    const server = requiredId(a, ["server"], "mcp.tools: server is required");
+    return server === IN_PROCESS_SERVER
+      ? mcpInProcessTools(ctx?.frame?.frameId)
+      : mcpTools(server, ctx?.frame?.frameId);
+  },
+  // [mcp.call] One tool call as {content, structuredContent?, isError}, or a typed error. The
+  // `codesense` server runs the read verb its tool twins, admitted like a direct call of it.
+  "mcp.call": async (args, ctx) => {
+    const a = argObject(args, "mcp.call");
+    if (Object.keys(a).some((key) => !["server", "tool", "args"].includes(key)))
+      throw new Error("mcp.call: unknown field");
+    const server = requiredId(a, ["server"], "mcp.call: server is required");
+    const tool = requiredId(a, ["tool"], "mcp.call: tool is required");
+    if (
+      a.args !== undefined &&
+      (a.args === null || typeof a.args !== "object" || Array.isArray(a.args))
+    )
+      throw new Error("mcp.call: args must be an object");
+    const toolArgs = a.args ?? {};
+    if (server !== IN_PROCESS_SERVER) return mcpCall(server, tool, toolArgs, ctx?.frame?.frameId);
+    const verb = inProcessVerb(tool);
+    if (!verb || !ctx?.runVerb)
+      return mcpCallError(
+        "tool-refused",
+        "That tool is not allowed for pages: it is not a read tool with a page verb.",
+      );
+    try {
+      return toolResult(await ctx.runVerb(verb, toolArgs));
+    } catch (error) {
+      return toolFailure(error);
+    }
+  },
+  // [app.read] An app tile's live read of its own app's server, answered like mcp.call. The
+  // host admits only a page inside an app package and keeps the answer for tile_read.
+  "app.read": async (args, ctx) => {
+    const a = argObject(args, "app.read");
+    if (Object.keys(a).some((key) => !["tool", "args"].includes(key)))
+      throw new Error("app.read: unknown field");
+    const tool = requiredId(a, ["tool"], "app.read: tool is required");
+    if (
+      a.args !== undefined &&
+      (a.args === null || typeof a.args !== "object" || Array.isArray(a.args))
+    )
+      throw new Error("app.read: args must be an object");
+    return appRead(tool, a.args ?? {}, ctx?.frame?.frameId);
+  },
+  // [app.view] What an app tile shows now, kept for tile_read; the host checks the rows.
+  // [app.call] One data verb the app's manifest declares, run on its tool. A confirm: always
+  // verb has passed the person's confirm sheet in admission; its hold runs in the host.
+  "app.call": async (args, ctx) => {
+    const a = argObject(args, "app.call");
+    if (Object.keys(a).some((key) => !["verb", "args", "why"].includes(key)))
+      throw new Error("app.call: unknown field");
+    const verb = requiredId(a, ["verb"], "app.call: verb is required");
+    if (
+      a.args !== undefined &&
+      (a.args === null || typeof a.args !== "object" || Array.isArray(a.args))
+    )
+      throw new Error("app.call: args must be an object");
+    if (a.why !== undefined && typeof a.why !== "string")
+      throw new Error("app.call: why must be a string");
+    return appCall(verb, a.args ?? {}, a.why as string | undefined, ctx?.frame?.frameId);
+  },
+  // [app.cancel] Ends this tile's held call of a verb.
+  "app.cancel": async (args, ctx) => {
+    const a = argObject(args, "app.cancel");
+    if (Object.keys(a).some((key) => key !== "verb")) throw new Error("app.cancel: unknown field");
+    return appCancel(requiredId(a, ["verb"], "app.cancel: verb is required"), ctx?.frame?.frameId);
+  },
+  "app.view": async (args, ctx) => {
+    const a = argObject(args, "app.view");
+    if (
+      Object.keys(a).some(
+        (key) => !["collection", "rows", "query", "selected", "state"].includes(key),
+      )
+    )
+      throw new Error("app.view: unknown field");
+    requiredId(a, ["collection"], "app.view: collection is required");
+    if (!Array.isArray(a.rows)) throw new Error("app.view: rows must be a list");
+    return appView(a, ctx?.frame?.frameId);
+  },
+  // [app.settings] This app tile instance's settings (AD-23): the defaults merged with what was
+  // saved, kept per instance so other instances of the app are untouched.
+  "app.settings": async (args, ctx) => {
+    if (args !== undefined && args !== null) {
+      const a = argObject(args, "app.settings");
+      if (Object.keys(a).length) throw new Error("app.settings: takes no arguments");
+    }
+    return appSettings(ctx?.frame?.frameId);
+  },
+  // [app.setSettings] Changes this instance's settings; the host validates them against the
+  // tile's schema and every open frame of the instance hears the change (onSettings).
+  "app.setSettings": async (args, ctx) => {
+    const a = argObject(args, "app.setSettings");
+    if (Object.keys(a).some((key) => key !== "patch"))
+      throw new Error("app.setSettings: unknown field");
+    if (a.patch === null || typeof a.patch !== "object" || Array.isArray(a.patch))
+      throw new Error("app.setSettings: patch must be an object");
+    return appSetSettings(a.patch, ctx?.frame?.frameId);
+  },
+  // [app.signIn] Signs the person in again to one of the tile's sources after needs-login: the
+  // hub's OAuth login, or the server's own sign-in (its hub entry's sign_in).
+  "app.signIn": async (args, ctx) => {
+    let server: string | undefined;
+    if (args !== undefined && args !== null) {
+      const a = argObject(args, "app.signIn");
+      if (Object.keys(a).some((key) => key !== "server"))
+        throw new Error("app.signIn: unknown field");
+      if (a.server !== undefined) {
+        if (typeof a.server !== "string" || !a.server.length)
+          throw new Error("app.signIn: server must be a server id");
+        server = a.server;
+      }
+    }
+    return appSignIn(server, ctx?.frame?.frameId);
+  },
+  // [app.sources] The tile's sources and the sign-in state its last call or login showed.
+  "app.sources": async (args, ctx) => {
+    if (args !== undefined && args !== null) {
+      const a = argObject(args, "app.sources");
+      if (Object.keys(a).length) throw new Error("app.sources: takes no arguments");
+    }
+    return appSources(ctx?.frame?.frameId);
+  },
   whyLine: (args, ctx) => {
     const a = argObject(args, "whyLine");
     const known = ["repo", "rev", "path", "start", "end"];
@@ -1576,6 +1748,7 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
         validateSummary(a.summary, "sendAsHuman"),
         inReplyTo,
         media,
+        ctx?.frame?.frameId ?? null,
       ),
     );
   },
@@ -1585,12 +1758,13 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
     return inboxWrite(ctx, "loadMedia", a, (team) => loadInboxMedia(team, id));
   },
   // The Inbox pane's GIF search; the host refuses it from any other frame. Resolves to
-  // `{status:"ok", candidates}`, each still as `previewData`, or `{status:"error", error}`.
+  // `{status:"ok", candidates, next}`, each still as `previewData` and `next` the `cursor` for the
+  // following page (null: none), or `{status:"error", error}`.
   gifSearch: async (args, ctx) => {
     const a = argObject(args, "gifSearch");
-    const { query, ids, limit, provider } = gifSearchArgs(a, "gifSearch");
+    const { query, ids, limit, provider, cursor } = gifSearchArgs(a, "gifSearch");
     return inboxWrite(ctx, "gifSearch", a, (team) =>
-      gifSearchPage(team, query, ids, limit, provider),
+      gifSearchPage(team, query, ids, limit, provider, cursor),
     );
   },
   // The provider the Inbox pane's GIF search would use, from the settings alone (no key read,
@@ -1630,6 +1804,7 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
         validateContentType(a.contentType),
         validateSummary(a.summary, "replyAsHuman"),
         media,
+        ctx?.frame?.frameId ?? null,
       ),
     );
   },
@@ -1853,7 +2028,8 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
 
   // `gotoAgent({agentId})` — equivalent to clicking the agent in the Agents
   // panel: the one Show (its tab, restored or adopted into one, its run output,
-  // or a stated reason). Resolves `{located, outcome}`.
+  // or a stated reason), in the workspace it belongs to and never the bottom
+  // slot (D67). Resolves `{located, outcome}`.
   gotoAgent: async (args) => {
     const { agentId, preserveFocus } = (args ?? {}) as {
       agentId?: unknown;
@@ -1868,7 +2044,10 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
     if (await goToSenderInStoryWorkspace(agentId.trim())) {
       return { located: true, outcome: { shown: "tab" } };
     }
-    return locateAgentByAgentId(agentId.trim(), { preserveFocus: preserveFocus === true });
+    return locateAgentByAgentId(agentId.trim(), {
+      preserveFocus: preserveFocus === true,
+      inWorkspace: true,
+    });
   },
 
   moveWorkspace: async (args) => {
@@ -2448,9 +2627,20 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
           })
         : await bridgeResolveOpenTarget(page, path, team, frame?.frameId);
     };
-    const { target, hash } = await resolveOpenPath(a.path, resolvePath);
-    // A satellite holds one item: the open goes to `main`.
-    if (!isMainWindow()) {
+    let resolved: { target: { path: string; org: string; team: string }; hash?: string };
+    try {
+      resolved = await resolveOpenPath(a.path, resolvePath);
+    } catch (e) {
+      // On the team's remote but not on this Mac yet: shown from there, read-only (D74).
+      if (!isNotFound(e)) throw e;
+      const remote = await openFromRemote(a.path, (path) =>
+        bridgeOpenTargetUpstream(page, path, team, frame?.frameId),
+      );
+      return { path: remote.path, org: remote.org, team: remote.team };
+    }
+    const { target, hash } = resolved;
+    // A one-item satellite's open goes to `main`; a shell window opens it in itself.
+    if (opensInMain()) {
       await openInMain({
         team: buildTeamKey(target.org, target.team),
         path: target.path,
@@ -2459,8 +2649,13 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
       });
       return { path: target.path, org: target.org, team: target.team };
     }
+    const newTab = a.preview === false || a.newTab === true;
+    // With tiles on, the file opens in the tiles on screen and takes keyboard focus, another
+    // team's too, scrolled to its anchor.
+    if (openTargetInTiles(target, { preview: !newTab, ...(hash ? { hash } : {}) }))
+      return { path: target.path, org: target.org, team: target.team };
     openFileInTeam(target, {
-      newTab: a.preview === false || a.newTab === true,
+      newTab,
       navigate: ctx?.navigate,
       switchTeam: (teamKey) => switchContext({ teamKey }, "nav"),
       keepLayout: true,

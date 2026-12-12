@@ -20,6 +20,7 @@ describe("gifSearchArgs", () => {
       ids: null,
       limit: 10,
       provider: "klipy",
+      cursor: null,
     });
   });
   it("takes ids alone", () => {
@@ -28,7 +29,12 @@ describe("gifSearchArgs", () => {
       ids: ["a", "b"],
       limit: null,
       provider: null,
+      cursor: null,
     });
+  });
+  it("takes a page cursor with a query", () => {
+    expect(gifSearchArgs({ query: "cat", cursor: 12 }, "v").cursor).toBe(12);
+    expect(gifSearchArgs({ query: "cat", cursor: null }, "v").cursor).toBeNull();
   });
   it.each([
     [{ query: 3 }, "v: query, if present, must be a string"],
@@ -37,6 +43,10 @@ describe("gifSearchArgs", () => {
     [{ query: "a", ids: ["b"] }, "v: pass exactly one of {query} and {ids}"],
     [{ query: "a", limit: 0 }, "v: limit, if present, must be a positive number"],
     [{ query: "a", provider: "tenor" }, "v: provider, if present, must be 'giphy' or 'klipy'"],
+    [{ query: "a", cursor: 0 }, "v: cursor, if present, must be a positive whole number"],
+    [{ query: "a", cursor: 1.5 }, "v: cursor, if present, must be a positive whole number"],
+    [{ query: "a", cursor: "2" }, "v: cursor, if present, must be a positive whole number"],
+    [{ ids: ["a"], cursor: 2 }, "v: cursor pages a {query} search, not {ids}"],
   ])("refuses %j", (args, message) => {
     expect(() => gifSearchArgs(args, "v")).toThrow(message);
   });

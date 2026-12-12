@@ -4,6 +4,7 @@ import { getKindCapabilities } from "@/shared/lib/workspace-kind-capabilities";
 import { workspaceDisplayLabel, epicCodeFromTitle } from "@/shared/lib/worktree";
 import { useStoryDetails } from "@/shared/lib/pipeline-graph/use-story-details";
 import { useSummaryHeadings } from "@/shared/hooks/use-summary-headings";
+import { useNamedWorkspaces } from "@/shared/stores/named-workspaces";
 
 /**
  * The display label for a workspace tab / tile / tray chip.
@@ -33,10 +34,30 @@ export function useWorkspaceLabel(
   const isEpic = getKindCapabilities(ws.kind).resolvesDocTitle;
   const headings = useSummaryHeadings();
   const details = useStoryDetails(isEpic ? ws.epicDocPath : undefined, headings);
+  // A named workspace shows its name, kept current through a rename.
+  const named = useNamedWorkspaces();
+  return workspaceLabelOf(ws, {
+    namedName: ws.kind === "named" ? named.find((r) => r.id === ws.id)?.name : undefined,
+    // The metadata title (frontmatter `title:` / HTML `cs:title`) wins over the H1.
+    epicTitles: [details.data?.titleMeta, details.data?.title],
+  });
+}
+
+/** `useWorkspaceLabel`'s rule, given what it reads: a named workspace's saved name and an epic
+ *  doc's titles, best first. A caller outside a render passes what it has, and the rule is the same. */
+export function workspaceLabelOf(
+  ws: Pick<
+    Workspace,
+    "kind" | "id" | "storyId" | "epicDirPath" | "epicDocPath" | "cwd" | "contextWorktreeName"
+  >,
+  read: { namedName?: string; epicTitles?: readonly (string | null | undefined)[] } = {},
+): string {
+  if (ws.kind === "named") return read.namedName ?? ws.id;
   const fallback = workspaceDisplayLabel(ws);
-  if (!isEpic) return fallback;
-  // The metadata title (frontmatter `title:` / HTML `cs:title`) wins over the H1.
-  return (
-    epicCodeFromTitle(details.data?.titleMeta) ?? epicCodeFromTitle(details.data?.title) ?? fallback
-  );
+  if (!getKindCapabilities(ws.kind).resolvesDocTitle) return fallback;
+  for (const title of read.epicTitles ?? []) {
+    const code = epicCodeFromTitle(title);
+    if (code) return code;
+  }
+  return fallback;
 }

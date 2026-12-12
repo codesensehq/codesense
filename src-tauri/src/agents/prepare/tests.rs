@@ -2327,7 +2327,7 @@ fn stale_workspace_metadata_permission_error_retains_blocks() {
     let exclude = fx.root.join(".git/info/exclude");
     std::fs::write(&exclude, &history).unwrap();
     let permissions = std::fs::metadata(&parent).unwrap().permissions();
-    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0)).unwrap();
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o0)).unwrap();
     let probe = std::fs::metadata(&roots[0]);
     let result = local::write_block(
         &fx.root,
@@ -2379,7 +2379,7 @@ fn stale_workspace_legacy_permission_error_skips_gc() {
     let exclude = fx.root.join(".git/info/exclude");
     std::fs::write(&exclude, &history).unwrap();
     let permissions = std::fs::metadata(&parent).unwrap().permissions();
-    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0)).unwrap();
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o0)).unwrap();
     let probe = std::fs::metadata(&linked);
     let listing =
         crate::commands::worktree::run_git(&["worktree", "list", "--porcelain", "-z"], &fx.root);

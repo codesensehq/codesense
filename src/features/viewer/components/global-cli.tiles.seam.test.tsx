@@ -3,12 +3,15 @@
  * Seam test: the terminal section with the tiles flag on, off and still being read. On, the tile
  * host owns every terminal body: the section mounts a host tree whose leaves are the CLI
  * workspaces and no `WorkspaceTerminalPanels`, and the empty state, the epic repos card, the
- * opening overlay and Start agent keep their places; while the section is hidden the host
- * mounts over the content area instead, so the section mounts none. Off, it renders as it always has. While
+ * opening overlay and Start agent keep their places; while the section is hidden it mounts no
+ * host, and its orphan reconcile stays mounted either way. Off, it renders as it always has. While
  * the flag is read it shows a skeleton and mounts neither, so no terminal ever mounts twice.
+ * As the bottom slot (`SlotFrame` with the sub-flag on) the strip comes first, then exactly
+ * one host; with the sub-flag or tiles off the section draws no slot box.
  * The real `GlobalCli`, store, tile host and its mount; the terminal bodies are markers.
  */
 import { act, cleanup, render, screen } from "@testing-library/react";
+import { useUiStore } from "@/shared/stores/ui-store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -31,6 +34,12 @@ const flag = vi.hoisted(() => {
 vi.mock("@/shared/lib/tiles-enabled", () => ({
   tilesEnabled: () => flag.read,
 }));
+// Which window this is: null for the real answer, `main`.
+const windowKind = vi.hoisted(() => ({ main: null as boolean | null }));
+vi.mock("@/shared/lib/current-window", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/shared/lib/current-window")>();
+  return { ...real, isMainWindow: () => windowKind.main ?? real.isMainWindow() };
+});
 vi.mock("@/tauri/commands", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/tauri/commands")>()),
   readEpicRepos: vi.fn(async () => []),
@@ -47,16 +56,32 @@ vi.mock("./workspace-terminal-panels", () => ({
   ),
   TerminalTabBody: ({ tabId }: { tabId: string }) => <div data-terminal-of={tabId} />,
 }));
-vi.mock("./agent-run-output-host", () => ({ AgentRunOutputHost: () => null }));
-vi.mock("@/features/viewer/hooks/use-tiled-terminal-reconcile", () => ({
-  useTiledTerminalReconcile: () => {},
+vi.mock("./workspace-tile-tab-bar", () => ({
+  WorkspaceTileTabBar: ({ workspaceId }: { workspaceId: string }) => (
+    <div data-workspace-bar-of={workspaceId} />
+  ),
 }));
+vi.mock("./agent-run-output-host", () => ({ AgentRunOutputHost: () => null }));
+/** The orphan reconcile's mounts and unmounts. */
+const reconcile = vi.hoisted(() => ({ mounts: 0, unmounts: 0 }));
+vi.mock("@/features/viewer/hooks/use-tiled-terminal-reconcile", async () => {
+  const { useEffect } = await import("react");
+  return {
+    useTiledTerminalReconcile: () =>
+      useEffect(() => {
+        reconcile.mounts += 1;
+        return () => void (reconcile.unmounts += 1);
+      }, []),
+  };
+});
 vi.mock(
   "@/components/ui/resizable",
   async () => (await import("@/shared/tiling/tile-host.test-util")).resizableMock,
 );
 
+import { SlotFrame } from "@/features/shell/slots/slot-frame";
 import { GlobalCli } from "./global-cli";
+import { SharedWorkspaceTray } from "./shared-workspace-tray";
 
 const TEAM = "acme:alpha";
 const ws = (id: string, extra: Record<string, unknown> = {}) => ({
@@ -67,10 +92,23 @@ const ws = (id: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
+/** Two workspaces side by side: the tree the DOM baselines draw. */
+const TWO_TILES = {
+  kind: "split",
+  axis: "row",
+  children: [
+    { kind: "leaf", id: "w1" },
+    { kind: "leaf", id: "w2" },
+  ],
+  sizes: [50, 50],
+};
+
 const mount = (hostTiles?: boolean) =>
   render(
     <TooltipProvider>
-      <GlobalCli teamKey={TEAM} hostTiles={hostTiles} />
+      <SlotFrame area="bottom" label="Bottom" teamKey={TEAM} asSlot={false} strip={null}>
+        <GlobalCli teamKey={TEAM} hostTiles={hostTiles} />
+      </SlotFrame>
     </TooltipProvider>,
   );
 const flush = () => act(async () => new Promise((r) => setTimeout(r)));
@@ -81,6 +119,8 @@ const leaves = () =>
   );
 
 beforeEach(() => {
+  reconcile.mounts = 0;
+  reconcile.unmounts = 0;
   delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   installMockBackend();
   flag.read = Promise.resolve(true);
@@ -110,14 +150,51 @@ afterEach(() => {
 });
 
 describe("the terminal section with tiles on", () => {
-  it("mounts a host tree of the CLI workspaces and no WorkspaceTerminalPanels", async () => {
+  it("mounts a host tree of the active workspace, not one tile per open workspace, and no WorkspaceTerminalPanels", async () => {
     mount();
     await flush();
     expect(screen.queryByTestId("panels")).toBeNull();
     const cli = screen.getByTestId("global-cli");
     expect(cli.contains(host())).toBe(true);
-    expect(leaves()).toEqual(["w1", "w2"]);
+    expect(leaves()).toEqual(["w1"]);
     expect(screen.queryByTestId("terminal-empty-state")).toBeNull();
+  });
+
+  it("draws two tiles in one host: its DOM is the baseline one tile host per slot keeps", async () => {
+    useViewerStore.setState({ foregroundLayout: { [TEAM]: { root: TWO_TILES } } } as never);
+    mount();
+    await flush();
+    expect(leaves()).toEqual(["w1", "w2"]);
+    expect(screen.getByTestId("global-cli").outerHTML).toMatchInlineSnapshot(
+      `"<div role="group" aria-label="CLI workspace" data-xterm-host="true" data-repo-path="" data-testid="global-cli" class="flex flex-col h-full flex-1 min-w-0"><div class="relative flex flex-col flex-1 min-h-0"><div role="main" aria-label="Workspace: w1" data-tile-host-mount="" class="pointer-events-none absolute inset-x-0 top-0 bottom-0 [&amp;_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"><div role="status" aria-live="polite" class="sr-only" data-tile-expand-status=""></div><div data-tile-host="" class="relative isolate h-full w-full"><div data-testid="group"><div data-testid="panel-w1"><div class="h-full w-full"><div data-tile-cell="w1" class="h-full w-full"></div></div></div><div data-testid="handle" data-tile-divider="" data-lit="false"></div><div data-testid="panel-w2"><div class="h-full w-full"><div data-tile-cell="w2" class="h-full w-full"></div></div></div></div><div data-tile-layer="" class="pointer-events-none absolute inset-0 z-0"><div data-tile-body="w1" data-tile-shown="true" class="absolute isolate" style="visibility: visible; pointer-events: auto; left: 0px; top: 0px; width: 0px; height: 0px; --cs-tile-foot: 0px;"><div data-tile-content="" class="absolute inset-0"><div data-tile-frame="w1" class="cs-tile-frame flex h-full w-full flex-col data-[window-corner]:[&amp;>:first-child]:pl-[var(--window-corner-w)]"><div role="toolbar" aria-label="w1 group" data-tile-group-header="" data-cs-trusted="" data-testid="workspace-header" class="flex h-7 min-w-0 shrink-0 items-center gap-1 overflow-hidden border-b border-border px-2 text-xs select-none"><span role="img" aria-label="Drag to move this group" title="Drag to move this group" data-tile-group-grip="" class="flex h-6 w-3 flex-shrink-0 cursor-grab items-center justify-center text-muted-foreground"><svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-grip-vertical" aria-hidden="true"><circle cx="9" cy="12" r="1"></circle><circle cx="9" cy="5" r="1"></circle><circle cx="9" cy="19" r="1"></circle><circle cx="15" cy="12" r="1"></circle><circle cx="15" cy="5" r="1"></circle><circle cx="15" cy="19" r="1"></circle></svg></span><span data-tile-group-name="" data-testid="workspace-header-name" class="min-w-0 shrink truncate font-medium cursor-grab" title="w1">w1</span><span class="ml-auto"></span><button type="button" aria-label="Maximize tile group" title="Maximize tile group" aria-pressed="false" data-tile-group-expand="" class="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted-foreground"><svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-maximize" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"></path><path d="M21 8V5a2 2 0 0 0-2-2h-3"></path><path d="M3 16v3a2 2 0 0 0 2 2h3"></path><path d="M16 21h3a2 2 0 0 0 2-2v-3"></path></svg></button><button type="button" aria-label="Close" title="Close" class="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted-foreground"><svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-x" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></button></div><div data-workspace-bar-of="w1"></div><div class="relative min-h-0 flex-1"><div data-tile-kind="" class="h-full w-full"><div data-workspace-of="w1"></div></div></div></div></div></div><div data-tile-body="w2" data-tile-shown="true" class="absolute isolate" style="visibility: visible; pointer-events: auto; left: 0px; top: 0px; width: 0px; height: 0px; --cs-tile-foot: 0px;"><div data-tile-content="" class="absolute inset-0"><div data-tile-frame="w2" class="cs-tile-frame flex h-full w-full flex-col data-[window-corner]:[&amp;>:first-child]:pl-[var(--window-corner-w)]"><div role="toolbar" aria-label="w2 group" data-tile-group-header="" data-cs-trusted="" data-testid="workspace-header" class="flex h-7 min-w-0 shrink-0 items-center gap-1 overflow-hidden border-b border-border px-2 text-xs select-none"><span role="img" aria-label="Drag to move this group" title="Drag to move this group" data-tile-group-grip="" class="flex h-6 w-3 flex-shrink-0 cursor-grab items-center justify-center text-muted-foreground"><svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-grip-vertical" aria-hidden="true"><circle cx="9" cy="12" r="1"></circle><circle cx="9" cy="5" r="1"></circle><circle cx="9" cy="19" r="1"></circle><circle cx="15" cy="12" r="1"></circle><circle cx="15" cy="5" r="1"></circle><circle cx="15" cy="19" r="1"></circle></svg></span><span data-tile-group-name="" data-testid="workspace-header-name" class="min-w-0 shrink truncate font-medium cursor-grab" title="w2">w2</span><span class="ml-auto"></span><button type="button" aria-label="Maximize tile group" title="Maximize tile group" aria-pressed="false" data-tile-group-expand="" class="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted-foreground"><svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-maximize" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"></path><path d="M21 8V5a2 2 0 0 0-2-2h-3"></path><path d="M3 16v3a2 2 0 0 0 2 2h3"></path><path d="M16 21h3a2 2 0 0 0 2-2v-3"></path></svg></button><button type="button" aria-label="Close" title="Close" class="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted-foreground"><svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-x" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></button></div><div data-workspace-bar-of="w2"></div><div class="relative min-h-0 flex-1"><div data-tile-kind="" class="h-full w-full"><div data-workspace-of="w2"></div></div></div></div></div></div><span aria-hidden="true" data-divider-hit="" data-lit="false" class="pointer-events-auto absolute z-[5] cursor-col-resize [[data-tile-dragging]_&amp;]:pointer-events-none" style="left: -4.5px; top: 0px; width: 9px; height: 0px;"></span></div></div></div><div data-cli-team="acme:alpha" class="pointer-events-none relative flex flex-col flex-1 min-h-0 [&amp;>*]:pointer-events-auto"></div></div></div>"`,
+    );
+  });
+
+  it("as the bottom slot, draws the same two tiles: the slot's DOM is the baseline too", async () => {
+    useViewerStore.setState({ foregroundLayout: { [TEAM]: { root: TWO_TILES } } } as never);
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+    try {
+      render(
+        <TooltipProvider>
+          <SlotFrame
+            area="bottom"
+            label="Bottom"
+            teamKey={TEAM}
+            asSlot
+            strip={<div data-testid="strip" />}
+          >
+            <GlobalCli teamKey={TEAM} hostTiles />
+          </SlotFrame>
+        </TooltipProvider>,
+      );
+      await flush();
+      expect(leaves()).toEqual(["w1", "w2"]);
+      expect(document.querySelector("[data-workspace-slot]")!.outerHTML).toMatchInlineSnapshot(
+        `"<div data-workspace-slot="bottom" class="flex min-w-0 flex-1 flex-col overflow-hidden"><div data-testid="strip"></div><div class="flex min-h-0 flex-1 overflow-hidden"><div role="group" aria-label="CLI workspace" data-xterm-host="true" data-repo-path="" data-testid="global-cli" class="flex flex-col h-full flex-1 min-w-0"><div class="relative flex flex-col flex-1 min-h-0"><div role="main" aria-label="Workspace: w1" data-tile-host-mount="" class="pointer-events-none absolute inset-x-0 top-0 bottom-0 [&amp;_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"><div role="status" aria-live="polite" class="sr-only" data-tile-expand-status=""></div><div data-tile-host="" class="relative isolate h-full w-full"><div data-testid="group"><div data-testid="panel-w1"><div class="h-full w-full"><div data-tile-cell="w1" class="h-full w-full"></div></div></div><div data-testid="handle" data-tile-divider="" data-lit="false"></div><div data-testid="panel-w2"><div class="h-full w-full"><div data-tile-cell="w2" class="h-full w-full"></div></div></div></div><div data-tile-layer="" class="pointer-events-none absolute inset-0 z-0"><div data-tile-body="w1" data-tile-shown="true" class="absolute isolate" style="visibility: visible; pointer-events: auto; left: 0px; top: 0px; width: 0px; height: 0px; --cs-tile-foot: 0px;"><div data-tile-content="" class="absolute inset-0"><div data-tile-frame="w1" class="cs-tile-frame flex h-full w-full flex-col data-[window-corner]:[&amp;>:first-child]:pl-[var(--window-corner-w)]"><div role="toolbar" aria-label="w1 group" data-tile-group-header="" data-cs-trusted="" data-testid="workspace-header" class="flex h-7 min-w-0 shrink-0 items-center gap-1 overflow-hidden border-b border-border px-2 text-xs select-none"><span role="img" aria-label="Drag to move this group" title="Drag to move this group" data-tile-group-grip="" class="flex h-6 w-3 flex-shrink-0 cursor-grab items-center justify-center text-muted-foreground"><svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-grip-vertical" aria-hidden="true"><circle cx="9" cy="12" r="1"></circle><circle cx="9" cy="5" r="1"></circle><circle cx="9" cy="19" r="1"></circle><circle cx="15" cy="12" r="1"></circle><circle cx="15" cy="5" r="1"></circle><circle cx="15" cy="19" r="1"></circle></svg></span><span data-tile-group-name="" data-testid="workspace-header-name" class="min-w-0 shrink truncate font-medium cursor-grab" title="w1">w1</span><span class="ml-auto"></span><button type="button" aria-label="Maximize tile group" title="Maximize tile group" aria-pressed="false" data-tile-group-expand="" class="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted-foreground"><svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-maximize" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"></path><path d="M21 8V5a2 2 0 0 0-2-2h-3"></path><path d="M3 16v3a2 2 0 0 0 2 2h3"></path><path d="M16 21h3a2 2 0 0 0 2-2v-3"></path></svg></button><button type="button" aria-label="Close" title="Close" class="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted-foreground"><svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-x" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></button></div><div data-workspace-bar-of="w1"></div><div class="relative min-h-0 flex-1"><div data-tile-kind="" class="h-full w-full"><div data-workspace-of="w1"></div></div></div></div></div></div><div data-tile-body="w2" data-tile-shown="true" class="absolute isolate" style="visibility: visible; pointer-events: auto; left: 0px; top: 0px; width: 0px; height: 0px; --cs-tile-foot: 0px;"><div data-tile-content="" class="absolute inset-0"><div data-tile-frame="w2" class="cs-tile-frame flex h-full w-full flex-col data-[window-corner]:[&amp;>:first-child]:pl-[var(--window-corner-w)]"><div role="toolbar" aria-label="w2 group" data-tile-group-header="" data-cs-trusted="" data-testid="workspace-header" class="flex h-7 min-w-0 shrink-0 items-center gap-1 overflow-hidden border-b border-border px-2 text-xs select-none"><span role="img" aria-label="Drag to move this group" title="Drag to move this group" data-tile-group-grip="" class="flex h-6 w-3 flex-shrink-0 cursor-grab items-center justify-center text-muted-foreground"><svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-grip-vertical" aria-hidden="true"><circle cx="9" cy="12" r="1"></circle><circle cx="9" cy="5" r="1"></circle><circle cx="9" cy="19" r="1"></circle><circle cx="15" cy="12" r="1"></circle><circle cx="15" cy="5" r="1"></circle><circle cx="15" cy="19" r="1"></circle></svg></span><span data-tile-group-name="" data-testid="workspace-header-name" class="min-w-0 shrink truncate font-medium cursor-grab" title="w2">w2</span><span class="ml-auto"></span><button type="button" aria-label="Maximize tile group" title="Maximize tile group" aria-pressed="false" data-tile-group-expand="" class="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted-foreground"><svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-maximize" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"></path><path d="M21 8V5a2 2 0 0 0-2-2h-3"></path><path d="M3 16v3a2 2 0 0 0 2 2h3"></path><path d="M16 21h3a2 2 0 0 0 2-2v-3"></path></svg></button><button type="button" aria-label="Close" title="Close" class="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted-foreground"><svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-x" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></button></div><div data-workspace-bar-of="w2"></div><div class="relative min-h-0 flex-1"><div data-tile-kind="" class="h-full w-full"><div data-workspace-of="w2"></div></div></div></div></div></div><span aria-hidden="true" data-divider-hit="" data-lit="false" class="pointer-events-auto absolute z-[5] cursor-col-resize [[data-tile-dragging]_&amp;]:pointer-events-none" style="left: -4.5px; top: 0px; width: 9px; height: 0px;"></span></div></div></div><div data-cli-team="acme:alpha" class="pointer-events-none relative flex flex-col flex-1 min-h-0 [&amp;>*]:pointer-events-auto"></div></div></div></div></div>"`,
+      );
+    } finally {
+      act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false }));
+    }
   });
 
   it("keeps the empty state and Start agent when the team has no workspace", async () => {
@@ -157,12 +234,39 @@ describe("the terminal section with tiles on", () => {
 });
 
 describe("the terminal section while it is hidden", () => {
-  it("mounts no host and no WorkspaceTerminalPanels: the host is over the content area", async () => {
+  it("mounts no host and no WorkspaceTerminalPanels", async () => {
     mount(false);
     await flush();
     expect(host()).toBeNull();
     expect(screen.queryByTestId("panels")).toBeNull();
     expect(leaves()).toEqual([]);
+  });
+
+  it("mounts the tiled terminal reconcile, with no host mounted", async () => {
+    mount(false);
+    await flush();
+    expect(host()).toBeNull();
+    expect(reconcile.mounts).toBe(1);
+  });
+
+  it("keeps its one reconcile while the section shows and hides", async () => {
+    const view = mount(false);
+    await flush();
+    const at = (hostTiles: boolean) =>
+      view.rerender(
+        <TooltipProvider>
+          <SlotFrame area="bottom" label="Bottom" teamKey={TEAM} asSlot={false} strip={null}>
+            <GlobalCli teamKey={TEAM} hostTiles={hostTiles} />
+          </SlotFrame>
+        </TooltipProvider>,
+      );
+    at(true);
+    await flush();
+    expect(host()).not.toBeNull();
+    at(false);
+    await flush();
+    expect(host()).toBeNull();
+    expect(reconcile).toEqual({ mounts: 1, unmounts: 0 });
   });
 });
 
@@ -177,7 +281,7 @@ describe("the terminal section while the flag is read", () => {
     await act(async () => flag.settle(true));
     await flush();
     expect(screen.queryByTestId("global-cli-skeleton")).toBeNull();
-    expect(leaves()).toEqual(["w1", "w2"]);
+    expect(leaves()).toEqual(["w1"]);
   });
 });
 
@@ -189,5 +293,141 @@ describe("the terminal section with tiles off", () => {
     expect(screen.getByTestId("panels")).toBeInTheDocument();
     expect(host()).toBeNull();
     expect(screen.queryByTestId("global-cli-skeleton")).toBeNull();
+    expect(reconcile.mounts).toBe(0);
+  });
+});
+
+describe("the terminal section as the bottom slot, in each flag state", () => {
+  const STRIP = <nav data-testid="strip-marker" />;
+  const mountSlot = async () => {
+    const asSlot = useViewerStore.getState().terminalLayout?.bottomSlot === true;
+    render(
+      <TooltipProvider>
+        <SlotFrame area="bottom" label="Bottom" teamKey={TEAM} asSlot={asSlot} strip={STRIP}>
+          <GlobalCli teamKey={TEAM} hostTiles />
+        </SlotFrame>
+      </TooltipProvider>,
+    );
+    await flush();
+  };
+  const slot = () => document.querySelector('[data-workspace-slot="bottom"]');
+  afterEach(() => {
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false }));
+  });
+
+  it("tiles and the sub-flag on: the strip, then exactly one tile host, both inside the slot", async () => {
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+    await mountSlot();
+    const box = slot()!;
+    expect(box).not.toBeNull();
+    expect(box.querySelectorAll("[data-tile-host-mount]")).toHaveLength(1);
+    expect(document.querySelectorAll("[data-tile-host-mount]")).toHaveLength(1);
+    const strip = screen.getByTestId("strip-marker");
+    expect(box.firstElementChild).toBe(strip);
+    expect(strip.compareDocumentPosition(host()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByTestId("panels")).toBeNull();
+    expect(leaves()).toEqual(["w1"]);
+  });
+
+  it("tiles on, the sub-flag off: no slot box and no strip, the host as today", async () => {
+    await mountSlot();
+    expect(slot()).toBeNull();
+    expect(screen.queryByTestId("strip-marker")).toBeNull();
+    expect(document.querySelectorAll("[data-tile-host-mount]")).toHaveLength(1);
+    expect(screen.queryByTestId("panels")).toBeNull();
+  });
+
+  it("tiles off: no slot box, no host, WorkspaceTerminalPanels as always", async () => {
+    flag.read = Promise.resolve(false);
+    await mountSlot();
+    expect(slot()).toBeNull();
+    expect(host()).toBeNull();
+    expect(screen.getByTestId("panels")).toBeInTheDocument();
+  });
+});
+
+describe("the slot label in the workspace bar, in each flag state", () => {
+  const mountTray = async () => {
+    // Out of full screen, where the strip draws in the section rather than the title bar, and
+    // with the agents list folded, so the Agents control draws.
+    act(() =>
+      useViewerStore.setState({ layoutMode: null, workspacePanelCollapsed: true } as never),
+    );
+    render(
+      <TooltipProvider>
+        <SharedWorkspaceTray teamKey={TEAM} />
+      </TooltipProvider>,
+    );
+    await flush();
+  };
+  const label = () => screen.queryByRole("button", { name: /^Bottom slot:/ });
+  afterEach(() => {
+    act(() => {
+      useViewerStore.getState().applyLayout({ kind: "mainSlot", on: false });
+      useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+    });
+  });
+
+  // With tiles on there is no strip at all (D79): "New workspace" is in the left nav's Workspaces
+  // list, and ⌘1…9's numbering stays mounted with nothing drawn.
+  const noStrip = () => {
+    expect(screen.queryByTestId("workspace-bar-chrome")).toBeNull();
+    expect(screen.queryByTestId("strip-new-workspace")).toBeNull();
+    expect(label()).toBeNull();
+  };
+
+  it("the sub-flag on: no strip, no label and no Agents control", async () => {
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+    await mountTray();
+    noStrip();
+    expect(screen.queryByRole("button", { name: /^Agents/ })).toBeNull();
+  });
+
+  it("the sub-flag off: no strip, with no label", async () => {
+    await mountTray();
+    noStrip();
+  });
+
+  it("main's slot on: no strip at main's foot or in the title bar's cell, with the nav drawn or collapsed", async () => {
+    const cell = document.createElement("div");
+    document.body.append(cell);
+    act(() => {
+      useUiStore.setState({ topRowWorkspaceSlot: cell });
+      useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+      useViewerStore.getState().applyLayout({ kind: "mainSlot", on: true });
+    });
+    try {
+      await mountTray();
+      noStrip();
+      expect(cell.childElementCount).toBe(0);
+      act(() => useViewerStore.setState({ navCollapsed: { [TEAM]: true } }));
+      noStrip();
+      expect(cell.childElementCount).toBe(0);
+    } finally {
+      act(() => {
+        useUiStore.setState({ topRowWorkspaceSlot: null });
+        useViewerStore.setState({ navCollapsed: {} });
+      });
+      cell.remove();
+    }
+  });
+
+  it("a satellite window: no strip, with no label even with the sub-flag on", async () => {
+    windowKind.main = false;
+    try {
+      act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+      await mountTray();
+      noStrip();
+    } finally {
+      windowKind.main = null;
+    }
+  });
+
+  it("tiles off: the classic tray, with no label even with the sub-flag on", async () => {
+    flag.read = Promise.resolve(false);
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+    await mountTray();
+    expect(screen.queryByTestId("workspace-bar-chrome")).toBeNull();
+    expect(label()).toBeNull();
   });
 });

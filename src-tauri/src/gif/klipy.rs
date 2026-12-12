@@ -3,7 +3,7 @@
 //! user's own key, which KLIPY takes in the URL path. A GIF's id is its slug. A lookup takes no
 //! rating: [`super::GifService::run_in`] cuts its ids to the ones a rated search returned.
 use super::transport::{classify, Transport};
-use super::{Found, GifError, GifProvider, Provider, Rating, Rendition};
+use super::{Found, GifError, GifProvider, Page, Provider, Rating, Rendition};
 use crate::commands::credential_store::Secret;
 use futures_util::future::BoxFuture;
 use serde_json::Value;
@@ -49,6 +49,11 @@ impl Klipy {
     /// The `data.data` array of a GET, or the typed error. Log lines name the status or the
     /// failure, never the URL, which holds the key.
     async fn api_data(&self, url: url::Url) -> Result<Vec<Value>, GifError> {
+        self.api_page(url).await.map(|(items, _)| items)
+    }
+
+    /// [`Self::api_data`] with the reply's `data.has_next`, when it sends one.
+    async fn api_page(&self, url: url::Url) -> Result<(Vec<Value>, Option<bool>), GifError> {
         let reply = self.transport.get(&url).await;
         let body = classify(Provider::Klipy, reply, self.now_ms)?;
         let Ok(Value::Object(mut body)) = serde_json::from_slice::<Value>(&body) else {
@@ -58,13 +63,49 @@ impl Klipy {
             log::warn!(target: "gif", "gif search: KLIPY answered without a result");
             return Err(GifError::ProviderUnavailable);
         }
-        match body
-            .remove("data")
-            .and_then(|mut data| data.get_mut("data").map(Value::take))
-        {
-            Some(Value::Array(items)) => Ok(items),
+        let Some(Value::Object(mut data)) = body.remove("data") else {
+            return Err(malformed());
+        };
+        let has_next = data.get("has_next").and_then(Value::as_bool);
+        match data.remove("data") {
+            Some(Value::Array(items)) => Ok((items, has_next)),
             _ => Err(malformed()),
         }
+    }
+
+    /// One page of a search: `cursor` is KLIPY's `page` (`None`: the first). The next page is
+    /// the one after it when KLIPY says `has_next`, or, when it doesn't say, when this one came
+    /// back full; an empty page has none.
+    async fn search_page(
+        &self,
+        query: &str,
+        rating: Rating,
+        limit: usize,
+        cursor: Option<u32>,
+    ) -> Result<Page, GifError> {
+        let per_page_count = limit.max(MIN_PER_PAGE);
+        let per_page = per_page_count.to_string();
+        let page = cursor.unwrap_or(1).max(1);
+        let page_text = page.to_string();
+        let mut pairs = vec![
+            ("q", query),
+            ("per_page", per_page.as_str()),
+            ("page", page_text.as_str()),
+            ("content_filter", content_filter(rating)),
+        ];
+        if let Some(customer_id) = &self.customer_id {
+            pairs.push(("customer_id", customer_id.as_str()));
+        }
+        let url = self.api_url(&["gifs", "search"], &pairs);
+        let (items, has_next) = self.api_page(url).await?;
+        let more = !items.is_empty() && has_next.unwrap_or(items.len() >= per_page_count);
+        let next = more.then(|| page.saturating_add(1));
+        let found = items
+            .iter()
+            .filter_map(|item| found(item, &self.key))
+            .take(limit)
+            .collect();
+        Ok(Page { found, next })
     }
 }
 
@@ -114,21 +155,19 @@ impl GifProvider for Klipy {
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<Found>, GifError>> {
         Box::pin(async move {
-            let per_page = limit.max(MIN_PER_PAGE).to_string();
-            let mut pairs = vec![
-                ("q", query),
-                ("per_page", per_page.as_str()),
-                ("page", "1"),
-                ("content_filter", content_filter(rating)),
-            ];
-            if let Some(customer_id) = &self.customer_id {
-                pairs.push(("customer_id", customer_id.as_str()));
-            }
-            let url = self.api_url(&["gifs", "search"], &pairs);
-            let items = self.api_data(url).await?;
-            let candidates = items.iter().filter_map(|item| found(item, &self.key));
-            Ok(candidates.take(limit).collect())
+            let page = self.search_page(query, rating, limit, None).await?;
+            Ok(page.found)
         })
+    }
+
+    fn search_gifs_page<'a>(
+        &'a self,
+        query: &'a str,
+        rating: Rating,
+        limit: usize,
+        cursor: Option<u32>,
+    ) -> BoxFuture<'a, Result<Page, GifError>> {
+        Box::pin(self.search_page(query, rating, limit, cursor))
     }
 
     fn lookup_gifs<'a>(

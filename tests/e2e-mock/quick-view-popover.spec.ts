@@ -76,8 +76,8 @@ for (const theme of ["codesense", "nord"] as const) {
       const row = page.locator('.ag-row[data-agent-handle="BUG-142#dev"]').first();
       await expect(row).toBeVisible();
       await setTheme(page, theme, scheme);
-      await row.hover();
-      await row.getByTestId("agent-row-cli").click();
+      await row.locator(".ag-main").click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Quick view" }).click();
       const quick = page.getByTestId("agent-quick-send");
       await expect(quick).toBeVisible();
       await expect(quick.getByRole("button", { name: "Open tab" })).toBeVisible();
@@ -91,7 +91,7 @@ for (const theme of ["codesense", "nord"] as const) {
       });
       await quick.getByRole("button", { name: "Close", exact: true }).click();
       await expect(quick).toBeHidden();
-      await expect(row.getByTestId("agent-row-cli")).toBeFocused();
+      await expect(row.locator(".ag-main")).toBeFocused();
     });
   }
 }
@@ -100,8 +100,8 @@ for (const hold of ["keyboard", "drag"] as const) {
   test(`quick view bounds during a ${hold} resize hold and window shrink`, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     const row = page.locator('.ag-row[data-agent-handle="BUG-142#dev"]').first();
-    await row.hover();
-    await row.getByTestId("agent-row-cli").click();
+    await row.locator(".ag-main").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Quick view" }).click();
     const quick = page.getByTestId("agent-quick-send");
     const grip = quick.getByRole("separator", { name: "Resize popup" });
     if (hold === "keyboard") {
@@ -165,8 +165,8 @@ test("quick view chrome contrast across all six themes in light and dark", async
   await page.setViewportSize({ width: 1280, height: 800 });
   const row = page.locator('.ag-row[data-agent-handle="BUG-142#dev"]').first();
   await expect(row).toBeVisible();
-  await row.hover();
-  await row.getByTestId("agent-row-cli").click();
+  await row.locator(".ag-main").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Quick view" }).click();
   const quick = page.getByTestId("agent-quick-send");
   await expect(quick).toBeVisible();
   for (const theme of [
@@ -285,8 +285,8 @@ test("a parent's header shares the row's Working word and compact subagent count
 }) => {
   const row = page.locator('.ag-row[data-agent-handle="BUG-142#lead"]').first();
   await expect(row).toBeVisible();
-  await row.hover();
-  await row.getByTestId("agent-row-cli").click();
+  await row.locator(".ag-main").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Quick view" }).click();
   const quick = page.getByTestId("agent-quick-send");
   await expect(quick.locator(".ag-quick-send-state")).toHaveText("Working2");
   await expect(quick.getByRole("img", { name: "2 subagents running" })).toBeVisible();
@@ -300,8 +300,8 @@ test("CodeSense light keeps a visible focus ring over an explicitly selected Nor
     window.__stores!.useViewerStore.getState().updateSettings({ terminalTheme: "nord" }),
   );
   const row = page.locator('.ag-row[data-agent-handle="BUG-142#dev"]').first();
-  await row.hover();
-  await row.getByTestId("agent-row-cli").click();
+  await row.locator(".ag-main").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Quick view" }).click();
   const terminal = page.getByTestId("agent-quick-send").locator(".ag-quick-send-terminal");
   await expect(terminal).toHaveCSS("background-color", "rgb(46, 52, 64)");
   await expect(terminal.locator("textarea")).toBeFocused();

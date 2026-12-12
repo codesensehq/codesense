@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT
+import { useOrgStore } from "@/shared/stores/org-store";
+import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
 import { showAgent } from "./agents-tab-nav";
-import { createContext, useContext, useId, useMemo, useState, type ReactNode } from "react";
+import { createContext, memo, useContext, useId, useMemo, useState, type ReactNode } from "react";
 import {
   Archive,
   ArchiveRestore,
   Copy,
   Ellipsis,
+  Pencil,
   Rocket,
   Trash2,
   TriangleAlert,
@@ -26,11 +29,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { AppButton as Button } from "@/shared/components/app-button";
 import { EmptyState } from "@/shared/components/empty-state";
-import { useViewerStore } from "@/shared/stores/viewer-store";
-import { StateWord } from "./agent-state-word";
+import { showLiveAgents, StateWord } from "./agent-state-word";
 import { StatusMark } from "@/shared/components/status-mark";
+import { MARK_WORDS } from "@/shared/lib/status-mark";
 import { PreviewBadge, PreviewNote, previewNoteRef } from "@/shared/components/preview-badge";
 import { isPreviewRuntime } from "@/shared/lib/agent-runtimes";
+import { UNDER_PANEL_PAD } from "@/shared/lib/panel-behaviour";
 import { AgentRowFace } from "@/features/notes/components/agent-row-face";
 import { cn } from "@/lib/utils";
 import { useRoutinesStore } from "@/features/routines/stores/routines-store";
@@ -38,11 +42,11 @@ import { useNowClock } from "@/features/viewer/hooks/use-now-clock";
 import { ConfirmActionDialog } from "@/features/settings/components/confirm-action-dialog";
 import type { AgentRow, RoutineRow } from "@/tauri/commands";
 
-import { groupAgents, isBuiltin, type AgentTeamGroup } from "../lib/agent-display";
+import { groupAgents, inOpenContextRepo, isBuiltin } from "../lib/agent-display";
 import {
   agentRowLineParts,
   agentRowStatus,
-  STATE_MARK,
+  ROW_MARK,
   type AgentRowLineParts,
 } from "../lib/agent-row-state";
 import type { RunningInstance } from "../lib/agent-running";
@@ -57,13 +61,26 @@ import { useAgentsStore } from "../stores/agents-store";
 /** How often the next-run chips' times re-render. Display only: no backend read. */
 const CLOCK_MS = 30_000;
 
+/** Selects an agent's definition in the Agents tab, then runs `after`. */
+const showDefinition = (key: string, after?: () => void) => showAgent(key, false, after);
+
 /**
- * Every user-owned agent you can see: Mine (only you, kept in your scratch space) and one
- * group per synced team, each in a fixed order by name. The starters CodeSense ships are
+ * Every user-owned agent you can see: Mine (only you, kept in your scratch space) and Shared
+ * (every team agent), each in a fixed order by name. The starters CodeSense ships are
  * templates, not agents — they live behind the New agent dialog, not here. Every row is
  * fully usable: anyone can launch, edit, archive, duplicate or delete any agent.
  */
-export function AgentList({ onDelete }: { onDelete: (row: AgentRow) => void }) {
+export function AgentList({
+  onDelete,
+  onShow = showDefinition,
+  filter,
+}: {
+  onDelete: (row: AgentRow) => void;
+  /** Which agents to list (the left nav's search); all when unset. */
+  filter?: (row: AgentRow) => boolean;
+  /** Shows a definition, then runs `after` (default: select it in the Agents tab). */
+  onShow?: (key: string, after?: () => void) => void;
+}) {
   const rows = useAgentsStore((s) => s.rows);
   const routineRows = useRoutinesStore((s) => s.rows);
   const now = useNowClock(CLOCK_MS);
@@ -73,10 +90,16 @@ export function AgentList({ onDelete }: { onDelete: (row: AgentRow) => void }) {
     const keys = new Set(routineRows.flatMap((r) => (r.agent_key ? [r.agent_key] : [])));
     return new Map([...keys].map((k) => [k, routinesOf(routineRows, k)] as const));
   }, [routineRows]);
-  const routinesContext = useMemo(() => ({ byAgent, now, instances }), [byAgent, now, instances]);
+  const routinesContext = useMemo(
+    () => ({ byAgent, now, instances, onShow }),
+    [byAgent, now, instances, onShow],
+  );
   const listError = useAgentsStore((s) => s.listError);
   const includeArchived = useAgentsStore((s) => s.includeArchived);
   const setIncludeArchived = useAgentsStore((s) => s.setIncludeArchived);
+  // Tiles on, the list is flat: no Mine or Shared headings.
+  const flat = useTilesFlag() === true;
+  const activeOrg = useOrgStore((s) => s.activeOrgSlug);
   if (rows === null) {
     return listError ? (
       <InlineAlert
@@ -90,9 +113,11 @@ export function AgentList({ onDelete }: { onDelete: (row: AgentRow) => void }) {
       <AgentListSkeleton />
     );
   }
-  const { mine, teams } = groupAgents(rows);
-  const empty = mine.length === 0 && teams.length === 0;
-  const count = mine.length + teams.reduce((n, g) => n + g.rows.length, 0);
+  // Tiles on, only the open context repo's agents (and Mine) show; the store keeps every row.
+  const shown = flat ? rows.filter((r) => inOpenContextRepo(r, activeOrg)) : rows;
+  const { mine, shared } = groupAgents(filter ? shown.filter(filter) : shown);
+  const empty = mine.length === 0 && shared.length === 0;
+  const count = mine.length + shared.length;
   return (
     <RoutinesByAgent.Provider value={routinesContext}>
       <div data-testid="agent-list" className="flex min-h-0 flex-1 flex-col">
@@ -117,7 +142,9 @@ export function AgentList({ onDelete }: { onDelete: (row: AgentRow) => void }) {
             data-testid="agent-list-error"
           />
         )}
-        <div className="min-h-0 flex-1 overflow-y-auto pb-3">
+        <div
+          className={cn("min-h-0 flex-1 overflow-y-auto pb-3", UNDER_PANEL_PAD, flat && "pt-1.5")}
+        >
           {empty ? (
             <EmptyState
               testId="agent-list-empty"
@@ -125,6 +152,8 @@ export function AgentList({ onDelete }: { onDelete: (row: AgentRow) => void }) {
               title="No agents yet"
               body="Pick a template or start blank from the New agent button above."
             />
+          ) : flat ? (
+            <AgentRows rows={[...mine, ...shared]} onDelete={onDelete} />
           ) : (
             <>
               <AgentGroup
@@ -134,9 +163,12 @@ export function AgentList({ onDelete }: { onDelete: (row: AgentRow) => void }) {
                 empty="No agents just for you yet."
                 onDelete={onDelete}
               />
-              {teams.map((group) => (
-                <TeamGroup key={group.id} group={group} onDelete={onDelete} />
-              ))}
+              {shared.length > 0 && (
+                <section aria-label="Shared" data-testid="agent-shared-group">
+                  <GroupHead icon={<Users />} title="Shared" count={shared.length} />
+                  <AgentRows rows={shared} onDelete={onDelete} />
+                </section>
+              )}
             </>
           )}
         </div>
@@ -202,23 +234,8 @@ function AgentGroup({
   );
 }
 
-function TeamGroup({
-  group,
-  onDelete,
-}: {
-  group: AgentTeamGroup;
-  onDelete: (row: AgentRow) => void;
-}) {
-  return (
-    <section aria-label={group.label} data-testid="agent-team-group" data-team={group.id}>
-      <GroupHead icon={<Users />} title={group.label} count={group.rows.length} />
-      <AgentRows rows={group.rows} onDelete={onDelete} />
-    </section>
-  );
-}
-
 function AgentRows({ rows, onDelete }: { rows: AgentRow[]; onDelete: (row: AgentRow) => void }) {
-  const { byAgent, now, instances } = useContext(RoutinesByAgent);
+  const { byAgent, now, instances, onShow } = useContext(RoutinesByAgent);
   return (
     <ul className="flex flex-col">
       {rows.map((row) => (
@@ -226,9 +243,10 @@ function AgentRows({ rows, onDelete }: { rows: AgentRow[]; onDelete: (row: Agent
           key={row.key}
           row={row}
           onDelete={onDelete}
-          own={byAgent ? (byAgent.get(row.key) ?? []) : null}
+          own={byAgent ? (byAgent.get(row.key) ?? NO_ROUTINES) : null}
           now={now}
           instances={instances.get(row.key) ?? NO_INSTANCES}
+          onShow={onShow}
         />
       ))}
     </ul>
@@ -240,16 +258,20 @@ const RoutinesByAgent = createContext<{
   byAgent: ReadonlyMap<string, RoutineRow[]> | null;
   now: number;
   instances: ReadonlyMap<string, readonly RunningInstance[]>;
-}>({ byAgent: null, now: 0, instances: new Map() });
+  onShow: (key: string, after?: () => void) => void;
+}>({ byAgent: null, now: 0, instances: new Map(), onShow: showDefinition });
 
 const NO_INSTANCES: readonly RunningInstance[] = [];
+const NO_ROUTINES: RoutineRow[] = [];
 
-function AgentListRow({
+/** Memoised: a read keeps unchanged rows' objects, so a save re-renders only the row it changed. */
+const AgentListRow = memo(function AgentListRow({
   row,
   onDelete,
   own,
   now,
   instances,
+  onShow,
 }: {
   row: AgentRow;
   onDelete: (row: AgentRow) => void;
@@ -257,6 +279,7 @@ function AgentListRow({
   own: RoutineRow[] | null;
   now: number;
   instances: readonly RunningInstance[];
+  onShow: (key: string, after?: () => void) => void;
 }) {
   const selected = useAgentsStore((s) => s.selectedKey === row.key);
   const inUse = useAgentsStore((s) => s.inUse[row.key]);
@@ -286,18 +309,16 @@ function AgentListRow({
   // The CLI's Preview badge follows its word, or ends a can't-launch line after its reason.
   const preview = line.cli && isPreviewRuntime(row.runtime) ? row.runtime : null;
   // A ready or archived row is quiet: its face wears no mark.
-  const mark = state === "ready" ? null : STATE_MARK[state];
+  const mark = state === "ready" ? null : ROW_MARK[state];
   // Opening another agent leaves a routine page; an unsaved routine edit asks first.
-  const open = () => showAgent(row.key);
+  const open = () => onShow(row.key);
   // Fix goes where the reason is mended: Edit → Runs on for a model endpoint, else Overview.
   const fix = () => {
     if (status.fix === "endpoint") {
-      showAgent(row.key, false, () =>
-        useAgentsStore.getState().openEditSection(row.key, "runs-on"),
-      );
+      onShow(row.key, () => useAgentsStore.getState().openEditSection(row.key, "runs-on"));
       return;
     }
-    showAgent(row.key);
+    onShow(row.key);
     useAgentsStore.getState().setView("overview");
   };
 
@@ -335,7 +356,7 @@ function AgentListRow({
             </span>
             {mark && (
               <span className="absolute -right-1 -bottom-1 grid size-3.5 place-items-center rounded-full bg-background">
-                <StatusMark mark={mark} size={9} />
+                <StatusMark mark={mark} size={9} label={MARK_WORDS[mark]} />
               </span>
             )}
           </span>
@@ -374,11 +395,7 @@ function AgentListRow({
                 variant="ghost"
                 data-testid="agent-running-action"
                 aria-label={`Show ${row.name}'s ${status.live} live ${status.live === 1 ? "agent" : "agents"}`}
-                onClick={() =>
-                  useViewerStore
-                    .getState()
-                    .revealAgentsListFor({ agentKey: row.key, name: row.name })
-                }
+                onClick={() => showLiveAgents(row)}
               >
                 {status.live} running
               </Button>
@@ -460,6 +477,13 @@ function AgentListRow({
                     Archive
                   </DropdownMenuItem>
                 )}
+                <DropdownMenuItem
+                  aria-label={`Edit ${row.name}'s definition`}
+                  onSelect={() => onShow(row.key, () => useAgentsStore.getState().setView("edit"))}
+                >
+                  <Pencil />
+                  Edit definition
+                </DropdownMenuItem>
                 <DropdownMenuItem
                   disabled={copying}
                   aria-label={`Duplicate ${row.name}`}
@@ -551,7 +575,7 @@ function AgentListRow({
       )}
     </li>
   );
-}
+});
 
 /**
  * A row's second line. A CLI's Preview badge follows its word; on a can't-launch line it goes

@@ -83,6 +83,14 @@ pub enum WindowChoice {
     New,
 }
 
+/// A window number names that window, so code outside the dispatcher can pass one without
+/// reading `WindowChoice` itself.
+impl From<u32> for WindowChoice {
+    fn from(number: u32) -> Self {
+        Self::Number(number)
+    }
+}
+
 impl<'de> Deserialize<'de> for WindowChoice {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct Choice;
@@ -130,7 +138,9 @@ pub struct VerbTarget {
     pub window: Option<WindowChoice>,
 }
 
-/// Why a verb did nothing, typed. Each reason's text is in the shared refusals table.
+/// Why a verb did nothing, typed. Each reason's text is in the shared refusals table. The
+/// permission verbs (`permission_ask_read`, `permission_answer`) share the table and the
+/// [`Reply`] envelope, though they aren't tile verbs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RefusalReason {
@@ -142,15 +152,58 @@ pub enum RefusalReason {
     FlagOff,
     /// Another window shows the workspace or group; the fix names it.
     ShownIn,
+    /// The session holds no permission ask.
+    NoOpenAsk,
+    /// The ask id isn't the one the session holds.
+    StaleAsk,
+    /// The ask offers no choice of that id; the fix lists the ones it does.
+    UnknownChoice,
+    /// The choice holds past this ask, so only a person may pick it.
+    PersonOnly,
+    /// The ask is answered only in its CLI.
+    CliOnly,
+    /// The asker or the caller runs on another machine.
+    RemoteSession,
+    /// The caller is the asker or in its launch chain, or a chain can't be followed.
+    OwnLaunchChain,
+    /// The asker and the caller aren't in one team.
+    OtherTeam,
+    /// The caller runs in no tab CodeSense launched or registered.
+    NoCallerTab,
+    /// The asker isn't an agent launch: a person's own CLI in a tab they opened.
+    NotAgentLaunch,
+    /// The asking session takes no automatic input now: it is held, or over its spend cap.
+    SessionHeld,
+    /// An agent's input into a session that waits on a permission ask: nothing was written.
+    AskOpen,
+    /// The ask the asker's screen shows isn't the one its card holds, so an allow isn't typed.
+    AskMismatch,
+    /// The ref is from another context repo and the window hasn't pinned it; the person
+    /// confirms the pin first.
+    PinFirst,
 }
 
 impl RefusalReason {
     /// Every reason, in the table's order.
-    pub const ALL: [RefusalReason; 4] = [
+    pub const ALL: [RefusalReason; 18] = [
         RefusalReason::NoSuchWindow,
         RefusalReason::WindowsUnavailable,
         RefusalReason::FlagOff,
         RefusalReason::ShownIn,
+        RefusalReason::NoOpenAsk,
+        RefusalReason::StaleAsk,
+        RefusalReason::UnknownChoice,
+        RefusalReason::PersonOnly,
+        RefusalReason::CliOnly,
+        RefusalReason::RemoteSession,
+        RefusalReason::OwnLaunchChain,
+        RefusalReason::OtherTeam,
+        RefusalReason::NoCallerTab,
+        RefusalReason::NotAgentLaunch,
+        RefusalReason::SessionHeld,
+        RefusalReason::AskOpen,
+        RefusalReason::AskMismatch,
+        RefusalReason::PinFirst,
     ];
 
     /// The reason's key in the refusals table.
@@ -160,14 +213,30 @@ impl RefusalReason {
             RefusalReason::WindowsUnavailable => "windowsUnavailable",
             RefusalReason::FlagOff => "flagOff",
             RefusalReason::ShownIn => "shownIn",
+            RefusalReason::NoOpenAsk => "noOpenAsk",
+            RefusalReason::StaleAsk => "staleAsk",
+            RefusalReason::UnknownChoice => "unknownChoice",
+            RefusalReason::PersonOnly => "personOnly",
+            RefusalReason::CliOnly => "cliOnly",
+            RefusalReason::RemoteSession => "remoteSession",
+            RefusalReason::OwnLaunchChain => "ownLaunchChain",
+            RefusalReason::OtherTeam => "otherTeam",
+            RefusalReason::NoCallerTab => "noCallerTab",
+            RefusalReason::NotAgentLaunch => "notAgentLaunch",
+            RefusalReason::SessionHeld => "sessionHeld",
+            RefusalReason::AskOpen => "askOpen",
+            RefusalReason::AskMismatch => "askMismatch",
+            RefusalReason::PinFirst => "pinFirst",
         }
     }
 
-    /// The kind of [`Fix`] a refusal for this reason carries, if any: `"confirm"` or `"windows"`.
+    /// The kind of [`Fix`] a refusal for this reason carries, if any: `"windows"` or
+    /// `"choices"`.
     pub fn fix_kind(self) -> Option<&'static str> {
         match self {
             RefusalReason::NoSuchWindow | RefusalReason::ShownIn => Some("windows"),
-            RefusalReason::WindowsUnavailable | RefusalReason::FlagOff => None,
+            RefusalReason::UnknownChoice => Some("choices"),
+            _ => None,
         }
     }
 
@@ -201,6 +270,8 @@ pub enum Fix {
     Confirm { confirm: bool },
     /// Name one of these window numbers.
     Windows { windows: Vec<u32> },
+    /// Name one of these choice ids.
+    Choices { choices: Vec<String> },
 }
 
 /// The one reply envelope of a tile or group verb.
@@ -232,7 +303,7 @@ impl Reply {
         }
     }
 
-    fn validation(message: impl Into<String>) -> Self {
+    pub(crate) fn validation(message: impl Into<String>) -> Self {
         Reply::Validation {
             message: message.into(),
         }
@@ -339,20 +410,41 @@ pub fn dispatch<V: TileVerb>(
         Ok(label) => label,
         Err(reply) => return Ok(reply),
     };
+    match agent_write(store, session, file, |head| {
+        let ops = V::reduce(head, &args, &window)?;
+        match deferred_hook(&ops) {
+            Some(reply) => Err(reply),
+            None => Ok(ops),
+        }
+    })? {
+        Ok(placed) => Ok(Reply::Ok {
+            result: V::result(&placed),
+        }),
+        Err(reply) => Ok(reply),
+    }
+}
+
+/// Writes the ops `reduce` makes of the group `file`'s head as `Writer::Agent` for `session`,
+/// under [`DISPATCH`]. When a person's commit lands between the read and the write, it reads and
+/// reduces again, up to [`REPLAYS`] times. `Ok(Err(reply))` is a reply that wrote nothing: one
+/// `reduce` returned, or a store refusal. `Err` is a host error.
+pub fn agent_write(
+    store: &GroupStore,
+    session: &str,
+    file: &GroupFileRef,
+    mut reduce: impl FnMut(Option<&SavedNode>) -> Result<Vec<KitOp>, Reply>,
+) -> Result<Result<Placed, Reply>, String> {
     let _dispatch = DispatchGuard::lock();
     for _ in 0..=REPLAYS {
         let (base_rev, head) = match GroupStore::group_head(store, &file.id) {
             Ok(Some((rev, root, _))) => (rev, root),
             Ok(None) => (0, None),
-            Err(error) => return store_reply(error),
+            Err(error) => return store_reply(error).map(Err),
         };
-        let ops = match V::reduce(head.as_ref(), &args, &window) {
+        let ops = match reduce(head.as_ref()) {
             Ok(ops) => ops,
-            Err(reply) => return Ok(reply),
+            Err(reply) => return Ok(Err(reply)),
         };
-        if let Some(reply) = deferred_hook(&ops) {
-            return Ok(reply);
-        }
         let write = StoreWrite {
             writer: Writer::Agent {
                 session: session.to_owned(),
@@ -362,18 +454,14 @@ pub fn dispatch<V: TileVerb>(
             ops,
         };
         match GroupStore::write(store, &file.id, write) {
-            Ok(placed) => {
-                return Ok(Reply::Ok {
-                    result: V::result(&placed),
-                })
-            }
+            Ok(placed) => return Ok(Ok(placed)),
             Err(StoreError::Conflict { .. }) => continue,
-            Err(error) => return store_reply(error),
+            Err(error) => return store_reply(error).map(Err),
         }
     }
     Err(format!(
         "{}: the group kept changing, so nothing was written after {REPLAYS} replays",
-        V::NAME
+        file.id
     ))
 }
 

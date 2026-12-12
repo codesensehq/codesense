@@ -30,6 +30,7 @@ export const RUST_PATHS = [
   "scripts/build-",
   "scripts/clippy-webdriver-module.mjs",
   "scripts/fetch-bundled.sh",
+  "scripts/fetch-cef.sh",
   "scripts/fetch-git-ai.sh",
   "scripts/fetch-pinned.sh",
   "scripts/flaky-tests.mjs",

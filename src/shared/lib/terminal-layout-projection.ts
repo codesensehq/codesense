@@ -102,6 +102,16 @@ export interface TerminalLayoutProjection {
   /** Whether tiles are on: only then does a {@link TILE_TAG} entry leave its workspace's
    *  Hidden tabs for its tile. */
   tiles?: boolean;
+  /** Whether the bottom of the window is a workspace slot this session (`tilesBottomSlot`): its
+   *  readers ignore the saved terminal visibility and layout mode. Unset until read, which is
+   *  off. Never persisted. */
+  bottomSlot?: boolean;
+  /** Whether main's content area is a workspace slot this session (`tilesMainWorkspace`). Unset
+   *  until read, which is off. Never persisted. */
+  mainSlot?: boolean;
+  /** Whether the right bar steps aside for a workspace slot this session (it follows the bottom slot).
+   *  Unset until read, which is off. Never persisted. */
+  rightSlot?: boolean;
 }
 
 /** The viewer-held part of a workspace's grid: its paned remote tabs, each
@@ -152,7 +162,13 @@ export type LayoutInput =
    *  applied at once, ahead of the host's announcement of it. */
   | { kind: "respawned"; entry: TerminalTabEntry }
   /** Tiles are on (or off) this session. */
-  | { kind: "tiles"; on: boolean };
+  | { kind: "tiles"; on: boolean }
+  /** The bottom of the window is a workspace slot (or not) this session. */
+  | { kind: "bottomSlot"; on: boolean }
+  /** Main's content area is a workspace slot (or not) this session. */
+  | { kind: "mainSlot"; on: boolean }
+  /** The right edge is a workspace slot (or not) this session. */
+  | { kind: "rightSlot"; on: boolean };
 
 /** `applied` — the projection moved; `stale` — an old or duplicate input,
  *  dropped; `resync` — the viewer missed changes (an unknown member, a new
@@ -675,6 +691,18 @@ export function applyLayoutInput(
       outcome: "applied",
     };
   }
+  if (input.kind === "bottomSlot") {
+    if ((prev.bottomSlot ?? false) === input.on) return { next: prev, outcome: "stale" };
+    return { next: { ...prev, bottomSlot: input.on }, outcome: "applied" };
+  }
+  if (input.kind === "mainSlot") {
+    if ((prev.mainSlot ?? false) === input.on) return { next: prev, outcome: "stale" };
+    return { next: { ...prev, mainSlot: input.on }, outcome: "applied" };
+  }
+  if (input.kind === "rightSlot") {
+    if ((prev.rightSlot ?? false) === input.on) return { next: prev, outcome: "stale" };
+    return { next: { ...prev, rightSlot: input.on }, outcome: "applied" };
+  }
   const current = prev.grids ?? {};
   if (input.kind === "viewer-grid" || input.kind === "viewer-grids") {
     let grids: Record<string, ViewerGrid>;
@@ -727,7 +755,12 @@ function applyMemberInput(
   prev: TerminalLayoutProjection,
   input: Exclude<
     LayoutInput,
-    { kind: "viewer-grid" } | { kind: "viewer-grids" } | { kind: "tiles" }
+    | { kind: "viewer-grid" }
+    | { kind: "viewer-grids" }
+    | { kind: "tiles" }
+    | { kind: "bottomSlot" }
+    | { kind: "mainSlot" }
+    | { kind: "rightSlot" }
   >,
   now: number,
 ): { next: TerminalLayoutProjection; outcome: LayoutApplyOutcome } {
@@ -851,6 +884,9 @@ function applyMemberInput(
         focus: prev.focus ?? {},
         grids: prev.grids ?? {},
         ...(prev.tiles ? { tiles: true } : {}),
+        ...(prev.bottomSlot ? { bottomSlot: true } : {}),
+        ...(prev.mainSlot ? { mainSlot: true } : {}),
+        ...(prev.rightSlot ? { rightSlot: true } : {}),
       },
       outcome: incomplete ? "resync" : "applied",
     };

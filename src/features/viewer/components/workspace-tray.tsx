@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: MIT
 import { registerNativeMenu } from "@/features/shell/native-menu-openers";
-import { WorkspaceGroupMenu } from "./workspace-group-menu";
-import { customGroupId } from "../lib/workspace-groups";
 import { openLaunchSheet } from "@/features/agents/lib/launch-sheet";
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, EyeOff, Plus, X, Rows3, Layers } from "lucide-react";
+import { ChevronDown, EyeOff, Plus, X } from "lucide-react";
 import { useDraggable } from "@dnd-kit/core";
 import type { PipelineStatus, DerivedPipelineTree } from "@/shared/lib/pipeline-graph/types";
 import { selectHiddenTerminalTabs, useViewerStore } from "@/shared/stores/viewer-store";
 import { applyPillSelection } from "@/features/viewer/lib/agents-pane-pill";
 import {
+  useBottomSlot,
   useMinimizedTerminalTabIndex,
   useTeamTerminalTabs,
 } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
@@ -33,11 +32,11 @@ import {
   useTrayMoveRefused,
 } from "../lib/tray-reorder-drag";
 import { clearTrayMove, useLastTrayMove } from "@/shared/lib/tray-move-announcement";
+import { useJumpKeyText } from "../hooks/use-shortcut-text";
 import { useTrayReorder } from "../hooks/use-tray-reorder";
 import { closeWorkspace, endWorkspace, hideWorkspace, useCloseVerb } from "../lib/terminal-close";
 import {
   activateAndFocusTrayWorkspace,
-  revealCollapsedTerminal,
   selectAndResumeEpicRail,
   subscribeForegroundWorkspaceActivation,
 } from "../lib/focus-cascade";
@@ -49,13 +48,13 @@ import {
 } from "@/shared/lib/workspace-bar-size";
 import { getEpicSpineColor } from "@/shared/lib/pipeline-graph/epic-colors";
 import {
+  PositionedContextMenu,
   PositionedMenuItem,
   type ContextMenuPosition,
 } from "@/shared/components/positioned-context-menu";
 import { useWorkspaceCrews, type PillCrew } from "../hooks/use-workspace-crews";
 import { usePillLabel, WorkspacePill } from "./workspace-pill";
 import { formatKeystrokeDisplay, hasMod, isMac } from "@/shared/lib/shortcuts/keystroke";
-import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 import { ScopedStatusMark } from "./session-status-mark";
 import { HiddenTabMenuItems } from "./hidden-tab-menu-items";
 import {
@@ -69,8 +68,6 @@ import { StatusMark } from "@/shared/components/status-mark";
 import { isQuietMark } from "@/shared/lib/status-mark";
 import { startDragging } from "@/shared/lib/titlebar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { CHROME_ICON, CHROME_ICON_BUTTON } from "@/shared/components/chrome-control";
 import { overflowLabel } from "../lib/tile-chrome-fit";
 import type { Workspace } from "@/shared/stores/viewer-store";
 import { useToastBottomClearance } from "@/shared/hooks/use-toast-bottom-clearance";
@@ -507,13 +504,7 @@ function WorkspaceName({ workspace }: { workspace: Workspace }) {
 /** The pill's jump key (`Cmd+N` on a Mac, `Ctrl+N` elsewhere, unless rebound), as Settings →
  *  Shortcuts binds it: the hint follows a rebind. A long binding truncates inside the end slot. */
 function TrayShortcutHint({ n }: { n: number }) {
-  const binding = useEffectiveShortcut(`viewer.jump-workspace-${n}`);
-  let shown = "";
-  try {
-    shown = formatKeystrokeDisplay(binding);
-  } catch {
-    // A stale saved binding that no longer parses shows no hint.
-  }
+  const shown = useJumpKeyText(n);
   if (!shown) return null;
   return (
     <span
@@ -866,8 +857,9 @@ export function WorkspaceTray({
   topChrome = false,
   consoleRailSlot = null,
 }: WorkspaceTrayProps) {
-  // Toasts sit above the tray's bottom strips, including the grouped rail.
-  const toastClearanceRef = useToastBottomClearance();
+  // Toasts sit above the tray's bottom strips, including the grouped rail; as the bottom slot's
+  // top row it is not at the window's bottom.
+  const toastClearanceRef = useToastBottomClearance(!useBottomSlot());
   const workspaces = useTeamWorkspaces(teamKey);
   const softClosedForTeam = useViewerStore((s) => s.softClosedWorkspaces[teamKey]);
   const terminalTabsForTeam = useTeamTerminalTabs(teamKey);
@@ -881,7 +873,6 @@ export function WorkspaceTray({
   // SW-EW-38: tray lens + selected epic-rail key (default flat / "").
   const mode = useViewerStore((s) => s.trayMode[teamKey]) ?? "flat";
   const selectedRaw = useViewerStore((s) => s.selectedEpicDirName[teamKey]) ?? "";
-  const setTrayMode = useViewerStore((s) => s.setTrayMode);
   const setSelectedEpicGroup = useViewerStore((s) => s.setSelectedEpicGroup);
   const [statusPopover, setStatusPopover] = useState<string | null>(null);
   // SW-EW-33 (AC-6): right-click chip menu — Hide / Restore + End.
@@ -891,20 +882,13 @@ export function WorkspaceTray({
     pos: ContextMenuPosition;
     owner?: object;
   } | null>(null);
-  const [railMenu, setRailMenu] = useState<{
-    id: string;
-    pos: ContextMenuPosition;
-    owner?: object;
-  } | null>(null);
   const externalMenu = useRef<{ owner: object; close: () => void } | null>(null);
   const closeMenu = () => {
     const external = externalMenu.current;
     externalMenu.current = null;
     external?.close();
     setChipMenu(null);
-    setRailMenu(null);
   };
-  const customGroups = useViewerStore((s) => s.customGroupsByTeam[teamKey]);
   const worktreeRows = useWorktreeRosterStore((s) => s.rows);
   const [removeTarget, setRemoveTarget] = useState<RemoveWorktreeTarget | null>(null);
   // The shared tray survives team switches; transient actions belong only to the team that
@@ -914,7 +898,6 @@ export function WorkspaceTray({
     setTransientTeam(teamKey);
     setStatusPopover(null);
     setChipMenu(null);
-    setRailMenu(null);
     setRemoveTarget(null);
   }
 
@@ -929,13 +912,13 @@ export function WorkspaceTray({
   // saved base catches up with the tree.
   const { entries, drawnBase } = useMemo(() => {
     const byId = (e: TrayWorkspaceEntry) => e.workspace.id;
-    const computed = trayWorkspaceOrder(workspaces, softClosedForTeam ?? {}, tree, customGroups);
+    const computed = trayWorkspaceOrder(workspaces, softClosedForTeam ?? {}, tree);
     return {
       // A newly opened workspace takes its place beside its own epic's pills.
       entries: buildTeamOrder(computed, byId, savedBase, storedOrder, railKeyOf),
       drawnBase: tree ? computed.map(byId) : undefined,
     };
-  }, [workspaces, softClosedForTeam, tree, savedBase, storedOrder, customGroups]);
+  }, [workspaces, softClosedForTeam, tree, savedBase, storedOrder]);
 
   // SW-EW-38 (R1): the epic rail and the per-epic slice are pure derivations of
   // the ONE ordered `entries` array — no second grouping/order pass, so rail
@@ -949,8 +932,8 @@ export function WorkspaceTray({
   // per-render rail reduction — important because the status marks tick on every
   // agent status change.
   const rail = useMemo(
-    () => (grouped ? epicRailEntries(entries, teamKey, customGroups) : EMPTY_RAIL),
-    [grouped, entries, teamKey, customGroups],
+    () => (grouped ? epicRailEntries(entries, teamKey) : EMPTY_RAIL),
+    [grouped, entries, teamKey],
   );
   // Resolve the selected rail key with the AC-8 fallback: if the stored key has
   // no live members (epic hard-closed, or stale), fall back to the first pill.
@@ -1087,9 +1070,8 @@ export function WorkspaceTray({
       chipArea.removeEventListener("touchstart", stopFollowing);
     };
   }, [chipArea, teamKey, activeWorkspaceId, measureKey, explicitActivation]);
-  // Picking a workspace on the bar while the CLI is closed brings the panel back.
+  // Picking a workspace leaves the panes as they are.
   const selectWorkspace = (id: string) => {
-    revealCollapsedTerminal();
     // One call activates AND focuses the workspace's terminal.
     activateAndFocusTrayWorkspace(teamKey, id);
     if (!seenCoachmark) markCoachmarkSeen(); // the gesture's been used
@@ -1213,10 +1195,6 @@ export function WorkspaceTray({
       railEntry.members.map((m) => m.workspace),
       mru,
     );
-    // With the CLI closed, an epic that resumed a workspace brings the panel back
-    // (its focus lands a frame later, once the terminal is visible). One with
-    // nothing to resume only moves the selection.
-    if (activated) revealCollapsedTerminal();
     if (activated && !seenCoachmark) markCoachmarkSeen();
   };
 
@@ -1425,42 +1403,6 @@ export function WorkspaceTray({
     </button>
   );
 
-  // SW-EW-38 (AC-2): the Flat/Grouped lens toggle. Lives in the right cluster
-  // (the SW-EW-35 controls slot) in BOTH modes so it's always reachable — incl.
-  // an empty grouped tray (R6). Reflects the current mode; flips per-team.
-  const modeToggleLabel = grouped
-    ? "Tray mode: grouped (switch to flat)"
-    : "Tray mode: flat (switch to grouped)";
-  const modeToggle = (
-    // The fixed control slot also fits the epic rail's chrome-height row.
-    <div className="flex h-8 max-h-full flex-shrink-0 items-center self-start">
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            data-testid="workspace-tray-mode-toggle"
-            aria-label={modeToggleLabel}
-            aria-pressed={grouped}
-            className={CHROME_ICON_BUTTON}
-            onClick={() => {
-              closeMenu(); // the chip a menu was opened from relocates between strips
-              setTrayMode(teamKey, grouped ? "flat" : "grouped");
-            }}
-          >
-            {grouped ? (
-              <Layers {...CHROME_ICON} aria-hidden="true" />
-            ) : (
-              <Rows3 {...CHROME_ICON} aria-hidden="true" />
-            )}
-          </button>
-        </TooltipTrigger>
-        <TooltipContent side={topChrome ? "bottom" : "top"}>
-          {grouped ? "Grouped by epic — switch to flat" : "Flat — switch to grouped by epic"}
-        </TooltipContent>
-      </Tooltip>
-    </div>
-  );
-
   // Strip building blocks. Bottom strips carry the SW-EW-33 chrome (top border +
   // muted bg); the strip portaled into the title bar (console) blends in with no
   // border/bg (SW-EW-34) via `blend`.
@@ -1547,20 +1489,11 @@ export function WorkspaceTray({
                 ? getEpicSpineColor(r.railKey, isLightTheme)
                 : undefined
             }
-            onContextMenu={
-              customGroupId(r.railKey) !== null
-                ? (x, y) => {
-                    setChipMenu(null);
-                    setRailMenu({ id: customGroupId(r.railKey)!, pos: { x, y } });
-                  }
-                : undefined
-            }
             onSelect={onSelectEpic}
           />
         ))}
       </div>
       {railOverflowButton}
-      {modeToggle}
       {trailing}
     </div>
   );
@@ -1618,10 +1551,9 @@ export function WorkspaceTray({
       </div>
       {overflowButton}
       {launcher}
-      {/* SW-EW-38 mode toggle, then SW-EW-35 right-pinned CLI controls (trailing
-          self-gates; undefined in console where the controls live in the title
-          bar). The controls stay pinned beside the scrolling chip area. */}
-      {modeToggle}
+      {/* SW-EW-35 right-pinned CLI controls (trailing self-gates; undefined in console where
+          the controls live in the title bar). The controls stay pinned beside the scrolling
+          chip area. */}
       {trailing && <div className="flex h-8 items-center self-start">{trailing}</div>}
     </div>
   );
@@ -1653,6 +1585,8 @@ export function WorkspaceTray({
   // the last of them is restored (here or anywhere) it has nothing left to offer and closes.
   const menuOnRoot = workspaces.find((w) => w.id === chipMenu?.id)?.kind === "root";
   const rootMenuEmpty = !!chipMenu && menuOnRoot && chipHiddenTabs.length === 0;
+  const menuStays = menuOnRoot;
+  const menuShows = !menuOnRoot;
   // Architecture: closing an emptied native menu also settles its host request.
   useEffect(() => {
     // Settle the external host after render, along with this component's menu state.
@@ -1676,61 +1610,37 @@ export function WorkspaceTray({
   useEffect(() =>
     registerNativeMenu(teamKey, "workspace", (request) => {
       const pos = { x: request.anchorRect.x, y: request.anchorRect.y };
-      if (request.row.kind === "group") {
-        if (!customGroups?.some((group) => group.id === request.row.groupId)) return null;
-        closeMenu();
-        setRailMenu({ id: request.row.groupId as string, pos, owner: request.owner });
-      } else {
-        const workspace = workspaceById(String(request.row.workspaceId));
-        if (!workspace) return null;
-        if (
-          workspace.kind === "root" &&
-          !selectHiddenTerminalTabs(useViewerStore.getState(), teamKey, workspace.id).length
-        )
-          return null;
-        closeMenu();
-        setChipMenu({
-          id: workspace.id,
-          minimized: !!softClosedForTeam?.[workspace.id],
-          pos,
-          owner: request.owner,
-        });
-      }
+      if (request.row.kind === "group") return null;
+      const workspace = workspaceById(String(request.row.workspaceId));
+      if (!workspace) return null;
+      if (
+        workspace.kind === "root" &&
+        !selectHiddenTerminalTabs(useViewerStore.getState(), teamKey, workspace.id).length
+      )
+        return null;
+      closeMenu();
+      setChipMenu({
+        id: workspace.id,
+        minimized: !!softClosedForTeam?.[workspace.id],
+        pos,
+        owner: request.owner,
+      });
       externalMenu.current = { owner: request.owner, close: request.onClose };
       return () => {
         if (externalMenu.current?.owner !== request.owner) return;
         externalMenu.current = null;
         setChipMenu((current) => (current?.owner === request.owner ? null : current));
-        setRailMenu((current) => (current?.owner === request.owner ? null : current));
       };
     }),
   );
   useEffect(() => () => externalMenu.current?.close(), []);
   const contextMenu = chipMenu?.pos ? (
-    <WorkspaceGroupMenu
+    <PositionedContextMenu
       key={`${teamKey}:${chipMenu.id}`}
       owner={chipMenu.owner}
       position={chipMenu.pos}
       onClose={closeMenu}
-      teamKey={teamKey}
-      workspace={chipWorkspace}
-      footer={
-        chipRemoveTarget && (
-          <>
-            <div role="separator" className="my-1 border-t border-border" />
-            <PositionedMenuItem
-              type="button"
-              data-testid="workspace-remove-worktree"
-              onClick={() => {
-                setRemoveTarget(chipRemoveTarget);
-                closeMenu();
-              }}
-            >
-              Remove worktree…
-            </PositionedMenuItem>
-          </>
-        )
-      }
+      label="Workspace actions"
     >
       {chipWorkspace?.kind === "context" && (
         <PositionedMenuItem
@@ -1765,10 +1675,10 @@ export function WorkspaceTray({
               />
             ))}
           </div>
-          {!menuOnRoot && <div role="separator" className="my-1 border-t border-border" />}
+          {menuShows && <div role="separator" className="my-1 border-t border-border" />}
         </>
       )}
-      {menuOnRoot ? null : chipMenu.minimized ? (
+      {!menuShows ? null : chipMenu.minimized ? (
         <PositionedMenuItem
           type="button"
           onClick={() => {
@@ -1792,7 +1702,7 @@ export function WorkspaceTray({
       )}
       {/* End kills its terminals — the in-app confirmation asks first when
           anything is still running (live or hidden in the tray). */}
-      {!menuOnRoot && (
+      {!menuStays && (
         <PositionedMenuItem
           type="button"
           onClick={() => {
@@ -1803,16 +1713,22 @@ export function WorkspaceTray({
           End
         </PositionedMenuItem>
       )}
-    </WorkspaceGroupMenu>
-  ) : railMenu ? (
-    <WorkspaceGroupMenu
-      key={`${teamKey}:${railMenu.id}`}
-      owner={railMenu.owner}
-      position={railMenu.pos}
-      onClose={closeMenu}
-      teamKey={teamKey}
-      groupId={railMenu.id}
-    />
+      {chipRemoveTarget && (
+        <>
+          <div role="separator" className="my-1 border-t border-border" />
+          <PositionedMenuItem
+            type="button"
+            data-testid="workspace-remove-worktree"
+            onClick={() => {
+              setRemoveTarget(chipRemoveTarget);
+              closeMenu();
+            }}
+          >
+            Remove worktree…
+          </PositionedMenuItem>
+        </>
+      )}
+    </PositionedContextMenu>
   ) : null;
   // The open dialog follows its worktree's roster row, so a listing that lands after the click
   // (a branch switched since) updates the branch it names. A row that vanishes keeps the last one.

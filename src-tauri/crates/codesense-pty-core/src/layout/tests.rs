@@ -1207,3 +1207,198 @@ fn a_live_tab_whose_folder_is_removed_never_fails_a_usage_check() {
     gone_base.close().unwrap();
     assert!(m.worktree_usage(other.path()).is_err());
 }
+
+// ---- inherit_slot: a fresh session takes an old one's place ----------------
+
+/// A hidden entry, as a role's successor starts.
+fn open_hidden(m: &LayoutModel, workspace: &str, session: &str) {
+    m.reserve(&sid(session), &ws(workspace), Some(&descriptor(workspace)), None)
+        .unwrap();
+    let mut hidden = request("v", workspace, session);
+    hidden.placement = Placement::Background;
+    hidden.activate = false;
+    m.place_opened(hidden).unwrap();
+}
+
+fn placement_of(m: &LayoutModel, workspace: &str, session: &str) -> Option<Placement> {
+    layout_of(m, workspace)?
+        .tabs
+        .iter()
+        .find(|t| t.session == sid(session))
+        .map(|t| t.placement)
+}
+
+#[test]
+fn the_successor_takes_the_strip_position_and_the_old_entry_is_gone() {
+    let m = model();
+    for s in ["a", "old", "c"] {
+        open(&m, "v", "w", s);
+    }
+    open_hidden(&m, "w", "new");
+    let before = layout_of(&m, "w").unwrap();
+    assert_eq!(sessions_of(&before), ["a", "old", "c", "new"]);
+
+    let effects = m.inherit_slot(&sid("old"), &sid("new")).unwrap();
+    assert_eq!(revs(&effects).len(), 1, "one workspace changed once");
+
+    let after = layout_of(&m, "w").unwrap();
+    assert_eq!(sessions_of(&after), ["a", "new", "c"]);
+    assert_eq!(placement_of(&m, "w", "new"), Some(Placement::Tab));
+    // Ids never change: the entry is still its own session, with its own name.
+    let moved = &after.tabs[1];
+    assert_eq!(moved.session, sid("new"));
+    assert_eq!(moved.name, before.tabs[3].name);
+    assert!(!m.has_entry("old"));
+    assert!(m.has_entry("new"));
+}
+
+#[test]
+fn the_successor_takes_the_grid_pane_and_the_focus() {
+    let m = model();
+    for s in ["a", "old", "c"] {
+        open(&m, "v", "w", s);
+    }
+    open_hidden(&m, "w", "new");
+    let grid = GridState {
+        paned: vec![sid("a"), sid("old")],
+        preset: GridPreset::Rows,
+        collapsed: true,
+    };
+    m.set_grid(&ws("w"), grid).unwrap();
+    m.set_active(&viewer("v"), &ws("w"), Some(&sid("old"))).unwrap();
+
+    m.inherit_slot(&sid("old"), &sid("new")).unwrap();
+
+    let snap = snapshot(&m, "v", "boot");
+    let layout = &snap.workspaces[&ws("w")];
+    assert_eq!(layout.grid.paned, vec![sid("a"), sid("new")]);
+    assert_eq!(layout.grid.preset, GridPreset::Rows);
+    assert!(layout.grid.collapsed);
+    assert_eq!(layout.last_active, Some(sid("new")));
+    assert_eq!(snap.viewer.active[&ws("w")], sid("new"));
+    // The grid still panes only tab entries, once each.
+    for pane in &layout.grid.paned {
+        assert_eq!(placement_of(&m, "w", pane.as_str()), Some(Placement::Tab));
+    }
+}
+
+#[test]
+fn an_unpaned_old_entry_leaves_the_grid_alone() {
+    let m = model();
+    for s in ["a", "old"] {
+        open(&m, "v", "w", s);
+    }
+    open_hidden(&m, "w", "new");
+    m.set_grid(
+        &ws("w"),
+        GridState {
+            paned: vec![sid("a")],
+            ..GridState::default()
+        },
+    )
+    .unwrap();
+    m.inherit_slot(&sid("old"), &sid("new")).unwrap();
+    assert_eq!(layout_of(&m, "w").unwrap().grid.paned, vec![sid("a")]);
+}
+
+#[test]
+fn each_tab_keeps_the_folder_it_runs_in_and_the_old_one_is_dropped() {
+    let m = model();
+    let (old_dir, new_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let base = Path::new("/work/app");
+    open_in(&m, "w", base, "lead", None);
+    open_in(&m, "w", base, "old", Some(old_dir.path()));
+    // The successor starts hidden in a folder of its own.
+    m.reserve(
+        &sid("new"),
+        &ws("w"),
+        Some(&WorkspaceDescriptor::default()),
+        Some(new_dir.path()),
+    )
+    .unwrap();
+    let mut hidden = request("v", "w", "new");
+    hidden.descriptor = None;
+    hidden.placement = Placement::Background;
+    hidden.activate = false;
+    m.place_opened(hidden).unwrap();
+
+    m.inherit_slot(&sid("old"), &sid("new")).unwrap();
+
+    let layout = layout_of(&m, "w").unwrap();
+    assert_eq!(
+        layout.tab_dirs,
+        BTreeMap::from([(sid("new"), new_dir.path().to_path_buf())])
+    );
+    assert_eq!(layout.tab_dir(&sid("new")), Some(new_dir.path()));
+    assert_eq!(layout.tab_dir(&sid("lead")), Some(base));
+}
+
+#[test]
+fn a_successor_in_another_workspace_moves_into_the_slot() {
+    let m = model();
+    open(&m, "v", "w", "a");
+    open(&m, "v", "w", "old");
+    open_hidden(&m, "side", "new");
+    m.inherit_slot(&sid("old"), &sid("new")).unwrap();
+    assert_eq!(sessions_of(&layout_of(&m, "w").unwrap()), ["a", "new"]);
+    assert!(layout_of(&m, "side").is_none(), "its emptied workspace is gone");
+    let snap = snapshot(&m, "v", "boot");
+    assert_eq!(snap.workspaces[&ws("w")].tabs[1].placement, Placement::Tab);
+}
+
+#[test]
+fn a_successor_earlier_in_the_strip_still_lands_in_the_old_slot() {
+    let m = model();
+    open_hidden(&m, "w", "new");
+    for s in ["a", "old", "c"] {
+        open(&m, "v", "w", s);
+    }
+    assert_eq!(sessions_of(&layout_of(&m, "w").unwrap()), ["new", "a", "old", "c"]);
+    m.inherit_slot(&sid("old"), &sid("new")).unwrap();
+    assert_eq!(sessions_of(&layout_of(&m, "w").unwrap()), ["a", "new", "c"]);
+}
+
+#[test]
+fn inheriting_twice_changes_nothing_the_second_time() {
+    let m = model();
+    open(&m, "v", "w", "old");
+    open_hidden(&m, "w", "new");
+    m.inherit_slot(&sid("old"), &sid("new")).unwrap();
+    let rev = snapshot(&m, "v", "boot").rev;
+    let again = m.inherit_slot(&sid("old"), &sid("new")).unwrap();
+    assert!(again.events.is_empty());
+    assert_eq!(snapshot(&m, "v", "boot").rev, rev);
+}
+
+#[test]
+fn a_slot_whose_old_entry_is_gone_is_never_guessed() {
+    let m = model();
+    open_hidden(&m, "w", "new");
+    assert_eq!(
+        m.inherit_slot(&sid("old"), &sid("new")).unwrap_err(),
+        LayoutError::UnknownSession(sid("old"))
+    );
+    assert_eq!(
+        m.inherit_slot(&sid("old"), &sid("ghost")).unwrap_err(),
+        LayoutError::UnknownSession(sid("ghost"))
+    );
+    // Nothing moved.
+    assert_eq!(placement_of(&m, "w", "new"), Some(Placement::Background));
+}
+
+#[test]
+fn a_fresh_viewer_after_a_restart_sees_the_successor_in_the_slot() {
+    let m = model();
+    for s in ["a", "old", "c"] {
+        open(&m, "v", "w", s);
+    }
+    open_hidden(&m, "w", "new");
+    m.set_active(&viewer("v"), &ws("w"), Some(&sid("old"))).unwrap();
+    m.inherit_slot(&sid("old"), &sid("new")).unwrap();
+    // A relaunched app is another viewer under another boot: it reads the host's layout.
+    let snap = snapshot(&m, "restarted", "boot-2");
+    let layout = &snap.workspaces[&ws("w")];
+    assert_eq!(sessions_of(layout), ["a", "new", "c"]);
+    assert_eq!(layout.last_active, Some(sid("new")));
+    assert_eq!(snap.viewer.active[&ws("w")], sid("new"));
+}

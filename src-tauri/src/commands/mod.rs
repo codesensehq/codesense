@@ -3,6 +3,7 @@ pub mod agent_accounts;
 pub mod context_attachments;
 pub mod context_operation;
 pub mod context_query;
+pub(crate) mod default_team;
 pub mod local_organization;
 pub mod local_profile;
 // SW-DX-17a: durable JSONL agent-lifecycle audit trail (spawn / kill / abort).
@@ -21,6 +22,8 @@ pub mod story_create;
 pub mod agent_runner;
 // SW-AGR-14: no App Nap while remote machines are connected.
 pub mod app_nap;
+pub mod app_tile;
+pub mod browser_drive;
 pub mod async_helpers;
 pub mod attach_policy;
 pub mod attachments;
@@ -42,8 +45,11 @@ pub mod context_repo_git;
 pub mod deps;
 pub mod export_pdf;
 pub mod file_index;
+pub mod file_ops;
 pub mod file_surface;
+pub mod office_files;
 pub mod files;
+pub mod person_opens;
 pub mod forge;
 pub mod frontmatter_editor;
 pub mod frontmatter_fields;
@@ -71,6 +77,7 @@ pub mod layout_resolver;
 pub mod machines;
 // SW-AN-42: the interactive launch's MCP scope projection (project_mcp_scope_config).
 pub mod mcp_authoring;
+pub mod mcp_call;
 // SW-OR-1 (AC-1): the trusted-side story-session launch spine `open_workspace`
 // drives — the Rust mirror of the FE `launchAgentSession` orchestration.
 pub mod managed_worktree_config;
@@ -82,6 +89,7 @@ pub mod notes_history;
 pub mod org;
 // Custom right panes (`<space>/panes/<id>.html`): the `list_panes` command.
 pub mod pane_bridge;
+pub mod story_upstream;
 pub mod panes;
 pub mod paths;
 pub mod pipeline_format;
@@ -168,6 +176,7 @@ pub mod data_read_model;
 // claim_role_messages, accept_role_message, ack_role_message, release_role,
 // send_role_message.
 pub mod dashboard_launch;
+pub mod role_handoff;
 pub mod role_inbox;
 pub(crate) mod role_startup;
 pub mod roles;

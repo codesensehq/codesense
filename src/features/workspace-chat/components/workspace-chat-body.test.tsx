@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: MIT
+import { invoke } from "@tauri-apps/api/core";
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@/test-utils";
+import { fireEvent, render, screen, waitFor } from "@/test-utils";
 import type { WorkspaceChatMessage } from "@/tauri/commands";
 import { WorkspaceChatBody } from "./workspace-chat-body";
 
+vi.mock("@tauri-apps/api/core", async (original) => ({
+  ...(await original<typeof import("@tauri-apps/api/core")>()),
+  invoke: vi.fn(async () => "added"),
+}));
 vi.mock("@/features/weft/components/inbox-message-content", () => ({
   InboxMessageContent: ({ text, contentType }: { text: string; contentType?: string }) => (
     <span data-testid="inbox-content" data-content-type={contentType ?? "markdown"}>
@@ -225,4 +230,49 @@ it("keeps lifecycle context with a new-chat composer state and renders agent unr
   expect(screen.getByRole("separator")).toHaveTextContent("1 unread by Reviewer");
   expect(screen.getByText("this session")).toBeInTheDocument();
   expect(screen.getByText("buildbox")).toBeInTheDocument();
+});
+
+describe("WorkspaceChatBody reactions", () => {
+  it("toggles a party chat chip through the workspace chat react command", async () => {
+    vi.mocked(invoke).mockClear();
+    render(
+      <WorkspaceChatBody
+        messages={[
+          chatMsg(3, { reactions: [{ emoji: "🦀", count: 1, reactors: ["human"] }] }),
+          chatMsg(4),
+        ]}
+        loading={false}
+        error={null}
+        density="b"
+      />,
+    );
+    // My own tapback lists who reacted and takes my reaction back; a message with none adds from the strip.
+    fireEvent.click(document.querySelector<HTMLElement>('.ibx-tapback[data-e="🦀"]')!);
+    fireEvent.click(screen.getByRole("button", { name: "Remove your reaction" }));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("workspace_chat_react", {
+        workspaceId: "story:ws-1",
+        messageId: 3,
+        emoji: "🦀",
+        remove: true,
+      }),
+    );
+    const adds = screen.getAllByRole("button", { name: /^React to/ });
+    fireEvent.click(adds[1]);
+    fireEvent.click(
+      await waitFor(() => {
+        const b = document.querySelector<HTMLElement>('.ibx-rx-strip button[data-e="✅"]');
+        expect(b).not.toBeNull();
+        return b!;
+      }),
+    );
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("workspace_chat_react", {
+        workspaceId: "story:ws-1",
+        messageId: 4,
+        emoji: "✅",
+        remove: false,
+      }),
+    );
+  });
 });

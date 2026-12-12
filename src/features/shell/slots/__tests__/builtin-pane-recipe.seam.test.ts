@@ -7,8 +7,7 @@ import { recipePane } from "../../../../../tests/support/builtin-pane-recipe";
 describe("shipped agent-list role recipe at the host-row seam", () => {
   it("keeps every role and stable row/action identity through a session refresh", () => {
     const html = recipePane("agent-list");
-    expect(html).toContain('["status", "By roles"]');
-    expect(html).toContain('chip("By roles"');
+    expect(html).toContain("const roleGroups = new Map()");
     const stable = html.slice(
       html.indexOf("      function stable("),
       html.indexOf("      function liveOf("),
@@ -46,8 +45,12 @@ describe("shipped agent-list role recipe at the host-row seam", () => {
       references: refs,
       viewRefs: refs,
       metadata: { teamOrder: ["org/team"] },
-      ui: { arrange: "status", selected: "session-a" },
-      contextIds: new Set(),
+      ui: { selected: "session-a" },
+      teamKey: (team: string) => "#team-fold:" + team,
+      folded: () => false,
+      listedTeams: () => ["org/team"],
+      focusTeam: () => null,
+      attention: () => false,
       CRASHED: new Set(),
       STOPPED: new Set(),
       isNeedsYou: () => false,
@@ -55,7 +58,6 @@ describe("shipped agent-list role recipe at the host-row seam", () => {
       lines: () => ({}),
       agentHeight: () => 56,
       nameOf: (s: any) => s?.handle,
-      managerKey: () => "",
       cs: { gotoAgent },
       report: vi.fn(),
     };

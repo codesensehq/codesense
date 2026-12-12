@@ -8,10 +8,13 @@ import {
   layoutRev,
   liveIn,
   showAgain,
+  skipForemanLanding,
   writeLayout,
 } from "./fixtures/app-layout";
 import { hostLoads, probeCounts, watchProbeLoads, writeProbe } from "./fixtures/probe";
 import { leaf, split } from "./fixtures/tile-host";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * One tile, one live place. A tile whose live body is in window 2 reads "Showing in window 2"

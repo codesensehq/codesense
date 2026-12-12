@@ -6,7 +6,6 @@ import { ScrollText, SquareTerminal, X } from "lucide-react";
 import {
   AgentRunOutputBody,
   closeAgentResult,
-  dismissAgentResult,
 } from "@/features/viewer/components/agent-result-panel";
 import { useAgentDrill } from "@/features/viewer/hooks/use-agent-drill";
 import { useCorrectedAgentRoster } from "@/features/viewer/hooks/use-corrected-agent-roster";
@@ -24,7 +23,7 @@ interface AgentRunOutputHostProps {
 /**
  * The open run's output, laid over the CLI tiles of the bottom agent area. It covers the tiles
  * rather than replacing them, so every live terminal keeps its PTY, scrollback and active tab, and
- * closing it hands the column back exactly as it was. Renders nothing unless a run was opened while
+ * closing it uncovers the tiles as they were. Renders nothing unless a run was opened while
  * this team was active.
  */
 export function AgentRunOutputHost({
@@ -64,17 +63,25 @@ function OpenRunOutput({
   const regionRef = useRef<HTMLElement>(null);
   // Jumping to the terminal moves focus there itself; restoring the old focus would undo it.
   const restoreFocus = useRef(true);
+  // What had focus when the output took it, given back once the output closes.
+  const previous = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
-    if (useAgentResultStore.getState().preserveFocus) return;
-    // Take focus so keystrokes never land in a terminal hidden underneath, and give it back to
-    // whatever had it (often that terminal) once the output closes.
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // Shown, take focus so keystrokes never land in a terminal hidden underneath. A column the
+    // output sits in while hidden takes none: it waits until the column shows.
+    if (!visible || useAgentResultStore.getState().preserveFocus) return;
     const region = regionRef.current;
-    region?.focus();
+    if (!region || region.contains(document.activeElement)) return;
+    previous.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    region.focus();
+  }, [visible]);
+  useLayoutEffect(() => {
+    const region = regionRef.current;
     return () => {
       // Check ownership before unmount removes the region and clears its focus.
-      if (restoreFocus.current && region?.contains(document.activeElement) && previous?.isConnected)
-        previous.focus();
+      const back = previous.current;
+      if (restoreFocus.current && region?.contains(document.activeElement) && back?.isConnected)
+        back.focus();
     };
   }, []);
   // A retained output stays mounted while its team is hidden: take focus again when it returns.
@@ -131,8 +138,7 @@ function OpenRunOutput({
                   className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   onClick={() => {
                     restoreFocus.current = false;
-                    // Jumping into the terminal keeps the column the output revealed.
-                    dismissAgentResult();
+                    closeAgentResult();
                     onLocate(liveRow);
                   }}
                 >

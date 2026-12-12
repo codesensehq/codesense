@@ -18,6 +18,7 @@ import { AppButton as Button } from "@/shared/components/app-button";
 import type { AgentRow, AgentRuntime } from "@/tauri/commands";
 import { AGENT_RUNTIMES } from "@/shared/lib/agent-runtimes";
 import { PreviewBadge, PreviewNote, previewNoteRef } from "@/shared/components/preview-badge";
+import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
 import { useOrgStore } from "@/shared/stores/org-store";
 
 import { isBuiltin, runtimeLabel } from "../lib/agent-display";
@@ -309,6 +310,8 @@ function ScopePicker({
   hasActiveTeam: boolean;
   activeTeam: string | null;
 }) {
+  // Tiles on, the shared choice names no team.
+  const teamless = useTilesFlag() === true;
   // The team option disables itself (with a reason) when no team is active rather than
   // hiding: the user sees what they would get.
   return (
@@ -322,7 +325,7 @@ function ScopePicker({
           { value: "personal", label: "Personal", testId: "new-agent-scope-personal" },
           {
             value: "team",
-            label: hasActiveTeam ? `Team · ${activeTeam}` : "Team",
+            label: teamless ? "Shared" : hasActiveTeam ? `Team · ${activeTeam}` : "Team",
             disabled: !hasActiveTeam,
             testId: "new-agent-scope-team",
           },
@@ -330,10 +333,14 @@ function ScopePicker({
       />
       <span className="text-xs text-muted-foreground">
         {scope === "team"
-          ? "Teammates can use and edit it."
+          ? teamless
+            ? "Anyone with this repo can use and edit it."
+            : "Teammates can use and edit it."
           : hasActiveTeam
             ? "Only you can see or edit it."
-            : "Only you can see or edit it. Select a team first to share with teammates."}
+            : teamless
+              ? "Only you can see or edit it."
+              : "Only you can see or edit it. Select a team first to share with teammates."}
       </span>
     </div>
   );

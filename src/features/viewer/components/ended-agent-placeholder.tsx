@@ -3,7 +3,9 @@
  * An ended agent's tile: opening a workspace never launches an agent by itself, so an agent whose
  * session ended shows this placeholder instead. Resume opens the launch sheet filled in from the
  * ended session (nothing starts until the person launches it); Remove closes the tile. With the
- * story's worktree gone there is nothing to resume in, so the reason replaces Resume.
+ * story's worktree gone there is nothing to resume in, so the reason replaces Resume. A tab a
+ * restart couldn't bring back with its conversation says why, and Start fresh relaunches it in
+ * place, under its own name, with a new conversation.
  */
 import { Button } from "@/components/ui/button";
 import { openLaunchSheet } from "@/features/agents/lib/launch-sheet";
@@ -22,6 +24,8 @@ export interface EndedAgentPlaceholderProps {
   row: AgentSessionRow | undefined;
   /** Why it can't resume: its worktree is gone (the story merged, in PR `pr` when known). */
   worktreeGone: { pr: number | null } | null;
+  /** Why a restart couldn't resume its conversation, and how to start it fresh, when it can. */
+  cantResume?: { reason: string; startFresh?: () => void };
   onRemove: () => void;
 }
 
@@ -36,6 +40,7 @@ export function EndedAgentPlaceholder({
   storyId,
   row,
   worktreeGone,
+  cantResume,
   onRemove,
 }: EndedAgentPlaceholderProps) {
   const resume = () =>
@@ -60,8 +65,14 @@ export function EndedAgentPlaceholder({
         <span className="font-medium text-foreground">{name}</span> ended.
       </p>
       {worktreeGone && <p data-testid="ended-agent-reason">{endedReason(worktreeGone)}</p>}
+      {!worktreeGone && cantResume && <p data-testid="agent-cant-resume">{cantResume.reason}</p>}
       <div className="flex gap-2">
-        {!worktreeGone && (
+        {!worktreeGone && cantResume?.startFresh && (
+          <Button size="sm" data-testid="agent-start-fresh" onClick={cantResume.startFresh}>
+            Start fresh
+          </Button>
+        )}
+        {!worktreeGone && !cantResume?.startFresh && (
           <Button size="sm" onClick={resume}>
             Resume
           </Button>

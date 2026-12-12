@@ -37,6 +37,65 @@ Open the page in CodeSense. Opening it shows the cached information without a se
 
 A service error belongs to the collection run. Reauthenticate or repair the agent's tool configuration, then retry the routine. Do not add tokens, authorization headers, or service proxy calls to the dashboard.
 
+## A tile over an MCP server
+
+A tile can read from an MCP server your team lists in `config/mcp-servers.yml`, live, without a routine. CodeSense holds the connection and the login; the page calls the server through two page APIs and never sees a token. Use this when someone asks for "a dashboard of my <server> <things>".
+
+### Ask for the tile
+
+```text
+Make me a dashboard of my linear issues.
+```
+
+That is enough for an agent that follows the steps below. The CodeSense docs ship two examples to copy rather than starting from nothing:
+
+- `examples/dashboards/mcp-tool-rows.html`: a table of the rows one read tool returns. Use it for any server: set `SERVER` and the capability, then `TOOL`, `ARGS` and `FIELDS` if the tile should not pick a `list_*` tool itself.
+- `examples/dashboards/inbox-glance.html`: the pattern for a shaped view (an unread count and the newest mail). Constants at the top, one adapter per server, and the full set of states.
+
+### What the agent does
+
+1. **Finds the server.** `mcp_list` names each server and where it stands: `Connected · N tools`, `Needs login`, `Needs approval` or `Error: <reason>`. `mcp_status <id>` shows one. A server the person uses in Claude but not in CodeSense comes in with `mcp_import`: a dry run first, then the ids they pick. Never write a secret into `mcp-servers.yml`.
+2. **Reads the tools, not a guess.** `codesense_search_tools` finds the server's tools as `<server-id>.<tool>`; `codesense_get_tool_schema` gives a tool's inputs and `codesense_call_tool` shows a real answer. In the page, `codesense.mcp.tools(server)` returns each tool's `inputSchema` and `readOnly`, so build arguments from the schema at run time instead of hard-coding a shape that changes with the server's version.
+3. **Places the page where it may call the tool.**
+   - **Private content**: the page reaches the servers of the team you have open, and calls the tools the server marks read-only (`readOnlyHint`) plus those its entry lists in `read_tools`.
+   - **Team content**: a teammate wrote the page, so it reaches only its own team's servers, and calls only the tools the entry lists in `read_tools`. The server's read-only mark alone is not enough.
+   - **A message, the dock or a published dashboard** cannot call a server. (The dock only with the person's own per-dashboard override.)
+4. **Adds a read tool to `read_tools` when it needs to.** A tool that only reads but lacks `readOnlyHint`, or any tool a team page calls, goes in the entry's `read_tools`. Never list a tool that writes, sends or deletes: pages read only.
+5. **Declares the grant** in the page head, one per server: `<meta name="codesense:capabilities" content="mcp:call:linear" />`.
+6. **Writes the page** with `codesense.mcp.tools` and `codesense.mcp.call`, covering every state below, then runs `validate_live_data_doc`.
+7. **Tells the person the one step left**, in its reply: `mcp_login <id>` for a `url` server with `auth: oauth` (their browser opens the sign-in page), or `mcp_approve <id>` for a `command` server (they see the exact command line and approve it on this Mac). The agent does not run these for them.
+
+### The two calls
+
+```js
+const listed = await codesense.mcp.tools(SERVER);
+// {tools: [{name, description, inputSchema, readOnly}]} or {status: "error", error, message}
+
+const result = await codesense.mcp.call(SERVER, tool, args);
+// {content, structuredContent?, isError} as the tool returned it, or {status: "error", error, message}
+```
+
+Read `structuredContent` first, then the `text` blocks of `content`. A result with `isError: true` is the tool's own failure; show its first line.
+
+### Each error, and what the tile shows
+
+| `error` | Means | The tile shows |
+|---|---|---|
+| `not-granted` | The page lacks `mcp:call:<server>`, or sits where it cannot hold it. Nothing ran. | Where the tile must live and the capability it declares. |
+| `unknown-server` | No entry with that id in the reachable `mcp-servers.yml`. | "Not set up": add it, or fix the id. |
+| `needs-login` | An OAuth server with no login yet. | "Log in to <id>: ask an agent to run `mcp_login <id>`", with Retry. |
+| `tool-refused` | The placement does not allow that tool. The message says what to change. | The message: add the tool to `read_tools`, or move the page to Private content. |
+| `upstream` | The server's own error. A command server nobody approved answers `upstream` with a message naming `mcp_approve`. | For the approval message: "Approve <id>: ask an agent to run `mcp_approve <id>`". Otherwise the message, with Retry. |
+| `timeout` | No answer in 30 s. | "The server did not answer in time", with Retry. |
+
+Show loading, the data, an honest empty state, and each row above. Load on open and on a **Refresh** button; don't poll an external server.
+
+### Metadata only
+
+- Show metadata by default: ids, titles, senders, subjects, states, dates. No message bodies or file contents unless the person asks for them.
+- Never read, store or send a token, cookie or authorization header. The hub holds the login and the page never needs one.
+- Render server text with `textContent`, never `innerHTML` or another HTML sink: a subject line can hold markup. The example lint fails an example that declares `mcp:call:` and writes HTML, or names a token.
+
 ## What your agents cost, story by story
 
 CodeSense records the tokens and cost of every Claude Code, Codex and OpenCode session it launches on this Mac, and of every Claude Code and Codex session on the remote machines it connects to. Each session also carries the story it was spent on, its agent and its models. A page reads this with `codesense.sessionUsage`, and an agent with the `session_usage` MCP tool, so a dashboard can set what a story cost against what it shipped.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
  * An agent tile's one activity row in each state: Working with its age and what it does now;
- * "Waiting for you · ‹question›" with no Interrupt; "Input needed" with "Open its CLI", which
+ * "Waiting on you · ‹question›" with no Interrupt; "Waiting on you" with "Open its CLI", which
  * calls the tile's action without owning it; Crashed with Restart, and the composer's closed
  * line. Only the focused tile's row is a live region.
  */
@@ -76,23 +76,23 @@ describe("an agent tile's activity row", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("reads Waiting for you with the set's question, and offers no Interrupt", () => {
+  it("reads Waiting on you with the set's question, and offers no Interrupt", () => {
     facts.mark = "question";
-    facts.label = "Input needed · 1m";
+    facts.label = "Waiting on you · 1m";
     facts.needs = "question";
     facts.question = "pins per window or per group?";
     render(<AgentActivityRow tileKey={KEY} sessionId={SID} live={false} />);
     expect(rows()).toHaveLength(1);
     expect(row().dataset.state).toBe("waiting");
-    expect(words()).toBe("Waiting for you · pins per window or per group?");
+    expect(words()).toBe("Waiting on you · pins per window or per group?");
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("reads Waiting for you on a question item that carries no text", () => {
+  it("reads Waiting on you on a question item that carries no text", () => {
     facts.needs = "question";
     render(<AgentActivityRow tileKey={KEY} sessionId={SID} live={false} />);
     expect(row().dataset.state).toBe("waiting");
-    expect(words()).toBe("Waiting for you");
+    expect(words()).toBe("Waiting on you");
   });
 
   it("reads only the needs-you set: an open question outside it leaves the row Working", () => {
@@ -103,8 +103,8 @@ describe("an agent tile's activity row", () => {
   });
 
   it.each([
-    ["question", "Input needed · 1m", "Waiting for you"],
-    ["permission", "Needs approval · 1m", "Input needed"],
+    ["question", "Waiting on you · 1m", "Waiting on you"],
+    ["permission", "Needs approval · 1m", "Waiting on you"],
   ])("on a %s item titles the row in the row's own words", (kind, label, said) => {
     facts.label = label;
     facts.needs = kind;
@@ -123,7 +123,26 @@ describe("an agent tile's activity row", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("reads Input needed on a permission ask, and Open its CLI calls the tile's action", () => {
+  it("offers Answer on a waiting row where the question is answered outside the chat", () => {
+    facts.needs = "question";
+    facts.question = "pins per window or per group?";
+    const onAnswer = vi.fn();
+    render(<AgentActivityRow tileKey={KEY} sessionId={SID} live={false} onAnswer={onAnswer} />);
+    expect(words()).toBe("Waiting on you · pins per window or per group?");
+    fireEvent.click(screen.getByRole("button", { name: "Answer" }));
+    expect(onAnswer).toHaveBeenCalledOnce();
+  });
+
+  it("opens the CLI through the row's own action where one is given", () => {
+    facts.needs = "permission";
+    const onOpenCli = vi.fn();
+    render(<AgentActivityRow tileKey={KEY} sessionId={SID} live={false} onOpenCli={onOpenCli} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open its CLI" }));
+    expect(onOpenCli).toHaveBeenCalledOnce();
+    expect(actions.openAgentCli).not.toHaveBeenCalled();
+  });
+
+  it("reads Waiting on you on a permission ask, and Open its CLI calls the tile's action", () => {
     facts.mark = "permission";
     facts.label = "Needs approval · 1m";
     facts.needs = "permission";
@@ -131,12 +150,12 @@ describe("an agent tile's activity row", () => {
     render(<AgentActivityRow tileKey={KEY} sessionId={SID} live={false} />);
     expect(rows()).toHaveLength(1);
     expect(row().dataset.state).toBe("input-needed");
-    expect(words()).toContain("Input needed");
+    expect(words()).toContain("Waiting on you");
     fireEvent.click(screen.getByRole("button", { name: "Open its CLI" }));
     expect(actions.openAgentCli).toHaveBeenCalledWith(KEY);
   });
 
-  it("leaves the ask to a permission card shown above the chat: no Input needed, no Open its CLI", () => {
+  it("leaves the ask to a permission card shown above the chat: no Waiting on you, no Open its CLI", () => {
     facts.mark = "permission";
     facts.label = "Needs approval · 1m";
     facts.needs = "permission";
@@ -144,7 +163,7 @@ describe("an agent tile's activity row", () => {
     const view = render(<AgentActivityRow tileKey={KEY} sessionId={SID} live={false} cardShown />);
     expect(rows()).toHaveLength(1);
     expect(row().dataset.state).toBe("working");
-    expect(words()).not.toContain("Input needed");
+    expect(words()).not.toContain("Waiting on you");
     expect(screen.queryByRole("button", { name: "Open its CLI" })).toBeNull();
     // The card goes and the row asks again.
     view.rerender(<AgentActivityRow tileKey={KEY} sessionId={SID} live={false} />);

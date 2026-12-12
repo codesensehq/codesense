@@ -46,3 +46,30 @@ export function renameTeamTree(oldKey: string, newKey: string): void {
 export function useTeamTree(teamKey: string | null): DerivedPipelineTree | null {
   return useTeamSurfaceStore((s) => (teamKey ? (s.trees[teamKey] ?? null) : null));
 }
+
+/** The status `teamKey`'s tree gives the story with id `storyId` (null when its file gives none),
+ *  or undefined while the tree doesn't list it. It needs no file path, so a closed or named
+ *  workspace's badge reads it too. */
+export function useTreeStoryStatusById(
+  teamKey: string,
+  storyId: string | undefined,
+): string | null | undefined {
+  return useTeamSurfaceStore((s) => {
+    const tree = storyId ? s.trees[teamKey] : null;
+    return tree && storyId ? storyStatusById(tree, storyId) : undefined;
+  });
+}
+
+/** The status the tree gives story `storyId`, by id. */
+export function storyStatusById(
+  tree: DerivedPipelineTree,
+  storyId: string,
+): string | null | undefined {
+  const story = tree.stories?.find((s) => s.storyId === storyId);
+  if (story) return story.status;
+  for (const sub of tree.subEpics ?? []) {
+    const status = storyStatusById(sub, storyId);
+    if (status !== undefined) return status;
+  }
+  return undefined;
+}

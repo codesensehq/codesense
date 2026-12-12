@@ -16,7 +16,7 @@ import {
 
 import { beginLocalSetup, completeLocalSetup, endLocalSetup } from "./local-setup-completion";
 
-export const CHOOSE_CONTEXT_REPO_TITLE = "Choose your team's context repo folder";
+export const CHOOSE_CONTEXT_REPO_TITLE = "Choose your context repo folder";
 
 /** The OS folder picker. `null` when the user cancels. */
 export async function chooseFolder(title = CHOOSE_CONTEXT_REPO_TITLE): Promise<string | null> {

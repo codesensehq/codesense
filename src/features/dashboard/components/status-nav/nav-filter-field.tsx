@@ -3,7 +3,7 @@ import { useActiveTeamKey } from "@/shared/lib/team-key";
 import { useNavSourceCounts } from "@/features/git-sync/lib/use-nav-source-counts";
 import { Lock, GitBranch } from "lucide-react";
 import { useLocalProfileStore } from "@/shared/stores/local-profile-store";
-import { ListFilter, Search, X } from "lucide-react";
+import { Bot, ListFilter, Search, X } from "lucide-react";
 
 import {
   DropdownMenu,
@@ -117,7 +117,7 @@ export function NavLensMenuContent({
 }
 
 /**
- * The filter menu's choices (Source, View, Show stories, Arrange, Stories only). One body for
+ * The filter menu's choices (Source, View, Show stories, Arrange, Stories only, Agent context). One body for
  * the field's own button and for the nav owner's host, which opens it for a pane's button.
  */
 export function NavFilterMenu({ inputRef, ...items }: NavFilterMenuProps) {
@@ -322,13 +322,25 @@ function NavFilterMenuItems({
           >
             Stories only
           </DropdownMenuCheckboxItem>
+          <DropdownMenuCheckboxItem
+            checked={view.agentContext}
+            data-testid="left-nav-agent-context"
+            className="h-6 rounded-[5px] text-[12.5px] text-muted-foreground data-[state=checked]:text-foreground"
+            onSelect={(e) => {
+              e.preventDefault();
+              onViewChange({ agentContext: !view.agentContext });
+            }}
+          >
+            Agent context
+          </DropdownMenuCheckboxItem>
         </>
       )}
     </>
   );
 }
 
-/** A filter shown as a chip inside the field: it combines with the typed text. */
+/** A filter shown as a chip inside the field: it combines with the typed text. A narrow field
+ *  ends its label in an ellipsis, and the narrowest shows only its icon; the tooltip names it. */
 function Chip({
   icon,
   label,
@@ -344,18 +356,19 @@ function Chip({
 }) {
   return (
     <span
-      className="inline-flex h-[18px] flex-none items-center gap-[5px] whitespace-nowrap rounded bg-[color-mix(in_srgb,var(--foreground)_10%,transparent)] pl-1.5 pr-[3px] text-[11.5px] font-medium text-foreground"
+      className="inline-flex h-[18px] min-w-0 items-center gap-[5px] whitespace-nowrap rounded bg-[color-mix(in_srgb,var(--foreground)_10%,transparent)] pl-1.5 pr-[3px] text-[11.5px] font-medium text-foreground"
+      title={count !== undefined ? `${label} ${count}` : label}
       data-testid={testId}
     >
-      <span className="grid min-w-3.5 place-items-center">{icon}</span>
-      {label}
+      <span className="grid min-w-3.5 flex-none place-items-center">{icon}</span>
+      <span className="min-w-0 truncate @max-[13rem]:hidden">{label}</span>
       {count !== undefined && (
-        <span className="font-normal tabular-nums text-muted-foreground">{count}</span>
+        <span className="flex-none font-normal tabular-nums text-muted-foreground">{count}</span>
       )}
       <button
         type="button"
         aria-label={`Clear ${label}`}
-        className="grid h-3.5 w-3.5 place-items-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring"
+        className="grid h-3.5 w-3.5 flex-none place-items-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring"
         onClick={(e) => {
           e.preventDefault();
           onClear();
@@ -375,7 +388,7 @@ const OPTION_CLASS =
 /**
  * The left nav's filter field: typed text, the chosen view and lens as chips beside it, an
  * amber count of stories that need you, and the lens menu at the field's end (View: Files,
- * Changes or History; Show stories, with live counts; Arrange by folders or stage; Stories only). Esc
+ * Changes or History; Show stories, with live counts; Arrange by folders or stage; Stories only; Agent context). Esc
  * clears the text, then a chip.
  */
 export function NavFilterField({
@@ -416,7 +429,8 @@ export function NavFilterField({
   const filesView = view.view === "files";
   const lensChip = filesView && view.lens !== "everything";
   const stageChip = filesView && view.arrange === "stage";
-  const anyChip = sourceChip || changesView || historyView || lensChip || stageChip;
+  const contextChip = filesView && view.agentContext;
+  const anyChip = sourceChip || changesView || historyView || lensChip || stageChip || contextChip;
   const needs = counts.needs;
   const pressOnField = (e: React.MouseEvent<HTMLDivElement>): boolean => {
     const target = e.target as HTMLElement;
@@ -428,6 +442,7 @@ export function NavFilterField({
     if (changesView || historyView) onViewChange({ view: "files" });
     else if (lensChip) onViewChange({ lens: "everything" });
     else if (stageChip) onViewChange({ arrange: "folders" });
+    else if (contextChip) onViewChange({ agentContext: false });
     else return false;
     return true;
   };
@@ -446,7 +461,7 @@ export function NavFilterField({
       onClick={(e) => {
         if (pressOnField(e)) inputRef.current?.focus();
       }}
-      className="flex h-6 min-w-0 flex-1 cursor-text items-center gap-1.5 rounded-md bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] pl-1.5 pr-1 text-muted-foreground transition-colors hover:bg-[color-mix(in_srgb,var(--foreground)_6%,transparent)] focus-within:bg-[color-mix(in_srgb,var(--foreground)_7%,transparent)] focus-within:text-foreground focus-within:ring-1 focus-within:ring-ring"
+      className="flex min-h-6 min-w-0 flex-1 cursor-text items-center gap-1.5 rounded-md py-[3px] bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] pl-1.5 pr-1 text-muted-foreground transition-colors hover:bg-[color-mix(in_srgb,var(--foreground)_6%,transparent)] focus-within:bg-[color-mix(in_srgb,var(--foreground)_7%,transparent)] focus-within:text-foreground focus-within:ring-1 focus-within:ring-ring"
       data-testid="left-nav-filter-field"
     >
       <Search size={12} className="flex-shrink-0" aria-hidden />
@@ -502,7 +517,17 @@ export function NavFilterField({
           testId="left-nav-stage-chip"
         />
       )}
-      <span className="relative flex min-w-0 flex-1 items-center">
+      {contextChip && (
+        <Chip
+          icon={<Bot size={11} aria-hidden />}
+          label="Agent context"
+          onClear={() => onViewChange({ agentContext: false })}
+          testId="left-nav-agent-context-chip"
+        />
+      )}
+      {/* One row at any width: the chips shrink before the input, which keeps a floor, and the
+          filter button never leaves the row. */}
+      <span className="relative flex min-w-8 flex-1 items-center">
         <input
           ref={inputRef}
           type="text"

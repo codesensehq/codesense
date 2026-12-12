@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ChevronLeft, MessagesSquare } from "lucide-react";
+import { useRoleConfigs } from "@/shared/hooks/use-role-configs";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { useCurrentUser } from "@/shared/lib/get-current-user";
 import type { HumanMedia, InboxTeam, SessionListRow, WorkspaceChatMessage } from "@/tauri/commands";
@@ -11,12 +12,14 @@ import {
 import { WorkspaceChatCompose } from "@/features/workspace-chat/components/workspace-chat-compose";
 import { WorkspaceChatArchiveBanner } from "@/features/workspace-chat/components/workspace-chat-archive-banner";
 import { chatIdForWorkspace } from "@/features/workspace-chat/lib/workspace-chat-id";
+import { resolveAgentFace } from "@/features/viewer/lib/agent-list-view";
 import { buildTeamKey } from "@/shared/lib/team-key";
 import { useWorkspaceChatActions } from "@/features/workspace-chat/hooks/use-workspace-chat-actions";
 import { useWorkspaceChat } from "@/features/workspace-chat/hooks/use-workspace-chat";
 import { useChatHumanView } from "@/features/workspace-chat/hooks/use-chat-human-view";
 import { useRoomGifTeam } from "@/features/workspace-chat/hooks/use-room-gif-team";
 import type { GifAdapterFactory } from "@/features/workspace-chat/lib/gif-act";
+import { GIF_OTHER_TEAM } from "@/features/workspace-chat/lib/use-gif-compose";
 import { useInboxSessions } from "../hooks/use-inbox-sessions";
 import { roomName } from "../lib/room-label";
 import { initials, middleTruncate, participant, sameTeam } from "../model";
@@ -28,18 +31,17 @@ import {
   type InboxDraft,
   type InboxView,
 } from "./inbox-view-context";
+import { countLabel } from "../lib/count-label";
 import { Ico, navRow } from "./primitives";
 import "@/features/workspace-chat/workspace-chat.css";
 
 export const groupKey = (workspaceId: string) => `group:${workspaceId}`;
-/** Shown when a staged GIF's team is no longer the room's, so it is dropped unsent. */
-const GIF_OTHER_TEAM_ERROR = "This GIF was picked for another team. Pick it again.";
 export interface GroupRoom {
   workspaceId: string;
   sessions: Array<{ handle: string; name: string; unread: number; readId: number }>;
 }
 export const groupUnread = (room: GroupRoom) => Math.max(0, ...room.sessions.map((s) => s.unread));
-export const countLabel = (n: number) => (n > 99 ? "99+" : n);
+export { countLabel };
 
 /** How the group chat names a message's sender; only a remote session carries a machine tag. */
 export function chatIdentity(
@@ -53,6 +55,14 @@ export function chatIdentity(
     name,
     color: p.color,
     initials: initials(name),
+    face:
+      p.kind === "human"
+        ? undefined
+        : resolveAgentFace(
+            { avatar: undefined, agentRevision: undefined, handle: from, displayName: name },
+            { name },
+          ),
+    role: p.roles[0],
     tag: view.me === from ? "this session" : undefined,
     machine: p.machine,
   };
@@ -76,6 +86,10 @@ export function roomsForSessions(rows: readonly SessionListRow[]): GroupRoom[] {
   }
   return [...rooms.values()].sort((a, b) => a.workspaceId.localeCompare(b.workspaceId));
 }
+
+/** "Scout, Quill and you". */
+const andList = (names: readonly string[]) =>
+  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
 export function useRoomLabel(workspaceId: string) {
   const workspaces = useViewerStore((s) => s.workspaces);
@@ -191,6 +205,7 @@ export function GroupChatPane({
   threadHidden = false,
   team,
   gifAdapter,
+  party = false,
 }: {
   room: GroupRoom;
   onBack?: () => void;
@@ -205,6 +220,9 @@ export function GroupChatPane({
   /** Something else takes the room's place (a pin opened on a short pane): its head and log
    *  are hidden, still mounted, and its composer stays. */
   threadHidden?: boolean;
+  /** The room as its own Party tab: named for the workspace, its members listed, posts go to
+   *  everyone. */
+  party?: boolean;
 }) {
   const label = useRoomLabel(room.workspaceId);
   const chat = useWorkspaceChat(room.workspaceId);
@@ -260,20 +278,41 @@ export function GroupChatPane({
   useEffect(() => {
     if (draftMedia && gifTeam && !sameTeam(gifTeam, draftMedia.team)) {
       setDraftMedia(null);
-      setStageError(GIF_OTHER_TEAM_ERROR);
+      setStageError(GIF_OTHER_TEAM);
     }
   }, [draftMedia, gifTeam, setDraftMedia]);
   const allSessions = useInboxSessions();
-  const agents =
-    allSessions?.filter((s) => s.chatWorkspaceId === room.workspaceId && s.state !== "exited")
-      .length ?? room.sessions.length;
+  const members = allSessions
+    ?.filter((s) => s.chatWorkspaceId === room.workspaceId && s.state !== "exited")
+    .map((s) => s.displayName || s.handle);
+  const agents = members?.length ?? room.sessions.length;
   const actions = useWorkspaceChatActions(
     room.workspaceId,
     label.name,
     view.fallbackTeam ? buildTeamKey(view.fallbackTeam.org, view.fallbackTeam.team) : "",
     chat,
   );
-  const sendDraft = async (text: string, media?: HumanMedia) => {
+  const rolesTeam = team ?? view.fallbackTeam;
+  const { roles: teamRoles } = useRoleConfigs(
+    rolesTeam ? `${rolesTeam.org}:${rolesTeam.team}` : undefined,
+  );
+  const mentions = useMemo(
+    () => ({
+      roles: teamRoles.map((r) => ({ id: r.id, name: r.name })),
+      sessions: room.sessions.map((s) => ({ handle: s.handle, name: s.name })),
+    }),
+    [teamRoles, room.sessions],
+  );
+  const sendDraft = async (text: string, media?: HumanMedia, imageTokens?: string[]) => {
+    if (!media && !imageTokens?.length) {
+      // Text shows in the log at once, pending, and goes behind the box, so the next message
+      // can be written while this one lands. A failure stays on its row with its text.
+      setStageError(null);
+      drafts.delete(draftKey);
+      drafts.announce(draftKey);
+      actions.submit(text);
+      return;
+    }
     if (drafts.inFlight.has(draftKey)) return;
     const sent: InboxDraft = {
       ...(drafts.get(draftKey) ?? { to: null, inReplyTo: null }),
@@ -281,15 +320,21 @@ export function GroupChatPane({
     };
     if (media && !(gifTeam && sent.media && sameTeam(gifTeam, sent.media.team))) {
       setDraftMedia(null);
-      setStageError(GIF_OTHER_TEAM_ERROR);
-      throw new Error(GIF_OTHER_TEAM_ERROR);
+      setStageError(GIF_OTHER_TEAM);
+      throw new Error(GIF_OTHER_TEAM);
     }
     setStageError(null);
     drafts.inFlight.set(draftKey, sent);
     drafts.delete(draftKey);
     drafts.announce(draftKey);
     try {
-      await actions.send(text, media, media ? sent.media?.team : undefined);
+      // A staged image goes with the room's team, which ingested it.
+      const team = media
+        ? sent.media?.team
+        : imageTokens?.length
+          ? (gifTeam ?? undefined)
+          : undefined;
+      await actions.send(text, media, team, imageTokens);
     } catch (error) {
       // A failed send returns to its room, with its GIF, including after the pane closed.
       // Anything written since it was submitted always wins.
@@ -330,9 +375,15 @@ export function GroupChatPane({
         )}
         <GroupAvatar />
         <div style={{ minWidth: 0 }}>
-          <div className="nm">{label.name}</div>
+          <div className="nm">{party ? `${label.name}'s Party chat` : label.name}</div>
           <div className="sub">
-            Group chat · {label.short} · you + {agents} agent{agents === 1 ? "" : "s"}
+            {party ? (
+              `${andList([...(members ?? room.sessions.map((s) => s.name)), "you"])}. Post to everyone; @mention an agent to wake it.`
+            ) : (
+              <>
+                Group chat · {label.short} · you + {agents} agent{agents === 1 ? "" : "s"}
+              </>
+            )}
             {!human &&
               room.sessions.map((s) => (
                 <span key={s.handle}>
@@ -352,14 +403,20 @@ export function GroupChatPane({
             density="b"
             hidden={threadHidden}
             emptyState={
-              <div className="wc-newchat">
-                <strong>New chat</strong>
-                <span>
-                  {agents
-                    ? `Everything posted here goes to everyone working in ${label.short}: you and ${agents} agent${agents === 1 ? "" : "s"} now, plus any agent that joins later.`
-                    : `Everything posted here goes to every agent that works in ${label.short}, including ones that join later.`}
-                </span>
-              </div>
+              party ? (
+                <div className="wc-newchat">
+                  <strong>A room nobody has posted in yet</strong>
+                </div>
+              ) : (
+                <div className="wc-newchat">
+                  <strong>New chat</strong>
+                  <span>
+                    {agents
+                      ? `Everything posted here goes to everyone working in ${label.short}: you and ${agents} agent${agents === 1 ? "" : "s"} now, plus any agent that joins later.`
+                      : `Everything posted here goes to every agent that works in ${label.short}, including ones that join later.`}
+                  </span>
+                </div>
+              )
             }
             unreadAfter={human ? humanAfter : reader?.readId}
             unreadExclude={human ? "human" : reader?.handle}
@@ -371,6 +428,10 @@ export function GroupChatPane({
                   : undefined
             }
             identify={(from, fromName) => chatIdentity(view, from, fromName)}
+            pending={actions.pending}
+            pendingName={user?.display_name || "you"}
+            onRetry={actions.retry}
+            onDismiss={actions.dismiss}
           />
         </div>
         {chat.archived ? (
@@ -400,7 +461,8 @@ export function GroupChatPane({
             gifAdapter={gifAdapter}
             visible={visible}
             onLockChange={setGifLocked}
-            placeholder={`Message everyone in ${label.short}…`}
+            mentions={mentions}
+            placeholder={party ? "Message everyone…" : `Message everyone in ${label.short}…`}
           />
         )}
         {!human && (

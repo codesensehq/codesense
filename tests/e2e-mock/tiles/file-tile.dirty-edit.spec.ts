@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "@playwright/test";
 
-import { writeLayout } from "./fixtures/app-layout";
+import { skipForemanLanding, writeLayout } from "./fixtures/app-layout";
 import {
   STORES,
   TEAM_KEY,
@@ -15,11 +15,14 @@ import {
 } from "./fixtures/file-tiles";
 import { leaf, split } from "./fixtures/tile-host";
 
+test.beforeEach(({ page }) => skipForemanLanding(page));
+
 /**
  * An edit typed into a Markdown file tile survives what the tiles do around it and to it: another
  * tile focused, a split, a sibling moved, a sibling closed, the dirty tab itself split off into a
  * tile of its own and moved into another tile, and a keep-alive pushed past its hidden cap. After each, the editor still holds the typed text, the tab shows the unsaved dot in place
- * of ✕, and both the dot and ⌘W ask before discarding. Each Markdown tile keeps its own scroll.
+ * of ✕, and both the dot and ⌘W try to save first: the save is refused here, so the tab stays,
+ * the failure reads in words, and no discard dialog ever appears. Each Markdown tile keeps its own scroll.
  *
  * The keep-alive step shows the draft beside 15 other bodies, then hides all 16 at once: past the
  * cap of 10 hidden bodies the fillers shown least recently go, and the dirty draft stays mounted.
@@ -29,6 +32,16 @@ const DRAFT = docKey("draft.md");
 const SIDE = docKey("side.md");
 const OTHER = docKey("other.md");
 const INBOX = "inbox:codesense/docs";
+
+/** The name the tile `cell` shows in Move to ▸: its group's name. */
+const groupName = (page: Page, cell: string) =>
+  page.evaluate(
+    async ([keys, teamKey, cell]) => {
+      const { groupNameOfTile } = await import(/* @vite-ignore */ keys);
+      return groupNameOfTile(teamKey, cell) as string;
+    },
+    ["/src/features/viewer/lib/tile-key-actions.ts", TEAM_KEY, cell] as const,
+  );
 const NOTES = "notes:scratch";
 const FILLERS = Array.from({ length: 15 }, (_, i) => `filler-${String(i + 1).padStart(2, "0")}.md`);
 const TYPED = "Freshly typed words";
@@ -40,10 +53,15 @@ const FILES: Record<string, string> = {
 };
 
 const editor = (page: Page) => page.locator(`[data-tile-body="${DRAFT}"] .cm-content`);
-const guard = (page: Page) =>
+const noDiscardDialog = (page: Page) =>
   page.getByRole("alertdialog").or(page.getByRole("dialog")).filter({
     hasText: "Discard unsaved edits?",
   });
+
+/** Turns the tile's source mode on from the Rendered · Source switch in its tab bar. */
+async function editSource(page: Page, cell: string, _name: string) {
+  await shownFrame(page, cell).getByRole("radio", { name: "Source" }).click();
+}
 
 /** Opens `key` as a tab of the focused tile, as the app's opens do. */
 const openKey = (page: Page, key: string) =>
@@ -63,38 +81,38 @@ async function focusTab(page: Page, cell: string, name: string | RegExp) {
   await expect.poll(() => focusedCell(page)).toBe(cell);
 }
 
-/** Cancels the unsaved guard, and the file stays open in `cell` with its edit. */
-async function cancelGuard(page: Page, cell: string) {
-  const dialog = guard(page);
-  await expect(dialog).toBeVisible();
-  await dialog.getByRole("button", { name: "Cancel" }).click();
-  await expect(dialog).toBeHidden();
+/** A close that tries to save and fails: the file stays open in `cell` with its edit, the failure
+ *  reads in words on its bar, and no discard dialog asks. */
+async function expectCloseRefused(page: Page, cell: string) {
   await expect.poll(async () => (await tabsOfCell(page, cell)).keys).toContain(DRAFT);
+  await expect(noDiscardDialog(page)).toHaveCount(0);
+  await expect(shownFrame(page, cell).getByTestId("file-save-state")).toHaveAttribute(
+    "data-state",
+    "error",
+  );
 }
 
-/** The edit survived, its tab in `cell`: its text, the unsaved dot in place of ✕, and the guard
- *  on both closes. */
+/** The edit survived, its tab in `cell`: its text, the unsaved dot in place of the tab's ✕, and the
+ *  guard on both closes (the bar's × closes the whole group, saving each file first). */
 async function expectEditKept(page: Page, step: string, cell = DRAFT) {
   await test.step(`the edit survives: ${step}`, async () => {
     await expect(editor(page)).toContainText(TYPED);
     const frame = shownFrame(page, cell);
-    const close = frame.locator("[data-tile-controls]").getByRole("button", {
-      name: "Unsaved, close",
-    });
+    const close = frame.getByRole("button", { name: "Close tile group" });
     await expect(close).toBeVisible();
     await expect(frame.getByRole("button", { name: "Close draft.md" })).toHaveCount(0);
-    const dot = await close.locator("[data-tile-tab-dot]").boundingBox();
+    const dot = await frame.locator("[data-tile-tab-close] [data-tile-tab-dot]").boundingBox();
     expect(dot).not.toBeNull();
     expect(Math.round(dot!.width)).toBe(6);
     expect(Math.round(dot!.height)).toBe(6);
 
     await close.click();
-    await cancelGuard(page, cell);
+    await expectCloseRefused(page, cell);
 
     await focusTab(page, cell, "draft.md");
     // ⌘W is the Command key on every platform: the app's close chord never takes Ctrl.
     await page.keyboard.press("Meta+w");
-    await cancelGuard(page, cell);
+    await expectCloseRefused(page, cell);
     await expect(editor(page)).toContainText(TYPED);
   });
 }
@@ -111,11 +129,11 @@ test("an edit in a Markdown tile survives focus, split, move, close and keep-ali
   const draft = shownFrame(page, DRAFT);
   await expect(draft.getByText("The first paragraph.")).toBeVisible({ timeout: 30_000 });
 
-  await draft.getByRole("button", { name: "Edit", exact: true }).click();
+  await editSource(page, DRAFT, "draft.md");
   await expect(editor(page)).toContainText("The first paragraph.");
   await editor(page).click();
   await page.keyboard.type(TYPED);
-  await expect(draft.getByText("Unsaved", { exact: true })).toBeVisible();
+  await expect(draft.getByTestId("file-save-state")).toBeVisible();
   await expectEditKept(page, "typed");
 
   // Another tile focused.
@@ -142,7 +160,7 @@ test("an edit in a Markdown tile survives focus, split, move, close and keep-ali
   await page.getByRole("menuitem", { name: "Move to", exact: true }).click();
   await page
     .locator("[data-tile-move-menu]")
-    .getByRole("menuitem", { name: /^Inbox.*'s tile$/ })
+    .getByRole("menuitem", { name: await groupName(page, INBOX), exact: true })
     .click();
   await expect.poll(async () => (await tabsOfCell(page, INBOX)).keys).toContain(NOTES);
   await expect
@@ -151,7 +169,7 @@ test("an edit in a Markdown tile survives focus, split, move, close and keep-ali
   await expectEditKept(page, "a sibling moved");
 
   // A sibling closed.
-  await shownFrame(page, SIDE).getByRole("button", { name: "Close side.md" }).click();
+  await shownFrame(page, SIDE).getByRole("button", { name: "Close tile group" }).click();
   await expect
     .poll(async () => leavesOf(await shownTree(page), [DRAFT, SIDE, INBOX]))
     .toEqual([DRAFT, INBOX]);
@@ -178,7 +196,7 @@ test("an edit in a Markdown tile survives focus, split, move, close and keep-ali
   await page.getByRole("menuitem", { name: "Move to", exact: true }).click();
   await page
     .locator("[data-tile-move-menu]")
-    .getByRole("menuitem", { name: "Notes's tile" })
+    .getByRole("menuitem", { name: await groupName(page, INBOX), exact: true })
     .click();
   await expect.poll(async () => (await tabsOfCell(page, INBOX)).keys).toContain(DRAFT);
   await expect

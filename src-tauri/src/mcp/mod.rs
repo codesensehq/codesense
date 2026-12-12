@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 pub(crate) mod activity;
 pub(crate) mod agent_dot;
+pub(crate) mod agent_media;
 pub(crate) mod agent_tools;
+pub(crate) mod ask_structured;
 pub(crate) mod avatar_tools;
 mod canvas_scene;
 
@@ -30,10 +32,12 @@ pub(crate) mod live_data_authoring;
 pub(crate) mod charge_tools;
 pub(crate) mod local_setup;
 pub(crate) mod machine_tools;
+pub(crate) mod named_workspace_tools;
 pub(crate) mod notes_tools;
 pub(crate) mod overview;
 pub(crate) mod probe_environment;
 pub(crate) mod pane_tools;
+pub(crate) mod permission_answer;
 pub(crate) mod records_tools;
 pub(crate) mod remote_terminal;
 pub(crate) mod schema_inline;
@@ -55,8 +59,12 @@ pub(crate) mod identity_tools;
 pub(crate) mod session_list;
 mod socket_server;
 pub mod state;
+pub(crate) mod terminal_tile;
 pub(crate) mod story_authoring;
 pub(crate) mod terminal_tabs;
+pub(crate) mod tile_read_shape;
+pub(crate) mod sheet_tools;
+pub(crate) mod tile_tools;
 pub(crate) mod workspace_chat_tools;
 pub(crate) mod worktree_tools;
 
@@ -87,6 +95,7 @@ pub(crate) mod remote_workspace_fetch;
 pub(crate) mod workspace_base;
 
 pub(crate) mod local_identity;
+pub(crate) mod hub;
 pub(crate) mod local_mcp_relay;
 
 #[cfg(unix)]
@@ -99,14 +108,13 @@ pub(crate) mod context_operations;
 pub(crate) mod flat_params;
 
 pub(crate) mod nav_lens;
+pub(crate) mod viewer_tabs;
 
 mod request_id;
 
 pub(crate) mod local_tools;
 
 pub(crate) mod session_status;
-
-pub(crate) mod workspace_groups;
 
 pub(crate) mod caller_tools;
 pub(crate) mod clone_repo;

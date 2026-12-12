@@ -4,7 +4,7 @@
  * and hiding and showing the Inbox's tile keeps it there while the tile is away. A pinned key that
  * is also placed shows as open, and its pin focuses the placed tile and opens no overlay.
  */
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
@@ -49,7 +49,8 @@ const titleCount = () => screen.queryByRole("button", { name: /^Inbox, \d+ wait 
 beforeEach(() => {
   resetWorld();
   useOrgStore.setState({ activeTeamName: "delivery" });
-  localStorage.setItem("codesense.pinned-edge.seeded:acme:main", "1");
+  // The rail draws only while the right pane is open (SV-TW-331).
+  useViewerStore.setState({ rightPaneOpen: true });
   openKeyInTiles.mockClear();
   tiles(null);
 });

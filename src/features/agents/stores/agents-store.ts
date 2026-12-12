@@ -48,8 +48,11 @@ export type AgentRequest =
   | { kind: "account-picker"; agentKey: string; scope: string | null }
   | { kind: "edit-section"; agentKey: string; scope: string | null; section: string };
 
-/** Where the user asked to go while the editor or the New agent form held an unsaved edit. */
-export type AgentLeave = { kind: "select"; key: string | null } | { kind: "create" };
+/** Where the user asked to go while the editor or the New agent form held an unsaved edit; a
+ *  select's `then` runs once the person confirms, never if they cancel. */
+export type AgentLeave =
+  | { kind: "select"; key: string | null; then?: () => void }
+  | { kind: "create" };
 
 /**
  * The Agents tab's state: the listed agents, the selected agent's detail, your accounts
@@ -102,8 +105,9 @@ interface AgentsState {
   loadDetail: (key: string) => Promise<void>;
   loadAccounts: () => Promise<void>;
   setIncludeArchived: (include: boolean) => void;
-  /** Select an agent; with an unsaved edit open, ask first. */
-  select: (key: string | null) => void;
+  /** Select an agent, then run `then`; with an unsaved edit open, ask first, and run `then` only
+   *  once the person confirms. */
+  select: (key: string | null, then?: () => void) => void;
   /** Switch the selected agent's view. The editor stays mounted, so an edit survives it. */
   setView: (view: AgentView) => void;
   startCreate: () => void;
@@ -307,10 +311,10 @@ export const useAgentsStore = create<AgentsState>((set, get) => {
       void get().loadList();
     },
 
-    select: (key) => {
+    select: (key, then) => {
       const { formDirty, selectedKey, creating } = get();
       if (formDirty && (creating || key !== selectedKey || get().capFocusKey === key)) {
-        set({ pendingLeave: { kind: "select", key } });
+        set({ pendingLeave: { kind: "select", key, then } });
         return;
       }
       set({
@@ -322,6 +326,7 @@ export const useAgentsStore = create<AgentsState>((set, get) => {
         void get().loadDetail(key);
         void get().loadAccounts();
       }
+      then?.();
     },
 
     setView: (view) => {
@@ -350,14 +355,28 @@ export const useAgentsStore = create<AgentsState>((set, get) => {
     confirmLeave: () => {
       const leave = get().pendingLeave;
       set({ pendingLeave: null, formDirty: false });
-      if (leave?.kind === "select") get().select(leave.key);
+      if (leave?.kind === "select") get().select(leave.key, leave.then);
       else if (leave?.kind === "create") get().startCreate();
     },
 
     cancelLeave: () => set({ pendingLeave: null, capFocusKey: null, request: null }),
 
     saveAgent: async (form, baseRevision) => {
-      const reply = await agentSave(form, baseRevision);
+      // An edit shows on its own row at once; the read after the save confirms or undoes it.
+      if (baseRevision !== undefined && form.key)
+        set((s) => ({
+          rows:
+            s.rows?.map((r) =>
+              r.key === form.key && (r.name !== form.name || r.description !== form.description)
+                ? { ...r, name: form.name, description: form.description }
+                : r,
+            ) ?? null,
+        }));
+      const reply = await agentSave(form, baseRevision).catch(async (err: unknown) => {
+        await get().loadList();
+        throw err;
+      });
+      if (reply.outcome !== "saved" && baseRevision !== undefined) await get().loadList();
       if (reply.outcome === "saved") {
         set((s) => ({
           saveWarnings: {

@@ -19,13 +19,17 @@ import { runningSessionOfAgentKey } from "../lib/session-of-agent-key";
 import { useTileProblemsFlag } from "../lib/tile-problems-flag";
 import type { TileTab } from "./tile-tab-bar";
 
+const NONE: readonly string[] = [];
+
 /** Marks the faces of `keys` (one bar's tabs) whose agent crashed or whose machine is offline. */
 export function useProblemTabMark(keys: readonly string[]): (face: TileTab) => TileTab {
   const on = useTileProblemsFlag();
-  const marks = useAgentTabMarks(keys);
+  // With the flag off it reads no keys, so its stores' updates cost the bar nothing.
+  const read = on ? keys : NONE;
+  const marks = useAgentTabMarks(read);
   // Whether each tab's face draws its session's mark: while the session is listed and not exited.
   const faceMarked = useInboxSessionsStore(
-    useShallow((s) => keys.map((key) => runningSessionOfAgentKey(key, s.sessions) !== null)),
+    useShallow((s) => read.map((key) => runningSessionOfAgentKey(key, s.sessions) !== null)),
   );
   const byKey = marks
     .map((mark, i) => (mark ? `${keys[i]}\n${mark}\n${faceMarked[i]}` : ""))
@@ -33,11 +37,12 @@ export function useProblemTabMark(keys: readonly string[]): (face: TileTab) => T
   return useCallback(
     (face: TileTab) => {
       const i = keys.indexOf(face.key);
-      const mark = on ? marks[i] : null;
+      const mark = on ? (marks[i] ?? null) : null;
       if (!mark) return face;
       return {
         ...face,
         fullName: `${face.fullName ?? face.name}, ${MARK_WORDS[mark].toLowerCase()}`,
+        problem: mark,
         badge: faceMarked[i] ? (
           face.badge
         ) : (

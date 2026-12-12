@@ -6,7 +6,9 @@ import type { CellTabs } from "./tile-host";
 import {
   closeKey,
   closeTile,
+  isMinimizedEntry,
   leafRects,
+  moveGroupToward,
   moveTabToward,
   pickTab,
   placeKey,
@@ -15,9 +17,10 @@ import {
   stepTab,
   tileNeighbour,
   type ClosedEntry,
+  type TileDirection,
   type TileLayout,
 } from "./tile-keys";
-import { TABS_MAX, type CellTabsMap } from "./tile-tabs";
+import { TABS_MAX, tabsOf, type CellTabsMap } from "./tile-tabs";
 
 const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
 const row = (children: MosaicNode[], sizes?: number[]): MosaicNode => ({
@@ -234,6 +237,12 @@ describe("close a tile or a tab", () => {
     expect(closed?.focus).toBe("b");
   });
 
+  it("reads a minimized entry, which only an older file still holds", () => {
+    const entry = { ...closeTile(layout, "c")!.entry, minimized: true, name: "calm-otter" };
+    expect(isMinimizedEntry(entry as ClosedEntry)).toBe(true);
+    expect(isMinimizedEntry(closeTile(layout, "c")!.entry)).toBe(false);
+  });
+
   it("passes focus to the tile after a first tile, which takes its space", () => {
     const closed = closeTile({ tree, cells: cells() }, "a");
     expect(closed?.focus).toBe("b");
@@ -401,6 +410,21 @@ describe("place a key", () => {
     expect(placeKey(layout, "c", { focused: "a" })).toMatchObject({ cell: "c", layout });
   });
 
+  it("with activate false changes no tile's shown tab: a new key joins behind, a held one stays", () => {
+    const held = placeKey(layout, "doc:o:t/x.md", { focused: "a" }, undefined, null, {
+      activate: false,
+    });
+    expect(held).toMatchObject({ cell: "b", layout });
+    const added = placeKey(layout, "doc:o:t/new.md", { focused: "b" }, undefined, null, {
+      activate: false,
+    });
+    expect(added?.layout.cells.get("b")).toEqual({
+      // Right behind the shown tab, which stays shown.
+      keys: ["b", "doc:o:t/new.md", "doc:o:t/x.md"],
+      active: "b",
+    });
+  });
+
   it("treats another view of the same file as a different thing", () => {
     const other = "doc:o:t/x.md?session=s1";
     const placed = placeKey(layout, other, { focused: "a" });
@@ -422,6 +446,22 @@ describe("place a key", () => {
     expect(placeKey(only, "n", { focused: "a" }, workspaces)).toBeNull();
   });
 
+  it("joins a workspace as its shown tab, or behind it with showJoin false", () => {
+    const workspaces = new Set(["a"]);
+    const only = { tree: leaf("a"), cells: cells() };
+    const shown = placeKey(only, "n", { focused: "a" }, workspaces, "a");
+    expect(tabsOf(shown!.layout.cells, "a")).toEqual({ keys: ["a", "n"], active: "n" });
+    const behind = placeKey(only, "n", { focused: "a" }, workspaces, "a", { showJoin: false });
+    expect(behind?.cell).toBe("a");
+    expect(tabsOf(behind!.layout.cells, "a")).toEqual({ keys: ["a", "n"], active: "a" });
+    const again = placeKey(behind!.layout, "n", { focused: "a" }, workspaces, "a", {
+      showJoin: false,
+    });
+    expect(again).toEqual({ layout: behind!.layout, cell: "a" });
+    const shownAgain = placeKey(behind!.layout, "n", { focused: "a" }, workspaces, "a");
+    expect(tabsOf(shownAgain!.layout.cells, "a").active).toBe("n");
+  });
+
   it("falls back to the first tile, and to a new tree when there is none", () => {
     expect(placeKey(layout, "n", { focused: null })?.cell).toBe("a");
     const empty = placeKey({ tree: null, cells: cells() }, "n", { focused: null });
@@ -441,5 +481,105 @@ describe("place a key", () => {
       cells: cells({ a: full("a"), b: full("b"), c: full("c") }),
     };
     expect(placeKey(allFull, "n", { focused: "c" })).toBeNull();
+  });
+});
+
+describe("moveGroupToward", () => {
+  // col 1 holds a over b; cols 2 and 3 hold c and d.
+  const start = () => row([column([leaf("a"), leaf("b")]), leaf("c"), leaf("d")]);
+  /** The tree with its sizes rounded, so float noise never fails an equality. */
+  const shape = (tree: MosaicNode | null): unknown =>
+    tree?.kind === "split"
+      ? {
+          axis: tree.axis,
+          children: tree.children.map(shape),
+          sizes: tree.sizes.map((s) => Math.round(s * 1e6) / 1e6),
+        }
+      : tree?.id;
+  const move = (tree: MosaicNode | null, cell: string, ...ways: TileDirection[]) =>
+    ways.reduce<MosaicNode | null>((t, way) => moveGroupToward(t, cell, way) ?? t, tree);
+
+  it("up and down in a column trade places, keeping the sizes", () => {
+    const tree = row([column([leaf("a"), leaf("b")], [60, 40]), leaf("c"), leaf("d")]);
+    expect(shape(moveGroupToward(tree, "b", "up"))).toEqual(
+      shape(row([column([leaf("b"), leaf("a")], [60, 40]), leaf("c"), leaf("d")])),
+    );
+  });
+
+  it("right joins the next column below its neighbour when its centre is lower", () => {
+    expect(shape(moveGroupToward(start(), "b", "right"))).toEqual(
+      shape(row([leaf("a"), column([leaf("c"), leaf("b")]), leaf("d")])),
+    );
+  });
+
+  it("up, right, left, down ends where it started", () => {
+    const after = [
+      row([column([leaf("b"), leaf("a")]), leaf("c"), leaf("d")]),
+      row([leaf("a"), column([leaf("b"), leaf("c")]), leaf("d")]),
+      row([column([leaf("b"), leaf("a")]), leaf("c"), leaf("d")]),
+      start(),
+    ];
+    let tree: MosaicNode | null = start();
+    (["up", "right", "left", "down"] as const).forEach((way, i) => {
+      tree = moveGroupToward(tree, "b", way);
+      expect(shape(tree), way).toEqual(shape(after[i]));
+    });
+  });
+
+  it("right then left from the start ends where it started", () => {
+    expect(shape(move(start(), "b", "right", "left"))).toEqual(shape(start()));
+  });
+
+  it("a column of one joins the next, below its neighbour on a tie, and the column it left goes", () => {
+    expect(shape(moveGroupToward(start(), "c", "right"))).toEqual(
+      shape(
+        row([column([leaf("a"), leaf("b")]), column([leaf("d"), leaf("c")])], [100 / 3, 200 / 3]),
+      ),
+    );
+  });
+
+  it("a column it joins evens out among its groups", () => {
+    const tree = row([leaf("a"), column([leaf("c"), leaf("e")], [70, 30])]);
+    expect(shape(moveGroupToward(tree, "a", "right"))).toEqual(
+      shape(column([leaf("c"), leaf("a"), leaf("e")])),
+    );
+  });
+
+  it("left at the window's edge splits off into a new column; right rejoins", () => {
+    const split = moveGroupToward(start(), "b", "left");
+    expect(shape(split)).toEqual(
+      shape(
+        row([leaf("b"), leaf("a"), leaf("c"), leaf("d")], [100 / 6, 100 / 6, 100 / 3, 100 / 3]),
+      ),
+    );
+    expect(shape(moveGroupToward(split, "b", "right"))).toEqual(shape(start()));
+  });
+
+  it("right at the window's edge splits off on that side", () => {
+    const tree = row([leaf("a"), column([leaf("c"), leaf("d")])]);
+    expect(shape(moveGroupToward(tree, "d", "right"))).toEqual(
+      shape(row([leaf("a"), leaf("c"), leaf("d")], [50, 25, 25])),
+    );
+  });
+
+  it("stays put at a column's ends and as a column of its own at the edge", () => {
+    expect(moveGroupToward(start(), "a", "up")).toBeNull();
+    expect(moveGroupToward(start(), "b", "down")).toBeNull();
+    expect(moveGroupToward(start(), "d", "right")).toBeNull();
+    expect(moveGroupToward(start(), "c", "up")).toBeNull();
+    expect(moveGroupToward(leaf("a"), "a", "left")).toBeNull();
+    expect(moveGroupToward(start(), "x", "left")).toBeNull();
+  });
+
+  it("a layout of rows mirrors it: left and right trade, down joins the next row", () => {
+    const rows = column([row([leaf("a"), leaf("b")]), leaf("c"), leaf("d")]);
+    expect(shape(moveGroupToward(rows, "b", "left"))).toEqual(
+      shape(column([row([leaf("b"), leaf("a")]), leaf("c"), leaf("d")])),
+    );
+    expect(shape(moveGroupToward(rows, "b", "down"))).toEqual(
+      shape(column([leaf("a"), row([leaf("c"), leaf("b")]), leaf("d")])),
+    );
+    expect(shape(move(rows, "b", "up", "down"))).toEqual(shape(rows));
+    expect(moveGroupToward(rows, "a", "left")).toBeNull();
   });
 });

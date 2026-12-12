@@ -171,6 +171,28 @@ vi.mock("@/shared/lib/get-current-user", async (original) => ({
   ...(await original<typeof import("@/shared/lib/get-current-user")>()),
   useCurrentUser: () => ({ principal: "alice" }),
 }));
+/** Where a New terminal's tab lands with tiles on, and each reveal the launch asks for. */
+const tiles = vi.hoisted(() => ({
+  placement: { placed: false, reason: "no tile is on screen" } as
+    | { placed: true; tile: string; tileName: string }
+    | { placed: false; reason: string },
+  reveal: vi.fn(),
+}));
+vi.mock("@/features/viewer/lib/tile-new-shell", async (original) => ({
+  ...(await original<typeof import("@/features/viewer/lib/tile-new-shell")>()),
+  placeOpenedTerminalInTile: vi.fn(async () => tiles.placement),
+}));
+vi.mock("@/features/viewer/lib/reveal-keeps-panes", async (original) => {
+  const real = await original<typeof import("@/features/viewer/lib/reveal-keeps-panes")>();
+  return {
+    ...real,
+    revealKeepingPanes: (...args: unknown[]) => tiles.reveal(...args),
+    focusTabKeepingPanes: (teamKey: string, workspaceId: string, tabId: string) => {
+      useViewerStore.getState().setActiveTerminalTab(teamKey, tabId, workspaceId);
+      tiles.reveal(teamKey, workspaceId);
+    },
+  };
+});
 vi.mock("@/features/viewer/lib/terminal-tab-keys", async (original) => ({
   ...(await original<typeof import("@/features/viewer/lib/terminal-tab-keys")>()),
   showNewTab: async (
@@ -1173,4 +1195,48 @@ it("a delayed local New terminal places its tab without taking keyboard focus fr
   await launching;
   expect(terminal.shown).toHaveLength(1);
   expect(document.activeElement).toBe(screen.getByLabelText("Editor"));
+});
+
+describe("a New terminal launch with tiles on reveals where its tab lands", () => {
+  const settle = async () => {
+    for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+  const launch = async () => {
+    // An earlier test's launch may still be placing its tab: let it land before counting.
+    await settle();
+    tiles.reveal.mockClear();
+    useViewerStore.setState((st) => ({
+      workspaces: {
+        [TEAM_KEY]: [{ id: "existing-workspace", cwd: "/wt/existing", kind: "generic" } as never],
+      },
+      activeWorkspace: { [TEAM_KEY]: "existing-workspace" },
+      terminalLayout: { ...st.terminalLayout, bottomSlot: true, mainSlot: true },
+    }));
+    await launchAgentInWorkspace({
+      teamKey: TEAM_KEY,
+      workspaceKey: "existing-workspace",
+      agent: "triage",
+    });
+    // The placement settles after the launch returns.
+    await settle();
+  };
+  afterEach(() => {
+    tiles.placement = { placed: false, reason: "no tile is on screen" };
+    tiles.reveal.mockClear();
+    useViewerStore.setState((st) => ({
+      terminalLayout: { ...st.terminalLayout, bottomSlot: false, mainSlot: false },
+    }));
+  });
+
+  it("a tab placed in the team's tiles, with main a slot, moves no workspace and offers nothing", async () => {
+    tiles.placement = { placed: true, tile: "ws-1", tileName: "Notes" };
+    await launch();
+    expect(terminal.shown).not.toHaveLength(0);
+    expect(tiles.reveal).not.toHaveBeenCalled();
+  });
+
+  it("a tab left in its workspace is revealed there", async () => {
+    await launch();
+    expect(tiles.reveal).toHaveBeenCalledWith(TEAM_KEY, "existing-workspace");
+  });
 });

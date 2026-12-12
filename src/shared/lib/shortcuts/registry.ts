@@ -1,29 +1,42 @@
 // SPDX-License-Identifier: MIT
+import { openAgentsDock } from "@/features/viewer/lib/open-agents-dock";
 import { usePanelRegistry } from "@/features/shell/right-pane/panel-registry";
 import { selectRenderableLayout } from "@/features/shell/right-pane/right-pane-layout";
 import { runDashboardCommand } from "@/features/dashboard/lib/dashboard-commands";
 import { dashboardRefKey } from "@/features/dashboard/lib/dashboard-ref";
+import { openNewNote } from "@/features/notes/lib/open-note";
 import { hasLiveFrames } from "@/features/dashboard/lib/frame-lifecycle";
 import { resolveSlot, revealSlot } from "@/features/shell/slots/reveal-slot";
 import { isRunningAgent } from "@/features/viewer/lib/hand-agents";
-import { flipFocusedAgentTile } from "@/features/viewer/lib/agent-tile-keys";
+import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
+import { isFleetAgent } from "@/features/viewer/lib/agent-rows";
+import {
+  flipFocusedAgentTile,
+  keyboardWorkspaceOf,
+  storyKeyOnFocusedAgentTile,
+} from "@/features/viewer/lib/agent-tile-keys";
+import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
+import { storyDocOf } from "@/shared/lib/story-doc";
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { beginContextNavigation } from "@/shared/lib/context-navigation";
 import { create } from "zustand";
 import { isMac, isReservedForDashboardCommand } from "./keystroke";
 import { terminalChord } from "./terminal-chord";
 import { requestNewWorkspaceTerminal } from "@/features/viewer/lib/new-workspace-terminal";
+import { openPartyChat } from "@/features/viewer/lib/open-party-tab";
 import {
   flipAgentView,
   useAgentInboxRailStore,
 } from "@/features/viewer/stores/agent-inbox-rail-store";
 import { toast } from "sonner";
+import { NEEDS_WORKSPACE } from "./is-dispatchable";
 import {
   liveStoryDashboardDeps,
   openStoryDashboard,
 } from "@/features/dashboard/lib/open-story-dashboard";
 import { STORY_DASHBOARD_ACTION_ID } from "@/features/dashboard/lib/story-dashboard-action-id";
 import { openAppSettings } from "@/features/settings/lib/open-settings";
+import { openCodesenseDocs } from "@/features/org/lib/codesense-docs-landing";
 import { canExportToPdf, exportViewerToPdf } from "@/features/viewer/lib/export-pdf";
 import {
   toggleNavCollapsed,
@@ -32,12 +45,18 @@ import {
 } from "@/features/viewer/lib/focus-cascade";
 import { useConfigStore } from "@/shared/stores/config-store";
 import { useOrgStore } from "@/shared/stores/org-store";
-import { parseRootWorkspaceId, NO_TEAM_SENTINEL } from "@/shared/lib/team-key";
+import {
+  getActiveTeamKey,
+  parseRootWorkspaceId,
+  NO_TEAM_SENTINEL,
+  teamKeyHasTeam,
+} from "@/shared/lib/team-key";
 import { useUiStore } from "@/shared/stores/ui-store";
-import { visibleTeams } from "@/shared/lib/user-teams";
 import {
   useViewerStore,
   expandedGridWorkspaceId,
+  tabGridTargetId,
+  tilesArrangeLayout,
   selectActiveTerminalTab,
   workspacePanedTabIds,
 } from "@/shared/stores/viewer-store";
@@ -52,27 +71,72 @@ import { getKindCapabilities } from "@/shared/lib/workspace-kind-capabilities";
 import { focusAdjacentPane, type FocusDirection } from "@/features/viewer/lib/directional-focus";
 import {
   actingTabTileOf,
+  closeFocusedTile,
+  cycleTileArrangement,
+  evenOutTiles,
   focusTileToward,
   moveFocusedTabToward,
   pickFocusedTab,
+  redoTileLayout,
   reopenLastClosed,
   shiftFocusedTab,
   stepFocusedTab,
+  moveFocusedGroupToward,
+  spanFocusedGroupToward,
   tileKeysOn,
+  toggleFocusedGroupExpand,
+  toggleTileExpand,
+  undoTileLayout,
 } from "@/features/viewer/lib/tile-key-actions";
 import { openActingTileTabMenu, splitActingTileTab } from "@/features/viewer/lib/tile-tab-palette";
 import { openNavFileToTheSide } from "@/features/viewer/lib/nav-open-to-the-side";
 import {
+  isFocusInFileArea,
+  reopenFileAreaTab,
+  toggleFileArea,
+  toggleFileAreaExpanded,
+} from "@/features/shell/file-area/file-area";
+import { requestSendList } from "@/features/shell/file-area/file-area-send";
+import {
   focusActiveWorkspaceTerminal,
   navigateEpicRail,
-  revealCollapsedTerminal,
 } from "@/features/viewer/lib/focus-cascade";
 import { flashBlockedNavForWorkspace } from "@/features/viewer/lib/blocked-nav-cue";
 import { openInboxWherever, openLastPinOverlay } from "@/features/shell/lib/pinned-edge-store";
+import {
+  RIGHT_AREA,
+  hasAreaSwitcher,
+  openAreaSwitcher,
+  setRightAreaOpen,
+} from "@/features/shell/lib/right-area";
+import { toggleGlobalPane, toggleGlobalPaneFullscreen } from "@/features/shell/lib/global-panes";
+import { focusedSlotArea } from "@/features/shell/slots/slot-areas";
+import {
+  LEFT_NAV_VIEWS,
+  showNavViewOrCollapse,
+  type LeftNavView,
+} from "@/features/workspaces-nav/lib/left-nav-view";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
-import { focusLandmark } from "@/shared/tiling/landmarks";
+import {
+  BOTTOM_SLOT_LANDMARK_ORDER,
+  MAIN_RIGHT_SLOT_LANDMARK_ORDER,
+  MAIN_SLOT_LANDMARK_ORDER,
+  RIGHT_SLOT_LANDMARK_ORDER,
+  focusLandmark,
+  LANDMARK_ORDER,
+  withFileAreaOnLeft,
+} from "@/shared/tiling/landmarks";
+import {
+  BOTTOM_AREA,
+  isBottomSlot,
+  isMainSlot,
+  isRightSlot,
+} from "@/features/viewer/lib/terminal-column";
 import { endWorkspace, hideWorkspace } from "@/features/viewer/lib/terminal-close";
-import { exportFocusedFileTile } from "@/features/viewer/lib/tile-file-focus";
+import {
+  exportFocusedFileTile,
+  toggleMetadataInFocusedFileTile,
+} from "@/features/viewer/lib/tile-file-focus";
 import {
   clearFocusedTerminal,
   findInFocusedTerminal,
@@ -87,12 +151,25 @@ import {
 } from "@/features/viewer/lib/terminal-tab-keys";
 import {
   newShellInFocusedAgentTile,
+  newShellInFocusedTile,
   splitFocusedTileWithShell,
 } from "@/features/viewer/lib/tile-new-shell";
 import { openFocusedTileNewTab } from "@/features/viewer/lib/tile-new-tab-request";
+import { requestNewMenu } from "@/features/dashboard/lib/new-doc-host";
 import { renameFocusedTileTab } from "@/features/viewer/lib/tile-tab-rename";
 import { samePath } from "@/shared/lib/path";
 import { capabilityOn, type CapabilityKey } from "@/shared/lib/capabilities";
+import { backForwardStepTabs } from "@/shared/lib/focus-utils";
+import { PANEL_LABELS, panelModeLabel, type PanelId } from "@/shared/lib/panel-behaviour";
+import { getPanelMode, togglePanelMode } from "@/shared/stores/panel-behaviour";
+import {
+  closeWorkspaceInShell,
+  endWorkspaceInShell,
+  forwardFromTabOrEmpty,
+  runsHere,
+  shellRunsHere,
+  stepTabsInShellTile,
+} from "./satellite-runners";
 import { SHOW_MAIN_ACTION } from "@/shared/windows/show-main-action";
 import { NEXT_WINDOW_ACTION } from "@/shared/windows/next-window-action";
 import {
@@ -171,6 +248,21 @@ const focusPaneActionId = (dir: string): string => `viewer.focus-pane-${dir}`;
 
 /** The id of a move of the focused tile's tab toward a side. */
 const moveTileTabActionId = (dir: string): string => `viewer.move-tab-${dir}`;
+/** The id of a move of the focused tile group toward a side. */
+const moveTileGroupActionId = (dir: string): string => `viewer.move-tile-group-${dir}`;
+/** The id of a span of the focused tile group toward a side. */
+const spanTileGroupActionId = (dir: string): string => `viewer.span-tile-group-${dir}`;
+
+/** Full width for ←/→, full height for ↑/↓: either arrow of an axis toggles the same view. */
+const FULL_TILE_VIEWS = FOCUS_PANE_DIRECTIONS.map(({ dir, arrow, label }) => {
+  const width = dir === "left" || dir === "right";
+  return {
+    id: `viewer.full-${width ? "width" : "height"}-tile-${dir}`,
+    arrow,
+    label: `Toggle Full ${width ? "Width" : "Height"} (${label})`,
+    mode: width ? ("width" as const) : ("height" as const),
+  };
+});
 
 /**
  * SW-EW-46 (D6): resolve the `(activePaneId, switchFn)` that drives directional
@@ -207,6 +299,68 @@ function resolvePaneNav(
   };
 }
 
+/** ⇧⌘] and ⇧⌘[ (and ⌘] and ⌘[ in a tile): the next or previous tab of the focused tile with tiles
+ *  on, else of the active workspace's terminal, wrapping; the blocked cue when it has one tab. */
+function cycleTabs(way: "next" | "prev"): void {
+  if (stepFocusedTab(way)) return;
+  const { teamKey, workspace } = getActiveWorkspaceContext();
+  if (!workspace) return;
+  if (useViewerStore.getState().cycleTerminalTab(teamKey, way))
+    focusActiveWorkspaceTerminal(teamKey);
+  else flashBlockedNavForWorkspace(workspace.id, "pulse");
+}
+
+/** Whether the main window's bottom is a workspace slot (its full-screen toggle does nothing). */
+const inBottomSlot = () => isBottomSlot(useViewerStore.getState());
+/** Whether the right slot has the main window's right edge: the right bar and its toggles are
+ *  gone, not disabled. */
+const inRightSlot = () => isRightSlot(useViewerStore.getState());
+const notRightSlot = () => !inRightSlot();
+/** A panel's over/push switch, through the panel behaviour module as its Settings row and edge
+ *  menu: one per panel, offered while `wired` says the panel reads its mode. The palette row names
+ *  the mode it switches to. */
+const panelModeAction = (panel: PanelId, wired: () => boolean): ShortcutAction => ({
+  id: `viewer.panel-mode-${panel}`,
+  label: `${PANEL_LABELS[panel]}: Over Main or Push`,
+  menuPath: ["View", `${PANEL_LABELS[panel]}: Over Main or Push`],
+  paletteLabel: () => {
+    const next = getPanelMode(panel) === "over" ? "push" : "over";
+    return `${PANEL_LABELS[panel]}: ${panelModeLabel(panel, next)}`;
+  },
+  defaultKeystroke: "",
+  scope: "global",
+  palette: "View",
+  available: wired,
+  windowScope: "main",
+  run: () => togglePanelMode(panel),
+});
+/** The main window's F6 stops: with the bottom slot, its strip leads the slot's stops; with main
+ *  the slot, main's stops lead, then the right edge, then the bottom's. */
+const landmarkOrder = () => {
+  const right = inRightSlot();
+  const state = useViewerStore.getState();
+  if (isMainSlot(state)) {
+    const order = right ? MAIN_RIGHT_SLOT_LANDMARK_ORDER : MAIN_SLOT_LANDMARK_ORDER;
+    // The file area on main's left is visited right after the nav.
+    return state.fileArea.side === "left" ? withFileAreaOnLeft(order) : order;
+  }
+  if (right) return RIGHT_SLOT_LANDMARK_ORDER;
+  return inBottomSlot() ? BOTTOM_SLOT_LANDMARK_ORDER : LANDMARK_ORDER;
+};
+/** ⌥⌘B's name: Hide File Area while the area shows, Show File Area while it is hidden. */
+const fileAreaToggleLabel = () =>
+  useViewerStore.getState().fileArea.hidden ? "Show File Area" : "Hide File Area";
+/** While the right slot holds focus, why Arrange and Even sizes do nothing there yet: they act
+ *  on main's tiles only. */
+export const ARRANGE_NOT_IN_RIGHT =
+  "Not yet available: Arrange and Even sizes don't reach the right slot yet.";
+const arrangeNotInRight = () =>
+  inRightSlot() && focusedSlotArea() === RIGHT_AREA ? ARRANGE_NOT_IN_RIGHT : undefined;
+
+/** A workspace key that acts on tiles, with no tile to act on and no workspace focused: it took
+ *  the key, so it says why nothing happened rather than nothing. */
+const sayNoWorkspace = () => void toast(NEEDS_WORKSPACE, { id: "needs-workspace" });
+
 export interface ShortcutAction {
   id: string;
   label: string;
@@ -214,14 +368,22 @@ export interface ShortcutAction {
   menuPath?: readonly [string, string];
   defaultKeystroke: string;
   /** `global` — always fires. `workspace` — only when a workspace is focused in the active
-   *  team, so not in the empty/minimized-roster state; on the
+   *  team or a tile group on screen, so not in the empty/minimized-roster state; on the
    *  Settings tab only the terminal section's. `team` — fires whenever a team is open, including
    *  the empty state (so tray nav like Cmd+1..9 / flip can reopen a minimized chip when nothing is
    *  focused); on the Settings tab all but the document's. */
   scope: "global" | "workspace" | "team";
+  /** A `workspace` action that also acts on the focused tile: with tile groups on screen and no
+   *  workspace focused it still fires. Any other `workspace` action says it needs a workspace
+   *  there (`unavailableHere`). */
+  tiles?: true;
   /** On macOS, match ⌘ only for `CmdOrCtrl` — never the Control chord, which is
    *  shell input when the key comes from a terminal (⌃T, ⌃F, ⌃K…). */
   macCmdOnly?: boolean;
+  /** `false`: no key in a terminal off macOS. The shell keeps the Ctrl chord, and the action is
+   *  not lifted onto Ctrl+Shift, so a binding of its own there (⌃⇧N, New Terminal On…) keeps
+   *  it. */
+  terminal?: false;
   /** The command palette lists the action under this group name while `available` allows it.
    *  Unset, the palette does not list it (a dashboard command lists by its own `command`). */
   palette?: string;
@@ -232,6 +394,18 @@ export interface ShortcutAction {
   command?: DashboardCommandInfo;
   /** Checked by the dispatch gate: whether the action may fire now. */
   available?: () => boolean;
+  /** Why the action can't act where focus is now, or undefined when it can: one sentence. While
+   *  it says why, the action is left out of ⌘K and the menus and doesn't run, and its key shows
+   *  the sentence instead of doing nothing. */
+  unavailableReason?: () => string | undefined;
+  /** Why the action does nothing in this layout (the bottom slot's full-screen toggle), or undefined
+   *  when it acts: one sentence that says what to do instead. With a reason, Settings → Shortcuts
+   *  leaves it out, its chord holds against no other action, and its native menu item, which
+   *  stays in the menu, shows the reason when it fires. */
+  unlisted?: () => string | undefined;
+  /** Whether the action is gone for this session: true, it has no Go menu item and no Settings
+   *  row (its `available` should say false too). Unset, it shows. */
+  hidden?: () => boolean;
   /** The OS capability the action needs. With it off the action never fires, holds no chord and
    *  has no Settings row. */
   capability?: CapabilityKey;
@@ -239,16 +413,21 @@ export interface ShortcutAction {
    *  `main` (the default) forwards it to `main`; `focused` runs it in the satellite
    *  (`src/shared/windows/menu-listener.ts`). */
   windowScope?: "focused" | "main";
-  /** How a satellite runs this action itself: `done` when it handled it, `forward` to send it
-   *  to `main`. Not called by the satellite keyboard yet. */
-  satellite?: (ctx: SatelliteRunContext) => "done" | "forward";
+  /** How a satellite runs a `focused` action itself: `done` when it handled it (or has nothing
+   *  to do), `forward` to show `main` and run it there. A `focused` action without one forwards
+   *  (`src/shared/windows/menu-listener.ts`). `run` is the action's own `run`, for a runner that
+   *  runs it in the window. */
+  satellite?: (ctx: SatelliteRunContext, run: () => void) => "done" | "forward";
   run: () => void;
 }
 
 /** What a satellite hands an action's `satellite` runner. */
-interface SatelliteRunContext {
+export interface SatelliteRunContext {
   /** The satellite's window label. */
   label: string;
+  /** What the satellite shows: `tab` (one tab), `empty`, `shell` (a workspace or group), or a
+   *  kind a later story adds. */
+  kind: string;
 }
 
 /** What the registry knows of a dashboard command beyond its `ShortcutAction` shape. */
@@ -266,7 +445,15 @@ export interface DashboardCommandInfo {
 }
 
 /** ⌘J's name: the last-used pin's overlay with the tiles flag on, else the right pane. */
-const rightPaneKeyLabel = () => (tileKeysOn() ? "Last-Used Pin's Overlay" : "Toggle Right Pane");
+const rightPaneKeyLabel = () =>
+  inRightSlot() ? "Toggle Right Area" : tileKeysOn() ? "Toggle Right Bar" : "Toggle Right Pane";
+
+/** ⌘⇧L's name: Arrange ▾'s cycle with the tiles flag on, else the terminal layout's. */
+/** The nav tab chords, in LEFT_NAV_VIEWS order: ⌥⌘X Context, ⌥⌘I Agents, ⌥⌘S Workspaces. */
+const NAV_VIEW_KEYS = ["X", "I", "S"] as const;
+const navViewActionId = (view: LeftNavView) => `nav.show-${view}`;
+
+const cycleLayoutLabel = () => (tileKeysOn() ? "Cycle Tile Arrangement" : "Cycle Terminal Layout");
 
 const shortcutActions: readonly ShortcutAction[] = [
   {
@@ -275,6 +462,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["File", "Open Settings"],
     defaultKeystroke: "CmdOrCtrl+,",
     scope: "global",
+    windowScope: "main",
     run: () => {
       openAppSettings("general");
     },
@@ -289,6 +477,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["Go", "Machines"],
     defaultKeystroke: "CmdOrCtrl+Alt+C",
     scope: "global",
+    windowScope: "main",
     run: () => void import("@/features/shell/machines-virtual-tab").then((m) => m.openMachines()),
   },
   {
@@ -297,6 +486,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["Go", "Source Repos"],
     defaultKeystroke: "CmdOrCtrl+Alt+R",
     scope: "global",
+    windowScope: "main",
     run: () =>
       void import("@/features/dashboard/source-repos-virtual-tab").then((m) =>
         m.openSourceRepos("list"),
@@ -308,6 +498,11 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["Go", "Teams"],
     defaultKeystroke: "CmdOrCtrl+Alt+T",
     scope: "global",
+    windowScope: "main",
+    // With tiles on the context repo is the only switch: no team entry point, so the chord does
+    // nothing, and neither the Go menu nor Settings lists it.
+    available: () => !tileKeysOn(),
+    hidden: tileKeysOn,
     run: () =>
       void import("@/features/shell/manage-teams-virtual-tab").then((m) => m.openManageTeams()),
   },
@@ -317,6 +512,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["Go", "Context Repos"],
     defaultKeystroke: "CmdOrCtrl+Alt+W",
     scope: "global",
+    windowScope: "main",
     run: () => void import("@/features/org/lib/open-workspaces").then((m) => m.openWorkspaces()),
   },
   // SW-EW-33: `nav.switch-workspace` (Cmd+Shift+P) retired. It was a narrower,
@@ -337,6 +533,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["Go", "Open Workspace"],
     defaultKeystroke: "CmdOrCtrl+K",
     scope: "team",
+    windowScope: "main",
     run: () => {
       const { teamKey } = getActiveWorkspaceContext();
       if (teamKey === NO_TEAM_SENTINEL) return;
@@ -352,11 +549,27 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["Go", "Quick Open File"],
     defaultKeystroke: "CmdOrCtrl+P",
     scope: "team",
+    windowScope: "main",
     macCmdOnly: true,
     run: () => {
       const { teamKey } = getActiveWorkspaceContext();
       if (teamKey === NO_TEAM_SENTINEL) return;
       useUiStore.getState().setFileQuickOpenOpen(true);
+    },
+  },
+  {
+    // ⌥⌘N: the Context header's + New menu, as a click on its +. Only the team's tree has one, so
+    // it is team-scoped to the main window; with no header drawn the ask is dropped.
+    id: "nav.new-in-context",
+    label: "New in Context",
+    defaultKeystroke: "CmdOrCtrl+Alt+N",
+    scope: "team",
+    windowScope: "main",
+    macCmdOnly: true,
+    run: () => {
+      const { teamKey } = getActiveWorkspaceContext();
+      if (teamKey === NO_TEAM_SENTINEL) return;
+      requestNewMenu(teamKey);
     },
   },
   {
@@ -370,6 +583,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["Go", "Open Note Switcher"],
     defaultKeystroke: "CmdOrCtrl+O",
     scope: "team",
+    windowScope: "main",
     run: () => {
       const { teamKey } = getActiveWorkspaceContext();
       if (teamKey === NO_TEAM_SENTINEL) return;
@@ -382,6 +596,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["Go", "Go to Heading"],
     defaultKeystroke: "CmdOrCtrl+Shift+O",
     scope: "team",
+    windowScope: "main",
     run: () => {
       const { teamKey } = getActiveWorkspaceContext();
       if (teamKey === NO_TEAM_SENTINEL) return;
@@ -412,6 +627,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["Go", "Command Palette"],
     defaultKeystroke: "CmdOrCtrl+Shift+P",
     scope: "global",
+    windowScope: "main",
     run: () => {
       useUiStore.getState().setCommandPaletteOpen(true);
     },
@@ -429,6 +645,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["Go", "Focus Nav Search"],
     defaultKeystroke: "CmdOrCtrl+Shift+F",
     scope: "team",
+    windowScope: "main",
     run: () => {
       const { teamKey } = getActiveWorkspaceContext();
       if (teamKey === NO_TEAM_SENTINEL) return;
@@ -445,6 +662,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     // are user-rebindable in Settings → Shortcuts.
     defaultKeystroke: "CmdOrCtrl+Shift+G",
     scope: "global",
+    windowScope: "main",
     run: () => {
       // SW-OC-28: opens the identity menu at its Context repo section. Always
       // opens — even with 1 context repo the section ends with Connect / Create.
@@ -454,7 +672,8 @@ const shortcutActions: readonly ShortcutAction[] = [
   {
     // Back and forward over the teams and workspaces the user switched between (not the file
     // history, which stays on the mouse's back and forward buttons). ⌘ only on macOS: ⌃[ is
-    // Escape in a terminal.
+    // Escape in a terminal. With keyboard focus in a tile, ⌘[ and ⌘] step its group's tabs as
+    // ⇧⌘[ and ⇧⌘] do; a text editor keeps them for outdent and indent (`editorOwnsShortcut`).
     id: "nav.context-back",
     label: "Back",
     menuPath: ["Go", "Back"],
@@ -462,9 +681,12 @@ const shortcutActions: readonly ShortcutAction[] = [
       return isMac() ? "CmdOrCtrl+[" : "Alt+ArrowLeft";
     },
     scope: "global",
+    windowScope: "focused",
+    satellite: stepTabsInShellTile,
     macCmdOnly: true,
     run: () => {
-      contextBack();
+      if (backForwardStepTabs()) cycleTabs("prev");
+      else contextBack();
     },
   },
   {
@@ -475,29 +697,26 @@ const shortcutActions: readonly ShortcutAction[] = [
       return isMac() ? "CmdOrCtrl+]" : "Alt+ArrowRight";
     },
     scope: "global",
+    windowScope: "focused",
+    satellite: stepTabsInShellTile,
     macCmdOnly: true,
     run: () => {
-      contextForward();
+      if (backForwardStepTabs()) cycleTabs("next");
+      else contextForward();
     },
   },
   {
-    id: "nav.switch-team",
-    label: "Switch Team",
-    menuPath: ["Go", "Switch Team"],
-    // ⌘⇧T is Reopen Closed Tab (the browser/terminal idiom), so the team switcher
-    // moved to the Alt sibling. Rebindable in Settings → Shortcuts.
-    defaultKeystroke: "CmdOrCtrl+Alt+Shift+T",
+    // Help → CodeSense Help: the docs README as a tile tab (the docs are an app). No default key;
+    // the palette lists it too.
+    id: "help.docs",
+    label: "CodeSense Help",
+    menuPath: ["Help", "CodeSense Help"],
+    defaultKeystroke: "",
     scope: "global",
+    palette: "Help",
+    windowScope: "main",
     run: () => {
-      const state = useOrgStore.getState();
-      const activeOrg = state.orgs.find((o) => o.slug === state.activeOrgSlug);
-      if (!activeOrg) return;
-      // SW-OB-7: all org teams are selectable (no membership gate). SW-OB-9:
-      // gate on the user's local shown set (imperative — a point-in-time read
-      // is correct). Open the identity menu at its Team section whenever ≥1 team
-      // is shown so Create team stays reachable.
-      if (visibleTeams(activeOrg, state.shownTeamsByOrgSlug).length < 1) return;
-      useUiStore.getState().toggleTeamSwitcher();
+      openCodesenseDocs();
     },
   },
   {
@@ -506,22 +725,30 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["View", "Toggle Terminal"],
     defaultKeystroke: "CmdOrCtrl+\\",
     scope: "team",
+    windowScope: "main",
+    // Shows and hides the bottom slot as it did the pane.
+    palette: "View",
     run: () => {
       // The terminal layout is one for every team (D39), so this acts even in the empty
       // state (last workspace closed): it needs a team, not a focused workspace.
       const { teamKey } = getActiveWorkspaceContext();
       if (teamKey === NO_TEAM_SENTINEL) return;
       // A plain toggle from any focus: a shown CLI hides, a hidden one is revealed and
-      // focused. Divider clicks use toggleTerminalWithFocus.
-      revealOrToggleTerminal(teamKey);
+      // focused. Divider clicks use toggleTerminalWithFocus. While the right area fills the
+      // window it gives the window back instead.
+      toggleGlobalPane("bottom", teamKey);
     },
   },
+  // A panel reads its mode while it is a workspace slot.
+  panelModeAction("bottom", inBottomSlot),
+  panelModeAction("right", inRightSlot),
   {
     id: "viewer.toggle-nav",
     label: "Toggle Sidebar",
     menuPath: ["View", "Toggle Sidebar"],
     defaultKeystroke: "CmdOrCtrl+B",
     scope: "team",
+    windowScope: "main",
     run: () => {
       // SW-EW-35: the pipeline nav is a TEAM surface (navCollapsed is team-keyed
       // and the nav renders the team pipeline with no workspace open) — toggle it
@@ -532,6 +759,24 @@ const shortcutActions: readonly ShortcutAction[] = [
       toggleNavCollapsed(teamKey);
     },
   },
+  ...LEFT_NAV_VIEWS.map(
+    ({ id: view, label }, i): ShortcutAction => ({
+      id: navViewActionId(view),
+      label: `Show ${label} Tab`,
+      menuPath: ["Go", `Show ${label} Tab`],
+      defaultKeystroke: `CmdOrCtrl+Alt+${NAV_VIEW_KEYS[i]}`,
+      scope: "team",
+      windowScope: "main",
+      // The three views exist with tiles on only.
+      available: tileKeysOn,
+      run: () => {
+        const { teamKey } = getActiveWorkspaceContext();
+        if (teamKey === NO_TEAM_SENTINEL) return;
+        // The chord of the tab already showing collapses the nav, as ⌘B does.
+        showNavViewOrCollapse(teamKey, view);
+      },
+    }),
+  ),
   {
     id: "viewer.toggle-right-pane",
     // With the tiles flag on, ⌘J opens the last-used pin's overlay; the menu and the shortcuts
@@ -542,14 +787,21 @@ const shortcutActions: readonly ShortcutAction[] = [
     get menuPath() {
       return ["View", rightPaneKeyLabel()] as const;
     },
+    // ⌘K lists it as the right area's toggle under the right slot, as ⌘\ is the bottom's.
+    get palette() {
+      return inRightSlot() ? "View" : undefined;
+    },
     defaultKeystroke: "CmdOrCtrl+J",
     scope: "team",
+    windowScope: "main",
     run: () => {
       // SW-EW-35 / SW-FX-33: the right pane (team-level) renders
       // without a focused workspace, so its toggle must work in the empty state
       // too. `rightPaneOpen` is global; gate only on team presence.
       const { teamKey } = getActiveWorkspaceContext();
       if (teamKey === NO_TEAM_SENTINEL) return;
+      // Under the right slot it shows and hides the right area, as ⌘\ does the bottom.
+      if (inRightSlot()) return toggleGlobalPane("right", teamKey);
       void tilesEnabled().then((on) =>
         on ? openLastPinOverlay() : toggleRightPaneWithFocus(teamKey),
       );
@@ -561,11 +813,34 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["View", "Toggle Pane Full Screen"],
     defaultKeystroke: "",
     scope: "team",
+    windowScope: "main",
+    // It maximises a right pane panel: tiles have no right pane, and the right slot no right bar.
+    // Gone either way: no menu item, no row, no chord.
+    available: () => !tileKeysOn() && notRightSlot(),
+    hidden: () => tileKeysOn() || inRightSlot(),
     run: () => {
       const { teamKey } = getActiveWorkspaceContext();
       if (teamKey === NO_TEAM_SENTINEL) return;
       const panelId = activeRightPanePanel(teamKey);
       if (panelId) useViewerStore.getState().toggleMaximized(teamKey, panelId);
+    },
+  },
+  {
+    // The classic Agents dock (the agents list in the CLI column), back on screen: with tiles on
+    // the bar that carried its Agents control is gone (D79), so the menu and the nav's Show in
+    // dock are the ways back. There is no dock with the bottom slot on: gone then.
+    id: "viewer.show-agents-dock",
+    label: "Show Agents Dock",
+    menuPath: ["View", "Show Agents Dock"],
+    defaultKeystroke: "",
+    scope: "team",
+    windowScope: "main",
+    available: () => !inBottomSlot(),
+    hidden: inBottomSlot,
+    run: () => {
+      const { teamKey } = getActiveWorkspaceContext();
+      if (teamKey === NO_TEAM_SENTINEL) return;
+      openAgentsDock(teamKey);
     },
   },
   {
@@ -580,12 +855,29 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["View", "Toggle Console"],
     defaultKeystroke: "CmdOrCtrl+Shift+\\",
     scope: "team",
+    windowScope: "main",
     run: () => {
       // Console↔shared is a flip of the CLI's layout, one for every team; it works in the
-      // empty state, like the terminal toggle above.
+      // empty state, like the terminal toggle above. Fixed to the bottom: the right area's
+      // full screen is ⌥⌘J, whatever has focus.
       const { teamKey } = getActiveWorkspaceContext();
       if (teamKey === NO_TEAM_SENTINEL) return;
-      useViewerStore.getState().toggleConsoleShared();
+      toggleGlobalPaneFullscreen("bottom");
+    },
+  },
+  {
+    id: "viewer.toggle-right-full-screen",
+    label: "Toggle Right Area Full Screen",
+    defaultKeystroke: "CmdOrCtrl+Alt+J",
+    scope: "team",
+    windowScope: "main",
+    // The right area exists under the right slot only.
+    available: inRightSlot,
+    palette: "View",
+    run: () => {
+      const { teamKey } = getActiveWorkspaceContext();
+      if (teamKey === NO_TEAM_SENTINEL) return;
+      toggleGlobalPaneFullscreen("right");
     },
   },
   {
@@ -597,6 +889,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "",
     // Global, so with no team open the item still fires and says there is no story in focus.
     scope: "global",
+    windowScope: "main",
     run: () => {
       void openStoryDashboard(liveStoryDashboardDeps(getActiveWorkspaceContext()));
     },
@@ -615,17 +908,29 @@ const shortcutActions: readonly ShortcutAction[] = [
     // PRESET_RING) instead of the workspace mosaic. An expanded+zoomed workspace
     // leaves the mosaic with one filling tile and nothing to cycle, so retargeting
     // is unambiguous and keeps the muscle memory.
+    //
+    // With tiles on and two tiles or more it steps them through Arrange ▾'s layouts instead
+    // (`cycleTileArrangement`), each press one undo step; a tab grid on screen keeps the
+    // chord. `tilesArrangeLayout` is the rule, shared with the on-screen control.
     id: "viewer.cycle-foreground-layout",
-    label: "Cycle Terminal Layout",
-    menuPath: ["View", "Cycle Terminal Layout"],
+    get label() {
+      return cycleLayoutLabel();
+    },
+    get menuPath() {
+      return ["View", cycleLayoutLabel()] as const;
+    },
     defaultKeystroke: "CmdOrCtrl+Shift+L",
     scope: "team",
+    windowScope: "main",
+    unavailableReason: arrangeNotInRight,
     run: () => {
       const { teamKey } = getActiveWorkspaceContext();
       if (teamKey === NO_TEAM_SENTINEL) return;
       const store = useViewerStore.getState();
-      const gridWs = expandedGridWorkspaceId(store, teamKey);
-      if (gridWs) {
+      const gridWs = tabGridTargetId(store, teamKey);
+      if (tilesArrangeLayout(store, teamKey)) {
+        cycleTileArrangement(teamKey);
+      } else if (gridWs) {
         store.cycleTabGridPreset(teamKey, gridWs);
       } else {
         store.cycleForegroundPreset(teamKey);
@@ -646,6 +951,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["Go", "Jump to Next Needs-You"],
     defaultKeystroke: "CmdOrCtrl+Alt+Shift+J",
     scope: "team",
+    windowScope: "main",
     run: () => {
       const { teamKey } = getActiveWorkspaceContext();
       if (teamKey === NO_TEAM_SENTINEL) return;
@@ -670,6 +976,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["Go", "Jump to What Needs You"],
     defaultKeystroke: "CmdOrCtrl+Shift+J",
     scope: "team",
+    windowScope: "main",
     macCmdOnly: true,
     run: () => {
       // The focused tile's question, or the next tab needing you: both are the CLI's.
@@ -678,39 +985,21 @@ const shortcutActions: readonly ShortcutAction[] = [
       if (!jumpToWhatNeedsYou(teamKey)) flashBlockedNavForWorkspace(workspace?.id, "pulse");
     },
   },
-  {
-    id: "viewer.toggle-story-hud",
-    label: "Toggle Story HUD",
-    menuPath: ["View", "Toggle Story HUD"],
-    defaultKeystroke: "CmdOrCtrl+Shift+H",
-    scope: "workspace",
-    run: () => {
-      // SW-EW-28: show/hide the FOCUSED tile's story HUD (same per-workspace
-      // state the chrome toggle drives).
-      const { workspace } = getActiveWorkspaceContext();
-      if (!workspace) return;
-      useViewerStore.getState().toggleStoryHudShown(workspace.id);
-    },
-  },
+  // The id keeps its first name so saved rebinds carry over.
   {
     id: "viewer.toggle-story-hud-size",
-    label: "Expand / Collapse Story HUD",
-    menuPath: ["View", "Expand / Collapse Story HUD"],
+    label: "Open Story in Viewer",
+    menuPath: ["View", "Open Story in Viewer"],
     defaultKeystroke: "CmdOrCtrl+Shift+U",
     scope: "workspace",
+    tiles: true,
+    windowScope: "main",
     run: () => {
-      // SW-EW-28: expand/collapse the FOCUSED tile's HUD (the card's maximize and
-      // the panel's minimize buttons drive the same per-workspace size state). If
-      // the HUD is hidden, open it straight into the expanded view.
-      const { workspace } = getActiveWorkspaceContext();
-      if (!workspace) return;
-      const v = useViewerStore.getState();
-      if (!v.storyHudShown[workspace.id]) {
-        v.toggleStoryHudShown(workspace.id, true);
-        v.toggleStoryHudSize(workspace.id, true);
-      } else {
-        v.toggleStoryHudSize(workspace.id);
-      }
+      if (storyKeyOnFocusedAgentTile()) return;
+      const { teamKey, workspace } = getActiveWorkspaceContext();
+      const doc = storyDocOf(workspace);
+      if (!workspace || !doc) return flashBlockedNavForWorkspace(workspace?.id, "pulse");
+      useViewerStore.getState().openStoryDocForTeam(teamKey, doc);
     },
   },
   {
@@ -719,6 +1008,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["View", "Toggle Source Diff"],
     defaultKeystroke: "CmdOrCtrl+Shift+D",
     scope: "workspace",
+    windowScope: "main",
     run: () => {
       // Show/hide the FOCUSED tile's ACTIVE TAB's source-diff review overlay
       // (per-tab visibility). Resolves the active tab's sessionId via the live
@@ -745,6 +1035,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["View", "Toggle Code Editor"],
     defaultKeystroke: "CmdOrCtrl+Shift+C",
     scope: "workspace",
+    windowScope: "main",
     run: () => {
       // Toggle the FOCUSED tile's ACTIVE TAB's worktree code editor — opening
       // resumes the tile's remembered file (`worktreeEditorFile[workspaceId]`,
@@ -765,45 +1056,71 @@ const shortcutActions: readonly ShortcutAction[] = [
   },
   {
     // Flip the FOCUSED tile's ACTIVE TAB between its chat and its CLI. Per-session scoping
-    // via `agent-inbox-rail-store`; inert when no active tab exists. ⌘ only on
-    // macOS: ⌃I is Tab to a shell.
+    // via `agent-inbox-rail-store`; the blocked-key cue when no agent tab is there to flip. ⌘ only
+    // on macOS: ⌃I is Tab to a shell. A team key, as an agent tile needs no focused workspace; a
+    // workspace or group window flips its own tiles.
     id: "viewer.toggle-agent-inbox",
     label: "Toggle Agent Inbox",
     menuPath: ["View", "Toggle Agent Inbox"],
     defaultKeystroke: "CmdOrCtrl+I",
-    scope: "workspace",
+    scope: "team",
+    windowScope: "focused",
+    satellite: shellRunsHere,
     macCmdOnly: true,
     run: () => {
       if (flipFocusedAgentTile()) return;
-      const { teamKey, workspace } = getActiveWorkspaceContext();
+      // The workspace whose tile holds the keyboard when a slot area shows it, else the active one.
+      const { teamKey, workspace: active } = getActiveWorkspaceContext();
+      const workspace = keyboardWorkspaceOf(teamKey) ?? active;
       if (!workspace) return;
       const activeTabId = selectActiveTerminalTab(useViewerStore.getState(), teamKey, workspace.id);
-      if (!activeTabId || !isRunningAgent(useAgentStateStore.getState(), activeTabId)) return;
-      flipAgentView(activeTabId);
+      if (!activeTabId) return flashBlockedNavForWorkspace(workspace.id, "pulse");
+      // An ended agent's tab flips to its chat's history, as its Chat | CLI switch does.
+      const running = isRunningAgent(useAgentStateStore.getState(), activeTabId);
+      const ended =
+        !running &&
+        (useAgentListProjectionStore
+          .getState()
+          .sessions?.some((r) => r.sessionId === activeTabId && isFleetAgent(r)) ??
+          false);
+      if (!running && !ended) return flashBlockedNavForWorkspace(workspace.id, "pulse");
+      flipAgentView(activeTabId, { ended });
     },
   },
   {
+    // The focused workspace's party chat. With tiles on it opens the room's Party tab, as the
+    // header's Party button does, or says why it can't; with tiles off it opens the active agent
+    // tab's group pane. No `capability`: that would unbind the chord.
     id: "viewer.open-group-chat",
-    label: "Open Group Chat",
-    menuPath: ["View", "Open Group Chat"],
+    label: "Party chat",
     defaultKeystroke: "CmdOrCtrl+Alt+G",
     scope: "workspace",
+    windowScope: "main",
     macCmdOnly: true,
     run: () => {
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (!workspace) return;
+      if (tileKeysOn()) {
+        openPartyChat(teamKey, workspace);
+        return;
+      }
       const session = selectActiveTerminalTab(useViewerStore.getState(), teamKey, workspace.id);
       if (session) useAgentInboxRailStore.getState().openGroup(session);
     },
   },
   {
-    // Keep the persisted shortcut id while opening the Inbox pane. The item sits in
-    // View's Panels submenu.
+    // Keep the persisted shortcut id while opening the Inbox pane. With tiles off the item sits
+    // in View's Panels submenu; tiles have no Panels submenu, so no menu path.
     id: "viewer.toggle-inbox-rollup",
     label: "Inbox",
-    menuPath: ["View", "Panels → Inbox"],
+    // With tiles on, View → Chat: a native item, so its key reaches it from a Browser page too,
+    // whose view keeps plain ⌘ chords from the window's own listeners.
+    get menuPath() {
+      return tileKeysOn() ? (["View", "Chat"] as const) : (["View", "Panels → Inbox"] as const);
+    },
     defaultKeystroke: "CmdOrCtrl+Shift+I",
     scope: "team",
+    windowScope: "main",
     // ⌘ only on macOS, like ⌘I: ⌃⇧I reaches a shell as Tab.
     macCmdOnly: true,
     // With the tiles flag on, the Inbox wherever it is: a pin, a tile or the title bar's count.
@@ -819,11 +1136,19 @@ const shortcutActions: readonly ShortcutAction[] = [
     label: "Expand In / Out",
     menuPath: ["View", "Expand In / Out"],
     defaultKeystroke: "CmdOrCtrl+Shift+M",
-    scope: "workspace",
+    scope: "team",
+    windowScope: "focused",
+    satellite: shellRunsHere,
     run: () => {
-      // One key in and out: the workspace view → Expanded → Expanded · all tabs,
-      // then back out, turning round at each end (the tile's ⛶ button and
-      // double-click stay a plain expand / restore).
+      // Focus in the file area expands the area over main's row, or restores it.
+      if (isFocusInFileArea() && toggleFileAreaExpanded()) return;
+      // With tiles on, the tile group holding the focus expands over its area, or restores:
+      // the group header's box, from the key (nothing is saved). It never runs the old cycle.
+      if (tileKeysOn()) {
+        toggleFocusedGroupExpand();
+        return;
+      }
+      // Tiles off, today's cycle: the workspace view → Expanded → Expanded · all tabs, and back.
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (!workspace) return;
       if (!stepExpand(teamKey)) flashBlockedNavForWorkspace(workspace.id, "pulse");
@@ -835,6 +1160,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["Go", "Cycle Story Workspace Next"],
     defaultKeystroke: "CmdOrCtrl+Alt+]",
     scope: "workspace",
+    windowScope: "main",
     run: () => {
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (!workspace) return;
@@ -852,6 +1178,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["Go", "Cycle Story Workspace Prev"],
     defaultKeystroke: "CmdOrCtrl+Alt+[",
     scope: "workspace",
+    windowScope: "main",
     run: () => {
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (!workspace) return;
@@ -876,32 +1203,20 @@ const shortcutActions: readonly ShortcutAction[] = [
     label: "Cycle Terminal Tab Next",
     menuPath: ["Go", "Cycle Terminal Tab Next"],
     defaultKeystroke: "CmdOrCtrl+Shift+]",
-    scope: "workspace",
-    run: () => {
-      // With tiles on, the focused tile's tabs.
-      if (stepFocusedTab("next")) return;
-      const { teamKey, workspace } = getActiveWorkspaceContext();
-      if (!workspace) return;
-      if (useViewerStore.getState().cycleTerminalTab(teamKey, "next"))
-        focusActiveWorkspaceTerminal(teamKey);
-      else flashBlockedNavForWorkspace(workspace.id, "pulse");
-    },
+    scope: "team",
+    windowScope: "focused",
+    satellite: shellRunsHere,
+    run: () => cycleTabs("next"),
   },
   {
     id: "viewer.cycle-terminal-tab-prev",
     label: "Cycle Terminal Tab Prev",
     menuPath: ["Go", "Cycle Terminal Tab Prev"],
     defaultKeystroke: "CmdOrCtrl+Shift+[",
-    scope: "workspace",
-    run: () => {
-      // With tiles on, the focused tile's tabs.
-      if (stepFocusedTab("prev")) return;
-      const { teamKey, workspace } = getActiveWorkspaceContext();
-      if (!workspace) return;
-      if (useViewerStore.getState().cycleTerminalTab(teamKey, "prev"))
-        focusActiveWorkspaceTerminal(teamKey);
-      else flashBlockedNavForWorkspace(workspace.id, "pulse");
-    },
+    scope: "team",
+    windowScope: "focused",
+    satellite: shellRunsHere,
+    run: () => cycleTabs("prev"),
   },
   // OC-6: previous/next EPIC in grouped tray mode — the epic-group axis (the
   // workspace-cycle above stays WITHIN a rail; these move BETWEEN rails). The
@@ -917,6 +1232,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["Go", "Cycle Epic Group Next"],
     defaultKeystroke: "CmdOrCtrl+Alt+Shift+]",
     scope: "workspace",
+    windowScope: "main",
     run: () => {
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (!workspace) return;
@@ -929,6 +1245,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["Go", "Cycle Epic Group Prev"],
     defaultKeystroke: "CmdOrCtrl+Alt+Shift+[",
     scope: "workspace",
+    windowScope: "main",
     run: () => {
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (!workspace) return;
@@ -948,11 +1265,14 @@ const shortcutActions: readonly ShortcutAction[] = [
       menuPath: ["Go", `Focus Pane ${label}`],
       defaultKeystroke: `CmdOrCtrl+Alt+${arrow}`,
       scope: "workspace",
+      tiles: true,
+      windowScope: "focused",
+      satellite: shellRunsHere,
       run: () => {
         // With tiles on, focus moves between the tiles.
         if (focusTileToward(dir)) return;
         const { teamKey, workspace } = getActiveWorkspaceContext();
-        if (!workspace) return;
+        if (!workspace) return sayNoWorkspace();
         // SW-EW-46 (D6): the panes are the tab-grid CELLS when the expanded
         // workspace is gridded, else the workspace tiles (today). Same geometric
         // resolver either way — only the pane id + switch action differ.
@@ -970,39 +1290,153 @@ const shortcutActions: readonly ShortcutAction[] = [
       label: `Move Tab ${label}`,
       menuPath: ["Go", `Move Tab ${label}`],
       defaultKeystroke: `CmdOrCtrl+Alt+Shift+${arrow}`,
-      scope: "workspace",
+      scope: "team",
+      windowScope: "focused",
+      satellite: shellRunsHere,
       available: tileKeysOn,
       run: () => {
         moveFocusedTabToward(dir);
       },
     }),
   ),
+  // ⌃⌥⌘+arrow: the focused tile group moves that way: up and down in its column, into the
+  // next column, or off into a new one at the window's edge. Tiles on and macOS only, where ⌃
+  // held with ⌘ is a chord.
+  ...FOCUS_PANE_DIRECTIONS.map(
+    ({ dir, arrow, label }): ShortcutAction => ({
+      id: moveTileGroupActionId(dir),
+      label: `Move Tile Group ${label}`,
+      menuPath: ["Go", `Move Tile Group ${label}`],
+      defaultKeystroke: `Ctrl+CmdOrCtrl+Alt+${arrow}`,
+      scope: "team",
+      windowScope: "focused",
+      satellite: shellRunsHere,
+      available: tileKeysOn,
+      run: () => {
+        moveFocusedGroupToward(dir);
+      },
+    }),
+  ),
+  // ⌃⌘+arrow: the focused tile group spans one band that way, like a table cell's colspan, or
+  // gives back its last span the other way. Tiles on and macOS only, where ⌃ held with ⌘ is a
+  // chord.
+  ...FOCUS_PANE_DIRECTIONS.map(
+    ({ dir, arrow, label }): ShortcutAction => ({
+      id: spanTileGroupActionId(dir),
+      label: `Span Tile Group ${label}`,
+      menuPath: ["Go", `Span Tile Group ${label}`],
+      defaultKeystroke: `Ctrl+CmdOrCtrl+${arrow}`,
+      scope: "team",
+      windowScope: "focused",
+      satellite: shellRunsHere,
+      available: tileKeysOn,
+      run: () => {
+        spanFocusedGroupToward(dir);
+      },
+    }),
+  ),
+  // ⌥⌘=: every tile evens out. Tiles on only.
+  {
+    id: "viewer.even-out-tiles",
+    label: "Even Out Tile Sizes",
+    menuPath: ["Go", "Even Out Tile Sizes"],
+    defaultKeystroke: "CmdOrCtrl+Alt+=",
+    scope: "team",
+    windowScope: "focused",
+    satellite: shellRunsHere,
+    available: tileKeysOn,
+    unavailableReason: arrangeNotInRight,
+    run: () => {
+      evenOutTiles();
+    },
+  },
+  // ⌃⇧⌘←/→: the focused tile spans its row, the tiles beside it hidden; ⌃⇧⌘↑/↓ its column.
+  // Either arrow of an axis; again restores. Tiles on and macOS only.
+  ...FULL_TILE_VIEWS.map(
+    ({ id, arrow, label, mode }): ShortcutAction => ({
+      id,
+      label,
+      menuPath: ["Go", label],
+      defaultKeystroke: `Ctrl+CmdOrCtrl+Shift+${arrow}`,
+      scope: "team",
+      windowScope: "focused",
+      satellite: shellRunsHere,
+      available: tileKeysOn,
+      run: () => {
+        toggleTileExpand(undefined, undefined, mode);
+      },
+    }),
+  ),
+  // ⌥⇧⌘W: the focused tile closes, every tab in it, after one ask. Tiles on only.
+  {
+    id: "viewer.close-tile",
+    label: "Close Tile",
+    menuPath: ["Go", "Close Tile"],
+    defaultKeystroke: "CmdOrCtrl+Alt+Shift+W",
+    scope: "team",
+    windowScope: "focused",
+    satellite: shellRunsHere,
+    available: tileKeysOn,
+    run: () => {
+      closeFocusedTile();
+    },
+  },
+  // ⌥⌘Z and ⌥⇧⌘Z: the team's last layout step undoes or redoes, by whoever made it. ⌘Z stays
+  // the editor's and the terminal's. Tiles on only.
+  {
+    id: "viewer.undo-tile-layout",
+    label: "Undo Layout Change",
+    menuPath: ["Go", "Undo Layout Change"],
+    defaultKeystroke: "CmdOrCtrl+Alt+Z",
+    scope: "team",
+    windowScope: "focused",
+    satellite: shellRunsHere,
+    available: tileKeysOn,
+    run: () => {
+      undoTileLayout();
+    },
+  },
+  {
+    id: "viewer.redo-tile-layout",
+    label: "Redo Layout Change",
+    menuPath: ["Go", "Redo Layout Change"],
+    defaultKeystroke: "CmdOrCtrl+Alt+Shift+Z",
+    scope: "team",
+    windowScope: "focused",
+    satellite: shellRunsHere,
+    available: tileKeysOn,
+    run: () => {
+      redoTileLayout();
+    },
+  },
   // F6 and ⇧F6: focus moves to the window's next or previous landmark (the kit's
   // `LANDMARK_ORDER`). Tiles on only; also caught at capture phase, so a terminal lets go of it.
   {
     id: "viewer.focus-landmark-next",
     label: "Focus Next Region",
-    menuPath: ["Go", "Focus Next Region"],
+    menuPath: ["View", "Next Region"],
     defaultKeystroke: "F6",
     scope: "team",
     available: tileKeysOn,
     // The regions of the window it is pressed in.
     windowScope: "focused",
+    satellite: runsHere(() => focusLandmark(1)),
     run: () => {
-      focusLandmark(1);
+      focusLandmark(1, landmarkOrder());
     },
   },
   {
     id: "viewer.focus-landmark-prev",
     label: "Focus Previous Region",
-    menuPath: ["Go", "Focus Previous Region"],
+    menuPath: ["View", "Previous Region"],
     defaultKeystroke: "Shift+F6",
     scope: "team",
     available: tileKeysOn,
     // The regions of the window it is pressed in.
     windowScope: "focused",
+    satellite: runsHere(() => focusLandmark(-1)),
     run: () => {
-      focusLandmark(-1);
+      focusLandmark(-1, landmarkOrder());
     },
   },
   // ⌥⇧⌘, and ⌥⇧⌘.: the focused tile's shown tab one place left or right in its bar.
@@ -1011,7 +1445,9 @@ const shortcutActions: readonly ShortcutAction[] = [
     label: "Move Tab Earlier in Bar",
     menuPath: ["Go", "Move Tab Earlier in Bar"],
     defaultKeystroke: "CmdOrCtrl+Alt+Shift+,",
-    scope: "workspace",
+    scope: "team",
+    windowScope: "focused",
+    satellite: shellRunsHere,
     available: tileKeysOn,
     run: () => {
       shiftFocusedTab(-1);
@@ -1022,7 +1458,9 @@ const shortcutActions: readonly ShortcutAction[] = [
     label: "Move Tab Later in Bar",
     menuPath: ["Go", "Move Tab Later in Bar"],
     defaultKeystroke: "CmdOrCtrl+Alt+Shift+.",
-    scope: "workspace",
+    scope: "team",
+    windowScope: "focused",
+    satellite: shellRunsHere,
     available: tileKeysOn,
     run: () => {
       shiftFocusedTab(1);
@@ -1034,6 +1472,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["Go", "Jump to Root Workspace"],
     defaultKeystroke: "CmdOrCtrl+0",
     scope: "workspace",
+    windowScope: "main",
     run: () => {
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (!workspace) return;
@@ -1051,11 +1490,13 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["Go", "Hide Workspace"],
     defaultKeystroke: "CmdOrCtrl+Shift+W",
     scope: "workspace",
+    windowScope: "focused",
+    satellite: closeWorkspaceInShell,
     run: () => {
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (!workspace) return;
-      // Cannot hide a root workspace — only stories close via this path.
-      if (parseRootWorkspaceId(workspace.id) !== null) return;
+      // Cannot hide a root workspace — only stories close via this path — nor the Foreman's.
+      if (parseRootWorkspaceId(workspace.id) !== null || isForemanWorkspaceId(workspace.id)) return;
       hideWorkspace(teamKey, workspace.id);
     },
   },
@@ -1067,11 +1508,13 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["Go", "End Workspace"],
     defaultKeystroke: "CmdOrCtrl+Shift+Backspace",
     scope: "workspace",
+    windowScope: "focused",
+    satellite: endWorkspaceInShell,
     run: () => {
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (!workspace) return;
-      // Roots can't be ended (parity with Hide above).
-      if (parseRootWorkspaceId(workspace.id) !== null) return;
+      // Roots and the Foreman workspace can't be ended (parity with Hide above).
+      if (parseRootWorkspaceId(workspace.id) !== null || isForemanWorkspaceId(workspace.id)) return;
       void endWorkspace(teamKey, workspace.id);
     },
   },
@@ -1088,6 +1531,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     // inline ⌘E keydown → now discoverable in Settings → Shortcuts + File menu
     // and user-rebindable (consistent with viewer.export-pdf, ⌘⇧E).
     scope: "team",
+    windowScope: "main",
     run: () => {
       // Same team-resolution idiom as every other team-scoped action.
       const { teamKey } = getActiveWorkspaceContext();
@@ -1101,12 +1545,14 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["File", "Export to PDF"],
     defaultKeystroke: "CmdOrCtrl+Shift+E",
     scope: "workspace",
+    tiles: true,
+    windowScope: "main",
     capability: "pdf-export",
     run: () => {
       // Tiles on: a focused file tile exports its own file.
       if (exportFocusedFileTile()) return;
       const { teamKey, workspace, sourceRepoSlug, repoPath } = getActiveWorkspaceContext();
-      if (!workspace) return;
+      if (!workspace) return sayNoWorkspace();
       // T.4 Phase 5: activeTab is team-keyed.
       const tab = useViewerStore.getState().activeTab[teamKey];
       if (!tab) return;
@@ -1148,9 +1594,13 @@ const shortcutActions: readonly ShortcutAction[] = [
       label: `Jump to Workspace ${n}`,
       menuPath: ["Go", `Jump to Workspace ${n}`],
       defaultKeystroke: `CmdOrCtrl+${n}`,
+      // ⌘ only on macOS: ⌃⌘N is no shortcut (the old layout keys), so it never jumps.
+      macCmdOnly: true,
       // `team` (not `workspace`): must fire in the empty/minimized-roster state
       // (active = root:_no_repos sentinel, no focused workspace) to reopen a chip.
       scope: "team",
+      windowScope: "focused",
+      satellite: shellRunsHere,
       run: () => {
         // NB: guard on TEAM, not on an active workspace — the tray (and its
         // chips) exist even when nothing is focused (everything minimized →
@@ -1160,16 +1610,11 @@ const shortcutActions: readonly ShortcutAction[] = [
         const { teamKey, workspace } = getActiveWorkspaceContext();
         if (teamKey === NO_TEAM_SENTINEL) return;
         const store = useViewerStore.getState();
-        // The bar (and its 1..9 legend) stays on screen with the CLI closed: a jump
-        // to a chip that exists reopens the panel in place, like clicking that chip
-        // — even the already-focused one, which the store reports as no move.
-        const reopened =
-          store.trayOrderByTeam[teamKey]?.[i] !== undefined && revealCollapsedTerminal();
         let jumped = false;
         recordContextChange("nav", () => {
           jumped = store.jumpToTrayIndex(teamKey, i);
         });
-        if (jumped || reopened) focusActiveWorkspaceTerminal(teamKey);
+        if (jumped) focusActiveWorkspaceTerminal(teamKey);
         // A blocked jump (already on that chip / out of range) flashes the active
         // tile; in the empty/minimized-roster state there is no tile to cue, so
         // the helper resolves nothing and the flash is a safe no-op.
@@ -1187,6 +1632,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "CmdOrCtrl+Alt+;",
     // `team` scope (see jump-workspace-N): fires in the empty state too.
     scope: "team",
+    windowScope: "main",
     run: () => {
       // Guard on TEAM, not active workspace (see jump-workspace-N above) — flip
       // must work from the empty/minimized-roster state too.
@@ -1213,11 +1659,15 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["File", "New Terminal Tab"],
     defaultKeystroke: "CmdOrCtrl+T",
     scope: "workspace",
+    tiles: true,
+    windowScope: "focused",
+    satellite: shellRunsHere,
     run: () => {
       const { teamKey, workspace } = getActiveWorkspaceContext();
-      if (!workspace) return;
       // With tiles on and an agent tile focused, a new shell tab in that tile.
       if (newShellInFocusedAgentTile(teamKey)) return;
+      // Tile groups alone: the focused tile takes the shell, as its + New tab's Terminal row.
+      if (!workspace) return void (newShellInFocusedTile(teamKey) || sayNoWorkspace());
       newTerminalTab(teamKey, workspace.id);
     },
   },
@@ -1230,6 +1680,8 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["File", "New Terminal On…"],
     defaultKeystroke: "CmdOrCtrl+Shift+N",
     scope: "workspace",
+    windowScope: "focused",
+    satellite: forwardFromTabOrEmpty,
     run: () => {
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (!workspace) return;
@@ -1245,7 +1697,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     label: "New Tab in Tile",
     menuPath: ["File", "New Tab in Tile"],
     defaultKeystroke: "CmdOrCtrl+Alt+Shift+N",
-    scope: "workspace",
+    scope: "team",
     available: tileKeysOn,
     windowScope: "focused",
     run: () => {
@@ -1263,7 +1715,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     label: "Split Tab Right",
     menuPath: ["View", "Split Tab Right"],
     defaultKeystroke: "",
-    scope: "workspace",
+    scope: "team",
     palette: "Tiles",
     available: () => actingTabTileOf() !== null,
     windowScope: "focused",
@@ -1274,7 +1726,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     label: "Split Tab Down",
     menuPath: ["View", "Split Tab Down"],
     defaultKeystroke: "",
-    scope: "workspace",
+    scope: "team",
     palette: "Tiles",
     available: () => actingTabTileOf() !== null,
     windowScope: "focused",
@@ -1286,11 +1738,40 @@ const shortcutActions: readonly ShortcutAction[] = [
     label: "Move Tab to…",
     menuPath: ["View", "Move Tab to…"],
     defaultKeystroke: "",
-    scope: "workspace",
+    scope: "team",
     palette: "Tiles",
     available: () => actingTabTileOf() !== null,
     windowScope: "focused",
     run: () => void openActingTileTabMenu(getActiveWorkspaceContext().teamKey),
+  },
+  {
+    // The bottom area's workspace ▾, its picker focused on its Find field. Offered only while
+    // the bottom is an area of its own (main's slot on) and a context repo is open.
+    id: "viewer.change-bottom-workspace",
+    label: "Bottom pane: change workspace…",
+    menuPath: ["View", "Change Bottom Pane Workspace…"],
+    defaultKeystroke: "",
+    scope: "global",
+    palette: "Tiles",
+    available: () => areaSwitcherOffered(BOTTOM_AREA),
+    windowScope: "main",
+    run: () =>
+      openAreaSwitcher(BOTTOM_AREA, () =>
+        revealOrToggleTerminal(getActiveWorkspaceContext().teamKey),
+      ),
+  },
+  {
+    // The right area's workspace ▾, the same way: offered while right is an area (the right slot
+    // on) and a context repo is open, shown or hidden.
+    id: "viewer.change-right-workspace",
+    label: "Right pane: change workspace…",
+    menuPath: ["View", "Change Right Pane Workspace…"],
+    defaultKeystroke: "",
+    scope: "global",
+    palette: "Tiles",
+    available: () => areaSwitcherOffered(RIGHT_AREA),
+    windowScope: "main",
+    run: () => openAreaSwitcher(RIGHT_AREA, () => setRightAreaOpen(true)),
   },
   {
     // ⌥⌘\ with tiles on: the nav's selected file in a new tile right of the focused one, or
@@ -1301,7 +1782,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     label: "Open to the Side",
     menuPath: ["File", "Open to the Side"],
     defaultKeystroke: "CmdOrCtrl+Alt+\\",
-    scope: "workspace",
+    scope: "team",
     available: tileKeysOn,
     windowScope: "focused",
     run: () => void openNavFileToTheSide(getActiveWorkspaceContext().teamKey),
@@ -1315,14 +1796,18 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["View", "Split Terminal"],
     defaultKeystroke: "CmdOrCtrl+D",
     scope: "workspace",
+    tiles: true,
     // The terminals of the window it is pressed in.
     windowScope: "focused",
+    satellite: shellRunsHere,
     run: () => {
       const { teamKey, workspace } = getActiveWorkspaceContext();
       // A text field or code editor keeps its own ⌘D.
-      if (!workspace || isFocusInOtherEditor()) return;
-      // With tiles on and a tile focused, a new shell in a new tile right of it.
+      if (isFocusInOtherEditor()) return;
+      // With tiles on and a tile focused, a new shell in a new tile right of it, workspace or
+      // none: the status line says when there is none to start it in.
       if (splitFocusedTileWithShell(teamKey)) return;
+      if (!workspace) return sayNoWorkspace();
       if (!splitTerminal(teamKey)) flashBlockedNavForWorkspace(workspace.id, "pulse");
     },
   },
@@ -1336,12 +1821,81 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["File", "Reopen Closed Tab"],
     defaultKeystroke: "CmdOrCtrl+Shift+T",
     scope: "team",
+    windowScope: "focused",
+    satellite: shellRunsHere,
     run: () => {
-      // With tiles on, what closed last in this workspace or group comes back where it was.
-      if (reopenLastClosed()) return;
+      // With tiles on, what closed last comes back where it was: a file area tab in the area,
+      // else what closed in this workspace or group.
+      if (reopenFileAreaTab() || reopenLastClosed()) return;
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (teamKey === NO_TEAM_SENTINEL) return;
       if (!reopenClosedTab(teamKey)) flashBlockedNavForWorkspace(workspace?.id, "pulse");
+    },
+  },
+  {
+    // ⇧⌘S: the file area's shown tab goes to a workspace, picked from a list under its pill.
+    id: "viewer.send-to-workspace",
+    label: "Send to Workspace…",
+    menuPath: ["View", "Send to Workspace…"],
+    defaultKeystroke: "CmdOrCtrl+Shift+S",
+    scope: "team",
+    windowScope: "focused",
+    satellite: shellRunsHere,
+    available: tileKeysOn,
+    run: () => {
+      requestSendList();
+    },
+  },
+  {
+    // ⌘N with tiles on: a new empty note, opened as its own tab in the Notes app.
+    id: "viewer.new-note",
+    label: "New Note",
+    menuPath: ["View", "New Note"],
+    defaultKeystroke: "CmdOrCtrl+N",
+    // In a terminal off macOS, Ctrl+N is the shell's and ⌃⇧N stays New Terminal On….
+    terminal: false,
+    scope: "team",
+    windowScope: "main",
+    available: tileKeysOn,
+    run: () => {
+      const { teamKey } = getActiveWorkspaceContext();
+      if (teamKey === NO_TEAM_SENTINEL) return;
+      void tilesEnabled().then((on) => {
+        if (on) void openNewNote(teamKey);
+      });
+    },
+  },
+  {
+    // ⌥⌘B: hides the file area, keeping its tabs, or shows it again. With no workspace open there
+    // is nothing beside it to give the room to, so it does nothing.
+    id: "viewer.toggle-file-area",
+    get label() {
+      return fileAreaToggleLabel();
+    },
+    menuPath: ["View", "Hide File Area"],
+    defaultKeystroke: "CmdOrCtrl+Alt+B",
+    scope: "team",
+    windowScope: "focused",
+    palette: "View",
+    satellite: shellRunsHere,
+    available: tileKeysOn,
+    run: () => {
+      toggleFileArea();
+    },
+  },
+  {
+    // Opens the focused file tile's Metadata band, or closes it: the ⋯ menu's Metadata row, by key.
+    // The band's own × closes it too.
+    id: "viewer.toggle-file-metadata",
+    label: "Toggle File Metadata",
+    defaultKeystroke: "CmdOrCtrl+Alt+P",
+    scope: "team",
+    windowScope: "focused",
+    palette: "View",
+    satellite: shellRunsHere,
+    available: tileKeysOn,
+    run: () => {
+      toggleMetadataInFocusedFileTile();
     },
   },
   {
@@ -1351,11 +1905,12 @@ const shortcutActions: readonly ShortcutAction[] = [
     label: "Rename Terminal Tab",
     menuPath: ["View", "Rename Terminal Tab"],
     defaultKeystroke: "F2",
-    scope: "workspace",
+    scope: "team",
     // The tab focused in the window it is pressed in.
     windowScope: "focused",
+    satellite: shellRunsHere,
     run: () => {
-      // With tiles on, a shell's or an agent's tile tab edits its name in place.
+      // With tiles on, a shell's, an agent's or a file's tile tab edits its name in place.
       if (renameFocusedTileTab()) return;
       renameFocusedTab();
     },
@@ -1369,6 +1924,9 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["View", "Find in Terminal"],
     defaultKeystroke: "CmdOrCtrl+F",
     scope: "workspace",
+    tiles: true,
+    windowScope: "focused",
+    satellite: shellRunsHere,
     run: () => {
       findInFocusedTerminal(getActiveWorkspaceContext().teamKey);
     },
@@ -1380,6 +1938,9 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["View", "Clear Terminal"],
     defaultKeystroke: "CmdOrCtrl+Shift+K",
     scope: "workspace",
+    tiles: true,
+    windowScope: "focused",
+    satellite: shellRunsHere,
     run: () => {
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (!clearFocusedTerminal(teamKey)) flashBlockedNavForWorkspace(workspace?.id, "pulse");
@@ -1396,7 +1957,9 @@ const shortcutActions: readonly ShortcutAction[] = [
       label: n === 9 ? "Jump to Last Terminal Tab" : `Jump to Terminal Tab ${n}`,
       menuPath: ["Go", n === 9 ? "Jump to Last Terminal Tab" : `Jump to Terminal Tab ${n}`],
       defaultKeystroke: `CmdOrCtrl+Alt+${n}`,
-      scope: "workspace",
+      scope: "team",
+      windowScope: "focused",
+      satellite: shellRunsHere,
       run: () => {
         // With tiles on, the focused tile's tab N.
         if (pickFocusedTab(n)) return;
@@ -1415,6 +1978,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["File", "Launch Agent on Story"],
     defaultKeystroke: "CmdOrCtrl+Shift+A",
     scope: "team",
+    windowScope: "main",
     run: () => {
       // Loaded on demand: the launch module pulls in the dashboard launch spine.
       void import("@/features/story-launch/story-agent-launch")
@@ -1431,11 +1995,16 @@ const shortcutActions: readonly ShortcutAction[] = [
 
 // Every registry dispatch is an explicit keyboard/menu command, including
 // rebound keys and native accelerators that never emit a document keydown.
+/** An area's change workspace is offered while the area has a ▾ and a context repo is open. */
+function areaSwitcherOffered(area: string): boolean {
+  return hasAreaSwitcher(area) && teamKeyHasTeam(getActiveTeamKey());
+}
+
 export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = shortcutActions.map((action) => {
-  // A name that reads the tiles flag (⌘J's) stays a getter, and is not read here: a read at
+  // A name or palette row that reads the tiles flag (⌘J's) stays a getter, not read here: a read at
   // import would ask for the flag before the app can answer. Only names stay getters: a default
   // key that is a getter (⌘[ and ⌘]'s) is read once here, as it always was.
-  const named = ["label", "menuPath"] as const;
+  const named = ["label", "menuPath", "palette"] as const;
   const getters = named.filter((key) => Object.getOwnPropertyDescriptor(action, key)?.get);
   const values = Object.fromEntries(
     Object.keys(action)
@@ -1477,6 +2046,12 @@ export const NAV_AXES: readonly NavAxis[] = [
     actionIds: ["nav.context-back", "nav.context-forward"],
   },
   {
+    label: "Nav Tab",
+    actionIds: LEFT_NAV_VIEWS.map((v) => navViewActionId(v.id)),
+    // Tiles on only, like the tile tab moves.
+    inNativeMenu: false,
+  },
+  {
     label: "Story Workspace",
     actionIds: ["viewer.cycle-workspace-next", "viewer.cycle-workspace-prev"],
   },
@@ -1503,6 +2078,21 @@ export const NAV_AXES: readonly NavAxis[] = [
       "viewer.move-tile-tab-to",
     ],
     // Tiles on only: no native menu item to show with the flag off.
+    inNativeMenu: false,
+  },
+  {
+    label: "Tile Layout",
+    actionIds: [
+      ...FOCUS_PANE_DIRECTIONS.map((d) => moveTileGroupActionId(d.dir)),
+      ...FOCUS_PANE_DIRECTIONS.map((d) => spanTileGroupActionId(d.dir)),
+      "viewer.even-out-tiles",
+      ...FULL_TILE_VIEWS.map((v) => v.id),
+      "viewer.close-tile",
+      "viewer.send-to-workspace",
+      "viewer.undo-tile-layout",
+      "viewer.redo-tile-layout",
+    ],
+    // Tiles on only, like the tile tab moves.
     inNativeMenu: false,
   },
   {
@@ -1635,6 +2225,8 @@ let resolvedCache: {
   mac: boolean;
   /** An action whose capability is off holds no chord. */
   caps: ReturnType<typeof useConfigStore.getState>["platformCaps"];
+  /** The actions that do nothing in this layout, which hold their chord against no other. */
+  unlisted: string;
   bindings: Map<string, ResolvedBinding>;
 } | null = null;
 
@@ -1649,18 +2241,22 @@ export function resolveBindings(shortcuts: Record<string, string>): Map<string, 
   const actions = allShortcutActions();
   const mac = isMac();
   const caps = useConfigStore.getState().platformCaps;
+  const unlistedIds = unlistedActionIds(actions);
+  const unlisted = [...unlistedIds].join(",");
   if (
     resolvedCache?.shortcuts === shortcuts &&
     resolvedCache.actions === actions &&
     resolvedCache.mac === mac &&
-    resolvedCache.caps === caps
+    resolvedCache.caps === caps &&
+    resolvedCache.unlisted === unlisted
   )
     return resolvedCache.bindings;
   const drafts = new Map<string, Omit<ResolvedBinding, "terminalKeystroke">>();
   const owners = new Map<string, string>();
   const bind = (id: string, keystroke: string) => {
     drafts.set(id, { keystroke });
-    if (!owners.has(keystroke)) owners.set(keystroke, id);
+    // An action that does nothing here keeps its chord but takes it from no one.
+    if (!owners.has(keystroke) && !unlistedIds.has(id)) owners.set(keystroke, id);
   };
   const defaults: ShortcutAction[] = [];
   for (const action of actions) {
@@ -1701,19 +2297,20 @@ export function resolveBindings(shortcuts: Record<string, string>): Map<string, 
   const commands: string[] = [];
   for (const action of actions) {
     const bound = drafts.get(action.id)?.keystroke;
-    if (bound) (action.command ? commands : builtIns).push(bound);
+    // Off macOS, an action with no key in a terminal lifts onto nothing there.
+    if (bound && (mac || action.terminal !== false))
+      (action.command ? commands : builtIns).push(bound);
   }
   const bindings = new Map<string, ResolvedBinding>();
   for (const action of actions) {
     const draft = drafts.get(action.id)!;
-    const terminalKeystroke = terminalChord(
-      draft.keystroke,
-      { builtIns, commands },
-      !!action.command,
-    );
+    const terminalKeystroke =
+      action.terminal === false && !mac
+        ? ""
+        : terminalChord(draft.keystroke, { builtIns, commands }, !!action.command);
     bindings.set(action.id, { ...draft, terminalKeystroke });
   }
-  resolvedCache = { shortcuts, actions, mac, caps, bindings };
+  resolvedCache = { shortcuts, actions, mac, caps, unlisted, bindings };
   return bindings;
 }
 
@@ -1739,8 +2336,26 @@ export function findConflict(
   shortcuts: Record<string, string>,
   forActionId: string,
 ): string | null {
+  const unlisted = unlistedActionIds(allShortcutActions());
   for (const [id, binding] of resolveBindings(shortcuts)) {
-    if (id !== forActionId && binding.keystroke === keystroke) return id;
+    if (id !== forActionId && !unlisted.has(id) && binding.keystroke === keystroke) return id;
   }
   return null;
+}
+
+/** The actions that do nothing in this layout holding `keystroke`: a chord given to another action
+ *  is released from them, so no hidden row keeps it. */
+export function unlistedHoldersOf(
+  keystroke: string,
+  shortcuts: Record<string, string>,
+  forActionId: string,
+): string[] {
+  const unlisted = unlistedActionIds(allShortcutActions());
+  return [...resolveBindings(shortcuts)]
+    .filter(([id, b]) => id !== forActionId && unlisted.has(id) && b.keystroke === keystroke)
+    .map(([id]) => id);
+}
+
+function unlistedActionIds(actions: readonly ShortcutAction[]): Set<string> {
+  return new Set(actions.filter((a) => a.unlisted?.()).map((a) => a.id));
 }

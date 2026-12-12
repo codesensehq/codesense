@@ -88,12 +88,15 @@ fn bound_manager(state: &DashboardLaunchState, session: &str) {
             display_name: Some("Conductor".into()),
             launched_by: Some("lead".into()),
             story: Some("SW-1".into()),
+            workspace: None,
             role: Some("manager".into()),
             avatar: Some("#ff8800".into()),
             team: None,
             continues: None,
             reviews: None,
             restored_by: None,
+            persona: None,
+            name_set_by_person: false,
         },
         started_with: None,
         max_runtime_ms: None,
@@ -159,6 +162,105 @@ fn a_bound_launch_writes_its_whole_record_as_launch_tags() {
         .keys()
         .all(|key| is_launch_tag(key) || key == "chatWorkspaceId"));
     assert_eq!(state.launch_tags_for_session("sid-unknown"), None);
+}
+
+/// The displayed name, face, persona and who named the tab are written as
+/// launch tags and come back on the restored entry.
+#[test]
+fn the_launch_identity_is_tagged_on_the_tab_and_restored() {
+    let before = DashboardLaunchState::new(2);
+    let record = LaunchRecord {
+        meta: LaunchMeta {
+            display_name: Some("Coordinator".into()),
+            launched_by: Some("lead".into()),
+            avatar: Some("#ff8800".into()),
+            persona: Some("coordinator".into()),
+            name_set_by_person: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    assert!(before.begin_with_provenance("coord", None, record).unwrap());
+    before.bind("coord", "sid-coord", Some(DOC)).unwrap();
+    let patch = before.launch_tags_for_session("sid-coord").unwrap();
+    let get = |key: &str| patch.get(key).cloned().flatten();
+    assert_eq!(get(TAG_LAUNCH_NAME).as_deref(), Some("Coordinator"));
+    assert_eq!(get(TAG_LAUNCH_AVATAR).as_deref(), Some("#ff8800"));
+    assert_eq!(get(TAG_LAUNCH_PERSONA).as_deref(), Some("coordinator"));
+    assert_eq!(get(TAG_LAUNCH_NAME_BY_PERSON).as_deref(), Some("true"));
+    assert!(patch
+        .keys()
+        .all(|key| is_launch_tag(key) || key == "chatWorkspaceId"));
+
+    let mut recorded = Tags::new();
+    apply(&mut recorded, patch);
+    let launch = restorable_launches(&snapshot(vec![tab(
+        "sid-coord",
+        recorded,
+        EntryState::Live,
+    )]))
+    .remove(0);
+    assert_eq!(launch.persona.as_deref(), Some("coordinator"));
+    assert!(launch.name_set_by_person);
+    let after = DashboardLaunchState::new(2);
+    assert!(after.restore_launch(&launch, None, None));
+    let rows = after.snapshot();
+    let meta = session_row(
+        rows.into_iter().find(|s| s.handle == "coord").unwrap(),
+        true,
+    )
+    .meta;
+    assert_eq!(meta.display_name.as_deref(), Some("Coordinator"));
+    assert_eq!(meta.avatar.as_deref(), Some("#ff8800"));
+    assert_eq!(meta.persona.as_deref(), Some("coordinator"));
+    assert!(meta.name_set_by_person);
+    // A tab from an older build carries neither tag: no persona, and the name was not a
+    // person's.
+    let older = restorable_launches(&snapshot(vec![tab(
+        "s-old",
+        tags(&[
+            (TAG_LAUNCH_HANDLE, "s-old"),
+            (TAG_LAUNCH_NAME, "lane-s-20261204-1059"),
+        ]),
+        EntryState::Live,
+    )]))
+    .remove(0);
+    assert_eq!((older.persona, older.name_set_by_person), (None, false));
+}
+
+#[test]
+fn an_adoption_into_a_named_workspace_is_saved_on_the_tab_and_restored() {
+    let before = DashboardLaunchState::new(2);
+    before.register("s-hand", "s-hand", None);
+    assert_eq!(before.launch_tags_for_session("s-hand").unwrap()[TAG_LAUNCH_WORKSPACE], None);
+    assert_eq!(
+        crate::commands::dashboard_launch::adopt_session_workspace_in(
+            &before, "s-hand", "ws:untitled-1"
+        ),
+        Ok(true)
+    );
+    let mut recorded = Tags::new();
+    apply(&mut recorded, before.launch_tags_for_session("s-hand").unwrap());
+    assert_eq!(
+        recorded.get(TAG_LAUNCH_WORKSPACE).map(String::as_str),
+        Some("ws:untitled-1")
+    );
+
+    // After a restart its session still names the workspace, so its room is that one's.
+    let launch = restorable_launches(&snapshot(vec![tab("s-hand", recorded, EntryState::Live)]))
+        .remove(0);
+    assert_eq!(launch.workspace.as_deref(), Some("ws:untitled-1"));
+    let after = DashboardLaunchState::new(2);
+    assert!(after.restore_launch(&launch, None, None));
+    assert_eq!(after.workspace_for_session("s-hand").as_deref(), Some("ws:untitled-1"));
+    // A tag that names no named workspace restores none.
+    let forged = restorable_launches(&snapshot(vec![tab(
+        "s-other",
+        tags(&[(TAG_LAUNCH_HANDLE, "s-other"), (TAG_LAUNCH_WORKSPACE, "story:S-1")]),
+        EntryState::Live,
+    )]))
+    .remove(0);
+    assert_eq!(forged.workspace, None);
 }
 
 #[test]
@@ -403,6 +505,55 @@ fn the_restore_runs_once_unless_it_stopped_short() {
 
     assert!(retry_delay(1) < retry_delay(2));
     assert_eq!(retry_delay(50), std::time::Duration::from_secs(30));
+}
+
+#[test]
+fn a_failed_read_of_the_local_servers_layout_is_unread_not_absent() {
+    use crate::commands::machines::{
+        RuntimeCounter, RuntimeLayoutReply, RuntimeMemberAddress, RuntimeMemberSlot,
+        LOCAL_MACHINE_ID,
+    };
+    let unavailable = |machine_id: &str, slot| RuntimeLayoutReply::Unavailable {
+        member: RuntimeMemberAddress {
+            machine_id: machine_id.into(),
+            slot,
+        },
+        admission_revision: RuntimeCounter::new(1),
+    };
+    use crate::terminal::session_server::Presence;
+    let connecting = Presence::Unknown("still being connected".into());
+    // A busy Mac: the session server runs, but its layout read timed out. The restore waits
+    // for a later read rather than settling with every agent under its raw tab id.
+    assert!(matches!(
+        local_layout(
+            &[unavailable(LOCAL_MACHINE_ID, RuntimeMemberSlot::Sidecar)],
+            &connecting
+        ),
+        LocalLayout::Unread
+    ));
+    // Another machine's server, or this Mac's in-process one, says nothing of it.
+    assert!(matches!(
+        local_layout(
+            &[
+                unavailable("studio", RuntimeMemberSlot::Remote),
+                unavailable(LOCAL_MACHINE_ID, RuntimeMemberSlot::InProcess),
+            ],
+            &Presence::Absent
+        ),
+        LocalLayout::Absent
+    ));
+    assert!(matches!(local_layout(&[], &Presence::Absent), LocalLayout::Absent));
+    // A busy relaunch: the read came back before the session server was connected, so it has no
+    // row for it. With a server running that is unknown, not absent: the restore keeps retrying
+    // instead of settling with its agents left out of the Agents list.
+    assert!(matches!(local_layout(&[], &connecting), LocalLayout::Unread));
+    assert!(matches!(
+        local_layout(
+            &[unavailable(LOCAL_MACHINE_ID, RuntimeMemberSlot::InProcess)],
+            &connecting
+        ),
+        LocalLayout::Unread
+    ));
 }
 
 #[test]
@@ -803,6 +954,11 @@ fn restore_falls_back_to_the_persisted_deadline() {
             session_id: None,
             worktree_dir: None,
             work_item: None,
+            display_name: None,
+            avatar: None,
+            persona: None,
+            name_set_by_person: false,
+            resume: None,
         },
     );
     let mut store = Store::new(path.clone(), registry);
@@ -820,6 +976,11 @@ fn restore_falls_back_to_the_persisted_deadline() {
                 session_id: None,
                 worktree_dir: None,
                 work_item: None,
+                display_name: None,
+                avatar: None,
+                persona: None,
+                name_set_by_person: false,
+                resume: None,
             },
         )
         .unwrap();
@@ -1086,4 +1247,70 @@ fn a_routine_launch_tag_survives_registry_restoration() {
             .as_deref(),
         Some("acme/backend/triage")
     );
+}
+
+/// A hand member's tab, tagged the way the join tags it.
+fn hand_member_tags(leave: bool) -> Tags {
+    let before = DashboardLaunchState::new(4);
+    before.register("s-hand", "s-hand", None);
+    let story = codesense_pty_core::layout::WorkspaceDescriptor {
+        kind: "story".into(),
+        story_id: Some("story-a".into()),
+        ..Default::default()
+    };
+    assert!(before.join_hand_chat("s-hand", &story, "Claude").unwrap().fresh);
+    if leave {
+        before.leave_hand_chat("s-hand").unwrap();
+    }
+    let mut recorded = Tags::new();
+    apply(&mut recorded, before.launch_tags_for_session("s-hand").unwrap());
+    recorded
+}
+
+#[test]
+fn a_restored_hand_member_is_not_joined_or_announced_again() {
+    let story = codesense_pty_core::layout::WorkspaceDescriptor {
+        kind: "story".into(),
+        story_id: Some("story-a".into()),
+        ..Default::default()
+    };
+    for keep_binding in [true, false] {
+        let mut recorded = hand_member_tags(false);
+        assert!(recorded.keys().all(|key| is_launch_tag(key) || key == "chatWorkspaceId"));
+        if !keep_binding {
+            recorded.remove("chatWorkspaceId");
+        }
+        let launch =
+            restorable_launches(&snapshot(vec![tab("s-hand", recorded, EntryState::Live)]))
+                .remove(0);
+        let after = DashboardLaunchState::new(4);
+        assert!(after.restore_launch(&launch, None, None));
+        assert_eq!(after.chat_name("s-hand"), "Claude");
+        // In its room from the restore on, its binding tag or not.
+        assert_eq!(
+            after.chat_recipients("story:story-a", None),
+            ["s-hand"],
+            "keep_binding={keep_binding}"
+        );
+        // The CLI's reconnect after the restart finds its marker: no second joined row.
+        let again = after.join_hand_chat("s-hand", &story, "Codex").unwrap();
+        assert!(!again.fresh, "keep_binding={keep_binding}");
+        assert_eq!(again.name, "Claude");
+        assert_eq!(after.chat_recipients("story:story-a", None), ["s-hand"]);
+    }
+}
+
+#[test]
+fn a_restored_tab_its_member_left_stays_out_of_the_room() {
+    let launch = restorable_launches(&snapshot(vec![tab(
+        "s-hand",
+        hand_member_tags(true),
+        EntryState::Live,
+    )]))
+    .remove(0);
+    let after = DashboardLaunchState::new(4);
+    assert!(after.restore_launch(&launch, None, None));
+    after.set_worktree_dir_if_absent("s-hand", "/work/a".into());
+    assert_eq!(after.workspace_for_session("s-hand"), None);
+    assert_eq!(after.chat_name("s-hand"), "s-hand");
 }

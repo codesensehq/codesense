@@ -105,4 +105,21 @@ describe("the chat's --wc-* tokens", () => {
     for (const [token, value] of wc)
       expect(value, token).not.toMatch(/#[0-9a-f]{3,8}\b|rgb|hsl\(/i);
   });
+
+  it("colours the composers' GIF, emoji and lone-emoji rules with tokens only", () => {
+    const rules = (css: string) =>
+      [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(
+        ([, sel]) => /gif|emoji|lone/.test(sel),
+      );
+    const chosen = [
+      ...rules(chatAppCss),
+      ...rules(read("src/features/inbox/inbox.css")),
+      ...rules(chatCss).filter(([sel]) => sel.includes(".cs-emoji")),
+    ];
+    expect(chosen.length).toBeGreaterThan(40);
+    const literal = chosen
+      .filter(([, , body]) => /#[0-9a-f]{3,8}\b|\brgba?\(|\bhsla?\((?!var)/i.test(body))
+      .map(([sel]) => sel.trim());
+    expect(literal).toEqual([]);
+  });
 });

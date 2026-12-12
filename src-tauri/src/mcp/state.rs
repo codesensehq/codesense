@@ -44,6 +44,18 @@ pub struct ActiveTeam {
 #[derive(Default)]
 pub struct ActiveTeamState {
     inner: RwLock<Option<ActiveTeam>>,
+    boot: Mutex<BootSwitch>,
+}
+
+/// An explicit switch (an MCP `set_active_team`) can land before the UI has
+/// restored its saved team: the MCP socket is up before the webview listens, so
+/// the switch event can be lost and the UI's first commit would undo it. Until
+/// that first commit, the latest explicit switch is kept here so the commit can
+/// yield to it.
+#[derive(Default)]
+struct BootSwitch {
+    ui_committed: bool,
+    explicit: Option<ActiveTeam>,
 }
 
 impl ActiveTeamState {
@@ -75,6 +87,37 @@ impl ActiveTeamState {
     pub fn get(&self) -> Option<ActiveTeam> {
         self.inner.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
+
+    /// Record an explicit switch to `team`, made before activating it. Ignored
+    /// once the UI has committed a team: from then on the UI hears every switch.
+    pub(crate) fn note_explicit_switch(&self, team: ActiveTeam) {
+        let mut boot = self.boot.lock().unwrap_or_else(|e| e.into_inner());
+        if !boot.ui_committed {
+            boot.explicit = Some(team);
+        }
+    }
+
+    /// Forget an explicit switch to `team` whose activation failed.
+    pub(crate) fn retract_explicit_switch(&self, team: &ActiveTeam) {
+        let mut boot = self.boot.lock().unwrap_or_else(|e| e.into_inner());
+        if boot.explicit.as_ref() == Some(team) {
+            boot.explicit = None;
+        }
+    }
+
+    /// The UI is committing `requested`. Its first commit is the boot restore:
+    /// when an explicit switch to another team came first, returns that team,
+    /// and the restore must yield to it. Every later commit returns `None`.
+    pub(crate) fn ui_commit(&self, requested: &ActiveTeam) -> Option<ActiveTeam> {
+        let mut boot = self.boot.lock().unwrap_or_else(|e| e.into_inner());
+        if boot.ui_committed {
+            return None;
+        }
+        boot.ui_committed = true;
+        boot.explicit
+            .take()
+            .filter(|explicit| explicit != requested)
+    }
 }
 
 impl McpViewerState {
@@ -87,18 +130,7 @@ impl McpViewerState {
         *inner = state;
     }
 
-    pub fn replace_workspace_groups(&self, team: &str, groups: serde_json::Value, revision: u64) {
-        let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
-        if !inner["customGroupsByTeam"].is_object() {
-            inner["customGroupsByTeam"] = serde_json::json!({});
-        }
-        inner["customGroupsByTeam"][team] = groups;
-        if !inner["workspaceGroupVersionsByTeam"].is_object() {
-            inner["workspaceGroupVersionsByTeam"] = serde_json::json!({});
-        }
-        inner["workspaceGroupVersionsByTeam"][team] = serde_json::json!(revision);
-    }
-    fn update_snapshot(&self, sequence: u64, mut snapshot: serde_json::Value) {
+    fn update_snapshot(&self, sequence: u64, snapshot: serde_json::Value) {
         let mut published = self
             .published_snapshot_sequence
             .lock()
@@ -107,7 +139,6 @@ impl McpViewerState {
             return;
         }
         let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
-        super::workspace_groups::reconcile_snapshot(&inner, &mut snapshot);
         *inner = snapshot;
         *published = sequence;
     }
@@ -705,6 +736,55 @@ pub fn resolve_ask_user(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn team(org: &str, name: &str) -> ActiveTeam {
+        ActiveTeam {
+            org_slug: org.into(),
+            team_name: name.into(),
+        }
+    }
+
+    #[test]
+    fn boot_restore_yields_to_an_earlier_explicit_switch() {
+        let state = ActiveTeamState::default();
+        state.note_explicit_switch(team("acme/context", "backend"));
+        assert_eq!(
+            state.ui_commit(&team("acme/docs", "getting-started")),
+            Some(team("acme/context", "backend"))
+        );
+        // Only the boot restore yields: the UI's next commit (following the
+        // switch, or a later click) applies.
+        assert_eq!(state.ui_commit(&team("acme/docs", "getting-started")), None);
+    }
+
+    #[test]
+    fn boot_restore_applies_without_an_explicit_switch() {
+        let state = ActiveTeamState::default();
+        assert_eq!(state.ui_commit(&team("acme/docs", "getting-started")), None);
+    }
+
+    #[test]
+    fn boot_restore_of_the_switched_team_applies() {
+        let state = ActiveTeamState::default();
+        state.note_explicit_switch(team("acme/context", "backend"));
+        assert_eq!(state.ui_commit(&team("acme/context", "backend")), None);
+    }
+
+    #[test]
+    fn explicit_switch_after_the_ui_committed_is_not_kept() {
+        let state = ActiveTeamState::default();
+        assert_eq!(state.ui_commit(&team("acme/docs", "getting-started")), None);
+        state.note_explicit_switch(team("acme/context", "backend"));
+        assert_eq!(state.ui_commit(&team("acme/docs", "getting-started")), None);
+    }
+
+    #[test]
+    fn a_failed_explicit_switch_does_not_hold_the_restore() {
+        let state = ActiveTeamState::default();
+        state.note_explicit_switch(team("acme/context", "backend"));
+        state.retract_explicit_switch(&team("acme/context", "backend"));
+        assert_eq!(state.ui_commit(&team("acme/docs", "getting-started")), None);
+    }
 
     #[test]
     fn retired_renderer_cannot_publish_viewer_mirror() {

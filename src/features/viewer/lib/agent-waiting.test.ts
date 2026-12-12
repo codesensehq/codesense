@@ -23,12 +23,18 @@ vi.mock("@/features/dashboard/lib/live-hub", () => ({
 }));
 
 import {
+  needsBySession,
+  needsYouItemsOf,
+  resetNeedsYouSetForTests,
+  setNeedsYouRowsForTests,
+  waitsNow,
+} from "@/features/weft/hooks/use-needs-you-set";
+
+import {
   keepWaitingAgent,
   useAgentWaiting,
-  useAgentWaitingStore,
   useKeepWaitingAgents,
   useWaitingAgentKeys,
-  waitingBySession,
   waitingLine,
 } from "./agent-waiting";
 
@@ -45,34 +51,36 @@ const row = (name: string, sessionId: string, state: SessionListRow["state"] = "
 const push = (rows: Record<string, unknown>[]) => act(() => hub.push?.({ snapshot: rows }));
 
 beforeEach(() => {
-  useAgentWaitingStore.setState({ bySession: new Map() });
+  resetNeedsYouSetForTests();
   useInboxSessionsStore.setState({ sessions: [row("dev", "s-dev"), row("qa", "s-qa")] });
 });
 afterEach(() => resetKeepPredicatesForTests());
 
 describe("what an agent waits on", () => {
-  it("reads one item per session, preferring the one that asks a question", () => {
-    const by = waitingBySession([
-      { id: "a", kind: "permission", session: "s-dev" },
-      { id: "b", kind: "question", session: "s-dev", question: "which branch?" },
-      { id: "c", kind: "merge", session: "s-qa" },
-      { id: "d", kind: "question", session: "s-qa", question: "" },
-      { id: "e", kind: "failed", session: null },
-    ]);
+  it("reads one item per session by the set's one rule: an ask before a question before the rest", () => {
+    const by = needsBySession(
+      needsYouItemsOf([
+        { id: "a", kind: "permission", session: "s-dev" },
+        { id: "b", kind: "question", session: "s-dev", question: "which branch?" },
+        { id: "c", kind: "merge", session: "s-qa" },
+        { id: "d", kind: "question", session: "s-qa", question: "" },
+        { id: "e", kind: "failed", session: null },
+      ]),
+    );
     expect([...by]).toEqual([
-      ["s-dev", { kind: "question", question: "which branch?" }],
-      ["s-qa", { kind: "merge", question: null }],
+      ["s-dev", { kind: "permission", question: null }],
+      ["s-qa", { kind: "question", question: null }],
     ]);
   });
 
   it("words the Waiting line by the question, else by what it waits on", () => {
     expect(waitingLine({ kind: "question", question: "pins per window or per group?" })).toBe(
-      "Waiting for you · pins per window or per group?",
+      "Waiting on you · pins per window or per group?",
     );
     expect(waitingLine({ kind: "permission", question: null })).toBe(
-      "Waiting for you · it asks for permission",
+      "Waiting on you · it asks for permission",
     );
-    expect(waitingLine({ kind: "question", question: null })).toBe("Waiting for you");
+    expect(waitingLine({ kind: "question", question: null })).toBe("Waiting on you");
   });
 
   it("an item about another agent leaves this agent's read as it was", () => {
@@ -107,11 +115,11 @@ describe("what an agent waits on", () => {
     push([{ id: "a", kind: "merge", session: "s-dev" }]);
     a.unmount();
     expect(hub.watchers).toBe(1);
-    expect(useAgentWaitingStore.getState().bySession.size).toBe(1);
+    expect(waitsNow("s-dev")).toBe(true);
     b.unmount();
     expect(hub.watchers).toBe(0);
     // Unwatched, the set would go stale: it is forgotten.
-    expect(useAgentWaitingStore.getState().bySession.size).toBe(0);
+    expect(waitsNow("s-dev")).toBe(false);
   });
 });
 
@@ -138,9 +146,7 @@ describe("the keep for a waiting agent", () => {
 
   it("keeps nothing once no agent body is mounted", () => {
     renderHook(() => useKeepWaitingAgents()).unmount();
-    useAgentWaitingStore.setState({
-      bySession: waitingBySession([{ id: "a", kind: "merge", session: "s-dev" }]),
-    });
+    setNeedsYouRowsForTests([{ id: "a", kind: "merge", session: "s-dev" }]);
     expect(evictHidden({ hidden })).toEqual([DEV, "t0"]);
   });
 });

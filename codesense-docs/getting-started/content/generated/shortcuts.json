@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-11-30T21:01:49.623Z",
+  "generatedAt": "2026-12-12T06:58:56.156Z",
   "source": "arc-n-reference/shortcuts.manifest.json",
-  "totalCount": 82,
+  "totalCount": 105,
   "groups": [
     {
       "slug": "global",
@@ -58,13 +58,6 @@
           "menu": "(not in menu)"
         },
         {
-          "id": "nav.switch-team",
-          "label": "Switch Team",
-          "mac": "⌘⌥⇧T",
-          "winLinux": "Ctrl+Alt+Shift+T",
-          "menu": "Go → Switch Team"
-        },
-        {
           "id": "nav.context-back",
           "label": "Back",
           "mac": "⌘[",
@@ -97,6 +90,34 @@
           "label": "Quick Open File",
           "mac": "⌘P",
           "winLinux": "Ctrl+P",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "nav.new-in-context",
+          "label": "New in Context",
+          "mac": "⌘⌥N",
+          "winLinux": "Ctrl+Alt+N",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "nav.show-context",
+          "label": "Show Context Tab",
+          "mac": "⌘⌥X",
+          "winLinux": "Ctrl+Alt+X",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "nav.show-agents",
+          "label": "Show Agents Tab",
+          "mac": "⌘⌥I",
+          "winLinux": "Ctrl+Alt+I",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "nav.show-workspaces",
+          "label": "Show Workspaces Tab",
+          "mac": "⌘⌥S",
+          "winLinux": "Ctrl+Alt+S",
           "menu": "(not in menu)"
         },
         {
@@ -139,7 +160,7 @@
           "label": "Inbox",
           "mac": "⇧⌘I",
           "winLinux": "Ctrl+Shift+I",
-          "menu": "View → Panels → Inbox"
+          "menu": "View → Chat"
         },
         {
           "id": "viewer.toggle-right-pane",
@@ -147,6 +168,13 @@
           "mac": "⌘J",
           "winLinux": "Ctrl+J",
           "menu": "View → Toggle Right Pane"
+        },
+        {
+          "id": "viewer.toggle-right-full-screen",
+          "label": "Toggle Right Area Full Screen",
+          "mac": "⌥⌘J",
+          "winLinux": "Ctrl+Alt+J",
+          "menu": "(not in menu)"
         },
         {
           "id": "viewer.toggle-console",
@@ -198,18 +226,11 @@
       "scope": "Fires when a story workspace is focused in the active team.",
       "shortcuts": [
         {
-          "id": "viewer.toggle-story-hud",
-          "label": "Toggle Story HUD",
-          "mac": "⌘⇧H",
-          "winLinux": "Ctrl+Shift+H",
-          "menu": "Tile options (or View options) → Story summary (Epic summary on an epic)"
-        },
-        {
           "id": "viewer.toggle-story-hud-size",
-          "label": "Expand / Collapse Story HUD",
+          "label": "Open Story in Viewer",
           "mac": "⌘⇧U",
           "winLinux": "Ctrl+Shift+U",
-          "menu": "(not in menu)"
+          "menu": "Open story in viewer in a shell tab's caption"
         },
         {
           "id": "viewer.toggle-source-diff",
@@ -234,10 +255,10 @@
         },
         {
           "id": "viewer.open-group-chat",
-          "label": "Open Group Chat",
+          "label": "Party chat",
           "mac": "⌘⌥G",
           "winLinux": "Ctrl+Alt+G",
-          "menu": "Inbox → the workspace's group chat"
+          "menu": "Workspace header ⋯ → Party chat"
         },
         {
           "id": "viewer.toggle-terminal-zoom",
@@ -359,18 +380,146 @@
           "menu": "(not in menu)"
         },
         {
+          "id": "viewer.move-tile-group-left",
+          "label": "Move Tile Group Left",
+          "mac": "⌃⌘⌥←",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.move-tile-group-right",
+          "label": "Move Tile Group Right",
+          "mac": "⌃⌘⌥→",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.move-tile-group-up",
+          "label": "Move Tile Group Up",
+          "mac": "⌃⌘⌥↑",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.move-tile-group-down",
+          "label": "Move Tile Group Down",
+          "mac": "⌃⌘⌥↓",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.span-tile-group-left",
+          "label": "Span Tile Group Left",
+          "mac": "⌃⌘←",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.span-tile-group-right",
+          "label": "Span Tile Group Right",
+          "mac": "⌃⌘→",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.span-tile-group-up",
+          "label": "Span Tile Group Up",
+          "mac": "⌃⌘↑",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.span-tile-group-down",
+          "label": "Span Tile Group Down",
+          "mac": "⌃⌘↓",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.even-out-tiles",
+          "label": "Even Out Tile Sizes",
+          "mac": "⌘⌥=",
+          "winLinux": "Ctrl+Alt+=",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.full-width-tile-left",
+          "label": "Toggle Full Width (Left)",
+          "mac": "⌃⌘⇧←",
+          "menu": "Full width or Full height on the tab's ⋯ menu"
+        },
+        {
+          "id": "viewer.full-width-tile-right",
+          "label": "Toggle Full Width (Right)",
+          "mac": "⌃⌘⇧→",
+          "menu": "Full width or Full height on the tab's ⋯ menu"
+        },
+        {
+          "id": "viewer.full-height-tile-up",
+          "label": "Toggle Full Height (Up)",
+          "mac": "⌃⌘⇧↑",
+          "menu": "Full width or Full height on the tab's ⋯ menu"
+        },
+        {
+          "id": "viewer.full-height-tile-down",
+          "label": "Toggle Full Height (Down)",
+          "mac": "⌃⌘⇧↓",
+          "menu": "Full width or Full height on the tab's ⋯ menu"
+        },
+        {
+          "id": "viewer.close-tile",
+          "label": "Close Tile",
+          "mac": "⌘⌥⇧W",
+          "winLinux": "Ctrl+Alt+Shift+W",
+          "menu": "Close tile on the tile's ⋯ menu"
+        },
+        {
+          "id": "viewer.send-to-workspace",
+          "label": "Send to Workspace…",
+          "mac": "⌘⇧S",
+          "winLinux": "Ctrl+Shift+S",
+          "menu": "View → Send to Workspace…"
+        },
+        {
+          "id": "viewer.new-note",
+          "label": "New Note",
+          "mac": "⌘N",
+          "winLinux": "Ctrl+N",
+          "menu": "View → New Note"
+        },
+        {
+          "id": "viewer.toggle-file-area",
+          "label": "Hide File Area",
+          "mac": "⌥⌘B",
+          "winLinux": "Ctrl+Alt+B",
+          "menu": "View → Hide File Area"
+        },
+        {
+          "id": "viewer.toggle-file-metadata",
+          "label": "Toggle File Metadata",
+          "mac": "⌥⌘P",
+          "winLinux": "Ctrl+Alt+P",
+          "menu": "A file tab's ⋯ menu → Metadata"
+        },
+        {
+          "id": "viewer.undo-tile-layout",
+          "label": "Undo Layout Change",
+          "mac": "⌘⌥Z",
+          "winLinux": "Ctrl+Alt+Z",
+          "menu": "Status line → Undo, for 10 seconds after a layout change"
+        },
+        {
+          "id": "viewer.redo-tile-layout",
+          "label": "Redo Layout Change",
+          "mac": "⌘⌥⇧Z",
+          "winLinux": "Ctrl+Alt+Shift+Z",
+          "menu": "(not in menu)"
+        },
+        {
           "id": "viewer.focus-landmark-next",
           "label": "Focus Next Region",
           "mac": "F6",
           "winLinux": "F6",
-          "menu": "(not in menu)"
+          "menu": "View → Next Region"
         },
         {
           "id": "viewer.focus-landmark-prev",
           "label": "Focus Previous Region",
           "mac": "⇧F6",
           "winLinux": "Shift+F6",
-          "menu": "(not in menu)"
+          "menu": "View → Previous Region"
         },
         {
           "id": "viewer.jump-root-workspace",

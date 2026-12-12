@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { Switch } from "@/components/ui/switch";
 import { AppButton } from "@/shared/components/app-button";
@@ -14,6 +14,9 @@ import {
 } from "@/shared/lib/shortcuts/registry";
 import { rowMatches, type SettingRowSpec } from "@/features/settings/lib/row-matches";
 import { useEffectiveShortcut, useShortcutsStore } from "@/shared/stores/shortcuts-store";
+import { useViewerStore } from "@/shared/stores/viewer-store";
+import { isBottomSlot } from "@/features/viewer/lib/terminal-column";
+import { readTileKeysFlag } from "@/features/viewer/lib/tile-key-actions";
 
 import { ShortcutRow, showResetAllConfirm, takeChord } from "./shortcut-row";
 import { commandHumanOnly, dashboardHumanOnly, useHumanOnlyPolicy } from "./human-only";
@@ -28,10 +31,14 @@ function shortcutRowSpec(action: ShortcutAction): SettingRowSpec {
   };
 }
 
-/** Row specs for every action in the registry, dashboard commands included. Shared
+/** Whether Settings lists the action: not while it is `hidden`, nor while it does nothing in this
+ *  layout (`unlisted`). */
+const listed = (action: ShortcutAction) => !action.hidden?.() && !action.unlisted?.();
+
+/** Row specs for every listed action in the registry, dashboard commands included. Shared
  *  with the sidebar's `SECTION_ROW_SPECS` map so both filter by the same data. */
 export function shortcutRowSpecs(): SettingRowSpec[] {
-  return allShortcutActions().map(shortcutRowSpec);
+  return allShortcutActions().filter(listed).map(shortcutRowSpec);
 }
 
 const NAV_ID_SET = new Set(NAV_AXES.flatMap((axis) => axis.actionIds));
@@ -182,11 +189,23 @@ export function ShortcutsSection({ query }: ShortcutsSectionProps) {
   const actions = useDynamicShortcutActions((s) => s.all);
   const shortcuts = useShortcutsStore((s) => s.shortcuts);
 
-  const visible = useMemo(
-    () =>
-      query.trim() ? actions.filter((a) => rowMatches(shortcutRowSpec(a), query)) : [...actions],
-    [actions, query],
-  );
+  // An action that does nothing in this layout has no row; the bottom slot turns on at boot, maybe
+  // after Settings first renders.
+  const bottomSlot = useViewerStore(isBottomSlot);
+  // `hidden` reads the tiles flag, off until its read settles: draw again once it has.
+  const [tiles, setTiles] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    void readTileKeysFlag().then((on) => live && setTiles(on));
+    return () => {
+      live = false;
+    };
+  }, []);
+  const visible = useMemo(() => {
+    const rows = actions.filter(listed);
+    return query.trim() ? rows.filter((a) => rowMatches(shortcutRowSpec(a), query)) : rows;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `unlisted` and `hidden` read them
+  }, [actions, query, bottomSlot, tiles]);
 
   const { conflicts, navGroups, rest, dashboards } = useMemo(() => {
     const bindings = resolveBindings(shortcuts);

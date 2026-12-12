@@ -55,6 +55,50 @@ export default defineConfig({
       testMatch: /tiles\/.*\.spec\.ts$/,
       use: { ...devices["Desktop Chrome"] },
     },
+    // The tiles specs that the bottom slot must not change, run again with its setting on: the
+    // mock reads `mock.tilesBottomSlot`, so their `/?tiles=on` URLs stay as they are. (The bottom
+    // slot's own spec, and the Foreman's landing in it, turn it on themselves in the projects above.)
+    {
+      name: "tiles-bottom-slot-chromium",
+      testMatch:
+        /tiles\/(?:bottom-slot-label|strip-a11y|terminal-one-copy|tile-drag-terminal|tile-drag-workspace-tab|story-header-row|named-workspace-header|strip-close|agent-open|file-tile\.open-focuses|foreman-bottom-slot|right-slot|live-agents)\.spec\.ts$/,
+      use: {
+        ...devices["Desktop Chrome"],
+        storageState: {
+          cookies: [],
+          origins: [
+            {
+              origin: new URL(BASE_URL).origin,
+              localStorage: [{ name: "mock.tilesBottomSlot", value: "on" }],
+            },
+          ],
+        },
+      },
+    },
+    // Main's content area as the workspace slot (`mock.tilesMainWorkspace`, which needs the bottom
+    // slot): its own spec, the bottom slot's (whose foreground is now main's), and the shared specs
+    // the bottom slot's project runs, whose tiles, header and strip now draw in main; and the
+    // Foreman's landing, which lands in main.
+    {
+      name: "tiles-main-workspace-chromium",
+      testMatch:
+        /tiles\/(?:main-workspace|terminal-one-copy|bottom-slot|tile-drag-terminal|story-header-row|named-workspace-header|strip-close|agent-open|file-tile\.open-focuses|foreman-workspace|agent-flip-main-slot|agent-tile-chat-bottom|nav-stays-put|panes-leave-nav|live-agents)\.spec\.ts$/,
+      use: {
+        ...devices["Desktop Chrome"],
+        storageState: {
+          cookies: [],
+          origins: [
+            {
+              origin: new URL(BASE_URL).origin,
+              localStorage: [
+                { name: "mock.tilesBottomSlot", value: "on" },
+                { name: "mock.tilesMainWorkspace", value: "on" },
+              ],
+            },
+          ],
+        },
+      },
+    },
   ],
   webServer: process.env.BASE_URL
     ? undefined

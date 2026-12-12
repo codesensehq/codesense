@@ -1,15 +1,26 @@
 // SPDX-License-Identifier: MIT
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, act } from "@/test-utils";
+import { render, screen, fireEvent, act, cleanup as cleanupRender } from "@/test-utils";
 import { useRef, useState } from "react";
-import { TerminalSplitDivider } from "./terminal-split-divider";
+import {
+  MAIN_FLOOR_VAR,
+  SLOT_FLOOR_VAR,
+  SlotEdge,
+  TERM_SPLIT_VAR,
+  TerminalSplitDivider,
+  mainFloorFor,
+  slotFloorFor,
+} from "./terminal-split-divider";
+import { rightRange } from "@/features/shell/lib/right-width";
 
-const { mockSetTerminalSplitRatio, getStoreState } = vi.hoisted(() => {
+const { mockSetTerminalSplitRatio, getStoreState, saved } = vi.hoisted(() => {
   const setter = vi.fn();
+  const saved = { ratio: 0.55 };
   return {
     mockSetTerminalSplitRatio: setter,
+    saved,
     getStoreState: () => ({
-      terminalSplitRatio: 0.55,
+      terminalSplitRatio: saved.ratio,
       setTerminalSplitRatio: setter,
     }),
   };
@@ -50,6 +61,7 @@ const originalReleasePointerCapture = Element.prototype.releasePointerCapture;
 
 beforeEach(() => {
   mockSetTerminalSplitRatio.mockReset();
+  saved.ratio = 0.55;
   rafQueue = [];
   vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
     rafQueue.push(() => cb(performance.now()));
@@ -126,6 +138,17 @@ describe("TerminalSplitDivider", () => {
 
     expect(mockSetTerminalSplitRatio).toHaveBeenCalledTimes(1);
     expect(mockSetTerminalSplitRatio).toHaveBeenCalledWith(0.65);
+  });
+
+  it("drags from the pane's bounds when the saved split is the bottom slot's, past them", () => {
+    // The slot's saved split: main 97% of the column. The pane reads it as its 0.9 bound.
+    saved.ratio = 0.97;
+    render(<Harness />);
+    const divider = screen.getByTestId("terminal-drag-handle");
+    fireEvent.pointerDown(divider, { pointerId: 1, clientY: 500 });
+    fireEvent.pointerMove(divider, { pointerId: 1, clientY: 450 });
+    fireEvent.pointerUp(divider, { pointerId: 1, clientY: 450 });
+    expect(mockSetTerminalSplitRatio).toHaveBeenCalledWith(0.85);
   });
 
   it("zero-movement pointerup does not call setTerminalSplitRatio", () => {
@@ -381,5 +404,414 @@ describe("TerminalSplitDivider", () => {
       expect(screen.queryByText(/release to close/i)).toBeNull();
       fireEvent.pointerUp(divider, { pointerId: 1, clientY: 700 });
     });
+  });
+});
+
+describe("the bottom slot's top edge", () => {
+  interface SlotProps {
+    viewerRatio?: number;
+    collapsed?: boolean;
+    onToggle?: () => void;
+  }
+  function Slot({ viewerRatio = 0.55, ...toggle }: SlotProps) {
+    const leftColumnRef = useRef<HTMLDivElement>(null);
+    return (
+      <div ref={leftColumnRef} data-testid="column">
+        <SlotEdge
+          containerRef={leftColumnRef}
+          axis="vertical"
+          place="bottom"
+          mainRatio={viewerRatio}
+          setMainRatio={mockSetTerminalSplitRatio}
+          dragVar={TERM_SPLIT_VAR}
+          {...toggle}
+        />
+      </div>
+    );
+  }
+  /** The bottom slot as the workbench draws it: collapsible, and hidden once toggled. */
+  function Collapsible({ onToggle }: { onToggle: () => void }) {
+    const [collapsed, setCollapsed] = useState(false);
+    return (
+      <Slot
+        collapsed={collapsed}
+        onToggle={() => {
+          onToggle();
+          setCollapsed((c) => !c);
+        }}
+      />
+    );
+  }
+  const edge = () => screen.getByRole("separator", { name: "Resize bottom" });
+  const lastRatio = () => mockSetTerminalSplitRatio.mock.lastCall?.[0];
+  const column = () => screen.getByTestId("column");
+  const columnOf = (height: number) =>
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      height,
+      width: 500,
+      top: 0,
+      left: 0,
+      right: 500,
+      bottom: height,
+      x: 0,
+      y: 0,
+      toJSON: () => "",
+    });
+  /** Drags the edge from 550 to `to` and leaves the pointer down. */
+  const dragTo = (to: number) => {
+    const handle = screen.getByTestId("terminal-drag-handle");
+    fireEvent.pointerDown(handle, { pointerId: 1, clientY: 550 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientY: to });
+    act(() => flushFrame());
+    return handle;
+  };
+
+  beforeEach(() => {
+    vi.spyOn(window, "innerHeight", "get").mockReturnValue(800);
+  });
+
+  it("is a separator sized in pixels, with a grip, between the slot's 160px floor and main's 80px", () => {
+    render(<Slot />);
+    // 0.55 of the 1000px column is main's; the slot holds 450px.
+    expect(edge()).toHaveAttribute("aria-valuenow", "450");
+    expect(edge()).toHaveAttribute("aria-valuemin", "160");
+    expect(edge()).toHaveAttribute("aria-valuemax", "920");
+    expect(edge()).toHaveAttribute("aria-valuetext", "Bottom 450 pixels");
+    expect(edge()).not.toHaveAttribute("aria-expanded");
+    expect(edge().querySelector("[data-slot-grip]")).not.toBeNull();
+  });
+
+  it("the band is 8px: 4 above the line and 3 below", () => {
+    render(<Slot />);
+    expect(edge().style.paddingTop).toBe("4px");
+    expect(edge().style.paddingBottom).toBe("3px");
+    expect(edge().style.height).toBe("1px");
+  });
+
+  it("↑/↓ move 16px (Shift 64), Page Up/Down a quarter of the window, Home the slot's floor, End main's", () => {
+    render(<Slot />);
+    fireEvent.keyDown(edge(), { key: "ArrowUp" });
+    expect(lastRatio()).toBe(0.534);
+    fireEvent.keyDown(edge(), { key: "ArrowDown", shiftKey: true });
+    expect(lastRatio()).toBe(0.614);
+    fireEvent.keyDown(edge(), { key: "PageUp" });
+    expect(lastRatio()).toBe(0.35);
+    fireEvent.keyDown(edge(), { key: "PageDown" });
+    expect(lastRatio()).toBe(0.75);
+    fireEvent.keyDown(edge(), { key: "Home" });
+    expect(lastRatio()).toBe(0.84);
+    fireEvent.keyDown(edge(), { key: "End" });
+    expect(lastRatio()).toBe(0.08);
+  });
+
+  describe("with no toggle (a side slot's edge), it only resizes", () => {
+    it("nothing collapses it: no click, Enter or Space toggle", () => {
+      render(<Slot />);
+      fireEvent.click(edge());
+      fireEvent.keyDown(edge(), { key: "Enter" });
+      fireEvent.keyDown(edge(), { key: " " });
+      expect(mockSetTerminalSplitRatio).not.toHaveBeenCalled();
+      expect(edge()).not.toHaveAttribute("role", "button");
+      expect(screen.getByText(/drag to resize/i, { selector: ".sr-only" })).not.toHaveTextContent(
+        /collapse/i,
+      );
+    });
+
+    it("a drag down stops at the slot's 160px floor, with no snap-closed, written once on release", () => {
+      render(<Slot />);
+      // 420px down would leave the slot 30px.
+      const handle = dragTo(970);
+      expect(column().style.getPropertyValue("--cs-term-split")).toBe("0.84");
+      expect(mockSetTerminalSplitRatio).not.toHaveBeenCalled();
+      expect(screen.queryByText(/release to/i)).toBeNull();
+      fireEvent.pointerUp(handle, { pointerId: 1, clientY: 970 });
+      expect(mockSetTerminalSplitRatio).toHaveBeenCalledTimes(1);
+      expect(lastRatio()).toBe(0.84);
+    });
+  });
+
+  describe("with a toggle (the bottom slot), it collapses as the pane's border did", () => {
+    it("a click, Enter or Space collapses it, and its tip says so with the shortcut", () => {
+      const onToggle = vi.fn();
+      render(<Slot onToggle={onToggle} />);
+      fireEvent.click(edge());
+      expect(onToggle).toHaveBeenCalledTimes(1);
+      fireEvent.keyDown(edge(), { key: "Enter" });
+      fireEvent.keyDown(edge(), { key: " " });
+      expect(onToggle).toHaveBeenCalledTimes(3);
+      expect(mockSetTerminalSplitRatio).not.toHaveBeenCalled();
+      expect(
+        screen.getByText(/click to collapse · drag to resize/i, { selector: ".sr-only" }),
+      ).toHaveTextContent(/Enter collapses/);
+    });
+
+    it("collapsed, it is a button that opens the slot again", () => {
+      const onToggle = vi.fn();
+      render(<Slot collapsed onToggle={onToggle} />);
+      const kept = screen.getByRole("button", { name: /^Expand bottom slot/ });
+      expect(kept).toHaveAttribute("aria-expanded", "false");
+      fireEvent.keyDown(kept, { key: "Enter" });
+      fireEvent.click(kept);
+      expect(onToggle).toHaveBeenCalledTimes(2);
+    });
+
+    it("a drag under 40px previews it collapsed with 'Release to collapse', and the release collapses it, keeping the saved height", () => {
+      const onToggle = vi.fn();
+      render(<Slot onToggle={onToggle} />);
+      const handle = dragTo(970);
+      // Main takes the whole column, and the slot's floor gives way so the preview shows it.
+      expect(column().style.getPropertyValue("--cs-term-split")).toBe("1");
+      expect(column().style.getPropertyValue(SLOT_FLOOR_VAR)).toBe("0px");
+      expect(screen.getByRole("status")).toHaveTextContent("Release to collapse");
+      fireEvent.pointerUp(handle, { pointerId: 1, clientY: 970 });
+      expect(onToggle).toHaveBeenCalledTimes(1);
+      expect(mockSetTerminalSplitRatio).not.toHaveBeenCalled();
+      expect(column().style.getPropertyValue(SLOT_FLOOR_VAR)).toBe("160px");
+    });
+
+    it("between the snap point and its floor it holds at 160px, with no hint", () => {
+      const onToggle = vi.fn();
+      render(<Slot onToggle={onToggle} />);
+      // The slot would be 100px: over the snap point, under the floor.
+      const handle = dragTo(900);
+      expect(column().style.getPropertyValue("--cs-term-split")).toBe("0.84");
+      expect(screen.getByRole("status")).toHaveTextContent("");
+      fireEvent.pointerUp(handle, { pointerId: 1, clientY: 900 });
+      expect(onToggle).not.toHaveBeenCalled();
+      expect(lastRatio()).toBe(0.84);
+    });
+
+    it("an aborted drag (pointercancel) in the snap zone neither collapses nor saves", () => {
+      const onToggle = vi.fn();
+      render(<Slot onToggle={onToggle} />);
+      const handle = dragTo(970);
+      fireEvent.pointerCancel(handle, { pointerId: 1, clientY: 970 });
+      expect(onToggle).not.toHaveBeenCalled();
+      expect(mockSetTerminalSplitRatio).not.toHaveBeenCalled();
+      expect(column().style.getPropertyValue("--cs-term-split")).toBe("");
+      expect(screen.getByRole("status")).toHaveTextContent("");
+    });
+
+    it("the browser's trailing click after a snap-closed release leaves it collapsed", () => {
+      const onToggle = vi.fn();
+      render(<Collapsible onToggle={onToggle} />);
+      const handle = dragTo(970);
+      fireEvent.pointerUp(handle, { pointerId: 1, clientY: 970 });
+      fireEvent.click(screen.getByTestId("terminal-drag-handle"));
+      expect(onToggle).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("terminal-drag-handle")).toHaveAttribute("aria-expanded", "false");
+    });
+
+    it("a slot already under the snap point is not collapsed by a drag", () => {
+      // 70px: main's floor 34px, the slot's 35px, under the 40px snap point.
+      columnOf(70);
+      const onToggle = vi.fn();
+      render(<Slot viewerRatio={0.5} onToggle={onToggle} />);
+      const handle = screen.getByTestId("terminal-drag-handle");
+      fireEvent.pointerDown(handle, { pointerId: 1, clientY: 35 });
+      fireEvent.pointerMove(handle, { pointerId: 1, clientY: 60 });
+      act(() => flushFrame());
+      expect(screen.getByRole("status")).toHaveTextContent("");
+      fireEvent.pointerUp(handle, { pointerId: 1, clientY: 60 });
+      expect(onToggle).not.toHaveBeenCalled();
+    });
+  });
+
+  it("a drag up stops where main keeps its 80px", () => {
+    render(<Slot onToggle={() => {}} />);
+    const handle = dragTo(20);
+    fireEvent.pointerUp(handle, { pointerId: 1, clientY: 20 });
+    expect(lastRatio()).toBe(0.08);
+  });
+
+  it("from a slot collapsed to its floor (ratio 1), a drag up starts at 1 − floor, not 1", () => {
+    render(<Slot viewerRatio={1} />);
+    const handle = screen.getByTestId("terminal-drag-handle");
+    // 100px up from the floor's 0.84: 0.74. From 1 it would be 0.9, still clamped to 0.84.
+    fireEvent.pointerDown(handle, { pointerId: 1, clientY: 840 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientY: 740 });
+    act(() => flushFrame());
+    expect(column().style.getPropertyValue("--cs-term-split")).toBe("0.74");
+    fireEvent.pointerUp(handle, { pointerId: 1, clientY: 740 });
+    expect(lastRatio()).toBe(0.74);
+  });
+
+  it("a saved ratio under either floor reads at the floor", () => {
+    render(<Slot viewerRatio={0.95} />);
+    expect(edge()).toHaveAttribute("aria-valuenow", "160");
+    cleanupRender();
+    render(<Slot viewerRatio={0.02} />);
+    expect(edge()).toHaveAttribute("aria-valuenow", "920");
+  });
+
+  it("a window too short for both floors leaves the keys and a drag nothing to move", () => {
+    columnOf(230);
+    render(<Slot onToggle={() => {}} />);
+    fireEvent.keyDown(edge(), { key: "ArrowUp" });
+    fireEvent.keyDown(edge(), { key: "End" });
+    const handle = screen.getByTestId("terminal-drag-handle");
+    fireEvent.pointerDown(handle, { pointerId: 1, clientY: 100 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientY: 90 });
+    fireEvent.pointerUp(handle, { pointerId: 1, clientY: 90 });
+    expect(mockSetTerminalSplitRatio).not.toHaveBeenCalled();
+  });
+
+  it("sets both floors on its column when the column holds both", () => {
+    render(<Slot />);
+    expect(column().style.getPropertyValue(SLOT_FLOOR_VAR)).toBe("160px");
+    expect(column().style.getPropertyValue(MAIN_FLOOR_VAR)).toBe("80px");
+  });
+
+  it("in a column too short for both floors, main keeps min(80, half) and the slot the rest, so both fit", () => {
+    columnOf(201);
+    render(<Slot viewerRatio={0.95} />);
+    // Main 80px, the slot 120px, and the edge's 1px line: 201px, nothing over the column.
+    expect(column().style.getPropertyValue(MAIN_FLOOR_VAR)).toBe("80px");
+    expect(column().style.getPropertyValue(SLOT_FLOOR_VAR)).toBe("120px");
+    expect(edge()).toHaveAttribute("aria-valuemin", "120");
+    expect(edge()).toHaveAttribute("aria-valuemax", "121");
+    expect(edge()).toHaveAttribute("aria-valuenow", "120");
+  });
+
+  it("the floors it unmounts with leave the column", () => {
+    const view = render(<Slot />);
+    const col = column();
+    view.unmount();
+    expect(col.style.getPropertyValue(SLOT_FLOOR_VAR)).toBe("");
+    expect(col.style.getPropertyValue(MAIN_FLOOR_VAR)).toBe("");
+  });
+});
+
+describe("the right slot's left edge (horizontal, with the right width's range)", () => {
+  function Right({
+    mainRatio = 0.7,
+    collapsed = false,
+  }: {
+    mainRatio?: number;
+    collapsed?: boolean;
+  }) {
+    const rowRef = useRef<HTMLDivElement>(null);
+    return (
+      <div ref={rowRef} data-testid="row">
+        <SlotEdge
+          containerRef={rowRef}
+          axis="horizontal"
+          place="right"
+          mainRatio={mainRatio}
+          setMainRatio={mockSetTerminalSplitRatio}
+          dragVar="--cs-right-split"
+          collapsed={collapsed}
+          // Only to reopen, as the workbench passes it: open, the edge only resizes.
+          onToggle={collapsed ? () => {} : undefined}
+          range={(row) => rightRange(row, 100)}
+          format={(px, row) => `${px} px, ${Math.round((px / row) * 100)}%`}
+          hiddenName="right area"
+          data-testid="right-slot-edge"
+        />
+      </div>
+    );
+  }
+  const edge = () => screen.getByRole("separator", { name: "Resize right" });
+  const lastRatio = () => mockSetTerminalSplitRatio.mock.lastCall?.[0];
+
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      height: 800,
+      width: 1200,
+      top: 0,
+      left: 0,
+      right: 1200,
+      bottom: 800,
+      x: 0,
+      y: 0,
+      toJSON: () => "",
+    });
+  });
+
+  it("reads the right width in px and percent, between 240 and the row less nav and main's 320", () => {
+    render(<Right />);
+    expect(edge()).toHaveAttribute("aria-valuenow", "360");
+    expect(edge()).toHaveAttribute("aria-valuemin", "240");
+    expect(edge()).toHaveAttribute("aria-valuemax", "780");
+    expect(edge()).toHaveAttribute("aria-valuetext", "360 px, 30%");
+  });
+
+  it("sets no slot floor on its row", () => {
+    render(<Right />);
+    expect(screen.getByTestId("row").style.getPropertyValue(SLOT_FLOOR_VAR)).toBe("");
+  });
+
+  it("a drag left stops at main's keep, a drag right at right's 240, each written once", () => {
+    render(<Right />);
+    const handle = screen.getByTestId("right-slot-edge");
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 840 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 10 });
+    act(() => flushFrame());
+    expect(screen.getByTestId("row").style.getPropertyValue("--cs-right-split")).toBe("0.35");
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 10 });
+    expect(mockSetTerminalSplitRatio).toHaveBeenCalledTimes(1);
+    expect(lastRatio()).toBe(0.35);
+    fireEvent.pointerDown(handle, { pointerId: 2, clientX: 840 });
+    fireEvent.pointerMove(handle, { pointerId: 2, clientX: 1190 });
+    fireEvent.pointerUp(handle, { pointerId: 2, clientX: 1190 });
+    expect(lastRatio()).toBe(0.8);
+  });
+
+  it("Home and End go to the range's ends", () => {
+    render(<Right />);
+    fireEvent.keyDown(edge(), { key: "Home" });
+    fireEvent.keyDown(edge(), { key: "End" });
+    expect(mockSetTerminalSplitRatio.mock.calls.map((c) => c[0]).sort()).toEqual([0.35, 0.8]);
+  });
+
+  it("in a row with no size (hidden, mid-layout) a key or a drag writes no ratio", () => {
+    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockReturnValue({
+      height: 0,
+      width: 0,
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      x: 0,
+      y: 0,
+      toJSON: () => "",
+    });
+    render(<Right />);
+    fireEvent.keyDown(edge(), { key: "Home" });
+    const handle = screen.getByTestId("right-slot-edge");
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 0 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 10 });
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 10 });
+    expect(mockSetTerminalSplitRatio).not.toHaveBeenCalled();
+  });
+
+  it("hidden, it is the way back: a button named for the right area", () => {
+    render(<Right collapsed />);
+    expect(screen.getByRole("button", { name: /^Expand right area/ })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+  });
+});
+
+describe("the slot edge's floors", () => {
+  it("main's is 80px in a column that holds both, else half less the line", () => {
+    expect(mainFloorFor(1000)).toBe(80);
+    expect(mainFloorFor(161)).toBe(80);
+    expect(mainFloorFor(160)).toBe(79);
+    expect(mainFloorFor(100)).toBe(49);
+    expect(mainFloorFor(1)).toBe(0);
+    expect(mainFloorFor(0)).toBe(0);
+  });
+
+  it("the slot's is 160px in a column that holds both, else what main's floor and the line leave", () => {
+    expect(slotFloorFor(1000)).toBe(160);
+    expect(slotFloorFor(241)).toBe(160);
+    expect(slotFloorFor(240)).toBe(159);
+    expect(slotFloorFor(201)).toBe(120);
+    expect(slotFloorFor(100)).toBe(50);
+    expect(slotFloorFor(0)).toBe(0);
+    for (const h of [0, 1, 57, 100, 200, 239, 240, 241, 900])
+      expect(slotFloorFor(h) + mainFloorFor(h) + 1, String(h)).toBeLessThanOrEqual(Math.max(1, h));
   });
 });

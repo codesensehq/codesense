@@ -329,15 +329,24 @@ pub(crate) async fn refuse_session_input(
     app: &tauri::AppHandle,
     session: &str,
 ) -> Result<(), String> {
-    refuse_held_session(session)?;
-    match session_cap_status(app, session)
+    session_input_refusal(app, session)
+        .await?
+        .map_or(Ok(()), Err)
+}
+
+/// Why `session` takes no automatic input now, held or over its spend cap, or `None`. An error
+/// is a cap that can't be read, not a refusal.
+pub(crate) async fn session_input_refusal(
+    app: &tauri::AppHandle,
+    session: &str,
+) -> Result<Option<String>, String> {
+    if let Err(reason) = refuse_held_session(session) {
+        return Ok(Some(reason));
+    }
+    Ok(session_cap_status(app, session)
         .await
         .map_err(String::from)?
-        .and_then(|s| s.refusal)
-    {
-        Some(reason) => Err(reason),
-        None => Ok(()),
-    }
+        .and_then(|s| s.refusal))
 }
 
 pub(crate) async fn refuse_mail_offer(app: &tauri::AppHandle, session: &str) -> Result<(), String> {

@@ -456,6 +456,13 @@ describe("useWorkspaceCrews", () => {
     expect(result.current.get("ws-login")?.summary).toMatch(/: 1 needs you/);
   });
 
+  it("hands on each mark's count, which the strip's busy mark reads", () => {
+    projectSessionStatus("sid-lead", "thinking");
+    projectSessionStatus("sid-c", "awaiting-answer");
+    const { result } = renderHook(() => useWorkspaceCrews("t"));
+    expect(result.current.get("ws-login")?.counts).toMatchObject({ thinking: 1, question: 1 });
+  });
+
   it("gives each workspace its own team colour, matched by tray position", () => {
     tabIndex.t["ws-shell"] = [tab("solo")];
     setProjectionFixture({

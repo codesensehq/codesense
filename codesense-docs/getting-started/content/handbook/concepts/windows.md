@@ -8,6 +8,12 @@ CodeSense opens in one main window. With tiles on, you can move a tab into a new
 >
 > Separate windows come with tiles, which ship turned off. With tiles off, CodeSense has one main window, and nothing moves into a window of its own.
 
+## Move a tile to another window
+
+Open a tile's **⋯** menu and choose **Move to ▸**. Below the tile rows are one row per other window on the same context repo, such as "Window 2: Docs". Choose one and the whole tile, with its tabs, leaves this window and appears in that one. Nothing is copied, and the tile's agent, terminal or file keeps running. A window that shows nothing, a window on another repo and a window still opening are not listed; a minimized window is. A window keeps its number while it is open, even after a lower-numbered window closes.
+
+If the tile was the last one in a window, that window stays open and shows its empty placeholder. If the other window already held the tile, it comes forward and the tile is removed from this one. If the tile changed while you moved it, you see "‹name› changed while you moved it" and nothing moves. A move doesn't join Undo Layout, because it changes two windows. This is **Move to ▸ Window only**: a workspace or group moves with **Open in New Window**.
+
 ## Move a tab to its own window
 
 Choose **Move to New Window** from a tab's menu, or from the palette (<kbd>⌘K</kbd>). It works for a file, a dashboard, a story page or an Inbox message. The new window comes forward and takes focus, and that is the only sign the move worked: there is no message.
@@ -26,7 +32,14 @@ Some tabs can't move, and their row stays in the menu, dimmed, with the reason:
 
 Choose **Open in New Window** from the Workspace or Group button's menu, or "Open ‹name› in New Window" from the main window's palette. Its tiles move to the new window as they are, live, and its agents keep running. The window it left goes back to what it showed before.
 
+From a group, the group opens. From a workspace, the team's Home opens, the view the workspace's tiles are in. While the new window waits, it shows the group's name. If a tile has an unsaved edit, or a terminal can't move, nothing opens and the menu says why (see [When a move is refused](#when-a-move-is-refused)).
+
+A dashboard in a second window opens files in that window, and its menu has **Edit source**. A dashboard in a moved tab's window still opens them in the main window.
+
 A second window is a full window, not tied to a team. It has its own strip, with Home and its one workspace or group, its own pins, a collapsed nav and the Inbox count in its title bar. Its title is the workspace or group, then the context repo. The CLI workspace at the bottom stays in the main window only.
+
+- A second window shows its own workspace or group, on its own context repo. Switching repo in the main window doesn't move it.
+- A workspace or group of a repo shows in one window at a time. Opening one that another window shows takes you to that window. A window whose workspace or group is gone shows its repo's Home, or, when Home is open elsewhere, says "Home is showing in window ‹n›" with **Go to window**.
 
 ## Something another window holds
 
@@ -49,6 +62,18 @@ On every platform, the main window's command palette (<kbd>⌘⇧P</kbd>) lists 
 - **Next Window** brings forward the window after the one you're in, then wraps round to the main window. It has no shortcut until you set one in Settings → Shortcuts.
 
 Bringing a window forward changes nothing in it: what it shows stays as it was.
+
+## Keys in a window of its own
+
+Your keys work in whichever window you're in. In a window that shows a moved tab, a few keys act on that window:
+
+- <kbd>⌘W</kbd> closes the tab, as **Close** does: it doesn't go back to the main window. In a window with nothing left in it, <kbd>⌘W</kbd> closes the window.
+- <kbd>F6</kbd> and <kbd>⇧F6</kbd> move focus between that window's regions.
+- **Move to New Window**, **Move into Main Window**, **Close**, **Show Main Window** and **Next Window** act on the window you're in, from the menu bar or a shortcut you set.
+
+Every other key brings the main window forward and runs there, once, as if you had pressed it in the main window. The command palette (<kbd>⌘⇧P</kbd>), a new terminal tab (<kbd>⌘T</kbd>) and the workspace keys, such as closing a workspace, all work this way. A key pressed while a dashboard has focus works the same. A dashboard's own commands run only in the main window, so their shortcuts do nothing in a window of its own.
+
+In a window that shows a workspace or group, its keys act on that window: its terminals, its strip, its group slots and <kbd>⌘W</kbd>, which closes the focused tile's tab, then the window once no tile is left. **Settings**, **Machines** and **Source repos** open in the main window. A key that has no meaning in that window does nothing; it never lands on a workspace in the main window.
 
 ## When a move is refused
 
@@ -78,3 +103,26 @@ A window whose last item moved out or was closed stays open and says "Nothing in
 Close a second window and what it held goes back to the main window. The same happens if the window crashes. No terminal or agent session ends: they run in the terminal server, not in a window, and they show again in the main window. See [Terminals](terminals.md#closing-the-window-vs-quitting) for what keeps running when you quit.
 
 Terminal output goes to the window that shows the terminal. A terminal that needs you still raises its dot and the badge in the main window, wherever it's showing.
+
+A window with an unsaved edit stays open when you close it: finish the edit (Done) or discard it, then close again.
+
+Detaching a context repo moves its windows' tiles back to the main window, except a window with an unsaved edit, which stays until you close it.
+
+## When a display comes and goes
+
+Unplug a display and each window on it moves to a display that's still there, inside the screen, at the same size where it fits. A maximized window stays maximized. Plug the display in again and each window goes back to where it was on it. The same happens when a display changes resolution or wakes late from sleep.
+
+- A window that moved because its display is gone tells you once: "‹title› moved here because its display is gone. It goes back when you plug it in."
+- A window you move or resize while its display is away stays where you put it. It doesn't go back when the display returns.
+- A minimized window moves when you open it again. A full-screen window stays where it is.
+
+## When you quit and open CodeSense again
+
+Windows come back where you left them: each window that was open when you quit opens again on the same monitor, at the same place and size, with what it held. A maximized window comes back maximized. The main window comes back where you left it too.
+
+- A window whose monitor is gone, such as one on a display you've unplugged, comes back on the main display, inside the screen. Plug the display in again and the window goes back to it.
+- A window you closed stays closed: what it held is in the main window.
+- Switching profile puts what the other windows held back in the main window, then opens the windows the new profile had open when you last quit with it.
+- A window that can't open again puts what it held back in the main window.
+
+With tiles off, only the main window comes back where you left it. What the other windows held opens in the main window.

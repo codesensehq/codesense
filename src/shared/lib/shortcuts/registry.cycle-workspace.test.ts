@@ -203,24 +203,22 @@ describe("viewer.jump-workspace-N with the CLI closed", () => {
     getActiveWorkspaceContextMock.mockReturnValue({ teamKey: TEAM, workspace: { id: "w-1" } });
   });
 
-  it("reopens the panel and focuses the jumped-to workspace", () => {
-    revealCollapsedTerminalMock.mockReturnValueOnce(true);
+  it("jumps and focuses the workspace, leaving the panel closed", () => {
     jumpToTrayIndexMock.mockReturnValue(true);
     run("viewer.jump-workspace-2");
-    expect(revealCollapsedTerminalMock).toHaveBeenCalled();
+    expect(revealCollapsedTerminalMock).not.toHaveBeenCalled();
     expect(jumpToTrayIndexMock).toHaveBeenCalledWith(TEAM, 1);
     expect(focusActiveWorkspaceTerminalMock).toHaveBeenCalledWith(TEAM);
   });
 
-  it("the already-focused chip's number still reopens (and focuses), no blocked cue", () => {
-    revealCollapsedTerminalMock.mockReturnValueOnce(true);
+  it("the already-focused chip's number is a blocked jump and leaves the panel closed", () => {
     jumpToTrayIndexMock.mockReturnValue(false);
     run("viewer.jump-workspace-1");
-    expect(focusActiveWorkspaceTerminalMock).toHaveBeenCalledWith(TEAM);
-    expect(flashBlockedNavForWorkspaceMock).not.toHaveBeenCalled();
+    expect(revealCollapsedTerminalMock).not.toHaveBeenCalled();
+    expect(flashBlockedNavForWorkspaceMock).toHaveBeenCalled();
   });
 
-  it("a number past the last chip reopens nothing", () => {
+  it("a number past the last chip jumps nowhere", () => {
     jumpToTrayIndexMock.mockReturnValue(false);
     run("viewer.jump-workspace-5");
     expect(revealCollapsedTerminalMock).not.toHaveBeenCalled();

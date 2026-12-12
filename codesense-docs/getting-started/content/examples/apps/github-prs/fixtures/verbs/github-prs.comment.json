@@ -1,0 +1,14 @@
+[
+  {
+    "when": { "number": 42 },
+    "results": [
+      {
+        "status": "ok",
+        "result": { "content": [{ "type": "text", "text": "{\"id\":9001,\"html_url\":\"https://github.com/example-org/example-repo/pull/42#issuecomment-9001\"}" }], "isError": false }
+      }
+    ]
+  },
+  {
+    "results": [{ "status": "error", "error": "upstream", "message": "engine text" }]
+  }
+]

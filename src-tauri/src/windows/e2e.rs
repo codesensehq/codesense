@@ -10,8 +10,9 @@
 //!   could boot. With `probe`, the window boots into the probe route
 //!   (`src/app/e2e-satellite-probe.tsx`) on that file.
 //! - `e2e_seed` gives a fresh home a local org and team holding the probe dashboard and the
-//!   file it reads, and returns the dashboard's path. It grants nothing: the dashboard
-//!   declares its own `files:read`. A second call returns the same path. It takes
+//!   file it reads, and returns the dashboard's path with the org's slug and the team's name.
+//!   It grants nothing: the dashboard declares its own `files:read`. A second call returns the
+//!   same answer. It takes
 //!   [`SeedOptions`], which a spec that needs more seeded extends with fields of its own.
 
 use std::path::{Path, PathBuf};
@@ -23,9 +24,10 @@ use super::registry::WindowRegistry;
 
 const PANE_PREFIX: &str = "pane-";
 
-/// The local org and team `e2e_seed` creates, and where in the home's parent it puts the org.
+/// The local org `e2e_seed` creates, the default team every new org comes with, and where in
+/// the home's parent it puts the org.
 const SEED_ORG: &str = "Windows E2E";
-const SEED_TEAM: &str = "windows";
+const SEED_TEAM: &str = crate::commands::default_team::DEFAULT_CONTEXT_TEAM_NAME;
 const SEED_DIR: &str = "codesense-windows-e2e";
 
 /// The probe dashboard and the file it reads, written into the team's content.
@@ -88,6 +90,10 @@ pub async fn e2e_open_window(
 pub struct Seeded {
     /// The probe dashboard's absolute path, in the seeded team's content.
     pub probe_html: PathBuf,
+    /// The seeded org's slug and team's name, which `main`'s door switches to when a spec asks
+    /// for the seeded team active (`activeTeam`, `src/app/e2e-windows-control.ts`).
+    pub org_slug: String,
+    pub team: String,
 }
 
 /// What a spec asks `e2e_seed` for beyond the probe org and team. None yet: a spec that needs
@@ -107,28 +113,17 @@ pub(crate) async fn seed_at<R: Runtime>(
 ) -> Result<Seeded, String> {
     use crate::mcp::local_setup::dispatch;
     if !root.exists() {
-        let created = dispatch(
+        // The new org comes with its one default team; the probe goes in it.
+        dispatch(
             app,
             home,
             "create_local_organization",
             serde_json::json!({"displayName": SEED_ORG, "destinationPath": root}),
         )
         .await?;
-        let org_slug = created["org_slug"]
-            .as_str()
-            .ok_or("the new org has no slug")?
-            .to_owned();
-        dispatch(
-            app,
-            home,
-            "commit_registry_edit_local",
-            serde_json::json!({
-                "orgSlug": org_slug,
-                "edit": {"type": "CreateTeam", "team_name": SEED_TEAM},
-            }),
-        )
-        .await?;
     }
+    let org_slug = crate::context_repo::inheritance::org_slug_of(root)
+        .ok_or_else(|| format!("{}: the seeded org has no slug", root.display()))?;
     let content = root.join(SEED_TEAM).join("content");
     std::fs::create_dir_all(&content).map_err(|e| format!("{}: {e}", content.display()))?;
     let probe_html = content.join(PROBE_FILE);
@@ -138,7 +133,11 @@ pub(crate) async fn seed_at<R: Runtime>(
     ] {
         std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     }
-    Ok(Seeded { probe_html })
+    Ok(Seeded {
+        probe_html,
+        org_slug,
+        team: SEED_TEAM.to_owned(),
+    })
 }
 
 #[tauri::command]
@@ -253,6 +252,9 @@ mod tests {
         assert!(loaded.file_errors.is_empty(), "{:?}", loaded.file_errors);
         let teams = loaded.org.unwrap().teams;
         assert_eq!(teams.len(), 1);
+        assert_eq!(first.org_slug, "windows-e2e");
+        assert_eq!(first.team, SEED_TEAM);
+        assert_eq!(teams[0].name, first.team);
         let second = seed_at(app.handle(), &home, &root).await.unwrap();
         assert_eq!(second, first);
     }

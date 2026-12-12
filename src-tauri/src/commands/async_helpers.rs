@@ -19,7 +19,13 @@ where
 {
     let _stats =
         crate::shared::invoke_stats::begin(crate::shared::invoke_stats::Kind::Blocking, label);
-    task::spawn_blocking(f).await.map_err(|e| {
+    let queued = std::time::Instant::now();
+    task::spawn_blocking(move || {
+        crate::live_hub::boot::queue_wait(label, queued.elapsed());
+        f()
+    })
+    .await
+    .map_err(|e| {
         // `JoinError::is_cancelled()` is unreachable for `spawn_blocking` in
         // Tokio 1.x — those tasks cannot be aborted. The branch is kept as
         // defensive coverage in case this helper is ever extended to wrap

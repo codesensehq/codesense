@@ -19,7 +19,26 @@ import { projectSessionStatus } from "@/test/session-projection-fixture";
 import { restorePlatform, setPlatform } from "@/test/platform";
 import { REGISTERED_AGENT_CLIS } from "@/shared/lib/agent-runtimes";
 import { agentCliLabel } from "@/shared/lib/agent-clis";
+import { LiveAgents } from "@/features/agents-live/components/live-agents";
+import { resetAgentPopoverViews } from "@/features/viewer/lib/agent-popover-view";
+
+// Most of these tests are about the popover's CLI (the quick view's terminal): they start from a
+// person who last left every agent on CLI. The chat default has its own tests below.
+const popoverStart = vi.hoisted(() => ({ view: "cli" as "chat" | "cli" }));
+vi.mock("@/features/presence/lib/presence-quick-look", () => ({ openAgentQuickLook: vi.fn() }));
+vi.mock("@/features/viewer/lib/agent-popover-view", async (actual) => {
+  const real = await actual<typeof import("@/features/viewer/lib/agent-popover-view")>();
+  return {
+    ...real,
+    agentPopoverView: (teamKey: string, handle: string) =>
+      popoverStart.view === "cli" ? "cli" : real.agentPopoverView(teamKey, handle),
+  };
+});
 import { NEW_WORKSPACE_TERMINAL_EVENT } from "../lib/new-workspace-terminal";
+import { resetPresenceControlsForTests } from "@/features/presence/lib/presence-control";
+import { openAgentQuickLook } from "@/features/presence/lib/presence-quick-look";
+import { usePresenceStore } from "@/features/presence/lib/presence-store";
+import { usePresenceFollow } from "@/features/presence/lib/presence-follow";
 
 let listResult: AgentSessionRow[] = [];
 let lateRoster: Promise<AgentSessionRow[]> | null = null;
@@ -41,6 +60,10 @@ afterEach(restorePlatform);
 
 vi.mock("@/tauri/commands", () => ({
   LOCAL_MACHINE_ID: "local",
+  // The present set's engine calls: left pending, so the face menu's change stays as it shows it.
+  presenceControlSet: () => new Promise(() => {}),
+  presencePresentGet: () => new Promise(() => {}),
+  presenceTakeBackAll: () => new Promise(() => {}),
   listBuiltinPanes: async () => ({ contentRoot: "/ctx", chain: [], panes: [] }),
   dashboardListSessions: () => lateRoster ?? Promise.resolve(listResult),
   agentListRefresh: async () => {
@@ -103,6 +126,41 @@ vi.mock("@tauri-apps/api/event", () => ({
     return Promise.resolve(() => set.delete(fn));
   },
 }));
+// The host's needs-you set over the projected rows, as `live_hub/needs_you.rs` takes it from each
+// live session's signal: an open question, a permission ask, a block, a failure or crash, or a stop
+// that asks the person to look. The list reads only this.
+vi.mock("@/features/viewer/hooks/use-waiting-set", async (importOriginal) => {
+  const { useMemo } = await import("react");
+  const { useShallow } = await import("zustand/react/shallow");
+  const { useAgentListProjectionStore } =
+    await import("@/features/viewer/lib/agent-list-projection");
+  const { useManagedSessionStore } = await import("@/shared/stores/use-managed-session-store");
+  const asks = new Set([
+    "awaiting-answer",
+    "paused",
+    "blocked",
+    "failed",
+    "crashed",
+    "errored",
+    "dropped",
+  ]);
+  return {
+    ...(await importOriginal<typeof import("@/features/viewer/hooks/use-waiting-set")>()),
+    useWaitingSessions: () => {
+      const rows = useAgentListProjectionStore(
+        useShallow((s) =>
+          (s.sessions ?? [])
+            .filter((r) => asks.has(String(r.effectiveStatus)))
+            .map((r) => r.sessionId ?? r.handle),
+        ),
+      );
+      const asked = useManagedSessionStore(
+        useShallow((s) => Object.values(s.pendingAsks ?? {}).map((a) => a.sessionId)),
+      );
+      return useMemo(() => new Set([...rows, ...asked]), [rows, asked]);
+    },
+  };
+});
 const emitTauriEvent = (name: string) =>
   eventListeners.get(name)?.forEach((fn) => fn({ event: name, payload: null }));
 // Each agent row reads its session's progress once per render: counting those reads counts the
@@ -283,6 +341,13 @@ vi.mock("@tanstack/react-virtual", async (importOriginal) => {
   };
 });
 
+// Tiles on is the one flag the list reads: it draws no team control or word.
+let tilesOn: boolean | null = false;
+vi.mock("@/features/shell/lib/use-tiles-flag", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/shell/lib/use-tiles-flag")>()),
+  useTilesFlag: () => tilesOn,
+}));
+
 // The pane's team scope, arrow filter and explicit navigation live in the store.
 let hiddenPaneTeams: string[] = [];
 const setAgentsPaneTeamHidden = vi.fn((teamKey: string, hidden: boolean) => {
@@ -317,9 +382,6 @@ const revealAgentsWorkspace = vi.fn((teamKey: string, workspaceId: string) => {
 });
 const restoreHiddenTerminalTab = vi.fn();
 const setWorkspacePanelWidth = vi.fn();
-const expandTerminalOnOpen = vi.fn(() => {
-  terminalVisible = true;
-});
 const revealTerminalInPlace = vi.fn(() => {
   terminalVisible = true;
 });
@@ -363,7 +425,7 @@ const setWorkspacePanelCollapsed = vi.fn((collapsed: boolean) => {
 // live progress and assert the activity line.
 let progressBySessionMock: Record<
   string,
-  { phase: string; note?: string; step?: number; total?: number; settled?: boolean }
+  { phase: string; note?: string; step?: number; total?: number; settled?: boolean; mood?: string }
 > = {};
 
 function findLoc(map: typeof terminalTabIndex, sid: string) {
@@ -381,7 +443,6 @@ let workspaceOrderState: Record<string, string[]> = {};
 // The tray's epic groups, by team and workspace id.
 let trayModesMock: Record<string, "flat" | "grouped"> = {};
 let railKeysMock: Record<string, Record<string, string>> = {};
-let customGroupsMock: Record<string, import("../lib/workspace-groups").WorkspaceGroup[]> = {};
 const reorderWorkspace = vi.fn(
   (teamKey: string, id: string, place: { before: string } | { after: string }) => {
     const next = orderLib.moveInOrder(
@@ -435,12 +496,12 @@ const storeState = () => ({
   workspaceOrderByTeam: workspaceOrderState,
   trayBaseOrderByTeam: {},
   railKeyByWorkspaceId: railKeysMock,
-  customGroupsByTeam: customGroupsMock,
   trayMode: trayModesMock,
   reorderWorkspace,
   activeWorkspace: activeWorkspaceMock,
   workspacePanelCollapsed: dockCollapsed,
   setWorkspacePanelCollapsed,
+  navCollapsed: {},
   agentsPaneFolds: paneFolds,
   setAgentsPaneFold,
   openedTeams: openedTeamsMock,
@@ -471,7 +532,6 @@ const storeState = () => ({
   setActiveTerminalTab,
   activateTrayWorkspace,
   adoptTerminalSession,
-  expandTerminalOnOpen,
   revealTerminalInPlace,
   terminalVisible,
   layoutMode: null,
@@ -605,6 +665,11 @@ const CTL = `${CONTENT_DIR}#controller`;
 const agentRow = (re: RegExp) => (name: string) =>
   re.test(name) && !/^(Expand|Collapse|Select) /.test(name);
 const agentRowButton = (re: RegExp) => screen.getByRole("button", { name: agentRow(re) });
+/** The role is not a badge on the row's face: it reads in the row's tooltip. */
+function expectRoleInTooltip(row: HTMLElement, role: string): void {
+  expect(row.querySelector(".ag-piece")).toBeNull();
+  expect(row.getAttribute("title")).toContain(role);
+}
 /** A row's own button, by the agent's handle (its name also reads its details). */
 const rowOf = (handle: string) =>
   document.querySelector<HTMLElement>(`[data-agent-handle="${handle}"] .ag-main`)!;
@@ -636,6 +701,15 @@ function showOption(label: string, count?: number): HTMLElement {
 /** The number a Show option shows. */
 function showCount(label: string): number {
   return Number(showOption(label).querySelector(".ag-fm-n")?.textContent);
+}
+/** Picks an arrangement ("By status", "By manager") in the filter menu. */
+function pickArrange(name: string) {
+  const arrange = within(filterMenu()).getByRole("radiogroup", { name: "Arrange" });
+  fireEvent.click(within(arrange).getByRole("radio", { name }));
+}
+/** Types `query` in the list's find field (Live keeps its search its own, not in the store). */
+function typeSearch(query: string) {
+  fireEvent.change(screen.getByLabelText("Find agents"), { target: { value: query } });
 }
 
 function teamKeyOfStoryFixture(row: AgentSessionRow): string | null {
@@ -714,6 +788,12 @@ useAgentListProjectionStore.subscribe((state, previous) => {
     statusReferences: rustStatusOrder(state.references, state.sessions),
   });
 });
+/** Pins or unpins `row` from its menu: the row's hover keeps only Quick look and Messages. */
+async function pinFromMenu(row: HTMLElement) {
+  fireEvent.contextMenu(row.querySelector(".ag-main") ?? row);
+  fireEvent.click(await screen.findByRole("menuitem", { name: /^(Pin|Unpin)$/ }));
+}
+
 function publishProjectionOwners(
   next: Partial<ReturnType<typeof useAgentListProjectionStore.getState>>,
 ) {
@@ -788,7 +868,8 @@ function DockSlotHost(props: React.ComponentProps<typeof NativeDockSlotHost>) {
   if (warmScopes.tierOf(props.teamKey) !== "active") warmScopes.activate(props.teamKey);
   return <NativeDockSlotHost {...props} />;
 }
-function renderList(teamKey = "team-1") {
+/** Publishes the roster `listResult` holds, its agents' processes known, for `teamKey`. */
+function publishRoster(teamKey: string) {
   fixtureTeamKey = teamKey;
   const state = useAgentStateStore.getState();
   for (const r of listResult) {
@@ -801,7 +882,16 @@ function renderList(teamKey = "team-1") {
       state.setProcessAgent(r.sessionId, "claude");
   }
   publishProjectionOwners({ sessions: listResult, error: null });
+}
+function renderList(teamKey = "team-1") {
+  publishRoster(teamKey);
   return render(<DockSlotHost teamKey={teamKey} visible />);
+}
+/** The workspace cards: the dock has no workspace arrangement, so they draw in Live's tile, which
+ *  lists `teamKey`'s agents only. */
+function renderCards(teamKey = "team-1") {
+  publishRoster(teamKey);
+  return render(<LiveAgents teamKey={teamKey} density="tile" />);
 }
 
 // The list's useSettled re-renders every mounted row once, 800 ms after it shows. A test that counts
@@ -873,6 +963,7 @@ beforeEach(() => {
   rolesResult = { roles: [] };
   roleConfigs = {};
   useRoleConfigsStore.setState({ byTeam: {}, errors: {} });
+  tilesOn = false;
   hiddenPaneTeams = [];
   teamFocusRestore = null;
   paneSearch = { query: "", status: "all" };
@@ -883,7 +974,6 @@ beforeEach(() => {
   progressBySessionMock = {};
   workspaceOrderState = {};
   railKeysMock = {};
-  customGroupsMock = {};
   trayModesMock = {};
   scrollAreaPx = 4000;
   useAgentStateStore.setState({
@@ -935,20 +1025,35 @@ describe("AgentsList", () => {
     };
     listResult = [row({ handle: "SW-A-1" }), row({ handle: "loose" })];
     terminalTabIndex = { "team-1": { "ws-b": [{ id: "tab-loose", sessionId: "sid-loose" }] } };
-    renderList();
+    renderCards();
     await waitFor(() =>
       expect(document.querySelector('[data-agent-handle="SW-A-1"]')).not.toBeNull(),
     );
     const auth = rowOf("SW-A-1");
-    // The card names the workspace and the agent runs here, so line two says neither; the
-    // tooltip keeps both.
-    expect(within(auth).getByTestId("agent-detail")).toHaveTextContent(/^Worker$/);
+    // The card names the workspace and the agent runs here, so line two says neither (Live's
+    // tile adds only its cost cell); the tooltip keeps both.
+    expect(within(auth).getByTestId("agent-detail")).toHaveTextContent(/^Worker—?$/);
     expect(auth).toHaveAttribute("title", expect.stringContaining("Worker · SW-A-1 · This Mac"));
     expect(within(agentRowButton(/loose/)).getByTestId("agent-detail")).toHaveTextContent(
-      /^Worker$/,
+      /^Worker—?$/,
     );
     // No workspace sections: one tree.
     expect(screen.queryByRole("region", { name: "SW-A-1" })).toBeNull();
+  });
+
+  it("a reported mood takes the status dot's place, and a steady row keeps its dot", async () => {
+    listResult = [row({ handle: "moody" }), row({ handle: "steady" })];
+    progressBySessionMock = { "sid-moody": { phase: "dev", mood: "struggling" } };
+    renderList();
+    await waitFor(() => expect(rowOf("moody")).toBeInTheDocument());
+    const moody = rowOf("moody");
+    expect(moody.querySelector(".ag-mood")).toHaveAttribute("data-mood", "struggling");
+    expect(moody.querySelector(".ag-mood")).toHaveAttribute("data-corner", "bottom-right");
+    expect(moody.querySelector(".ag-avatar-dot")).toBeNull();
+    expect(moody.querySelector(".ag-piece")).toBeNull();
+    const steady = rowOf("steady");
+    expect(steady.querySelector(".ag-mood")).toBeNull();
+    expect(steady.querySelector(".ag-avatar-dot")).not.toBeNull();
   });
 
   it("SW-AA-1: shows the agent's latest `signal_progress` note on the row", async () => {
@@ -979,7 +1084,7 @@ describe("AgentsList", () => {
     listResult = [row({ handle: "SW-A-1" }), row({ handle: "SW-A-2" })];
     renderList();
     const first = await screen.findByRole("button", { name: /SW-A-1/ });
-    fireEvent.click(first);
+    fireEvent.doubleClick(first);
     expect(activateTrayWorkspace).toHaveBeenCalledWith("team-1", "ws-a");
     expect(setActiveTerminalTab).toHaveBeenCalledWith("team-1", "tab-a", "ws-a");
     // The right-click menu no longer carries the retired side-panel action.
@@ -994,14 +1099,14 @@ describe("AgentsList", () => {
     listResult = [row({ handle: "SW-A-1" })];
     renderList();
     const button = await screen.findByRole("button", { name: /SW-A-1/ });
-    fireEvent.click(button);
+    fireEvent.doubleClick(button);
     expect(activateTrayWorkspace).toHaveBeenCalledWith("team-1", "ws-a");
     expect(setActiveTerminalTab).toHaveBeenCalledWith("team-1", "tab-a", "ws-a");
     expect(adoptTerminalSession).not.toHaveBeenCalled();
   });
 
   describe("every running agent is listed, and Show always lands", () => {
-    it("shows an open team group's rows like this team's, and Show switches to it", async () => {
+    it("shows an open team's rows like this team's, and Show switches to it", async () => {
       const setActiveTeam = vi.fn();
       useOrgStore.setState({ activeOrgSlug: "acme", setActiveTeam, setActiveOrg: vi.fn() });
       terminalTabIndex = {
@@ -1011,9 +1116,9 @@ describe("AgentsList", () => {
       listResult = [row({ handle: "elsewhere" })];
       renderList();
       const other = await screen.findByRole("button", { name: agentRow(/elsewhere/) });
-      // The group names the team, so the row's second line does not repeat it.
-      expect(within(other).getByTestId("agent-detail")).toHaveTextContent(/^Worker/);
-      fireEvent.click(other);
+      // No team is named: the row's second line leads with its workspace.
+      expect(within(other).getByTestId("agent-detail")).toHaveTextContent(/^ws-x/);
+      fireEvent.doubleClick(other);
       expect(setActiveTeam).toHaveBeenCalledWith("ops");
       expect(setActiveTerminalTab).toHaveBeenCalledWith("acme:ops", "tab-x", "ws-x");
     });
@@ -1085,7 +1190,7 @@ describe("AgentsList", () => {
       const docs = await screen.findByRole("button", { name: agentRow(/docs/) });
       expect(within(docs).getByTestId("agent-detail")).toHaveTextContent("Headless · run output");
       expect(within(docs).getByTestId("agent-headless-mark")).toBeInTheDocument();
-      fireEvent.click(docs);
+      fireEvent.doubleClick(docs);
       await waitFor(() =>
         expect(openAgentResult).toHaveBeenCalledWith({
           run_id: "run-h1",
@@ -1107,7 +1212,7 @@ describe("AgentsList", () => {
       expect(await screen.findByRole("menuitem", { name: "Show" })).toBeInTheDocument();
       expect(screen.queryByRole("menuitem", { name: "Bring to foreground" })).toBeNull();
       expect(screen.queryByRole("menuitem", { name: "Hide tab" })).toBeNull();
-      fireEvent.click(bg);
+      fireEvent.doubleClick(bg);
       await waitFor(() =>
         expect(adoptTerminalSession).toHaveBeenCalledWith("team-1", "sid-bg-agent", undefined, {
           isCurrent: expect.any(Function),
@@ -1155,7 +1260,7 @@ describe("AgentsList", () => {
         useAgentStateStore
           .getState()
           .recordProcess("remote-ended", { kind: "exited", code }, Infinity);
-        renderList();
+        renderCards();
         const button = await screen.findByRole("button", { name: agentRow(/finished/) });
         expect(button.querySelector(".ag-avatar-dot")).toHaveAttribute("data-mark", mark);
         expect(button.closest(".ag-row")).toHaveAttribute("data-dead", "true");
@@ -1222,15 +1327,15 @@ describe("AgentsList", () => {
       expect(await screen.findByRole("menuitem", { name: "Stop…" })).toHaveAttribute(
         "data-disabled",
       );
-      // No quick view for an offline agent: the menu has no "Quick view" item, and the row has
-      // no quick-view (terminal) button. The chat icon still opens its inbox.
+      // No quick view or Quick look for an offline agent: the menu has no "Quick view" item, and
+      // the row has no Quick look. The chat icon still opens its inbox.
       expect(screen.queryByRole("menuitem", { name: "Quick view" })).toBeNull();
       const farRow = far.closest(".ag-row") as HTMLElement;
-      expect(within(farRow).queryByTestId("agent-row-cli")).toBeNull();
+      expect(within(farRow).queryByTestId("agent-row-quick-look")).toBeNull();
       expect(within(farRow).getByTestId("agent-row-message")).toBeInTheDocument();
-      // Two hover actions are drawn, so line one makes room for two.
-      expect(farRow).toHaveAttribute("data-actions", "2");
-      expect(farRow.style.getPropertyValue("--ag-row-actions-n")).toBe("2");
+      // One hover action is drawn, so line one makes room for one.
+      expect(farRow).toHaveAttribute("data-actions", "1");
+      expect(farRow.style.getPropertyValue("--ag-row-actions-n")).toBe("1");
       // The hover says what works offline: Enter or Space shows it, the inbox takes mail, and only
       // the quick view needs the machine; Q and Option-click are not offered.
       const hover = far.getAttribute("title")!;
@@ -1495,22 +1600,50 @@ describe("AgentsList", () => {
         row({ handle: CTL, displayName: "Controller", agentRevision: "acme/team-1/controller@1" }),
         row({ handle: "manager", launchedBy: CTL }),
       ];
-      renderList();
+      renderCards();
       const ctl = await screen.findByRole("button", { name: agentRow(/Controller/) });
       // A root of the agents tree, not a pinned section above it.
       expect(ctl.closest("[data-row-index]")).toHaveAttribute("data-row-kind", "agent");
       expect(screen.queryByRole("region", { name: "Controller" })).toBeNull();
       expect(screen.queryByRole("button", { name: /Start Controller/ })).toBeNull();
       // Its role comes from the launch tree like any agent's: it launched one, so a manager.
-      expect(ctl.querySelector(".ag-piece")).toHaveAttribute(
-        "title",
-        "Hierarchy: Manager · launched 1",
-      );
+      expectRoleInTooltip(ctl, "Manager");
       expect(ctl.querySelector(".ag-face")).toHaveAttribute("data-face");
       // Role and Show under are offered, as for every agent.
       fireEvent.contextMenu(ctl);
       expect(await screen.findByRole("menuitem", { name: "Role" })).toBeInTheDocument();
       expect(screen.getByRole("menuitem", { name: "Face" })).toBeInTheDocument();
+    });
+
+    it("says the agents are loading, with no count, until the roster's first full read", async () => {
+      listResult = [];
+      renderCards();
+      act(() => publishProjectionOwners({ sessions: [], partial: true }));
+      expect(await screen.findByTestId("agents-loading")).toHaveTextContent("Loading agents…");
+      expect(screen.queryByText("No agents running")).toBeNull();
+      expect(screen.getByTestId("agents-count").textContent).toBe("");
+      act(() => publishProjectionOwners({ sessions: [], partial: false }));
+      expect(await screen.findByText("No agents running")).toBeInTheDocument();
+      expect(screen.queryByTestId("agents-loading")).toBeNull();
+      expect(screen.getByTestId("agents-count")).toHaveTextContent(/^0$/);
+    });
+
+    it("says why when the roster couldn't be read, never loading on, and Retry reads it again", async () => {
+      listResult = [];
+      renderCards();
+      // Once the list has settled, the next read fails.
+      expect(await screen.findByText("No agents running")).toBeInTheDocument();
+      // The failed read lands as the store's error (sessions unchanged, the roster not whole).
+      act(() => publishProjectionOwners({ partial: true, error: "team state is busy" }));
+      const alert = await screen.findByTestId("agents-roster-error");
+      expect(alert).toHaveTextContent("Couldn't load agents");
+      expect(alert).toHaveTextContent("team state is busy");
+      expect(screen.queryByTestId("agents-loading")).toBeNull();
+      expect(screen.queryByText("No agents running")).toBeNull();
+      // Retry reads again by the store's own reload (the fixture's refresh lands the roster).
+      fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+      expect(await screen.findByText("No agents running")).toBeInTheDocument();
+      expect(screen.queryByTestId("agents-roster-error")).toBeNull();
     });
 
     it("shows nothing for a team with no agents running but the empty state", async () => {
@@ -1546,7 +1679,7 @@ describe("AgentsList", () => {
       };
       terminalTabIndex = { "team-1": { "ws-a": [{ id: "tab-s", sessionId: "sid-solo" }] } };
       listResult = team();
-      renderList();
+      renderCards();
       await screen.findByRole("button", { name: rowName(/solo/) });
       fireEvent.change(search(), { target: { value: "auth" } });
       expect(rowButton(/solo/)).toBeInTheDocument();
@@ -1555,7 +1688,7 @@ describe("AgentsList", () => {
       expect(rowButton(/worker-b/)).toBeInTheDocument();
       fireEvent.change(search(), { target: { value: "nowhere-at-all" } });
       expect(screen.getByText("Nothing matches")).toBeInTheDocument();
-      fireEvent.click(screen.getByRole("button", { name: "Clear search, filters and teams" }));
+      fireEvent.click(screen.getByRole("button", { name: "Clear search and filters" }));
       expect(search()).toHaveValue("");
       expect(rowButton(/solo/)).toBeInTheDocument();
     });
@@ -1608,12 +1741,12 @@ describe("AgentsList", () => {
       renderList();
       await screen.findByRole("button", { name: /asker/ });
       expect(within(rowButton(/asker/)).getByTestId("needs-you-badge")).toHaveAccessibleName(
-        "Input needed",
+        "Waiting on you",
       );
       expect(within(rowButton(/gated/)).getByTestId("needs-you-badge")).toHaveAccessibleName(
-        "Needs approval",
+        "Waiting on you",
       );
-      expect(rowButton(/gated/)).toHaveTextContent("Waiting for your approval");
+      expect(rowButton(/gated/)).toHaveTextContent("Approve a request");
       expect(within(rowButton(/busy/)).queryByTestId("needs-you-badge")).toBeNull();
       expect(showCount("Needs you")).toBe(2);
     });
@@ -1708,19 +1841,93 @@ describe("AgentsList", () => {
       expect(paneSearch.status).toBe("all");
     });
 
-    it("a click on a waiting row reveals its terminal tab; Enter opens the quick-send popup instead", async () => {
+    it("a click on a waiting row opens its quick view; Enter reveals its terminal tab", async () => {
       terminalTabIndex = { "team-1": { "ws-a": [{ id: "tab-a", sessionId: "sid-asker" }] } };
       workspaces = { "team-1": [{ id: "ws-a" }] };
       listResult = [row({ handle: "asker" })];
       awaitingAnswer("sid-asker");
       renderList();
       const asker = await screen.findByRole("button", { name: /asker/ });
-      fireEvent.keyDown(asker, { key: "Enter" });
+      fireEvent.click(asker);
       expect(screen.getByRole("dialog", { name: "Quick view of asker" })).toBeInTheDocument();
       expect(activateTrayWorkspace).not.toHaveBeenCalled();
-      fireEvent.click(asker);
+      fireEvent.keyDown(asker, { key: "Enter" });
       expect(activateTrayWorkspace).toHaveBeenCalledWith("team-1", "ws-a");
       expect(setActiveTerminalTab).toHaveBeenCalledWith("team-1", "tab-a", "ws-a");
+    });
+
+    it("Q opens the popover on chat by default; the switch or ⌘I flips to CLI, remembered per agent", async () => {
+      popoverStart.view = "chat";
+      resetAgentPopoverViews();
+      try {
+        listResult = [row({ handle: "pinger" }), row({ handle: "other" })];
+        renderList();
+        const pinger = await screen.findByRole("button", { name: /pinger/ });
+        pinger.focus();
+        fireEvent.keyDown(pinger, { key: "q" });
+        const chat = screen.getByRole("dialog", { name: "Messages with pinger" });
+        expect(within(chat).queryByRole("button", { name: "Close" })).toBeNull();
+        expect(within(chat).getByRole("button", { name: "Chat" })).toHaveAttribute(
+          "aria-pressed",
+          "true",
+        );
+        fireEvent.click(within(chat).getByRole("button", { name: "CLI" }));
+        const cli = screen.getByRole("dialog", { name: "Quick view of pinger" });
+        expect(cli).toHaveAttribute("data-switched");
+        expect(within(cli).getByRole("button", { name: "CLI" })).toHaveAttribute(
+          "aria-pressed",
+          "true",
+        );
+        fireEvent.keyDown(document, { key: "Escape" });
+        expect(screen.queryByRole("dialog", { name: "Quick view of pinger" })).toBeNull();
+        expect(pinger).toHaveFocus();
+        // Opened again, it is where it was left; another agent is still on chat.
+        fireEvent.keyDown(pinger, { key: "q" });
+        expect(screen.getByRole("dialog", { name: "Quick view of pinger" })).not.toHaveAttribute(
+          "data-switched",
+        );
+        fireEvent.keyDown(document, { key: "Escape" });
+        const other = screen.getByRole("button", { name: /other/ });
+        other.focus();
+        fireEvent.keyDown(other, { key: "q" });
+        expect(screen.getByRole("dialog", { name: "Messages with other" })).toBeInTheDocument();
+      } finally {
+        popoverStart.view = "cli";
+        resetAgentPopoverViews();
+      }
+    });
+
+    it("the popover shows the agent's facts and its question, answered in place", async () => {
+      listResult = [row({ handle: "asker", story: "FIN-12" })];
+      useManagedSessionStore.setState({
+        states: { "sid-asker": "awaiting-answer" },
+        pendingAsks: {
+          q1: {
+            correlationId: "q1",
+            sessionId: "sid-asker",
+            question: "Carry the region through Q4?",
+            options: ["Yes, through Q4", "Only Q2–Q3"],
+          },
+        },
+      } as never);
+      projectSessionStatus("sid-asker", "awaiting-answer");
+      try {
+        renderList();
+        const asker = await screen.findByRole("button", { name: agentRow(/asker/) });
+        asker.focus();
+        fireEvent.keyDown(asker, { key: "q" });
+        const dialog = screen.getByRole("dialog", { name: "Quick view of asker" });
+        expect(within(dialog).getByTestId("agent-popup-facts")).toHaveTextContent("Story FIN-12");
+        const question = within(dialog).getByTestId("managed-question-panel");
+        expect(question).toHaveTextContent("Carry the region through Q4?");
+        expect(
+          within(question)
+            .getAllByTestId("ask-option")
+            .map((b) => b.textContent),
+        ).toEqual(["Yes, through Q4", "Only Q2–Q3"]);
+      } finally {
+        useManagedSessionStore.setState({ states: {}, pendingAsks: {} } as never);
+      }
     });
 
     it("Q on a focused row opens the quick-send popup for that agent", async () => {
@@ -1749,17 +1956,14 @@ describe("AgentsList", () => {
     });
   });
 
-  it("gives each agent a face with its role piece badged on it, the launcher a manager's", async () => {
+  it("gives each agent a face, and the role reads in its tooltip: the launcher a manager's", async () => {
     listResult = [row({ handle: "lead" }), row({ handle: "dev", launchedBy: "lead" })];
     renderList();
     await waitFor(() => expect(rowOf("lead")).toBeInTheDocument());
     const lead = rowOf("lead");
     expect(lead.querySelector(".ag-avatar .ag-face img")).not.toBeNull();
-    expect(lead.querySelector(".ag-avatar .ag-piece")).toHaveAttribute(
-      "title",
-      "Hierarchy: Manager · launched 1",
-    );
-    expect(rowOf("dev").querySelector(".ag-piece")).toHaveAttribute("title", "Hierarchy: Worker");
+    expectRoleInTooltip(lead, "Manager");
+    expectRoleInTooltip(rowOf("dev"), "Worker");
   });
 
   it("shows the role and avatar a launch assigned, through the roster's live union", async () => {
@@ -1777,18 +1981,16 @@ describe("AgentsList", () => {
     // The durable ledger never carries launch identity; reload unions it from the live rows.
     await act(() => useAgentListProjectionStore.getState().reload());
     const reviewer = await screen.findByRole("button", { name: agentRow(/Reviewer|reviewer/) });
-    expect(reviewer.querySelector(".ag-piece")).toHaveAttribute("title", "Hierarchy: Reviewer");
+    expectRoleInTooltip(reviewer, "Reviewer");
     expect(reviewer.querySelector(".ag-face")).toHaveAttribute(
       "data-face",
       "builtin-funny:skeptical-goat",
     );
     // Without them, the derived role and the fallback face apply.
     const worker = agentRowButton(/worker/i);
-    expect(worker.querySelector(".ag-piece")).toHaveAttribute("title", "Hierarchy: Worker");
+    expectRoleInTooltip(worker, "Worker");
     expect(worker.querySelector(".ag-face img")).not.toBeNull();
-    expect(
-      agentRowButton(/^(?!.*(reviewer|worker)).*SW-1/i).querySelector(".ag-piece"),
-    ).toHaveAttribute("title", "Hierarchy: Manager · launched 2");
+    expectRoleInTooltip(agentRowButton(/^(?!.*(reviewer|worker)).*SW-1/i), "Manager");
   });
 
   it("marks due the remote session a routine's wake is queued on, never a local one (SW-AGR-5)", async () => {
@@ -1885,9 +2087,9 @@ describe("AgentsList", () => {
       // An agent the remote one launched names it by its session id.
       row({ handle: "SW-1#helper", launchedBy: "remote-sess-1" }),
     ];
-    renderList();
+    renderCards();
     const remote = await screen.findByRole("button", { name: agentRow(/Worker 1/) });
-    expect(remote.querySelector(".ag-piece")).toHaveAttribute("title", "Hierarchy: Reviewer");
+    expectRoleInTooltip(remote, "Reviewer");
     expect(remote.querySelector(".ag-face")).toHaveAttribute(
       "data-face",
       "builtin-funny:skeptical-goat",
@@ -2046,7 +2248,7 @@ describe("AgentsList", () => {
       renderList();
       await screen.findByRole("button", { name: rowName(/gate/) });
       expect(within(rowButton(/gate/)).getByTestId("needs-you-badge")).toHaveAccessibleName(
-        "Needs approval",
+        "Waiting on you",
       );
       expect(within(rowButton(/oops/)).getByTestId("needs-you-badge")).toHaveAccessibleName(
         "Error",
@@ -2122,7 +2324,7 @@ describe("AgentsList", () => {
       renderList();
       await screen.findByRole("button", { name: rowName(/by hand/) });
       expect(within(rowButton(/by hand/)).getByTestId("needs-you-badge")).toHaveAccessibleName(
-        "Input needed",
+        "Waiting on you",
       );
       expect(filterCount("Needs you")).toBe(1);
     });
@@ -2158,9 +2360,9 @@ describe("AgentsList", () => {
       expect(filterCount("Working")).toBe(0);
     });
 
-    it("signal_progress blocked renders 'Blocked: {note}', NOT 'Waiting for your approval'", async () => {
+    it("signal_progress blocked renders 'Blocked: {note}', NOT 'Approve a request'", async () => {
       // The regression: `signal_progress {phase:"blocked"}` reused the
-      // permission dot and the row read "Waiting for your approval" — the
+      // permission dot and the row read "Approve a request" — the
       // permission copy, pinned on a session the operator never asked to
       // approve. carries blocked as its own needs-you kind.
       listResult = [row({ handle: "worker-b" })];
@@ -2181,10 +2383,11 @@ describe("AgentsList", () => {
       renderList();
       const r = await screen.findByRole("button", { name: rowName(/worker-b/) });
       expect(r).toHaveTextContent("Blocked: disk full — invoking bmad-build fails");
-      expect(r).not.toHaveTextContent("Waiting for your approval");
+      expect(r).not.toHaveTextContent("Approve a request");
       const dot = within(r).getByTestId("needs-you-badge");
       expect(dot).toHaveAttribute("data-mark", "blocked");
       expect(dot).toHaveAccessibleName("Blocked");
+      // Blocked waits on the person: the host's needs-you set holds its item.
       expect(filterCount("Needs you")).toBe(1);
     });
 
@@ -2210,7 +2413,7 @@ describe("AgentsList", () => {
           Infinity,
         );
         projectSessionStatus("sid-recovering", "tool-running");
-        renderList();
+        renderCards();
         const button = await screen.findByRole("button", { name: rowName(/recovering/) });
         for (const freshness of ["recovering", "unavailable"] as const) {
           act(() =>
@@ -2250,7 +2453,7 @@ describe("AgentsList", () => {
       });
       useAgentStateStore.getState().recordActivity(snapshot(1, 4), Infinity);
       projectSessionStatus("sid-parent", "thinking", { subagents: 4 });
-      renderList();
+      renderCards();
       const button = await screen.findByRole("button", { name: rowName(/parent/) });
       expect(dotOf(/parent/)).toHaveAttribute("data-mark", "thinking");
       expect(dotOf(/parent/)).toHaveAccessibleName("Working · 4 subagents");
@@ -2317,14 +2520,17 @@ describe("AgentsList", () => {
       const mark = within(button).getByRole("img", { name: "3 subagents running" });
       expect(mark).toHaveAttribute("title", "3 subagents running");
       expect(mark).toHaveTextContent("3");
+      // Line one is the name; the status line says "Working", the mark, then the launch prompt
+      // (which truncates first).
       const title = button.querySelector(".ag-title")!;
-      expect(title).toHaveClass("ag-title-split");
-      // Line one: the name, "Working", the mark, then the launch prompt (which truncates first).
-      expect(title.querySelector(".ag-title-lead")).toHaveTextContent(/^parent · Working$/);
-      expect(title.querySelector(".ag-title-rest")).toHaveTextContent(
+      expect(title).toHaveClass("ag-title-line");
+      expect(title).toHaveTextContent(/^parent$/);
+      const status = button.querySelector("[data-testid=agent-status-line]")!;
+      expect(status).toHaveTextContent(/^Working/);
+      expect(status.querySelector(".ag-title-rest")).toHaveTextContent(
         "· Own the navigation story end to end",
       );
-      expect(title).not.toHaveTextContent("subagents");
+      expect(status).not.toHaveTextContent("subagents");
       // The tooltip keeps the full words.
       expect(button.getAttribute("title")).toContain("parent · Working · 3 subagents");
       // The quick view's header says it as the row does.
@@ -2354,17 +2560,17 @@ describe("AgentsList", () => {
       expect(r.getAttribute("title")).not.toContain("disk full");
     });
 
-    it("a real PermissionRequest still renders 'Waiting for your approval' (NOT blocked)", async () => {
+    it("a real PermissionRequest still renders 'Approve a request' (NOT blocked)", async () => {
       listResult = [row({ handle: "worker-c" })];
       await hookOn("sid-worker-c", "PermissionRequest");
       projectSessionStatus("sid-worker-c", "paused");
       renderList();
       const r = await screen.findByRole("button", { name: rowName(/worker-c/) });
-      expect(r).toHaveTextContent("Waiting for your approval");
+      expect(r).toHaveTextContent("Approve a request");
       expect(r).not.toHaveTextContent(/^Blocked/);
       const dot = within(r).getByTestId("needs-you-badge");
       expect(dot).toHaveAttribute("data-mark", "permission");
-      expect(dot).toHaveAccessibleName("Needs approval");
+      expect(dot).toHaveAccessibleName("Waiting on you");
     });
 
     it("a subsequent progress tick clears the blocked state", async () => {
@@ -2482,11 +2688,11 @@ describe("AgentsList", () => {
       handWorld();
       await hook("pty-hand", "PermissionRequest");
       projectSessionStatus("pty-hand", "paused");
-      renderList();
+      renderCards();
       const agent = await screen.findByRole("button", { name: agentRow(/remote codesensemcp/) });
       expect(agent.querySelector(".ag-face img")).not.toBeNull();
-      expect(agent.querySelector(".ag-piece")).toHaveAttribute("title", "Hierarchy: Worker");
-      expect(agent).toHaveTextContent("Waiting for your approval");
+      expectRoleInTooltip(agent, "Worker");
+      expect(agent).toHaveTextContent("Approve a request");
       // The pawn says Worker; line two says what runs it.
       expect(within(agent).getByTestId("agent-detail")).toHaveTextContent(/^Claude/);
       expect(within(agent).getByTestId("needs-you-badge")).toBeInTheDocument();
@@ -2580,7 +2786,7 @@ describe("AgentsList", () => {
       projectSessionStatus("pty-hand", "paused");
       renderList();
       const agent = await screen.findByRole("button", { name: agentRow(/remote codesensemcp/) });
-      expect(agent).toHaveTextContent("Waiting for your approval");
+      expect(agent).toHaveTextContent("Approve a request");
       expect(within(agent).getByTestId("needs-you-badge")).toBeInTheDocument();
     });
 
@@ -2590,10 +2796,7 @@ describe("AgentsList", () => {
       await hook("pty-hand", "PreToolUse");
       renderList();
       await screen.findAllByRole("button", { name: agentRow(/remote codesensemcp/) });
-      expect(rowOf("pty-hand").querySelector(".ag-piece")).toHaveAttribute(
-        "title",
-        "Hierarchy: Manager · launched 1",
-      );
+      expectRoleInTooltip(rowOf("pty-hand"), "Manager");
     });
   });
 
@@ -2614,12 +2817,9 @@ describe("AgentsList", () => {
       renderList();
       await waitFor(() => expect(rowOf("dev")).toBeInTheDocument());
       const dev = rowOf("dev");
-      expect(dev.querySelector(".ag-piece")).toHaveAttribute("title", "Hierarchy: QA");
+      expectRoleInTooltip(dev, "QA");
       expect(dev.querySelector(".ag-face")).toHaveAttribute("data-face", "builtin-crest:red-bolt");
-      expect(rowOf("lead").querySelector(".ag-piece")).toHaveAttribute(
-        "title",
-        "Hierarchy: Worker",
-      );
+      expectRoleInTooltip(rowOf("lead"), "Worker");
     });
 
     it("lists the row's own team's packs in its Face menu, and offers no share for another team", async () => {
@@ -2757,19 +2957,16 @@ describe("AgentsList", () => {
       expect(setAgentIdentity).toHaveBeenLastCalledWith("team-1", "dev", { face: null });
     });
 
-    it("numbers agents wearing the same face by start time; a unique face has no number", async () => {
+    it("draws no number on a face, even for agents wearing the same face", async () => {
       listResult = [
         row({ handle: "second", startedAtMs: 20, avatar: "builtin-funny:tie-cat" }),
         row({ handle: "first", startedAtMs: 10, avatar: "builtin-funny:tie-cat" }),
-        row({ handle: "own", startedAtMs: 5, avatar: "builtin-funny:fine-dog" }),
       ];
       renderList();
-      const tagOf = (re: RegExp) =>
-        agentRowButton(re).querySelector("[data-testid=agent-face-tag]")?.textContent ?? null;
       await screen.findByRole("button", { name: agentRow(/second/) });
-      expect(tagOf(/first/)).toBe("1");
-      expect(tagOf(/second/)).toBe("2");
-      expect(tagOf(/\bown\b/)).toBeNull();
+      for (const name of [/first/, /second/]) {
+        expect(agentRowButton(name).querySelector("[data-testid=agent-face-tag]")).toBeNull();
+      }
     });
 
     it("drops looks chosen for sessions that are gone once the roster loads, in every team", async () => {
@@ -2834,7 +3031,17 @@ describe("AgentsList", () => {
       });
     });
 
-    it("the row's terminal icon opens the quick view for that agent; the chat icon opens its inbox chat and leaves the CLI where it is", async () => {
+    it("an ended agent offers no Quick look: there is nowhere to go to", async () => {
+      listResult = [row({ handle: "gone", effectiveStatus: "done" }), row({ handle: "live" })];
+      renderCards();
+      await screen.findByRole("button", { name: agentRow(/live/) });
+      const rowEl = (h: string) =>
+        document.querySelector(`[data-agent-handle="${h}"]`) as HTMLElement;
+      expect(within(rowEl("live")).getByTestId("agent-row-quick-look")).toBeInTheDocument();
+      expect(within(rowEl("gone")).queryByTestId("agent-row-quick-look")).toBeNull();
+    });
+
+    it("the row's Quick look makes the agent present; the chat icon opens its inbox chat and leaves the CLI where it is", async () => {
       terminalTabIndex = {
         "team-1": { "ws-a": [{ id: "tab-a", sessionId: "sid-SW-1#triage" }] },
       };
@@ -2843,13 +3050,15 @@ describe("AgentsList", () => {
         row({ handle: "SW-1#triage", agentRevision: "acme/backend/triage@3" }),
         row({ handle: "bare" }),
       ];
-      renderList();
-      const [triage] = await screen.findAllByTestId("agent-row-cli");
+      renderCards();
+      const [triage] = await screen.findAllByTestId("agent-row-quick-look");
       fireEvent.click(triage);
-      expect(
-        screen.getByRole("dialog", { name: "Quick view of SW-1 · Triage" }),
-      ).toBeInTheDocument();
-      // The quick view leaves the CLI on the user's current tab; the inbox waits on the agent's.
+      // The presence quick look takes it from here: presence goes to the agent, with its chat.
+      expect(openAgentQuickLook).toHaveBeenCalledWith({
+        role: "SW-1#triage",
+        session: "sid-SW-1#triage",
+      });
+      // The CLI stays on the user's current tab; the inbox waits on the agent's.
       expect(activateTrayWorkspace).not.toHaveBeenCalled();
       expect(useAgentInboxRailStore.getState().bySession["sid-SW-1#triage"]).toBeUndefined();
       fireEvent.keyDown(document, { key: "Escape" });
@@ -2941,6 +3150,14 @@ describe("AgentsList", () => {
             null,
             null,
             null,
+            null,
+            // No frame, and `appInbox`: the app's own inbox sends as the Inbox pane.
+            null,
+            true,
+            // The chat names the send, so its row and the stored message are one row.
+            expect.any(String),
+            // No staged image.
+            null,
           ),
         );
         await waitFor(() => expect(box).toHaveValue(""));
@@ -2949,14 +3166,37 @@ describe("AgentsList", () => {
         expect(toast).not.toHaveBeenCalledWith(expect.stringMatching(/^Sent to/));
       });
 
-      it("a send that fails keeps the message and says so", async () => {
+      it("a send that fails stays in the thread with its text, says why, and offers no Retry for a refusal", async () => {
         sendInboxAsHuman.mockResolvedValueOnce({ status: "invalid", message: "nope" });
         const dialog = await openChat();
         const box = await within(dialog).findByRole("textbox", { name: "Message" });
         fireEvent.change(box, { target: { value: "Try this" } });
         fireEvent.keyDown(box, { key: "Enter" });
-        expect(await within(dialog).findByTestId("ibx-send-failed")).toBeVisible();
-        expect(box).toHaveValue("Try this");
+        // The box clears at once and the message stays as a row marked not sent.
+        const alert = await within(dialog).findByTestId("ibx-send-row-failed");
+        expect(alert).toBeVisible();
+        expect(alert).toHaveTextContent("Not sent: nope");
+        expect(box).toHaveValue("");
+        const row = alert.closest(".ibx-m") as HTMLElement;
+        expect(row).toHaveTextContent("Try this");
+        // The backend refused it, so sending it again as it stands would be refused too.
+        expect(within(row).queryByRole("button", { name: "Retry" })).toBeNull();
+        expect(within(row).getByRole("button", { name: "Dismiss" })).toBeVisible();
+      });
+
+      it("a send that cannot reach the backend offers Retry, which sends it again under the same id", async () => {
+        sendInboxAsHuman.mockRejectedValueOnce(new Error("connection reset"));
+        const dialog = await openChat();
+        const box = await within(dialog).findByRole("textbox", { name: "Message" });
+        fireEvent.change(box, { target: { value: "Again please" } });
+        fireEvent.keyDown(box, { key: "Enter" });
+        const alert = await within(dialog).findByTestId("ibx-send-row-failed");
+        fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+        await waitFor(() => expect(sendInboxAsHuman).toHaveBeenCalledTimes(2));
+        const [first, second] = sendInboxAsHuman.mock.calls;
+        expect(first[2]).toBe("Again please");
+        expect(second[2]).toBe("Again please");
+        expect(second[10]).toBe(first[10]);
       });
 
       it("an agent with no messages says so", async () => {
@@ -2965,9 +3205,9 @@ describe("AgentsList", () => {
         expect(await within(dialog).findByText("No messages yet")).toBeVisible();
       });
 
-      it("Open in CLI shows its tab and opens its inbox rail", async () => {
+      it("Go to tile shows its tab and opens its inbox rail", async () => {
         const dialog = await openChat();
-        fireEvent.click(within(dialog).getByTestId("agent-inbox-chat-open-cli"));
+        fireEvent.click(within(dialog).getByRole("button", { name: "Go to tile" }));
         expect(screen.queryByTestId("agent-inbox-chat")).toBeNull();
         expect(activateTrayWorkspace).toHaveBeenCalledWith("team-1", "ws-a");
         await waitFor(() =>
@@ -3007,7 +3247,7 @@ describe("AgentsList", () => {
       listResult = [row({ handle: "SW-1#triage", agentRevision: "acme/backend/triage@3" })];
       renderList();
       const row1 = agentRowButton(/SW-1 · Triage/);
-      fireEvent.click(row1);
+      fireEvent.doubleClick(row1);
       expect(useAgentInboxRailStore.getState().bySession["sid-SW-1#triage"]).toBeUndefined();
       expect(activateTrayWorkspace).toHaveBeenCalledWith("team-1", "ws-a");
     });
@@ -3027,12 +3267,10 @@ describe("AgentsList", () => {
       await screen.findByRole("button", { name: agentRow(/mgr-1/) });
       expect(screen.queryByTestId("agents-pinned")).toBeNull();
 
-      fireEvent.click(
-        within(
-          Array.from(document.querySelectorAll<HTMLElement>("[data-row-index]")).find((el) =>
-            /mgr-1/.test(el.textContent ?? ""),
-          )!,
-        ).getAllByTestId("agent-row-pin")[0],
+      await pinFromMenu(
+        Array.from(document.querySelectorAll<HTMLElement>("[data-row-index]")).find((el) =>
+          /mgr-1/.test(el.textContent ?? ""),
+        )!,
       );
       // Only that session is pinned, not every session of its saved Agent.
       expect(pinAgent).toHaveBeenCalledWith(
@@ -3048,15 +3286,12 @@ describe("AgentsList", () => {
       listResult = [row({ handle: "mgr-1", agentRevision: "acme/backend/manager@2" })];
       const { rerender } = renderList();
       await screen.findByRole("button", { name: agentRow(/mgr-1/) });
-      const pin = screen.getByTestId("agent-row-pin");
-      expect(pin.closest("[title]")).toHaveAttribute(
-        "title",
-        "Pin mgr-1: it stays on top until it ends",
-      );
-      fireEvent.click(pin);
+      await pinFromMenu(agentRowButton(/mgr-1/).closest(".ag-row") as HTMLElement);
       rerender(list());
-      // The row's own pin button unpins it: the pin and the row share one id.
-      fireEvent.click(within(pinnedGroup()).getByRole("button", { name: "Unpin" }));
+      // The row's own menu unpins it: the pin and the row share one id.
+      await pinFromMenu(
+        within(pinnedGroup()).getAllByRole("button")[0].closest(".ag-row") as HTMLElement,
+      );
       expect(unpinAgents).toHaveBeenCalledWith("team-1", [sessionPinId("team-1", "mgr-1")]);
     });
 
@@ -3156,6 +3391,14 @@ describe("AgentsList", () => {
       expect(agentReadRoles).toHaveBeenCalledWith({ org: "acme", team: "backend" });
       // A lapsed registration holds nothing.
       expect(screen.getAllByTestId("agent-holds")).toHaveLength(1);
+      // The role is the row's name; the session's own name moves to its tooltip.
+      const triagerRow = screen.getByRole("button", { name: agentRow(/triager/) });
+      const rowName = triagerRow.querySelector(".ag-name");
+      expect(rowName).toHaveTextContent(/^Triage$/);
+      expect(rowName).toHaveAttribute(
+        "title",
+        expect.stringMatching(/^Triage \(session: .*triager/),
+      );
 
       fireEvent.contextMenu(screen.getByRole("button", { name: agentRow(/triager/) }));
       fireEvent.click(await screen.findByRole("menuitem", { name: "Release role Triage" }));
@@ -3198,7 +3441,6 @@ describe("AgentsList", () => {
         within(pinnedRow() as HTMLElement).getByRole("img", { name: "Tab hidden" }),
       ).toBeVisible();
       expect(within(pinnedRow() as HTMLElement).getByTestId("agent-pin-mark")).toBeVisible();
-      expect(within(pinnedRow() as HTMLElement).getByTestId("agent-row-pin")).toBeInTheDocument();
 
       panelWidth = 236;
       rerender(list());
@@ -3227,7 +3469,7 @@ describe("AgentsList", () => {
         screen.getByRole("button", { name: agentRow(/long/) }).closest(".ag-row") as HTMLElement;
       // Wide: the row says how many actions it shows, and line one reserves that much room.
       const actions = within(rowEl()).getAllByRole("button", {
-        name: /^(Quick view|Messages|Pin|Unpin)$/,
+        name: /^(Quick look|Messages)$/,
       });
       expect(rowEl()).toHaveAttribute("data-actions", String(actions.length));
       expect(rowEl().style.getPropertyValue("--ag-row-actions-n")).toBe(String(actions.length));
@@ -3304,18 +3546,15 @@ describe("AgentsList", () => {
       expect(mark!.getAttribute("data-mark")).toBe("tool");
     });
 
-    it("needs-you now reads as a 2px amber left bar, not a full-row wash", () => {
-      // Verifying the shipped stylesheet — a regression that re-adds `background-color`
-      // on `.ag-row[data-needs="true"]` is caught here.
+    it("a pinned row keeps its pin mark on hover: the hover actions have no Pin to say it", () => {
       const css = readFileSync(resolve(__dirname, "../../../styles/agents.css"), "utf-8");
-      // The `::after` left bar is defined.
-      expect(css).toMatch(
-        /\.ag-row\[data-needs="true"\]::after\s*\{[^}]*background:\s*var\(--cs-status-needs\)/,
-      );
-      // The old full-row wash on the row itself is gone (no `background-color` directly
-      // on the `[data-needs]` selector). We allow it inside `::after` and `:hover`.
-      const needsRule = css.match(/\.ag-row\[data-needs="true"\]\s*\{[^}]*\}/m);
-      expect(needsRule).toBeNull();
+      expect(css).not.toMatch(/:hover \.ag-pin-mark[^{]*\{[^}]*display:\s*none/);
+    });
+
+    it("needs-you reads in its section and status word: no side bar, no full-row wash", () => {
+      const css = readFileSync(resolve(__dirname, "../../../styles/agents.css"), "utf-8");
+      expect(css).not.toMatch(/\.ag-row\[data-needs(-below)?="true"\]::after/);
+      expect(css.match(/\.ag-row\[data-needs="true"\]\s*\{[^}]*\}/m)).toBeNull();
     });
 
     it("the warm-amber workspace count badge turns on when a member needs you", async () => {
@@ -3328,7 +3567,7 @@ describe("AgentsList", () => {
         }),
       );
       projectSessionStatus("sid-worker", "paused");
-      renderList();
+      renderCards();
       await screen.findByTestId("agents-workspace-group");
       const count = within(screen.getByTestId("agents-workspace-group")).getByText(/^\d+$/);
       expect(count).toHaveAttribute("data-has-needs", "true");
@@ -3346,7 +3585,7 @@ describe("AgentsList", () => {
       // Both agents working (PreToolUse hook → `running`) — no needs-you member in
       // the group, so no amber badge.
       hooked("sid-lead", "sid-worker");
-      renderList();
+      renderCards();
       await screen.findByTestId("agents-workspace-group");
       const count = within(screen.getByTestId("agents-workspace-group")).getByText(/^\d+$/);
       expect(count).not.toHaveAttribute("data-has-needs");
@@ -3416,7 +3655,7 @@ describe("AgentsList", () => {
     it("a row drawn under its launcher has no via chip; listed elsewhere, it has one with the mock's glyph", async () => {
       twoAgentsOneWs();
       hooked("sid-lead", "sid-worker");
-      renderList();
+      renderCards();
       await screen.findByRole("button", { name: agentRow(/worker/) });
       // The indent already says the worker runs under lead.
       expect(screen.queryByTestId("agent-manager-pill")).toBeNull();
@@ -3455,7 +3694,7 @@ describe("AgentsList", () => {
       expect(bg).toHaveAttribute("title", expect.stringContaining("Tab hidden, still running"));
       expect(within(agentRowButton(/lead/)).queryByRole("img", { name: "Tab hidden" })).toBeNull();
 
-      fireEvent.click(bg);
+      fireEvent.doubleClick(bg);
       await waitFor(() =>
         expect(restoreHiddenTerminalTab).toHaveBeenCalledWith("team-1", "ws-login", "tab-bg"),
       );
@@ -3546,15 +3785,12 @@ describe("AgentsList", () => {
     const workspaceGroup = (id: string) =>
       document.querySelector<HTMLElement>(`[data-group-key="${id}"]`)!;
 
-    it("every visible team's agents show team › workspace › agent, with Workspace as the default and no retired density controls", async () => {
+    it("every open team's agents show in one list, by status, with no team header and no retired density controls", async () => {
       twoTeams();
       renderList();
       await screen.findByRole("button", { name: agentRow(/elsewhere/) });
-      expect(screen.getAllByTestId("agents-team-group")).toHaveLength(2);
-      expect(rowOf("worker").closest("[data-row-index]")).toHaveAttribute(
-        "data-ws-key",
-        "team-1|ws-a",
-      );
+      expect(document.querySelector("[data-team-key], .ag-team")).toBeNull();
+      expect(document.querySelectorAll(".ag-status-head").length).toBeGreaterThan(0);
       expect(screen.queryByRole("radiogroup")).toBeNull();
       expect(screen.queryByRole("button", { name: /^(Flat|Cozy|Compact)$/ })).toBeNull();
       expect(screen.getByTestId("agents-count")).toHaveTextContent(/^3$/);
@@ -3566,20 +3802,6 @@ describe("AgentsList", () => {
       await screen.findByRole("button", { name: agentRow(/elsewhere/) });
       fireEvent.change(screen.getByLabelText("Find agents"), { target: { value: "elsewhere" } });
       expect(screen.getByTestId("agents-count")).toHaveTextContent(/^1\/3$/);
-    });
-
-    it("the Teams checklist hides a team, and no 'All teams' control exists", async () => {
-      twoTeams();
-      const { rerender } = renderList();
-      await screen.findByRole("button", { name: agentRow(/elsewhere/) });
-      const menu = filterMenu();
-      expect(within(menu).getByText("acme")).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: /all teams/i })).toBeNull();
-      fireEvent.click(within(menu).getByRole("checkbox", { name: /ops/ }));
-      expect(setAgentsPaneTeamHidden).toHaveBeenCalledWith("acme:ops", true);
-      rerenderPane(rerender);
-      expect(screen.queryByRole("button", { name: agentRow(/elsewhere/) })).toBeNull();
-      expect(screen.getByRole("button", { name: agentRow(/worker/) })).toBeInTheDocument();
     });
 
     it("switching the active team leaves the team order as it was", async () => {
@@ -3636,166 +3858,31 @@ describe("AgentsList", () => {
       hiddenPaneTeams = [];
     });
 
-    it("the Teams checklist will not hide the last team in view", async () => {
-      twoTeams();
-      hiddenPaneTeams = ["acme:ops"];
-      renderList();
-      await screen.findByRole("button", { name: agentRow(/worker/) });
-      const menu = filterMenu();
-      const shown = within(menu)
-        .getAllByRole("checkbox")
-        .find((c) => (c as HTMLInputElement).checked);
-      expect(shown).toBeDefined();
-      fireEvent.click(shown!);
-      expect(setAgentsPaneTeamHidden).not.toHaveBeenCalledWith("team-1", true);
-      hiddenPaneTeams = [];
-    });
-
-    it("a team header reads org › team, folds on click, and shows its need-you count folded", async () => {
-      twoTeams();
-      awaitingAnswer("sid-elsewhere");
-      const { rerender } = renderList();
-      await screen.findByRole("button", { name: agentRow(/elsewhere/) });
-      const head = screen.getByRole("button", { name: /^acme.*ops$/ });
-      expect(head).toHaveAttribute("aria-expanded", "true");
-      fireEvent.click(head);
-      expect(setAgentsPaneFold).toHaveBeenCalledWith("#team-fold:acme:ops", true);
-      rerenderPane(rerender);
-      expect(screen.queryByRole("button", { name: agentRow(/elsewhere/) })).toBeNull();
-      expect(screen.getByLabelText("1 need you")).toBeInTheDocument();
-    });
-
-    describe("a team header's funnel", () => {
-      const teamFunnel = (teamKey: string) =>
-        document.querySelector<HTMLButtonElement>(
-          `[data-team-key="${teamKey}"] [data-testid="agents-team-funnel"]`,
-        )!;
-      const teamChip = () => document.querySelector<HTMLElement>('.ag-chip[data-chip="team"]');
-
-      it("shows only its team by hiding every other one, and lights while on", async () => {
-        twoTeams();
-        const { rerender } = renderList();
-        await screen.findByRole("button", { name: agentRow(/elsewhere/) });
-        expect(teamFunnel("acme:ops")).toHaveAttribute("aria-pressed", "false");
-        fireEvent.click(teamFunnel("team-1"));
-        expect(setAgentsPaneTeamScope).toHaveBeenLastCalledWith(["acme:ops"], {
-          teamKey: "team-1",
-          hidden: [],
-        });
-        expect(setAgentsPaneFold).not.toHaveBeenCalled();
-        rerenderPane(rerender);
-        expect(screen.queryByRole("button", { name: agentRow(/elsewhere/) })).toBeNull();
-        expect(screen.getByRole("button", { name: agentRow(/worker/) })).toBeInTheDocument();
-        expect(teamFunnel("team-1")).toHaveAttribute("aria-pressed", "true");
-        expect(teamFunnel("team-1")).toHaveAttribute("title", "Show the other teams again");
-        expect(teamChip()).toHaveTextContent(/^Team: /);
-      });
-
-      it("a second click puts back exactly what was hidden before", async () => {
-        twoTeams();
-        // A team hidden before the funnel that the pane no longer lists.
-        hiddenPaneTeams = ["old:closed"];
-        const { rerender } = renderList();
-        await screen.findByRole("button", { name: agentRow(/worker/) });
-        fireEvent.click(teamFunnel("acme:ops"));
-        expect(hiddenPaneTeams).toEqual(["old:closed", "team-1"]);
-        rerenderPane(rerender);
-        expect(screen.queryByRole("button", { name: agentRow(/worker/) })).toBeNull();
-        fireEvent.click(teamFunnel("acme:ops"));
-        expect(setAgentsPaneTeamScope).toHaveBeenLastCalledWith(["old:closed"], null);
-        rerenderPane(rerender);
-        expect(screen.getByRole("button", { name: agentRow(/worker/) })).toBeInTheDocument();
-        expect(teamFunnel("acme:ops")).toHaveAttribute("aria-pressed", "false");
-      });
-
-      it("its chip names the team, and clearing the chip shows the other teams again", async () => {
-        twoTeams();
-        const { rerender } = renderList();
-        await screen.findByRole("button", { name: agentRow(/elsewhere/) });
-        fireEvent.click(teamFunnel("acme:ops"));
-        rerenderPane(rerender);
-        expect(teamChip()).toHaveTextContent("Team: ops");
-        // The chip replaces the "hidden" chip: the pane names what shows, once.
-        expect(document.querySelectorAll(".ag-chip")).toHaveLength(1);
-        fireEvent.click(screen.getByRole("button", { name: "Show the other teams" }));
-        expect(setAgentsPaneTeamScope).toHaveBeenLastCalledWith([], null);
-        rerenderPane(rerender);
-        expect(teamChip()).toBeNull();
-        expect(screen.getByRole("button", { name: agentRow(/worker/) })).toBeInTheDocument();
-      });
-
-      it("agrees with the filter menu's Teams checklist, both ways", async () => {
-        twoTeams();
-        const { rerender } = renderList();
-        await screen.findByRole("button", { name: agentRow(/elsewhere/) });
-        fireEvent.click(teamFunnel("acme:ops"));
-        rerenderPane(rerender);
-        const menu = filterMenu();
-        expect(within(menu).getByRole("checkbox", { name: /ops/ })).toBeChecked();
-        const others = within(menu)
-          .getAllByRole("checkbox")
-          .filter((c) => !/ops/.test(c.closest("label")?.textContent ?? ""));
-        expect(others.length).toBeGreaterThan(0);
-        for (const c of others) expect(c).not.toBeChecked();
-        // Showing a team again from the checklist turns the funnel off.
-        fireEvent.click(others[0]!);
-        rerenderPane(rerender);
-        expect(teamFunnel("acme:ops")).toHaveAttribute("aria-pressed", "false");
-        expect(teamChip()).toBeNull();
-        // Hiding the other team from the checklist turns this team's funnel on.
-        hiddenPaneTeams = ["team-1"];
-        rerenderPane(rerender);
-        expect(teamFunnel("acme:ops")).toHaveAttribute("aria-pressed", "true");
-        expect(teamChip()).toHaveTextContent("Team: ops");
-      });
-
-      it("is a real button that takes keyboard focus, shown on focus as on hover", async () => {
-        twoTeams();
-        renderList();
-        await screen.findByRole("button", { name: agentRow(/elsewhere/) });
-        const funnel = screen.getByRole("button", { name: "Filter to ops" });
-        expect(funnel.tagName).toBe("BUTTON");
-        expect(funnel).not.toHaveAttribute("tabindex", "-1");
-        funnel.focus();
-        expect(funnel).toHaveFocus();
-        const css = readFileSync(resolve(__dirname, "../../../styles/agents.css"), "utf-8");
-        expect(css).toMatch(/\.ag-team:focus-within \.ag-team-funnel/);
-        expect(css).toMatch(/\.ag-team-funnel:focus-visible \{\s*outline: 2px solid var\(--ring\)/);
-      });
-
-      it("is not offered when only one team can show", async () => {
-        renderList();
-        await screen.findAllByRole("button", { name: agentRow(/./) });
-        expect(document.querySelector('[data-testid="agents-team-funnel"]')).toBeNull();
-      });
-    });
-
     it("a workspace card body click folds that workspace; fold state is kept per workspace", async () => {
       twoTeams();
-      renderList();
+      renderCards();
       await screen.findByRole("button", { name: agentRow(/worker/) });
       fireEvent.click(workspaceGroup("team-1|ws-a").querySelector(".ag-ws-head-row")!);
       expect(setAgentsPaneFold).toHaveBeenCalledWith("#ws-fold:team-1|ws-a", true);
     });
 
-    it("the workspace arrow filters the list to that workspace with a chip; the arrow or the chip's × clears it", async () => {
+    it("the workspace arrow filters the list to that workspace with a chip; the chip's × clears it", async () => {
       twoTeams();
-      const { rerender } = renderList();
-      await screen.findByRole("button", { name: agentRow(/elsewhere/) });
+      const { rerender } = renderCards();
+      await screen.findByRole("button", { name: agentRow(/worker/) });
       fireEvent.click(screen.getByRole("button", { name: "Filter to Auth flow" }));
       expect(setAgentsWorkspaceFilter).toHaveBeenLastCalledWith({
         teamKey: "team-1",
         workspaceId: "ws-a",
       });
-      rerenderPane(rerender);
-      expect(screen.queryByRole("button", { name: agentRow(/elsewhere/) })).toBeNull();
+      rerender(<LiveAgents teamKey="team-1" density="tile" />);
       expect(screen.getByRole("button", { name: agentRow(/worker/) })).toBeInTheDocument();
       expect(document.querySelector('[data-chip="ws"]')).toHaveTextContent("Auth flow");
 
       fireEvent.click(screen.getByRole("button", { name: "Clear the Auth flow filter" }));
       expect(setAgentsWorkspaceFilter).toHaveBeenLastCalledWith(null);
-      rerenderPane(rerender);
-      expect(screen.getByRole("button", { name: agentRow(/elsewhere/) })).toBeInTheDocument();
+      rerender(<LiveAgents teamKey="team-1" density="tile" />);
+      expect(document.querySelector('[data-chip="ws"]')).toBeNull();
     });
 
     it("a row click selects the agent, shows its tab, focuses the CLI, and shows no toast", async () => {
@@ -3804,7 +3891,7 @@ describe("AgentsList", () => {
       await screen.findByRole("button", { name: agentRow(/worker/) });
       const row = screen.getByRole("button", { name: agentRow(/worker/) });
       row.focus();
-      fireEvent.click(row);
+      fireEvent.doubleClick(row);
       expect(setActiveTerminalTab).toHaveBeenCalledWith("team-1", "tab-w", "ws-a");
       // A row click focuses the terminal, so the user can type straight away.
       expect(focusActiveWorkspaceTerminal).toHaveBeenCalledWith("team-1");
@@ -3880,24 +3967,21 @@ describe("AgentsList", () => {
         rowOf(handle).closest<HTMLElement>("[data-row-index]")!.dataset.statusSection;
       expect(sectionOf("lead")).toBe("needs");
       expect(sectionOf("worker")).toBe("working");
-      expect(rowOf("lead").querySelector(".ag-piece")).toHaveAttribute(
-        "title",
-        "Hierarchy: Manager · launched 1",
-      );
+      expectRoleInTooltip(rowOf("lead"), "Manager");
     });
 
-    it("the Teams checklist is grouped by organisation, and Show lists four options", async () => {
+    it("the filter menu has no Teams checklist, and Show lists four options", async () => {
       twoTeams();
       renderList();
       await screen.findByRole("button", { name: agentRow(/elsewhere/) });
       const menu = filterMenu();
-      expect(menu.querySelectorAll(".ag-fm-orgname")).toHaveLength(2);
+      expect(within(menu).queryByRole("checkbox")).toBeNull();
       expect(
         Array.from(menu.querySelectorAll("button.ag-fm-item")).map((b) => b.textContent),
       ).toHaveLength(4);
     });
 
-    it("a pinned agent follows team scope and the arrow filter", async () => {
+    it("a pinned agent follows the arrow filter", async () => {
       twoTeams();
       agentPins = {
         "team-1": [
@@ -3924,17 +4008,10 @@ describe("AgentsList", () => {
       expect(pinnedRow("elsewhere")).not.toBeNull();
       expect(pinnedRow("lead")).not.toBeNull();
 
-      hiddenPaneTeams = ["acme:ops"];
-      rerenderPane(rerender);
-      expect(pinnedRow("elsewhere")).toBeNull();
-      expect(pinnedRow("lead")).not.toBeNull();
-
       paneWorkspaceFilter = { teamKey: "acme:ops", workspaceId: "ws-x" };
-      hiddenPaneTeams = [];
       rerenderPane(rerender);
       expect(pinnedRow("lead")).toBeNull();
       expect(pinnedRow("elsewhere")).not.toBeNull();
-      hiddenPaneTeams = [];
       paneWorkspaceFilter = null;
       agentPins = {};
     });
@@ -3947,17 +4024,6 @@ describe("AgentsList", () => {
       rerender(<DockSlotHost teamKey="acme:ops" visible />);
       expect(setAgentsWorkspaceFilter).not.toHaveBeenCalledWith(null);
       paneWorkspaceFilter = null;
-    });
-
-    it("clearing search and filters un-hides every hidden team", async () => {
-      twoTeams();
-      hiddenPaneTeams = ["acme:ops"];
-      renderList();
-      await screen.findByRole("button", { name: agentRow(/worker/) });
-      fireEvent.change(screen.getByLabelText("Find agents"), { target: { value: "zzz-nothing" } });
-      fireEvent.click(screen.getByRole("button", { name: "Clear search, filters and teams" }));
-      expect(setAgentsPaneTeamScope).toHaveBeenCalledWith([], null);
-      hiddenPaneTeams = [];
     });
 
     it("a live roster update keeps the list's scroll position and the focused row", async () => {
@@ -3986,23 +4052,11 @@ describe("AgentsList", () => {
       fireEvent.change(screen.getByLabelText("Find agents"), { target: { value: "zzz-nothing" } });
       expect(screen.getByText("Nothing matches")).toBeInTheDocument();
       expect(
-        screen.getByText("No agent in these teams matches the current search and filters."),
+        screen.getByText("No agent matches the current search and filters."),
       ).toBeInTheDocument();
-      fireEvent.click(screen.getByRole("button", { name: "Clear search, filters and teams" }));
+      fireEvent.click(screen.getByRole("button", { name: "Clear search and filters" }));
       expect(screen.getByLabelText("Find agents")).toHaveValue("");
       expect(screen.getByRole("button", { name: agentRow(/elsewhere/) })).toBeInTheDocument();
-    });
-
-    it("with every team hidden, says so, points to the Teams checklist and offers to show them all", async () => {
-      twoTeams();
-      hiddenPaneTeams = ["team-1", "acme:ops"];
-      renderList();
-      expect(await screen.findByTestId("agents-all-hidden")).toHaveTextContent(
-        "Show a team from the Teams checklist.",
-      );
-      fireEvent.click(screen.getByRole("button", { name: "Show all teams" }));
-      expect(setAgentsPaneTeamScope).toHaveBeenLastCalledWith([], null);
-      hiddenPaneTeams = [];
     });
 
     it("the arrow filter clears when its workspace is no longer in the team", async () => {
@@ -4361,7 +4415,7 @@ describe("AgentsList", () => {
         ],
         "acme:ops": [{ id: "ws-x" }],
       };
-      renderList();
+      renderCards();
       const stage = await screen.findByRole("button", { name: /Change status for Auth flow/ });
       fireEvent.click(stage);
       expect(workspaceGroup("team-1|ws-a")).not.toHaveAttribute("data-collapsed");
@@ -4429,7 +4483,7 @@ describe("AgentsList", () => {
       renderList();
       await screen.findByTestId("agents-pinned");
       const teamAgent = document.querySelector<HTMLElement>(
-        "[data-row-kind='agent'] [data-agent-handle='elsewhere'] .ag-main",
+        "[data-row-kind='status-agent'] .ag-main",
       )!;
       teamAgent.focus();
       fireEvent.keyDown(teamAgent, { key: "ArrowUp" });
@@ -4503,12 +4557,12 @@ describe("AgentsList", () => {
       renderList();
       const gate = await screen.findByRole("button", { name: agentRow(/gate/) });
       expect(gate.closest(".ag-row")!.querySelector(".ag-task")).toHaveTextContent(
-        "· Needs approval",
+        "Waiting on you",
       );
-      expect(gate.querySelector(".ag-ask")).toHaveTextContent("Waiting for your approval");
+      expect(gate.querySelector(".ag-ask")).toHaveTextContent("Approve a request");
     });
 
-    it("a row whose wait line shows only the question keeps Input needed on line one", async () => {
+    it("a row whose wait line shows only the question keeps Waiting on you on line one", async () => {
       listResult = [row({ handle: "asker" })];
       useManagedSessionStore.setState({
         states: { "sid-asker": "awaiting-answer" },
@@ -4518,7 +4572,7 @@ describe("AgentsList", () => {
       renderList();
       const asker = await screen.findByRole("button", { name: agentRow(/asker/) });
       expect(asker.querySelector(".ag-ask")).toHaveTextContent("Ship on Friday?");
-      expect(asker.querySelector(".ag-task")).toHaveTextContent("· Input needed");
+      expect(asker.querySelector(".ag-task")).toHaveTextContent("Waiting on you");
     });
 
     it("a blocked row whose wait line says Blocked does not say it again on line one", async () => {
@@ -4583,7 +4637,7 @@ describe("AgentsList", () => {
       expect(toast).toHaveBeenCalledWith(
         "lead is hidden by the current search or filter.",
         expect.objectContaining({
-          action: expect.objectContaining({ label: "Clear search, filters and teams" }),
+          action: expect.objectContaining({ label: "Clear search and filters" }),
         }),
       );
     });
@@ -4700,23 +4754,23 @@ describe("moving a workspace card (the shared order with the tray)", () => {
 
   it("the cards follow the tray's order, not launch order", async () => {
     threeCards();
-    renderList();
-    await screen.findByRole("button", { name: agentRow(/agent-x/) });
+    renderCards();
+    await screen.findByRole("button", { name: agentRow(/agent-c/) });
     expect(cards()).toEqual(["ws-a", "ws-b", "ws-c"]);
   });
 
   it("follows a move made in the tray (the same stored order)", async () => {
     threeCards();
     workspaceOrderState = { "team-1": ["ws-b", "ws-c", "ws-a"] };
-    renderList();
-    await screen.findByRole("button", { name: agentRow(/agent-x/) });
+    renderCards();
+    await screen.findByRole("button", { name: agentRow(/agent-c/) });
     expect(cards()).toEqual(["ws-b", "ws-c", "ws-a"]);
   });
 
   it("a drag past the threshold moves the card and its agents, through the shared reorder", async () => {
     threeCards();
-    renderList();
-    await screen.findByRole("button", { name: agentRow(/agent-x/) });
+    renderCards();
+    await screen.findByRole("button", { name: agentRow(/agent-c/) });
     const start = rowY("ws-c") + 20;
     press("ws-c");
     moveTo(start - 10);
@@ -4738,8 +4792,8 @@ describe("moving a workspace card (the shared order with the tray)", () => {
 
   it("a click (movement under the threshold) still folds the card and moves nothing", async () => {
     threeCards();
-    renderList();
-    await screen.findByRole("button", { name: agentRow(/agent-x/) });
+    renderCards();
+    await screen.findByRole("button", { name: agentRow(/agent-c/) });
     const y = rowY("ws-b") + 20;
     press("ws-b");
     moveTo(y + 3);
@@ -4752,18 +4806,19 @@ describe("moving a workspace card (the shared order with the tray)", () => {
 
   it("no card moves under a search, and By status has no cards to move", async () => {
     threeCards();
-    paneSearch = { query: "agent", status: "all" };
-    const { rerender } = renderList();
-    await screen.findByRole("button", { name: agentRow(/agent-x/) });
+    renderCards();
+    await screen.findByRole("button", { name: agentRow(/agent-c/) });
+    typeSearch("agent");
     expect(document.querySelector("[data-reorderable]")).toBeNull();
     press("ws-c");
     moveTo(rowY("ws-a"));
     release(rowY("ws-a"));
     expect(screen.queryByTestId("agents-drag-preview")).toBeNull();
     expect(reorderWorkspace).not.toHaveBeenCalled();
-    paneSearch = { query: "", status: "all" };
-    paneArrange = "status";
-    rerender(<DockSlotHost teamKey="team-1" visible />);
+    typeSearch("");
+    // The release's click is spent on the page, as a refused drag's is.
+    fireEvent.click(document.body);
+    fireEvent.click(within(filterMenu()).getByRole("radio", { name: "By status" }));
     expect(document.querySelector("[data-reorderable]")).toBeNull();
     expect(screen.queryAllByTestId("agents-workspace-group")).toHaveLength(0);
   });
@@ -4772,9 +4827,9 @@ describe("moving a workspace card (the shared order with the tray)", () => {
     threeCards();
     // ws-b's agent does not need you, so its card is hidden and a drop's place would be ambiguous.
     awaitingAnswer("sid-a", "sid-c");
-    paneSearch = { query: "", status: "needs" };
-    renderList();
+    renderCards();
     await screen.findByRole("button", { name: agentRow(/agent-c/) });
+    fireEvent.click(showOption("Needs you"));
     expect(cards()).toEqual(["ws-a", "ws-c"]);
     expect(document.querySelector("[data-reorderable]")).toBeNull();
     press("ws-c");
@@ -4794,25 +4849,10 @@ describe("moving a workspace card (the shared order with the tray)", () => {
     );
   });
 
-  it("a card cannot be dropped in another team", async () => {
-    threeCards();
-    renderList();
-    await screen.findByRole("button", { name: agentRow(/agent-x/) });
-    const target = rowY("ws-x", "acme:ops") + 20;
-    press("ws-a");
-    moveTo(rowY("ws-a") + 40);
-    moveTo(target);
-    expect(screen.getByTestId("agents-drag-preview")).toHaveAttribute("data-refused");
-    expect(screen.queryByTestId("agents-drop-line")).toBeNull();
-    release(target);
-    expect(reorderWorkspace).not.toHaveBeenCalled();
-    expect(cards()).toEqual(["ws-a", "ws-b", "ws-c"]);
-  });
-
   it("Escape puts the card back", async () => {
     threeCards();
-    renderList();
-    await screen.findByRole("button", { name: agentRow(/agent-x/) });
+    renderCards();
+    await screen.findByRole("button", { name: agentRow(/agent-c/) });
     press("ws-c");
     moveTo(rowY("ws-c"));
     moveTo(rowY("ws-a") + 4);
@@ -4827,8 +4867,8 @@ describe("moving a workspace card (the shared order with the tray)", () => {
 
   it("leaving the window mid-drag puts the card back", async () => {
     threeCards();
-    renderList();
-    await screen.findByRole("button", { name: agentRow(/agent-x/) });
+    renderCards();
+    await screen.findByRole("button", { name: agentRow(/agent-c/) });
     press("ws-c");
     moveTo(rowY("ws-c"));
     moveTo(rowY("ws-a") + 4);
@@ -4840,8 +4880,8 @@ describe("moving a workspace card (the shared order with the tray)", () => {
 
   it("Alt+Up and Alt+Down on a card's name move it one place", async () => {
     threeCards();
-    renderList();
-    await screen.findByRole("button", { name: agentRow(/agent-x/) });
+    renderCards();
+    await screen.findByRole("button", { name: agentRow(/agent-c/) });
     const name = head("ws-c").querySelector<HTMLElement>(".ag-ws-name")!;
     name.focus();
     fireEvent.keyDown(name, { key: "ArrowUp", altKey: true });
@@ -4865,17 +4905,17 @@ describe("moving a workspace card (the shared order with the tray)", () => {
     // ws-c is new to the stored order; the tray groups it with ws-a's epic.
     workspaceOrderState = { "team-1": ["ws-b", "ws-a"] };
     railKeysMock = { "team-1": { "ws-a": "epic-1", "ws-b": "epic-2", "ws-c": "epic-1" } };
-    renderList();
-    await screen.findByRole("button", { name: agentRow(/agent-x/) });
+    renderCards();
+    await screen.findByRole("button", { name: agentRow(/agent-c/) });
     expect(cards()).toEqual(["ws-b", "ws-a", "ws-c"]);
   });
 
   it("a drag alone under a Show filter says why the card can't move", async () => {
     threeCards();
     awaitingAnswer("sid-a", "sid-c");
-    paneSearch = { query: "", status: "needs" };
-    renderList();
+    renderCards();
     await screen.findByRole("button", { name: agentRow(/agent-c/) });
+    fireEvent.click(showOption("Needs you"));
     press("ws-c");
     moveTo(rowY("ws-c"));
     moveTo(rowY("ws-a") + 4);
@@ -4890,8 +4930,8 @@ describe("moving a workspace card (the shared order with the tray)", () => {
     threeCards();
     // A record of a kind the tray does not know has no pill, so no place in the order.
     workspaces["team-1"]![1] = { id: "ws-b", kind: "not-a-kind", status: "ready", cwd: "/w/ws-b" };
-    renderList();
-    await screen.findByRole("button", { name: agentRow(/agent-x/) });
+    renderCards();
+    await screen.findByRole("button", { name: agentRow(/agent-c/) });
     const card = head("ws-b").closest<HTMLElement>("[data-testid='agents-workspace-group']")!;
     expect(card).not.toHaveAttribute("data-reorderable");
     expect(head("ws-b").querySelector(".ag-ws-grip")).toBeNull();
@@ -4916,8 +4956,8 @@ describe("moving a workspace card (the shared order with the tray)", () => {
     try {
       setPlatform("MacIntel");
       threeCards();
-      const { unmount } = renderList();
-      await screen.findByRole("button", { name: agentRow(/agent-x/) });
+      const { unmount } = renderCards();
+      await screen.findByRole("button", { name: agentRow(/agent-c/) });
       expect(head("ws-a").querySelector(".ag-ws-name")).toHaveAttribute(
         "title",
         expect.stringContaining("Option+↑ / Option+↓"),
@@ -4925,8 +4965,8 @@ describe("moving a workspace card (the shared order with the tray)", () => {
       expect(rowOf("agent-a").title).toContain("Option-click for the quick view too");
       unmount();
       setPlatform("Win32");
-      renderList();
-      await screen.findByRole("button", { name: agentRow(/agent-x/) });
+      renderCards();
+      await screen.findByRole("button", { name: agentRow(/agent-c/) });
       expect(head("ws-a").querySelector(".ag-ws-name")).toHaveAttribute(
         "title",
         expect.stringContaining("Alt+↑ / Alt+↓"),
@@ -4939,9 +4979,9 @@ describe("moving a workspace card (the shared order with the tray)", () => {
 
   it("a card frozen by a search says to clear it to fold", async () => {
     threeCards();
-    paneSearch = { query: "agent", status: "all" };
-    renderList();
-    await screen.findByRole("button", { name: agentRow(/agent-x/) });
+    renderCards();
+    await screen.findByRole("button", { name: agentRow(/agent-c/) });
+    typeSearch("agent");
     expect(head("ws-a").querySelector(".ag-ws-name")).toHaveAttribute(
       "title",
       "Clear the search or the workspace chip to fold this card",
@@ -4961,8 +5001,8 @@ describe("moving a workspace card (the shared order with the tray)", () => {
 
   it("the top workspace, alone in its tray group, can be dragged below the others", async () => {
     rootAndThreeCards();
-    renderList();
-    await screen.findByRole("button", { name: agentRow(/agent-x/) });
+    renderCards();
+    await screen.findByRole("button", { name: agentRow(/agent-c/) });
     expect(cards()).toEqual(["ws-root", "ws-a", "ws-b", "ws-c"]);
     press("ws-root");
     moveTo(rowY("ws-root") + 30);
@@ -4976,8 +5016,8 @@ describe("moving a workspace card (the shared order with the tray)", () => {
 
   it("Alt+Down moves the top workspace past its group's edge, Alt+Up brings it back", async () => {
     rootAndThreeCards();
-    renderList();
-    await screen.findByRole("button", { name: agentRow(/agent-x/) });
+    renderCards();
+    await screen.findByRole("button", { name: agentRow(/agent-c/) });
     const name = head("ws-root").querySelector<HTMLElement>(".ag-ws-name")!;
     name.focus();
     fireEvent.keyDown(name, { key: "ArrowDown", altKey: true });
@@ -5005,7 +5045,7 @@ describe("moving a workspace card (the shared order with the tray)", () => {
     vi.stubGlobal("requestAnimationFrame", () => 1);
     vi.stubGlobal("cancelAnimationFrame", () => {});
     try {
-      renderList();
+      renderCards();
       await screen.findByRole("button", { name: agentRow(/a-ws-000/) });
       // Every row above was drawn (and measured) once; scroll them out of the drawn window.
       const scroller = document.querySelector<HTMLElement>(".ag-scroll")!;
@@ -5019,9 +5059,9 @@ describe("moving a workspace card (the shared order with the tray)", () => {
       const from = rowY("ws-030");
       fireEvent.pointerDown(head("ws-030"), { ...P, clientY: from + 20 - 2000 });
       moveTo(from - 2000);
-      // ws-005 sits at row 11 (list y 440), not drawn: just inside its top, above its middle.
-      moveTo(445 - 2000);
-      release(445 - 2000);
+      // ws-005 sits at row 10 (list y 400), not drawn: just inside its top, above its middle.
+      moveTo(405 - 2000);
+      release(405 - 2000);
       // Between ws-004 and ws-005, neither of them drawn.
       expect(reorderWorkspace).toHaveBeenCalledWith("team-1", "ws-030", { after: "ws-004" });
       expect(workspaceOrderState["team-1"]!.slice(3, 7)).toEqual([
@@ -5037,8 +5077,8 @@ describe("moving a workspace card (the shared order with the tray)", () => {
 
   it("a real drag that ends back on its own card moves nothing and does not fold it", async () => {
     threeCards();
-    renderList();
-    await screen.findByRole("button", { name: agentRow(/agent-x/) });
+    renderCards();
+    await screen.findByRole("button", { name: agentRow(/agent-c/) });
     const y = rowY("ws-b") + 20;
     press("ws-b");
     // Past the threshold, then back over its own card.
@@ -5118,7 +5158,7 @@ describe("agents whose tabs the host kept under a workspace no record keys (a fr
       "sid-badger": { workspaceRef: "SV-3-nav" },
       "sid-auto": { workspaceRef: "_worker/team-1/auto" },
     };
-    renderList();
+    renderCards();
     await screen.findByRole("button", { name: agentRow(/gone/) });
     expect(cardOfEachAgent()).toEqual({
       "SV-5": "SV-5-site",
@@ -5183,7 +5223,7 @@ describe("an agent on a remote machine in a workspace with no tile here", () => 
     const far = await screen.findByRole("button", { name: agentRow(/usage-claude/) });
     expect(cardOfEachAgent()["usage-claude"]).toBe("");
     expect(far.closest(".ag-row")).not.toHaveAttribute("data-offline");
-    fireEvent.click(far);
+    fireEvent.doubleClick(far);
     await waitFor(() =>
       expect(toast).toHaveBeenCalledWith(
         "usage-claude runs on Studio Box, in a workspace that isn't open on this Mac, so there is no tab to show.",
@@ -5268,7 +5308,7 @@ describe("the pane across teams", () => {
     agentIdentity = { "acme:ops": { elsewhere: { role: "qa" } } };
     renderList();
     const far = await screen.findByRole("button", { name: agentRow(/elsewhere/) });
-    expect(far.querySelector(".ag-piece")).toHaveAttribute("title", "Hierarchy: QA");
+    expectRoleInTooltip(far, "QA");
     fireEvent.contextMenu(far);
     fireEvent.click(await screen.findByRole("menuitem", { name: "Role" }));
     fireEvent.click(await screen.findByRole("menuitemradio", { name: "Reviewer" }));
@@ -5281,7 +5321,7 @@ describe("the pane across teams", () => {
     awaitingAnswer("sid-worker");
     paneFolds = { "#ws-fold:team-1|ws-a": true };
     paneSearch = { query: "", status: "needs" };
-    const { rerender } = renderList();
+    const { rerender } = renderCards();
     await waitFor(() => expect(workspaceGroup("team-1|ws-a")).not.toBeNull());
     expect(agentShown("worker")).toBeNull();
     const name = workspaceGroup("team-1|ws-a")!.querySelector(".ag-ws-name")!;
@@ -5289,25 +5329,24 @@ describe("the pane across teams", () => {
     expect(name).not.toHaveAttribute("aria-disabled");
     fireEvent.click(workspaceGroup("team-1|ws-a")!.querySelector(".ag-ws-head-row")!);
     expect(setAgentsPaneFold).toHaveBeenCalledWith("#ws-fold:team-1|ws-a", false);
-    rerenderPane(rerender);
+    rerender(<LiveAgents teamKey="team-1" density="tile" />);
     expect(agentShown("worker")).not.toBeNull();
   });
 
-  it("a fold is the pane's own: it survives a team switch, and a pill unfolds it where the list reads", async () => {
+  it("a workspace fold is the pane's own: it survives a team switch, and a pill unfolds it where the list reads", async () => {
     twoTeams();
-    const { rerender } = renderList();
-    await screen.findByRole("button", { name: agentRow(/elsewhere/) });
-    fireEvent.click(screen.getByRole("button", { name: /^acme.*ops$/ }));
-    expect(setAgentsPaneFold).toHaveBeenCalledWith("#team-fold:acme:ops", true);
-    rerenderPane(rerender, "acme:ops");
-    expect(agentShown("elsewhere")).toBeNull();
-
     paneFolds = { "#ws-fold:acme:ops|ws-x": true };
-    rerenderPane(rerender, "team-1");
+    const { rerender } = renderCards("acme:ops");
+    await waitFor(() =>
+      expect(document.querySelector('[data-group-key="acme:ops|ws-x"]')).not.toBeNull(),
+    );
+    expect(agentShown("elsewhere")).toBeNull();
+    rerender(<LiveAgents teamKey="team-1" density="tile" />);
+    rerender(<LiveAgents teamKey="acme:ops" density="tile" />);
     expect(agentShown("elsewhere")).toBeNull();
     const { applyPillSelection } = await import("@/features/viewer/lib/agents-pane-pill");
     act(() => applyPillSelection(useViewerStoreMock.getState() as never, "acme:ops", "ws-x"));
-    rerenderPane(rerender, "team-1");
+    rerender(<LiveAgents teamKey="acme:ops" density="tile" />);
     expect(agentShown("elsewhere")).not.toBeNull();
   });
 
@@ -5329,24 +5368,6 @@ describe("the pane across teams", () => {
     paneWorkspaceFilter = null;
   });
 
-  it("with a team hidden, the header reads shown/all agents while the menu's All counts the teams in view", async () => {
-    twoTeams();
-    hiddenPaneTeams = ["acme:ops"];
-    renderList();
-    await screen.findByRole("button", { name: agentRow(/worker/) });
-    // The hidden team's agent is left out of view, so the count says so.
-    expect(screen.getByTestId("agents-count")).toHaveTextContent(/^2\/3$/);
-    expect(showCount("All")).toBe(2);
-    act(() => storeState().setAgentsPaneSearch({ query: "worker" }));
-    await waitFor(() => expect(screen.getByTestId("agents-count")).toHaveTextContent(/^1\/3$/));
-    expect(showCount("All")).toBe(2);
-    // Every team shown again, and nothing filtering: a plain total.
-    act(() => storeState().setAgentsPaneSearch({ query: "" }));
-    hiddenPaneTeams = [];
-    act(() => notifyPaneStore());
-    await waitFor(() => expect(screen.getByTestId("agents-count")).toHaveTextContent(/^3$/));
-  });
-
   it("reads each listed team's avatar packs", async () => {
     const { useAvatarPacksStore } = await import("@/shared/hooks/use-avatar-packs");
     useAvatarPacksStore.setState({ byTeam: {} });
@@ -5357,31 +5378,6 @@ describe("the pane across teams", () => {
     expect(avatarPacksListForTeam).toHaveBeenCalledWith("team-1");
   });
 
-  it("the last team shown cannot be unchecked: its box is disabled and says why", async () => {
-    twoTeams();
-    hiddenPaneTeams = ["acme:ops"];
-    renderList();
-    await screen.findByRole("button", { name: agentRow(/worker/) });
-    const trigger = screen.getByRole("button", { name: "Filter and arrange" });
-    fireEvent.click(trigger);
-    const menu = screen.getByRole("dialog", { name: "Filter and arrange agents" });
-    expect(trigger).toHaveAttribute("aria-controls", menu.id);
-    // Opening the menu moves focus into it.
-    expect(menu.contains(document.activeElement)).toBe(true);
-    const boxes = within(menu).getAllByRole("checkbox") as HTMLInputElement[];
-    const shown = boxes.find((b) => b.checked)!;
-    expect(shown).toBeDisabled();
-    expect(shown.closest("label")).toHaveAttribute(
-      "title",
-      "The pane always shows at least one team",
-    );
-    expect(boxes.find((b) => !b.checked)).not.toBeDisabled();
-    // Escape closes it and puts focus back on its button.
-    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-    expect(screen.queryByRole("dialog", { name: "Filter and arrange agents" })).toBeNull();
-    expect(trigger).toHaveFocus();
-  });
-
   it("the filter menu closes when focus tabs out of it", async () => {
     twoTeams();
     renderList();
@@ -5389,7 +5385,7 @@ describe("the pane across teams", () => {
     fireEvent.click(screen.getByRole("button", { name: "Filter and arrange" }));
     const menu = screen.getByRole("dialog", { name: "Filter and arrange agents" });
     // Moving within the menu keeps it open.
-    const [first, second] = within(menu).getAllByRole("checkbox");
+    const [first, second] = within(menu).getAllByRole("radio");
     fireEvent.blur(first!, { relatedTarget: second });
     expect(screen.getByRole("dialog", { name: "Filter and arrange agents" })).toBe(menu);
     fireEvent.blur(second!, { relatedTarget: rowOf("lead") });
@@ -5427,9 +5423,12 @@ describe("the pane across teams", () => {
         row({ handle: "o", sessionId: "sid-o" }),
         row({ handle: "s", sessionId: "sid-s" }),
       ];
-      renderList("acme:ops");
-      await waitFor(() => expect(rowOf("s")).not.toBeNull());
+      const { unmount } = renderCards("acme:ops");
+      await waitFor(() => expect(rowOf("o")).not.toBeNull());
       expect(screen.getByTestId("agents-workspace-ws-o-repo")).toBeInTheDocument();
+      unmount();
+      renderCards("acme:site");
+      await waitFor(() => expect(rowOf("s")).not.toBeNull());
       expect(screen.queryByTestId("agents-workspace-ws-s-repo")).toBeNull();
     });
 
@@ -5448,7 +5447,7 @@ describe("the pane across teams", () => {
       };
       terminalTabIndex = { "team-1": { "ws-r": [{ id: "t-r", sessionId: "sid-r" }] } };
       listResult = [row({ handle: "r", sessionId: "sid-r" })];
-      renderList();
+      renderCards();
       await waitFor(() => expect(rowOf("r")).not.toBeNull());
       const mark = screen.getByTestId("agents-workspace-ws-r-machine");
       expect(mark).not.toHaveAttribute("data-offline");
@@ -5456,7 +5455,7 @@ describe("the pane across teams", () => {
 
     it("stacks its crew: the lead wearing its role, then the others", async () => {
       twoTeams();
-      renderList();
+      renderCards();
       await screen.findByRole("button", { name: agentRow(/worker/) });
       const crew = screen.getByTestId("agents-workspace-ws-a-crew");
       expect(crew.querySelector(".ag-crew-lead .ag-piece")).toHaveAttribute(
@@ -5464,10 +5463,6 @@ describe("the pane across teams", () => {
         "Hierarchy: Manager · launched 1",
       );
       expect(crew.querySelectorAll(".ag-crew-face")).toHaveLength(1);
-      // The other team's card has its own crew: its one agent leads it.
-      const other = screen.getByTestId("agents-workspace-ws-x-crew");
-      expect(other.querySelectorAll(".ag-crew-lead")).toHaveLength(1);
-      expect(other.querySelectorAll(".ag-crew-face")).toHaveLength(0);
     });
   });
 
@@ -5593,20 +5588,17 @@ describe("the Agents pane, round two", () => {
     }
   });
 
-  it("team headers and workspace cards are headings by level, and each agent row says its team, card and launcher", async () => {
+  it("workspace cards are level 4 headings, and each agent row says its team, card and launcher", async () => {
     twoTeams();
-    renderList();
-    await screen.findByRole("button", { name: agentRow(/elsewhere/) });
-    // The team headings hold only their fold buttons, the cards' only their names.
-    const teams = screen.getAllByRole("heading", { level: 3 });
+    renderCards();
+    await screen.findByRole("button", { name: agentRow(/worker/) });
+    // No team heading: the cards' headings hold only their names.
+    expect(screen.queryAllByRole("heading", { level: 3 })).toHaveLength(0);
     const cards = screen.getAllByRole("heading", { level: 4 });
-    expect(teams).toHaveLength(2);
-    expect(cards).toHaveLength(2);
-    for (const h of [...teams, ...cards]) {
+    expect(cards).toHaveLength(1);
+    for (const h of cards) {
       expect(within(h).getAllByRole("button")).toHaveLength(1);
-      expect(h.closest("[data-row-kind]")?.getAttribute("data-row-kind")).toBe(
-        h.tagName === "H3" ? "team" : "ws",
-      );
+      expect(h.closest("[data-row-kind]")?.getAttribute("data-row-kind")).toBe("ws");
     }
     // Each agent row names the card it sits under, as that card's heading reads.
     const cardName = (handle: string) => {
@@ -5619,17 +5611,13 @@ describe("the Agents pane, round two", () => {
     expect(cardName("lead")).toBe(cardName("worker"));
     expect(rowOf("lead")).toHaveAttribute(
       "aria-description",
-      expect.stringMatching(new RegExp(`^Team team-1 · Workspace ${cardName("lead")}\\n`)),
+      expect.stringMatching(new RegExp(`^team-1 · Workspace ${cardName("lead")}\\n`)),
     );
     expect(rowOf("worker")).toHaveAttribute(
       "aria-description",
       expect.stringMatching(
-        new RegExp(`^Team team-1 · Workspace ${cardName("worker")} · Under lead\\n`),
+        new RegExp(`^team-1 · Workspace ${cardName("worker")} · Under lead\\n`),
       ),
-    );
-    expect(rowOf("elsewhere")).toHaveAttribute(
-      "aria-description",
-      expect.stringMatching(new RegExp(`^Team ops · Workspace ${cardName("elsewhere")}\\n`)),
     );
     // The description goes on to the tooltip's words, which a set description would otherwise
     // replace.
@@ -5648,24 +5636,23 @@ describe("the Agents pane, round two", () => {
     listResult = handles.map((h, i) =>
       row({ handle: h, sessionId: `sid-${h}`, startedAtMs: 1_000 + i }),
     );
-    renderList();
+    renderCards();
     await waitFor(() =>
       expect(document.querySelectorAll("[data-row-kind='agent']").length).toBeGreaterThan(0),
     );
     const items = [...document.querySelectorAll<HTMLElement>('[role="listitem"]')];
-    // Team, card and every agent; fewer drawn.
-    expect(Number(items[0]!.getAttribute("aria-setsize"))).toBe(handles.length + 2);
-    expect(items.length).toBeLessThan(handles.length + 2);
+    // The card and every agent; fewer drawn.
+    expect(Number(items[0]!.getAttribute("aria-setsize"))).toBe(handles.length + 1);
+    expect(items.length).toBeLessThan(handles.length + 1);
     for (const li of items) {
       const kind = li.dataset.rowKind;
       expect(li).toHaveAttribute("aria-posinset", String(Number(li.dataset.rowIndex) + 1));
-      if (kind === "team") expect(within(li).getByRole("heading", { level: 3 })).toBeTruthy();
       if (kind === "ws") expect(within(li).getByRole("heading", { level: 4 })).toBeTruthy();
       if (kind === "agent") {
         expect(within(li).queryByRole("heading")).toBeNull();
         expect(li.querySelector(".ag-main")).toHaveAttribute(
           "aria-description",
-          expect.stringMatching(/^Team team-1 · Workspace ws-a\n/),
+          expect.stringMatching(/^team-1 · Workspace ws-a\n/),
         );
       }
     }
@@ -5741,7 +5728,7 @@ describe("the Agents pane, round two", () => {
       row({ handle: "utility", kind: "live-pty" }),
       row({ handle: "worker", launchedBy: "utility" }),
     ];
-    renderList();
+    renderCards();
     const shell = await screen.findByRole("button", { name: agentRow(/utility/) });
     expect(
       within(shell.closest(".ag-row") as HTMLElement).queryByTestId("agent-row-message"),
@@ -5852,7 +5839,7 @@ describe("the Agents pane, round two", () => {
       "team-1": { "ws-a": chain.map((h) => ({ id: `t-${h}`, sessionId: `sid-${h}` })) },
     };
     listResult = chain.map((h, i) => row({ handle: h, launchedBy: i > 0 ? chain[i - 1] : null }));
-    renderList();
+    renderCards();
     await screen.findByRole("button", { name: agentRow(/l6/) });
     const pad = (h: string) =>
       parseFloat(
@@ -5962,49 +5949,6 @@ describe("the Agents pane, round two", () => {
     expect(screen.queryByRole("menuitemradio", { name: /^lead\b/ })).toBeNull();
   });
 
-  it("showing a row whose tab is hidden in a hidden team shows that team again", async () => {
-    workspaces = {
-      "team-1": [
-        {
-          id: "ws-s",
-          kind: "story",
-          status: "ready",
-          storyId: "SW-1",
-          storyTitle: "Story",
-          storyStatus: "in-progress",
-          storyFilePath: "/ctx/stories/SW-1.md",
-        },
-      ],
-      "acme:ops": [{ id: "ws-x" }],
-    };
-    hiddenTabIndex = { "acme:ops": { "ws-x": [{ id: "tab-h", sessionId: "sid-h" }] } };
-    hiddenPaneTeams = ["acme:ops"];
-    listResult = [row({ handle: "SW-1#lead", sessionId: "sid-h" })];
-    projectedOverrides = { "sid-h": { teamKey: "team-1", workspaceRef: "ws-s", storyRef: "ws-s" } };
-    renderList();
-    await waitFor(() => expect(rowOf("SW-1#lead")).not.toBeNull());
-    fireEvent.click(rowOf("SW-1#lead"));
-    expect(setAgentsPaneTeamHidden).toHaveBeenCalledWith("acme:ops", false);
-  });
-
-  it("a team with no agents yet keeps the last team with agents uncheckable no more", async () => {
-    twoTeams();
-    openedTeamsMock = ["team-1", "acme:ops", "acme:empty"];
-    hiddenPaneTeams = ["acme:ops"];
-    renderList();
-    await screen.findByRole("button", { name: agentRow(/worker/) });
-    const menu = filterMenu();
-    const boxOf = (name: string) =>
-      within(menu)
-        .getAllByRole("checkbox")
-        .find((b) => b.closest("label")?.textContent?.includes(name)) as HTMLInputElement;
-    // acme:empty is still shown, so team-1 is not the last team shown.
-    expect(boxOf("team-1")).toBeChecked();
-    expect(boxOf("team-1")).not.toBeDisabled();
-    fireEvent.click(boxOf("team-1"));
-    expect(setAgentsPaneTeamHidden).toHaveBeenCalledWith("team-1", true);
-  });
-
   it("an arrow on the no-workspace card names it on its chip", async () => {
     listResult = [row({ handle: "loose", sessionId: null })];
     const { NO_WORKSPACE_ID } = await import("@/features/agents/lib/agent-list-layout");
@@ -6032,7 +5976,7 @@ describe("the Agents pane, round two", () => {
       row({ handle: "b", sessionId: "sid-b" }),
       row({ handle: "s", sessionId: "sid-s" }),
     ];
-    renderList();
+    renderCards();
     await waitFor(() => expect(rowOf("s")).not.toBeNull());
     const card = (id: string) =>
       document.querySelector<HTMLElement>(`[data-workspace-id="${id}"]`)!;
@@ -6059,7 +6003,7 @@ describe("the Agents pane, round two", () => {
       },
       Infinity,
     );
-    renderList();
+    renderCards();
     await screen.findByRole("button", { name: agentRow(/worker/) });
     const crew = () => screen.getByTestId("agents-workspace-ws-a-crew");
     expect(crew().getAttribute("title")).not.toContain("Restoring agent activity");
@@ -6112,7 +6056,7 @@ describe("the Agents pane, round two", () => {
     it("an arrow to an undrawn row lands on that agent once it draws, though the roster changed meanwhile", async () => {
       scrollAreaPx = 200;
       manyAgents(30);
-      renderList();
+      renderCards();
       await waitFor(() =>
         expect(document.querySelectorAll("[data-row-kind='agent']").length).toBeGreaterThan(0),
       );
@@ -6181,7 +6125,7 @@ describe("the Agents pane, round two", () => {
         listResult = ["a", "b", "c"].map((k) =>
           row({ handle: `agent-${k}`, sessionId: `sid-${k}` }),
         );
-        renderList();
+        renderCards();
         await waitFor(() => expect(rowOf("agent-c")).not.toBeNull());
         await act(async () => {});
         scrollTo.mockClear();
@@ -6195,7 +6139,7 @@ describe("the Agents pane, round two", () => {
         // Every row is on screen, so a keyboard move scrolls nothing.
         expect(scrollTo).not.toHaveBeenCalled();
         const afterMove = animate.mock.calls.length;
-        act(() => storeState().setAgentsPaneSearch({ query: "agent-a" }));
+        typeSearch("agent-a");
         await waitFor(() => expect(rowOf("agent-b")).toBeNull());
         expect(animate.mock.calls.length).toBe(afterMove);
         expect(scrollTo).not.toHaveBeenCalled();
@@ -6244,7 +6188,7 @@ describe("the Agents pane, round two", () => {
         row({ handle: "agent-a", sessionId: "sid-a" }),
         row({ handle: "agent-b", sessionId: "sid-b" }),
       ];
-      renderList();
+      renderCards();
       await waitFor(() => expect(rowOf("agent-b")).not.toBeNull());
       const head = document.querySelector<HTMLElement>(
         '[data-group-key="team-1|ws-b"] .ag-ws-head-row',
@@ -6278,7 +6222,7 @@ describe("the Agents pane, round three", () => {
       row({ handle: "twin", sessionId: "sid-twin-2" }),
     ];
   }
-  const twinRow = (teamKey: string) => rowByKey(`agent:${agentRowKey(teamKey, "twin")}`);
+  const twinRow = (teamKey: string) => rowByKey(`status-agent:${agentRowKey(teamKey, "twin")}`);
   const count = () => screen.getByTestId("agents-count").textContent;
 
   it("a search match in one team keeps only that team's row of a twin handle, and the counts agree", async () => {
@@ -6319,18 +6263,18 @@ describe("the Agents pane, round three", () => {
       row({ handle: "b:c", sessionId: "sid-bc" }),
     ];
     renderList("a");
-    const left = () => rowByKey(`agent:${agentRowKey("a:b", "c")}`);
-    const right = () => rowByKey(`agent:${agentRowKey("a", "b:c")}`);
+    const left = () => rowByKey(`status-agent:${agentRowKey("a:b", "c")}`);
+    const right = () => rowByKey(`status-agent:${agentRowKey("a", "b:c")}`);
     await waitFor(() => expect(left()).not.toBeNull());
     expect(right()).not.toBeNull();
     expect(left()).not.toBe(right());
 
-    fireEvent.click(within(right()!).getByTestId("agent-row-pin"));
+    await pinFromMenu(right()!);
     expect(pinAgent).toHaveBeenLastCalledWith(
       "a",
       expect.objectContaining({ teamKey: "a", handle: "b:c", sessionId: "sid-bc" }),
     );
-    fireEvent.click(within(left()!).getByTestId("agent-row-pin"));
+    await pinFromMenu(left()!);
     expect(pinAgent).toHaveBeenLastCalledWith(
       "a:b",
       expect.objectContaining({ teamKey: "a:b", handle: "c", sessionId: "sid-c" }),
@@ -6350,7 +6294,7 @@ describe("the Agents pane, round three", () => {
     twins();
     const { rerender } = renderList();
     await waitFor(() => expect(twinRow("acme:ops")).not.toBeNull());
-    fireEvent.click(within(twinRow("acme:ops")!).getByTestId("agent-row-pin"));
+    await pinFromMenu(twinRow("acme:ops")!);
     expect(pinAgent).toHaveBeenCalledWith(
       "acme:ops",
       expect.objectContaining({ teamKey: "acme:ops", handle: "twin", sessionId: "sid-twin-2" }),
@@ -6384,7 +6328,7 @@ describe("the Agents pane, round three", () => {
     };
     terminalTabIndex = { "team-1": { "ws-r": [{ id: "t-r", sessionId: "sid-r" }] } };
     listResult = [row({ handle: "r", sessionId: "sid-r" })];
-    renderList();
+    renderCards();
     await waitFor(() => expect(rowOf("r")).not.toBeNull());
     const mark = screen.getByTestId("agents-workspace-ws-r-machine");
     expect(mark).toHaveAttribute("data-offline", "true");
@@ -6412,7 +6356,7 @@ describe("the Agents pane, round three", () => {
     };
     terminalTabIndex = { "team-1": { "ws-r": [{ id: "t-r", sessionId: "sid-r" }] } };
     listResult = [row({ handle: "r", sessionId: "sid-r" })];
-    renderList();
+    renderCards();
     await waitFor(() => expect(rowOf("r")).not.toBeNull());
     const mark = screen.getByTestId("agents-workspace-ws-r-machine");
     expect(mark).not.toHaveAttribute("data-offline", "true");
@@ -6429,7 +6373,7 @@ describe("the Agents pane, round three", () => {
     listResult = handles.map((h, i) =>
       row({ handle: h, sessionId: `sid-${h}`, startedAtMs: 1_000 + i }),
     );
-    renderList();
+    renderCards();
     await waitFor(() =>
       expect(document.querySelectorAll("[data-row-kind='agent']").length).toBeGreaterThan(0),
     );
@@ -6440,28 +6384,6 @@ describe("the Agents pane, round three", () => {
     // Every agent, its card and its team: more rows than are drawn.
     expect(setSize).toBeGreaterThanOrEqual(handles.length + 1);
     expect(setSize).toBeGreaterThan(items.length);
-  });
-
-  it("an agent chip whose agent runs only in a hidden team says so, and offers to show it or clear the chip", async () => {
-    workspaces = { "team-1": [{ id: "ws-a" }], "acme:ops": [{ id: "ws-x" }] };
-    terminalTabIndex = {
-      "team-1": { "ws-a": [{ id: "t-o", sessionId: "sid-other" }] },
-      "acme:ops": { "ws-x": [{ id: "t-t", sessionId: "sid-triage" }] },
-    };
-    listResult = [
-      row({ handle: "other", sessionId: "sid-other" }),
-      row({ handle: "triage", sessionId: "sid-triage", agentRevision: "acme/backend/triage@3" }),
-    ];
-    hiddenPaneTeams = ["acme:ops"];
-    agentsListFilter = { agentKey: "acme/backend/triage", name: "Triage" };
-    renderList();
-    const note = await screen.findByTestId("agents-chip-hidden");
-    expect(note).toHaveTextContent("Triage runs in ops, a hidden team");
-    expect(screen.queryByText("No Triage sessions running")).toBeNull();
-    fireEvent.click(within(note).getByRole("button", { name: "Show ops" }));
-    expect(setAgentsPaneTeamHidden).toHaveBeenCalledWith("acme:ops", false);
-    fireEvent.click(within(note).getByRole("button", { name: "Clear agent filter" }));
-    expect(clearAgentsListFilter).toHaveBeenCalled();
   });
 
   it("the Manager menu reads another team's tree with that team's manager choices, and its roles match the rows", async () => {
@@ -6484,10 +6406,7 @@ describe("the Agents pane, round three", () => {
     agentIdentity = { "acme:ops": { "ops-peer": { manager: "elsewhere" } } };
     renderList();
     const elsewhere = await screen.findByRole("button", { name: agentRow(/elsewhere/) });
-    expect(elsewhere.querySelector(".ag-piece")).toHaveAttribute(
-      "title",
-      "Hierarchy: Manager · launched 1",
-    );
+    expectRoleInTooltip(elsewhere, "Manager");
     // elsewhere cannot go under ops-peer: that would make a loop.
     fireEvent.contextMenu(elsewhere);
     fireEvent.click(await screen.findByRole("menuitem", { name: "Manager" }));
@@ -6520,7 +6439,7 @@ describe("the Agents pane, round three", () => {
     renderList();
     await waitFor(() => expect(rowOf("asker")).not.toBeNull());
     const row1 = rowOf("asker").closest(".ag-row")!;
-    expect(row1.querySelector(".ag-task")).toHaveTextContent("Input needed");
+    expect(row1.querySelector(".ag-task")).toHaveTextContent("Waiting on you");
     expect(row1.querySelector(".ag-ask")).toHaveTextContent("Which ticket has input needed first?");
   });
 
@@ -6636,60 +6555,6 @@ describe("the Agents pane, round three", () => {
         "Studio is offline, so mover's terminal can't be shown until it reconnects.",
       ),
     );
-  });
-
-  it("with the only team with agents hidden but an empty team still shown, it says its agents run in a hidden team and offers to show it", async () => {
-    workspaces = { "team-1": [{ id: "ws-a" }] };
-    terminalTabIndex = { "team-1": { "ws-a": [{ id: "t-a", sessionId: "sid-a" }] } };
-    listResult = [row({ handle: "a", sessionId: "sid-a" })];
-    openedTeamsMock = ["team-1", "acme:empty"];
-    hiddenPaneTeams = ["team-1"];
-    const { rerender } = renderList();
-    const note = await screen.findByTestId("agents-hidden-teams");
-    expect(note).toHaveTextContent("Agents run in hidden teams");
-    expect(screen.queryByText("No agents running")).toBeNull();
-    expect(screen.queryByTestId("agents-all-hidden")).toBeNull();
-    fireEvent.click(within(note).getByRole("button", { name: "Show team-1" }));
-    expect(setAgentsPaneTeamHidden).toHaveBeenCalledWith("team-1", false);
-    // Every team the checklist lists unchecked: then it says so.
-    hiddenPaneTeams = ["team-1", "acme:empty"];
-    rerender(<DockSlotHost teamKey="team-1" visible />);
-    expect(await screen.findByTestId("agents-all-hidden")).toBeInTheDocument();
-  });
-
-  it("names hidden teams that share a name across orgs by org and team", async () => {
-    workspaces = { "acme:ops": [{ id: "ws-a" }], "zeta:ops": [{ id: "ws-z" }] };
-    terminalTabIndex = {
-      "acme:ops": { "ws-a": [{ id: "t-a", sessionId: "sid-a" }] },
-      "zeta:ops": { "ws-z": [{ id: "t-z", sessionId: "sid-z" }] },
-    };
-    listResult = [
-      row({ handle: "a", sessionId: "sid-a" }),
-      row({ handle: "z", sessionId: "sid-z" }),
-    ];
-    openedTeamsMock = ["team-1", "acme:ops", "zeta:ops"];
-    hiddenPaneTeams = ["acme:ops", "zeta:ops"];
-    renderList();
-    const note = await screen.findByTestId("agents-hidden-teams");
-    expect(within(note).getByRole("button", { name: "Show acme › ops" })).toBeInTheDocument();
-    expect(within(note).getByRole("button", { name: "Show zeta › ops" })).toBeInTheDocument();
-  });
-
-  it("with every team hidden, an agent chip whose agent runs in one says so and offers to clear the chip", async () => {
-    workspaces = { "acme:ops": [{ id: "ws-x" }] };
-    terminalTabIndex = { "acme:ops": { "ws-x": [{ id: "t-t", sessionId: "sid-triage" }] } };
-    listResult = [
-      row({ handle: "triage", sessionId: "sid-triage", agentRevision: "acme/backend/triage@3" }),
-    ];
-    openedTeamsMock = ["acme:ops"];
-    hiddenPaneTeams = ["acme:ops"];
-    agentsListFilter = { agentKey: "acme/backend/triage", name: "Triage" };
-    renderList();
-    const note = await screen.findByTestId("agents-chip-hidden");
-    expect(note).toHaveTextContent("Triage runs in ops, a hidden team");
-    expect(screen.queryByTestId("agents-all-hidden")).toBeNull();
-    fireEvent.click(within(note).getByRole("button", { name: "Clear agent filter" }));
-    expect(clearAgentsListFilter).toHaveBeenCalled();
   });
 
   describe("a pin is never read as ended on a partial picture", () => {
@@ -6819,12 +6684,12 @@ describe("the Agents pane, round three", () => {
       listResult = [row({ handle: "far", sessionId: "sid-far" })];
       agentPins = { "acme:ops": [pinOf("acme:ops", "far", "sid-far")] };
       renderList();
-      const treeRow = () => rowByKey(`agent:${agentRowKey("team-1", "far")}`);
+      const treeRow = () => rowByKey(`status-agent:${agentRowKey("team-1", "far")}`);
       await waitFor(() => expect(treeRow()).not.toBeNull());
       const pinned = await screen.findByTestId("agents-pinned");
       expect(within(pinned).getAllByRole("button", { name: agentRow(/far/) })).toHaveLength(1);
       expect(treeRow()!.querySelector(".ag-row")).toHaveAttribute("data-pinned");
-      fireEvent.click(within(treeRow()!).getByTestId("agent-row-pin"));
+      await pinFromMenu(treeRow()!);
       expect(pinAgent).not.toHaveBeenCalled();
       expect(unpinAgents).toHaveBeenCalledWith("acme:ops", [sessionPinId("acme:ops", "far")]);
       agentPins = {};
@@ -6853,7 +6718,7 @@ describe("the Agents pane, round three", () => {
     await screen.findByTestId("agents-pinned");
     act(() => storeState().setAgentsPaneSearch({ query: "alpha" }));
     await waitFor(() => expect(screen.queryByTestId("agents-pinned")).toBeNull());
-    expect(rowByKey(`agent:${agentRowKey("team-1", "twin")}`)).not.toBeNull();
+    expect(rowByKey(`status-agent:${agentRowKey("team-1", "twin")}`)).not.toBeNull();
     agentPins = {};
   });
 
@@ -6888,7 +6753,7 @@ describe("the Agents pane, round three", () => {
       },
     };
     listResult = [row({ handle: "r", sessionId: "sid-r" })];
-    renderList();
+    renderCards();
     await waitFor(() => expect(rowOf("r")).not.toBeNull());
     const card = screen.getByTestId("agents-workspace-ws-r-machine");
     expect(card).toHaveAttribute("data-offline", "true");
@@ -7028,34 +6893,22 @@ describe("the Agents pane, review fixes", () => {
       row({ handle: "busy", sessionId: "sid-busy" }),
     ];
   }
-  const teamNeed = (teamKey: string) =>
-    document.querySelector(`[data-team-key="${teamKey}"] .ag-team-need`);
   const cardCount = (groupKey: string) =>
     document.querySelector(`[data-group-key="${groupKey}"] .ag-ws-count`);
 
   afterEach(() => useOrgStore.setState({ orgs: [], workspaceRepos: {} }));
 
-  it("needs you is the waiting twin's alone: its card and its folded team say it, the other team's do not", async () => {
+  it("needs you is the waiting twin's alone: its card says it, the other team's does not", async () => {
     twins();
     hooked("sid-busy");
     awaitingAnswer("sid-twin-2");
-    renderList();
+    const { unmount } = renderCards("acme:ops");
     await waitFor(() => expect(cardCount("acme:ops|ws-x")).not.toBeNull());
     expect(cardCount("acme:ops|ws-x")).toHaveAttribute("data-has-needs");
+    unmount();
+    renderCards("team-1");
+    await waitFor(() => expect(cardCount("team-1|ws-a")).not.toBeNull());
     expect(cardCount("team-1|ws-a")).not.toHaveAttribute("data-has-needs");
-
-    act(() => {
-      paneFolds = { "#team-fold:team-1": true, "#team-fold:acme:ops": true };
-      notifyPaneStore();
-    });
-    await waitFor(() => expect(teamNeed("acme:ops")).toHaveTextContent("1"));
-    expect(teamNeed("team-1")).toBeNull();
-
-    // A Show filter keeps the folds: the folded team still counts the agent that needs you,
-    // though the filter leaves only its working one in view.
-    act(() => storeState().setAgentsPaneSearch({ status: "working" }));
-    await waitFor(() => expect(screen.getByTestId("agents-count")).toHaveTextContent("1/3"));
-    expect(teamNeed("acme:ops")).toHaveTextContent("1");
   });
 
   it("a pin of one team's twin goes when that session ends, though the other team's twin runs on", async () => {
@@ -7111,40 +6964,11 @@ describe("the Agents pane, review fixes", () => {
     await waitFor(() => expect(setAgentsWorkspaceFilter).toHaveBeenCalledWith(null));
   });
 
-  it("another team's card wears that team's repo glyph", async () => {
-    const repo = (team: string, slug: string) => ({
-      repoPath: `workspace:acme:${team}:${slug}`,
-      repoName: slug,
-      contextRepoPath: "",
-      teamContentPath: "",
-    });
-    useOrgStore.setState({
-      workspaceRepos: { a: repo("ops", "acme/api"), b: repo("ops", "acme/web") } as never,
-    });
-    workspaces = {
-      "team-1": [{ id: "ws-a" }],
-      "acme:ops": [{ id: "ws-o", kind: "story", storyId: "OPS-1", sourceRepoSlug: "acme/api" }],
-    };
-    terminalTabIndex = {
-      "team-1": { "ws-a": [{ id: "t-a", sessionId: "sid-a" }] },
-      "acme:ops": { "ws-o": [{ id: "t-o", sessionId: "sid-o" }] },
-    };
-    listResult = [
-      row({ handle: "a", sessionId: "sid-a" }),
-      row({ handle: "o", sessionId: "sid-o" }),
-    ];
-    // The active team is team-1, which has one repo; acme:ops has two.
-    renderList("team-1");
-    await waitFor(() => expect(rowOf("o")).not.toBeNull());
-    expect(screen.getByTestId("agents-workspace-ws-o-repo")).toBeInTheDocument();
-    expect(screen.queryByTestId("agents-workspace-ws-a-repo")).toBeNull();
-  });
-
   it("an open quick view stays open when its agent's card folds", async () => {
     workspaces = { "team-1": [{ id: "ws-a" }] };
     terminalTabIndex = { "team-1": { "ws-a": [{ id: "t-1", sessionId: "sid-1" }] } };
     listResult = [row({ handle: "mover", sessionId: "sid-1" })];
-    renderList();
+    renderCards();
     await waitFor(() => expect(rowOf("mover")).not.toBeNull());
     fireEvent.keyDown(rowOf("mover"), { key: "q" });
     await act(async () => {});
@@ -7155,68 +6979,6 @@ describe("the Agents pane, review fixes", () => {
     });
     await waitFor(() => expect(rowOf("mover")).toBeNull());
     expect(screen.getByRole("dialog", { name: "Quick view of mover" })).toBeInTheDocument();
-  });
-
-  it('two open teams named "ops" read as "org › ops" in their funnel, its chip and a Status row', async () => {
-    useOrgStore.setState({
-      orgs: [
-        { slug: "acme", display_name: "Acme Co" },
-        { slug: "beta", display_name: "Beta Inc" },
-      ] as never,
-    });
-    openedTeamsMock = ["acme:ops", "beta:ops"];
-    workspaces = { "acme:ops": [{ id: "ws-1" }], "beta:ops": [{ id: "ws-2" }] };
-    terminalTabIndex = {
-      "acme:ops": { "ws-1": [{ id: "t1", sessionId: "sid-1" }] },
-      "beta:ops": { "ws-2": [{ id: "t2", sessionId: "sid-2" }] },
-    };
-    listResult = [
-      row({ handle: "one", sessionId: "sid-1" }),
-      row({ handle: "two", sessionId: "sid-2" }),
-    ];
-    renderList("acme:ops");
-    const funnel = await screen.findByRole("button", { name: "Filter to Beta Inc › ops" });
-    fireEvent.click(funnel);
-    await waitFor(() =>
-      expect(document.querySelector('.ag-chip[data-chip="team"]')).toHaveTextContent(
-        "Team: Beta Inc › ops",
-      ),
-    );
-    act(() => {
-      hiddenPaneTeams = [];
-      paneArrange = "status";
-      notifyPaneStore();
-    });
-    await waitFor(() =>
-      expect(
-        document.querySelector('[data-agent-handle="two"] [data-testid="agent-detail"]'),
-      ).toHaveTextContent(/^Beta Inc › ops/),
-    );
-  });
-
-  it("orders teams by their org's display name, as the headers read, not by its slug", async () => {
-    useOrgStore.setState({
-      orgs: [
-        { slug: "acme", display_name: "Zulu Works" },
-        { slug: "zeta", display_name: "Alpha Labs" },
-      ] as never,
-    });
-    workspaces = { "acme:ops": [{ id: "ws-1" }], "zeta:core": [{ id: "ws-2" }] };
-    terminalTabIndex = {
-      "acme:ops": { "ws-1": [{ id: "t1", sessionId: "sid-1" }] },
-      "zeta:core": { "ws-2": [{ id: "t2", sessionId: "sid-2" }] },
-    };
-    listResult = [
-      row({ handle: "one", sessionId: "sid-1" }),
-      row({ handle: "two", sessionId: "sid-2" }),
-    ];
-    projectedTeamOrder = ["zeta:core", "acme:ops"];
-    renderList("acme:ops");
-    await waitFor(() => expect(rowOf("two")).not.toBeNull());
-    const order = [
-      ...document.querySelectorAll<HTMLElement>("[data-testid='agents-team-group']"),
-    ].map((el) => el.dataset.teamKey);
-    expect(order).toEqual(["zeta:core", "acme:ops"]);
   });
 
   it('searching "hidden" finds the agents whose tab is hidden', async () => {
@@ -7268,10 +7030,10 @@ describe("the Agents pane, review fixes", () => {
       expect(document.activeElement).toBe(within(show).getByRole("radio", { name: /Needs you/ })),
     );
     const arrange = within(filterMenu()).getByRole("radiogroup", { name: "Arrange" });
-    fireEvent.keyDown(within(arrange).getByRole("radio", { name: "By team" }), {
+    fireEvent.keyDown(within(arrange).getByRole("radio", { name: "By status" }), {
       key: "ArrowRight",
     });
-    expect(paneArrange).toBe("status");
+    expect(paneArrange).toBe("manager");
   });
 });
 
@@ -7473,17 +7235,17 @@ describe("the Agents pane, review fixes round two", () => {
     };
     terminalTabIndex = { "team-1": { "ws-s": [{ id: "t-s", sessionId: "sid-s" }] } };
     listResult = [row({ handle: "dev", sessionId: "sid-s" })];
-    renderList();
+    renderCards();
     await waitFor(() => expect(rowOf("dev")).not.toBeNull());
     const name = document.querySelector<HTMLElement>('[data-group-key="team-1|ws-s"] .ag-ws-name')!;
     expect(name).toHaveTextContent("SW-9");
     expect(name.getAttribute("title")).toContain("SW-9 · Checkout redesign");
-    act(() => storeState().setAgentsPaneSearch({ query: "checkout" }));
+    typeSearch("checkout");
     await waitFor(() => expect(screen.getByTestId("agents-count")).toHaveTextContent("1/1"));
     expect(rowOf("dev")).not.toBeNull();
   });
 
-  it("Go to a launcher opens its folded card, shows its tab and reveals its row", async () => {
+  it("Go to a launcher shows its tab and reveals its row, leaving the saved folds alone", async () => {
     workspaces = { "team-1": [{ id: "ws-a" }, { id: "ws-b" }] };
     terminalTabIndex = {
       "team-1": {
@@ -7498,7 +7260,6 @@ describe("the Agents pane, review fixes round two", () => {
     paneFolds = { "#ws-fold:team-1|ws-a": true };
     renderList();
     await waitFor(() => expect(rowOf("worker")).not.toBeNull());
-    expect(rowOf("lead")).toBeNull();
     fireEvent.contextMenu(rowOf("worker"));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Go to lead" }));
     expect(setAgentsPaneFold).not.toHaveBeenCalled();
@@ -7530,7 +7291,7 @@ describe("the Agents pane, review fixes round two", () => {
     });
     useAgentStateStore.getState().recordProcess("sid-done", { kind: "exited", code: 0 }, Infinity);
     projectSessionStatus("sid-done", "done");
-    renderList();
+    renderCards();
     await waitFor(() => expect(rowOf("done")).not.toBeNull());
     const button = rowOf("done");
     expect(button.querySelector(".ag-avatar-dot")).toHaveAttribute("data-mark", "ended");
@@ -7821,7 +7582,7 @@ describe("the Agents pane, round four", () => {
       row({ handle: "mover", sessionId: "sid-1" }),
       row({ handle: "other", sessionId: "sid-2" }),
     ];
-    renderList();
+    renderCards();
     await waitFor(() => expect(rowOf("mover")).not.toBeNull());
     fireEvent.keyDown(rowOf("mover"), { key: "q" });
     await act(async () => {});
@@ -7837,7 +7598,9 @@ describe("the Agents pane, round four", () => {
     });
     await waitFor(() => expect(rowOf("other")).not.toBeNull());
     const dialog = screen.getByRole("dialog", { name: "Quick view of mover" });
-    fireEvent.click(within(dialog).getByRole("button", { name: /close/i }));
+    // No close button: Escape with focus in it closes it and gives focus back.
+    act(() => dialog.focus());
+    fireEvent.keyDown(dialog, { key: "Escape" });
     await act(async () => {});
     expect(document.activeElement?.closest(".ag-row")).not.toBeNull();
   });
@@ -7929,9 +7692,7 @@ describe("session names and actions", () => {
       );
       const name = rowOf("review").querySelector(".ag-name")!;
       expect(name.textContent).toBe("Review navigation");
-      expect(name.closest(subagentsOpen ? ".ag-title-lead" : ".ag-title")).toHaveClass(
-        subagentsOpen ? "ag-title-lead" : "ag-title-line",
-      );
+      expect(name.closest(".ag-title")).toHaveClass("ag-title-line");
       expect(name).toHaveAttribute(
         "title",
         "$bmad-code-review Review navigation Focus on: - Check labels",
@@ -8119,7 +7880,7 @@ it.each(["generic", "story"])(
         story: kind === "story" ? "STORY-1" : null,
       }),
     ];
-    const view = renderList();
+    const view = renderCards();
     await waitFor(() => expect(rowOf("late-worker")).toBeTruthy());
     expect(document.querySelector('[data-testid="agents-workspace-group"]')).toHaveAttribute(
       "data-workspace-id",
@@ -8134,7 +7895,7 @@ it.each(["generic", "story"])(
       "sid-late-worker": { workspaceRef: "late", storyRef: kind === "story" ? "late" : null },
     };
     act(() => publishProjectionOwners({ sessions: listResult }));
-    view.rerender(<DockSlotHost teamKey="team-1" visible />);
+    view.rerender(<LiveAgents teamKey="team-1" density="tile" />);
     await waitFor(() =>
       expect(document.querySelector('[data-testid="agents-workspace-group"]')).toHaveAttribute(
         "data-workspace-id",
@@ -8157,7 +7918,7 @@ it("reveals a workspace once without saving temporary folds, moving focus or rep
   };
   listResult = [row({ handle: "a" }), row({ handle: "b" })];
   paneFolds = { "#ws-fold:team-1|ws-b": true };
-  const view = renderList();
+  const view = renderCards();
   await waitFor(() => expect(rowOf("a")).toBeTruthy());
   const terminal = document.createElement("textarea");
   document.body.append(terminal);
@@ -8166,7 +7927,7 @@ it("reveals a workspace once without saving temporary folds, moving focus or rep
     headerScroll.outsideWindow = true;
     headerScroll.rows = [];
     paneWorkspaceReveal = { teamKey: "team-1", workspaceId: "ws-b", nonce: 1 };
-    view.rerender(<DockSlotHost teamKey="team-1" visible />);
+    view.rerender(<LiveAgents teamKey="team-1" density="tile" />);
     await waitFor(() => expect(clearAgentsWorkspaceReveal).toHaveBeenCalled());
     expect(rowOf("b")).toBeTruthy();
     expect(headerScroll.rows).toHaveLength(1);
@@ -8180,7 +7941,7 @@ it("reveals a workspace once without saving temporary folds, moving focus or rep
       area.scrollTop = 90;
       fireEvent.scroll(area);
     });
-    view.rerender(<DockSlotHost teamKey="team-1" visible />);
+    view.rerender(<LiveAgents teamKey="team-1" density="tile" />);
     expect(area.scrollTop).toBe(90);
     expect(headerScroll.rows).toHaveLength(1);
     expect(document.querySelector("[data-flash], [data-team-flash], .ag-flash-box")).toBeNull();
@@ -8210,7 +7971,7 @@ it("does not scroll an already visible workspace or an empty/filtered target", a
   scrollTo.mockRestore();
 });
 
-it("selects a bottom row across workspaces in the rendered virtual list without resetting scroll", async () => {
+it("selects a bottom row in the rendered virtual list without resetting scroll", async () => {
   scrollAreaPx = 200;
   const handles = Array.from({ length: 50 }, (_, i) => `worker-${String(i).padStart(2, "0")}`);
   workspaces = { "team-1": [{ id: "ws-a" }, { id: "ws-b" }] };
@@ -8226,11 +7987,7 @@ it("selects a bottom row across workspaces in the rendered virtual list without 
     expect(document.querySelectorAll("[data-agent-handle]").length).toBeGreaterThan(0),
   );
   const first = document.querySelector<HTMLElement>("[data-agent-handle] .ag-main")!;
-  const firstWorkspace =
-    Number(first.closest<HTMLElement>("[data-agent-handle]")!.dataset.agentHandle?.slice(-2)) >= 25
-      ? "ws-b"
-      : "ws-a";
-  fireEvent.click(first);
+  fireEvent.doubleClick(first);
   const area = document.querySelector<HTMLElement>(".ag-scroll")!;
   act(() => {
     area.scrollTop = 1600;
@@ -8246,15 +8003,14 @@ it("selects a bottom row across workspaces in the rendered virtual list without 
   const rowStart = (el: HTMLElement) =>
     Number(el.style.transform.match(/translateY\(([-.\d]+)px\)/)?.[1] ?? 0);
   const visibleRows = Array.from(
-    document.querySelectorAll<HTMLElement>('[data-row-kind="agent"]'),
+    document.querySelectorAll<HTMLElement>('[data-row-kind="status-agent"]'),
   ).filter((el) => rowStart(el) >= area.scrollTop && rowStart(el) < area.scrollTop + scrollAreaPx);
   const bottom = visibleRows.at(-1)!.querySelector<HTMLElement>("[data-agent-handle]")!;
   const selected = bottom.dataset.agentHandle!;
   const top = area.scrollTop;
-  fireEvent.click(rowOf(selected));
+  fireEvent.doubleClick(rowOf(selected));
   await act(async () => {});
   const selectedWorkspace = Number(selected.slice(-2)) >= 25 ? "ws-b" : "ws-a";
-  expect(selectedWorkspace).not.toBe(firstWorkspace);
   expect(setActiveTerminalTab).toHaveBeenLastCalledWith(
     "team-1",
     `sid-${selected}`,
@@ -8268,7 +8024,7 @@ it("selects a bottom row across workspaces in the rendered virtual list without 
   view.rerender(<DockSlotHost teamKey="team-1" visible />);
   await waitFor(() => expect(rowOf(selected)).toBeTruthy());
   const restored = document.querySelector<HTMLElement>(".ag-scroll")!;
-  const restoredRow = rowOf(selected).closest<HTMLElement>('[data-row-kind="agent"]')!;
+  const restoredRow = rowOf(selected).closest<HTMLElement>('[data-row-kind="status-agent"]')!;
   expect(restored.scrollTop).toBeGreaterThan(0);
   expect(rowStart(restoredRow)).toBeLessThan(restored.scrollTop + scrollAreaPx);
   expect(rowStart(restoredRow) + 40).toBeGreaterThan(restored.scrollTop);
@@ -8295,13 +8051,13 @@ it("waits for a post-hydration roster before pruning restored managers and rende
   lateRoster = new Promise((resolve) => {
     finish = resolve;
   });
-  const view = renderList();
+  const view = renderCards();
   act(() => publishProjectionOwners({ sessions: [], error: null, partial: false }));
   await act(async () => {});
   expect(pruneAgentIdentity).not.toHaveBeenCalled();
   workspaces = { "team-1": [{ id: "ws-a" }] };
   layoutHydrated = true;
-  view.rerender(<DockSlotHost teamKey="team-1" visible />);
+  view.rerender(<LiveAgents teamKey="team-1" density="tile" />);
   await act(async () => {});
   expect(pruneAgentIdentity).not.toHaveBeenCalled();
   listResult = [row({ handle: "lead", startedAtMs: 1 }), row({ handle: "worker", startedAtMs: 2 })];
@@ -8387,11 +8143,11 @@ it("an explicit workspace reveal brings a genuinely offscreen header into the vi
     projectedOverrides = Object.fromEntries(
       handles.map((handle, i) => [`sid-${handle}`, { order: 59 - i }]),
     );
-    const view = renderList();
+    const view = renderCards();
     await waitFor(() => expect(rowOf("top-59")).toBeTruthy());
     expect(document.querySelector('[data-workspace-id="ws-b"]')).toBeNull();
     paneWorkspaceReveal = { teamKey: "team-1", workspaceId: "ws-b", nonce: 1 };
-    view.rerender(<DockSlotHost teamKey="team-1" visible />);
+    view.rerender(<LiveAgents teamKey="team-1" density="tile" />);
     await waitFor(() => {
       const header = document.querySelector<HTMLElement>('[data-workspace-id="ws-b"]');
       expect(header).toBeTruthy();
@@ -8454,14 +8210,19 @@ it.each(["story", "generic"])(
         storyRef: kind === "story" ? "b" : null,
       },
     };
-    renderList("acme:a");
+    const { unmount } = renderCards("acme:b");
     await waitFor(() => expect(rowOf("custom-worker")).toBeTruthy());
     expect(document.querySelector('[data-group-key="acme:b|b"]')).toBeTruthy();
-    expect(document.querySelector('[data-group-key="acme:a|b"]')).toBeNull();
     expect(rowOf("custom-worker")).toHaveAttribute(
       "aria-description",
-      expect.stringContaining("Team b"),
+      // Its place names the context repo, never the team: the group key above pins the team.
+      expect.stringMatching(/^acme · /),
     );
+    unmount();
+    renderCards("acme:a");
+    await act(async () => {});
+    expect(rowOf("custom-worker")).toBeNull();
+    expect(document.querySelector('[data-group-key="acme:a|b"]')).toBeNull();
   },
 );
 
@@ -8478,7 +8239,7 @@ it("keeps manager choices when the roster arrives before launch restoration", as
   lateRoster = new Promise((resolve) => {
     finish = resolve;
   });
-  const view = renderList();
+  const view = renderCards();
   workspaces = { "team-1": [{ id: "ws-a" }] };
   layoutMembers = {
     local: {
@@ -8511,7 +8272,7 @@ it("keeps manager choices when the roster arrives before launch restoration", as
       ),
     };
   });
-  view.rerender(<DockSlotHost teamKey="team-1" visible />);
+  view.rerender(<LiveAgents teamKey="team-1" density="tile" />);
   await act(async () => {
     finish([
       row({ handle: "sid-lead", sessionId: "sid-lead", kind: "live-pty" }),
@@ -8590,19 +8351,15 @@ describe("Manager view receiving fleet", () => {
   }
   it("keeps nested managers across three workspaces, labels chosen vs launcher, and never promotes a plain shell", async () => {
     fleet();
+    paneArrange = "manager";
     renderList();
     await waitFor(() => expect(rowOf("leaf")).not.toBeNull());
-    expect(screen.getByRole("button", { name: "Workspace" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Manager" }));
     const handles = [...document.querySelectorAll("[data-agent-handle]")].map((el) =>
       el.getAttribute("data-agent-handle"),
     );
     expect(handles.indexOf("lead")).toBeLessThan(handles.indexOf("mid"));
     expect(handles.indexOf("mid")).toBeLessThan(handles.indexOf("leaf"));
-    expect(rowOf("leaf").closest(".ag-row")!.getAttribute("style")).toContain("padding-left: 54px");
+    expect(rowOf("leaf").closest(".ag-row")!.getAttribute("style")).toContain("padding-left: 72px");
     expect(rowOf("chosen")).toHaveTextContent("Chosen manager: lead");
     expect(rowOf("chosen").getAttribute("title")).toContain("Launched by other");
     expect(rowOf("leaf").closest(".ag-row")).toHaveAttribute("data-parent-source", "launcher");
@@ -8643,31 +8400,49 @@ describe("Manager view receiving fleet", () => {
     expect(needsCount).toHaveAttribute("data-needs", "true");
     expect(rowOf("mid").closest(".ag-row")).not.toHaveAttribute("data-needs");
   });
-  it("remembers separate manager/workspace folds through view switches and keeps selection and scroll", async () => {
+  it("a lead whose crew waits on the person reads in the needs tone, unfolded too", async () => {
     fleet();
+    paneArrange = "manager";
+    renderList();
+    await waitFor(() => expect(rowOf("leaf")).not.toBeNull());
+    const toneOf = (h: string) =>
+      rowOf(h)
+        .querySelector("[data-testid=agent-status-line], [data-testid=agent-doing]")
+        ?.getAttribute("data-tone");
+    expect(toneOf("lead")).not.toBe("needs");
+    act(() => awaitingAnswer("sid-leaf"));
+    expect(toneOf("leaf")).toBe("needs");
+    expect(toneOf("mid")).toBe("needs");
+    expect(toneOf("lead")).toBe("needs");
+  });
+  it("remembers manager folds through arrangement switches and keeps selection", async () => {
+    fleet();
+    paneArrange = "manager";
     const view = renderList();
     await waitFor(() => expect(rowOf("leaf")).not.toBeNull());
-    const scroll = document.querySelector<HTMLElement>(".ag-scroll")!;
-    scroll.scrollTop = 80;
-    fireEvent.scroll(scroll);
-    fireEvent.click(screen.getByRole("button", { name: "Manager" }));
     fireEvent.click(screen.getByRole("button", { name: "Collapse mid's crew" }));
     expect(rowOf("leaf")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Workspace" }));
+    pickArrange("By status");
+    view.rerender(<DockSlotHost teamKey="team-1" visible />);
     expect(rowOf("leaf")).not.toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Manager" }));
+    pickArrange("By manager");
+    view.rerender(<DockSlotHost teamKey="team-1" visible />);
     expect(rowOf("leaf")).toBeNull();
     expect(activeTabMock["team-1|ws-a"]).toBe("lead-tab");
     expect(paneFolds["#manager-fold:team-1|mid"]).toBe(true);
     view.unmount();
     renderList();
-    expect(screen.getByRole("button", { name: "Manager" })).toHaveAttribute("aria-pressed", "true");
+    const arrange = within(filterMenu()).getByRole("radiogroup", { name: "Arrange" });
+    expect(within(arrange).getByRole("radio", { name: "By manager" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
     expect(rowOf("leaf")).toBeNull();
   });
-  it("uses tray epic/ungrouped metadata and scopes one tree without changing assignments; empty scope stays truthful", async () => {
+  it("uses tray epic/ungrouped metadata and offers no workspace group scope; every agent stays listed", async () => {
     fleet();
     trayModesMock = { "team-1": "grouped" };
-    renderList();
+    renderCards();
     await waitFor(() => expect(rowOf("leaf")).not.toBeNull());
     expect(screen.getByRole("heading", { name: "Pre Beta Fixes" })).toHaveAttribute(
       "data-group-kind",
@@ -8677,25 +8452,17 @@ describe("Manager view receiving fleet", () => {
       "data-group-kind",
       "ungrouped",
     );
-    fireEvent.click(screen.getByRole("button", { name: "Manager" }));
-    fireEvent.change(screen.getByRole("combobox", { name: "Workspace group scope" }), {
-      target: { value: JSON.stringify(["team-1", ""]) },
-    });
-    expect(rowOf("lead")).not.toBeNull();
-    expect(rowOf("mid")).not.toBeNull();
-    expect(rowOf("leaf")).not.toBeNull();
-    expect(rowOf("solo")).toBeNull();
-    expect(rowOf("lead")).toHaveTextContent("Manager context");
-    expect(screen.getByTestId("agents-count")).toHaveTextContent("2/6");
+    pickArrange("By manager");
+    expect(screen.queryByRole("combobox", { name: "Workspace group scope" })).toBeNull();
+    expect(screen.queryByText(/All workspace groups|custom group/)).toBeNull();
+    for (const handle of ["lead", "mid", "leaf", "solo"]) expect(rowOf(handle)).not.toBeNull();
+    expect(screen.getByTestId("agents-count")).toHaveTextContent(/^6$/);
     expect(document.querySelectorAll('[data-agent-handle="lead"]')).toHaveLength(1);
     expect(agentIdentity["team-1"].chosen.manager).toBe("lead");
-    fireEvent.change(screen.getByRole("combobox", { name: "Workspace group scope" }), {
-      target: { value: JSON.stringify(["team-1", "empty-epic"]) },
-    });
-    expect(screen.getByTestId("agents-no-match")).toBeInTheDocument();
+    expect(screen.queryByTestId("agents-no-match")).toBeNull();
     expect(activeWorkspaceMock["team-1"]).toBe("ws-a");
   });
-  it("keeps the visible session anchor when switching a scrolled virtual tree and selecting a worker", async () => {
+  it("keeps the scroll when selecting a worker in a scrolled virtual tree, and after the run history", async () => {
     fleet();
     paneArrange = "manager";
     scrollAreaPx = 180;
@@ -8755,15 +8522,8 @@ describe("Manager view receiving fleet", () => {
         (el) => el.getBoundingClientRect().bottom > 0,
       )!;
       const handle = anchor.querySelector<HTMLElement>("[data-agent-handle]")!.dataset.agentHandle!;
-      const withinTop = anchor.getBoundingClientRect().top;
-      for (const name of ["Workspace", "Manager"]) {
-        fireEvent.click(screen.getByRole("button", { name }));
-        await waitFor(() => expect(rowOf(handle)).not.toBeNull());
-        const now = rowOf(handle).closest<HTMLElement>("[data-row-key]")!;
-        await waitFor(() => expect(now.getBoundingClientRect().top).toBeCloseTo(withinTop, 0));
-      }
       const offset = area.scrollTop;
-      fireEvent.click(rowOf(handle));
+      fireEvent.doubleClick(rowOf(handle));
       expect(area.scrollTop).toBe(offset);
       expect(revealAgentsWorkspace).not.toHaveBeenCalled();
       expect(setActiveTerminalTab).toHaveBeenCalled();
@@ -8784,104 +8544,19 @@ describe("Manager view receiving fleet", () => {
       client.mockRestore();
     }
   });
-  it("shares custom group names and membership with both fleet views, including empty scopes", async () => {
-    fleet();
-    trayModesMock = { "team-1": "grouped" };
-    customGroupsMock = {
-      "team-1": [
-        { id: "release", name: "Release checks", workspaceIds: ["ws-b"] },
-        { id: "empty", name: "Empty checks", workspaceIds: [] },
-        { id: "quiet", name: "Quiet checks", workspaceIds: ["empty"] },
-      ],
-    };
-    railKeysMock = {
-      "team-1": {
-        "ws-a": "pre-beta-fixes",
-        "ws-b": " group:release",
-        "ws-c": "",
-        empty: " group:quiet",
-      },
-    };
-    const view = renderList();
-    await waitFor(() => expect(rowOf("leaf")).not.toBeNull());
-    expect(screen.getByRole("heading", { name: "Custom group Release checks" })).toHaveAttribute(
-      "data-group-kind",
-      "custom",
-    );
-    expect(screen.getByRole("heading", { name: "Pre Beta Fixes" })).toHaveAttribute(
-      "data-group-kind",
-      "epic",
-    );
-    expect(screen.getByRole("heading", { name: "Ungrouped" })).toBeInTheDocument();
-    customGroupsMock = {
-      "team-1": [
-        { ...customGroupsMock["team-1"][0], name: "Ship checks", workspaceIds: ["ws-c"] },
-        customGroupsMock["team-1"][1],
-        customGroupsMock["team-1"][2],
-      ],
-    };
-    railKeysMock = {
-      "team-1": {
-        "ws-a": "pre-beta-fixes",
-        "ws-b": "pre-beta-fixes",
-        "ws-c": " group:release",
-        empty: " group:quiet",
-      },
-    };
-    view.rerender(<DockSlotHost teamKey="team-1" visible />);
-    expect(
-      screen.queryByRole("heading", { name: "Custom group Release checks" }),
-    ).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Custom group Ship checks" })).toBeInTheDocument();
-    const identities = JSON.stringify(agentIdentity);
-    for (const mode of ["Workspace", "Manager"]) {
-      fireEvent.click(screen.getByRole("button", { name: mode }));
-      const scope = screen.getByRole("combobox", { name: "Workspace group scope" });
-      fireEvent.change(scope, { target: { value: JSON.stringify(["team-1", " group:release"]) } });
-      expect(scope).toHaveDisplayValue("team-1 · Ship checks (custom group)");
-      expect(scope).not.toHaveTextContent("Ship checks (no workspaces)");
-      expect(rowOf("leaf")).not.toBeNull();
-      fireEvent.change(scope, { target: { value: JSON.stringify(["team-1", " group:quiet"]) } });
-      expect(scope).toHaveDisplayValue("team-1 · Quiet checks (custom group)");
-      expect(scope).not.toHaveTextContent("Quiet checks (no workspaces)");
-      expect(screen.getByTestId("agents-no-match")).toBeInTheDocument();
-      fireEvent.change(scope, { target: { value: JSON.stringify(["team-1", " group:empty"]) } });
-      expect(screen.getByTestId("agents-no-match")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /Clear.*filters/ })).toBeInTheDocument();
-      fireEvent.change(scope, { target: { value: "" } });
-    }
-    expect(JSON.stringify(agentIdentity)).toBe(identities);
-    expect(customGroupsMock["team-1"][0].workspaceIds).toEqual(["ws-c"]);
-    customGroupsMock = {};
-    railKeysMock = {
-      "team-1": {
-        "ws-a": "pre-beta-fixes",
-        "ws-b": "pre-beta-fixes",
-        "ws-c": "",
-        empty: "empty-epic",
-      },
-    };
-    view.rerender(<DockSlotHost teamKey="team-1" visible />);
-    fireEvent.click(screen.getByRole("button", { name: "Workspace" }));
-    expect(rowOf("solo")).not.toBeNull();
-    expect(
-      screen.queryByRole("heading", { name: "Custom group Ship checks" }),
-    ).not.toBeInTheDocument();
-  });
-  it("keeps an explicit empty scope after its last workspace moves to another epic", async () => {
+  it("keeps every agent listed, with no group scope, after workspaces move to another epic", async () => {
     fleet();
     paneArrange = "manager";
     const view = renderList();
     await waitFor(() => expect(rowOf("leaf")).not.toBeNull());
-    const scope = screen.getByRole("combobox", { name: "Workspace group scope" });
-    fireEvent.change(scope, { target: { value: JSON.stringify(["team-1", "pre-beta-fixes"]) } });
+    expect(screen.queryByRole("combobox", { name: "Workspace group scope" })).toBeNull();
     railKeysMock = {
       "team-1": { "ws-a": "other-epic", "ws-b": "other-epic", "ws-c": "", empty: "empty-epic" },
     };
     view.rerender(<DockSlotHost teamKey="team-1" visible />);
-    expect(scope).toHaveDisplayValue("team-1 · Pre Beta Fixes (no workspaces)");
-    expect(screen.getByTestId("agents-no-match")).toBeInTheDocument();
-    fireEvent.change(scope, { target: { value: "" } });
+    expect(screen.queryByRole("combobox", { name: "Workspace group scope" })).toBeNull();
+    expect(screen.queryByText(/no workspaces/)).toBeNull();
+    expect(screen.queryByTestId("agents-no-match")).toBeNull();
     expect(rowOf("leaf")).not.toBeNull();
   });
   it("keeps full-graph Manager root order, classification and accents as Working children change", async () => {
@@ -8940,7 +8615,7 @@ describe("Manager view receiving fleet", () => {
     ]);
   });
   it.each(["teams", "manager"] as const)(
-    "a chip miss inside a group says Nothing matches in %s view",
+    "the agent chip narrows with no group scope to pick in %s view",
     async (arrange) => {
       fleet();
       paneArrange = arrange;
@@ -8950,19 +8625,14 @@ describe("Manager view receiving fleet", () => {
       agentsListFilter = { agentKey: "acme/backend/triage", name: "Triage" };
       renderList();
       await waitFor(() => expect(rowOf("lead")).not.toBeNull());
-      fireEvent.change(screen.getByRole("combobox", { name: "Workspace group scope" }), {
-        target: { value: JSON.stringify(["team-1", "empty-epic"]) },
-      });
+      expect(screen.queryByRole("combobox", { name: "Workspace group scope" })).toBeNull();
       expect(screen.queryByText("No Triage sessions running")).toBeNull();
-      const note = screen.getByTestId("agents-no-match");
-      fireEvent.click(
-        within(note).getByRole("button", { name: "Clear search, filters and teams" }),
-      );
-      expect(rowOf("lead")).not.toBeNull();
+      expect(screen.queryByTestId("agents-no-match")).toBeNull();
+      expect(rowOf("solo")).toBeNull();
     },
   );
   it.each(["teams", "manager"] as const)(
-    "a status miss inside a group stays scoped in %s view",
+    "the Show filter narrows with no group scope to pick in %s view",
     async (arrange) => {
       fleet();
       paneArrange = arrange;
@@ -8970,15 +8640,13 @@ describe("Manager view receiving fleet", () => {
       hooked("sid-lead");
       renderList();
       await waitFor(() => expect(rowOf("lead")).not.toBeNull());
-      fireEvent.change(screen.getByRole("combobox", { name: "Workspace group scope" }), {
-        target: { value: JSON.stringify(["team-1", "empty-epic"]) },
-      });
+      expect(screen.queryByRole("combobox", { name: "Workspace group scope" })).toBeNull();
       expect(screen.queryByTestId("agents-show-empty")).toBeNull();
-      expect(screen.getByTestId("agents-no-match")).toBeInTheDocument();
+      expect(screen.queryByTestId("agents-no-match")).toBeNull();
     },
   );
   it.each([false, true])(
-    "open teams keep their workspace-group choices without agents (last agent exits=%s)",
+    "an open team's workspace groups add no scope choice (last agent exits=%s)",
     async (exits) => {
       fleet();
       paneArrange = "manager";
@@ -8993,13 +8661,8 @@ describe("Manager view receiving fleet", () => {
       }
       const view = renderList();
       await waitFor(() => expect(rowOf("lead")).not.toBeNull());
-      const scope = screen.getByRole("combobox", { name: "Workspace group scope" });
-      expect(
-        within(scope).getByRole("option", { name: "empty · Release Checks" }),
-      ).toBeInTheDocument();
-      fireEvent.change(scope, {
-        target: { value: JSON.stringify(["acme:empty", "release-checks"]) },
-      });
+      expect(screen.queryByRole("combobox", { name: "Workspace group scope" })).toBeNull();
+      expect(screen.queryByText(/Release Checks|All workspace groups/)).toBeNull();
       if (exits) {
         terminalTabIndex["acme:empty"] = {};
         act(() =>
@@ -9010,14 +8673,9 @@ describe("Manager view receiving fleet", () => {
         );
         view.rerender(<DockSlotHost teamKey="team-1" visible />);
       }
-      expect(scope).toHaveDisplayValue("empty · Release Checks");
-      expect(screen.getByTestId("agents-no-match")).toBeInTheDocument();
-      expect(scope).not.toHaveTextContent("no workspaces");
-      terminalTabIndex = {};
-      act(() => publishProjectionOwners({ sessions: [], error: null }));
-      view.rerender(<DockSlotHost teamKey="team-1" visible />);
-      expect(scope).toHaveDisplayValue("empty · Release Checks");
-      expect(screen.getByTestId("agents-no-match")).toBeInTheDocument();
+      expect(screen.queryByRole("combobox", { name: "Workspace group scope" })).toBeNull();
+      expect(rowOf("lead")).not.toBeNull();
+      expect(screen.queryByTestId("agents-no-match")).toBeNull();
       expect(activeWorkspaceMock["team-1"]).toBe("ws-a");
     },
   );
@@ -9262,8 +8920,9 @@ describe("line one keeps its status word beside the hover actions", () => {
     ];
     renderList();
     await waitFor(() => expect(rowOf("a-rather-long-agent-name")).toBeTruthy());
-    const title = rowOf("a-rather-long-agent-name").querySelector(".ag-title-line")!;
-    const task = title.querySelector<HTMLElement>(".ag-title-task")!;
+    const task = rowOf("a-rather-long-agent-name").querySelector<HTMLElement>(
+      "[data-testid=agent-status-line] .ag-title-task",
+    )!;
     expect(task).toHaveTextContent("Activity unknown");
     // The word is its own part that never shrinks; only the name and a prompt truncate.
     expect(task.querySelector(".ag-title-word")).toHaveTextContent("Activity unknown");
@@ -9346,5 +9005,311 @@ describe("line one with a launch prompt", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("the list names no team", () => {
+  function twoTeams() {
+    workspaces = {
+      "team-1": [{ id: "ws-a", kind: "story", status: "ready", storyTitle: "Auth flow" }],
+      "acme:ops": [{ id: "ws-x" }],
+    };
+    terminalTabIndex = {
+      "team-1": {
+        "ws-a": [
+          { id: "tab-lead", sessionId: "sid-lead", name: "lead" },
+          { id: "tab-w", sessionId: "sid-worker", name: "worker" },
+          { id: "tab-s", sessionId: "sid-solo", name: "solo" },
+        ],
+      },
+      "acme:ops": { "ws-x": [{ id: "tab-x", sessionId: "sid-elsewhere" }] },
+    };
+    listResult = [
+      row({ handle: "lead", sessionId: "sid-lead" }),
+      row({ handle: "worker", sessionId: "sid-worker", launchedBy: "lead" }),
+      row({ handle: "solo", sessionId: "sid-solo" }),
+      row({ handle: "elsewhere", sessionId: "sid-elsewhere" }),
+    ];
+  }
+  const rowsShown = () => document.querySelectorAll("[data-agent-handle]").length;
+
+  it("the Filter and arrange menu offers By status and By manager, and no team control", async () => {
+    twoTeams();
+    renderList();
+    await screen.findByRole("button", { name: agentRow(/elsewhere/) });
+    const menu = filterMenu();
+    const arrange = within(menu).getByRole("radiogroup", { name: "Arrange" });
+    expect(
+      within(arrange)
+        .getAllByRole("radio")
+        .map((r) => r.textContent),
+    ).toEqual(["By status", "By manager"]);
+    expect(
+      within(arrange)
+        .getAllByRole("radio")
+        .filter((r) => r.getAttribute("aria-checked") === "true"),
+    ).toHaveLength(1);
+    expect(within(menu).queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Agents view" })).toBeNull();
+  });
+
+  it("offers no Group scope select", async () => {
+    twoTeams();
+    openedTeamsMock = ["team-1", "acme:ops"];
+    railKeysMock = { "team-1": { "ws-a": "pre-beta-fixes" } };
+    trayModesMock = { "team-1": "grouped" };
+    renderList();
+    await screen.findByRole("button", { name: agentRow(/elsewhere/) });
+    expect(screen.queryByRole("combobox", { name: "Workspace group scope" })).toBeNull();
+    expect(screen.queryByText(/All workspace groups/)).toBeNull();
+  });
+
+  it("the toast action for an agent a search hides reads as the clear button does", async () => {
+    twoTeams();
+    renderCards();
+    await screen.findByRole("button", { name: agentRow(/worker/) });
+    fireEvent.change(screen.getByLabelText("Find agents"), { target: { value: "worker" } });
+    const worker = await screen.findByRole("button", { name: agentRow(/worker/) });
+    fireEvent.click(worker.closest(".ag-row")!.querySelector(".ag-via-pill")!);
+    expect(toast).toHaveBeenCalledWith(
+      "lead is hidden by the current search or filter.",
+      expect.objectContaining({
+        action: expect.objectContaining({ label: "Clear search and filters" }),
+      }),
+    );
+  });
+
+  it("the empty and no-match copy and the clear action", async () => {
+    twoTeams();
+    listResult = [];
+    const { unmount } = renderList();
+    expect(
+      await screen.findByText("Agents you or other agents launch show here."),
+    ).toBeInTheDocument();
+    unmount();
+    twoTeams();
+    renderList();
+    await screen.findByRole("button", { name: agentRow(/elsewhere/) });
+    fireEvent.change(screen.getByLabelText("Find agents"), {
+      target: { value: "nowhere-at-all" },
+    });
+    expect(screen.getByText("Nothing matches")).toBeInTheDocument();
+    expect(
+      screen.getByText("No agent matches the current search and filters."),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search and filters" }));
+    expect(screen.getByLabelText("Find agents")).toHaveValue("");
+    expect(setAgentsPaneTeamScope).not.toHaveBeenCalled();
+  });
+
+  it("Live agents lists one team's rows, a cost cell, no Pin or team control", async () => {
+    tilesOn = false;
+    twoTeams();
+    openedTeamsMock = ["team-1", "acme:ops"];
+    const state = useAgentStateStore.getState();
+    for (const r of listResult) state.setProcessAgent(r.sessionId!, "claude");
+    publishProjectionOwners({ sessions: listResult, error: null });
+    fixtureTeamKey = "team-1";
+    render(<LiveAgents teamKey="team-1" density="tile" />);
+    await screen.findByRole("button", { name: agentRow(/worker/) });
+    // Only the open context repo's sessions.
+    expect(screen.queryByRole("button", { name: agentRow(/elsewhere/) })).toBeNull();
+    expect(document.querySelectorAll("[data-agent-handle]").length).toBe(3);
+    // No team in the DOM: no group, chip, filter or heading.
+    expect(screen.queryByRole("group", { name: "Agents view" })).toBeNull();
+    expect(document.querySelector(".ag-fm-team, [data-team], .ag-team-head")).toBeNull();
+    expect(screen.queryByText(/acme/i)).toBeNull();
+    // No Pin; each row shows an unpriced cost cell.
+    expect(document.querySelector("[data-testid='agent-row-pin']")).toBeNull();
+    const costs = document.querySelectorAll("[data-testid='agent-cost']");
+    expect(costs.length).toBe(3);
+    expect(costs[0]).toHaveAttribute("title", "No rate for this session's model yet");
+    expect(screen.queryByRole("iframe" as never)).toBeNull();
+    expect(document.querySelector("iframe")).toBeNull();
+  });
+
+  it("the nav lists Live agents by work: the agents tree, no workspace card, no heading, no frame", async () => {
+    tilesOn = false;
+    twoTeams();
+    openedTeamsMock = ["team-1", "acme:ops"];
+    const state = useAgentStateStore.getState();
+    for (const r of listResult) state.setProcessAgent(r.sessionId!, "claude");
+    publishProjectionOwners({ sessions: listResult, error: null });
+    fixtureTeamKey = "team-1";
+    render(<LiveAgents teamKey="team-1" density="nav" />);
+    await screen.findByRole("button", { name: agentRow(/worker/) });
+    expect(document.querySelectorAll("[data-agent-handle]").length).toBe(3);
+    // By work: no workspace card or heading, and the view switch names the view.
+    expect(document.querySelector(".ag-ws-group, [data-row-kind='ws']")).toBeNull();
+    expect(screen.queryByText("Live agents")).toBeNull();
+    expect(document.querySelector(".ag-pane-title")).toBeNull();
+    // The React tree, not the agent-list pane's frame.
+    expect(document.querySelector("iframe")).toBeNull();
+    // By work's quiet rows: line two leads with the status dot, then what it is doing; no cost,
+    // no status word, and the header's one entry is New agent.
+    expect(document.querySelectorAll("[data-testid='agent-cost']")).toHaveLength(0);
+    const doing = document.querySelectorAll("[data-testid='agent-doing']");
+    expect(doing).toHaveLength(3);
+    for (const line of doing) {
+      expect(line.querySelector(".ag-status-dot")).not.toBeNull();
+      expect(line).toHaveAttribute("data-tone");
+    }
+    expect(document.querySelector(".ag-title-word, .ag-sub")).toBeNull();
+    expect(screen.getByTestId("nav-new-agent")).toHaveTextContent("New agent");
+    expect(screen.queryByRole("button", { name: "Launch agent" })).toBeNull();
+  });
+
+  it("the nav has one search, Find, which finds by the work too; its count sits at its edge", async () => {
+    tilesOn = false;
+    twoTeams();
+    openedTeamsMock = ["team-1", "acme:ops"];
+    publishProjectionOwners({
+      sessions: listResult.map((r) => (r.handle === "lead" ? { ...r, workGroup: "Auth flow" } : r)),
+      error: null,
+    });
+    fixtureTeamKey = "team-1";
+    render(<LiveAgents teamKey="team-1" density="nav" />);
+    await screen.findByRole("button", { name: agentRow(/worker/) });
+    // One search control: the Find field, with no header toggle and no second field.
+    const live = screen.getByTestId("live-agents");
+    expect(within(live).getAllByRole("searchbox")).toHaveLength(1);
+    expect(within(live).queryByRole("button", { name: /search/i })).toBeNull();
+    expect(
+      within(screen.getByTestId("agents-filter-field")).getByTestId("agents-count"),
+    ).toHaveTextContent(/^3$/);
+    const field = within(live).getByRole("searchbox", { name: "Find agents" });
+    fireEvent.change(field, { target: { value: "auth" } });
+    // By work: the lead's group stays (its work matches), with its helper, and so does an agent
+    // in the "Auth flow" workspace, as Find has always matched; the match is bold.
+    expect(document.querySelector("[data-agent-handle='lead'] .ag-work b")).toHaveTextContent(
+      "Auth",
+    );
+    const handles = () =>
+      [...document.querySelectorAll("[data-agent-handle]")].map((el) =>
+        el.getAttribute("data-agent-handle"),
+      );
+    expect(handles()).toEqual(["lead", "worker", "solo"]);
+    expect(screen.getByTestId("agents-count")).toHaveTextContent(/^\d+\/3$/);
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(field).toHaveValue("");
+    expect(document.querySelectorAll("[data-agent-handle]").length).toBe(3);
+  });
+
+  it("a saved By team arrange shows as By status and stays saved", async () => {
+    twoTeams();
+    paneArrange = "teams";
+    renderList();
+    await screen.findByRole("button", { name: agentRow(/elsewhere/) });
+    expect(document.querySelector("[data-row-kind='ws']")).toBeNull();
+    expect(document.querySelectorAll(".ag-status-head").length).toBeGreaterThan(0);
+    expect(paneArrange).toBe("teams");
+  });
+
+  it("By manager draws no team head, one No manager group, and every agent", async () => {
+    twoTeams();
+    paneArrange = "manager";
+    renderList();
+    await screen.findByRole("button", { name: agentRow(/elsewhere/) });
+    expect(screen.getAllByText("No manager")).toHaveLength(1);
+    expect(rowsShown()).toBe(4);
+  });
+
+  it("saved hidden teams, a team focus and a team fold are ignored, never cleared", async () => {
+    twoTeams();
+    hiddenPaneTeams = ["acme:ops"];
+    teamFocusRestore = { teamKey: "team-1", hidden: [] };
+    paneFolds = { "#team-fold:acme:ops": true };
+    renderList();
+    await screen.findByRole("button", { name: agentRow(/elsewhere/) });
+    expect(rowsShown()).toBe(4);
+    expect(screen.queryByText(/^Team: /)).toBeNull();
+    expect(screen.queryByText(/ hidden$/)).toBeNull();
+    expect(setAgentsPaneTeamHidden).not.toHaveBeenCalled();
+    expect(setAgentsPaneTeamScope).not.toHaveBeenCalled();
+    // The clear action on a no-match state leaves them alone too.
+    fireEvent.change(screen.getByLabelText("Find agents"), { target: { value: "nowhere-at-all" } });
+    fireEvent.click(screen.getByRole("button", { name: "Clear search and filters" }));
+    expect(setAgentsPaneTeamScope).not.toHaveBeenCalled();
+    expect(hiddenPaneTeams).toEqual(["acme:ops"]);
+    expect(teamFocusRestore).not.toBeNull();
+    expect(paneFolds).toEqual({ "#team-fold:acme:ops": true });
+  });
+
+  it("a row shows no team name by status", async () => {
+    twoTeams();
+    paneArrange = "status";
+    renderList();
+    const elsewhere = await screen.findByRole("button", { name: agentRow(/elsewhere/) });
+    const teamWord = /\bops\b/;
+    expect(rowOf("elsewhere").textContent).not.toMatch(teamWord);
+    expect(elsewhere.getAttribute("title") ?? "").not.toMatch(teamWord);
+  });
+});
+
+describe("the person's control over an agent, on its face (D51)", () => {
+  afterEach(() => {
+    resetPresenceControlsForTests();
+    usePresenceStore.setState({ bySession: {} });
+  });
+
+  const face = (handle: string) =>
+    rowOf(handle).querySelector<HTMLElement>('[data-testid="agent-face-menu"]')!;
+  const openFaceMenu = (handle: string) =>
+    fireEvent.pointerDown(face(handle), { button: 0, ctrlKey: false, pointerType: "mouse" });
+
+  it("lets the agent use the apps from its face, rings it, and says what it is using", async () => {
+    listResult = [row({ handle: "atlas" })];
+    renderList();
+    await waitFor(() =>
+      expect(document.querySelector('[data-agent-handle="atlas"]')).not.toBeNull(),
+    );
+    expect(face("atlas")).not.toHaveAttribute("data-present");
+    // The agent is at work, and last acted in the Gmail tile.
+    act(() => projectSessionStatus("sid-atlas", "running"));
+    act(() =>
+      usePresenceStore.setState({
+        bySession: { "sid-atlas": { session: "sid-atlas", app: "gmail" } as never },
+      }),
+    );
+    expect(within(rowOf("atlas")).queryByTestId("agent-using")).toBeNull();
+    openFaceMenu("atlas");
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Let .* use my apps$/ }));
+    expect(face("atlas")).toHaveAttribute("data-present", "true");
+    expect(within(rowOf("atlas")).getByTestId("agent-using")).toHaveTextContent("using Gmail");
+    // Done or parked, it uses nothing: the line goes while the ring stays; working again, it is back.
+    act(() => projectSessionStatus("sid-atlas", "idle"));
+    expect(within(rowOf("atlas")).queryByTestId("agent-using")).toBeNull();
+    expect(face("atlas")).toHaveAttribute("data-present", "true");
+    act(() => projectSessionStatus("sid-atlas", "running"));
+    expect(within(rowOf("atlas")).getByTestId("agent-using")).toHaveTextContent("using Gmail");
+    openFaceMenu("atlas");
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Take it back" }));
+    expect(face("atlas")).not.toHaveAttribute("data-present");
+    expect(within(rowOf("atlas")).queryByTestId("agent-using")).toBeNull();
+  });
+
+  it("the row menu offers the face menu's actions, for keys", async () => {
+    listResult = [row({ handle: "atlas" })];
+    renderList();
+    await waitFor(() =>
+      expect(document.querySelector('[data-agent-handle="atlas"]')).not.toBeNull(),
+    );
+    fireEvent.contextMenu(rowOf("atlas"));
+    expect(await screen.findByRole("menuitem", { name: "Take back all" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /^Let .* use my apps$/ })).toBeInTheDocument();
+  });
+
+  it("offers Follow for a running agent, from its face and its row menu, and Stop following once followed", async () => {
+    listResult = [row({ handle: "atlas" })];
+    renderList();
+    await waitFor(() =>
+      expect(document.querySelector('[data-agent-handle="atlas"]')).not.toBeNull(),
+    );
+    openFaceMenu("atlas");
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Follow / }));
+    expect(usePresenceFollow.getState().session).toBe("sid-atlas");
+    fireEvent.contextMenu(rowOf("atlas"));
+    expect(await screen.findByRole("menuitem", { name: "Stop following" })).toBeInTheDocument();
+    act(() => usePresenceFollow.setState({ session: null }));
   });
 });

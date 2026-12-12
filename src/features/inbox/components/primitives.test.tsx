@@ -5,11 +5,13 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 const readInboxMedia = vi.hoisted(() => vi.fn());
 const loadInboxMedia = vi.hoisted(() => vi.fn());
 const bridgeResolveOpenTarget = vi.hoisted(() => vi.fn());
+const bridgeOpenTargetUpstream = vi.hoisted(() => vi.fn());
 vi.mock("@/tauri/commands", async (original) => ({
   ...(await original<typeof import("@/tauri/commands")>()),
   readInboxMedia,
   loadInboxMedia,
   bridgeResolveOpenTarget,
+  bridgeOpenTargetUpstream,
 }));
 const openFileInTeam = vi.hoisted(() => vi.fn());
 vi.mock("@/shared/lib/open-file-in-team", () => ({ openFileInTeam }));
@@ -34,6 +36,7 @@ import { GIF_PROVIDERS } from "@/shared/lib/gif-providers";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { fixtureMessages } from "../fixtures";
 import { MessageBody } from "./primitives";
+import { useRemoteFileView } from "@/features/viewer/lib/remote-file-view";
 
 const SHA = "a".repeat(64);
 const base = { ...fixtureMessages()[0]!, via: null, id: 7, text: "" };
@@ -58,6 +61,7 @@ beforeEach(() => {
   readInboxMedia.mockReset().mockResolvedValue(new Blob(["GIF89a"], { type: "image/gif" }));
   loadInboxMedia.mockReset().mockResolvedValue(undefined);
   bridgeResolveOpenTarget.mockReset();
+  bridgeOpenTargetUpstream.mockReset();
   openFileInTeam.mockReset();
   URL.createObjectURL = vi.fn(() => "blob:cat");
   URL.revokeObjectURL = vi.fn();
@@ -87,6 +91,27 @@ describe("MessageBody image attachments", () => {
     fireEvent.load(img);
     expect(screen.queryByText("Loading GIF…")).toBeNull();
     expect(img.closest("figure")!.className).toBe("ibx-media");
+  });
+
+  it("shows every image of a message, in order, each read by its own hash", async () => {
+    const shas = ["1", "2", "3"].map((c) => c.repeat(64));
+    const m = {
+      ...base,
+      text: "three",
+      attachments: shas.map((sha256, i) =>
+        image({ sha256, alt: `pic ${i + 1}`, mime: "image/png" }),
+      ),
+    };
+    const { container } = render(<MessageBody m={m} />);
+    await waitFor(() => expect(container.querySelectorAll("figure")).toHaveLength(3));
+    expect(
+      [...container.querySelectorAll("figure")].map(
+        (f) => f.getAttribute("aria-label") ?? f.textContent,
+      ),
+    ).toHaveLength(3);
+    expect(readInboxMedia.mock.calls.map((c) => c[2])).toEqual(shas);
+    const alts = (await screen.findAllByRole("img")).map((i) => i.getAttribute("alt"));
+    expect(alts).toEqual(["pic 1", "pic 2", "pic 3"]);
   });
 
   it("leaves out the empty text of a media-only message", () => {
@@ -381,6 +406,34 @@ describe("MessageBody Open chip", () => {
     expect(openFileInTeam).not.toHaveBeenCalled();
   });
 
+  it("shows a file merged on the team's remote but not on this Mac yet, read-only", async () => {
+    bridgeResolveOpenTarget.mockRejectedValue(
+      new Error("not-found: /orgs/x/default/content/d/m.html"),
+    );
+    const remote = { ...target, path: "d/m.html", branch: "origin/main", text: "<h1>m</h1>" };
+    bridgeOpenTargetUpstream.mockResolvedValue(remote);
+    render(<MessageBody m={{ ...base, onClick: { type: "open-file", path: "d/m.html" } }} />);
+    fireEvent.click(screen.getByRole("button", { name: "d/m.html" }));
+    await waitFor(() => expect(useRemoteFileView.getState().file).toEqual(remote));
+    expect(bridgeOpenTargetUpstream).toHaveBeenCalledWith(
+      `/orgs/x/${team.team}/content/inbox.html`,
+      "d/m.html",
+      team.team,
+    );
+    expect(openFileInTeam).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).toBeNull();
+    useRemoteFileView.setState({ file: null });
+  });
+
+  it("gives the real error when the remote lacks the file too", async () => {
+    bridgeResolveOpenTarget.mockRejectedValue(new Error("not-found: d/gone.html"));
+    bridgeOpenTargetUpstream.mockRejectedValue(new Error("not-found: d/gone.html"));
+    render(<MessageBody m={{ ...base, onClick: { type: "open-file", path: "d/gone.html" } }} />);
+    fireEvent.click(screen.getByRole("button", { name: "d/gone.html" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("not-found: d/gone.html");
+    expect(useRemoteFileView.getState().file).toBeNull();
+  });
+
   it("says so when the message's team isn't synced here", async () => {
     useOrgStore.setState({ orgs: [] } as unknown as Partial<
       ReturnType<typeof useOrgStore.getState>
@@ -394,5 +447,33 @@ describe("MessageBody Open chip", () => {
   it("is absent when the message names no file", () => {
     render(<MessageBody m={{ ...base, text: "hi" }} />);
     expect(screen.queryByRole("button")).toBeNull();
+  });
+});
+
+describe("MessageBody lone emoji", () => {
+  it("draws one to three emoji alone large, with no bubble", () => {
+    const { container } = render(<MessageBody m={{ ...base, text: "🎉 👍🏽" }} />);
+    expect(container.querySelector(".ibx-lone")?.textContent).toBe("🎉 👍🏽");
+  });
+
+  it("draws an emoji beside words as it always has", () => {
+    const { container } = render(<MessageBody m={{ ...base, text: "ship it 🚀" }} />);
+    expect(container.querySelector(".ibx-lone")).toBeNull();
+    expect(screen.getByText("ship it 🚀")).toBeTruthy();
+  });
+
+  it("draws an emoji caption on an image as a caption", async () => {
+    const { container } = render(<MessageBody m={withMedia(image(), "🎉")} />);
+    await screen.findByAltText("a cat waving");
+    expect(container.querySelector(".ibx-lone")).toBeNull();
+  });
+
+  it("leaves terminal-typed text and HTML as they are", () => {
+    const { container, rerender } = render(
+      <MessageBody m={{ ...base, text: "🎉", via: "terminal" }} />,
+    );
+    expect(container.querySelector(".ibx-lone")).toBeNull();
+    rerender(<MessageBody m={{ ...base, text: "🎉", contentType: "html" }} />);
+    expect(container.querySelector(".ibx-lone")).toBeNull();
   });
 });

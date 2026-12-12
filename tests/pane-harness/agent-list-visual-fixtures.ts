@@ -231,7 +231,7 @@ const WS: Record<string, any> = {
   "remote-build": { kind: "repo", machineId: "build-1" },
 };
 const handle = (n: string) => n.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-export function previewWorld(opts: { arrange?: string; selected?: string; count?: number } = {}) {
+export function previewWorld(opts: { selected?: string; count?: number } = {}) {
   const now = Date.now();
   const list = AG.slice(0, opts.count ?? AG.length);
   const sessions = list.map((a, i) => ({
@@ -304,6 +304,8 @@ export function previewWorld(opts: { arrange?: string; selected?: string; count?
   return {
     title: "Agents",
     slotId: "dock" as const,
+    // The list shows the active team's agents: core's rows are in the world but not shown.
+    activeTeam: { org: "codesense", team: "riverside" },
     width: 236,
     height: 1500,
     sessions,
@@ -339,7 +341,6 @@ export function previewWorld(opts: { arrange?: string; selected?: string; count?
       "ui:dock": [
         {
           id: "ui:dock",
-          arrange: opts.arrange || "teams",
           folds: { "#ws-fold:codesense:core|WV-14": true },
           selected: opts.selected ?? "s2",
           pins: {},

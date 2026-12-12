@@ -15,7 +15,14 @@ import {
   requestAgentsFocus,
   takeAgentsFocus,
 } from "@/features/viewer/lib/agents-list-focus";
-import { isTerminalColumnShown } from "@/features/viewer/lib/terminal-column";
+import {
+  isBottomSlot,
+  isRightSlot,
+  isTerminalColumnShown,
+} from "@/features/viewer/lib/terminal-column";
+import { openLiveAgents } from "@/features/workspaces-nav/lib/agents-nav-tab";
+import { openNoteTile } from "@/features/notes/lib/open-note";
+import { openKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { focusFrameInTile, isShownInTile } from "@/shared/tiling/hosted-frame";
@@ -36,6 +43,7 @@ import {
   type SlotId,
   type SlotPresentation,
 } from "./slot-registry";
+import { mayTakeFocus } from "@/shared/lib/unasked-focus";
 
 export interface RevealSlotOptions {
   focus?: boolean;
@@ -307,6 +315,11 @@ function revealDock(options: RevealSlotOptions): void {
   if (!org || !team) return;
   const teamKey = buildTeamKey(org, team);
   const viewer = useViewerStore.getState();
+  // With the bottom slot on there is no dock column: Live agents is the list.
+  if (isBottomSlot(viewer)) {
+    openLiveAgents();
+    return;
+  }
   const shown = !viewer.workspacePanelCollapsed && isTerminalColumnShown(viewer);
   const dashboard = selectedRefs("dock", org)[0];
   // The built-in list takes this request as it opens (the dock host takes it for a page).
@@ -330,6 +343,41 @@ function revealInTile(dashboard: string, options: RevealSlotOptions): boolean {
   if (options.focus) focusFrameInTile(frame);
   return true;
 }
+/** The Inbox's intent as the right pane takes it: a conversation or message focuses the
+ *  composer, anything else the list. An agent's open (`asAgent`) while the person holds the
+ *  keyboard elsewhere shows the Inbox and focuses neither. */
+function inboxIntent(intent: PaneIntent | undefined): PaneIntent {
+  if (!mayTakeFocus()) return { ...intent, focusComposer: false, focusList: false };
+  return {
+    focusComposer: !!(intent?.conversation || intent?.messageId),
+    ...intent,
+    focusList: !intent?.conversation && !intent?.messageId,
+  };
+}
+/** Under the right slot there is no right pane: a surface it would show opens as a tile, the
+ *  Inbox as the org's Inbox tile, Notes as its notes tile and a dashboard as its dashboard tile,
+ *  with the intent passed on. A pane no tile shows opens nothing. */
+function revealAsTile(options: RevealSlotOptions): void {
+  const { activeOrgSlug: org, activeTeamName: team } = useOrgStore.getState();
+  if (!org || !team) return;
+  const surface = options.dashboard ? undefined : canonicalSurface(options.surface);
+  // Notes opens a note as its own tab: the one the intent names, else the one to show.
+  if (surface === "notes") {
+    const { noteId, heading } = options.intent ?? {};
+    void openNoteTile(buildTeamKey(org, team), {
+      ...(typeof noteId === "string" ? { id: noteId } : {}),
+      ...(typeof heading === "string" ? { heading } : {}),
+    });
+    return;
+  }
+  const ref =
+    surface === "inbox" ? undefined : resolveSlot("right-pane", options).dashboard?.dashboardRef;
+  const key = surface === "inbox" ? `inbox:${org}` : ref ? dashboardRefKey(ref) : null;
+  if (!key) return;
+  const intent = surface === "inbox" ? inboxIntent(options.intent) : options.intent;
+  if (intent) usePaneStore.getState().setIntent(`tile:${key}`, intent);
+  openKeyInTiles(buildTeamKey(org, team), key);
+}
 export function revealSlot(slot: SlotId, options: RevealSlotOptions = {}): void {
   if (slot === "file-nav") {
     const viewer = useViewerStore.getState();
@@ -346,6 +394,10 @@ export function revealSlot(slot: SlotId, options: RevealSlotOptions = {}): void 
     revealDock(options);
     return;
   }
+  if (slot === "right-pane" && isRightSlot(useViewerStore.getState())) {
+    revealAsTile(options);
+    return;
+  }
   const { panelId, dashboard } = resolveSlot(slot, options);
   const viewer = useViewerStore.getState();
   const inbox = canonicalSurface(options.surface) === "inbox";
@@ -359,16 +411,9 @@ export function revealSlot(slot: SlotId, options: RevealSlotOptions = {}): void 
     }
   }
   if (inbox || options.intent)
-    usePaneStore.getState().setIntent(
-      panelId,
-      inbox
-        ? {
-            focusComposer: !!(options.intent?.conversation || options.intent?.messageId),
-            ...options.intent,
-            focusList: !options.intent?.conversation && !options.intent?.messageId,
-          }
-        : options.intent!,
-    );
+    usePaneStore
+      .getState()
+      .setIntent(panelId, inbox ? inboxIntent(options.intent) : options.intent!);
   viewer.revealPanelById(panelId);
   if (options.focus) requestFrameFocus(panelId);
   if (options.presentation === "overlay") {

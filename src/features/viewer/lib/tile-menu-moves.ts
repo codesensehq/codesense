@@ -11,28 +11,38 @@
  *
  * The tile menu's Pinned edge row pins the tile through the registered slot (`pin-edge-slot.ts`)
  * and, once it is pinned, closes it out of the tree as one recorded `close` and says so.
+ *
+ * A move's `teamKey` is the scope whose tree holds the tile: a team key, or the key of a
+ * workspace a slot area shows, whose own tree the move then changes.
  */
+import { tilesEnabled } from "@/shared/lib/tiles-enabled";
+import { parseTeamKey } from "@/shared/lib/parse-team-key";
 import type { LayoutCause } from "@/shared/tiling/gestures";
 import type { KitOp } from "@/shared/tiling/kit-op";
 import { leafWorkspaceIds, pruneLeaf } from "@/shared/tiling/mosaic-tree";
 import type { TileDrop } from "@/shared/tiling/tile-drops";
 import { tileNeighbour, type TileDirection, type TileLayout } from "@/shared/tiling/tile-keys";
-import { openTab, tabsOf } from "@/shared/tiling/tile-tabs";
+import { tabsOf } from "@/shared/tiling/tile-tabs";
 import { EDGE_SPLIT, type TileEdgeSide } from "@/shared/tiling/zones";
+import { moveTileToWindow, type MoveOutcome } from "@/shared/windows/cross-window-move";
+import { windowMoveTargets } from "@/tauri/commands";
 
 import { pinEdgeSlot } from "./pin-edge-slot";
-import { menuDropOf, type MoveTarget, type MoveWhat } from "./tile-menu-drop";
+import { menuDropOf, sideDropOf, type MoveTarget, type MoveWhat } from "./tile-menu-drop";
 import {
   commitTileLayout,
   focusedTabTileOf,
   focusTileCell,
   forgetFileTileState,
+  groupLockProblem,
+  groupNameOfTile,
   openKeyInTiles,
   tileLayoutOf,
   tileNameOf,
   workspaceLeavesOf,
 } from "./tile-key-actions";
 import { droppedBeside, movedText, postMoveHint, SIDE_WORD } from "./tile-move-hint";
+import { teamOfScope } from "./tile-scope";
 
 export type { MoveTarget, MoveWhat };
 
@@ -59,6 +69,12 @@ function tileName(teamKey: string, layout: TileLayout, cell: string): string {
   return tileNameOf(teamKey, tabsOf(layout.cells, cell).active);
 }
 
+/** The row that names tile `cell` in Move to ▸ and Swap with ▸: a group by its name, a workspace's
+ *  tile by its workspace's. */
+function tileRowLabel(teamKey: string, layout: TileLayout, cell: string): string {
+  return groupNameOfTile(teamKey, cell) ?? `${tileName(teamKey, layout, cell)}'s tile`;
+}
+
 /** The tile beside `cell` on `side`: a whole tile's new-tile rows move it past that one. */
 function besideOf(layout: TileLayout, cell: string, side: TileEdgeSide): string | null {
   return tileNeighbour(layout.tree, cell, DIRECTION_OF[side]);
@@ -73,17 +89,18 @@ function runMove(
   drop: TileDrop | null,
   cause: LayoutCause,
   gesture?: KitOp,
+  focus = true,
 ): boolean {
   if (!drop) return false;
-  if (!commitTileLayout(teamKey, drop.layout, cause, gesture)) return false;
-  focusTileCell(teamKey, drop.cell);
+  if (!commitTileLayout(teamKey, drop.layout, cause, gesture, drop.renamed)) return false;
+  if (focus) focusTileCell(teamKey, drop.cell);
   postMoveHint(movedText(name, tileNameOf(teamKey, droppedBeside(drop, to.tileId)), to.side));
   return true;
 }
 
 /**
  * Moves the tab `key` of `cell` to `to`: into another tile, shown there, or off into a new tile
- * on a side of `cell`. False when the flag is off, the move is refused (a workspace never takes
+ * on a side of `cell`. Keyboard focus follows the move unless `focus` is false (an agent's move). False when the flag is off, the move is refused (a workspace never takes
  * a tab) or it changes nothing (a one-tab tile's own tab), and nothing is recorded then.
  */
 export function moveTileTab(
@@ -92,15 +109,16 @@ export function moveTileTab(
   key: string,
   to: MoveTarget,
   cause: LayoutCause = { gesture: "tile.moveTo" },
+  focus = true,
 ): boolean {
   const drop = menuDropOf(
     tileLayoutOf(teamKey),
-    workspaceLeavesOf(teamKey),
+    workspaceLeavesOf(teamOfScope(teamKey)),
     cell,
     { kind: "tab", key },
     to,
   );
-  return runMove(teamKey, tileNameOf(teamKey, key), to, drop, cause);
+  return runMove(teamKey, tileNameOf(teamKey, key), to, drop, cause, undefined, focus);
 }
 
 /** Split Right and Split Down: the tab `key` of `cell` off into a new tile right of or below
@@ -121,21 +139,6 @@ export function splitTileTab(
   );
 }
 
-/** `key` joined to `cell` unshown, so `cell` still shows what it showed, then split off right of
- *  it. Null when `cell` takes no more tabs. */
-function sideDropOf(
-  teamKey: string,
-  layout: TileLayout,
-  cell: string,
-  key: string,
-): TileDrop | null {
-  const cells = openTab(layout.cells, cell, key, { activate: false });
-  if (cells === layout.cells) return null;
-  const joined = { ...layout, cells };
-  const to: MoveTarget = { tileId: cell, side: "right" };
-  return menuDropOf(joined, workspaceLeavesOf(teamKey), cell, { kind: "tab", key }, to);
-}
-
 /**
  * Open to the side: `key` in a new tile right of the focused tile, focused there, by Split
  * Right's own split. The open and the split are one commit, so one layout undo step takes both
@@ -150,7 +153,7 @@ export function openToTheSide(teamKey: string, key: string): boolean {
     tabsOf(layout.cells, c).keys.includes(key),
   );
   const cell = open ? null : focusedTabTileOf(teamKey);
-  const drop = cell ? sideDropOf(teamKey, layout, cell, key) : null;
+  const drop = cell ? sideDropOf(layout, workspaceLeavesOf(teamOfScope(teamKey)), cell, key) : null;
   if (!drop) return openKeyInTiles(teamKey, key);
   forgetFileTileState(key);
   if (!commitTileLayout(teamKey, drop.layout, { gesture: "docTile.openSide" })) return false;
@@ -161,11 +164,24 @@ export function openToTheSide(teamKey: string, key: string): boolean {
 /**
  * Moves the whole tile `cell` to `to`: its tabs into another tile (`center`), the one it showed
  * shown there, or the tile itself to a side of another, as one `move` kit op that keeps its tabs
- * and sizes. False when the flag is off or the move is refused or changes nothing.
+ * and sizes. False when the flag is off, the group is locked, or the move is refused or changes
+ * nothing.
  */
-export function moveWholeTile(teamKey: string, cell: string, to: MoveTarget): boolean {
+export function moveWholeTile(
+  teamKey: string,
+  cell: string,
+  to: MoveTarget,
+  focus = true,
+): boolean {
+  if (groupLockProblem(teamKey, cell)) return false;
   const layout = tileLayoutOf(teamKey);
-  const drop = menuDropOf(layout, workspaceLeavesOf(teamKey), cell, { kind: "tile" }, to);
+  const drop = menuDropOf(
+    layout,
+    workspaceLeavesOf(teamOfScope(teamKey)),
+    cell,
+    { kind: "tile" },
+    to,
+  );
   const gesture: KitOp | undefined =
     to.side === "center"
       ? undefined
@@ -175,7 +191,50 @@ export function moveWholeTile(teamKey: string, cell: string, to: MoveTarget): bo
           target: { targetWorkspaceId: to.tileId, ...EDGE_SPLIT[to.side] },
         };
   const name = tileName(teamKey, layout, cell);
-  return runMove(teamKey, name, to, drop, { gesture: "tile.moveTo" }, gesture);
+  return runMove(teamKey, name, to, drop, { gesture: "tile.moveTo" }, gesture, focus);
+}
+
+/** One Window ‹n›: ‹title› row of a tile's Move to ▸: another window of the tile's context repo
+ *  that shows a workspace or group. `label` is the row's text, `windowLabel` the window's label
+ *  and `fileId` the file it shows, where the tile lands. */
+export interface WindowMoveRow {
+  label: string;
+  windowLabel: string;
+  fileId: string;
+}
+
+/**
+ * The Window ‹n›: ‹title› rows for a tile of `teamKey`, read from `window_move_targets` when the
+ * menu opens: each other window on the team's context repo that shows a workspace or group,
+ * minimized ones included. A window's number is the registry's, so it stays after another closes.
+ * None with the flag off, which calls nothing.
+ */
+export async function windowMoveRowsOf(teamKey: string): Promise<WindowMoveRow[]> {
+  if (!(await tilesEnabled())) return [];
+  const repo = parseTeamKey(teamKey).orgSlug;
+  const prefix = `${repo}:`;
+  const targets = await windowMoveTargets(repo);
+  return targets.flatMap((target) =>
+    target.shows.startsWith(prefix)
+      ? [
+          {
+            label: `Window ${target.number}: ${target.title}`,
+            windowLabel: target.label,
+            fileId: target.shows.slice(prefix.length),
+          },
+        ]
+      : [],
+  );
+}
+
+/** Moves the whole tile `cell` to the window of `row`, through the one cross-window move
+ *  (`cross-window-move.ts`): nothing is copied, and no layout undo step is recorded. */
+export function moveTileToWindowRow(
+  teamKey: string,
+  cell: string,
+  row: WindowMoveRow,
+): Promise<MoveOutcome> {
+  return moveTileToWindow({ teamKey, id: cell }, row.windowLabel, { fileId: row.fileId });
 }
 
 /** The one tab the Pinned edge row pins for `cell`, or null for a tile of more tabs: what pinning a
@@ -209,7 +268,7 @@ export async function pinTileToEdge(teamKey: string, cell: string): Promise<bool
 }
 
 /**
- * The Move to ▸ rows for `what` in `cell`: every other tile by name (no workspace), then a new
+ * The Move to ▸ rows for `what` in `cell`: every other group by its name (no workspace), then a new
  * tile on each side: beside its own tile for a tab, past the tile beside it for a whole tile. A
  * row shows the ⌥⇧⌘+arrow that does the same move (toward a tile beside, or a new tile on a side
  * with no tile beside), on a tab's menu and on a one-tab tile's; that key moves a tab, so a tile
@@ -219,7 +278,7 @@ export function moveRowsOf(teamKey: string, cell: string, what: MoveWhat): MoveR
   const layout = tileLayoutOf(teamKey);
   const { tree } = layout;
   if (!tree) return [];
-  const workspaces = workspaceLeavesOf(teamKey);
+  const workspaces = workspaceLeavesOf(teamOfScope(teamKey));
   const neighbour = (side: TileEdgeSide) => besideOf(layout, cell, side);
   const keyed = what.kind === "tab" || tabsOf(layout.cells, cell).keys.length < 2;
   const rows: MoveRow[] = [];
@@ -229,7 +288,7 @@ export function moveRowsOf(teamKey: string, cell: string, what: MoveWhat): MoveR
     const disabled = !menuDropOf(layout, workspaces, cell, what, to);
     const toward = SIDES.find((side) => neighbour(side) === tile);
     const key = keyed && !disabled && toward ? DIRECTION_OF[toward] : null;
-    rows.push({ label: `${tileName(teamKey, layout, tile)}'s tile`, to, key, disabled });
+    rows.push({ label: tileRowLabel(teamKey, layout, tile), to, key, disabled });
   }
   for (const side of SIDES) {
     const beside = what.kind === "tab" ? cell : (neighbour(side) ?? cell);

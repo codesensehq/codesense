@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "@playwright/test";
+import { skipForemanLanding } from "./fixtures/app-layout";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
- * A story workspace's header in the app with tiles on (`?tiles=on`), at 1100 px: as it narrows,
- * the needs chip gives up its width first, then the chain (down to "story lead"), then the title,
- * which keeps 160 px. The trigger is the header's fit, not the window's width.
+ * A story workspace's header in the app with tiles on (`?tiles=on`), from 700 down to 360 px wide: the
+ * name truncates first, and Party, ⋯ and close never drop.
  */
 
 const STORY = "431";
@@ -20,48 +22,20 @@ const viewerLoaded = (page: Page) =>
 
 /**
  * Opens story 431's workspace in the active team as the active workspace, with the 14:02 day's
- * sessions listed and the needs-you set holding one question from the story's lead (the host's
- * `needsYou` topic answered in the page, since the mock team has no story).
+ * sessions listed.
  */
 async function openStoryWorkspace(page: Page, title: string) {
-  // The host's set holds one question from a session of the story. Installed before the app
-  // loads, as every subscriber to the topic reads the first answer.
-  await page.addInitScript((session) => {
-    let held: { invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> };
-    Object.defineProperty(window, "__TAURI_INTERNALS__", {
-      configurable: true,
-      get: () => held,
-      set: (internals) => {
-        const invoke = internals.invoke.bind(internals);
-        internals.invoke = async (cmd: string, args?: Record<string, unknown>) =>
-          cmd === "live_hub_subscribe" && args?.topic === "needsYou"
-            ? {
-                topic: "needsYou",
-                viewKey: args.viewKey,
-                rev: 1,
-                snapshot: [
-                  {
-                    id: "inbox:needs-1",
-                    kind: "question",
-                    session,
-                    question: "pins per window or per group, and do they follow the team switch?",
-                  },
-                ],
-              }
-            : invoke(cmd, args);
-        held = internals;
-      },
-    });
-  }, ASKER);
   await page.goto("/?tiles=on");
   await expect.poll(() => viewerLoaded(page), { timeout: 60_000 }).toBe(true);
   await page.evaluate(
-    async ([story, title]) => {
+    async ([story, title, asker]) => {
       const sessions = "/src/features/inbox/hooks/use-inbox-sessions.ts";
       const day = "/src/features/viewer/lib/story-workspace.test-util.ts";
       const { useInboxSessionsStore } = await import(/* @vite-ignore */ sessions);
       const { sampleDayRows } = await import(/* @vite-ignore */ day);
-      const rows = sampleDayRows() as { story?: string; sessionId?: string; handle: string }[];
+      const rows = (
+        sampleDayRows() as { story?: string; sessionId?: string; handle: string }[]
+      ).map((r) => (r.handle === asker ? { ...r, chatWorkspaceId: `story:${story}` } : r));
       useInboxSessionsStore.setState({ sessions: rows, load: async () => {} });
       const stores = window.__stores!;
       const { activeOrgSlug, activeTeamName } = stores.useOrgStore.getState();
@@ -79,56 +53,54 @@ async function openStoryWorkspace(page: Page, title: string) {
       }));
       stores.useViewerStore.getState().setTerminalVisible(true);
     },
-    [STORY, title] as const,
+    [STORY, title, ASKER] as const,
   );
   await expect(page.getByRole("toolbar", { name: "Workspace header" })).toBeVisible();
 }
 
-/** The widths of the parts that give way, and whether each is cut short. */
-const parts = (page: Page) =>
-  page.evaluate(() => {
-    const at = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
-    const part = (id: string) => {
-      const el = at(id);
-      return {
-        width: el?.getBoundingClientRect().width ?? 0,
-        cut: !!el && el.scrollWidth > el.clientWidth + 1,
-      };
-    };
-    return {
-      chip: part("workspace-header-needs-text"),
-      chain: part("workspace-header-chain-up"),
-      title: part("workspace-header-title"),
-      lead: at("workspace-header-chain")?.textContent?.endsWith("story lead") ?? false,
-    };
-  });
+const CONTROLS = ["workspace-header-party", "workspace-header-more", "workspace-header-close"];
 
-test("as the header narrows it cuts the chip, then the chain, then the title @p0", async ({
-  page,
-}) => {
+/** The header's box, the name's width and whether it is cut, and each control's box. */
+const measure = (page: Page) =>
+  page.evaluate((ids) => {
+    const box = (id: string) => {
+      const r = document.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect();
+      return r ? { left: r.left, right: r.right, width: r.width } : null;
+    };
+    const name = document.querySelector<HTMLElement>('[data-testid="workspace-header-name"]');
+    return {
+      header: box("workspace-header")!,
+      name: {
+        width: name?.getBoundingClientRect().width ?? 0,
+        cut: !!name && name.scrollWidth > name.clientWidth + 1,
+      },
+      controls: Object.fromEntries(ids.map((id) => [id, box(id)])),
+    };
+  }, CONTROLS);
+
+test("as the header narrows the name truncates and no button drops @p0", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 800 });
   await openStoryWorkspace(page, "Pins per window, kept across a reload and a team switch");
-  await expect(page.getByTestId("workspace-header-needs")).toBeVisible();
-  let cutChip = false;
-  let cutChain = false;
-  let cutTitle = false;
-  for (const width of [1600, 1400, 1250, 1100, 1000, 900, 800]) {
-    await page.setViewportSize({ width, height: 800 });
+  let cutName = false;
+  // The header's own width is what the fit follows, so it is set directly: the window's panes
+  // decide how much of the window the header gets.
+  for (const width of [900, 700, 600, 500, 400, 360]) {
+    await page.evaluate((w) => {
+      const header = document.querySelector<HTMLElement>('[data-testid="workspace-header"]');
+      header!.style.width = `${w}px`;
+    }, width);
     await page.evaluate(() => new Promise(requestAnimationFrame));
-    const now = await parts(page);
-    // A later part is cut only once every earlier part has given up all it can.
-    if (now.chain.cut) expect(now.chip.width, `chip at ${width}`).toBeLessThan(2);
-    if (now.title.cut) {
-      expect(now.chip.width, `chip at ${width}`).toBeLessThan(2);
-      expect(now.chain.width, `chain at ${width}`).toBeLessThan(2);
+    const now = await measure(page);
+    for (const id of CONTROLS) {
+      const box = now.controls[id];
+      expect(box, `${id} at ${width}`).not.toBeNull();
+      expect(box!.width, `${id} width at ${width}`).toBeGreaterThan(8);
+      expect(box!.right, `${id} inside the header at ${width}`).toBeLessThanOrEqual(
+        now.header.right + 1,
+      );
+      expect(box!.left, `${id} on screen at ${width}`).toBeGreaterThanOrEqual(0);
     }
-    expect(now.title.width, `title at ${width}`).toBeGreaterThanOrEqual(159.5);
-    expect(now.lead, `story lead at ${width}`).toBe(true);
-    cutChip ||= now.chip.cut;
-    cutChain ||= now.chain.cut;
-    cutTitle ||= now.title.cut;
-    if (width === 1100) expect(now.chip.cut, "the chip is cut at 1100 px").toBe(true);
+    cutName ||= now.name.cut;
   }
-  // The widths walked through every stage.
-  expect([cutChip, cutChain, cutTitle]).toEqual([true, true, true]);
+  expect(cutName, "the name is cut at the narrowest").toBe(true);
 });

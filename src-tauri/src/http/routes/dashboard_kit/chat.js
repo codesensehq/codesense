@@ -4,19 +4,35 @@
 (() => {
   // src-tauri/src/http/routes/dashboard_kit/chat/dom.js
   function h(tag, props = {}, ...kids) {
-    const node = document.createElement(tag);
+    const node2 = document.createElement(tag);
     for (const [key, value] of Object.entries(props || {})) {
       if (value === null || value === void 0 || value === false) continue;
-      if (key === "class") node.className = value;
-      else if (key === "text") node.textContent = value;
-      else if (key === "style") node.style.cssText = value;
-      else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
-      else node.setAttribute(key, value === true ? "" : String(value));
+      if (key === "class") node2.className = value;
+      else if (key === "text") node2.textContent = value;
+      else if (key === "style") node2.style.cssText = value;
+      else if (key.startsWith("on")) node2.addEventListener(key.slice(2), value);
+      else node2.setAttribute(key, value === true ? "" : String(value));
     }
-    node.append(...kids.flat(Infinity).filter((kid) => kid !== null && kid !== void 0 && kid !== false));
-    return node;
+    node2.append(...kids.flat(Infinity).filter((kid) => kid !== null && kid !== void 0 && kid !== false));
+    return node2;
   }
   var imeKey = (event) => Boolean(event && (event.isComposing || event.keyCode === 229));
+  function insertUndoable(box, start, end, text) {
+    box.focus();
+    box.setSelectionRange(start, end);
+    let done = false;
+    if (!box.readOnly && typeof document.execCommand === "function") {
+      try {
+        done = document.execCommand("insertText", false, text) === true;
+      } catch {
+        done = false;
+      }
+    }
+    if (!done) {
+      box.setRangeText(text, start, end);
+      box.setSelectionRange(start + text.length, start + text.length);
+    }
+  }
 
   // src-tauri/src/http/routes/dashboard_kit/chat/copy.js
   var CHAT_COPY = {
@@ -84,7 +100,40 @@
     },
     noResults: { big: (query) => `No GIFs for “${query}”`, body: "Try fewer or different words." },
     wait: (seconds) => seconds >= 90 ? `${Math.ceil(seconds / 60)} min` : `${Math.max(1, Math.ceil(seconds))} s`,
-    stage: { remove: "Remove GIF", thumb: (alt) => `GIF: ${alt || "no alt text"}. Backspace removes it.`, alt: "Alt text", required: "required", placeholder: "Describe the GIF for agents", help: (name) => `From ${name}'s title. Agents read this instead of the GIF.`, missing: "Add alt text to send. Agents only see this text." }
+    stage: { remove: "Remove GIF", thumb: (alt) => `GIF: ${alt}. Backspace removes it.`, group: (alt) => `GIF to send: ${alt}`, more: "More for this GIF", edit: "Edit description", description: "Description", descTitle: "Description: agents read it instead of the GIF", save: "save", cancel: "cancel", fallback: "GIF" }
+  };
+  var EMOJI_COPY = {
+    dialog: "All emoji",
+    search: "Search emoji",
+    clear: "Clear search",
+    close: "Close",
+    categories: "Categories",
+    grid: "Emoji",
+    skinTone: "Skin tone",
+    tones: ["Default", "Light", "Medium-light", "Medium", "Medium-dark", "Dark"],
+    toneLabel: (name) => `Skin tone: ${name}`,
+    toneNote: (name) => `${name} skin tone`,
+    recent: "Recent",
+    recentlyUsed: "Recently used",
+    results: "Results",
+    loading: "Loading emoji",
+    loadFailed: "Couldn't load emoji.",
+    loadFailedStatus: "Couldn't load emoji",
+    retry: "Retry",
+    noResults: (query) => `No emoji for "${query}"`,
+    noResultsHint: 'Try a shorter word, or a feeling like "happy" or "done".',
+    noResultsStatus: (query) => `No emoji for ${query}`,
+    resultCount: (n) => n + (n === 1 ? " result" : " results"),
+    move: "move",
+    inserts: "inserts",
+    clears: "clears",
+    closes: "closes",
+    clearsSearch: "clears the search",
+    shortcodes: (query) => `Emoji matching :${query}`,
+    shortcodesStatus: (n) => `${n} emoji, up and down arrows to choose`,
+    choose: "choose",
+    or: "or",
+    dismisses: "dismisses"
   };
 
   // src-tauri/src/http/routes/dashboard_kit/chat/presence.js
@@ -970,11 +1019,11 @@
   var FOCUSABLE = "button, a[href], input, select, textarea, iframe, [tabindex], pre, .inbox-table-scroll";
   var SCROLLER = "pre, .inbox-table-scroll";
   var SCROLLER_NAME = { code: "Code", table: "Table" };
-  function scrollerNames(node, active) {
+  function scrollerNames(node2, active) {
     if (active === null) return () => {
     };
-    const own = node.closest ? node.closest(ROW) : null;
-    const row = own ? own.dataset.mid === active ? own : null : node.querySelector(`[data-mid="${CSS.escape(active)}"]`);
+    const own = node2.closest ? node2.closest(ROW) : null;
+    const row = own ? own.dataset.mid === active ? own : null : node2.querySelector(`[data-mid="${CSS.escape(active)}"]`);
     if (!row) return () => {
     };
     const blocks = [...row.querySelectorAll(SCROLLER)].filter((el) => !el.hasAttribute("aria-label") && !el.hasAttribute("aria-labelledby"));
@@ -999,15 +1048,15 @@
       el.setAttribute("tabindex", "-1");
     }
   }
-  function applyTo(node, active) {
-    const name = scrollerNames(node, active);
-    const rows = node.matches(ROW) ? [node, ...node.querySelectorAll(ROW)] : node.querySelectorAll(ROW);
+  function applyTo(node2, active) {
+    const name = scrollerNames(node2, active);
+    const rows = node2.matches(ROW) ? [node2, ...node2.querySelectorAll(ROW)] : node2.querySelectorAll(ROW);
     for (const row of rows) {
       row.tabIndex = row.dataset.mid === active ? 0 : -1;
       if (!row.hasAttribute("role")) row.setAttribute("role", "article");
     }
-    const controls = node.matches(FOCUSABLE) && !node.matches(ROW) ? [node] : [];
-    for (const el of [...controls, ...node.querySelectorAll(FOCUSABLE)]) {
+    const controls = node2.matches(FOCUSABLE) && !node2.matches(ROW) ? [node2] : [];
+    for (const el of [...controls, ...node2.querySelectorAll(FOCUSABLE)]) {
       if (el.matches(ROW)) continue;
       const row = el.closest(ROW);
       if (row) setControl(el, row.dataset.mid === active);
@@ -1036,7 +1085,7 @@
       row.focus({ preventScroll: true });
     }
     const watch = new MutationObserver((changes) => {
-      for (const change of changes) for (const node of change.addedNodes) if (node.nodeType === 1) applyTo(node, active);
+      for (const change of changes) for (const node2 of change.addedNodes) if (node2.nodeType === 1) applyTo(node2, active);
     });
     watch.observe(log, { childList: true, subtree: true });
     function moveTo(key) {
@@ -1248,9 +1297,9 @@
     }
     function paint() {
       if (!open) return;
-      const pins = list(), room = pinChooserRoom(pins.length), full = room === null, id = idOf(open.item.id), node = open.node;
+      const pins = list(), room = pinChooserRoom(pins.length), full = room === null, id = idOf(open.item.id), node2 = open.node;
       open.room = !full;
-      node.setAttribute("aria-busy", state.busy === open.item.id ? "true" : "false");
+      node2.setAttribute("aria-busy", state.busy === open.item.id ? "true" : "false");
       const head = h("div", { class: "hd", id: id + "-h" }, pinChooserHeading(pins.length));
       const cancel = h("button", { type: "button", class: "btn sm quiet cancel", onclick: () => {
         close(true);
@@ -1262,7 +1311,7 @@
           close(false);
           pinNow(item);
         } }, copy.pin);
-        node.replaceChildren(head, h("div", { class: "room" }, h("span", {}, room), pin), cancel);
+        node2.replaceChildren(head, h("div", { class: "room" }, h("span", {}, room), pin), cancel);
         mark(null);
         return;
       }
@@ -1298,7 +1347,7 @@
       });
       const change = open.change ? h("div", { class: "chg", tabindex: "-1", role: "status" }, open.change) : null;
       const error = open.error ? h("div", { class: "pin-note danger", role: "alert" }, h("span", {}, open.error)) : null;
-      node.replaceChildren(...[head, change, h("div", { class: "rows" }, ...rows), error, cancel].filter(Boolean));
+      node2.replaceChildren(...[head, change, h("div", { class: "rows" }, ...rows), error, cancel].filter(Boolean));
       mark(open.current);
     }
     function after(was = false) {
@@ -1439,9 +1488,9 @@
     if (kit && typeof kit.avatar === "function") return kit.avatar({ face: info.face, name: info.name, size: 24 });
     return h("span", { class: "cs-avatar", title: info.name }, initialsOf(info.name));
   }
-  var unspoken = (node) => {
-    node.setAttribute("aria-hidden", "true");
-    return node;
+  var unspoken = (node2) => {
+    node2.setAttribute("aria-hidden", "true");
+    return node2;
   };
   function faceNode(info) {
     if (!info.src) return unspoken(avatarOf(info));
@@ -1475,16 +1524,16 @@
       const old = cache.get(item.id);
       if (old && old.sig === item.sig) nodes.push(old.node);
       else {
-        const node = item.make();
-        cache.set(item.id, { sig: item.sig, node });
-        nodes.push(node);
+        const node2 = item.make();
+        cache.set(item.id, { sig: item.sig, node: node2 });
+        nodes.push(node2);
       }
     }
     for (const id of [...cache.keys()]) if (!seen.has(id)) cache.delete(id);
     const keep = new Set(nodes);
     for (const child of [...parent.childNodes]) if (!keep.has(child)) child.remove();
-    nodes.forEach((node, index) => {
-      if (parent.childNodes[index] !== node) parent.insertBefore(node, parent.childNodes[index] || null);
+    nodes.forEach((node2, index) => {
+      if (parent.childNodes[index] !== node2) parent.insertBefore(node2, parent.childNodes[index] || null);
     });
   }
   var storyTarget = (storyId, leadRole) => ({
@@ -1749,7 +1798,7 @@
     };
     const bubble = (item, side, first = true, info = null) => {
       const pin2 = item.pin ? item.pin.make() : null, who = info && info.label || item.who;
-      const node = h(
+      const node2 = h(
         "div",
         { class: `msg ${side}${pin2 && pin2.pinned ? " pinned" : ""}`, "data-mid": item.id === void 0 ? null : String(item.id), "data-run": faces ? first ? "start" : "cont" : null },
         first ? whoLine(info, who, h("div", { class: "meta" }, `${who} · ${timeLabel(item.at)}`, item.label ? h("span", { "data-row-label": "" }, ` · ${item.label}`) : null)) : null,
@@ -1760,7 +1809,7 @@
         pin2 ? pin2.tag : null,
         pin2 ? pin2.foot : null
       );
-      return item.contentType === "html" && htmlOpen.has(item.id) ? keepOpen(item.id, node) : node;
+      return item.contentType === "html" && htmlOpen.has(item.id) ? keepOpen(item.id, node2) : node2;
     };
     const typing = () => h("div", { class: "msg lead typing", "data-typing": "1" }, face("working", copy.row.typing), h("span", { class: "dots", "aria-hidden": "true" }, h("i"), h("i"), h("i")), h("span", { class: "sr" }, copy.row.typing));
     const termButton = (id) => {
@@ -2174,7 +2223,8 @@
     key: [["circle", { cx: "7.5", cy: "15.5", r: "4" }], ["path", { d: "m10.4 12.6 8.6-8.6M16 7l2.5 2.5M19 4l2 2" }]],
     clock: [["circle", { cx: "12", cy: "12", r: "9" }], ["path", { d: "M12 7v5l3 2" }]],
     cloudOff: [["path", { d: "m3 3 18 18M8.5 6.2A6 6 0 0 1 17.7 10H18a4 4 0 0 1 2.3 7.3M17 19H7a5 5 0 0 1-2.6-9.3" }]],
-    shield: [["path", { d: "M12 3 5 6v5c0 4.4 3 8.3 7 10 4-1.7 7-5.6 7-10V6z" }], ["path", { d: "m9 12 2 2 4-4" }]]
+    shield: [["path", { d: "M12 3 5 6v5c0 4.4 3 8.3 7 10 4-1.7 7-5.6 7-10V6z" }], ["path", { d: "m9 12 2 2 4-4" }]],
+    more: [["circle", { cx: "6", cy: "12", r: "1.6" }], ["circle", { cx: "12", cy: "12", r: "1.6" }], ["circle", { cx: "18", cy: "12", r: "1.6" }]]
   };
   function gifIcon(name) {
     const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg");
@@ -2237,7 +2287,7 @@
       h("div", { class: "gp-foot" }, now, attr)
     );
     el.append(root);
-    let open = false, generation = 0, provider = GIF_PROVIDERS.includes(guess) ? guess : "giphy", allowed = {}, inert = true, seq = 0, timer = null, wake = null, last = "", retried = null, grid = null, rover = null, candidates = [], flying = null;
+    let open = false, generation = 0, provider = GIF_PROVIDERS.includes(guess) ? guess : "giphy", allowed = {}, inert = true, seq = 0, timer = null, wake = null, last = "", retried = null, grid = null, rover = null, candidates = [], flying = null, cursor = null, loadingMore = false;
     let held = null;
     const words = () => GIF_PROVIDER_COPY[provider];
     const later = (fn, ms) => win.setTimeout(fn, ms);
@@ -2270,6 +2320,8 @@
       }
       grid = null;
       candidates = [];
+      cursor = null;
+      loadingMore = false;
     }
     function alreadyAsked(query) {
       const q = query.trim();
@@ -2290,9 +2342,9 @@
     }
     function showState({ icon, tone = "", big, line, fine = null, acts = [], extra = null }) {
       dropGrid();
-      const node = h("div", { class: `gp-state${tone ? " " + tone : ""}`, role: "status" }, gifIcon(icon), h("div", { class: "gp-big", text: big }), h("p", { text: line }), fine ? h("p", { class: "gp-fine", text: fine }) : null, acts.length ? h("div", { class: "gp-acts" }, acts) : null, extra);
-      body.replaceChildren(node);
-      return node;
+      const node2 = h("div", { class: `gp-state${tone ? " " + tone : ""}`, role: "status" }, gifIcon(icon), h("div", { class: "gp-big", text: big }), h("p", { text: line }), fine ? h("p", { class: "gp-fine", text: fine }) : null, acts.length ? h("div", { class: "gp-acts" }, acts) : null, extra);
+      body.replaceChildren(node2);
+      return node2;
     }
     function syncClear() {
       clear.hidden = !input.value || inert;
@@ -2410,27 +2462,29 @@
       body.replaceChildren(h("div", { class: "gp-grid", "aria-hidden": "true" }, Array.from({ length: GIF_LIMIT }, () => h("span", { class: "gp-cell skel" }))));
       foot(GIF_COPY.searching(words().name));
     }
-    function showResults(list) {
+    function gifCell(c, i) {
+      const title = c.title || GIF_COPY.untitled;
+      const still = gifStill(c.previewData);
+      const cell = h("div", { id: ids.cell(i), class: "gp-cell", role: "option", "aria-selected": "false", "aria-label": still ? title : `${title} (${GIF_COPY.failedStill})`, "data-index": String(i) });
+      const empty = () => {
+        cell.classList.add("failed");
+        cell.replaceChildren(gifIcon("imageOff"));
+      };
+      if (still) {
+        const img = h("img", { alt: "", src: still, draggable: "false" });
+        img.addEventListener("error", empty);
+        cell.append(img);
+      } else empty();
+      cell.addEventListener("mouseenter", () => foot(` · ${GIF_COPY.hover}`, { bold: title }));
+      cell.addEventListener("click", () => pick(i));
+      return cell;
+    }
+    function showResults(list, next = null) {
       dropGrid();
       candidates = list;
+      cursor = typeof next === "number" ? next : null;
       grid = h("div", { id: ids.grid, class: "gp-grid", role: "listbox", tabindex: "0", "aria-label": GIF_COPY.results });
-      list.forEach((c, i) => {
-        const title = c.title || GIF_COPY.untitled;
-        const still = gifStill(c.previewData);
-        const cell = h("div", { id: ids.cell(i), class: "gp-cell", role: "option", "aria-selected": "false", "aria-label": still ? title : `${title} (${GIF_COPY.failedStill})`, "data-index": String(i) });
-        const empty = () => {
-          cell.classList.add("failed");
-          cell.replaceChildren(gifIcon("imageOff"));
-        };
-        if (still) {
-          const img = h("img", { alt: "", src: still, draggable: "false" });
-          img.addEventListener("error", empty);
-          cell.append(img);
-        } else empty();
-        cell.addEventListener("mouseenter", () => foot(` · ${GIF_COPY.hover}`, { bold: title }));
-        cell.addEventListener("click", () => pick(i));
-        grid.append(cell);
-      });
+      list.forEach((c, i) => grid.append(gifCell(c, i)));
       rover = rovingGrid(grid, { cols: GIF_COLS, onMove: (cell) => {
         const c = candidates[Number(cell.dataset.index)];
         foot(` · ${GIF_COPY.focus}`, { bold: c && c.title || GIF_COPY.untitled });
@@ -2472,7 +2526,7 @@
           foot("");
           return;
         }
-        showResults(result.candidates.slice(0, GIF_LIMIT));
+        showResults(result.candidates.slice(0, GIF_LIMIT), result.next);
         return;
       }
       if (result && result.error === "badQuery") {
@@ -2491,10 +2545,37 @@
       }
       showError(result, q, { hold: true });
     }
+    const nearEnd = () => body.scrollHeight - body.scrollTop - body.clientHeight <= 84;
+    async function loadMore() {
+      if (!grid || cursor === null || loadingMore || !open || inert || !allowed[provider]) return;
+      const mine = grid, at = generation, asked = provider, q = last, from = cursor;
+      loadingMore = true;
+      mine.setAttribute("aria-busy", "true");
+      let result;
+      try {
+        result = await act("gifSearch", { query: q, limit: GIF_LIMIT, provider: asked, cursor: from });
+      } catch (e) {
+        result = null;
+      }
+      if (grid !== mine || at !== generation || !open) return;
+      loadingMore = false;
+      mine.removeAttribute("aria-busy");
+      if (!result || result.status !== "ok" || !Array.isArray(result.candidates)) return;
+      const shown = new Set(candidates.map((c) => String(c.id)));
+      const fresh = result.candidates.slice(0, GIF_LIMIT).filter((c) => !shown.has(String(c.id)));
+      cursor = fresh.length && typeof result.next === "number" ? result.next : null;
+      for (const c of fresh) {
+        candidates.push(c);
+        mine.append(gifCell(c, candidates.length - 1));
+      }
+    }
+    body.addEventListener("scroll", () => {
+      if (nearEnd()) loadMore();
+    });
     function pick(index) {
       const c = candidates[index];
       if (!c) return;
-      const chosen = { provider, id: String(c.id), url: c.url, title: c.title || "", alt: c.title || "", previewData: gifStill(c.previewData), width: c.width, height: c.height };
+      const chosen = { provider, id: String(c.id), url: c.url, title: c.title || "", alt: c.title || last || GIF_COPY.stage.fallback, previewData: gifStill(c.previewData), width: c.width, height: c.height };
       Promise.resolve().then(() => act("gifPicked", { provider: chosen.provider, id: chosen.id })).catch(() => {
       });
       close("pick");
@@ -2592,52 +2673,119 @@
       }
     };
   }
+  var GIF_ALT_MAX = 340;
   function mountGifStage(el, { pick, onRemove = () => {
   }, onChange = () => {
-  }, onEnter = () => {
+  }, onDone = () => {
   }, styles = true }) {
     const doc = el.ownerDocument || document;
     if (styles) linkChatStyles(doc);
-    const n = ++gifIds, altId = `cs-gif-alt-${n}`, helpId = `cs-gif-alt-help-${n}`;
+    const n = ++gifIds, menuId = `cs-gif-menu-${n}`;
     const words = GIF_PROVIDER_COPY[pick.provider] || GIF_PROVIDER_COPY.giphy, still = gifStill(pick.previewData);
-    const alt = h("input", { id: altId, class: "gs-in", type: "text", autocomplete: "off", placeholder: GIF_COPY.stage.placeholder, "aria-describedby": helpId, "aria-required": "true" });
-    alt.value = pick.alt || "";
-    const help = h("div", { id: helpId, class: "gs-help" });
+    const fallback = String(pick.title || pick.alt || "").trim() || GIF_COPY.stage.fallback;
+    let alt = String(pick.alt || "").trim() || fallback, gone = false, field = null;
+    const desc = h("span", { class: "gs-desc", title: GIF_COPY.stage.descTitle });
+    const attr = h("span", { class: "gs-attr", text: words.poweredBy });
+    const keys = h("span", { class: "gs-keys" }, h("kbd", { text: "⏎" }), ` ${GIF_COPY.stage.save} · `, h("kbd", { text: "Esc" }), ` ${GIF_COPY.stage.cancel}`);
     const removeButton = h("button", { type: "button", class: "gs-x", "aria-label": GIF_COPY.stage.remove }, gifIcon("x"));
     const thumb = h("div", { class: "gs-thumb", tabindex: "0", role: "img" }, still ? h("img", { alt: "", src: still, draggable: "false" }) : gifIcon("imageOff"), removeButton);
-    const root = h(
-      "div",
-      { class: "cs-gif gs" },
-      h("div", { class: "gs-media" }, thumb, h("span", { class: "gs-attr", text: words.poweredBy })),
-      h("div", { class: "gs-f" }, h("label", { for: altId }, GIF_COPY.stage.alt, " ", h("span", { class: "gs-req", text: GIF_COPY.stage.required })), alt, help)
-    );
-    let gone = false;
-    const valid = () => Boolean(alt.value.trim());
+    const meta = h("div", { class: "gs-meta" }, desc, attr);
+    const more = h("button", { type: "button", class: "gs-more", "aria-label": GIF_COPY.stage.more, "aria-haspopup": "menu", "aria-expanded": "false", "aria-controls": menuId }, gifIcon("more"));
+    const items = [
+      h("button", { type: "button", role: "menuitem", tabindex: "-1", text: GIF_COPY.stage.edit, onclick: () => {
+        closeMenu(false);
+        edit();
+      } }),
+      h("button", { type: "button", role: "menuitem", tabindex: "-1", class: "danger", text: GIF_COPY.stage.remove, onclick: () => {
+        closeMenu(false);
+        remove();
+      } })
+    ];
+    const menu = h("div", { id: menuId, class: "gs-menu", role: "menu", "aria-label": GIF_COPY.stage.more, hidden: true }, ...items);
+    const root = h("div", { class: "cs-gif gs", role: "group" }, thumb, meta, more, menu);
     function paint() {
-      const ok = valid();
-      thumb.setAttribute("aria-label", GIF_COPY.stage.thumb(alt.value.trim()));
-      alt.classList.toggle("err", !ok);
-      if (ok) alt.removeAttribute("aria-invalid");
-      else alt.setAttribute("aria-invalid", "true");
-      help.classList.toggle("err", !ok);
-      help.replaceChildren(...ok ? [h("span", { text: GIF_COPY.stage.help(words.name) })] : [gifIcon("alert"), h("span", { text: GIF_COPY.stage.missing })]);
+      desc.textContent = alt;
+      root.setAttribute("aria-label", GIF_COPY.stage.group(alt));
+      thumb.setAttribute("aria-label", GIF_COPY.stage.thumb(alt));
+    }
+    const outside = (event) => {
+      if (!menu.contains(event.target) && !more.contains(event.target)) closeMenu(false);
+    };
+    function openMenu() {
+      menu.hidden = false;
+      more.setAttribute("aria-expanded", "true");
+      doc.addEventListener("pointerdown", outside, true);
+      items[0].focus();
+    }
+    function closeMenu(focus) {
+      if (menu.hidden) return;
+      menu.hidden = true;
+      more.setAttribute("aria-expanded", "false");
+      doc.removeEventListener("pointerdown", outside, true);
+      if (focus) more.focus();
+    }
+    menu.addEventListener("keydown", (event) => {
+      const at = items.indexOf(event.target);
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        event.stopPropagation();
+        items[(at + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].focus();
+      } else if (event.key === "Home" || event.key === "End") {
+        event.preventDefault();
+        event.stopPropagation();
+        items[event.key === "Home" ? 0 : items.length - 1].focus();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closeMenu(true);
+      } else if (event.key === "Tab") closeMenu(false);
+    });
+    more.addEventListener("click", () => {
+      if (menu.hidden) openMenu();
+      else closeMenu(true);
+    });
+    function edit() {
+      if (field || gone) return;
+      field = h("input", { class: "gs-in", type: "text", autocomplete: "off", maxlength: String(GIF_ALT_MAX), "aria-label": GIF_COPY.stage.description });
+      field.value = alt;
+      meta.replaceChildren(field, h("span", { class: "gs-under" }, attr, keys));
+      more.hidden = true;
+      field.addEventListener("keydown", (event) => {
+        if (imeKey(event)) return;
+        if (event.key === "Enter") {
+          event.preventDefault();
+          event.stopPropagation();
+          end(true);
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          end(false);
+        }
+      });
+      field.addEventListener("blur", () => end(true, false));
+      field.focus();
+      field.select();
+    }
+    function end(save, done = true) {
+      if (!field) return;
+      const typed = field.value.trim(), next = save ? typed || fallback : alt;
+      field = null;
+      meta.replaceChildren(desc, attr);
+      more.hidden = false;
+      if (next !== alt) {
+        alt = next;
+        paint();
+        onChange(alt);
+      }
+      if (done) onDone();
     }
     function remove() {
       if (gone) return;
       gone = true;
+      closeMenu(false);
       root.remove();
       onRemove();
     }
-    alt.addEventListener("input", () => {
-      paint();
-      onChange(valid());
-    });
-    alt.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && !imeKey(event)) {
-        event.preventDefault();
-        onEnter();
-      }
-    });
     thumb.addEventListener("keydown", (event) => {
       if ((event.key === "Backspace" || event.key === "Delete") && event.target === thumb) {
         event.preventDefault();
@@ -2649,28 +2797,958 @@
     el.prepend(root);
     return {
       root,
-      alt: () => alt.value.trim(),
-      valid,
-      // The alt field with its text selected, so typing replaces the title.
-      focusAlt() {
-        alt.focus();
-        alt.select();
-      },
-      // The send's media: the animated rendition, its alt text and where it came from.
-      media: () => ({ url: pick.url, alt: alt.value.trim(), provider: pick.provider, providerId: pick.id }),
+      alt: () => alt,
+      // Edit the description, as ⋯ › Edit description does.
+      edit,
+      // The send's media: the animated rendition, its description and where it came from.
+      media: () => ({ url: pick.url, alt, provider: pick.provider, providerId: pick.id }),
       remove,
       // Gone without onRemove: the page cleared it after a send.
       clear() {
         if (gone) return;
         gone = true;
+        closeMenu(false);
         root.remove();
       }
     };
   }
 
+  // src-tauri/src/http/routes/dashboard_kit/chat/emoji-core.js
+  var fold = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  async function loadEmoji(read, keep = () => true) {
+    const data = await read();
+    const list = data.e.filter(([, e]) => keep(e)).map(([group, e, name, tags, toneable]) => ({
+      group,
+      e,
+      name,
+      toneable: toneable === 1 || Array.isArray(toneable) ? toneable : 0,
+      names: fold(name).split(/[^\p{L}\p{N}+]+/u).filter(Boolean),
+      tags: fold(tags || "").split(/\s+/).filter(Boolean)
+    }));
+    return { list, groups: data.groups.map((g, i) => ({ key: g.key, label: g.label.charAt(0).toUpperCase() + g.label.slice(1), items: list.filter((x) => x.group === i) })) };
+  }
+  var namesAll = (item, words) => words.every((w) => item.names.includes(w));
+  function searchEmoji(data, query) {
+    const words = fold(query).split(/\s+/).filter(Boolean);
+    const tiers = [[], [], []];
+    for (const x of data.list) {
+      const tier = namesAll(x, words) ? 0 : words.every((w) => x.names.some((n) => n.startsWith(w))) ? 1 : words.every((w) => [...x.names, ...x.tags].some((n) => n.startsWith(w))) ? 2 : -1;
+      if (tier >= 0) tiers[tier].push(x);
+    }
+    return tiers.flat();
+  }
+  var toneMark = (tone) => tone ? String.fromCodePoint(127994 + tone) : "";
+  function withTone(emoji, tones, tone) {
+    if (!tones || !tone) return emoji;
+    if (Array.isArray(tones)) return tones[tone - 1] || emoji;
+    const [first, ...rest] = Array.from(emoji);
+    const tail = rest[0] === "️" ? rest.slice(1) : rest;
+    return first + toneMark(tone) + tail.join("");
+  }
+  var LEAD = "(?:^|\\s):";
+  var SHORTCODE = new RegExp(`${LEAD}(\\p{L}\\p{M}*\\p{L}[\\p{L}\\p{M}\\p{N}_-]*)$`, "u");
+  var OPENS = new RegExp(`${LEAD}\\p{L}?$`, "u");
+  var SHORTCODE_CHAR = /[\p{L}\p{M}\p{N}_-]/u;
+  var inValue = (value, caret) => typeof value === "string" && Number.isInteger(caret) && caret >= 0 && caret <= value.length;
+  function shortcodeAt(value, caret) {
+    if (!inValue(value, caret)) return null;
+    if (SHORTCODE_CHAR.test(value.charAt(caret))) return null;
+    const m = SHORTCODE.exec(value.slice(0, caret));
+    return m ? { start: caret - m[1].length - 1, end: caret, query: m[1] } : null;
+  }
+  function shortcodeOpening(value, caret) {
+    if (!inValue(value, caret)) return -1;
+    const before = value.slice(0, caret);
+    return OPENS.test(before) ? before.lastIndexOf(":") : -1;
+  }
+  function markOf(name, word) {
+    for (const m of name.matchAll(/[\p{L}\p{M}\p{N}+]+/gu)) {
+      if (!fold(m[0]).startsWith(word)) continue;
+      let k = 1;
+      while (fold(m[0].slice(0, k)).length < word.length) k++;
+      return [m.index, m.index + k];
+    }
+    return null;
+  }
+  function shortcodeMatches(data, query, limit = 6) {
+    const words = fold(String(query).replace(/[_-]+/g, " ")).split(/\s+/).filter(Boolean);
+    if (!words.length) return [];
+    const found = searchEmoji(data, words.join(" "));
+    const named = found.filter((item) => namesAll(item, words)).sort((a, b) => a.name.length - b.name.length);
+    return [...named, ...found.filter((item) => !named.includes(item))].slice(0, limit).map((item) => {
+      const loose = words.find((w) => !item.names.some((n) => n.startsWith(w)));
+      return { item, keyword: loose ? item.tags.find((t) => t.startsWith(loose)) ?? null : null, mark: markOf(item.name, words[0]) };
+    });
+  }
+  var PART = "(?![\\p{Emoji_Modifier}\\p{Regional_Indicator}])(?:\\p{Emoji_Presentation}|\\p{Extended_Pictographic}\\uFE0F|\\p{Emoji_Modifier_Base}(?=\\p{Emoji_Modifier}))\\p{Emoji_Modifier}?";
+  var JOINED = "\\p{Extended_Pictographic}\\uFE0F?\\p{Emoji_Modifier}?";
+  var ONE = `(?:\\p{Regional_Indicator}{2}|\\u{1F3F4}[\\u{E0061}-\\u{E007A}]+\\u{E007F}|[0-9#*]\\uFE0F?\\u20E3|${PART}(?:\\u200D${JOINED})*)`;
+  var ONE_EXACT = new RegExp(`^${ONE}$`, "u");
+  var ONE_AT = new RegExp(`${ONE}|\\s+`, "uy");
+
+  // src-tauri/src/http/routes/dashboard_kit/chat/emoji-support.js
+  var SIZE = "32px sans-serif";
+  var MISSING = "􏿾";
+  var SPLIT = 1.3;
+  function drawableEmoji(doc) {
+    let ctx = null;
+    try {
+      ctx = doc.createElement("canvas").getContext?.("2d") || null;
+    } catch {
+      ctx = null;
+    }
+    if (!ctx) return () => true;
+    ctx.font = SIZE;
+    const width = (glyph) => ctx.measureText(glyph).width;
+    const one = width("😀"), box = width(MISSING);
+    if (!(one > 0) || Math.abs(one - box) < 0.01) return () => true;
+    const seen = /* @__PURE__ */ new Map();
+    return (glyph) => {
+      let ok = seen.get(glyph);
+      if (ok === void 0) {
+        const w = width(glyph);
+        ok = Math.abs(w - box) >= 0.01 && w <= one * SPLIT;
+        seen.set(glyph, ok);
+      }
+      return ok;
+    };
+  }
+
+  // src-tauri/src/http/routes/dashboard_kit/chat/emoji-picker.js
+  var EMOJI_ICONS = {
+    x: [["path", { d: "m6 6 12 12M18 6 6 18" }]],
+    search: [["circle", { cx: "11", cy: "11", r: "6.5" }], ["path", { d: "m20 20-4.2-4.2" }]],
+    "c-recent": [["circle", { cx: "12", cy: "12", r: "8.5" }], ["path", { d: "M12 7.5V12l3 2" }]],
+    "c-smileys-emotion": [["circle", { cx: "12", cy: "12", r: "8.5" }], ["path", { d: "M8.5 14.5s1.3 1.8 3.5 1.8 3.5-1.8 3.5-1.8M9.2 9.8h.01M14.8 9.8h.01" }]],
+    "c-people-body": [["circle", { cx: "12", cy: "8", r: "3.5" }], ["path", { d: "M5 20a7 7 0 0 1 14 0" }]],
+    "c-animals-nature": [["path", { d: "M5 19C5 11 10.5 5 19 5c0 8.5-6 14-14 14Z" }], ["path", { d: "m5 19 8-8" }]],
+    "c-food-drink": [["path", { d: "M5 9h12v4a6 6 0 0 1-12 0Z" }], ["path", { d: "M17 10h1.5a2.5 2.5 0 0 1 0 5H17M8 3.5v2.5M11 3.5v2.5M14 3.5v2.5" }]],
+    "c-travel-places": [["path", { d: "M5 16v-4l2.2-5h9.6l2.2 5v4Z" }], ["path", { d: "M5 12h14" }], ["circle", { cx: "8", cy: "18.5", r: "1.5" }], ["circle", { cx: "16", cy: "18.5", r: "1.5" }]],
+    "c-activities": [["path", { d: "M8 4h8v5a4 4 0 0 1-8 0Z" }], ["path", { d: "M8 6H5.5a2.5 2.5 0 0 0 2.6 3.6M16 6h2.5a2.5 2.5 0 0 1-2.6 3.6M12 13v4M8.5 20.5h7M10 17h4v3.5h-4z" }]],
+    "c-objects": [["path", { d: "M9 18h6M10 21h4" }], ["path", { d: "M12 3a6 6 0 0 0-3.8 10.6c.6.6.8 1.4.8 2.4h6c0-1 .2-1.8.8-2.4A6 6 0 0 0 12 3Z" }]],
+    "c-symbols": [["path", { d: "M12 20s-7.5-4.6-7.5-10.2A4.2 4.2 0 0 1 12 7.4a4.2 4.2 0 0 1 7.5 2.4C19.5 15.4 12 20 12 20Z" }]],
+    "c-flags": [["path", { d: "M5 21V4M5 4.5h11.5l-2.2 4 2.2 4H5" }]]
+  };
+  function emojiIcon(doc, name) {
+    const NS = "http://www.w3.org/2000/svg", svg = doc.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("class", "ep-i");
+    svg.setAttribute("aria-hidden", "true");
+    for (const [tag, attrs] of EMOJI_ICONS[name] || []) {
+      const shape = doc.createElementNS(NS, tag);
+      for (const [key, value] of Object.entries(attrs)) shape.setAttribute(key, value);
+      svg.append(shape);
+    }
+    return svg;
+  }
+  var CELL_PX = 36;
+  var MAX_COLS = 16;
+  var CHROME_PX = 40;
+  var emojiIds = 0;
+  function emojiColumns(width, { max = MAX_COLS, chrome = CHROME_PX } = {}) {
+    return Math.max(1, Math.min(max, MAX_COLS, Math.floor((width - chrome) / CELL_PX) || 0));
+  }
+  function mountEmojiPicker(el, { onPick = () => {
+  }, recents = () => [], tone: toneOf = () => 0, onTone = () => {
+  }, hint = () => null, load, anchor = null, onClose = () => {
+  }, styles = true } = {}) {
+    const doc = el.ownerDocument || document, win = doc.defaultView || window;
+    if (styles) linkChatStyles(doc);
+    const n = ++emojiIds, gridId = `cs-emoji-grid-${n}`;
+    const icon = (name) => emojiIcon(doc, name);
+    const kbd = (text) => h("kbd", { text });
+    const root = h("div", { class: "cs-emoji ep", role: "dialog", "aria-label": EMOJI_COPY.dialog, hidden: true });
+    el.append(root);
+    let data = null, loading = null, failed = false;
+    let open = false, query = "", toneOpen = false, focusAt = [0, 0], sections = [], cols = 8, tab = "recent", observer = null, typing = null;
+    const tone = () => {
+      const t = Number(toneOf());
+      return Number.isInteger(t) && t >= 0 && t <= 5 ? t : 0;
+    };
+    const hintOf = (glyph) => ({ key: EMOJI_COPY.inserts, note: "", ...hint(glyph) || {} });
+    const drawable = drawableEmoji(doc);
+    const shownRecents = () => recents().filter(({ e }) => drawable(e));
+    const anchorEl = () => typeof anchor === "function" ? anchor() : anchor;
+    function read() {
+      loading ?? (loading = loadEmoji(load, drawable).then((d) => {
+        data = d;
+        failed = false;
+        return d;
+      }).catch((error) => {
+        loading = null;
+        failed = true;
+        throw error;
+      }));
+      return loading;
+    }
+    const search = h("input", { type: "search", placeholder: EMOJI_COPY.search, "aria-label": EMOJI_COPY.search, "aria-controls": gridId, autocomplete: "off" });
+    const clear = h("button", { type: "button", class: "ep-clear", "aria-label": EMOJI_COPY.clear, hidden: true }, icon("x"));
+    const toneButton = h("button", { type: "button", class: "ep-tone" });
+    const closeButton = h("button", { type: "button", class: "ep-close", "aria-label": EMOJI_COPY.close, title: EMOJI_COPY.close }, icon("x"));
+    const tabs = h("div", { class: "ep-tabs", role: "tablist", "aria-label": EMOJI_COPY.categories });
+    const tones = h("div", { class: "ep-tones", role: "radiogroup", "aria-label": EMOJI_COPY.skinTone }, h("span", { text: EMOJI_COPY.skinTone }));
+    EMOJI_COPY.tones.forEach((name, i) => tones.append(h("button", { type: "button", role: "radio", "aria-label": name, title: name, onclick: () => chooseTone(i) }, "✋" + toneMark(i))));
+    const grid = h("div", { id: gridId, class: "ep-grid", role: "grid", "aria-label": EMOJI_COPY.grid });
+    const foot = h("div", { class: "ep-foot", "aria-hidden": "true" });
+    const status = h("span", { class: "ep-vh", role: "status" });
+    root.append(h("div", { class: "ep-top" }, h("label", { class: "ep-search" }, icon("search"), search, clear), toneButton, closeButton), tabs, tones, grid, foot, status);
+    clear.addEventListener("click", () => {
+      setQuery("");
+      search.focus();
+    });
+    closeButton.addEventListener("click", () => close("close"));
+    toneButton.addEventListener("click", () => {
+      toneOpen = !toneOpen;
+      drawChrome();
+      (toneOpen ? tones.querySelector('[aria-checked="true"]') : toneButton).focus();
+    });
+    search.addEventListener("input", () => {
+      clear.hidden = !search.value;
+      win.clearTimeout(typing);
+      typing = win.setTimeout(() => setQuery(search.value), 60);
+    });
+    grid.addEventListener("scroll", followScroll);
+    grid.addEventListener("pointerover", (e) => {
+      const cell = e.target.closest?.("[data-i]");
+      if (cell) drawFoot(cell);
+    });
+    grid.addEventListener("focusin", (e) => {
+      const cell = e.target.closest?.("[data-i]");
+      if (cell) drawFoot(cell);
+    });
+    grid.addEventListener("click", (e) => {
+      const cell = e.target.closest?.("[data-i]");
+      if (cell) pickCell(cell);
+    });
+    root.addEventListener("keydown", keys);
+    function sectionsNow() {
+      if (query.trim()) return [{ key: "results", label: EMOJI_COPY.results, items: searchEmoji(data, query) }];
+      const recent = shownRecents().map(({ e, name, toneable }) => ({ e, name, toneable: toneable || 0 }));
+      return recent.length ? [{ key: "recent", label: EMOJI_COPY.recentlyUsed, aria: EMOJI_COPY.recent, items: recent }, ...data.groups] : data.groups;
+    }
+    function flushQuery() {
+      win.clearTimeout(typing);
+      typing = null;
+      setQuery(search.value);
+    }
+    function setQuery(next) {
+      if (search.value !== next) search.value = next;
+      clear.hidden = !next;
+      if (query === next) return;
+      query = next;
+      focusAt = [0, 0];
+      drawChrome();
+      drawGrid();
+    }
+    function chooseTone(next) {
+      toneOpen = false;
+      onTone(next);
+      drawChrome();
+      drawGrid();
+      toneButton.focus();
+    }
+    function drawChrome() {
+      const t = tone(), name = EMOJI_COPY.tones[t];
+      toneButton.textContent = "✋" + toneMark(t);
+      toneButton.setAttribute("aria-label", EMOJI_COPY.toneLabel(name));
+      toneButton.title = EMOJI_COPY.toneLabel(name);
+      toneButton.setAttribute("aria-expanded", String(toneOpen));
+      tabs.hidden = toneOpen;
+      tones.hidden = !toneOpen;
+      [...tones.querySelectorAll("button")].forEach((radio, i) => {
+        radio.setAttribute("aria-checked", String(i === t));
+        radio.tabIndex = i === t ? 0 : -1;
+      });
+      const keys2 = [["recent", EMOJI_COPY.recent], ...(data?.groups || []).map((g) => [g.key, g.label])];
+      if (tabs.children.length !== keys2.length) tabs.replaceChildren(...keys2.map(([key, label]) => h("button", { type: "button", role: "tab", "aria-label": label, title: label, "data-key": key, onclick: () => {
+        setQuery("");
+        const section = grid.querySelector(`section[data-key="${key}"]`);
+        if (section) {
+          grid.scrollTop = section.offsetTop;
+          gridEntry(+section.dataset.s, 0);
+        }
+        selectTab(key);
+      } }, icon("c-" + key))));
+      const recentTab = tabs.querySelector('[data-key="recent"]');
+      if (recentTab) recentTab.hidden = !!data && !shownRecents().length;
+      if (recentTab?.hidden && tab === "recent") tab = data.groups[0]?.key || tab;
+      selectTab(query.trim() ? null : tab);
+    }
+    function selectTab(key) {
+      if (key) tab = key;
+      for (const b of tabs.querySelectorAll("button")) {
+        b.setAttribute("aria-selected", String(b.dataset.key === key));
+        b.tabIndex = b.dataset.key === (key || tab) ? 0 : -1;
+      }
+    }
+    function followScroll() {
+      if (!open || query.trim()) return;
+      let key = sections[0]?.key || "recent";
+      for (const section of grid.querySelectorAll("section")) if (section.offsetTop <= grid.scrollTop + 1) key = section.dataset.key;
+      if (key !== tab) selectTab(key);
+    }
+    function drawGrid() {
+      observer?.disconnect();
+      observer = null;
+      if (!data) {
+        if (failed && !loading) {
+          grid.replaceChildren(h("div", { class: "ep-empty" }, h("b", { text: EMOJI_COPY.loadFailed }), h("button", { type: "button", onclick: () => {
+            failed = false;
+            search.focus();
+            drawGrid();
+            read().catch(() => {
+            }).finally(() => {
+              if (open) drawGrid();
+            });
+          } }, EMOJI_COPY.retry)));
+          status.textContent = EMOJI_COPY.loadFailedStatus;
+        } else {
+          grid.replaceChildren(h("div", { class: "ep-sk", "aria-busy": "true", "aria-label": EMOJI_COPY.loading }, Array.from({ length: 40 }, () => h("i"))));
+          status.textContent = EMOJI_COPY.loading;
+        }
+        drawFoot();
+        return;
+      }
+      drawChrome();
+      sections = sectionsNow();
+      const q = query.trim();
+      if (q && !sections[0].items.length) {
+        grid.replaceChildren(h("div", { class: "ep-empty" }, icon("search"), h("b", { text: EMOJI_COPY.noResults(q) }), h("span", { text: EMOJI_COPY.noResultsHint })));
+        status.textContent = EMOJI_COPY.noResultsStatus(q);
+        drawFoot();
+        return;
+      }
+      grid.replaceChildren(...sections.map((section, s) => {
+        const head = h("div", { class: "ep-h", "aria-hidden": "true", text: section.label });
+        if (q) head.append(h("small", { text: String(section.items.length) }));
+        const cells = h("div", { class: "ep-cells lazy" });
+        cells.style.setProperty("--ep-rows-h", Math.ceil(section.items.length / cols) * CELL_PX + "px");
+        return h("section", { role: "rowgroup", "aria-label": section.aria || section.label, "data-key": section.key, "data-s": String(s) }, head, cells);
+      }));
+      grid.scrollTop = 0;
+      status.textContent = q ? EMOJI_COPY.resultCount(sections[0].items.length) : "";
+      if (typeof win.IntersectionObserver === "function") {
+        observer = new win.IntersectionObserver((entries) => {
+          for (const entry of entries) if (entry.isIntersecting) fillSection(+entry.target.dataset.s);
+        }, { root: grid, rootMargin: "300px 0px" });
+        for (const section of grid.querySelectorAll("section")) observer.observe(section);
+      }
+      fillSection(0);
+      drawFoot();
+    }
+    function fillSection(s) {
+      const section = sections[s];
+      const cells = grid.querySelector(`section[data-s="${s}"] .ep-cells`);
+      if (!section || !cells?.classList.contains("lazy")) return;
+      const t = tone(), rows = [];
+      for (let i = 0; i < section.items.length; i += cols) {
+        rows.push(h("div", { role: "row" }, section.items.slice(i, i + cols).map((item, j) => {
+          const glyph = withTone(item.e, item.toneable, t), pressed = hintOf(glyph).pressed;
+          const cell = h("button", { type: "button", role: "gridcell", "aria-label": item.name, title: item.name, "data-s": String(s), "data-i": String(i + j) }, glyph);
+          if (typeof pressed === "boolean") cell.setAttribute("aria-pressed", String(pressed));
+          cell.tabIndex = focusAt[0] === s && focusAt[1] === i + j ? 0 : -1;
+          return cell;
+        })));
+      }
+      cells.classList.remove("lazy");
+      cells.replaceChildren(...rows);
+    }
+    function cellAt(s, i) {
+      fillSection(s);
+      return grid.querySelector(`[data-s="${s}"][data-i="${i}"]`);
+    }
+    function gridEntry(s, i) {
+      const cell = cellAt(s, i);
+      if (!cell) return null;
+      grid.querySelector('[data-i][tabindex="0"]')?.setAttribute("tabindex", "-1");
+      focusAt = [s, i];
+      cell.tabIndex = 0;
+      return cell;
+    }
+    function focusCell(s, i) {
+      const cell = gridEntry(s, i);
+      if (!cell) return;
+      cell.focus({ preventScroll: true });
+      cell.scrollIntoView?.({ block: "nearest" });
+    }
+    function redrawGrid(next) {
+      const view = grid.getBoundingClientRect();
+      const at = (cell) => cell ? [+cell.dataset.s, +cell.dataset.i] : null;
+      const current = grid.contains(doc.activeElement) && doc.activeElement.closest("[data-i]");
+      const focused = at(current);
+      const shown = (cell) => {
+        const r = cell.getBoundingClientRect();
+        return r.top >= view.top - 1 && r.bottom <= view.bottom + 1;
+      };
+      const top = current && shown(current) ? current : [...grid.querySelectorAll("[data-i]")].find((cell) => cell.getBoundingClientRect().top >= view.top - 1);
+      const offset = top ? top.getBoundingClientRect().top - view.top : 0;
+      const anchorCell = at(top);
+      setCols(next);
+      drawGrid();
+      if (anchorCell) {
+        const cell = cellAt(...anchorCell);
+        if (cell) grid.scrollTop += cell.getBoundingClientRect().top - grid.getBoundingClientRect().top - offset;
+      }
+      if (focused) gridEntry(...focused)?.focus({ preventScroll: true });
+    }
+    function setCols(next) {
+      cols = next;
+      root.style.setProperty("--ep-cols", String(next));
+    }
+    function drawFoot(cell) {
+      if (!cell) {
+        const line = h("span", { class: "hint" });
+        if (query.trim() && !sections[0]?.items.length) line.append(kbd("Esc"), " " + EMOJI_COPY.clearsSearch);
+        else line.append(kbd("↑"), " ", kbd("↓"), " ", kbd("←"), " ", kbd("→"), ` ${EMOJI_COPY.move} · `, kbd("Enter"), ` ${hintOf(null).key} · `, kbd("Esc"), " " + (query ? EMOJI_COPY.clears : EMOJI_COPY.closes));
+        foot.replaceChildren(line);
+        return;
+      }
+      const item = sections[+cell.dataset.s]?.items[+cell.dataset.i];
+      if (!item) return;
+      const t = tone(), said = hintOf(cell.textContent);
+      const note = said.note || (item.toneable && t ? EMOJI_COPY.toneNote(EMOJI_COPY.tones[t]) : " ");
+      foot.replaceChildren(h("span", { class: "big", text: cell.textContent }), h("span", { class: "nm" }, h("b", { text: item.name }), h("small", { text: note })), h("span", { class: "keys" }, kbd("Enter"), " " + said.key));
+    }
+    function pickCell(cell) {
+      const item = sections[+cell.dataset.s]?.items[+cell.dataset.i];
+      const glyph = cell.textContent;
+      close("pick");
+      if (item) onPick(glyph, { e: item.e, name: item.name, toneable: item.toneable });
+    }
+    function keys(e) {
+      if (imeKey(e)) return;
+      const cell = e.target.closest?.("[data-i]");
+      const isTab = e.target.closest?.('[role="tab"]'), radio = e.target.closest?.('[role="radio"]');
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.target === search && search.value) setQuery("");
+        else if (toneOpen) {
+          toneOpen = false;
+          drawChrome();
+          toneButton.focus();
+        } else close("escape");
+        return;
+      }
+      if (e.key === "Tab") {
+        const first = e.target === search && e.shiftKey, last = !!cell && !e.shiftKey;
+        if (!first && !last) return;
+        if (first) {
+          flushQuery();
+          if (!data || !cellAt(...focusAt)) return;
+        }
+        e.preventDefault();
+        if (first) focusCell(...focusAt);
+        else search.focus();
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isTab || radio) {
+        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+        e.preventDefault();
+        e.stopPropagation();
+        const items = [...e.target.parentElement.querySelectorAll("button:not([hidden])")];
+        const next = items[(items.indexOf(e.target) + (e.key === "ArrowRight" ? 1 : -1) + items.length) % items.length];
+        for (const item of items) item.tabIndex = item === next ? 0 : -1;
+        next.focus();
+        return;
+      }
+      if (e.target === search) {
+        if (e.key === "ArrowDown") {
+          flushQuery();
+          if (data && sections[0]?.items.length) {
+            e.preventDefault();
+            focusCell(0, 0);
+          }
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          if (search.value.trim()) {
+            setQuery(search.value);
+            const first = sections[0]?.items.length && cellAt(0, 0);
+            if (first) pickCell(first);
+          }
+        }
+        e.stopPropagation();
+        return;
+      }
+      if (!cell) return;
+      let [s, i] = [+cell.dataset.s, +cell.dataset.i];
+      const size = (k) => sections[k].items.length, col = i % cols;
+      if (e.key.length === 1 && e.key !== " ") {
+        e.preventDefault();
+        e.stopPropagation();
+        search.focus();
+        search.value += e.key;
+        search.dispatchEvent(new Event("input"));
+        return;
+      }
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        e.stopPropagation();
+        pickCell(cell);
+        return;
+      }
+      if (e.key === "ArrowRight") {
+        if (i + 1 < size(s)) i++;
+        else if (s + 1 < sections.length) [s, i] = [s + 1, 0];
+      } else if (e.key === "ArrowLeft") {
+        if (i > 0) i--;
+        else if (s > 0) [s, i] = [s - 1, size(s - 1) - 1];
+      } else if (e.key === "ArrowDown") {
+        if (i + cols < size(s)) i += cols;
+        else if (Math.floor(i / cols) < Math.floor((size(s) - 1) / cols)) i = size(s) - 1;
+        else if (s + 1 < sections.length) [s, i] = [s + 1, Math.min(col, size(s + 1) - 1)];
+      } else if (e.key === "ArrowUp") {
+        if (i >= cols) i -= cols;
+        else if (s > 0) {
+          const last = Math.floor((size(s - 1) - 1) / cols) * cols;
+          [s, i] = [s - 1, Math.min(last + col, size(s - 1) - 1)];
+        } else {
+          e.preventDefault();
+          e.stopPropagation();
+          search.focus();
+          return;
+        }
+      } else if (e.key === "Home") i -= col;
+      else if (e.key === "End") i = Math.min(i - col + cols - 1, size(s) - 1);
+      else if (e.key === "PageDown" && s + 1 < sections.length) [s, i] = [s + 1, 0];
+      else if (e.key === "PageUp") [s, i] = [Math.max(0, i ? s : s - 1), 0];
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+      focusCell(s, i);
+    }
+    const outside = (event) => {
+      if (!open) return;
+      const t = event.target, a = anchorEl();
+      if (root.contains(t) || a && a.contains(t)) return;
+      close("outside");
+    };
+    function openPicker() {
+      if (open) return;
+      open = true;
+      query = "";
+      toneOpen = false;
+      focusAt = [0, 0];
+      sections = [];
+      tab = "recent";
+      search.value = "";
+      clear.hidden = true;
+      setCols(cols);
+      root.hidden = false;
+      anchorEl()?.setAttribute("aria-expanded", "true");
+      doc.addEventListener("pointerdown", outside, true);
+      if (!data) read().catch(() => {
+      }).finally(() => {
+        if (open) drawGrid();
+      });
+      drawChrome();
+      drawGrid();
+      search.focus({ preventScroll: true });
+    }
+    function close(reason = "close") {
+      if (!open) return;
+      open = false;
+      win.clearTimeout(typing);
+      observer?.disconnect();
+      observer = null;
+      root.hidden = true;
+      grid.replaceChildren();
+      foot.replaceChildren();
+      status.textContent = "";
+      anchorEl()?.setAttribute("aria-expanded", "false");
+      doc.removeEventListener("pointerdown", outside, true);
+      onClose(reason);
+    }
+    return {
+      root,
+      open: openPicker,
+      // reason reaches onClose ('close' by default), so a page can tell its own quiet closes from a person's.
+      close: (reason = "close") => close(reason),
+      toggle() {
+        if (open) close("close");
+        else openPicker();
+      },
+      isOpen: () => open,
+      cols: () => cols,
+      // The columns the page's room allows (1 to 16; a value that isn't a number is ignored); an open grid is redrawn with its focus and place kept.
+      setColumns(next) {
+        const n2 = Math.floor(Number(next));
+        if (!Number.isFinite(n2)) return;
+        const c = Math.min(MAX_COLS, Math.max(1, n2));
+        if (c === cols) return;
+        if (open && data) redrawGrid(c);
+        else setCols(c);
+      },
+      // Draw again after the page's state changed (a tone or a pressed emoji): the tone button and the cells' pressed states, in place.
+      refresh() {
+        if (!open) return;
+        drawChrome();
+        if (data) {
+          for (const cell of grid.querySelectorAll("[data-i]")) {
+            const pressed = hintOf(cell.textContent).pressed;
+            if (typeof pressed === "boolean") cell.setAttribute("aria-pressed", String(pressed));
+          }
+        }
+      },
+      destroy() {
+        close("close");
+        root.removeEventListener("keydown", keys);
+        root.remove();
+      }
+    };
+  }
+
+  // src-tauri/src/http/routes/dashboard_kit/chat/emoji-shortcodes.js
+  var shortcodeIds = 0;
+  function mountEmojiShortcodes(box, { load, onInsert = () => {
+  }, tone: toneOf = () => 0, host, styles = true } = {}) {
+    const doc = box.ownerDocument || document;
+    if (styles) linkChatStyles(doc);
+    const n = ++shortcodeIds, listId = `cs-shortcodes-${n}`;
+    const kbd = (text) => h("kbd", { text });
+    const root = h("div", { id: listId, class: "cs-emoji sc", role: "listbox", hidden: true });
+    const rows = h("div", { class: "sc-rows" });
+    const foot = h(
+      "div",
+      { class: "sc-foot", "aria-hidden": "true" },
+      h("span", {}, kbd("↑"), kbd("↓"), " " + EMOJI_COPY.choose),
+      h("span", {}, kbd("⏎"), " " + EMOJI_COPY.or + " ", kbd("Tab"), " " + EMOJI_COPY.inserts),
+      h("span", {}, kbd("Esc"), " " + EMOJI_COPY.dismisses)
+    );
+    const status = h("span", { class: "cs-emoji sc-live", role: "status" });
+    root.append(rows, foot);
+    (host ?? box.parentElement).append(root, status);
+    box.setAttribute("aria-autocomplete", "list");
+    let data = null, loading = false, failedAt = null, failedText = null, at = null, matches = [], active = 0, dismissed = -1, composing = false, destroyed = false;
+    const tone = () => {
+      const t = Number(toneOf());
+      return Number.isInteger(t) && t >= 0 && t <= 5 ? t : 0;
+    };
+    const glyphOf = (item) => withTone(item.e, item.toneable, tone());
+    function read(start, retry = false) {
+      if (data || loading || destroyed || start === failedAt && !retry) return;
+      loading = true;
+      loadEmoji(load).then((d) => {
+        data = d;
+        loading = false;
+        if (!destroyed && doc.activeElement === box) update();
+      }, () => {
+        loading = false;
+        failedAt = start;
+        failedText = box.value;
+      });
+    }
+    function close() {
+      if (!at) return;
+      at = null;
+      matches = [];
+      root.hidden = true;
+      rows.replaceChildren();
+      status.textContent = "";
+      box.removeAttribute("aria-controls");
+      box.removeAttribute("aria-activedescendant");
+    }
+    function select(next) {
+      active = (next + matches.length) % matches.length;
+      [...rows.children].forEach((row2, i) => row2.setAttribute("aria-selected", String(i === active)));
+      const row = rows.children[active];
+      box.setAttribute("aria-activedescendant", row.id);
+      row.scrollIntoView?.({ block: "nearest" });
+    }
+    function draw(found, query) {
+      at = found;
+      active = 0;
+      root.setAttribute("aria-label", EMOJI_COPY.shortcodes(query));
+      rows.replaceChildren(...matches.map(({ item, keyword, mark }, i) => {
+        const name = mark ? [item.name.slice(0, mark[0]), h("b", { text: item.name.slice(mark[0], mark[1]) }), item.name.slice(mark[1])] : [item.name];
+        return h(
+          "div",
+          {
+            id: `${listId}-${i}`,
+            class: "sc-row",
+            role: "option",
+            "aria-label": keyword ? `${item.name}, ${keyword}` : item.name,
+            "aria-selected": "false",
+            onpointerdown: (e) => e.preventDefault(),
+            onmousedown: (e) => e.preventDefault(),
+            onclick: () => insert(i)
+          },
+          h("span", { class: "sc-em", "aria-hidden": "true", text: glyphOf(item) }),
+          h("span", { class: "sc-nm" }, ...name),
+          keyword && h("span", { class: "sc-kw", text: keyword })
+        );
+      }));
+      const announce = EMOJI_COPY.shortcodesStatus(matches.length);
+      if (status.textContent !== announce) status.textContent = announce;
+      root.hidden = false;
+      box.setAttribute("aria-controls", listId);
+      select(0);
+    }
+    function update() {
+      if (failedText !== null && box.value !== failedText) failedText = null;
+      const found = box.readOnly || composing || box.selectionStart !== box.selectionEnd ? null : shortcodeAt(box.value, box.selectionStart);
+      if (!found) {
+        dismissed = -1;
+        close();
+        const open = shortcodeOpening(box.value, box.selectionStart);
+        if (!data && !box.readOnly && !composing && box.selectionStart === box.selectionEnd && open >= 0) read(open, open === box.selectionStart - 1 && failedText === null);
+        return;
+      }
+      if (found.start === dismissed) {
+        close();
+        return;
+      }
+      if (at && found.start === at.start && found.end === at.end && found.query === at.query) return;
+      if (!data) {
+        close();
+        read(found.start);
+        return;
+      }
+      matches = shortcodeMatches(data, found.query);
+      if (!matches.length) {
+        close();
+        return;
+      }
+      draw(found, found.query);
+    }
+    function current() {
+      const found = at && shortcodeAt(box.value, box.selectionStart);
+      if (found && found.start === at.start) return found;
+      close();
+      return null;
+    }
+    function insert(i) {
+      const match = matches[i], found = current();
+      if (!found || !match) return;
+      const glyph = glyphOf(match.item), { start, end } = found;
+      close();
+      insertUndoable(box, start, end, end < box.value.length ? glyph : glyph + " ");
+      onInsert(box.value, { e: match.item.e, name: match.item.name, toneable: match.item.toneable });
+    }
+    const stop = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    function keys(e) {
+      if (!at || imeKey(e)) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || !current()) {
+        close();
+        return;
+      }
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        stop(e);
+        select(active + (e.key === "ArrowDown" ? 1 : -1));
+      } else if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) {
+        stop(e);
+        insert(active);
+      } else if (e.key === "Escape") {
+        stop(e);
+        dismissed = at.start;
+        close();
+      }
+    }
+    const compositionStart = () => {
+      composing = true;
+      close();
+    };
+    const compositionEnd = () => {
+      composing = false;
+      update();
+    };
+    const listeners = [["input", update], ["keydown", keys, true], ["keyup", update], ["click", update], ["blur", close], ["compositionstart", compositionStart], ["compositionend", compositionEnd]];
+    for (const [type, fn, capture] of listeners) box.addEventListener(type, fn, !!capture);
+    return {
+      root,
+      isOpen: () => !!at,
+      close,
+      destroy() {
+        close();
+        destroyed = true;
+        for (const [type, fn, capture] of listeners) box.removeEventListener(type, fn, !!capture);
+        box.removeAttribute("aria-autocomplete");
+        root.remove();
+        status.remove();
+      }
+    };
+  }
+
+  // src-tauri/src/http/routes/dashboard_kit/chat/reactions.js
+  var QUICK_REACTIONS = [["👍", "thumbs up", 1], ["✅", "check mark button", 0], ["👀", "eyes", 0], ["❤️", "red heart", 0], ["😂", "face with tears of joy", 0], ["🙏", "folded hands", 1]];
+  function quickReactions(recents, count) {
+    const seen = /* @__PURE__ */ new Set();
+    return [...recents || [], ...QUICK_REACTIONS].filter(([emoji]) => !seen.has(emoji) && seen.add(emoji)).slice(0, count);
+  }
+  var node = (tag, cls, text) => {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text != null) el.textContent = text;
+    return el;
+  };
+  var decor = (tag, cls, text) => {
+    const el = node(tag, cls, text);
+    el.setAttribute("aria-hidden", "true");
+    return el;
+  };
+  function reactionGroups(reactions, me, pending) {
+    const groups = (reactions || []).map((g, order) => ({ emoji: g.emoji, order, reactors: [...new Set(g.reactors || [])] }));
+    for (const [emoji, p] of pending || []) {
+      let g = groups.find((x) => x.emoji === emoji);
+      if (p.mine && !(g && g.reactors.includes(me))) {
+        if (!g) groups.push(g = { emoji, order: groups.length, reactors: [] });
+        g.reactors.push(me);
+      } else if (!p.mine && g) g.reactors = g.reactors.filter((r) => r !== me);
+      if (g) Object.assign(g, { pending: p.state === "pending", failed: p.state === "failed" });
+    }
+    return groups.map((g) => ({ ...g, mine: g.reactors.includes(me) })).filter((g) => g.reactors.length || g.failed).sort((a, b) => b.reactors.length - a.reactors.length || a.order - b.order);
+  }
+  function reactorNames(group, label, me = "human") {
+    const names = [...group.mine ? ["you"] : [], ...group.reactors.filter((r) => r !== me).map(label)];
+    return names.length <= 3 ? names.join(", ").replace(/, ([^,]*)$/, " and $1") : names.slice(0, 2).join(", ") + " and " + (names.length - 2) + " others";
+  }
+  function reactionChips(groups, { key, label = (r) => r, face: face2 = null, me = "human" }) {
+    if (!groups.length) return null;
+    const rx = node("div", "ib-rx");
+    rx.setAttribute("role", "group");
+    rx.setAttribute("aria-label", "Reactions");
+    rx.dataset.key = String(key);
+    const shown = groups.length > 3 ? groups.slice(0, 3) : groups;
+    for (const g of shown) {
+      const chip = node("button", "rx-chip" + (g.mine ? " mine" : "") + (g.pending ? " pending" : "") + (g.failed ? " failed" : ""));
+      chip.type = "button";
+      chip.tabIndex = g === shown[0] ? 0 : -1;
+      chip.dataset.e = g.emoji;
+      chip.setAttribute("aria-pressed", String(g.mine));
+      chip.setAttribute("aria-label", "Reacted " + g.emoji + " by " + reactorNames(g, label, me));
+      chip.append(decor("span", "e", g.emoji));
+      const agents = g.reactors.filter((r) => r !== me).slice(0, 2);
+      if (agents.length && face2) {
+        const faces = decor("span", "rx-faces");
+        faces.append(...agents.map((r) => face2(r)));
+        chip.append(faces);
+      }
+      if (g.reactors.length > 1) chip.append(decor("span", "n", String(g.reactors.length)));
+      rx.append(chip);
+    }
+    const rest = groups.slice(shown.length);
+    if (rest.length) {
+      const more = node("button", "rx-chip more", "+" + rest.length);
+      more.type = "button";
+      more.tabIndex = -1;
+      more.dataset.more = "true";
+      more.setAttribute("aria-label", rest.length + " more reactions: " + rest.map((g) => g.emoji + " by " + reactorNames(g, label, me)).join(", "));
+      rx.append(more);
+    }
+    return rx;
+  }
+  var stripButton = ([emoji, name, toneable]) => {
+    const b = node("button");
+    b.type = "button";
+    b.tabIndex = -1;
+    b.dataset.e = emoji;
+    b.dataset.name = name;
+    if (toneable) b.dataset.tone = toneable === 1 ? "1" : JSON.stringify(toneable);
+    b.setAttribute("aria-label", name);
+    return b;
+  };
+  var tonesOf = (value) => !value ? 0 : value === "1" ? 1 : JSON.parse(value);
+  function reactionBar({ label, key, recents }) {
+    const bar = node("div", "ib-react");
+    bar.setAttribute("role", "toolbar");
+    bar.setAttribute("aria-label", "React to " + label);
+    bar.dataset.key = String(key);
+    bar.append(stripButton(quickReactions(recents, 1)[0]));
+    bar.firstChild.tabIndex = 0;
+    return bar;
+  }
+  function fillStrip(bar, { recents, more = false }) {
+    if (bar.dataset.filled) return;
+    bar.dataset.filled = "true";
+    const first = bar.firstChild.dataset.e;
+    for (const entry of quickReactions(recents, 7).filter(([emoji]) => emoji !== first).slice(0, 5)) bar.append(stripButton(entry));
+    if (!more) return;
+    const sep = decor("span", "sep");
+    const button = node("button", "more");
+    button.type = "button";
+    if (typeof more === "function") button.append(more());
+    else button.append(decor("span", "", "+"));
+    button.tabIndex = -1;
+    button.title = "All emoji";
+    button.setAttribute("aria-label", "All emoji");
+    button.setAttribute("aria-haspopup", "dialog");
+    button.setAttribute("aria-expanded", "false");
+    bar.append(sep, button);
+  }
+  function syncStrip(bar, { mine, tone = 0, pickerOpen = false }) {
+    for (const b of bar.querySelectorAll("button[data-e]")) {
+      const tones = tonesOf(b.dataset.tone), emoji = tones && tone ? withTone(b.dataset.e, tones, tone) : b.dataset.e;
+      if (b.textContent !== emoji) b.textContent = emoji;
+      b.setAttribute("aria-pressed", String(mine.has(emoji)));
+      b.title = (mine.has(emoji) ? "Remove " : "") + b.dataset.name;
+    }
+    const more = bar.querySelector(".more");
+    if (more) more.setAttribute("aria-expanded", String(pickerOpen));
+  }
+  var stripEntry = (b) => [b.dataset.e, b.dataset.name, tonesOf(b.dataset.tone)];
+  function createReactions({ me = "human", react, onChange = () => {
+  }, onSettled = () => {
+  }, announce = () => {
+  }, onFail = () => {
+  }, remember = () => {
+  } }) {
+    const pendingByKey = /* @__PURE__ */ new Map();
+    let saves = 0;
+    const groups = (key, reactions) => reactionGroups(reactions, me, pendingByKey.get(String(key)));
+    const mine = (key, reactions) => new Set(groups(key, reactions).filter((g) => g.mine).map((g) => g.emoji));
+    async function toggle(key, reactions, emoji, { entry = null, whose = "this message" } = {}) {
+      key = String(key);
+      const adding = !mine(key, reactions).has(emoji);
+      const pending = pendingByKey.get(key) || /* @__PURE__ */ new Map();
+      pendingByKey.set(key, pending);
+      const p = { mine: adding, state: "pending" };
+      pending.set(emoji, p);
+      if (adding && entry) remember(entry);
+      announce((adding ? "Reacted " : "Removed ") + emoji + " on " + whose);
+      onChange();
+      try {
+        await react(key, emoji, !adding);
+        if (pending.get(emoji) !== p) return;
+        p.state = "saved";
+        p.saved = ++saves;
+      } catch (e) {
+        if (pending.get(emoji) !== p) return;
+        p.state = "failed";
+        p.reason = e && e.message ? e.message : String(e);
+        announce("Reaction not saved");
+        onFail(p.reason, emoji);
+      }
+      onChange();
+      onSettled();
+    }
+    function failure(key, reactions) {
+      const failed = groups(key, reactions).find((g) => g.failed);
+      return failed ? { emoji: failed.emoji, reason: (pendingByKey.get(String(key)) || /* @__PURE__ */ new Map()).get(failed.emoji)?.reason } : null;
+    }
+    function retry(key, reactions, emoji, options) {
+      const pending = pendingByKey.get(String(key)), p = pending && pending.get(emoji);
+      if (!p) return;
+      pending.delete(emoji);
+      if (mine(key, reactions).has(emoji) !== p.mine) void toggle(key, reactions, emoji, options);
+      else onChange();
+    }
+    function settle(mark, keys) {
+      for (const [key, pending] of pendingByKey) {
+        if (!keys.has(key)) continue;
+        for (const [emoji, p] of pending) if (p.state === "saved" && p.saved <= mark) pending.delete(emoji);
+        if (!pending.size) pendingByKey.delete(key);
+      }
+    }
+    return { groups, mine, toggle, failure, retry, settle, mark: () => saves, has: (key) => pendingByKey.has(String(key)) };
+  }
+
   // src-tauri/src/http/routes/dashboard_kit/chat/index.js
   var cs = window.codesense;
   if (cs && cs.kit && !cs.kit.chat) {
-    cs.kit.chat = { mount, createSendState, targetOf, pinToBottom, core: { cardAnswer, createMarkLatch, deliveryMark, isBusy, parseCard, parseNext, CONSENT_CLASSES, formatCardLine, parseCardLine, PIN_CAP, pinCapLabel, pinCapNote, pinFirstSentence, pinFirstWords, pinLiveText, pinTitleOf, pinWho, pinReplaceLabel, pinChooserHeading, pinPinnedAtLine, pinReplacedText, pinNewRowText, pinListChangeText, pinPinnedMeanwhileText, PIN_REPLACE_FAILED, PIN_ROOM_NOW, PIN_UNDO_FULL, PIN_UNDO_GONE, permissionPeek }, thread: { mergeThread, newestFrom, rowsOf, sideOf }, gifPicker: mountGifPicker, gifStage: mountGifStage };
+    cs.kit.chat = { mount, createSendState, targetOf, pinToBottom, core: { cardAnswer, createMarkLatch, deliveryMark, isBusy, parseCard, parseNext, CONSENT_CLASSES, formatCardLine, parseCardLine, PIN_CAP, pinCapLabel, pinCapNote, pinFirstSentence, pinFirstWords, pinLiveText, pinTitleOf, pinWho, pinReplaceLabel, pinChooserHeading, pinPinnedAtLine, pinReplacedText, pinNewRowText, pinListChangeText, pinPinnedMeanwhileText, PIN_REPLACE_FAILED, PIN_ROOM_NOW, PIN_UNDO_FULL, PIN_UNDO_GONE, permissionPeek }, thread: { mergeThread, newestFrom, rowsOf, sideOf }, gifPicker: mountGifPicker, gifStage: mountGifStage, emojiPicker: mountEmojiPicker, emojiColumns, emojiShortcodes: mountEmojiShortcodes, reactions: { createReactions, fillStrip, quickReactions, reactionBar, reactionChips, reactionGroups, reactorNames, stripEntry, syncStrip } };
   }
 })();

@@ -180,6 +180,34 @@ describe("connectAgentSession orchestration (AC-1/2/3/5/7)", () => {
     expect(deps.provision).not.toHaveBeenCalled();
   });
 
+  it("appends the consumer's resume args to the launch, prepared or not", async () => {
+    const { deps } = makeDeps();
+    await connectAgentSession(
+      { ...params, role: "resumed", resumeArgs: () => ["--resume", "abc"] },
+      deps,
+    );
+    expect(vi.mocked(deps.launchAgentLine).mock.calls[0][1]).toContain("'--resume' 'abc'");
+    const prepared = makeDeps();
+    await connectAgentSession(
+      {
+        ...params,
+        role: "resumed-prepared",
+        resumeArgs: () => ["--resume", "abc"],
+        prepare: async () => ({
+          agentPath: "/bin/claude",
+          args: ["--model", "x"],
+          mcpAllow: [],
+          extraArgs: [],
+          envRemove: [],
+        }),
+      },
+      prepared.deps,
+    );
+    expect(vi.mocked(prepared.deps.launchAgentLine).mock.calls[0][1]).toContain(
+      "'--model' 'x' '--resume' 'abc'",
+    );
+  });
+
   it("runs provision → openTab → launch in order", async () => {
     const { deps, calls } = makeDeps();
     await connectAgentSession(params, deps);

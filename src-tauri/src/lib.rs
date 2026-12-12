@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MIT
+// The page SDK contract in mcp/live_data_authoring.rs is one large `json!` literal; each entry
+// is a step of serde_json's macro, past the default limit of 128.
+#![recursion_limit = "256"]
 pub(crate) mod gif;
 pub(crate) mod media;
 /// Rust mirror of the canonical agent-state literals (TS home: `agent-state.ts`).
@@ -7,8 +10,11 @@ pub mod agent_state;
 /// startup manifest, native CLI permissions) stored as git-synced revisioned
 /// YAML, plus the frozen startup-manifest types the context lifecycle consumes.
 pub mod agents;
+pub mod build_info;
+mod apps;
 mod attribution;
 mod avatars;
+mod browser;
 mod commands;
 mod queue_roles;
 pub mod records;
@@ -86,6 +92,7 @@ pub mod linux_startup;
 mod license;
 pub mod live_hub;
 mod mcp;
+mod named_workspaces;
 mod memory_metrics;
 mod menu;
 mod models;
@@ -103,6 +110,7 @@ pub mod perf_support;
 mod perf_support {
     pub(crate) mod scan_scale;
     pub(crate) mod shaped_tree;
+    pub(crate) mod team_tree;
     pub(crate) use shaped_tree::ShapedTree;
 }
 mod principal_lifecycle;
@@ -310,6 +318,19 @@ pub(crate) fn set_app_visible<R: tauri::Runtime>(app: &tauri::AppHandle<R>, visi
     }
 }
 
+/// The one map from tauri's window event to the kind placement reads (its `ScaleFactorChanged`
+/// and `CloseRequested` cannot be built in a test, so placement's rows use the kind).
+fn window_event_kind(event: &tauri::WindowEvent) -> windows::placement::WindowEventKind {
+    use windows::placement::WindowEventKind;
+    match event {
+        tauri::WindowEvent::Moved(_) => WindowEventKind::Moved,
+        tauri::WindowEvent::Resized(_) => WindowEventKind::Resized,
+        tauri::WindowEvent::ScaleFactorChanged { .. } => WindowEventKind::ScaleFactorChanged,
+        tauri::WindowEvent::Focused(focused) => WindowEventKind::Focused(*focused),
+        _ => WindowEventKind::Other,
+    }
+}
+
 /// The window focus handler (`WindowEvent::Focused`). SW-XS-4: a focus change
 /// starts no sync work — the focus-regain reverse sweeps and the adaptive reverse
 /// cadence they fed are gone (X1: no unattended writers). Kept as the named
@@ -318,6 +339,43 @@ pub(crate) fn on_window_focus_changed<R: tauri::Runtime>(
     _app: &tauri::AppHandle<R>,
     _focused: bool,
 ) {
+}
+
+/// The least time between two focus re-reads, however often windows trade focus.
+const OUTSIDE_RECHECK_GAP: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Whether a focus at `now` re-reads, given the last re-read.
+fn outside_recheck_due(last: Option<std::time::Instant>, now: std::time::Instant) -> bool {
+    last.is_none_or(|last| now.saturating_duration_since(last) >= OUTSIDE_RECHECK_GAP)
+}
+
+/// What a window's focus re-reads in place of a watch over `~/.codesense`: the
+/// machine registry, git, and the configuration files. On macOS such a watch
+/// is a stream over the whole folder, so every write under it went through
+/// fseventsd. Changes made outside CodeSense show on return; its own show at once.
+fn recheck_outside_changes(app: &tauri::AppHandle) {
+    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    let now = std::time::Instant::now();
+    {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if !outside_recheck_due(*last, now) {
+            return;
+        }
+        *last = Some(now);
+    }
+    commands::deps::recheck_on_focus(app);
+    let files = app.clone();
+    std::thread::spawn(move || {
+        if let Some(state) = tauri::Manager::try_state::<commands::watch::WatcherState>(&files) {
+            commands::scratch_watch::recheck_configuration_files(&state);
+        }
+    });
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = commands::machines::refresh_on_focus(&handle).await {
+            log::debug!(target: "machines", "re-read registry on focus: {error}");
+        }
+    });
 }
 
 /// The OSC-133 `CommandEnd` handler for a finished terminal command. SW-XS-4: a
@@ -429,7 +487,16 @@ fn start_connection_registry_after_dependencies<R: tauri::Runtime>(
     Ok(())
 }
 
+/// Readies the Browser tab's engine: its application class (before anything creates `NSApp`) and
+/// its framework. `main` calls it before any thread starts: the framework replaces `malloc` as it
+/// loads, and a thread freeing memory meanwhile crashes the app. A no-op without the engine.
+pub fn prepare_browser() {
+    browser::prepare();
+}
+
 pub fn run() {
+    // The clock the boot timing in the log is measured from.
+    live_hub::boot::started();
     // A WebDriver build started outside the test harness (e.g. relaunched by
     // macOS after a crash) must not touch the real profile or default port.
     #[cfg(feature = "e2e-webdriver")]
@@ -472,6 +539,25 @@ pub fn run() {
 
     // SW-XS-4: focus changes start no sync work (see `on_window_focus_changed`).
     let builder = builder.on_window_event(|window, event| {
+        let kind = window_event_kind(event);
+        let class = match kind {
+            // The person's move or size is saved; a move made by code is not.
+            windows::placement::WindowEventKind::Moved
+            | windows::placement::WindowEventKind::Resized
+            | windows::placement::WindowEventKind::ScaleFactorChanged => {
+                Some(windows::placement::window_geometry_event(window, kind))
+            }
+            _ => None,
+        };
+        // A monitor may have come or gone: the step runs with the registry lock released.
+        if windows::placement::monitor_check_trigger(kind, class) {
+            let registry = tauri::Manager::state::<windows::registry::WindowRegistry>(window);
+            windows::placement::run_monitor_step(
+                window.app_handle(),
+                &registry,
+                std::time::Instant::now(),
+            );
+        }
         if matches!(event, tauri::WindowEvent::Destroyed) {
             let label = window.label();
             live_hub::drop_window(window.app_handle(), label);
@@ -488,8 +574,20 @@ pub fn run() {
             let focus = tauri::Manager::state::<windows::focus::FocusTracker>(window);
             windows::focus::FocusTracker::clear_window_focus(&focus, label);
         }
+        if let tauri::WindowEvent::Focused(true) = event {
+            attribution::facade::on_focus(&platform_caps::Caps::live());
+        }
+        // The paths the OS dropped on this window: the only ones the chat composer may
+        // ask the host to read (`media::ingest`).
+        if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+            let drops = tauri::Manager::state::<media::ingest::DropRegistry>(window);
+            drops.record(window.label(), paths, std::time::Instant::now());
+        }
         if let tauri::WindowEvent::Focused(focused) = event {
             on_window_focus_changed(window.app_handle(), *focused);
+            if *focused {
+                recheck_outside_changes(window.app_handle());
+            }
             // The window a native menu click goes to (`windows::focus`).
             let focus = tauri::Manager::state::<windows::focus::FocusTracker>(window);
             windows::focus::FocusTracker::record_window_focus(&focus, window.label(), *focused);
@@ -610,6 +708,8 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
         .manage(verbs::commands::VerbState::default())
+        .manage(<media::ingest::DropRegistry as Default>::default())
+        .manage(<media::ingest::IngestTokens as Default>::default())
         .manage(panes::commands::CommandRegistry::default())
         .manage(commands::watch::WatcherState::default())
         .manage(commands::host_connection_manager::HostConnectionManager::default())
@@ -638,6 +738,16 @@ pub fn run() {
         // handler, the MCP agent verbs, and the SSE route all reach the one hub.
         .manage(dashboard_stream::DashboardStreamHub::new())
         .manage(std::sync::Arc::new(dashboard_stream::frame::FrameStore::default()))
+        .manage(std::sync::Arc::new(apps::view::ViewStore::default()))
+        .manage(std::sync::Arc::new(apps::verbs::Holds::default()))
+        .manage(std::sync::Arc::new(apps::actions::ActionRequests::default()))
+        .manage(std::sync::Arc::new(apps::drive::Driving::new()))
+        .manage(std::sync::Arc::new(apps::drive::Paused::new()))
+        .manage(std::sync::Arc::new(
+            apps::browser_drive::BrowserDrives::default(),
+        ))
+        .manage(std::sync::Arc::new(apps::present::PresentSet::new()))
+        .manage(std::sync::Arc::new(apps::settings::FrameSettings::default()))
         // SW-DX-7: the dashboard execution-loop registry (SpawnCap + storyId↔sessionId).
         .manage(commands::dashboard_launch::DashboardLaunchState::default())
         // SW-WA-F11: per-session launch telemetry — in-flight registration for the
@@ -660,6 +770,8 @@ pub fn run() {
         .manage(<renderer_watchdog::RendererPressure as Default>::default())
         .manage(mcp::state::AskUserRegistry::new())
         .manage(commands::team_resolution_cache::TeamResolutionCache::default())
+        // The up-front move checks waiting on their owners' answers.
+        .manage(windows::moves::CanMoveChecks::default())
         // Every window and the items satellites hold; created with `main`'s entry.
         .manage(windows::registry::WindowRegistry::with_persist_sink(
             std::sync::Arc::clone(&window_sink) as std::sync::Arc<dyn windows::persist::PersistSink>,
@@ -668,6 +780,7 @@ pub fn run() {
         // The windows' return-check rounds and the quit flush's wait.
         .manage(<windows::lifecycle::Lifecycle as Default>::default())
         .setup(move |app| {
+            app.manage(browser::BrowserRegistry::new(app.handle().clone()));
             // First, so the secret store probe has the whole of setup to finish: it runs on a
             // background thread, because `.setup()` never blocks on the session bus.
             commands::credential_store::start_secret_store_probe();
@@ -900,12 +1013,23 @@ pub fn run() {
             // stays on the splash until the real status resolves — never a
             // logged-out flash.
             let profile_home = commands::paths::codesense_home_dir().ok_or("Local profile home unavailable")?;
-            app.manage(commands::local_profile::LocalProfileState::load(&profile_home)?);
+            // A damaged profiles file never stops the app: it starts without it, and says so.
+            app.manage(commands::local_profile::LocalProfileState::load_or_start_without(
+                &profile_home,
+            )?);
             commands::local_profile::LocalProfileState::start_import(handle.clone());
-            // Saved satellites: their items return to `main` before it renders (tiles on or off
-            // until windows are restored); `main` asks for them once its state is applied.
+            // Saved satellites: with tiles on they are seeded now and built at `main`'s first
+            // `window_ready`; with tiles off their items return to `main`, which asks for them
+            // once its state is applied. `main` is placed before its webview can show it.
             windows::persist::AppSink::attach_app(&window_sink, handle.clone());
-            windows::persist::boot(&app.state::<windows::registry::WindowRegistry>());
+            {
+                let registry = app.state::<windows::registry::WindowRegistry>();
+                let tiles_on = app.state::<flags::TilesFlag>().is_on();
+                windows::persist::boot(&handle, &registry, tiles_on);
+                windows::placement::place_main(&handle, &registry);
+            }
+            // A display that comes or goes moves each window off it, and back when it returns.
+            windows::placement::observe_screens(&windows::placement_macos::screen_observer_host(), &handle);
             app.manage(commands::guest_session::GuestSessionState::load(commands::paths::codesense_home_dir().as_deref()));
             // Inbox media: provider media held in memory only, the sha index over every
             // synced team and the one-time purge of provider files from the disk cache.
@@ -952,7 +1076,6 @@ pub fn run() {
             }
             app.manage(http::ProxyCapabilityState::new_random());
             app.manage(commands::deps::DependencyManager::resolve());
-            commands::deps::start_dep_watching(app.handle().clone());
             // SW-OB-12: if the cheap startup fast-path missed the bundled agent,
             // resolve it (and gh) via a login-shell PATH probe on a background thread so
             // `.setup()` (and first paint) never blocks. Emits `dep-status-changed`
@@ -968,10 +1091,12 @@ pub fn run() {
             // diff reads its "before" set from (outside the resolve cache above, which is
             // evicted on every wave — see the type doc).
             app.manage(mcp::state::CanvasRenderRegistry::new());
+            app.manage(mcp::terminal_tile::TerminalTilePlacements::default());
             // SW-FX-131: the viewer's verdict on an `open_workspace` machine open.
             app.manage(std::sync::Arc::new(
                 commands::workspace_open::MachineOpenRegistry::default(),
             ));
+            app.manage(mcp::named_workspace_tools::NamedWorkspaceRegistry::new());
             app.manage(mcp::state::RenderedDocumentRegistry::new());
             // SLW-RI-3: published as `RwLock<Arc<_>>` (a snapshot pointer) so
             // readers clone the inner `Arc` and run heavy work off-lock; writers
@@ -1041,9 +1166,6 @@ pub fn run() {
                     std::env::var_os("PATH").as_deref(),
                 );
             }
-
-            // Start MCP server on Unix domain socket
-            mcp::start_mcp_server(app.handle().clone());
 
             // Ensure `~/.codesense/bin/codesense-bridge` points at the bundled
             // bridge, so the `.mcp.json` CodeSense writes for an agent names a
@@ -1162,6 +1284,8 @@ pub fn run() {
             // intake offers each finished session to routines first, then to its registered
             // consumers; they register before it starts so none misses an early signal.
             routines::scheduler::spawn_scheduler(app.handle().clone());
+            // Apps sync headless on their own task, once the hub and the context are up.
+            apps::spawn(app.handle().clone());
             agents::session_events::spawn_session_status_producer(app.handle().clone());
 
             // Start the claim-driven dispatcher — the single consumer that drains the durable
@@ -1184,6 +1308,8 @@ pub fn run() {
             // of sessions that ended.
             app.manage(commands::role_inbox::RoleRenewalStores::default());
             commands::role_inbox::spawn_role_renewer(app.handle().clone());
+            commands::role_handoff::install_note_freeze(app.handle().clone());
+            commands::role_handoff::spawn_swap_reconcile(app.handle().clone());
 
             // SW-FX-launcher-persistence: wire the launch-registry file for the
             // signed-in principal, so `launched_by` survives sleep / wake / app
@@ -1220,7 +1346,14 @@ pub fn run() {
             #[cfg(not(cs_channel = "internal"))]
             license::install(app.handle()).map_err(std::io::Error::other)?;
 
+            // The MCP socket opens last: agents reconnect the moment it does, and their calls
+            // reach the role, routine and license state, so all of it is managed first. Their
+            // bridges retry until it's up.
+            mcp::start_mcp_server(app.handle().clone());
+
             log::info!(target: "system", "startup complete — all managers initialized");
+            // Every state the live hub reads is registered: its first pass may run.
+            live_hub::setup_registered(app.handle());
             Ok(())
         })
         .append_invoke_initialization_script(app_channel::init_script())
@@ -1228,6 +1361,7 @@ pub fn run() {
             records::commands::records_call,
             records::commands::records_prepare_view,
             records::commands::records_prepare_native_view,
+            records::commands::records_native_call,
             verbs::commands::verb_dispatch,
             verbs::commands::verb_answer,
             verbs::commands::verb_settle,
@@ -1422,6 +1556,7 @@ pub fn run() {
             commands::dashboard_launch::dashboard_launch_abort,
             commands::dashboard_launch::dashboard_register_session,
             commands::dashboard_launch::dashboard_resolve_session,
+            commands::dashboard_launch::dashboard_agent_tab_resumes,
             commands::dashboard_launch::dashboard_list_sessions,
             commands::agent_inbox::list_inbox_messages,
             commands::agent_inbox::reply_as_human,
@@ -1463,6 +1598,7 @@ pub fn run() {
             commands::agent_read_model::send_inbox_as_human,
             commands::agent_read_model::list_session_inbox,
             commands::agent_read_model::list_thread_inbox,
+            commands::agent_read_model::list_role_chat,
             commands::agent_read_model::list_inbox_rollup,
             commands::data_read_model::routine_read_list,
             commands::data_read_model::routine_read_get,
@@ -1476,6 +1612,9 @@ pub fn run() {
             commands::data_read_model::session_read,
             commands::data_read_model::setup_state,
             commands::data_read_model::why_line,
+            commands::mcp_call::mcp_call,
+            commands::mcp_call::mcp_in_process_tools,
+            commands::mcp_call::mcp_tools,
             commands::data_read_model::open_diff_read,
             commands::data_read_model::open_diff_image_read,
             commands::data_read_model::setup,
@@ -1496,8 +1635,10 @@ pub fn run() {
             commands::dashboard_launch::dashboard_probe_sessions_alive,
             commands::dashboard_launch::dashboard_kill_by_handle,
             commands::dashboard_launch::dashboard_foreground_session,
+            commands::dashboard_launch::dashboard_adopt_session_workspace,
             commands::dashboard_launch::dashboard_set_background_limit,
             commands::dashboard_launch::resolve_story_path,
+            commands::story_upstream::resolve_story_upstream,
             commands::dashboard_launch::resolve_epic_path,
             commands::pty::reserve_terminal_stream,
             commands::pty::unsubscribe_terminal,
@@ -1523,6 +1664,7 @@ pub fn run() {
             commands::user_shell::set_terminal_shell_override,
             // SW-RT-7b: the host-owned terminal layout and its verbs.
             commands::pty_layout::terminal_layout_snapshot,
+            commands::pty_viewer::terminal_detach_view,
             commands::pty_layout::terminal_activity_snapshot,
             commands::pty_layout::terminal_prepare_shell_activity,
             commands::pty_layout::terminal_launch_activity_line,
@@ -1547,6 +1689,9 @@ pub fn run() {
             commands::tools::open_editor,
             commands::files::check_path_exists,
             commands::files::read_file,
+            commands::person_opens::grant_person_open,
+            commands::files::file_in_context,
+            windows::finder_open::take_finder_opens,
             commands::files::read_image_file,
             commands::file_surface::file_surface_call,
             live_hub::files::file_surface_prepare_view,
@@ -1561,6 +1706,13 @@ pub fn run() {
             commands::files::write_binary_content_file,
             commands::files::delete_content_file,
             commands::files::move_content_file,
+            commands::file_ops::file_rename,
+            commands::file_ops::file_duplicate,
+            commands::file_ops::file_history,
+            commands::file_ops::file_revision_text,
+            commands::file_ops::file_restore_revision,
+            commands::file_ops::file_open_default,
+            commands::file_ops::file_reveal,
             commands::files::list_directory,
             commands::files::resolve_team_landing_page,
             commands::files::create_file,
@@ -1689,6 +1841,8 @@ pub fn run() {
             commands::frontmatter_editor::update_frontmatter,
             commands::pane_bridge::bridge_doc_context,
             commands::pane_bridge::bridge_resolve_open_target,
+            build_info::get_build_info,
+            commands::pane_bridge::bridge_open_target_upstream,
             commands::guest_session::set_guest_session,
             commands::guest_session::get_guest_session,
             commands::story_create::preview_new_story,
@@ -1831,15 +1985,50 @@ pub fn run() {
             commands::system::get_log_debug_enabled,
             commands::system::get_platform_caps,
             flags::tiles_enabled,
+            named_workspaces::named_workspaces_list,
+            named_workspaces::named_workspaces_put,
+            named_workspaces::named_workspaces_delete,
             groups::commands::group_read,
             groups::commands::group_commit,
+            groups::commands::window_move_tile,
+            groups::commands::notes_tile_follow,
             groups::commands::window_pins_read,
             groups::commands::window_pins_write,
             groups::commands::group_show,
+            groups::commands::group_reveal,
             // HTTP API
             commands::system::get_http_api_port,
             commands::frames::mint_frame,
+            apps::tile_key::resolve_app_tile,
+            apps::tile_key::list_app_tiles,
             commands::frames::release_frame,
+            commands::app_tile::presence_pause,
+            commands::app_tile::presence_resume,
+            commands::app_tile::presence_present_get,
+            commands::app_tile::presence_control_set,
+            commands::app_tile::presence_take_back_all,
+            browser::browser_engine_status,
+            browser::browser_open,
+            browser::browser_prewarm,
+            browser::browser_place,
+            browser::browser_navigate,
+            browser::browser_go,
+            browser::browser_snapshot,
+            browser::browser_close,
+            browser::browser_clear_data,
+            browser::favicon::browser_favicon,
+            commands::app_tile::app_read,
+            commands::app_tile::app_view,
+            commands::app_tile::app_call,
+            commands::app_tile::app_cancel,
+            commands::browser_drive::browser_take_over,
+            commands::browser_drive::browser_pointer,
+            commands::browser_drive::browser_cursor_arrived,
+            commands::app_tile::app_settings,
+            commands::app_tile::app_sign_in,
+            commands::app_tile::app_sources,
+            commands::app_tile::app_set_settings,
+            apps::actions::resolve_app_action,
             commands::frames::rebind_frame_team,
             commands::frames::resolve_frame_grant,
             commands::dashboard_commands::commands_register,
@@ -1848,13 +2037,15 @@ pub fn run() {
             commands::dashboard_commands::commands_run,
             // MCP state
             mcp::state::push_viewer_state,
-            commands::system::workspace_group_edit,
             // SW-SC-14 canvas render bridge reply
             mcp::state::resolve_canvas_render,
+            mcp::terminal_tile::resolve_terminal_tile_placement,
             mcp::state::resolve_rendered_document,
             mcp::state::admit_rendered_document,
             // SW-FX-131: the viewer's reply for an `open_workspace` machine open.
             commands::workspace_open::resolve_open_workspace_machine,
+            // The named-workspace store's reply to an MCP workspace tool.
+            mcp::named_workspace_tools::resolve_named_workspace_request,
             // SW-AW-4 ask_user answer bridge reply
             mcp::state::resolve_ask_user,
             // Source repo attachment (W.2)
@@ -1929,8 +2120,11 @@ pub fn run() {
             commands::workspace_registry::list_workspace_archive_states,
             // SW-WC-2: workspace chat engine (dashboard-facing Tauri surface).
             commands::workspace_chat::workspace_chat_send,
+            commands::workspace_chat::workspace_chat_ingest_drop,
+            commands::workspace_chat::workspace_chat_ingest_paste,
             commands::workspace_chat::workspace_chat_read,
             commands::workspace_chat::workspace_chat_mark_viewed,
+            commands::workspace_chat::workspace_chat_react,
             commands::workspace_chat::workspace_chat_human_rooms,
             commands::workspace_chat::workspace_chat_list_workspaces,
             commands::workspace_chat::workspace_chat_archive,
@@ -1938,6 +2132,7 @@ pub fn run() {
             windows::commands::window_get_slice,
             windows::commands::window_ready,
             windows::commands::window_set_layout,
+            windows::commands::window_set_repo,
             windows::commands::window_focus_owner,
             windows::commands::window_main_state_applied,
             windows::commands::window_returning,
@@ -1946,6 +2141,7 @@ pub fn run() {
             windows::commands::window_show_main,
             windows::focus_cmd::window_focus,
             windows::snapshot::window_list,
+            windows::move_targets::window_move_targets,
             windows::commands::window_close_self,
             windows::commands::window_return_check_ack,
             windows::commands::window_quit_flush_ack,
@@ -1956,7 +2152,16 @@ pub fn run() {
             windows::commands::window_rekey_team,
             windows::commands::window_team_removed,
             windows::moves::window_move_item,
+            windows::open::window_open,
+            windows::moves::window_bring_item,
+            windows::moves::window_focus_body_owner,
             windows::moves::window_hand_off_ack,
+            windows::shown::window_show_self,
+            windows::claims::window_claim_item,
+            windows::claims::window_claim_withdraw,
+            windows::claims::window_body_movable,
+            windows::moves::window_can_move_bodies,
+            windows::moves::window_can_move_check_ack,
             windows::open_in_main::window_open_in_main,
             windows::open_in_main::window_team_content_root,
             // The two-window e2e driver's commands, in webdriver builds only.
@@ -2043,6 +2248,8 @@ pub fn run() {
             }
             tauri::RunEvent::Exit => {
                 graceful_exit_cleanup();
+                // On the main thread, after the windows: the Browser tabs' pages close first.
+                browser::shutdown();
             }
             // SW-AU-34 (AC-2): dock-icon click after close-to-background. `Reopen`
             // fires on macOS dock activation; showing + focusing the window also
@@ -2058,7 +2265,8 @@ pub fn run() {
                 // the app stuck hidden (AC-2 restore fails).
                 windows::lifecycle::show_main(app);
             }
-            _ => {}
+            // Files Finder opens with the app become tiles (`windows::finder_open`).
+            other => windows::finder_open::on_run_event(app, &other),
         });
 }
 
@@ -2075,7 +2283,7 @@ fn install_staged_update(app: &tauri::AppHandle) -> bool {
     // The install takes a few seconds; hide the windows first so the app doesn't look frozen.
     if updates.has_staged() {
         for window in app.webview_windows().values() {
-            let _ = window.hide();
+            let _ = windows::shown::hide(window);
         }
     }
     let plan = updates.finish_exit();
@@ -2099,6 +2307,9 @@ fn install_staged_update(app: &tauri::AppHandle) -> bool {
 #[cfg(not(cs_channel = "internal"))]
 fn relaunch_after_update(app: &tauri::AppHandle) {
     graceful_exit_cleanup();
+    // As at `RunEvent::Exit`, which this restart skips: the Browser's pages close and its
+    // engine shuts down, writing the profile's cookies, so a login survives the update.
+    browser::shutdown();
     app.restart();
 }
 
@@ -2117,6 +2328,8 @@ fn graceful_exit_cleanup() {
     // SS-FU-17 AC-5: drop the liveness heartbeat on graceful exit (the staleness window covers
     // the crash path).
     runtime::clear_heartbeat();
+    // The team MCP servers' command children: none outlives the app.
+    mcp::hub::stop_all_children();
 }
 
 /// Exit-time PTY teardown (AC-10/AC-11): complement-kill every session NOT in the
@@ -2537,6 +2750,23 @@ mod license_channel_tests {
 
     /// SV-PBF-278 case row 11: the internal build is unchanged. It keeps the GitHub update
     /// commands and its own feedback refusal, and starts no beta update channel.
+    /// Agents reach the MCP socket the moment it opens: it opens after every state their calls
+    /// read (role renewals, the routine scheduler, the license update channel).
+    #[test]
+    fn the_mcp_socket_opens_after_the_state_its_calls_need() {
+        let lib = include_str!("lib.rs");
+        let setup = &lib[lib.find(".setup(move |app|").expect("setup")..];
+        let at = |needle: &str| setup.find(needle).unwrap_or_else(|| panic!("{needle} in setup"));
+        let socket = at("mcp::start_mcp_server(");
+        for state in [
+            "RoleRenewalStores::default()",
+            "routines::scheduler::spawn_scheduler(",
+            "license::install(app.handle())",
+        ] {
+            assert!(at(state) < socket, "{state} must be set up before the MCP socket opens");
+        }
+    }
+
     #[test]
     fn row_11_the_internal_build_keeps_its_github_update_path() {
         // These name the GitHub commands, so this compiles only while the internal build has them.
@@ -2561,3 +2791,27 @@ mod license_channel_tests {
 
 #[cfg(test)]
 mod docs_schemas;
+
+#[cfg(test)]
+mod outside_recheck_tests {
+    use super::{outside_recheck_due, OUTSIDE_RECHECK_GAP};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn the_first_focus_re_reads_and_a_burst_of_focus_changes_re_reads_once() {
+        let start = Instant::now();
+        assert!(outside_recheck_due(None, start));
+        assert!(!outside_recheck_due(
+            Some(start),
+            start + Duration::from_millis(300)
+        ));
+        assert!(!outside_recheck_due(
+            Some(start),
+            start + OUTSIDE_RECHECK_GAP - Duration::from_millis(1)
+        ));
+        assert!(outside_recheck_due(
+            Some(start),
+            start + OUTSIDE_RECHECK_GAP
+        ));
+    }
+}

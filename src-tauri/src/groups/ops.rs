@@ -18,6 +18,11 @@
 //! back. The window decides each from its tiles and their tabs, which the file's tree doesn't
 //! hold; the store only keeps the list and runs the tree half. Each names its entry, so one
 //! rebased past another window's close still drops the right one.
+//!
+//! `tabs` keeps a tile's tabs and the one it shows on its leaf, so they come back at launch. The
+//! window's tree holds no tabs, so it runs there as nothing. Tabs for a leaf that is gone do
+//! nothing and succeed, as a close of it does: a tile another window closed meanwhile never fails
+//! the tree ops batched with its tabs.
 
 use super::shape::{Axis, ClosedEntry, LeafPlace, SavedNode, CLOSED_KEPT};
 use serde_json::Value;
@@ -107,6 +112,13 @@ pub enum KitOp {
         entry: ClosedEntry,
         leaf_id: String,
     },
+    /// Sets leaf `leaf_id`'s tabs and the one it shows; no tabs (and no `active`) is the one tab,
+    /// its own ref.
+    Tabs {
+        leaf_id: String,
+        tabs: Vec<String>,
+        active: String,
+    },
 }
 
 /// An op that can't run on the tree it was given; nothing changed.
@@ -132,6 +144,7 @@ pub fn parse_op(value: &Value) -> Result<KitOp, String> {
         "replace" => (&["from", "to"], &[]),
         "remember" | "forget" => (&["entry"], &[]),
         "reopen" => (&["entry", "leafId"], &[]),
+        "tabs" => (&["leafId", "tabs", "active"], &[]),
         other => return Err(format!("{other:?} is not a kit op")),
     };
     if let Some(key) = Iterator::find(&mut object.keys(), |k| {
@@ -197,6 +210,14 @@ pub fn parse_op(value: &Value) -> Result<KitOp, String> {
             }
             KitOp::Reopen { entry, leaf_id }
         }
+        "tabs" => {
+            let (tabs, active) = tabs_at(object.get("tabs"), object.get("active"))?;
+            KitOp::Tabs {
+                leaf_id: id("leafId")?,
+                tabs,
+                active,
+            }
+        }
         _ => KitOp::Replace {
             from: id("from")?,
             to: id("to")?,
@@ -219,10 +240,23 @@ fn object_of<'a>(
     keys: &[&str],
     what: &str,
 ) -> Result<&'a serde_json::Map<String, Value>, String> {
+    object_with(value, keys, &[], what)
+}
+
+/// The object `value` holds when it has every key of `keys` and no key but those and `optional`.
+fn object_with<'a>(
+    value: Option<&'a Value>,
+    keys: &[&str],
+    optional: &[&str],
+    what: &str,
+) -> Result<&'a serde_json::Map<String, Value>, String> {
     value
         .and_then(Value::as_object)
         .filter(|o| {
-            o.len() == keys.len() && Iterator::all(&mut keys.iter(), |k| o.contains_key(*k))
+            Iterator::all(&mut keys.iter(), |k| o.contains_key(*k))
+                && Iterator::all(&mut o.keys(), |k| {
+                    keys.contains(&&**k) || optional.contains(&&**k)
+                })
         })
         .ok_or_else(|| format!("{what} holds {}", keys.join(", ")))
 }
@@ -233,9 +267,10 @@ fn entry_at(value: Option<&Value>) -> Result<ClosedEntry, String> {
     let kind = value.and_then(|v| v.get("kind")).and_then(Value::as_str);
     match kind {
         Some("tile") => {
-            let o = object_of(
+            let o = object_with(
                 value,
                 &["kind", "tileKey", "tabs", "active", "place"],
+                &["minimized", "name"],
                 "a closed tile",
             )?;
             let tabs = o
@@ -257,11 +292,25 @@ fn entry_at(value: Option<&Value>) -> Result<ClosedEntry, String> {
                 Some(Value::Null) => None,
                 place => Some(place_at(place)?),
             };
+            let minimized = match o.get("minimized") {
+                None => false,
+                Some(Value::Bool(true)) => true,
+                Some(_) => return Err("\"minimized\" is true".into()),
+            };
+            let name = match o.get("name") {
+                None => String::new(),
+                Some(Value::String(name)) if !name.is_empty() && name.chars().count() <= 200 => {
+                    name.clone()
+                }
+                Some(_) => return Err("\"name\" is text of 1 to 200 characters".into()),
+            };
             Ok(ClosedEntry::Tile {
                 tile_key: ref_at(o.get("tileKey"), "tileKey")?,
                 tabs,
                 active,
                 place,
+                minimized,
+                name,
             })
         }
         Some("tab") => {
@@ -274,6 +323,34 @@ fn entry_at(value: Option<&Value>) -> Result<ClosedEntry, String> {
         }
         _ => Err("\"entry\" is a closed tile or tab".into()),
     }
+}
+
+/// A tile's tabs and the one it shows: up to [`INDEX_MAX`] refs listed once with `active` among
+/// them, or none with an empty `active`. The twin of `tabsProblem`.
+fn tabs_at(tabs: Option<&Value>, active: Option<&Value>) -> Result<(Vec<String>, String), String> {
+    let tabs = tabs
+        .and_then(Value::as_array)
+        .filter(|tabs| Vec::len(tabs) as f64 <= INDEX_MAX)
+        .ok_or("\"tabs\" is a list of tile refs")?
+        .iter()
+        .map(|tab| ref_at(Some(tab), "tabs"))
+        .collect::<Result<Vec<_>, _>>()?;
+    if (1..tabs.len()).any(|i| tabs[..i].contains(&tabs[i])) {
+        return Err("\"tabs\" lists each ref once".into());
+    }
+    let active = active
+        .and_then(Value::as_str)
+        .ok_or("\"active\" is text")?
+        .to_string();
+    let shown = if Vec::is_empty(&tabs) {
+        str::is_empty(&active)
+    } else {
+        tabs.contains(&active)
+    };
+    if !shown {
+        return Err("\"active\" is one of \"tabs\", or empty with none".into());
+    }
+    Ok((tabs, active))
 }
 
 /// Whether a reopen of `entry` can put back `id`: a tile's own ref or one of its tabs (a tile
@@ -405,7 +482,7 @@ pub fn touched_keys(root: Option<&SavedNode>, op: &KitOp) -> Vec<String> {
         KitOp::Resize { path, .. } => under(path),
         KitOp::EvenOut { path } => under(path.as_deref().unwrap_or(&[])),
         KitOp::Remember { .. } | KitOp::Forget { .. } => vec![],
-        KitOp::Reopen { leaf_id, .. } => vec![leaf_id.clone()],
+        KitOp::Reopen { leaf_id, .. } | KitOp::Tabs { leaf_id, .. } => vec![leaf_id.clone()],
     }
 }
 
@@ -438,6 +515,11 @@ pub fn apply(root: Option<SavedNode>, op: &KitOp) -> Result<Option<SavedNode>, O
         KitOp::Pin { .. } | KitOp::Unpin { .. } => root,
         KitOp::Remember { .. } | KitOp::Forget { .. } => root,
         KitOp::Reopen { entry, leaf_id } => Some(reopen(root, entry, leaf_id)),
+        KitOp::Tabs {
+            leaf_id,
+            tabs,
+            active,
+        } => root.map(|r| set_tabs(r, leaf_id, tabs, active)),
     })
 }
 
@@ -462,14 +544,24 @@ fn reopen(root: Option<SavedNode>, entry: &ClosedEntry, id: &str) -> SavedNode {
     split_at(root, &first, Axis::Row, Side::After, leaf(id))
 }
 
+/// Whether `entry` is a tile parked in the bottom bar.
+fn is_minimized(entry: &ClosedEntry) -> bool {
+    matches!(entry, ClosedEntry::Tile { minimized: true, .. })
+}
+
 /// `closed` after `op`: the newest entry it remembers added (the oldest past [`CLOSED_KEPT`]
 /// dropped), or the newest copy of the one it forgets or reopens dropped. Any other op leaves it.
 pub fn apply_closed(closed: &mut Vec<ClosedEntry>, op: &KitOp) {
     match op {
         KitOp::Remember { entry } => {
             closed.push(entry.clone());
-            let over = closed.len().saturating_sub(CLOSED_KEPT);
-            Vec::drain(closed, ..over);
+            // The oldest close past the cap goes; a minimized tile waits in the bar and stays.
+            while closed.len() > CLOSED_KEPT {
+                let Some(oldest) = closed.iter().position(|e| !is_minimized(e)) else {
+                    break;
+                };
+                closed.remove(oldest);
+            }
         }
         KitOp::Forget { entry } | KitOp::Reopen { entry, .. } => {
             if let Some(at) = closed.iter().rposition(|e| e == entry) {
@@ -503,6 +595,8 @@ pub fn closed_entry_of(root: &SavedNode, id: &str) -> Option<ClosedEntry> {
         tabs,
         active,
         place: leaf_place(root, id),
+        minimized: false,
+        name: String::new(),
     })
 }
 
@@ -514,7 +608,7 @@ fn can_apply(root: Option<&SavedNode>, op: &KitOp) -> bool {
     match op {
         KitOp::Pin { .. } | KitOp::Unpin { .. } => false,
         KitOp::Place { .. } | KitOp::Close { .. } | KitOp::CloseToNeighbour { .. } => true,
-        KitOp::Remember { .. } | KitOp::Forget { .. } => true,
+        KitOp::Remember { .. } | KitOp::Forget { .. } | KitOp::Tabs { .. } => true,
         KitOp::Reopen {
             entry: ClosedEntry::Tab { .. },
             ..
@@ -552,7 +646,7 @@ fn leaf(id: &str) -> SavedNode {
 }
 
 /// The leaf `id` names, with its tabs.
-fn leaf_node(root: &SavedNode, id: &str) -> Option<SavedNode> {
+pub(super) fn leaf_node(root: &SavedNode, id: &str) -> Option<SavedNode> {
     node_at(root, &find_leaf_path(root, id)?).cloned()
 }
 
@@ -1046,6 +1140,20 @@ fn replace_leaf(root: SavedNode, from: &str, to: &str) -> Option<SavedNode> {
         active: renamed(active),
     };
     replace_at(root, &path, Some(next))
+}
+
+/// `root` with leaf `id` holding `tabs` and showing `active`.
+fn set_tabs(root: SavedNode, id: &str, tabs: &[String], active: &str) -> SavedNode {
+    let Some(path) = find_leaf_path(&root, id) else {
+        return root;
+    };
+    let next = SavedNode::Leaf {
+        id: id.to_string(),
+        workspace_id: id.to_string(),
+        tabs: tabs.to_vec(),
+        active: active.to_string(),
+    };
+    with_node_at(root, &path, next)
 }
 
 #[cfg(test)]

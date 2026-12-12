@@ -6,6 +6,7 @@ import { createMockState } from "./mock-state";
 import { verbHandlers } from "./handlers/verbs";
 import { bootHandlers } from "./handlers/boot";
 import { contentFileHandlers } from "./handlers/content-files";
+import { outsideFileHandlers } from "./handlers/outside-files";
 import { worktreeEditorHandlers } from "./handlers/worktree-editor";
 import { teamHandlers } from "./handlers/collections";
 import { gitSyncHandlers } from "./handlers/git-sync";
@@ -22,7 +23,13 @@ import { agentLaunchHandlers } from "./handlers/agents-launch";
 import { agentHandlers } from "./handlers/agents";
 import { roleHandlers } from "./handlers/roles";
 import { pushViewerStateHandler } from "./handlers/agent-list-hub";
-import { agentTeamsOrgHandlers, isAgentTeamsWorld } from "./handlers/agents-team";
+import {
+  agentTeamNeedsYouRows,
+  agentTeamsOrgHandlers,
+  agentTeamStoryFileHandlers,
+  isAgentTeamsWorld,
+  isAgentTeamWorld,
+} from "./handlers/agents-team";
 import { agentContextHandlers, isAgentContextWorld } from "./handlers/agent-context";
 import { isLeftNavDemo, leftNavDemoHandlers } from "./handlers/left-nav-demo";
 import { isPerfWorld, navPerfHandlers } from "./handlers/perf-worlds";
@@ -39,12 +46,16 @@ import { fileSurfaceHandlers } from "./handlers/file-surface";
 import { notesHandlers } from "./handlers/notes";
 import { sourceDiffHandlers } from "./handlers/source-diff";
 import { tilesHandlers } from "./handlers/tiles";
+import { namedWorkspaceHandlers } from "./handlers/named-workspaces";
+import { windowOpenHandlers } from "./handlers/window-open";
 import { MockEventBus } from "./mock-events";
 import { resolveScenario } from "./scenario";
 import type { MockScenario } from "./scenario";
 import type { OrgSummary } from "@/shared/types/domain";
 import type { LoadedOrg } from "@/shared/types/registry";
 import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
+import { applyFieldPatch } from "@/shared/lib/field-patch";
+import { keptInSession } from "./session-kept";
 
 /**
  * Log every command name `router` is asked for, in order, so a spec can assert what the app
@@ -107,13 +118,20 @@ export function createMockBackend(
       () =>
         handlers.agents_list({ includeArchived: true }) as import("@/tauri/commands").AgentRow[],
     ),
-    ...paneHandlers(events, () => JSON.parse(String(handlers.load_app_state({}) ?? "{}"))),
+    ...paneHandlers(events, () =>
+      tiles.prefs(JSON.parse(String(handlers.load_app_state({}) ?? "{}"))),
+    ),
     ...contextQueryHandlers(events),
     ...sessionTimerHandlers(events, search),
     ...sourceDiffHandlers(search),
     ...notesHandlers(events, search),
     ...tiles.handlers,
+    ...namedWorkspaceHandlers(search),
+    ...windowOpenHandlers(search),
+    // Finder's Open With queue is empty in a browser.
+    take_finder_opens: () => [],
   };
+  Object.assign(handlers, outsideFileHandlers(state, { ...handlers }));
   // SW-XS-15: the left nav's agent context world, opt-in (`?context=demo`).
   if (isAgentContextWorld(search))
     Object.assign(handlers, agentContextHandlers(state, events, handlers, search));
@@ -122,15 +140,21 @@ export function createMockBackend(
   // The perf baseline's 5,000- and 100,000-file navs (`?perf=nav5k`, `?perf=nav100k`).
   if (isPerfWorld(search, "nav5k")) Object.assign(handlers, navPerfHandlers(handlers));
   if (isPerfWorld(search, "nav100k")) Object.assign(handlers, navPerfHandlers(handlers, "nav100k"));
+  // The same 100,000 files read in partials (`?perf=nav100kStream`).
+  if (isPerfWorld(search, "nav100kStream"))
+    Object.assign(handlers, navPerfHandlers(handlers, "nav100kStream"));
   if (isChatMediaWorld(search)) Object.assign(handlers, workspaceChatMediaHandlers(events));
   if (isGifComposerWorld(search)) Object.assign(handlers, gifComposerHandlers(events, search));
   Object.assign(handlers, navGitHandlers(search));
   // SW-XS-27: the unsaved team edits world, opt-in (`?edits=demo`).
   Object.assign(handlers, teamEditsHandlers(search, { ...handlers }));
   // The `?agents=teams` world's second org: discoverable and loadable beside the fixture org, its
-  // team with its own avatar pack. Applied last so no later world replaces it; it wraps whatever
-  // the other groups answer for every other org and team.
+  // team with its own avatar pack. Applied after the other worlds so none replaces it (only the
+  // story file below wraps it); it wraps whatever the other groups answer for every other org and
+  // team.
   if (isAgentTeamsWorld(search)) Object.assign(handlers, agentTeamsOrgHandlers({ ...handlers }));
+  if (isAgentTeamWorld(search))
+    Object.assign(handlers, agentTeamStoryFileHandlers({ ...handlers }));
   // Configured fixture teams have content directories even outside terminal demo worlds.
   const terminalPathExists = handlers.check_path_exists;
   handlers.check_path_exists = async (args) => {
@@ -150,6 +174,39 @@ export function createMockBackend(
     return "all";
   };
   handlers.push_viewer_state = pushViewerStateHandler(events);
+  // No app packages are installed in the mock worlds: the + menus list the built-ins only.
+  handlers.list_app_tiles ??= async () => [];
+  // `?persist=session`: the app state the window last saved is what the next launch reads, as
+  // `app-state.json` is; a key patch lands on it as Rust's does.
+  const keptState = keptInSession<string>(search, "app-state");
+  if (keptState) {
+    const loadWorld = handlers.load_app_state;
+    handlers.load_app_state = (args) => keptState.read() ?? loadWorld(args);
+    const keep = (state: string, patch: boolean) =>
+      keptState.write(
+        patch
+          ? JSON.stringify(
+              applyFieldPatch(JSON.parse(String(handlers.load_app_state({}))), JSON.parse(state)),
+            )
+          : state,
+      );
+    for (const command of ["save_app_state", "patch_app_state_keys"] as const) {
+      const world = handlers[command];
+      handlers[command] = (args) => {
+        if (typeof args.state === "string")
+          keep(args.state, command === "patch_app_state_keys" || args.patch === true);
+        return world(args);
+      };
+    }
+  }
+  // A spec rewrites the saved state a launch reads, as an older build left it, with
+  // `window.__mockAppState = (state) => state`. Every read goes through here, the prefs hub's too.
+  const loadState = handlers.load_app_state;
+  handlers.load_app_state = (args) => {
+    const state = loadState(args);
+    const rewrite = (globalThis as { __mockAppState?: (state: string) => string }).__mockAppState;
+    return rewrite && typeof state === "string" ? rewrite(state) : state;
+  };
   const saveState = handlers.save_app_state;
   handlers.save_app_state = async (args) => {
     await saveState(args);
@@ -183,7 +240,15 @@ export function createMockBackend(
   if (["live-hub", "tile-host"].includes(new URLSearchParams(search).get("harness") ?? ""))
     Object.assign(handlers, liveHubFixture(events));
   Object.assign(handlers, recordsHandlers(events, { ...handlers }));
-  Object.assign(handlers, needsYouHandlers({ ...handlers }, undefined, events));
+  Object.assign(
+    handlers,
+    needsYouHandlers(
+      { ...handlers },
+      undefined,
+      events,
+      isAgentTeamWorld(search) ? agentTeamNeedsYouRows() : [],
+    ),
+  );
   // The satellite probe route's world (`?probe=<path>`, `e2e-satellite-probe.tsx`): a
   // dashboard's `files` surface. No other world wraps its frames and writes with it.
   if (new URLSearchParams(search).has("probe"))

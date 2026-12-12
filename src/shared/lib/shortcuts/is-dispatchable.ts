@@ -17,6 +17,9 @@ export interface DispatchGateState {
   settingsPanelOpen: boolean;
   /** A workspace is focused in the active team: what a `workspace`-scoped action needs. */
   hasActiveWorkspace: boolean;
+  /** Tiles are on and a tile group is on screen (`tilesOnScreen`): with no workspace focused, a
+   *  `workspace` action that acts on tiles (`tiles`) fires, and any other says it needs one. */
+  tilesOnScreen?: boolean;
   /** A team is open (even with an empty/minimized roster). */
   hasTeam: boolean;
   /** Keyboard focus is in a row popup of the Agents pane (`isRowPopupFocused`), read when the key
@@ -46,20 +49,15 @@ export const SETTINGS_TAB_BLOCKED: ReadonlySet<string> = new Set([
  * and insets, the workspace tray), which stays on screen beneath the tab. An
  * allowlist, so a new workspace action stays off the Settings tab until someone
  * decides its target is visible there. Left out: `viewer.export-pdf`, which exports
- * the active viewer document (Settings is not a document).
+ * the active viewer document (Settings is not a document), and the two story keys, which
+ * can open the story as a viewer document.
  */
 export const SETTINGS_TAB_WORKSPACE_ALLOWED: ReadonlySet<string> = new Set([
-  "viewer.toggle-story-hud",
-  "viewer.toggle-story-hud-size",
   "viewer.toggle-source-diff",
   "viewer.toggle-code-editor",
-  "viewer.toggle-agent-inbox",
   "viewer.open-group-chat",
-  "viewer.toggle-terminal-zoom",
   "viewer.cycle-workspace-next",
   "viewer.cycle-workspace-prev",
-  "viewer.cycle-terminal-tab-next",
-  "viewer.cycle-terminal-tab-prev",
   "viewer.cycle-epic-next",
   "viewer.cycle-epic-prev",
   "viewer.focus-pane-left",
@@ -71,22 +69,9 @@ export const SETTINGS_TAB_WORKSPACE_ALLOWED: ReadonlySet<string> = new Set([
   "viewer.hard-close-workspace",
   "viewer.new-terminal-tab",
   "viewer.new-terminal-on-machine",
-  "viewer.new-tile-tab",
-  "viewer.open-to-the-side",
   "viewer.split-terminal",
-  "viewer.rename-terminal-tab",
   "viewer.find-in-terminal",
   "viewer.clear-terminal",
-  "viewer.move-tab-left",
-  "viewer.move-tab-right",
-  "viewer.move-tab-up",
-  "viewer.move-tab-down",
-  "viewer.move-tab-earlier",
-  "viewer.move-tab-later",
-  "viewer.split-tile-tab-right",
-  "viewer.split-tile-tab-down",
-  "viewer.move-tile-tab-to",
-  ...Array.from({ length: 9 }, (_, i) => `viewer.jump-terminal-tab-${i + 1}`),
 ]);
 
 /**
@@ -113,7 +98,8 @@ export const ROW_POPUP_ALLOWED: ReadonlySet<string> = new Set([
  * Whether `action` may fire right now. The single gate shared by the keyboard
  * handler and the native-menu dispatcher.
  *
- * - `workspace` scope needs a focused workspace in the active team. On the Settings tab only
+ * - `workspace` scope needs a focused workspace in the active team; one that acts on tiles
+ *   (`tiles`) fires with a tile group on screen (`tilesOnScreen`) too. On the Settings tab only
  *   `SETTINGS_TAB_WORKSPACE_ALLOWED` dispatches (the terminal-section actions);
  * - `team` scope needs an open team. On the Settings tab only `SETTINGS_TAB_BLOCKED`
  *   is suppressed;
@@ -121,16 +107,46 @@ export const ROW_POPUP_ALLOWED: ReadonlySet<string> = new Set([
  * - a dashboard command also needs its own `available()`: active, and its scope
  *   (`global`, `slot-visible`, `slot-focused`) matching where its dashboard is;
  * - with focus in a row popup (`state.rowPopupFocused`) only `ROW_POPUP_ALLOWED` does;
- * - an action whose `capability` is off on this OS never does.
+ * - an action whose `capability` is off on this OS never does;
+ * - nor does one that says why it can't act where focus is (`unavailableReason`): the callers
+ *   show that sentence instead of skipping it silently.
  */
 export function isDispatchable(action: ShortcutAction, state: DispatchGateState): boolean {
+  return !action.unavailableReason?.() && passesGate(action, state);
+}
+
+/** What a key that acts on a workspace says with tile groups alone on screen. */
+export const NEEDS_WORKSPACE = "Open a workspace first: this key acts on a workspace.";
+
+/** Why `action` can't act where focus is, when that alone stops it: every other gate (a row
+ *  popup, the Settings tab, a team, `available`) lets it through, so its key and menu item say
+ *  the reason. A `workspace` action that doesn't act on tiles, with tile groups on screen and no
+ *  workspace focused, says it needs one. Undefined when it can act, or another gate skips it as it
+ *  would any action. */
+export function unavailableHere(
+  action: ShortcutAction,
+  state: DispatchGateState,
+): string | undefined {
+  const reason = action.unavailableReason?.();
+  if (reason) return passesGate(action, state) ? reason : undefined;
+  // It would pass with a workspace focused: only the workspace stops it.
+  const needsWorkspace =
+    action.scope === "workspace" &&
+    !action.tiles &&
+    !state.hasActiveWorkspace &&
+    !!state.tilesOnScreen &&
+    passesGate(action, { ...state, hasActiveWorkspace: true });
+  return needsWorkspace ? NEEDS_WORKSPACE : undefined;
+}
+
+function passesGate(action: ShortcutAction, state: DispatchGateState): boolean {
   if (action.capability && !capabilityOn(action.capability)) return false;
   // A dashboard command's own gate: it is active and its scope matches.
   if (action.available && !action.available()) return false;
   if (!ROW_POPUP_ALLOWED.has(action.id) && state.rowPopupFocused) return false;
   if (action.scope === "workspace") {
     return (
-      state.hasActiveWorkspace &&
+      (state.hasActiveWorkspace || (!!action.tiles && !!state.tilesOnScreen)) &&
       (!state.settingsPanelOpen || SETTINGS_TAB_WORKSPACE_ALLOWED.has(action.id))
     );
   }

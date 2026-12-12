@@ -20,7 +20,7 @@
  * Design note: `_bmad-output/03-terminal/36-agent-state-detection/agent-state-model.md`.
  */
 
-import type { PermissionAsk } from "./permission-ask";
+import type { AgentAnswer, PermissionAsk } from "./permission-ask";
 import type { Phase } from "./roles";
 import { isMac } from "./shortcuts/keystroke";
 import type { TerminalAiStatus, TerminalWireStatus } from "./terminal-ai-status";
@@ -77,7 +77,8 @@ export type SignalDoneOutcome = (typeof SIGNAL_DONE_OUTCOMES)[number];
 
 /** Tier-1 — the agent DECLARED its state (authoritative). */
 export type ExplicitSignal =
-  | { kind: "claude-hook"; event: ClaudeHookEvent }
+  /** `tool` is the tool a `PermissionRequest` asks to run, when its hook named it. */
+  | { kind: "claude-hook"; event: ClaudeHookEvent; tool?: string }
   | { kind: "signal-done"; outcome: SignalDoneOutcome }
   /** A blocking `ask_user` elicitation is open. */
   | { kind: "ask-user" }
@@ -441,14 +442,27 @@ export function hookClearsPermission(event: ClaudeHookEvent): boolean {
   return event !== "PreToolUse";
 }
 
-/** True while a hook approval is open in the record, in `t1` or beneath an ask. */
+/** Whether `signal` is the approval of an `ask_user` call itself, which its ask answers. */
+function isAskOwnApproval(signal: ExplicitSignal): boolean {
+  return (
+    signal.kind === "claude-hook" &&
+    signal.event === "PermissionRequest" &&
+    signal.tool?.endsWith("__ask_user") === true
+  );
+}
+
+/**
+ * True while a hook approval is open in the record, in `t1` or beneath an ask. The approval of
+ * the `ask_user` call itself is not one: the ask it raises is that same need.
+ */
 function approvalOpen(rec: SessionAgentRecord): boolean {
   if (rec.approvalBeneathAsk === true) return true;
   const signal = rec.t1?.signal;
   return (
     rec.state === "needs-permission" &&
     signal?.kind === "claude-hook" &&
-    signal.event === "PermissionRequest"
+    signal.event === "PermissionRequest" &&
+    !isAskOwnApproval(signal)
   );
 }
 
@@ -632,6 +646,10 @@ export function advanceSessionAgent(
   ) {
     return { ...prev, openTools };
   }
+  // The ask_user call's own approval arriving after its ask: the ask already holds that need.
+  if (input.tier === 1 && isAskOwnApproval(input.signal) && prev?.t1?.signal.kind === "ask-user") {
+    return { ...prev, openTools };
+  }
   if (
     input.tier === 2 &&
     prev?.t2 != null &&
@@ -797,8 +815,8 @@ export function agentRecordDot(rec: SessionAgentRecord | undefined): TerminalAiS
 // ---------------------------------------------------------------------------
 
 /** What ended a carried ask: the hook that cleared its approval, the person's own input to its
- *  CLI, a card's answer here, or the session's end. */
-type AskClearedBy = ClaudeHookEvent | "input" | "here" | "exit";
+ *  CLI, a card's answer here, another agent's answer no hook follows, or the session's end. */
+type AskClearedBy = ClaudeHookEvent | "input" | "here" | "agent" | "exit";
 
 /** Why an open ask is answered only in its CLI: it came while another was open, with nothing
  *  between that answered it ("replaced"), or it doesn't name the CLI session the tab is bound to
@@ -824,8 +842,15 @@ export interface CarriedAsk {
   /** The CLI session the open ask named; only a hook naming it clears the ask. Unset on a replaced
    *  ask, which no hook clears. */
   askCli?: string;
-  /** The last ask that cleared, what cleared it, and when (ms). */
-  cleared?: { ask: PermissionAsk; by: AskClearedBy; atMs: number; cli?: string };
+  /** The last ask that cleared, what cleared it, and when (ms); `agent` when another agent
+   *  answered it, with the label of its choice. */
+  cleared?: {
+    ask: PermissionAsk;
+    by: AskClearedBy;
+    atMs: number;
+    cli?: string;
+    agent?: { by: string; choice: string };
+  };
   /** The CLI's own session id, from the first of the tab's hooks to name one. */
   cliSession?: string;
   /** The bound CLI ended its turn, so it waits at its own prompt with no permission prompt. */
@@ -835,14 +860,23 @@ export interface CarriedAsk {
   relearn?: true;
 }
 
-/** One input to a session's carried ask: a Claude hook (a `PermissionRequest`'s with its ask)
- *  and the CLI session it names, the person's input to its PTY, a card's answer to the ask that
- *  arrived at `askAt` or that answer's failed write, or the session's end. */
+/** One input to a session's carried ask: a Claude hook (a `PermissionRequest`'s with its ask,
+ *  a clearing one's with another agent's answer to it) and the CLI session it names, the person's
+ *  input to its PTY, a card's answer to the ask that
+ *  arrived at `askAt` or that answer's failed write, another agent's answer that no hook follows
+ *  (a reject), or the session's end. */
 export type CarriedAskInput =
-  | { kind: "hook"; event: ClaudeHookEvent; ask?: PermissionAsk; cliSession?: string }
+  | {
+      kind: "hook";
+      event: ClaudeHookEvent;
+      ask?: PermissionAsk;
+      cliSession?: string;
+      answeredBy?: AgentAnswer;
+    }
   | { kind: "input" }
   | { kind: "answered"; askAt: number }
   | { kind: "answer-failed"; askAt: number }
+  | { kind: "agent-answered"; answer: AgentAnswer }
   | { kind: "exit" };
 
 /** The hooks after which the CLI waits at its own prompt. */
@@ -866,12 +900,26 @@ export function advanceCarriedAsk(
   atMs: number,
 ): CarriedAsk | undefined {
   const open = prev?.ask;
+  // An agent's answer names the ask it answered, so it marks only that one.
+  const agent =
+    input.kind === "hook"
+      ? input.answeredBy
+      : input.kind === "agent-answered"
+        ? input.answer
+        : undefined;
+  const byAgent = agent && open && agent.askAtMs === open.at_ms ? agent : undefined;
   const clear = (by: AskClearedBy): CarriedAsk => ({
     ...prev,
     ask: undefined,
     held: undefined,
     askCli: undefined,
-    cleared: open && { ask: open, by, atMs, cli: prev?.askCli },
+    cleared: open && {
+      ask: open,
+      by,
+      atMs,
+      cli: prev?.askCli,
+      ...(byAgent ? { agent: { by: byAgent.by, choice: byAgent.choiceLabel } } : {}),
+    },
   });
   switch (input.kind) {
     case "hook": {
@@ -935,6 +983,9 @@ export function advanceCarriedAsk(
         cleared: undefined,
       });
     }
+    case "agent-answered":
+      if (!byAgent || prev?.held) return prev;
+      return settled(prev, clear("agent"));
     case "exit":
       if (!open) return prev;
       return settled(prev, clear("exit"));

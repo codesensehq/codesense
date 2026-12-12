@@ -158,7 +158,7 @@ function reset() {
 describe("openOrFocusStoryWorkspace — focus existing", () => {
   beforeEach(reset);
 
-  it("switches to the existing workspace and expands terminal panel — no recreation", async () => {
+  it("switches to the existing workspace and leaves the panes alone — no recreation", async () => {
     useViewerStore.setState((s) => ({
       workspaces: {
         ...s.workspaces,
@@ -179,7 +179,7 @@ describe("openOrFocusStoryWorkspace — focus existing", () => {
     await useViewerStore.getState().openOrFocusStoryWorkspace(repo, storyFile);
 
     expect(useViewerStore.getState().activeWorkspace[repo]).toBe(storyId);
-    expect(useViewerStore.getState().terminalVisible).toBe(true);
+    expect(useViewerStore.getState().terminalVisible).toBe(false);
     expect(probeMock).not.toHaveBeenCalled();
     expect(setupMock).not.toHaveBeenCalled();
   });
@@ -235,7 +235,7 @@ describe("openOrFocusStoryWorkspace — happy path", () => {
     expect(story).toBeDefined();
     expect(story?.status).toBe("ready");
     expect(useViewerStore.getState().activeWorkspace[repo]).toBe(storyId);
-    expect(useViewerStore.getState().terminalVisible).toBe(true);
+    expect(useViewerStore.getState().terminalVisible).toBe(false);
 
     // Auto-launched shell sits under the new workspace.
     const tabs = selectWorkspaceTabs(useViewerStore.getState(), repo, storyId);
@@ -270,11 +270,11 @@ describe("openOrFocusStoryWorkspace — happy path", () => {
 
     await useViewerStore.getState().openOrFocusStoryWorkspace(repo, storyFile);
 
-    // Mid-create: panel mounted (switched + terminal visible + "creating"), but the
+    // Mid-create: switched and "creating" with the pane as it was (hidden), and the
     // shell is DEFERRED — never spawned into a not-yet-created worktree dir.
     expect(snap).not.toBeNull();
     expect(snap!.active).toBe(storyId);
-    expect(snap!.visible).toBe(true);
+    expect(snap!.visible).toBe(false);
     expect(snap!.status).toBe("creating");
     expect(snap!.tabs).toBe(0);
 
@@ -311,7 +311,7 @@ describe("openOrFocusStoryWorkspace — happy path", () => {
   });
 });
 
-describe("openOrFocusStoryWorkspace — SW-FX-35 tray pair coherence", () => {
+describe("openOrFocusStoryWorkspace — leaves the bottom pane alone", () => {
   beforeEach(reset);
 
   // Seed an already-adopted workspace so we hit the synchronous focus branch
@@ -337,32 +337,28 @@ describe("openOrFocusStoryWorkspace — SW-FX-35 tray pair coherence", () => {
     await useViewerStore.getState().openOrFocusStoryWorkspace(repo, storyFile);
   }
 
-  it("AC-1: from a cold viewer layoutMode, the tray pair is satisfied (visible + non-viewer)", async () => {
+  it("from a hidden pane, the pane stays hidden", async () => {
     useViewerStore.setState({ layoutMode: "viewer", lastTerminalMode: "shared" });
     await focusExisting();
     const s = useViewerStore.getState();
-    expect(s.terminalVisible).toBe(true);
-    expect(s.layoutMode).not.toBe("viewer");
+    expect(s.terminalVisible).toBe(false);
+    expect(s.layoutMode).toBe("viewer");
   });
 
-  it("AC-4: restores lastTerminalMode === 'console'", async () => {
+  it("from a hidden pane, the saved mode is kept and the pane stays hidden", async () => {
     useViewerStore.setState({
       layoutMode: "viewer",
       lastTerminalMode: "console",
     });
     await focusExisting();
-    expect(useViewerStore.getState().layoutMode).toBe("console");
+    expect(useViewerStore.getState().layoutMode).toBe("viewer");
+    expect(useViewerStore.getState().lastTerminalMode).toBe("console");
   });
 
-  it("AC-4: unset lastTerminalMode falls back to 'shared'", async () => {
-    useViewerStore.setState({ layoutMode: "viewer", lastTerminalMode: "shared" });
-    await focusExisting();
-    expect(useViewerStore.getState().layoutMode).toBe("shared");
-  });
-
-  it("AC-5: no downgrade when a CLI workspace is already open (layoutMode 'shared')", async () => {
+  it("no downgrade when a CLI workspace is already open (layoutMode 'shared')", async () => {
     useViewerStore.setState({
       layoutMode: "shared",
+      terminalVisible: true,
       lastTerminalMode: "shared",
     });
     await focusExisting();

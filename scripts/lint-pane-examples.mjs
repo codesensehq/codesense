@@ -26,6 +26,30 @@ function meta(html, name) {
 // CodeSenseDocsPane wrapper, so this lint does not see them.
 const isPaneExample = (path) =>
   path.startsWith(`${PREFIX}examples/panes/`) || /^[^]*\/examples\/(?:[^]+\/)?panes\//.test(path);
+// Mirrors `verbs::capabilities::valid_server_id`: `[a-z0-9][a-z0-9_-]*`, at most 64 characters.
+const MCP_CALL = /^mcp:call:[a-z0-9][a-z0-9_-]{0,63}$/;
+// A tile that calls an MCP server writes the server's text as text and never handles a token.
+const UNSAFE_HTML =
+  /\.(?:innerHTML|outerHTML)\s*\+?=(?!=)|\binsertAdjacentHTML\s*\(|\bdocument\.write(?:ln)?\s*\(/;
+const TOKEN = /\b(?:authorization|bearer|access_token|refresh_token|api[_-]?key)\b/i;
+
+/** Problems in an example that declares `mcp:call:<server>`: HTML sinks in its scripts, or a
+ *  token in the page. None for an example that calls no MCP server. */
+export function mcpTileProblems(html) {
+  const declared = (meta(html, "codesense:capabilities") ?? "").split(/[,\s]+/);
+  if (!declared.some((value) => MCP_CALL.test(value))) return [];
+  const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi)]
+    .map((m) => m[1])
+    .join("\n");
+  const problems = [];
+  if (UNSAFE_HTML.test(scripts))
+    problems.push(
+      "an MCP tile renders server text with textContent, never innerHTML or HTML sinks",
+    );
+  if (TOKEN.test(html)) problems.push("an MCP tile never reads or sends a token; the hub holds it");
+  return problems;
+}
+
 const json = (files, name) => JSON.parse(files.get(`${PREFIX}generated/${name}`).toString());
 
 export function lintPaneExamples(files) {
@@ -93,9 +117,12 @@ export function lintPaneExamples(files) {
       ["capabilities", caps],
     ]) {
       for (const value of (meta(html, `codesense:${name}`) ?? "").split(/[,\s]+/).filter(Boolean)) {
-        if (!allowed.has(value)) errors.push(`${path}: unknown ${name}: ${value}`);
+        // `mcp:call:<server-id>` is an open-ended family, not listed in capabilities.json.
+        const mcpCall = name === "capabilities" && MCP_CALL.test(value);
+        if (!allowed.has(value) && !mcpCall) errors.push(`${path}: unknown ${name}: ${value}`);
       }
     }
+    for (const problem of mcpTileProblems(html)) errors.push(`${path}: ${problem}`);
     const raw = meta(html, "codesense:commands");
     if (raw === undefined || !raw.trim()) continue;
     try {

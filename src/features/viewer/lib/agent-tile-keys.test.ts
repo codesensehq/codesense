@@ -9,7 +9,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetTilesEnabledForTests } from "@/shared/lib/tiles-enabled";
 import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
-import { installTerminalLayoutHarness, refetchTestLayout } from "@/test/terminal-layout-harness";
+import {
+  installTerminalLayoutHarness,
+  refetchTestLayout,
+  seedTerminalTabs,
+} from "@/test/terminal-layout-harness";
 import type { SessionListRow } from "@/tauri/commands";
 
 const backend = vi.hoisted(() => ({ tiles: true }));
@@ -24,6 +28,11 @@ vi.mock("@/tauri/commands", async (importOriginal) => ({
 vi.mock("@/shared/lib/logger", () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
   initLogging: vi.fn().mockResolvedValue(undefined),
+}));
+const flash = vi.hoisted(() => vi.fn());
+vi.mock("./blocked-nav-cue", async (actual) => ({
+  ...(await actual<typeof import("./blocked-nav-cue")>()),
+  flashBlockedNavForWorkspace: flash,
 }));
 vi.mock("@/shared/stores/layout-store-client", async (actual) => ({
   ...(await actual<typeof import("@/shared/stores/layout-store-client")>()),
@@ -43,8 +52,10 @@ import {
   setAgentTileViewOverride,
   storedAgentTileView,
 } from "../stores/agent-tile-view";
-import { flipFocusedAgentTile } from "./agent-tile-keys";
+import { flipFocusedAgentTile, storyKeyOnFocusedAgentTile } from "./agent-tile-keys";
 import { readTileKeysFlag, resetTileKeysForTests } from "./tile-key-actions";
+import { SHORTCUT_ACTIONS } from "@/shared/lib/shortcuts/registry";
+import { workspaceKey } from "@/shared/lib/workspace-key";
 
 installTerminalLayoutHarness();
 
@@ -125,6 +136,17 @@ describe("⌘I with tiles on", () => {
     expect(storedAgentTileView(QA)).toBeNull();
   });
 
+  it("flips the tile the person pressed into after launch, not the one the keyboard stayed in", () => {
+    // Launch restores DEV focused, with the keyboard in it (its terminal); a press into QA's chat
+    // moves the focus edge there but no keyboard focus.
+    seed(DEV);
+    focusInto("data-tile-body", DEV);
+    useTileFocus.getState().focusTile(TEAM, QA);
+    expect(flipFocusedAgentTile()).toBe(true);
+    expect(shown("sid-qa")).toBe(true);
+    expect(shown("sid-dev")).toBe(false);
+  });
+
   it("is inert in a focused file tile, a file being edited: no agent flips", () => {
     seed(PLAN);
     focusInto("data-tile-body", PLAN);
@@ -160,6 +182,117 @@ describe("⌘I with tiles on", () => {
     seed("w1");
     expect(flipFocusedAgentTile()).toBe(false);
   });
+
+  it("flips an agent tile in a team with no workspace open, through the key itself", () => {
+    seed(DEV);
+    useViewerStore.setState({ workspaces: { [TEAM]: [] }, activeWorkspace: {} });
+    const run = () => SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-agent-inbox")!.run();
+    run();
+    expect(shown("sid-dev")).toBe(true);
+    run();
+    expect(shown("sid-dev")).toBe(false);
+  });
+
+  it("flips a live agent tile once its agent's running state, still being read, comes in", () => {
+    useAgentStateStore.setState({ processAgentBySession: {} });
+    seed(DEV);
+    expect(flipFocusedAgentTile()).toBe(true);
+    expect(storedAgentTileView(DEV)).toBe("chat");
+    expect(shown("sid-dev")).toBe(false);
+    useAgentStateStore.getState().setProcessAgent("sid-dev", "claude");
+    expect(shown("sid-dev")).toBe(true);
+  });
+
+  it("a second ⌘I before the agent's state comes in keeps the CLI", () => {
+    useAgentStateStore.setState({ processAgentBySession: {} });
+    seed(DEV);
+    flipFocusedAgentTile();
+    flipFocusedAgentTile();
+    expect(storedAgentTileView(DEV)).toBe("cli");
+    useAgentStateStore.getState().setProcessAgent("sid-dev", "claude");
+    expect(shown("sid-dev")).toBe(false);
+  });
+
+  it("shows the blocked-key cue on an agent tile with nothing to flip, never nothing", () => {
+    const frame = document.createElement("div");
+    frame.setAttribute("data-tile-frame", DEV);
+    document.body.append(frame);
+    useInboxSessionsStore.setState({
+      sessions: [{ handle: "_worker/acme/default/dev", sessionId: null, state: "exited" } as never],
+    });
+    seed(DEV);
+    expect(flipFocusedAgentTile()).toBe(true);
+    expect(frame.classList.contains("blocked-nav-pulse")).toBe(true);
+    // Its agent has gone: the session is listed, but its exit is in.
+    frame.classList.remove("blocked-nav-pulse");
+    useInboxSessionsStore.setState({ sessions: [row("dev", "sid-dev")] });
+    useAgentStateStore.setState({
+      processAgentBySession: {},
+      exitBySession: { "sid-dev": { code: 0 } } as never,
+    });
+    expect(flipFocusedAgentTile()).toBe(true);
+    expect(frame.classList.contains("blocked-nav-pulse")).toBe(true);
+    expect(useAgentInboxRailStore.getState().bySession).toEqual({});
+  });
+});
+
+describe("⌘I in a workspace a slot area shows, its own tree", () => {
+  const OWN = workspaceKey(TEAM, ws("w2"));
+  const run = () => SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-agent-inbox")!.run();
+  /** The foreground shows w1, active, beside a file tile; a slot area shows w2 with its own tree
+   *  `root`. A tile is in one tree. */
+  function seedOwn(root: MosaicNode) {
+    seed("w1");
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [ws("w1"), ws("w2")] },
+      foregroundLayout: {
+        [TEAM]: {
+          preset: "custom",
+          root: { kind: "split", axis: "row", sizes: [50, 50], children: [leaf("w1"), leaf(PLAN)] },
+        },
+      } as never,
+      workspaceTileLayout: { [OWN]: root },
+    });
+    refetchTestLayout();
+  }
+
+  it("flips the agent tile of that tree that holds the keyboard", () => {
+    seedOwn({ kind: "split", axis: "row", sizes: [50, 50], children: [leaf("w2"), leaf(DEV)] });
+    focusInto("data-tile-body", DEV);
+    run();
+    expect(shown("sid-dev")).toBe(true);
+    run();
+    expect(shown("sid-dev")).toBe(false);
+  });
+
+  it("flips the tile showing the focus edge, never the active workspace's agent", () => {
+    // The active workspace w1 runs an agent (as the Foreman does at launch); the person then
+    // presses into the agent tile of w2's own tree, which takes no keyboard focus: the press
+    // moved the focus edge there, and the keyboard is outside the tiles.
+    seedOwn({ kind: "split", axis: "row", sizes: [50, 50], children: [leaf("w2"), leaf(DEV)] });
+    seedTerminalTabs(TEAM, "w1", ["sid-qa"]);
+    useTileFocus.getState().blurTiles(TEAM);
+    useTileFocus.getState().focusTile(OWN, DEV);
+    const frame = document.createElement("div");
+    frame.setAttribute("data-tile-frame", DEV);
+    document.body.append(frame);
+    run();
+    expect(shown("sid-dev")).toBe(true);
+    expect(shown("sid-qa")).toBe(false);
+    run();
+    expect(shown("sid-dev")).toBe(false);
+    expect(shown("sid-qa")).toBe(false);
+  });
+
+  it("flips that workspace's active agent tab, not the active workspace's", () => {
+    seedOwn(leaf("w2"));
+    seedTerminalTabs(TEAM, "w2", ["sid-qa"]);
+    focusInto("data-tile-body", "w2");
+    run();
+    expect(shown("sid-qa")).toBe(true);
+    run();
+    expect(shown("sid-qa")).toBe(false);
+  });
 });
 
 describe("with tiles off", () => {
@@ -171,5 +304,72 @@ describe("with tiles off", () => {
     seed(DEV);
     expect(flipFocusedAgentTile()).toBe(false);
     expect(shown("sid-dev")).toBe(false);
+  });
+});
+
+describe("⌘⇧U on a focused agent tile: its home's story", () => {
+  const HOME: Workspace = {
+    id: "home",
+    kind: "story",
+    cwd: "/home",
+    status: "ready",
+    storyFilePath: "/r/acme/default/stories/S-1.md",
+  };
+  const openDoc = vi.fn();
+  function seedHome(home: Workspace = HOME) {
+    seed(DEV);
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [ws("w1"), home] },
+      openStoryDocForTeam: openDoc,
+    });
+    seedTerminalTabs(TEAM, home.id, ["sid-dev"]);
+    flash.mockClear();
+    openDoc.mockClear();
+  }
+
+  it("opens the home's story in the viewer, from the tile's chat or its CLI", () => {
+    seedHome();
+    expect(storyKeyOnFocusedAgentTile()).toBe(true);
+    useAgentInboxRailStore.getState().open("sid-dev");
+    expect(storyKeyOnFocusedAgentTile()).toBe(true);
+    expect(openDoc).toHaveBeenCalledTimes(2);
+    expect(openDoc).toHaveBeenCalledWith(TEAM, "/r/acme/default/stories/S-1.md");
+    expect(flash).not.toHaveBeenCalled();
+  });
+
+  it("a tile whose agent is not running opens the story in the viewer too", () => {
+    seedHome();
+    useAgentStateStore.setState({ processAgentBySession: {} });
+    expect(storyKeyOnFocusedAgentTile()).toBe(true);
+    expect(openDoc).toHaveBeenCalledWith(TEAM, "/r/acme/default/stories/S-1.md");
+    expect(shown("sid-dev")).toBe(false);
+  });
+
+  it("a tile whose home is no story or epic flashes the blocked-nav cue", () => {
+    seedHome({ ...HOME, kind: "generic", storyFilePath: undefined });
+    expect(storyKeyOnFocusedAgentTile()).toBe(true);
+    expect(flash).toHaveBeenCalledWith("home", "pulse");
+    expect(openDoc).not.toHaveBeenCalled();
+    expect(shown("sid-dev")).toBe(false);
+  });
+
+  it("the View menu's Open Story in Viewer hands the key to the focused agent tile", () => {
+    seedHome();
+    SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-story-hud-size")!.run();
+    expect(openDoc).toHaveBeenCalledWith(TEAM, "/r/acme/default/stories/S-1.md");
+    expect(flash).not.toHaveBeenCalled();
+  });
+
+  it("a focused workspace, or tiles off, leaves the key to the active tab", async () => {
+    seedHome();
+    useTileFocus.getState().focusTile(TEAM, "w1");
+    expect(storyKeyOnFocusedAgentTile()).toBe(false);
+    backend.tiles = false;
+    resetTilesEnabledForTests();
+    resetTileKeysForTests();
+    await readTileKeysFlag();
+    seedHome();
+    expect(storyKeyOnFocusedAgentTile()).toBe(false);
+    expect(openDoc).not.toHaveBeenCalled();
   });
 });

@@ -8,7 +8,8 @@ import { leaf, mountTileHost, split } from "./fixtures/tile-host";
  * A tile through its narrow and short forms and back, laid out by the engine: its body reads XS
  * at 300 px wide and short at 340 px tall, returns to full on the same body node, and its frame
  * loads once. Its tab bar folds what does not fit into +N and passes axe; past the 250 px floor
- * the smallest tile folds to a rail, stays mounted, and its rail unfolds it.
+ * the smallest tile folds to a rail, stays mounted, and its rail unfolds it. The nav never folds
+ * for the tiles.
  */
 
 const TREE = split("row", [leaf("ws-a"), leaf("ws-b")]);
@@ -31,8 +32,9 @@ test("a tile goes narrow, short and back on one body node, its frame loaded once
   await host.call("sizes", [], [37, 63]);
   await expect.poll(size).toBe("xs");
   const bar = page.locator('[data-tile-frame="ws-a"] [data-testid="tile-tab-bar"]');
-  await expect(bar.getByRole("tab")).toHaveCount(1);
-  await expect(bar.getByRole("button", { name: "2 more tabs" })).toBeVisible();
+  // The bar measures its tabs: the two that fit show, and the third folds into +N.
+  await expect(bar.getByRole("tab")).toHaveCount(2);
+  await expect(bar.getByRole("button", { name: "1 more tabs" })).toBeVisible();
   const axe = await new AxeBuilder({ page })
     .include('[data-tile-frame="ws-a"] [data-testid="tile-tab-bar"]')
     .withTags(["wcag2a", "wcag2aa"])
@@ -65,12 +67,12 @@ test("past the floor the smallest tile folds to a rail, stays mounted and unfold
   const stored = await host.call("tree");
   await host.call("floor", true);
 
-  // 600 px: three tiles fit at 200 px only once the nav folds, and not even then.
+  // 600 px less the 192 px nav: three tiles get 136 px each. The nav stays; tiles fold instead.
   await host.call("width", 600);
-  await expect(page.getByTestId("harness-nav")).toHaveCount(0);
+  await expect(page.getByTestId("harness-nav")).toBeVisible();
   const rail = page.locator('[data-tile-rail="ws-a"]');
   await expect(rail).toBeVisible();
-  await expect(rail).toContainText("ws-a.md");
+  await expect(rail).toHaveAccessibleName("Unfold docs/plans/ws-a.md");
   await expect(host.body("ws-a")).toBeHidden();
 
   // The app lays the host over the page in a layer that takes no input; the rail opts back in,
@@ -87,7 +89,7 @@ test("past the floor the smallest tile folds to a rail, stays mounted and unfold
   // The floor and the unfold are drawn only: the stored tree is never rewritten.
   expect(await host.call("tree")).toEqual(stored);
 
-  // Widening gives everything back, the nav included.
+  // Widening gives every tile back, and the nav was never touched.
   await host.call("width", 1000);
   await expect(page.locator("[data-tile-rail]")).toHaveCount(0);
   await expect(page.getByTestId("harness-nav")).toBeVisible();

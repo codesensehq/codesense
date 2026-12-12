@@ -1,0 +1,70 @@
+{
+  "about": "Who owns a tile's body: the owner of its `tile` key, else of the `tab` key of the same content, else `main`. `teams` is the viewer-state mirror's team of a bare id; `tabs` is a frame tile's content, as the `tab` key `itemKeyForTab` makes of it. `owners` is the registry's satellite-owned map. Read by `owner-map.body.test.ts` and `registry::body_owner`.",
+  "teams": {
+    "tab_7F3e": "acme:core"
+  },
+  "tabs": {
+    "dashboard:team:acme:core/board": { "team": "acme:core", "path": "/r/acme/core/content/dashboards/board.html" },
+    "story-page:DEMO-63": { "team": "acme:core", "path": "/r/acme/core/content/stories/DEMO-63.md" },
+    "doc:acme:core/notes/plan.md": { "team": "acme:core", "path": "/r/acme/core/content/notes/plan.md?x=1&session=2" }
+  },
+  "rows": [
+    {
+      "name": "a dashboard tile held through its tab key",
+      "tile": "dashboard:team:acme:core/board",
+      "owners": { "[\"tab\",\"acme:core\",\"/r/acme/core/content/dashboards/board.html\"]": "pane-2" },
+      "owner": "pane-2"
+    },
+    {
+      "name": "a story-page tile held through its tab key",
+      "tile": "story-page:DEMO-63",
+      "owners": { "[\"tab\",\"acme:core\",\"/r/acme/core/content/stories/DEMO-63.md\"]": "pane-3" },
+      "owner": "pane-3"
+    },
+    {
+      "name": "a file tile whose path has an unsorted query, held through its tab key",
+      "tile": "doc:acme:core/notes/plan.md",
+      "owners": { "[\"tab\",\"acme:core\",\"/r/acme/core/content/notes/plan.md?x=1&session=2\"]": "pane-2" },
+      "owner": "pane-2"
+    },
+    {
+      "name": "the same query sorted is another tab, so the file tile stays main's",
+      "tile": "doc:acme:core/notes/plan.md",
+      "owners": { "[\"tab\",\"acme:core\",\"/r/acme/core/content/notes/plan.md?session=2&x=1\"]": "pane-2" },
+      "owner": "main"
+    },
+    {
+      "name": "an agent tile held by its own key",
+      "tile": "agent:acme:core/dev",
+      "owners": { "[\"tile\",\"acme:core\",\"agent:acme:core/dev\"]": "pane-2" },
+      "owner": "pane-2"
+    },
+    {
+      "name": "a shell tile held by its own key",
+      "tile": "tab_7F3e",
+      "owners": { "[\"tile\",\"acme:core\",\"tab_7F3e\"]": "pane-3" },
+      "owner": "pane-3"
+    },
+    {
+      "name": "a tile nobody holds",
+      "tile": "agent:acme:core/dev",
+      "owners": { "[\"tile\",\"acme:core\",\"agent:acme:core/other\"]": "pane-2" },
+      "owner": "main"
+    },
+    {
+      "name": "a tile held by its own key, before its tab key",
+      "tile": "doc:acme:core/notes/plan.md",
+      "owners": {
+        "[\"tile\",\"acme:core\",\"doc:acme:core/notes/plan.md\"]": "pane-2",
+        "[\"tab\",\"acme:core\",\"/r/acme/core/content/notes/plan.md?x=1&session=2\"]": "pane-3"
+      },
+      "owner": "pane-2"
+    },
+    {
+      "name": "a bare id with no mirror row",
+      "tile": "tab_unknown",
+      "owners": { "[\"tile\",\"acme:core\",\"tab_unknown\"]": "pane-2" },
+      "owner": "main"
+    }
+  ]
+}

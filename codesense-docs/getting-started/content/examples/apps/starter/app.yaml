@@ -1,0 +1,50 @@
+# Starter app: copy this folder to apps/<id>/ and edit it. The guide is
+# arc-j-mcp/make-an-app.md ("Make a CodeSense app in 5 minutes"). Every item in fixtures/ is
+# invented.
+#
+# To make it yours, rename: `starter` to your id (the folder name), `starter-items` to
+# `<id>-<what>`, `starter.open` and `starter.done` to `<id>.<name>`. Then set `server` and the
+# tools.
+app: starter
+version: 1
+title: Starter
+scope: private
+
+# The id of the person's MCP connection, and the tools the tile reads with codesense.app.read.
+server: my-server
+read_tools:
+  - list_items
+
+collections:
+  # What one row of the tile shows. Live: read while the tile is open, never synced.
+  starter-items:
+    mode: live
+    id: slug
+    fields:
+      title: text
+      status: text
+      owner: text
+      updated: text
+
+# One write. It reaches only this tool, on this app's own server.
+verbs:
+  starter.done:
+    description: "Mark an item done."
+    args: { id: { type: text, required: true } }
+    tool: update_item
+    map: { item_id: "$args.id", status: "done" }
+
+how_to: |
+  Starter app: a list of items from my-server, one per row.
+  See what the person sees: tile_read on the items tile returns the rows on screen and the
+  selected item.
+  Show the person an item: tile_act starter.open {id}. Then tile_read to confirm.
+  Mark an item done: app_call starter.done {id}, then tile_act starter.open {id} to show it.
+
+tiles:
+  - file: tiles/items.html
+    title: Items
+    actions:
+      starter.open:
+        description: "Select an item and show its details."
+        args: { id: text }

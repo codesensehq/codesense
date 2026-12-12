@@ -15,6 +15,34 @@ pub(crate) fn refused() -> ErrorData {
     ErrorData::invalid_request(UNBOUND, None)
 }
 
+/// What a session that handed its role to a new session is told when it calls a tool.
+pub(crate) const RETIRED: &str = "This session handed its role to a new session and is closing. It has no further tool access; the new session carries on.";
+
+static RETIRED_SESSIONS: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// Close `session`'s MCP access: every later call on a connection bound to it is
+/// refused. Session ids are never reused, so there is no way back.
+pub(crate) fn retire_session(session: &str) {
+    RETIRED_SESSIONS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(session.to_string());
+}
+
+/// Refuse a call from a session that [`retire_session`] closed.
+pub(crate) fn check_not_retired(session: &str) -> Result<(), ErrorData> {
+    let retired = RETIRED_SESSIONS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(session);
+    if retired {
+        Err(ErrorData::invalid_request(RETIRED, None))
+    } else {
+        Ok(())
+    }
+}
+
 /// The tab a local connection proved at initialize, with the process its proof
 /// found the tab running. Held by that connection alone; never persisted or shared.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,6 +135,12 @@ pub(crate) fn stored(state: &std::sync::RwLock<Option<Binding>>) -> Option<Bindi
 
 pub(crate) fn stored_session(state: &std::sync::RwLock<Option<Binding>>) -> Option<String> {
     stored(state).map(|binding| binding.session)
+}
+
+/// The tab a connection may join its workspace's chat for: only the one a local connection
+/// proved at initialize. A remote connection, or one whose capture was refused, joins none.
+pub(crate) fn hand_join_session(binding: Option<Binding>, remote: bool) -> Option<String> {
+    binding.filter(|_| !remote).map(|binding| binding.session)
 }
 
 pub(crate) fn arguments(
@@ -746,5 +780,42 @@ time.sleep(30)
             }
         }
         assert!(arguments("list_sessions", &mut Map::new(), None, None).is_ok());
+    }
+
+    #[test]
+    fn only_a_proven_local_binding_joins_a_hand_chat() {
+        let (peer, binding) = bound_here();
+        assert_eq!(
+            hand_join_session(Some(binding.clone()), false).as_deref(),
+            Some("tab")
+        );
+        // A remote connection is never a hand member, whatever it proved.
+        assert_eq!(hand_join_session(Some(binding), true), None);
+        assert_eq!(hand_join_session(None, false), None);
+        // A process in another tab naming this tab's session is refused at initialize, so
+        // its connection holds no binding to join with.
+        let mut sibling = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let other_tab_root = peer::inspect(sibling.id()).unwrap();
+        let state = std::sync::RwLock::new(None);
+        if let Ok(binding) = capture(Some("tab".into()), Some(peer), Lookup::Root(other_tab_root)) {
+            note_initialize(&state, binding);
+        }
+        sibling.kill().unwrap();
+        sibling.wait().unwrap();
+        assert_eq!(hand_join_session(stored(&state), false), None);
+    }
+
+    #[test]
+    fn a_retired_session_is_refused_in_plain_words_and_others_are_not() {
+        assert!(check_not_retired("fence-test-old").is_ok());
+        retire_session("fence-test-old");
+        let refused = check_not_retired("fence-test-old").unwrap_err();
+        assert_eq!(refused.message, RETIRED);
+        assert!(check_not_retired("fence-test-new").is_ok());
+        retire_session("fence-test-old");
+        assert!(check_not_retired("fence-test-old").is_err());
     }
 }

@@ -1,0 +1,461 @@
+/* SPDX-License-Identifier: MIT */
+/* Agents at work in tiles (`agent-cursors.tsx`, D53): a small pointer with the agent's face and
+   name where it acts, and its face on a background tab's pill. They take no pointer input and no
+   focus: the person's clicks go through to the tile. The pointer travels between targets along a
+   curve at a person's pace (an animation the component runs), or jumps, by the person's "Agent
+   cursor" setting and always under reduced motion. Between steps it parks where it
+   stopped, quieter; its presence there over, it fades out in place, and comes back there. */
+
+/* One layer over the whole window, so a cursor can travel from one tile to another. */
+.cs-agent-float {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.cs-agent-cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  will-change: transform;
+  transition: opacity 0.3s ease;
+}
+/* The path's tip is at (1, 1) in its box: the box sits 1 px up and left, so the tip is the
+   cursor's point (its hotspot) exactly. */
+.cs-agent-pointer {
+  display: block;
+  margin: -1px 0 0 -1px;
+  fill: var(--cs-agent-c, var(--ring));
+  stroke: var(--background);
+  stroke-width: 1;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.35));
+}
+/* A click's press: the pointer squeezes toward its tip for about 100 ms (the tip stays on its
+   pixel), and a ring grows from the tip and fades over about 250 ms. The ring is centred on the
+   cursor's origin, which is the tip's pixel. */
+.cs-agent-pressing {
+  transform-origin: 1px 1px;
+  animation: cs-agent-press 0.1s ease-out;
+}
+@keyframes cs-agent-press {
+  50% {
+    transform: scale(0.9);
+  }
+}
+.cs-agent-press {
+  position: absolute;
+  left: -12px;
+  top: -12px;
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--cs-agent-c, var(--ring));
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+  animation: cs-agent-ring 0.25s ease-out;
+}
+@keyframes cs-agent-ring {
+  from {
+    opacity: 0.9;
+    transform: scale(0.25);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+/* Over a Browser tab's page the tab's native overlay draws this cursor (`browser-pointer-mirror.ts`):
+   this one keeps its place for the motion and the chat's tether, never seen, so there is one. */
+.cs-agent-cursor[data-agent-mirrored] {
+  visibility: hidden;
+}
+/* Its presence in a tile over (the tile hidden, the agent gone): it fades out in place, with the
+   same fade as ever. Coming back, it fades in at the spot it had there, the same fade reversed. */
+.cs-agent-cursor[data-agent-leaving] {
+  animation: cs-agent-fade-out 0.6s ease both;
+}
+.cs-agent-cursor[data-agent-appearing] {
+  animation: cs-agent-fade-in 0.5s ease both;
+}
+@keyframes cs-agent-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes cs-agent-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+/* Under reduced motion the cursor doesn't travel (it is placed) or squeeze; the ring still shows
+   where it clicked. */
+@media (prefers-reduced-motion: reduce) {
+  .cs-agent-pressing {
+    animation: none;
+  }
+}
+
+/* The tag sits 16 px right and 18 px down from the pointer's tip, so the 14 × 18 pointer never
+   covers the face (C13). */
+.cs-agent-tag {
+  position: absolute;
+  left: 16px;
+  top: 18px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 180px;
+  padding: 0 8px 0 0;
+  border-radius: 999px;
+  background: var(--cs-agent-c, var(--ring));
+  color: var(--background);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.3);
+}
+/* The agent's face, wherever presence draws it (cursor, tab pill, edge dock): a circle (a custom
+   image cropped to it), a 2 px ring in the agent's colour, a 1.5 px white outline and a soft
+   shadow. By the cursor it overhangs the tag by 2 px. */
+.cs-agent-tag .ag-face,
+.cs-agent-pill-face .ag-face,
+.cs-agent-dock .ag-face {
+  border-radius: 50%;
+  overflow: hidden;
+  box-shadow:
+    0 0 0 2px var(--cs-agent-c, var(--ring)),
+    0 0 0 3.5px #fff,
+    0 1px 4px rgb(0 0 0 / 0.35);
+}
+.cs-agent-tag .ag-face img,
+.cs-agent-pill-face .ag-face img,
+.cs-agent-dock .ag-face img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.cs-agent-tag .ag-face {
+  margin: -2px 0 -2px -2px;
+}
+.cs-agent-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A background tab's pill: the agent's face at its corner while it works in that tile. */
+[data-tile-tab]:has(> .cs-agent-faces) {
+  position: relative;
+}
+.cs-agent-faces {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  z-index: 1;
+  display: inline-flex;
+  gap: 1px;
+  pointer-events: none;
+}
+.cs-agent-pill-face {
+  display: inline-flex;
+  border-radius: 999px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cs-agent-cursor {
+    transition: none !important;
+  }
+}
+
+/* An agent working in a workspace the person isn't viewing, with no home in view: its face docked
+   at the window's right edge, the person's own button to follow it there. */
+.cs-agent-dock {
+  position: fixed;
+  right: 8px;
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 180px;
+  padding: 3px 10px 3px 3px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--cs-agent-c, var(--ring));
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--card-foreground);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.3;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.12);
+  cursor: pointer;
+  pointer-events: auto;
+}
+.cs-agent-dock:hover {
+  background: var(--accent);
+}
+.cs-agent-dock:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.cs-agent-dock .cs-agent-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The bubble at a settled pointer: the agent's latest message to the person, fading in once the
+   pointer stops and gone the moment it moves. Plain text, three lines at most, inside the tile, on
+   the app's own card surface and type, the agent's colour as its edge (D71). */
+/* The chat at the cursor (C1–C4): the person's Inbox thread with the agent. Collapsed it reads as
+   a chat (face, latest line, reply box); open it is the docked 330 px chat. It keeps its contrast
+   over any page: an opaque surface from the app's theme tokens (never the page under it), a
+   hairline border tinted with the agent's colour and a soft two-layer shadow, so its edge reads on
+   light, dark and busy pages alike. Text is the theme's foreground on that surface (AA). */
+.cs-cursor-chat {
+  position: fixed;
+  z-index: 41;
+  width: 260px;
+  max-width: calc(100vw - 16px);
+  display: flex;
+  flex-direction: column;
+  pointer-events: auto;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  border: 1px solid color-mix(in srgb, var(--cs-agent-c, var(--ring)) 45%, var(--border));
+  border-radius: 12px;
+  box-shadow:
+    0 8px 24px rgb(16 24 40 / 0.14),
+    0 1px 3px rgb(16 24 40 / 0.08);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow: hidden;
+  animation: cs-agent-bubble-in 0.2s ease-out;
+}
+.cs-cursor-chat:not([data-open]) {
+  cursor: pointer;
+}
+.cs-cursor-chat[data-open] {
+  width: 330px;
+}
+/* Open, its body is the chat tile's own chat (inbox.css), in a column the thread scrolls in. */
+.cs-cursor-chat-body {
+  height: min(420px, calc(100vh - 120px));
+  border-radius: 0 0 12px 12px;
+}
+.cs-cursor-chat-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px 8px 12px;
+}
+.cs-cursor-chat[data-open] .cs-cursor-chat-head {
+  border-bottom: 1px solid var(--border);
+}
+.cs-cursor-chat-head .ag-face {
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 2px var(--cs-agent-c, var(--ring)),
+    0 0 0 3.5px var(--popover);
+}
+.cs-cursor-chat-head .ag-face img {
+  object-fit: cover;
+}
+.cs-cursor-chat-head .who {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.cs-cursor-chat-head .who b {
+  font-size: 13px;
+  font-weight: 600;
+}
+.cs-cursor-chat-head .who span {
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--muted-foreground);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cs-cursor-chat-head .sp {
+  flex: 1;
+}
+.cs-cursor-chat-head .ib {
+  padding: 2px 6px;
+  border-radius: 6px;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+}
+.cs-cursor-chat-head .ib-icon {
+  display: inline-flex;
+}
+.cs-cursor-chat-head .ib:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+.cs-cursor-chat-msgs {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 0 12px 8px;
+}
+.cs-cursor-chat-msgs .m {
+  max-width: 88%;
+  padding: 7px 10px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.cs-cursor-chat:not([data-open]) .m {
+  display: -webkit-box;
+  max-width: 100%;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.cs-cursor-chat-msgs .m.ag {
+  align-self: flex-start;
+  border-top-left-radius: 4px;
+  background: var(--muted);
+  color: var(--foreground);
+}
+.cs-cursor-chat-compose {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--border);
+}
+.cs-cursor-chat-compose textarea {
+  flex: 1;
+  min-height: 30px;
+  max-height: 96px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 12.5px;
+  resize: none;
+}
+.cs-cursor-chat-compose textarea::placeholder {
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cs-cursor-chat-compose textarea:focus-visible,
+.cs-cursor-chat-compose textarea:focus {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.cs-cursor-chat button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+@keyframes cs-agent-bubble-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cs-cursor-chat {
+    animation: none;
+  }
+}
+
+/* The agent the person follows: its tag carries a ring, so they can tell follow is on. */
+.cs-agent-cursor[data-agent-followed] .cs-agent-tag {
+  box-shadow:
+    0 0 0 2px var(--background),
+    0 0 0 4px var(--cs-agent-c, var(--ring));
+}
+
+/* Parked: between steps, or the agent waits; its cursor stays where it stopped, quieter. */
+.cs-agent-cursor[data-agent-parked] {
+  opacity: 0.55;
+}
+.cs-agent-cursor[data-agent-parked] .cs-agent-tag {
+  filter: saturate(0.6);
+}
+
+/* The tether (C8): a thin dashed line in the agent's colour from the docked chat to its cursor,
+   under the chat and over the tiles; it takes no input. */
+.cs-chat-tether {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  width: 100vw;
+  height: 100vh;
+  overflow: visible;
+  pointer-events: none;
+}
+.cs-chat-tether line {
+  stroke: var(--cs-agent-c, var(--ring));
+  stroke-width: 1.5;
+  stroke-dasharray: 4 4;
+  stroke-linecap: round;
+  opacity: 0.85;
+}
+
+/* Paused by the person (C11): the cursor freezes where it is, grey, with "paused" on its tag. */
+.cs-agent-cursor[data-agent-paused] .cs-agent-pointer,
+.cs-agent-cursor[data-agent-paused] .cs-agent-tag {
+  filter: grayscale(1);
+}
+.cs-agent-cursor[data-agent-paused] .cs-agent-tag {
+  background: var(--muted-foreground);
+}
+.cs-agent-paused-tag {
+  margin-left: -2px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--background);
+  color: var(--foreground);
+  font-size: 10px;
+  font-weight: 600;
+}
+/* The face on a tab it works behind opens its chat. */
+.cs-agent-pill-face {
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+/* The open chat's header is its handle: drag it anywhere in the window. */
+.cs-cursor-chat-head[data-drag-handle] {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.cs-cursor-chat[data-dragging] .cs-cursor-chat-head {
+  cursor: grabbing;
+}
+
+/* Minimised: the header strip alone (face, name, latest line, unread dot), docked where it is,
+   its tether still running. A press on it restores the chat. */
+.cs-cursor-chat[data-minimized] {
+  width: 260px;
+}
+.cs-cursor-chat[data-minimized] .cs-cursor-chat-head {
+  border-bottom: 0;
+  cursor: pointer;
+}
+.cs-cursor-chat-body[hidden] {
+  display: none;
+}
+.cs-cursor-chat[data-minimized] [data-strip-line] {
+  max-width: 150px;
+}
+.cs-cursor-chat-unread {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--cs-agent-c, var(--ring));
+}

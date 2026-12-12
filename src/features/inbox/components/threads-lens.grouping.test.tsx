@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { act, fireEvent, render, screen, within } from "@/test-utils";
+import { resetPendingSends } from "@/shared/lib/pending-sends";
 import type { SessionListRow } from "@/tauri/commands";
 
 import type { ConversationMessage } from "../api";
@@ -58,6 +59,7 @@ function renderChat(
     offlineNoted?: boolean;
     quick?: boolean;
     pins?: unknown;
+    marks?: (m: ConversationMessage) => "queued" | "delivered" | null;
   } = {},
 ) {
   const dir = buildDirectory(opts.sessions ?? [], messages, { holdings: opts.holdings });
@@ -83,6 +85,7 @@ function renderChat(
         defaultTo={AGENT}
         quick={opts.quick ?? true}
         pins={(opts.pins ?? null) as never}
+        marks={opts.marks}
       />
     </InboxViewProvider>,
   );
@@ -175,7 +178,10 @@ describe("the chat's composer for an agent that has ended", () => {
   });
 });
 
-describe("the chat's composer after a send that failed", () => {
+/** The chat's rows of a send that failed: the message stays in its thread, with its text. */
+const failedRows = () => document.querySelectorAll<HTMLElement>(".ibx-m[data-send='failed']");
+
+describe("the chat's thread after a send that failed", () => {
   it("says so for that conversation only: another one shows no failure", async () => {
     const OTHER = "worker-2";
     const view = (key: string): InboxView => {
@@ -211,9 +217,11 @@ describe("the chat's composer after a send that failed", () => {
       fireEvent.keyDown(box, { key: "Enter" });
     });
     expect(sendFromInbox).toHaveBeenCalled();
-    expect(screen.getByTestId("ibx-send-failed")).toBeInTheDocument();
+    expect(failedRows()).toHaveLength(1);
     rerender(ui(OTHER));
-    expect(screen.queryByTestId("ibx-send-failed")).toBeNull();
+    expect(failedRows()).toHaveLength(0);
+    rerender(ui(AGENT));
+    expect(failedRows()).toHaveLength(1);
   });
 });
 
@@ -278,7 +286,7 @@ describe("the chat composer's line", () => {
     }
   });
 
-  it("a failed send says why and keeps where the message was going", async () => {
+  it("a failed send says why on its row, keeps its text, and keeps where the message was going", async () => {
     sendFromInbox.mockImplementationOnce(async (opts) => {
       opts.onFailed?.("the team is not synced.");
       return false;
@@ -289,15 +297,17 @@ describe("the chat composer's line", () => {
     await act(async () => {
       fireEvent.keyDown(box, { key: "Enter" });
     });
-    expect(screen.getByTestId("ibx-send-failed")).toHaveTextContent(
-      "Not sent: the team is not synced. Your message is still here",
-    );
+    const [row] = failedRows();
+    expect(row).toHaveTextContent("hello");
+    expect(within(row).getByRole("alert")).toHaveTextContent("Not sent: the team is not synced");
+    expect(box).toHaveValue("");
     expect(screen.getByTestId("ibx-route-hint")).toBeInTheDocument();
   });
 
-  it("offers ↵ again only for a send that could not reach the backend, not one it refused", async () => {
+  it("offers Retry only for a send that could not reach the backend, not one it refused", async () => {
     const fail = async (retryable: boolean) => {
       document.body.innerHTML = "";
+      resetPendingSends();
       sendFromInbox.mockImplementationOnce(async (opts) => {
         opts.onFailed?.("no such session", retryable);
         return false;
@@ -308,30 +318,40 @@ describe("the chat composer's line", () => {
       await act(async () => {
         fireEvent.keyDown(box, { key: "Enter" });
       });
-      return screen.getByTestId("ibx-send-failed").textContent;
+      return within(failedRows()[0]!).queryByRole("button", { name: "Retry" });
     };
-    expect(await fail(false)).toBe("Not sent: no such session. Your message is still here.");
-    expect(await fail(true)).toBe(
-      "Not sent: no such session. Your message is still here; press ⏎ to try again.",
+    expect(await fail(false)).toBeNull();
+    expect(await fail(true)).not.toBeNull();
+  });
+
+  it("a message to an agent on an offline machine says on its Queued mark when it will be delivered", () => {
+    const sent = msg(1, { from: HUMAN, to: AGENT });
+    renderChat([sent], {
+      sessions: [session("offline", { machine: "build-box", machineId: "box" })],
+      marks: () => "queued",
+    });
+    const mark = document.querySelector(".ibx-mark");
+    expect(mark).toHaveTextContent("Queued");
+    expect(mark).toHaveAttribute(
+      "title",
+      "Queued for worker-1. Delivered when build-box reconnects.",
     );
   });
 
-  it("a send to an agent whose machine is offline is not quiet: the toast confirms it queued", async () => {
-    sendFromInbox.mockClear();
-    const send = async (state: string) => {
-      document.body.innerHTML = "";
-      renderChat([msg(1)], {
-        sessions: [session(state, { machine: "build-box", machineId: "box" })],
-      });
-      const box = screen.getByLabelText("Message");
-      fireEvent.change(box, { target: { value: "hello" } });
-      await act(async () => {
-        fireEvent.keyDown(box, { key: "Enter" });
-      });
-      return sendFromInbox.mock.calls.at(-1)![0].quiet;
-    };
-    expect(await send("offline")).toBe(false);
-    expect(await send("idle")).toBe(true);
+  it("a Delivered mark, or a live agent, carries no hint", () => {
+    renderChat([msg(1, { from: HUMAN, to: AGENT })], {
+      sessions: [session("idle")],
+      marks: () => "delivered",
+    });
+    expect(document.querySelector(".ibx-mark")).not.toHaveAttribute("title");
+  });
+
+  it("a message to a role says on its claim badge what it waits for", () => {
+    renderChat([msg(1, { from: HUMAN, to: null, toRole: "reviewer" })]);
+    expect(screen.getByTestId("ibx-claim")).toHaveAttribute(
+      "title",
+      "Queued on #reviewer. No live holder yet; it stays queued until an agent claims it.",
+    );
   });
 });
 
@@ -369,7 +389,7 @@ describe("the chat composer's keys and button", () => {
     expect(box.selectionEnd).toBe(2);
   });
 
-  it("⌥↵ while a send is on its way changes nothing", async () => {
+  it("⌥↵ while a send is on its way is an edit: the box is not read-only for it", async () => {
     let settle!: (ok: boolean) => void;
     sendFromInbox.mockImplementationOnce(
       () =>
@@ -383,27 +403,18 @@ describe("the chat composer's keys and button", () => {
     await act(async () => {
       fireEvent.keyDown(box, { key: "Enter" });
     });
-    expect(box).toHaveAttribute("readonly");
+    expect(box).not.toHaveAttribute("readonly");
+    expect(box.value).toBe("");
+    fireEvent.change(box, { target: { value: "next" } });
+    box.setSelectionRange(4, 4);
     fireEvent.keyDown(box, { key: "Enter", altKey: true });
-    expect(box.value).toBe("hello");
+    expect(box.value).toBe("next\n");
     await act(async () => settle(true));
   });
 
-  it("a new line by ⌥↵ is an edit: it clears a failure and the empty-box nudge", async () => {
-    sendFromInbox.mockImplementationOnce(async (opts) => {
-      opts.onFailed?.("the team is not synced", true);
-      return false;
-    });
+  it("a new line by ⌥↵ is an edit: it clears the empty-box nudge", () => {
     renderChat([msg(1)], { sessions: [session("idle")] });
     const box = screen.getByLabelText<HTMLTextAreaElement>("Message");
-    fireEvent.change(box, { target: { value: "hello" } });
-    await act(async () => {
-      fireEvent.keyDown(box, { key: "Enter" });
-    });
-    expect(screen.getByTestId("ibx-send-failed")).toBeInTheDocument();
-    fireEvent.keyDown(box, { key: "Enter", altKey: true });
-    expect(screen.queryByTestId("ibx-send-failed")).toBeNull();
-
     fireEvent.change(box, { target: { value: "" } });
     fireEvent.keyDown(box, { key: "Enter" });
     expect(screen.getByTestId("ibx-send-empty")).toBeInTheDocument();
@@ -441,7 +452,7 @@ describe("the chat composer's state belongs to the conversation that sent", () =
     </InboxViewProvider>
   );
 
-  it("a send in flight leaves another conversation's box writable, and its failure lands on its own", async () => {
+  it("a send in flight leaves every box writable, and its failure lands on its own thread", async () => {
     let settle!: (ok: boolean) => void;
     let failed!: (why: string) => void;
     sendFromInbox.mockImplementationOnce(
@@ -457,18 +468,16 @@ describe("the chat composer's state belongs to the conversation that sent", () =
     await act(async () => {
       fireEvent.keyDown(box(), { key: "Enter" });
     });
-    expect(box()).toHaveAttribute("readonly");
+    expect(box()).not.toHaveAttribute("readonly");
     rerender(ui(OTHER));
     expect(box()).not.toHaveAttribute("readonly");
     await act(async () => {
       failed("the team is not synced");
       settle(false);
     });
-    expect(screen.queryByTestId("ibx-send-failed")).toBeNull();
+    expect(failedRows()).toHaveLength(0);
     rerender(ui(AGENT));
-    expect(screen.getByTestId("ibx-send-failed")).toHaveTextContent(
-      "Not sent: the team is not synced",
-    );
+    expect(failedRows()[0]).toHaveTextContent("Not sent: the team is not synced");
   });
 });
 

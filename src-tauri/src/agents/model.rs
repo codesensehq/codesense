@@ -290,6 +290,8 @@ pub enum ValidationError {
     ReservedPermission(String),
     InvalidRevision,
     InvalidBudget(String),
+    /// The `handoff` block is not valid.
+    InvalidHandoff(String),
     /// A `context` entry is not valid.
     InvalidContext(ContextError),
     /// A per-repo context override is not valid.
@@ -300,7 +302,7 @@ impl fmt::Display for ValidationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::RuntimeUnavailable(runtime) => write!(f, "{runtime} is not available yet"),
-            Self::InvalidBudget(why) => f.write_str(why),
+            Self::InvalidBudget(why) | Self::InvalidHandoff(why) => f.write_str(why),
             Self::InvalidId(id) => write!(
                 f,
                 "agent id {id:?} must be 1-64 lowercase letters, digits or '-', starting with a letter or digit"
@@ -734,6 +736,7 @@ impl Agent {
         if let Some(context) = &self.context {
             normalize_entries(context).map_err(ValidationError::InvalidContext)?;
         }
+        super::handoff::check(self).map_err(ValidationError::InvalidHandoff)?;
         self.validate_permissions()
     }
 

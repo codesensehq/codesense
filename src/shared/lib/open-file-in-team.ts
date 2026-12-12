@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { switchContext } from "@/features/viewer/lib/context-switch";
+import { isMainSlot } from "@/features/viewer/lib/terminal-column";
 import { buildTeamKey } from "@/shared/lib/team-key";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
@@ -33,7 +34,8 @@ export interface OpenFileInTeamOptions {
  * Open `file` in the viewer. A file in the active team opens through the host's
  * `navigate` when given; a file in another team (or org) switches to that team
  * first, then opens there. Throws `unavailable:` when the team can't be made
- * active (not in the org list, or hidden).
+ * active (not in the org list, or hidden). With main's slot on, a file of another team opens as a
+ * tile in main with no team switch (`main-open-redirect.ts`).
  */
 export function openFileInTeam(file: TeamFile, options: OpenFileInTeamOptions = {}): void {
   const { newTab = false, hash, navigate, keepLayout = false, switchTeam } = options;
@@ -48,6 +50,13 @@ export function openFileInTeam(file: TeamFile, options: OpenFileInTeamOptions = 
     return;
   }
   const teamKey = buildTeamKey(file.org, file.team);
+  if (isMainSlot(useViewerStore.getState())) {
+    const viewer = useViewerStore.getState();
+    const mainOptions = keepLayout ? { keepLayout } : undefined;
+    if (newTab) viewer.openFile(teamKey, "", file.path, mainOptions);
+    else viewer.openFilePreview(teamKey, "", file.path, mainOptions);
+    return;
+  }
   if (!keepLayout) {
     if (switchTeam) switchTeam(teamKey);
     else switchContext({ teamKey }, "nav");

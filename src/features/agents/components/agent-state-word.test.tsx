@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: MIT
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+
+const toasts = vi.hoisted(() => ({ error: vi.fn() }));
+vi.mock("sonner", () => ({ toast: toasts }));
 
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { AgentRow } from "@/tauri/commands";
 
 import { agentRowStatus, type AgentRowState } from "../lib/agent-row-state";
+import { useAgentsStore } from "../stores/agents-store";
 import type { RunningInstance } from "../lib/agent-running";
 import { StateWord } from "./agent-state-word";
 
@@ -102,5 +106,52 @@ describe("StateWord: every row with live instances offers the reveal shortcut, w
       <StateWord row={r} status={agentRowStatus(r, [instance({ handle: "x", state: "needs" })])} />,
     );
     expect(screen.getByTestId("agent-running").textContent).toBe("Needs you · 1");
+  });
+});
+
+describe("StateWord with tiles on and the terminal column hidden", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useAgentsStore.setState({ rows: [row({})] });
+    useViewerStore.setState((s) => ({
+      terminalLayout: { ...s.terminalLayout, tiles: true },
+      terminalVisible: false,
+    }));
+  });
+  afterEach(() =>
+    useViewerStore.setState((s) => ({
+      terminalLayout: { ...s.terminalLayout, tiles: undefined },
+      terminalVisible: true,
+    })),
+  );
+
+  const clickRunning = () => {
+    const r = row({});
+    render(<StateWord row={r} status={agentRowStatus(r, [instance()])} />);
+    fireEvent.click(screen.getByTestId("agent-running"));
+  };
+
+  it("opens the Agents tab on its Running view, the agent selected", async () => {
+    clickRunning();
+    expect(useViewerStore.getState().agentsListFilter).toBeNull();
+    await vi.waitFor(() => expect(useAgentsStore.getState().view).toBe("running"));
+    expect(useAgentsStore.getState().selectedKey).toBe("acme/api/triage");
+    expect(toasts.error).not.toHaveBeenCalled();
+  });
+
+  it("says so in a toast when the Running view can't open", async () => {
+    // The list isn't loaded yet, and loading it fails.
+    useAgentsStore.setState({
+      rows: null,
+      loadList: vi.fn(async () => {
+        throw new Error("list failed");
+      }),
+    });
+    clickRunning();
+    await vi.waitFor(() =>
+      expect(toasts.error).toHaveBeenCalledWith("Couldn't show Triage's running agents", {
+        description: expect.stringContaining("list failed"),
+      }),
+    );
   });
 });

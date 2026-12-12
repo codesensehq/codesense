@@ -27,6 +27,9 @@ export interface BeforeCloseScope {
   ask?: CloseAsker;
   /** The caller already confirmed: no ask, and what would have been asked about ends. */
   confirm?: boolean;
+  /** The keys close from the file area's tabs, not a workspace's tiles: a file open in both
+   *  answers for the copy being closed only. */
+  inArea?: boolean;
 }
 
 /** Why a close did not happen. */
@@ -37,7 +40,8 @@ type CloseRefusalReason =
   | "checkFailed"
   | "notHeld"
   | "endFailed"
-  | "unsavedEdits";
+  | "unsavedEdits"
+  | "saveFailed";
 
 interface CloseRefusal {
   closed: false;
@@ -46,7 +50,7 @@ interface CloseRefusal {
   fix: string;
   /** The jobs that would end, one line each, when that is the reason. */
   jobs?: string[];
-  /** The files whose unsaved edits would be lost, one line each, when that is the reason. */
+  /** The files whose unsaved edits would be lost, or whose save failed, one line each, when that is the reason. */
   files?: string[];
 }
 

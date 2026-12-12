@@ -3,6 +3,7 @@ import { useRetiringFrames } from "@/features/dashboard/components/use-retiring-
 import { useDashboardProfileStore } from "@/features/dashboard/lib/dashboard-profile";
 import { inboxOfListing } from "../../slots/reveal-slot";
 import { SlotDashboardHost } from "../../slots/slot-dashboard-host";
+import { LoadingWithReload } from "../../components/loading-with-reload";
 import { dashboardIdentity } from "../../slots/slot-fallback-strip";
 /** Render discovered panes through the shared slot host. The panel registry
  * owns placement and chrome; the host owns liveness and native fallback. */
@@ -163,12 +164,7 @@ export function PanePanelBody({ panelId }: { panelId: string }) {
   // The page on screen: this team's own, once its listing is current.
   const shown = (value: (typeof retained)[number]) =>
     current && value.dashboard === dashboard && value.teamKey === activeTeamKey;
-  if (!retained.length)
-    return (
-      <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-        Loading…
-      </div>
-    );
+  if (!retained.length) return <LoadingWithReload onReload={() => void onReload()} />;
   return (
     <PanelMaximizeBoundary
       panelId={panelId}

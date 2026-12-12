@@ -1,0 +1,53 @@
+# Example app · GitHub PRs: a repository's open pull requests in a tile, with a comment verb.
+# Built from the starter by following arc-j-mcp/make-an-app.md. Every name, number and title in
+# fixtures/ is invented.
+app: github-prs
+version: 1
+title: GitHub PRs
+scope: private
+
+# Your hub entry for the GitHub MCP server. Change it if your entry has another id.
+server: github
+read_tools:
+  - list_pull_requests
+
+collections:
+  # One row per open pull request. Live: read while the tile is open, never synced.
+  github-prs-pulls:
+    mode: live
+    id: slug
+    fields:
+      number: number
+      title: text
+      author: text
+      draft: boolean
+      labels: list
+      updated: text
+      url: text
+
+verbs:
+  github-prs.comment:
+    description: "Comment on a pull request. The comment is public on GitHub."
+    args:
+      owner: { type: text, required: true }
+      repo: { type: text, required: true }
+      number: { type: number, required: true }
+      body: { type: text, required: true }
+    tool: add_issue_comment
+    map: { owner: "$args.owner", repo: "$args.repo", issue_number: "$args.number", body: "$args.body" }
+
+how_to: |
+  GitHub PRs: the open pull requests of one repository (OWNER and REPO at the top of the tile).
+  See what the person sees: tile_read on the pulls tile returns the rows on screen (number, title,
+  author, draft, labels) and the selected pull request.
+  Show the person a pull request: tile_act github-prs.open {number}. Then tile_read to confirm.
+  Comment: a comment is public. Draft it in chat, ask the person "post it?", and only then call
+  app_call github-prs.comment {owner, repo, number, body}, unless they already said to post.
+
+tiles:
+  - file: tiles/pulls.html
+    title: Pull requests
+    actions:
+      github-prs.open:
+        description: "Select a pull request by number and show its details."
+        args: { number: number }

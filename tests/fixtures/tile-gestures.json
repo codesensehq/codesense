@@ -112,13 +112,6 @@
     "pending": true
   },
   {
-    "id": "tile.dragSwap",
-    "gesture": "Drag to swap two tiles",
-    "verb": "tile_move",
-    "owner": "tile-verbs",
-    "pending": true
-  },
-  {
     "id": "agentTile.view",
     "gesture": "Switch an agent tile between Chat and CLI",
     "verb": "tile_set_view",
@@ -313,8 +306,7 @@
     "gesture": "Save the tiles as a named group",
     "verb": "group_create",
     "owner": "group-verbs",
-    "pending": true,
-    "gestureWork": "named-groups"
+    "pending": true
   },
   {
     "id": "group.switch",
@@ -382,7 +374,7 @@
   },
   {
     "id": "notFound.openMatch",
-    "gesture": "Open a moved file's match in its tile",
+    "gesture": "Show a moved file's match, or another worktree's diff, in the gone one's tile",
     "verb": "tile_move",
     "owner": "tile-verbs",
     "pending": true
@@ -600,36 +592,39 @@
     "gestureWork": "group-strip"
   },
   {
-    "id": "sizes.swap",
-    "gesture": "Swap two tiles",
+    "id": "tile.moveKey",
+    "gesture": "Move a tile group that way by key or its menu",
     "verb": "tile_move",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "swap-and-sizes"
+    "pending": true
+  },
+  {
+    "id": "tile.spanKey",
+    "gesture": "Span a tile group a band that way by key or its menu, or give it back",
+    "verb": "tile_span",
+    "owner": "tile-verbs",
+    "pending": true
   },
   {
     "id": "sizes.evenOut",
     "gesture": "Even out the tile sizes",
     "verb": "group_arrange",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "swap-and-sizes"
+    "pending": true
   },
   {
     "id": "sizes.divider",
     "gesture": "Resize with a divider",
     "verb": "group_arrange",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "swap-and-sizes"
+    "pending": true
   },
   {
     "id": "sizes.closeTile",
     "gesture": "Close a tile",
     "verb": "tile_close",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "swap-and-sizes"
+    "pending": true
   },
   {
     "id": "layout.undo",
@@ -643,8 +638,7 @@
     "gesture": "Redo a layout change",
     "verb": "layout_redo",
     "owner": "layout-undo",
-    "pending": true,
-    "gestureWork": "swap-and-sizes"
+    "pending": true
   },
   {
     "id": "sizes.expand",
@@ -729,5 +723,21 @@
     "owner": null,
     "pending": false,
     "gestureWork": "story-workspace"
+  },
+  {
+    "id": "permissionCard.allow",
+    "gesture": "Allow a permission ask once on its card",
+    "verb": "permission_answer",
+    "owner": null,
+    "pending": false,
+    "gestureWork": "permission-card"
+  },
+  {
+    "id": "permissionCard.deny",
+    "gesture": "Deny a permission ask on its card",
+    "verb": "permission_answer",
+    "owner": null,
+    "pending": false,
+    "gestureWork": "permission-card"
   }
 ]

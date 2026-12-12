@@ -186,3 +186,22 @@ describe.each(REGISTERED_AGENT_CLIS)(
     });
   },
 );
+
+describe("row and instance marks", () => {
+  it("map every row state to the one mark vocabulary, archived to none", async () => {
+    const { ROW_MARK, INSTANCE_MARK } = await import("./agent-row-state");
+    expect(ROW_MARK).toEqual({
+      needs: "question",
+      running: "thinking",
+      broken: "error",
+      ready: "ready",
+      archived: null,
+    });
+    expect(INSTANCE_MARK).toEqual({
+      needs: "question",
+      running: "thinking",
+      unknown: "unknown",
+      idle: "ready",
+    });
+  });
+});

@@ -26,10 +26,7 @@ use crate::commands::field_schema::{
 };
 use crate::commands::pipeline_format::canonical_field_key;
 use crate::commands::status_taxonomy::{StatusState, TAXONOMY_FILENAME};
-use crate::context_repo::{
-    path_to_team_content_dir, with_branch_lock, write_edit_to_workdir, AppliedEdit,
-    TEAM_CONTENT_DIR,
-};
+use crate::context_repo::{with_branch_lock, write_edit_to_workdir, AppliedEdit, TEAM_CONTENT_DIR};
 
 // ----- AC-4 / AC-8: persist via the ONE generic writer ------------------------
 
@@ -263,7 +260,8 @@ pub(crate) fn team_config_write_block_reason(org_root: &str, team: &str) -> Opti
     let Some(home) = home else {
         return Some("codesense home is unresolved".to_string());
     };
-    let content_dir = path_to_team_content_dir(Path::new(org_root), team);
+    let content_dir =
+        crate::commands::paths::fixed_file_dir(Path::new(org_root), team, SCHEMA_FILENAME);
     // Resolve symlinks where the dir exists (matches `resolve_writable_target`); fall
     // back to the lexical path so `is_installed_path`'s own containment proof still runs.
     let resolved = std::fs::canonicalize(&content_dir).unwrap_or(content_dir);
@@ -405,7 +403,8 @@ pub async fn declare_team_field(
         let new_def = build_declared_field(&field)?;
         declare_field_rmw(&org_root, &team, new_def)?;
 
-        let content_dir = path_to_team_content_dir(Path::new(&org_root), &team);
+        let content_dir =
+            crate::commands::paths::fixed_file_dir(Path::new(&org_root), &team, SCHEMA_FILENAME);
         Ok(load_field_schema_from(&content_dir))
     })
     .await

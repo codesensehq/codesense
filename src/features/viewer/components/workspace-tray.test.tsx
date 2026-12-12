@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { openNativeMenu } from "@/features/shell/native-menu-openers";
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { render, screen, fireEvent, act, cleanup } from "@/test-utils";
+import { render, screen, fireEvent, act, cleanup, within } from "@/test-utils";
 
 vi.mock("@/shared/lib/team-key", async (original) => ({
   ...(await original<typeof import("@/shared/lib/team-key")>()),
@@ -9,7 +9,6 @@ vi.mock("@/shared/lib/team-key", async (original) => ({
 }));
 vi.mock("@/tauri/commands", () => ({
   avatarPacksListForTeam: vi.fn().mockResolvedValue({ packs: [], warnings: [] }),
-  workspaceGroupEdit: vi.fn(),
   saveAppState: vi.fn().mockResolvedValue(undefined),
   loadAppState: vi.fn().mockResolvedValue("{}"),
   listNotes: vi.fn().mockResolvedValue([]),
@@ -58,7 +57,7 @@ vi.mock("../lib/terminal-close", async (importOriginal) => ({
 import { useLaunchSheetStore } from "@/features/agents/lib/launch-sheet";
 vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }) }));
 import * as commands from "@/tauri/commands";
-import { toast } from "sonner";
+import { FOREMAN_WORKSPACE_ID } from "@/shared/lib/foreman-workspace";
 import { WorkspaceTray, selectionBarStyle } from "./workspace-tray";
 import { useWorktreeRosterStore } from "../stores/worktree-roster-store";
 import type { WorktreeRow } from "@/tauri/commands";
@@ -98,8 +97,6 @@ beforeEach(() => {
   useViewerStore.setState({
     foregroundLayout: {},
     foregroundLayoutByRail: {},
-    workspaceGroupVersionsByTeam: {},
-    customGroupsByTeam: {},
     activeWorkspace: { [TEAM]: A },
     workspaces: { [TEAM]: [story(A), story(B)] },
     softClosedWorkspaces: { [TEAM]: { [M]: shadow(M) } },
@@ -109,7 +106,6 @@ beforeEach(() => {
   });
   seedTabs(A, B, M);
   vi.clearAllMocks();
-  vi.mocked(commands.workspaceGroupEdit).mockReset();
   // The roster's listing answers with what the store already holds unless a test says otherwise.
   vi.mocked(commands.listManagedWorktrees).mockImplementation(async () => ({
     rows: useWorktreeRosterStore.getState().rows ?? [],
@@ -250,6 +246,17 @@ describe("WorkspaceTray (SW-EW-33)", () => {
     ]);
   });
 
+  it("the Foreman workspace's chip offers Hide and End, as any workspace's", () => {
+    const F = FOREMAN_WORKSPACE_ID;
+    useViewerStore.setState({ workspaces: { [TEAM]: [story(A), story(F)] } });
+    seedTabs(F);
+    renderTray();
+    const chip = () => document.querySelector(`[data-tray-chip="${F}"] button`) as HTMLElement;
+    fireEvent.contextMenu(chip());
+    expect(screen.getByText("Hide")).toBeInTheDocument();
+    expect(screen.getByText("End")).toBeInTheDocument();
+  });
+
   it("never vanishes — zero workspaces still shows the launcher", () => {
     useViewerStore.setState({
       workspaces: { [TEAM]: [] },
@@ -292,17 +299,11 @@ describe("WorkspaceTray (SW-EW-33)", () => {
     expect(useViewerStore.getState().workspaceTraySeenCoachmark).toBe(true);
   });
 
-  it("renders the flat/grouped mode toggle in flat mode too (reachable to switch)", () => {
+  it("offers no way to group the strip by epic: no toggle, and no epic rail in flat mode", () => {
     renderTray();
-    expect(screen.getByTestId("workspace-tray-mode-toggle")).toBeInTheDocument();
-    // flat mode → no epic rail
+    expect(screen.queryByTestId("workspace-tray-mode-toggle")).not.toBeInTheDocument();
     expect(screen.queryByTestId("workspace-epic-rail")).not.toBeInTheDocument();
-  });
-
-  it("the toggle flips trayMode flat → grouped (AC-2)", () => {
-    renderTray();
-    fireEvent.click(screen.getByTestId("workspace-tray-mode-toggle"));
-    expect(useViewerStore.getState().trayMode[TEAM]).toBe("grouped");
+    expect(useViewerStore.getState().trayMode[TEAM] ?? "flat").toBe("flat");
   });
 
   // SW-CW-2: the 2px left bar's "one meaning at a time" precedence. The epic hue is the epic
@@ -326,6 +327,13 @@ describe("WorkspaceTray (SW-EW-33)", () => {
     it("unselected root (no epic) → no bar", () => {
       expect(selectionBarStyle(false, undefined)).toBeUndefined();
     });
+  });
+
+  it("with no workspace active (its last tile closed), every chip stays listed and none is selected", () => {
+    useViewerStore.setState({ activeWorkspace: {} });
+    renderTray();
+    const chips = [A, B].map((id) => document.querySelector(`[data-tray-chip="${id}"]`)!);
+    for (const chip of chips) expect(chip.getAttribute("data-active")).toBe("false");
   });
 
   it("SW-CW-2 AC-2/AC-3: the selected chip is structural, not an accent ring", () => {
@@ -452,8 +460,8 @@ describe("WorkspaceTray — a workspace pill wears no epic hue", () => {
   });
 });
 
-describe("WorkspaceTray — picking an epic while the CLI is closed", () => {
-  it("an epic that resumes a workspace reopens the panel to it", () => {
+describe("WorkspaceTray — picking an epic while the CLI is closed leaves it closed", () => {
+  it("an epic that resumes a workspace leaves the panel closed", () => {
     useViewerStore.setState({
       layoutMode: "viewer",
       terminalVisible: false,
@@ -463,8 +471,8 @@ describe("WorkspaceTray — picking an epic while the CLI is closed", () => {
     fireEvent.click(document.querySelector('[data-epic-rail-pill="beta"]')!);
     const s = useViewerStore.getState();
     expect(s.activeWorkspace[TEAM]).toBe(B1);
-    expect(s.layoutMode).toBe("shared");
-    expect(s.terminalVisible).toBe(true);
+    expect(s.layoutMode).toBe("viewer");
+    expect(s.terminalVisible).toBe(false);
   });
 });
 
@@ -540,7 +548,7 @@ describe("WorkspaceTray — grouped mode (SW-EW-38)", () => {
         onNewWorkspace={vi.fn()}
       />,
     );
-    fireEvent.click(screen.getByTestId("workspace-tray-mode-toggle")); // flat → grouped
+    act(() => useViewerStore.getState().setTrayMode(TEAM, "grouped"));
     expect(useViewerStore.getState().selectedEpicDirName[TEAM]).toBe("beta");
   });
 
@@ -605,17 +613,7 @@ describe("WorkspaceTray — grouped mode (SW-EW-38)", () => {
     expect(chipIds()).toEqual([A1]);
   });
 
-  it("closes an open chip context menu when the tray mode flips (no orphaned menu)", () => {
-    renderGroupedTray(A1);
-    const chipBtn = document.querySelector(`[data-tray-chip="${A1}"] button`) as HTMLElement;
-    fireEvent.contextMenu(chipBtn);
-    expect(screen.getByText("Hide")).toBeInTheDocument();
-    // Flip grouped → flat: the chip the menu came from can unmount; menu must close.
-    fireEvent.click(screen.getByTestId("workspace-tray-mode-toggle"));
-    expect(screen.queryByText("Hide")).not.toBeInTheDocument();
-  });
-
-  it("AC-8/R6: an empty grouped tray still shows the launcher + the mode toggle", () => {
+  it("AC-8/R6: an empty grouped tray still shows the launcher", () => {
     useViewerStore.setState({
       workspaces: { [TEAM]: [] },
       softClosedWorkspaces: { [TEAM]: {} },
@@ -632,7 +630,6 @@ describe("WorkspaceTray — grouped mode (SW-EW-38)", () => {
       />,
     );
     expect(screen.getByTestId("workspace-tray-launcher")).toBeInTheDocument();
-    expect(screen.getByTestId("workspace-tray-mode-toggle")).toBeInTheDocument();
     expect(railKeys()).toEqual([]);
   });
 
@@ -698,9 +695,9 @@ describe("WorkspaceTray — grouped mode (SW-EW-38)", () => {
     expect(useViewerStore.getState().activeWorkspace[TEAM]).toBe(B1);
   });
 
-  it("OC-6 AC3: the rail keydown self-gate leaves the mode toggle's native behavior intact", () => {
+  it("OC-6 AC3: the rail keydown self-gate leaves a control beside the rail alone", () => {
     renderGroupedTray(A1);
-    const toggle = screen.getByTestId("workspace-tray-mode-toggle");
+    const toggle = screen.getByTestId("workspace-tray-launcher");
     const alpha = document.querySelector('[data-epic-rail-pill="alpha"]') as HTMLButtonElement;
     toggle.focus();
     const ev = new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true });
@@ -762,11 +759,6 @@ describe("WorkspaceTray — console (full-screen CLI) placement", () => {
     expect(screen.getByTestId("workspace-tray-children")).toBeInTheDocument();
     expect(slot.querySelector('[data-testid="workspace-tray-children"]')).toBeNull();
     expect(chipIds()).toEqual([B1]); // beta's story
-  });
-
-  it("grouped: the mode toggle is reachable in the title-bar slot", () => {
-    const slot = setupConsole("grouped");
-    expect(slot.querySelector('[data-testid="workspace-tray-mode-toggle"]')).toBeTruthy();
   });
 
   it("flat: portals the whole switcher into the slot, NO bottom story row", () => {
@@ -887,16 +879,6 @@ describe("WorkspaceTray — shared one-row bar in both placements", () => {
     expect(inner.className).not.toContain("max-h-[6.5rem]");
   });
 
-  it("flat shared: the right-pinned mode toggle stays on row 1 (no h-full, self-start)", () => {
-    useViewerStore.setState({ trayMode: { [TEAM]: "flat" } });
-    renderTray();
-    // The pin lives on the toggle's row-1 slot: a fixed 32px row, pinned to the top.
-    const slot = screen.getByTestId("workspace-tray-mode-toggle").parentElement!;
-    expect(slot.className).not.toMatch(/(^|\s)h-full(\s|$)/);
-    expect(slot.className).toContain("self-start");
-    expect(slot.className).toContain("h-8");
-  });
-
   it("flat shared: the trailing CLI controls are pinned to row 1 at fixed height", () => {
     useViewerStore.setState({ trayMode: { [TEAM]: "flat" } });
     render(
@@ -994,6 +976,8 @@ describe("a pill click in the tray", () => {
     vi.useFakeTimers();
     try {
       useViewerStore.getState().setAgentsPaneTeamHidden(TEAM, true);
+      // The reveal asks only of a pane that is already open.
+      useViewerStore.setState({ layoutMode: "shared", terminalVisible: true });
       renderTray();
       const button = document.querySelector(`[data-tray-chip="${B}"] button`) as HTMLElement;
       fireEvent.click(button);
@@ -1145,8 +1129,8 @@ it("Launch agent here on a context pill preselects that worktree in the sheet", 
   useLaunchSheetStore.getState().close();
 });
 
-describe("custom workspace group menus", () => {
-  it("creates inline, rejects invalid names, and keeps the full title on the rail", async () => {
+describe("the workspace menu", () => {
+  it("offers no group items on a pill", () => {
     useViewerStore.setState({
       trayMode: { [TEAM]: "grouped" },
       selectedEpicDirName: { [TEAM]: "" },
@@ -1156,262 +1140,31 @@ describe("custom workspace group menus", () => {
       document.querySelector<HTMLElement>(`[data-tray-chip="${A}"] button[data-pill-select]`)!,
       { clientX: 20, clientY: 30 },
     );
-    fireEvent.click(screen.getByRole("menuitem", { name: "New group…" }));
-    expect(screen.getByRole("dialog", { name: "New group" })).toBeInTheDocument();
-    const input = screen.getByRole("textbox", { name: "Group name" });
-    fireEvent.keyDown(input, { key: "Enter" });
-    expect(input).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByText("Type a name, or press Esc to cancel.")).toBeInTheDocument();
-    const group = { id: "created", name: "Release checks", workspaceIds: [A] };
-    vi.mocked(commands.workspaceGroupEdit).mockResolvedValueOnce({
-      status: "ok",
-      teamKey: TEAM,
-      groups: [group],
-      group,
-      revision: 11,
-    });
-    fireEvent.change(input, { target: { value: " Release checks " } });
-    await act(async () => fireEvent.keyDown(input, { key: "Enter" }));
-    expect(commands.workspaceGroupEdit).toHaveBeenCalledWith(TEAM, {
-      action: "create",
-      name: "Release checks",
-      workspaceIds: [A],
-      pruneEmpty: true,
-    });
-    await act(async () => new Promise(requestAnimationFrame));
-    const rail = screen.getByRole("button", { name: /Group Release checks, 1 workspace/ });
-    expect(rail).toHaveAttribute("title", "Release checks");
-    expect(useViewerStore.getState().selectedEpicDirName[TEAM]).toBe(" group:created");
-    rail.focus();
-    fireEvent.keyDown(rail, { key: "F10", shiftKey: true });
-    fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
-    expect(screen.getByRole("textbox", { name: "Group name" })).toHaveValue("Release checks");
-    fireEvent.keyDown(screen.getByRole("textbox", { name: "Group name" }), { key: "Tab" });
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(rail).toHaveFocus();
+    const menu = screen.getByRole("menu", { name: "Workspace actions" });
+    expect(within(menu).getByRole("menuitem", { name: "Hide" })).toBeInTheDocument();
+    expect(within(menu).queryByText(/group/i)).toBeNull();
   });
-  it.each(["Escape", "Tab", "outside"])("cancels inline creation with %s", async (key) => {
-    renderTray();
-    fireEvent.contextMenu(
-      document.querySelector<HTMLElement>(`[data-tray-chip="${A}"] button[data-pill-select]`)!,
-      { clientX: 20, clientY: 30 },
-    );
-    fireEvent.click(screen.getByRole("menuitem", { name: "New group…" }));
-    const input = screen.getByRole("textbox", { name: "Group name" });
-    fireEvent.change(input, { target: { value: "Never created" } });
-    if (key === "outside") {
-      fireEvent.blur(input);
-      fireEvent.click(screen.getByRole("dialog").parentElement!);
-    } else fireEvent.keyDown(input, { key });
-    expect(commands.workspaceGroupEdit).not.toHaveBeenCalled();
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  });
-  it("sends a move operation while a simultaneous MCP add is in flight", async () => {
-    const target = { id: "target", name: "Target", workspaceIds: [A] };
-    const source = { id: "source", name: "Source", workspaceIds: [B] };
-    useViewerStore.setState({
-      trayMode: { [TEAM]: "flat" },
-      customGroupsByTeam: { [TEAM]: [target, source] },
-    });
-    let finish!: (result: import("../lib/workspace-groups").GroupResult) => void;
-    vi.mocked(commands.workspaceGroupEdit).mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-    );
-    renderTray();
-    fireEvent.contextMenu(
-      document.querySelector<HTMLElement>(`[data-tray-chip="${B}"] button[data-pill-select]`)!,
-      { clientX: 20, clientY: 30 },
-    );
-    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Move to group" }), {
-      key: "ArrowRight",
-    });
-    await act(async () => {});
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Target, 1 workspace" }));
-    expect(commands.workspaceGroupEdit).toHaveBeenCalledWith(TEAM, {
-      action: "add",
-      groupId: "target",
-      workspaceId: B,
-      pruneEmpty: true,
-    });
-    act(() =>
-      useViewerStore.getState().applyWorkspaceGroups({
-        teamKey: TEAM,
-        revision: 50,
-        groups: [{ ...target, workspaceIds: [A, M] }, source],
-      }),
-    );
-    await act(async () =>
-      finish({
-        status: "ok",
-        teamKey: TEAM,
-        revision: 51,
-        groups: [{ ...target, workspaceIds: [A, M, B] }],
-      }),
-    );
-    expect(useViewerStore.getState().customGroupsByTeam[TEAM][0].workspaceIds).toEqual([A, M, B]);
-  });
-  it("New group on a sole member prunes its old group and Undo restores position and layout", async () => {
-    const solo = { id: "solo", name: "Solo", workspaceIds: [A] };
-    const empty = { id: "empty", name: "Reserved", workspaceIds: [] };
-    const created = { id: "new", name: "New", workspaceIds: [A] };
-    const layout = { root: null };
-    useViewerStore.setState({
-      customGroupsByTeam: { [TEAM]: [solo, empty] },
-      foregroundLayoutByRail: { [TEAM]: { " group:solo": layout as never } },
-    });
-    renderTray();
-    fireEvent.contextMenu(
-      document.querySelector<HTMLElement>(`[data-tray-chip="${A}"] button[data-pill-select]`)!,
-      { clientX: 20, clientY: 30 },
-    );
-    fireEvent.click(screen.getByRole("menuitem", { name: "New group…" }));
-    const input = screen.getByRole("textbox", { name: "Group name" });
-    fireEvent.change(input, { target: { value: "New" } });
-    vi.mocked(commands.workspaceGroupEdit).mockResolvedValueOnce({
-      status: "ok",
-      teamKey: TEAM,
-      revision: 52,
-      groups: [empty, created],
-      group: created,
-    });
-    await act(async () => fireEvent.keyDown(input, { key: "Enter" }));
-    expect(useViewerStore.getState().customGroupsByTeam[TEAM]).toEqual([empty, created]);
-    expect(useViewerStore.getState().foregroundLayoutByRail[TEAM][" group:solo"]).toBeUndefined();
-    const undo = vi.mocked(toast).mock.calls.at(-1)![1]!.action as unknown as {
-      onClick: () => void;
-    };
-    vi.mocked(commands.workspaceGroupEdit).mockResolvedValueOnce({
-      status: "ok",
-      teamKey: TEAM,
-      revision: 53,
-      groups: [solo, empty],
-    });
-    await act(async () => undo.onClick());
-    expect(commands.workspaceGroupEdit).toHaveBeenLastCalledWith(TEAM, {
-      action: "restore",
-      group: solo,
-      index: 0,
-      pruneGroupId: created.id,
-    });
-    expect(useViewerStore.getState().customGroupsByTeam[TEAM]).toEqual([solo, empty]);
-    expect(useViewerStore.getState().foregroundLayoutByRail[TEAM][" group:solo"]).toEqual(layout);
-  });
-  it("lists empty destinations and deletes the last UI member with Undo while keeping every workspace", async () => {
-    const group = { id: "solo", name: "Solo", workspaceIds: [A] };
-    const empty = { id: "empty", name: "Empty", workspaceIds: [] };
-    const layout = { root: null };
-    const reservedLayout = { root: null };
-    useViewerStore.setState({
-      customGroupsByTeam: { [TEAM]: [group, empty] },
-      foregroundLayoutByRail: {
-        [TEAM]: { " group:solo": layout as never, " group:empty": reservedLayout as never },
-      },
-    });
-    renderTray();
-    fireEvent.contextMenu(
-      document.querySelector<HTMLElement>(`[data-tray-chip="${A}"] button[data-pill-select]`)!,
-      { clientX: 20, clientY: 30 },
-    );
-    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Move to group" }), {
-      key: "ArrowRight",
-    });
-    await act(async () => {});
-    expect(screen.getByRole("menuitemradio", { name: "Empty, 0 workspaces" })).toBeInTheDocument();
-    expect(screen.getByRole("menuitemradio", { name: "Solo, 1 workspace" })).toHaveAttribute(
-      "aria-checked",
-      "true",
-    );
-    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-    fireEvent.contextMenu(
-      document.querySelector<HTMLElement>(`[data-tray-chip="${A}"] button[data-pill-select]`)!,
-      { clientX: 20, clientY: 30 },
-    );
-    vi.mocked(commands.workspaceGroupEdit).mockResolvedValueOnce({
-      status: "ok",
-      teamKey: TEAM,
-      groups: [empty],
-      revision: 12,
-    });
-    await act(async () =>
-      fireEvent.click(screen.getByRole("menuitem", { name: "Remove from group" })),
-    );
-    expect(useViewerStore.getState().customGroupsByTeam[TEAM]).toEqual([empty]);
-    expect(useViewerStore.getState().workspaces[TEAM]).toHaveLength(2);
-    expect(useViewerStore.getState().foregroundLayoutByRail[TEAM][" group:solo"]).toBeUndefined();
-    expect(toast).toHaveBeenCalledWith(
-      expect.stringContaining("had no other workspaces"),
-      expect.objectContaining({
-        duration: 10000,
-        action: expect.objectContaining({ label: "Undo" }),
-      }),
-    );
-    vi.mocked(commands.workspaceGroupEdit).mockResolvedValueOnce({
-      status: "ok",
-      teamKey: TEAM,
-      groups: [group, empty],
-      revision: 13,
-    });
-    const undo = vi.mocked(toast).mock.calls.at(-1)![1]!.action as unknown as {
-      onClick: () => void;
-    };
-    await act(async () => undo.onClick());
-    expect(useViewerStore.getState().customGroupsByTeam[TEAM]).toEqual([group, empty]);
-    expect(useViewerStore.getState().foregroundLayoutByRail[TEAM][" group:solo"]).toEqual(layout);
-    expect(commands.workspaceGroupEdit).toHaveBeenLastCalledWith(TEAM, {
-      action: "restore",
-      group,
-      index: 0,
-    });
-    expect(useViewerStore.getState().foregroundLayoutByRail[TEAM][" group:empty"]).toEqual(
-      reservedLayout,
-    );
-  });
-});
 
-it("dashboard workspace and group heads use the tray menu and keep dashboard focus after edits", async () => {
-  const invoker = document.createElement("button");
-  document.body.append(invoker);
-  renderTray();
-  const request = {
-    teamKey: TEAM,
-    contentRoot: "/ctx",
-    anchorRect: { x: 20, y: 30, width: 0, height: 0 },
-    owner: {},
-    onClose: () => invoker.focus(),
-  };
-  expect(
-    openNativeMenu({ ...request, row: { kind: "workspace", workspaceId: "unknown" } }),
-  ).toBeNull();
-  expect(openNativeMenu({ ...request, row: { kind: "group", groupId: "unknown" } })).toBeNull();
-  act(() => {
+  it("a dashboard's workspace head uses it, and a group head opens none", () => {
+    renderTray();
+    const request = {
+      teamKey: TEAM,
+      contentRoot: "/ctx",
+      anchorRect: { x: 20, y: 30, width: 0, height: 0 },
+      owner: {},
+      onClose: () => {},
+    };
     expect(
-      openNativeMenu({ ...request, row: { kind: "workspace", workspaceId: A } }),
-    ).not.toBeNull();
+      openNativeMenu({ ...request, row: { kind: "workspace", workspaceId: "unknown" } }),
+    ).toBeNull();
+    expect(openNativeMenu({ ...request, row: { kind: "group", groupId: "g" } })).toBeNull();
+    act(() => {
+      expect(
+        openNativeMenu({ ...request, row: { kind: "workspace", workspaceId: A } }),
+      ).not.toBeNull();
+    });
+    const menu = screen.getByRole("menu", { name: "Workspace actions" });
+    expect(within(menu).queryByText(/group/i)).toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
   });
-  fireEvent.click(screen.getByRole("menuitem", { name: "New group…" }));
-  const group = { id: "dashboard-group", name: "Dashboard", workspaceIds: [A] };
-  vi.mocked(commands.workspaceGroupEdit).mockResolvedValueOnce({
-    status: "ok",
-    teamKey: TEAM,
-    groups: [group],
-    group,
-    revision: 11,
-  });
-  const input = screen.getByRole("textbox", { name: "Group name" });
-  fireEvent.change(input, { target: { value: group.name } });
-  await act(async () => fireEvent.keyDown(input, { key: "Enter" }));
-  await act(async () => new Promise(requestAnimationFrame));
-  expect(invoker).toHaveFocus();
-  act(() => {
-    expect(
-      openNativeMenu({ ...request, row: { kind: "group", groupId: group.id } }),
-    ).not.toBeNull();
-  });
-  expect(screen.getByRole("menuitem", { name: "Rename…" })).toBeInTheDocument();
-  expect(screen.getByRole("menuitem", { name: "Delete group" })).toBeInTheDocument();
-  fireEvent.keyDown(document, { key: "Escape" });
-  invoker.remove();
 });

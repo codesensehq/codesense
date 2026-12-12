@@ -99,10 +99,12 @@ pub(crate) fn viewer_setting(json: &str, key: &str) -> Option<serde_json::Value>
         .map(serde_json::Value::take)
 }
 
-/// The tiles release flag's local setting, `viewer.settings.tiles`: on only when it is the
-/// boolean `true`. Missing, malformed or any other value is off, so no migration is needed.
+/// The tiles release flag's local setting, `viewer.settings.tiles`: a saved boolean is kept,
+/// and anything else (missing, malformed or not a boolean) is the default, on.
 pub(crate) fn parse_tiles_setting(json: &str) -> bool {
-    viewer_setting(json, "tiles") == Some(serde_json::Value::Bool(true))
+    viewer_setting(json, "tiles")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(true)
 }
 
 /// Resolve the contexts dir path without creating it (or its parent). Single
@@ -508,26 +510,29 @@ mod tests {
     // ----- The tiles release flag's local setting -----------------------------
 
     #[test]
-    fn the_tiles_setting_is_on_only_when_it_is_true() {
+    fn a_saved_tiles_setting_is_kept() {
         let at =
             |value: &str| format!(r#"{{ "viewer": {{ "settings": {{ "tiles": {value} }} }} }}"#);
         assert!(parse_tiles_setting(&at("true")));
-        for off in ["false", "\"true\"", "1", "null", "{}", "[]"] {
-            assert!(!parse_tiles_setting(&at(off)), "{off}");
-        }
+        assert!(!parse_tiles_setting(&at("false")));
     }
 
     #[test]
-    fn a_missing_tiles_setting_is_off() {
+    fn a_missing_or_non_boolean_tiles_setting_is_on() {
+        let at =
+            |value: &str| format!(r#"{{ "viewer": {{ "settings": {{ "tiles": {value} }} }} }}"#);
+        for value in ["\"false\"", "0", "null", "{}", "[]"] {
+            assert!(parse_tiles_setting(&at(value)), "{value}");
+        }
         for json in [
             "{}",
             r#"{ "viewer": {} }"#,
             r#"{ "viewer": { "settings": {} } }"#,
-            r#"{ "settings": { "tiles": true } }"#,
+            r#"{ "settings": { "tiles": false } }"#,
             "not json {{",
             "",
         ] {
-            assert!(!parse_tiles_setting(json), "{json}");
+            assert!(parse_tiles_setting(json), "{json}");
         }
     }
 
@@ -810,29 +815,4 @@ mod dashboard_policy_tests {
             "the echo of the app's own save must not send verbs back to a load"
         );
     }
-}
-
-pub(crate) fn save_workspace_groups(
-    app: &tauri::AppHandle,
-    principal: &str,
-    team: &str,
-    groups: serde_json::Value,
-    revision: u64,
-) -> Result<(), String> {
-    profile_workspace::save_groups(&app_state_path(app)?, principal, team, groups, revision)
-}
-#[tauri::command]
-pub async fn workspace_group_edit(
-    app: tauri::AppHandle,
-    team_key: String,
-    edit: serde_json::Value,
-    expected_principal: Option<String>,
-) -> Result<serde_json::Value, String> {
-    super::interactive_gate::InteractiveGate::admit("workspace_group_edit")
-        .map_err(|e| e.to_string())?;
-    let expected = expected_principal.ok_or("Choose a local profile before editing groups")?;
-    await_blocking("workspace_group_edit", move || {
-        crate::mcp::workspace_groups::apply(&app, &team_key, edit, Some(&expected))
-    })
-    .await
 }

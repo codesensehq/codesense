@@ -7,7 +7,7 @@ use serde_json::json;
 fn all_registered_verbs_name_a_grantable_capability() {
     for verb in builtin_registry().all() {
         assert!(
-            capabilities::known(&verb.grant),
+            capabilities::known(&verb.grant) || verb.grant == capabilities::MCP_CALL_GRANT,
             "{} names unknown capability {:?}",
             verb.name,
             verb.grant
@@ -191,6 +191,22 @@ fn open_frame_admits_registered_verbs_except_inbox_media_and_team_safe_denies_te
             verb.name.as_str(),
             "loadMedia" | "gifSearch" | "gifProvider" | "gifPicked" | "openGifSettings"
         ) {
+            assert!(matches!(
+                Dispatcher::default().dispatch_frame(
+                    &record,
+                    &verb.name,
+                    json!({}),
+                    &Policy::default(),
+                    0
+                ),
+                Decision::Deny { .. }
+            ));
+            continue;
+        }
+        // The `mcp.*` verbs ask for the grant of the server they name, which an open frame does not
+        // hold by default; with no server they ask for one no frame holds
+        // (`the_mcp_verbs_need_the_grant_of_the_server_they_name`).
+        if matches!(verb.name.as_str(), "mcp.tools" | "mcp.call") {
             assert!(matches!(
                 Dispatcher::default().dispatch_frame(
                     &record,
@@ -652,5 +668,213 @@ fn the_host_only_capability_is_never_granted() {
         };
         let grant = policy.effective_grant("board", "right-pane", "private", &declared, &declared);
         assert!(!grant.iter().any(|g| g == registry::HOST_ONLY), "{grant:?}");
+    }
+}
+
+fn mcp_grant(
+    policy: &Policy,
+    dashboard: &str,
+    slot: &str,
+    scope: &str,
+    declared: &[&str],
+) -> Vec<String> {
+    let declared: Vec<String> = declared.iter().map(|s| (*s).to_owned()).collect();
+    policy
+        .effective_grant(dashboard, slot, scope, &declared, &capabilities::full())
+        .into_iter()
+        .filter(|g| g.starts_with(capabilities::MCP_CALL_PREFIX))
+        .collect()
+}
+
+fn mcp_policy(preset: Preset, overrides: serde_json::Value) -> Policy {
+    serde_json::from_value(json!({"preset": preset, "perDashboard": overrides})).unwrap()
+}
+
+/// Local tiles and private dashboards hold exactly the servers they declare, under either
+/// preset; nothing grants the family wholesale.
+#[test]
+fn private_and_local_pages_hold_the_servers_they_declare() {
+    for preset in [Preset::Open, Preset::TeamSafe] {
+        let policy = mcp_policy(preset, json!({}));
+        for scope in ["private", "built-in"] {
+            assert_eq!(
+                mcp_grant(
+                    &policy,
+                    "board",
+                    "right-pane",
+                    scope,
+                    &[
+                        "mcp:call:codesense",
+                        "mcp:call:gmail",
+                        "mcp:call:gmail",
+                        "mcp:call:*"
+                    ]
+                ),
+                vec!["mcp:call:codesense", "mcp:call:gmail"],
+                "{preset:?} {scope}"
+            );
+            assert!(mcp_grant(&policy, "board", "right-pane", scope, &[]).is_empty());
+        }
+    }
+}
+
+/// Messages never hold it, by declaration or by override, under either preset.
+#[test]
+fn a_message_never_holds_mcp_call() {
+    for preset in [Preset::Open, Preset::TeamSafe] {
+        let policy = mcp_policy(
+            preset,
+            json!({"board": {"grant": ["mcp:call:gmail", "sessions:read"]}}),
+        );
+        for (slot, scope) in [
+            ("message", "message"),
+            ("message", "private"),
+            ("right-pane", "message"),
+        ] {
+            for dashboard in ["board", "other"] {
+                assert!(
+                    mcp_grant(&policy, dashboard, slot, scope, &["mcp:call:gmail"]).is_empty(),
+                    "{preset:?} {dashboard} {slot} {scope}"
+                );
+            }
+        }
+    }
+}
+
+/// Team content holds the servers it declares (the hub then limits it to their `read_tools`),
+/// except in the dock, which follows the active team; the person's per-dashboard override
+/// names the servers anywhere.
+#[test]
+fn team_content_holds_the_mcp_call_servers_it_declares() {
+    for preset in [Preset::Open, Preset::TeamSafe] {
+        let policy = mcp_policy(
+            preset,
+            json!({"board": {"grant": ["mcp:call:gmail", "sessions:read"]}}),
+        );
+        for slot in ["right-pane", "centre"] {
+            assert_eq!(
+                mcp_grant(&policy, "other", slot, "team", &["mcp:call:gmail"]),
+                vec!["mcp:call:gmail"],
+                "{preset:?} {slot}: declared"
+            );
+            assert!(
+                mcp_grant(&policy, "other", slot, "team", &[]).is_empty(),
+                "{preset:?} {slot}: undeclared"
+            );
+        }
+        assert!(
+            mcp_grant(&policy, "other", "dock", "team", &["mcp:call:gmail"]).is_empty(),
+            "{preset:?} dock: declared"
+        );
+        for slot in ["right-pane", "centre", "dock"] {
+            assert_eq!(
+                mcp_grant(&policy, "board", slot, "team", &[]),
+                vec!["mcp:call:gmail"],
+                "{preset:?} {slot}: overridden"
+            );
+        }
+        // The override replaces the declaration: it names the servers, not the page.
+        assert_eq!(
+            mcp_grant(&policy, "board", "right-pane", "team", &["mcp:call:other"]),
+            vec!["mcp:call:gmail"]
+        );
+    }
+    // An override that does not name the family grants none, even with it declared.
+    let policy = mcp_policy(Preset::Open, json!({"board": {"grant": ["sessions:read"]}}));
+    assert!(mcp_grant(&policy, "board", "right-pane", "team", &["mcp:call:gmail"]).is_empty());
+}
+
+/// The dock follows the active team, so a declaration does not reach it either.
+#[test]
+fn the_dock_does_not_take_mcp_call_from_a_declaration() {
+    let policy = mcp_policy(Preset::TeamSafe, json!({}));
+    assert!(mcp_grant(&policy, "other", "dock", "private", &["mcp:call:gmail"]).is_empty());
+}
+
+#[test]
+fn the_scope_and_slot_ceilings_exclude_the_family_for_message_and_dock() {
+    assert!(capabilities::scope_allows("private", "mcp:call:gmail"));
+    assert!(capabilities::scope_allows("team", "mcp:call:gmail"));
+    assert!(!capabilities::scope_allows("message", "mcp:call:codesense"));
+    assert!(capabilities::slot_allows("right-pane", "mcp:call:gmail"));
+    assert!(!capabilities::slot_allows("message", "mcp:call:gmail"));
+    assert!(!capabilities::slot_allows("dock", "mcp:call:gmail"));
+}
+
+/// A page declares the family in its `codesense:capabilities` meta, and a malformed one is
+/// refused at validation.
+#[test]
+fn a_page_can_declare_a_well_formed_mcp_call_capability() {
+    let html = r#"<meta name="codesense:capabilities" content="sessions:read, mcp:call:gmail">"#;
+    let declaration = crate::panes::DashboardDeclaration::from_html(html);
+    assert_eq!(
+        declaration.capabilities,
+        vec!["sessions:read", "mcp:call:gmail"]
+    );
+    assert!(declaration.validate().is_ok());
+    let bad = r#"<meta name="codesense:capabilities" content="mcp:call:*">"#;
+    assert!(crate::panes::DashboardDeclaration::from_html(bad)
+        .validate()
+        .is_err());
+}
+
+/// `mcp.tools` and `mcp.call` ask for the grant of the server they name, and a missing or
+/// malformed server asks for one no frame holds.
+#[test]
+fn the_mcp_verbs_need_the_grant_of_the_server_they_name() {
+    let registry = builtin_registry();
+    let store = FrameStore::default();
+    let mut record = store.mint(
+        9321,
+        FrameGrant {
+            frame_id: String::new(),
+            principal: "human".into(),
+            dashboard: "board".into(),
+            slot: "right-pane".into(),
+            team: None,
+            scope: "open".into(),
+        },
+        "/ctx".into(),
+        "/ctx/board.html".into(),
+        "/ctx".into(),
+        FramePolicy::default(),
+        None,
+    );
+    let caller = Caller::from(&record);
+    for verb in ["mcp.tools", "mcp.call"] {
+        let spec = registry.get(verb).unwrap();
+        assert_eq!(
+            spec.required_capability(&caller, &json!({"server":"gmail","tool":"x"})),
+            "mcp:call:gmail"
+        );
+        for args in [json!({}), json!({"server":7}), json!({"server":"Gm ail"})] {
+            let needed = spec.required_capability(&caller, &args);
+            assert!(!capabilities::known(&needed), "{verb} {args}: {needed}");
+        }
+        // Holding another server's grant, or the in-process one, is not enough.
+        record.effective_grant = vec!["mcp:call:codesense".into(), "mcp:call:other".into()];
+        assert_eq!(
+            Dispatcher::default().dispatch_frame(
+                &record,
+                verb,
+                json!({"server":"gmail","tool":"x"}),
+                &Policy::default(),
+                0
+            ),
+            Decision::Deny {
+                reason: "denied: grant".into()
+            }
+        );
+        record.effective_grant = vec!["mcp:call:gmail".into()];
+        assert!(matches!(
+            Dispatcher::default().dispatch_frame(
+                &record,
+                verb,
+                json!({"server":"gmail","tool":"x"}),
+                &Policy::default(),
+                0
+            ),
+            Decision::Admit { .. }
+        ));
     }
 }

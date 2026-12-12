@@ -172,7 +172,9 @@ beforeEach(() => {
 describe("CommandPaletteMount", () => {
   it("indexes ALL teams incl. curated-out ones (G1/AC-2 curation transparency)", () => {
     render(<CommandPaletteMount />);
-    // The curated-out "hidden" team is reachable from the palette.
+    // The curated-out "hidden" team is reachable from the palette. The app's actions lead the
+    // unsearched list, so search for the teams.
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "team" } });
     expect(screen.getByText("hidden")).toBeInTheDocument();
     expect(screen.getByText("shown")).toBeInTheDocument();
   });
@@ -182,7 +184,7 @@ describe("CommandPaletteMount", () => {
     // The dialog strips the viewer extension from the label (".md" → ""), so the
     // row reads "epic"; the sublabel matches the ordinary file's path.
     expect(screen.getByText("epic")).toBeInTheDocument();
-    expect(screen.getByText("shown · e/epic.md")).toBeInTheDocument();
+    expect(screen.getByText("e/epic.md")).toBeInTheDocument();
   });
 
   it("Enter opens the stronger object match over a weak recent file, also on the next search", () => {
@@ -217,6 +219,8 @@ describe("CommandPaletteMount", () => {
         : [],
     );
     render(<CommandPaletteMount />);
+    // Wait for the index through a query: unfiltered, the actions fill the list's first rows.
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "target" } });
     await screen.findByText("target");
     const searchAndOpen = () => {
       const input = screen.getByRole("combobox");
@@ -273,6 +277,7 @@ describe("CommandPaletteMount", () => {
     );
     act(() => useUiStore.setState({ commandPaletteOpen: false }));
     act(() => useUiStore.setState({ commandPaletteOpen: true }));
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "team" } });
     await waitFor(() => expect(screen.getByText("hidden")).toBeInTheDocument());
     expect(mockListContextFiles).toHaveBeenCalledTimes(2);
   });
@@ -312,11 +317,36 @@ describe("CommandPaletteMount", () => {
       activeWorkspace: { "acme:shown": "previous-workspace" },
     });
     render(<CommandPaletteMount />);
+    // Through a query: unfiltered, the actions can push the team rows past the list's end.
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "hidden" } });
     fireEvent.click(screen.getByText("hidden"));
     expect(useOrgStore.getState().activeTeamName).toBe("hidden");
     expect(useViewerStore.getState().contextHistory.back).toEqual([
       { teamKey: "acme:shown", workspaceId: "previous-workspace" },
     ]);
+  });
+
+  it("works with no workspace active (the last workspace tile closed): it lists and opens", () => {
+    useOrgStore.setState({ activeTeamName: "shown" });
+    useViewerStore.setState({ contextHistory: EMPTY_CONTEXT_HISTORY, activeWorkspace: {} });
+    render(<CommandPaletteMount />);
+    expect(screen.getByText("epic")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "hidden" } });
+    fireEvent.click(screen.getByText("hidden"));
+    expect(useOrgStore.getState().activeTeamName).toBe("hidden");
+  });
+
+  it("offers no team with tiles on: no Create team, no team rows, no team in the placeholder", () => {
+    tiles.on = true;
+    render(<CommandPaletteMount />);
+    const input = screen.getByPlaceholderText("Jump to a repo or epic — or run an action…");
+    expect(screen.queryByText("Create team…")).toBeNull();
+    for (const name of ["shown", "hidden"]) {
+      fireEvent.change(input, { target: { value: name } });
+      expect(screen.queryByText(name)).toBeNull();
+    }
+    fireEvent.change(input, { target: { value: "create team" } });
+    expect(screen.queryByText("Create team…")).toBeNull();
   });
 
   it("selecting Create team opens the team-management tab in create mode", () => {
@@ -411,6 +441,46 @@ describe("CommandPaletteMount", () => {
     render(<CommandPaletteMount />);
     expect(screen.getByText("Open pane: Board")).toBeInTheDocument();
     expect(screen.queryByText("Open pane: Agents")).not.toBeInTheDocument();
+  });
+
+  it("with the right slot on, offers only the panes a tile shows", () => {
+    useOrgStore.setState({ activeTeamName: "shown" });
+    const pane = (id: string, title: string, withRef: boolean): PaneEntry =>
+      ({
+        id,
+        title,
+        scope: "team",
+        team: "shown",
+        path: `/p/${id}.html`,
+        panesDir: "/p",
+        panelId: `pane:acme:shown/${id}`,
+        declaration: { slots: ["right-pane"], capabilities: [] },
+        ...(withRef ? { dashboardRef: { scope: "team", org: "acme", team: "shown", id } } : {}),
+      }) as PaneEntry;
+    usePaneStore.getState().setListing(
+      "acme:shown",
+      {
+        contentRoot: "/ctx",
+        chain: ["shown"],
+        panes: [pane("board", "Board", true), pane("loose", "Loose", false)],
+      },
+      {},
+    );
+    // Turning the bottom slot on can change the layout mode too, so the case restores the store.
+    const before = useViewerStore.getState();
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+    useViewerStore.getState().applyLayout({ kind: "rightSlot", on: true });
+    try {
+      render(<CommandPaletteMount />);
+      expect(screen.getByText("Open pane: Board")).toBeInTheDocument();
+      expect(screen.queryByText("Open pane: Loose")).not.toBeInTheDocument();
+    } finally {
+      useViewerStore.setState(before, true);
+      // The palette's list is capped: leftover panes would push later cases' rows out of it.
+      usePaneStore
+        .getState()
+        .setListing("acme:shown", { contentRoot: "/ctx", chain: ["shown"], panes: [] }, {});
+    }
   });
 
   describe("story dashboard", () => {
@@ -533,6 +603,28 @@ describe("an action that names what it acts on", () => {
       available.mockRestore();
       label.mockRestore();
       run.mockRestore();
+    }
+  });
+});
+
+describe("an action that can't act where focus is", () => {
+  it("lists no row while it says why (as Arrange does with focus in right), and one again after", () => {
+    const listed = SHORTCUT_ACTIONS.find((a) => a.id === "help.docs")!;
+    let reason: string | undefined = "Not here";
+    listed.unavailableReason = () => reason;
+    try {
+      render(<CommandPaletteMount />);
+      const search = () =>
+        fireEvent.change(screen.getByRole("combobox"), { target: { value: "codesense help" } });
+      search();
+      expect(screen.queryByText("CodeSense Help")).toBeNull();
+      act(() => useUiStore.setState({ commandPaletteOpen: false }));
+      reason = undefined;
+      act(() => useUiStore.setState({ commandPaletteOpen: true }));
+      search();
+      expect(screen.getByText("CodeSense Help")).toBeInTheDocument();
+    } finally {
+      delete listed.unavailableReason;
     }
   });
 });

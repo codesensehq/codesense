@@ -34,7 +34,7 @@ pub(super) fn desktop() -> DesktopCli {
         },
         starter: Starter {
             name: "Codex",
-            description: "Codex with its defaults and your own login. Starts with the team's AGENTS.md when it has one.",
+            description: "Codex with its defaults and your own login. Starts with the repo's AGENTS.md when it has one.",
             unattended_name: "Codex (unattended)",
             unattended_description: "Codex that runs without asking for permission (approval never, no sandbox), for unattended background work.",
         },

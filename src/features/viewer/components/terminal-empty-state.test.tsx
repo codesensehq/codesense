@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, fireEvent, act } from "@testing-library/react";
-import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
-import { useShortcutsStore } from "@/shared/stores/shortcuts-store";
+import { describe, it, expect, vi } from "vitest";
+import { render, screen, fireEvent } from "@testing-library/react";
 import { TerminalEmptyState } from "./terminal-empty-state";
 
 describe("TerminalEmptyState — SW-EW-18 AC-8", () => {
@@ -22,6 +20,18 @@ describe("TerminalEmptyState — SW-EW-18 AC-8", () => {
   it("the CTA reads 'Open workspace' (SW-EW-30 relabel)", () => {
     render(<TerminalEmptyState onOpenWorkspace={vi.fn()} />);
     expect(screen.getByTestId("terminal-empty-state-open")).toHaveTextContent("Open workspace");
+  });
+
+  it("with no action, its copy names none: the heading alone, and neither action", () => {
+    for (const backgroundCount of [0, 2]) {
+      const { unmount } = render(<TerminalEmptyState backgroundCount={backgroundCount} />);
+      const state = screen.getByTestId("terminal-empty-state");
+      expect(state).toHaveTextContent("No workspace open");
+      expect(state.textContent).not.toMatch(/open a story|open one|start an agent|start another/i);
+      expect(screen.queryByTestId("terminal-empty-state-open")).toBeNull();
+      expect(screen.queryByTestId("terminal-empty-state-start-agent")).toBeNull();
+      unmount();
+    }
   });
 });
 
@@ -73,42 +83,5 @@ describe("TerminalEmptyState — Start an agent (G6)", () => {
   it("without a way to start one, offers only Open workspace", () => {
     render(<TerminalEmptyState onOpenWorkspace={vi.fn()} />);
     expect(screen.queryByTestId("terminal-empty-state-start-agent")).toBeNull();
-  });
-});
-
-describe("TerminalEmptyState — the hide line (SV-GHI-2)", () => {
-  afterEach(() => useShortcutsStore.setState({ shortcuts: {} }));
-
-  it("says the current binding hides the terminal", () => {
-    render(<TerminalEmptyState onOpenWorkspace={vi.fn()} />);
-    const line = screen.getByTestId("terminal-empty-state-hide-hint");
-    expect(line).toHaveTextContent(`${formatKeystrokeDisplay("CmdOrCtrl+\\")} hides the terminal`);
-    expect(line.querySelector("kbd")).toHaveTextContent(formatKeystrokeDisplay("CmdOrCtrl+\\"));
-  });
-
-  it("follows a rebind", () => {
-    render(<TerminalEmptyState onOpenWorkspace={vi.fn()} />);
-    act(() =>
-      useShortcutsStore.setState({ shortcuts: { "viewer.toggle-terminal": "CmdOrCtrl+Alt+J" } }),
-    );
-    expect(screen.getByTestId("terminal-empty-state-hide-hint")).toHaveTextContent(
-      `${formatKeystrokeDisplay("CmdOrCtrl+Alt+J")} hides the terminal`,
-    );
-  });
-
-  it("is absent when the action is unbound", () => {
-    useShortcutsStore.setState({ shortcuts: { "viewer.toggle-terminal": "" } });
-    render(<TerminalEmptyState onOpenWorkspace={vi.fn()} />);
-    expect(screen.queryByTestId("terminal-empty-state-hide-hint")).toBeNull();
-    expect(screen.queryByText(/hides the terminal/)).toBeNull();
-  });
-
-  it("is plain text, not a control or a tab stop", () => {
-    render(<TerminalEmptyState onOpenWorkspace={vi.fn()} />);
-    const line = screen.getByTestId("terminal-empty-state-hide-hint");
-    expect(line.tagName).toBe("P");
-    expect(line.querySelector("button, a, [tabindex], [role]")).toBeNull();
-    expect(line.closest("button, a")).toBeNull();
-    expect(line).not.toHaveAttribute("tabindex");
   });
 });

@@ -9,9 +9,11 @@ import { render, waitFor, cleanup } from "@testing-library/react";
 
 // Seam: ⌘W forwarded from a dashboard frame. Over a maximized surface it leaves that surface
 // through the overlay's own frame-escape event; with none open it closes the file tab as before.
-const { tauriInvoke, closeActiveFileTab } = vi.hoisted(() => ({
+const { tauriInvoke, closeActiveFileTab, emitTo, win } = vi.hoisted(() => ({
   tauriInvoke: vi.fn(),
   closeActiveFileTab: vi.fn(),
+  emitTo: vi.fn(async () => {}),
+  win: { label: "main" },
 }));
 vi.mock("@tauri-apps/api/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@tauri-apps/api/core")>();
@@ -20,8 +22,17 @@ vi.mock("@tauri-apps/api/core", async (importOriginal) => {
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async () => () => {}),
   emit: vi.fn(async () => {}),
+  emitTo,
 }));
 vi.mock("@/shared/lib/close-active-file-tab", () => ({ closeActiveFileTab }));
+vi.mock("@/shared/lib/current-window", async (importActual) => ({
+  ...(await importActual<typeof import("@/shared/lib/current-window")>()),
+  currentWindowLabel: () => win.label,
+  isMainWindow: () => win.label === "main",
+}));
+
+import { TAB_ITEM_KIND } from "@/shared/windows/item-key";
+import { installSliceSource, type SliceView } from "@/shared/windows/slice";
 
 import { HtmlViewer } from "./html-viewer";
 
@@ -53,6 +64,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  win.label = "main";
   cleanup();
   vi.unstubAllGlobals();
   document.body.querySelectorAll("[data-fullscreen]").forEach((el) => el.remove());
@@ -110,5 +122,35 @@ describe("a forwarded ⌘W from a dashboard frame", () => {
       pane: { contentRoot: ROOT, panesDir: "/ctx/acme/default/panes", fileName: "board.html" },
     });
     expect(closeActiveFileTab).not.toHaveBeenCalled();
+  });
+});
+
+describe("a forwarded ⌘W from a dashboard frame in a satellite", () => {
+  const ITEM = { kind: TAB_ITEM_KIND, team: "acme", id: DOC };
+  let slice: SliceView = { label: "pane-1", layoutRef: null, items: [ITEM] };
+  installSliceSource({ current: () => slice, subscribe: () => () => {} });
+
+  const invoked = (cmd: string) => tauriInvoke.mock.calls.filter(([c]) => c === cmd);
+
+  beforeEach(() => {
+    win.label = "pane-1";
+  });
+
+  it("closes the satellite's item, not main's file tab, and forwards nothing", async () => {
+    slice = { label: "pane-1", layoutRef: null, items: [ITEM] };
+    await mountAndForwardCmdW();
+    await waitFor(() => expect(invoked("window_close_item")).toHaveLength(1));
+    expect(invoked("window_close_item")[0][1]).toEqual({ key: ITEM });
+    expect(invoked("window_close_self")).toHaveLength(0);
+    expect(closeActiveFileTab).not.toHaveBeenCalled();
+    expect(emitTo).not.toHaveBeenCalled();
+  });
+
+  it("closes an empty satellite's window", async () => {
+    slice = { label: "pane-1", layoutRef: null, items: [] };
+    await mountAndForwardCmdW();
+    await waitFor(() => expect(invoked("window_close_self")).toHaveLength(1));
+    expect(invoked("window_close_item")).toHaveLength(0);
+    expect(emitTo).not.toHaveBeenCalled();
   });
 });

@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import type { ViewerState, Workspace } from "@/shared/stores/viewer-store";
 
 import { tilesLandmarkLabel } from "./tiles-landmark-label";
-import { customRailKey } from "./workspace-groups";
 
 const TEAM = "acme:default";
 const story = { id: "ws-1", kind: "story", storyId: "AB-12" } as Workspace;
@@ -16,7 +15,7 @@ function state(rail?: string): ViewerState {
     activeWorkspace: { [TEAM]: story.id },
     trayMode: rail === undefined ? {} : { [TEAM]: "grouped" },
     selectedEpicDirName: rail === undefined ? {} : { [TEAM]: rail },
-    customGroupsByTeam: { [TEAM]: [{ id: "g1", name: "Release" }] },
+    terminalLayout: { tiles: true },
   } as unknown as ViewerState;
 }
 
@@ -25,8 +24,7 @@ describe("the tiles landmark's name", () => {
     expect(tilesLandmarkLabel(state(), TEAM)).toBe("Workspace: AB-12");
   });
 
-  it("names the group whose tiles show", () => {
-    expect(tilesLandmarkLabel(state(customRailKey("g1")), TEAM)).toBe("Group: Release");
+  it("names the epic rail whose tiles show", () => {
     expect(tilesLandmarkLabel(state("release-epic"), TEAM)).toBe("Group: Release Epic");
   });
 

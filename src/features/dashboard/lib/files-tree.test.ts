@@ -91,6 +91,8 @@ async function boot(
     },
     theme: vi.fn(async () => {}),
     ready: vi.fn(),
+    openFile: vi.fn(async (_args: any) => ({})),
+    invoke: vi.fn(async (_verb: string, _args: any) => ({})),
   };
   (window as any).codesense = cs;
   vi.stubGlobal(
@@ -117,6 +119,8 @@ async function boot(
     flush: () => cs.onFlush.mock.calls[0][0](),
     writeUi: cs.setUiState,
     ready: cs.ready,
+    openFile: cs.openFile,
+    invoke: cs.invoke,
     resolveFiles,
     rebind: () =>
       slotChanged({ team: { org: "acme", team: "other-child" }, currentFile: child.path }),
@@ -324,6 +328,41 @@ it("R3 loads unopened ancestors when same-team slot selection changes", async ()
       document.querySelector('[data-path="/content/folder/a.md"][aria-selected="true"]'),
     ).toBeTruthy(),
   );
+});
+it("a click opens a file as a preview; a double click or ⌘-click keeps it; ⌥-click inserts its path", async () => {
+  const pane = await boot();
+  document.querySelector<HTMLElement>('[data-path="/content/folder"]')!.click();
+  await waitFor(() =>
+    expect(document.querySelector('[data-path="/content/folder/a.md"]')).toBeTruthy(),
+  );
+  const row = () => document.querySelector<HTMLElement>('[data-path="/content/folder/a.md"]')!;
+  const path = "/content/folder/a.md";
+  row().dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  expect(pane.openFile).toHaveBeenLastCalledWith({ path, preview: true });
+  row().dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  expect(pane.openFile).toHaveBeenLastCalledWith({ path, preview: false });
+  pane.openFile.mockClear();
+  row().dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true }));
+  expect(pane.openFile).toHaveBeenLastCalledWith({ path, preview: false });
+  pane.openFile.mockClear();
+  row().dispatchEvent(new MouseEvent("click", { bubbles: true, altKey: true }));
+  expect(pane.invoke).toHaveBeenCalledWith("sendPrompt", {
+    handle: "active",
+    text: path,
+    submit: false,
+  });
+  expect(pane.openFile).not.toHaveBeenCalled();
+});
+it("↵ on a file goes to it at once", async () => {
+  const pane = await boot();
+  document.querySelector<HTMLElement>('[data-path="/content/folder"]')!.click();
+  await waitFor(() =>
+    expect(document.querySelector('[data-path="/content/folder/a.md"]')).toBeTruthy(),
+  );
+  const row = document.querySelector<HTMLElement>('[data-path="/content/folder/a.md"]')!;
+  row.focus();
+  row.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  expect(pane.openFile).toHaveBeenLastCalledWith({ path: "/content/folder/a.md", preview: false });
 });
 it("R4 allows folding a selected file's parent and Collapse all", async () => {
   const pane = await boot();

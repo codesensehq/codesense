@@ -132,6 +132,120 @@ fn artifact_filename(run_id: &str) -> Option<String> {
     RunArtifactKind::Plain.filename(run_id)
 }
 
+/// What a picture's bytes become in a persisted run artifact.
+pub(crate) const IMAGE_OMITTED: &str = "[image omitted]";
+
+/// The shortest base64 stretch that is taken for picture bytes outside an image block.
+const BASE64_RUN_MIN: usize = 256;
+
+/// `text` with no picture an agent was shown in it, for a run artifact: each JSON line's image
+/// blocks get [`IMAGE_OMITTED`] for their `data`, and any other long base64 stretch (a line cut
+/// short, or a picture inside an encoded string) becomes [`IMAGE_OMITTED`] too. Runs before any
+/// tail bound, so a cut never splits a picture. A line with neither comes back as it was.
+pub(crate) fn omit_images(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains("\"image\"")
+        && !text
+            .as_bytes()
+            .split(|b| !is_base64(*b))
+            .any(is_picture_run)
+    {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len().min(64 * 1024));
+    for line in text.split_inclusive('\n') {
+        let (body, end) = line.strip_suffix('\n').map_or((line, ""), |b| (b, "\n"));
+        let mut reserialized = None;
+        if body.contains("\"image\"") {
+            if let Ok(mut value) = serde_json::from_str::<serde_json::Value>(body) {
+                if omit_image_data(&mut value) {
+                    if let Ok(line) = serde_json::to_string(&value) {
+                        reserialized = Some(line);
+                    }
+                }
+            }
+        }
+        omit_base64_runs(reserialized.as_deref().unwrap_or(body), &mut out);
+        out.push_str(end);
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+/// Give every image block in `value` [`IMAGE_OMITTED`] for its `data` (an MCP block's own, or a
+/// `source.data` as the CLI shapes it); whether anything changed.
+fn omit_image_data(value: &mut serde_json::Value) -> bool {
+    let mut changed = false;
+    match value {
+        serde_json::Value::Object(fields) => {
+            if fields.get("type").and_then(serde_json::Value::as_str) == Some("image") {
+                changed |= omit_data(fields.get_mut("data"));
+                changed |= omit_data(fields.get_mut("source").and_then(|s| s.get_mut("data")));
+            }
+            for field in fields.values_mut() {
+                changed |= omit_image_data(field);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                changed |= omit_image_data(item);
+            }
+        }
+        _ => {}
+    }
+    changed
+}
+
+/// Put [`IMAGE_OMITTED`] in place of a string `data`; whether it changed.
+fn omit_data(data: Option<&mut serde_json::Value>) -> bool {
+    match data {
+        Some(data) if serde_json::Value::as_str(data).is_some_and(|d| d != IMAGE_OMITTED) => {
+            *data = IMAGE_OMITTED.into();
+            true
+        }
+        _ => false,
+    }
+}
+
+fn is_base64(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=')
+}
+
+/// Whether `run` (all base64 alphabet) reads as encoded bytes rather than a long word: long
+/// enough, mixing cases and digits, and drawing on a wide part of the alphabet.
+fn is_picture_run(run: &[u8]) -> bool {
+    if run.len() < BASE64_RUN_MIN {
+        return false;
+    }
+    let mut seen = [false; 128];
+    for b in run {
+        seen[usize::from(*b)] = true;
+    }
+    let any = |range: std::ops::RangeInclusive<u8>| range.into_iter().any(|b| seen[usize::from(b)]);
+    any(b'A'..=b'Z')
+        && any(b'a'..=b'z')
+        && any(b'0'..=b'9')
+        && seen.iter().filter(|s| **s).count() >= 16
+}
+
+/// Push `line` to `out` with each base64 stretch that [reads as encoded
+/// bytes](is_picture_run) as [`IMAGE_OMITTED`]. The alphabet is ASCII, so every cut is on a char
+/// boundary.
+fn omit_base64_runs(line: &str, out: &mut String) {
+    let bytes = line.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        let len = bytes[at..].iter().take_while(|b| is_base64(**b)).count();
+        if is_picture_run(&bytes[at..at + len]) {
+            out.push_str(IMAGE_OMITTED);
+        } else {
+            out.push_str(&line[at..at + len]);
+        }
+        at += len;
+        let other = bytes[at..].iter().take_while(|b| !is_base64(**b)).count();
+        out.push_str(&line[at..at + other]);
+        at += other;
+    }
+}
+
 /// Keep only the last `budget` bytes of `bytes`, sliced on a UTF-8 boundary, prefixed with a
 /// one-line `…[N bytes truncated]` marker when clipped. The END of a captured run holds its
 /// outcome/error, so the tail is the signal. The ONE keep-the-tail truncator in the tree, so
@@ -174,13 +288,17 @@ pub fn tail_bounded(bytes: &[u8], budget: usize) -> String {
 /// section when stderr is non-empty (v1 plain-text framing — no schema). Bounded to
 /// [`ARTIFACT_MAX_BYTES`] (keep-the-tail), so the file the viewer reads is always bounded.
 fn render_transcript(stdout: &[u8], stderr: &[u8]) -> String {
+    let stdout = String::from_utf8_lossy(stdout);
+    let stdout = omit_images(&stdout);
     if stderr.is_empty() {
-        return tail_bounded(stdout, ARTIFACT_MAX_BYTES);
+        return tail_bounded(stdout.as_bytes(), ARTIFACT_MAX_BYTES);
     }
+    let stderr = String::from_utf8_lossy(stderr);
+    let stderr = omit_images(&stderr);
     let mut buf = Vec::with_capacity(stdout.len() + stderr.len() + 16);
-    buf.extend_from_slice(stdout);
+    buf.extend_from_slice(stdout.as_bytes());
     buf.extend_from_slice(b"\n--- stderr ---\n");
-    buf.extend_from_slice(stderr);
+    buf.extend_from_slice(stderr.as_bytes());
     tail_bounded(&buf, ARTIFACT_MAX_BYTES)
 }
 
@@ -220,7 +338,7 @@ fn write_raw_terminal_to(dir: &Path, run_id: &str, snapshot: &str) -> bool {
         return false;
     }
     let redacted = crate::shared::secret_scan::redact_secrets(snapshot);
-    let bounded = tail_bounded(redacted.as_bytes(), ARTIFACT_MAX_BYTES);
+    let bounded = tail_bounded(omit_images(&redacted).as_bytes(), ARTIFACT_MAX_BYTES);
     archive_prior_attempt(dir, run_id, RunArtifactKind::RawTerminal);
     crate::shared::fs_atomic::write_bytes_atomic(&dir.join(filename), bounded.as_bytes()).is_ok()
 }
@@ -402,9 +520,125 @@ pub async fn read_run_artifact(run_id: String) -> Result<Option<String>, String>
     .await
 }
 
+/// Base64 of `len` bytes of noise, standing in for a picture an agent was shown.
+#[cfg(test)]
+pub(crate) fn picture_base64(len: usize) -> String {
+    use base64::Engine as _;
+    let mut x: u32 = 0x2545_f491;
+    let bytes: Vec<u8> = (0..len)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x as u8
+        })
+        .collect();
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+/// Whether any 32-character stretch of `b64` survives in `text`.
+#[cfg(test)]
+pub(crate) fn keeps_any_of(text: &str, b64: &str) -> bool {
+    (0..b64.len().saturating_sub(32))
+        .step_by(97)
+        .any(|at| text.contains(&b64[at..at + 32]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A stream-json line whose tool_result carries `b64` as an image block, both as the CLI
+    /// shapes it and as the tool returned it.
+    fn picture_line(b64: &str) -> String {
+        format!(
+            r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"tu_1","content":[{{"type":"text","text":"{{\"messages\":[]}}"}},{{"type":"image","source":{{"type":"base64","media_type":"image/gif","data":"{b64}"}}}}]}}]}},"tool_use_result":[{{"type":"image","data":"{b64}","mimeType":"image/gif"}}]}}"#
+        )
+    }
+
+    #[test]
+    fn a_runs_log_keeps_no_picture_an_agent_was_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let b64 = picture_base64(40 * 1024);
+        let tiny = picture_base64(30);
+        let stdout = format!(
+            "{{\"type\":\"system\",\"subtype\":\"init\"}}\n{}\n{}\n{{\"type\":\"result\",\"result\":\"done\"}}\n",
+            picture_line(&b64),
+            picture_line(&tiny)
+        );
+        write_artifact_to(dir.path(), "run-pic", stdout.as_bytes(), b"").unwrap();
+        let log = std::fs::read_to_string(dir.path().join("run-pic.log")).unwrap();
+        assert!(!keeps_any_of(&log, &b64), "picture bytes reached the log");
+        assert!(
+            !log.contains(&tiny),
+            "a small picture's bytes reached the log"
+        );
+        assert!(log.contains(IMAGE_OMITTED));
+        for line in log.lines() {
+            serde_json::from_str::<serde_json::Value>(line).expect("each line stays JSON");
+        }
+    }
+
+    #[test]
+    fn a_picture_across_the_logs_cut_leaves_none_of_its_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let b64 = picture_base64(600 * 1024);
+        let stdout = format!(
+            "{}\n{}\nTAIL\n",
+            "said and done ".repeat(700 * 1024 / 14),
+            picture_line(&b64)
+        );
+        assert!(stdout.len() > ARTIFACT_MAX_BYTES);
+        write_artifact_to(dir.path(), "run-cut", stdout.as_bytes(), b"").unwrap();
+        let log = std::fs::read_to_string(dir.path().join("run-cut.log")).unwrap();
+        assert!(!keeps_any_of(&log, &b64), "picture bytes reached the log");
+        assert!(log.contains(IMAGE_OMITTED));
+        assert!(log.ends_with("TAIL\n"));
+    }
+
+    #[test]
+    fn a_line_already_cut_short_loses_its_long_base64() {
+        let dir = tempfile::tempdir().unwrap();
+        let b64 = picture_base64(4 * 1024);
+        let stdout = format!("{}\",\"mimeType\":\"image/gif\"}}]}}\nnext\n", &b64[100..]);
+        write_artifact_to(dir.path(), "run-short", stdout.as_bytes(), b"").unwrap();
+        let log = std::fs::read_to_string(dir.path().join("run-short.log")).unwrap();
+        assert!(
+            !keeps_any_of(&log, &b64[100..]),
+            "picture bytes reached the log"
+        );
+        assert!(log.ends_with("next\n"));
+    }
+
+    #[test]
+    fn a_line_without_pictures_is_written_as_it_came() {
+        let dir = tempfile::tempdir().unwrap();
+        let stdout = concat!(
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"sha 0123456789abcdef0123456789abcdef01234567, path a/b/c.rs"}]}}"#,
+            "\n",
+            r#"{"type":"result",  "result":"ok"}"#,
+            "\nplain text\n"
+        );
+        write_artifact_to(dir.path(), "run-plain", stdout.as_bytes(), b"").unwrap();
+        let log = std::fs::read_to_string(dir.path().join("run-plain.log")).unwrap();
+        assert_eq!(log, stdout);
+    }
+
+    #[test]
+    fn a_raw_terminal_snapshot_keeps_no_picture() {
+        let dir = tempfile::tempdir().unwrap();
+        let b64 = picture_base64(8 * 1024);
+        assert!(write_raw_terminal_to(
+            dir.path(),
+            "run-raw",
+            &picture_line(&b64)
+        ));
+        let raw = std::fs::read_to_string(dir.path().join("run-raw.typescript")).unwrap();
+        assert!(
+            !keeps_any_of(&raw, &b64),
+            "picture bytes reached the raw snapshot"
+        );
+    }
 
     #[test]
     fn tail_bounded_returns_whole_input_under_budget() {

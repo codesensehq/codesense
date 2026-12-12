@@ -1,18 +1,39 @@
 // SPDX-License-Identifier: MIT
 import { InboxRole } from "./inbox-role";
-import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Archive, ChevronLeft, Layers } from "lucide-react";
+
+import {
+  discardSend,
+  retrySend,
+  seenSends,
+  usePendingSends,
+  type PendingSend,
+} from "@/shared/lib/pending-sends";
 
 import type { ConversationMessage } from "../api";
 import {
   HUMAN,
   dayHeads,
+  sessionHeads,
+  type SessionHead,
+  type SessionStart,
   isSelf,
   defaultRecipient,
   formatClock,
   heldRoles,
   isRoleKey,
   claimBadge,
+  chatPendingScope,
   labelOf,
   participant,
   messageRowPreview,
@@ -23,9 +44,11 @@ import {
   threadsFor,
   machineLabel,
   msgKey,
+  waitingHint,
   type Thread,
 } from "../model";
 import { useArrivalNote, useUnseenBelow } from "../hooks/use-new-mail";
+import { useDeliveryMarks } from "../hooks/use-delivery-marks";
 import { useRovingThread } from "../hooks/use-roving-thread";
 import { useStickToBottom } from "../hooks/use-stick-to-bottom";
 import type { DeliveryMark } from "../lib/delivery-marks";
@@ -33,6 +56,9 @@ import type { PersonPins } from "../hooks/use-person-pins";
 import { useThreadPins } from "../hooks/use-thread-pins";
 import { pinTitleOf } from "../lib/person-pins";
 import { PinButton, PinFoot, PinLive } from "./person-pin";
+import { isOwnMessage, MessageReactions } from "./message-reactions";
+import { useIsAtCursor } from "@/features/presence/lib/at-cursor";
+import { reactAsHuman } from "@/tauri/commands";
 
 import { GroupRow, GroupChatPane, groupKey, type GroupRoom } from "./group-chat";
 /** The latest message `key` sent, which a Reply to them answers. */
@@ -41,7 +67,13 @@ export const lastFrom = (messages: readonly ConversationMessage[], key: string) 
 import { useAgentChatState } from "./agent-chat-state";
 import { Composer } from "./composer";
 import { ArrivalsNote, JumpToLatest } from "./jump-to-latest";
-import { selfOf, useInboxView, type ReplyRequest } from "./inbox-view-context";
+import {
+  InboxViewProvider,
+  selfOf,
+  useInboxView,
+  type InboxView,
+  type ReplyRequest,
+} from "./inbox-view-context";
 import {
   Avatar,
   ClaimVia,
@@ -50,6 +82,7 @@ import {
   repliesViaKey,
   hasTypedVia,
   Ico,
+  LiveDirectory,
   MessageBody,
   RepliesVia,
   TypedVia,
@@ -61,6 +94,75 @@ const toYou = (ms: readonly ConversationMessage[]) => ms.filter((m) => m.to === 
 
 /** The conversation the pane shows: a thread, or a party with nothing exchanged yet. */
 export type PaneThread = Pick<Thread, "key" | "messages">;
+
+const pendingMessages = new WeakMap<PendingSend, ConversationMessage>();
+
+/** A send the thread does not show yet, as the message it will be: the person's own, to the
+ *  thread's party. One object per send, so a row that did not change keeps its props. */
+function pendingMessage(send: PendingSend, to: string): ConversationMessage {
+  let m = pendingMessages.get(send);
+  if (!m) {
+    m = {
+      id: 0,
+      clientId: send.clientId,
+      team: { org: "", team: "" },
+      from: HUMAN,
+      fromName: HUMAN,
+      to,
+      toName: null,
+      toRole: null,
+      text: send.text,
+      contentType: null,
+      createdAtMs: send.createdAtMs,
+      archivedAtMs: null,
+      inReplyTo: null,
+      via: null,
+      replyTo: null,
+      summary: null,
+      unread: false,
+      delivery: null,
+      kind: "update",
+    };
+    pendingMessages.set(send, m);
+  }
+  return m;
+}
+
+/**
+ * What a message row reads of the view (who it is from, the directory, the roles held), kept
+ * while it reads the same. The view is made again on every read, and a row that read it whole
+ * would render again for each one.
+ */
+function useRowView(view: InboxView): InboxView {
+  const latest = useRef(view);
+  useLayoutEffect(() => {
+    latest.current = view;
+  });
+  const self = view.self ? [...view.self].sort().join("\u0000") : "";
+  // Only what a row draws of a participant: who it is, its colour and its roles. Its state and
+  // progress change with every wake and signal, and no row shows them.
+  const dir = JSON.stringify([...view.dir].map(([k, p]) => [k, p.name, p.kind, p.color, p.roles]));
+  const held = view.held.join("\u0000");
+  return useMemo(
+    // The rest of the view is empty on purpose: a row that reads it gets nothing stale.
+    () => ({
+      me: view.me,
+      self: view.self,
+      dir: view.dir,
+      held: view.held,
+      targets: [],
+      messages: [],
+      roles: [],
+      fallbackTeam: null,
+      source: null,
+      replyTo: (key, inReplyTo) => latest.current.replyTo(key, inReplyTo),
+      goTo: (key) => latest.current.goTo(key),
+    }),
+    // The view itself is left out: only what a row reads of it decides.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [view.me, self, dir, held],
+  );
+}
 
 /**
  * Threads: lanes (Unread · Queued for my role · Conversations) beside the open conversation.
@@ -468,6 +570,14 @@ function ThreadPane({
       : [stateLabel(p.state), p.agent, machineLabel(p)].filter(Boolean).join(" · ");
   const self = selfOf(view);
   const pins = useThreadPins(k, thread.messages, view);
+  // Queued or Delivered on what you send to a session here (a role queue has its claim badge).
+  const marks = useDeliveryMarks({
+    chatKey: k,
+    handle: isRole || p.kind !== "session" ? null : k,
+    team: thread.messages.at(-1)?.team ?? view.fallbackTeam,
+    conversation: thread.messages,
+    loaded: true,
+  });
   return (
     <>
       <div className="ibx-th-head">
@@ -515,6 +625,7 @@ function ThreadPane({
         request={request}
         defaultTo={defaultRecipient(k, self, held, thread.messages)}
         pins={pins}
+        marks={marks}
       />
     </>
   );
@@ -527,7 +638,7 @@ function ThreadPane({
  * compact form: no Reply-to chips under each message, and the quick composer.
  */
 export function Conversation({
-  thread: fullThread,
+  thread: shownThread,
   request,
   defaultTo,
   quick = false,
@@ -540,6 +651,8 @@ export function Conversation({
   compact = false,
   aboveComposer = null,
   composerClosed = null,
+  sessions = NO_SESSIONS,
+  who,
 }: {
   thread: PaneThread;
   request: ReplyRequest | null;
@@ -565,9 +678,44 @@ export function Conversation({
   aboveComposer?: React.ReactNode;
   /** Stands in the composer's place while the agent cannot take messages. */
   composerClosed?: React.ReactNode;
+  /** A role's sessions, oldest first: a divider marks where each later one begins. */
+  sessions?: readonly SessionStart[];
+  /** Who the conversation is with, when the thread's key names something else (a role's chat
+   *  is keyed by the role, not its live session). Defaults to the key. */
+  who?: string;
 }) {
   const view = useInboxView();
+  const rowView = useRowView(view);
   const { dir } = view;
+  // The chat's own sends the thread does not show yet are drawn after its messages, pending,
+  // and each becomes the stored message in place (see `usePendingSends`).
+  const scope = chatPendingScope(shownThread.key);
+  const seen = useMemo(
+    () =>
+      seenSends(
+        shownThread.messages,
+        (m) => m.id,
+        (m) => m.clientId,
+      ),
+    [shownThread.messages],
+  );
+  const pendingSends = usePendingSends(quick ? scope : "", seen);
+  const sendOf = useMemo(() => new Map(pendingSends.map((p) => [p.clientId, p])), [pendingSends]);
+  const fullThread = useMemo(
+    () =>
+      pendingSends.length === 0
+        ? shownThread
+        : {
+            ...shownThread,
+            messages: [
+              ...shownThread.messages,
+              ...pendingSends.map((p) => pendingMessage(p, who ?? shownThread.key)),
+            ],
+          },
+    [shownThread, pendingSends, who],
+  );
+  const retry = useCallback((clientId: string) => retrySend(scope, clientId), [scope]);
+  const dismiss = useCallback((clientId: string) => discardSend(scope, clientId), [scope]);
   // A short agent tile keeps its newest messages only.
   const keepLast = useAgentChatState()?.lastMessages ?? null;
   const thread = useMemo(
@@ -612,6 +760,10 @@ export function Conversation({
   const rovingOn = quick && keys.length > 0;
 
   const heads = dayHeads(thread.messages);
+  const sessionDividers = useMemo(
+    () => sessionHeads(thread.messages, sessions),
+    [thread.messages, sessions],
+  );
   return (
     <>
       {/* Kept mounted while something takes its place, so the scroller keeps its wiring. */}
@@ -623,7 +775,7 @@ export function Conversation({
           // chat its active message is the Tab stop instead.
           tabIndex={rovingOn ? -1 : 0}
           role="region"
-          aria-label={`Conversation with ${labelOf(dir, thread.key)}`}
+          aria-label={`Conversation with ${labelOf(dir, who ?? thread.key)}`}
           data-testid="ibx-msgs"
           onKeyDown={(e) => {
             // Esc closes a pin note and ends an Undo. The arrows, Home and End are the thread's
@@ -637,30 +789,46 @@ export function Conversation({
           }}
         >
           {thread.messages.length === 0 && empty}
-          {thread.messages.map((m, i) => {
-            const head = heads[i];
-            const key = msgKey(m);
-            const grouped = quick && !head && key !== newFrom && follows(thread.messages[i - 1], m);
-            return (
-              <Fragment key={key}>
-                {head && <div className="ibx-day">{head}</div>}
-                {key === newFrom && (
-                  <div className="ibx-new" data-testid="ibx-new">
-                    <span>New</span>
-                  </div>
-                )}
-                <Bubble
-                  m={m}
-                  plain={quick}
-                  grouped={grouped}
-                  avatar={avatars && quick}
-                  mark={marks?.(m) ?? null}
-                  pins={pins}
-                  roving={quick}
-                />
-              </Fragment>
-            );
-          })}
+          <LiveDirectory.Provider value={dir}>
+            <InboxViewProvider value={rowView}>
+              {thread.messages.map((m, i) => {
+                const head = heads[i];
+                const began = sessionDividers.before[i];
+                const key = msgKey(m);
+                const grouped =
+                  quick && !head && !began && key !== newFrom && follows(thread.messages[i - 1], m);
+                const send = m.clientId ? sendOf.get(m.clientId) : undefined;
+                return (
+                  <Fragment key={key}>
+                    {head && <div className="ibx-day">{head}</div>}
+                    {began?.map((h) => (
+                      <SessionDivider key={h.sessionId} head={h} />
+                    ))}
+                    {key === newFrom && (
+                      <div className="ibx-new" data-testid="ibx-new">
+                        <span>New</span>
+                      </div>
+                    )}
+                    <Bubble
+                      m={m}
+                      plain={quick}
+                      grouped={grouped}
+                      avatar={avatars && quick}
+                      mark={send ? null : (marks?.(m) ?? null)}
+                      pins={send ? null : pins}
+                      roving={quick}
+                      send={send}
+                      onRetry={retry}
+                      onDismiss={dismiss}
+                    />
+                  </Fragment>
+                );
+              })}
+              {sessionDividers.after.map((h) => (
+                <SessionDivider key={h.sessionId} head={h} />
+              ))}
+            </InboxViewProvider>
+          </LiveDirectory.Provider>
         </div>
         <JumpToLatest
           unseen={away ? unseen : 0}
@@ -689,6 +857,19 @@ export function Conversation({
   );
 }
 
+const NO_SESSIONS: readonly SessionStart[] = [];
+
+/** Where a role's session begins. The first session draws nothing: it is only where a jump to
+ *  it lands. */
+function SessionDivider({ head }: { head: SessionHead }) {
+  if (!head.label) return <div data-session-divider={head.sessionId} aria-hidden="true" />;
+  return (
+    <div className="ibx-session" role="separator" data-session-divider={head.sessionId}>
+      {head.label}
+    </div>
+  );
+}
+
 /** Within a few minutes after `prev`, from the same sender: drawn under it, without its own
  *  sender and time. A message stamped before `prev` (out of order) starts its own group. */
 const GROUP_MS = 5 * 60_000;
@@ -711,8 +892,15 @@ export const Bubble = memo(function Bubble({
   pins = null,
   roving = false,
   avatar = false,
+  send,
+  onRetry,
+  onDismiss,
 }: {
   m: ConversationMessage;
+  /** The person's send this row stands for while the thread does not show it yet. */
+  send?: PendingSend;
+  onRetry?: (clientId: string) => void;
+  onDismiss?: (clientId: string) => void;
   /** A stop in the chat's roving thread: focusable, and read as one message. */
   roving?: boolean;
   /** Draw the sender's avatar beside the other side's messages: at a run's start, and its
@@ -746,17 +934,22 @@ export const Bubble = memo(function Bubble({
     grouped ? "grouped" : "",
     pinned ? "pinned" : "",
     avatar && !out ? "av" : "",
+    send ? `send-${send.status}` : "",
   ]
     .filter(Boolean)
     .join(" ");
   // A grouped message drops who and when, but keeps every mark its line would carry.
   const repliesTo = repliesViaKey(m);
   const claim = claimBadge(m, dir);
-  const meta = !grouped || term || repliesTo !== null || claim !== null || mark !== null;
+  // Sent or shown at the agent's cursor: the same thread, read or written there.
+  const atCursor = useIsAtCursor(m.team, m.id);
+  const meta =
+    !grouped || term || repliesTo !== null || claim !== null || mark !== null || atCursor;
   return (
     <div
       className={cls}
       data-mid={msgKey(m)}
+      data-send={send?.status}
       role={roving ? "article" : undefined}
       data-tapped={tapped || undefined}
       // On touch the action row shows on a tap, as hover shows it for a pointer.
@@ -769,7 +962,7 @@ export const Bubble = memo(function Bubble({
           {m.from === HUMAN ? "You" : labelOf(dir, m.from)} · {formatClock(m.createdAtMs)}
         </span>
       )}
-      {avatar && !out && !grouped && <Avatar k={m.from} dir={dir} team={m.team} sm />}
+      {avatar && !out && !grouped && <Avatar k={m.from} dir={dir} team={m.team} sm liveDot />}
       {meta && (
         <div className="meta">
           {grouped ? null : plain ? (
@@ -798,11 +991,23 @@ export const Bubble = memo(function Bubble({
           )}
           {term && <TypedVia />}
           {mark && (
-            <span className="ibx-mark" data-mark={mark}>
+            <span
+              className="ibx-mark"
+              data-mark={mark}
+              title={mark === "queued" ? (waitingHint(m, dir, view.roles) ?? undefined) : undefined}
+            >
               {mark === "queued" ? "Queued" : "Delivered"}
             </span>
           )}
-          <ClaimVia badge={claim} />
+          {atCursor && (
+            <span className="ibx-mark" data-mark="at-cursor">
+              at the cursor
+            </span>
+          )}
+          <ClaimVia
+            badge={claim}
+            hint={claim?.kind === "queued" ? waitingHint(m, dir, view.roles) : null}
+          />
           <RepliesVia to={repliesTo} dir={dir} team={m.team} />
         </div>
       )}
@@ -823,7 +1028,33 @@ export const Bubble = memo(function Bubble({
           </div>
         )}
         <MessageBody m={m} liveDashboards={me === HUMAN && !view.self} />
+        {!send && (
+          <MessageReactions
+            messageKey={msgKey(m)}
+            reactions={m.reactions}
+            label={(reactor) => labelOf(dir, reactor)}
+            own={isOwnMessage(m.from)}
+            whose={out ? "your message" : `${labelOf(dir, m.from)}'s message`}
+            onReact={async (emoji, remove) => {
+              const r = await reactAsHuman(m.team, m.id, emoji, remove);
+              if (r.status !== "reacted") throw new Error(r.message);
+            }}
+          />
+        )}
       </div>
+      {send?.status === "failed" && (
+        <div className="ibx-sendfail" role="alert" data-testid="ibx-send-row-failed">
+          <span>Not sent{send.error ? `: ${send.error.replace(/[\s.]+$/, "")}` : ""}</span>
+          {send.retryable && (
+            <button type="button" className="ibx-link" onClick={() => onRetry?.(send.clientId)}>
+              Retry
+            </button>
+          )}
+          <button type="button" className="ibx-link" onClick={() => onDismiss?.(send.clientId)}>
+            Dismiss
+          </button>
+        </div>
+      )}
       {pins && <PinFoot pins={pins} m={m} />}
       {plain ? null : queuedHere ? (
         <div className="ibx-rto">

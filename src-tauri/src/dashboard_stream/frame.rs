@@ -85,6 +85,14 @@ pub struct FrameRecord {
     /// What the page declared at mint, so a rebind recomputes the same grant for a new team.
     #[serde(skip)]
     pub declared: Vec<String>,
+    /// The app tile instance this frame shows, when the host named one at mint
+    /// (`crate::apps::settings::instance_of`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<String>,
+    /// The app's own viewer for a file the person opened outside every context
+    /// ([`crate::commands::person_opens`]): it holds no capability and reads that file alone.
+    #[serde(skip)]
+    pub person_open: bool,
 }
 
 pub struct FrameStore {
@@ -166,6 +174,8 @@ impl FrameStore {
             policy,
             message,
             declared: Vec::new(),
+            instance: None,
+            person_open: false,
         };
         self.records
             .lock()
@@ -182,6 +192,38 @@ impl FrameStore {
         let frame = records.get_mut(id).ok_or("denied: frame released")?;
         frame.records_binding = Some(binding);
         Ok(frame.clone())
+    }
+    /// The ids of the open frames that show app tile instance `instance`.
+    pub fn showing_instance(&self, instance: &str) -> Vec<String> {
+        self.records
+            .lock()
+            .map(|records| {
+                records
+                    .values()
+                    .filter(|r| r.instance.as_deref() == Some(instance))
+                    .map(|r| r.frame_id.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+    /// Names the app tile instance frame `id` shows.
+    /// Makes frame `id` the app's viewer of a file the person opened: no capability, and its
+    /// route reads only its own document. Answers the record as it now stands.
+    pub fn confine_to_person_open(&self, id: &str) -> Option<FrameRecord> {
+        let mut records = Result::ok(self.records.lock())?;
+        let record = records.get_mut(id)?;
+        record.person_open = true;
+        record.effective_grant.clear();
+        record.declared.clear();
+        Some(record.clone())
+    }
+    pub fn set_instance(&self, id: &str, instance: &str) {
+        if let Some(record) = Result::ok(self.records.lock())
+            .as_mut()
+            .and_then(|r| r.get_mut(id))
+        {
+            record.instance = Some(instance.to_string());
+        }
     }
     pub fn declare(&self, id: &str, declared: &[String]) {
         if let Some(record) = self
@@ -258,6 +300,13 @@ impl FrameStore {
         for record in removed {
             self.tokens.revoke(&record.token);
         }
+    }
+    /// Every frame open now.
+    pub fn all(&self) -> Vec<FrameRecord> {
+        self.records
+            .lock()
+            .map(|records| records.values().cloned().collect())
+            .unwrap_or_default()
     }
     pub fn by_id(&self, id: &str) -> Option<FrameRecord> {
         self.records.lock().ok()?.get(id).cloned()

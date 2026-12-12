@@ -1,0 +1,15 @@
+[
+  {
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"items\":[{\"id\":\"it-1\",\"title\":\"Order more coffee filters\",\"status\":\"open\",\"owner\":\"ada\",\"updated\":\"2026-12-08T16:20:00Z\"},{\"id\":\"it-2\",\"title\":\"Book the team lunch\",\"status\":\"open\",\"owner\":\"lin\",\"updated\":\"2026-12-08T11:05:00Z\"},{\"id\":\"it-3\",\"title\":\"Renew the test domain\",\"status\":\"done\",\"owner\":\"sam\",\"updated\":\"2026-12-07T09:40:00Z\"}]}"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  }
+]

@@ -66,6 +66,591 @@
     "module": "records"
   },
   {
+    "name": "app.call",
+    "class": "send",
+    "argsSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "args": {
+          "type": "object"
+        },
+        "verb": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "verb"
+      ],
+      "type": "object"
+    },
+    "resultSchema": {
+      "oneOf": [
+        {
+          "properties": {
+            "result": {
+              "type": "object"
+            },
+            "status": {
+              "const": "ok"
+            }
+          },
+          "required": [
+            "status",
+            "result"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "status": {
+              "const": "cancelled"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "error": {
+              "enum": [
+                "not-granted",
+                "unknown-verb",
+                "invalid-args",
+                "unknown-server",
+                "needs-login",
+                "tool-refused",
+                "upstream",
+                "timeout"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "server": {
+              "type": "string"
+            },
+            "status": {
+              "const": "error"
+            }
+          },
+          "required": [
+            "status",
+            "error",
+            "message"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "mcpTwin": "app_call",
+    "presentationOnlyReason": null,
+    "audited": false,
+    "action": false,
+    "module": "app"
+  },
+  {
+    "name": "app.cancel",
+    "class": "read",
+    "argsSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "verb": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "verb"
+      ],
+      "type": "object"
+    },
+    "resultSchema": {
+      "properties": {
+        "cancelled": {
+          "type": "boolean"
+        },
+        "status": {
+          "const": "ok"
+        }
+      },
+      "required": [
+        "status",
+        "cancelled"
+      ],
+      "type": "object"
+    },
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "mcpTwin": null,
+    "presentationOnlyReason": "ends a held call of the page's own app.call; an agent has no held call",
+    "audited": false,
+    "action": false,
+    "module": "app"
+  },
+  {
+    "name": "app.read",
+    "class": "read",
+    "argsSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "args": {
+          "type": "object"
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool"
+      ],
+      "type": "object"
+    },
+    "resultSchema": {
+      "oneOf": [
+        {
+          "properties": {
+            "content": {
+              "type": "array"
+            },
+            "isError": {
+              "type": "boolean"
+            },
+            "structuredContent": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "content",
+            "isError"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "error": {
+              "enum": [
+                "not-granted",
+                "unknown-server",
+                "needs-login",
+                "tool-refused",
+                "upstream",
+                "timeout"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "server": {
+              "type": "string"
+            },
+            "status": {
+              "const": "error"
+            }
+          },
+          "required": [
+            "status",
+            "error",
+            "message"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "mcpTwin": "tile_read",
+    "presentationOnlyReason": null,
+    "audited": false,
+    "action": false,
+    "module": "app"
+  },
+  {
+    "name": "app.setSettings",
+    "class": "read",
+    "argsSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "patch": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "patch"
+      ],
+      "type": "object"
+    },
+    "resultSchema": {
+      "oneOf": [
+        {
+          "properties": {
+            "settings": {
+              "type": "object"
+            },
+            "status": {
+              "const": "ok"
+            }
+          },
+          "required": [
+            "status",
+            "settings"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "error": {
+              "enum": [
+                "not-granted",
+                "unavailable",
+                "invalid-settings"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "status": {
+              "const": "error"
+            }
+          },
+          "required": [
+            "status",
+            "error",
+            "message"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "mcpTwin": "tile_settings",
+    "presentationOnlyReason": null,
+    "audited": false,
+    "action": false,
+    "module": "app"
+  },
+  {
+    "name": "app.settings",
+    "class": "read",
+    "argsSchema": {
+      "additionalProperties": true,
+      "properties": {},
+      "required": [],
+      "type": "object"
+    },
+    "resultSchema": {
+      "oneOf": [
+        {
+          "properties": {
+            "settings": {
+              "type": "object"
+            },
+            "status": {
+              "const": "ok"
+            }
+          },
+          "required": [
+            "status",
+            "settings"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "error": {
+              "enum": [
+                "not-granted",
+                "unavailable",
+                "invalid-settings"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "status": {
+              "const": "error"
+            }
+          },
+          "required": [
+            "status",
+            "error",
+            "message"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "mcpTwin": "tile_settings",
+    "presentationOnlyReason": null,
+    "audited": false,
+    "action": false,
+    "module": "app"
+  },
+  {
+    "name": "app.signIn",
+    "class": "read",
+    "argsSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "server": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "resultSchema": {
+      "oneOf": [
+        {
+          "properties": {
+            "signedIn": {
+              "type": "boolean"
+            },
+            "started": {
+              "type": "boolean"
+            },
+            "status": {
+              "const": "ok"
+            }
+          },
+          "required": [
+            "status",
+            "started",
+            "signedIn"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "error": {
+              "enum": [
+                "not-granted",
+                "unknown-server",
+                "upstream",
+                "unknown-source",
+                "which-source",
+                "sign-in-failed"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "status": {
+              "const": "error"
+            }
+          },
+          "required": [
+            "status",
+            "error",
+            "message"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "mcpTwin": null,
+    "presentationOnlyReason": "signs the person in to the tile's own server; an agent uses mcp_login",
+    "audited": false,
+    "action": false,
+    "module": "app"
+  },
+  {
+    "name": "app.sources",
+    "class": "read",
+    "argsSchema": {
+      "additionalProperties": true,
+      "properties": {},
+      "required": [],
+      "type": "object"
+    },
+    "resultSchema": {
+      "oneOf": [
+        {
+          "properties": {
+            "sources": {
+              "items": {
+                "properties": {
+                  "server": {
+                    "type": "string"
+                  },
+                  "signIn": {
+                    "properties": {
+                      "checkedAt": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "state": {
+                        "enum": [
+                          "signed-in",
+                          "needs-sign-in",
+                          "unknown"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "state",
+                      "checkedAt"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "server",
+                  "signIn"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "status": {
+              "const": "ok"
+            }
+          },
+          "required": [
+            "status",
+            "sources"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "error": {
+              "enum": [
+                "not-granted",
+                "unknown-server",
+                "upstream"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "status": {
+              "const": "error"
+            }
+          },
+          "required": [
+            "status",
+            "error",
+            "message"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "mcpTwin": null,
+    "presentationOnlyReason": "the tile's own sources and their sign-in state; an agent reads mcp_list",
+    "audited": false,
+    "action": false,
+    "module": "app"
+  },
+  {
+    "name": "app.view",
+    "class": "read",
+    "argsSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "collection": {
+          "type": "string"
+        },
+        "query": {},
+        "rows": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "selected": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "collection",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "resultSchema": {
+      "oneOf": [
+        {
+          "properties": {
+            "cached": {
+              "type": "integer"
+            },
+            "rows": {
+              "type": "integer"
+            },
+            "status": {
+              "const": "ok"
+            }
+          },
+          "required": [
+            "status",
+            "rows",
+            "cached"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "error": {
+              "enum": [
+                "not-granted",
+                "invalid-view"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "status": {
+              "const": "error"
+            }
+          },
+          "required": [
+            "status",
+            "error",
+            "message"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "mcpTwin": "tile_read",
+    "presentationOnlyReason": null,
+    "audited": false,
+    "action": false,
+    "module": "app"
+  },
+  {
     "name": "archive",
     "class": "metadata",
     "argsSchema": {
@@ -981,6 +1566,10 @@
     "argsSchema": {
       "additionalProperties": true,
       "properties": {
+        "cursor": {
+          "minimum": 1,
+          "type": "integer"
+        },
         "ids": {
           "items": {
             "pattern": "^[A-Za-z0-9_-]{1,128}$",
@@ -1069,6 +1658,13 @@
               },
               "maxItems": 10,
               "type": "array"
+            },
+            "next": {
+              "minimum": 1,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "provider": {
               "enum": [
@@ -3231,6 +3827,179 @@
     "audited": true,
     "action": true,
     "module": "inbox"
+  },
+  {
+    "name": "mcp.call",
+    "class": "read",
+    "argsSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "args": {
+          "type": "object"
+        },
+        "server": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "server",
+        "tool"
+      ],
+      "type": "object"
+    },
+    "resultSchema": {
+      "oneOf": [
+        {
+          "properties": {
+            "content": {
+              "type": "array"
+            },
+            "isError": {
+              "type": "boolean"
+            },
+            "structuredContent": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "content",
+            "isError"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "error": {
+              "enum": [
+                "not-granted",
+                "unknown-server",
+                "needs-login",
+                "tool-refused",
+                "upstream",
+                "timeout"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "server": {
+              "type": "string"
+            },
+            "status": {
+              "const": "error"
+            }
+          },
+          "required": [
+            "status",
+            "error",
+            "message"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "grant": "mcp:call:<server>",
+    "inboxTarget": false,
+    "confirmable": false,
+    "mcpTwin": "codesense_call_tool",
+    "presentationOnlyReason": null,
+    "audited": false,
+    "action": false,
+    "module": "mcp"
+  },
+  {
+    "name": "mcp.tools",
+    "class": "read",
+    "argsSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "server": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "server"
+      ],
+      "type": "object"
+    },
+    "resultSchema": {
+      "oneOf": [
+        {
+          "properties": {
+            "tools": {
+              "items": {
+                "properties": {
+                  "description": {
+                    "type": "string"
+                  },
+                  "inputSchema": {
+                    "type": "object"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "readOnly": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "name",
+                  "description",
+                  "inputSchema",
+                  "readOnly"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "tools"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "error": {
+              "enum": [
+                "not-granted",
+                "unknown-server",
+                "needs-login",
+                "tool-refused",
+                "upstream",
+                "timeout"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "server": {
+              "type": "string"
+            },
+            "status": {
+              "const": "error"
+            }
+          },
+          "required": [
+            "status",
+            "error",
+            "message"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "grant": "mcp:call:<server>",
+    "inboxTarget": false,
+    "confirmable": false,
+    "mcpTwin": "codesense_search_tools",
+    "presentationOnlyReason": null,
+    "audited": false,
+    "action": false,
+    "module": "mcp"
   },
   {
     "name": "modelRates",

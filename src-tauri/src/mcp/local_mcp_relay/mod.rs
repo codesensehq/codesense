@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 //! Captured saved-Agent MCP grants. Desktop endpoints stay local; remote stdio uses a typed projection.
 pub(crate) mod config;
-mod http;
+pub(crate) mod http;
 pub(crate) mod identity;
 pub(crate) mod local_grant;
 pub(crate) mod native;
 mod transport;
+pub(crate) use transport::Failures;
 use config::Grant;
 use std::sync::Arc;
 use tauri::Manager;

@@ -77,11 +77,11 @@
     "reason": "The npm packaging of the Geist font, accepted on the Geist OFL-1.1 decision: shipped unmodified with its OFL text."
   },
   "npm:argparse": {
-    "licence": "Python-2.0",
+    "licence": ["Python-2.0", "PSF-2.0"],
     "decision": "accepted",
     "by": "maintainer",
-    "date": "2026-11-04",
-    "reason": "Permissive (PSF-style) licence, compatible with distributing the app under MIT; notices carry its text."
+    "date": "2026-12-09",
+    "reason": "Permissive Python Software Foundation licence (2.x names it Python-2.0, 3.x PSF-2.0), compatible with distributing the app under MIT; notices carry its text."
   },
   "npm:khroma": {
     "licence": "Unknown",
@@ -96,5 +96,12 @@
     "by": "maintainer",
     "date": "2026-11-04",
     "reason": "Public-domain dedication (Unlicense), permissive and compatible with MIT distribution."
+  },
+  "npm:duck": {
+    "licence": "BSD",
+    "decision": "accepted",
+    "by": "maintainer",
+    "date": "2026-12-09",
+    "reason": "Permissive BSD licence, compatible with distributing the app under MIT; notices carry its attribution."
   }
 }

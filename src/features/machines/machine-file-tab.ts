@@ -30,12 +30,9 @@ function machineFileTabTooltip(path: string): string {
   return ref ? machineQualifiedPath({ label: labelOf(ref.machineId) }, ref.absPath) : path;
 }
 
-let registered = false;
-
-/** Register remote doc tabs (`virtual://machine-file/…`) with the viewer. Idempotent. */
+/** Register remote doc tabs (`virtual://machine-file/…`) with the viewer. Idempotent (last
+ *  registration wins), so boot and every open can call it. */
 export function registerMachineFileTab(): void {
-  if (registered) return;
-  registered = true;
   registerVirtualTab(
     MACHINE_FILE_PREFIX,
     machineFileTabTitle,

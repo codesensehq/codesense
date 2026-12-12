@@ -27,8 +27,10 @@
   // Each CLI's own sign-in command: the page never signs anyone in, it only says what to run.
   const LOGIN = { claude: 'claude auth login', codex: 'codex login', opencode: 'opencode auth login' };
   const SKILL = { claude: '/codesense-setup', codex: '$codesense-setup', opencode: '/codesense-setup' };
+  // Claude Code is the default agent: a Mac without it is flagged with this page and command.
+  const CLAUDE = { url: 'https://docs.claude.com/en/docs/claude-code/setup', command: 'npm install -g @anthropic-ai/claude-code' };
   const INSTALL = [
-    ['Install Claude Code', 'https://docs.claude.com/en/docs/claude-code/overview'],
+    ['Install Claude Code', CLAUDE.url],
     ['Install Codex', 'https://github.com/openai/codex'],
     ['Install OpenCode', 'https://opencode.ai'],
   ];
@@ -154,6 +156,66 @@
   };
   const problem = (key, text, ...buttons) =>
     notice(key, el('div', { class: 'alert err', role: 'alert' }, el('span', { class: 'g' }, '!'), el('span', {}, text), el('span', { class: 'acts' }, ...buttons)));
+
+  const claudeStep = (...buttons) =>
+    el(
+      'div',
+      { class: 'claude-step', 'data-step': 'claude-missing' },
+      el('p', {}, 'Claude Code is not installed on this Mac. It is the agent CLI CodeSense starts by default, and setup runs in it.'),
+      el(
+        'p',
+        {},
+        el('a', { href: CLAUDE.url, target: '_blank', rel: 'noopener noreferrer' }, 'Install Claude Code'),
+        ' from its install page, or with Node: ',
+        el('code', {}, CLAUDE.command),
+        '. Sign in once with ',
+        el('code', {}, LOGIN.claude),
+        ', then check again.',
+      ),
+      ...buttons,
+    );
+  // A Mac with another agent CLI can still run setup, so the missing Claude is only flagged.
+  const paintClaudeMissing = () => {
+    if (S.list.some((item) => item.id === 'claude')) {
+      notice('claude', null);
+      return;
+    }
+    notice(
+      'claude',
+      el(
+        'div',
+        { class: 'alert warn', role: 'status', 'data-notice': 'claude' },
+        el('span', { class: 'g' }, '▲'),
+        el(
+          'span',
+          {},
+          'Claude Code is not installed on this Mac. ',
+          el('a', { href: CLAUDE.url, target: '_blank', rel: 'noopener noreferrer' }, 'Install Claude Code'),
+          ' (',
+          el('code', {}, CLAUDE.command),
+          ').',
+        ),
+        el(
+          'button',
+          {
+            type: 'button',
+            class: 'btn sm',
+            id: 'check-claude',
+            onclick: async () => {
+              try {
+                await loadRuntimes();
+              } catch {
+                /* the old list stands; the notice stays until a read succeeds */
+              }
+              paintClaudeMissing();
+              paintMenu();
+            },
+          },
+          'Check again',
+        ),
+      ),
+    );
+  };
 
   const copyText = async (text, what) => {
     try {
@@ -819,7 +881,9 @@
       terminalIcon(),
       el('h2', {}, 'No agent CLI found'),
       el('p', {}, 'CodeSense runs the agent CLI you already use. Install one, sign in once in a terminal, then come back. Setup takes it from there.'),
-      el('div', { class: 'links' }, ...INSTALL.map(([label, href]) => el('a', { class: 'btn', href, target: '_blank', rel: 'noopener noreferrer' }, label))),
+      claudeStep(),
+      el('p', { class: 'muted xs' }, 'Prefer another agent CLI?'),
+      el('div', { class: 'links' }, ...INSTALL.filter(([, href]) => href !== CLAUDE.url).map(([label, href]) => el('a', { class: 'btn', href, target: '_blank', rel: 'noopener noreferrer' }, label))),
       el('button', { type: 'button', class: 'btn primary', id: 'check-again', onclick: boot }, 'Check again'),
       hermes ? el('span', { class: 'muted xs' }, 'Hermes is installed but needs a model endpoint, so setup does not use it.') : null,
     ].filter(Boolean));
@@ -849,6 +913,7 @@
   }
   async function boot() {
     notice('problem', null);
+    notice('claude', null);
     unmountChat();
     if (!chatKit || !cs || typeof cs.invoke !== 'function') {
       $('chat').hidden = true;
@@ -869,6 +934,7 @@
     }
     $('empty').hidden = true;
     $('chat').hidden = false;
+    paintClaudeMissing();
     await readSetupDone();
     paintRuntime();
     paintMenu();

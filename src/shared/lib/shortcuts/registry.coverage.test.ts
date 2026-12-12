@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { readFileSync } from "node:fs";
 // @ts-expect-error -- the built-in pane table is a plain Node ESM script.
 import { BUILTIN_PANES } from "../../../../scripts/lib/builtin-panes.mjs";
+
+import { readTileKeysFlag, resetTileKeysForTests } from "@/features/viewer/lib/tile-key-actions";
 
 import { isReservedKeystroke, matchesKeystroke, parseKeystroke } from "./keystroke";
 import {
@@ -15,10 +17,37 @@ import {
   type ShortcutAction,
 } from "./registry";
 
+// Help → CodeSense Help runs the docs opener; its own behaviour is tested beside it.
+const { openCodesenseDocs } = vi.hoisted(() => ({ openCodesenseDocs: vi.fn(() => true) }));
+vi.mock("@/features/org/lib/codesense-docs-landing", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/org/lib/codesense-docs-landing")>()),
+  openCodesenseDocs,
+}));
+
+// The tiles flag, off unless a case turns it on: tiles has no Panels submenu.
+const tiles = vi.hoisted(() => ({ on: false }));
+vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => tiles.on }));
+
 describe("SHORTCUT_ACTIONS", () => {
-  it("keeps Inbox in View → Panels with its persisted id, default chord and a replaceable binding", () => {
+  afterEach(() => {
+    tiles.on = false;
+    resetTileKeysForTests();
+  });
+
+  it("keeps Inbox in View → Panels with tiles off, with its persisted id, default chord and a replaceable binding", async () => {
+    await readTileKeysFlag();
     const action = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-inbox-rollup")!;
     expect(action.menuPath).toEqual(["View", "Panels → Inbox"]);
+    expect(action.defaultKeystroke).toBe("CmdOrCtrl+Shift+I");
+    const binding = resolveBindings({ [action.id]: "CmdOrCtrl+Alt+I" }).get(action.id)!;
+    expect(binding.keystroke).toBe("CmdOrCtrl+Alt+I");
+  });
+
+  it("puts Chat in View with tiles on, keeping its id, chord and binding", async () => {
+    tiles.on = true;
+    await readTileKeysFlag();
+    const action = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-inbox-rollup")!;
+    expect(action.menuPath).toEqual(["View", "Chat"]);
     expect(action.defaultKeystroke).toBe("CmdOrCtrl+Shift+I");
     const binding = resolveBindings({ [action.id]: "CmdOrCtrl+Alt+I" }).get(action.id)!;
     expect(binding.keystroke).toBe("CmdOrCtrl+Alt+I");
@@ -31,7 +60,7 @@ describe("SHORTCUT_ACTIONS", () => {
     expect(action.scope).toBe("global");
   });
 
-  it("contains exactly 87 configurable actions", () => {
+  it("contains exactly 92 configurable actions", () => {
     // SW-EW-33: 17 − 1 (viewer.toggle-workspace-panel) + 9 (viewer.jump-workspace-1..9)
     // + 1 (viewer.flip-last-workspace) + 1 (viewer.hard-close-workspace)
     // − 1 (nav.switch-workspace retired) + 1 (nav.open-workspace)
@@ -83,10 +112,40 @@ describe("SHORTCUT_ACTIONS", () => {
     // The tab menu's moves in the palette: + 3 (viewer.split-tile-tab-right/down and
     // viewer.move-tile-tab-to — unbound, the acting tile's shown tab).
     // Open to the side: + 1 (viewer.open-to-the-side — ⌥⌘\, the nav's selected file).
+    // New in Context: + 1 (nav.new-in-context — ⌥⌘N, the Context header's + menu).
     // Next Window: + 1 (window.next — the window after this one, through main, unbound).
     // Window items: + 3 (window.move-item-to-new-window / window.move-item-to-main /
     // window.close-item — the focused item, unbound).
-    expect(SHORTCUT_ACTIONS).toHaveLength(92);
+    // Named groups: + 9, then − 9 (viewer.switch-group-1..9 — ⌃⌘1…9 — went with the layouts).
+    // Tile layout: + 5 (viewer.move-tile-group-left/right/up/down — ⌃⌥⌘+arrow — and
+    // viewer.even-out-tiles — ⌥⌘=).
+    // + 4 (viewer.span-tile-group-left/right/up/down — ⌃⌘+arrow).
+    // + 5 (viewer.full-width-tile-left/right and viewer.full-height-tile-up/down — ⌃⇧⌘+arrow —
+    // and viewer.close-tile — ⌥⇧⌘W).
+    // + 2 (viewer.undo-tile-layout / viewer.redo-tile-layout — ⌥⌘Z and ⌥⇧⌘Z).
+    // View → Show Agents Dock: + 1 (viewer.show-agents-dock — the classic dock back, unbound).
+    // + 2 (viewer.minimize-tile-group / viewer.restore-minimized-tile — ⌥⇧⌘M and ⌥⌘U), then
+    // − 2 when minimize went for span's cover.
+    // The bottom area's ▾: + 1 (viewer.change-bottom-workspace — unbound, its picker).
+    // The bottom panel's mode: + 1 (viewer.panel-mode-bottom — unbound, over main or push).
+    // The right area's ▾: + 1 (viewer.change-right-workspace — unbound, its picker).
+    // The right panel's mode: + 1 (viewer.panel-mode-right — unbound, over main or push).
+    // The file area's Send: + 1 (viewer.send-to-workspace — ⇧⌘S).
+    // Hide or show the file area: + 1 (viewer.toggle-file-area — ⌥⌘B).
+    // Toggle a file's Metadata: + 1 (viewer.toggle-file-metadata — ⌥⌘P).
+    // Nav tabs: + 3 (nav.show-context / nav.show-agents / nav.show-workspaces — ⌥⌘X, ⌥⌘I, ⌥⌘S).
+    // The right area's full screen: + 1 (viewer.toggle-right-full-screen — ⌥⌘J).
+    // − 1 (viewer.toggle-story-hud — ⌘⇧H, Toggle Story in Chat, went with the chat's story pin).
+    // New Note: + 1 (viewer.new-note — a new note as its own tab).
+    expect(SHORTCUT_ACTIONS).toHaveLength(121);
+  });
+
+  it("keeps ⌘0 as Jump to Root Workspace beside the group keys", () => {
+    const action = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.jump-root-workspace");
+    expect(action?.label).toBe("Jump to Root Workspace");
+    expect(action?.defaultKeystroke).toBe("CmdOrCtrl+0");
+    expect(action?.available).toBeUndefined();
+    expect(SHORTCUT_ACTIONS.some((a) => a.defaultKeystroke === "Ctrl+CmdOrCtrl+0")).toBe(false);
   });
 
   it("includes viewer.focus-tile-question — Jump to What Needs You (Cmd+Shift+J, team-scoped, conflict-free)", () => {
@@ -128,7 +187,7 @@ describe("SHORTCUT_ACTIONS", () => {
     expect(SHORTCUT_ACTIONS.some((a) => a.defaultKeystroke === "CmdOrCtrl+Alt+M")).toBe(false);
   });
 
-  it("includes the OC-7 terminal-tab-cycle actions (Cmd+Shift+[ / ], workspace-scoped, conflict-free)", () => {
+  it("includes the OC-7 terminal-tab-cycle actions (Cmd+Shift+[ / ], team-scoped, conflict-free)", () => {
     const next = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.cycle-terminal-tab-next");
     const prev = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.cycle-terminal-tab-prev");
     // The bracket family's third axis: workspace Cmd+Alt+[/], epic Cmd+Alt+Shift+[/],
@@ -136,14 +195,72 @@ describe("SHORTCUT_ACTIONS", () => {
     // token — and CmdOrCtrl+Tab is the macOS app switcher.)
     expect(next?.defaultKeystroke).toBe("CmdOrCtrl+Shift+]");
     expect(prev?.defaultKeystroke).toBe("CmdOrCtrl+Shift+[");
-    expect(next?.scope).toBe("workspace");
-    expect(prev?.scope).toBe("workspace");
+    // Team scope: a group of files has tabs to step with no workspace open.
+    expect(next?.scope).toBe("team");
+    expect(prev?.scope).toBe("team");
     expect(next?.menuPath).toEqual(["Go", "Cycle Terminal Tab Next"]);
     expect(prev?.menuPath).toEqual(["Go", "Cycle Terminal Tab Prev"]);
     expect(isReservedKeystroke("CmdOrCtrl+Shift+]")).toBeNull();
     expect(isReservedKeystroke("CmdOrCtrl+Shift+[")).toBeNull();
     expect(findConflict("CmdOrCtrl+Shift+]", {}, "viewer.cycle-terminal-tab-next")).toBeNull();
     expect(findConflict("CmdOrCtrl+Shift+[", {}, "viewer.cycle-terminal-tab-prev")).toBeNull();
+  });
+
+  it("binds full width, full height and Close tile: ⌃⇧⌘+arrow and ⌥⇧⌘W, each free and focused", () => {
+    const keys: Record<string, string> = {
+      "viewer.full-width-tile-left": "Ctrl+CmdOrCtrl+Shift+ArrowLeft",
+      "viewer.full-width-tile-right": "Ctrl+CmdOrCtrl+Shift+ArrowRight",
+      "viewer.full-height-tile-up": "Ctrl+CmdOrCtrl+Shift+ArrowUp",
+      "viewer.full-height-tile-down": "Ctrl+CmdOrCtrl+Shift+ArrowDown",
+      "viewer.close-tile": "CmdOrCtrl+Alt+Shift+W",
+    };
+    for (const [id, keystroke] of Object.entries(keys)) {
+      const action = SHORTCUT_ACTIONS.find((a) => a.id === id);
+      expect(action?.defaultKeystroke, id).toBe(keystroke);
+      expect(action?.windowScope, id).toBe("focused");
+      expect(action?.available, id).toBeDefined();
+      expect(isReservedKeystroke(keystroke), id).toBeNull();
+      expect(findConflict(keystroke, {}, id), id).toBeNull();
+    }
+  });
+
+  it("binds layout undo and redo to ⌥⌘Z and ⌥⇧⌘Z, free and focused, and leaves ⌘Z alone", () => {
+    const keys: Record<string, string> = {
+      "viewer.undo-tile-layout": "CmdOrCtrl+Alt+Z",
+      "viewer.redo-tile-layout": "CmdOrCtrl+Alt+Shift+Z",
+    };
+    for (const [id, keystroke] of Object.entries(keys)) {
+      const action = SHORTCUT_ACTIONS.find((a) => a.id === id);
+      expect(action?.defaultKeystroke, id).toBe(keystroke);
+      expect(action?.windowScope, id).toBe("focused");
+      expect(action?.available, id).toBeDefined();
+      expect(isReservedKeystroke(keystroke), id).toBeNull();
+      expect(findConflict(keystroke, {}, id), id).toBeNull();
+    }
+    for (const keystroke of ["CmdOrCtrl+Z", "CmdOrCtrl+Shift+Z"])
+      expect(SHORTCUT_ACTIONS.filter((a) => a.defaultKeystroke === keystroke)).toEqual([]);
+  });
+
+  it("binds the tile layout keys: ⌃⌥⌘+arrow moves a group and ⌥⌘= evens out, each free and focused", () => {
+    const keys: Record<string, string> = {
+      "viewer.move-tile-group-left": "Ctrl+CmdOrCtrl+Alt+ArrowLeft",
+      "viewer.move-tile-group-right": "Ctrl+CmdOrCtrl+Alt+ArrowRight",
+      "viewer.move-tile-group-up": "Ctrl+CmdOrCtrl+Alt+ArrowUp",
+      "viewer.move-tile-group-down": "Ctrl+CmdOrCtrl+Alt+ArrowDown",
+      "viewer.span-tile-group-left": "Ctrl+CmdOrCtrl+ArrowLeft",
+      "viewer.span-tile-group-right": "Ctrl+CmdOrCtrl+ArrowRight",
+      "viewer.span-tile-group-up": "Ctrl+CmdOrCtrl+ArrowUp",
+      "viewer.span-tile-group-down": "Ctrl+CmdOrCtrl+ArrowDown",
+      "viewer.even-out-tiles": "CmdOrCtrl+Alt+=",
+    };
+    for (const [id, keystroke] of Object.entries(keys)) {
+      const action = SHORTCUT_ACTIONS.find((a) => a.id === id);
+      expect(action?.defaultKeystroke, id).toBe(keystroke);
+      expect(action?.windowScope, id).toBe("focused");
+      expect(action?.available, id).toBeDefined();
+      expect(isReservedKeystroke(keystroke), id).toBeNull();
+      expect(findConflict(keystroke, {}, id), id).toBeNull();
+    }
   });
 
   it("includes the OC-6 epic-nav actions (Cmd+Alt+Shift+[ / ], workspace-scoped, conflict-free)", () => {
@@ -172,7 +289,7 @@ describe("SHORTCUT_ACTIONS", () => {
     for (const [id, chord] of moves) {
       const action = SHORTCUT_ACTIONS.find((a) => a.id === id);
       expect(action?.defaultKeystroke, id).toBe(chord);
-      expect(action?.scope, id).toBe("workspace");
+      expect(action?.scope, id).toBe("team");
       // With the flag off the chord fires nothing, so the key does what it did before.
       expect(action?.available, id).toBeDefined();
       expect(findConflict(chord, {}, id), id).toBeNull();
@@ -246,19 +363,12 @@ describe("SHORTCUT_ACTIONS", () => {
     expect(findConflict("CmdOrCtrl+Shift+\\", {}, "viewer.toggle-console")).toBeNull();
   });
 
-  it("includes the SW-EW-28 viewer.toggle-story-hud action (CmdOrCtrl+Shift+H, workspace-scoped, no conflict)", () => {
-    const hud = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-story-hud");
-    expect(hud).toBeDefined();
-    expect(hud?.defaultKeystroke).toBe("CmdOrCtrl+Shift+H");
-    expect(hud?.scope).toBe("workspace");
-    expect(findConflict("CmdOrCtrl+Shift+H", {}, "viewer.toggle-story-hud")).toBeNull();
-  });
-
-  it("includes the SW-EW-28 viewer.toggle-story-hud-size action (CmdOrCtrl+Shift+U, workspace-scoped, no conflict)", () => {
-    const size = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-story-hud-size");
-    expect(size).toBeDefined();
-    expect(size?.defaultKeystroke).toBe("CmdOrCtrl+Shift+U");
-    expect(size?.scope).toBe("workspace");
+  it("includes Open Story in Viewer (CmdOrCtrl+Shift+U, workspace-scoped, View menu, no conflict)", () => {
+    const viewer = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-story-hud-size");
+    expect(viewer?.label).toBe("Open Story in Viewer");
+    expect(viewer?.menuPath).toEqual(["View", "Open Story in Viewer"]);
+    expect(viewer?.defaultKeystroke).toBe("CmdOrCtrl+Shift+U");
+    expect(viewer?.scope).toBe("workspace");
     expect(findConflict("CmdOrCtrl+Shift+U", {}, "viewer.toggle-story-hud-size")).toBeNull();
   });
 
@@ -271,11 +381,11 @@ describe("SHORTCUT_ACTIONS", () => {
     expect(findConflict("CmdOrCtrl+Shift+D", {}, "viewer.toggle-source-diff")).toBeNull();
   });
 
-  it("includes the SW-EW-4 viewer.toggle-terminal-zoom action (CmdOrCtrl+Shift+M, workspace-scoped, no conflict)", () => {
+  it("includes the SW-EW-4 viewer.toggle-terminal-zoom action (CmdOrCtrl+Shift+M, team-scoped, no conflict)", () => {
     const zoom = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-terminal-zoom");
     expect(zoom).toBeDefined();
     expect(zoom?.defaultKeystroke).toBe("CmdOrCtrl+Shift+M");
-    expect(zoom?.scope).toBe("workspace");
+    expect(zoom?.scope).toBe("team");
     expect(findConflict("CmdOrCtrl+Shift+M", {}, "viewer.toggle-terminal-zoom")).toBeNull();
   });
 
@@ -391,14 +501,14 @@ describe("SHORTCUT_ACTIONS", () => {
     const expected: Record<string, [string, "workspace" | "team"]> = {
       "viewer.new-terminal-tab": ["CmdOrCtrl+T", "workspace"],
       "viewer.reopen-closed-tab": ["CmdOrCtrl+Shift+T", "team"],
-      "viewer.rename-terminal-tab": ["F2", "workspace"],
+      "viewer.rename-terminal-tab": ["F2", "team"],
       "viewer.find-in-terminal": ["CmdOrCtrl+F", "workspace"],
       "viewer.clear-terminal": ["CmdOrCtrl+Shift+K", "workspace"],
       "viewer.split-terminal": ["CmdOrCtrl+D", "workspace"],
       ...Object.fromEntries(
         Array.from({ length: 9 }, (_, i) => [
           `viewer.jump-terminal-tab-${i + 1}`,
-          [`CmdOrCtrl+Alt+${i + 1}`, "workspace"],
+          [`CmdOrCtrl+Alt+${i + 1}`, "team"],
         ]),
       ),
     };
@@ -411,15 +521,24 @@ describe("SHORTCUT_ACTIONS", () => {
     }
   });
 
-  it("moves nav.switch-team to CmdOrCtrl+Alt+Shift+T (⌘⇧T is Reopen Closed Tab)", () => {
-    const switchTeam = SHORTCUT_ACTIONS.find((a) => a.id === "nav.switch-team");
-    expect(switchTeam?.defaultKeystroke).toBe("CmdOrCtrl+Alt+Shift+T");
-    expect(findConflict("CmdOrCtrl+Alt+Shift+T", {}, "nav.switch-team")).toBeNull();
+  it("has no team switcher: the context repo is the only switch", () => {
+    expect(SHORTCUT_ACTIONS.some((a) => a.id === "nav.switch-team")).toBe(false);
   });
 
-  it("has ONE what-needs-you chord: the ⌘⌥J variant is retired", () => {
+  it("opens the CodeSense docs from Help → CodeSense Help, with no default key", () => {
+    const docs = SHORTCUT_ACTIONS.find((a) => a.id === "help.docs");
+    expect(docs?.menuPath).toEqual(["Help", "CodeSense Help"]);
+    expect(docs?.label).toBe("CodeSense Help");
+    expect(docs?.defaultKeystroke).toBe("");
+    expect(docs?.palette).toBe("Help");
+    openCodesenseDocs.mockClear();
+    docs?.run();
+    expect(openCodesenseDocs).toHaveBeenCalledTimes(1);
+  });
+
+  it("has ONE what-needs-you chord: the ⌘⌥J variant is retired and is the right area's full screen", () => {
     expect(SHORTCUT_ACTIONS.some((a) => a.id === "viewer.jump-next-needs-you-tab")).toBe(false);
-    expect(findConflict("CmdOrCtrl+Alt+J", {}, "")).toBeNull();
+    expect(findConflict("CmdOrCtrl+Alt+J", {}, "")).toBe("viewer.toggle-right-full-screen");
   });
 
   it("marks every terminal tab verb ⌘-only on macOS", () => {
@@ -511,14 +630,23 @@ describe("SHORTCUT_ACTIONS", () => {
     }
   });
 
-  it("every action has menuPath set", () => {
+  it("every action has menuPath set, except those with no native menu item", () => {
+    // Party chat (⌥⌘G), New in Context (⌥⌘N), Toggle File Metadata (⌥⌘P) and the right area's
+    // full screen (⌥⌘J) have no item in the native menu, so no path that names one.
+    const notInMenu = new Set([
+      "viewer.toggle-right-full-screen",
+      "viewer.open-group-chat",
+      "nav.new-in-context",
+      "viewer.toggle-file-metadata",
+    ]);
     for (const action of SHORTCUT_ACTIONS) {
-      expect(action.menuPath, action.id).toBeDefined();
+      if (notInMenu.has(action.id)) expect(action.menuPath, action.id).toBeUndefined();
+      else expect(action.menuPath, action.id).toBeDefined();
     }
   });
 
-  it("menu paths use only the three expected submenus (File, View, Go)", () => {
-    const allowed = new Set(["File", "View", "Go"]);
+  it("menu paths use only the expected submenus (File, View, Go, Help)", () => {
+    const allowed = new Set(["File", "View", "Go", "Help"]);
     for (const action of SHORTCUT_ACTIONS) {
       if (!action.menuPath) continue;
       expect(allowed.has(action.menuPath[0]), action.id).toBe(true);
@@ -589,12 +717,16 @@ describe("NAV_AXES", () => {
     expect(NAV_AXES.map((a) => a.label)).toEqual([
       // SV-3: back and forward over the teams and workspaces switched between.
       "Team History",
+      // Tiles on: ⌥⌘X, ⌥⌘I and ⌥⌘S show the nav's Context, Agents and Workspaces tab.
+      "Nav Tab",
       "Story Workspace",
       "Terminal Tab",
       "Epic Group",
       "Pane Focus",
       // Tiles on: the focused tile's shown tab into the tile beside, or along its bar.
       "Tile Tab",
+      // Tiles on: ⌃⌥⌘+arrow moves the focused tile group, ⌥⌘= evens every tile out.
+      "Tile Layout",
       // Tiles on: F6 and ⇧F6 between the window's regions.
       "Region",
       "Workspace Position",
@@ -686,13 +818,11 @@ describe("NAV_MENU_ITEMS", () => {
   });
 
   it("has unique ids that never collide with the hardcoded Go switchers", () => {
-    // The pushed nav group and the hardcoded nav.switch-org/team share the Go
+    // The pushed nav group and the hardcoded nav.switch-org share the Go
     // submenu; a duplicate id would make menu:action dispatch ambiguous.
     const ids = NAV_MENU_ITEMS.map((item) => item.id);
     expect(new Set(ids).size).toBe(ids.length);
-    for (const hardcoded of ["nav.switch-org", "nav.switch-team"]) {
-      expect(ids).not.toContain(hardcoded);
-    }
+    expect(ids).not.toContain("nav.switch-org");
   });
 });
 

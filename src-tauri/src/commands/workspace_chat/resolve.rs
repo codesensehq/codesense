@@ -47,6 +47,15 @@ pub fn session_workspace_id(story: Option<&str>, worktree_dir: Option<&Path>) ->
     None
 }
 
+/// A launch's named workspace id (`ws:<slug>`), when it names a valid one. It is the room of
+/// every session launched into that workspace, ahead of any story or folder, so two named
+/// workspaces on the same folder get two rooms.
+pub fn named_workspace_id(workspace: Option<&str>) -> Option<String> {
+    workspace
+        .and_then(valid_segment)
+        .filter(|id| str::len(id) > str::len("ws:") && str::starts_with(id, "ws:"))
+}
+
 pub fn remote_workspace_id(story: Option<&str>, workspace: &str) -> Option<String> {
     session_workspace_id(story, None)
         .or_else(|| valid_segment(workspace).map(|id| format!("remote:{id}")))
@@ -60,7 +69,13 @@ pub fn descriptor_workspace_id(
             descriptor.story_id.as_deref(),
             descriptor.worktree_path.as_deref(),
         ),
-        "generic" | "epic" => session_workspace_id(None, descriptor.worktree_path.as_deref()),
+        // A folder workspace's room is its folder, whatever story the session in it works on:
+        // a context worktree (`cw_…`) is one, as a plain generic directory is.
+        "generic" | "epic" | "context" => {
+            session_workspace_id(None, descriptor.worktree_path.as_deref())
+        }
+        // A named workspace's window sends its id (`ws:<slug>`) as the display name.
+        "named" => named_workspace_id(Some(&descriptor.display_name)),
         _ => None,
     }
 }
@@ -81,6 +96,52 @@ fn valid_segment(raw: &str) -> Option<String> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn two_named_workspaces_on_one_folder_get_two_rooms() {
+        let room = |workspace: &str| {
+            named_workspace_id(Some(workspace))
+                .or_else(|| session_workspace_id(None, Some(Path::new("/repo"))))
+        };
+        assert_eq!(room("ws:alpha").as_deref(), Some("ws:alpha"));
+        assert_eq!(room("ws:beta").as_deref(), Some("ws:beta"));
+        assert_eq!(room("ws:").as_deref(), Some("generic:/repo"));
+        assert_eq!(room("story:x").as_deref(), Some("generic:/repo"));
+        assert_eq!(named_workspace_id(None), None);
+    }
+
+    #[test]
+    fn a_named_descriptor_keys_its_room_by_its_id_not_its_folder() {
+        let named = |id: &str| codesense_pty_core::layout::WorkspaceDescriptor {
+            display_name: id.into(),
+            kind: "named".into(),
+            worktree_path: Some(PathBuf::from("/repo")),
+            ..Default::default()
+        };
+        assert_eq!(descriptor_workspace_id(&named("ws:alpha")).as_deref(), Some("ws:alpha"));
+        assert_eq!(descriptor_workspace_id(&named("ws:beta")).as_deref(), Some("ws:beta"));
+        assert_eq!(descriptor_workspace_id(&named("Alpha")), None);
+    }
+
+    #[test]
+    fn a_folder_descriptor_keys_its_room_by_its_folder_not_a_story() {
+        let folder = |kind: &str| codesense_pty_core::layout::WorkspaceDescriptor {
+            display_name: "cw_one".into(),
+            kind: kind.into(),
+            story_id: Some("ex-1".into()),
+            worktree_path: Some(PathBuf::from("/wt/one")),
+            ..Default::default()
+        };
+        for kind in ["generic", "epic", "context"] {
+            assert_eq!(
+                descriptor_workspace_id(&folder(kind)).as_deref(),
+                Some("generic:/wt/one"),
+                "{kind}",
+            );
+        }
+        assert_eq!(descriptor_workspace_id(&folder("story")).as_deref(), Some("story:ex-1"));
+        assert_eq!(descriptor_workspace_id(&folder("root")), None);
+    }
 
     #[test]
     fn story_wins_over_worktree() {

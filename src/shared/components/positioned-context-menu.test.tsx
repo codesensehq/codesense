@@ -97,6 +97,22 @@ describe("clampMenuToViewport (SW-FX-55)", () => {
 });
 
 describe("PositionedContextMenu", () => {
+  it("draws over the page from the body, not inside the tile that opened it", () => {
+    render(
+      <div data-tile-body="t" data-focus-tile="tile-t" data-focus-pane="pane-p" className="isolate">
+        <PositionedContextMenu position={{ x: 10, y: 10 }} onClose={vi.fn()}>
+          <button role="menuitem">Copy</button>
+        </PositionedContextMenu>
+      </div>,
+    );
+    const backdrop = screen.getByRole("menu").parentElement!;
+    expect(backdrop.parentElement).toBe(document.body);
+    expect(backdrop.closest("[data-tile-body]")).toBeNull();
+    // Focus in it still counts as in the tile and pane that opened it.
+    expect(backdrop.getAttribute("data-focus-tile")).toBe("tile-t");
+    expect(backdrop.getAttribute("data-focus-pane")).toBe("pane-p");
+  });
+
   it("renders nothing when position is null", () => {
     const { container } = render(
       <PositionedContextMenu position={null} onClose={vi.fn()}>
@@ -134,13 +150,13 @@ describe("PositionedContextMenu", () => {
 
   it("closes on a backdrop (outside) click", () => {
     const onClose = vi.fn();
-    const { container } = render(
+    render(
       <PositionedContextMenu position={{ x: 10, y: 10 }} onClose={onClose}>
         <button>item</button>
       </PositionedContextMenu>,
     );
     // The backdrop is the outer fixed-inset-0 overlay.
-    const backdrop = container.querySelector(".fixed.inset-0") as HTMLElement;
+    const backdrop = document.body.querySelector(".fixed.inset-0") as HTMLElement;
     fireEvent.click(backdrop);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -209,12 +225,12 @@ describe("PositionedContextMenu", () => {
     Object.defineProperty(window, "innerWidth", { value: 1000, configurable: true });
     Object.defineProperty(window, "innerHeight", { value: 800, configurable: true });
     try {
-      const { container } = render(
+      render(
         <PositionedContextMenu position={{ x: 995, y: 795 }} onClose={vi.fn()}>
           <button>item</button>
         </PositionedContextMenu>,
       );
-      const menu = container.querySelector(".z-50") as HTMLElement;
+      const menu = document.body.querySelector(".z-50") as HTMLElement;
       // pulled inward to viewport - menu - padding on BOTH axes
       expect(menu.style.left).toBe(`${1000 - 160 - 8}px`);
       expect(menu.style.top).toBe(`${800 - 120 - 8}px`);
@@ -245,12 +261,12 @@ describe("PositionedContextMenu", () => {
     Object.defineProperty(window, "innerWidth", { value: 1000, configurable: true });
     Object.defineProperty(window, "innerHeight", { value: 800, configurable: true });
     try {
-      const { container } = render(
+      render(
         <PositionedContextMenu position={{ x: 995, y: 795 }} onClose={vi.fn()}>
           <button>item</button>
         </PositionedContextMenu>,
       );
-      const menu = container.querySelector(".z-50") as HTMLElement;
+      const menu = document.body.querySelector(".z-50") as HTMLElement;
       expect(menu.style.left).toBe("995px");
       expect(menu.style.top).toBe("795px");
     } finally {
@@ -281,12 +297,12 @@ describe("PositionedContextMenu", () => {
     Object.defineProperty(window, "innerWidth", { value: 1000, configurable: true });
     Object.defineProperty(window, "innerHeight", { value: 800, configurable: true });
     try {
-      const { container, rerender } = render(
+      const { rerender } = render(
         <PositionedContextMenu position={{ x: 995, y: 795 }} onClose={vi.fn()}>
           <button>item</button>
         </PositionedContextMenu>,
       );
-      const menu = container.querySelector(".z-50") as HTMLElement;
+      const menu = document.body.querySelector(".z-50") as HTMLElement;
       expect(menu.style.left).toBe("832px"); // clamped at A
       expect(menu.style.top).toBe("672px");
 

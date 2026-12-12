@@ -6,7 +6,16 @@
  * unsaved-edit guard) hold it by. Only a file in the holding team's own content maps: any other
  * tile tab has no item yet.
  */
+import { dashboardRefOfKey } from "@/features/dashboard/lib/dashboard-ref";
+import {
+  dashboardPageTeam,
+  resolveDashboardTileEntry,
+} from "@/features/dashboard/lib/dashboard-tile";
+import { paneListingCache, usePaneStore } from "@/features/shell/right-pane/panes/pane-store";
+import { useTeamSurfaceStore } from "@/features/viewer/lib/team-surface-store";
 import { parseTeamKey } from "@/shared/lib/parse-team-key";
+import { storyFilePathFromTree } from "@/shared/lib/pipeline-graph/resolve-story-file-path";
+import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
 import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { tileKeyOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
@@ -44,4 +53,43 @@ export function tileKeyOfItem(key: ItemKey): string | null {
     path: key.id.slice(root.length),
   });
   return tileRefOfKey(tileKey) ? tileKey : null;
+}
+
+/** The listed pane path of the dashboard tile `tileKey`, keyed by its page's team: the warm
+ *  listing or the hub's current one. Null for a private or built-in page, or a team not listed
+ *  yet. */
+function dashboardTab(tileKey: string): ItemKey | null {
+  const ref = dashboardRefOfKey(tileKey);
+  const page = ref && dashboardPageTeam(ref, {});
+  if (!ref || !page) return null;
+  const teamKey = buildTeamKey(page.org, page.team);
+  const pane = usePaneStore.getState();
+  const listing =
+    paneListingCache.get(teamKey)?.listing ?? (pane.teamKey === teamKey ? pane.listing : null);
+  const entry = listing ? resolveDashboardTileEntry(listing, ref) : undefined;
+  return entry ? itemKeyForTab(teamKey, { path: entry.path }) : null;
+}
+
+/** The story file of the story-page tile `storyId`, in the active team's scanned tree. */
+function storyTab(storyId: string): ItemKey | null {
+  const teamKey = getActiveTeamKey();
+  const tree = teamKey ? useTeamSurfaceStore.getState().trees[teamKey] : null;
+  const path = tree ? storyFilePathFromTree(tree, storyId) : null;
+  return path ? itemKeyForTab(teamKey, { path }) : null;
+}
+
+/** The `tab` key of the frame tile `tileKey`'s content: a file, dashboard or story page. Null
+ *  for any other tile, or before its team's content is read. */
+export function tabItemOfTile(tileKey: string): ItemKey | null {
+  const ref = tileRefOfKey(tileKey);
+  switch (ref?.kind) {
+    case "file":
+      return itemKeyOfTileTab(buildTeamKey(ref.org, ref.team), tileKey);
+    case "dashboard":
+      return dashboardTab(tileKey);
+    case "story":
+      return storyTab(ref.storyId);
+    default:
+      return null;
+  }
 }

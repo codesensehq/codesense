@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { MOCK_ORG_SLUG, MOCK_TEAM_NAME, MOCK_USER, TEAM_CONTENT_PATH } from "../fixtures";
-import type { HandlerRegistry } from "../mock-router";
+import { NotMockedError, type HandlerRegistry } from "../mock-router";
+import type { NeedsYouRow } from "./needs-you";
+import { sessionListRow } from "./session-list-row";
 import type { AskUserRequest } from "@/shared/lib/managed-session";
 import type { Org, OrgSummary } from "@/shared/types/domain";
 import type { LoadedOrg } from "@/shared/types/registry";
@@ -12,6 +14,7 @@ import type {
   ConversationMessage,
   GifProvider,
   HumanStatusView,
+  InboxConversationSummary,
   InboxDelivery,
   InboxMediaAttachment,
   SessionListRow,
@@ -307,6 +310,49 @@ const WORKER_ROOM = "story:BUG-142";
 const MANAGER_HANDLE = `${TEAM_CONTENT_PATH}#manager`;
 const MINUTE = 60_000;
 
+/** The team's two story files, as a chat's story sheet reads them. */
+const AGENT_TEAM_STORY_FILES: Readonly<Record<string, string>> = {
+  [`${TEAM_CONTENT_PATH}/stories/BUG-142.md`]: [
+    "# Fix login timeout",
+    "",
+    "Sessions on staging expire after 15 minutes idle, well before the 60 minute TTL.",
+    "",
+    "## Acceptance criteria",
+    "",
+    "1. An idle session survives 60 minutes on staging.",
+    "2. A refresh-token retry recovers a session that hit the expired-token path.",
+    "3. The repro (`pnpm e2e login --idle 900 --env staging`) passes.",
+    "",
+    "## Notes",
+    "",
+    "The retry fix is in review; staging verification waits on the TTL decision.",
+    "",
+  ].join("\n"),
+  [`${TEAM_CONTENT_PATH}/stories/BUG-151.md`]: [
+    "# Missing notifications",
+    "",
+    "Digest notifications stopped on Sep 30.",
+    "",
+    "## Acceptance criteria",
+    "",
+    "1. The digest job sends again for every subscribed person.",
+    "2. A failed send is retried and logged.",
+    "",
+  ].join("\n"),
+};
+
+/** The team world reads its story files; every other path is answered as before. */
+export function agentTeamStoryFileHandlers(prior: HandlerRegistry): HandlerRegistry {
+  return {
+    read_file: (args) => {
+      const text = AGENT_TEAM_STORY_FILES[String(args.path ?? "")];
+      if (text != null) return text;
+      if (prior.read_file) return prior.read_file(args);
+      throw new NotMockedError(`read_file ${String(args.path ?? "")}`);
+    },
+  };
+}
+
 /** The story workspaces the team's agents work in, as persisted viewer state holds them. */
 export const AGENT_TEAM_STORY_WORKSPACES = [
   {
@@ -331,11 +377,39 @@ export const AGENT_TEAM_STORY_WORKSPACES = [
   },
 ];
 
+/** `?ctx=1` adds three workspaces on context-repo worktrees, as a coordinator's are: each
+ *  worktree's folder ends in `<team>/content`, so only its worktree name tells them apart. */
+const hasContextWorktrees = (search: string): boolean =>
+  new URLSearchParams(search).get("ctx") === "1";
+const CONTEXT_WORKTREES = ["alpha-ctx", "beta-ctx", "gamma-ctx"].map((name, n) => ({
+  id: `cw_${name.replace("-", "_")}`,
+  name,
+  dir: `/mock/users/${MOCK_USER.userId}/context-worktrees/${MOCK_ORG_SLUG}/${MOCK_TEAM_NAME}/${name}/${MOCK_TEAM_NAME}/content`,
+  session: `sess-ctx-${n}`,
+  coordinator: `${name.replace("-ctx", "")}-coordinator`,
+}));
+
+/** The team world's context-worktree workspaces, for `?ctx=1`, as persisted viewer state holds
+ *  them. */
+export function agentTeamContextWorkspaces(search: string) {
+  return hasContextWorktrees(search)
+    ? CONTEXT_WORKTREES.map((w) => ({
+        id: w.id,
+        kind: "context",
+        cwd: w.dir,
+        status: "ready",
+        contextWorktreeId: w.id,
+        contextWorktreeName: w.name,
+        contextWorktreeBranch: `cs/${MOCK_TEAM_NAME}/${w.name}`,
+      }))
+    : [];
+}
+
 /** One terminal tab the host already runs for the team world: an agent or a plain shell. */
 export interface AgentTeamTab {
-  /** The workspace record it sits in (`generic:<dir>` or a story id). */
+  /** The workspace record it sits in (`generic:<dir>`, a story id or a context worktree id). */
   workspaceId: string;
-  kind: "generic" | "story";
+  kind: "generic" | "story" | "context";
   dir: string;
   session: string;
   name: string;
@@ -378,8 +452,22 @@ export function agentTeamTabs(search: string): AgentTeamTab[] {
     story("BUG-151", REATTACHED_CLAUDE_SESSION, "token audit"),
     story("BUG-151", HAND_CODEX_SESSION, "codex review"),
     ...teamWorkers(search).map((w) => story("BUG-142", w.session, w.displayName)),
+    ...(hasRoleHandoff(search) ? [story("BUG-142", RELAY_LIVE_SESSION, "Sprint lead")] : []),
+    ...(hasContextWorktrees(search)
+      ? CONTEXT_WORKTREES.map((w) => ({
+          workspaceId: w.id,
+          kind: "context" as const,
+          dir: w.dir,
+          session: w.session,
+          name: w.coordinator,
+        }))
+      : []),
   ];
 }
+
+/** A running agent the host holds with no tab: it was started in the background and named no
+ *  workspace, so showing it places its tab wherever the click puts it. */
+export const TABLESS_AGENT_SESSION = "sess-docs-sweep";
 
 /** The tab where a person typed `claude` themselves: the roster has no row for it. */
 export const HAND_STARTED_SESSION = "sess-notify-hand";
@@ -454,6 +542,15 @@ export function agentTeamSessions(search: string): AgentSessionRow[] {
     // `headless=1` adds a headless run: it has no tab, so it must offer no chat.
     ...(params.get("headless") === "1" ? [headlessRow()] : []),
     ...teamWorkers(search).map(workerRow),
+    ...(hasRoleHandoff(search) ? relayRows() : []),
+    ...(hasContextWorktrees(search)
+      ? CONTEXT_WORKTREES.map((w) =>
+          row(workerHandle(w.coordinator), w.session, 30, {
+            displayName: w.coordinator,
+            agentRevision: "builtin/claude@13",
+          }),
+        )
+      : []),
   ].map((r) =>
     ended && (r.handle === ended || r.handle.endsWith(`#${ended}`)) ? { ...r, alive: false } : r,
   );
@@ -493,6 +590,96 @@ export function workerInboxRows(search: string): MockInboxRow[] {
       toName: "human",
       text: "Four callers so far; only the session keeper retries.",
       createdAtMs: at(4),
+    },
+  ];
+}
+
+/** `?handoff=1` adds a role that handed off twice: one saved agent's three sessions, each
+ *  launched by the one before (session 1 yesterday, session 2 this morning, both ended; session 3
+ *  running), with mail in each, so `list_role_chat` answers one chat with two session dividers.
+ *  Only the running session has a tab, in the login story's workspace. */
+const hasRoleHandoff = (search: string): boolean =>
+  new URLSearchParams(search).get("handoff") === "1";
+const RELAY = [
+  { name: "relay-1", session: "sess-relay-1", startedMinutesAgo: 26 * 60, alive: false },
+  { name: "relay-2", session: "sess-relay-2", startedMinutesAgo: 4 * 60, alive: false },
+  { name: "relay-3", session: "sess-relay-3", startedMinutesAgo: 60, alive: true },
+] as const;
+/** The running session of the `?handoff=1` role. */
+export const RELAY_LIVE_SESSION = RELAY[2].session;
+const relayHandle = (i: number) => workerHandle(RELAY[i]!.name);
+
+function relayRows(): AgentSessionRow[] {
+  return RELAY.map((r, i) =>
+    row(relayHandle(i), r.session, r.startedMinutesAgo, {
+      displayName: "Sprint lead",
+      chatWorkspaceId: WORKER_ROOM,
+      // Any revision of the saved agent continues its role.
+      agentRevision: i === 2 ? "acme/backend/sprint-lead@3" : "acme/backend/sprint-lead@2",
+      launchedBy: i === 0 ? null : relayHandle(i - 1),
+      alive: r.alive,
+      status: r.alive ? "running" : "done",
+    }),
+  );
+}
+
+/** Two messages in each `?handoff=1` session, half an hour after it started. */
+export function roleChatInboxRows(search: string): MockInboxRow[] {
+  if (!hasRoleHandoff(search)) return [];
+  const at = (minutesAgo: number) => Date.now() - minutesAgo * MINUTE;
+  const base = { inReplyTo: null, unread: false };
+  return RELAY.flatMap((r, i) => [
+    {
+      ...base,
+      messageId: 950 + i * 2,
+      from: "human",
+      fromName: "human",
+      to: relayHandle(i),
+      toName: "Sprint lead",
+      text: `Session ${i + 1}: where does the sprint stand?`,
+      createdAtMs: at(r.startedMinutesAgo - 20),
+    },
+    {
+      ...base,
+      messageId: 951 + i * 2,
+      from: relayHandle(i),
+      fromName: "Sprint lead",
+      to: "human",
+      toName: "human",
+      text: `Session ${i + 1}: two stories in review, one in dev.`,
+      createdAtMs: at(r.startedMinutesAgo - 30),
+    },
+  ]);
+}
+
+/** `?rolemail=1` adds mail with the running reviewer, the holder of the `reviewer` role: a note
+ *  it wrote to the person, and what the person sent to the role. */
+export function roleHolderInboxRows(search: string): MockInboxRow[] {
+  if (new URLSearchParams(search).get("rolemail") !== "1") return [];
+  const at = (minutesAgo: number) => Date.now() - minutesAgo * MINUTE;
+  return [
+    {
+      messageId: 960,
+      from: "BUG-142#crosscheck",
+      fromName: "Cross-check token refresh",
+      to: "human",
+      toName: "human",
+      text: "The digest job hits the same expired-token path.",
+      createdAtMs: at(12),
+      inReplyTo: null,
+      unread: true,
+    },
+    {
+      messageId: 961,
+      from: "human",
+      fromName: "human",
+      to: "reviewer",
+      toName: "reviewer",
+      text: "Please review the retry fix when it lands.",
+      createdAtMs: at(5),
+      inReplyTo: null,
+      unread: false,
+      delivery: queued(),
     },
   ];
 }
@@ -571,7 +758,7 @@ function agentTeamRows(withManager: boolean): AgentSessionRow[] {
       story: "BUG-151",
       status: "paused",
     }),
-    row(`${TEAM_KEY}::docs-sweep`, "sess-docs-sweep", 3, {
+    row(`${TEAM_KEY}::docs-sweep`, TABLESS_AGENT_SESSION, 3, {
       displayName: "Docs link sweep",
       agentRevision: "acme/backend/triage@3",
       backgrounded: true,
@@ -586,6 +773,31 @@ export const AGENT_TEAM_ASK: AskUserRequest = {
   sessionId: "sess-login-qa",
   question: "Staging still has the old token TTL. Should I bump it to match production first?",
 };
+
+/** The team world's needs-you items, as the host derives them from its agents: the staging
+ *  verifier's parked question and the spec writer waiting on an approval. */
+export function agentTeamNeedsYouRows(): NeedsYouRow[] {
+  const [org, team] = TEAM_KEY.split(":") as [string, string];
+  return [
+    {
+      id: `agent:${AGENT_TEAM_ASK.sessionId}:question`,
+      kind: "question",
+      session: AGENT_TEAM_ASK.sessionId,
+      org,
+      team,
+      workItem: "BUG-142",
+      question: AGENT_TEAM_ASK.question,
+    },
+    {
+      id: "agent:sess-notify-spec:permission",
+      kind: "permission",
+      session: "sess-notify-spec",
+      org,
+      team,
+      workItem: "BUG-151",
+    },
+  ];
+}
 
 /** One row of the team world's inbox, as the store keeps it. */
 export interface MockInboxRow {
@@ -1069,25 +1281,51 @@ export function agentTeamInboxHandlers(
       ...(r.attachments ? { attachments: r.attachments } : {}),
     };
   };
+  // The conversation a message belongs to, as the host keys it: the root's sender, or for the
+  // person's own message its role queue (`#role`) or recipient.
+  const conversationOf = (r: MockInboxRow): string => {
+    let root = r;
+    const seen = new Set<number>();
+    while (root.inReplyTo && !seen.has(root.messageId)) {
+      seen.add(root.messageId);
+      const parent = rows.find((p) => p.messageId === root.inReplyTo);
+      if (!parent) break;
+      root = parent;
+    }
+    if (root.from !== "human") return root.from;
+    return ROLE_INBOXES.has(root.to) ? `#${root.to}` : root.to;
+  };
+  /** The rollup's messages, each with its conversation, and the conversations' summaries. */
+  const rollupConversations = () => {
+    const team = { org: MOCK_ORG_SLUG, team: MOCK_TEAM_NAME };
+    const sorted = [...rows].sort((a, b) => a.createdAtMs - b.createdAtMs);
+    const messages = sorted.map((r) => ({ ...toConversation(r), conversation: conversationOf(r) }));
+    const summaries = new Map<string, InboxConversationSummary>();
+    for (const [i, r] of sorted.entries()) {
+      if (r.archivedAtMs || (r.from !== "human" && r.to !== "human")) continue;
+      const key = messages[i]!.conversation;
+      const c = summaries.get(key) ?? {
+        with: key,
+        team,
+        unread: 0,
+        messageCount: 0,
+        lastAt: 0,
+        lastMessageId: 0,
+        lastPreview: "",
+      };
+      c.messageCount += 1;
+      if (r.to === "human" && r.unread) c.unread += 1;
+      c.lastAt = r.createdAtMs;
+      c.lastMessageId = r.messageId;
+      c.lastPreview = r.summary || r.text.split("\n")[0]!.slice(0, 120);
+      summaries.set(key, c);
+    }
+    return { messages, conversations: [...summaries.values()] };
+  };
   const sessionRows = (): SessionListRow[] =>
-    sessions.map((s) => ({
-      handle: s.handle,
-      displayName: s.displayName ?? s.handle,
-      state: !s.alive ? "exited" : s.status === "paused" ? "idle" : "running",
-      launchedBy: s.launchedBy ?? null,
-      unread: rows.filter((r) => r.to === s.handle && r.unread).length,
-      oldestUnreadAt: null,
-      ...(s.story ? { story: s.story } : {}),
-      ...(s.role ? { role: s.role } : {}),
-      ...(s.chatWorkspaceId ? { chatWorkspaceId: s.chatWorkspaceId } : {}),
-      ...(s.agentRevision
-        ? {
-            agent: s.agentRevision.includes("@")
-              ? s.agentRevision.slice(0, s.agentRevision.lastIndexOf("@"))
-              : s.agentRevision,
-          }
-        : {}),
-    }));
+    sessions.map((s) =>
+      sessionListRow(s, rows.filter((r) => r.to === s.handle && r.unread).length),
+    );
   return {
     agent_read_sessions: () => sessionRows(),
     // The person's workspace rooms: each room a session chats in holds two posts they have not
@@ -1238,8 +1476,49 @@ export function agentTeamInboxHandlers(
           .map(toConversation),
       };
     },
+    // A role's chat across its handoffs, as the real read builds it: the sessions of the same
+    // saved agent (any revision) linked by `launchedBy` before and after the asked one, plus its
+    // agent + story thread, oldest first; a session ends when the next one starts.
+    list_role_chat: (args: Record<string, unknown>) => {
+      const asked = String(args.sessionId ?? "");
+      const savedAgent = (s: AgentSessionRow) => (s.agentRevision ?? "").split("@")[0]!;
+      const start = sessions.find((s) => s.sessionId === asked || s.handle === asked);
+      if (!start || !savedAgent(start)) return { sessions: [], messages: [] };
+      const same = sessions.filter((s) => savedAgent(s) === savedAgent(start));
+      const chain = new Set<AgentSessionRow>([start]);
+      for (let grew = true; grew; ) {
+        grew = false;
+        for (const s of same) {
+          if (chain.has(s)) continue;
+          const linked = [...chain].some(
+            (c) =>
+              s.launchedBy === c.handle ||
+              c.launchedBy === s.handle ||
+              (!!start.story && s.story === start.story && c === start),
+          );
+          if (linked) {
+            chain.add(s);
+            grew = true;
+          }
+        }
+      }
+      const ordered = [...chain].sort((a, b) => (a.startedAtMs ?? 0) - (b.startedAtMs ?? 0));
+      const handles = new Set(ordered.flatMap((s) => [s.handle, s.sessionId]));
+      return {
+        sessions: ordered.map((s, i) => ({
+          sessionId: s.sessionId,
+          handle: s.handle,
+          startedAtMs: s.startedAtMs ?? 0,
+          endedAtMs: s.alive ? null : (ordered[i + 1]?.startedAtMs ?? Date.now()),
+        })),
+        messages: [...rows]
+          .filter((r) => handles.has(r.from) || handles.has(r.to))
+          .sort((a, b) => a.createdAtMs - b.createdAtMs)
+          .map(toConversation),
+      };
+    },
     list_inbox_rollup: () => ({
-      messages: [...rows].sort((a, b) => a.createdAtMs - b.createdAtMs).map(toConversation),
+      ...rollupConversations(),
       roles: [...ROLE_INBOXES].map((role) => {
         const holder = sessions.find((s) => s.alive && s.role === role)?.handle ?? null;
         const name = sessions.find((s) => s.handle === holder)?.displayName ?? holder;
@@ -1256,7 +1535,21 @@ export function agentTeamInboxHandlers(
       const text = String(args.text ?? "");
       const media = humanMedia(args.media);
       if (typeof media === "string") return { status: "invalid", message: media };
-      if (!text.trim() && !media) return { status: "invalid", message: "text must not be blank" };
+      // The person's own image, staged from a drop or paste: cached here, nothing to fetch.
+      const imageCount = Array.isArray(args.imageTokens)
+        ? args.imageTokens.length
+        : typeof args.imageToken === "string" && args.imageToken
+          ? 1
+          : 0;
+      if (imageCount > 8) {
+        return { status: "invalid", message: "send at most 8 images in one message" };
+      }
+      if (imageCount > 0 && media) {
+        return { status: "invalid", message: "Not sent: a picture or a GIF, not both." };
+      }
+      if (!text.trim() && !media && imageCount === 0) {
+        return { status: "invalid", message: "text must not be blank" };
+      }
       const raw = String(args.to ?? "").trim();
       const bare = raw.replace(/^@/, "");
       // `role:<id>` (the Reply-To spelling, also after `#`) names the role `<id>`.
@@ -1280,7 +1573,7 @@ export function agentTeamInboxHandlers(
       // The real send refuses a blank recipient and a role queue named `human`.
       if (!to) return { status: "invalid", message: "Not sent: no recipient." };
       if (role === "human") return { status: "invalid", message: "Not sent: human is not a role." };
-      if (role && media) {
+      if (role && (media || imageCount > 0)) {
         return { status: "invalid", message: "Not sent: media can't go to a role queue." };
       }
       const messageId = next++;
@@ -1298,6 +1591,16 @@ export function agentTeamInboxHandlers(
         summary: storedSummary(args.summary),
         ...(role ? { delivery: queued() } : {}),
         ...(media ? { attachments: [media] } : {}),
+        ...(imageCount > 0
+          ? {
+              attachments: Array.from({ length: imageCount }, () => ({
+                kind: "image",
+                alt: "Image",
+                state: "cached",
+                mime: "image/png",
+              })),
+            }
+          : {}),
       };
       rows.push(row);
       // Answering a message reads it, as the real send does (`mark_answered`).

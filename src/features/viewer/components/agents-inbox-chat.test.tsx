@@ -34,6 +34,7 @@ vi.mock("@/features/inbox/hooks/use-session-inbox", () => ({
 vi.mock("@/features/inbox/hooks/use-inbox-sessions", () => ({
   useInboxSessions: () => h.sessions,
   useInboxSessionList: () => h.sessions,
+  useInboxSessionOf: (handle: string) => h.sessions.find((r) => r.handle === handle) ?? null,
 }));
 vi.mock("@/shared/lib/get-current-user", () => ({ useCurrentUser: () => null }));
 vi.mock("@/tauri/commands", async (importOriginal) => ({
@@ -44,9 +45,11 @@ vi.mock("@/tauri/commands", async (importOriginal) => ({
 
 import { NO_TEAM_SENTINEL } from "@/shared/lib/team-key";
 import { markInboxMessageRead, sendInboxAsHuman } from "@/tauri/commands";
+import { closeQuickView } from "@/features/viewer/lib/quick-view-store";
 import { InboxChatPopover } from "./agents-inbox-chat";
 
 beforeEach(() => {
+  closeQuickView();
   useOrgStore.setState({ activeOrgSlug: "acme", activeTeamName: "backend" });
   useDashboardProfileStore.setState({ org: "acme", profile: null });
   usePaneStore.setState({
@@ -125,13 +128,14 @@ function Pane({
   if (!open) return null;
   return (
     <InboxChatPopover
+      agent={{ kind: "agent", teamKey, handle }}
+      anchor={anchor}
       name={handle}
       statusWord="Ended"
       workspace={null}
       handle={handle}
       teamKey={teamKey}
       offlineMachine={offlineMachine}
-      anchor={anchor}
       onClose={(restoreFocus) => {
         if (restoreFocus) anchor.focus({ preventScroll: true });
         setOpen(false);
@@ -144,6 +148,8 @@ function Pane({
 describe("the inbox chat of an agent that ended", () => {
   afterEach(() => {
     usePaneStore.setState({ pendingIntents: {} });
+    // Its frame is portalled into the body: unmount it before clearing what the test appended.
+    cleanup();
     document.body.innerHTML = "";
   });
 
@@ -175,6 +181,7 @@ describe("the inbox chat of an agent that ended", () => {
 describe("the inbox chat of an agent that ended, with no team to name", () => {
   afterEach(() => {
     usePaneStore.setState({ pendingIntents: {} });
+    cleanup();
     document.body.innerHTML = "";
   });
 
@@ -216,6 +223,7 @@ describe("the inbox chat's New line", () => {
   });
   afterEach(() => {
     h.readOf = null;
+    cleanup();
     document.body.innerHTML = "";
   });
 
@@ -264,6 +272,7 @@ describe("the inbox chat's New line", () => {
 describe("the inbox chat's conversation", () => {
   afterEach(() => {
     h.readError = null;
+    cleanup();
     document.body.innerHTML = "";
   });
   const inTeam = (id: number, team: string, at: number): ConversationMessage => ({
@@ -310,6 +319,7 @@ describe("the inbox chat's conversation", () => {
 describe("the inbox chat's team", () => {
   afterEach(() => {
     vi.mocked(sendInboxAsHuman).mockClear();
+    cleanup();
     document.body.innerHTML = "";
   });
   const inTeam = (id: number, team: string, at: number): ConversationMessage => ({
@@ -352,8 +362,51 @@ describe("the inbox chat's team", () => {
   });
 });
 
+describe("the inbox chat's Queued and Delivered marks", () => {
+  const mine = (id: number): ConversationMessage => ({
+    ...msg(id),
+    from: "human",
+    fromName: "human",
+    to: AGENT,
+    toName: AGENT,
+  });
+  const live = (state: string, extra: object = {}) =>
+    ({ ...ended, state, ...extra }) as unknown as SessionListRow;
+  afterEach(() => {
+    h.sessions = [];
+    cleanup();
+    document.body.innerHTML = "";
+  });
+  const sendThenMark = (session: SessionListRow) => {
+    h.sessions = [session];
+    h.messages = [msg(1)];
+    const anchor = document.createElement("button");
+    document.body.appendChild(anchor);
+    const view = render(<Pane anchor={anchor} />);
+    expect(document.querySelector(".ibx-mark")).toBeNull();
+    // The send lands on the next read.
+    h.messages = [msg(1), mine(2)];
+    view.rerender(<Pane anchor={anchor} />);
+    return document.querySelector(".ibx-mark");
+  };
+
+  it("marks a send to an idle agent Delivered", () => {
+    expect(sendThenMark(live("idle"))).toHaveTextContent("Delivered");
+  });
+
+  it("marks a send to an agent on an offline machine Queued, saying when it is delivered", () => {
+    const mark = sendThenMark(live("offline", { machine: "build-box", machineId: "box" }));
+    expect(mark).toHaveTextContent("Queued");
+    expect(mark).toHaveAttribute(
+      "title",
+      expect.stringMatching(/Delivered when build-box reconnects/),
+    );
+  });
+});
+
 describe("the inbox chat with no messages yet", () => {
   afterEach(() => {
+    cleanup();
     document.body.innerHTML = "";
   });
   const empty = () => screen.getByTestId("agent-inbox-chat-empty");
@@ -404,11 +457,11 @@ describe("the inbox chat reading what the agent sent", () => {
   };
   beforeEach(() => vi.mocked(markInboxMessageRead).mockClear());
   afterEach(() => {
-    cleanup();
     h.source = "live";
     setVisibility("visible");
     vi.mocked(markInboxMessageRead).mockReset();
     vi.mocked(markInboxMessageRead).mockImplementation(() => Promise.resolve());
+    cleanup();
     document.body.innerHTML = "";
   });
   const open = () => {
@@ -504,4 +557,146 @@ it("maximizes the default Inbox dashboard when an ended chat hands off to its ro
     useDashboardProfileStore.setState(previous.profile);
     useViewerStore.setState(previous.viewer);
   }
+});
+
+describe("the inbox chat beside its row", () => {
+  beforeEach(() => {
+    h.sessions = [ended];
+    h.messages = [];
+  });
+  afterEach(() => {
+    cleanup();
+    document.body.innerHTML = "";
+    localStorage.clear();
+  });
+
+  /** The Agents list as the pane draws it: a scroller holding the row the chat opened from, at
+   *  `top` px down the window. Returns the row's button and a way to move the row. */
+  function listRow(top = 100) {
+    const scroller = document.body.appendChild(document.createElement("div"));
+    scroller.className = "ag-scroll";
+    const row = scroller.appendChild(document.createElement("div"));
+    row.className = "ag-row";
+    const anchor = row.appendChild(document.createElement("button"));
+    anchor.textContent = "qa-worker row";
+    let at = top;
+    const rect = (y: number, h: number) =>
+      ({ top: y, bottom: y + h, left: 0, right: 240, width: 240, height: h, x: 0, y }) as DOMRect;
+    row.getBoundingClientRect = () => rect(at, 30);
+    anchor.getBoundingClientRect = () => rect(at, 30);
+    scroller.getBoundingClientRect = () => rect(0, 700);
+    return {
+      anchor,
+      scroller,
+      moveTo(y: number) {
+        at = y;
+        scroller.dispatchEvent(new Event("scroll"));
+      },
+    };
+  }
+
+  function Chat({
+    anchor,
+    onClose = () => {},
+    details,
+  }: {
+    anchor: HTMLElement;
+    onClose?: () => void;
+    details?: React.ReactNode;
+  }) {
+    return (
+      <InboxChatPopover
+        agent={{ kind: "agent", teamKey: "acme:backend", handle: AGENT }}
+        name={AGENT}
+        statusWord="Ended"
+        workspace={null}
+        handle={AGENT}
+        teamKey="acme:backend"
+        offlineMachine={null}
+        anchor={anchor}
+        onClose={onClose}
+        onOpenInCli={null}
+        details={details}
+      />
+    );
+  }
+  const chat = () => screen.getByTestId("agent-inbox-chat");
+
+  it("opens at its own size, 620 wide, not the window's height", () => {
+    const { anchor } = listRow();
+    render(<Chat anchor={anchor} />);
+    expect(chat().style.width).toBe("620px");
+    expect(chat().style.bottom).toBe("");
+  });
+
+  it("keeps a resize from its grip when it opens again", () => {
+    const { anchor } = listRow();
+    const first = render(<Chat anchor={anchor} />);
+    const grip = screen.getByTestId("agent-inbox-chat-grip");
+    grip.focus();
+    fireEvent.keyDown(grip, { key: "ArrowRight" });
+    fireEvent.keyUp(grip, { key: "ArrowRight" });
+    expect(chat().style.width).toBe("636px");
+    first.unmount();
+    render(<Chat anchor={anchor} />);
+    expect(chat().style.width).toBe("636px");
+  });
+
+  it("follows its row as the list scrolls, and closes once the row scrolls away", () => {
+    const row = listRow(100);
+    const onClose = vi.fn();
+    render(<Chat anchor={row.anchor} onClose={onClose} />);
+    expect(chat().style.top).toBe("100px");
+    act(() => row.moveTo(160));
+    expect(chat().style.top).toBe("160px");
+    expect(onClose).not.toHaveBeenCalled();
+    act(() => row.moveTo(-200));
+    expect(onClose).toHaveBeenCalledWith(false);
+  });
+
+  it("stays open for a press in a picker it opened, such as a reaction's", () => {
+    const { anchor } = listRow();
+    const onClose = vi.fn();
+    render(<Chat anchor={anchor} onClose={onClose} />);
+    // A Radix popover (the reactions) is portaled to the body, outside the chat.
+    const portal = document.body.appendChild(document.createElement("div"));
+    portal.setAttribute("data-radix-popper-content-wrapper", "");
+    const emoji = portal.appendChild(document.createElement("button"));
+    fireEvent.pointerDown(emoji);
+    fireEvent.mouseDown(emoji);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("offers no Go to tile for an agent with no tab to go to", () => {
+    const { anchor } = listRow();
+    render(<Chat anchor={anchor} />);
+    expect(screen.queryByRole("button", { name: "Go to tile" })).toBeNull();
+  });
+
+  it("closes once focus moves out of it and its row", () => {
+    const { anchor } = listRow();
+    const onClose = vi.fn();
+    render(<Chat anchor={anchor} onClose={onClose} />);
+    const elsewhere = document.body.appendChild(document.createElement("button"));
+    act(() => elsewhere.focus());
+    expect(onClose).toHaveBeenCalledWith(false);
+  });
+
+  it("keeps its facts line under the header: the conversation alone takes its size", () => {
+    const { anchor } = listRow();
+    render(<Chat anchor={anchor} details={<span>Working on SW-1</span>} />);
+    const facts = screen.getByText("Working on SW-1");
+    const body = chat().querySelector(".ibx")?.parentElement;
+    expect(body?.style.height).not.toBe("");
+    expect(body?.contains(facts)).toBe(false);
+  });
+
+  it("points at its row with the bubble's arrow", () => {
+    const { anchor } = listRow();
+    render(<Chat anchor={anchor} />);
+    const arrow = chat().querySelector(".ag-popover-arrow");
+    expect(arrow).not.toBeNull();
+    expect(arrow?.getAttribute("data-side")).toBe("left");
+    expect(screen.queryByTestId("quick-view-arrow")).toBeNull();
+  });
 });

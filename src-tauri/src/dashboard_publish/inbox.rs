@@ -451,6 +451,11 @@ pub(crate) async fn deliver(
     } else if let Some(role) = to.strip_prefix("role:") {
         // This is the existing MCP role-send commit, including its queue state.
         let path = host.team_store(&launch_team).await.map_err(|_| "failed")?;
+        // A `<team>/<role>` name for a settled clash lands in that team's store.
+        let (_, path, role) =
+            crate::commands::role_inbox::route_send(launch_team.clone(), path, role.to_string())
+                .await
+                .map_err(|_| "failed")?;
         let send = crate::commands::role_inbox::RoleSend {
             sender: "human".into(),
             role: role.into(),
@@ -512,7 +517,7 @@ pub(crate) async fn deliver(
 // ---- SV-INP-28: the owner's reactions (tapbacks) ----
 
 pub const REACT_PER_HOUR: u32 = 120;
-/// The quick six the phone page offers; free emoji text is never accepted.
+/// The quick six the phone page offers first; any single emoji `validate_emoji` accepts may be reacted.
 pub const QUICK_REACTIONS: [&str; 6] = ["😂", "\u{2764}\u{FE0F}", "👍", "😮", "🎉", "🔥"];
 
 // Serializes reaction reservations, apart from sends, so a slow send never holds a tapback.
@@ -532,7 +537,6 @@ impl ReactArgs {
         if args.message_id <= 0
             || args.message_id > 9_007_199_254_740_991
             || crate::weft::reactions::validate_emoji(&args.emoji).is_err()
-            || !QUICK_REACTIONS.contains(&args.emoji.as_str())
         {
             return Err("invalid_args");
         }

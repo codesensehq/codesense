@@ -1272,7 +1272,7 @@ fn check_landing_page(
     // The resolver's own check: exact on-disk spelling (a case-insensitive disk
     // would otherwise accept `Guide/Start.md` for `guide/start.md`), a regular
     // file really inside the content, nothing hidden behind a symlink.
-    let content = super::path_to_team_content_dir(org_root, team_name);
+    let content = super::team_view_dir(org_root, team_name, super::DirKind::Content);
     if crate::commands::team_landing::declared_page_resolves(&content, page, org_root) {
         Ok(())
     } else {
@@ -2945,6 +2945,19 @@ mod tests {
         let text = String::from_utf8(applied.files[0].1.clone()).unwrap();
         assert!(!text.contains("landing_page"), "{text}");
         assert_eq!(applied.commit_title, "Clear the landing page of team docs");
+    }
+
+    #[test]
+    fn a_landing_page_resolves_in_the_teams_content_in_an_old_repo_and_the_roots_in_a_new_one() {
+        use crate::context_repo::{test_repo, ContextLayout};
+        let old = test_repo(ContextLayout::Old, &["alpha"]);
+        std::fs::write(old.path().join("alpha/content/start.md"), "x").unwrap();
+        assert!(check_landing_page(old.path(), "alpha", "start.md").is_ok());
+        assert!(check_landing_page(old.path(), "alpha", "other.md").is_err());
+        let new = test_repo(ContextLayout::New, &[]);
+        std::fs::write(new.path().join("content/start.md"), "x").unwrap();
+        assert!(check_landing_page(new.path(), "alpha", "start.md").is_ok());
+        assert!(check_landing_page(new.path(), "alpha", "other.md").is_err());
     }
 
     #[test]

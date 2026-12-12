@@ -55,9 +55,15 @@ const NOTES = readFileSync(
     'import { createEditor } from "/kit/v1/editor.js";',
     "const createEditor = window.createEditor;",
   );
+const KIT_CHAT = readFileSync(resolve("src-tauri/src/http/routes/dashboard_kit/chat.js"), "utf8");
+// The pane's reactions are the kit's, so it boots behind the chat bundle.
 const INBOX = readFileSync(
   resolve("src/features/shell/right-pane/__fixtures__/inbox-pane.html"),
   "utf8",
+).replace(
+  /<head[^>]*>/i,
+  (head) =>
+    `${head}<script>window.codesense.kit = window.codesense.kit || {};</script><script>${KIT_CHAT}</script>`,
 );
 /** The members an app before the shortcut SDK lacks. */
 const NEW_MEMBERS = [
@@ -132,6 +138,8 @@ async function loadPane(html: string, slot: Record<string, unknown>, older = fal
       virtualConsole,
       beforeParse(win) {
         Object.defineProperty(win, "parent", { value: host, configurable: true });
+        // The chat kit probes emoji support on a canvas, which jsdom does not implement.
+        Object.assign(win.HTMLCanvasElement.prototype, { getContext: () => null });
         Object.assign(win, {
           // The kit's editor is another module, so an inert one stands in. The notes script
           // creates it while the document is still loading: note what a hint built then reads.

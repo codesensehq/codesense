@@ -275,6 +275,20 @@ describe("viewer-store coverage", () => {
       const { useOrgStore } = await import("./org-store");
       const SYNTHETIC = "workspace:test-org:default:test-org/repo";
       useOrgStore.setState({
+        // Every team the org store knows keeps its state; REPO2's team is no team any more, so it
+        // is pruned. (With no org read at all, nothing would be.)
+        orgs: [
+          {
+            slug: "test-org",
+            display_name: "Test",
+            created_at: "2026-01-01T00:00:00Z",
+            remote_url: null,
+            config_flags: {},
+            people: [],
+            teams: [{ name: "default", source_repos: [] }],
+            org_root: "/orgs/test-org",
+          },
+        ] as never,
         workspaceRepos: {
           [SYNTHETIC]: {
             repoPath: SYNTHETIC,
@@ -882,6 +896,8 @@ describe("viewer-store coverage", () => {
       expect(stale).toBeDefined();
       expect(stale!.status).toBe("error");
       expect(stale!.statusError).toBe("Worktree no longer exists on disk");
+      // Marked as a missing folder, so the next save keeps it (its tile and tabs survive).
+      expect(stale!.worktreeMissing).toBe(true);
     });
 
     it("loadPersistedState restores persisted workspaces verbatim (8.4)", async () => {
@@ -961,6 +977,39 @@ describe("viewer-store coverage", () => {
       // SW-EW-2: roots are swept, so the fallback resolves via firstRootIdForTeam
       // rather than the now-deleted active id.
       expect(useViewerStore.getState().activeWorkspace[REPO]).not.toBe("deleted-workspace-id");
+    });
+
+    it("loadPersistedState keeps a team saved with no active workspace at none", async () => {
+      // Its last workspace tile was closed: the workspaces stay listed, and none is active.
+      const { loadAppState } = await import("@/tauri/commands");
+      seedConfig();
+      const persisted = {
+        viewer: {
+          schemaVersion: 4,
+          openTabs: {},
+          activeTab: {},
+          settings: {},
+          workspaces: {
+            [REPO]: [
+              {
+                id: "kept-story",
+                kind: "story",
+                cwd: "/wt/kept",
+                storyFilePath: "/stories/kept.md",
+                storyId: "kept",
+                status: "ready",
+              },
+            ],
+          },
+          activeWorkspace: {},
+        },
+      };
+      vi.mocked(loadAppState).mockResolvedValue(JSON.stringify(persisted));
+
+      await useViewerStore.getState().loadPersistedState();
+
+      expect(useViewerStore.getState().workspaces[REPO]?.map((w) => w.id)).toEqual(["kept-story"]);
+      expect(useViewerStore.getState().activeWorkspace[REPO]).toBeUndefined();
     });
 
     it("upgrade path: first launch with no persisted workspaces leaves the team empty (8.2 edge)", async () => {

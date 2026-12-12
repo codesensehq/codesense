@@ -5,8 +5,9 @@
 # Usage: bash scripts/ci/unsigned-bundle.sh <macos|linux> [bundles]
 #
 # Both platforms build the two sidecars, then run `tauri build` with
-# src-tauri/tauri.unsigned.conf.json (no updater artifacts and no secrets). The platform
-# branch holds what differs:
+# src-tauri/tauri.unsigned.conf.json (no updater artifacts and no secrets; on macOS it signs the
+# whole bundle ad hoc, as a local `pnpm tauri:build:unsigned` does). The platform branch holds
+# what differs:
 #   - macOS fetches git-ai, signs ad hoc (Apple silicon needs a signature to launch the app),
 #     builds the app and dmg, and zips the app to $RUNNER_TEMP/CodeSense.app.zip. The dmg
 #     stays in target/release/bundle/dmg.
@@ -74,12 +75,16 @@ tauri_args=("${config_args[@]}" ${build_args[@]+"${build_args[@]}"})
 # Platform preparation.
 case "$PLATFORM" in
     macos)
-        # The bundle ships resources/git-ai, which the script verifies against its pin in
-        # src-tauri/pins/.
+        # The bundle ships resources/git-ai and the Browser tab's engine (resources/fetched/cef,
+        # linked from the store a restored cache fills), which the script verifies against their
+        # pins in src-tauri/pins/. cef-dll-sys builds the engine's wrapper with CMake and Ninja.
         bash scripts/fetch-git-ai.sh
-        # An inline config merged over the unsigned one: signingIdentity "-" signs ad hoc,
-        # and no Apple identity or updater key is involved.
-        tauri_args+=(--config '{"bundle":{"macOS":{"signingIdentity":"-"}}}' --bundles "app,dmg")
+        command -v ninja >/dev/null || brew install ninja
+        # cef-dll-sys builds against the fetched engine (the package.json tauri script's default).
+        export CEF_PATH="$PWD/src-tauri/resources/fetched/cef"
+        # The unsigned config signs the whole bundle ad hoc (signingIdentity "-"): no Apple
+        # identity or updater key is involved.
+        tauri_args+=(--bundles "app,dmg")
         # tsc in beforeBuildCommand needs more than the ~2 GB default heap Node picks on this
         # runner's 7 GB (it peaks near 2.8 GB); ubuntu-latest's larger default is why CI's
         # typecheck never hits it. A ceiling with room to grow: tsc and vite run one at a time.

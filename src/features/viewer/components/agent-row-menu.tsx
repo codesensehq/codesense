@@ -41,6 +41,7 @@ export function RowMenu({
   onTogglePin,
   onMessage,
   onOpenInbox,
+  onShowInManagement,
   onOpenStory,
   onLaunchUnder,
   onStop,
@@ -63,9 +64,12 @@ export function RowMenu({
   onReveal: (session: AgentSessionRow) => void;
   onSelectHandle?: (handle: string, teamKey: string) => void;
   onHideTab?: (session: AgentSessionRow) => void;
-  onTogglePin: (teamKey: string, row: AgentSessionRow, label: string) => void;
+  /** Absent (Live), the menu offers no Pin. */
+  onTogglePin?: (teamKey: string, row: AgentSessionRow, label: string) => void;
   onMessage?: (session: AgentSessionRow) => void;
   onOpenInbox?: (session: AgentSessionRow) => void;
+  /** Live's menu: select this agent's saved definition in Agent management. */
+  onShowInManagement?: (session: AgentSessionRow) => void;
   onOpenStory?: () => void;
   onLaunchUnder?: (session: AgentSessionRow, teamKey: string) => void;
   onStop: (session: AgentSessionRow) => void;
@@ -107,9 +111,11 @@ export function RowMenu({
       {onHideTab && hasTab && (
         <ContextMenuItem onSelect={() => onHideTab(row)}>Hide tab</ContextMenuItem>
       )}
-      <ContextMenuItem title={pinHint} onSelect={() => onTogglePin(rowTeam, row, label)}>
-        {pinLabel}
-      </ContextMenuItem>
+      {onTogglePin && (
+        <ContextMenuItem title={pinHint} onSelect={() => onTogglePin(rowTeam, row, label)}>
+          {pinLabel}
+        </ContextMenuItem>
+      )}
       {/* Running supported agents have an inbox, including hand-started agents. */}
       {inboxEligible && onMessage && (
         <ContextMenuItem onSelect={() => onMessage(row)}>Message in inbox</ContextMenuItem>
@@ -118,6 +124,9 @@ export function RowMenu({
         <ContextMenuItem onSelect={() => onOpenInbox(row)}>Open inbox</ContextMenuItem>
       )}
       {onOpenStory && <ContextMenuItem onSelect={onOpenStory}>Open story</ContextMenuItem>}
+      {onShowInManagement && definition && (
+        <ContextMenuItem onSelect={() => onShowInManagement(row)}>Show in Agents</ContextMenuItem>
+      )}
       {onLaunchUnder && (
         <ContextMenuItem onSelect={() => onLaunchUnder(row, rowTeam)}>
           Launch agent under {label}…
