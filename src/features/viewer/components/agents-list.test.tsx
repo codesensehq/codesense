@@ -3209,7 +3209,7 @@ describe("AgentsList", () => {
 
       it("a click outside closes it; M on the row opens it", async () => {
         await openChat();
-        fireEvent.pointerDown(document.body);
+        fireEvent.mouseDown(document.body);
         expect(screen.queryByTestId("agent-inbox-chat")).toBeNull();
         fireEvent.keyDown(agentRowButton(/SW-1 · Triage/), { key: "m" });
         expect(screen.getByTestId("agent-inbox-chat")).toBeInTheDocument();

@@ -21,7 +21,8 @@ import {
   usePopupViewKey,
   type AgentViewProps,
 } from "@/features/viewer/components/agents-popup-head";
-import { QuickViewFrame } from "@/features/viewer/components/quick-view-frame";
+import { AGENT_POPUP_SIZE } from "@/features/viewer/components/agents-popover";
+import { QuickViewFrame, type RowPopupSize } from "@/features/viewer/components/quick-view-frame";
 import { useHostedPeek, type QuickViewAgent } from "@/features/viewer/lib/quick-view-store";
 import { markInboxMessageRead } from "@/tauri/commands";
 
@@ -55,6 +56,10 @@ export interface InboxChatProps {
   /** What sits under the header: the facts line and the agent's question. */
   details?: ReactNode;
 }
+
+/** The agent popup's one size (its CLI's too, so a switch never jumps), with the chat's chrome:
+ *  its header, gaps and padding before they are measured. */
+const CHAT_SIZE: RowPopupSize = { ...AGENT_POPUP_SIZE, chromePx: 80 };
 
 /** Escape in a composer holding a draft leaves the box (the draft stays); a second one closes. */
 const draftFocused = (dialog: HTMLElement) => {
@@ -226,8 +231,9 @@ export function InboxChatPopover({
     <QuickViewFrame
       frameRef={dialogRef}
       anchor={anchor}
+      size={CHAT_SIZE}
       // The agent's own overlay surface and entrance, as its row popover had.
-      className="ag-quick-send ag-chat"
+      className="ag-quick-send"
       name={name}
       label={`Messages with ${name}`}
       testId="agent-inbox-chat"
@@ -238,20 +244,26 @@ export function InboxChatPopover({
       actions={
         popoverView && <PopupViewSwitch shown={popoverView.shown} onChange={popoverView.onChange} />
       }
-      primary="Go to tile"
-      onPrimary={() => onOpenInCli?.()}
+      // Only an agent with a tab to go to has the way there.
+      primary={onOpenInCli ? "Go to tile" : undefined}
+      onPrimary={onOpenInCli ?? undefined}
       onClose={onClose}
       // Esc in a composer holding a draft leaves the box (the draft stays); a second one closes.
       keepEscape={draftFocused}
+      // The facts line and an offline note sit under the header; the conversation takes the size.
+      subhead={
+        <>
+          {details}
+          {offlineMachine && (
+            <div className="ag-chat-note" role="status">
+              <WifiOff className="size-3" aria-hidden />
+              <span>{offlineNote(offlineMachine)}</span>
+            </div>
+          )}
+        </>
+      }
     >
-      {details}
-      {offlineMachine && (
-        <div className="ag-chat-note" role="status">
-          <WifiOff className="size-3" aria-hidden />
-          <span>{offlineNote(offlineMachine)}</span>
-        </div>
-      )}
-      <div className="ibx ag-chat-body h-full">
+      <div className="ibx ag-chat-body ag-chat-body-framed h-full">
         <InboxViewProvider value={view}>
           {error && data && <StaleNotice error={error} onRetry={() => void reload()} />}
           {error && !data ? (
