@@ -5,6 +5,7 @@
 // (`renderRow` + `RowInteractionModel`), the stable-key helper, the drag-to-link
 // wrapper (`NavRowDnd`), and every memoized row variant + shared affordance.
 // ---------------------------------------------------------------------------
+import { OpenTileDot, useCameFrom } from "./open-tile-dot";
 import { cn } from "@/lib/utils";
 import { memo, useCallback, useMemo, useState } from "react";
 import {
@@ -865,6 +866,7 @@ const FolderHeaderRow = memo(function FolderHeaderRow({
 }: FolderHeaderRowProps) {
   const isEpic = node.mainDoc !== null;
   const readFailed = !!read?.failedDirPath && read.failedDirPath === node.absoluteDirPath;
+  const cameFrom = useCameFrom(node.absoluteDirPath);
   // SLW-NC-1: installed groups are browse-only. Their synthetic `installed://`
   // absoluteDirPath is not a real cwd, so path-based affordances (cmd+click →
   // terminal `cd`, and the context menu's copy-path / delete / rename) are
@@ -898,7 +900,11 @@ const FolderHeaderRow = memo(function FolderHeaderRow({
     <div role="listitem" className="group relative">
       <button
         type="button"
-        className={`${NAV_ROW_CLASS} text-left font-[450]`}
+        className={cn(
+          NAV_ROW_CLASS,
+          "text-left font-[450]",
+          cameFrom && "cs-sidebar-item-selected",
+        )}
         onClick={(e) =>
           rowClick(e, isInstalled ? null : node.absoluteDirPath, () =>
             onToggleExpand(node.absoluteDirPath),
@@ -916,6 +922,7 @@ const FolderHeaderRow = memo(function FolderHeaderRow({
         <Disclosure expanded={expanded} />
         <FileKindIcon kind={kind} className="cs-nav-ink" />
         <span className="min-w-0 flex-1 truncate">{node.dirName}</span>
+        <OpenTileDot path={node.absoluteDirPath} folder />
         {readFailed ? (
           <span
             className="ml-1 flex flex-none items-center gap-1 pr-11 text-[11.5px] font-normal text-destructive"
@@ -1348,6 +1355,7 @@ function FileRowBase({
         {starter && <StarterPageMark />}
         {change && <span className="sr-only">, {changeSpoken(change)}</span>}
         <ChangeTrail change={change} />
+        <OpenTileDot path={filePath} />
       </button>
       {rightSlot}
       {changeAction && <HoverReveal>{changeAction}</HoverReveal>}
@@ -1478,11 +1486,17 @@ const GenericDirRow = memo(function GenericDirRow({
   onDrillPathChange,
   onContextMenu,
 }: GenericDirRowProps) {
+  const cameFrom = useCameFrom(entry.path);
   return (
     <div role="listitem" className="group relative">
       <button
         type="button"
-        className={`${NAV_ROW_CLASS} text-left ${onDrillPathChange ? "pr-6" : ""}`}
+        className={cn(
+          NAV_ROW_CLASS,
+          "text-left",
+          onDrillPathChange && "pr-6",
+          cameFrom && "cs-sidebar-item-selected",
+        )}
         onClick={(e) => rowClick(e, entry.path, () => onToggleExpand(entry.path))}
         aria-expanded={expanded}
         onContextMenu={(e) => onContextMenu(e, entry.path)}
@@ -1490,6 +1504,7 @@ const GenericDirRow = memo(function GenericDirRow({
         <Disclosure expanded={expanded} />
         <FileKindIcon kind={expanded ? "folderOpen" : "folder"} className="cs-nav-ink" />
         <span className="truncate">{entry.name}</span>
+        <OpenTileDot path={entry.path} folder />
       </button>
       {onDrillPathChange && (
         <button

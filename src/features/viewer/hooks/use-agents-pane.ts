@@ -830,6 +830,7 @@ export function useAgentsPane({
           waits,
           textOf: (node) => searchTextOf(node, searchIdentity),
           manager: arrange === "manager" || arrange === "work",
+          wholeGroup: arrange === "work",
         },
       ),
     [

@@ -243,7 +243,7 @@ export function AgentContextPivot({
             title={label}
             aria-label={label}
             onClick={(e) => e.stopPropagation()}
-            className="group -mx-1 flex min-w-0 max-w-full items-center gap-1.5 justify-self-start rounded px-1 py-0.5 hover:bg-accent hover:text-accent-foreground aria-expanded:bg-accent aria-expanded:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="group -mx-1 flex w-full min-w-0 items-center gap-1.5 rounded px-1 py-0.5 hover:bg-accent hover:text-accent-foreground aria-expanded:bg-accent aria-expanded:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {agent ? (
               <AgentFace agent={agent} size={16} />
@@ -281,7 +281,7 @@ export function AgentContextPivot({
               )}
             </span>
             <ChevronDown
-              className="flex-shrink-0 text-muted-foreground group-hover:text-current group-aria-expanded:text-current"
+              className="ml-auto flex-shrink-0 text-muted-foreground group-hover:text-current group-aria-expanded:text-current"
               size={12}
               aria-hidden="true"
             />

@@ -9113,7 +9113,7 @@ describe("the list names no team", () => {
     expect(screen.queryByRole("button", { name: "Launch agent" })).toBeNull();
   });
 
-  it("the nav's search filters by the work, and Esc clears it then closes it", async () => {
+  it("the nav has one search, Find, which finds by the work too; its count sits at its edge", async () => {
     tilesOn = false;
     twoTeams();
     openedTeamsMock = ["team-1", "acme:ops"];
@@ -9124,19 +9124,29 @@ describe("the list names no team", () => {
     fixtureTeamKey = "team-1";
     render(<LiveAgents teamKey="team-1" density="nav" />);
     await screen.findByRole("button", { name: agentRow(/worker/) });
-    fireEvent.click(screen.getByTestId("nav-work-search-toggle"));
-    const field = screen.getByTestId("nav-work-search");
+    // One search control: the Find field, with no header toggle and no second field.
+    const live = screen.getByTestId("live-agents");
+    expect(within(live).getAllByRole("searchbox")).toHaveLength(1);
+    expect(within(live).queryByRole("button", { name: /search/i })).toBeNull();
+    expect(
+      within(screen.getByTestId("agents-filter-field")).getByTestId("agents-count"),
+    ).toHaveTextContent(/^3$/);
+    const field = within(live).getByRole("searchbox", { name: "Find agents" });
     fireEvent.change(field, { target: { value: "auth" } });
-    // The lead's group stays (its work matches), with its helper; the match is bold.
+    // By work: the lead's group stays (its work matches), with its helper, and so does an agent
+    // in the "Auth flow" workspace, as Find has always matched; the match is bold.
     expect(document.querySelector("[data-agent-handle='lead'] .ag-work b")).toHaveTextContent(
       "Auth",
     );
-    expect(document.querySelectorAll("[data-agent-handle]").length).toBe(2);
+    const handles = () =>
+      [...document.querySelectorAll("[data-agent-handle]")].map((el) =>
+        el.getAttribute("data-agent-handle"),
+      );
+    expect(handles()).toEqual(["lead", "worker", "solo"]);
+    expect(screen.getByTestId("agents-count")).toHaveTextContent(/^\d+\/3$/);
     fireEvent.keyDown(field, { key: "Escape" });
     expect(field).toHaveValue("");
     expect(document.querySelectorAll("[data-agent-handle]").length).toBe(3);
-    fireEvent.keyDown(field, { key: "Escape" });
-    expect(screen.queryByTestId("nav-work-search")).toBeNull();
   });
 
   it("a saved By team arrange shows as By status and stays saved", async () => {

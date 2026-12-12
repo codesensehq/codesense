@@ -42,6 +42,9 @@ export interface PaneFilter {
 
 export interface PaneRules {
   manager?: boolean;
+  /** By work: a search match keeps its whole work group (its top lead and everyone under it),
+   *  not only its launchers. */
+  wholeGroup?: boolean;
   statusOf: (row: AgentSessionRow) => AgentStatus;
   /** Whether a row's agent waits on the person (`waitsOn`): what Needs you counts. */
   waits: (row: AgentSessionRow) => boolean;
@@ -158,8 +161,15 @@ export function planAgentsPane(
           parent = launchers[parent];
         }
       }
+      // The top lead of a row's launch tree: the group By work draws it in.
+      const leadOf = (handle: string) => {
+        let at = handle;
+        while (launchers[at]) at = launchers[at];
+        return at;
+      };
+      const groups = rules.wholeGroup ? new Set([...retained].map(leadOf)) : null;
       rows = allRows
-        .filter((n) => retained.has(n.row.handle))
+        .filter((n) => retained.has(n.row.handle) || !!groups?.has(leadOf(n.row.handle)))
         .map((n) => ({ ...n, scopeContext: !matches.has(n.row.handle) }));
     }
     if (rows.length > 0) planned.push({ teamKey: team.teamKey, rows, launchers });

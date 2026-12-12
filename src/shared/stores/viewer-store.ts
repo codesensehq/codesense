@@ -1747,6 +1747,9 @@ export interface ViewerSettings {
   /** How an agent's pointer moves between targets in the tiles: `glide` (the default) or `jump`.
    *  Reduced motion always jumps. */
   agentCursor?: "glide" | "jump";
+  /** Whether the left nav offers its Context tab (with tiles on). Unset is shown; hidden, the
+   *  file list lives in the workspace view's Files section. */
+  contextTab?: boolean;
   viewerFontSize: FontSize;
   // Optional custom pixel override for the viewer/scratch font size.
   // 0 or undefined means "use the preset from viewerFontSize".
