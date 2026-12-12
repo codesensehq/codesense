@@ -309,7 +309,7 @@ export type FrameShortcutHandler = (
 /** Match a key forwarded from a frame against the registry with this window's gate, and run
  *  what it finds: `main` runs it, a satellite dispatches it by the forward rule as its own keys
  *  do (`satellite-shortcuts.ts`). */
-function dispatchFrameKey(
+export function dispatchFrameKey(
   key: KeyboardEventInit & { key: string; code: string },
   editorTarget = false,
   textFieldTarget = false,

@@ -11,7 +11,7 @@ import { useEffect } from "react";
 
 import { closeForCmdW } from "@/app/close-for-cmd-w";
 import { getViewerState } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
-import { closeFocusedTab } from "@/features/viewer/lib/tile-key-actions";
+import { closeFocusedTab, tilesOnScreen } from "@/features/viewer/lib/tile-key-actions";
 import { focusedWorkspaceOf } from "@/shared/hooks/use-active-workspace-context";
 import { handleShortcutKeydown } from "@/shared/hooks/handle-shortcut-keydown";
 import { closeCurrentWindow } from "@/shared/lib/current-window";
@@ -47,6 +47,7 @@ function shellGate(): DispatchGateState {
   return {
     settingsPanelOpen: false,
     hasActiveWorkspace: focusedWorkspaceOf(getViewerState(), teamKey) !== null,
+    tilesOnScreen: tilesOnScreen(),
     hasTeam: teamKey !== NO_TEAM_SENTINEL,
     rowPopupFocused: false,
   };

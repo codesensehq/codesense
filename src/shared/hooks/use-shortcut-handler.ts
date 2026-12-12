@@ -7,6 +7,7 @@ import { useShortcutsStore } from "@/shared/stores/shortcuts-store";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { focusedWorkspaceOf } from "@/shared/hooks/use-active-workspace-context";
+import { tilesOnScreen } from "@/features/viewer/lib/tile-key-actions";
 import { NO_TEAM_SENTINEL, useActiveTeamKey } from "@/shared/lib/team-key";
 
 /**
@@ -18,7 +19,7 @@ import { NO_TEAM_SENTINEL, useActiveTeamKey } from "@/shared/lib/team-key";
  *
  * Mount ONCE at the app root. A workspace-scoped action (`scope:
  * "workspace"`) is skipped entirely when no workspace is focused in the
- * active team. The handler does not match, does not `preventDefault`, and the event falls
+ * active team and no tile group is on screen. The handler does not match, does not `preventDefault`, and the event falls
  * through to whatever would normally handle it (browser / OS). This is the
  * "suppress entirely" behavior: eating a key that couldn't do anything
  * meaningful is worse than leaving it alone.
@@ -67,6 +68,7 @@ export function useShortcutHandler(): void {
         gate: () => ({
           settingsPanelOpen,
           hasActiveWorkspace,
+          tilesOnScreen: tilesOnScreen(),
           hasTeam,
           rowPopupFocused: isRowPopupFocused(),
         }),

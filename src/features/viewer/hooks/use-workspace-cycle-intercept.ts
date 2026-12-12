@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: MIT
 import { useEffect } from "react";
+import { toast } from "sonner";
 
 import { focusedWorkspaceOf } from "@/shared/hooks/use-active-workspace-context";
 import { isRowPopupFocused, editorOwnsShortcut } from "@/shared/lib/focus-utils";
-import { isDispatchable, type DispatchGateState } from "@/shared/lib/shortcuts/is-dispatchable";
+import {
+  isDispatchable,
+  unavailableHere,
+  type DispatchGateState,
+} from "@/shared/lib/shortcuts/is-dispatchable";
 import { matchesKeystroke } from "@/shared/lib/shortcuts/keystroke";
 import {
   resolveBindings,
@@ -17,6 +22,7 @@ import { useUiStore } from "@/shared/stores/ui-store";
 import { getViewerState } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
 
 import { CLI_HOST_SELECTOR, inTerminalArea } from "../lib/cli-host";
+import { tilesOnScreen } from "../lib/tile-key-actions";
 
 /**
  * Document-level capture-phase keydown intercept for the navigation shortcuts
@@ -113,6 +119,7 @@ const MAIN_DEPS: WorkspaceCycleInterceptDeps = {
     return {
       hasTeam: teamKey !== NO_TEAM_SENTINEL,
       hasActiveWorkspace: focusedWorkspaceOf(getViewerState(), teamKey) !== null,
+      tilesOnScreen: tilesOnScreen(),
       settingsPanelOpen: useUiStore.getState().settingsPanelOpen,
       rowPopupFocused: isRowPopupFocused(),
     };
@@ -142,14 +149,17 @@ export function useWorkspaceCycleIntercept(
       const bindings = resolveBindings(useShortcutsStore.getState().shortcuts);
       for (const id of PTY_INTERCEPTED_ACTION_IDS) {
         const action = SHORTCUT_ACTIONS.find((a) => a.id === id);
-        if (!action || !isDispatchable(action, gate) || editorOwnsShortcut(id, event.target))
-          continue;
+        if (!action || editorOwnsShortcut(id, event.target)) continue;
+        // A key that can't act here still keeps the chord from the shell, and says why.
+        const reason = unavailableHere(action, gate);
+        if (!reason && !isDispatchable(action, gate)) continue;
         const keystroke = bindings.get(id)?.terminalKeystroke;
         // ⌘ only on macOS: a Control chord from the terminal is shell input.
         if (keystroke && matchesKeystroke(event, keystroke, { macCmdOnly: true })) {
           event.preventDefault();
           event.stopPropagation();
-          deps.run(action);
+          if (reason) toast(reason, { id: `unavailable:${action.id}` });
+          else deps.run(action);
           return;
         }
       }

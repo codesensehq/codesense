@@ -265,6 +265,13 @@ function groupsTakingNoOpens(workspaces: ReadonlySet<string>): ReadonlySet<strin
   return workspaces;
 }
 
+/** Whether the tile keys have a tile group to act on in the scope they act in: tiles are on and
+ *  its tree holds a group, not only workspaces. A workspace key's gate reads it, so a key works
+ *  with tile groups alone on screen, before any workspace is open. */
+export function tilesOnScreen(): boolean {
+  return scopeOf(focusedScopeId()) !== null;
+}
+
 /** The tile the keys act on in `scopeId` (the active team by default): the one holding keyboard
  *  focus, else the tile-focus store's, else the active workspace's leaf. A workspace leaf can be
  *  it. Null with the flag off, no tile on screen, or none of those in the tree. */

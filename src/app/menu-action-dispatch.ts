@@ -8,6 +8,7 @@ import { isDispatchable, unavailableHere } from "@/shared/lib/shortcuts/is-dispa
 import { findShortcutAction } from "@/shared/lib/shortcuts/registry";
 import { NO_TEAM_SENTINEL } from "@/shared/lib/team-key";
 import { getActiveWorkspaceContext } from "@/shared/hooks/use-active-workspace-context";
+import { tilesOnScreen } from "@/features/viewer/lib/tile-key-actions";
 import { useUiStore } from "@/shared/stores/ui-store";
 
 /** Where a dispatch came from: the native menu (`menu:action`) or a key a frame forwarded. */
@@ -110,6 +111,7 @@ export function getMenuActionGate() {
   return {
     settingsPanelOpen: useUiStore.getState().settingsPanelOpen,
     hasActiveWorkspace: workspace !== null,
+    tilesOnScreen: tilesOnScreen(),
     hasTeam: teamKey !== NO_TEAM_SENTINEL,
     rowPopupFocused: isRowPopupFocused(),
   };

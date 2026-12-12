@@ -44,11 +44,12 @@ export function handleShortcutKeydown(e: KeyboardEvent, ctx: ShortcutKeydownCont
   if (e.isComposing) return;
   if (isTerminalBracketKey(e) && e.target instanceof Element && e.target.closest(".xterm")) return;
   if (e.defaultPrevented && isTextEditorTarget(e.target)) return;
-  const action = matchShortcut(e, ctx.shortcuts, ctx.gate());
+  const gate = ctx.gate();
+  const action = matchShortcut(e, ctx.shortcuts, gate);
   if (!action || (ctx.claims && !ctx.claims(action))) return;
   e.preventDefault();
   // A key that can't act where focus is says why rather than nothing.
-  const reason = action.unavailableReason?.();
+  const reason = unavailableHere(action, gate);
   if (reason) return void toast(reason, { id: `unavailable:${action.id}` });
   ctx.run(action);
 }
