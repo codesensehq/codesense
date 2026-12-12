@@ -350,6 +350,14 @@ describe("while the drag is live", () => {
     useTileCellTabs
       .getState()
       .update(TEAM, (c) => new Map(c).set("w1", { keys: full, active: "w1" }));
+    // The workspace tile's own bar, as the host draws it over its terminals.
+    const body = document.querySelector<HTMLElement>('[data-tile-body="w1"]')!;
+    const frame = body.appendChild(document.createElement("div"));
+    frame.dataset.tileFrame = "w1";
+    box(frame, 0, 0, 600, HEIGHT);
+    const bar = frame.appendChild(document.createElement("div"));
+    bar.setAttribute("data-testid", "tile-tab-bar");
+    box(bar, 0, 0, 600, BAR);
     await dragTo({ cell: BOARD, key: NOTES }, NOTES_TAB, [10, 16]);
     expect(lines().line?.text ?? "").not.toBe(`Join as tab: ${name("w1")}`);
     drop(10, 16);
