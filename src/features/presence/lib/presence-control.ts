@@ -7,7 +7,8 @@
  * person can **hide** an agent's face; a waiting agent's ✋ badge shows whatever its setting.
  *
  * The setting is kept per role (`PresenceItem.role`), so a session that takes over the role keeps
- * it. The engine owns it (the gate on `tile_act` reads it there) and ends present when the agent
+ * it. One agent is present at a time: letting one in takes the others back. The engine owns it
+ * (the gate on `tile_act` reads it there) and ends present when the agent
  * ends; this store mirrors the engine's snapshot (`presence:present-changed`), and every change
  * goes to the engine, which answers with the new snapshot.
  */
@@ -60,11 +61,18 @@ export function refreshPresentSet(): Promise<void> {
   return presencePresentGet().then(applyPresentSnapshot, () => {});
 }
 
-/** Shows `patch` at once, then takes the engine's answer; a refused change reads the set again. */
+/** Shows `patch` at once, then takes the engine's answer; a refused change reads the set again.
+ *  Presence is one agent at a time, as the engine keeps it: making `role` present takes the
+ *  others back here too. */
 function change(role: string, patch: Partial<PresenceControl>): void {
-  usePresenceControls.setState((s) => ({
-    byRole: { ...s.byRole, [role]: { ...(s.byRole[role] ?? NOT_PRESENT), ...patch } },
-  }));
+  usePresenceControls.setState((s) => {
+    const others = patch.present
+      ? Object.fromEntries(
+          Object.entries(s.byRole).map(([r, c]) => [r, r === role ? c : { ...c, present: false }]),
+        )
+      : s.byRole;
+    return { byRole: { ...others, [role]: { ...(s.byRole[role] ?? NOT_PRESENT), ...patch } } };
+  });
   presenceControlSet(role, patch).then(applyPresentSnapshot, () => void refreshPresentSet());
 }
 

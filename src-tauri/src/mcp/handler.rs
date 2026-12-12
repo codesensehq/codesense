@@ -4517,7 +4517,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Set who may use the person's apps, at the person's word: \"you drive\" (your own role), \"only Kit\" (`mode: replace`), \"also Kit\" (`add`), \"hands off\" (`remove`). A present agent drives the person's tiles with tile_act; every other agent gets `{status:\"refused\", reason:\"not-present\"}` from tile_act and works through app verbs and files. Only the agent the person is talking to may call it (its workspace or agent tile is on their screen, or they last wrote to it); any other agent is refused `not-talking-to`. Never call it on your own initiative: if you are not present, use the app's verbs, and ask to be let in (ask_user) only when nothing else works. `roles`: each agent by its role key (its claimed role, else its handle), handle or session id, from list_sessions. The person also sets it from an agent's face (Let use my apps, Take back, Take back all). Present ends when the agent ends; a handoff in the same role keeps it. Gated by the Interactive tier. Returns `{status:\"ok\", result:{present:[role]}}`, `{status:\"refused\", reason, message}` or `{status:\"validation\", message}` (an agent that is not running)."
+        description = "Set who may use the person's apps, at the person's word: \"you drive\" (your own role), \"only Kit\" (`mode: replace`, or `add`), \"hands off\" (`remove`). Presence is one agent at a time: making one role present takes every other one back, and naming more than one role to make present is refused `one-at-a-time`. A present agent drives the person's tiles with tile_act; every other agent gets `{status:\"refused\", reason:\"not-present\"}` from tile_act and works through app verbs and files. Only the agent the person is talking to may call it (its workspace or agent tile is on their screen, or they last wrote to it); any other agent is refused `not-talking-to`. Never call it on your own initiative: if you are not present, use the app's verbs, and ask to be let in (ask_user) only when nothing else works. `roles`: each agent by its role key (its claimed role, else its handle), handle or session id, from list_sessions. The person also sets it from an agent's face (Let use my apps, Take back, Take back all). Present ends when the agent ends; a handoff in the same role keeps it. Gated by the Interactive tier. Returns `{status:\"ok\", result:{present:[role]}}`, `{status:\"refused\", reason, message}` or `{status:\"validation\", message}` (an agent that is not running)."
     )]
     async fn present_set(
         &self,
@@ -4556,8 +4556,16 @@ impl CodesenseHandler {
                 }
             }
         }
-        if present.apply(&roles, params.mode) {
-            crate::apps::present::emit_changed(&self.app_handle, &present);
+        match present.apply(&roles, params.mode) {
+            Ok(true) => crate::apps::present::emit_changed(&self.app_handle, &present),
+            Ok(false) => {}
+            Err(message) => {
+                return ok_json(serde_json::json!({
+                    "status": "refused",
+                    "reason": "one-at-a-time",
+                    "message": message,
+                }))
+            }
         }
         ok_json(serde_json::json!({
             "status": "ok",
