@@ -161,7 +161,7 @@ async function moveStartedIntoTile(
   teamKey: string,
   session: string,
   targetOf: (key: string) => TileTarget | null,
-  { focus = true }: { focus?: boolean } = {},
+  { focus = true, byAgent = false }: { focus?: boolean; byAgent?: boolean } = {},
 ): Promise<StartedMove> {
   const homed = await new Promise<boolean>((done) =>
     onceTiles(() => !!selectSessionHome(useViewerStore.getState(), session), done, {
@@ -190,8 +190,9 @@ async function moveStartedIntoTile(
   if (!shown) return { status: "failed" };
   const cell = into ?? opened.key;
   recordTileLayoutChange(teamKey, before);
-  // The agent's open, so focus moves only where the keyboard is free.
-  if (focus) asAgent(() => focusTileCell(teamKey, cell));
+  // An agent's open moves focus only where the keyboard is free; the person's own ⌘D takes it.
+  if (focus && byAgent) asAgent(() => focusTileCell(teamKey, cell));
+  else if (focus) focusTileCell(teamKey, cell);
   else if (frontBefore && into)
     useTileCellTabs.getState().update(teamKey, (c) => openTab(c, into, frontBefore));
   return { status: "shown", cell };
@@ -224,7 +225,7 @@ export async function placeOpenedTerminalInTile(
       const cell = tileForNewTab(teamKey, key);
       return cell ? { cell } : null;
     },
-    { focus },
+    { focus, byAgent: true },
   );
   if (moved.status === "shown")
     return { placed: true, tile: moved.cell, tileName: tileNameOf(teamKey, moved.cell) };

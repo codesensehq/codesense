@@ -150,6 +150,21 @@ describe("⌘D with tiles on", () => {
     expect(undo.record).toHaveBeenCalledTimes(1);
   });
 
+  it("takes the keyboard from the tile the person pressed it in", async () => {
+    seed();
+    // The person's keyboard is in the board's frame, as when they press ⌘D there.
+    const frame = document.body.appendChild(document.createElement("div"));
+    frame.dataset.tileFrame = BOARD;
+    frame.appendChild(document.createElement("input")).focus();
+    try {
+      expect(splitFocusedTileWithShell(TEAM)).toBe(true);
+      await vi.waitFor(() => expect(undo.record).toHaveBeenCalledTimes(1));
+      expect(focused()).toBe(opened()[0]);
+    } finally {
+      frame.remove();
+    }
+  });
+
   it("says so on the status line when the shell fails to start", async () => {
     seed();
     const add = s().addTerminalTab;
