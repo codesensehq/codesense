@@ -1012,13 +1012,18 @@
    Where a ring shows, it replaces the corner status mark, which stays for screen readers. */
 /* The present ring (D51): an agent the person let use their apps wears a bright ring in its own
    colour, outside the status ring and its pulse, so both read at once. */
-.ag-avatar-wrap[data-present]::after {
+.ag-avatar-wrap[data-present]::after,
+.ag-tab-face[data-present]::after {
   content: "";
   position: absolute;
   inset: -5px;
   border-radius: 999px;
   pointer-events: none;
   box-shadow: 0 0 0 2px var(--ag-present, var(--ag-guide, var(--accent)));
+}
+/* On a tab's smaller face, the same ring sits closer. */
+.ag-tab-face[data-present]::after {
+  inset: -3px;
 }
 /* The face opens the presence menu. */
 .ag-avatar-wrap[data-testid="agent-face-menu"] {

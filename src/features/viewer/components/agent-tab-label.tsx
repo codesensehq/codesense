@@ -22,6 +22,7 @@ export function TabFace({
   ring,
   title,
   tag,
+  present,
 }: {
   face: AgentFace;
   active: boolean;
@@ -32,11 +33,14 @@ export function TabFace({
   /** The status ring around the face, in place of the dot: its mark, and the words for it. */
   ring?: { ring: TabRing; mark: StatusMarkKind; label?: string } | null;
   title?: string;
+  /** The person let it use their apps: it wears the present ring, as its face in the list does. */
+  present?: boolean;
 }): React.JSX.Element {
   return (
     <span
       className="cs-agent-identity ag-tab-face shrink-0"
       data-active={active ? "" : undefined}
+      data-present={present || undefined}
       style={{ width: TAB_FACE_BOX, height: TAB_FACE_BOX }}
       title={title}
     >
