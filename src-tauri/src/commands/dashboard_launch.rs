@@ -2051,6 +2051,18 @@ impl DashboardLaunchState {
         })
     }
 
+    /// Where launch `handle` ran: this run's entry's folder, else its saved record's.
+    pub(crate) fn launched_in_of_handle(&self, handle: &str) -> Option<PathBuf> {
+        let live = Option::and_then(HashMap::get(&self.lock().by_handle, handle), |entry| {
+            Option::clone(&entry.worktree_dir)
+        });
+        Option::or_else(live, || {
+            let guard = self.persistence.lock().unwrap_or_else(|e| e.into_inner());
+            let record = persistence::Store::get(Option::as_ref(&*guard)?, handle)?;
+            Option::clone(&record.worktree_dir)
+        })
+    }
+
     /// [`Self::note_resume`] for the launch `handle`, as its launch gives the CLI an id.
     pub(crate) fn note_resume_of_handle(
         &self,
@@ -3016,6 +3028,13 @@ impl DashboardLaunchState {
             .staged_launches
             .get(session_id)
             .and_then(|staged| staged.facts.clone())
+    }
+
+    /// The sessions an agent launch has staged and not yet bound: still starting.
+    pub(crate) fn staged_session_ids(&self) -> HashSet<String> {
+        Iterator::collect(Iterator::cloned(HashMap::keys(
+            &self.lock().staged_launches,
+        )))
     }
 
     /// Take what an agent launch staged for `session_id`, if anything.
@@ -6246,23 +6265,27 @@ pub fn dashboard_resolve_session(
         .ok_or_else(|| format!("unavailable: no live session for target '{handle}'"))
 }
 
-/// How a restored agent tab picks its conversation up again.
+/// How a restored agent tab comes back: its conversation's resume, or why it can't have one.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentTabResume {
     /// The launch the tab ran under, which its relaunch rebinds.
     pub handle: String,
-    /// The CLI the tab ran.
-    pub cli: codesense_pty_core::agent_cli::AgentCli,
-    /// The args appended to the relaunch that resume its conversation.
-    pub resume_args: Vec<String>,
-    /// Where the conversation ran, when its CLI said.
+    /// The args appended to the relaunch that resume its conversation; none when it can't.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resume_args: Option<Vec<String>>,
+    /// Why its conversation can't be resumed, when it can't. Starting fresh still can.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cant_resume: Option<String>,
+    /// The CLI binary the tab ran, when its launch named one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub binary: Option<String>,
+    /// Where it ran: where its conversation did, else where its launch did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cwd: Option<PathBuf>,
 }
 
-/// The resume of each of `handles` (the launches of the tabs a restored layout holds) that
-/// kept a conversation its CLI can resume. A tab missing here can't resume.
+/// How each of `handles` (the launches of the tabs a restored layout holds) comes back.
 #[tauri::command]
 pub fn dashboard_agent_tab_resumes(
     state: tauri::State<'_, DashboardLaunchState>,
@@ -6271,25 +6294,37 @@ pub fn dashboard_agent_tab_resumes(
     agent_tab_resumes(&state, handles)
 }
 
+/// The reason a tab whose launch never named its conversation can't resume it.
+const NEVER_NAMED: &str = "Its conversation was never named, so it can't be resumed.";
+/// The reason a tab whose CLI has no way to resume a conversation can't.
+const CLI_CANT_RESUME: &str = "Its CLI can't resume a conversation.";
+
 fn agent_tab_resumes(state: &DashboardLaunchState, handles: Vec<String>) -> Vec<AgentTabResume> {
-    Iterator::collect(Iterator::filter_map(
-        IntoIterator::into_iter(handles),
-        |handle| {
-            let facts = DashboardLaunchState::resume_of_handle(state, &handle)?;
-            let conversation =
-                Option::as_ref(&codesense_pty_core::agent_cli::descriptor(facts.cli).conversation)?;
-            let resume_args = Result::ok(crate::agents::adapter::expand_session_id_argv(
-                &conversation.resume_argv,
-                &facts.cli_session_id,
-            ))?;
-            Some(AgentTabResume {
+    Iterator::collect(Iterator::map(IntoIterator::into_iter(handles), |handle| {
+        let Some(facts) = DashboardLaunchState::resume_of_handle(state, &handle) else {
+            return AgentTabResume {
+                cwd: DashboardLaunchState::launched_in_of_handle(state, &handle),
                 handle,
-                cli: facts.cli,
-                resume_args,
-                cwd: facts.cwd,
-            })
-        },
-    ))
+                resume_args: None,
+                cant_resume: Some(NEVER_NAMED.into()),
+                binary: None,
+            };
+        };
+        let descriptor = codesense_pty_core::agent_cli::descriptor(facts.cli);
+        let resume_args = Option::and_then(Option::as_ref(&descriptor.conversation), |c| {
+            Result::ok(crate::agents::adapter::expand_session_id_argv(
+                &c.resume_argv,
+                &facts.cli_session_id,
+            ))
+        });
+        AgentTabResume {
+            cant_resume: Option::is_none(&resume_args).then(|| CLI_CANT_RESUME.into()),
+            handle,
+            resume_args,
+            binary: Some(String::clone(&descriptor.binary)),
+            cwd: facts.cwd,
+        }
+    }))
 }
 
 /// Whether `session_id` is a live CodeSense session: a live headless run (its
@@ -13609,12 +13644,23 @@ pub(crate) mod tests {
             let resumes = agent_tab_resumes(&next_run, vec!["seat".into(), "no-such-seat".into()]);
             assert_eq!(
                 resumes,
-                [AgentTabResume {
-                    handle: "seat".into(),
-                    cli: codesense_pty_core::agent_cli::AgentCli::Claude,
-                    resume_args: vec!["--resume".into(), "c-2".into()],
-                    cwd: Some("/work/repo".into()),
-                }],
+                [
+                    AgentTabResume {
+                        handle: "seat".into(),
+                        resume_args: Some(vec!["--resume".into(), "c-2".into()]),
+                        cant_resume: None,
+                        binary: Some("claude".into()),
+                        cwd: Some("/work/repo".into()),
+                    },
+                    // A tab whose launch never named a conversation says so, and can start fresh.
+                    AgentTabResume {
+                        handle: "no-such-seat".into(),
+                        resume_args: None,
+                        cant_resume: Some(NEVER_NAMED.into()),
+                        binary: None,
+                        cwd: None,
+                    },
+                ],
             );
         }
 
