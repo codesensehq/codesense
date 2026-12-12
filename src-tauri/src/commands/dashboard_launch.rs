@@ -13669,6 +13669,7 @@ pub(crate) mod tests {
                     avatar: None,
                     persona: None,
                     name_set_by_person: false,
+                    resume: None,
                 },
             );
             persistence::write_registry(&path, &seed).unwrap();
@@ -13867,6 +13868,7 @@ pub(crate) mod tests {
                     avatar: None,
                     persona: None,
                     name_set_by_person: false,
+                    resume: None,
                 },
             );
             persistence::write_registry(&other_path, &other).unwrap();

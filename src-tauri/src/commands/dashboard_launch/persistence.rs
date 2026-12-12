@@ -328,6 +328,7 @@ mod tests {
                 avatar: None,
                 persona: None,
                 name_set_by_person: false,
+                resume: None,
             },
         );
         write_registry(&path, &registry).unwrap();
@@ -442,6 +443,7 @@ mod tests {
                     avatar: None,
                     persona: None,
                     name_set_by_person: false,
+                    resume: None,
                 },
             )
             .unwrap();
@@ -476,6 +478,7 @@ mod tests {
                 avatar: None,
                 persona: None,
                 name_set_by_person: false,
+                resume: None,
             },
         );
         write_registry(&path, &registry).unwrap();
@@ -514,6 +517,7 @@ mod tests {
                 avatar: None,
                 persona: None,
                 name_set_by_person: false,
+                resume: None,
             },
         );
         let store = Store::new(path, registry);
