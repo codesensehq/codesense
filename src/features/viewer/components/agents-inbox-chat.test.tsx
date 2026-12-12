@@ -45,9 +45,11 @@ vi.mock("@/tauri/commands", async (importOriginal) => ({
 
 import { NO_TEAM_SENTINEL } from "@/shared/lib/team-key";
 import { markInboxMessageRead, sendInboxAsHuman } from "@/tauri/commands";
+import { closeQuickView } from "@/features/viewer/lib/quick-view-store";
 import { InboxChatPopover } from "./agents-inbox-chat";
 
 beforeEach(() => {
+  closeQuickView();
   useOrgStore.setState({ activeOrgSlug: "acme", activeTeamName: "backend" });
   useDashboardProfileStore.setState({ org: "acme", profile: null });
   usePaneStore.setState({
@@ -126,13 +128,13 @@ function Pane({
   if (!open) return null;
   return (
     <InboxChatPopover
+      agent={{ kind: "agent", teamKey, handle }}
       name={handle}
       statusWord="Ended"
       workspace={null}
       handle={handle}
       teamKey={teamKey}
       offlineMachine={offlineMachine}
-      anchor={anchor}
       onClose={(restoreFocus) => {
         if (restoreFocus) anchor.focus({ preventScroll: true });
         setOpen(false);

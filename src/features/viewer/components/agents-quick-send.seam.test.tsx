@@ -73,14 +73,13 @@ function Tile({ shown }: { shown: boolean }) {
 }
 
 function Popup({ open }: { open: boolean }) {
-  const anchor = document.getElementById("row") as HTMLElement;
   return open ? (
     <QuickSendPopover
+      agent={{ kind: "agent", teamKey: "acme:backend", handle: "worker" }}
       name="Worker"
       statusWord="Working"
       workspace={null}
       sessionId="s1"
-      anchor={anchor}
       onClose={() => {}}
       onShowInCli={() => {}}
       manager={manager}
@@ -89,9 +88,6 @@ function Popup({ open }: { open: boolean }) {
 }
 
 async function mount(tileShown: boolean, popupOpen = true) {
-  const row = document.createElement("button");
-  row.id = "row";
-  document.body.appendChild(row);
   const view = render(
     <>
       <Tile shown={tileShown} />
