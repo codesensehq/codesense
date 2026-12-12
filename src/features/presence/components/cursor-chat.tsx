@@ -36,6 +36,9 @@ import { AgentChatStateContext } from "@/features/inbox/components/agent-chat-st
 import { InboxViewProvider } from "@/features/inbox/components/inbox-view-context";
 import { Conversation } from "@/features/inbox/components/threads-lens";
 import { useAgentChat } from "@/features/inbox/hooks/use-agent-chat";
+import { useAgentStatusOf } from "@/features/viewer/hooks/use-agent-status-of";
+import { agentStatusWords } from "@/shared/lib/terminal-dot-words";
+import { useSubagentsOpen } from "@/shared/stores/agent-state-store";
 import { useAgentChatView } from "@/features/inbox/hooks/use-agent-chat-view";
 import { HUMAN } from "@/features/inbox/model";
 import type { ConversationMessage } from "@/features/inbox/api";
@@ -178,6 +181,11 @@ export function CursorChat({
       .catch(() => {});
   const name = item.persona.name;
   const conversation = chat.conversation;
+  // What it is doing now, in the chat tile header's own words: one status source for both.
+  const statusRows = useMemo(() => (chat.row ? [chat.row] : []), [chat.row]);
+  const statusOf = useAgentStatusOf(statusRows);
+  const subagents = useSubagentsOpen(item.session);
+  const statusWord = chat.row ? agentStatusWords(statusOf(chat.row), subagents) : null;
   const onStored = useCallback((team: InboxTeam, id: number) => markAtCursor(team, id), []);
   const { view, marks } = useAgentChatView(chat, {
     drafts: `cursor:${chat.anchor}`,
@@ -229,7 +237,7 @@ export function CursorChat({
           session={item.session}
           role={item.role}
           name={name}
-          task={item.context.task}
+          task={statusWord ?? item.context.task}
           face={item.persona.face}
           tip={tip}
           color={color}

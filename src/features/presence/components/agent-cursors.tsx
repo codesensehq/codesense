@@ -53,6 +53,7 @@ import { presenceItemOf, type PresenceItem, type PresenceRow } from "../lib/pres
 import type { AgentPresence } from "../lib/presence-model";
 import { reportArrival } from "../lib/cursor-arrivals";
 import { placeOf } from "../lib/presence-places";
+import { usePresenceLanding } from "../lib/presence-go-to";
 import { CursorChat, wordsOf } from "./cursor-chat";
 import { ChatTether } from "./chat-tether";
 import {
@@ -472,6 +473,18 @@ function AgentMark({
   // The person opened the chat, from the bubble or a face: it stays where it opened, still,
   // while the cursor works.
   const opened = useOpenCursorChat(item.session);
+  // A quick look landed on it: once its cursor is drawn and still, its chat opens docked there.
+  // A landing the cursor never reached soon after is not acted on later.
+  const landing = usePresenceLanding((s) => (s.session === item.session ? s.at : 0));
+  const landed = useRef(0);
+  useEffect(() => {
+    if (!landing || landing === landed.current || !at || !shownIn || moving) return;
+    if (Date.now() - landing > LANDING_MS) return;
+    landed.current = landing;
+    if (!opened) openCursorChat(item.session, at, "cursor");
+    // `at`'s numbers stand for it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [landing, at?.x, at?.y, shownIn, moving, opened, item.session]);
   // Its spot in this tile, and its look, for when it comes back or its session ends.
   const spotAt = shownIn && box && at ? { x: at.x - box.left, y: at.y - box.top } : null;
   useEffect(() => {
@@ -795,6 +808,9 @@ function useGlides(): boolean {
     !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   return choice === "glide" && !reduced;
 }
+
+/** How long a quick look's landing waits for the agent's cursor to be drawn and still. */
+const LANDING_MS = 5_000;
 
 /** Every online agent's cursor. Mount once, in main. A render error in them stays in them: the
  *  cursors and their chats go, with one note, and the rest of the window keeps running. Under the

@@ -15,11 +15,37 @@
 import { create } from "zustand";
 
 import { goToSession, type GoOutcome } from "@/features/agents-live/lib/go-to-session";
-import type { SessionPlace } from "@/features/agents-live/lib/session-place";
+import {
+  readPlaceInput,
+  selectSessionPlace,
+  type SessionPlace,
+} from "@/features/agents-live/lib/session-place";
+import { projectedSession } from "@/features/viewer/lib/agent-list-projection";
 import { activateAndFocusTrayWorkspace } from "@/features/viewer/lib/focus-cascade";
 import { focusTileCell } from "@/features/viewer/lib/tile-key-actions";
+import { getActiveTeamKey } from "@/shared/lib/team-key";
+import type { AgentSessionRow } from "@/tauri/commands";
 
+import { locationOf, readTileHome } from "./presence-location";
+import type { AgentPresence } from "./presence-model";
 import type { RosterEntry } from "./presence-roster";
+
+/** Where the agent of `row` is now: the tile it acted in, else where its session is open. */
+export function locateAgent(row: AgentSessionRow, presence: AgentPresence | null) {
+  const place = selectSessionPlace(readPlaceInput(row, getActiveTeamKey(), null));
+  return locationOf({ tile: presence?.tile ?? null, place, tileHome: readTileHome });
+}
+
+/** Where `session` is open now, read at the click. */
+export function sessionPlaceOf(session: string): SessionPlace {
+  const row = projectedSession(session);
+  return row
+    ? selectSessionPlace(readPlaceInput(row, getActiveTeamKey(), null))
+    : { kind: "no-tab" };
+}
+
+/** What a go-to reads of a roster entry. */
+type GoToEntry = Pick<RosterEntry, "location" | "presenceOn" | "currentSession">;
 
 export type GoToPlan =
   | {
@@ -40,7 +66,7 @@ interface TilePlace {
   cell: string;
 }
 
-export function goToPlanOf(entry: RosterEntry): GoToPlan {
+export function goToPlanOf(entry: GoToEntry): GoToPlan {
   const at = entry.location;
   const tile =
     at.teamKey && at.scopeId && at.cell
@@ -70,7 +96,7 @@ function openTile(plan: TilePlace) {
 
 /** Carries out `entry`'s plan. `placeOf` resolves the session's place now, at the click. */
 export function goToRosterEntry(
-  entry: RosterEntry,
+  entry: GoToEntry,
   placeOf: (session: string) => SessionPlace,
 ): GoOutcome | "none" {
   const plan = goToPlanOf(entry);
