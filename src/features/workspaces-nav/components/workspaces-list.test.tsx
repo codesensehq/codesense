@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { act, createEvent, fireEvent, render, screen, within } from "@/test-utils";
+import { act, cleanup, createEvent, fireEvent, render, screen, within } from "@/test-utils";
 
 const nodes = vi.hoisted(() => ({ list: [] as unknown[] }));
 const waiting = vi.hoisted(() => ({ set: new Set<string>() }));
@@ -68,6 +68,7 @@ import {
 } from "@/features/workspaces-nav/components/workspaces-list";
 import { WorkspacesTree } from "@/features/workspaces-nav/components/workspaces-tree";
 import { useOrgStore } from "@/shared/stores/org-store";
+import { peekWorkspaceLayout } from "@/shared/stores/layout-store-client";
 import type { Org } from "@/shared/types/domain";
 import { requestWorkspaceReveal } from "@/features/workspaces-nav/lib/workspace-reveal-request";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
@@ -121,7 +122,7 @@ afterEach(() => {
 const open = (name: RegExp | string) =>
   fireEvent.click(screen.getByRole("button", { name: new RegExp(`^Show ${name}'s workspaces$`) }));
 
-/** The Workspaces tree with the test team's one context repo, which starts open. */
+/** The Workspaces tree of the test team's context. */
 const renderTree = () => {
   useOrgStore.setState({
     orgs: [
@@ -408,7 +409,7 @@ describe("nested workspaces", () => {
     fireEvent.keyDown(nameButton(b.id), { key: "ArrowRight" });
     expect(rowEl(c.id)).not.toBeNull();
     fireEvent.keyDown(nameButton(c.id), { key: "ArrowUp", metaKey: true });
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: /^All workspaces, / }));
+    expect(document.activeElement).toBe(nameButton(a.id));
   });
 
   it("draws no group sections: a saved group is not a header", () => {
@@ -826,5 +827,63 @@ describe("one repo's part of the Workspaces tree", () => {
     render(<WorkspacesList teamKey={TEAM} part={part({ query: "hir" })} />);
     expect(screen.queryByText("Invoice app")).toBeNull();
     expect(screen.getByText("Hir")).toBeTruthy();
+  });
+});
+
+describe("the Open section always settles", () => {
+  beforeEach(() => {
+    resetNamedWorkspacesForTests();
+    useViewerStore.setState({ activeWorkspace: {} });
+  });
+
+  it("reads the current workspace's layout itself, and says when it holds no tiles", async () => {
+    const ws = storyWs("story-empty");
+    seedStrip([ws]);
+    renderTiles(ws.id);
+    expect(await screen.findByText("No tiles open")).toBeInTheDocument();
+    expect(document.querySelector("[data-layout-skeleton]")).toBeNull();
+  });
+
+  it("offers Retry when the read fails, and says when no workspace is open", async () => {
+    const ws = storyWs("story-error");
+    seedStrip([ws]);
+    vi.mocked(peekWorkspaceLayout).mockRejectedValueOnce(new Error("unreadable"));
+    renderTiles(ws.id);
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    fireEvent.click(retry);
+    expect(await screen.findByText("No tiles open")).toBeInTheDocument();
+
+    cleanup();
+    useViewerStore.setState({ activeWorkspace: {} });
+    render(<CurrentWorkspaceTiles teamKey={TEAM} />);
+    expect(screen.getByText("No workspace open")).toBeInTheDocument();
+  });
+});
+
+describe("the Workspaces tree lists this context's workspaces", () => {
+  beforeEach(() => resetNamedWorkspacesForTests());
+
+  it("shows them at the top level, with no row per context and no other context's workspaces", () => {
+    createNamedWorkspace({ name: "Invoice app", createdBy: "person" });
+    createNamedWorkspace({ name: "Elsewhere", cwd: "/ctx/other/x", createdBy: "person" });
+    renderTree();
+    act(() =>
+      useOrgStore.setState((s) => ({
+        orgs: [
+          ...s.orgs,
+          {
+            slug: "other",
+            display_name: "Other",
+            org_root: "/ctx/other",
+            teams: [{ name: "web", source_repos: [] }],
+          } as unknown as Org,
+        ],
+      })),
+    );
+    expect(screen.getByText("Invoice app")).toBeInTheDocument();
+    expect(screen.queryByText("Elsewhere")).toBeNull();
+    expect(screen.queryByText("Other")).toBeNull();
+    expect(screen.queryByText(/All workspaces/)).toBeNull();
+    expect(screen.queryByText(/context repo/i)).toBeNull();
   });
 });
