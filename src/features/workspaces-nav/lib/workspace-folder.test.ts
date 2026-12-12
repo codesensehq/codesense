@@ -84,7 +84,7 @@ describe("folderToLink: linking a workspace saved before links", () => {
 describe("changesByWorkspace", () => {
   const changed = ["/ctx/core/invoice-app/a.md", "/ctx/core/invoice-app/r/b.md", "/ctx/core/c.md"];
 
-  it("counts the changed files in each workspace's own folder, its link first", () => {
+  it("counts the changed files in each workspace's own folder, its link first, the deepest once", () => {
     const counts = changesByWorkspace(
       new Map([
         ["invoice", { cwd: "/ctx/core/invoice-app" }],
@@ -95,7 +95,7 @@ describe("changesByWorkspace", () => {
       changed,
     );
     expect([...counts]).toEqual([
-      ["invoice", 2],
+      ["invoice", 1],
       ["linked", 1],
     ]);
   });

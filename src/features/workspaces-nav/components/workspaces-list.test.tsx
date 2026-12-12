@@ -4,6 +4,7 @@
  * current workspace's agents sit in its tile groups, no row has a dot, rows of one name are told
  * apart by folder, and rows nest, drag, close and search.
  */
+import { linkMirroredFolders } from "@/features/viewer/lib/named-workspaces-app";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { act, cleanup, createEvent, fireEvent, render, screen, within } from "@/test-utils";
@@ -864,10 +865,9 @@ describe("the folder a workspace owns", () => {
       cwd: "/ctx/acme/delivery/content",
       createdBy: "person",
     });
+    linkMirroredFolders();
     renderTree();
-    await vi.waitFor(() =>
-      expect(namedWorkspaceById(id)?.folder).toBe("/ctx/acme/delivery/content/invoice-app"),
-    );
+    expect(namedWorkspaceById(id)?.folder).toBe("/ctx/acme/delivery/content/invoice-app");
     // The team's root is everyone's: no one workspace is linked to it.
     expect(namedWorkspaceById(home)?.folder).toBeUndefined();
 
@@ -878,7 +878,7 @@ describe("the folder a workspace owns", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Unlink folder" }));
     expect(namedWorkspaceById(id)?.folder).toBe("");
     // Nothing links it again.
-    await act(async () => {});
+    linkMirroredFolders();
     expect(namedWorkspaceById(id)?.folder).toBe("");
   });
 });

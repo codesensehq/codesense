@@ -4,7 +4,7 @@
  * the store's reveal can be tested on POSIX, drive-letter and UNC paths without
  * the store. The store keeps reading its slices and writing the result.
  */
-import { dirname, isWithin, join, samePath } from "./path";
+import { dirname, isStrictlyWithin, isWithin, join } from "./path";
 
 export interface RevealInput {
   /** The team's content root. */
@@ -28,11 +28,6 @@ export interface RevealPlan {
   resetScope: boolean;
   /** The file is under the root. */
   insideViewerRoot: boolean;
-}
-
-/** `path` is inside `dir` and is not `dir` itself. */
-function isStrictlyWithin(dir: string, path: string): boolean {
-  return isWithin(dir, path) && !samePath(dir, path);
 }
 
 /**

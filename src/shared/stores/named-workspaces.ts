@@ -460,12 +460,26 @@ export function setNamedWorkspaceAgents(id: string, agents: NamedWorkspaceAgent[
 /** Links a workspace to the folder it owns, or unlinks it with null, after which it owns none
  *  (saved as "", so a later migration never links it again); nothing on disk moves. */
 export function setNamedWorkspaceFolder(id: string, folder: string | null): void {
-  const entry = entries.get(id);
-  const next = folder ?? "";
-  if (!entry || entry.record.folder === next) return;
-  entry.record = { ...entry.record, folder: next };
-  persistSoon(entry.record);
-  emit();
+  linkNamedWorkspaceFolders([[id, folder]]);
+}
+
+/** {@link setNamedWorkspaceFolder} for several workspaces, with one change to the rows. */
+export function linkNamedWorkspaceFolders(links: Iterable<[string, string | null]>): void {
+  let changed = false;
+  for (const [id, folder] of links) {
+    const entry = entries.get(id);
+    const next = folder ?? "";
+    if (!entry || entry.record.folder === next) continue;
+    entry.record = { ...entry.record, folder: next };
+    persistSoon(entry.record);
+    changed = true;
+  }
+  if (changed) emit();
+}
+
+/** Workspace `id`'s linked folder, kept current: only a change to it redraws the reader. */
+export function useNamedWorkspaceFolder(id: string | undefined): string | undefined {
+  return useSyncExternalStore(subscribe, () => (id ? entries.get(id)?.record.folder : undefined));
 }
 
 /** Replaces the tile tabs joined to a workspace's tile (none for undefined or no keys); the

@@ -4,10 +4,9 @@
  * tree and Files ask here and nowhere else. A workspace owns the folder it is linked to
  * (`folder`, saved with it). One unlinked on purpose (`folder: ""`) owns none. One never
  * linked owns its working folder when that sits inside the team's root, and otherwise owns none;
- * a workspace that owns none shows the team's root. Roots are plain root paths,
- * whatever store holds them, so a new kind of root slots in here without touching the callers.
+ * a workspace that owns none shows the team's root.
  */
-import { isWithin, samePath } from "@/shared/lib/path";
+import { isStrictlyWithin, isWithin } from "@/shared/lib/path";
 
 /** A repo as this file needs it: its key (the org's slug) and its root on disk. */
 export interface RepoRoot {
@@ -41,7 +40,7 @@ export function workspaceRepoOf(
 /** A folder inside `root` and not `root` itself: the root is everyone's, so no one workspace
  *  owns it. */
 function strictlyInside(root: string, path: string | undefined): path is string {
-  return !!path && !!root && isWithin(root, path) && !samePath(root, path);
+  return !!path && !!root && isStrictlyWithin(root, path);
 }
 
 /** A workspace's own folder: its link; never linked, its working folder when that sits inside
@@ -61,8 +60,9 @@ export function workspaceFolderOf(ws: WorkspaceFolders, root: string): string {
  *  its working folder when that sits inside one of `roots`; null when it was ever linked or
  *  unlinked, or owns no folder. Nothing on disk moves. */
 export function folderToLink(ws: WorkspaceFolders, roots: readonly string[]): string | null {
+  const { cwd } = ws;
   if (ws.folder !== undefined) return null;
-  return roots.some((root) => strictlyInside(root, ws.cwd)) ? ws.cwd! : null;
+  return roots.some((root) => strictlyInside(root, cwd)) ? (cwd ?? null) : null;
 }
 
 /** How many changed files sit in each workspace's own folder, by workspace id; a workspace

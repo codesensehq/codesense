@@ -7,7 +7,7 @@
  * the Workspaces list's own, so they keep its marks, menus, renames and drags.
  */
 import { Plus, Search } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { useContextGit } from "@/features/git-sync/store/use-context-git-store";
@@ -16,18 +16,10 @@ import { newWorkspaceLabel } from "@/features/viewer/lib/terminal-column";
 import { useOpensInBottom } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import { hasMod } from "@/shared/lib/shortcuts/keystroke";
 import { withErrorToast } from "@/shared/lib/with-error-toast";
-import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
-import { setNamedWorkspaceFolder, useNamedWorkspaces } from "@/shared/stores/named-workspaces";
 import { useOrgStore } from "@/shared/stores/org-store";
-import type { Org } from "@/shared/types/domain";
 
 import { repoKeyOf } from "../lib/workspace-group-migration";
-import {
-  folderToLink,
-  workspaceRepoOf,
-  type RepoRoot,
-  type WorkspaceFolders,
-} from "../lib/workspace-folder";
+import { workspaceRepoOf, type RepoRoot, type WorkspaceFolders } from "../lib/workspace-folder";
 import {
   ChangeCount,
   moveInTree,
@@ -36,28 +28,8 @@ import {
   WorkspacesList,
 } from "./workspaces-list";
 
-/** Links each workspace saved before folder links existed to the folder it already mirrors
- *  (`folderToLink`): once, since a link, or an unlink, is kept and never redone. */
-function useLinkMirroredFolders(orgs: readonly Org[]): void {
-  const named = useNamedWorkspaces();
-  const teamRoots = useMemo(
-    () =>
-      orgs.flatMap((o) =>
-        o.org_root ? o.teams.map((t) => pathToTeamContentDirSync(o.org_root, t.name)) : [],
-      ),
-    [orgs],
-  );
-  useEffect(() => {
-    for (const n of named) {
-      const folder = folderToLink(n, teamRoots);
-      if (folder) setNamedWorkspaceFolder(n.id, folder);
-    }
-  }, [named, teamRoots]);
-}
-
 export function WorkspacesTree({ teamKey }: { teamKey: string }) {
   const orgs = useOrgStore((s) => s.orgs);
-  useLinkMirroredFolders(orgs);
   const current = repoKeyOf(teamKey);
   const roots = useMemo<RepoRoot[]>(
     () => orgs.map((o) => ({ key: o.slug, root: o.org_root })),

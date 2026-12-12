@@ -91,6 +91,7 @@ import {
   agentsDeleteStops,
   namedWorkspaceById,
   setNamedWorkspaceFolder,
+  useNamedWorkspaceFolder,
   useNamedWorkspaces,
 } from "@/shared/stores/named-workspaces";
 import { chooseFolder } from "@/features/org/lib/context-repo-actions";
@@ -312,7 +313,7 @@ export interface WorkspacesTreePart {
 export function WorkspacesList({ teamKey, part }: { teamKey: string; part: WorkspacesTreePart }) {
   const { holds: inRepo, query, current } = part;
   const everyNamed = useNamedWorkspaces();
-  const named = useMemo(() => everyNamed.filter((n) => inRepo(n)), [everyNamed, inRepo]);
+  const named = useMemo(() => everyNamed.filter(inRepo), [everyNamed, inRepo]);
   const workspaces = useTeamWorkspaces(teamKey);
   const parents = useParentMap(teamKey);
   const teamActiveId = useViewerStore((s) => s.activeWorkspace[teamKey]);
@@ -557,8 +558,8 @@ export function WorkspacesList({ teamKey, part }: { teamKey: string; part: Works
         ? changesByWorkspace(
             // An open named workspace is read by its record, which holds its link.
             new Map<string, WorkspaceFolders>([
-              ...openWorkspaces.map((w) => [w.id, { cwd: w.cwd }] as const),
-              ...named.map((n) => [n.id, { cwd: n.cwd, folder: n.folder }] as const),
+              ...openWorkspaces.map((w) => [w.id, w] as const),
+              ...named.map((n) => [n.id, n] as const),
             ]),
             contentRoot,
             changedPaths.keys(),
@@ -1557,8 +1558,8 @@ function RowMenu({
 }) {
   const workspace = useTeamWorkspaces(teamKey).find((ws) => ws.id === row.id);
   const openLabel = openWorkspaceLabel(useViewerStore(isMainSlot));
+  const linked = !!useNamedWorkspaceFolder(row.id);
   if (!row.named && !workspace && !row.storyId) return null;
-  const linked = !!namedWorkspaceById(row.id)?.folder;
   // The Foreman workspace is never duplicated (a copy would run a second Foreman), closed or
   // deleted.
   const stays = isForemanWorkspaceId(row.id);
