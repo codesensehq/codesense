@@ -1172,14 +1172,18 @@ async fn refresh_hosts(app: &tauri::AppHandle) {
                     crate::commands::pty_backend::ResolvedTerminalBackend::revalidate(
                         &backend, &read_app,
                     )?;
+                    // The first host read's stages, so a slow one says which part is slow.
+                    boot::mark("hub host read: backend resolved");
                     let snapshot = backend
                         .domain()
                         .layout_snapshot(&crate::commands::pty_viewer::main_viewer(), &read_boot)
                         .map_err(|e| e.to_string())?;
+                    boot::mark("hub host read: layout snapshot");
                     let activity = backend
                         .domain()
                         .activity_snapshot()
                         .map_err(|e| e.to_string());
+                    boot::mark("hub host read: activity snapshot");
                     crate::commands::pty_backend::ResolvedTerminalBackend::revalidate(
                         &backend, &read_app,
                     )?;
