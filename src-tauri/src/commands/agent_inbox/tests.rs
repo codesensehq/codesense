@@ -4671,6 +4671,21 @@ async fn mail_for_a_disconnected_machines_tab_is_pushed_again_when_it_reconnects
     assert_eq!(read.len(), 1);
 }
 
+/// A notice whose pushes keep failing is offered again at the next notice cycle, not given up:
+/// giving up left the mail untold until new mail came or the waiter armed again.
+#[tokio::test]
+async fn a_notice_that_keeps_failing_is_offered_again_next_cycle() {
+    use crate::commands::host_inbox::{offer_once, ttl, Offer, Push};
+    let fake = FakeHost::new();
+    let host = port(&fake);
+    send_hello(&host).await;
+    let again = offer_once(&*host, "S2", Offer::New, 2, |_, _| async {
+        Err(Push::NotAccepted("transport failed".into()))
+    })
+    .await;
+    assert_eq!(again, Some((ttl(), 0)));
+}
+
 /// Failed handoffs can retry, but a notice already held by its host is not
 /// re-pushed by the desktop. The host owns re-offering a refused CLI submission.
 #[tokio::test]
