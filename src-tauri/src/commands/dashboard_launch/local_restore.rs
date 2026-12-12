@@ -579,22 +579,13 @@ enum LocalLayout<'a> {
     Absent,
 }
 
-/// Whether this Mac's session server runs, connected or still being connected (on a busy Mac the
-/// connect can lag the webview's first layout read by seconds).
-fn server_runs(server: &crate::terminal::session_server::SessionServerState) -> bool {
-    !matches!(
-        server.presence(),
-        crate::terminal::session_server::Presence::Absent
-    )
-}
-
-/// `replies` as this Mac's session server's layout. With no row for it while it runs (`server_runs`),
-/// what it holds is unknown, not absent: settling then left every agent it holds out of the Agents
-/// list until the app restarted.
-fn local_layout(
-    replies: &[crate::commands::machines::RuntimeLayoutReply],
-    server_runs: bool,
-) -> LocalLayout<'_> {
+/// `replies` as this Mac's session server's layout, given where that server stands (`server`). With
+/// no row for it while it runs or is still being connected, what it holds is unknown, not absent:
+/// settling then left every agent it holds out of the Agents list until the app restarted.
+fn local_layout<'a>(
+    replies: &'a [crate::commands::machines::RuntimeLayoutReply],
+    server: &crate::terminal::session_server::Presence,
+) -> LocalLayout<'a> {
     use crate::commands::machines::{RuntimeLayoutReply, RuntimeMemberSlot, LOCAL_MACHINE_ID};
     if let Some(snapshot) = local_sidecar_layout(replies) {
         return LocalLayout::Live(snapshot);
@@ -607,7 +598,7 @@ fn local_layout(
                     && member.slot == RuntimeMemberSlot::Sidecar
         )
     });
-    if unread || server_runs {
+    if unread || !matches!(server, crate::terminal::session_server::Presence::Absent) {
         LocalLayout::Unread
     } else {
         LocalLayout::Absent
@@ -633,7 +624,8 @@ pub(crate) fn spawn_local_launch_restore(
         launches.local_restore.settle();
         return;
     }
-    let snapshot = match local_layout(replies, server_runs(&server)) {
+    let presence = crate::commands::pty_backend::session_server_presence(app);
+    let snapshot = match local_layout(replies, &presence) {
         LocalLayout::Live(snapshot) => Some(snapshot.clone()),
         // The server runs but its layout read failed: restore once a retry reads it. Settling
         // here left every agent it holds under its raw tab id, its launch handle unknown, until
@@ -677,17 +669,15 @@ pub(crate) fn spawn_local_launch_restore(
             // Read under the webview's boot again, so the read never prunes what it shows.
             let read_app = app.clone();
             let read = await_blocking("dashboard_launch.restore_layout", move || {
-                let runs = read_app
-                    .try_state::<crate::terminal::session_server::SessionServerState>()
-                    .is_some_and(|server| server_runs(&server));
+                let presence = crate::commands::pty_backend::session_server_presence(&read_app);
                 crate::commands::pty_layout::member_layout_snapshots_blocking(&read_app)
                     .unwrap_or_else(|| Err("no webview layout read yet".into()))
-                    .map(|replies| (replies, runs))
+                    .map(|replies| (replies, presence))
             })
             .await;
             match read
                 .as_ref()
-                .map(|(replies, runs)| local_layout(replies, *runs))
+                .map(|(replies, presence)| local_layout(replies, presence))
             {
                 Ok(LocalLayout::Live(next)) => snapshot = Some(next.clone()),
                 // Its layout has not been read yet: read it again after the next wait.
