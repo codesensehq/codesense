@@ -106,7 +106,10 @@ export function AgentHeadFace({
 }) {
   return (
     <span className="ag-quick-send-face">
-      <AgentFaceView face={face ?? { kind: "mark", text: initialsOf(name), color: null }} size={20} />
+      <AgentFaceView
+        face={face ?? { kind: "mark", text: initialsOf(name), color: null }}
+        size={20}
+      />
       {mark && <StatusMark mark={mark} size={7} />}
     </span>
   );

@@ -209,7 +209,7 @@ export function QuickViewFrame({
 
   useLayoutEffect(() => {
     ref.current?.focus({ preventScroll: true });
-  }, []);
+  }, [ref]);
 
   // A press anywhere else closes it, as the agent popover does; a peek trigger decides itself.
   useEffect(() => {

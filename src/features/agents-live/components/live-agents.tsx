@@ -191,7 +191,6 @@ function LiveAgentsTree({
             {...treeProps}
             workQuery={density === "nav" ? workQuery : undefined}
             costOf={costOf}
-            quickViewWhenTabless
             onShowInManagement={showInManagement}
           />
         )}

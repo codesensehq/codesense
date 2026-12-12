@@ -65,7 +65,6 @@ export interface QuickSendProps {
   manager?: TerminalManager;
 }
 
-
 /** Typing into the agent's terminal: Escape belongs to the CLI, not the popup. */
 const inTerminal = (dialog: HTMLElement) =>
   !!dialog.querySelector(".ag-quick-send-terminal")?.contains(document.activeElement);
@@ -183,7 +182,11 @@ export function QuickSendPopover({
       frameAttrs={{ [TERMINAL_POPUP_ATTR]: "" }}
       icon={<AgentHeadFace name={name} face={face} mark={mark} />}
       detail={
-        <AgentHeadStatus statusWord={statusWord} subagents={nativeSubagents} workspace={workspace} />
+        <AgentHeadStatus
+          statusWord={statusWord}
+          subagents={nativeSubagents}
+          workspace={workspace}
+        />
       }
       banner={<AgentAsk name={name} ask={ask} />}
       actions={view && <PopupViewSwitch shown={view.shown} onChange={view.onChange} />}

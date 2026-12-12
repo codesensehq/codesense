@@ -1654,11 +1654,7 @@ const AgentRow = memo(function AgentRow({
         </DropdownMenuContent>
       </DropdownMenu>
       {quickAnchor && (
-        <AgentQuickView
-          sessionId={row.sessionId}
-          anchor={quickAnchor}
-          onClose={() => setQuickAnchor(null)}
-        />
+        <AgentQuickView sessionId={row.sessionId} onClose={() => setQuickAnchor(null)} />
       )}
       {dialog}
     </div>
@@ -1681,16 +1677,12 @@ function AgentRowMenu({
 /** The dock's quick view of one agent's terminal, from its row menu. */
 function AgentQuickView({
   sessionId,
-  anchor,
   onClose,
 }: {
   sessionId: string | null | undefined;
-  anchor: HTMLElement;
   onClose: () => void;
 }) {
-  return (
-    <HostAgentPopover target={useHostAgentMenu(sessionId)} onClose={onClose} />
-  );
+  return <HostAgentPopover target={useHostAgentMenu(sessionId)} onClose={onClose} />;
 }
 
 /** The workspace view's Open section: the current workspace's tile groups and their tiles, its

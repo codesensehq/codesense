@@ -383,9 +383,6 @@ export interface AgentsTreeViewProps extends RowActions {
   /** A session's cost cell on its second line: its text ("$2.05", or {@link UNPRICED_COST}), or
    *  undefined for none (the dock draws none). */
   costOf?: (row: AgentSessionRow) => string | undefined;
-  /** A plain click on a row with no tab of its own opens its quick view, which offers to open
-   *  the tab, rather than showing the agent. */
-  quickViewWhenTabless?: boolean;
   /** By work: the header search over the work and what the agents are doing. */
   workQuery?: string;
 }
@@ -448,7 +445,6 @@ const ARRANGE_CHOICES: readonly AgentListArrange[] = ["status", "manager"];
 export function AgentsTreeView({
   pinning = true,
   costOf,
-  quickViewWhenTabless = false,
   teamKey,
   launchTeamKey,
   teams,
@@ -1196,7 +1192,6 @@ export function AgentsTreeView({
     onSelectHandle: stableSelectHandle,
     onTogglePin: pinning ? togglePin : undefined,
     costOf,
-    quickViewWhenTabless,
     nameOf: (rowTeam, handle) =>
       agentNames.get(`${rowTeam ?? ""}|${handle}`) ?? agentNames.get(`|${handle}`),
     nodeOf: (teamKey, handle) => (handle ? teamNode(teams, teamKey, handle) : null),
@@ -1697,7 +1692,6 @@ function PaneRowView({
                   onSelectHandle={tree.onSelectHandle}
                   onTogglePin={tree.onTogglePin}
                   cost={tree.costOf?.(node.row)}
-                  quickViewWhenTabless={tree.quickViewWhenTabless}
                   {...tree.actions}
                 />
               </li>
@@ -1816,7 +1810,6 @@ function PaneRowView({
           onSelectHandle={tree.onSelectHandle}
           onTogglePin={tree.onTogglePin}
           cost={tree.costOf?.(row.node.row)}
-          quickViewWhenTabless={tree.quickViewWhenTabless}
           {...tree.actions}
         />
       );
@@ -1855,7 +1848,6 @@ function PaneRowView({
           onSelectHandle={tree.onSelectHandle}
           onTogglePin={tree.onTogglePin}
           cost={tree.costOf?.(row.node.row)}
-          quickViewWhenTabless={tree.quickViewWhenTabless}
           {...tree.actions}
         />
       );
@@ -2500,7 +2492,6 @@ interface TreeProps {
   /** Pin a row's session, or unpin it. Stable; absent, rows offer no Pin. */
   onTogglePin?: (teamKey: string, row: AgentSessionRow, label: string) => void;
   costOf?: (row: AgentSessionRow) => string | undefined;
-  quickViewWhenTabless: boolean;
   /** A listed agent's name by team and handle, for the via chip. */
   nameOf: (teamKey: string | null | undefined, handle: string) => string | undefined;
   /** The node of a team's agent, for reading a row's launcher (a handoff). */
@@ -2929,8 +2920,6 @@ type AgentListRowProps = {
   onTogglePin?: (teamKey: string, row: AgentSessionRow, label: string) => void;
   /** The cost cell's text; absent, the row has none. */
   cost?: string;
-  /** A plain click on a tabless row opens its quick view. */
-  quickViewWhenTabless?: boolean;
 } & RowActions;
 
 // Non-stalled rows keep a stable clock prop and render on elapsed-string changes.
@@ -2979,7 +2968,6 @@ const AgentListRow = memo(function AgentListRow({
   onSelectHandle,
   onTogglePin,
   cost,
-  quickViewWhenTabless = false,
 }: AgentListRowProps): React.JSX.Element {
   const { row, story } = node;
   const inboxEligible = useAgentChatEligible(row);

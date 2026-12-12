@@ -52,7 +52,6 @@ export interface InboxChatProps {
   details?: ReactNode;
 }
 
-
 /** Escape in a composer holding a draft leaves the box (the draft stays); a second one closes. */
 const draftFocused = (dialog: HTMLElement) => {
   const active = document.activeElement;
