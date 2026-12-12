@@ -545,14 +545,14 @@ export function paneRowSemantics(rows: readonly PaneRow[]): PaneRowSemantics[] {
 }
 
 /** An agent row's place in words, as its description leads with it:
- *  "Pinned · Team Alpha · Workspace ws-a · Under Lead". */
+ *  "Pinned · Acme Docs · Workspace ws-a · Under Lead", its context repo by name. */
 export function paneRowPlaceWords(
   place: PaneRowPlace,
   names: { teamLabel: string; underName?: string | null },
 ): string {
   return [
     place.group,
-    `Team ${names.teamLabel}`,
+    names.teamLabel,
     place.workspace === null ? "No workspace" : `Workspace ${place.workspace}`,
     place.underHandle !== null && `Under ${names.underName ?? place.underHandle}`,
   ]

@@ -66,7 +66,6 @@ import {
   needsYouKeys,
   waitsOn,
   otherTeamNodes,
-  paneTeamLabel,
   pinForRow,
   pinnedEntries,
   pinOfRow,
@@ -87,6 +86,7 @@ import {
 import { hideTab } from "@/features/viewer/lib/terminal-close";
 import { openAgentInboxForRow } from "@/features/viewer/lib/agent-inbox-actions";
 import { useAvatarPacks, useTeamAvatarPacks } from "@/shared/hooks/use-avatar-packs";
+import { scopeNameOf } from "@/shared/lib/scope-name";
 import type { AgentIdentityChoice } from "@/shared/lib/agent-identity-choice";
 import { agentPinId, agentRowKey, type AgentPin } from "@/shared/lib/agent-pins";
 import type { AgentStatus } from "@/shared/lib/agent-status-config";
@@ -112,7 +112,6 @@ const NO_CHOICES_MAP: Readonly<Record<string, Readonly<Record<string, AgentIdent
 const NO_CHOICES: Readonly<Record<string, AgentIdentityChoice>> = {};
 const NO_FACE_TAGS: ReadonlyMap<string, number> = new Map();
 const NO_CREWS: ReadonlyMap<string, PillCrew> = new Map();
-const NO_OPEN_TEAMS: readonly string[] = [];
 const NO_ACTIVITY: Readonly<Record<string, string | null>> = {};
 
 /** A team's repo glyphs: only a team with two or more source repos marks its repos. */
@@ -300,14 +299,8 @@ export function useAgentsPane({
     return arrowWorkspace ? refOf(arrowWorkspace).label : "Workspace";
   }, [arrowFilter, arrowWorkspace, refOf]);
 
-  // Every team the user has open: a team's name is told apart from theirs.
-  const openTeamKeys = useViewerStore((s) => s.openedTeams ?? NO_OPEN_TEAMS);
-  // Each org's display name, which tells two open teams of the same name apart.
+  // The context repos, whose names name each agent's place.
   const orgList = useOrgStore((s) => s.orgs);
-  const orgNameOf = useMemo(() => {
-    const names = new Map(orgList.map((o) => [o.slug, o.display_name]));
-    return (slug: string) => names.get(slug);
-  }, [orgList]);
   // The team a row nothing places (no tab, no story) is listed in: the first open team in the
   // pane's order, never the active one, so switching teams never moves it. With no open team
   // listed, the viewer's.
@@ -610,12 +603,11 @@ export function useAgentsPane({
   const identity = useMemo((): Omit<IdentityContext, "offlineHandles"> => {
     // Each agent's role reads the agents under it in its own team's tree, as the Manager menu does.
     const launched = launchedCountsOf(paneTeams);
-    // A team's name is ambiguous when another open team, or another team on the pane, shares it.
-    const labelTeams = [...new Set([...openTeamKeys, ...paneTeams.map((t) => t.teamKey)])];
     return {
       launched,
       homeTeamKey: homeTeam,
-      teamLabelOf: (tk) => paneTeamLabel(tk, labelTeams, orgNameOf),
+      // An agent's place is named by its context repo, never its team.
+      teamLabelOf: (tk) => scopeNameOf(tk, orgList),
       choicesOf: (tk) => allChoices[tk] ?? NO_CHOICES,
       choose: (rowTeam, row, patch) => setAgentIdentity(rowTeam, row.handle, patch),
       isHidden: (row) => row.sessionId !== null && hiddenSessionIds.has(row.sessionId),
@@ -729,8 +721,7 @@ export function useAgentsPane({
     allChoices,
     repoGlyphsOf,
     crewsOf,
-    openTeamKeys,
-    orgNameOf,
+    orgList,
   ]);
 
   // The agents on an offline machine, by team and handle: a via chip strikes through an offline

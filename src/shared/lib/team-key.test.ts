@@ -4,7 +4,6 @@ import { renderHook } from "@testing-library/react";
 import {
   buildTeamKey,
   parseTeamKey,
-  teamLabelAmong,
   workspaceInTeam,
   useActiveTeamKey,
   useHasActiveTeam,
@@ -541,19 +540,6 @@ describe("adjacentWorkspaceIdAfterClose (SW-CW-4 — right-biased close neighbor
 
   it("falls back to fallbackId when the closed id is absent from the order", () => {
     expect(adjacentWorkspaceIdAfterClose(["A", "B"], "ghost", all, "ROOT")).toBe("ROOT");
-  });
-});
-
-describe("teamLabelAmong", () => {
-  it("names a team by its name, unless another org has a team of that name among them", () => {
-    expect(teamLabelAmong("acme:core", ["acme:core", "acme:ops"])).toBe("core");
-    expect(teamLabelAmong("acme:core", ["acme:core", "globex:core"])).toBe("acme › core");
-    expect(teamLabelAmong("globex:core", ["acme:core", "globex:core"])).toBe("globex › core");
-  });
-
-  it("reads a key with no team as its org, and a team alone among none as its name", () => {
-    expect(teamLabelAmong("acme:_none", ["globex:_none"])).toBe("acme");
-    expect(teamLabelAmong("acme:core", [])).toBe("core");
   });
 });
 
