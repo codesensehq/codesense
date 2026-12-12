@@ -229,13 +229,13 @@ export function useCellTabs(
       cells,
       describe,
       onSelect: (cell, key) => setCells((c) => activateTab(c, cell, key)),
-      // A terminal's or a file's tab closes through the one tile close, which asks before it
-      // ends a shell or drops unsaved edits; a file's goes as ⌘W does, so ⇧⌘T reopens it.
+      // Every tab's ✕ closes as ⌘W does: the one tile close, which asks before it ends a shell or
+      // drops unsaved edits, keeps the close for ⇧⌘T and records it for undo. With no tile on
+      // screen, a terminal's or a file's still asks; any other tab leaves its bar.
       onClose: (cell, key) => {
-        const file = tileKindOf(key) === "file";
-        const inTiles = scopeId && file ? closeTabInTiles(scopeId, cell, key) : null;
+        const inTiles = scopeId ? closeTabInTiles(scopeId, cell, key) : null;
         if (inTiles) sayIfCloseFails(inTiles, describe(key).name);
-        else if (teamKey && (isTerminalTileKey(key) || file)) {
+        else if (teamKey && (isTerminalTileKey(key) || tileKindOf(key) === "file")) {
           sayIfCloseFails(
             closeTileTab(teamKey, cell, key, { ask: confirmEnd }),
             describe(key).name,

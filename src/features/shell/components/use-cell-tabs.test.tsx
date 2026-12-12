@@ -261,10 +261,15 @@ describe("a file tab's unsaved edits in the cell tabs", () => {
     expect(keys()).toContain(NOTES);
   });
 
-  it("leaves a terminal's ✕ to the tile close", () => {
+  it("closes every tab by its ✕ as ⌘W does: a shell, an agent, any other tab", () => {
     const { hook } = mount();
-    act(() => hook.result.current.view.onClose(BOARD, SHELL));
-    expect(tiles.closeTabInTiles).not.toHaveBeenCalledWith(TEAM, BOARD, SHELL);
+    for (const key of [SHELL, AGENT, "browser:site"])
+      act(() => hook.result.current.view.onClose(BOARD, key));
+    expect(tiles.closeTabInTiles.mock.calls).toEqual([
+      [TEAM, BOARD, SHELL],
+      [TEAM, BOARD, AGENT],
+      [TEAM, BOARD, "browser:site"],
+    ]);
   });
 
   it("closes a clean file without asking", async () => {
