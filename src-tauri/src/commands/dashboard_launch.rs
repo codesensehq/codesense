@@ -6281,9 +6281,17 @@ const CLI_CANT_RESUME: &str = "Its CLI can't resume a conversation.";
 
 fn agent_tab_resumes(state: &DashboardLaunchState, handles: Vec<String>) -> Vec<AgentTabResume> {
     Iterator::collect(Iterator::map(IntoIterator::into_iter(handles), |handle| {
-        let Some(facts) = DashboardLaunchState::resume_of_handle(state, &handle) else {
+        // A named workspace's tab asks by its session id: the launch that session runs answers.
+        let launch = match DashboardLaunchState::resume_of_handle(state, &handle) {
+            Some(_) => handle.clone(),
+            None => Option::unwrap_or_else(
+                DashboardLaunchState::handle_for_session(state, &handle),
+                || handle.clone(),
+            ),
+        };
+        let Some(facts) = DashboardLaunchState::resume_of_handle(state, &launch) else {
             return AgentTabResume {
-                cwd: DashboardLaunchState::launched_in_of_handle(state, &handle),
+                cwd: DashboardLaunchState::launched_in_of_handle(state, &launch),
                 handle,
                 resume_args: None,
                 cant_resume: Some(NEVER_NAMED.into()),
@@ -13600,6 +13608,24 @@ pub(crate) mod tests {
 
             state.release_for_session("session-a");
             assert!(!load_registry(&path).launches.contains_key("seat"));
+        }
+
+        /// A named workspace's tab asks by its session id, which is not its launch's handle: the
+        /// launch that session runs answers, under the key it was asked by.
+        #[test]
+        fn a_tab_asked_by_its_session_resumes_its_launchs_conversation() {
+            let (state, _dir, _path) = wired_state();
+            state.begin("seat").unwrap();
+            state.bind("seat", "session-a", None).unwrap();
+            state.note_resume("session-a", conversation("c-1"));
+
+            let resumes = agent_tab_resumes(&state, vec!["session-a".into()]);
+            assert_eq!(resumes[0].handle, "session-a");
+            assert_eq!(
+                resumes[0].resume_args,
+                Some(vec!["--resume".into(), "c-1".into()])
+            );
+            assert_eq!(resumes[0].cant_resume, None);
         }
 
         /// An entry rebuilt in the next app run hasn't heard its agent's hook yet: its record
