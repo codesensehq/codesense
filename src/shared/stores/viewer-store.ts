@@ -299,6 +299,7 @@ import {
   setTerminalSessionCheck,
   useTileCellTabs,
 } from "./tile-cell-tabs";
+import { readSavedPaneWorkspaces } from "./saved-pane-workspaces";
 import { flattenedCells } from "@/features/viewer/lib/tile-scope";
 import {
   type MosaicNode,
@@ -2209,17 +2210,21 @@ export function boundWorkspaceIds(
  * At launch, folds the tree of each workspace a slot area showed at quit back into its own leaf,
  * as `closeWorkspaceScope` does, from its group file: each tile's kept tabs (`keepsTab`) become
  * tabs of the workspace's cell and the file is saved empty. A workspace shown again since keeps
- * its tree; one no longer open is dropped from the list. With the tiles flag off the list waits.
+ * its tree, and so does one a pane is about to show again (`readSavedPaneWorkspaces`), which the
+ * pane restore binds with its own tiles; one no longer open is dropped from the list. With the
+ * tiles flag off the list waits.
  */
 async function flattenSavedTrees(
   get: () => ViewerState,
   set: (partial: Partial<ViewerState>) => void,
 ): Promise<void> {
   if (!(await tilesEnabled())) return;
+  const inPanes = new Set(Object.values(readSavedPaneWorkspaces()));
   for (const key of get().boundWorkspaceKeys) {
     const s = get();
     if (Object.hasOwn(s.workspaceTileLayout, key)) continue;
     const ws = workspaceOfKey(s, key);
+    if (ws && inPanes.has(ws.id)) continue;
     if (ws) {
       const target: LayoutTarget = { kind: "workspace", workspaceKey: key };
       const head = (await readLayout(target)) ?? null;
