@@ -16,7 +16,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 
 import { leafWorkspaceIds, splitAt, type MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { nextLayoutUndo, resetLayoutUndoForTests } from "@/shared/tiling/layout-undo";
-import { openTab, tabsOf } from "@/shared/tiling/tile-tabs";
+import { openTab, TABS_MAX, tabsOf } from "@/shared/tiling/tile-tabs";
 import { TILE_DRAGGING_ATTR } from "@/shared/tiling/tile-group";
 import type { TileTarget } from "@/features/viewer/lib/tile-terminals";
 import { __setHostDrawsWorkspaceLeavesForTest } from "@/shared/tiling/terminal-tile-window";
@@ -340,6 +340,20 @@ describe("while the drag is live", () => {
     expect(document.documentElement.hasAttribute(TILE_DRAGGING_ATTR)).toBe(true);
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     expect(document.documentElement.hasAttribute(TILE_DRAGGING_ATTR)).toBe(false);
+  });
+
+  it("offers no join on a full workspace tile's bar, and joins nothing there", async () => {
+    const full = [
+      "w1",
+      ...Array.from({ length: TABS_MAX - 1 }, (_, i) => `doc:acme:default/f${i}.md`),
+    ];
+    useTileCellTabs
+      .getState()
+      .update(TEAM, (c) => new Map(c).set("w1", { keys: full, active: "w1" }));
+    await dragTo({ cell: BOARD, key: NOTES }, NOTES_TAB, [10, 16]);
+    expect(lines().line?.text ?? "").not.toBe(`Join as tab: ${name("w1")}`);
+    drop(10, 16);
+    expect(tabsOf(cells(), "w1").keys).toEqual(full);
   });
 
   it("joins a tab to a workspace's tile at its centre, as any group, after its terminals", async () => {
