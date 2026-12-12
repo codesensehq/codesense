@@ -41,16 +41,31 @@ const shownView = (view: LeftNavView, contextTab: boolean): LeftNavView =>
 
 export const useLeftNavViewStore = create<{
   byProfile: Record<string, LeftNavView>;
-  /** Whether the workspace view's Files section is unfolded. */
-  filesOpen: boolean;
   setView: (principal: string, view: LeftNavView) => void;
-  setFilesOpen: (open: boolean) => void;
 }>((set, get) => ({
   byProfile: {},
-  filesOpen: false,
   setView: (principal, view) => set({ byProfile: { ...get().byProfile, [principal]: view } }),
-  setFilesOpen: (filesOpen) => set({ filesOpen }),
 }));
+
+/** The workspace view's Files section, in the saved fold state (`agentsPaneFolds`, which keeps
+ *  only folds): unfolded the first time, then as the person last left it. */
+const FILES_FOLD_KEY = "#nav-files-fold";
+
+/** Whether the workspace view's Files section is unfolded, and a setter. */
+export function useFilesOpen(): [boolean, (open: boolean) => void] {
+  const open = useViewerStore((s) => s.agentsPaneFolds[FILES_FOLD_KEY] !== true);
+  return [open, setFilesOpen];
+}
+
+/** {@link useFilesOpen}, read outside React. */
+export function filesOpenNow(): boolean {
+  return useViewerStore.getState().agentsPaneFolds[FILES_FOLD_KEY] !== true;
+}
+
+/** Unfolds or folds the workspace view's Files section, and keeps the choice. */
+export function setFilesOpen(open: boolean): void {
+  useViewerStore.getState().setAgentsPaneFold(FILES_FOLD_KEY, !open);
+}
 
 const NO_PROFILE = "";
 
@@ -110,7 +125,7 @@ export function openNavOn(teamKey: string, view: LeftNavView): void {
   const viewer = useViewerStore.getState();
   if (navDrawnCollapsed(viewer, teamKey)) viewer.setNavCollapsed(teamKey, false);
   const contextTab = contextTabShown(viewer.settings);
-  if (view === "context" && !contextTab) useLeftNavViewStore.getState().setFilesOpen(true);
+  if (view === "context" && !contextTab) setFilesOpen(true);
   showLeftNavView(shownView(view, contextTab));
 }
 
@@ -122,9 +137,7 @@ export function openNavOn(teamKey: string, view: LeftNavView): void {
 export function showNavViewOrCollapse(teamKey: string, view: LeftNavView): void {
   const viewer = useViewerStore.getState();
   const files = view === "context" && !contextTabShown(viewer.settings);
-  const showing =
-    leftNavViewNow() === shownView(view, !files) &&
-    (!files || useLeftNavViewStore.getState().filesOpen);
+  const showing = leftNavViewNow() === shownView(view, !files) && (!files || filesOpenNow());
   if (!navDrawnCollapsed(viewer, teamKey) && showing) {
     viewer.setNavCollapsed(teamKey, true);
     return;

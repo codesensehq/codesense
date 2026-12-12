@@ -2777,9 +2777,10 @@ export interface ViewerState {
   /** The Agents dock beside the CLI is folded away (one setting for every team). */
   workspacePanelCollapsed: boolean;
   /** The agents pane's folded team and workspace headers, by fold key (`teamFoldKey`,
-   *  `workspaceFoldKey`, which name their team). One map for the whole pane, which lists every
-   *  team: a fold survives a team switch. Only folds are stored; absent = open. A mirror of
-   *  `ui:dock.folds`, which owns and saves them (agent-list-inputs). */
+   *  `workspaceFoldKey`, which name their team), and the workspace view's Files section
+   *  (`left-nav-view.ts`). One map for the whole pane, which lists every team: a fold survives a
+   *  team switch. Only folds are stored; absent = open. A mirror of `ui:dock.folds`, which owns
+   *  and saves them (agent-list-inputs). */
   agentsPaneFolds: Record<string, boolean>;
   /** Teams the agents pane hid (the old Teams checklist). Persisted; the pane no longer reads it. */
   agentsPaneHiddenTeams: string[];
