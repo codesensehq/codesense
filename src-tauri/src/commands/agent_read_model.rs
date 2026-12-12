@@ -994,7 +994,11 @@ async fn send_role_as_human(
             message: "Not sent: the text is blank.".into(),
         });
     }
-    let path = host.team_store(team).await?;
+    // A `<team>/<role>` name for a settled clash lands in that team's store, as every role send
+    // does.
+    let (routed, path, role) =
+        super::role_inbox::route_send(team.clone(), host.team_store(team).await?, role).await?;
+    let team = &routed;
     let queued_role = role.clone();
     let text = text.to_string();
     let summary = summary.map(str::to_string);

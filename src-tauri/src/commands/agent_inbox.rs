@@ -2167,6 +2167,12 @@ async fn queue_role_reply(
     media: Option<&crate::media::MediaInput>,
     story_id: Option<&str>,
 ) -> Result<(SendResult, Option<StoredMedia>), String> {
+    // A `<team>/<role>` name for a settled clash lands in that team's store, as every role send
+    // does: kept in the replier's own store, no claim of the role would ever find it.
+    let (team, path, role) =
+        super::role_inbox::route_send(own.team.clone(), own.path.clone(), role.to_string()).await?;
+    let routed = InboxLocation { team, path };
+    let (own, role) = (&routed, role.as_str());
     let queued_role = role.to_string();
     let story_id = story_id.map(str::to_string);
     let queued_sender = from.to_string();
