@@ -367,18 +367,18 @@ describe("an agent tile's ⋯ row for the other view", () => {
     );
   });
 
-  it("names the CLI while the chat shows, saying Input needed from the needs-you set", async () => {
+  it("names the CLI while the chat shows, saying Waiting on you from the needs-you set", async () => {
     chooseAgentTileView(DEV, "sid-dev", "chat", "keep");
     openItem.kind = "permission";
     menu(undefined, NARROW);
     let [row] = viewRows(await openMenu());
     expect(row!.dataset.agentViewRow).toBe("cli");
-    expect(row!.textContent).toContain("Input needed");
+    expect(row!.textContent).toContain("Waiting on you");
     cleanup();
     openItem.kind = "question";
     menu(undefined, NARROW);
     [row] = viewRows(await openMenu());
-    expect(row!.textContent).not.toContain("Input needed");
+    expect(row!.textContent).not.toContain("Waiting on you");
   });
 
   it("counts the mail to the agent alone, not its group chat", async () => {

@@ -254,7 +254,7 @@ describe("TerminalGridCaption Chat | CLI switch", () => {
       projectSessionStatus("sid-a", "paused", { needsYouKind: "permission" });
     });
     expect(cliSeg()).toHaveAttribute("data-needs", "true");
-    expect(cliSeg()).toHaveTextContent("Input needed");
+    expect(cliSeg()).toHaveTextContent("Waiting on you");
     resetSessionProjection();
     ro2.restore();
     cleanup();

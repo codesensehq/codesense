@@ -9,6 +9,7 @@
  * Each read is by one session, so an item about another agent changes nothing in this tile.
  */
 import { useEffect } from "react";
+import { AGENT_STATUS_WORDS } from "@/shared/lib/agent-status-config";
 
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import {
@@ -45,7 +46,7 @@ export function useWaitingAgentKeys(keys: readonly string[]): string[] {
   return keys.filter((_, i) => waiting[i]);
 }
 
-/** What a waiting item says after "Waiting for you": its question, else what it waits on. */
+/** What a waiting item says after its status word: its question, else what it waits on. */
 const WAIT_WORDS: Record<WaitKind, string> = {
   question: "",
   permission: "it asks for permission",
@@ -56,10 +57,11 @@ const WAIT_WORDS: Record<WaitKind, string> = {
   blocked: "it is blocked",
 };
 
-/** The Waiting line: "Waiting for you · ‹question›", or what it waits on without one. */
+/** The Waiting line: "Waiting on you · ‹question›", or what it waits on without one. */
 export function waitingLine(waiting: AgentWaiting): string {
+  const word = AGENT_STATUS_WORDS["awaiting-answer"];
   const what = waiting.question ?? WAIT_WORDS[waiting.kind] ?? "";
-  return what ? `Waiting for you · ${what}` : "Waiting for you";
+  return what ? `${word} · ${what}` : word;
 }
 
 /** The keep predicate: an agent tile key whose running session waits on the person. Its hidden

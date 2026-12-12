@@ -1138,7 +1138,7 @@ describe("AgentRunOutputBody — Output | Evidence mount", () => {
     act(() => projectSessionStatus("s-live", "tool-running"));
     expect(screen.getByText("Running a tool")).toBeInTheDocument();
     act(() => projectSessionStatus("s-live", "awaiting-answer"));
-    expect(screen.getByText("Input needed")).toBeInTheDocument();
+    expect(screen.getByText("Waiting on you")).toBeInTheDocument();
   });
 
   it("threads storyId from the store through the body and resolves Evidence through the shared hub", async () => {

@@ -34,7 +34,10 @@ vi.mock("@/features/viewer/lib/agent-popover-view", async (actual) => {
   };
 });
 import { NEW_WORKSPACE_TERMINAL_EVENT } from "../lib/new-workspace-terminal";
-import { resetPresenceControlsForTests } from "@/features/presence/lib/presence-control";
+import {
+  presenceControlOf,
+  resetPresenceControlsForTests,
+} from "@/features/presence/lib/presence-control";
 import { usePresenceStore } from "@/features/presence/lib/presence-store";
 import { usePresenceFollow } from "@/features/presence/lib/presence-follow";
 
@@ -786,6 +789,12 @@ useAgentListProjectionStore.subscribe((state, previous) => {
     statusReferences: rustStatusOrder(state.references, state.sessions),
   });
 });
+/** Pins or unpins `row` from its menu: the row's hover keeps only Quick look and Messages. */
+async function pinFromMenu(row: HTMLElement) {
+  fireEvent.contextMenu(row.querySelector(".ag-main") ?? row);
+  fireEvent.click(await screen.findByRole("menuitem", { name: /^(Pin|Unpin)$/ }));
+}
+
 function publishProjectionOwners(
   next: Partial<ReturnType<typeof useAgentListProjectionStore.getState>>,
 ) {
@@ -1323,7 +1332,7 @@ describe("AgentsList", () => {
       // no quick-view (terminal) button. The chat icon still opens its inbox.
       expect(screen.queryByRole("menuitem", { name: "Quick view" })).toBeNull();
       const farRow = far.closest(".ag-row") as HTMLElement;
-      expect(within(farRow).queryByTestId("agent-row-cli")).toBeNull();
+      expect(within(farRow).getByTestId("agent-row-quick-look")).toBeInTheDocument();
       expect(within(farRow).getByTestId("agent-row-message")).toBeInTheDocument();
       // Two hover actions are drawn, so line one makes room for two.
       expect(farRow).toHaveAttribute("data-actions", "2");
@@ -1733,10 +1742,10 @@ describe("AgentsList", () => {
       renderList();
       await screen.findByRole("button", { name: /asker/ });
       expect(within(rowButton(/asker/)).getByTestId("needs-you-badge")).toHaveAccessibleName(
-        "Input needed",
+        "Waiting on you",
       );
       expect(within(rowButton(/gated/)).getByTestId("needs-you-badge")).toHaveAccessibleName(
-        "Needs approval",
+        "Waiting on you",
       );
       expect(rowButton(/gated/)).toHaveTextContent("Waiting for your approval");
       expect(within(rowButton(/busy/)).queryByTestId("needs-you-badge")).toBeNull();
@@ -2240,7 +2249,7 @@ describe("AgentsList", () => {
       renderList();
       await screen.findByRole("button", { name: rowName(/gate/) });
       expect(within(rowButton(/gate/)).getByTestId("needs-you-badge")).toHaveAccessibleName(
-        "Needs approval",
+        "Waiting on you",
       );
       expect(within(rowButton(/oops/)).getByTestId("needs-you-badge")).toHaveAccessibleName(
         "Error",
@@ -2316,7 +2325,7 @@ describe("AgentsList", () => {
       renderList();
       await screen.findByRole("button", { name: rowName(/by hand/) });
       expect(within(rowButton(/by hand/)).getByTestId("needs-you-badge")).toHaveAccessibleName(
-        "Input needed",
+        "Waiting on you",
       );
       expect(filterCount("Needs you")).toBe(1);
     });
@@ -2559,7 +2568,7 @@ describe("AgentsList", () => {
       expect(r).not.toHaveTextContent(/^Blocked/);
       const dot = within(r).getByTestId("needs-you-badge");
       expect(dot).toHaveAttribute("data-mark", "permission");
-      expect(dot).toHaveAccessibleName("Needs approval");
+      expect(dot).toHaveAccessibleName("Waiting on you");
     });
 
     it("a subsequent progress tick clears the blocked state", async () => {
@@ -2946,19 +2955,16 @@ describe("AgentsList", () => {
       expect(setAgentIdentity).toHaveBeenLastCalledWith("team-1", "dev", { face: null });
     });
 
-    it("numbers agents wearing the same face by start time; a unique face has no number", async () => {
+    it("draws no number on a face, even for agents wearing the same face", async () => {
       listResult = [
         row({ handle: "second", startedAtMs: 20, avatar: "builtin-funny:tie-cat" }),
         row({ handle: "first", startedAtMs: 10, avatar: "builtin-funny:tie-cat" }),
-        row({ handle: "own", startedAtMs: 5, avatar: "builtin-funny:fine-dog" }),
       ];
       renderList();
-      const tagOf = (re: RegExp) =>
-        agentRowButton(re).querySelector("[data-testid=agent-face-tag]")?.textContent ?? null;
       await screen.findByRole("button", { name: agentRow(/second/) });
-      expect(tagOf(/first/)).toBe("1");
-      expect(tagOf(/second/)).toBe("2");
-      expect(tagOf(/\bown\b/)).toBeNull();
+      for (const name of [/first/, /second/]) {
+        expect(agentRowButton(name).querySelector("[data-testid=agent-face-tag]")).toBeNull();
+      }
     });
 
     it("drops looks chosen for sessions that are gone once the roster loads, in every team", async () => {
@@ -3023,7 +3029,7 @@ describe("AgentsList", () => {
       });
     });
 
-    it("the row's terminal icon opens the quick view for that agent; the chat icon opens its inbox chat and leaves the CLI where it is", async () => {
+    it("the row's Quick look makes the agent present and opens its chat; the chat icon opens its inbox chat and leaves the CLI where it is", async () => {
       terminalTabIndex = {
         "team-1": { "ws-a": [{ id: "tab-a", sessionId: "sid-SW-1#triage" }] },
       };
@@ -3033,12 +3039,12 @@ describe("AgentsList", () => {
         row({ handle: "bare" }),
       ];
       renderCards();
-      const [triage] = await screen.findAllByTestId("agent-row-cli");
+      const [triage] = await screen.findAllByTestId("agent-row-quick-look");
       fireEvent.click(triage);
-      expect(
-        screen.getByRole("dialog", { name: "Quick view of SW-1 · Triage" }),
-      ).toBeInTheDocument();
-      // The quick view leaves the CLI on the user's current tab; the inbox waits on the agent's.
+      // Presence moves to the agent (one at a time), and its chat opens beside it.
+      expect(presenceControlOf({ role: "SW-1#triage" }).present).toBe(true);
+      expect(screen.getByRole("dialog", { name: "Messages with SW-1 · Triage" })).toBeVisible();
+      // The CLI stays on the user's current tab; the inbox waits on the agent's.
       expect(activateTrayWorkspace).not.toHaveBeenCalled();
       expect(useAgentInboxRailStore.getState().bySession["sid-SW-1#triage"]).toBeUndefined();
       fireEvent.keyDown(document, { key: "Escape" });
@@ -3247,12 +3253,10 @@ describe("AgentsList", () => {
       await screen.findByRole("button", { name: agentRow(/mgr-1/) });
       expect(screen.queryByTestId("agents-pinned")).toBeNull();
 
-      fireEvent.click(
-        within(
-          Array.from(document.querySelectorAll<HTMLElement>("[data-row-index]")).find((el) =>
-            /mgr-1/.test(el.textContent ?? ""),
-          )!,
-        ).getAllByTestId("agent-row-pin")[0],
+      await pinFromMenu(
+        Array.from(document.querySelectorAll<HTMLElement>("[data-row-index]")).find((el) =>
+          /mgr-1/.test(el.textContent ?? ""),
+        )!,
       );
       // Only that session is pinned, not every session of its saved Agent.
       expect(pinAgent).toHaveBeenCalledWith(
@@ -3268,15 +3272,12 @@ describe("AgentsList", () => {
       listResult = [row({ handle: "mgr-1", agentRevision: "acme/backend/manager@2" })];
       const { rerender } = renderList();
       await screen.findByRole("button", { name: agentRow(/mgr-1/) });
-      const pin = screen.getByTestId("agent-row-pin");
-      expect(pin.closest("[title]")).toHaveAttribute(
-        "title",
-        "Pin mgr-1: it stays on top until it ends",
-      );
-      fireEvent.click(pin);
+      await pinFromMenu(agentRowButton(/mgr-1/).closest(".ag-row") as HTMLElement);
       rerender(list());
-      // The row's own pin button unpins it: the pin and the row share one id.
-      fireEvent.click(within(pinnedGroup()).getByRole("button", { name: "Unpin" }));
+      // The row's own menu unpins it: the pin and the row share one id.
+      await pinFromMenu(
+        within(pinnedGroup()).getAllByRole("button")[0].closest(".ag-row") as HTMLElement,
+      );
       expect(unpinAgents).toHaveBeenCalledWith("team-1", [sessionPinId("team-1", "mgr-1")]);
     });
 
@@ -3426,7 +3427,6 @@ describe("AgentsList", () => {
         within(pinnedRow() as HTMLElement).getByRole("img", { name: "Tab hidden" }),
       ).toBeVisible();
       expect(within(pinnedRow() as HTMLElement).getByTestId("agent-pin-mark")).toBeVisible();
-      expect(within(pinnedRow() as HTMLElement).getByTestId("agent-row-pin")).toBeInTheDocument();
 
       panelWidth = 236;
       rerender(list());
@@ -3455,7 +3455,7 @@ describe("AgentsList", () => {
         screen.getByRole("button", { name: agentRow(/long/) }).closest(".ag-row") as HTMLElement;
       // Wide: the row says how many actions it shows, and line one reserves that much room.
       const actions = within(rowEl()).getAllByRole("button", {
-        name: /^(Quick view|Messages|Pin|Unpin)$/,
+        name: /^(Quick look|Messages)$/,
       });
       expect(rowEl()).toHaveAttribute("data-actions", String(actions.length));
       expect(rowEl().style.getPropertyValue("--ag-row-actions-n")).toBe(String(actions.length));
@@ -3532,18 +3532,10 @@ describe("AgentsList", () => {
       expect(mark!.getAttribute("data-mark")).toBe("tool");
     });
 
-    it("needs-you now reads as a 2px amber left bar, not a full-row wash", () => {
-      // Verifying the shipped stylesheet — a regression that re-adds `background-color`
-      // on `.ag-row[data-needs="true"]` is caught here.
+    it("needs-you reads in its section and status word: no side bar, no full-row wash", () => {
       const css = readFileSync(resolve(__dirname, "../../../styles/agents.css"), "utf-8");
-      // The `::after` left bar is defined.
-      expect(css).toMatch(
-        /\.ag-row\[data-needs="true"\]::after\s*\{[^}]*background:\s*var\(--cs-status-needs\)/,
-      );
-      // The old full-row wash on the row itself is gone (no `background-color` directly
-      // on the `[data-needs]` selector). We allow it inside `::after` and `:hover`.
-      const needsRule = css.match(/\.ag-row\[data-needs="true"\]\s*\{[^}]*\}/m);
-      expect(needsRule).toBeNull();
+      expect(css).not.toMatch(/\.ag-row\[data-needs(-below)?="true"\]::after/);
+      expect(css.match(/\.ag-row\[data-needs="true"\]\s*\{[^}]*\}/m)).toBeNull();
     });
 
     it("the warm-amber workspace count badge turns on when a member needs you", async () => {
@@ -4546,12 +4538,12 @@ describe("AgentsList", () => {
       renderList();
       const gate = await screen.findByRole("button", { name: agentRow(/gate/) });
       expect(gate.closest(".ag-row")!.querySelector(".ag-task")).toHaveTextContent(
-        "· Needs approval",
+        "· Waiting on you",
       );
       expect(gate.querySelector(".ag-ask")).toHaveTextContent("Waiting for your approval");
     });
 
-    it("a row whose wait line shows only the question keeps Input needed on line one", async () => {
+    it("a row whose wait line shows only the question keeps Waiting on you on line one", async () => {
       listResult = [row({ handle: "asker" })];
       useManagedSessionStore.setState({
         states: { "sid-asker": "awaiting-answer" },
@@ -4561,7 +4553,7 @@ describe("AgentsList", () => {
       renderList();
       const asker = await screen.findByRole("button", { name: agentRow(/asker/) });
       expect(asker.querySelector(".ag-ask")).toHaveTextContent("Ship on Friday?");
-      expect(asker.querySelector(".ag-task")).toHaveTextContent("· Input needed");
+      expect(asker.querySelector(".ag-task")).toHaveTextContent("· Waiting on you");
     });
 
     it("a blocked row whose wait line says Blocked does not say it again on line one", async () => {
@@ -6258,12 +6250,12 @@ describe("the Agents pane, round three", () => {
     expect(right()).not.toBeNull();
     expect(left()).not.toBe(right());
 
-    fireEvent.click(within(right()!).getByTestId("agent-row-pin"));
+    await pinFromMenu(right()!);
     expect(pinAgent).toHaveBeenLastCalledWith(
       "a",
       expect.objectContaining({ teamKey: "a", handle: "b:c", sessionId: "sid-bc" }),
     );
-    fireEvent.click(within(left()!).getByTestId("agent-row-pin"));
+    await pinFromMenu(left()!);
     expect(pinAgent).toHaveBeenLastCalledWith(
       "a:b",
       expect.objectContaining({ teamKey: "a:b", handle: "c", sessionId: "sid-c" }),
@@ -6283,7 +6275,7 @@ describe("the Agents pane, round three", () => {
     twins();
     const { rerender } = renderList();
     await waitFor(() => expect(twinRow("acme:ops")).not.toBeNull());
-    fireEvent.click(within(twinRow("acme:ops")!).getByTestId("agent-row-pin"));
+    await pinFromMenu(twinRow("acme:ops")!);
     expect(pinAgent).toHaveBeenCalledWith(
       "acme:ops",
       expect.objectContaining({ teamKey: "acme:ops", handle: "twin", sessionId: "sid-twin-2" }),
@@ -6428,7 +6420,7 @@ describe("the Agents pane, round three", () => {
     renderList();
     await waitFor(() => expect(rowOf("asker")).not.toBeNull());
     const row1 = rowOf("asker").closest(".ag-row")!;
-    expect(row1.querySelector(".ag-task")).toHaveTextContent("Input needed");
+    expect(row1.querySelector(".ag-task")).toHaveTextContent("Waiting on you");
     expect(row1.querySelector(".ag-ask")).toHaveTextContent("Which ticket has input needed first?");
   });
 
@@ -6678,7 +6670,7 @@ describe("the Agents pane, round three", () => {
       const pinned = await screen.findByTestId("agents-pinned");
       expect(within(pinned).getAllByRole("button", { name: agentRow(/far/) })).toHaveLength(1);
       expect(treeRow()!.querySelector(".ag-row")).toHaveAttribute("data-pinned");
-      fireEvent.click(within(treeRow()!).getByTestId("agent-row-pin"));
+      await pinFromMenu(treeRow()!);
       expect(pinAgent).not.toHaveBeenCalled();
       expect(unpinAgents).toHaveBeenCalledWith("acme:ops", [sessionPinId("acme:ops", "far")]);
       agentPins = {};

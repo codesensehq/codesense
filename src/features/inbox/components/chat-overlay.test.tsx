@@ -995,7 +995,7 @@ describe("ChatOverlay", () => {
         roster({ needsYouKind: kind });
         await renderOverlay(600, 300);
         const needs = await screen.findByTestId("chat-overlay-needs");
-        expect(needs).toHaveTextContent("Input needed");
+        expect(needs).toHaveTextContent("Waiting on you");
         expect(screen.getAllByTestId("chat-overlay-needs")).toHaveLength(1);
         fireEvent.click(within(needs).getByRole("button", { name: "Show CLI" }));
         expect(useAgentInboxRailStore.getState().bySession[SESSION]?.shown).toBe(false);

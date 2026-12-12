@@ -103,7 +103,6 @@
 .ag-row[data-current="true"]::before {
   content: "";
   position: absolute;
-  /* The same x as the needs-you bar, so a row's one bar always sits in one column. */
   left: 3px;
   top: 7px;
   bottom: 7px;
@@ -113,38 +112,6 @@
   opacity: 0.55;
 }
 
-.ag-row[data-needs="true"][data-current="true"]::before {
-  /* The needs-you bar alone marks the row; the open row keeps its fill. */
-  display: none;
-}
-.ag-row[data-needs="true"]::after {
-  content: "";
-  position: absolute;
-  left: 3px;
-  top: 7px;
-  bottom: 7px;
-  width: 2px;
-  background: var(--cs-status-needs);
-  border-radius: 2px;
-  pointer-events: none;
-  transition: width 140ms ease;
-}
-/* A lead whose launched agent waits on the person carries the same bar. */
-.ag-row[data-needs-below="true"]::after {
-  content: "";
-  position: absolute;
-  left: 3px;
-  top: 7px;
-  bottom: 7px;
-  width: 2px;
-  background: var(--cs-status-needs);
-  border-radius: 2px;
-  pointer-events: none;
-}
-.ag-row[data-needs="true"]:hover::after,
-.ag-row[data-needs="true"]:focus-within::after {
-  width: 3px;
-}
 /* The agent the side panel shows: lit like a selection, ringed so it reads beside a needs wash. */
 .ag-row[data-panel="true"],
 .ag-row[data-panel="true"]:hover {
@@ -380,8 +347,18 @@
   opacity: 0.85;
 }
 /* Who holds a role, after the row's place on line two. */
+/* A session's roles: their own wrapping line under its name, in the text column. */
 .ag-holds {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  padding: 0 8px 6px 40px;
   color: var(--ag-muted);
+}
+.ag-row:has(> .ag-holds) > .ag-main {
+  padding-bottom: 2px;
 }
 /* A row's pin marker. (The Pinned group is a quiet label above its rows; the team header
    below it, with its own rule, closes it.) */
@@ -1052,21 +1029,7 @@
 .ag-avatar-wrap[data-ring="stopped"] {
   --ag-ring: var(--ag-faint);
 }
-.ag-avatar-wrap[data-ring="working"]::before {
-  animation: ag-ring-pulse 1.6s ease-out infinite;
-}
-@keyframes ag-ring-pulse {
-  0% {
-    box-shadow:
-      0 0 0 2px var(--ag-ring),
-      0 0 0 2px color-mix(in oklab, var(--ag-ring) 40%, transparent);
-  }
-  100% {
-    box-shadow:
-      0 0 0 2px var(--ag-ring),
-      0 0 0 6px color-mix(in oklab, var(--ag-ring) 0%, transparent);
-  }
-}
+/* The ring is still: the row's status word says what it is doing, no pulse. */
 @media (prefers-reduced-motion: reduce) {
   .ag-avatar-wrap[data-ring="working"]::before {
     animation: none;
@@ -1127,25 +1090,7 @@
    reads as a pale disc on a light panel. The row's amber bar and ask line keep calling. */
 .ag-avatar-dot .cs-mark-halo {
   opacity: 0.22;
-  animation-name: ag-dot-call;
-}
-@keyframes ag-dot-call {
-  0% {
-    transform: scale(1);
-    opacity: 0.55;
-  }
-  65% {
-    transform: scale(1.45);
-    opacity: 0;
-  }
-  66% {
-    transform: scale(1);
-    opacity: 0;
-  }
-  100% {
-    transform: scale(1);
-    opacity: 0.22;
-  }
+  animation: none;
 }
 @media (prefers-reduced-motion: reduce) {
   .ag-avatar-dot .cs-mark-halo {
@@ -1482,13 +1427,10 @@
     opacity 120ms ease,
     rotate 120ms ease;
 }
-/* Reduced motion: a fold's chevron turns at once, and the needs-you bar does not grow. */
+/* Reduced motion: a fold's chevron turns at once. */
 @media (prefers-reduced-motion: reduce) {
   .ag-ws-chevron {
     transition: opacity 120ms ease;
-  }
-  .ag-row[data-needs="true"]::after {
-    transition: none;
   }
 }
 .ag-ws-arrow {

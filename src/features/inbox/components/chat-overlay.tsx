@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { AGENT_STATUS_WORDS } from "@/shared/lib/agent-status-config";
 import { Maximize2, X } from "lucide-react";
 
 import { openForeman } from "@/features/foreman/open-foreman";
@@ -129,7 +130,7 @@ export function ChatOverlay({
   const status = row ? statusOf(row) : null;
   const subagents = useSubagentsOpen(sessionId);
   const cliNeeds = useCliNeedsYou(sessionId);
-  // A permission card in the slot answers for the CLI in place of the "Input needed" line.
+  // A permission card in the slot answers for the CLI in place of the waiting line.
   const carriesAsk = useCarriesAsk(sessionId);
   const rootRef = useRef<HTMLElement>(null);
   const layout = overlayLayout(size.width, size.height);
@@ -578,7 +579,7 @@ export function ChatOverlay({
         {cliNeeds && !activity && !(slot && carriesAsk) && (
           // Chrome, not a message: the CLI's own prompt, which only the CLI can answer.
           <div className="ibx-ov-needs" role="status" data-testid="chat-overlay-needs">
-            <b>Input needed</b>
+            <b>{AGENT_STATUS_WORDS.paused}</b>
             <span aria-hidden>·</span>
             <span>{CLI_NEEDS_WORDS[cliNeeds]}</span>
             <button type="button" className="ibx-ov-pins-retry" onClick={toTerminal}>

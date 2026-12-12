@@ -240,10 +240,10 @@ describe("needs-you parity on the 14:02 sample day", () => {
       waitingLine(w),
     ]);
     expect(lines.sort()).toEqual([
-      ["tab-architect", "Waiting for you · paused at its spend cap"],
-      ["tab-design", "Waiting for you · it asks for permission"],
-      ["tab-story-418", "Waiting for you · a PR to merge or send back"],
-      ["tab-story-431", "Waiting for you · pins per window or per group?"],
+      ["tab-architect", "Waiting on you · paused at its spend cap"],
+      ["tab-design", "Waiting on you · it asks for permission"],
+      ["tab-story-418", "Waiting on you · a PR to merge or send back"],
+      ["tab-story-431", "Waiting on you · pins per window or per group?"],
     ]);
   });
 
@@ -340,7 +340,7 @@ describe("needs-you parity on the 14:02 sample day", () => {
         .querySelector<HTMLElement>("[data-state]")?.dataset.state;
     await waitFor(() => expect(stateOf("tab-story-431")).toBe("waiting"));
     const question = rows().find(([s]) => s === "tab-story-431")![1];
-    expect(question.textContent).toContain("Waiting for you · pins per window or per group?");
+    expect(question.textContent).toContain("Waiting on you · pins per window or per group?");
     expect(stateOf("tab-design")).toBe("input-needed");
     // Every other running agent's row tells its work, not a wait.
     expect(

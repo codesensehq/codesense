@@ -12,6 +12,7 @@
  * Every read is this session's own, so another agent's change redraws nothing here.
  */
 import { useMemo, type ReactNode } from "react";
+import { AGENT_STATUS_WORDS } from "@/shared/lib/agent-status-config";
 
 import {
   useScopeMark,
@@ -57,7 +58,7 @@ function useAgentActivity(sessionId: string, cardShown: boolean) {
   const progress = useSessionProgress(sessionId);
   const now = woken ? `Woken by ${wakeName(woken.marker)}` : activityLine(progress);
   const needsState = needs.kind === null ? "working" : ROW_STATE_OF[needs.kind];
-  // A permission card stands in for "Input needed": the row does not ask a second time.
+  // A permission card stands in for the waiting word: the row does not ask a second time.
   const state: RowState =
     mark === "crashed"
       ? "crashed"
@@ -67,10 +68,10 @@ function useAgentActivity(sessionId: string, cardShown: boolean) {
   const words =
     state === "waiting"
       ? needs.question
-        ? `Waiting for you · ${needs.question}`
-        : "Waiting for you"
+        ? `${AGENT_STATUS_WORDS["awaiting-answer"]} · ${needs.question}`
+        : AGENT_STATUS_WORDS["awaiting-answer"]
       : state === "input-needed"
-        ? "Input needed"
+        ? AGENT_STATUS_WORDS.paused
         : [label, state === "working" ? now : ""].filter(Boolean).join(" · ");
   return { mark, state, words };
 }

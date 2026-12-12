@@ -74,6 +74,7 @@ import { SessionRoleChips } from "./session-role-chips";
 import {
   AlarmClock,
   ChevronDown,
+  Eye,
   EyeOff,
   Filter,
   GripVertical,
@@ -81,10 +82,8 @@ import {
   ListFilter,
   MessageSquare,
   Pin,
-  PinOff,
   ScrollText,
   Search,
-  Terminal,
   WifiOff,
   X,
 } from "lucide-react";
@@ -101,7 +100,7 @@ import {
   PresenceMenuContent,
   presenceMenuActions,
 } from "@/features/presence/components/presence-face-menu";
-import { usePresenceControl } from "@/features/presence/lib/presence-control";
+import { letUse, usePresenceControl } from "@/features/presence/lib/presence-control";
 import { useUsingApp } from "../hooks/use-using-app";
 import { usePresenceFollow } from "@/features/presence/lib/presence-follow";
 import { roleKeyOf } from "@/features/presence/lib/presence-item";
@@ -204,6 +203,9 @@ import type { SessionProgress } from "@/shared/stores/viewer-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { type AgentSessionRow, type RoutineRow } from "@/tauri/commands";
 import { isRemoteMachineId } from "@/features/machines/lib/machine-offline";
+
+/** The row's quick look: it goes to the agent, as the one present agent, with its chat. */
+const QUICK_LOOK_HINT = "Quick look: go to where it works, with its chat (Q)";
 
 /** Left inset of a row. */
 const ROW_INSET_PX = 2;
@@ -3010,7 +3012,6 @@ const AgentListRow = memo(function AgentListRow({
   };
   const following = usePresenceFollow((s) => s.session);
   const usingApp = useUsingApp(row, status);
-  const quickViewHint = `Quick view: ${label}'s chat or CLI in a popup (Q)`;
   const chatHint = `Messages with ${label}: its inbox, without leaving your tab (M)`;
   const rowEl = useRef<HTMLDivElement>(null);
   const ctxAnchor = (): HTMLElement | null =>
@@ -3039,11 +3040,12 @@ const AgentListRow = memo(function AgentListRow({
     facts.narrow,
   );
   const showActions = !facts.narrow;
-  // The hover actions drawn: Quick view (not while the machine is offline), Messages (when the
-  // list offers the chat) and Pin.
-  const actionCount = showActions
-    ? (quickSendFn ? 1 : 0) + (inboxEligible && onChat ? 1 : 0) + (onTogglePin ? 1 : 0)
-    : 0;
+  // The hover actions drawn: Messages (when the list offers the chat) and Quick look (it goes to
+  // the agent with its chat, or its quick view where the list has no chat). Pin lives in the
+  // row's menu.
+  const messagesAction = !!(inboxEligible && onChat);
+  const quickLookAction = messagesAction || !!quickSendFn;
+  const actionCount = showActions ? Number(quickLookAction) + Number(messagesAction) : 0;
   const subagents = useSubagentsOpen(row.sessionId);
   // An unreachable machine's row hides its status word; the prompt it was started with stays.
   const task = offlineMachine ? (row.startedWith ?? "") : rowTask(row, status, subagents);
@@ -3309,13 +3311,7 @@ const AgentListRow = memo(function AgentListRow({
                   }
                   onClick={(e) => e.stopPropagation()}
                 >
-                  <AgentAvatar
-                    face={face}
-                    role={null}
-                    pieceTone={NEUTRAL_PIECE}
-                    size={AVATAR_PX}
-                    tag={facts.faceTag}
-                  />
+                  <AgentAvatar face={face} role={null} pieceTone={NEUTRAL_PIECE} size={AVATAR_PX} />
                   {mood && <AgentMoodBadge mood={mood} topRight={dotIsNeeds} />}
                   {/* A mood takes the dot's place; the amber ? keeps the bottom right. */}
                   {(!mood || dotIsNeeds) && (
@@ -3618,7 +3614,9 @@ const AgentListRow = memo(function AgentListRow({
           </button>
           {/* Its own wrapping lines under the row's button, outside line two's fixed-height,
               clipped via line, so their actions are buttons of their own and a launcher's name
-              or a workspace badge can never squeeze them out. */}
+              or a workspace badge can never squeeze them out: every role it holds, then its
+              notices. */}
+          <SessionRoleChips holds={holds} />
           <SessionNotices
             sessionId={row.sessionId}
             cli={rowCli}
@@ -3639,28 +3637,29 @@ const AgentListRow = memo(function AgentListRow({
               {subagentsShown} native subagents working
             </button>
           )}
-          <SessionRoleChips holds={holds} />
           {/* Narrow, these live in the row's menu only. */}
           {showActions && (
             <span className="ag-row-actions">
-              {quickSendFn && (
-                <span className="ag-row-action" title={quickViewHint}>
+              {quickLookAction && (
+                <span className="ag-row-action" title={QUICK_LOOK_HINT}>
                   <button
                     type="button"
-                    aria-label="Quick view"
-                    aria-description={quickViewHint}
-                    data-testid="agent-row-cli"
+                    aria-label="Quick look"
+                    aria-description={QUICK_LOOK_HINT}
+                    data-testid="agent-row-quick-look"
                     onClick={(e) => {
-                      // The popup only: the CLI stays on the user's current tab, and no inbox
-                      // opens (the chat icon is the inbox's way in).
-                      quickSendFn(row, rowTeam, e.currentTarget, waiting ?? undefined);
+                      // Presence moves to this agent (one at a time), then its chat opens: the
+                      // inbox chat where the row has one, else the quick view.
+                      letUse(presenceItem);
+                      const open = messagesAction ? onChat : quickSendFn;
+                      open?.(row, rowTeam, e.currentTarget, waiting ?? undefined);
                     }}
                   >
-                    <Terminal className="size-3.5" aria-hidden />
+                    <Eye className="size-3.5" aria-hidden />
                   </button>
                 </span>
               )}
-              {inboxEligible && onChat && (
+              {messagesAction && onChat && (
                 <span className="ag-row-action" title={chatHint}>
                   <button
                     type="button"
@@ -3673,24 +3672,6 @@ const AgentListRow = memo(function AgentListRow({
                     }}
                   >
                     <MessageSquare className="size-3.5" aria-hidden />
-                  </button>
-                </span>
-              )}
-              {onTogglePin && (
-                <span className="ag-row-action" title={pinHint}>
-                  <button
-                    type="button"
-                    aria-label={pinLabel}
-                    aria-description={pinHint}
-                    aria-pressed={pinned}
-                    data-testid="agent-row-pin"
-                    onClick={() => onTogglePin(rowTeam, row, label)}
-                  >
-                    {pinned ? (
-                      <PinOff className="size-3.5" aria-hidden />
-                    ) : (
-                      <Pin className="size-3.5" aria-hidden />
-                    )}
                   </button>
                 </span>
               )}
