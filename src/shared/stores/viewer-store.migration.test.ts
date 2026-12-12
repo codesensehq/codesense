@@ -638,6 +638,25 @@ describe("T.4 migration — schemaVersion 1 → 2 slice re-bucketing", () => {
     expect(nulled).toBe(false);
   });
 
+  it("after a load that fails, no save writes defaults over the saved state", async () => {
+    // The load threw: memory holds defaults (or part of the saved state), so any save would put
+    // them over what is on disk, or patch every field it missed to null.
+    loadAppStateMock.mockResolvedValue("NOT_JSON!!!");
+    await useViewerStore.getState().loadPersistedState();
+    expect(useViewerStore.getState().stateLoaded).toBe(true);
+    useViewerStore.getState().persistState();
+    await useViewerStore.getState().flushPersist();
+    expect(saveAppStateMock).not.toHaveBeenCalled();
+
+    // A later load that succeeds opens saves again.
+    loadAppStateMock.mockResolvedValue(
+      JSON.stringify({ viewer: { schemaVersion: 4, openedTeams: [TEAM_KEY] } }),
+    );
+    await useViewerStore.getState().loadPersistedState();
+    await useViewerStore.getState().flushPersist();
+    expect(saveAppStateMock).toHaveBeenCalled();
+  });
+
   it("pruneTeamKeyed drops unknown outer keys when workspaceRepos is non-empty", async () => {
     // T.4 Phase 10 review (Round 2 MED #4): when workspaceRepos is empty,
     // pruneTeamKeyed identity-prunes (preserves everything) to avoid data
