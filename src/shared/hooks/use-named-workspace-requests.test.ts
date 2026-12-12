@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/tauri/commands", () => ({ resolveNamedWorkspaceRequest: vi.fn() }));
+vi.mock("@/tauri/commands", () => ({
+  resolveNamedWorkspaceRequest: vi.fn(),
+  holdNamedWorkspaceRequest: vi.fn(),
+}));
 
 import { FOREMAN_WORKSPACE_ID } from "@/shared/lib/foreman-workspace";
 import {
@@ -216,6 +219,23 @@ describe("handleNamedWorkspaceRequest", () => {
 });
 
 describe("answerNamedWorkspaceRequest", () => {
+  it("holds every request before it runs, so a close or an export waits for the person", async () => {
+    const reply = vi.fn().mockResolvedValue(undefined);
+    const hold = vi.fn().mockResolvedValue(undefined);
+    await answerNamedWorkspaceRequest({ requestId: "r7", op: "tile.close", args: {} }, reply, hold);
+    expect(hold).toHaveBeenCalledWith("r7");
+    expect(hold.mock.invocationCallOrder[0]).toBeLessThan(reply.mock.invocationCallOrder[0]);
+    await answerNamedWorkspaceRequest(
+      { requestId: "r8", op: "file.export", args: {} },
+      reply,
+      hold,
+    );
+    expect(hold).toHaveBeenLastCalledWith("r8");
+    // Rust decides which ops may wait past the limit; the window holds them all.
+    await answerNamedWorkspaceRequest({ requestId: "r9", op: "list" }, reply, hold);
+    expect(hold).toHaveBeenLastCalledWith("r9");
+  });
+
   it("sends the reply, or the error, back under the request id", async () => {
     const reply = vi.fn().mockResolvedValue(undefined);
     const id = createNamedWorkspace({ name: "Saved", createdBy: "person" });

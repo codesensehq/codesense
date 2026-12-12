@@ -2046,6 +2046,7 @@ pub fn run() {
             commands::workspace_open::resolve_open_workspace_machine,
             // The named-workspace store's reply to an MCP workspace tool.
             mcp::named_workspace_tools::resolve_named_workspace_request,
+            mcp::named_workspace_tools::hold_named_workspace_request,
             // SW-AW-4 ask_user answer bridge reply
             mcp::state::resolve_ask_user,
             // Source repo attachment (W.2)

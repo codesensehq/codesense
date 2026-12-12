@@ -65,6 +65,7 @@ const captureBus = (page: Page) =>
         value.invoke = (cmd, args, options) => {
           if (cmd === "plugin:event|listen" && typeof args?.event === "string")
             handlers.set(args.event, [...(handlers.get(args.event) ?? []), Number(args.handler)]);
+          if (cmd === "hold_named_workspace_request") return Promise.resolve();
           if (cmd === "resolve_named_workspace_request") {
             bus.__replies.push({
               requestId: String(args?.requestId),

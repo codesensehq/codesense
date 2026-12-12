@@ -34,7 +34,7 @@ import {
   type NamedWorkspaceAgent,
   type NamedWorkspaceRow,
 } from "@/shared/stores/named-workspaces";
-import { resolveNamedWorkspaceRequest } from "@/tauri/commands";
+import { holdNamedWorkspaceRequest, resolveNamedWorkspaceRequest } from "@/tauri/commands";
 import { NAMED_WORKSPACE_REQUEST_EVENT, type NamedWorkspaceRequestPayload } from "@/tauri/events";
 
 /** A store row as the MCP tools see it: the creator flattened to the session that made it, and
@@ -158,9 +158,15 @@ export async function handleNamedWorkspaceRequest(
 export async function answerNamedWorkspaceRequest(
   payload: NamedWorkspaceRequestPayload,
   reply: typeof resolveNamedWorkspaceRequest = resolveNamedWorkspaceRequest,
+  hold: typeof holdNamedWorkspaceRequest = holdNamedWorkspaceRequest,
 ): Promise<void> {
   let result: unknown = null;
   let error: string | null = null;
+  // Every request is held as it starts: Rust decides which ops may then wait for the person (a
+  // close that asks first, an export), so the window never keeps its own list of them.
+  await hold(payload.requestId).catch((e: unknown) =>
+    logger.warn("mcp", `named workspace hold ${payload.requestId} failed: ${String(e)}`),
+  );
   try {
     result = await handleNamedWorkspaceRequest(payload.op, payload.args ?? {});
   } catch (e) {

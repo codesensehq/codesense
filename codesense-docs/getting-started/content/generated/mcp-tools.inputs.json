@@ -105,7 +105,7 @@
     "src-tauri/src/mcp/machine_tools.rs": "ea05c3c1c99374352a643f9b419a0709925882f56f1baf24d6809050443d79e2",
     "src-tauri/src/mcp/mod.rs": "c91a628668765a5dd3be537828cad38a065f6be70884c913f30e4172e7d7e5dc",
     "src-tauri/src/mcp/move_workspace.rs": "42c4c0578fd91d1f83491eb91059809b811913f8e0089186eb8a4ba96156c0a4",
-    "src-tauri/src/mcp/named_workspace_tools.rs": "45fff3358b74ef7a1148422d37c3e21657642e6f305ba81826f83e9d60d3bdca",
+    "src-tauri/src/mcp/named_workspace_tools.rs": "329fee1cfdbb337881936cb52c367ac4de5c33fc679bca632fbc1ae0d04bf632",
     "src-tauri/src/mcp/nav_lens.rs": "8e0a43737911bfe2574d20fc1db9821491f34d113f78f183a58355711223b9cd",
     "src-tauri/src/mcp/notes_tools.rs": "74de2b2120b8cdfaa5c388035a8c17982fc625d1c652500b74a178c3fb684cec",
     "src-tauri/src/mcp/outbox_once.rs": "0bfd9fd20457d4898a179895c5eece89d7db1a11de3efc96d92dee5cdd5d5594",
