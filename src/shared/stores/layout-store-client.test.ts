@@ -7,6 +7,7 @@ import { applyKitOp, KIT_OP_FAILED } from "@/shared/tiling/apply-kit-op";
 import type { KitOp } from "@/shared/tiling/kit-op";
 import type { ClosedEntry } from "@/shared/tiling/tile-keys";
 import {
+  leafWorkspaceIds,
   parseMosaicNode,
   presetOfTree,
   serializeMosaicNode,
@@ -885,6 +886,26 @@ describe("a group delta", () => {
     await flushGroupCommits();
     expect(commands.groupCommit.mock.calls[0][2]).toBe(4);
     expect(commands.groupRead).toHaveBeenCalledTimes(2);
+  });
+
+  it("from another writer keeps its new tile when a gesture made before it shows is saved after", async () => {
+    const { fg } = await hydrated();
+    // An agent adds a tile; the person's swap was made on the tree before it showed, and its save
+    // runs after the agent's head (one lane): the rebuild must not close the tile it never saw.
+    const AGENT_TILE = "agent:acme:app/builder";
+    const withAgent = split("row", [TREE, leaf(AGENT_TILE)], [70, 30]);
+    const swap: KitOp = { op: "swap", a: "ws-a", b: "ws-c" };
+    const live = hub.watches.find((w) => !w.stopped && w.viewKey === `acme:${fg}`)!;
+    live.callback({
+      topic: "group",
+      viewKey: `acme:${fg}`,
+      rev: 1,
+      snapshot: [groupRow(fg, 4, withAgent)],
+    });
+    save(FG, applyAll(TREE, [swap]), swap);
+    await flushGroupCommits();
+    const ops = commands.groupCommit.mock.calls.at(-1)?.[3] as KitOp[];
+    expect(leafWorkspaceIds(applyAll(withAgent, ops))).toContain(AGENT_TILE);
   });
 
   it("from another writer brings what closed there", async () => {
