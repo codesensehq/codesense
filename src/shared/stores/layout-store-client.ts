@@ -238,6 +238,9 @@ interface LayoutFile {
   tabs: ReadonlyMap<string, SavedTabs>;
   /** Whether the window put the file's tabs back in its cells, so the cells are what to save. */
   restored: boolean;
+  /** The head holds a tree this build can't read (a newer build's, or damaged): the window shows
+   *  what it had and writes nothing over it. */
+  unparsed: boolean;
 }
 
 /** A tile's tabs as its leaf keeps them: in order, with the one it shows. */
@@ -501,6 +504,7 @@ function takeHead(f: LayoutFile, head: GroupHead | null): void {
   const tabsBefore = f.tabs;
   f.rev = head?.rev ?? 0;
   f.tree = parseMosaicNode(head?.tree ?? null);
+  f.unparsed = head?.tree != null && f.tree === null;
   f.shown = f.tree;
   f.closed = closedOfHead(head?.closed);
   f.tabs = tabsOfSaved(head?.tree);
@@ -530,6 +534,7 @@ async function fileFor(target: LayoutTarget): Promise<LayoutFile> {
     unsent: [],
     tabs: new Map(),
     restored: false,
+    unparsed: false,
   };
   await readHead(f);
   restoreTabs(f);
@@ -583,6 +588,7 @@ async function applyFile(f: LayoutFile, row: HubRow | undefined): Promise<void> 
     const tabsBefore = f.tabs;
     f.rev = file.rev;
     f.tree = parseMosaicNode(file.root);
+    f.unparsed = file.root != null && f.tree === null;
     f.closed = closedOfHead(file.closed);
     f.tabs = tabsOfSaved(file.root);
     takeHeadTabs(f, tabsBefore);
@@ -850,6 +856,8 @@ export function saveLayout(
         show(f);
         return "dropped";
       }
+      // Its file holds a tree this build can't read: any write would be built over nothing.
+      if (f.unparsed) return "dropped";
       return await save(f, next, gesture, [...closes]);
     } finally {
       if (held) {
@@ -1091,7 +1099,8 @@ export function hydrateLayouts(
         return null;
       });
       if (!f) continue;
-      if (!f.tree) fresh.push(target);
+      if (f.unparsed) logger.warn("tiling", "A layout's file holds a tree this build can't read");
+      else if (!f.tree) fresh.push(target);
       else {
         show(f);
         if (target.kind === "tabGrid") filedGrids.add(target.workspaceKey);

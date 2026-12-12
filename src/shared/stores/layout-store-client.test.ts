@@ -718,6 +718,38 @@ describe("hydrating with a file that can't be read", () => {
   });
 });
 
+describe("hydrating a file whose tree this build can't read", () => {
+  it("seeds no tile over it and saves nothing over it", async () => {
+    // A newer build's node kind under a split this build reads.
+    const newer = {
+      kind: "split",
+      axis: "row",
+      sizes: [50, 50],
+      children: [
+        { kind: "leaf", id: "ws-a" },
+        { kind: "stack", children: [] },
+      ],
+    };
+    commands.groupRead.mockResolvedValue({ rev: 3, tree: newer });
+    const state = {
+      ...emptyState(),
+      workspaces: { [TEAM]: [{ id: "ws-a" }] },
+      activeWorkspace: { [TEAM]: "ws-a" },
+    } as unknown as LayoutSlices;
+    const set = vi.fn((update: (s: LayoutSlices) => Partial<LayoutSlices>) =>
+      Object.assign(state, update(state)),
+    );
+    await hydrateLayouts(state, set);
+    await flushGroupCommits();
+    // A file with no tree would start as one tile, saved; this one holds a tree.
+    expect(commands.groupCommit).not.toHaveBeenCalled();
+
+    save(FG, split("row", [leaf("ws-a"), leaf("ws-b")]));
+    await flushGroupCommits();
+    expect(commands.groupCommit).not.toHaveBeenCalled();
+  });
+});
+
 describe("one tree whichever way the flag goes", () => {
   const fixture = JSON.parse(
     readFileSync(resolve(__dirname, "../../../tests/fixtures/group-file-v2.json"), "utf8"),
