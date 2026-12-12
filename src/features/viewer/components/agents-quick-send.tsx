@@ -17,6 +17,7 @@ import {
   usePopupViewKey,
   type AgentViewProps,
 } from "@/features/viewer/components/agents-popup-head";
+import { AGENT_POPUP_SIZE } from "@/features/viewer/components/agents-popover";
 import { QuickViewFrame } from "@/features/viewer/components/quick-view-frame";
 import { useHostedPeek, type QuickViewAgent } from "@/features/viewer/lib/quick-view-store";
 import { AgentLiveTerminal } from "@/features/viewer/components/agent-live-terminal";
@@ -183,6 +184,7 @@ export function QuickSendPopover({
     <QuickViewFrame
       frameRef={dialogRef}
       anchor={anchor}
+      size={AGENT_POPUP_SIZE}
       // The agent's own overlay surface and entrance, as its row popover had.
       className="ag-quick-send ag-quick-view"
       name={name}
@@ -203,6 +205,9 @@ export function QuickSendPopover({
       onPrimary={onShowInCli}
       onClose={onClose}
       keepEscape={inTerminal}
+      // The facts line and the question sit under the header; the terminal alone takes the size.
+      subhead={details}
+      sizedBody={live}
       note={
         live
           ? terminalFocused
@@ -211,7 +216,6 @@ export function QuickSendPopover({
           : undefined
       }
     >
-      {details}
       {live && (
         <div
           ref={bodyRef}
