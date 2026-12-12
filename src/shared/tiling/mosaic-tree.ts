@@ -440,11 +440,13 @@ export function dedupeLeaves(root: MosaicNode | null): MosaicNode | null {
 }
 
 /** Commit new sizes for the split node at `path` ([] = root). No-ops on a leaf,
- *  a bad path, a length mismatch (defends against a stale commit) or sizes that
- *  equal the current ones once normalized; a no-op returns `root`. */
+ *  a bad path, a length mismatch (defends against a stale commit), a size that isn't a finite
+ *  number ≥ 0 (a drag's NaN would make the tree unsaveable) or sizes that equal the current ones
+ *  once normalized; a no-op returns `root`. */
 export function setNodeSizes(root: MosaicNode, path: number[], sizes: number[]): MosaicNode {
   const target = nodeAt(root, path);
   if (target?.kind !== "split" || sizes.length !== target.children.length) return root;
+  if (!sizes.every((n) => Number.isFinite(n) && n >= 0)) return root;
   const next = normalizeSizes(sizes);
   return sameSizes(next, target.sizes) ? root : withNodeAt(root, path, { ...target, sizes: next });
 }
