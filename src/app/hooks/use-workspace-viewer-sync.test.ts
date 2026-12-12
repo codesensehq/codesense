@@ -2,7 +2,7 @@
 import { useBackendActiveTeamStore } from "@/shared/lib/backend-active-team";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { renderHook, render, act, waitFor } from "@testing-library/react";
-import { createElement } from "react";
+import { createElement, Fragment } from "react";
 import { ErrorBoundary } from "@/shared/components/error-boundary";
 import { setCodesenseHomeForTests } from "@/shared/lib/codesense-home";
 import { toast } from "sonner";
@@ -380,12 +380,11 @@ describe("useWorkspaceViewerSync", () => {
           return null;
         }
         const ui = () =>
-          createElement(
-            ErrorBoundary,
-            { scope: "root", fallback: createElement("p", null, "Something went wrong") },
-            createElement(Shell),
-            createElement(Chat),
-          );
+          createElement(ErrorBoundary, {
+            scope: "root",
+            fallback: createElement("p", null, "Something went wrong"),
+            children: createElement(Fragment, null, createElement(Shell), createElement(Chat)),
+          });
         const view = await teamWithTerminal(() => render(ui()));
         boom.on = true;
         view.rerender(ui());
