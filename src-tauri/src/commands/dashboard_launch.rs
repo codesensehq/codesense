@@ -6321,7 +6321,7 @@ fn agent_tab_resumes(state: &DashboardLaunchState, handles: Vec<String>) -> Vec<
             cant_resume: Option::is_none(&resume_args).then(|| CLI_CANT_RESUME.into()),
             handle,
             resume_args,
-            binary: Some(String::clone(&descriptor.binary)),
+            binary: Some(str::to_owned(&descriptor.binary)),
             cwd: facts.cwd,
         }
     }))
