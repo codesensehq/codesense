@@ -586,10 +586,12 @@ pub async fn browser_place(
         .map_err(|e| e.to_string())
 }
 
-/// Loads `url` in the tab.
+/// Loads `url` in the tab: the person went to an address (an agent navigates through the DevTools
+/// protocol), so the page may take the keyboard as it loads.
 #[tauri::command]
 pub async fn browser_navigate(app: AppHandle, key: String, url: String) -> Result<(), String> {
     check_key(&key)?;
+    person_asked_focus(&key);
     on_main(&app, move || navigate(&key, &url)).await?
 }
 
@@ -775,6 +777,47 @@ pub(crate) fn app_chord(modifiers: u32, windows_key_code: i32) -> Option<Chord> 
     })
 }
 
+/// The tab the person last asked to hold the keyboard, and when: a press in its page, or an
+/// address they went to in it.
+static FOCUS_ASKED: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(None);
+/// How long that ask holds: long enough for the page an address opens to start loading.
+const FOCUS_ASK_KEPT: Duration = Duration::from_secs(3);
+
+/// The person asked tab `key`'s page to hold the keyboard.
+pub(crate) fn person_asked_focus(key: &str) {
+    *FOCUS_ASKED.lock().unwrap() = Some((key.to_string(), std::time::Instant::now()));
+}
+
+/// Whether tab `key`'s page may take the keyboard when the engine asks (a load, or the system).
+#[cfg_attr(
+    not(all(target_os = "macos", feature = "browser-engine")),
+    allow(dead_code)
+)]
+pub(crate) fn may_take_focus(key: &str, holds_keyboard: bool) -> bool {
+    let asked = FOCUS_ASKED.lock().unwrap().clone();
+    focus_allowed(
+        asked.as_ref().map(|(k, at)| (k.as_str(), *at)),
+        key,
+        std::time::Instant::now(),
+        holds_keyboard,
+    )
+}
+
+/// A page takes the keyboard only when the person just asked for it (a press in it, an address
+/// they went to) or it holds the keyboard already: a page that loads, an agent's navigation among
+/// them, never takes typing from chat or a terminal.
+fn focus_allowed(
+    asked: Option<(&str, std::time::Instant)>,
+    key: &str,
+    now: std::time::Instant,
+    holds_keyboard: bool,
+) -> bool {
+    holds_keyboard
+        || asked.is_some_and(|(asked, at)| {
+            asked == key && now.saturating_duration_since(at) <= FOCUS_ASK_KEPT
+        })
+}
+
 fn forget(key: &str) {
     shared().tabs.lock().unwrap().remove(key);
     shared().person_input.lock().unwrap().remove(key);
@@ -907,6 +950,36 @@ pub fn shutdown() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_page_takes_the_keyboard_only_when_the_person_asked() {
+        use super::{focus_allowed, FOCUS_ASK_KEPT};
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        let just = Some(("browser:a", now));
+        assert!(focus_allowed(just, "browser:a", now, false), "a press or an address in it");
+        assert!(
+            !focus_allowed(None, "browser:a", now, false),
+            "a load nobody asked for (an agent's navigation): chat keeps the keyboard"
+        );
+        assert!(
+            !focus_allowed(just, "browser:b", now, false),
+            "the ask was for another tab"
+        );
+        assert!(
+            !focus_allowed(
+                just,
+                "browser:a",
+                now + FOCUS_ASK_KEPT + Duration::from_millis(1),
+                false
+            ),
+            "an old ask is spent"
+        );
+        assert!(
+            focus_allowed(None, "browser:a", now, true),
+            "a page that holds the keyboard keeps it"
+        );
+    }
+
     #[test]
     fn each_first_tab_mark_is_logged_once_a_run() {
         use super::{first_mark, OpenMark};
