@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
  * Agents at work in the person's tiles (D53), drawn by the host from the presence store alone. An
- * online agent's cursor never goes away (D69): it goes only when the agent's session ends, or the
- * person hides its face.
+ * online agent's cursor never goes away (D69): it goes only when the agent's session ends, the
+ * person takes back its use of their apps (it fades out in place), or the person hides its face.
+ * Only an agent the person lets use their apps draws a cursor (`presenceDraws`).
  *
  * - While the agent drives a tile the person can see, its cursor (a small pointer with its face
  *   and name) goes to each target as a hand would (D70): along a gentle curve, eased, at a pace set
@@ -34,8 +35,10 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
+import { toast } from "sonner";
 
 import { AgentFaceView } from "@/features/viewer/components/agent-identity";
+import { ErrorBoundary } from "@/shared/components/error-boundary";
 import { useAgentChat } from "@/features/inbox/hooks/use-agent-chat";
 import { useAgentSessions } from "@/features/viewer/hooks/use-agent-sessions";
 import type { AgentFace } from "@/features/viewer/lib/agent-list-view";
@@ -44,7 +47,7 @@ import { useTeamFaces } from "@/shared/hooks/use-avatar-packs";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import type { MessageContentType } from "@/tauri/commands";
-import { usePresenceControl } from "../lib/presence-control";
+import { presenceDraws, usePresenceControl } from "../lib/presence-control";
 import { followAgent, useFollowAgent, usePresenceFollow } from "../lib/presence-follow";
 import { presenceItemOf, type PresenceItem, type PresenceRow } from "../lib/presence-item";
 import type { AgentPresence } from "../lib/presence-model";
@@ -383,7 +386,11 @@ function AgentMark({
   dockIndex,
   now: clock,
 }: Presenced & { now: number; glides: boolean; followed: boolean; dockIndex: number }) {
-  const { hidden } = usePresenceControl(item);
+  const control = usePresenceControl(item);
+  const { hidden } = control;
+  // Its cursor (and its dock) only while the person lets it use their apps and shows its face:
+  // taken back, it fades out in place; its face stays on a tab's pill unless hidden.
+  const { overlay } = presenceDraws(control, false);
   const place = hidden ? null : placeOf(item.tile);
   const latest = useLatestToPerson(item);
   const now = useWakeAt(
@@ -406,7 +413,7 @@ function AgentMark({
   const [scrolledRect, setScrolledRect] = useState<string | null>(null);
   if (presence.what === "scroll" && rectKey !== scrolledRect) setScrolledRect(rectKey);
   const holds = presence.what === "scroll" || (rectKey !== null && rectKey === scrolledRect);
-  const moved: Destination = hidden ? null : destinationOf(presence, place, driving, last, holds);
+  const moved: Destination = overlay ? destinationOf(presence, place, driving, last, holds) : null;
   // The tile it shows in now. Coming back to one (a tab switched back, a tile shown again, or the
   // agent acting there again) it fades in where it was in that tile, then goes on; leaving one, it
   // fades out in place. Hidden, never destroyed: its spot per tile is remembered.
@@ -789,8 +796,21 @@ function useGlides(): boolean {
   return choice === "glide" && !reduced;
 }
 
-/** Every online agent's cursor. Mount once, in main. */
+/** Every online agent's cursor. Mount once, in main. A render error in them stays in them: the
+ *  cursors and their chats go, with one note, and the rest of the window keeps running. Under the
+ *  root boundary alone, it unmounted the whole app shell. */
 export function AgentCursors() {
+  return (
+    <ErrorBoundary scope="presence" fallback={null} onError={presenceFailed}>
+      <AgentCursorsLayer />
+    </ErrorBoundary>
+  );
+}
+
+const presenceFailed = () =>
+  toast.error("Agent cursors hit an error and are off until the window reloads.");
+
+function AgentCursorsLayer() {
   const bySession = usePresenceStore((s) => s.bySession);
   const { sessions } = useAgentSessions();
   // The team's own faces, so an agent's custom avatar image is its face here too (C13).

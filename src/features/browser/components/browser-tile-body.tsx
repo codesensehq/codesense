@@ -52,7 +52,7 @@ import { listenToBrowserShortcuts, onBrowserShortcut } from "../lib/browser-shor
 import { suggest, type Suggestion } from "../lib/browser-suggest";
 import { registerVirtualTab } from "@/shared/lib/virtual-viewer-registry";
 import { AddressRowEnd } from "./address-row-end";
-import { appLayerOver } from "../lib/browser-cover";
+import { appLayerOver, hideIfSlow } from "../lib/browser-cover";
 import { AddressSuggestions } from "./address-suggestions";
 import { BrowserBookmarksPage } from "./browser-bookmarks-page";
 import { BrowserHistoryPage } from "./browser-history-page";
@@ -177,9 +177,11 @@ export function BrowserTileBody({
         document.documentElement.classList.contains("dragging") || appLayerOver(r, stage);
       const want = !start && rect.w > 0 && rect.h > 0 && !covered;
       if (last.shown && !want && covered) {
-        // Picture the page before it hides, so the stage shows it while the app is over it.
+        // Picture the page before it hides, so the stage shows it while the app is over it. A slow
+        // picture doesn't keep the page shown over the app: it hides meanwhile.
         last.picturing = true;
-        void browserSnapshot(tileKey)
+        const hide = () => void browserPlace(tileKey, rect, false).catch(() => {});
+        void hideIfSlow(browserSnapshot(tileKey), hide)
           .then((picture) => setSnapshot(picture))
           .catch(() => {})
           .finally(() => {

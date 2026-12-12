@@ -109,6 +109,7 @@ import {
   closeFocusedTile,
   closeTabIn,
   closeTabInTiles,
+  closeKeyInTiles,
   closeTileIn,
   arrangeTiles,
   cycleTileArrangement,
@@ -141,6 +142,7 @@ import {
   readTileKeysFlag,
   recordTileLayoutChange,
   redoTileLayout,
+  renameTileGroup,
   reopenLastClosed,
   restoreTileView,
   resetTileKeysForTests,
@@ -589,6 +591,34 @@ describe("a group an older file holds minimized", () => {
   });
 });
 
+describe("a tile group's name", () => {
+  const nameOf = (cell: string) => tileGroupsOf(TEAM)?.find((g) => g.tileId === cell);
+
+  it("holds as tabs open in front of the others: a new shell or Browser tab never renames it", () => {
+    seed();
+    const before = nameOf(BOARD)?.name;
+    expect(before).toBeDefined();
+    // A new shell, then a new Browser tab, open in front of the group's tabs.
+    for (const front of [SHELL, "browser:ur0wct"]) {
+      useTileCellTabs.getState().update(TEAM, (all) => {
+        const { keys } = tabsOf(all, BOARD);
+        return new Map(all).set(BOARD, { keys: [front, ...keys], active: front });
+      });
+      expect(nameOf(BOARD)).toMatchObject({ name: before, nameIsDefault: true });
+    }
+  });
+
+  it("is a person's rename above all, whatever its tabs", () => {
+    seed();
+    useTileGroupNames.setState({ byScope: {} });
+    expect(renameTileGroup(TEAM, BOARD, "Plans")).toMatchObject({ ok: true, name: "Plans" });
+    useTileCellTabs
+      .getState()
+      .update(TEAM, (all) => new Map(all).set(BOARD, { keys: [SHELL, BOARD], active: SHELL }));
+    expect(nameOf(BOARD)).toMatchObject({ name: "Plans", nameIsDefault: false });
+  });
+});
+
 describe("tile groups span", () => {
   // The board over the plan in col 1; the spec alone in col 2; the workspace in col 3.
   const COLS: MosaicNode = {
@@ -671,7 +701,7 @@ describe("tile groups span", () => {
       expect(group?.cell).toBe(NOTES);
       // Its shell tab is shown, but the name is the group's memorable default, as on screen.
       expect(group?.name).not.toBe(tileNameOf(TEAM, SHELL));
-      expect(group?.name).toBe(defaultGroupName(groupSeedOf(NOTES, [NOTES, SHELL]), new Set()));
+      expect(group?.name).toBe(defaultGroupName(groupSeedOf(NOTES), new Set()));
       expect(tileGroupsOf(TEAM)?.find((g) => g.tileId === NOTES)).toMatchObject({
         name: group?.name,
         nameIsDefault: true,
@@ -1276,6 +1306,19 @@ describe("a focus move nobody asked for", () => {
     const typing = document.activeElement;
     expect(asAgent(() => tryOpenKeyInTiles(TEAM, NOTES, { by: agent }), AGENT)).toBe("opened");
     await frames();
+    expect(document.activeElement).toBe(typing);
+    expect(focused()).toBe(PLAN);
+  });
+
+  it("an agent's close leaves the person typing in another tile, after the close's wait", async () => {
+    seed(TREE, PLAN);
+    draw(PLAN);
+    const typing = document.activeElement;
+    // The board shows the notes; the close asks first (it waits), then moves focus.
+    expect(asAgent(() => closeKeyInTiles(TEAM, NOTES))).toBe(true);
+    await settle();
+    await frames();
+    expect(tabsOf(cells(), BOARD).keys).not.toContain(NOTES);
     expect(document.activeElement).toBe(typing);
     expect(focused()).toBe(PLAN);
   });
@@ -2759,6 +2802,25 @@ describe("the keys act on the focused slot area's tree", () => {
       "moveFocusedTabToward (⌥⇧⌘+arrow)",
       () => expect(moveFocusedTabToward("right")).toBe(true),
       () => expect(shownLeaves()).toEqual(["w2", AGENT]),
+    ],
+    [
+      "undoTileLayout (⌥⌘Z) and redoTileLayout (⌥⇧⌘Z)",
+      () => {
+        expect(moveFocusedGroupToward("right")).toBe(true);
+        expect(undoTileLayout()).toBe(true);
+        expect(shownLeaves()).toEqual(["w2", SPEC, AGENT]);
+        expect(redoTileLayout()).toBe(true);
+      },
+      () => expect(shownLeaves()).toEqual(["w2", AGENT, SPEC]),
+    ],
+    [
+      "evenOutTiles (⌥⌘=)",
+      () => expect(evenOutTiles()).toBe(true),
+      () => {
+        const sizes = (selectScopeTileRoot(s(), W2) as { sizes: number[] }).sizes;
+        expect(new Set(sizes.map((n) => Math.round(n))).size).toBe(1);
+        expect((tree() as { sizes: number[] }).sizes).toEqual([40, 30, 30]);
+      },
     ],
     [
       "closeFocusedTab (⌘W), then reopenLastClosed (⇧⌘T)",

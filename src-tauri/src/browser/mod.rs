@@ -758,12 +758,27 @@ fn work_delay(delay_ms: i64) -> Duration {
     Duration::from_millis(delay_ms.clamp(0, 1_000) as u64)
 }
 
-/// The engine's slow heartbeat between the work it asks for: about 30 a second while a Browser
-/// tab exists (as CEF's own sample does); none without one, so an app with no Browser tab is never
-/// woken for the engine.
+/// The engine's heartbeat between the work it asks for. Its asks alone don't cover all its work
+/// (CEF's `CefDoMessageLoopWork` contract), so it never stops while the engine runs: about 30 a
+/// second while a Browser tab exists, as CEF recommends, and once a second without one. With none,
+/// one missed ask starved the engine for good, and a tab opened later never loaded.
 #[cfg_attr(not(all(target_os = "macos", feature = "browser-engine")), allow(dead_code))]
-fn heartbeat(has_tabs: bool) -> Option<Duration> {
-    has_tabs.then(|| Duration::from_millis(1_000 / 30))
+fn heartbeat(has_tabs: bool) -> Duration {
+    if has_tabs {
+        Duration::from_millis(1_000 / 30)
+    } else {
+        Duration::from_secs(1)
+    }
+}
+
+/// When the engine's work runs next, after a run: at the heartbeat, or sooner when the engine
+/// asked during the run (an ask then is kept, not replaced by the heartbeat).
+#[cfg_attr(
+    not(all(target_os = "macos", feature = "browser-engine")),
+    allow(dead_code)
+)]
+fn next_run(asked_during_work: Option<i64>, beat: Duration) -> Duration {
+    asked_during_work.map_or(beat, |delay_ms| work_delay(delay_ms).min(beat))
 }
 
 /// A key pressed in a page, as the window's shortcuts read a `keydown`.
@@ -1090,14 +1105,44 @@ mod tests {
     }
 
     #[test]
-    fn the_pump_runs_when_the_engine_asks_and_idles_without_a_tab() {
+    fn the_pump_runs_when_the_engine_asks() {
         use std::time::Duration;
         assert_eq!(super::work_delay(0), Duration::ZERO);
         assert_eq!(super::work_delay(-5), Duration::ZERO, "now");
         assert_eq!(super::work_delay(16), Duration::from_millis(16));
         assert_eq!(super::work_delay(60_000), Duration::from_secs(1), "never far off");
-        assert_eq!(super::heartbeat(false), None, "no Browser tab: no heartbeat");
-        assert_eq!(super::heartbeat(true), Some(Duration::from_millis(33)));
+        assert_eq!(super::heartbeat(true), Duration::from_millis(33));
+    }
+
+    /// The engine's asks don't cover all its work, so its pump never stops: with no Browser tab
+    /// (the engine started early, every tab closed) the next run is still at most a second off.
+    #[test]
+    fn the_pump_keeps_beating_without_a_tab() {
+        use std::time::Duration;
+        assert_eq!(super::heartbeat(false), Duration::from_secs(1));
+        assert_eq!(
+            super::next_run(None, super::heartbeat(false)),
+            Duration::from_secs(1)
+        );
+    }
+
+    /// An ask made while the engine works runs after it, never later than it asked.
+    #[test]
+    fn an_ask_during_the_work_is_kept() {
+        use std::time::Duration;
+        let beat = super::heartbeat(true);
+        assert_eq!(
+            super::next_run(Some(0), beat),
+            Duration::ZERO,
+            "now stays now"
+        );
+        assert_eq!(super::next_run(Some(5), beat), Duration::from_millis(5));
+        assert_eq!(
+            super::next_run(Some(500), beat),
+            beat,
+            "never later than the heartbeat"
+        );
+        assert_eq!(super::next_run(None, beat), beat);
     }
 
     #[test]

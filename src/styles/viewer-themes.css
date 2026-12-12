@@ -495,9 +495,10 @@
 }
 /* The Workspaces tree's trail: the rows above the current workspace (All workspaces, its context
    repo, its parent workspaces) carry a faint bar and a bolder name, so where you are reads at a
-   glance. */
+   glance. The bar is the row's left edge bar (`edge-bar.css`), clear of its 4 px corners. */
 .cs-workspace-trail {
-  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--primary) 38%, transparent);
+  --cs-edge-bar: color-mix(in srgb, var(--primary) 38%, transparent);
+  --cs-edge-bar-inset: 4px;
   font-weight: 600;
 }
 /* Tab utility classes */

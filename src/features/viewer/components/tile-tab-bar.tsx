@@ -698,12 +698,12 @@ export function TileTabBar({
                       ? { borderColor: "var(--cs-tab-border, var(--border))" }
                       : undefined
                   }
-                  className={`flex min-w-0 items-center gap-1.5 overflow-hidden text-xs transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 ${
+                  className={`${isActive ? "cs-edge-bar-bottom " : ""}flex min-w-0 items-center gap-1.5 overflow-hidden text-xs transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 ${
                     column
                       ? // Main's viewer tabs: the active one joins the file below it.
                         `pl-3 pr-7 ${
                           isActive
-                            ? "cs-tab-item-active relative z-10 -mb-px h-8 rounded-t-md border-x border-t font-medium"
+                            ? "cs-tab-item-active z-10 -mb-px h-8 rounded-t-md border-x border-t font-medium"
                             : "cs-tab-item mx-0.5 mb-0.5 h-7"
                         }`
                       : `h-6 rounded-[6px] pl-2.5 pr-7 ${

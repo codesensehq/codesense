@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useOrgStore } from "./org-store";
 import { useViewerStore } from "./viewer-store";
+import { PANE_STATES, paneState } from "@/test/pane-state";
 import { installTerminalLayoutHarness } from "@/test/terminal-layout-harness";
 
 vi.mock("@/tauri/commands", () => ({
@@ -22,21 +23,6 @@ vi.mock("@/tauri/commands", () => ({
 
 const TEAM = "test-org:default";
 const viewer = () => useViewerStore.getState();
-const panes = () => {
-  const s = viewer();
-  return {
-    layoutMode: s.layoutMode,
-    terminalVisible: s.terminalVisible,
-    lastTerminalMode: s.lastTerminalMode,
-    terminalSplitRatio: s.terminalSplitRatio,
-    rightPaneOpen: s.rightPaneOpen,
-    rightPaneRatio: s.rightPaneRatio,
-    // The left nav too: collapsed state, width and view stay as they are.
-    navCollapsed: s.navCollapsed,
-    navLens: s.navLens,
-    sidebarWidth: s.settings?.sidebarWidth,
-  };
-};
 const open = (id: string, extra: Record<string, unknown> = {}) =>
   viewer().openWorkspace({
     teamKey: TEAM,
@@ -63,13 +49,7 @@ describe.each([
     viewer().applyLayout({ kind: "bottomSlot", on: slot });
   });
 
-  const states = [
-    ["hidden", { layoutMode: "viewer", terminalVisible: false, rightPaneOpen: false }],
-    ["shown", { layoutMode: "shared", terminalVisible: true, rightPaneOpen: true }],
-    ["full screen", { layoutMode: "console", terminalVisible: true, rightPaneOpen: false }],
-  ] as const;
-
-  describe.each(states)("with the panes %s", (_label, seed) => {
+  describe.each(PANE_STATES)("with the panes %s", (_label, seed) => {
     // The workspaces the case opens first, then the panes as the person left them.
     const arrange = (...ids: string[]) => {
       for (const id of ids) open(id);
@@ -80,19 +60,19 @@ describe.each([
         rightPaneRatio: 0.29,
         navCollapsed: { [TEAM]: seed.rightPaneOpen },
       });
-      return panes();
+      return paneState();
     };
 
     it("a new workspace", () => {
       const before = arrange();
       open("a");
-      expect(panes()).toEqual(before);
+      expect(paneState()).toEqual(before);
     });
 
     it("an already open workspace", () => {
       const before = arrange("a", "b");
       open("a", { focus: true });
-      expect(panes()).toEqual(before);
+      expect(paneState()).toEqual(before);
     });
 
     it("a minimized workspace coming back", () => {
@@ -101,14 +81,14 @@ describe.each([
       const before = arrange();
       open("b", { restoreSoftClosed: true, focus: true });
       expect(viewer().workspaces[TEAM]?.some((w) => w.id === "b")).toBe(true);
-      expect(panes()).toEqual(before);
+      expect(paneState()).toEqual(before);
     });
 
     it("switching between open workspaces", () => {
       const before = arrange("a", "b");
       viewer().switchWorkspace(TEAM, "a");
       viewer().switchWorkspace(TEAM, "b");
-      expect(panes()).toEqual(before);
+      expect(paneState()).toEqual(before);
     });
   });
 });

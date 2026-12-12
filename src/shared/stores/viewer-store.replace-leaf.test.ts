@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { presetOfTree } from "@/shared/tiling/mosaic-tree";
 import { useOrgStore } from "./org-store";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
@@ -97,6 +98,14 @@ describe("replaceFocusedLeafWorkspace — default preset (root === null)", () =>
     expect(leaves).toHaveLength(2); // pane count invariant
     expect(leaves).toEqual([M, B]); // M took A's exact slot (position invariant)
     expect(findLeafPath(useViewerStore.getState().foregroundLayout[TEAM]!.root, M)).toEqual([0]);
+  });
+
+  it("keeps the stored preset naming the arrangement the swap leaves in place", () => {
+    useViewerStore.getState().replaceFocusedLeafWorkspace(TEAM, M);
+    const layout = useViewerStore.getState().foregroundLayout[TEAM]!;
+    // The Arrange button reads `presetOfTree`; the stored preset says the same.
+    expect(layout.preset).toBe(presetOfTree(layout.root!));
+    expect(layout.preset).not.toBe("custom");
   });
 
   it("incoming becomes the active workspace and is on-screen; F is soft-closed", () => {

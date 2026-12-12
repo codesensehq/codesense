@@ -10,6 +10,18 @@ const files = vi.hoisted(() => ({
   trees: new Map<string, unknown>(),
   failing: new Set<string>(),
 }));
+/** Placing a member under its new workspace refuses while `fail` is set. */
+const moves = vi.hoisted(() => ({ fail: false }));
+vi.mock("@/features/workspaces-nav/lib/workspace-placement", async (original) => {
+  const real = await original<typeof import("@/features/workspaces-nav/lib/workspace-placement")>();
+  return {
+    ...real,
+    moveWorkspace: (...args: Parameters<typeof real.moveWorkspace>) => {
+      if (moves.fail) throw new Error("the move is refused");
+      return real.moveWorkspace(...args);
+    },
+  };
+});
 vi.mock("@/shared/stores/layout-store-client", async (original) => ({
   ...(await original<typeof import("@/shared/stores/layout-store-client")>()),
   readLayout: vi.fn(async (t: { railKey: string | null }) => {
@@ -63,6 +75,7 @@ const rowsNamed = (name: string) => namedWorkspaceRows().filter((r) => r.name ==
 beforeEach(() => {
   files.trees.clear();
   files.failing.clear();
+  moves.fail = false;
   resetNamedWorkspacesForTests();
   resetSavedLayoutsForTests();
   useTileCellTabs.setState({ byTeam: {} });
@@ -136,6 +149,18 @@ describe("the migration runs once per team and is safe to run again", () => {
     await migrateLayouts();
     await migrateLayouts();
     // The next launch hands over what the saved state kept: nothing.
+    loadSavedLayouts(savedLayoutsToKeep());
+    await migrateLayouts();
+    expect(namedWorkspaceRows()).toHaveLength(1);
+  });
+
+  it("a member that can't be placed under it makes the workspace once, never a second", async () => {
+    moves.fail = true;
+    loadSavedLayouts({ [TEAM]: [layout("g1", "Morning", leaf("story:A"), ["story:A"])] });
+    await migrateLayouts();
+    expect(rowsNamed("Morning")).toHaveLength(1);
+    // The next launch hands over what the saved state kept: the layout is gone, nothing is made.
+    moves.fail = false;
     loadSavedLayouts(savedLayoutsToKeep());
     await migrateLayouts();
     expect(namedWorkspaceRows()).toHaveLength(1);

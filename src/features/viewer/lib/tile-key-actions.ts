@@ -105,7 +105,7 @@ import {
 import type { TileEdgeSide } from "@/shared/tiling/zones";
 import { itemKeyOfTileTab } from "@/shared/windows/tile-tab-item";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
-import { inAgentsOwnTile, mayTakeFocus, unasked } from "@/shared/lib/unasked-focus";
+import { deferOrigin, inAgentsOwnTile, mayTakeFocus, unasked } from "@/shared/lib/unasked-focus";
 
 import { switchContext } from "./context-switch";
 import {
@@ -212,6 +212,12 @@ export function tileLayoutOf(scopeId: TileScopeId): TileLayout {
   };
 }
 
+/** Whether a tree's `leaves` hold a tile group: a leaf that is none of the team's `workspaces`. A
+ *  tree of workspaces alone keeps today's keys. */
+function holdsTileGroup(leaves: readonly string[], workspaces: ReadonlySet<string>): boolean {
+  return leaves.some((leaf) => !workspaces.has(leaf));
+}
+
 /** `teamKey`'s workspace leaves: their tabs are the workspace's own, so no tile tab joins one. */
 export function workspaceLeavesOf(teamKey: string): ReadonlySet<string> {
   return new Set((useViewerStore.getState().workspaces[teamKey] ?? []).map((w) => w.id));
@@ -235,9 +241,7 @@ function scopeOf(
   if (!tree && !anyTree && !seed) return null;
   const leaves = leafWorkspaceIds(tree);
   const workspaces = workspaceLeavesOf(teamKey);
-  if (!anyTree && !seed && !workspacesOnly && leaves.every((leaf) => workspaces.has(leaf))) {
-    return null;
-  }
+  if (!anyTree && !seed && !workspacesOnly && !holdsTileGroup(leaves, workspaces)) return null;
   const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey);
   // The tile-focus store first: it is the one source of truth, fed by focus, by a press into any
   // tile and by a frame's press (`tile-focus-feed.ts`), and it draws the focus edge. A press that
@@ -263,6 +267,22 @@ function scopeOf(
  *  A workspace's own tile defaults to false; every other group takes opens. */
 function groupsTakingNoOpens(workspaces: ReadonlySet<string>): ReadonlySet<string> {
   return workspaces;
+}
+
+/** Whether the tile keys have a tile group to act on in the scope they act in: tiles are on and
+ *  its tree holds a group, not only workspaces. A workspace key's gate reads it, so a key works
+ *  with tile groups alone on screen, before any workspace is open. */
+export function tilesOnScreen(): boolean {
+  const scopeId = focusedScopeId();
+  if (!tileKeysOn() || !scopeId) return false;
+  const s = useViewerStore.getState();
+  const scope = resolveScope(s, scopeId);
+  if (!scope) return false;
+  // As `scopeOf` asks it, without building the scope the keys act on.
+  return holdsTileGroup(
+    leafWorkspaceIds(selectScopeTileRoot(s, scopeId)),
+    workspaceLeavesOf(scope.teamKey),
+  );
 }
 
 /** The tile the keys act on in `scopeId` (the active team by default): the one holding keyboard
@@ -474,7 +494,7 @@ export function resizeTileSplit(
  * screen.
  */
 export function undoTileLayout(
-  scopeId: TileScopeId = getActiveTeamKey(),
+  scopeId: TileScopeId = focusedScopeId(),
   { redo = false } = {},
 ): boolean {
   const scope = scopeOf(scopeId, { workspacesOnly: true, anyTree: true });
@@ -541,7 +561,7 @@ export function setLayoutRestoredListener(listener: LayoutRestored | null): void
 }
 
 /** ⌥⇧⌘Z: redoes `scopeId`'s last undone layout step, as `undoTileLayout` undoes one. */
-export function redoTileLayout(scopeId: TileScopeId = getActiveTeamKey()): boolean {
+export function redoTileLayout(scopeId: TileScopeId = focusedScopeId()): boolean {
   return undoTileLayout(scopeId, { redo: true });
 }
 
@@ -1447,7 +1467,7 @@ function underFloor(before: MosaicNode, after: MosaicNode, cell: string): boolea
 /** ⌥⌘= and Even out sizes: every split of scope `scopeId`'s tiles (the active team's by default)
  *  evens out, as one undo step; already even, nothing changes. False with the flag off or no
  *  tile on screen. */
-export function evenOutTiles(scopeId: TileScopeId = getActiveTeamKey()): boolean {
+export function evenOutTiles(scopeId: TileScopeId = focusedScopeId()): boolean {
   const scope = scopeOf(scopeId, { workspacesOnly: true });
   const tree = scope?.layout.tree;
   if (!scope || !tree) return false;
@@ -1780,6 +1800,8 @@ async function closeTabOf(
   }: { cause?: LayoutCause; refocus?: boolean; confirm?: boolean; record?: boolean } = {},
 ): Promise<CloseResult> {
   if (!closeKey(scope.layout, cell, key)) return NOT_HELD;
+  // The focus move lands after the ask: still as an agent's when the close is one.
+  const asCloser = deferOrigin();
   // The ask may wait: the close reads the tiles again after it, and closes only a tab still there.
   let left = null as { scope: KeyScope; closed: TileClose } | null;
   const leave = (record: boolean) => {
@@ -1816,7 +1838,7 @@ async function closeTabOf(
   const { scope: now, closed } = left;
   // Focus stays in the tile, or passes to the one that took its space.
   const next = closed.entry.kind === "tile" ? closed.focus : closed.entry.tileKey;
-  if (next) focusCell({ ...now, layout: closed.layout }, next);
+  if (next) asCloser(() => focusCell({ ...now, layout: closed.layout }, next));
   return CLOSED;
 }
 
@@ -1966,7 +1988,6 @@ function groupNamesIn(scope: KeyScope): Map<string, string> {
     leafWorkspaceIds(scope.layout.tree),
     parked,
     undefined,
-    (cell) => tabsOf(scope.layout.cells, cell).keys,
     // A workspace's own tile is named for its workspace until renamed.
     (cell) => (scope.workspaces.has(cell) ? nameOf(scope, cell) : undefined),
   );
@@ -2054,13 +2075,7 @@ function coveredNamesIn(scope: KeyScope): Map<string, string> {
   const covered = spanStepsOf(scope.id, scope.layout.tree).flatMap((step) =>
     (step.covered ?? []).map((group) => group.cell),
   );
-  return groupNamesOf(
-    scope.id,
-    covered,
-    groupNamesIn(scope).values(),
-    undefined,
-    (cell) => tabsOf(scope.layout.cells, cell).keys,
-  );
+  return groupNamesOf(scope.id, covered, groupNamesIn(scope).values());
 }
 
 /** The groups `cell` of `scopeId` covers now, newest first, by their group names, for its cover

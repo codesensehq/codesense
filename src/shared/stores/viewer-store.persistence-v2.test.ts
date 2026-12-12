@@ -2055,4 +2055,53 @@ describe("a workspace a slot area showed at quit", () => {
       resetLayoutClientForTests();
     }
   });
+
+  it("is left whole for the pane that showed it, which puts it back with its own tiles", async () => {
+    resetViewer();
+    seedOrg([SLUG_A]);
+    useViewerStore.setState({
+      workspaces: { [TEAM_KEY]: [ws("S-1"), ws("S-2")] },
+      activeWorkspace: { [TEAM_KEY]: "S-1" },
+      workspaceTileLayout: { [SHOWN]: ownTree },
+      boundWorkspaceKeys: [SHOWN],
+    } as never);
+    const parsed = await persisted();
+
+    resetViewer();
+    seedOrg([SLUG_A]);
+    useViewerStore.setState({ workspaceTileLayout: {}, boundWorkspaceKeys: [] } as never);
+    useTileCellTabs.setState({ byTeam: {} });
+    // The right pane showed it at quit, and the pane restore puts it back there.
+    localStorage.setItem("codesense.pane-workspaces", JSON.stringify({ right: "S-2" }));
+    vi.mocked(commands.groupCommit).mockClear();
+    tiles.on = true;
+    vi.mocked(commands.groupRead).mockImplementation((async (
+      _org: unknown,
+      file: { id: string },
+    ) =>
+      file.id.startsWith("wt-") ? { rev: 2, tree: serializeMosaicNode(ownTree) } : null) as never);
+    try {
+      loadAppStateMock.mockResolvedValue(JSON.stringify(parsed));
+      await useViewerStore.getState().loadPersistedState();
+      await vi.waitFor(() => expect(useViewerStore.getState().stateLoaded).toBe(true));
+      // The launch reads the layouts, then folds what a slot showed: let both run out.
+      for (let i = 0; i < 50; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+      await flushGroupCommits();
+      // Its tree stays in its file, unfolded, for the pane to show.
+      expect(useViewerStore.getState().boundWorkspaceKeys).toEqual([SHOWN]);
+      expect(tabsOf(cellsOfTeam(useTileCellTabs.getState().byTeam, TEAM_KEY), "S-2").keys).toEqual([
+        "S-2",
+      ]);
+      // Its own file is never emptied (the foreground's launch tile may be saved).
+      const emptied = vi
+        .mocked(commands.groupCommit)
+        .mock.calls.filter(([, file]) => (file as { id: string }).id.startsWith("wt-"));
+      expect(emptied).toEqual([]);
+    } finally {
+      localStorage.removeItem("codesense.pane-workspaces");
+      tiles.on = false;
+      vi.mocked(commands.groupRead).mockReset().mockResolvedValue(null);
+      resetLayoutClientForTests();
+    }
+  });
 });

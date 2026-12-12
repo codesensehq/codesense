@@ -2035,6 +2035,12 @@ html[data-ag-card-drag="refused"] * {
   --ibx-accent-wash: color-mix(in oklab, var(--ag-text) 7%, transparent);
   --ibx-accent-line: color-mix(in oklab, var(--ag-text) 28%, transparent);
 }
+/* In the quick look's frame the body fills its sized slot: no inset to undo, no rule of its own. */
+.ag-chat-body.ag-chat-body-framed {
+  margin: 0;
+  border-top: 0;
+  border-radius: 0;
+}
 .ag-chat-body :focus-visible {
   outline-color: var(--ring);
 }

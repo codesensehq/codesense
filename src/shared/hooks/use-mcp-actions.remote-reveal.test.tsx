@@ -27,6 +27,9 @@ vi.mock("@/shared/lib/private-terminal-authority", async (importOriginal) => ({
   currentPrivateAuthorityEpoch: () => "7",
   onPrivateAuthorityRetired: () => () => {},
 }));
+vi.mock("sonner", () => ({
+  toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn(), info: vi.fn() }),
+}));
 vi.mock("@/features/machines/stores/machines-store", () => ({
   ensureTeamMachines: vi.fn().mockResolvedValue(true),
 }));
@@ -41,6 +44,8 @@ vi.mock("@/features/machines/stores/machine-projection-selectors", () => ({
     ],
   }),
 }));
+
+import { toast } from "sonner";
 
 import { REMOTE_TERMINAL_REVEAL_EVENT } from "@/tauri/events";
 import { workspaceKey } from "@/shared/lib/workspace-key";
@@ -133,7 +138,7 @@ function payload(teamKey: string) {
   };
 }
 
-it("an active-team remote reveal shows the CLI", async () => {
+it("an active-team remote reveal leaves a hidden bottom pane hidden and offers it", async () => {
   useOrgStore.setState({ activeTeamName: "ops" });
   useViewerStore.setState({ layoutMode: "viewer", terminalVisible: false });
   const real = useViewerStore.getState().setActiveTerminalTab;
@@ -144,9 +149,13 @@ it("an active-team remote reveal shows the CLI", async () => {
     await act(async () => handlers.get(REMOTE_TERMINAL_REVEAL_EVENT)!({ payload: payload(B) }));
     await vi.waitFor(() => expect(select).toHaveBeenCalled());
     expect(useViewerStore.getState()).toMatchObject({
-      layoutMode: "shared",
-      terminalVisible: true,
+      layoutMode: "viewer",
+      terminalVisible: false,
     });
+    expect(vi.mocked(toast)).toHaveBeenCalledWith(
+      "That terminal is in the bottom pane, which is hidden.",
+      expect.objectContaining({ action: expect.objectContaining({ label: "Open bottom pane" }) }),
+    );
   } finally {
     useViewerStore.setState({ setActiveTerminalTab: real });
   }

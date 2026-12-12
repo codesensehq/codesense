@@ -50,8 +50,7 @@ pub(crate) const TAG_LAUNCH_ROLE: &str = "launchRole";
 pub(crate) const TAG_LAUNCH_AVATAR: &str = "launchAvatar";
 /// The role whose persona the session wears.
 pub(crate) const TAG_LAUNCH_PERSONA: &str = "launchPersona";
-/// `true` when a person set the session's name (the sheet, a tab rename): a role claim
-/// keeps it.
+/// `true` when a person set the session's name (the sheet, a tab rename).
 pub(crate) const TAG_LAUNCH_NAME_BY_PERSON: &str = "launchNameByPerson";
 /// The story the session works on.
 pub(crate) const TAG_LAUNCH_STORY: &str = "launchStory";

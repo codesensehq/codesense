@@ -29,6 +29,7 @@ import {
   useAgentInboxRailStore,
 } from "@/features/viewer/stores/agent-inbox-rail-store";
 import { toast } from "sonner";
+import { NEEDS_WORKSPACE } from "./is-dispatchable";
 import {
   liveStoryDashboardDeps,
   openStoryDashboard,
@@ -150,6 +151,7 @@ import {
 } from "@/features/viewer/lib/terminal-tab-keys";
 import {
   newShellInFocusedAgentTile,
+  newShellInFocusedTile,
   splitFocusedTileWithShell,
 } from "@/features/viewer/lib/tile-new-shell";
 import { openFocusedTileNewTab } from "@/features/viewer/lib/tile-new-tab-request";
@@ -355,6 +357,10 @@ export const ARRANGE_NOT_IN_RIGHT =
 const arrangeNotInRight = () =>
   inRightSlot() && focusedSlotArea() === RIGHT_AREA ? ARRANGE_NOT_IN_RIGHT : undefined;
 
+/** A workspace key that acts on tiles, with no tile to act on and no workspace focused: it took
+ *  the key, so it says why nothing happened rather than nothing. */
+const sayNoWorkspace = () => void toast(NEEDS_WORKSPACE, { id: "needs-workspace" });
+
 export interface ShortcutAction {
   id: string;
   label: string;
@@ -362,11 +368,15 @@ export interface ShortcutAction {
   menuPath?: readonly [string, string];
   defaultKeystroke: string;
   /** `global` — always fires. `workspace` — only when a workspace is focused in the active
-   *  team, so not in the empty/minimized-roster state; on the
+   *  team or a tile group on screen, so not in the empty/minimized-roster state; on the
    *  Settings tab only the terminal section's. `team` — fires whenever a team is open, including
    *  the empty state (so tray nav like Cmd+1..9 / flip can reopen a minimized chip when nothing is
    *  focused); on the Settings tab all but the document's. */
   scope: "global" | "workspace" | "team";
+  /** A `workspace` action that also acts on the focused tile: with tile groups on screen and no
+   *  workspace focused it still fires. Any other `workspace` action says it needs a workspace
+   *  there (`unavailableHere`). */
+  tiles?: true;
   /** On macOS, match ⌘ only for `CmdOrCtrl` — never the Control chord, which is
    *  shell input when the key comes from a terminal (⌃T, ⌃F, ⌃K…). */
   macCmdOnly?: boolean;
@@ -982,6 +992,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["View", "Open Story in Viewer"],
     defaultKeystroke: "CmdOrCtrl+Shift+U",
     scope: "workspace",
+    tiles: true,
     windowScope: "main",
     run: () => {
       if (storyKeyOnFocusedAgentTile()) return;
@@ -1252,13 +1263,14 @@ const shortcutActions: readonly ShortcutAction[] = [
       menuPath: ["Go", `Focus Pane ${label}`],
       defaultKeystroke: `CmdOrCtrl+Alt+${arrow}`,
       scope: "workspace",
+      tiles: true,
       windowScope: "focused",
       satellite: shellRunsHere,
       run: () => {
         // With tiles on, focus moves between the tiles.
         if (focusTileToward(dir)) return;
         const { teamKey, workspace } = getActiveWorkspaceContext();
-        if (!workspace) return;
+        if (!workspace) return sayNoWorkspace();
         // SW-EW-46 (D6): the panes are the tab-grid CELLS when the expanded
         // workspace is gridded, else the workspace tiles (today). Same geometric
         // resolver either way — only the pane id + switch action differ.
@@ -1531,13 +1543,14 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["File", "Export to PDF"],
     defaultKeystroke: "CmdOrCtrl+Shift+E",
     scope: "workspace",
+    tiles: true,
     windowScope: "main",
     capability: "pdf-export",
     run: () => {
       // Tiles on: a focused file tile exports its own file.
       if (exportFocusedFileTile()) return;
       const { teamKey, workspace, sourceRepoSlug, repoPath } = getActiveWorkspaceContext();
-      if (!workspace) return;
+      if (!workspace) return sayNoWorkspace();
       // T.4 Phase 5: activeTab is team-keyed.
       const tab = useViewerStore.getState().activeTab[teamKey];
       if (!tab) return;
@@ -1644,13 +1657,15 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["File", "New Terminal Tab"],
     defaultKeystroke: "CmdOrCtrl+T",
     scope: "workspace",
+    tiles: true,
     windowScope: "focused",
     satellite: shellRunsHere,
     run: () => {
       const { teamKey, workspace } = getActiveWorkspaceContext();
-      if (!workspace) return;
       // With tiles on and an agent tile focused, a new shell tab in that tile.
       if (newShellInFocusedAgentTile(teamKey)) return;
+      // Tile groups alone: the focused tile takes the shell, as its + New tab's Terminal row.
+      if (!workspace) return void (newShellInFocusedTile(teamKey) || sayNoWorkspace());
       newTerminalTab(teamKey, workspace.id);
     },
   },
@@ -1779,15 +1794,18 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["View", "Split Terminal"],
     defaultKeystroke: "CmdOrCtrl+D",
     scope: "workspace",
+    tiles: true,
     // The terminals of the window it is pressed in.
     windowScope: "focused",
     satellite: shellRunsHere,
     run: () => {
       const { teamKey, workspace } = getActiveWorkspaceContext();
       // A text field or code editor keeps its own ⌘D.
-      if (!workspace || isFocusInOtherEditor()) return;
-      // With tiles on and a tile focused, a new shell in a new tile right of it.
+      if (isFocusInOtherEditor()) return;
+      // With tiles on and a tile focused, a new shell in a new tile right of it, workspace or
+      // none: the status line says when there is none to start it in.
       if (splitFocusedTileWithShell(teamKey)) return;
+      if (!workspace) return sayNoWorkspace();
       if (!splitTerminal(teamKey)) flashBlockedNavForWorkspace(workspace.id, "pulse");
     },
   },
@@ -1904,6 +1922,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["View", "Find in Terminal"],
     defaultKeystroke: "CmdOrCtrl+F",
     scope: "workspace",
+    tiles: true,
     windowScope: "focused",
     satellite: shellRunsHere,
     run: () => {
@@ -1917,6 +1936,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["View", "Clear Terminal"],
     defaultKeystroke: "CmdOrCtrl+Shift+K",
     scope: "workspace",
+    tiles: true,
     windowScope: "focused",
     satellite: shellRunsHere,
     run: () => {

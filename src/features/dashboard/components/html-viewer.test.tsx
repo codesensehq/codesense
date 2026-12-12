@@ -91,7 +91,10 @@ vi.mock("@/app/menu-action-dispatch", () => ({
   dispatchMenuAction: (...args: unknown[]) => mockDispatchMenuAction(...args),
   // A forwarded frame key runs the same action; these cases watch which action it names.
   dispatchFrameShortcut: (id: string) => mockDispatchMenuAction(id),
-  getMenuActionGate: () => ({
+}));
+vi.mock("@/shared/hooks/handle-shortcut-keydown", async (original) => ({
+  ...(await original<typeof import("@/shared/hooks/handle-shortcut-keydown")>()),
+  windowDispatchGate: () => ({
     settingsPanelOpen: false,
     hasActiveWorkspace: shortcutWorkspace !== null,
     hasTeam: true,

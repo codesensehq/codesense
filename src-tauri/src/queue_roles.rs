@@ -80,7 +80,7 @@ impl RoleConfig {
         }
     }
 
-    /// The readable label a session claiming this role shows: its persona's name, else its
+    /// The role's readable label (its chat lines are titled with it): its persona's name, else its
     /// saved name (a saved Agent's), else one derived from its id ([`role_label`]). A name
     /// that is only the old default derivation ([`prettify`]) counts as no saved name.
     pub fn label(&self) -> String {
@@ -132,7 +132,7 @@ pub fn prettify(id: &str) -> String {
     }
 }
 
-/// The readable label of role `role_id` as a tab shows it: the persona's name when the role
+/// The readable label of role `role_id`: the persona's name when the role
 /// has one, else `agent_name` (the saved Agent's name when the role id is a saved Agent), else
 /// a label derived from the id. A scoped role `<role>:<scope>` reads `<scope> <Last role word>`
 /// (`sv-story-lead:AB-151` is `AB-151 Lead`); an unscoped role reads its hyphen-separated
@@ -609,7 +609,7 @@ mod tests {
         assert_eq!(prettify("alpha/qa_lead"), "Qa Lead (alpha)");
     }
 
-    /// The label a claimed role shows, persona first, then the saved
+    /// The role's label, persona first, then the saved
     /// Agent's name, then one derived from the id.
     #[test]
     fn role_label_prefers_the_persona_then_the_agent_name_then_derives_one() {

@@ -26,6 +26,8 @@ import { agentStatusWords } from "@/shared/lib/terminal-dot-words";
 import { useCarriesAsk, useSubagentsOpen } from "@/shared/stores/agent-state-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { InboxMessageContent } from "@/features/weft/components/inbox-message-content";
+import { PresenceToggle } from "@/features/presence/components/presence-toggle";
+import { roleKeyOf } from "@/features/presence/lib/presence-item";
 import { markInboxMessageRead, type AgentPin, type AgentSessionRow } from "@/tauri/commands";
 
 import type { ConversationMessage } from "../api";
@@ -458,6 +460,7 @@ export function ChatOverlay({
             )}
             {layout.record === "in-head" && record}
             <span className="ibx-ov-sp" />
+            {row && <PresenceToggle role={roleKeyOf(row)} name={name} className="ibx-ov-btn" />}
             {rooms && room && (
               <ChatOverlayRooms
                 party={groupShown}

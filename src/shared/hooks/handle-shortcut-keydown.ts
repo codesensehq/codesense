@@ -19,12 +19,16 @@ import {
   unavailableHere,
   type DispatchGateState,
 } from "@/shared/lib/shortcuts/is-dispatchable";
-import { focusedTabTileOf } from "@/features/viewer/lib/tile-key-actions";
+import { focusedTabTileOf, tilesOnScreen } from "@/features/viewer/lib/tile-key-actions";
+import { getActiveWorkspaceContext } from "@/shared/hooks/use-active-workspace-context";
+import { NO_TEAM_SENTINEL } from "@/shared/lib/team-key";
+import { useUiStore } from "@/shared/stores/ui-store";
 import {
   isTextEditorTarget,
   editorOwnsShortcut,
   getActivePaneType,
   isTerminalFocused,
+  isRowPopupFocused,
 } from "@/shared/lib/focus-utils";
 
 export interface ShortcutKeydownContext {
@@ -39,17 +43,40 @@ export interface ShortcutKeydownContext {
   run: (action: ShortcutAction) => void;
 }
 
+/** This window's dispatch gate, read as a key or menu item fires: every key path, the native
+ *  menu and a frame's forwarded key read the same one. Tile groups on screen are read only with
+ *  no workspace focused, the one case the gate asks about them. */
+export function windowDispatchGate(): DispatchGateState {
+  const { teamKey, workspace } = getActiveWorkspaceContext();
+  const hasActiveWorkspace = workspace !== null;
+  return {
+    settingsPanelOpen: useUiStore.getState().settingsPanelOpen,
+    hasActiveWorkspace,
+    tilesOnScreen: !hasActiveWorkspace && tilesOnScreen(),
+    hasTeam: teamKey !== NO_TEAM_SENTINEL,
+    rowPopupFocused: isRowPopupFocused(),
+  };
+}
+
+/** Says why `action` can't act where focus is: one toast per action, whichever path asked. */
+export function sayUnavailable(action: ShortcutAction, reason: string): void {
+  toast(reason, { id: `unavailable:${action.id}` });
+}
+
 /** Matches `e` against the registry and, on a match, prevents its default and runs it. */
 export function handleShortcutKeydown(e: KeyboardEvent, ctx: ShortcutKeydownContext): void {
   if (e.isComposing) return;
   if (isTerminalBracketKey(e) && e.target instanceof Element && e.target.closest(".xterm")) return;
   if (e.defaultPrevented && isTextEditorTarget(e.target)) return;
-  const action = matchShortcut(e, ctx.shortcuts, ctx.gate());
+  // Read once a chord matches: most keys are typing.
+  let read: DispatchGateState | undefined;
+  const gate = () => (read ??= ctx.gate());
+  const action = matchShortcut(e, ctx.shortcuts, gate);
   if (!action || (ctx.claims && !ctx.claims(action))) return;
   e.preventDefault();
   // A key that can't act where focus is says why rather than nothing.
-  const reason = action.unavailableReason?.();
-  if (reason) return void toast(reason, { id: `unavailable:${action.id}` });
+  const reason = unavailableHere(action, gate());
+  if (reason) return sayUnavailable(action, reason);
   ctx.run(action);
 }
 
@@ -57,7 +84,8 @@ export function handleShortcutKeydown(e: KeyboardEvent, ctx: ShortcutKeydownCont
 export function matchShortcut(
   e: KeyboardEvent,
   shortcuts: Record<string, string>,
-  gate: DispatchGateState,
+  /** The window's gate, or a way to read it once a chord matches. */
+  gateOf: DispatchGateState | (() => DispatchGateState),
   editorTarget = isTextEditorTarget(e.target),
   textFieldTarget = false,
 ) {
@@ -108,6 +136,7 @@ export function matchShortcut(
     if (!matchesKeystroke(e, keystroke, { macCmdOnly })) continue;
     // The gate last: a dashboard command's scope check reads frames and the layout. An action
     // that says why it can't act here is still the key's match, so the key says so.
+    const gate = typeof gateOf === "function" ? gateOf() : gateOf;
     if (!isDispatchable(action, gate) && !unavailableHere(action, gate)) continue;
 
     return action;

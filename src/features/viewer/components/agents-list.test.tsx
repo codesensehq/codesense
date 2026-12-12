@@ -379,9 +379,6 @@ const revealAgentsWorkspace = vi.fn((teamKey: string, workspaceId: string) => {
 });
 const restoreHiddenTerminalTab = vi.fn();
 const setWorkspacePanelWidth = vi.fn();
-const expandTerminalOnOpen = vi.fn(() => {
-  terminalVisible = true;
-});
 const revealTerminalInPlace = vi.fn(() => {
   terminalVisible = true;
 });
@@ -532,7 +529,6 @@ const storeState = () => ({
   setActiveTerminalTab,
   activateTrayWorkspace,
   adoptTerminalSession,
-  expandTerminalOnOpen,
   revealTerminalInPlace,
   terminalVisible,
   layoutMode: null,
@@ -3213,7 +3209,7 @@ describe("AgentsList", () => {
 
       it("a click outside closes it; M on the row opens it", async () => {
         await openChat();
-        fireEvent.pointerDown(document.body);
+        fireEvent.mouseDown(document.body);
         expect(screen.queryByTestId("agent-inbox-chat")).toBeNull();
         fireEvent.keyDown(agentRowButton(/SW-1 · Triage/), { key: "m" });
         expect(screen.getByTestId("agent-inbox-chat")).toBeInTheDocument();

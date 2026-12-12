@@ -8,6 +8,7 @@ import type { KitOp } from "@/shared/tiling/kit-op";
 import type { ClosedEntry } from "@/shared/tiling/tile-keys";
 import {
   parseMosaicNode,
+  presetOfTree,
   serializeMosaicNode,
   setNodeSizes,
   type MosaicNode,
@@ -262,6 +263,21 @@ describe("saving a layout", () => {
     await flushGroupCommits();
     expect(commands.groupCommit).toHaveBeenCalledTimes(1);
     expect(commitOps(0)).toEqual([close]);
+  });
+
+  it("saves a gesture that folds a tile into another's tabs, or moves its last tab out, as rebuilt", async () => {
+    // These remove a leaf with no close of their own: a guard on saves must never refuse them.
+    commands.groupRead.mockResolvedValue({ rev: 3, tree: wire(TREE) });
+    save(FG, TREE);
+    await flushGroupCommits();
+    const joined = split("row", [leaf("ws-a"), leaf("ws-b")], [40, 60]);
+    saveLayout(FG, joined, { gesture: "tile.dragJoin" });
+    await flushGroupCommits();
+    expect(commands.groupCommit).toHaveBeenCalledTimes(1);
+    expect(saved(applyAll(TREE, commitOps(0)))).toBe(saved(joined));
+    saveLayout(FG, leaf("ws-a"), { gesture: "tile.moveTo" });
+    await flushGroupCommits();
+    expect(commands.groupCommit).toHaveBeenCalledTimes(2);
   });
 
   it("builds a layout with no group file yet from nothing", async () => {
@@ -634,6 +650,21 @@ describe("hydrating", () => {
     // The tab grid has no group file, so what app-state restored for it is dropped.
     expect(state.tabGridLayout[`${TEAM}|ws-1`]).toBeUndefined();
   });
+  it("stores the preset its file's tree is laid out as, never a blanket custom", async () => {
+    const even = split("row", [leaf("ws-a"), leaf("ws-b")]);
+    commands.groupRead.mockResolvedValue({ rev: 3, tree: wire(even) });
+    const state = {
+      ...emptyState(),
+      foregroundLayout: { [TEAM]: { sizes: [], direction: "row", preset: "rows", root: null } },
+    } as unknown as LayoutSlices;
+    const set = vi.fn((update: (s: LayoutSlices) => Partial<LayoutSlices>) =>
+      Object.assign(state, update(state)),
+    );
+    await hydrateLayouts(state, set);
+    expect(state.foregroundLayout[TEAM].preset).toBe(presetOfTree(even));
+    expect(state.foregroundLayout[TEAM].preset).not.toBe("custom");
+  });
+
   it("drops a save asked for while the files are read: it carries the launch's stale tree", async () => {
     const stale = split("row", [leaf("ws-old-1"), leaf("ws-old-2")]);
     let read!: () => void;
@@ -664,6 +695,74 @@ describe("hydrating", () => {
     await flushGroupCommits();
     expect(commands.groupCommit).toHaveBeenCalledTimes(1);
     expect(commitOps(0)).toEqual([{ op: "swap", a: "ws-a", b: "ws-c" }]);
+  });
+});
+
+describe("hydrating with a file that can't be read", () => {
+  it("reads every other file, and saves nothing over the one it couldn't read", async () => {
+    // app-state.json's tree for the foreground, older than its group file.
+    const stale = split("row", [leaf("ws-old-1"), leaf("ws-old-2")]);
+    commands.groupRead
+      .mockRejectedValueOnce(new Error("the store can't read this file"))
+      .mockResolvedValue({ rev: 3, tree: wire(TREE) });
+    const state = {
+      ...emptyState(),
+      foregroundLayout: { [TEAM]: { sizes: [], direction: "row", preset: "rows", root: stale } },
+      foregroundLayoutByRail: {
+        [TEAM]: { "": { sizes: [], direction: "row", preset: "rows", root: null } },
+      },
+    } as unknown as LayoutSlices;
+    const set = vi.fn((update: (s: LayoutSlices) => Partial<LayoutSlices>) =>
+      Object.assign(state, update(state)),
+    );
+    await hydrateLayouts(state, set);
+    // The file after the one that failed still shows.
+    expect(saved(state.foregroundLayoutByRail[TEAM][""].root)).toBe(saved(TREE));
+
+    // A gesture on the unread foreground is drawn from app-state's stale tree: it writes nothing,
+    // and the file, read now, shows in its place.
+    save(FG, split("row", [leaf("ws-old-1"), leaf("ws-old-2"), leaf("ws-new")]));
+    await flushGroupCommits();
+    expect(commands.groupCommit).not.toHaveBeenCalled();
+    expect(saved(state.foregroundLayout[TEAM].root)).toBe(saved(TREE));
+
+    // From then on its saves go through as ever.
+    const next = applyAll(TREE, [{ op: "swap", a: "ws-a", b: "ws-c" }]);
+    save(FG, next, { op: "swap", a: "ws-a", b: "ws-c" });
+    await flushGroupCommits();
+    expect(commitOps(0)).toEqual([{ op: "swap", a: "ws-a", b: "ws-c" }]);
+  });
+});
+
+describe("hydrating a file whose tree this build can't read", () => {
+  it("seeds no tile over it and saves nothing over it", async () => {
+    // A newer build's node kind under a split this build reads.
+    const newer = {
+      kind: "split",
+      axis: "row",
+      sizes: [50, 50],
+      children: [
+        { kind: "leaf", id: "ws-a" },
+        { kind: "stack", children: [] },
+      ],
+    };
+    commands.groupRead.mockResolvedValue({ rev: 3, tree: newer });
+    const state = {
+      ...emptyState(),
+      workspaces: { [TEAM]: [{ id: "ws-a" }] },
+      activeWorkspace: { [TEAM]: "ws-a" },
+    } as unknown as LayoutSlices;
+    const set = vi.fn((update: (s: LayoutSlices) => Partial<LayoutSlices>) =>
+      Object.assign(state, update(state)),
+    );
+    await hydrateLayouts(state, set);
+    await flushGroupCommits();
+    // A file with no tree would start as one tile, saved; this one holds a tree.
+    expect(commands.groupCommit).not.toHaveBeenCalled();
+
+    save(FG, split("row", [leaf("ws-a"), leaf("ws-b")]));
+    await flushGroupCommits();
+    expect(commands.groupCommit).not.toHaveBeenCalled();
   });
 });
 

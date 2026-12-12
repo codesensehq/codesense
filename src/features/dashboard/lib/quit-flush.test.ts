@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { registerFrame, acknowledgeFlush } from "./frame-lifecycle";
 import { flushBeforeQuit } from "./quit-flush";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { registerTileFlush } from "@/features/viewer/lib/tile-save-flush";
 const off: Array<() => void> = [];
 afterEach(() => {
   off.splice(0).forEach((dispose) => dispose());
@@ -27,4 +28,13 @@ it("runs frames, notes and layout together and bounds a stuck durability write a
   await vi.advanceTimersByTimeAsync(1);
   await pending;
   expect(done).toHaveBeenCalledOnce();
+});
+
+it("saves every file tile's pending edit before quitting", async () => {
+  vi.spyOn(useViewerStore.getState(), "flushPersist").mockResolvedValue();
+  vi.spyOn(useViewerStore.getState(), "flushNotes").mockResolvedValue();
+  const save = vi.fn(async () => null);
+  off.push(registerTileFlush("doc:acme:core/notes.md", "tiles", save));
+  await flushBeforeQuit();
+  expect(save).toHaveBeenCalledOnce();
 });

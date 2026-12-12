@@ -809,8 +809,11 @@ describe("one repo's part of the Workspaces tree", () => {
     const show = screen.queryByRole("button", { name: "Show Invoice app's workspaces" });
     if (show) fireEvent.click(show);
     expect(rowOf(parent).classList.contains("cs-workspace-trail")).toBe(true);
+    // Its mark is the row's left edge bar.
+    expect(rowOf(parent).classList.contains("cs-edge-bar-left")).toBe(true);
     expect(rowOf(child).classList.contains("cs-workspace-card-selected")).toBe(true);
     expect(rowOf(child).classList.contains("cs-workspace-trail")).toBe(false);
+    expect(rowOf(child).classList.contains("cs-edge-bar-left")).toBe(false);
   });
 
   it("has no current workspace in a repo the window doesn't show", () => {

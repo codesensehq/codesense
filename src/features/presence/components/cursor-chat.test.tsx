@@ -161,6 +161,20 @@ describe("CursorChat", () => {
     expect(chat().hasAttribute("data-open")).toBe(false);
   });
 
+  it("an Esc a layer inside it already took (a reaction popover closing) leaves it open", () => {
+    render(<Harness />);
+    fireEvent.click(chat());
+    // As Radix's dismissable layer does on a message's reaction popover: it closes the popover and
+    // prevents the key's default.
+    const layer = chat().querySelector<HTMLElement>(".ibx-m")!;
+    layer.addEventListener("keydown", (e) => e.preventDefault());
+    fireEvent.keyDown(layer, { key: "Escape" });
+    expect(chat().hasAttribute("data-open")).toBe(true);
+    // The next Esc, from the composer, collapses it.
+    fireEvent.keyDown(composer(), { key: "Escape" });
+    expect(chat().hasAttribute("data-open")).toBe(false);
+  });
+
   it("a reply goes out as the chat tile sends it, on the same thread, marked at the cursor once stored", () => {
     render(<Harness />);
     fireEvent.click(chat());
