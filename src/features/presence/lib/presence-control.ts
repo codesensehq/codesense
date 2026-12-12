@@ -63,8 +63,8 @@ export function refreshPresentSet(): Promise<void> {
 
 /** Shows `patch` at once, then takes the engine's answer; a refused change reads the set again.
  *  Presence is one agent at a time, as the engine keeps it: making `role` present takes the
- *  others back here too. */
-function change(role: string, patch: Partial<PresenceControl>): void {
+ *  others back here too. Settles once the engine's answer (or the set read again) is shown. */
+function change(role: string, patch: Partial<PresenceControl>): Promise<void> {
   usePresenceControls.setState((s) => {
     const others = patch.present
       ? Object.fromEntries(
@@ -73,7 +73,7 @@ function change(role: string, patch: Partial<PresenceControl>): void {
       : s.byRole;
     return { byRole: { ...others, [role]: { ...(s.byRole[role] ?? NOT_PRESENT), ...patch } } };
   });
-  presenceControlSet(role, patch).then(applyPresentSnapshot, () => void refreshPresentSet());
+  return presenceControlSet(role, patch).then(applyPresentSnapshot, () => refreshPresentSet());
 }
 
 /** `item`'s setting now. */
@@ -86,19 +86,20 @@ export function usePresenceControl(item: Role): PresenceControl {
   return usePresenceControls((s) => s.byRole[item.role] ?? NOT_PRESENT);
 }
 
-/** "Let `<agent>` use my apps": it becomes present. */
-export function letUse(item: Role): void {
-  change(item.role, { present: true });
+/** "Let `<agent>` use my apps": it becomes present. Settles with the engine's answer shown, so a
+ *  caller can read whether the engine took it. */
+export function letUse(item: Role): Promise<void> {
+  return change(item.role, { present: true });
 }
 
 /** "Take it back": it is no longer present. */
 export function takeBack(item: Role): void {
-  change(item.role, { present: false });
+  void change(item.role, { present: false });
 }
 
 /** Hides (or shows again) `item`'s face. */
 export function setHidden(item: Role, hidden: boolean): void {
-  change(item.role, { hidden });
+  void change(item.role, { hidden });
 }
 
 /** "Take back all": no agent is present. Hidden faces stay hidden. */
