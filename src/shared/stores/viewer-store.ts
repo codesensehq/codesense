@@ -4,6 +4,7 @@ import type { AgentMood } from "@/shared/lib/agent-mood";
 import { DEFAULT_APP_THEME, type AppTheme } from "@/themes";
 import { warmScopes } from "@/shared/lib/warm-scopes";
 import { isMainWindow } from "@/shared/lib/current-window";
+import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 import { migrateThemeSettings } from "@/themes/settings";
 import { hasLiveFrames, retireAfterFlush } from "@/features/dashboard/lib/frame-lifecycle";
 import { sanitizeWorkspaceGroups } from "@/features/viewer/lib/named-groups";
@@ -560,6 +561,14 @@ export function teamKeyOfWorkspace(s: ViewerState, workspaceId: string): string 
 }
 
 /** The rendered host layout of `(teamKey, workspaceId)`, if any host holds it. */
+/** Whether this Mac's host runs terminals of `workspaceId`: shown, hidden or in the tiles. */
+function runsTerminalsHere(s: ViewerState, teamKey: string, workspaceId: string): boolean {
+  const layout = projectedWorkspace(s, teamKey, workspaceId);
+  return (
+    !!layout && layout.tabs.length + layout.hiddenTabs.length + (layout.tiledTabs?.length ?? 0) > 0
+  );
+}
+
 function projectedWorkspace(
   s: ViewerState,
   teamKey: string,
@@ -14473,11 +14482,13 @@ export function applyOwnedViewerPrefs(viewer: Record<string, unknown>, reset = f
           const records = (value as Record<string, Workspace[]>)[team] ?? [];
           const restored = [
             ...records.flatMap((record) => {
-              const restored = restoreWorkspaceRecord(record);
-              if (!restored) return [];
               const live = viewerState.workspaces[team]?.find(
                 (workspace) => workspace.id === record.id,
               );
+              // A record a launch drops (a named one, which boot rebuilds) stays as this window
+              // holds it: the migration is a launch's, never a live list's.
+              const restored = restoreWorkspaceRecord(record) ?? live;
+              if (!restored) return [];
               const runtime = live
                 ? {
                     status: live.status,
@@ -14490,11 +14501,17 @@ export function applyOwnedViewerPrefs(viewer: Record<string, unknown>, reset = f
                 : {};
               return [{ ...restored, ...runtime }];
             }),
+            // What this window holds that the prefs don't: one not saved yet, the Foreman's
+            // (which never closes), or one whose terminals run in this Mac's host: another
+            // writer's list never closes those.
             ...(viewerState.workspaces[team] ?? []).filter(
               (workspace) =>
-                !((current.workspaces as Record<string, Workspace[]>)[team] ?? []).some(
+                !records.some((record) => record.id === workspace.id) &&
+                (!((current.workspaces as Record<string, Workspace[]>)[team] ?? []).some(
                   (saved) => saved.id === workspace.id,
-                ),
+                ) ||
+                  isForemanWorkspaceId(workspace.id) ||
+                  runsTerminalsHere(viewerState, team, workspace.id)),
             ),
           ];
           return team in (value as object) || restored.length ? [[team, restored]] : [];

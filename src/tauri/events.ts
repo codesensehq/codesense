@@ -486,6 +486,8 @@ export interface TilesAgentOpenedPayload {
   teamKey?: string | null;
   /** The person asked to be taken to it (`tile_open`'s `focus`): focus the opened tile. */
   focus?: boolean;
+  /** The opening agent's own tile key: its focus move may land while the person types there. */
+  agentTile?: string | null;
   /** A joined tab becomes its tile's shown tab: only for an agent the engine let move the
    *  person's view (`tile_open`'s `activate`). Otherwise it is added behind. */
   activate?: boolean;

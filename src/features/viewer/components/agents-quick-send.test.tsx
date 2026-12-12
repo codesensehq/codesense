@@ -159,7 +159,7 @@ describe("QuickSendPopover", () => {
     expect(screen.getByRole("dialog")).toHaveFocus();
   });
 
-  it("an agent with no live terminal says so, and its first control takes focus", () => {
+  it("an agent with no live terminal says so, and its primary takes focus, before the switch", () => {
     setup({ sessionId: null });
     expect(screen.queryByTestId("quick-send-terminal")).toBeNull();
     expect(screen.getByText(/no live terminal/)).toBeInTheDocument();
@@ -167,7 +167,7 @@ describe("QuickSendPopover", () => {
     // Its frame is portalled into the body: unmount it rather than clearing the body.
     cleanup();
     setup({ sessionId: null, view: { shown: "cli", onChange: vi.fn() } });
-    expect(screen.getByRole("button", { name: "Chat" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Go to tile" })).toHaveFocus();
   });
 
   it("an agent whose machine is offline says that is why it has no live terminal", () => {

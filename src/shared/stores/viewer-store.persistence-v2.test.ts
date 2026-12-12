@@ -41,6 +41,7 @@ import {
   refetchTestLayout,
 } from "@/test/terminal-layout-harness";
 import { sessionPinId } from "@/shared/lib/agent-pins";
+import { FOREMAN_WORKSPACE_ID } from "@/shared/lib/foreman-workspace";
 
 describe("host-aware viewer identity", () => {
   const workspace = (sourceRepoSlug: string): Workspace => ({
@@ -2103,5 +2104,65 @@ describe("a workspace a slot area showed at quit", () => {
       vi.mocked(commands.groupRead).mockReset().mockResolvedValue(null);
       resetLayoutClientForTests();
     }
+  });
+});
+
+describe("a prefs echo's workspace list keeps the workspaces this window holds", () => {
+  const FOREMAN = FOREMAN_WORKSPACE_ID;
+  const foreman: Workspace = { id: FOREMAN, kind: "named", cwd: "/docs", status: "ready" };
+  const context: Workspace = {
+    id: "cw_one",
+    kind: "context",
+    cwd: "/ctx/one",
+    contextWorktreeId: "cw_one",
+    contextWorktreeName: "one",
+    status: "ready",
+  };
+  const other: Workspace = {
+    id: "cw_two",
+    kind: "context",
+    cwd: "/ctx/two",
+    contextWorktreeId: "cw_two",
+    contextWorktreeName: "two",
+    status: "ready",
+  };
+  function hold(workspaces: Workspace[]) {
+    resetViewer();
+    applyOwnedViewerPrefs({}, true);
+    useViewerStore.setState({
+      stateLoaded: true,
+      workspaces: { [TEAM_KEY]: workspaces },
+      activeWorkspace: { [TEAM_KEY]: FOREMAN },
+    });
+    // What the prefs hold now: this window's list, as its last save wrote it.
+    applyOwnedViewerPrefs({ workspaces: { [TEAM_KEY]: workspaces } });
+  }
+  const ids = () => (useViewerStore.getState().workspaces[TEAM_KEY] ?? []).map((w) => w.id);
+
+  it("keeps the Foreman's workspace, which a launch rebuilds and a saved record never brings back", () => {
+    hold([foreman, context]);
+    // Another writer's list: the same two, and one more.
+    applyOwnedViewerPrefs({ workspaces: { [TEAM_KEY]: [foreman, context, other] } });
+    expect(ids()).toEqual([FOREMAN, "cw_one", "cw_two"]);
+    expect(useViewerStore.getState().activeWorkspace[TEAM_KEY]).toBe(FOREMAN);
+    applyOwnedViewerPrefs({}, true);
+  });
+
+  it("keeps a workspace whose shells run in this Mac's host, though the list leaves it out", () => {
+    hold([foreman, context]);
+    seedTerminalTabs(TEAM_KEY, "cw_one", [
+      { session: "shell-1", placement: "background", tags: { tile: "cw_one" } },
+    ]);
+    refetchTestLayout();
+    applyOwnedViewerPrefs({ workspaces: { [TEAM_KEY]: [other] } });
+    expect(ids()).toEqual(["cw_two", FOREMAN, "cw_one"]);
+    applyOwnedViewerPrefs({}, true);
+  });
+
+  it("drops a workspace the list leaves out that runs nothing here, as another window closed it", () => {
+    hold([foreman, context]);
+    applyOwnedViewerPrefs({ workspaces: { [TEAM_KEY]: [foreman] } });
+    expect(ids()).toEqual([FOREMAN]);
+    applyOwnedViewerPrefs({}, true);
   });
 });

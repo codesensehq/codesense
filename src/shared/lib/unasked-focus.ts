@@ -2,29 +2,40 @@
 /**
  * The one rule for a focus move the person did not ask for: an agent's open, reveal or switch, an
  * event, a live update. Such a move lands only where the keyboard is free: nothing has focus (the
- * page itself), or focus is already inside the place it moves to. The person typing in a tile, a
- * pane or a chat keeps the keyboard; the agent's change still happens, only focus stays.
+ * page itself), focus is already inside the place it moves to, or focus is in the agent's own tile
+ * (the person is talking to that agent). The person typing in another tile, a pane or a chat keeps
+ * the keyboard; the agent's change still happens, only focus stays.
  *
  * A move runs as the agent's inside `asAgent`, which covers what it calls synchronously. Work it
  * defers (a frame later, after an await) captures `unasked()` first and checks `mayTakeFocus` with
  * it when it lands.
  */
 
-let agentDepth = 0;
+/** The agents whose changes are running, innermost last: each its own tile's key, when known. */
+const agents: Array<string | null> = [];
 
-/** Runs `change` as an agent's: every focus move it makes goes through `mayTakeFocus`. */
-export function asAgent<T>(change: () => T): T {
-  agentDepth += 1;
+/** Runs `change` as an agent's, the one whose own tile is `ownTile` (its terminal's tile key)
+ *  when known: every focus move it makes goes through `mayTakeFocus`. */
+export function asAgent<T>(change: () => T, ownTile: string | null = null): T {
+  agents.push(ownTile);
   try {
     return change();
   } finally {
-    agentDepth -= 1;
+    agents.pop();
   }
 }
 
 /** Whether the code running now is an agent's change, inside `asAgent`. */
 export function unasked(): boolean {
-  return agentDepth > 0;
+  return agents.length > 0;
+}
+
+/** Whether keyboard focus is in the own tile of the agent whose change is running: the person is
+ *  typing to that agent, so a move it asks for is theirs too. */
+export function inAgentsOwnTile(): boolean {
+  const tile = agents.at(-1);
+  if (!tile || typeof document === "undefined") return false;
+  return !!document.activeElement?.closest(`[data-tile-body="${CSS.escape(tile)}"]`);
 }
 
 /** Whether nothing holds the keyboard: focus is on the page itself, or nowhere. */
@@ -43,11 +54,13 @@ export function mayTakeFocus(
   inside: () => boolean = () => false,
   asked: boolean = !unasked(),
 ): boolean {
-  return asked || nothingHasFocus() || inside();
+  return asked || nothingHasFocus() || inside() || inAgentsOwnTile();
 }
 
 /** Captures whose change the code running now is, for the work it defers: the returned runner
  *  runs that work as the agent's again when it was. */
 export function deferOrigin(): <T>(run: () => T) => T {
-  return unasked() ? asAgent : (run) => run();
+  if (!unasked()) return (run) => run();
+  const ownTile = agents.at(-1) ?? null;
+  return (run) => asAgent(run, ownTile);
 }

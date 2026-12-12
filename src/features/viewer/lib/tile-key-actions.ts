@@ -106,7 +106,7 @@ import {
 import type { TileEdgeSide } from "@/shared/tiling/zones";
 import { itemKeyOfTileTab } from "@/shared/windows/tile-tab-item";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
-import { deferOrigin, mayTakeFocus, unasked } from "@/shared/lib/unasked-focus";
+import { deferOrigin, inAgentsOwnTile, mayTakeFocus, unasked } from "@/shared/lib/unasked-focus";
 
 import { switchContext } from "./context-switch";
 import {
@@ -145,6 +145,7 @@ import { setTilePrivateOverride, showTilePrivateVersion } from "./tile-private-o
 import { confirmEnd } from "./terminal-close";
 import { reopenFoldedTab } from "./terminal-tab-keys";
 import { closeTileTab, isTerminalTileKey, NOT_HELD } from "./tile-terminal-close";
+import { flashBlockedNav } from "./blocked-nav-cue";
 
 // The keys read the flag themselves rather than through `hosted-frame`'s read: every module that
 // records layout undo awaits `tilesEnabled()` in its own code (`tiles-flag.guard.test.ts`).
@@ -1252,7 +1253,8 @@ const FOCUS_FRAMES = 3;
  *  tile-focus store its tile and the switch its current workspace. The open itself (the tab
  *  added and shown) is already committed. */
 function focusCell(scope: KeyScope, cell: string, { joined = false } = {}): void {
-  const asked = !unasked();
+  // Typing in the asking agent's own tile, the person is talking to it: the move is theirs too.
+  const asked = !unasked() || inAgentsOwnTile();
   const may = () => mayTakeFocus(() => holdsKeyboard(scope, cell), asked);
   if (!may()) return;
   if (scope.workspaces.has(cell)) {
@@ -1550,13 +1552,18 @@ export function moveFocusedTabToward(direction: TileDirection): boolean {
 }
 
 /** Shows another tab of the focused tile (`show` picks it), recording nothing, and keyboard
- *  focus follows onto it when it was in the tile. */
+ *  focus follows onto it when it was in the tile. With no other tab to show (one tab, or tab N
+ *  past its last), the tile shows the blocked cue. */
 function showFocusedTab(show: (cells: Cells, cell: string) => Cells): boolean {
   const scope = scopeOf();
   const cell = focusedTile(scope);
   if (!scope || !cell) return false;
   const cells = show(scope.layout.cells, cell);
-  if (cells === scope.layout.cells) return true;
+  if (cells === scope.layout.cells) {
+    const frame = `[data-tile-body][data-tile-shown="true"] [data-tile-frame="${CSS.escape(cell)}"]`;
+    flashBlockedNav(queryShown(frame), "pulse");
+    return true;
+  }
   const inTile = focusedCellInDom(scope.layout.cells) === cell;
   useTileCellTabs.getState().update(scope.teamKey, () => cells);
   if (inTile) focusCell(scope, cell);

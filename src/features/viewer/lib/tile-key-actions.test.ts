@@ -1341,6 +1341,26 @@ describe("a focus move nobody asked for", () => {
     expect(focused()).toBe(BOARD);
   });
 
+  it("an agent's open takes the keyboard from the agent's own tile, where the person talks to it", async () => {
+    seed(TREE, PLAN);
+    draw(PLAN);
+    // The person types in PLAN, standing in for the asking agent's own tile.
+    expect(asAgent(() => tryOpenKeyInTiles(TEAM, NOTES, { by: agent }), PLAN)).toBe("opened");
+    await frames();
+    expect(domFocus()[0]).toBe(BOARD);
+    expect(focused()).toBe(BOARD);
+  });
+
+  it("another agent's open still leaves the person in that tile", async () => {
+    seed(TREE, PLAN);
+    draw(PLAN);
+    const typing = document.activeElement;
+    expect(asAgent(() => tryOpenKeyInTiles(TEAM, NOTES, { by: agent }), AGENT)).toBe("opened");
+    await frames();
+    expect(document.activeElement).toBe(typing);
+    expect(focused()).toBe(PLAN);
+  });
+
   it("an agent's close leaves the person typing in another tile, after the close's wait", async () => {
     seed(TREE, PLAN);
     draw(PLAN);
@@ -1361,6 +1381,19 @@ describe("a focus move nobody asked for", () => {
     await frames();
     expect(domFocus()[0]).toBe(BOARD);
     expect(focused()).toBe(BOARD);
+  });
+});
+
+describe("a tab key with no other tab to show", () => {
+  it("shows the blocked cue on the focused tile, and changes nothing", () => {
+    seed(TREE, PLAN);
+    draw(PLAN);
+    const before = cells();
+    expect(stepFocusedTab("next")).toBe(true);
+    expect(pickFocusedTab(3)).toBe(true);
+    expect(cells()).toBe(before);
+    const frame = queryShown(`[data-tile-shown="true"] [data-tile-frame="${PLAN}"]`);
+    expect(frame?.classList.contains("blocked-nav-pulse")).toBe(true);
   });
 });
 

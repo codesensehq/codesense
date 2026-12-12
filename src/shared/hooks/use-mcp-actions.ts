@@ -135,12 +135,13 @@ function openAgentDoc(teamKey: string, path: string, focus: boolean, beside: str
     openFileInTiles(teamKey, path, undefined, { focus, by, onScreenOnly, besideKey });
   // Asked or not, it is the agent's open: focus moves only where the keyboard is free. Unasked,
   // what it adds is no focus of the person's, so the nav stays where it is.
+  // Posted beside its own tile, the agent's tile is known: from there the move is the person's.
   asAgent(() => {
     if (focus ? open() : withoutNavFollow(open)) return;
     useViewerStore
       .getState()
       .openStoryDocForTeam(teamKey, path, { keepLayout: !focus, by, onScreenOnly });
-  });
+  }, besideKey ?? null);
 }
 
 /**
