@@ -117,7 +117,7 @@ export const AGENT_DOC_OPENER: LayoutActor = { kind: "agent", id: "post_agent_me
 /**
  * Opens an agent's DrillDoc as a person's open of the file does, nothing else lost: as a tile tab
  * with tiles on, else as one more viewer tab. Unless the person asked to be taken to it (`focus`),
- * it takes no focus, moves no panel and starts no workspace. With `beside`, the posting session,
+ * and then only while they hold the keyboard nowhere else, it takes no focus, moves no panel and starts no workspace. With `beside`, the posting session,
  * it opens beside the tile holding that session's terminal, as Open to the side does; with no such
  * tile on screen it opens as without.
  */
@@ -131,11 +131,14 @@ function openAgentDoc(teamKey: string, path: string, focus: boolean, beside: str
     : undefined;
   const open = () =>
     openFileInTiles(teamKey, path, undefined, { focus, by, onScreenOnly, besideKey });
-  // Unasked, what it adds is no focus of the person's, so the nav stays where it is.
-  if (focus ? open() : withoutNavFollow(open)) return;
-  useViewerStore
-    .getState()
-    .openStoryDocForTeam(teamKey, path, { keepLayout: !focus, by, onScreenOnly });
+  // Asked or not, it is the agent's open: focus moves only where the keyboard is free. Unasked,
+  // what it adds is no focus of the person's, so the nav stays where it is.
+  asAgent(() => {
+    if (focus ? open() : withoutNavFollow(open)) return;
+    useViewerStore
+      .getState()
+      .openStoryDocForTeam(teamKey, path, { keepLayout: !focus, by, onScreenOnly });
+  });
 }
 
 /**
