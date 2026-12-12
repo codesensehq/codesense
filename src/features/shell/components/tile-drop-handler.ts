@@ -678,7 +678,9 @@ function joinBar(
 ) {
   const dropped = dropOnBar(layoutOf(teamKey), source, cell, index);
   if (!dropped) return;
-  if (!commitTileLayout(teamKey, dropped.layout, { gesture: "tile.dragJoin" })) return;
+  const { renamed } = dropped;
+  if (!commitTileLayout(teamKey, dropped.layout, { gesture: "tile.dragJoin" }, undefined, renamed))
+    return;
   // A tab from the file area leaves it; one layout step in the tree, so its undo gives it back.
   if (source.kind === "outside") sendFileAreaTabAway(source.key);
   focusTileCell(teamKey, dropped.cell);
@@ -694,7 +696,7 @@ function drop(teamKey: string, source: TileDragSource, zone: DragZoneHit, name: 
   // A tile (or a one-tab tile's only tab) moves its leaf and keeps every tab.
   const asTile = dropped.layout.cells === layout.cells;
   const { cause, gesture } = opOf(source, at, asTile);
-  if (!commitTileLayout(teamKey, dropped.layout, cause, gesture)) return;
+  if (!commitTileLayout(teamKey, dropped.layout, cause, gesture, dropped.renamed)) return;
   focusTileCell(teamKey, dropped.cell);
   const target = tileNameOf(teamKey, droppedBeside(dropped, at.tileId));
   announce(teamKey, movedText(name, target, at.side));
@@ -775,7 +777,7 @@ function outOfFileArea(
   const cause: LayoutCause = {
     gesture: at.side === "center" ? "tile.dragJoin" : "tile.dragSplit",
   };
-  if (!commitTileLayout(owner, dropped.layout, cause)) return;
+  if (!commitTileLayout(owner, dropped.layout, cause, undefined, dropped.renamed)) return;
   sendFileAreaTabAway(source.key);
   focusTileCell(owner, dropped.cell);
   const target = tileNameOf(owner, droppedBeside(dropped, at.tileId));
@@ -807,7 +809,11 @@ export function moveTabIntoFileArea(
   name: string = tileNameOf(teamKey, key),
 ) {
   const taken = takeTab(layoutOf(teamKey), cell, key);
-  if (!taken || !commitTileLayout(teamKey, taken.rest, { gesture: "tile.moveTo" })) return;
+  if (
+    !taken ||
+    !commitTileLayout(teamKey, taken.rest, { gesture: "tile.moveTo" }, undefined, taken.renamed)
+  )
+    return;
   takeTabIntoFileArea(key, gap);
   announce(teamKey, `Moved ${name} to the file area`);
 }

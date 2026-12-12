@@ -265,7 +265,7 @@ function CellFrame({
   const header =
     shown && !bar && !columnBar ? (
       <TileGroupHeader
-        name={groupHeaderName(cell, view.groupNameOf?.(cell))}
+        name={groupHeaderName(cell, view.groupNameOf?.(cell), view.scopeId)}
         onRename={renamesGroup ? (name) => view.onRenameGroup?.(cell, name) ?? null : undefined}
         editing={groupEditing}
         onEditingChange={setGroupEditing}
