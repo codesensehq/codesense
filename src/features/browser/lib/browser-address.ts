@@ -13,11 +13,18 @@ const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 const HOST_LIKE = /^[^\s/?#]+\.[a-z]{2,}(:\d+)?([/?#]\S*)?$/i;
 const LOCAL = /^(localhost|\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:]+\])(:\d+)?([/?#]\S*)?$/i;
 
-/** The URL to load for what the person typed, or null for nothing typed. */
+/** Addresses that are no web page (files, data, scripts, the engine's and the app's own pages):
+ *  the engine refuses them, so here they do nothing rather than become a search. */
+const NOT_WEB = /^(file|data|javascript|tauri|chrome|blob|view-source|about):(?!blank$)/i;
+
+/** The URL to load for what the person typed, or null for nothing typed or an address no Browser
+ *  tab opens (only web pages do; the engine refuses the rest too, so here they don't become a
+ *  search). */
 export function addressToUrl(text: string): string | null {
   const typed = text.trim();
-  if (!typed) return null;
-  if (/^(https?|file|about|data):/i.test(typed)) return typed;
+  if (!typed || NOT_WEB.test(typed)) return null;
+  if (/^https?:/i.test(typed)) return parses(typed) ? typed : null;
+  if (/^about:blank$/i.test(typed)) return typed;
   if (!/\s/.test(typed)) {
     if (LOCAL.test(typed)) return `http://${typed}`;
     if (HOST_LIKE.test(typed) && !SCHEME.test(typed.replace(/:\d+([/?#].*)?$/, ""))) {
@@ -26,6 +33,15 @@ export function addressToUrl(text: string): string | null {
   }
   return SEARCH_URL + encodeURIComponent(typed);
 }
+
+const parses = (url: string) => {
+  try {
+    new URL(url);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 /** How the address row shows a URL: its host, and the rest dimmed. */
 export function splitUrl(url: string): { host: string; rest: string; secure: boolean | null } {

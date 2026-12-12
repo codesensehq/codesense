@@ -624,41 +624,13 @@ pub(crate) fn key_of(spec: &str) -> Result<Key, String> {
     })
 }
 
-/// `navigate`'s URL, or why the agent may not open it. Only web pages: never the engine's own
-/// pages, files or this Mac's servers.
+/// `navigate`'s URL, or why the agent may not open it ([`crate::browser::address_refusal`]).
 pub(crate) fn navigable(url: &str) -> Result<String, String> {
     let url = url.trim();
-    let lower = url.to_ascii_lowercase();
-    let host_start = if lower.starts_with("https://") {
-        8
-    } else if lower.starts_with("http://") {
-        7
-    } else {
-        return Err("navigate: only http and https pages".into());
-    };
-    let host = lower[host_start..]
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or_default()
-        .rsplit('@')
-        .next()
-        .unwrap_or_default();
-    let host = host
-        .strip_prefix('[')
-        .map_or(host, |h| h.split(']').next().unwrap_or(h));
-    let host = host.split(':').next().unwrap_or_default();
-    if str::is_empty(host) {
-        return Err("navigate: the URL names no site".into());
+    match crate::browser::address_refusal(url, crate::browser::Asker::Agent) {
+        None => Ok(url.to_string()),
+        Some(refusal) => Err(refusal.for_agent().into()),
     }
-    let local = host == "localhost"
-        || host.ends_with(".localhost")
-        || host == "0.0.0.0"
-        || host == "::1"
-        || host.starts_with("127.");
-    if local {
-        return Err("navigate: this Mac's own servers are not for agents".into());
-    }
-    Ok(url.to_string())
 }
 
 // ---------------------------------------------------------------------------------------------

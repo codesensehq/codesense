@@ -804,6 +804,11 @@ wrap_life_span_handler! {
             _extra_info: Option<&mut Option<DictionaryValue>>,
             _no_javascript_access: Option<&mut c_int>,
         ) -> c_int {
+            // A page may not open what no Browser tab may (files, this Mac's servers…): no popup.
+            let target = target_url.map(|url| url.to_string()).unwrap_or_default();
+            if super::popup_refused(&target, &super::page_url(&self.key)) {
+                return 1;
+            }
             let content = with_tabs(|tabs| tabs.borrow().get(&self.key).map(|tab| tab.content.clone()));
             if let (Some(content), Some(window_info), Some(client)) = (content, window_info, client) {
                 let popup = popup_of(&self.key);
