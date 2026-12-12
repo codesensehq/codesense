@@ -2,7 +2,7 @@
 /**
  * ⌘P's rows beside the files. *Things*: the built-ins a tile's + menu offers (Inbox, Notes, Agents,
  * Settings, Machines, Docs and the installed apps' tiles, `builtInTileRows`), ranked with the
- * files; a peek shows a built-in page or the Inbox in the quick view, and opens the rest. *Apps*:
+ * files; a pick goes to the one already open, else opens it. *Apps*:
  * + New Note, + New Terminal and + New Browser tab, which open empty at once and show only while
  * the query names the app ("note", "new term"), first. A pick opens into the focused group; the
  * caller focuses another group first to open it there.
@@ -25,7 +25,6 @@ import { parseTeamKey } from "@/shared/lib/team-key";
 
 import type { QuickPickerItem } from "../components/quick-open-dialog";
 import { useInstalledAppTiles } from "./installed-app-tiles";
-import { canPeekTileKey, peek as peekTarget } from "./quick-view-store";
 import { actingTabTileOf, openKeyInTiles } from "./tile-key-actions";
 import { openNewShellInTile } from "./tile-new-shell";
 import { browserRows, builtInTileRows, type NewTabRow } from "./tile-new-tab-rows";
@@ -56,8 +55,6 @@ function namesApp(query: string, name: string): boolean {
 interface Entry {
   item: QuickPickerItem;
   open(): void;
-  /** What its peek shows; unset, a peek opens it. */
-  peekKey?: string;
 }
 
 /** An app's + New row: first while the query names the app, else not shown. */
@@ -75,7 +72,7 @@ function appEntry(name: string, sub: string, open: () => void): Entry {
   };
 }
 
-/** A built-in's row, its pick and its peek. */
+/** A built-in's row and its pick. */
 function thingEntry(row: NewTabRow): Entry {
   return {
     item: {
@@ -87,16 +84,14 @@ function thingEntry(row: NewTabRow): Entry {
     open: () => {
       if (typeof row.pick === "function") row.pick();
     },
-    peekKey: row.tileKey && canPeekTileKey(row.tileKey) ? row.tileKey : undefined,
   };
 }
 
-/** ⌘P's built-in and + New items for `teamKey`'s tiles, how to open one in the focused group, and
- *  how to look at one in the quick view first. */
+/** ⌘P's built-in and + New items for `teamKey`'s tiles, and how to open one in the focused
+ *  group. */
 export function useQuickOpenBuiltIns(teamKey: string): {
   items: QuickPickerItem[];
   pick: (id: string) => boolean;
-  peek: (id: string) => boolean;
 } {
   const apps = useInstalledAppTiles(teamKey);
   const engine = useBrowserEngine();
@@ -122,14 +117,5 @@ export function useQuickOpenBuiltIns(teamKey: string): {
     entry?.open();
     return !!entry;
   };
-  return {
-    items: entries.map((e) => e.item),
-    pick,
-    peek: (id) => {
-      const entry = entryOf(id);
-      if (!entry?.peekKey) return pick(id);
-      peekTarget({ kind: "tile", key: entry.peekKey, label: entry.item.label });
-      return true;
-    },
-  };
+  return { items: entries.map((e) => e.item), pick };
 }

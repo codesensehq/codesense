@@ -34,7 +34,6 @@ vi.mock("./tile-key-actions", async (actual) => ({
 }));
 
 import { isBuiltInItem, useQuickOpenBuiltIns } from "./quick-open-built-ins";
-import { closeQuickView, quickViewTarget } from "./quick-view-store";
 
 const settings = { label: "Settings", tileKey: "page:settings", pick: vi.fn() };
 const docs = { label: "Docs", pick: vi.fn() };
@@ -45,7 +44,6 @@ beforeEach(() => {
   for (const fn of [calls.newNote, calls.newShell, calls.openKey]) fn.mockClear();
   calls.engine = { available: true };
   calls.rows.mockReset().mockReturnValue([settings, docs, off]);
-  closeQuickView();
 });
 
 const hook = () => renderHook(() => useQuickOpenBuiltIns("acme:core")).result.current;
@@ -70,11 +68,8 @@ describe("things", () => {
     expect(hook().pick("builtin:Nope")).toBe(false);
   });
 
-  it("peeks at a built-in page, and opens one with no peek", () => {
-    expect(hook().peek("builtin:Settings")).toBe(true);
-    expect(quickViewTarget()).toEqual({ kind: "tile", key: "page:settings", label: "Settings" });
-    expect(settings.pick).not.toHaveBeenCalled();
-    hook().peek("builtin:Docs");
+  it("opens a built-in at once on a pick: nothing in ⌘P has a quick look", () => {
+    expect(hook().pick("builtin:Docs")).toBe(true);
     expect(docs.pick).toHaveBeenCalled();
   });
 });
@@ -89,14 +84,13 @@ describe("+ New rows", () => {
     expect(hook().items.find((i) => i.label === "New Note")?.tier).toBe(-1);
   });
 
-  it("open empty at once in the focused group, a peek too", () => {
+  it("open empty at once in the focused group", () => {
     hook().pick("builtin:new:Note");
     expect(calls.newNote).toHaveBeenCalledWith("acme:core");
-    hook().peek("builtin:new:Terminal");
+    hook().pick("builtin:new:Terminal");
     expect(calls.newShell).toHaveBeenCalledWith("acme:core", { cell: "t1" });
     hook().pick("builtin:new:Browser tab");
     expect(calls.openKey).toHaveBeenCalledWith("acme:core", "browser:new123");
-    expect(quickViewTarget()).toBeNull();
   });
 
   it("offer no browser in a build without the engine", () => {

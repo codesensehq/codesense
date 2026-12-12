@@ -6,7 +6,7 @@ import {
   QuickSendPopover,
   type QuickSendProps,
 } from "@/features/viewer/components/agents-quick-send";
-import { closeQuickView, peekTeamFile } from "@/features/viewer/lib/quick-view-store";
+import { closeQuickView } from "@/features/viewer/lib/quick-view-store";
 import type { TerminalManager } from "@/shared/terminal/terminal-manager";
 import { restorePlatform, setPlatform } from "@/test/platform";
 
@@ -25,6 +25,7 @@ const AGENT = { kind: "agent", teamKey: "acme:backend", handle: "worker" } as co
 function setup(over: Partial<QuickSendProps> = {}) {
   const props: QuickSendProps = {
     agent: AGENT,
+    anchor: document.body.appendChild(document.createElement("button")),
     name: "Worker",
     statusWord: "Ready",
     workspace: "Auth flow",
@@ -194,34 +195,31 @@ describe("QuickSendPopover", () => {
     expect(props.onClose).toHaveBeenCalledWith(true);
   });
 
-  it("Escape outside it closes it too, unless something already took that Escape", () => {
+  it("Escape in it closes it, focus back to its row", () => {
     const props = setup();
-    const taken = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
-    taken.preventDefault();
-    document.body.dispatchEvent(taken);
-    expect(props.onClose).not.toHaveBeenCalled();
-    fireEvent.keyDown(document.body, { key: "Escape" });
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(props.onClose).toHaveBeenCalledExactlyOnceWith(true);
   });
 
   it("a press outside it closes it without moving focus; a press inside does not", () => {
     const props = setup();
-    fireEvent.pointerDown(screen.getByText("Worker"));
+    fireEvent.mouseDown(screen.getByText("Worker"));
     expect(props.onClose).not.toHaveBeenCalled();
-    fireEvent.pointerDown(document.body);
+    fireEvent.mouseDown(document.body);
     expect(props.onClose).toHaveBeenCalledWith(false);
   });
 
-  it("is the one thing the quick view shows: a file peeked in its place closes it", () => {
+  it("is the one agent the quick look shows: closing the quick look closes it", () => {
     const props = setup();
     expect(props.onClose).not.toHaveBeenCalled();
-    act(() => void peekTeamFile("acme:backend", "/ctx/notes.md"));
+    act(() => closeQuickView());
     expect(props.onClose).toHaveBeenCalledExactlyOnceWith(false);
   });
 
   it("an agent that ends while its terminal is here says it has no live terminal", () => {
     const props: QuickSendProps = {
       agent: AGENT,
+      anchor: document.body.appendChild(document.createElement("button")),
       name: "Worker",
       statusWord: "Working",
       workspace: null,

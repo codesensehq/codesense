@@ -36,11 +36,6 @@ const SITES: Record<string, { count: number; reason: string }> = {
     reason:
       "an agents popover, anchored to the control the user opened; closes on its own outside press and acts on its own DOM, never by id.",
   },
-  "src/features/viewer/components/quick-view-frame.tsx": {
-    count: 2,
-    reason:
-      "the quick view's Esc and press-outside close it; it renders only while its team view is the active one (isActiveView), so a hidden warm team installs neither.",
-  },
   "src/features/presence/components/agent-cursors.tsx": {
     count: 1,
     reason:

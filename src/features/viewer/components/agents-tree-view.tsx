@@ -2,11 +2,7 @@
 import { questionFor } from "@/shared/lib/managed-session";
 export { questionFor } from "@/shared/lib/managed-session";
 import { appPopoverBounds } from "@/shared/lib/popover-bounds";
-import {
-  QUICK_VIEW_TRIGGER_ATTR,
-  closeQuickView,
-  quickViewTarget,
-} from "@/features/viewer/lib/quick-view-store";
+import { closeQuickView, quickViewTarget } from "@/features/viewer/lib/quick-view-store";
 import { queryShown } from "@/shared/lib/warm-scopes";
 import { activityLine } from "../lib/agent-list-search";
 import { ringWithRollUp, tabRingWith } from "../lib/tab-status-ring";
@@ -3247,10 +3243,9 @@ const AgentListRow = memo(function AgentListRow({
             aria-description={where ? `${where}\n${tooltip}` : undefined}
             // The agent's own row is the current one; its Pinned copy only repeats it.
             aria-current={(current && !inPinned) || undefined}
-            // A click looks at the agent in the quick view (a second click on it closes it), as a
-            // click on a file does; ⌘-click or a double click goes to its tab. An agent with no
-            // quick view (offline) shows itself on a click.
-            {...{ [QUICK_VIEW_TRIGGER_ATTR]: "" }}
+            // A click looks at the agent in its quick look (a second click on it closes it);
+            // ⌘-click or a double click goes to its tab. An agent with no quick look (offline)
+            // shows itself on a click.
             onClick={(e) => {
               if (hasPlatformMod(e) || !quickSendFn) return onReveal(row);
               if (isPeeked(rowTeam, row.handle)) return closeQuickView();

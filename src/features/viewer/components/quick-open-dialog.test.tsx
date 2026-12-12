@@ -562,7 +562,7 @@ describe("QuickOpenDialog — a row with something waiting", () => {
   });
 });
 
-describe("QuickOpenDialog — peek and the keys a pick takes", () => {
+describe("QuickOpenDialog — the keys a pick takes", () => {
   it("⌥↵ picks with ⌥, so the caller can open it in a group of its own", () => {
     const { props } = renderDialog();
     fireEvent.keyDown(screen.getByPlaceholderText("Search files..."), {
@@ -572,29 +572,7 @@ describe("QuickOpenDialog — peek and the keys a pick takes", () => {
     expect(props.onSelect).toHaveBeenCalledWith(sampleFiles[0].id, { alt: true });
   });
 
-  it("⇧↵ peeks instead of picking, closing first, when the caller offers a peek", () => {
-    const onPeek = vi.fn();
-    const { props } = renderDialog({ onPeek });
-    fireEvent.keyDown(screen.getByPlaceholderText("Search files..."), {
-      key: "Enter",
-      shiftKey: true,
-    });
-    expect(onPeek).toHaveBeenCalledWith(sampleFiles[0].id);
-    expect(props.onSelect).not.toHaveBeenCalled();
-    expect(props.onClose).toHaveBeenCalled();
-  });
-
-  it("with a peek, a click looks and ⌘-click picks", () => {
-    const onPeek = vi.fn();
-    const { props } = renderDialog({ onPeek });
-    fireEvent.click(screen.getAllByRole("option")[1]);
-    expect(onPeek).toHaveBeenCalledWith(sampleFiles[1].id);
-    expect(props.onSelect).not.toHaveBeenCalled();
-    fireEvent.click(screen.getAllByRole("option")[1], { metaKey: true });
-    expect(props.onSelect).toHaveBeenCalledWith(sampleFiles[1].id, { alt: false });
-  });
-
-  it("without a peek, ⇧↵ and a click pick as before", () => {
+  it("⇧↵ and a click pick: nothing in it has a quick look", () => {
     const { props } = renderDialog();
     fireEvent.keyDown(screen.getByPlaceholderText("Search files..."), {
       key: "Enter",
