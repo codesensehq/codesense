@@ -101,6 +101,7 @@ let fileTexts: Record<string, string> = {};
 let inherited = false;
 let privateConfig = false;
 let nestedPrivate = false;
+let cloneApp = false;
 let indexRead: () => Promise<unknown> = async () => [];
 let finishIndex: (() => void) | undefined;
 const calls: Array<{ command: string; args?: Record<string, unknown> }> = [];
@@ -134,6 +135,7 @@ beforeEach(() => {
   inherited = false;
   privateConfig = false;
   nestedPrivate = false;
+  cloneApp = false;
   useWorktreeRosterStore.setState({ rows: [] });
   indexRead = async () => [];
   finishIndex = undefined;
@@ -194,37 +196,53 @@ beforeEach(() => {
               },
             ],
         subEpics:
-          nestedPrivate && String(args?.teamContentPath).includes("/scratch/")
+          cloneApp && !String(args?.teamContentPath).includes("/scratch/")
             ? [
                 {
-                  dirPath: "drafts",
-                  dirName: "drafts",
-                  absoluteDirPath: `${args?.teamContentPath}/drafts`,
+                  dirPath: "app",
+                  dirName: "app",
+                  absoluteDirPath: `${args?.teamContentPath}/app`,
                   stories: [],
-                  docs: [
-                    { fileName: "draft.md", filePath: `${args?.teamContentPath}/drafts/draft.md` },
-                  ],
-                  subEpics: [],
-                  orderError: null,
-                  mainDoc: null,
-                },
-                {
-                  dirPath: "archive",
-                  dirName: "archive",
-                  absoluteDirPath: `${args?.teamContentPath}/archive`,
-                  stories: [],
-                  docs: [
-                    {
-                      fileName: "archived-plan.md",
-                      filePath: `${args?.teamContentPath}/archive/archived-plan.md`,
-                    },
-                  ],
+                  docs: [{ fileName: "spec.md", filePath: `${args?.teamContentPath}/app/spec.md` }],
                   subEpics: [],
                   orderError: null,
                   mainDoc: null,
                 },
               ]
-            : [],
+            : nestedPrivate && String(args?.teamContentPath).includes("/scratch/")
+              ? [
+                  {
+                    dirPath: "drafts",
+                    dirName: "drafts",
+                    absoluteDirPath: `${args?.teamContentPath}/drafts`,
+                    stories: [],
+                    docs: [
+                      {
+                        fileName: "draft.md",
+                        filePath: `${args?.teamContentPath}/drafts/draft.md`,
+                      },
+                    ],
+                    subEpics: [],
+                    orderError: null,
+                    mainDoc: null,
+                  },
+                  {
+                    dirPath: "archive",
+                    dirName: "archive",
+                    absoluteDirPath: `${args?.teamContentPath}/archive`,
+                    stories: [],
+                    docs: [
+                      {
+                        fileName: "archived-plan.md",
+                        filePath: `${args?.teamContentPath}/archive/archived-plan.md`,
+                      },
+                    ],
+                    subEpics: [],
+                    orderError: null,
+                    mainDoc: null,
+                  },
+                ]
+              : [],
         orderError: null,
         mainDoc: null,
       };
@@ -930,6 +948,24 @@ it("drills into a private folder and resets folder scope when returning to clone
   await screen.findAllByText("team-handbook");
   expect(useViewerStore.getState().pipelineScope[key]).toBe("");
   expect(useViewerStore.getState().drillPaths[key]).toBe("");
+});
+
+it("switching to a workspace with no folder of its own leaves the last one's folder", async () => {
+  cloneApp = true;
+  const app = { id: "generic:app", kind: "generic", cwd: `${root}/app`, status: "ready" };
+  const home = { id: "generic:home", kind: "generic", cwd: "/scratch/home", status: "ready" };
+  useViewerStore.setState({
+    workspaces: { [key]: [app, home] } as never,
+    activeWorkspace: { [key]: app.id },
+  });
+  render(
+    <TooltipProvider>
+      <TeamWorkspaceView teamKey={key} />
+    </TooltipProvider>,
+  );
+  await vi.waitFor(() => expect(useViewerStore.getState().drillPaths[key]).toBe(`${root}/app`));
+  act(() => useViewerStore.setState({ activeWorkspace: { [key]: home.id } }));
+  await vi.waitFor(() => expect(["", root]).toContain(useViewerStore.getState().drillPaths[key]));
 });
 
 it("keeps an open team document's metadata tied to the org when the nav selects Private", async () => {
