@@ -154,7 +154,7 @@ export async function handleNamedWorkspaceRequest(
   }
 }
 
-/** Ops that can outlast the tool's 20-second wait while the window works on them: a close that
+/** Ops that can outlast the tool's wait limit while the window works on them: a close that
  *  asks the person first (a shell's confirm), an export that renders. They are held at once, so
  *  the tool waits for the person's answer rather than report a window that did not answer. */
 const HELD_OPS = new Set(["tile.close", "file.export"]);

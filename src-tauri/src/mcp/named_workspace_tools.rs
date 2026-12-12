@@ -29,6 +29,10 @@ pub const NAMED_WORKSPACE_REQUEST_EVENT: &str = "named-workspaces:request";
 /// once, or holds a request whose op asks the person first, so this only bounds a missing window.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// How long a held request waits for the person: long past any answer they give, so a window
+/// that went away after it held a request never leaves its tool waiting for good.
+const HELD_LIMIT: Duration = Duration::from_secs(30 * 60);
+
 /// The viewer's answer to one request: its JSON reply or why it could not.
 pub type NamedWorkspaceReply = Result<serde_json::Value, String>;
 
@@ -50,14 +54,8 @@ impl NamedWorkspaceRegistry {
         Self::default()
     }
 
-    /// A new request: its id, its reply, and the signal that the viewer holds it.
-    pub fn register(
-        &self,
-    ) -> (
-        String,
-        oneshot::Receiver<NamedWorkspaceReply>,
-        oneshot::Receiver<()>,
-    ) {
+    /// A new request.
+    pub fn register(&self) -> Registered {
         let id = format!("named-ws-{}", self.seq.fetch_add(1, Ordering::Relaxed));
         let (reply, rx) = oneshot::channel();
         let (hold, held) = oneshot::channel();
@@ -66,7 +64,20 @@ impl NamedWorkspaceRegistry {
             hold: Some(hold),
         };
         self.lock().insert(id.clone(), pending);
-        (id, rx, held)
+        Registered {
+            id,
+            reply: rx,
+            held,
+        }
+    }
+
+    /// Forgets `request_id` when the returned guard drops: a request its tool stopped waiting
+    /// on (a timeout, a failed emit, a cancelled call) leaves nothing behind.
+    fn forget_on_drop<'a>(&'a self, request_id: &'a str) -> Forget<'a> {
+        Forget {
+            registry: self,
+            request_id,
+        }
     }
 
     /// Consume-once: a late or duplicate reply finds nothing.
@@ -88,6 +99,24 @@ impl NamedWorkspaceRegistry {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Pending>> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// One registered request: its id, its reply, and the signal that the viewer holds it.
+pub struct Registered {
+    pub id: String,
+    pub reply: oneshot::Receiver<NamedWorkspaceReply>,
+    pub held: oneshot::Receiver<()>,
+}
+
+struct Forget<'a> {
+    registry: &'a NamedWorkspaceRegistry,
+    request_id: &'a str,
+}
+
+impl Drop for Forget<'_> {
+    fn drop(&mut self) {
+        self.registry.take(self.request_id);
     }
 }
 
@@ -129,41 +158,41 @@ pub(crate) async fn request<R: tauri::Runtime>(
     let registry = app
         .try_state::<NamedWorkspaceRegistry>()
         .ok_or("named workspace bridge not registered")?;
-    let (request_id, rx, held) = registry.register();
-    let payload = serde_json::json!({ "requestId": request_id, "op": op, "args": args });
-    if let Err(error) = app.emit(NAMED_WORKSPACE_REQUEST_EVENT, payload) {
-        registry.take(&request_id);
-        return Err(error.to_string());
-    }
-    let reply = await_reply(rx, held, REQUEST_TIMEOUT).await;
-    if reply.is_none() {
-        registry.take(&request_id);
-    }
-    match reply {
+    let Registered { id, reply, held } = registry.register();
+    let _forget = registry.forget_on_drop(&id);
+    let payload = serde_json::json!({ "requestId": id, "op": op, "args": args });
+    app.emit(NAMED_WORKSPACE_REQUEST_EVENT, payload)
+        .map_err(|error| error.to_string())?;
+    match await_reply(reply, held, REQUEST_TIMEOUT, HELD_LIMIT).await {
         Some(Ok(reply)) => reply,
         Some(Err(_)) => Err("the workspace store closed before it answered".into()),
         None => Err("the CodeSense window did not answer; open the app and try again".into()),
     }
 }
 
-/// The viewer's reply to a request: within `limit`, or however long it takes once the viewer
-/// holds it. `None` when the viewer neither answered nor held it in time.
+/// The viewer's reply to a request: within `limit`, or within `held_limit` once the viewer holds
+/// it. `None` when the viewer neither answered nor held it in time, or a held one ran out.
 async fn await_reply(
     mut rx: oneshot::Receiver<NamedWorkspaceReply>,
     held: oneshot::Receiver<()>,
     limit: Duration,
+    held_limit: Duration,
 ) -> Option<Result<NamedWorkspaceReply, oneshot::error::RecvError>> {
+    enum First {
+        Replied(Result<NamedWorkspaceReply, oneshot::error::RecvError>),
+        Held,
+    }
     let first = tokio::time::timeout(limit, async {
         tokio::select! {
-            reply = &mut rx => Some(reply),
-            Ok(()) = held => None,
+            reply = &mut rx => First::Replied(reply),
+            Ok(()) = held => First::Held,
         }
     })
     .await
     .ok()?;
     match first {
-        Some(reply) => Some(reply),
-        None => Some(rx.await),
+        First::Replied(reply) => Some(reply),
+        First::Held => tokio::time::timeout(held_limit, rx).await.ok(),
     }
 }
 
@@ -438,14 +467,14 @@ mod tests {
     #[test]
     fn a_reply_reaches_its_request_once() {
         let registry = NamedWorkspaceRegistry::new();
-        let (id, mut rx, _held) = registry.register();
+        let Registered { id, mut reply, .. } = registry.register();
         registry
             .take(&id)
             .unwrap()
             .send(Ok(serde_json::json!({"ok": true})))
             .unwrap();
         assert!(registry.take(&id).is_none());
-        assert_eq!(rx.try_recv().unwrap().unwrap()["ok"], true);
+        assert_eq!(reply.try_recv().unwrap().unwrap()["ok"], true);
     }
 
     const LIMIT: Duration = Duration::from_millis(100);
@@ -453,14 +482,31 @@ mod tests {
     #[tokio::test]
     async fn a_request_nobody_answers_or_holds_fails_at_the_limit() {
         let registry = NamedWorkspaceRegistry::new();
-        let (_id, rx, held) = registry.register();
-        assert!(await_reply(rx, held, LIMIT).await.is_none());
+        let Registered { reply, held, .. } = registry.register();
+        assert!(await_reply(reply, held, LIMIT, LIMIT * 10).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_held_request_fails_once_it_waits_past_the_held_limit() {
+        // The window held the request, then went away: the tool stops waiting at the held limit.
+        let registry = NamedWorkspaceRegistry::new();
+        let Registered { id, reply, held } = registry.register();
+        registry.hold(&id);
+        assert!(await_reply(reply, held, LIMIT, LIMIT * 2).await.is_none());
+    }
+
+    #[test]
+    fn a_request_its_tool_stopped_waiting_on_leaves_nothing_behind() {
+        let registry = NamedWorkspaceRegistry::new();
+        let Registered { id, .. } = registry.register();
+        drop(registry.forget_on_drop(&id));
+        assert!(registry.take(&id).is_none());
     }
 
     #[tokio::test]
     async fn a_held_request_waits_for_the_person_past_the_limit() {
         let registry = std::sync::Arc::new(NamedWorkspaceRegistry::new());
-        let (id, rx, held) = registry.register();
+        let Registered { id, reply, held } = registry.register();
         registry.hold(&id);
         registry.hold(&id);
         let answer = std::sync::Arc::clone(&registry);
@@ -472,7 +518,7 @@ mod tests {
                 .send(Ok(serde_json::json!({"closed": "tab"})))
                 .unwrap();
         });
-        let reply = await_reply(rx, held, LIMIT)
+        let reply = await_reply(reply, held, LIMIT, LIMIT * 10)
             .await
             .unwrap()
             .unwrap()
@@ -483,11 +529,14 @@ mod tests {
     #[tokio::test]
     async fn an_answer_within_the_limit_returns_at_once() {
         let registry = NamedWorkspaceRegistry::new();
-        let (id, rx, held) = registry.register();
-        let reply = registry.take(&id).unwrap();
-        reply.send(Err("unknown tab".into())).unwrap();
+        let Registered { id, reply, held } = registry.register();
+        registry
+            .take(&id)
+            .unwrap()
+            .send(Err("unknown tab".into()))
+            .unwrap();
         let started = std::time::Instant::now();
-        let reply = await_reply(rx, held, Duration::from_secs(20)).await;
+        let reply = await_reply(reply, held, REQUEST_TIMEOUT, HELD_LIMIT).await;
         assert_eq!(reply.unwrap().unwrap().unwrap_err(), "unknown tab");
         assert!(started.elapsed() < Duration::from_secs(1));
     }
