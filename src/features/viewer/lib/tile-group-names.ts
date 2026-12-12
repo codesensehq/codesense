@@ -23,10 +23,12 @@ const GROUP_NAME_MAX = 200;
 
 const STORAGE_KEY = "codesense.tile-group-names";
 const LOCKS_KEY = "codesense.tile-group-locks";
+const SEEDS_KEY = "codesense.tile-group-seeds";
 
 type ByScope<T> = Readonly<Record<string, Readonly<Record<string, T>>>>;
 type NamesByScope = ByScope<string>;
 type LocksByScope = ByScope<true>;
+type SeedsByScope = ByScope<string>;
 
 function load<T>(key: string): ByScope<T> {
   try {
@@ -59,15 +61,22 @@ interface TileGroupNamesState {
   byScope: NamesByScope;
   /** Each scope's locked groups, by tile id. */
   locked: LocksByScope;
+  /** Each scope's groups whose default comes from an id they no longer have, by tile id: a
+   *  tile its namesake tab left takes its next tab's id, and keeps the default it had. */
+  seeds: SeedsByScope;
   /** Names `cell` of `scopeId` `name`; null puts its default back. */
   set(scopeId: string, cell: string, name: string | null): void;
   /** Locks or unlocks `cell` of `scopeId`. */
   lock(scopeId: string, cell: string, on: boolean): void;
+  /** Group `from` of `scopeId` is now tile `to` (`TileRename`): its name, lock and default go
+   *  with it, and `from` (now the tile of the tab that left) starts with none. */
+  rekey(scopeId: string, from: string, to: string): void;
 }
 
 export const useTileGroupNames = create<TileGroupNamesState>((set) => ({
   byScope: load(STORAGE_KEY),
   locked: load(LOCKS_KEY),
+  seeds: load(SEEDS_KEY),
   set: (scopeId, cell, name) =>
     set((s) => {
       const byScope = withEntry(s.byScope, scopeId, cell, name);
@@ -79,6 +88,19 @@ export const useTileGroupNames = create<TileGroupNamesState>((set) => ({
       const locked = withEntry<true>(s.locked, scopeId, cell, on ? true : null);
       save(LOCKS_KEY, locked);
       return { locked };
+    }),
+  rekey: (scopeId, from, to) =>
+    set((s) => {
+      if (from === to) return s;
+      const moved = <T>(by: ByScope<T>, value: T | undefined) =>
+        withEntry(withEntry(by, scopeId, from, null), scopeId, to, value ?? null);
+      const byScope = moved(s.byScope, s.byScope[scopeId]?.[from]);
+      const locked = moved(s.locked, s.locked[scopeId]?.[from]);
+      const seeds = moved(s.seeds, s.seeds[scopeId]?.[from] ?? from);
+      save(STORAGE_KEY, byScope);
+      save(LOCKS_KEY, locked);
+      save(SEEDS_KEY, seeds);
+      return { byScope, locked, seeds };
     }),
 }));
 
@@ -103,11 +125,11 @@ export function renamesOf(scopeId: string, cells: readonly string[]): Record<str
   return names;
 }
 
-/** What a group's default name comes from: its tile id, which no tab opening in it changes. A
- *  group opened from a terminal has that terminal's session for its id, so it reads as its tab
- *  does. */
-export function groupSeedOf(cell: string): string {
-  return cell;
+/** What a group's default name comes from: its tile id, which no tab opening in it changes, or
+ *  the id it had before its namesake tab left (`rekey`). A group opened from a terminal has that
+ *  terminal's session for its id, so it reads as its tab does. */
+export function groupSeedOf(cell: string, scopeId?: string): string {
+  return (scopeId && useTileGroupNames.getState().seeds[scopeId]?.[cell]) || cell;
 }
 
 /** The seed a group's default came from before its tile id seeded it: its first terminal tab.
@@ -121,13 +143,19 @@ function firstTerminalOf(tabs: readonly string[]): string | undefined {
 
 /** A group header's name: the one read for it (`named`, a rename or its default), else its own
  *  default, never its shown tab's, so the header holds as tabs come and go. */
-export function groupHeaderName(cell: string, named: string | null | undefined): string {
-  return named ?? defaultGroupName(groupSeedOf(cell), new Set());
+export function groupHeaderName(
+  cell: string,
+  named: string | null | undefined,
+  scopeId?: string,
+): string {
+  return named ?? defaultGroupName(groupSeedOf(cell, scopeId), new Set());
 }
 
 /**
  * The names of `cells`, in order, for scope `scopeId`: a rename, else the default made unique
- * among the renames, the names `taken` (the minimized groups') and the defaults before it.
+ * among the renames, the names `taken` (the minimized groups') and the defaults before it. A
+ * group whose namesake tab left (a kept seed) takes its default first, so it keeps its name and
+ * the tile that tab made gets the next one.
  * `defaultOf` gives a group a default of its own (a workspace's tile: its workspace's name), used
  * as it is.
  */
@@ -141,16 +169,18 @@ export function groupNamesOf(
   const own = byScope[scopeId] ?? {};
   const used = new Set<string>(taken);
   for (const cell of cells) if (own[cell] !== undefined) used.add(own[cell]);
-  const names = new Map<string, string>();
-  for (const cell of cells) {
+  const kept = useTileGroupNames.getState().seeds[scopeId] ?? {};
+  const first = [...cells].sort((a, b) => Number(b in kept) - Number(a in kept));
+  const named = new Map<string, string>();
+  for (const cell of first) {
     let name = own[cell] ?? defaultOf(cell);
     if (name === undefined) {
-      name = defaultGroupName(groupSeedOf(cell), used);
+      name = defaultGroupName(groupSeedOf(cell, scopeId), used);
       used.add(name);
     }
-    names.set(cell, name);
+    named.set(cell, name);
   }
-  return names;
+  return new Map(cells.map((cell) => [cell, named.get(cell)!]));
 }
 
 /** The default name of a group seeded by `seed` (see `groupSeedOf`): its memorable name, with

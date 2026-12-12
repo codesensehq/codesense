@@ -393,6 +393,8 @@ export interface TileClose {
   layout: TileLayout;
   entry: ClosedEntry;
   focus: string | null;
+  /** The tile renamed: its namesake tab closed, so it took its next tab's id. */
+  renamed?: TileRename | null;
 }
 
 /** The first leaf of `node` (`edge` "first") or its last. */
@@ -454,7 +456,13 @@ export function closeKey(layout: TileLayout, cell: string, key: string): TileClo
     if (leafWorkspaceIds(tree).includes(tileKey)) return null;
     next = renameCell({ tree, cells: left.cells }, cell, tileKey);
   }
-  return { layout: next, entry: { kind: "tab", tileKey, index, tab: key }, focus: tileKey };
+  const renamed = tileKey === cell ? null : { from: cell, to: tileKey };
+  return {
+    layout: next,
+    entry: { kind: "tab", tileKey, index, tab: key },
+    focus: tileKey,
+    renamed,
+  };
 }
 
 /** Where a reopened tile sits from the tiles it is beside. */

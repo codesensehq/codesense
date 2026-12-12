@@ -160,7 +160,7 @@ import {
   workspaceLeavesOf,
   setGroupLocked,
 } from "./tile-key-actions";
-import { useTileGroupNames } from "./tile-group-names";
+import { isGroupLocked, useTileGroupNames } from "./tile-group-names";
 import { isTileFileDirty, resetTileDirtyForTests, setTileFileDirty } from "./tile-dirty-guard";
 import { isTileFileEditing, setTileFileEditing, resetTileFileEditForTests } from "./tile-file-edit";
 import {
@@ -616,6 +616,40 @@ describe("a tile group's name", () => {
       .getState()
       .update(TEAM, (all) => new Map(all).set(BOARD, { keys: [SHELL, BOARD], active: SHELL }));
     expect(nameOf(BOARD)).toMatchObject({ name: "Plans", nameIsDefault: false });
+  });
+});
+
+describe("a group whose namesake tab leaves", () => {
+  // The board group shows its own tab, the board, with the notes behind it.
+  function seedBoardShown() {
+    seed(TREE, BOARD);
+    useTileGroupNames.setState({ byScope: {}, locked: {}, seeds: {} });
+    useTileCellTabs
+      .getState()
+      .update(TEAM, (all) => new Map(all).set(BOARD, { keys: [BOARD, NOTES], active: BOARD }));
+    focusIn(BOARD);
+  }
+  const groupName = (cell: string) => tileGroupsOf(TEAM)?.find((g) => g.tileId === cell)?.name;
+
+  it("keeps its name and lock; the tile the tab makes has neither", () => {
+    seedBoardShown();
+    expect(renameTileGroup(TEAM, BOARD, "Build")).toMatchObject({ ok: true });
+    useTileGroupNames.getState().lock(TEAM, BOARD, true);
+    expect(moveFocusedTabToward("down")).toBe(true);
+    // The group the board left is the notes' tile now; the board is a tile of its own.
+    expect(tabsOf(cells(), NOTES).keys).toEqual([NOTES]);
+    expect(groupName(NOTES)).toBe("Build");
+    expect(isGroupLocked(TEAM, NOTES)).toBe(true);
+    expect(groupName(BOARD)).not.toBe("Build");
+    expect(isGroupLocked(TEAM, BOARD)).toBe(false);
+  });
+
+  it("keeps its default name, and the tile the tab makes gets another", () => {
+    seedBoardShown();
+    const before = groupName(BOARD);
+    expect(moveFocusedTabToward("down")).toBe(true);
+    expect(groupName(NOTES)).toBe(before);
+    expect(groupName(BOARD)).not.toBe(before);
   });
 });
 

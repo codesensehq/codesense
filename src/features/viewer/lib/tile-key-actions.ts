@@ -89,6 +89,7 @@ import {
   type TileClose,
   type TileDirection,
   type TileLayout,
+  type TileRename,
 } from "@/shared/tiling/tile-keys";
 import { parseTileRef, tileKeyOf, tileKindOf } from "@/shared/tiling/tile-kinds";
 import { dropAt } from "@/shared/tiling/tile-drops";
@@ -408,7 +409,15 @@ function commit(
     closes = [],
     by = PERSON,
     spans = false,
-  }: { record?: boolean; closes?: readonly KitOp[]; by?: LayoutActor; spans?: boolean } = {},
+    renamed = null,
+  }: {
+    record?: boolean;
+    closes?: readonly KitOp[];
+    by?: LayoutActor;
+    spans?: boolean;
+    /** The change renamed a tile (its namesake tab left): its name, lock and default follow. */
+    renamed?: TileRename | null;
+  } = {},
 ): boolean {
   const { layout, teamKey } = scope;
   // A change that isn't a span's gives a stale stack's covered groups back to the tree.
@@ -426,6 +435,7 @@ function commit(
   }
   if (next.tree === layout.tree && next.cells === layout.cells) return false;
   if (next.cells !== layout.cells) useTileCellTabs.getState().update(teamKey, () => next.cells);
+  if (renamed) useTileGroupNames.getState().rekey(scope.id, renamed.from, renamed.to);
   if (record) recordLayoutChange(snapshot(scope, layout), snapshot(scope, next), by);
   return true;
 }
@@ -443,9 +453,10 @@ export function commitTileLayout(
   next: TileLayout,
   cause: LayoutCause,
   gesture?: KitOp,
+  renamed: TileRename | null = null,
 ): boolean {
   const scope = scopeOf(scopeId, { workspacesOnly: true });
-  return !!scope && commit(scope, next, cause, gesture);
+  return !!scope && commit(scope, next, cause, gesture, { renamed });
 }
 
 /** Records the change from `before` to scope `scopeId`'s tiles as they are now as one layout undo
@@ -998,7 +1009,9 @@ export function openKeyAsNewTile(scopeId: TileScopeId, key: string): string | nu
     { tileId: beside, side: "right" },
   );
   if (!dropped) return null;
-  if (!commit(scope, dropped.layout, { gesture: "tile.dragSplit" })) return null;
+  const renamed = dropped.renamed;
+  if (!commit(scope, dropped.layout, { gesture: "tile.dragSplit" }, undefined, { renamed }))
+    return null;
   focusCell({ ...scope, layout: dropped.layout }, dropped.cell);
   return dropped.cell;
 }
@@ -1519,7 +1532,7 @@ export function moveFocusedTabToward(direction: TileDirection): boolean {
   // Into the tile beside, a workspace's too (after its terminals), as into any group.
   const moved = moveTabToward(scope.layout, cell, key, direction);
   if (!moved) return true;
-  commit(scope, moved.layout, { gesture: "tile.joinSplit" });
+  commit(scope, moved.layout, { gesture: "tile.joinSplit" }, undefined, { renamed: moved.renamed });
   focusCell({ ...scope, layout: moved.layout }, moved.cell);
   return true;
 }
@@ -1811,7 +1824,7 @@ async function closeTabOf(
     const gesture: KitOp | undefined =
       closed.entry.kind === "tile" ? { op: "closeToNeighbour", leafId: cell } : undefined;
     const closes: KitOp[] = reopenable(key) ? [{ op: "remember", entry: closed.entry }] : [];
-    commit(now, closed.layout, cause, gesture, { record, closes });
+    commit(now, closed.layout, cause, gesture, { record, closes, renamed: closed.renamed });
     // The ask discarded its edits: the mark goes once the tab has left, then its tab state.
     if (tileKindOf(key) === "file") setTileFileDirty(key, false);
     forgetFileTileState(key);
@@ -1865,7 +1878,10 @@ export function letTileTabGo(scopeId: TileScopeId, key: string): LetGoTab | null
   if (!held || !closed) return null;
   const gesture: KitOp | undefined =
     closed.entry.kind === "tile" ? { op: "closeToNeighbour", leafId: held.cell } : undefined;
-  commit(held.scope, closed.layout, { gesture: "tab.close" }, gesture, { record: false });
+  commit(held.scope, closed.layout, { gesture: "tab.close" }, gesture, {
+    record: false,
+    renamed: closed.renamed,
+  });
   return { scopeId: held.scope.id, entry: closed.entry };
 }
 
