@@ -397,3 +397,27 @@ describe("searching Files at the top of a workspace's own folder", () => {
     expect(document.querySelector('[data-filepath="/ctx/27-nav/icons.md"]')).not.toBeNull();
   });
 });
+
+describe("the Changes count in a workspace's own folder", () => {
+  it("counts that folder's changed files, as the list shows them, not the team's", () => {
+    const folder = tree().subEpics.find((s) => s.absoluteDirPath === "/ctx/26-inbox")!;
+    render(
+      <PipelineStatusNav
+        tree={folder}
+        repoPath="/ctx"
+        rootPath="/ctx/26-inbox"
+        viewerRootPath="/ctx"
+        selectedPath={null}
+        onFileSelect={() => {}}
+      />,
+    );
+    fireEvent.pointerDown(screen.getByTestId("left-nav-lens-button"), {
+      button: 0,
+      pointerType: "mouse",
+    });
+    // Three of the team's six changes are in 26-inbox.
+    expect(
+      within(screen.getByTestId("left-nav-lens-menu")).getByTestId("left-nav-view-changes"),
+    ).toHaveTextContent(/Changes\s*3$/);
+  });
+});
