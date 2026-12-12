@@ -400,3 +400,19 @@ describe("another writer's tab change to a tile", () => {
     expect(store.tabs.get("ws-a")?.tabs).not.toContain(NOTES);
   });
 });
+
+describe("a tab of a kind this build can't read", () => {
+  it("is kept in the file through this build's tab saves, after the tile's own tabs", async () => {
+    // A newer build saved a tab of a kind this one doesn't know.
+    const NEWER = "future-kind:acme/thing";
+    store.tabs.set("ws-a", { tabs: ["ws-a", NEWER, STORY], active: STORY });
+    await launch();
+    vi.useFakeTimers();
+    // Any change of the team's cells saves its tiles' tabs.
+    setCells({ "ws-b": { keys: ["ws-b", NOTES], active: NOTES } });
+    await vi.advanceTimersByTimeAsync(300);
+    await flushGroupCommits();
+    expect(store.tabs.get("ws-a")?.tabs).toContain(NEWER);
+    expect(store.tabs.get("ws-a")?.tabs).toContain(STORY);
+  });
+});
