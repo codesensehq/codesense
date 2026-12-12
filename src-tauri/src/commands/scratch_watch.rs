@@ -4,6 +4,7 @@
 //! coalescer, and every scratch path feeds the footprint index. Editor and OS
 //! noise (`.DS_Store`, swap and backup files, …) is recognized by [`is_noise`].
 
+use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -109,15 +110,19 @@ fn ingestible_path(
 /// The scratch repo currently watched (one profile at a time).
 static WATCHED: Mutex<Option<PathBuf>> = Mutex::new(None);
 
-/// Attach a configuration file to the existing native watcher. Hot siblings never enter debounce.
-pub(crate) fn register_configuration_file_watch<R: tauri::Runtime>(
+/// The configuration files a window's focus re-reads (see [`register_configuration_file`]).
+static CONFIGURATION_FILES: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// Route a configuration file's changes to the live hub. Nothing watches its folder: that
+/// folder is `~/.codesense` itself, and on macOS a watch there is a stream over the whole
+/// tree, which put every write under it through fseventsd. CodeSense's own writes publish
+/// directly; a change made outside CodeSense lands on the next focus
+/// ([`recheck_configuration_files`]).
+pub(crate) fn register_configuration_file<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     state: &super::watch::WatcherState,
     path: &Path,
 ) {
-    let Some(watcher) = state.watcher_handle() else {
-        return;
-    };
     let Some(parent) = path.parent() else {
         return;
     };
@@ -142,11 +147,22 @@ pub(crate) fn register_configuration_file_watch<R: tauri::Runtime>(
             }
         }),
     );
-    if let Err(error) = watcher.watch(crate::content_engine::WatchDir {
-        path: parent.to_path_buf(),
-        recursive: false,
-    }) {
-        log::warn!(target: "scratch_watch", "configuration watch: {error}");
+    CONFIGURATION_FILES
+        .lock()
+        .unwrap()
+        .insert(path.to_path_buf());
+}
+
+/// Re-read every registered configuration file, as its folder's watch once did on a change.
+pub(crate) fn recheck_configuration_files(state: &super::watch::WatcherState) {
+    let files: Vec<PathBuf> = CONFIGURATION_FILES
+        .lock()
+        .unwrap()
+        .iter()
+        .cloned()
+        .collect();
+    for file in files {
+        state.dispatcher.dispatch(&file);
     }
 }
 
@@ -167,7 +183,7 @@ pub fn register_scratch_watch<R: tauri::Runtime>(
         log::debug!(target: "scratch_watch", "watcher not started yet; deferring");
         return;
     };
-    register_configuration_file_watch(app, state, &codesense_home.join("workspace-config.json"));
+    register_configuration_file(app, state, &codesense_home.join("workspace-config.json"));
     let config_home = codesense_home.to_path_buf();
     if let Ok(mut watched) = WATCHED.lock() {
         if let Some(previous) = watched.take().filter(|p| *p != root) {
