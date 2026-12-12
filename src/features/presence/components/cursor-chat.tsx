@@ -53,6 +53,7 @@ import { markAtCursor } from "../lib/at-cursor";
 import type { ChatAt } from "../lib/cursor-chat-open";
 import type { ChatOpener } from "../lib/cursor-chat-open";
 import { followAgent } from "../lib/presence-follow";
+import { PresenceToggle } from "./presence-toggle";
 import { usePresenceStore } from "../lib/presence-store";
 import type { PresenceItem } from "../lib/presence-item";
 
@@ -226,6 +227,7 @@ export function CursorChat({
       <AgentChatStateContext.Provider value={chatState}>
         <CursorChatView
           session={item.session}
+          role={item.role}
           name={name}
           task={item.context.task}
           face={item.persona.face}
@@ -272,6 +274,7 @@ export function CursorChat({
 /** The chat as drawn: its header and placement around the chat tile's own chat (`children`). */
 export function CursorChatView({
   session,
+  role,
   name,
   task,
   face,
@@ -297,6 +300,8 @@ export function CursorChatView({
   children,
 }: {
   session: string;
+  /** The agent's role key: its header offers its presence toggle. */
+  role?: string;
   name: string;
   task: string | null;
   face: AgentFace;
@@ -484,6 +489,7 @@ export function CursorChatView({
                 Follow
               </button>
             )}
+            {role && <PresenceToggle role={role} name={name} className="ib" />}
             {(paused ? onResume : onPause) && (
               // The person's alone: the agent never pauses or resumes itself (C11).
               <span className="ib-icon" data-chat-pause={paused ? "resume" : "pause"}>
