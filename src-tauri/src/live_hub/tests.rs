@@ -4080,3 +4080,18 @@ fn the_agent_list_state_row_says_why_its_roster_could_not_be_read() {
     assert_eq!(meta["rosterError"], "team state is busy");
     assert_eq!(meta["ready"], false);
 }
+
+#[test]
+fn a_roster_read_before_the_scope_is_restored_waits_and_never_errs() {
+    use super::*;
+    use crate::routines::wake::Restore;
+    // The boot race: the scope isn't restored yet, so the read waits (the list loads on).
+    assert_eq!(roster_read(false, Restore::Pending), RosterRead::Pending);
+    assert_eq!(roster_read(false, Restore::GaveUp), RosterRead::Pending);
+    // Once the scope is set, the roster is read, whatever the restore's state.
+    assert_eq!(roster_read(true, Restore::Pending), RosterRead::Read);
+    assert_eq!(roster_read(true, Restore::Settled), RosterRead::Read);
+    // Settled with no scope open: said in the scope's words, never "pick a team".
+    assert_eq!(roster_read(false, Restore::Settled), RosterRead::NoScope);
+    assert!(!NO_SCOPE.contains("team"));
+}
