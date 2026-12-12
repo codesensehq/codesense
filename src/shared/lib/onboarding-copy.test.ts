@@ -28,7 +28,7 @@ describe("onboarding-copy (SW-OB-5)", () => {
       "CodeSense manages this clone. Agents you start in worktrees CodeSense opens for this repo get the context their definition declares.",
     );
     expect(LOCAL_CLONE_EXPLAINER).toBe(
-      "Your local checkout is what codesense shows alongside the team's context.",
+      "Your local checkout is what codesense shows alongside your context repo.",
     );
     for (const line of [CONTEXT_LANDS_ATTACHED, CONTEXT_LANDS_MANAGED, LOCAL_CLONE_EXPLAINER]) {
       expect(line).not.toMatch(/in sync|every worktree|lands in/i);

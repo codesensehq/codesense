@@ -24,7 +24,9 @@ describe("SW-FU-B3: no splash without a watchdog", () => {
       vi.advanceTimersByTime(BOOT_SPLASH_WATCHDOG_MS);
     });
 
-    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("Still loading your teams");
+    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
+      "Still loading your context repos",
+    );
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open logs" })).toBeInTheDocument();
   });
@@ -39,7 +41,7 @@ describe("SW-FU-B3: no splash without a watchdog", () => {
       vi.advanceTimersByTime(1000);
     });
     expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
-      "Still setting up your team",
+      "Still setting up your context repo",
     );
   });
 });
