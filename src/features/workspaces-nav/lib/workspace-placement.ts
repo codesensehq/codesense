@@ -11,6 +11,7 @@ import {
 } from "@/shared/stores/named-workspaces";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
+import { useClosedStories } from "./closed-stories";
 import { legacyGroupsOf, legacyGroupTeams } from "./legacy-groups";
 import {
   applyGroupMigration,
@@ -37,12 +38,15 @@ export function parentMapOf(teamKey: string): ParentMap {
   return useViewerStore.getState().workspaceParentsByRepo[repoKeyOf(teamKey)] ?? NO_PARENTS;
 }
 
-/** Every workspace id a move may name: the named ones and the open ones of the repo's teams. */
+/** Every workspace id a move may name: the named ones, and the open and closed story ones of
+ *  the repo's teams (the tree lists and drags all of them). */
 function knownIds(repo: string): Set<string> {
   const ids = new Set(namedWorkspaceRows().map((n) => n.id));
   const { workspaces } = useViewerStore.getState();
   for (const [teamKey, list] of Object.entries(workspaces))
     if (repoKeyOf(teamKey) === repo) for (const ws of list) ids.add(ws.id);
+  for (const [teamKey, list] of Object.entries(useClosedStories.getState().byTeam))
+    if (repoKeyOf(teamKey) === repo) for (const story of list) ids.add(story.id);
   return ids;
 }
 
