@@ -68,7 +68,9 @@ import {
   liveKeyOfAgentKey,
   runningSessionOfAgentKey,
   sessionOfAgentKey,
+  terminalTileKeyOf,
 } from "./session-of-agent-key";
+import { retargetAgentTab } from "./agent-tab-retarget";
 import { coveredTileKeys } from "./tile-span-stack";
 
 /** A terminal moved into a tile, by its team and session. */
@@ -252,6 +254,9 @@ export function feedTileKeysFromOwnerMap(): () => void {
  * found gone: a shell whose session ended closes, and an agent's tab stays, saying it ended or
  * isn't running, with Resume or Launch. `rows` is the session list, null while not read.
  *
+ * A shell tab put back under its session id whose session runs an agent takes the agent's key,
+ * or closes where another tile holds it: one session keeps one tab.
+ *
  * Any other terminal or agent tab settles too while its session is Hidden (shown nowhere): an
  * agent's session that came after the one the tab was opened on (a relaunch, a restart or a
  * handoff under a new session id), or a shell whose move into its tile never finished, would
@@ -268,6 +273,19 @@ function settleRestoredTerminals(s: ViewerState, rows: readonly SessionListRow[]
   for (const teamKey of Object.keys(byTeam)) {
     for (const [cell, tabs] of cellsOfTeam(byTeam, teamKey)) {
       for (const key of tabs.keys) {
+        // One tab per session: a restored shell key whose session the list has under an agent
+        // takes the agent's key, or closes where another tile holds that key already. Closing a
+        // tab never ends its session.
+        if (restoredTerminalKeys.has(key) && tileKindOf(key) === "shell") {
+          const agentKey = terminalTileKeyOf(key, rows);
+          if (agentKey !== key) {
+            restoredTerminalKeys.delete(key);
+            if (!retargetAgentTab(teamKey, key, agentKey))
+              useTileCellTabs.getState().update(teamKey, (c) => closeTab(c, cell, key).cells);
+            restoredTerminalKeys.add(agentKey);
+            continue;
+          }
+        }
         const agent = tileKindOf(key) === "agent";
         if (!restoredTerminalKeys.has(key)) {
           const session = agent

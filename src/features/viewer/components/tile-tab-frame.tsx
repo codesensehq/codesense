@@ -289,7 +289,8 @@ function CellFrame({
         view.onSelect(cell, key);
       }}
       onClose={(key) => view.onClose(cell, key)}
-      groupCloses={!!header && !!view.onCloseGroup}
+      // A locked group's header has no ×, so its one tab keeps its own: a tab always closes.
+      groupCloses={!!header && !!view.onCloseGroup && !locked}
       onNewTab={onNewTab && (() => onNewTab(cell))}
       newTabMenu={view.newTabMenuOf?.(cell, () => setNewTabOpen(false))}
       newTabOpen={newTabOpen}

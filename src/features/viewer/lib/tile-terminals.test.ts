@@ -686,6 +686,40 @@ describe("a save of what the foreground draws", () => {
 describe("a terminal or agent tab put back at launch", () => {
   afterEach(() => restoredTerminalKeys.clear());
 
+  it("keeps one tab per session: its session-id tab gives way to the agent tab another tile holds", async () => {
+    // One agent session saved in two tile groups: under its session id (tiled before its row was
+    // listed) in one, under its agent key in the other.
+    seed({ w1: ["a", "t"] });
+    useTileCellTabs.setState({
+      byTeam: {
+        [TEAM]: new Map([
+          [CELL, { keys: [CELL, "t"], active: "t" }],
+          ["leaf-2", { keys: ["leaf-2", AGENT], active: AGENT }],
+        ]),
+      },
+    });
+    restoredTerminalKeys.add("t");
+    restoredTerminalKeys.add(AGENT);
+    reconcileTiledTerminals([agentRow("t")]);
+    await settle();
+    reconcileTiledTerminals([agentRow("t")]);
+    await settle();
+    // One tab, the agent's, showing the live session in its tile; nothing ends the session.
+    expect(cellOf(CELL).keys).toEqual([CELL]);
+    expect(cellOf("leaf-2").keys).toEqual(["leaf-2", AGENT]);
+    expect(strip("w1")).toEqual(["a"]);
+    expect(tagsOf("t")).toHaveProperty(TILE_TAG);
+  });
+
+  it("a session-id tab of an agent no other tile holds takes the agent's key in its place", async () => {
+    seed({ w1: ["a", "t"] });
+    holdInCell("t");
+    restoredTerminalKeys.add("t");
+    reconcileTiledTerminals([agentRow("t")]);
+    await settle();
+    expect(cellOf(CELL).keys).toEqual([CELL, AGENT]);
+  });
+
   it("brings its session back into that tile, even after an early reconcile sent it to the tray", async () => {
     seed({ w1: ["a", tiled("w1")] });
     // The reconcile ran before the tabs came back: the session went to the tray.

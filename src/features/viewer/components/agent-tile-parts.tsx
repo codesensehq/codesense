@@ -58,7 +58,7 @@ import { openKeyInTiles } from "../lib/tile-key-actions";
 import { confirmEnd } from "../lib/terminal-close";
 import { useAgentTileProblem } from "../lib/agent-tile-problem";
 import { agentStopRule, stopItemRule } from "../lib/tile-problems";
-import { tileTabLabelsOf, tileTabSessionsOf } from "../lib/tile-tab-rename";
+import { tileTabDisplayNamesOf, tileTabLabelsOf, tileTabSessionsOf } from "../lib/tile-tab-rename";
 import { diffKeyOfWorkspace } from "../lib/workspace-diff-key";
 import { closeTileTab } from "../lib/tile-terminal-close";
 import {
@@ -194,8 +194,10 @@ export function AgentTileStopHost() {
 
 /** The name the agent tab `tileKey` shows: its session's rename, else the agent's name. */
 function agentTabName(tileKey: string): string {
-  const sessions = tileTabSessionsOf([tileKey], useInboxSessionsStore.getState().sessions);
-  const renamed = tileTabLabelsOf(useViewerStore.getState(), [tileKey], sessions)[tileKey];
+  const rows = useInboxSessionsStore.getState().sessions;
+  const sessions = tileTabSessionsOf([tileKey], rows);
+  const names = tileTabDisplayNamesOf([tileKey], rows);
+  const renamed = tileTabLabelsOf(useViewerStore.getState(), [tileKey], sessions, names)[tileKey];
   return renamed ?? tabFaceOfKey(tileKey).name;
 }
 
