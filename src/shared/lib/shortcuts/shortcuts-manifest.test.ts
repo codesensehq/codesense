@@ -57,9 +57,10 @@ function nativeMenu(): Record<string, string> {
   return paths;
 }
 
-// View → Panels lists the right-pane panels the frontend registers (menu.rs builds it
-// from that list), here by the shortcut that reveals each built-in panel.
-const PANELS: Record<string, string> = { "viewer.toggle-inbox-rollup": "View → Panels → Inbox" };
+// View → Panels lists the right-pane panels the frontend registers (menu.rs builds it from that
+// list), here by the shortcut that reveals each built-in panel. None now: with tiles on, Inbox
+// is View → Chat, a native item.
+const PANELS: Record<string, string> = {};
 
 // The manifest writes modifiers in any order, so compare as a sorted set of glyphs.
 const sortedGlyphs = (chord: string) => [...chord].sort().join("");

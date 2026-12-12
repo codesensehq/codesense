@@ -115,13 +115,7 @@ const EXCLUDED: ReadonlyArray<{ why: string; skips: (a: ShortcutAction, p: Place
  * Keys known not to reach their action from a place yet, each waiting on a change outside this
  * table's reach. The table expects each to miss, so the fix fails it and takes its entry out.
  */
-const KNOWN_GAPS: ReadonlyArray<{ why: string; id: string; place: Place }> = [
-  {
-    why: "A page keeps plain ⌘ chords and ⇧⌘I has no menu item with tiles on, so a Browser page's ⇧⌘I reaches nothing.",
-    id: "viewer.toggle-inbox-rollup",
-    place: "browser tile",
-  },
-];
+const KNOWN_GAPS: ReadonlyArray<{ why: string; id: string; place: Place }> = [];
 
 /** The tile groups the tree holds, beside the workspace in the `workspace` world. */
 function treeOf(world: World): MosaicNode {

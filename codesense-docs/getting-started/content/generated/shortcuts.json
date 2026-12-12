@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-11T19:12:17.094Z",
+  "generatedAt": "2026-12-12T06:58:56.156Z",
   "source": "arc-n-reference/shortcuts.manifest.json",
   "totalCount": 105,
   "groups": [
@@ -160,7 +160,7 @@
           "label": "Inbox",
           "mac": "⇧⌘I",
           "winLinux": "Ctrl+Shift+I",
-          "menu": "View → Panels → Inbox"
+          "menu": "View → Chat"
         },
         {
           "id": "viewer.toggle-right-pane",

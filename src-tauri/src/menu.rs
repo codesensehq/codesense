@@ -84,6 +84,9 @@ pub const MENU_ITEMS: &[(&str, &str, &str)] = &[
         "Toggle Right Pane",
         "CmdOrCtrl+J",
     ),
+    // View → Chat with tiles on: the Inbox wherever it is. A native item, so ⇧⌘I reaches it from a
+    // Browser page too, whose view keeps plain ⌘ chords from the window's listeners.
+    ("viewer.toggle-inbox-rollup", "Chat", "CmdOrCtrl+Shift+I"),
     // The file area and the window's regions, with tiles on: ⌥⌘B hides or shows the area (its
     // label follows the area, pushed), ⇧⌘S sends its shown tab (also in File), F6 and ⇧F6 move
     // focus between the regions.
@@ -101,7 +104,11 @@ pub const MENU_ITEMS: &[(&str, &str, &str)] = &[
     ("viewer.new-note", "New Note", "CmdOrCtrl+N"),
     ("viewer.focus-landmark-next", "Next Region", "F6"),
     ("viewer.focus-landmark-prev", "Previous Region", "Shift+F6"),
-    ("viewer.toggle-pane-full-screen", "Toggle Pane Full Screen", ""),
+    (
+        "viewer.toggle-pane-full-screen",
+        "Toggle Pane Full Screen",
+        "",
+    ),
     // SW-EW-35: full-screen / console toggle (rebindable). Replaced the dead
     // `nav.switch-workspace` entry (retired from the TS registry in SW-EW-33 —
     // it emitted a `menu:action` with no `run()` handler).
@@ -284,6 +291,7 @@ fn build_nav_items<R: Runtime>(
 const VIEW_ITEM_IDS: &[&str] = &[
     "viewer.toggle-terminal",
     "viewer.toggle-right-pane",
+    "viewer.toggle-inbox-rollup",
     "viewer.toggle-file-area",
     "viewer.send-to-workspace",
     "viewer.new-note",
@@ -299,10 +307,12 @@ const VIEW_ITEM_IDS: &[&str] = &[
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const FILE_ITEM_IDS: &[&str] = &["viewer.send-to-workspace"];
 
-/// The items only the tiles have: the file area's toggle and Send, and F6's regions. Left out with
-/// tiles off, where there is no area and no region to move between.
+/// The items only the tiles have: Chat, the file area's toggle and Send, and F6's regions. Left out
+/// with tiles off, where the Inbox has its own Panels item and there is no area and no region to
+/// move between.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const TILES_ONLY_ITEM_IDS: &[&str] = &[
+    "viewer.toggle-inbox-rollup",
     "viewer.toggle-file-area",
     "viewer.send-to-workspace",
     "viewer.new-note",
@@ -602,6 +612,7 @@ mod items {
                 "settings.open",
                 "viewer.toggle-terminal",
                 "viewer.toggle-right-pane",
+                "viewer.toggle-inbox-rollup",
                 "viewer.toggle-file-area",
                 "viewer.send-to-workspace",
                 "viewer.new-note",
@@ -640,6 +651,7 @@ mod items {
             vec![
                 "viewer.toggle-terminal",
                 "viewer.toggle-right-pane",
+                "viewer.toggle-inbox-rollup",
                 "viewer.toggle-file-area",
                 "viewer.send-to-workspace",
                 "viewer.new-note",

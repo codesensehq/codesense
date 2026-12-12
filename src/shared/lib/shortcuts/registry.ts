@@ -1113,8 +1113,10 @@ const shortcutActions: readonly ShortcutAction[] = [
     // in View's Panels submenu; tiles have no Panels submenu, so no menu path.
     id: "viewer.toggle-inbox-rollup",
     label: "Inbox",
+    // With tiles on, View → Chat: a native item, so its key reaches it from a Browser page too,
+    // whose view keeps plain ⌘ chords from the window's own listeners.
     get menuPath() {
-      return tileKeysOn() ? undefined : (["View", "Panels → Inbox"] as const);
+      return tileKeysOn() ? (["View", "Chat"] as const) : (["View", "Panels → Inbox"] as const);
     },
     defaultKeystroke: "CmdOrCtrl+Shift+I",
     scope: "team",

@@ -43,11 +43,11 @@ describe("SHORTCUT_ACTIONS", () => {
     expect(binding.keystroke).toBe("CmdOrCtrl+Alt+I");
   });
 
-  it("gives Inbox no menu path with tiles on, keeping its id, chord and binding", async () => {
+  it("puts Chat in View with tiles on, keeping its id, chord and binding", async () => {
     tiles.on = true;
     await readTileKeysFlag();
     const action = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-inbox-rollup")!;
-    expect(action.menuPath).toBeUndefined();
+    expect(action.menuPath).toEqual(["View", "Chat"]);
     expect(action.defaultKeystroke).toBe("CmdOrCtrl+Shift+I");
     const binding = resolveBindings({ [action.id]: "CmdOrCtrl+Alt+I" }).get(action.id)!;
     expect(binding.keystroke).toBe("CmdOrCtrl+Alt+I");

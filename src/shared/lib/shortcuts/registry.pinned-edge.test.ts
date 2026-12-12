@@ -93,9 +93,9 @@ describe("with the tiles flag on", () => {
     expect(spies.revealSlot).not.toHaveBeenCalled();
   });
 
-  it("gives ⇧⌘I no menu path: tiles have no Panels submenu", async () => {
+  it("puts ⇧⌘I in View → Chat: tiles have no Panels submenu", async () => {
     await readTileKeysFlag();
-    expect(action(INBOX).menuPath).toBeUndefined();
+    expect(action(INBOX).menuPath).toEqual(["View", "Chat"]);
   });
 });
 
