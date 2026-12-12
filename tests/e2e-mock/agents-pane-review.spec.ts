@@ -102,8 +102,8 @@ test("agents pane review captures", async ({ page }) => {
   await page.keyboard.press("Escape");
 
   // 8. The quick view, for the family resemblance.
-  await leadRow.hover();
-  await leadRow.getByTestId("agent-row-cli").click();
+  await leadRow.locator(".ag-main").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Quick view" }).click();
   await expect(page.getByTestId("agent-quick-send")).toBeVisible();
   await page.waitForTimeout(400);
   await page.screenshot({ path: `${OUT_DIR}/agents-quick-view.png` });
@@ -177,8 +177,8 @@ test("agents pane review captures: subagents", async ({ page }) => {
 
   // The quick view shares the row's compact subagent mark.
   const leadRow = page.locator('.ag-row[data-agent-handle="SV-3#lead"]').first();
-  await leadRow.hover();
-  await leadRow.getByTestId("agent-row-cli").click();
+  await leadRow.locator(".ag-main").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Quick view" }).click();
   const quick = page.getByTestId("agent-quick-send");
   await expect(quick.locator(".ag-quick-send-meta")).toContainText("Working");
   await expect(quick.getByRole("img", { name: "3 subagents running" })).toBeVisible();

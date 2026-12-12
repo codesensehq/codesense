@@ -1328,15 +1328,15 @@ describe("AgentsList", () => {
       expect(await screen.findByRole("menuitem", { name: "Stop…" })).toHaveAttribute(
         "data-disabled",
       );
-      // No quick view for an offline agent: the menu has no "Quick view" item, and the row has
-      // no quick-view (terminal) button. The chat icon still opens its inbox.
+      // No quick view or Quick look for an offline agent: the menu has no "Quick view" item, and
+      // the row has no Quick look. The chat icon still opens its inbox.
       expect(screen.queryByRole("menuitem", { name: "Quick view" })).toBeNull();
       const farRow = far.closest(".ag-row") as HTMLElement;
-      expect(within(farRow).getByTestId("agent-row-quick-look")).toBeInTheDocument();
+      expect(within(farRow).queryByTestId("agent-row-quick-look")).toBeNull();
       expect(within(farRow).getByTestId("agent-row-message")).toBeInTheDocument();
-      // Two hover actions are drawn, so line one makes room for two.
-      expect(farRow).toHaveAttribute("data-actions", "2");
-      expect(farRow.style.getPropertyValue("--ag-row-actions-n")).toBe("2");
+      // One hover action is drawn, so line one makes room for one.
+      expect(farRow).toHaveAttribute("data-actions", "1");
+      expect(farRow.style.getPropertyValue("--ag-row-actions-n")).toBe("1");
       // The hover says what works offline: Enter or Space shows it, the inbox takes mail, and only
       // the quick view needs the machine; Q and Option-click are not offered.
       const hover = far.getAttribute("title")!;
@@ -3032,14 +3032,17 @@ describe("AgentsList", () => {
       });
     });
 
-    it("Quick look on an ended agent opens its chat but does not make it present", async () => {
-      listResult = [row({ handle: "gone", effectiveStatus: "done" })];
+    it("an ended agent offers no Quick look: there is nowhere to go to", async () => {
+      listResult = [row({ handle: "gone", effectiveStatus: "done" }), row({ handle: "live" })];
       renderCards();
-      fireEvent.click(await screen.findByTestId("agent-row-quick-look"));
-      expect(presenceControlOf({ role: "gone" }).present).toBe(false);
+      await screen.findByRole("button", { name: agentRow(/live/) });
+      const rowEl = (h: string) =>
+        document.querySelector(`[data-agent-handle="${h}"]`) as HTMLElement;
+      expect(within(rowEl("live")).getByTestId("agent-row-quick-look")).toBeInTheDocument();
+      expect(within(rowEl("gone")).queryByTestId("agent-row-quick-look")).toBeNull();
     });
 
-    it("the row's Quick look makes the agent present and opens its chat; the chat icon opens its inbox chat and leaves the CLI where it is", async () => {
+    it("the row's Quick look makes the agent present; the chat icon opens its inbox chat and leaves the CLI where it is", async () => {
       terminalTabIndex = {
         "team-1": { "ws-a": [{ id: "tab-a", sessionId: "sid-SW-1#triage" }] },
       };
@@ -3051,9 +3054,8 @@ describe("AgentsList", () => {
       renderCards();
       const [triage] = await screen.findAllByTestId("agent-row-quick-look");
       fireEvent.click(triage);
-      // Presence moves to the agent (one at a time), and its chat opens beside it.
+      // Presence moves to the agent.
       expect(presenceControlOf({ role: "SW-1#triage" }).present).toBe(true);
-      expect(screen.getByRole("dialog", { name: "Messages with SW-1 · Triage" })).toBeVisible();
       // The CLI stays on the user's current tab; the inbox waits on the agent's.
       expect(activateTrayWorkspace).not.toHaveBeenCalled();
       expect(useAgentInboxRailStore.getState().bySession["sid-SW-1#triage"]).toBeUndefined();

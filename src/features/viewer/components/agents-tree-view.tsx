@@ -99,7 +99,8 @@ import {
   PresenceMenuContent,
   presenceMenuActions,
 } from "@/features/presence/components/presence-face-menu";
-import { letUse, usePresenceControl } from "@/features/presence/lib/presence-control";
+import { usePresenceControl } from "@/features/presence/lib/presence-control";
+import { openAgentQuickLook } from "@/features/presence/lib/presence-quick-look";
 import { useUsingApp } from "../hooks/use-using-app";
 import { usePresenceFollow } from "@/features/presence/lib/presence-follow";
 import { roleKeyOf } from "@/features/presence/lib/presence-item";
@@ -3036,12 +3037,12 @@ const AgentListRow = memo(function AgentListRow({
     facts.narrow,
   );
   const showActions = !facts.narrow;
-  // The hover actions drawn: Messages (when the list offers the chat) and Quick look (it goes to
-  // the agent with its chat, or its quick view where the list has no chat). Pin lives in the
-  // row's menu.
+  // The hover actions drawn: Quick look (presence goes to the agent, with its chat) and Messages
+  // (when the list offers the chat). Pin lives in the row's menu.
   const chatOpen = inboxEligible ? onChat : undefined;
-  const quickLookOpen = chatOpen ?? quickSendFn;
-  const actionCount = showActions ? Number(!!quickLookOpen) + Number(!!chatOpen) : 0;
+  // Quick look goes to a live agent where it works; an ended or unreachable one has nowhere to go.
+  const quickLook = rowMark !== "ended" && rowMark !== "crashed" && rowMark !== "offline";
+  const actionCount = showActions ? Number(quickLook) + Number(!!chatOpen) : 0;
   const subagents = useSubagentsOpen(row.sessionId);
   // An unreachable machine's row hides its status word; the prompt it was started with stays.
   const task = offlineMachine ? (row.startedWith ?? "") : rowTask(row, status, subagents);
@@ -3618,21 +3619,19 @@ const AgentListRow = memo(function AgentListRow({
           {/* Narrow, these live in the row's menu only. */}
           {showActions && (
             <span className="ag-row-actions">
-              {quickLookOpen && (
+              {quickLook && (
                 <span className="ag-row-action" title={QUICK_LOOK_HINT}>
                   <button
                     type="button"
                     aria-label="Quick look"
                     aria-description={QUICK_LOOK_HINT}
                     data-testid="agent-row-quick-look"
-                    onClick={(e) => {
-                      // Presence moves to this agent (one at a time), then its chat opens: the
-                      // inbox chat where the row has one, else the quick view.
-                      if (rowMark !== "ended" && rowMark !== "crashed" && rowMark !== "offline") {
-                        letUse(presenceItem);
-                      }
-                      quickLookOpen(row, rowTeam, e.currentTarget, waiting ?? undefined);
-                    }}
+                    onClick={() =>
+                      openAgentQuickLook({
+                        role: presenceRole,
+                        session: row.sessionId ?? row.handle,
+                      })
+                    }
                   >
                     <Eye className="size-3.5" aria-hidden />
                   </button>
