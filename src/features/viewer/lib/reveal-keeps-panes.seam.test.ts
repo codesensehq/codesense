@@ -2,8 +2,9 @@
 /**
  * A reveal never opens, closes or resizes a pane: the pane state is the same before and after
  * every way a person or an agent is taken to a terminal (Go to it, an agent row's click, an agents
- * list Live click, a Hidden tab's Show, an attention landing, a needs-you jump). With the bottom
- * pane hidden and the terminal only drawn there, a toast offers that pane's own toggle instead.
+ * list Live click, a Hidden tab's Show, an attention landing, a needs-you jump, a remote agent's
+ * second open). With the bottom pane hidden and the terminal only drawn there, a toast offers that
+ * pane's own toggle instead.
  * ⌘K's workspace switch is an open, which `viewer-store.open-leaves-panes.test.ts` covers.
  */
 import { act } from "@testing-library/react";
@@ -36,10 +37,12 @@ import { goToSession } from "@/features/inbox/actions";
 import { registerMachineLookup } from "@/features/machines/lib/machine-offline";
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
 import { routeToAttention } from "@/features/viewer/lib/attention-alerts-controller";
+import { focusRemoteTab } from "@/features/viewer/lib/remote-tab-open";
 import { showAgent } from "@/features/viewer/lib/show-agent";
 import { showTab } from "@/features/viewer/lib/terminal-tab-keys";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { PANE_STATES, paneState } from "@/test/pane-state";
 import { installTerminalLayoutHarness, seedTerminalTabs } from "@/test/terminal-layout-harness";
 import type { AgentSessionRow } from "@/tauri/commands";
 
@@ -62,20 +65,6 @@ const row = (sessionId: string): AgentSessionRow => ({
   displayName: "Coordinator",
 });
 
-const panes = () => {
-  const v = s();
-  return {
-    layoutMode: v.layoutMode,
-    terminalVisible: v.terminalVisible,
-    lastTerminalMode: v.lastTerminalMode,
-    terminalSplitRatio: v.terminalSplitRatio,
-    rightPaneOpen: v.rightPaneOpen,
-    rightPaneRatio: v.rightPaneRatio,
-    navCollapsed: v.navCollapsed,
-    sidebarWidth: v.settings?.sidebarWidth,
-  };
-};
-
 /** Each reveal, taking the person to session `s-b` in workspace `w2`. */
 const reveals: [string, () => Promise<unknown>][] = [
   ["Go to it", () => goToSession("h-s-b")],
@@ -93,6 +82,7 @@ const reveals: [string, () => Promise<unknown>][] = [
     },
   ],
   ["an attention landing", () => showTab(TEAM, "w2", "s-b")],
+  ["a remote agent's second open", async () => focusRemoteTab(TEAM, "w2", "s-b")],
   [
     "a needs-you jump",
     () =>
@@ -101,12 +91,6 @@ const reveals: [string, () => Promise<unknown>][] = [
       } as Parameters<typeof routeToAttention>[1]),
   ],
 ];
-
-const states = [
-  ["hidden", { layoutMode: "viewer", terminalVisible: false, rightPaneOpen: false }],
-  ["shown", { layoutMode: "shared", terminalVisible: true, rightPaneOpen: true }],
-  ["full screen", { layoutMode: "console", terminalVisible: true, rightPaneOpen: false }],
-] as const;
 
 describe.each([
   ["classic", false],
@@ -141,7 +125,7 @@ describe.each([
     await settle();
   });
 
-  describe.each(states)("with the panes %s", (label, seed) => {
+  describe.each(PANE_STATES)("with the panes %s", (label, seed) => {
     it.each(reveals)("%s", async (_name, reveal) => {
       useViewerStore.setState({
         ...seed,
@@ -149,11 +133,11 @@ describe.each([
         terminalSplitRatio: 0.37,
         rightPaneRatio: 0.29,
       });
-      const before = panes();
+      const before = paneState();
       await act(async () => {
         await reveal();
       });
-      expect(panes()).toEqual(before);
+      expect(paneState()).toEqual(before);
       const offers = vi
         .mocked(toast)
         .mock.calls.filter(

@@ -163,7 +163,7 @@ describe("a close keeps full-screen CLI", () => {
     // the terminal — the pane's toggle restores from lastTerminalMode.
     useViewerStore.getState().setLayoutMode("viewer");
     expect(useViewerStore.getState().layoutMode).toBe("viewer");
-    // The bottom pane's own toggle (⌘\\) reopens it in its last terminal mode.
+    // The bottom pane's own toggle (⌘\) reopens it in its last terminal mode.
     const reopen = useViewerStore.getState();
     reopen.setLayoutMode(reopen.lastTerminalMode);
 

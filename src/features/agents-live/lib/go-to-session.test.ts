@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const spies = vi.hoisted(() => ({
   setActiveTerminalTab: vi.fn(),
-  toggleTerminalWithFocus: vi.fn(),
   revealKeepingPanes: vi.fn(),
   activateAndFocusTrayWorkspace: vi.fn(),
   focusTileBodyOwner: vi.fn(),
@@ -29,7 +28,6 @@ vi.mock("@/shared/stores/viewer-store", () => ({
   },
 }));
 vi.mock("@/features/viewer/lib/focus-cascade", () => ({
-  toggleTerminalWithFocus: spies.toggleTerminalWithFocus,
   activateAndFocusTrayWorkspace: spies.activateAndFocusTrayWorkspace,
 }));
 vi.mock("@/features/viewer/lib/reveal-keeps-panes", () => ({
@@ -62,7 +60,6 @@ const tab = (patch: Partial<Extract<SessionPlace, { kind: "tab" }>> = {}): Sessi
 });
 
 const FORBIDDEN = [
-  "toggleTerminalWithFocus",
   "sendWorkspaceToArea",
   "adoptTerminalSession",
   "revealDock",
@@ -83,7 +80,6 @@ describe("goToSession", () => {
     expect(goToSession(tab())).toBe("went");
     expect(spies.setActiveTerminalTab).toHaveBeenCalledWith("org/team", "tab-1", "ws-1");
     expect(spies.activateAndFocusTrayWorkspace).toHaveBeenCalledWith("org/team", "ws-1");
-    expect(spies.toggleTerminalWithFocus).not.toHaveBeenCalled();
     noForbidden();
   });
 
@@ -91,7 +87,6 @@ describe("goToSession", () => {
     goToSession(tab({ area: "fourth" }));
     expect(spies.setActiveTerminalTab).toHaveBeenCalledOnce();
     expect(spies.activateAndFocusTrayWorkspace).toHaveBeenCalledOnce();
-    expect(spies.toggleTerminalWithFocus).not.toHaveBeenCalled();
     noForbidden();
   });
 
@@ -101,12 +96,11 @@ describe("goToSession", () => {
       { handle: "h", sessionId: "s-1" },
       { inWorkspace: true },
     );
-    expect(spies.toggleTerminalWithFocus).not.toHaveBeenCalled();
     expect(spies.setActiveTerminalTab).not.toHaveBeenCalled();
     noForbidden();
   });
 
-  it("never shows a hidden bottom slot: the reveal rule gets the tab's workspace", () => {
+  it("hands the tab's workspace to the reveal rule", () => {
     goToSession(tab({ area: "bottom" }));
     expect(spies.revealKeepingPanes).toHaveBeenCalledWith("org/team", "ws-1");
     expect(spies.setActiveTerminalTab).toHaveBeenCalledOnce();
@@ -119,7 +113,6 @@ describe("goToSession", () => {
       "needs-view",
     );
     expect(spies.showAgent).not.toHaveBeenCalled();
-    expect(spies.toggleTerminalWithFocus).not.toHaveBeenCalled();
   });
 
   it("brings a minimized workspace back as a tile of its own, without swapping the focused one", () => {

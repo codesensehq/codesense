@@ -188,8 +188,8 @@ export interface ShowInputs {
   home?: SessionHome | null;
   /** The open tab sits in {@link ShowInputs.home}'s workspace. */
   openInHome?: boolean;
-  /** The open tab's workspace is drawn in the bottom slot, for a click that never shows it
-   *  ({@link ShowOptions.inWorkspace}). */
+  /** The open tab's workspace is drawn in the bottom slot, for a click on an agent, which opens it
+   *  in its own workspace ({@link ShowOptions.inWorkspace}). */
   openInBottom?: boolean;
 }
 
@@ -333,7 +333,7 @@ export function resolveAgentShow(
     home: inputs.home,
     ended: { runId: row.provenance?.runId || null, storyId: row.provenance?.storyId || null },
   });
-  // A tab in the bottom slot, for a click that never shows that slot: brought into its workspace.
+  // A tab in the bottom slot, for a click on an agent: brought into its own workspace (D67).
   if (
     open?.tile === "live" &&
     inputs.openInBottom &&
@@ -613,14 +613,16 @@ function releaseBackgroundSlot(handle: string, after?: () => void): void {
     .finally(() => after?.());
 }
 
-/** Focus the tab Show brought up in `teamKey`'s workspace `workspaceId`, the panes left as they are. */
+/** Focus the tab Show brought up in `teamKey`'s workspace `workspaceId` (the active one when
+ *  omitted). No Show opens a pane: {@link revealKeepingPanes}. */
 function focusTab(
   teamKey: string,
   workspaceId: string | undefined,
-  opts: ShowOptions & { name: string },
+  name: string,
+  preserveFocus = false,
 ): void {
-  revealKeepingPanes(teamKey, workspaceId, opts.name);
-  if (opts.preserveFocus) activateAndFocus({ teamKey, focus: "preserve-focus" });
+  revealKeepingPanes(teamKey, workspaceId, name);
+  if (preserveFocus) activateAndFocus({ teamKey, focus: "preserve-focus" });
   else focusActiveWorkspaceTerminal(teamKey);
 }
 
@@ -643,8 +645,7 @@ export interface ShowOptions {
    *  story picks. */
   into?: string;
   /** A click on an agent (the agent list's): with main a workspace slot, it opens as a tab in the
-   *  workspace it belongs to, never in the bottom slot (D67). No Show opens a pane
-   *  ({@link revealKeepingPanes}). */
+   *  workspace it belongs to, never in the bottom slot (D67). */
   inWorkspace?: boolean;
 }
 
@@ -714,6 +715,8 @@ export async function runShowPlan(
     const isLive = (id: string) => st.workspaces[teamKey]?.some((w) => w.id === id) ?? false;
     const back = findTabLocationBySessionId(selectTerminalTabIndex(st), sessionId);
     const hidden = findTabLocationBySessionId(selectHiddenTerminalTabIndex(st), sessionId);
+    // Where the tab now is; an adopted one joins `target`, else the active workspace.
+    let shownIn: string | undefined = target ?? undefined;
     if (
       back &&
       back.teamKey === teamKey &&
@@ -722,6 +725,7 @@ export async function runShowPlan(
     ) {
       // Opening its workspace may already have brought its tab back: focus that one.
       if (!switchToTeam(teamKey, back.workspaceId, back.tab.id)) return "refused";
+      shownIn = back.workspaceId;
     } else if (
       target &&
       hidden &&
@@ -736,19 +740,14 @@ export async function runShowPlan(
       if (!isCurrent()) return "superseded";
       if (!switchToTeam(teamKey, target ?? undefined)) return "refused";
     }
-    if (mayFocus(teamKey)) {
-      const at = findTabLocationBySessionId(
-        selectTerminalTabIndex(useViewerStore.getState()),
-        sessionId,
-      );
-      focusTab(teamKey, at?.teamKey === teamKey ? at.workspaceId : undefined, opts);
-    }
+    if (mayFocus(teamKey)) focusTab(teamKey, shownIn, opts.name, opts.preserveFocus);
     return true;
   };
   switch (plan.kind) {
     case "tab": {
       if (!switchToTeam(plan.teamKey, plan.workspaceId, plan.tabId)) return refused();
-      if (mayFocus(plan.teamKey)) focusTab(plan.teamKey, plan.workspaceId, opts);
+      if (mayFocus(plan.teamKey))
+        focusTab(plan.teamKey, plan.workspaceId, opts.name, opts.preserveFocus);
       const shown = plan.minimized ? "restored" : "tab";
       if (!plan.held) return { shown };
       const notice = heldNotice(plan.held, opts.name);
@@ -760,7 +759,8 @@ export async function runShowPlan(
         .getState()
         .restoreHiddenTerminalTab(plan.teamKey, plan.workspaceId, plan.tabId);
       if (!switchToTeam(plan.teamKey, plan.workspaceId, plan.tabId)) return refused();
-      if (mayFocus(plan.teamKey)) focusTab(plan.teamKey, plan.workspaceId, opts);
+      if (mayFocus(plan.teamKey))
+        focusTab(plan.teamKey, plan.workspaceId, opts.name, opts.preserveFocus);
       if (mayFocus(plan.teamKey)) releaseBackgroundSlot(row.handle, opts.onAfterForeground);
       return { shown: "restored" };
     }
@@ -925,8 +925,11 @@ export async function showAgent(
   try {
     const inputs = readShowInputs(row, teamKey, opts.storyTeamKey);
     // With main a workspace slot, a tab the bottom slot draws comes into its own workspace.
-    const slotted = opts.inWorkspace === true && isMainSlot(useViewerStore.getState());
-    if (slotted && inputs.open?.tile === "live") {
+    if (
+      opts.inWorkspace === true &&
+      isMainSlot(useViewerStore.getState()) &&
+      inputs.open?.tile === "live"
+    ) {
       inputs.openInBottom =
         areaOfWorkspace(inputs.open.teamKey, inputs.open.workspaceId) === BOTTOM_AREA;
     }

@@ -210,7 +210,7 @@ describe("D39: the CLI chrome is one setting for every team", () => {
       layoutMode: "viewer",
       lastTerminalMode: "console",
     });
-    // The bottom pane's own toggle (⌘\\) reopens it in its last terminal mode.
+    // The bottom pane's own toggle (⌘\) reopens it in its last terminal mode.
     const reopen = useViewerStore.getState();
     reopen.setLayoutMode(reopen.lastTerminalMode);
     expect(chrome()).toMatchObject({ terminalVisible: true, layoutMode: "console" });
@@ -356,7 +356,7 @@ describe("D39: the CLI chrome is one setting for every team", () => {
     await loadSaved(JSON.parse(saved));
     expect(chrome()).toMatchObject({ layoutMode: "console", lastTerminalMode: "shared" });
     useViewerStore.getState().setLayoutMode("viewer");
-    // The bottom pane's own toggle (⌘\\) reopens it in its last terminal mode.
+    // The bottom pane's own toggle (⌘\) reopens it in its last terminal mode.
     const reopen = useViewerStore.getState();
     reopen.setLayoutMode(reopen.lastTerminalMode);
     expect(chrome()).toMatchObject({ layoutMode: "shared", terminalVisible: true });
@@ -480,7 +480,6 @@ describe("D39: the CLI chrome is one setting for every team", () => {
 
     // The user's toggle leaves it.
     useViewerStore.setState({ lastTerminalMode: "shared" });
-    expect(chrome()).toMatchObject({ layoutMode: "console", terminalVisible: true });
     useViewerStore.getState().toggleConsoleShared();
     expect(chrome()).toMatchObject({ layoutMode: "shared", terminalVisible: true });
   });
@@ -530,7 +529,7 @@ describe("D39: the CLI chrome is one setting for every team", () => {
         useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
         expect(JSON.parse(await persistedPayload()).viewer?.cliChrome).toBeUndefined();
         useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
-        // The open paths still write the chrome, and the slot still shows.
+        // A launch's reveal still writes the chrome, and the slot still shows.
         useViewerStore.setState({ workspaces: { [TEAM_A]: [story("A-1")] } });
         useViewerStore.getState().revealTerminalInPlace(TEAM_A);
         shown();

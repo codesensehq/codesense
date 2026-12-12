@@ -961,7 +961,7 @@ describe("⌘⇧J — the one jump to what needs you", () => {
     expect(s().activeWorkspace[TEAM]).toBe(FOURTH);
   });
 
-  it("the focused tile's question over a collapsed terminal pane: the pane opens before focus goes in", async () => {
+  it("the focused tile's question over a collapsed terminal pane: the pane stays collapsed and the jump offers it", async () => {
     useViewerStore.setState({
       layoutMode: "viewer",
       terminalVisible: false,
@@ -971,7 +971,11 @@ describe("⌘⇧J — the one jump to what needs you", () => {
     terminal("t1").focus();
     pressJump();
     await waitFor(() => expect(banner(WS)?.contains(document.activeElement)).toBe(true));
-    expect(s().layoutMode).not.toBe("viewer");
+    expect(s().layoutMode).toBe("viewer");
+    expect(toast).toHaveBeenCalledWith(
+      "That terminal is in the bottom pane, which is hidden.",
+      expect.objectContaining({ action: expect.objectContaining({ label: "Open bottom pane" }) }),
+    );
   });
 
   it.each([
@@ -996,6 +1000,8 @@ describe("⌘⇧J — the one jump to what needs you", () => {
         },
       });
       onTestFinished(stop);
+      // The terminal is on screen: the person is typing in it.
+      useViewerStore.setState({ layoutMode: "shared", terminalVisible: true });
       render(<TerminalArea />);
       terminal("t1").focus();
       act(() => useViewerStore.getState().setSessionAiStatus("t3", "needs-permission"));

@@ -10,13 +10,9 @@
  */
 import { toast } from "sonner";
 
-import {
-  areaOfWorkspace,
-  sendWorkspaceToArea,
-  slotAreas,
-  workspaceScopeOf,
-} from "@/features/shell/slots/slot-areas";
+import { areaOfWorkspace } from "@/features/shell/slots/slot-areas";
 import { toggleTerminalWithFocus } from "@/features/viewer/lib/focus-cascade";
+import { showInPrimaryArea } from "@/features/viewer/lib/named-workspaces-app";
 import {
   BOTTOM_AREA,
   isMainSlot,
@@ -35,13 +31,13 @@ export function revealKeepingPanes(teamKey: string, workspaceId?: string, name?:
   if (isMainSlot(st)) {
     // Main draws every workspace no other area holds.
     if (!id || areaOfWorkspace(teamKey, id) !== BOTTOM_AREA) return;
-    const key = workspaceScopeOf(teamKey, id);
-    const primary = slotAreas().find((a) => a.primary);
-    if (key && primary && sendWorkspaceToArea(key, primary.id)) return;
+    if (showInPrimaryArea(teamKey, id)) return;
   }
   toast(
     `${name ? `${name}'s terminal` : "That terminal"} is in the bottom pane, which is hidden.`,
     {
+      // One offer at a time: a repeated reveal replaces it.
+      id: "reveal-bottom-pane-hidden",
       action: { label: "Open bottom pane", onClick: () => toggleTerminalWithFocus(teamKey) },
     },
   );
