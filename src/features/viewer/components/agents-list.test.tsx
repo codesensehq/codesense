@@ -379,9 +379,6 @@ const revealAgentsWorkspace = vi.fn((teamKey: string, workspaceId: string) => {
 });
 const restoreHiddenTerminalTab = vi.fn();
 const setWorkspacePanelWidth = vi.fn();
-const expandTerminalOnOpen = vi.fn(() => {
-  terminalVisible = true;
-});
 const revealTerminalInPlace = vi.fn(() => {
   terminalVisible = true;
 });
@@ -532,7 +529,6 @@ const storeState = () => ({
   setActiveTerminalTab,
   activateTrayWorkspace,
   adoptTerminalSession,
-  expandTerminalOnOpen,
   revealTerminalInPlace,
   terminalVisible,
   layoutMode: null,
