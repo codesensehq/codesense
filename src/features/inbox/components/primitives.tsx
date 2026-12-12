@@ -26,6 +26,7 @@ import {
   peekFile,
 } from "@/features/viewer/lib/quick-view-store";
 import { hasMod } from "@/shared/lib/shortcuts/keystroke";
+import { sendTextToTerminal } from "@/shared/lib/send-to-terminal";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
 import { isNotFound, openFromRemote } from "@/features/viewer/lib/remote-file-view";
@@ -409,14 +410,18 @@ export function inboxMediaLoader(m: ConversationMessage): MediaLoader {
 }
 
 /** The file a message names (its primary file, else its open-file click) as a chip. With tiles
- *  on, a click peeks at it in the quick view and ⌘-click opens it as a tile at once; with tiles
- *  off it opens in a viewer tab. The path is resolved inside the message's team, as the Inbox
+ *  on, a click peeks at it in the quick view, and ↵, a double click or ⌘-click opens it as a tile
+ *  at once; with tiles off it opens in a viewer tab. ⌥-click puts its path in the active session's
+ *  prompt. The path is resolved inside the message's team, as the Inbox
  *  pane's chip resolves it, and opened as the person's own open (it may switch team). */
 export function OpenFileChip({ m }: { m: ConversationMessage }) {
   const [error, setError] = useState<string | null>(null);
   const file = m.primaryFile || (m.onClick?.type === "open-file" ? m.onClick.path : null);
   if (!file) return null;
-  const open = (direct: boolean) => {
+  // A click (or Space) peeks; ↵, a double click or ⌘-click goes there; ⌥-click puts the file's
+  // path in the active session's prompt, as the nav's rows do.
+  const open = (how: "peek" | "go" | "insert") => {
+    const direct = how === "go";
     setError(null);
     const { org, team } = m.team;
     const known = useOrgStore
@@ -429,6 +434,10 @@ export function OpenFileChip({ m }: { m: ConversationMessage }) {
     const page = join(pathToTeamContentDirSync(known.org_root, team), "inbox.html");
     resolveOpenPath(file, (path) => bridgeResolveOpenTarget(page, path, team))
       .then(async ({ target, hash }) => {
+        if (how === "insert") {
+          sendTextToTerminal(target.path);
+          return;
+        }
         if (!direct && (await tilesEnabled())) {
           peekFile({ ...target, ...(hash ? { hash } : {}) });
           return;
@@ -454,7 +463,13 @@ export function OpenFileChip({ m }: { m: ConversationMessage }) {
         className="ibx-chip"
         title={`Open ${file}`}
         {...{ [QUICK_VIEW_TRIGGER_ATTR]: "" }}
-        onClick={(e) => open(hasMod(e))}
+        onClick={(e) => open(e.altKey ? "insert" : hasMod(e) ? "go" : "peek")}
+        onDoubleClick={() => open("go")}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" || e.shiftKey || e.altKey) return;
+          e.preventDefault();
+          open("go");
+        }}
       >
         {file}
       </button>
