@@ -46,6 +46,7 @@ import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import {
   cellsOfTeam,
   restoreCellTabs,
+  restoredShellKeys,
   savesTab,
   useTileCellTabs,
 } from "@/shared/stores/tile-cell-tabs";
@@ -333,7 +334,11 @@ function restoreTabs(f: LayoutFile): void {
   const teamKey = teamOfTarget(f.target);
   if (seed === null || teamKey === null) return;
   f.restored = true;
-  if (!f.tree || f.tabs.size === 0) return;
+  if (!f.tree) return;
+  // A shell tile of its own is put back too: its place outlasts its session.
+  for (const leaf of leafIds(f.tree))
+    if (tileRefOfKey(leaf)?.kind === "shell") restoredShellKeys.add(leaf);
+  if (f.tabs.size === 0) return;
   const shown = new Set(leafIds(f.tree));
   useTileCellTabs.getState().update(teamKey, (cells) => {
     let next = cells;
