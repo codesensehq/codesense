@@ -2,9 +2,10 @@
 /**
  * The names of tile groups. A group (a tile of tabs, or a single view) is named like a new
  * terminal tab unless a person or an agent renamed it: the name is
- * `memorableNameFromString(seed)`, the seed being the session of the group's first terminal tab
- * (so the group reads as that tab does), else its tile id. It is made unique within the scope
- * with `#2`, `#3`, … on the seed. Only a rename is stored, by scope and tile
+ * `memorableNameFromString(seed)`, the seed being the group's tile id, so tabs opening in it, or
+ * switching, never rename it. (Its id does change when the tab it was opened from leaves it:
+ * `tile-keys.ts` gives the tile its next tab's id.) It is made unique within the scope with `#2`,
+ * `#3`, … on the seed. Only a rename is stored, by scope and tile
  * id, so a group never renamed keeps no entry and an empty rename goes back to its default. A
  * minimized group keeps its name on its closed entry (`tile-keys.ts`).
  *
@@ -102,30 +103,39 @@ export function renamesOf(scopeId: string, cells: readonly string[]): Record<str
   return names;
 }
 
-/** The session a group's default name comes from: its first terminal tab (a new terminal tab is
- *  named from its session), else the tile's own id. It is the first, not the shown, tab, so the
- *  name doesn't change as the person switches tabs. */
-export function groupSeedOf(cell: string, tabs: readonly string[] = []): string {
-  return (
-    tabs.find((key) => {
-      const kind = tileKindOf(key);
-      return kind === "agent" || kind === "shell";
-    }) ?? cell
-  );
+/** What a group's default name comes from: its tile id, which no tab opening in it changes. A
+ *  group opened from a terminal has that terminal's session for its id, so it reads as its tab
+ *  does. */
+export function groupSeedOf(cell: string): string {
+  return cell;
+}
+
+/** The seed a group's default came from before its tile id seeded it: its first terminal tab.
+ *  A name saved then still reads as a default (`isDefaultGroupName`). */
+function firstTerminalOf(tabs: readonly string[]): string | undefined {
+  return tabs.find((key) => {
+    const kind = tileKindOf(key);
+    return kind === "agent" || kind === "shell";
+  });
+}
+
+/** A group header's name: the one read for it (`named`, a rename or its default), else its own
+ *  default, never its shown tab's, so the header holds as tabs come and go. */
+export function groupHeaderName(cell: string, named: string | null | undefined): string {
+  return named ?? defaultGroupName(groupSeedOf(cell), new Set());
 }
 
 /**
  * The names of `cells`, in order, for scope `scopeId`: a rename, else the default made unique
  * among the renames, the names `taken` (the minimized groups') and the defaults before it.
- * `tabsOf` gives a cell's tabs, whose first terminal seeds its default; `defaultOf` gives a group
- * a default of its own (a workspace's tile: its workspace's name), used as it is.
+ * `defaultOf` gives a group a default of its own (a workspace's tile: its workspace's name), used
+ * as it is.
  */
 export function groupNamesOf(
   scopeId: string,
   cells: readonly string[],
   taken: Iterable<string> = [],
   byScope: NamesByScope = useTileGroupNames.getState().byScope,
-  tabsOf: (cell: string) => readonly string[] | undefined = () => undefined,
   defaultOf: (cell: string) => string | undefined = () => undefined,
 ): Map<string, string> {
   const own = byScope[scopeId] ?? {};
@@ -135,7 +145,7 @@ export function groupNamesOf(
   for (const cell of cells) {
     let name = own[cell] ?? defaultOf(cell);
     if (name === undefined) {
-      name = defaultGroupName(groupSeedOf(cell, tabsOf(cell)), used);
+      name = defaultGroupName(groupSeedOf(cell), used);
       used.add(name);
     }
     names.set(cell, name);
@@ -159,13 +169,13 @@ export function tileGroupNameProblem(name: string): string | null {
 }
 
 /** Whether `name` is what `cell`'s default gives, with `tabs` its tabs: a memorable name of its
- *  seed (the tile id, or its first terminal's session), or one made unique. */
+ *  tile id, or of its first terminal's session (the seed before), or one made unique. */
 export function isDefaultGroupName(
   cell: string,
   name: string,
   tabs: readonly string[] = [],
 ): boolean {
-  return [cell, groupSeedOf(cell, tabs)].some((base) =>
+  return [cell, firstTerminalOf(tabs) ?? cell].some((base) =>
     [base, ...Array.from({ length: 19 }, (_, i) => `${base}#${i + 2}`)].some(
       (seed) => memorableNameFromString(seed) === name,
     ),
