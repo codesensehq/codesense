@@ -84,6 +84,11 @@ thread_local! {
     static TABS: RefCell<HashMap<String, Tab>> = RefCell::new(HashMap::new());
 }
 
+/// Runs `f` on this thread's tabs, through a `LocalKey::with` the X1 census can resolve.
+fn with_tabs<R>(f: impl FnOnce(&RefCell<HashMap<String, Tab>>) -> R) -> R {
+    std::thread::LocalKey::with(&TABS, f)
+}
+
 /// One Browser tab's views, on the main thread.
 struct Tab {
     browser: Browser,
@@ -218,7 +223,7 @@ pub struct OverlayHandle {
 #[allow(dead_code)]
 pub fn overlay(key: &str) -> Option<OverlayHandle> {
     MainThreadMarker::new()?;
-    TABS.with(|tabs| {
+    with_tabs(|tabs| {
         tabs.borrow().get(key).map(|tab| OverlayHandle {
             view: Retained::into_super(tab.overlay.clone()),
             frame: tab.frame,
@@ -230,7 +235,7 @@ pub fn overlay(key: &str) -> Option<OverlayHandle> {
 
 /// The bundle's `Contents/`, from the app's executable in `Contents/MacOS/`.
 fn contents_dir() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
+    let exe = Result::ok(std::env::current_exe())?;
     Some(exe.parent()?.parent()?.to_path_buf())
 }
 
@@ -285,7 +290,7 @@ pub async fn started(app: &AppHandle) -> Result<(), String> {
     START_WAITERS.lock().unwrap().push(tx);
     let _ = APP.set(app.clone());
     if !START_PENDING.swap(true, Ordering::SeqCst) {
-        let _ = std::thread::Builder::new().name("browser-engine-start".into()).spawn(|| {
+        let _ = std::thread::Builder::name(std::thread::Builder::new(), "browser-engine-start".into()).spawn(|| {
             let started = || !START_PENDING.load(Ordering::SeqCst);
             if !super::post_until(started, post_start_event, START_TRIES, START_RETRY) {
                 // Not started in time: the ask ends, so the next tab's starts a new one.
@@ -383,7 +388,7 @@ fn on_start_event() {
             }
         }
     };
-    for waiter in START_WAITERS.lock().unwrap().drain(..) {
+    for waiter in Vec::drain(&mut *START_WAITERS.lock().unwrap(), ..) {
         let _ = waiter.send(result.clone());
     }
 }
@@ -398,8 +403,7 @@ fn start(app: &AppHandle, root: &Path) -> Result<(), String> {
     let contents = contents_dir().ok_or(ENGINE_MISSING)?;
 
     // The engine's log stays in the app's cache folder; the profile is the person's own.
-    let logs = app
-        .path()
+    let logs = Manager::path(app)
         .app_cache_dir()
         .map_err(|e| e.to_string())?
         .join("browser-engine");
@@ -422,7 +426,7 @@ fn start(app: &AppHandle, root: &Path) -> Result<(), String> {
         ..Default::default()
     };
     // A mock keychain stores the profile's cookies under a fixed key: never.
-    if let Some(arg) = std::env::args().find(|a| is_mock_keychain_switch(a)) {
+    if let Some(arg) = Iterator::find(&mut std::env::args(), |a| is_mock_keychain_switch(a)) {
         return Err(format!("The browser engine won't start with {arg}: cookies need the Keychain."));
     }
     let args = cef::args::Args::new();
@@ -563,7 +567,7 @@ extern "C" fn pump_fired(_timer: *mut c_void, _info: *mut c_void) {
     }
     do_message_loop_work();
     IN_WORK.store(false, Ordering::SeqCst);
-    let has_tabs = TABS.with(|tabs| !tabs.borrow().is_empty());
+    let has_tabs = with_tabs(|tabs| !HashMap::is_empty(&tabs.borrow()));
     if let Some(beat) = super::heartbeat(has_tabs) {
         schedule_work(beat.as_millis() as i64);
     }
@@ -578,7 +582,7 @@ fn watch_person_input() {
         // No Browser tab shown: the event is none of ours, at once (every key the person types).
         // The tabs are only read: when something holding them pumped this event (a nested loop),
         // the event passes through untouched rather than panic inside AppKit, which would abort.
-        let shown = TABS.with(|tabs| tabs.try_borrow().is_ok_and(|tabs| tabs.values().any(|tab| tab.shown)));
+        let shown = with_tabs(|tabs| tabs.try_borrow().is_ok_and(|tabs| tabs.values().any(|tab| tab.shown)));
         if !shown {
             return event.as_ptr();
         }
@@ -618,12 +622,12 @@ fn tab_of_event(e: &NSEvent) -> Option<String> {
     let in_window = |tab: &Tab| {
         tab.shown && tab.cef_view.window().as_deref().map(|w| w as *const _) == Some(&*window as *const _)
     };
-    if !TABS.with(|tabs| tabs.try_borrow().is_ok_and(|tabs| tabs.values().any(in_window))) {
+    if !with_tabs(|tabs| tabs.try_borrow().is_ok_and(|tabs| tabs.values().any(in_window))) {
         return None;
     }
     let first_responder = if is_key { window.firstResponder() } else { None };
-    TABS.with(|tabs| {
-        tabs.try_borrow().ok()?.iter().find_map(|(key, tab)| {
+    with_tabs(|tabs| {
+        Result::ok(tabs.try_borrow())?.iter().find_map(|(key, tab)| {
             if !tab.shown || tab.cef_view.window().as_deref().map(|w| w as *const _) != Some(&*window as *const _) {
                 return None;
             }
@@ -652,7 +656,7 @@ fn responder_in(responder: &NSResponder, view: &NSView) -> bool {
 
 /// Whether tab `key`'s page holds its window's keyboard already.
 fn holds_keyboard(key: &str) -> bool {
-    TABS.with(|tabs| {
+    with_tabs(|tabs| {
         tabs.try_borrow().is_ok_and(|tabs| {
             tabs.get(key).is_some_and(|tab| {
                 let window = tab.cef_view.window();
@@ -684,7 +688,7 @@ wrap_display_handler! {
 
         /// A page entered or left fullscreen (a video's fullscreen button, `requestFullscreen`).
         fn on_fullscreen_mode_change(&self, _browser: Option<&mut Browser>, fullscreen: c_int) {
-            TABS.with(|tabs| {
+            with_tabs(|tabs| {
                 if let Some(tab) = tabs.borrow_mut().get_mut(&self.key) {
                     cover(tab, fullscreen != 0);
                 }
@@ -794,7 +798,7 @@ wrap_life_span_handler! {
             _extra_info: Option<&mut Option<DictionaryValue>>,
             _no_javascript_access: Option<&mut c_int>,
         ) -> c_int {
-            let content = TABS.with(|tabs| tabs.borrow().get(&self.key).map(|tab| tab.content.clone()));
+            let content = with_tabs(|tabs| tabs.borrow().get(&self.key).map(|tab| tab.content.clone()));
             if let (Some(content), Some(window_info), Some(client)) = (content, window_info, client) {
                 let popup = popup_of(&self.key);
                 // Opened by the person's own click (a "Sign in with" button), the popup is theirs to
@@ -821,11 +825,11 @@ wrap_life_span_handler! {
         /// tab beside its opener.
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             let Some(event) = popup_event(&self.key, false) else { return };
-            if TABS.with(|tabs| tabs.borrow().contains_key(&self.key)) {
+            if with_tabs(|tabs| tabs.borrow().contains_key(&self.key)) {
                 return;
             }
             let (Some(browser), Some(mtm)) = (browser, MainThreadMarker::new()) else { return };
-            let Some(content) = TABS.with(|tabs| tabs.borrow().get(&event.opener).map(|tab| tab.content.clone())) else {
+            let Some(content) = with_tabs(|tabs| tabs.borrow().get(&event.opener).map(|tab| tab.content.clone())) else {
                 return;
             };
             if adopt(mtm, &self.key, browser.clone(), content).is_ok() {
@@ -967,15 +971,12 @@ fn content_view(window: &WebviewWindow) -> Result<Retained<NSView>, String> {
 
 /// The window's web page's frame in its content view: the tile rects are in its coordinates.
 fn page_frame(content: &NSView) -> NSRect {
-    content
-        .subviews()
-        .iter()
-        .find(|view| {
-            let class = view.class().name().to_string_lossy();
-            class.contains("WebView") && !class.contains("CodeSense")
-        })
-        .map(|view| view.frame())
-        .unwrap_or_else(|| content.bounds())
+    Iterator::find(&mut content.subviews().iter(), |view| {
+        let class = objc2::runtime::AnyClass::name(view.class()).to_string_lossy();
+        class.contains("WebView") && !class.contains("CodeSense")
+    })
+    .map(|view| view.frame())
+    .unwrap_or_else(|| content.bounds())
 }
 
 /// CSS rect (x, y, w, h) of the page, in the content view's coordinates.
@@ -1065,7 +1066,7 @@ pub fn open(window: &WebviewWindow, key: &str, url: &str) -> Result<(), String> 
     }
     let mtm = MainThreadMarker::new().ok_or("not on the main thread")?;
     let content = content_view(window)?;
-    let reopened = TABS.with(|tabs| {
+    let reopened = with_tabs(|tabs| {
         let mut tabs = tabs.borrow_mut();
         let Some(tab) = tabs.get_mut(key) else { return false };
         tab.released = false;
@@ -1082,7 +1083,7 @@ pub fn open(window: &WebviewWindow, key: &str, url: &str) -> Result<(), String> 
             &Rect { x: 0, y: 0, width: INITIAL_SIZE.0, height: INITIAL_SIZE.1 },
         );
     let mut client = TabClient::new(key.to_string());
-    let start = if url.is_empty() { "about:blank" } else { url };
+    let start = if str::is_empty(url) { "about:blank" } else { url };
     let browser = browser_host_create_browser_sync(
         Some(&window_info),
         Some(&mut client),
@@ -1115,7 +1116,7 @@ fn adopt(mtm: MainThreadMarker, key: &str, browser: Browser, content: Retained<N
     let overlay = OverlayView::new(mtm, cef_view.frame());
     overlay.setHidden(true);
     content.addSubview_positioned_relativeTo(&overlay, NSWindowOrderingMode::Above, Some(&cef_view));
-    TABS.with(|tabs| {
+    with_tabs(|tabs| {
         tabs.borrow_mut().insert(
             key.to_string(),
             Tab {
@@ -1138,7 +1139,7 @@ fn adopt(mtm: MainThreadMarker, key: &str, browser: Browser, content: Retained<N
 
 pub fn place(window: &WebviewWindow, key: &str, rect: [f64; 4], visible: bool) {
     let Ok(content) = content_view(window) else { return };
-    TABS.with(|tabs| {
+    with_tabs(|tabs| {
         let mut tabs = tabs.borrow_mut();
         let Some(tab) = tabs.get_mut(key) else { return };
         if tab.released {
@@ -1168,7 +1169,7 @@ pub fn place(window: &WebviewWindow, key: &str, rect: [f64; 4], visible: bool) {
 }
 
 pub fn navigate(key: &str, url: &str) -> Result<(), String> {
-    TABS.with(|tabs| {
+    with_tabs(|tabs| {
         let tabs = tabs.borrow();
         let tab = tabs.get(key).ok_or("no such Browser tab")?;
         let frame = tab.browser.main_frame().ok_or("the page has no frame")?;
@@ -1179,7 +1180,7 @@ pub fn navigate(key: &str, url: &str) -> Result<(), String> {
 }
 
 pub fn go(key: &str, way: &str) -> Result<(), String> {
-    TABS.with(|tabs| {
+    with_tabs(|tabs| {
         let tabs = tabs.borrow();
         let browser = &tabs.get(key).ok_or("no such Browser tab")?.browser;
         if way != "stop" {
@@ -1198,7 +1199,7 @@ pub fn go(key: &str, way: &str) -> Result<(), String> {
 
 /// Sends one DevTools message (its `id` set) to the tab's page; the observer hands back the answer.
 pub fn send_cdp(key: &str, message: &str) -> Result<(), String> {
-    TABS.with(|tabs| {
+    with_tabs(|tabs| {
         let tabs = tabs.borrow();
         let host = tabs.get(key).and_then(|tab| tab.browser.host()).ok_or(ENGINE_MISSING)?;
         if host.send_dev_tools_message(Some(message.as_bytes())) == 1 {
@@ -1211,12 +1212,12 @@ pub fn send_cdp(key: &str, message: &str) -> Result<(), String> {
 
 /// The page is on screen, so a picture of it is worth taking.
 pub fn snapshot_ready(key: &str) -> bool {
-    TABS.with(|tabs| tabs.borrow().get(key).is_some_and(|tab| tab.shown))
+    with_tabs(|tabs| tabs.borrow().get(key).is_some_and(|tab| tab.shown))
 }
 
 /// Hides the page until it is placed visible again.
 pub fn suspend(key: &str) {
-    TABS.with(|tabs| {
+    with_tabs(|tabs| {
         if let Some(tab) = tabs.borrow_mut().get_mut(key) {
             show(key, tab, false);
         }
@@ -1225,7 +1226,7 @@ pub fn suspend(key: &str) {
 
 /// The tab closed: hidden now, destroyed by [`close`] unless it opens again first.
 pub fn release(key: &str) {
-    TABS.with(|tabs| {
+    with_tabs(|tabs| {
         if let Some(tab) = tabs.borrow_mut().get_mut(key) {
             cover(tab, false);
             show(key, tab, false);
@@ -1236,7 +1237,7 @@ pub fn release(key: &str) {
 
 /// Destroys a released tab's browser and views. A tab opened again since is kept.
 pub fn close(key: &str) {
-    let tab = TABS.with(|tabs| {
+    let tab = with_tabs(|tabs| {
         let mut tabs = tabs.borrow_mut();
         if tabs.get(key).is_some_and(|tab| tab.released) {
             tabs.remove(key)
@@ -1258,7 +1259,7 @@ fn gone(key: &str) {
     super::pointer::forget(key);
     with_app(|app| {
         if let Some(drives) = app.try_state::<std::sync::Arc<crate::apps::browser_drive::BrowserDrives>>() {
-            drives.forget(key);
+            crate::apps::browser_drive::BrowserDrives::forget(&drives, key);
         }
     });
 }
@@ -1280,7 +1281,8 @@ pub fn shutdown() {
         return;
     }
     STOPPING.store(true, Ordering::SeqCst);
-    let tabs: Vec<(String, Tab)> = TABS.with(|tabs| tabs.borrow_mut().drain().collect());
+    let tabs: Vec<(String, Tab)> =
+        with_tabs(|tabs| HashMap::drain(&mut tabs.borrow_mut()).collect());
     for (key, tab) in tabs {
         destroy(tab);
         gone(&key);

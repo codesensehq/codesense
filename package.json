@@ -84,7 +84,7 @@
     "check:foreman-page": "node scripts/foreman-page.mjs --check",
     "check:api-skew": "node scripts/check-api-skew.mjs",
     "lint:fix": "eslint --fix . && prettier --write .",
-    "tauri": "set -a; [ -f src-tauri/.env ] && . src-tauri/.env; set +a; tauri",
+    "tauri": "set -a; [ -f src-tauri/.env ] && . src-tauri/.env; set +a; export CEF_PATH=\"${CEF_PATH:-$PWD/src-tauri/resources/fetched/cef}\"; tauri",
     "gen:verbs": "node scripts/generate-verb-registry.mjs --export",
     "gen:verbs:check": "node scripts/generate-verb-registry.mjs --check",
     "test:verbs-codegen": "node --test scripts/generate-verb-registry.node-test.mjs",
