@@ -501,7 +501,8 @@ fn emit_hook_status<R: tauri::Runtime>(
     if let (Some(conversation), None) = (Option::as_deref(&event.cli_session), &payload.agent_id) {
         use crate::commands::dashboard_launch::{DashboardLaunchState, ResumeFacts};
         if let Some(launch) = tauri::Manager::try_state::<DashboardLaunchState>(app) {
-            launch.note_resume(
+            DashboardLaunchState::note_resume(
+                &launch,
                 tab_session_id,
                 ResumeFacts {
                     cli: String::from("claude"),

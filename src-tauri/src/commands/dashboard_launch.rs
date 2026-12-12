@@ -2025,10 +2025,10 @@ impl DashboardLaunchState {
     /// doesn't know, or one whose conversation is unchanged, writes nothing.
     pub(crate) fn note_resume(&self, session_id: &str, facts: persistence::ResumeFacts) -> bool {
         let mut inner = self.lock();
-        let Some(handle) = inner.by_session.get(session_id).cloned() else {
+        let Some(handle) = Option::cloned(HashMap::get(&inner.by_session, session_id)) else {
             return false;
         };
-        let Some(entry) = inner.by_handle.get_mut(&handle) else {
+        let Some(entry) = HashMap::get_mut(&mut inner.by_handle, &handle) else {
             return false;
         };
         if Option::as_ref(&entry.resume) == Some(&facts) {
@@ -2218,7 +2218,7 @@ impl DashboardLaunchState {
                     || snap.deadline_ms.is_some()
                     || snap.worktree_dir.is_some()
                     || (snap.work_item.is_some() && snap.session_id.is_some())
-                    || resume.is_some()
+                    || Option::is_some(&resume)
             });
             let Some(snap) = record else {
                 if let Err(error) = store.remove(&handle) {
