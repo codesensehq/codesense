@@ -867,6 +867,8 @@ struct AgentOpened<'a> {
     team_key: Option<&'a str>,
     /// The person asked to be taken to it: the window focuses the opened tile.
     focus: bool,
+    /// The opening agent's own tile key: focus may move there while the person types in it.
+    agent_tile: Option<&'a str>,
     /// A joined tab becomes its tile's shown tab; otherwise it is added behind.
     activate: bool,
 }
@@ -1157,6 +1159,7 @@ pub fn tile_open<R: tauri::Runtime>(
             }
             .map(|ws| String::as_str(&ws.team_key)),
             focus: view.focus,
+            agent_tile: agent_tile.as_deref(),
             activate: view.activate,
         };
         let target = EventTarget::labeled(opened.shown.window.as_str());
