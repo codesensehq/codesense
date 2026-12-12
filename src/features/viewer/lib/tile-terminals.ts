@@ -278,11 +278,12 @@ function settleRestoredTerminals(s: ViewerState, rows: readonly SessionListRow[]
         // tab never ends its session.
         if (restoredTerminalKeys.has(key) && tileKindOf(key) === "shell") {
           const agentKey = terminalTileKeyOf(key, rows);
-          if (agentKey !== key) {
+          // Only while that key shows this very session: an agent's other session, or one that
+          // ended, keeps the tab it had.
+          if (agentKey !== key && runningSessionOfAgentKey(agentKey, rows) === key) {
             restoredTerminalKeys.delete(key);
-            if (!retargetAgentTab(teamKey, key, agentKey))
-              useTileCellTabs.getState().update(teamKey, (c) => closeTab(c, cell, key).cells);
-            restoredTerminalKeys.add(agentKey);
+            if (retargetAgentTab(teamKey, key, agentKey)) restoredTerminalKeys.add(agentKey);
+            else useTileCellTabs.getState().update(teamKey, (c) => closeTab(c, cell, key).cells);
             continue;
           }
         }

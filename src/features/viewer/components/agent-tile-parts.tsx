@@ -192,7 +192,8 @@ export function AgentTileStopHost() {
   return dialog;
 }
 
-/** The name the agent tab `tileKey` shows: its session's rename, else the agent's name. */
+/** The name the agent tab `tileKey` shows: its session's rename, else the name it is listed under, else
+ *  its key's. */
 function agentTabName(tileKey: string): string {
   const rows = useInboxSessionsStore.getState().sessions;
   const sessions = tileTabSessionsOf([tileKey], rows);
