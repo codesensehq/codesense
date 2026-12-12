@@ -6453,6 +6453,10 @@ let persistHeldBeforeLoad = false;
 let persistedLoadDone = false;
 let persistedLoadRunning = false;
 let savesWaitForLoad = false;
+/** The last load failed part way: memory holds defaults, or only some of the saved state, so a
+ *  save would write them over what is on disk (or patch every field it missed to null). No save
+ *  is written until a load succeeds. */
+let savesBlockedByFailedLoad = false;
 
 /** The boot watchdog's way past a stuck load: the window shows, but no save is written until
  *  the load has finished. */
@@ -13531,6 +13535,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       persistHeldBeforeLoad = true;
       return;
     }
+    if (savesBlockedByFailedLoad) return;
     debouncedPersist.trigger();
   },
 
@@ -13539,6 +13544,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       persistHeldBeforeLoad = true;
       return Promise.resolve();
     }
+    if (savesBlockedByFailedLoad) return Promise.resolve();
     // trigger() ensures a pending write exists, flush() cancels the
     // debounce timer and invokes the persist fn synchronously.
     debouncedPersist.trigger();
@@ -13572,6 +13578,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   loadPersistedState: async () => {
     logger.info("viewer", "loadPersistedState: loading");
     persistedLoadRunning = true;
+    let loadFailed = false;
     // The saved orders replace the live ones: nothing computed or queued over them survives.
     tileOrderCache.clear();
     provisionalMoves.clear();
@@ -14304,13 +14311,18 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
         loadLegacyGroups({}, true);
       }
     } catch (e) {
-      logger.error("viewer", `loadPersistedState: failed — ${e}`);
+      logger.error(
+        "viewer",
+        `loadPersistedState: failed — ${e}; nothing is saved until a load succeeds`,
+      );
       set({ stateLoaded: true, persistedStateRestored: true });
       layoutsRestored();
-      // The saved state was never read: a held write would put defaults over
-      // it. Drop it; the next real change persists normally.
+      // The saved state wasn't applied: any write would put defaults over it.
       persistHeldBeforeLoad = false;
+      savesBlockedByFailedLoad = true;
+      loadFailed = true;
     }
+    if (!loadFailed) savesBlockedByFailedLoad = false;
     persistedLoadDone = true;
     persistedLoadRunning = false;
     savesWaitForLoad = false;
