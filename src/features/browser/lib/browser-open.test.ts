@@ -26,6 +26,7 @@ vi.mock("@/shared/stores/tile-cell-tabs", async (original) => ({
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useTileFocus } from "@/shared/stores/tile-focus";
 import { routePopup } from "./browser-open";
+import { unasked } from "@/shared/lib/unasked-focus";
 
 const SCOPE = "acme:dev";
 const OPENER = "browser:site";
@@ -52,6 +53,15 @@ it("closes a popup that closed itself and shows its opener again", () => {
   routePopup({ key: POPUP, opener: OPENER, closed: true });
   expect(tiles.close).toHaveBeenCalledWith(SCOPE, POPUP);
   expect(tiles.open).toHaveBeenCalledWith(SCOPE, OPENER);
+});
+
+it("closes it as a change nobody pressed for, so the keyboard stays where the person is", () => {
+  tiles.cellOf[POPUP] = "c1";
+  const asked: boolean[] = [];
+  tiles.close.mockImplementationOnce(() => void asked.push(!unasked()));
+  tiles.open.mockImplementationOnce(() => void asked.push(!unasked()));
+  routePopup({ key: POPUP, opener: OPENER, closed: true });
+  expect(asked).toEqual([false, false]);
 });
 
 it("does nothing in a window that holds no opener", () => {

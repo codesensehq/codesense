@@ -13,6 +13,7 @@ import { pageTileKey } from "@/shared/tiling/tile-kinds";
 import { browserNavigate, type BrowserPopup } from "./browser-commands";
 import { newBrowserKey } from "./browser-engine";
 import { rememberAddress } from "./browser-recent";
+import { asAgent } from "@/shared/lib/unasked-focus";
 
 export const HISTORY_VIRTUAL_PATH = "virtual://browser-history";
 export const HISTORY_KEY = pageTileKey(HISTORY_VIRTUAL_PATH) ?? "page:browser-history";
@@ -61,7 +62,8 @@ function openPageBeside(from: string, page: string): void {
 /**
  * A page in Browser tab `opener` opened tab `key` as a popup (a sign-in window, `window.open`):
  * it opens in the opener's group and shows. Closing itself (a finished sign-in), its tab closes
- * and the opener shows again. A window that holds no opener does nothing.
+ * and the opener shows again, as a change nobody pressed for: focus moves only where the
+ * keyboard is free (`asAgent`). A window that holds no opener does nothing.
  */
 export function routePopup({ key, opener, closed }: BrowserPopup): void {
   if (!closed) {
@@ -69,10 +71,12 @@ export function routePopup({ key, opener, closed }: BrowserPopup): void {
     if (place) openKeyInTiles(place.scopeId, key);
     return;
   }
-  const popup = placeOfTab(key);
-  if (popup) closeKeyInTiles(popup.scopeId, key);
-  const back = placeOfTab(opener);
-  if (back) openKeyInTiles(back.scopeId, opener);
+  asAgent(() => {
+    const popup = placeOfTab(key);
+    if (popup) closeKeyInTiles(popup.scopeId, key);
+    const back = placeOfTab(opener);
+    if (back) openKeyInTiles(back.scopeId, opener);
+  });
 }
 
 /** Opens `url` in the Browser tab History was opened from, else in a new one beside History. */

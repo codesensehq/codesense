@@ -109,6 +109,7 @@ import {
   closeFocusedTile,
   closeTabIn,
   closeTabInTiles,
+  closeKeyInTiles,
   closeTileIn,
   arrangeTiles,
   cycleTileArrangement,
@@ -1258,6 +1259,19 @@ describe("a focus move nobody asked for", () => {
     await frames();
     expect(domFocus()[0]).toBe(BOARD);
     expect(focused()).toBe(BOARD);
+  });
+
+  it("an agent's close leaves the person typing in another tile, after the close's wait", async () => {
+    seed(TREE, PLAN);
+    draw(PLAN);
+    const typing = document.activeElement;
+    // The board shows the notes; the close asks first (it waits), then moves focus.
+    expect(asAgent(() => closeKeyInTiles(TEAM, NOTES))).toBe(true);
+    await settle();
+    await frames();
+    expect(tabsOf(cells(), BOARD).keys).not.toContain(NOTES);
+    expect(document.activeElement).toBe(typing);
+    expect(focused()).toBe(PLAN);
   });
 
   it("the person's own open still takes the keyboard from another tile", async () => {
