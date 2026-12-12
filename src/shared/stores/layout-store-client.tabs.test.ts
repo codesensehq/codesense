@@ -416,3 +416,24 @@ describe("a tab of a kind this build can't read", () => {
     expect(store.tabs.get("ws-a")?.tabs).toContain(STORY);
   });
 });
+
+describe("a saved leaf whose workspaceId and id differ", () => {
+  it("brings its tabs back on the tile the tree shows it as", async () => {
+    // An older save named the leaf by `id`; a later build moved it to `workspaceId`, which wins.
+    store.tree = TREE;
+    commands.groupRead.mockImplementation(async () => ({
+      rev: 1,
+      tree: {
+        kind: "split",
+        axis: "row",
+        sizes: [50, 50],
+        children: [
+          { kind: "leaf", id: "ws-old", workspaceId: "ws-a", tabs: ["ws-a", STORY], active: STORY },
+          { kind: "leaf", id: "ws-b", workspaceId: "ws-b" },
+        ],
+      },
+    }));
+    await launch();
+    expect(cells().get("ws-a")).toEqual({ keys: ["ws-a", STORY], active: STORY });
+  });
+});
