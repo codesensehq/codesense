@@ -494,7 +494,7 @@ export function resizeTileSplit(
  * screen.
  */
 export function undoTileLayout(
-  scopeId: TileScopeId = getActiveTeamKey(),
+  scopeId: TileScopeId = focusedScopeId(),
   { redo = false } = {},
 ): boolean {
   const scope = scopeOf(scopeId, { workspacesOnly: true, anyTree: true });
@@ -561,7 +561,7 @@ export function setLayoutRestoredListener(listener: LayoutRestored | null): void
 }
 
 /** ⌥⇧⌘Z: redoes `scopeId`'s last undone layout step, as `undoTileLayout` undoes one. */
-export function redoTileLayout(scopeId: TileScopeId = getActiveTeamKey()): boolean {
+export function redoTileLayout(scopeId: TileScopeId = focusedScopeId()): boolean {
   return undoTileLayout(scopeId, { redo: true });
 }
 
@@ -1466,7 +1466,7 @@ function underFloor(before: MosaicNode, after: MosaicNode, cell: string): boolea
 /** ⌥⌘= and Even out sizes: every split of scope `scopeId`'s tiles (the active team's by default)
  *  evens out, as one undo step; already even, nothing changes. False with the flag off or no
  *  tile on screen. */
-export function evenOutTiles(scopeId: TileScopeId = getActiveTeamKey()): boolean {
+export function evenOutTiles(scopeId: TileScopeId = focusedScopeId()): boolean {
   const scope = scopeOf(scopeId, { workspacesOnly: true });
   const tree = scope?.layout.tree;
   if (!scope || !tree) return false;

@@ -2741,6 +2741,25 @@ describe("the keys act on the focused slot area's tree", () => {
       () => expect(shownLeaves()).toEqual(["w2", AGENT]),
     ],
     [
+      "undoTileLayout (⌥⌘Z) and redoTileLayout (⌥⇧⌘Z)",
+      () => {
+        expect(moveFocusedGroupToward("right")).toBe(true);
+        expect(undoTileLayout()).toBe(true);
+        expect(shownLeaves()).toEqual(["w2", SPEC, AGENT]);
+        expect(redoTileLayout()).toBe(true);
+      },
+      () => expect(shownLeaves()).toEqual(["w2", AGENT, SPEC]),
+    ],
+    [
+      "evenOutTiles (⌥⌘=)",
+      () => expect(evenOutTiles()).toBe(true),
+      () => {
+        const sizes = (selectScopeTileRoot(s(), W2) as { sizes: number[] }).sizes;
+        expect(new Set(sizes.map((n) => Math.round(n))).size).toBe(1);
+        expect((tree() as { sizes: number[] }).sizes).toEqual([40, 30, 30]);
+      },
+    ],
+    [
       "closeFocusedTab (⌘W), then reopenLastClosed (⇧⌘T)",
       async () => {
         focusIn(SPEC);
