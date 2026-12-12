@@ -50,3 +50,8 @@ describe("an unnamed group's default name", () => {
     expect(isDefaultGroupName("tile-1", "Plans", [SESSION])).toBe(false);
   });
 });
+
+it("makes a workspace tile's own default unique too, as any default is", () => {
+  const names = groupNamesOf("acme:dev", ["w1", "w2"], [], {}, () => "codesense");
+  expect([...names.values()]).toEqual(["codesense", "codesense #2"]);
+});

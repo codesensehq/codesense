@@ -171,8 +171,8 @@ export function groupHeaderName(
  * among the renames, the names `taken` (the minimized groups') and the defaults before it. A
  * group whose namesake tab left (a kept seed) takes its default first, so it keeps its name and
  * the tile that tab made gets the next one.
- * `defaultOf` gives a group a default of its own (a workspace's tile: its workspace's name), used
- * as it is.
+ * `defaultOf` gives a group a default of its own (a workspace's tile: its workspace's name), made
+ * unique the same way.
  */
 export function groupNamesOf(
   scopeId: string,
@@ -188,14 +188,27 @@ export function groupNamesOf(
   const first = [...cells].sort((a, b) => Number(b in kept) - Number(a in kept));
   const named = new Map<string, string>();
   for (const cell of first) {
-    let name = own[cell] ?? defaultOf(cell);
+    let name = own[cell];
     if (name === undefined) {
-      name = defaultGroupName(groupSeedOf(cell, scopeId), used);
+      // A group of its own default (a workspace's tile: its workspace's name) is made unique as
+      // any default is: two workspaces of one name read as it and "it #2".
+      const given = defaultOf(cell);
+      name =
+        given === undefined
+          ? defaultGroupName(groupSeedOf(cell, scopeId), used)
+          : unique(given, used);
       used.add(name);
     }
     named.set(cell, name);
   }
   return new Map(cells.map((cell) => [cell, named.get(cell)!]));
+}
+
+/** `name`, else `name #2`, `name #3`, … until none of `taken`. */
+function unique(name: string, taken: ReadonlySet<string>): string {
+  let next = name;
+  for (let n = 2; taken.has(next); n += 1) next = `${name} #${n}`;
+  return next;
 }
 
 /** The default name of a group seeded by `seed` (see `groupSeedOf`): its memorable name, with
