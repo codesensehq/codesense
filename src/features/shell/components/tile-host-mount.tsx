@@ -80,6 +80,10 @@ import {
   TerminalTabBody,
   WorkspaceLeafBody,
 } from "@/features/viewer/components/workspace-terminal-panels";
+import {
+  TerminalShownElsewhere,
+  terminalSkeleton,
+} from "@/features/viewer/components/terminal-shown-elsewhere";
 import { StoryWorkspaceHeader } from "@/features/viewer/components/workspace-header";
 import { useGroupLocked } from "@/features/viewer/lib/tile-group-names";
 import { restoreMinimizedGroups } from "@/features/viewer/lib/tile-key-actions";
@@ -591,23 +595,24 @@ function onFirstPlace(Body: TileBodyKind["Body"]): BodyKind["Body"] {
 }
 
 const docSkeleton = <div data-tile-skeleton="doc" className="h-full w-full bg-muted/40" />;
-const terminalSkeleton = (
-  <div data-tile-skeleton="terminal" className="h-full w-full bg-muted/40" />
-);
 
 /** A shell moved into a tile: its key is its tab id. It shows only a session of the team whose
- *  tree its tile was in when it first mounted (a team switch keeps it, hidden): a key in one
- *  team's tile never shows another team's terminal. Nothing renders until the session's tab is
- *  known. An agent's body is its kind's (`tile-body-kinds.tsx`). */
+ *  tree its tile was in when it first mounted with one (a team switch keeps it, hidden): a key in
+ *  one team's tile never shows another team's terminal, and says where that one shows instead. A
+ *  tile that mounted before its tree named a team takes the first one it names. Until the
+ *  session's tab and the tile's team are known it shows the terminal skeleton, never nothing. An
+ *  agent's body is its kind's (`tile-body-kinds.tsx`). */
 function TerminalLeafBody({ tileKey, context }: { tileKey: string; context: TileBodyContext }) {
   const onScreen = useContext(LeavesContext).teamKey;
-  const [tileTeam] = useState(onScreen);
+  const [tileTeam, setTileTeam] = useState(onScreen);
+  if (tileTeam === null && onScreen !== null) setTileTeam(onScreen);
   const tabId = tileKey;
   const teamKey = useSessionTeamKey(tabId);
   const gone = useShellGone(tabId, !!teamKey);
   // A shell no workspace holds any more says it ended, with Restart and Close.
   if (gone && tileTeam) return <EndedShellBody teamKey={tileTeam} tabId={tabId} />;
-  if (!tabId || !teamKey || teamKey !== tileTeam) return null;
+  if (!teamKey || !tileTeam) return terminalSkeleton;
+  if (teamKey !== tileTeam) return <TerminalShownElsewhere sessionId={tabId} />;
   return <TerminalTabBody teamKey={teamKey} tabId={tabId} context={context} />;
 }
 
