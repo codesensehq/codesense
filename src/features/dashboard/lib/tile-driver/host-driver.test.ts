@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MIT
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+vi.mock("@tauri-apps/api/event", () => ({ emit: vi.fn(async () => {}) }));
+
+import { reportArrival, resetArrivalsForTests } from "@/features/presence/lib/cursor-arrivals";
+
 import { driveHostTile, setHostDriverTiming } from "./host-driver";
 import type { SnapshotNode } from "./snapshot";
 
@@ -62,6 +66,30 @@ describe("host tiles", () => {
     })) as { status: string; elements: SnapshotNode[] };
     expect(answer.status).toBe("ok");
     expect(flat(answer.elements).map((n) => n.name)).toEqual(["Unpin"]);
+  });
+
+  it("presses once the agent's cursor reached the target, as frames and Browser tabs do", async () => {
+    const body = tile("notes:scratch", `<button>Pin</button>`);
+    const button = body.querySelector("[data-tile-content] button")!;
+    let pressed = false;
+    button.addEventListener("click", () => (pressed = true));
+    // The agent's cursor is drawn, on its way.
+    const cursor = document.createElement("div");
+    cursor.dataset.agentCursor = "s-atlas";
+    document.body.appendChild(cursor);
+    const [pin] = await read("notes:scratch");
+    resetArrivalsForTests();
+    const acting = driveHostTile("notes:scratch", {
+      kind: "act",
+      action: "click",
+      ref: pin.ref,
+      event: { by: { session: "s-atlas" } },
+    } as never);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(pressed).toBe(false);
+    reportArrival("s-atlas", Date.now() + 1_000);
+    await acting;
+    expect(pressed).toBe(true);
   });
 
   it("never reaches a hidden team's body or a tile that is not shown", async () => {
