@@ -1,41 +1,44 @@
 /* SPDX-License-Identifier: MIT */
 /* An edge bar: a straight line along one edge of an element, the one way the app draws such a
    mark (the focused tile's tab line, the Workspaces tree's trail). An inset box-shadow drawn for
-   it (`inset 0 -2px 0 …`, `inset 2px 0 0 …`) follows the element's border radius and curls up at
-   both ends; the bar stops short of the corners instead.
+   it follows the element's border radius and curls up at both ends; the bar stops short of the
+   corners instead.
 
    An element takes the side's class and draws the bar while `--cs-edge-bar` holds a colour;
    unset, it draws none, so a state rule (selected, focused, on the trail) sets only the colour.
    `--cs-edge-bar-inset` keeps the bar clear of the corners (the element's radius) and
-   `--cs-edge-bar-size` is its thickness. `edge-bar.guard.test.ts` keeps inset edge shadows out. */
+   `--cs-edge-bar-size` is its thickness. `edge-bar.guard.test.ts` keeps inset edge shadows out.
 
-/* Set on the element that draws the bar, never handed down to one inside it. */
-@property --cs-edge-bar {
-  syntax: "*";
-  inherits: false;
-}
+   In the components layer, so a utility on the element (`sticky`, `after:*`) still wins. */
 
-.cs-edge-bar-bottom,
-.cs-edge-bar-left {
-  position: relative;
-}
-.cs-edge-bar-bottom::after,
-.cs-edge-bar-left::after {
-  content: "";
-  position: absolute;
-  border-radius: 1px;
-  background: var(--cs-edge-bar, transparent);
-  pointer-events: none;
-}
-.cs-edge-bar-bottom::after {
-  left: var(--cs-edge-bar-inset, 6px);
-  right: var(--cs-edge-bar-inset, 6px);
-  bottom: 0;
-  height: var(--cs-edge-bar-size, 2px);
-}
-.cs-edge-bar-left::after {
-  top: var(--cs-edge-bar-inset, 6px);
-  bottom: var(--cs-edge-bar-inset, 6px);
-  left: 0;
-  width: var(--cs-edge-bar-size, 2px);
+@layer components {
+  /* Each bar takes its own element's values, never an outer bar's: the custom properties inherit
+     (the `::after` reads them from its element), so every bar starts unset. `:where` keeps this
+     at no specificity, below any state rule that sets them. */
+  :where(.cs-edge-bar-bottom, .cs-edge-bar-left) {
+    --cs-edge-bar: initial;
+    --cs-edge-bar-inset: initial;
+    --cs-edge-bar-size: initial;
+    position: relative;
+  }
+  .cs-edge-bar-bottom::after,
+  .cs-edge-bar-left::after {
+    content: "";
+    position: absolute;
+    border-radius: 1px;
+    background: var(--cs-edge-bar, transparent);
+    pointer-events: none;
+  }
+  .cs-edge-bar-bottom::after {
+    left: var(--cs-edge-bar-inset, 6px);
+    right: var(--cs-edge-bar-inset, 6px);
+    bottom: 0;
+    height: var(--cs-edge-bar-size, 2px);
+  }
+  .cs-edge-bar-left::after {
+    top: var(--cs-edge-bar-inset, 6px);
+    bottom: var(--cs-edge-bar-inset, 6px);
+    left: 0;
+    width: var(--cs-edge-bar-size, 2px);
+  }
 }
