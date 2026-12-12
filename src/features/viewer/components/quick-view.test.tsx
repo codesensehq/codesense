@@ -285,7 +285,6 @@ describe("an agent", () => {
     expect(openQuickView()).toBe(false);
     expect(calls.open).not.toHaveBeenCalled();
   });
-  });
 });
 
 describe("a changed file from the nav's Changes", () => {
