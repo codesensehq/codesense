@@ -210,7 +210,9 @@ describe("D39: the CLI chrome is one setting for every team", () => {
       layoutMode: "viewer",
       lastTerminalMode: "console",
     });
-    useViewerStore.getState().expandTerminalOnOpen();
+    // The bottom pane's own toggle (⌘\\) reopens it in its last terminal mode.
+    const reopen = useViewerStore.getState();
+    reopen.setLayoutMode(reopen.lastTerminalMode);
     expect(chrome()).toMatchObject({ terminalVisible: true, layoutMode: "console" });
   });
 
@@ -354,7 +356,9 @@ describe("D39: the CLI chrome is one setting for every team", () => {
     await loadSaved(JSON.parse(saved));
     expect(chrome()).toMatchObject({ layoutMode: "console", lastTerminalMode: "shared" });
     useViewerStore.getState().setLayoutMode("viewer");
-    useViewerStore.getState().expandTerminalOnOpen(TEAM_A);
+    // The bottom pane's own toggle (⌘\\) reopens it in its last terminal mode.
+    const reopen = useViewerStore.getState();
+    reopen.setLayoutMode(reopen.lastTerminalMode);
     expect(chrome()).toMatchObject({ layoutMode: "shared", terminalVisible: true });
   });
 
@@ -474,9 +478,8 @@ describe("D39: the CLI chrome is one setting for every team", () => {
     useViewerStore.getState().closeWorkspace(TEAM_B, "B-1");
     expect(chrome()).toEqual(before);
 
-    // A workspace opened later keeps it too; the user's toggle leaves it.
+    // The user's toggle leaves it.
     useViewerStore.setState({ lastTerminalMode: "shared" });
-    useViewerStore.getState().expandTerminalOnOpen();
     expect(chrome()).toMatchObject({ layoutMode: "console", terminalVisible: true });
     useViewerStore.getState().toggleConsoleShared();
     expect(chrome()).toMatchObject({ layoutMode: "shared", terminalVisible: true });
@@ -529,7 +532,6 @@ describe("D39: the CLI chrome is one setting for every team", () => {
         useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
         // The open paths still write the chrome, and the slot still shows.
         useViewerStore.setState({ workspaces: { [TEAM_A]: [story("A-1")] } });
-        useViewerStore.getState().expandTerminalOnOpen(TEAM_A);
         useViewerStore.getState().revealTerminalInPlace(TEAM_A);
         shown();
         useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
@@ -597,7 +599,6 @@ describe("D39: the CLI chrome is one setting for every team", () => {
       cliExpanded: false,
     });
     const before = chrome();
-    useViewerStore.getState().expandTerminalOnOpen(TEAM_B);
     useViewerStore.getState().revealTerminalInPlace(TEAM_B);
     useViewerStore.getState().expandWorkspace(TEAM_B, "B-1");
     useViewerStore.getState().openWorkspace({

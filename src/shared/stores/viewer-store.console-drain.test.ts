@@ -136,7 +136,7 @@ describe("a close keeps full-screen CLI", () => {
 
   it("AC-5: preserving lastTerminalMode across the drain re-enters console on a later viewer→terminal toggle", () => {
     // End-to-end for AC-5's actual promise: the reason we keep lastTerminalMode is
-    // so a later viewer→terminal toggle (`expandTerminalOnOpen`, which reads it)
+    // so a later viewer→terminal toggle (the pane's own, which reads it)
     // returns to full-screen. Pre-fix the close clobbered lastTerminalMode to
     // "shared", so this re-entry would land in "shared" instead.
     useViewerStore.setState({
@@ -160,10 +160,12 @@ describe("a close keeps full-screen CLI", () => {
     expect(useViewerStore.getState().layoutMode).toBe("console");
 
     // User drops to the viewer (does NOT touch lastTerminalMode), then re-enters
-    // the terminal — expandTerminalOnOpen restores from lastTerminalMode.
+    // the terminal — the pane's toggle restores from lastTerminalMode.
     useViewerStore.getState().setLayoutMode("viewer");
     expect(useViewerStore.getState().layoutMode).toBe("viewer");
-    useViewerStore.getState().expandTerminalOnOpen();
+    // The bottom pane's own toggle (⌘\\) reopens it in its last terminal mode.
+    const reopen = useViewerStore.getState();
+    reopen.setLayoutMode(reopen.lastTerminalMode);
 
     // AC-5 promise: re-enters CONSOLE, not shared.
     expect(useViewerStore.getState().layoutMode).toBe("console");

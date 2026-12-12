@@ -4,18 +4,14 @@
  * already is: it never moves a workspace between slots, never spawns a terminal, never switches
  * context repo, and never shows the dock or a collapsed terminal column. A tab in the bottom slot
  * while main holds workspaces too is the exception: the agent opens as a tab in the workspace it
- * belongs to, through Show, and the bottom slot is never shown for it (D67). With the bottom slot
- * the only workspace slot, one hidden with ⌘\ is shown through that toggle's own path so the tab
- * can take focus.
+ * belongs to, through Show (D67). No click opens a pane: a tab only the hidden bottom pane draws
+ * says so and offers that pane's toggle ({@link revealKeepingPanes}).
  *
- * Otherwise `showAgent` is not used for a click (it expands the terminal column); "Open tab here"
- * uses it, with `keepTerminal`.
+ * Otherwise `showAgent` is not used for a click; "Open tab here" uses it.
  */
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
-import {
-  activateAndFocusTrayWorkspace,
-  toggleTerminalWithFocus,
-} from "@/features/viewer/lib/focus-cascade";
+import { activateAndFocusTrayWorkspace } from "@/features/viewer/lib/focus-cascade";
+import { revealKeepingPanes } from "@/features/viewer/lib/reveal-keeps-panes";
 import { showAgent } from "@/features/viewer/lib/show-agent";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { focusTileBodyOwner } from "@/shared/windows/bring-body";
@@ -42,23 +38,21 @@ export function goToSession(place: SessionPlace): GoOutcome {
     return "went";
   }
   const store = useViewerStore.getState();
-  if (place.showArea) toggleTerminalWithFocus(place.teamKey);
   if (place.minimized) store.reopenSoftClosedWorkspace(place.teamKey, place.workspaceId);
   // Activating a workspace does not select a tab in it, so the tab is selected first.
   store.setActiveTerminalTab(place.teamKey, place.tabId, place.workspaceId);
   activateAndFocusTrayWorkspace(place.teamKey, place.workspaceId);
+  revealKeepingPanes(place.teamKey, place.workspaceId);
   return "went";
 }
 
 /** Quick view's Open tab here: the session's tab joins the workspace main's focused tile shows
- *  (a new tile when main has none), in the open context repo, with the terminal column left as it
- *  is. */
+ *  (a new tile when main has none), in the open context repo. */
 export function openTabHere(row: AgentSessionRow, teamKey: string) {
   const into = useViewerStore.getState().activeWorkspace?.[teamKey];
   return showAgent(row, {
     teamKey,
     stayInTeam: true,
-    keepTerminal: true,
     ...(into ? { into } : {}),
   });
 }

@@ -3687,13 +3687,6 @@ export interface ViewerState {
   toggleEpicReposOpen: (workspaceId: string) => void;
   setLayoutMode: (mode: LayoutMode) => void;
   toggleConsoleShared: () => void;
-  /** SW-FX-35: the single "a workspace just opened/restored → bring the terminal
-   *  forward" intent. Routes through `setLayoutMode` (the canonical pair-setter)
-   *  so `layoutMode` + `terminalVisible` always move together, keeping full-screen
-   *  CLI or restoring the user's last terminal mode. Every open/restore path
-   *  MUST use this rather than a bare `setTerminalVisible(true)`, which leaves
-   *  `layoutMode` "viewer" and the cli-bottom-chrome gate hides the tray. */
-  expandTerminalOnOpen: (teamKey?: string) => void;
   /** SW-LN-B38: show the terminal for a just-launched agent WITHOUT changing the
    *  user's layout mode. `shared`/`console` stay as they are; a collapsed pane
    *  (`viewer`) expands to the bottom pane (`shared`) — never jumps to console. */
@@ -9319,16 +9312,6 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     set((s) => ({ selectedEpicDirName: updateTeamKeyed(s.selectedEpicDirName, teamKey, railKey) }));
   },
 
-  expandTerminalOnOpen: (teamKey = getActiveTeamKey()) => {
-    if (teamKey !== getActiveTeamKey()) return;
-    // Already-visible chrome, including its saved reopen mode, survives unrelated opens.
-    const s = get();
-    if (s.layoutMode === "console" || (s.layoutMode === "shared" && s.terminalVisible)) return;
-    // An automatic reveal is part of the pending open, not a newer user navigation.
-    set({ layoutMode: s.lastTerminalMode, terminalVisible: true });
-    get().persistState();
-  },
-
   revealTerminalInPlace: (teamKey = getActiveTeamKey()) => {
     if (teamKey !== getActiveTeamKey()) return;
     const s = get();
@@ -10923,7 +10906,6 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       );
     void get().adoptTerminalSession(teamKey, tabId, workspaceId);
     get().switchWorkspace(teamKey, workspaceId);
-    get().expandTerminalOnOpen(teamKey);
   },
 
   closeWorkspace: (teamKey, workspaceId, opts) => {

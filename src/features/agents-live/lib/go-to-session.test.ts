@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const spies = vi.hoisted(() => ({
   setActiveTerminalTab: vi.fn(),
-  expandTerminalOnOpen: vi.fn(),
   toggleTerminalWithFocus: vi.fn(),
+  revealKeepingPanes: vi.fn(),
   activateAndFocusTrayWorkspace: vi.fn(),
   focusTileBodyOwner: vi.fn(),
   reopenSoftClosedWorkspace: vi.fn(),
@@ -32,6 +32,9 @@ vi.mock("@/features/viewer/lib/focus-cascade", () => ({
   toggleTerminalWithFocus: spies.toggleTerminalWithFocus,
   activateAndFocusTrayWorkspace: spies.activateAndFocusTrayWorkspace,
 }));
+vi.mock("@/features/viewer/lib/reveal-keeps-panes", () => ({
+  revealKeepingPanes: spies.revealKeepingPanes,
+}));
 vi.mock("@/shared/windows/bring-body", () => ({ focusTileBodyOwner: spies.focusTileBodyOwner }));
 vi.mock("@/features/viewer/lib/show-agent", () => ({ showAgent: spies.showAgent }));
 vi.mock("@/features/viewer/lib/agent-list-projection", () => ({
@@ -54,13 +57,12 @@ const tab = (patch: Partial<Extract<SessionPlace, { kind: "tab" }>> = {}): Sessi
   area: null,
   sessionId: "s-1",
   inBottom: false,
-  showArea: false,
   minimized: false,
   ...patch,
 });
 
 const FORBIDDEN = [
-  "expandTerminalOnOpen",
+  "toggleTerminalWithFocus",
   "sendWorkspaceToArea",
   "adoptTerminalSession",
   "revealDock",
@@ -104,10 +106,9 @@ describe("goToSession", () => {
     noForbidden();
   });
 
-  it("shows the only workspace slot, ⌘\\-hidden, exactly once through the toggle path", () => {
-    goToSession(tab({ area: "bottom", showArea: true }));
-    expect(spies.toggleTerminalWithFocus).toHaveBeenCalledOnce();
-    expect(spies.toggleTerminalWithFocus).toHaveBeenCalledWith("org/team");
+  it("never shows a hidden bottom slot: the reveal rule gets the tab's workspace", () => {
+    goToSession(tab({ area: "bottom" }));
+    expect(spies.revealKeepingPanes).toHaveBeenCalledWith("org/team", "ws-1");
     expect(spies.setActiveTerminalTab).toHaveBeenCalledOnce();
     expect(spies.showAgent).not.toHaveBeenCalled();
     noForbidden();
@@ -155,12 +156,11 @@ describe("openTabHere", () => {
   });
   const row = { handle: "h", sessionId: "s1" } as AgentSessionRow;
 
-  it("adopts into the workspace main's focused tile shows, staying in the team and leaving the terminal alone", async () => {
+  it("adopts into the workspace main's focused tile shows, staying in the team", async () => {
     await openTabHere(row, "org/team");
     expect(spies.showAgent).toHaveBeenCalledWith(row, {
       teamKey: "org/team",
       stayInTeam: true,
-      keepTerminal: true,
       into: "ws-main",
     });
     noForbidden();
@@ -171,6 +171,5 @@ describe("openTabHere", () => {
     await openTabHere(row, "org/team");
     const [, opts] = spies.showAgent.mock.calls[0] as unknown as [unknown, Record<string, unknown>];
     expect(opts.into).toBeUndefined();
-    expect(opts.keepTerminal).toBe(true);
   });
 });
