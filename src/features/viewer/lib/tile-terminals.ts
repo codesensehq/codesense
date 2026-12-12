@@ -252,10 +252,11 @@ export function feedTileKeysFromOwnerMap(): () => void {
  * found gone: a shell whose session ended closes, and an agent's tab stays, saying it ended or
  * isn't running, with Resume or Launch. `rows` is the session list, null while not read.
  *
- * Any other agent tab settles too while its running session is Hidden (shown nowhere): one that
- * came after the session the tab was opened on (a relaunch, a restart or a handoff under a new
- * session id) would otherwise leave the tile drawing nothing. One on a strip stays there, and the
- * tile says where it shows (`AgentShownElsewhere`).
+ * Any other terminal or agent tab settles too while its session is Hidden (shown nowhere): an
+ * agent's session that came after the one the tab was opened on (a relaunch, a restart or a
+ * handoff under a new session id), or a shell whose move into its tile never finished, would
+ * otherwise leave the tile with nothing to show. One on a strip stays there, and the tile says
+ * where it shows (`TerminalShownElsewhere`).
  */
 function settleRestoredTerminals(s: ViewerState, rows: readonly SessionListRow[] | null): void {
   if (!rows) return;
@@ -269,7 +270,11 @@ function settleRestoredTerminals(s: ViewerState, rows: readonly SessionListRow[]
       for (const key of tabs.keys) {
         const agent = tileKindOf(key) === "agent";
         if (!restoredTerminalKeys.has(key)) {
-          const session = agent ? runningSessionOfAgentKey(key, rows) : null;
+          const session = agent
+            ? runningSessionOfAgentKey(key, rows)
+            : tileKindOf(key) === "shell"
+              ? key
+              : null;
           if (session && hidden(session)) s.moveTerminalTabToTile(teamKey, session, cell, key);
           continue;
         }

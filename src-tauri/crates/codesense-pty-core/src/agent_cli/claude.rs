@@ -104,6 +104,11 @@ static DESCRIPTOR: LazyLock<Descriptor> = LazyLock::new(|| Descriptor {
     }),
     usage_snapshot_timing: false,
     attribution_hook_trust: false,
+    conversation: Some(Conversation {
+        id_argv: Some(strings(&["--session-id", "{session_id}"])),
+        resume_argv: strings(&["--resume", "{session_id}"]),
+        id_shape: IdShape::Uuid,
+    }),
     project_hooks: Some(ProjectHooks {
         committed: ".claude/settings.json".into(),
         local: ".claude/settings.local.json".into(),
@@ -145,7 +150,6 @@ static TRANSCRIPT: LazyLock<StructuredTranscriptCapability> =
         }),
         interactive: Some(InteractiveStructured {
             session_log_glob: "~/.claude/projects/{enc_cwd}/{session_id}.jsonl".into(),
-            session_id_argv: Some(strings(&["--session-id", "{session_id}"])),
             format: TranscriptFormat::AnthropicSessionJsonl,
         }),
     });

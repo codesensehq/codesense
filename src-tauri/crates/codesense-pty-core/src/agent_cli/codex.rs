@@ -145,6 +145,12 @@ static DESCRIPTOR: LazyLock<Descriptor> = LazyLock::new(|| {
         }),
         usage_snapshot_timing: true,
         attribution_hook_trust: true,
+        // It takes no id at launch; its usage export names the conversation it opened.
+        conversation: Some(Conversation {
+            id_argv: None,
+            resume_argv: strings(&["resume", "{session_id}"]),
+            id_shape: IdShape::Uuid,
+        }),
         // Its status comes from its activity observer and the bridge, not status hooks.
         project_hooks: None,
         // Every role runs on one install in this range: its root hooks report its main
@@ -1206,7 +1212,6 @@ static TRANSCRIPT: LazyLock<StructuredTranscriptCapability> =
         interactive: Some(InteractiveStructured {
             session_log_glob: "~/.codex/sessions/{year}/{month}/{day}/rollout-*-{session_id}.jsonl"
                 .into(),
-            session_id_argv: None,
             format: TranscriptFormat::CodexSessionJsonl,
         }),
     });

@@ -555,6 +555,7 @@ async fn a_staged_launch_not_bound_yet_is_not_joined() {
     fake.launch.stage_agent_launch(
         "s-dev",
         StagedAgentLaunch {
+            resume: None,
             agent_revision: "r".into(),
             queue_role: None,
             settings: None,

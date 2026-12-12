@@ -75,6 +75,12 @@ impl PresentSet {
         map.get(role).is_some_and(|c| c.present)
     }
 
+    /// Whether `role` is present with its face shown: what presence draws a cursor for.
+    pub(crate) fn is_drawn(&self, role: &str) -> bool {
+        let map = self.by_role.lock().unwrap_or_else(|p| p.into_inner());
+        map.get(role).is_some_and(|c| c.present && !c.hidden)
+    }
+
     /// Whether any role is present.
     pub(crate) fn any_present(&self) -> bool {
         let map = self.by_role.lock().unwrap_or_else(|p| p.into_inner());
@@ -200,6 +206,18 @@ mod tests {
         assert!(!set.set("  ", Some(true), None));
         // A role with neither setting is not kept.
         assert_eq!(set.snapshot(), json!({ "byRole": {} }));
+    }
+
+    #[test]
+    fn present_is_drawn_only_while_its_face_shows() {
+        let set = PresentSet::new();
+        assert!(!set.is_drawn("atlas"));
+        set.set("atlas", Some(true), None);
+        assert!(set.is_drawn("atlas"));
+        set.set("atlas", None, Some(true));
+        assert!(set.is_present("atlas") && !set.is_drawn("atlas"));
+        set.set("atlas", Some(false), Some(false));
+        assert!(!set.is_drawn("atlas"));
     }
 
     #[test]

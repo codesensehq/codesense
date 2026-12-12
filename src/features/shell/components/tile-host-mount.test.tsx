@@ -179,6 +179,7 @@ vi.mock("@/features/viewer/lib/cli-workspace/store/terminal-selectors", () => ({
   useSessionTab: (id: string) => (terminals.teams[id] ? { id } : undefined),
   // Each session's terminal is in its tile, none on a workspace strip.
   useSessionOnStrip: () => false,
+  useSessionHomeWorkspace: () => undefined,
 }));
 vi.mock("@/features/inbox/hooks/use-inbox-sessions", () => ({
   useInboxSessionsStore: Object.assign(
@@ -515,13 +516,23 @@ describe("the tile host mount", () => {
     expect(panes?.[0].getAttribute("data-visible")).toBe("true");
   });
 
-  it("mounts nothing for a terminal tab of another team than the tile's", async () => {
+  it("never mounts a terminal tab of another team than the tile's: it says where that one shows", async () => {
     flag.on = true;
     terminals.teams = { tab_7F3e: "globex:ops" };
     store.roots["acme:core"] = treeOf("ws-1", "tab_7F3e");
     const { container } = await mount();
     expect(container.querySelector('[data-tile-body="tab_7F3e"]')).toBeTruthy();
     expect(container.querySelector("[data-terminal-of]")).toBeNull();
+    expect(container.querySelector('[data-terminal-shown-elsewhere="tab_7F3e"]')).toBeTruthy();
+  });
+
+  it("shows the terminal skeleton, never nothing, while a terminal tab's team is unknown", async () => {
+    flag.on = true;
+    terminals.teams = {};
+    store.roots["acme:core"] = treeOf("ws-1", "tab_7F3e");
+    const { container } = await mount();
+    const body = container.querySelector('[data-tile-body="tab_7F3e"]');
+    expect(body?.querySelector('[data-tile-skeleton="terminal"]')).toBeTruthy();
   });
 
   it("mounts nothing for an agent key before the session list is read", async () => {

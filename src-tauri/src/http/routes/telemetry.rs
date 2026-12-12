@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::{
-    extract::{DefaultBodyLimit, Path},
+    extract::{DefaultBodyLimit, Path, State},
     http::StatusCode,
     routing::post,
     Json, Router,
@@ -28,27 +28,39 @@ pub fn endpoint_for(port: u16, token: &str) -> String {
     format!("http://127.0.0.1:{port}{ENDPOINT_PATH}/{token}")
 }
 
-pub fn router<S: Clone + Send + Sync + 'static>() -> Router<S> {
-    build(None)
+pub fn router() -> Router<crate::http::AppState> {
+    build(None, |state: &crate::http::AppState, token, export| {
+        note_conversation(&state.app_handle, token, export)
+    })
 }
 
 /// The receiver, storing into the usage store at `store` rather than the CodeSense home's. Tests use
 /// it to check the route against a temporary store.
 #[cfg(test)]
 pub fn router_at_store<S: Clone + Send + Sync + 'static>(store: PathBuf) -> Router<S> {
-    build(Some(store))
+    build(Some(store), |_: &S, _, _| {})
 }
 
-fn build<S: Clone + Send + Sync + 'static>(store: Option<PathBuf>) -> Router<S> {
+/// The receiver, storing into `store` (else the CodeSense home's), with `note` told of each
+/// export as it arrives.
+fn build<S: Clone + Send + Sync + 'static>(
+    store: Option<PathBuf>,
+    note: fn(&S, &str, &Value),
+) -> Router<S> {
     let store = Arc::new(store);
     let logs_store = store.clone();
     Router::new()
         .route(
             &format!("{ENDPOINT_PATH}/{{token}}/v1/logs"),
-            post(move |Path(token): Path<String>, Json(export): Json<Value>| {
-                let store = logs_store.clone();
-                async move { logs(store, token, export).await }
-            }),
+            post(
+                move |State(state): State<S>,
+                      Path(token): Path<String>,
+                      Json(export): Json<Value>| {
+                    let store = logs_store.clone();
+                    note(&state, &token, &export);
+                    async move { logs(store, token, export).await }
+                },
+            ),
         )
         .route(&format!("{ENDPOINT_PATH}/{{token}}/v1/metrics"), post(metrics))
         .layer(DefaultBodyLimit::max(MAX_EXPORT_BYTES))
@@ -79,6 +91,31 @@ async fn logs(
     }
 }
 
+/// The launch whose token is `token` is in the conversation its export's newest usage event
+/// names: its tab's record keeps it, so a restart resumes that conversation. A CLI that can't
+/// resume one is left alone.
+fn note_conversation<R: tauri::Runtime>(app: &tauri::AppHandle<R>, token: &str, export: &Value) {
+    let events = crate::session_usage::telemetry::events_from_logs(export);
+    let Some(event) = Iterator::max_by_key(IntoIterator::into_iter(events), |e| e.at_ms) else {
+        return;
+    };
+    if Option::is_none(&codesense_pty_core::agent_cli::descriptor(event.cli).conversation) {
+        return;
+    }
+    use crate::commands::dashboard_launch::{DashboardLaunchState, ResumeFacts};
+    if let Some(launch) = tauri::Manager::try_state::<DashboardLaunchState>(app) {
+        DashboardLaunchState::note_resume(
+            &launch,
+            token,
+            ResumeFacts {
+                cli: event.cli,
+                cli_session_id: event.session_id,
+                cwd: Option::map(event.cwd, PathBuf::from),
+            },
+        );
+    }
+}
+
 async fn metrics(Path(_token): Path<String>) -> Json<Value> {
     Json(json!({}))
 }
@@ -98,6 +135,65 @@ mod tests {
         {"key":"model","value":{"stringValue":"claude-haiku-5-5"}},
         {"key":"input_tokens","value":{"intValue":3}}
     ]}]}]}]}"#;
+
+    fn codex_export(conversation: &str, at: &str) -> Value {
+        json!({"resourceLogs": [{"scopeLogs": [{"logRecords": [{"attributes": [
+            {"key": "event.name", "value": {"stringValue": "codex.sse_event"}},
+            {"key": "event.kind", "value": {"stringValue": "response.completed"}},
+            {"key": "conversation.id", "value": {"stringValue": conversation}},
+            {"key": "event.timestamp", "value": {"stringValue": at}},
+            {"key": "model", "value": {"stringValue": "gpt-6-astra"}},
+            {"key": "input_token_count", "value": {"stringValue": "3"}}
+        ]}]}]}]})
+    }
+
+    /// Two Codex tabs in one folder each resume their own conversation: each launch's export
+    /// comes in under its own tab's token, so neither can take the other's.
+    #[test]
+    fn two_codex_tabs_in_one_folder_each_keep_their_own_conversation() {
+        use crate::commands::dashboard_launch::DashboardLaunchState;
+        use codesense_pty_core::agent_cli::AgentCli;
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        tauri::Manager::manage(&app, DashboardLaunchState::new(4));
+        let launch = tauri::Manager::state::<DashboardLaunchState>(&app);
+        for (handle, tab) in [("seat-a", "tab-a"), ("seat-b", "tab-b")] {
+            launch.begin(handle).unwrap();
+            launch.bind(handle, tab, None).unwrap();
+            launch.set_worktree_dir_if_absent(handle, "/work/repo".into());
+        }
+        let app = tauri::Manager::app_handle(&app);
+        note_conversation(
+            app,
+            "tab-a",
+            &codex_export("conv-a", "2026-10-16T18:53:59.775Z"),
+        );
+        note_conversation(
+            app,
+            "tab-b",
+            &codex_export("conv-b", "2026-10-16T18:54:00.000Z"),
+        );
+        // A later export of tab A's names the same conversation; one of no launch changes nothing.
+        note_conversation(
+            app,
+            "tab-a",
+            &codex_export("conv-a", "2026-10-16T18:55:00.000Z"),
+        );
+        note_conversation(
+            app,
+            "tab-gone",
+            &codex_export("conv-x", "2026-10-16T18:55:00.000Z"),
+        );
+
+        for (handle, conversation) in [("seat-a", "conv-a"), ("seat-b", "conv-b")] {
+            let facts = launch.resume_of_handle(handle).expect(handle);
+            assert_eq!(facts.cli, AgentCli::Codex);
+            assert_eq!(facts.cli_session_id, conversation);
+            // Its export doesn't say where it runs: it runs where it was launched.
+            assert_eq!(facts.cwd.as_deref(), Some(std::path::Path::new("/work/repo")));
+        }
+    }
 
     fn post_to(app: Router, path: &str, body: &str) -> axum::http::Response<Body> {
         let request = Request::post(path)

@@ -634,6 +634,90 @@ fn kill_non_persisting_reaps_warm_pool_members_and_spares_persisting() {
     state.kill("viewed");
 }
 
+/// A plain shell the layout holds outlives the quit even when no viewport shows it (the tab of a
+/// split tile that is not the active one), so the next launch puts it back in its tile; once its
+/// tab is closed it is reaped as before.
+#[test]
+fn the_exit_kill_spares_a_layout_entry_and_reaps_a_closed_tab() {
+    use crate::domain::{ClientBootId, ViewerId, WorkspaceKey};
+    use crate::layout::{LayoutModel, OpenTab, Placement, ServerIdentity, WorkspaceDescriptor};
+    let sink = Arc::new(RecordingSink::default());
+    let layout = Arc::new(LayoutModel::new(ServerIdentity::ephemeral("fixture")));
+    let state = PtyState::new(
+        sink.clone(),
+        crate::fixtures::fixture_runtime(),
+        layout.clone(),
+        crate::agent_cli::adapter,
+    );
+    let viewer = ViewerId::new("v");
+    layout
+        .snapshot(&viewer, &ClientBootId::new("boot"))
+        .unwrap();
+    let open = |session: &str, activate: bool| {
+        let (session, workspace) = (PtySessionId::new(session), WorkspaceKey::new("w"));
+        let descriptor = WorkspaceDescriptor::default();
+        layout
+            .reserve(&session, &workspace, Some(&descriptor), None)
+            .unwrap();
+        layout
+            .place_opened(OpenTab {
+                viewer: viewer.clone(),
+                workspace,
+                session,
+                descriptor: Some(descriptor),
+                cwd: None,
+                name: None,
+                role: None,
+                tags: Default::default(),
+                placement: Placement::Tab,
+                index: None,
+                activate,
+            })
+            .unwrap();
+    };
+    for (id, activate) in [("shown", true), ("behind", false), ("closed", false)] {
+        open(id, activate);
+        // A plain shell: no story id, and no viewport attached at the quit.
+        let session = make_test_session(id, true, false);
+        state
+            .sessions
+            .lock()
+            .unwrap()
+            .insert(id.to_string(), session);
+    }
+    state.sessions.lock().unwrap().insert(
+        "orphan".to_string(),
+        make_test_session("orphan", true, false),
+    );
+    layout
+        .close(&viewer, &PtySessionId::new("closed"), false)
+        .unwrap();
+
+    state.kill_non_persisting();
+
+    let mut killed: Vec<String> = sink
+        .snapshot()
+        .into_iter()
+        .filter_map(|event| match event {
+            TerminalDomainEvent::SessionRemoved {
+                session,
+                reason: TeardownReason::Kill,
+            } => Some(session.as_str().to_string()),
+            _ => None,
+        })
+        .collect();
+    killed.sort();
+    assert_eq!(
+        killed,
+        ["closed", "orphan"],
+        "only what the layout no longer holds"
+    );
+    for id in ["shown", "behind"] {
+        assert!(state.has_session(id), "{id} outlives the quit");
+        state.kill(id);
+    }
+}
+
 /// A client's exit reap takes only the non-persisting sessions it opened: a
 /// non-persisting session opened by another client, or claimed by none, and a
 /// persisting one of its own all run on. As the last client it takes every

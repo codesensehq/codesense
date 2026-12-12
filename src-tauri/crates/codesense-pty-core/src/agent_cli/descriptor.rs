@@ -103,6 +103,55 @@ pub struct Descriptor {
     /// Whether the CLI asks the user to trust hooks before it runs them, so attribution hooks
     /// need a host that carries that trust handshake. A new CLI must declare this explicitly.
     pub attribution_hook_trust: bool,
+    /// How the CLI's own conversation is named, or `None` when CodeSense can't name one.
+    pub conversation: Option<Conversation>,
+}
+
+/// How a CLI's own conversation is named. Not a transcript fact: a CLI may name its
+/// conversations without a session log CodeSense reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conversation {
+    /// Argv that gives a freshly spawned CLI a CodeSense-minted session id, with one
+    /// standalone `{session_id}` token.
+    pub id_argv: Option<Vec<String>>,
+    /// Argv that picks conversation `{session_id}` up again, appended to a relaunch's args,
+    /// with one standalone `{session_id}` token.
+    pub resume_argv: Vec<String>,
+    /// The shape of the id `id_argv` is given.
+    pub id_shape: IdShape,
+}
+
+/// The shape of a conversation id a CLI accepts as its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdShape {
+    /// A v4 UUID.
+    Uuid,
+    /// OpenCode's `ses_` id: 12 hex digits of the creation time, inverted so a newer id sorts
+    /// first, then 14 random base62 characters.
+    OpenCode,
+}
+
+impl IdShape {
+    /// A new id of this shape, created at `now_ms` (epoch ms).
+    pub fn mint(self, now_ms: u64) -> String {
+        match self {
+            IdShape::Uuid => uuid::Uuid::new_v4().to_string(),
+            IdShape::OpenCode => {
+                const BASE62: &[u8] =
+                    b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+                let time = !((now_ms << 12) | 1) & ((1 << 48) - 1);
+                let random = [uuid::Uuid::new_v4(), uuid::Uuid::new_v4()];
+                let tail: String = Iterator::collect(Iterator::map(
+                    Iterator::take(
+                        Iterator::flat_map(random.iter(), |u| u.as_bytes().iter()),
+                        14,
+                    ),
+                    |b| char::from(BASE62[usize::from(*b) % BASE62.len()]),
+                ));
+                format!("ses_{time:012x}{tail}")
+            }
+        }
+    }
 }
 
 impl Descriptor {
@@ -809,9 +858,6 @@ pub struct HeadlessStructured {
 pub struct InteractiveStructured {
     /// Path pattern to the CLI's own session log, placeholders resolved trusted-side.
     pub session_log_glob: String,
-    /// Argv that gives a freshly spawned CLI a CodeSense-minted session id, with one
-    /// standalone `{session_id}` token.
-    pub session_id_argv: Option<Vec<String>>,
     /// The format selecting the parser.
     pub format: TranscriptFormat,
 }

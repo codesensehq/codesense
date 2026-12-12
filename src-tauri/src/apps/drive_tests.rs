@@ -634,3 +634,56 @@ fn a_pause_is_an_action_event_naming_its_agent_and_a_paused_action_says_so() {
     assert_eq!(reply["typed"], 2);
     assert!(matches!(Value::as_str(&reply["message"]), Some(m) if str::contains(m, "paused you")));
 }
+
+mod open_step {
+    use super::super::drive::{open_event, opened_file, Driver};
+
+    fn driver() -> Driver {
+        Driver {
+            session: "sid-atlas".into(),
+            agent: "Atlas".into(),
+        }
+    }
+
+    #[test]
+    fn a_drawn_agent_opening_a_file_gets_one_step_in_that_tile() {
+        let tile = "doc:acme:core/plan.md";
+        let event = open_event(true, tile, tile, &driver(), 7)
+            .expect("a present agent with its face shown gets the step");
+        assert_eq!(event["kind"], "view-action");
+        assert_eq!(event["phase"], "finished");
+        assert_eq!(event["tile"], tile);
+        assert_eq!(event["what"], "open");
+        assert_eq!(event["ok"], true);
+        assert_eq!(event["by"]["session"], "sid-atlas");
+        assert_eq!(event["by"]["agent"], "Atlas");
+        assert_eq!(event["at"], 7);
+    }
+
+    #[test]
+    fn a_hidden_or_absent_agent_opening_a_file_gets_none() {
+        let tile = "doc:acme:core/plan.md";
+        assert!(open_event(false, tile, tile, &driver(), 7).is_none());
+    }
+
+    #[test]
+    fn only_a_file_ref_is_a_file() {
+        assert_eq!(opened_file("file:/tmp/a.md").as_deref(), Some("/tmp/a.md"));
+        assert_eq!(
+            opened_file("doc:acme:core/a.md").as_deref(),
+            Some("doc:acme:core/a.md")
+        );
+        assert_eq!(
+            opened_file("docpath:core/a.md").as_deref(),
+            Some("docpath:core/a.md")
+        );
+        for other in [
+            "agent:acme:core/atlas",
+            "inbox:acme",
+            "browser:x1",
+            "notes:n1",
+        ] {
+            assert_eq!(opened_file(other), None, "{other}");
+        }
+    }
+}

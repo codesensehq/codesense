@@ -155,7 +155,6 @@ function LiveAgentsTree({
             {...treeProps}
             count={density === "nav" ? countText : undefined}
             costOf={costOf}
-            quickViewWhenTabless
             onShowInManagement={showInManagement}
           />
         )}

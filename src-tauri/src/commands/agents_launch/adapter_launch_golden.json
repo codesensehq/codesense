@@ -2731,7 +2731,10 @@
     "server_aliases": {},
     "settings_file": null,
     "spawn": {
-      "argv": [],
+      "argv": [
+        "--session",
+        "SESSION_ID"
+      ],
       "env": [
         [
           "OPENCODE_CONFIG_CONTENT",
@@ -2956,7 +2959,9 @@
     "settings_file": null,
     "spawn": {
       "argv": [
-        "--auto"
+        "--auto",
+        "--session",
+        "SESSION_ID"
       ],
       "env": [
         [
@@ -14083,7 +14088,9 @@
     "spawn": {
       "argv": [
         "--model",
-        "opus"
+        "opus",
+        "--session",
+        "SESSION_ID"
       ],
       "env": [
         [
@@ -14313,7 +14320,9 @@
     "spawn": {
       "argv": [
         "--model",
-        "opus"
+        "opus",
+        "--session",
+        "SESSION_ID"
       ],
       "env": [
         [
