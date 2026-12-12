@@ -23,7 +23,6 @@ import {
 import { questionFor } from "@/shared/lib/managed-session";
 import { useManagedSessionStore } from "@/shared/stores/use-managed-session-store";
 import { markOfAgentStatus } from "@/shared/lib/status-mark";
-import type { PopoverBounds } from "@/features/viewer/components/agents-popover";
 import { pinForRow, pinOfRow, resolveAgentFace } from "@/features/viewer/lib/agent-list-view";
 import { agentRowLabel, isHeadlessSession } from "@/features/viewer/lib/agent-row-presentation";
 import {
@@ -214,17 +213,7 @@ export function HostAgentRowMenu({
     </Identity.Provider>
   );
 }
-export function HostAgentPopover({
-  target,
-  anchor,
-  bounds,
-  onClose,
-}: {
-  target: Target;
-  anchor: HTMLElement;
-  bounds?: () => PopoverBounds;
-  onClose: () => void;
-}) {
+export function HostAgentPopover({ target, onClose }: { target: Target; onClose: () => void }) {
   const drill = useAgentDrill(target?.teamKey ?? null);
   const rows = target ? [target.row] : [];
   const statusOf = useAgentStatusOf(rows);
@@ -235,6 +224,7 @@ export function HostAgentPopover({
   if (!target) return null;
   return (
     <QuickSendPopover
+      agent={{ kind: "agent", teamKey: target.teamKey, handle: target.row.handle }}
       name={target.label}
       face={resolveAgentFace(target.row, {
         name: target.label,
@@ -242,14 +232,12 @@ export function HostAgentPopover({
         faces: target.identity.avatarsOf(target.teamKey).faces,
       })}
       mark={target.offlineMachine ? "offline" : markOfAgentStatus(statusOf(target.row))}
-      bounds={bounds}
       ask={ask ?? (statusOf(target.row) === "paused" ? "Waiting for your approval" : null)}
       statusWord={agentStatusWord(statusOf(target.row), subagentsOf(target.row))}
       nativeSubagents={subagentsOf(target.row)}
       workspace={target.node.workspace?.label ?? null}
       sessionId={target.offlineMachine ? null : target.row.sessionId}
       offlineMachine={target.offlineMachine}
-      anchor={anchor}
       onClose={onClose}
       onShowInCli={() => {
         onClose();
@@ -260,15 +248,7 @@ export function HostAgentPopover({
 }
 
 /** The native row's M popup (the agent's inbox chat), opened for a dashboard row. */
-export function HostAgentInboxChat({
-  target,
-  anchor,
-  onClose,
-}: {
-  target: Target;
-  anchor: HTMLElement;
-  onClose: () => void;
-}) {
+export function HostAgentInboxChat({ target, onClose }: { target: Target; onClose: () => void }) {
   const drill = useAgentDrill(target?.teamKey ?? null);
   const rows = target ? [target.row] : [];
   const statusOf = useAgentStatusOf(rows);
@@ -277,13 +257,13 @@ export function HostAgentInboxChat({
   const { row } = target;
   return (
     <InboxChatPopover
+      agent={{ kind: "agent", teamKey: target.teamKey, handle: row.handle }}
       name={target.label}
       statusWord={agentStatusWords(statusOf(row), subagentsOf(row))}
       workspace={target.node.workspace?.label ?? null}
       handle={row.handle}
       teamKey={target.teamKey}
       offlineMachine={target.offlineMachine}
-      anchor={anchor}
       onClose={onClose}
       onOpenInCli={
         row.sessionId

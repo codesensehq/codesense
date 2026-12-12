@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-import { appPopoverBounds } from "@/shared/lib/popover-bounds";
 import { StageRailShape } from "@/shared/components/stage-rail";
 import { StatusMark } from "@/shared/components/status-mark";
 import { FileKindIcon } from "@/shared/lib/icons/file-kind";
@@ -509,14 +508,9 @@ function RequestedMenu({ request, finish }: { request: ActiveRequest; finish: Fi
         <span ref={virtualAnchor} style={anchorStyle} aria-hidden />
         {anchor &&
           (request.kind === "agent-inbox-chat" ? (
-            <HostAgentInboxChat target={target} anchor={anchor} onClose={close} />
+            <HostAgentInboxChat target={target} onClose={close} />
           ) : (
-            <HostAgentPopover
-              target={target}
-              anchor={anchor}
-              bounds={appPopoverBounds}
-              onClose={close}
-            />
+            <HostAgentPopover target={target} onClose={close} />
           ))}
       </>,
       document.body,

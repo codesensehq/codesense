@@ -1689,7 +1689,7 @@ function AgentQuickView({
   onClose: () => void;
 }) {
   return (
-    <HostAgentPopover target={useHostAgentMenu(sessionId)} anchor={anchor} onClose={onClose} />
+    <HostAgentPopover target={useHostAgentMenu(sessionId)} onClose={onClose} />
   );
 }
 

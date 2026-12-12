@@ -1015,8 +1015,6 @@ export function AgentsTreeView({
   // One row popover at a time, on the agent's chat or its CLI (its view, switched in place).
   const [quickSend, setQuickSend] = useState<{
     kind: AgentPopoverView;
-    /** Switched to this view in the open popover: it redraws in place, with no entrance. */
-    switched?: boolean;
     row: AgentSessionRow;
     /** The agent's own team: one handle can run in two. */
     teamKey: string;
@@ -1154,7 +1152,7 @@ export function AgentsTreeView({
     const open = quickSendRef.current;
     if (!open || open.kind === view) return;
     rememberAgentPopoverView(open.teamKey, open.row.handle, view);
-    setQuickSend({ ...open, kind: view, switched: true });
+    setQuickSend({ ...open, kind: view });
   }, []);
   const closeQuickSend = useCallback((restoreFocus: boolean) => {
     const open = quickSendRef.current;
@@ -1406,6 +1404,7 @@ export function AgentsTreeView({
         <InboxChatPopover
           // The pair as JSON: a team key or a handle can hold the separator a plain join uses.
           key={`chat:${JSON.stringify([quickSend.teamKey, quickSend.row.handle])}`}
+          agent={{ kind: "agent", teamKey: quickSend.teamKey, handle: quickSend.row.handle }}
           name={quickSend.label}
           statusWord={agentStatusWords(quickStatus, quickSubagents)}
           ask={quickSend.ask}
@@ -1413,11 +1412,9 @@ export function AgentsTreeView({
           handle={quickSend.row.handle}
           teamKey={quickSend.teamKey}
           offlineMachine={identityNow.offlineMachineOf(quickRow ?? quickSend.row)}
-          anchor={quickSend.anchor}
           onClose={closeQuickSend}
           view={{ shown: "chat", onChange: switchQuickSendView }}
           details={quickDetails}
-          switched={quickSend.switched}
           onOpenInCli={
             (quickRow?.sessionId ?? quickSend.row.sessionId)
               ? () => {
@@ -1434,6 +1431,7 @@ export function AgentsTreeView({
       {quickSend?.kind === "cli" && (
         <QuickSendPopover
           key={`cli:${JSON.stringify([quickSend.teamKey, quickSend.row.handle])}`}
+          agent={{ kind: "agent", teamKey: quickSend.teamKey, handle: quickSend.row.handle }}
           name={quickSend.label}
           face={resolveAgentFace(quickRow ?? quickSend.row, {
             name: quickSend.label,
@@ -1445,7 +1443,6 @@ export function AgentsTreeView({
               ? "offline"
               : markOfAgentStatus(quickStatus)
           }
-          bounds={appPopoverBounds}
           statusWord={agentStatusWord(quickStatus, quickSubagents)}
           nativeSubagents={quickSubagents}
           ask={quickSend.ask}
@@ -1457,11 +1454,9 @@ export function AgentsTreeView({
               ? null
               : (quickRow?.sessionId ?? quickSend.row.sessionId)
           }
-          anchor={quickSend.anchor}
           onClose={closeQuickSend}
           view={{ shown: "cli", onChange: switchQuickSendView }}
           details={quickDetails}
-          switched={quickSend.switched}
           onShowInCli={() => {
             // Close the popup first, so its terminal is given back before the CLI takes the tab.
             closeQuickSend(false);
