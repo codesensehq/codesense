@@ -355,19 +355,26 @@ fn on_start_event() {
     } else if let Some(why) = failed() {
         Err(why)
     } else {
-        let result = APP.get().ok_or_else(|| "the app isn't ready".to_string()).and_then(start);
-        if let Err(why) = &result {
-            log::warn!(target: "browser", "the browser engine didn't start: {why}");
-            *FAILED.lock().unwrap() = Some(why.clone());
+        match APP.get().map(|app| (app, super::profile::root_for(app))) {
+            None => Err("the app isn't ready".into()),
+            // No local profile chosen yet, so no profile to open: not kept, the next tab tries again.
+            Some((_, Err(why))) => Err(why),
+            Some((app, Ok(root))) => {
+                let result = start(app, &root);
+                if let Err(why) = &result {
+                    log::warn!(target: "browser", "the browser engine didn't start: {why}");
+                    *FAILED.lock().unwrap() = Some(why.clone());
+                }
+                result
+            }
         }
-        result
     };
     for waiter in START_WAITERS.lock().unwrap().drain(..) {
         let _ = waiter.send(result.clone());
     }
 }
 
-fn start(app: &AppHandle) -> Result<(), String> {
+fn start(app: &AppHandle, root: &Path) -> Result<(), String> {
     if let Some(why) = missing() {
         return Err(why);
     }
@@ -386,8 +393,7 @@ fn start(app: &AppHandle) -> Result<(), String> {
     // The engine rewrites its log at each start: the last one is kept, so a crash leaves its log.
     let log = logs.join("engine.log");
     let _ = std::fs::rename(&log, logs.join("engine.previous.log"));
-    let root = super::profile::root_for(app)?;
-    let profile = super::profile::prepare(&root)?;
+    let profile = super::profile::prepare(root)?;
     let settings = Settings {
         // The helpers enter CEF's sandbox first thing (`codesense-browser-helper`).
         no_sandbox: 0,
