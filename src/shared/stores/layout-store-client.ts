@@ -70,7 +70,7 @@ import {
   type SavedMosaicNode,
 } from "@/shared/tiling/mosaic-tree";
 import { isMinimizedEntry, type ClosedEntry } from "@/shared/tiling/tile-keys";
-import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { closeTab, TABS_MAX, tabsOf, withCell, type CellTabsMap } from "@/shared/tiling/tile-tabs";
 import { groupCommit, groupRead, type GroupFileRef, type GroupHead } from "@/tauri/commands";
 import { CONTEXT_INDEX_CHANGED_EVENT, type ContextIndexChangedPayload } from "@/tauri/events";
@@ -300,11 +300,20 @@ function foldTabs(
 }
 
 /** What leaf `leaf`'s tabs in `cells` save as: the tabs a launch puts back, none another tile
- *  already `claimed`, with its own ref; none for a tile left with one tab. */
-function savedTabsOf(cells: CellTabsMap, leaf: string, claimed: ReadonlySet<string>): SavedTabs {
+ *  already `claimed`, with its own ref; none for a tile left with one tab. A tab the file held
+ *  (`filed`) of a kind this build can't read (a newer build's) is never put in a cell, so it is
+ *  kept after the others: an older build's save never drops it. */
+function savedTabsOf(
+  cells: CellTabsMap,
+  leaf: string,
+  claimed: ReadonlySet<string>,
+  filed: SavedTabs | undefined,
+): SavedTabs {
   const held = tabsOf(cells, leaf);
   const tabs = held.keys.filter((key) => key === leaf || (savesTab(key) && !claimed.has(key)));
   if (!tabs.includes(leaf)) tabs.unshift(leaf);
+  for (const key of filed?.tabs ?? [])
+    if (tileKindOf(key) === null && !tabs.includes(key) && !claimed.has(key)) tabs.push(key);
   tabs.splice(TABS_MAX);
   if (tabs.length === 1) return ONE_TAB;
   return { tabs, active: tabs.includes(held.active) ? held.active : leaf };
@@ -327,7 +336,7 @@ function tabsOps(f: LayoutFile, root: MosaicNode | null, held: ReadonlyMap<strin
   const ops: KitOp[] = [];
   for (const leaf of leaves) {
     const want = f.restored
-      ? savedTabsOf(cells, leaf, claimed)
+      ? savedTabsOf(cells, leaf, claimed, held.get(leaf) ?? f.tabs.get(leaf))
       : (held.get(leaf) ?? f.tabs.get(leaf) ?? ONE_TAB);
     for (const tab of want.tabs) claimed.add(tab);
     if (sameTabs(want, held.get(leaf) ?? ONE_TAB)) continue;
