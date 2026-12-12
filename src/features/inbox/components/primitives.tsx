@@ -20,14 +20,8 @@ import { isLiveInboxMessage } from "@/features/weft/lib/live-inbox-message";
 import { InboxMessageContent } from "@/features/weft/components/inbox-message-content";
 import type { InboxLens } from "@/features/viewer/stores/agent-inbox-rail-store";
 import { openTargetInTiles } from "@/features/viewer/lib/open-target-in-tiles";
-import {
-  QUICK_VIEW_TRIGGER_ATTR,
-  closeQuickViewOf,
-  peekFile,
-} from "@/features/viewer/lib/quick-view-store";
 import { hasMod } from "@/shared/lib/shortcuts/keystroke";
 import { sendTextToTerminal } from "@/shared/lib/send-to-terminal";
-import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
 import { isNotFound, openFromRemote } from "@/features/viewer/lib/remote-file-view";
 import { join } from "@/shared/lib/path";
@@ -409,18 +403,17 @@ export function inboxMediaLoader(m: ConversationMessage): MediaLoader {
   };
 }
 
-/** The file a message names (its primary file, else its open-file click) as a chip. With tiles
- *  on, a click peeks at it in the quick view, and ↵, a double click or ⌘-click opens it as a tile
- *  at once; with tiles off it opens in a viewer tab. ⌥-click puts its path in the active session's
- *  prompt. The path is resolved inside the message's team, as the Inbox
+/** The file a message names (its primary file, else its open-file click) as a chip. A click opens
+ *  it in its file viewer tile as a preview, and ↵, a double click or ⌘-click opens it kept; with
+ *  tiles off it opens in a viewer tab. ⌥-click puts its path in the active session's prompt. The path is resolved inside the message's team, as the Inbox
  *  pane's chip resolves it, and opened as the person's own open (it may switch team). */
 export function OpenFileChip({ m }: { m: ConversationMessage }) {
   const [error, setError] = useState<string | null>(null);
   const file = m.primaryFile || (m.onClick?.type === "open-file" ? m.onClick.path : null);
   if (!file) return null;
-  // A click (or Space) peeks; ↵, a double click or ⌘-click goes there; ⌥-click puts the file's
-  // path in the active session's prompt, as the nav's rows do.
-  const open = (how: "peek" | "go" | "insert") => {
+  // A click (or Space) opens it as a preview; ↵, a double click or ⌘-click opens it kept; ⌥-click
+  // puts the file's path in the active session's prompt, as the nav's rows do.
+  const open = (how: "preview" | "go" | "insert") => {
     const direct = how === "go";
     setError(null);
     const { org, team } = m.team;
@@ -433,20 +426,13 @@ export function OpenFileChip({ m }: { m: ConversationMessage }) {
     }
     const page = join(pathToTeamContentDirSync(known.org_root, team), "inbox.html");
     resolveOpenPath(file, (path) => bridgeResolveOpenTarget(page, path, team))
-      .then(async ({ target, hash }) => {
+      .then(({ target, hash }) => {
         if (how === "insert") {
           sendTextToTerminal(target.path);
           return;
         }
-        if (!direct && (await tilesEnabled())) {
-          peekFile({ ...target, ...(hash ? { hash } : {}) });
-          return;
-        }
         // With tiles on, the file opens in the tiles on screen, another team's too.
-        if (openTargetInTiles(target, { preview: !direct, ...(hash ? { hash } : {}) })) {
-          closeQuickViewOf(target);
-          return;
-        }
+        if (openTargetInTiles(target, { preview: !direct, ...(hash ? { hash } : {}) })) return;
         openFileInTeam(target, hash ? { hash } : {});
       })
       .catch(async (e: unknown) => {
@@ -462,8 +448,7 @@ export function OpenFileChip({ m }: { m: ConversationMessage }) {
         type="button"
         className="ibx-chip"
         title={`Open ${file}`}
-        {...{ [QUICK_VIEW_TRIGGER_ATTR]: "" }}
-        onClick={(e) => open(e.altKey ? "insert" : hasMod(e) ? "go" : "peek")}
+        onClick={(e) => open(e.altKey ? "insert" : hasMod(e) ? "go" : "preview")}
         onDoubleClick={() => open("go")}
         onKeyDown={(e) => {
           if (e.key !== "Enter" || e.shiftKey || e.altKey) return;

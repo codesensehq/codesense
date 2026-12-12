@@ -43,8 +43,8 @@ export interface InboxChatProps {
   teamKey: string;
   /** The machine it runs on, when that machine is offline: mail waits for it. */
   offlineMachine: string | null;
-  /** The row it was opened from: the view's arrow points at it. */
-  anchor?: HTMLElement | null;
+  /** The row it was opened from: the popup sits beside it, its arrow pointing at it. */
+  anchor: HTMLElement;
   /** Just switched here from its other view (Chat | CLI): it shows in place, no entrance. */
   switched?: boolean;
   /** Close it. `restoreFocus` is true for Escape, ⌘W and the close button. */

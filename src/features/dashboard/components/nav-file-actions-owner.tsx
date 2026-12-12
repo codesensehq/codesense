@@ -95,8 +95,7 @@ import { openTilePaths } from "../lib/open-tile-paths";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { NavContextMenu, type NavSprintMenu } from "./status-nav/nav-context-menu";
 import { useActiveTeamStarterPage } from "@/features/viewer/hooks/use-team-starter-page";
-import { openChangeInTiles, tileKeysOn } from "@/features/viewer/lib/tile-key-actions";
-import { followPeek, peekTeamChange, peekTeamFile } from "@/features/viewer/lib/quick-view-store";
+import { openChangeInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { isStarterPagePath } from "@/features/viewer/lib/team-starter-page";
 import { NavDialogs } from "./status-nav/nav-dialogs";
 import { InlineRenameRow } from "./status-nav/inline-rename-row";
@@ -659,15 +658,8 @@ export function NavFileActionsOwner({
     },
     [teamKey, repoPath],
   );
-  // A click on a changed file peeks its Changes in the quick view (Open puts them in a tile);
-  // with no tiles it opens a preview tab, as before.
-  const openChangePreview = useCallback(
-    (p: string) => {
-      if (tileKeysOn() && peekTeamChange(teamKey, p, repoPath)) return;
-      openChange(p, false);
-    },
-    [openChange, teamKey, repoPath],
-  );
+  // A click on a changed file opens its Changes as a preview, in a tile with tiles on.
+  const openChangePreview = useCallback((p: string) => openChange(p, false), [openChange]);
   const openChangePinned = useCallback((p: string) => openChange(p, true), [openChange]);
 
   // A changed doc no story or epic claims can be attached to one, from its row.
@@ -1222,24 +1214,9 @@ export function NavFileActionsOwner({
   );
   // The open-file dots read the tile registry the nav's Open section reads.
   const cells = useTileCellTabs((st) => cellsOfTeam(st.byTeam, teamKey));
-  // Space on a file row toggles its quick view (Finder's Quick Look); while one shows, moving to
-  // another file row shows that one. In Changes, both show a file's Changes.
-  const peekRow = useCallback(
-    (path: string, follow: boolean) => {
-      if (!tileKeysOn()) return;
-      if (follow) followPeek(teamKey, path);
-      else if (changesView) peekTeamChange(teamKey, path, repoPath);
-      else peekTeamFile(teamKey, path);
-    },
-    [teamKey, changesView, repoPath],
-  );
   const rowMarks = useMemo<RowMarks>(
-    () => ({
-      open: openTilePaths(cells, viewerRootPath ?? ""),
-      cameFrom: shownCameFrom,
-      peek: peekRow,
-    }),
-    [cells, viewerRootPath, shownCameFrom, peekRow],
+    () => ({ open: openTilePaths(cells, viewerRootPath ?? ""), cameFrom: shownCameFrom }),
+    [cells, viewerRootPath, shownCameFrom],
   );
   const rowCallbacks: RowInteractionModel = useMemo(
     () => ({

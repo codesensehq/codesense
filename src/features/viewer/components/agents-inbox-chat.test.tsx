@@ -129,6 +129,7 @@ function Pane({
   return (
     <InboxChatPopover
       agent={{ kind: "agent", teamKey, handle }}
+      anchor={anchor}
       name={handle}
       statusWord="Ended"
       workspace={null}

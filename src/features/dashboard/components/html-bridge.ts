@@ -140,8 +140,6 @@ import {
 } from "@/tauri/commands";
 import { switchContext } from "@/features/viewer/lib/context-switch";
 import { openTargetInTiles } from "@/features/viewer/lib/open-target-in-tiles";
-import { closeQuickViewOf, peekFile } from "@/features/viewer/lib/quick-view-store";
-import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { isNotFound, openFromRemote } from "@/features/viewer/lib/remote-file-view";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
 import { resolveOpenPath } from "@/shared/lib/resolve-open-path";
@@ -2586,7 +2584,6 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
       team?: unknown;
       newTab?: unknown;
       preview?: unknown;
-      peek?: unknown;
     };
     if (typeof a.path !== "string" || !a.path.trim()) {
       throw new Error("openFile: {path} must be a non-empty string");
@@ -2652,19 +2649,11 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
       });
       return { path: target.path, org: target.org, team: target.team };
     }
-    // `peek`: shown in the quick view, to look at without opening; Open there makes it a tile.
-    // With tiles off there is no tile to open it into, so it opens as before.
-    if (a.peek === true && (await tilesEnabled())) {
-      peekFile({ ...target, ...(hash ? { hash } : {}) });
-      return { path: target.path, org: target.org, team: target.team };
-    }
     const newTab = a.preview === false || a.newTab === true;
     // With tiles on, the file opens in the tiles on screen and takes keyboard focus, another
     // team's too, scrolled to its anchor.
-    if (openTargetInTiles(target, { preview: !newTab, ...(hash ? { hash } : {}) })) {
-      closeQuickViewOf(target);
+    if (openTargetInTiles(target, { preview: !newTab, ...(hash ? { hash } : {}) }))
       return { path: target.path, org: target.org, team: target.team };
-    }
     openFileInTeam(target, {
       newTab,
       navigate: ctx?.navigate,

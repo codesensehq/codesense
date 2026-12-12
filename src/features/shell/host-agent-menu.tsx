@@ -219,7 +219,7 @@ export function HostAgentPopover({
   onClose,
 }: {
   target: Target;
-  anchor?: HTMLElement | null;
+  anchor: HTMLElement;
   onClose: () => void;
 }) {
   const drill = useAgentDrill(target?.teamKey ?? null);
@@ -263,7 +263,7 @@ export function HostAgentInboxChat({
   onClose,
 }: {
   target: Target;
-  anchor?: HTMLElement | null;
+  anchor: HTMLElement;
   onClose: () => void;
 }) {
   const drill = useAgentDrill(target?.teamKey ?? null);
