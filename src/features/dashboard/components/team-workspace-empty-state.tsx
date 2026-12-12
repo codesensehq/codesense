@@ -8,6 +8,7 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
 import { openSourceRepos } from "@/features/dashboard/source-repos-virtual-tab";
 import { openManageTeams } from "@/features/shell/manage-teams-virtual-tab";
 import { openWorkspaces } from "@/features/org/lib/open-workspaces";
+import { scopeNameOf } from "@/shared/lib/scope-name";
 import { buildTeamKey } from "@/shared/lib/team-key";
 import { workspaceReposForTeam } from "@/shared/lib/build-synthetic-repo";
 import { teamHasSatisfiedClone } from "@/features/attachment/lib/team-clone-gate";
@@ -101,12 +102,12 @@ export function TeamWorkspaceEmptyState() {
   const teamKey = buildTeamKey(activeOrgSlug, activeTeamName);
   const teamRepos = workspaceReposForTeam(workspaceRepos, teamKey);
   if (teamRepos.length === 0 || !teamHasSatisfiedClone(teamRepos)) {
-    return shell(<NoSourceReposState teamKey={teamKey} teamName={activeTeamName} />);
+    return shell(<NoSourceReposState teamKey={teamKey} />);
   }
 
   // SW-FU-B2: a usable team whose pane isn't open (App routes here when the
   // active team is missing from `openedTeams`). Opening it mounts the pane.
-  return shell(<TeamNotOpenState teamKey={teamKey} teamName={activeTeamName} />);
+  return shell(<TeamNotOpenState teamKey={teamKey} />);
 }
 
 /** SW-FU-B2: open the team's pane. Every action on this floor runs it first, so
@@ -115,14 +116,14 @@ function openTeamPane(teamKey: string) {
   useViewerStore.getState().openTeam(teamKey);
 }
 
-function TeamNotOpenState({ teamKey, teamName }: { teamKey: string; teamName: string }) {
+function TeamNotOpenState({ teamKey }: { teamKey: string }) {
   return (
     <EmptyState
       size="page"
       icon={<LayoutPanelLeft />}
-      title={`Open ${teamName}`}
-      body="This team isn't open in this window yet."
-      action={{ label: "Open team", onClick: () => openTeamPane(teamKey) }}
+      title={`Open ${scopeNameOf(teamKey)}`}
+      body="It isn't open in this window yet."
+      action={{ label: "Open", onClick: () => openTeamPane(teamKey) }}
     />
   );
 }
@@ -152,7 +153,7 @@ function NoOrgState() {
       size="page"
       icon={<Building2 />}
       title="Open a context repo"
-      body="Connect your team's context repo, or create a new one."
+      body="Connect your context repo, or create a new one."
       action={{
         label: "Open context repos",
         onClick: () => openWorkspaces("home"),
@@ -203,7 +204,7 @@ function NoTeamInOrgState({ orgName, orgHasTeams }: { orgName: string; orgHasTea
   );
 }
 
-function NoSourceReposState({ teamKey, teamName }: { teamKey: string; teamName: string }) {
+function NoSourceReposState({ teamKey }: { teamKey: string }) {
   // SW-UX (app-flow redesign): repo management is first-class ON the team, not
   // buried in Settings. Adding a repo (local folder or URL) is the one action —
   // it opens the source-repos tab with the add reserve expanded.
@@ -211,7 +212,7 @@ function NoSourceReposState({ teamKey, teamName }: { teamKey: string; teamName: 
     <EmptyState
       size="page"
       icon={<FolderOpen />}
-      title={`Add a source repo to ${teamName}`}
+      title={`Add a source repo to ${scopeNameOf(teamKey)}`}
       body="Point CodeSense at your code — a local folder on this machine, or a remote URL — to start working on stories and opening terminals."
       action={{
         label: "Add source repo",

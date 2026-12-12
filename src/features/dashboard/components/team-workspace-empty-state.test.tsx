@@ -99,7 +99,7 @@ describe("TeamWorkspaceEmptyState", () => {
       useViewerStore.setState({ openedTeams: ["acme:other"] });
     });
 
-    it("a clone-backed active team renders an 'Open team' action, never nothing", async () => {
+    it("a clone-backed active team renders an 'Open' action, never nothing", async () => {
       useOrgStore.setState({
         orgs: [ACME],
         activeOrgSlug: "acme",
@@ -118,7 +118,8 @@ describe("TeamWorkspaceEmptyState", () => {
         },
       });
       render(<TeamWorkspaceEmptyState />);
-      await userEvent.click(screen.getByRole("button", { name: /open team/i }));
+      expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("Open Acme");
+      await userEvent.click(screen.getByRole("button", { name: /^open$/i }));
       expect(useViewerStore.getState().openedTeams).toContain("acme:core");
     });
 
@@ -219,9 +220,9 @@ describe("TeamWorkspaceEmptyState", () => {
         workspaceRepos: {},
       });
       render(<TeamWorkspaceEmptyState />);
-      // Existing active team → the add-source-repo copy for team B.
+      // Existing active team → the add-source-repo copy, named by its context repo.
       expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(/add a source repo/i);
-      expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(/\bB\b/);
+      expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(/Acme/);
     });
 
     it("renders no-team sub-state when activeTeamName references a team that no longer exists in the org", () => {
@@ -366,10 +367,11 @@ describe("TeamWorkspaceEmptyState", () => {
       });
     });
 
-    it("renders the add-source-repo copy with team name", () => {
+    it("renders the add-source-repo copy with its context repo's name, never the team's", () => {
       render(<TeamWorkspaceEmptyState />);
       expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(/add a source repo/i);
-      expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(/core/i);
+      expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(/Acme/);
+      expect(screen.getByRole("heading", { level: 2 })).not.toHaveTextContent(/core/);
     });
 
     it("primary CTA opens the source-repos tab in add mode", async () => {

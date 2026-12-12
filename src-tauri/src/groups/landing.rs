@@ -84,10 +84,10 @@ pub fn ref_org(tile: &str) -> Option<&str> {
         "agent" | "doc" => rest.split_once(':').map(|(org, _)| org),
         "inbox" => Some(rest),
         "dashboard" => {
-            let (scope, rest) = rest.split_once(':')?;
+            let (scope, owner, _) = super::leaf_id::dashboard_parts(rest)?;
             match scope {
-                "team" => rest.split_once(':').map(|(org, _)| org),
-                _ => rest.split_once('/').map(|(org, _)| org),
+                "team" => owner.rsplit_once(':').map(|(org, _)| org),
+                _ => Some(owner),
             }
         }
         _ => None,

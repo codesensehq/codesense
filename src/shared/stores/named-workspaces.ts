@@ -33,7 +33,9 @@ export interface NamedWorkspaceAgent {
   sessionId?: string;
   /** The running session's CodeSense handle, when an open (the launch sheet or MCP) named it. */
   handle?: string;
-  cliSessionId?: string;
+  /** The args that resume its CLI's conversation on relaunch, as its CLI's descriptor names
+   *  them (`dashboardAgentTabResumes`); kept after its tab closes. */
+  resumeArgs?: string[];
   tileKey?: string;
   launchedHere?: boolean;
 }

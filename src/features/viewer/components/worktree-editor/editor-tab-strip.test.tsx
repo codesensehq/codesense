@@ -8,7 +8,8 @@ import { declared } from "@/test/declared-css";
 import { EditorTabStrip } from "./editor-tab-strip";
 
 /** What `styles/tile-focus.css` declares for `prop` on `el`. */
-const focusCss = (el: Element, prop: string) => declared("src/styles/tile-focus.css", el, prop);
+const focusCss = (el: Element, prop: string, pseudo?: "after") =>
+  declared("src/styles/tile-focus.css", el, prop, pseudo);
 
 /** The strip with a.ts active, in a tile frame that holds the focus when `focused`. */
 function renderStrip(focused: boolean) {
@@ -53,12 +54,12 @@ describe("EditorTabStrip", () => {
   it("marks its active tab with the focus line inside the focused tile, and no other tab", () => {
     document.documentElement.classList.add("dark");
     const { active, other } = renderStrip(true);
-    expect(focusCss(active, "box-shadow")?.replace(/\s+/g, " ")).toBe(
-      "var(--cs-tab-ring, 0 0 #0000), inset 0 -2px 0 var(--ring)",
-    );
+    expect(focusCss(active, "box-shadow")).toBe("var(--cs-tab-ring)");
+    expect(focusCss(active, "background", "after")).toBe("var(--ring)");
     expect(focusCss(active, "--cs-tab-fill")).toBe("var(--theme-surface-viewer-raised)");
     expect(focusCss(other, "--cs-tab-ring")).toBeUndefined();
     expect(focusCss(other, "box-shadow")).toBeUndefined();
+    expect(focusCss(other, "background", "after")).toBeUndefined();
   });
 
   it("rings the active tab at full contrast in a light theme", () => {

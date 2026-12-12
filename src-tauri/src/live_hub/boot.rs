@@ -36,6 +36,29 @@ pub(crate) fn mark(stage: &'static str) {
     }
 }
 
+/// The longest a blocking task waits for a thread at boot before the wait is worth a line.
+const QUEUE_WAIT_WORTH_LOGGING: Duration = Duration::from_millis(500);
+/// How long after launch a long queue wait still counts as boot.
+const BOOT_WINDOW: Duration = Duration::from_secs(60);
+
+/// Logs, during boot, a blocking task (`label`) that waited `waited` for a thread: whether the
+/// pool's queue, not the work, holds the Agents list's first host read back.
+pub(crate) fn queue_wait(label: &'static str, waited: Duration) {
+    if let Some(line) = queue_wait_line(label, waited, elapsed()) {
+        log::info!(target: "boot", "{line}");
+    }
+}
+
+fn queue_wait_line(label: &str, waited: Duration, since_launch: Duration) -> Option<String> {
+    (waited >= QUEUE_WAIT_WORTH_LOGGING && since_launch <= BOOT_WINDOW).then(|| {
+        format!(
+            "{label} waited {} ms for a blocking thread ({} ms after launch)",
+            waited.as_millis(),
+            since_launch.as_millis()
+        )
+    })
+}
+
 /// The wait before the next try after a failed roster read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Backoff {
@@ -68,6 +91,17 @@ impl Backoff {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_queue_wait_at_boot_is_logged_and_a_short_or_late_one_is_not() {
+        let ms = Duration::from_millis;
+        assert_eq!(
+            queue_wait_line("live_hub.host", ms(1200), ms(2300)).as_deref(),
+            Some("live_hub.host waited 1200 ms for a blocking thread (2300 ms after launch)")
+        );
+        assert_eq!(queue_wait_line("live_hub.host", ms(40), ms(2300)), None);
+        assert_eq!(queue_wait_line("live_hub.host", ms(1200), ms(90_000)), None);
+    }
 
     #[test]
     fn retries_start_quick_and_stay_bounded() {

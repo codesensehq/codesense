@@ -54,7 +54,7 @@ import {
 // value lives in the store; this is a type-only pass-through.
 export type { Workspace };
 import type { TerminalLayoutProjection } from "@/shared/lib/terminal-layout-projection";
-import { activeWorkspaceIdForTeam, teamLabelAmong, teamKeyHasTeam } from "@/shared/lib/team-key";
+import { activeWorkspaceIdForTeam, teamKeyHasTeam } from "@/shared/lib/team-key";
 
 import {
   isBottomSlot,
@@ -118,12 +118,6 @@ export function useBottomSlot(): boolean {
 /** Whether a new workspace opens in the bottom slot this session (see `opensInBottom`). */
 export function useOpensInBottom(): boolean {
   return useViewerStore(opensInBottom);
-}
-
-/** A team as text names it ({@link teamLabelAmong}): its name, or `org › team` when an open team
- *  of another org has the same name. Null for null. */
-export function useTeamLabel(teamKey: string | null): string | null {
-  return useViewerStore((s) => (teamKey === null ? null : teamLabelAmong(teamKey, s.openedTeams)));
 }
 
 /** The CLI's layout mode, one for every team (`null` until first settled — callers

@@ -1628,6 +1628,10 @@ button.ibx-chip::after,
 }
 .ibx-box textarea::placeholder {
   color: var(--ibx-mfg);
+  /* One line, however narrow the chat: a long name ends in an ellipsis, never a second line. */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .ibx .ibx-send {
   display: flex;

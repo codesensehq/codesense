@@ -144,20 +144,25 @@ define_class!(
     unsafe impl CefAppProtocol for BrowserApplication {}
 );
 
-/// Readies the engine at launch, before the app starts any thread: the shared application becomes
-/// a [`BrowserApplication`] (before anything creates `NSApp`), and the framework loads. Loading it
-/// replaces `malloc`; a thread freeing memory while it loads traps inside the framework.
+/// Readies the engine at launch, before the app starts any thread: the framework loads, then the
+/// shared application becomes a [`BrowserApplication`] (before anything creates `NSApp`). The load
+/// comes first because making the shared application starts AppKit's own threads.
 pub fn prepare() {
     let Some(mtm) = MainThreadMarker::new() else { return };
+    load_framework();
     let _app: Retained<AnyObject> =
         unsafe { msg_send![BrowserApplication::class(), sharedApplication] };
     APP_CLASS.store(NSApp(mtm).isKindOfClass(BrowserApplication::class()), Ordering::SeqCst);
-    if missing().is_some() {
+}
+
+/// Loads the framework for the app's life. It swaps `malloc` as it loads: a block another thread
+/// allocated before the load and frees after it traps inside the framework. So it loads only while
+/// this is the one thread; with another already running, the Browser tab says why instead of the
+/// app crashing.
+fn load_framework() {
+    if files_missing() {
         return;
     }
-    // The framework swaps `malloc` as it loads: a block another thread allocated before the load
-    // and frees after it traps inside the framework. So it loads only while this is the one
-    // thread; with another already running, the Browser tab says why instead of the app crashing.
     if let Some(threads) = codesense_platform::process::own_thread_count().filter(|n| *n > 1) {
         *FAILED.lock().unwrap() = Some(format!(
             "The browser engine didn't load: {threads} threads were already running at launch."
@@ -239,12 +244,14 @@ fn helper_exe(contents: &Path) -> PathBuf {
 
 /// Why the engine can't run in this app, or `None` when it can.
 fn missing() -> Option<String> {
-    if !APP_CLASS.load(Ordering::SeqCst) {
-        return Some(ENGINE_MISSING.into());
-    }
-    let contents = contents_dir()?;
-    let present = contents.join("Frameworks").join(FRAMEWORK).is_dir() && helper_exe(&contents).is_file();
-    (!present).then(|| ENGINE_MISSING.into())
+    (!APP_CLASS.load(Ordering::SeqCst) || files_missing()).then(|| ENGINE_MISSING.into())
+}
+
+/// Whether this bundle lacks the framework or its helper (outside a bundle, nothing is missing).
+fn files_missing() -> bool {
+    contents_dir().is_some_and(|contents| {
+        !(contents.join("Frameworks").join(FRAMEWORK).is_dir() && helper_exe(&contents).is_file())
+    })
 }
 
 pub fn status() -> EngineStatus {
@@ -1289,6 +1296,25 @@ pub fn shutdown() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Making the shared application starts AppKit's threads, and the framework loads only while
+    /// the app has one: so `prepare` loads it first.
+    #[test]
+    fn the_framework_loads_before_the_shared_application_is_made() {
+        let source = include_str!("engine.rs");
+        let body = &source[source.find("pub fn prepare() {").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let load = body
+            .find("load_framework();")
+            .expect("prepare loads the framework");
+        let app = body
+            .find("sharedApplication")
+            .expect("prepare makes the shared application");
+        assert!(
+            load < app,
+            "the framework must load before the shared application is made"
+        );
+    }
 
     #[test]
     fn mock_keychain_switches_are_spotted() {

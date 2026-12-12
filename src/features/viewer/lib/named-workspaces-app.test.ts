@@ -27,7 +27,6 @@ import {
   newNamedWorkspace,
   openSavedInArea,
   openSavedNamedWorkspace,
-  resumeArgs,
   showNamedWorkspace,
   TERMINAL_AGENT,
   workspaceNameProblem,
@@ -151,14 +150,6 @@ describe("opening a saved workspace in an area", () => {
     );
     expect(open).not.toHaveBeenCalled();
     expect(useSlotAreas.getState().bindings).toEqual({});
-  });
-});
-
-describe("resumeArgs", () => {
-  it("resumes a reopened Claude agent's conversation and starts another CLI fresh", () => {
-    expect(resumeArgs("/bin/claude", "abc")).toEqual(["--resume", "abc"]);
-    expect(resumeArgs("/bin/codex", "abc")).toEqual([]);
-    expect(resumeArgs("/bin/claude", undefined)).toEqual([]);
   });
 });
 

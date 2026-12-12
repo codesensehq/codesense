@@ -1637,7 +1637,7 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
       <div
         ref={sidebarRefs}
         role="navigation"
-        aria-label="Team"
+        aria-label="Context repo"
         data-surface="sidebar"
         className="h-full flex flex-col flex-shrink-0"
         // SW-FX-8 a11y: when collapsed (width 0, but kept mounted), mark

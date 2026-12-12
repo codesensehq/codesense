@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const logs = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn() }));
+vi.mock("@/shared/lib/logger", () => ({ logger: { info: logs.info, warn: logs.warn } }));
 
 import type { AgentTabResume, SessionListRow } from "@/tauri/commands";
 
@@ -7,8 +10,15 @@ import {
   RESTORE_CONCURRENCY,
   restoreAgentTabs,
   restoreTargets,
+  startAgentFresh,
+  useCantResume,
   type RestoreDeps,
 } from "./agent-tab-restore";
+
+beforeEach(() => {
+  useCantResume.setState({ byHandle: {} });
+  logs.info.mockClear();
+});
 
 const TEAM = "acme:core";
 const keyOf = (name: string) => `agent:acme:core/${name}`;
@@ -22,7 +32,7 @@ const row = (name: string, state: SessionListRow["state"]) =>
   }) as SessionListRow;
 const resumeOf = (name: string): AgentTabResume => ({
   handle: handleOf(name),
-  cli: "claude",
+  binary: "claude",
   resumeArgs: ["--resume", `conv-${name}`],
   cwd: "/repo",
 });
@@ -37,6 +47,7 @@ function deps(over: Partial<RestoreDeps> & { rows: SessionListRow[]; names: stri
     resumes: async (handles) => handles.map((h) => resumeOf(h.slice(h.lastIndexOf("/") + 1))),
     relaunch: async (target) => ({ sessionId: `new-${target.row.displayName}` }),
     place: (target, sessionId) => placed.push([target.key, sessionId]),
+    now: () => 0,
     ...rest,
   };
   return { d, placed };
@@ -56,10 +67,12 @@ describe("restoreTargets", () => {
 
 describe("restoreAgentTabs", () => {
   it("relaunches each ended agent with its resume args and moves it into its tile", async () => {
-    const relaunch = vi.fn(async (target: { row: SessionListRow }, resume: AgentTabResume) => {
-      expect(resume.resumeArgs).toEqual(["--resume", `conv-${target.row.displayName}`]);
-      return { sessionId: `new-${target.row.displayName}` };
-    });
+    const relaunch = vi.fn(
+      async (target: { row: SessionListRow }, launch: { resumeArgs: string[] }) => {
+        expect(launch.resumeArgs).toEqual(["--resume", `conv-${target.row.displayName}`]);
+        return { sessionId: `new-${target.row.displayName}` };
+      },
+    );
     const { d, placed } = deps({
       rows: [row("pip", "exited"), row("ada", "exited")],
       names: ["pip", "ada"],
@@ -122,5 +135,52 @@ describe("restoreAgentTabs", () => {
     restored();
     await done;
     expect(resumes).not.toHaveBeenCalled();
+  });
+});
+
+describe("a tab a restart can't bring back with its conversation", () => {
+  it("says why, and starts fresh in its tile under its own handle", async () => {
+    const relaunch = vi.fn(async (target: { row: SessionListRow }, _launch: unknown) => {
+      if (target.row.displayName === "ada") throw new Error("not installed");
+      return { sessionId: `new-${target.row.displayName}` };
+    });
+    const { d, placed } = deps({
+      rows: [row("pip", "exited"), row("ada", "exited")],
+      names: ["pip", "ada"],
+      resumes: async () => [
+        {
+          handle: handleOf("pip"),
+          cantResume: "Its CLI can't resume a conversation.",
+          cwd: "/repo",
+        },
+        resumeOf("ada"),
+      ],
+      relaunch,
+    });
+    await restoreAgentTabs(d);
+    const byHandle = useCantResume.getState().byHandle;
+    expect(byHandle[handleOf("pip")]?.reason).toBe("Its CLI can't resume a conversation.");
+    expect(byHandle[handleOf("ada")]?.reason).toBe("It couldn't be resumed: not installed");
+    expect(placed).toEqual([]);
+
+    await startAgentFresh(handleOf("pip"), d);
+    expect(relaunch).toHaveBeenLastCalledWith(expect.objectContaining({ key: keyOf("pip") }), {
+      cwd: "/repo",
+      resumeArgs: [],
+    });
+    expect(placed).toEqual([[keyOf("pip"), "new-pip"]]);
+    expect(useCantResume.getState().byHandle[handleOf("pip")]).toBeUndefined();
+  });
+
+  it("logs how long the restore took, once", async () => {
+    let t = 1000;
+    const { d } = deps({
+      rows: [row("pip", "exited"), row("ada", "exited")],
+      names: ["pip", "ada"],
+      now: () => (t += 150),
+    });
+    await restoreAgentTabs(d);
+    expect(logs.info).toHaveBeenCalledTimes(1);
+    expect(logs.info).toHaveBeenCalledWith("boot", "agent tabs restored: 2 of 2 resumed in 150 ms");
   });
 });

@@ -18,7 +18,7 @@ fn record(id: &str, name: &str) -> SavedWorkspace {
             name: Some("Pip".into()),
             session_id: None,
             handle: Some("pip".into()),
-            cli_session_id: Some("abc".into()),
+            resume_args: Some(vec!["--resume".into(), "abc".into()]),
             tile_key: None,
             launched_here: Some(true),
         }],
@@ -225,7 +225,10 @@ fn the_file_speaks_the_window_slice_shape() {
     let entry = raw_record(dir.path(), "ws:alpha");
     assert_eq!(entry["createdBy"], "person");
     assert_eq!(entry["lastOpenedAtMs"], 3);
-    assert_eq!(entry["agents"][0]["cliSessionId"], "abc");
+    assert_eq!(
+        entry["agents"][0]["resumeArgs"],
+        serde_json::json!(["--resume", "abc"])
+    );
     assert_eq!(entry["agents"][0]["launchedHere"], true);
     let agent: SavedWorkspace = serde_json::from_value(serde_json::json!({
         "id": "ws:a", "name": "A", "createdAtMs": 1, "savedAtMs": 1, "lastOpenedAtMs": 1,

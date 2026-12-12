@@ -215,15 +215,11 @@ describe("an agent's tab", () => {
     expect(tabEl(DEV).querySelector(".ag-tab-face-status")).toBeNull();
   });
 
-  it("shows another team's chip after its name, and none for its own team", async () => {
+  it("shows no chip for an agent of another team of the same context repo", async () => {
     await settle([DEV, REVIEWER]);
+    // A chip names only another context repo, never a team.
     expect(tabEl(DEV).querySelector("[data-tile-tab-chip]")).toBeNull();
-    const chip = tabEl(REVIEWER).querySelector<HTMLElement>("[data-tile-tab-chip]")!;
-    expect(chip.textContent).toBe("beta");
-    // The chip never shrinks; the name truncates first.
-    expect(chip.className).toContain("flex-shrink-0");
-    const name = tabEl(REVIEWER).querySelector<HTMLElement>("[data-tile-tab-name]")!;
-    expect(name.compareDocumentPosition(chip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(tabEl(REVIEWER).querySelector("[data-tile-tab-chip]")).toBeNull();
   });
 
   it("puts its model, its folder and what it is doing now in its tooltip", async () => {
@@ -233,11 +229,11 @@ describe("an agent's tab", () => {
     await settle([DEV]);
     await waitFor(() =>
       expect(screen.getByRole("tab").getAttribute("title")).toBe(
-        "alpha/dev · acme · Opus 5.5 · ~/core · Running the tests",
+        "dev · acme · Opus 5.5 · ~/core · Running the tests",
       ),
     );
     expect(
-      screen.getByRole("tab", { name: "alpha/dev · acme · Opus 5.5 · ~/core · Running the tests" }),
+      screen.getByRole("tab", { name: "dev · acme · Opus 5.5 · ~/core · Running the tests" }),
     );
     // Only the folder is shown, and a git move never changes it: the face reads nothing on one.
     expect(promptOptions.get("sa")).toEqual({ followGitMoves: false });
@@ -266,12 +262,11 @@ describe("an agent's tab", () => {
     expect(tabEl(QA).querySelector("[data-tile-tab-arrived]")).toBeNull();
   });
 
-  it("an agent of another team opens with its chip and no team change, and nothing switches team", async () => {
+  it("an agent of another team opens with no team change, and nothing switches team", async () => {
     const setActiveTeam = vi.spyOn(useOrgStore.getState(), "setActiveTeam");
     const setActiveTeamIn = vi.spyOn(useOrgStore.getState(), "setActiveTeamIn");
     await settle([DEV, REVIEWER]);
     fireEvent.click(within(tabEl(REVIEWER)).getByRole("tab"));
-    fireEvent.click(tabEl(REVIEWER).querySelector("[data-tile-tab-chip]")!);
     expect(setActiveTeam).not.toHaveBeenCalled();
     expect(setActiveTeamIn).not.toHaveBeenCalled();
     expect(useOrgStore.getState().activeTeamName).toBe("alpha");
@@ -389,7 +384,7 @@ describe("an agent tab in a narrow tile", () => {
     expect(nameOf(DEV).className).not.toContain("sr-only");
     expect(nameOf(QA).className).toContain("sr-only");
     expect(tabEl(QA).querySelector("[data-agent-tab-mark]")).not.toBeNull();
-    expect(screen.getByRole("tab", { name: /^alpha\/qa/ })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /^qa/ })).toBeTruthy();
     // A file's tab has no face to stand for it, so it keeps its name.
     expect(nameOf(DOC).className).not.toContain("sr-only");
   });

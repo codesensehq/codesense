@@ -37,16 +37,16 @@ describe("pane panel ids", () => {
     );
   });
 
-  it("titles carry a layer cue unless the pane is the active team's own", () => {
-    expect(panePanelTitle(entry("team", "backend", "board"), "backend")).toBe("board");
-    expect(panePanelTitle(entry("team", "platform", "board"), "backend")).toBe("board · platform");
-    expect(panePanelTitle(entry("private", undefined, "board"), "backend")).toBe("board · Private");
+  it("titles carry a Private cue on a private pane, and never name a team", () => {
+    expect(panePanelTitle(entry("team", "backend", "board"))).toBe("board");
+    expect(panePanelTitle(entry("team", "platform", "board"))).toBe("board");
+    expect(panePanelTitle(entry("private", undefined, "board"))).toBe("board · Private");
     const notes = { ...entry("private", undefined, "notes"), title: "Notes" };
     expect(
-      panePanelTitle(
-        { ...notes, dashboardRef: { scope: "built-in", org: "acme/api", id: "notes" } },
-        "backend",
-      ),
+      panePanelTitle({
+        ...notes,
+        dashboardRef: { scope: "built-in", org: "acme/api", id: "notes" },
+      }),
     ).toBe("Notes");
   });
 });

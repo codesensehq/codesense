@@ -7,8 +7,8 @@
 
    A selected tab, in a tile's bar, a terminal tile's strip or the editor's strip, is a raised
    fill with an even 1 px ring that follows its radius. The fill and ring are custom properties on
-   the tab, so a pulse on it (`tile-agent-open.css`) keeps the ring; the focus line is a second
-   inset shadow drawn with them. Light themes' surfaces sit within a few percent of each other, so
+   the tab, so a pulse on it (`tile-agent-open.css`) keeps the ring; the focus line is the tab's
+   `::after` bar, apart from both. Light themes' surfaces sit within a few percent of each other, so
    there the ring carries the tab: foreground at 70%. Against its bar in the shipped light themes
    (worst: catppuccin), that is at least 3.35:1. A terminal tile's strip is darker than the
    terminal behind it, so its ring is the solid foreground: at least 3.38:1. The focus line is the
@@ -31,7 +31,9 @@
 }
 /* The one focus mark: the focused tile's selected tab gets a 2 px line in the focus colour along
    its lower edge, over its usual fill and ring. A tab bar in the window's top row (the file
-   area's) sits outside its tile's frame, so there the column holding focus marks it. */
+   area's) sits outside its tile's frame, so there the column holding focus marks it. The line is
+   a straight bar, kept clear of the tab's 6 px corners: an inset shadow would follow the radius
+   and curl up at both ends. */
 .cs-tile-frame[data-tile-focused]
   [data-tile-bar]:not([data-column-bar])
   [role="tab"][aria-selected="true"],
@@ -39,9 +41,24 @@
 .cs-tile-frame[data-tile-focused] [data-editor-tabs] [role="tab"][aria-selected="true"],
 .cs-tile-frame[data-tile-focused] [data-column-bar] [role="tab"][aria-selected="true"],
 [data-column-focused] [data-column-bar] [role="tab"][aria-selected="true"] {
-  box-shadow:
-    var(--cs-tab-ring, 0 0 #0000),
-    inset 0 -2px 0 var(--ring);
+  position: relative;
+}
+.cs-tile-frame[data-tile-focused]
+  [data-tile-bar]:not([data-column-bar])
+  [role="tab"][aria-selected="true"]::after,
+.cs-terminal-tabbar[data-focused] [data-terminal-tabs] [role="tab"][aria-selected="true"]::after,
+.cs-tile-frame[data-tile-focused] [data-editor-tabs] [role="tab"][aria-selected="true"]::after,
+.cs-tile-frame[data-tile-focused] [data-column-bar] [role="tab"][aria-selected="true"]::after,
+[data-column-focused] [data-column-bar] [role="tab"][aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--ring);
+  pointer-events: none;
 }
 .dark [data-tile-bar]:not([data-column-bar]) [role="tab"][aria-selected="true"],
 .dark [data-terminal-tabs] [role="tab"][aria-selected="true"],

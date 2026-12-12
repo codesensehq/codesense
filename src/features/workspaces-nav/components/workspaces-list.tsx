@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 /**
- * The Workspaces tree's rows, one context repo's part at a time, and the workspace view's Open
+ * The Workspaces tree's rows, this context's workspaces, and the workspace view's Open
  * section. A row is a workspace, open or closed (its icon in the foreground colour while open,
  * muted while closed), carrying its agents' marks, its needs-you count and its ⌘1…9 slot; it
  * opens to its child workspaces, which open the same way. Rows rename, close, move and drag.
@@ -130,6 +130,7 @@ import {
   useParentMap,
 } from "../lib/workspace-placement";
 import { subscribeLegacyGroups } from "../lib/legacy-groups";
+import { loadStoredLayout } from "../lib/stored-layouts";
 import { changesByWorkspace, type WorkspaceFolders } from "../lib/workspace-folder";
 import {
   ancestors,
@@ -172,8 +173,7 @@ const NO_CLOSED: readonly ClosedStory[] = [];
 /** The activity icon's box on a workspace or agent row. */
 const ROW_ICON_PX = 8;
 
-/** The row at the head of a tree item (a workspace, a context repo or All workspaces): the button
- *  that takes focus. */
+/** The row at the head of a tree item: the button that takes focus. */
 function rowButtonOf(item: Element | null | undefined): HTMLElement | null {
   return item?.querySelector<HTMLElement>(":scope > div > [data-tree-nav]") ?? null;
 }
@@ -299,7 +299,7 @@ export function useReveal(teamKey: string, activeId: string | undefined): Reveal
   );
 }
 
-/** One context repo's part of the Workspaces tree. The tree owns the search, the tree role and
+/** The Workspaces tree's part of this list: the workspaces of one context. The tree owns the search, the tree role and
  *  its keys; the part gives the repo's workspaces as rows, workspaces only, with no tiles. */
 export interface WorkspacesTreePart {
   query: string;
@@ -759,7 +759,6 @@ interface WorkspaceDnd {
   drop: (id: string, targetId: string, zone: DropZone) => void;
 }
 
-/** The drilled-in list's header: ‹ back one level, then `All workspaces › Checkout › Payments`. */
 /** The story's stage as a word in the stage's colour, on a button of its own that opens the story
  *  page. A story with no stage reads "no stage" in grey. */
 function StoryBadge({ teamKey, storyId }: { teamKey: string; storyId: string }) {
@@ -1250,7 +1249,16 @@ function openTile(teamKey: string, row: WorkspaceListRow, group: GroupNode, tile
 
 /** What a workspace with no groups shows: placeholder rows while its layout is read, a way to
  *  open it when it can't be, else nothing. */
-function LayoutNote({ layout, onOpen }: { layout: WorkspaceTree["layout"]; onOpen: () => void }) {
+function LayoutNote({
+  layout,
+  onOpen,
+  onRetry,
+}: {
+  layout: WorkspaceTree["layout"];
+  onOpen: () => void;
+  /** Reads the layout again. */
+  onRetry: () => void;
+}) {
   if (layout === "loading")
     return (
       <div role="status" aria-label="Loading tiles" data-layout-skeleton="" className="py-0.5">
@@ -1269,12 +1277,25 @@ function LayoutNote({ layout, onOpen }: { layout: WorkspaceTree["layout"]; onOpe
     return (
       <p role="status" className="py-0.5 pl-9 text-xs text-muted-foreground">
         Layout unavailable ·{" "}
+        <button type="button" className="underline hover:text-foreground" onClick={onRetry}>
+          Retry
+        </button>{" "}
+        ·{" "}
         <button type="button" className="underline hover:text-foreground" onClick={onOpen}>
           Open it
         </button>
       </p>
     );
-  return null;
+  return <OpenNote text="No tiles open" />;
+}
+
+/** The Open section's one line when it has no tiles to list. */
+function OpenNote({ text }: { text: string }) {
+  return (
+    <p role="status" className="py-0.5 pl-3 text-xs text-muted-foreground">
+      {text}
+    </p>
+  );
 }
 
 /** A tile group under its workspace, opening to its tiles. */
@@ -1810,7 +1831,14 @@ export function CurrentWorkspaceTiles({ teamKey }: { teamKey: string }) {
   );
   const treeEl = useRef<HTMLDivElement>(null);
   useRovingTree(treeEl);
-  if (!row) return null;
+  // A workspace no area shows reads its own layout file, once per file; a read that fails, or
+  // never answers in time, can be read again.
+  const fileKey = own?.fileKey;
+  const rowId = row?.id;
+  useEffect(() => {
+    if (fileKey && rowId) loadStoredLayout(fileKey, rowId);
+  }, [fileKey, rowId]);
+  if (!row) return <OpenNote text="No workspace open" />;
   return (
     <div
       ref={treeEl}
@@ -1820,7 +1848,11 @@ export function CurrentWorkspaceTiles({ teamKey }: { teamKey: string }) {
       onKeyDown={moveInTree}
     >
       {groups.length === 0 && own && (
-        <LayoutNote layout={own.layout} onOpen={() => openRow(teamKey, row)} />
+        <LayoutNote
+          layout={own.layout}
+          onOpen={() => openRow(teamKey, row)}
+          onRetry={() => own.fileKey && loadStoredLayout(own.fileKey, row.id)}
+        />
       )}
       {groups.map((group) => (
         <GroupTreeRow
