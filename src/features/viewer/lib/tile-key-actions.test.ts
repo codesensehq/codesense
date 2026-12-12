@@ -275,6 +275,8 @@ function seed(root: MosaicNode = TREE, focus: string | null = BOARD, workspaces 
     .update(TEAM, () => new Map([[BOARD, { keys: [BOARD, NOTES], active: NOTES }]]));
   useTileFocus.setState({ byTeam: {} });
   if (focus) useTileFocus.getState().focusTile(TEAM, focus);
+  // A group's kept default (a tile its namesake tab left) is the layout's, as its names are.
+  useTileGroupNames.setState({ seeds: {} });
   client.saveLayout.mockReset();
   client.saveLayout.mockImplementation(keepClosed);
   client.closed = [];
