@@ -957,7 +957,13 @@ describe("the chat docked at the cursor, opened from a face, and Pause", () => {
     await act(async () => {
       fireEvent.click(within(openChat()!).getByRole("button", { name: /^Pause driving/ }));
     });
-    expect(pauses.pause).toHaveBeenCalledWith("tab-1");
+    expect(pauses.pause).toHaveBeenCalledWith("tab-1", "Mira");
+    // The engine answers with its paused event.
+    send({
+      kind: "view-action",
+      phase: "paused",
+      by: { agent: "Mira", session: "tab-1" },
+    } as never);
     expect(cursor()!.hasAttribute("data-agent-paused")).toBe(true);
     expect(cursor()!.textContent).toContain("paused");
     // A late step (already in flight) never moves it.
@@ -968,7 +974,12 @@ describe("the chat docked at the cursor, opened from a face, and Pause", () => {
     await act(async () => {
       fireEvent.click(within(openChat()!).getByRole("button", { name: /^Resume driving/ }));
     });
-    expect(pauses.resume).toHaveBeenCalledWith("tab-1");
+    expect(pauses.resume).toHaveBeenCalledWith("tab-1", "Mira");
+    send({
+      kind: "view-action",
+      phase: "resumed",
+      by: { agent: "Mira", session: "tab-1" },
+    } as never);
     expect(cursor()!.hasAttribute("data-agent-paused")).toBe(false);
     act(() => useViewerStore.getState().updateSettings({ agentCursor: "glide" }));
   });
