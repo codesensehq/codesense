@@ -266,6 +266,17 @@ impl WorkspaceChatStore {
                 Err(JsonIoError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
                     ChatPositions::default()
                 }
+                // A file that can't be parsed (cut short, emptied) starts over, as the chat index
+                // does: failing every read and write left the chat with no reads or notices, and
+                // no write could ever repair it.
+                Err(JsonIoError::Deserialize(e)) => {
+                    log::warn!(
+                        target: "workspace_chat",
+                        "chat positions at {} could not be read ({e}); starting empty",
+                        path.display(),
+                    );
+                    ChatPositions::default()
+                }
                 Err(e) => return Err(e.into()),
             };
             inner.positions.insert(workspace.clone(), positions);
@@ -1279,6 +1290,28 @@ mod tests {
             primary_file: None,
             media: None,
         }
+    }
+
+    #[test]
+    fn a_positions_file_that_cannot_be_parsed_starts_over_and_is_repaired() {
+        let (store, tmp) = setup();
+        let workspace = "story:a";
+        store.append(chat_append(workspace, "one", "h"), 1).unwrap();
+        let path =
+            chats_dir(tmp.path()).join(format!("{}.positions.json", workspace_slug(workspace)));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // Emptied by a crash mid-write.
+        std::fs::write(&path, "").unwrap();
+        assert_eq!(
+            store.position(workspace, "triage", "sid").unwrap(),
+            ChatPosition::default()
+        );
+        assert_eq!(store.unread(workspace, "triage", "sid").unwrap().count, 1);
+        store.note_read(workspace, "triage", "sid", 1).unwrap();
+        // The next write repairs the file: a new store reads it back.
+        let again = WorkspaceChatStore::default();
+        again.install(tmp.path());
+        assert_eq!(again.position(workspace, "triage", "sid").unwrap().read, 1);
     }
 
     #[test]
