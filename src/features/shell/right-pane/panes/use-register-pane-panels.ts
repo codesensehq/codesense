@@ -61,6 +61,7 @@ import {
 import { PaneBadge, paneIcon } from "./pane-chrome";
 import { PanePanelBody } from "./pane-panel-body";
 import { paneInView, paneListingCache, parsePanePanelId, usePaneStore } from "./pane-store";
+import { asAgent } from "@/shared/lib/unasked-focus";
 
 /** A pane's panel title: its `<title>`, with "Private" on a private pane so it reads apart from
  *  a shared one of the same id. A shared pane never names a team. */
@@ -356,10 +357,13 @@ export function useRegisterPanePanels(): void {
             return;
           }
           const entry = listing.panes.find((pane) => pane.panelId === panelId)!;
-          revealSlot("right-pane", {
-            ...(isInboxDashboard(entry) ? { surface: "inbox" } : { dashboard: panelId }),
-            intent,
-          });
+          // An agent's pane_open: it shows the pane, and focus stays where the person has it.
+          asAgent(() =>
+            revealSlot("right-pane", {
+              ...(isInboxDashboard(entry) ? { surface: "inbox" } : { dashboard: panelId }),
+              intent,
+            }),
+          );
         });
       }),
     );

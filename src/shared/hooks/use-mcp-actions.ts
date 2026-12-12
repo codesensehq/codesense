@@ -45,6 +45,7 @@ import { workspaceKey } from "@/shared/lib/workspace-key";
 import { machineWorkspace } from "@/features/machines/stores/machine-projection-selectors";
 import { keepWorkspaceClosedInApp } from "@/features/viewer/lib/story-workspace-app";
 import { type RetiredWorkspace, retiredWorkspaceIds } from "./retired-workspace";
+import { asAgent } from "@/shared/lib/unasked-focus";
 
 /** The tab an MCP reveal names, revalidated against the authorized projection:
  *  its session id, or `null` when the evidence no longer holds. Never grants
@@ -115,10 +116,11 @@ export const AGENT_DOC_OPENER: LayoutActor = { kind: "agent", id: "post_agent_me
 
 /**
  * Opens an agent's DrillDoc as a person's open of the file does, nothing else lost: as a tile tab
- * with tiles on, else as one more viewer tab. Unless the person asked to be taken to it (`focus`),
- * it takes no focus, moves no panel and starts no workspace. With `beside`, the posting session,
- * it opens beside the tile holding that session's terminal, as Open to the side does; with no such
- * tile on screen it opens as without.
+ * with tiles on, else as one more viewer tab. It takes focus only when the person asked to be
+ * taken to it (`focus`) and holds the keyboard nowhere else (`asAgent`); otherwise it takes none,
+ * moves no panel and starts no workspace. With `beside`, the posting session, it opens beside the
+ * tile holding that session's terminal, as Open to the side does; with no such tile on screen it
+ * opens as without.
  */
 function openAgentDoc(teamKey: string, path: string, focus: boolean, beside: string | null): void {
   // Unasked, it never joins the Foreman's workspace, nor brings another on screen for it, and a
@@ -130,11 +132,14 @@ function openAgentDoc(teamKey: string, path: string, focus: boolean, beside: str
     : undefined;
   const open = () =>
     openFileInTiles(teamKey, path, undefined, { focus, by, onScreenOnly, besideKey });
-  // Unasked, what it adds is no focus of the person's, so the nav stays where it is.
-  if (focus ? open() : withoutNavFollow(open)) return;
-  useViewerStore
-    .getState()
-    .openStoryDocForTeam(teamKey, path, { keepLayout: !focus, by, onScreenOnly });
+  // Asked or not, it is the agent's open: focus moves only where the keyboard is free. Unasked,
+  // what it adds is no focus of the person's, so the nav stays where it is.
+  asAgent(() => {
+    if (focus ? open() : withoutNavFollow(open)) return;
+    useViewerStore
+      .getState()
+      .openStoryDocForTeam(teamKey, path, { keepLayout: !focus, by, onScreenOnly });
+  });
 }
 
 /**
@@ -257,7 +262,9 @@ export function useMcpActions() {
             activating = true;
             try {
               if (!accessible()) return;
-              useViewerStore.getState().switchWorkspace(payload.teamKey, payload.workspaceId);
+              asAgent(() =>
+                useViewerStore.getState().switchWorkspace(payload.teamKey, payload.workspaceId),
+              );
               if (getActiveTeamKey() === payload.teamKey) {
                 useViewerStore.getState().revealTerminalInPlace();
               }

@@ -24,6 +24,7 @@ import {
   scopeForWorkspace,
   workspaceNameOf,
 } from "./tile-group-moves";
+import { asAgent } from "@/shared/lib/unasked-focus";
 
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
 
@@ -59,34 +60,37 @@ export function handleTileGroupRequest(
   op: string,
   args: Record<string, unknown>,
 ): unknown | Promise<unknown> {
-  switch (op) {
-    case "tile.move":
-      return moveRequest(args);
-    case "tile.close":
-      return closeRequest(args);
-    case "tile.openIn":
-      return openInRequest(args);
-  }
-  const scope = scopeForWorkspace(args.workspace);
-  switch (op) {
-    case "tile.list":
-      return listOf(scope);
-    case "tile.rename": {
-      const tileId = text(args.tileId);
-      if (!tileId) throw new Error("give the tileId of the group to rename");
-      const found = findTileGroup(scope, { tileId });
-      if (!found.ok) throw new Error(found.reason);
-      const session = text(args.session);
-      const done = renameTileGroup(
-        scope,
-        tileId,
-        text(args.name) ?? "",
-        session ? { kind: "agent", id: session } : { kind: "person" },
-      );
-      if (!done.ok) throw new Error(done.reason);
-      return { tileId, name: done.name, nameIsDefault: done.nameIsDefault };
+  // Every tile request is an agent's tile tool: it moves focus only where the keyboard is free.
+  return asAgent(() => {
+    switch (op) {
+      case "tile.move":
+        return moveRequest(args);
+      case "tile.close":
+        return closeRequest(args);
+      case "tile.openIn":
+        return openInRequest(args);
     }
-    default:
-      throw new Error(`Unknown tile request ${op}`);
-  }
+    const scope = scopeForWorkspace(args.workspace);
+    switch (op) {
+      case "tile.list":
+        return listOf(scope);
+      case "tile.rename": {
+        const tileId = text(args.tileId);
+        if (!tileId) throw new Error("give the tileId of the group to rename");
+        const found = findTileGroup(scope, { tileId });
+        if (!found.ok) throw new Error(found.reason);
+        const session = text(args.session);
+        const done = renameTileGroup(
+          scope,
+          tileId,
+          text(args.name) ?? "",
+          session ? { kind: "agent", id: session } : { kind: "person" },
+        );
+        if (!done.ok) throw new Error(done.reason);
+        return { tileId, name: done.name, nameIsDefault: done.nameIsDefault };
+      }
+      default:
+        throw new Error(`Unknown tile request ${op}`);
+    }
+  });
 }

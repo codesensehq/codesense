@@ -696,12 +696,31 @@ describe("useMcpActions — an agent's DrillDoc open (openDoc)", () => {
     expect(nextLayoutUndo(UNDO_KEY)?.by).toEqual(AGENT_DOC_OPENER);
   });
 
-  it("an agent's DrillDoc open with focus true focuses the doc", async () => {
+  it("an agent's DrillDoc open with focus true focuses the doc while the person is idle", async () => {
     await tiles(true);
     seed();
+    (document.activeElement as HTMLElement | null)?.blur();
     post({ openDoc: { [TEAM]: DOC }, openDocFocus: true });
     expect(tabsOf(cells(), PLAN)).toEqual({ keys: [PLAN, SPEC], active: SPEC });
     expect(focused()).toBe(PLAN);
+  });
+
+  it("an agent's DrillDoc open with focus true leaves the person typing in another tile", async () => {
+    await tiles(true);
+    seed();
+    const frame = document.body.appendChild(document.createElement("div"));
+    frame.dataset.tileFrame = "w1";
+    const typing = frame.appendChild(document.createElement("input"));
+    typing.focus();
+    useTileFocus.getState().focusTile(TEAM, "w1");
+    try {
+      post({ openDoc: { [TEAM]: DOC }, openDocFocus: true });
+      expect(tabsOf(cells(), PLAN)).toEqual({ keys: [PLAN, SPEC], active: SPEC });
+      expect(document.activeElement).toBe(typing);
+      expect(focused()).toBe("w1");
+    } finally {
+      frame.remove();
+    }
   });
 
   it("with focus true, main's slot on and no workspace in main, starts one for the doc (AC 5)", async () => {
@@ -826,12 +845,14 @@ describe("useMcpActions — an agent's DrillDoc open (openDoc)", () => {
     it("an agent's DrillDoc beside with focus true focuses the doc", async () => {
       await tiles(true);
       seedAgent(row("w1", A, AGENT, PLAN));
+      (document.activeElement as HTMLElement | null)?.blur();
       post({ openDoc: { [TEAM]: DOC }, openDocBeside: SESSION, openDocFocus: true });
       expect(tabsOf(cells(), PLAN)).toEqual({ keys: [PLAN, SPEC], active: SPEC });
       expect(focused()).toBe(PLAN);
 
       await tiles(true);
       seedAgent(row("w1", A, PLAN, AGENT));
+      (document.activeElement as HTMLElement | null)?.blur();
       post({ openDoc: { [TEAM]: DOC }, openDocBeside: SESSION, openDocFocus: true });
       expect(focused()).toBe(SPEC);
     });

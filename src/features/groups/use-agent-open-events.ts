@@ -40,6 +40,7 @@ import {
 } from "@/tauri/events";
 
 import { useAgentOpensStore } from "./agent-opens-store";
+import { asAgent } from "@/shared/lib/unasked-focus";
 
 /** The undo key the status line's Undo shows. */
 const UNDO_KEY_HINT = formatKeystrokeDisplay("CmdOrCtrl+Alt+Z");
@@ -82,7 +83,8 @@ function focusOpened(
   deadline = Date.now() + FOCUS_WAIT_MS,
 ): void {
   if (holdsTileTab(teamKey, tileKey)) {
-    void openKeyInTiles(teamKey, tileKey);
+    // Asked for by the agent, not by the person: it lands only where the keyboard is free.
+    asAgent(() => void openKeyInTiles(teamKey, tileKey));
     return;
   }
   if (Date.now() > deadline) return;

@@ -26,6 +26,7 @@ import {
 } from "./tile-group";
 import { TILE_RAIL_PX } from "./size-class";
 import { arrangementPathKey, NO_ARRANGEMENT, type TileArrangement } from "./width-solver";
+import { nothingHasFocus } from "@/shared/lib/unasked-focus";
 
 // ---------------------------------------------------------------------------
 // MosaicView — renders a mosaic tree as nested resizable groups. The one
@@ -293,7 +294,7 @@ class LeafHosts {
       if (el.parentElement !== slot) slot.appendChild(el);
       const focused = this.focusInside.get(id);
       this.focusInside.delete(id);
-      if (focused?.isConnected && el.contains(focused) && nothingFocused()) {
+      if (focused?.isConnected && el.contains(focused) && nothingHasFocus()) {
         focused.focus({ preventScroll: true });
       }
     }
@@ -319,11 +320,6 @@ function PlaceLeaves({ hosts }: { hosts: LeafHosts }) {
     hosts.placeClaimed();
   });
   return null;
-}
-
-function nothingFocused(): boolean {
-  const active = document.activeElement;
-  return active === null || active === document.body;
 }
 
 const NO_DRAWN: ReadonlyMap<string, readonly number[]> = new Map();
