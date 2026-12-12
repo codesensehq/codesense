@@ -752,6 +752,7 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
       for (const entry of sessions.values()) {
         const d = entry.display;
         d?.keys.clearRepeat();
+        for (const m of entry.mirrors.values()) m.keys?.clearRepeat();
         if (!d || !entry.slot || !entry.visible) continue;
         const buffer = d.term.buffer.active;
         saved.set(d, { viewportY: buffer.viewportY, pinned: buffer.viewportY >= buffer.baseY });
@@ -1054,7 +1055,7 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
     m.term = term;
     m.host = host;
     m.stream = stream;
-    m.keys = attachKeys(term, deliver);
+    m.keys = attachKeys(term, host, deliver);
     const resizes = new ResizeObserver(() => fitMirror(entry, m));
     resizes.observe(m.slot);
     m.disposables.push(term.onData(deliver), { dispose: () => resizes.disconnect() });
@@ -1318,7 +1319,14 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
 
   /** `term`'s key shortcuts (Shift+Enter, line jumps, scrolling, copy and paste), writing
    *  through `deliver`. */
-  function attachKeys(term: Terminal, deliver: (data: string) => void): TerminalKeyHandler {
+  /** `term`'s key handler, drawn in `host`. A held key's repeat stops when composition starts
+   *  or focus leaves `host` for anywhere else in the app: the keyup then goes there, never to the
+   *  terminal, and the repeat would write on until the next key. */
+  function attachKeys(
+    term: Terminal,
+    host: HTMLElement,
+    deliver: (data: string) => void,
+  ): TerminalKeyHandler {
     const keys = createTerminalKeyHandler(deliver, {
       isApplicationCursorMode: () => term.modes.applicationCursorKeysMode,
       isNormalScreen: () => term.buffer.active.type === "normal",
@@ -1330,6 +1338,11 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
       paste: () => void pasteFromClipboard(term),
     });
     term.attachCustomKeyEventHandler(keys.handler);
+    host.addEventListener("compositionstart", () => keys.clearRepeat());
+    host.addEventListener("focusout", (event) => {
+      if (!(event.relatedTarget instanceof Node && host.contains(event.relatedTarget)))
+        keys.clearRepeat();
+    });
     return keys;
   }
 
@@ -1356,10 +1369,9 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
 
     // A frozen display's key shortcuts (Shift+Enter, line jumps, repeats) write
     // around `onData`: they are dropped with it.
-    const keys = attachKeys(term, (data) => {
+    const keys = attachKeys(term, host, (data) => {
       if (!display.frozen) deliverInput(entry, data);
     });
-    host.addEventListener("compositionstart", () => keys.clearRepeat());
     host.addEventListener("focusin", () => leases.focus(display.instanceId));
 
     const display: Display = {
