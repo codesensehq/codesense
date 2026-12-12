@@ -912,7 +912,7 @@ export function openAgentResult(target: {
   // The output takes the place of the CLI tiles in the bottom pane; a hidden pane stays hidden and
   // is offered.
   if (!isTerminalColumnShown(useViewerStore.getState()))
-    offerBottomPane(teamKey, "This run's output");
+    offerBottomPane(teamKey, "This run's output", { focusTerminal: false });
 }
 
 /** Close the open run output, handing the agent area back to the CLI tiles. The panes stay as

@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   area: null as string | null,
   showInPrimaryArea: vi.fn(() => true),
   toggle: vi.fn(),
+  setLayoutMode: vi.fn(),
 }));
 vi.mock("sonner", () => ({ toast: vi.fn() }));
 vi.mock("@/features/shell/slots/slot-areas", () => ({ areaOfWorkspace: () => h.area }));
@@ -25,13 +26,15 @@ vi.mock("@/shared/stores/viewer-store", () => ({
       terminalVisible: false,
       terminalLayout: { bottomSlot: true, mainSlot: true },
       activeWorkspace: { "acme:core": "w1" },
+      lastTerminalMode: "shared",
+      setLayoutMode: h.setLayoutMode,
     }),
   },
 }));
 
 import { toast } from "sonner";
 
-import { revealKeepingPanes } from "./reveal-keeps-panes";
+import { offerBottomPane, revealKeepingPanes } from "./reveal-keeps-panes";
 
 describe("revealKeepingPanes with main a workspace slot and the bottom pane hidden", () => {
   beforeEach(() => {
@@ -62,5 +65,26 @@ describe("revealKeepingPanes with main a workspace slot and the bottom pane hidd
   it("another team's reveal is not in sight and offers nothing", () => {
     expect(revealKeepingPanes("acme:ops", "w1")).toBe(false);
     expect(toast).not.toHaveBeenCalled();
+  });
+});
+
+describe("offerBottomPane's Open bottom pane", () => {
+  beforeEach(() => vi.clearAllMocks());
+  const click = () => {
+    const [, data] = vi.mocked(toast).mock.calls.at(-1)!;
+    (data as unknown as { action: { onClick: () => void } }).action.onClick();
+  };
+
+  it("opens the pane through its own toggle, which focuses its terminal", () => {
+    offerBottomPane("acme:core", "That terminal");
+    click();
+    expect(h.toggle).toHaveBeenCalledWith("acme:core");
+  });
+
+  it("for what takes focus itself, opens it in its last mode and focuses no terminal", () => {
+    offerBottomPane("acme:core", "This run's output", { focusTerminal: false });
+    click();
+    expect(h.toggle).not.toHaveBeenCalled();
+    expect(h.setLayoutMode).toHaveBeenCalledWith("shared");
   });
 });
