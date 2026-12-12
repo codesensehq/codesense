@@ -446,6 +446,26 @@ describe("an agent's open_terminal_tab", () => {
     expect(selectWorkspaceTabs(s(), TEAM, "w1").map((t) => t.id)).toEqual(["t1"]);
   });
 
+  it("never takes the keyboard from the tile the person is typing in", async () => {
+    seedOpened();
+    // The person types in the workspace tile w1, beside the tile the shell lands in.
+    const frame = document.createElement("div");
+    frame.dataset.tileFrame = "w1";
+    const input = document.createElement("input");
+    frame.append(input);
+    document.body.append(frame);
+    input.focus();
+    useTileFocus.getState().focusTile(TEAM, "w1");
+    try {
+      await expect(placeOpenedTerminalInTile(TEAM, "t2")).resolves.toMatchObject({ placed: true });
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      expect(document.activeElement).toBe(input);
+      expect(focused()).toBe("w1");
+    } finally {
+      frame.remove();
+    }
+  });
+
   it("with focus on a workspace goes to the tile focused last", async () => {
     seedOpened();
     useTileFocus.getState().focusTile(TEAM, "w1");

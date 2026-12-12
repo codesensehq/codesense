@@ -105,6 +105,7 @@ import {
 import type { TileEdgeSide } from "@/shared/tiling/zones";
 import { itemKeyOfTileTab } from "@/shared/windows/tile-tab-item";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
+import { mayTakeFocus, unasked } from "@/shared/lib/unasked-focus";
 
 import { switchContext } from "./context-switch";
 import {
@@ -1200,8 +1201,15 @@ const FOCUS_FRAMES = 3;
 
 /** Moves keyboard focus to `cell` of `scope`'s team: a workspace through today's switch, a tile
  *  onto its shown tab. With `joined`, a key just opened among a workspace's tabs: the switch makes
- *  the workspace current and its tab, not its terminal, takes the keyboard. */
+ *  the workspace current and its tab, not its terminal, takes the keyboard. A move inside an
+ *  agent's change (`asAgent`) lands only where the keyboard is free (`mayTakeFocus`), checked
+ *  again when it lands: the person typing in another tile keeps it, and the tile-focus store too. */
 function focusCell(scope: KeyScope, cell: string, { joined = false } = {}): void {
+  const asked = !unasked();
+  const may = () => mayTakeFocus(() => holdsKeyboard(scope, cell), asked);
+  if (!may()) return;
+  const focusAfterRender = (land: (last: boolean) => boolean) =>
+    focusAfterRenderOf((last) => !may() || land(last));
   if (scope.workspaces.has(cell)) {
     useTileFocus.getState().blurTiles(scope.id);
     switchContext({ teamKey: scope.teamKey, workspaceId: cell }, "nav");
@@ -1232,9 +1240,9 @@ function focusCell(scope: KeyScope, cell: string, { joined = false } = {}): void
 /** Runs `land` after the commit renders, then again each frame until it returns true or
  *  `frames` have passed: a tile just opened has no frame until it mounts. `last` is set on the
  *  final try. */
-function focusAfterRender(land: (last: boolean) => boolean, frames = FOCUS_FRAMES): void {
+function focusAfterRenderOf(land: (last: boolean) => boolean, frames = FOCUS_FRAMES): void {
   requestAnimationFrame(() => {
-    if (!land(frames <= 1) && frames > 1) focusAfterRender(land, frames - 1);
+    if (!land(frames <= 1) && frames > 1) focusAfterRenderOf(land, frames - 1);
   });
 }
 

@@ -22,6 +22,7 @@ import { TABS_MAX, tabsOf } from "@/shared/tiling/tile-tabs";
 import { dropAt } from "@/shared/tiling/tile-drops";
 import { registerBeforeClose } from "@/shared/tiling/tile-before-close";
 import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
+import { asAgent } from "@/shared/lib/unasked-focus";
 import { resetTilesEnabledForTests } from "@/shared/lib/tiles-enabled";
 import { installTerminalLayoutHarness, refetchTestLayout } from "@/test/terminal-layout-harness";
 import { applyClosed, CLOSED_KEPT, kitOpProblem } from "@/shared/tiling/apply-kit-op";
@@ -1219,6 +1220,53 @@ describe("layout undo and redo", () => {
       await vi.advanceTimersByTimeAsync(real.STATUS_LINE_UNDO_MS);
       expect(shown()).toBeNull();
     });
+  });
+});
+
+describe("a focus move nobody asked for", () => {
+  const agent = { kind: "agent", id: "dev" } as const;
+
+  it("an agent's open leaves the person typing in another tile, and the store with them", async () => {
+    seed(TREE, PLAN);
+    draw(PLAN);
+    const typing = document.activeElement;
+    // The notes are a tab of the board: the open shows them there.
+    expect(asAgent(() => tryOpenKeyInTiles(TEAM, NOTES, { by: agent }))).toBe("opened");
+    await frames();
+    expect(tabsOf(cells(), BOARD).active).toBe(NOTES);
+    expect(document.activeElement).toBe(typing);
+    expect(domFocus()[0]).toBe(PLAN);
+    expect(focused()).toBe(PLAN);
+  });
+
+  it("an open inside an agent's change leaves the person in a workspace's terminal", async () => {
+    seed(TREE, "w1");
+    draw();
+    terminalOf("w1")?.focus();
+    const typing = document.activeElement;
+    expect(asAgent(() => tryOpenKeyInTiles(TEAM, SPEC))).toBe("opened");
+    await frames();
+    expect(document.activeElement).toBe(typing);
+    expect(focused()).toBe("w1");
+  });
+
+  it("an agent's open lands when nothing holds the keyboard", async () => {
+    seed(TREE, PLAN);
+    draw();
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(asAgent(() => tryOpenKeyInTiles(TEAM, NOTES, { by: agent }))).toBe("opened");
+    await frames();
+    expect(domFocus()[0]).toBe(BOARD);
+    expect(focused()).toBe(BOARD);
+  });
+
+  it("the person's own open still takes the keyboard from another tile", async () => {
+    seed(TREE, PLAN);
+    draw(PLAN);
+    expect(tryOpenKeyInTiles(TEAM, NOTES)).toBe("opened");
+    await frames();
+    expect(domFocus()[0]).toBe(BOARD);
+    expect(focused()).toBe(BOARD);
   });
 });
 

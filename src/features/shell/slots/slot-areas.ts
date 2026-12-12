@@ -24,6 +24,7 @@ import {
   type AreaStop,
 } from "@/shared/tiling/landmarks";
 import { setFocusedAreaScopeReader, type TileScopeId } from "@/features/viewer/lib/tile-scope";
+import { mayTakeFocus } from "@/shared/lib/unasked-focus";
 
 /** A registered area: exactly these fields. */
 export interface SlotArea {
@@ -275,11 +276,13 @@ function hookViewer(): void {
     return focused === null ? null : (useSlotAreas.getState().bindings[focused] ?? null);
   });
 
-  // Activating a workspace an area shows focuses that area.
+  // Activating a workspace an area shows focuses that area; an agent's switch only where the
+  // keyboard is free.
   setBoundWorkspaceShower((key) => {
     const state = useSlotAreas.getState();
     const areaId = areaShowing(state, key);
     const area = areaId ? state.areas.find((a) => a.id === areaId) : undefined;
-    if (area) focusLandmarkStop(area.landmark);
+    if (area && mayTakeFocus(() => focusedLandmarkStop() === area.landmark))
+      focusLandmarkStop(area.landmark);
   });
 }

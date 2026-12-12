@@ -24,6 +24,7 @@ import {
   scopeForWorkspace,
   workspaceNameOf,
 } from "./tile-group-moves";
+import { asAgent } from "@/shared/lib/unasked-focus";
 
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
 
@@ -59,6 +60,11 @@ export function handleTileGroupRequest(
   op: string,
   args: Record<string, unknown>,
 ): unknown | Promise<unknown> {
+  // Every tile request is an agent's tile tool: it moves focus only where the keyboard is free.
+  return asAgent(() => handleRequest(op, args));
+}
+
+function handleRequest(op: string, args: Record<string, unknown>): unknown | Promise<unknown> {
   switch (op) {
     case "tile.move":
       return moveRequest(args);

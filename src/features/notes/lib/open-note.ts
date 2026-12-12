@@ -10,6 +10,7 @@ import type { TileScopeId } from "@/features/viewer/lib/tile-scope";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { tileKeyOf } from "@/shared/tiling/tile-kinds";
 import type { NoteMeta } from "@/tauri/commands";
+import { deferOrigin } from "@/shared/lib/unasked-focus";
 
 /** A note's own tab. */
 export const noteTileKey = (id: string) => tileKeyOf({ kind: "notes", id });
@@ -51,14 +52,20 @@ export type OpenNote = {
  * `noteToShow` names, else a new empty note when there are none. Resolves to its tile key, or
  * null when no note could be made.
  */
-export async function openNoteTile(scope: TileScopeId, open: OpenNote = {}): Promise<string | null> {
+export async function openNoteTile(
+  scope: TileScopeId,
+  open: OpenNote = {},
+): Promise<string | null> {
+  const asOpener = deferOrigin();
   const store = useViewerStore.getState();
   const named = open.id !== undefined && store.notes.some((n) => n.id === open.id) ? open.id : null;
   const id = named ?? noteToShow() ?? (await store.createNote());
   if (!id) return null;
   await useViewerStore.getState().setActiveNote(id);
   const key = noteTileKey(id);
-  if (!(open.newTile && openKeyAsNewTile(scope, key))) openKeyInTiles(scope, key);
+  asOpener(() => {
+    if (!(open.newTile && openKeyAsNewTile(scope, key))) openKeyInTiles(scope, key);
+  });
   if (open.heading !== undefined) useViewerStore.getState().requestHeadingJump(open.heading);
   return key;
 }

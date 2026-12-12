@@ -43,6 +43,7 @@ import {
 import { terminalTileKeyOf } from "./session-of-agent-key";
 import { onceTerminalShown, onceTiles } from "./tile-shown-wait";
 import { openTerminalInTile, type TileTarget } from "./tile-terminals";
+import { asAgent } from "@/shared/lib/unasked-focus";
 
 /** How long a new terminal may take to start and get a home before it is given up; its tile then
  *  has the wait of any terminal opened into one (`onceTerminalShown`). */
@@ -189,7 +190,8 @@ async function moveStartedIntoTile(
   if (!shown) return { status: "failed" };
   const cell = into ?? opened.key;
   recordTileLayoutChange(teamKey, before);
-  if (focus) focusTileCell(teamKey, cell);
+  // The agent's open, so focus moves only where the keyboard is free.
+  if (focus) asAgent(() => focusTileCell(teamKey, cell));
   else if (frontBefore && into)
     useTileCellTabs.getState().update(teamKey, (c) => openTab(c, into, frontBefore));
   return { status: "shown", cell };

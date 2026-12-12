@@ -45,6 +45,7 @@ import { workspaceKey } from "@/shared/lib/workspace-key";
 import { machineWorkspace } from "@/features/machines/stores/machine-projection-selectors";
 import { keepWorkspaceClosedInApp } from "@/features/viewer/lib/story-workspace-app";
 import { type RetiredWorkspace, retiredWorkspaceIds } from "./retired-workspace";
+import { asAgent } from "@/shared/lib/unasked-focus";
 
 /** The tab an MCP reveal names, revalidated against the authorized projection:
  *  its session id, or `null` when the evidence no longer holds. Never grants
@@ -257,7 +258,9 @@ export function useMcpActions() {
             activating = true;
             try {
               if (!accessible()) return;
-              useViewerStore.getState().switchWorkspace(payload.teamKey, payload.workspaceId);
+              asAgent(() =>
+                useViewerStore.getState().switchWorkspace(payload.teamKey, payload.workspaceId),
+              );
               if (getActiveTeamKey() === payload.teamKey) {
                 useViewerStore.getState().revealTerminalInPlace();
               }
