@@ -1410,6 +1410,20 @@ describe("a tab key with no other tab to show", () => {
   });
 });
 
+describe("layout undo over a change nobody records", () => {
+  it("still undoes the step before a page changed in place", () => {
+    seed(TREE, BOARD);
+    expect(moveGroup(TEAM, BOARD, "right")).toBe(true);
+    const moved = leafWorkspaceIds(tree());
+    // The notes page goes to the spec in place: the open records nothing.
+    expect(tryOpenKeyInTiles(TEAM, SPEC, { replace: NOTES })).toBe("opened");
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, SPEC]);
+    expect(undoTileLayout()).toBe(true);
+    expect(leafWorkspaceIds(tree())).not.toEqual(moved);
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, SPEC]);
+  });
+});
+
 describe("keyboard focus", () => {
   it("lands on the shown tab's frame, not the tile's first one", async () => {
     seed(TREE, PLAN);
