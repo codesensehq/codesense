@@ -1210,13 +1210,11 @@ function focusCell(scope: KeyScope, cell: string, { joined = false } = {}): void
   const asked = !unasked();
   const may = () => mayTakeFocus(() => holdsKeyboard(scope, cell), asked);
   if (!may()) return;
-  const focusAfterRender = (land: (last: boolean) => boolean) =>
-    focusAfterRenderOf((last) => !may() || land(last));
   if (scope.workspaces.has(cell)) {
     useTileFocus.getState().blurTiles(scope.id);
     switchContext({ teamKey: scope.teamKey, workspaceId: cell }, "nav");
     if (joined) {
-      focusAfterRender(() => focusShownTab(cell));
+      focusAfterRender(() => !may() || focusShownTab(cell));
       return;
     }
     focusActiveWorkspaceTerminal(scope.teamKey);
@@ -1230,21 +1228,22 @@ function focusCell(scope: KeyScope, cell: string, { joined = false } = {}): void
     focusAfterRender(
       (last) =>
         !current() ||
+        !may() ||
         focusWorkspaceTerminal(cell) ||
         (last && (focusShownTab(cell) || focusEmptyStart(cell))),
     );
     return;
   }
   useTileFocus.getState().focusTile(scope.id, cell);
-  focusAfterRender(() => focusShownTab(cell));
+  focusAfterRender(() => !may() || focusShownTab(cell));
 }
 
 /** Runs `land` after the commit renders, then again each frame until it returns true or
  *  `frames` have passed: a tile just opened has no frame until it mounts. `last` is set on the
  *  final try. */
-function focusAfterRenderOf(land: (last: boolean) => boolean, frames = FOCUS_FRAMES): void {
+function focusAfterRender(land: (last: boolean) => boolean, frames = FOCUS_FRAMES): void {
   requestAnimationFrame(() => {
-    if (!land(frames <= 1) && frames > 1) focusAfterRenderOf(land, frames - 1);
+    if (!land(frames <= 1) && frames > 1) focusAfterRender(land, frames - 1);
   });
 }
 

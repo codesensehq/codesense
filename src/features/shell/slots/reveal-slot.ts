@@ -347,7 +347,7 @@ function revealInTile(dashboard: string, options: RevealSlotOptions): boolean {
  *  composer, anything else the list. An agent's open (`asAgent`) while the person holds the
  *  keyboard elsewhere shows the Inbox and focuses neither. */
 function inboxIntent(intent: PaneIntent | undefined): PaneIntent {
-  if (!mayTakeFocus(() => false)) return { ...intent, focusComposer: false, focusList: false };
+  if (!mayTakeFocus()) return { ...intent, focusComposer: false, focusList: false };
   return {
     focusComposer: !!(intent?.conversation || intent?.messageId),
     ...intent,

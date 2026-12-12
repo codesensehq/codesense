@@ -36,9 +36,13 @@ export function nothingHasFocus(): boolean {
 
 /**
  * Whether a focus move may land: always for the person's own (`asked`), and for one they did not
- * ask for only when the keyboard is free or already inside the place it moves to (`inside`).
+ * ask for only when the keyboard is free or already inside the place it moves to (`inside`; with
+ * none, only when it is free).
  */
-export function mayTakeFocus(inside: () => boolean, asked: boolean = !unasked()): boolean {
+export function mayTakeFocus(
+  inside: () => boolean = () => false,
+  asked: boolean = !unasked(),
+): boolean {
   return asked || nothingHasFocus() || inside();
 }
 

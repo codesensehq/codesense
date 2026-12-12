@@ -192,8 +192,6 @@ let heldBy: Element | null = null;
 /** A focus move that left focus on the page waits for it to land (`followFocus`). */
 let landing = false;
 
-/** Focus is on the page, on nothing: what held it went (an edge that hid, a tile that closed). */
-
 /** Focus left the area with what held it: gone, with focus on the page. */
 const heldByGone = () => !!heldBy && !heldBy.isConnected && nothingHasFocus();
 
