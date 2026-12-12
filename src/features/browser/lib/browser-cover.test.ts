@@ -24,6 +24,9 @@ describe("appLayerOver", () => {
       '<div role="dialog"></div>',
       '<div role="listbox"></div>',
       '<div data-radix-popper-content-wrapper=""><div role="menu"></div></div>',
+      // A confirm the person must answer, and a toast.
+      '<div role="alertdialog"></div>',
+      '<li data-sonner-toast=""></li>',
     ]) {
       const { stage, page } = setup(html, [40, 90, 200, 120]);
       expect(appLayerOver(page, stage), html).toBe(true);
