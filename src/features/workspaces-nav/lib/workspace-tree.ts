@@ -202,7 +202,7 @@ export function useWorkspaceTrees(
       });
       const taken = new Set([...names.values(), ...parkedNames]);
       for (const g of read.minimized) {
-        const name = g.name || defaultGroupName(groupSeedOf(g.tileKey), taken);
+        const name = g.name || defaultGroupName(groupSeedOf(g.tileKey, fileKey), taken);
         taken.add(name);
         groups.push({
           id: row.open ? g.tileKey : "",

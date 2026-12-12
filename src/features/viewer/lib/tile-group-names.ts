@@ -71,6 +71,9 @@ interface TileGroupNamesState {
   /** Group `from` of `scopeId` is now tile `to` (`TileRename`): its name, lock and default go
    *  with it, and `from` (now the tile of the tab that left) starts with none. */
   rekey(scopeId: string, from: string, to: string): void;
+  /** Drops `scopeId`'s kept defaults of tiles not in `cells`: a tile that closed keeps none for
+   *  a later tile of its id. */
+  keepSeeds(scopeId: string, cells: readonly string[]): void;
 }
 
 export const useTileGroupNames = create<TileGroupNamesState>((set) => ({
@@ -96,11 +99,23 @@ export const useTileGroupNames = create<TileGroupNamesState>((set) => ({
         withEntry(withEntry(by, scopeId, from, null), scopeId, to, value ?? null);
       const byScope = moved(s.byScope, s.byScope[scopeId]?.[from]);
       const locked = moved(s.locked, s.locked[scopeId]?.[from]);
-      const seeds = moved(s.seeds, s.seeds[scopeId]?.[from] ?? from);
+      // Back to the id it came from, a group needs no kept default.
+      const seed = s.seeds[scopeId]?.[from] ?? from;
+      const seeds = moved(s.seeds, seed === to ? undefined : seed);
       save(STORAGE_KEY, byScope);
       save(LOCKS_KEY, locked);
       save(SEEDS_KEY, seeds);
       return { byScope, locked, seeds };
+    }),
+  keepSeeds: (scopeId, cells) =>
+    set((s) => {
+      const own = s.seeds[scopeId];
+      const live = new Set(cells);
+      const gone = own ? Object.keys(own).filter((cell) => !live.has(cell)) : [];
+      if (gone.length === 0) return s;
+      const seeds = gone.reduce((by, cell) => withEntry(by, scopeId, cell, null), s.seeds);
+      save(SEEDS_KEY, seeds);
+      return { seeds };
     }),
 }));
 

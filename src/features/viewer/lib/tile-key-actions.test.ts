@@ -646,6 +646,21 @@ describe("a group whose namesake tab leaves", () => {
     expect(isGroupLocked(TEAM, BOARD)).toBe(false);
   });
 
+  it("undo gives the name and lock back to the tile it renames back, and redo moves them again", () => {
+    seedBoardShown();
+    expect(renameTileGroup(TEAM, BOARD, "Build")).toMatchObject({ ok: true });
+    useTileGroupNames.getState().lock(TEAM, BOARD, true);
+    expect(moveFocusedTabToward("down")).toBe(true);
+    expect(undoTileLayout()).toBe(true);
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
+    expect(groupName(BOARD)).toBe("Build");
+    expect(isGroupLocked(TEAM, BOARD)).toBe(true);
+    expect(isGroupLocked(TEAM, NOTES)).toBe(false);
+    expect(redoTileLayout()).toBe(true);
+    expect(groupName(NOTES)).toBe("Build");
+    expect(isGroupLocked(TEAM, NOTES)).toBe(true);
+  });
+
   it("keeps its default name, and the tile the tab makes gets another", () => {
     seedBoardShown();
     const before = groupName(BOARD);

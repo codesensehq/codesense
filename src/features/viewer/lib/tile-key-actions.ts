@@ -434,9 +434,16 @@ function commit(
     saveLayout(target, layout.tree, cause, undefined, closes);
   }
   if (next.tree === layout.tree && next.cells === layout.cells) return false;
+  // The step's before is the names as they were, before the rename moves them.
+  const before = record ? snapshot(scope, layout) : null;
   if (next.cells !== layout.cells) useTileCellTabs.getState().update(teamKey, () => next.cells);
-  if (renamed) useTileGroupNames.getState().rekey(scope.id, renamed.from, renamed.to);
-  if (record) recordLayoutChange(snapshot(scope, layout), snapshot(scope, next), by);
+  const names = useTileGroupNames.getState();
+  if (renamed) names.rekey(scope.id, renamed.from, renamed.to);
+  names.keepSeeds(scope.id, leafWorkspaceIds(next.tree));
+  if (before) {
+    const after = { ...snapshot(scope, next), ...(renamed ? { renamed } : {}) };
+    recordLayoutChange(before, after, by);
+  }
   return true;
 }
 
@@ -511,7 +518,8 @@ export function undoTileLayout(
   const scope = scopeOf(scopeId, { workspacesOnly: true, anyTree: true });
   if (!scope) return false;
   const now = snapshot(scope, scope.layout);
-  const had = (redo ? nextLayoutRedo : nextLayoutUndo)(now.key) !== null;
+  const step = (redo ? nextLayoutRedo : nextLayoutUndo)(now.key);
+  const had = step !== null;
   const to = (redo ? redoLayoutChange : undoLayoutChange)(now);
   if (!to) {
     const none = redo ? "Nothing to redo" : "Nothing to undo";
@@ -525,7 +533,11 @@ export function undoTileLayout(
   }
   const back = restoreLayout(to, scope.layout);
   const cause: LayoutCause = { gesture: redo ? "layout.redo" : "layout.undo" };
-  commit(scope, back, cause, undefined, { record: false });
+  // A step that renamed a tile renames it back (or again): the group's name, lock and default go
+  // with it, before the names below are put back.
+  const renamed = step?.after.renamed;
+  const flipped = renamed && !redo ? { from: renamed.to, to: renamed.from } : renamed;
+  commit(scope, back, cause, undefined, { record: false, renamed: flipped ?? null });
   reopenFoldedTabs(scope.teamKey, scope.layout, back);
   layoutRestored?.(scope.teamKey, tabKeysOf(scope.layout), tabKeysOf(back));
   // A step that moved the active workspace (a workspace tile's close) moves it back.
