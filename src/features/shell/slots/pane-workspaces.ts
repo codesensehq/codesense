@@ -22,6 +22,10 @@ import {
   type LayoutActor,
 } from "@/features/viewer/lib/tile-key-actions";
 import { parseWorkspaceKey, workspaceKey } from "@/shared/lib/workspace-key";
+import {
+  readSavedPaneWorkspaces,
+  SAVED_PANE_WORKSPACES_KEY,
+} from "@/shared/stores/saved-pane-workspaces";
 
 import { sendWorkspaceToArea, unbindArea, useSlotAreas, workspaceScopeOf } from "./slot-areas";
 import { whenAreaRegistered } from "./slot-defaults";
@@ -29,7 +33,6 @@ import { whenAreaRegistered } from "./slot-defaults";
 const AREA_OF = { right: RIGHT_AREA, bottom: BOTTOM_AREA } as const;
 type Pane = keyof typeof AREA_OF;
 const PANES = Object.keys(AREA_OF) as Pane[];
-const SAVED_KEY = "codesense.pane-workspaces";
 
 function paneOf(value: unknown): Pane {
   if (value === "right" || value === "bottom") return value;
@@ -114,15 +117,6 @@ export function handlePaneRequest(
   throw new Error(`Unknown pane request ${op}`);
 }
 
-function readSaved(): Partial<Record<Pane, string>> {
-  try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(SAVED_KEY) ?? "{}");
-    return parsed && typeof parsed === "object" ? (parsed as Partial<Record<Pane, string>>) : {};
-  } catch {
-    return {};
-  }
-}
-
 /** Keeps what each pane shows, by saved workspace id. Returns the unsubscribe. */
 function keepPaneWorkspaces(): () => void {
   let last = "";
@@ -136,7 +130,7 @@ function keepPaneWorkspaces(): () => void {
     if (text === last) return;
     last = text;
     try {
-      localStorage.setItem(SAVED_KEY, text);
+      localStorage.setItem(SAVED_PANE_WORKSPACES_KEY, text);
     } catch {
       // Kept for this run only when storage is unavailable.
     }
@@ -174,7 +168,7 @@ let restored = false;
 export async function restorePaneWorkspaces(): Promise<void> {
   if (restored) return;
   restored = true;
-  const saved = readSaved();
+  const saved = readSavedPaneWorkspaces();
   if (await whenSavedWorkspacesReady()) {
     for (const pane of PANES) {
       const id = saved[pane];
