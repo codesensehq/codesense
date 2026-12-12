@@ -25,6 +25,7 @@ import { resetAgentPopoverViews } from "@/features/viewer/lib/agent-popover-view
 // Most of these tests are about the popover's CLI (the quick view's terminal): they start from a
 // person who last left every agent on CLI. The chat default has its own tests below.
 const popoverStart = vi.hoisted(() => ({ view: "cli" as "chat" | "cli" }));
+vi.mock("@/features/presence/lib/presence-quick-look", () => ({ openAgentQuickLook: vi.fn() }));
 vi.mock("@/features/viewer/lib/agent-popover-view", async (actual) => {
   const real = await actual<typeof import("@/features/viewer/lib/agent-popover-view")>();
   return {
@@ -34,10 +35,8 @@ vi.mock("@/features/viewer/lib/agent-popover-view", async (actual) => {
   };
 });
 import { NEW_WORKSPACE_TERMINAL_EVENT } from "../lib/new-workspace-terminal";
-import {
-  presenceControlOf,
-  resetPresenceControlsForTests,
-} from "@/features/presence/lib/presence-control";
+import { resetPresenceControlsForTests } from "@/features/presence/lib/presence-control";
+import { openAgentQuickLook } from "@/features/presence/lib/presence-quick-look";
 import { usePresenceStore } from "@/features/presence/lib/presence-store";
 import { usePresenceFollow } from "@/features/presence/lib/presence-follow";
 
@@ -3054,8 +3053,11 @@ describe("AgentsList", () => {
       renderCards();
       const [triage] = await screen.findAllByTestId("agent-row-quick-look");
       fireEvent.click(triage);
-      // Presence moves to the agent.
-      expect(presenceControlOf({ role: "SW-1#triage" }).present).toBe(true);
+      // The presence quick look takes it from here: presence goes to the agent, with its chat.
+      expect(openAgentQuickLook).toHaveBeenCalledWith({
+        role: "SW-1#triage",
+        session: "sid-SW-1#triage",
+      });
       // The CLI stays on the user's current tab; the inbox waits on the agent's.
       expect(activateTrayWorkspace).not.toHaveBeenCalled();
       expect(useAgentInboxRailStore.getState().bySession["sid-SW-1#triage"]).toBeUndefined();
