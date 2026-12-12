@@ -610,6 +610,19 @@ describe("a tile group's name", () => {
     }
   });
 
+  it("refuses a rename to another group's shown name, its default too, renaming neither", () => {
+    seed();
+    useTileGroupNames.setState({ byScope: {} });
+    const plan = nameOf(PLAN)?.name;
+    expect(plan).toBeDefined();
+    expect(renameTileGroup(TEAM, BOARD, plan!)).toEqual({
+      ok: false,
+      reason: `another group is already named ${plan}`,
+    });
+    expect(nameOf(PLAN)).toMatchObject({ name: plan, nameIsDefault: true });
+    expect(nameOf(BOARD)?.nameIsDefault).toBe(true);
+  });
+
   it("is a person's rename above all, whatever its tabs", () => {
     seed();
     useTileGroupNames.setState({ byScope: {} });
