@@ -13813,12 +13813,19 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
         // state. Stale entries will be cleaned up next time the user
         // visits their teams; data loss is irreversible.
         await waitForWorkspaceReposReady();
-        const workspaceRepos = useOrgStore.getState().workspaceRepos;
-        const workspaceReposIsEmpty = Object.keys(workspaceRepos).length === 0;
+        const { workspaceRepos, orgs } = useOrgStore.getState();
+        // `workspaceRepos` holds only the active team's repos; every team the org store knows is
+        // kept, so a relaunch never drops (and the next save deletes) another team's state. A
+        // deleted team still prunes. No org read yet reads as nothing known, and prunes nothing.
+        const workspaceReposIsEmpty = Object.keys(workspaceRepos).length === 0 || orgs.length === 0;
         const knownTeamKeys = new Set<string>([NO_TEAM_SENTINEL]);
         for (const repo of Object.values(workspaceRepos)) {
           const parsed = parseSyntheticRepoKey(repo.repoPath);
           if (parsed) knownTeamKeys.add(buildTeamKey(parsed.orgSlug, parsed.team));
+        }
+        for (const org of orgs) {
+          knownTeamKeys.add(buildTeamKey(org.slug, null));
+          for (const team of org.teams) knownTeamKeys.add(buildTeamKey(org.slug, team.name));
         }
         if (workspaceReposIsEmpty) {
           logger.warn(
