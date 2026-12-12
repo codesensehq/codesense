@@ -367,6 +367,9 @@ let launchRoots: Map<string, unknown> | null = null;
  *  the store holds the trees `app-state.json` kept, so a save asked for then would write them
  *  over the files. A window that never hydrates (a satellite) saves as ever. */
 let hydrating = false;
+/** The layouts whose file the launch couldn't read: the store shows `app-state.json`'s tree for
+ *  them, so no save is made from it until the file is read and shown. */
+let unread = new Set<string>();
 /** Stops the context index listener, once it is made. */
 let indexWatch: Promise<() => void> | null = null;
 let indexTimer: ReturnType<typeof setTimeout> | null = null;
@@ -807,7 +810,14 @@ export function saveLayout(
       if (!(await tilesEnabled())) return "placed";
       // The file's own tree is about to show: writing this one over it would undo it.
       if (early) return "dropped";
-      return await save(await fileFor(target), next, gesture, [...closes]);
+      const f = await fileFor(target);
+      // Not read at launch, the store still shows `app-state.json`'s tree, which `next` is drawn
+      // from: the file shows in its place instead.
+      if (unread.delete(targetKey(target))) {
+        show(f);
+        return "dropped";
+      }
+      return await save(f, next, gesture, [...closes]);
     } finally {
       if (held) {
         held.unsent = held.unsent.filter((op) => !unsent.includes(op));
@@ -1040,7 +1050,14 @@ export function hydrateLayouts(
     const fresh: LayoutTarget[] = [];
     const filedGrids = new Set<string>();
     for (const target of targetsOf(state)) {
-      const f = await fileFor(target);
+      // One file the store can't read leaves the rest to read; it is neither seeded nor saved
+      // over until it reads (`unread`).
+      const f = await fileFor(target).catch((error: unknown) => {
+        logger.warn("tiling", `Layout file not read at launch: ${String(error)}`);
+        unread.add(targetKey(target));
+        return null;
+      });
+      if (!f) continue;
       if (!f.tree) fresh.push(target);
       else {
         show(f);
@@ -1097,6 +1114,7 @@ export function resetLayoutClientForTests(): void {
   tabsTimer = null;
   tabTeams = new Set();
   files = new Map();
+  unread = new Set();
   lane = Promise.resolve();
   seed = null;
   launchRoots = null;

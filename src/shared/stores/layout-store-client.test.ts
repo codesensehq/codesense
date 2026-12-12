@@ -667,6 +667,42 @@ describe("hydrating", () => {
   });
 });
 
+describe("hydrating with a file that can't be read", () => {
+  it("reads every other file, and saves nothing over the one it couldn't read", async () => {
+    // app-state.json's tree for the foreground, older than its group file.
+    const stale = split("row", [leaf("ws-old-1"), leaf("ws-old-2")]);
+    commands.groupRead
+      .mockRejectedValueOnce(new Error("the store can't read this file"))
+      .mockResolvedValue({ rev: 3, tree: wire(TREE) });
+    const state = {
+      ...emptyState(),
+      foregroundLayout: { [TEAM]: { sizes: [], direction: "row", preset: "rows", root: stale } },
+      foregroundLayoutByRail: {
+        [TEAM]: { "": { sizes: [], direction: "row", preset: "rows", root: null } },
+      },
+    } as unknown as LayoutSlices;
+    const set = vi.fn((update: (s: LayoutSlices) => Partial<LayoutSlices>) =>
+      Object.assign(state, update(state)),
+    );
+    await hydrateLayouts(state, set);
+    // The file after the one that failed still shows.
+    expect(saved(state.foregroundLayoutByRail[TEAM][""].root)).toBe(saved(TREE));
+
+    // A gesture on the unread foreground is drawn from app-state's stale tree: it writes nothing,
+    // and the file, read now, shows in its place.
+    save(FG, split("row", [leaf("ws-old-1"), leaf("ws-old-2"), leaf("ws-new")]));
+    await flushGroupCommits();
+    expect(commands.groupCommit).not.toHaveBeenCalled();
+    expect(saved(state.foregroundLayout[TEAM].root)).toBe(saved(TREE));
+
+    // From then on its saves go through as ever.
+    const next = applyAll(TREE, [{ op: "swap", a: "ws-a", b: "ws-c" }]);
+    save(FG, next, { op: "swap", a: "ws-a", b: "ws-c" });
+    await flushGroupCommits();
+    expect(commitOps(0)).toEqual([{ op: "swap", a: "ws-a", b: "ws-c" }]);
+  });
+});
+
 describe("one tree whichever way the flag goes", () => {
   const fixture = JSON.parse(
     readFileSync(resolve(__dirname, "../../../tests/fixtures/group-file-v2.json"), "utf8"),
