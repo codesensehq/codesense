@@ -30,8 +30,14 @@ pub const NAMED_WORKSPACE_REQUEST_EVENT: &str = "named-workspaces:request";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// How long a held request waits for the person: long past any answer they give, so a window
-/// that went away after it held a request never leaves its tool waiting for good.
-const HELD_LIMIT: Duration = Duration::from_secs(30 * 60);
+/// that went away after it held a request never leaves its tool waiting for good. Under the MCP
+/// call's own 15-minute backstop (`mcp::dispatch`), so the agent hears this limit, not that one.
+const HELD_LIMIT: Duration = Duration::from_secs(10 * 60);
+
+/// The ops a viewer may hold: the ones that ask the person first (a close a shell confirms) or
+/// work past the wait limit (an export that renders). A hold of any other request is no change,
+/// so every other op keeps the 20 s bound on a missing window.
+const HOLDABLE_OPS: &[&str] = &["tile.close", "file.export"];
 
 /// The viewer's answer to one request: its JSON reply or why it could not.
 pub type NamedWorkspaceReply = Result<serde_json::Value, String>;
@@ -54,14 +60,14 @@ impl NamedWorkspaceRegistry {
         Self::default()
     }
 
-    /// A new request.
-    pub fn register(&self) -> Registered {
+    /// A new request for `op`; only a holdable op's request can be held.
+    pub fn register(&self, op: &str) -> Registered {
         let id = format!("named-ws-{}", self.seq.fetch_add(1, Ordering::Relaxed));
         let (reply, rx) = oneshot::channel();
         let (hold, held) = oneshot::channel();
         let pending = Pending {
             reply,
-            hold: Some(hold),
+            hold: HOLDABLE_OPS.contains(&op).then_some(hold),
         };
         self.lock().insert(id.clone(), pending);
         Registered {
@@ -72,7 +78,7 @@ impl NamedWorkspaceRegistry {
     }
 
     /// Forgets `request_id` when the returned guard drops: a request its tool stopped waiting
-    /// on (a timeout, a failed emit, a cancelled call) leaves nothing behind.
+    /// on (a timeout, a failed emit) leaves nothing behind.
     fn forget_on_drop<'a>(&'a self, request_id: &'a str) -> Forget<'a> {
         Forget {
             registry: self,
@@ -85,8 +91,8 @@ impl NamedWorkspaceRegistry {
         self.lock().remove(request_id).map(|pending| pending.reply)
     }
 
-    /// The viewer holds `request_id` while the person answers: its tool waits as long as that
-    /// takes. Once only; an unknown or answered request is no change.
+    /// The viewer holds `request_id` while the person answers: its tool waits for that, up to
+    /// [`HELD_LIMIT`]. Once only; an unknown, answered or unholdable request is no change.
     pub fn hold(&self, request_id: &str) {
         let hold = self
             .lock()
@@ -120,8 +126,8 @@ impl Drop for Forget<'_> {
     }
 }
 
-/// The viewer holds a request whose op asks the person first (a close that asks, an export):
-/// its tool then waits for the answer however long the person takes.
+/// The viewer holds a request while it works on it; a holdable op's tool (a close that asks, an
+/// export) then waits for the person's answer.
 #[tauri::command]
 pub fn hold_named_workspace_request(
     registry: tauri::State<'_, NamedWorkspaceRegistry>,
@@ -158,7 +164,7 @@ pub(crate) async fn request<R: tauri::Runtime>(
     let registry = app
         .try_state::<NamedWorkspaceRegistry>()
         .ok_or("named workspace bridge not registered")?;
-    let Registered { id, reply, held } = registry.register();
+    let Registered { id, reply, held } = registry.register(op);
     let _forget = registry.forget_on_drop(&id);
     let payload = serde_json::json!({ "requestId": id, "op": op, "args": args });
     app.emit(NAMED_WORKSPACE_REQUEST_EVENT, payload)
@@ -467,7 +473,7 @@ mod tests {
     #[test]
     fn a_reply_reaches_its_request_once() {
         let registry = NamedWorkspaceRegistry::new();
-        let Registered { id, mut reply, .. } = registry.register();
+        let Registered { id, mut reply, .. } = registry.register("list");
         registry
             .take(&id)
             .unwrap()
@@ -479,34 +485,47 @@ mod tests {
 
     const LIMIT: Duration = Duration::from_millis(100);
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_request_nobody_answers_or_holds_fails_at_the_limit() {
         let registry = NamedWorkspaceRegistry::new();
-        let Registered { reply, held, .. } = registry.register();
+        let Registered { reply, held, .. } = registry.register("tile.close");
         assert!(await_reply(reply, held, LIMIT, LIMIT * 10).await.is_none());
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_held_request_fails_once_it_waits_past_the_held_limit() {
         // The window held the request, then went away: the tool stops waiting at the held limit.
         let registry = NamedWorkspaceRegistry::new();
-        let Registered { id, reply, held } = registry.register();
+        let Registered { id, reply, held } = registry.register("tile.close");
         registry.hold(&id);
         assert!(await_reply(reply, held, LIMIT, LIMIT * 2).await.is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_hold_of_an_op_that_never_asks_keeps_the_limit() {
+        // Only a close or an export may wait past the limit: a held `list` still fails at it.
+        let registry = NamedWorkspaceRegistry::new();
+        let Registered { id, reply, held } = registry.register("list");
+        registry.hold(&id);
+        assert!(await_reply(reply, held, LIMIT, LIMIT * 10).await.is_none());
+        assert!(
+            registry.take(&id).is_some(),
+            "the request itself is still there to answer"
+        );
     }
 
     #[test]
     fn a_request_its_tool_stopped_waiting_on_leaves_nothing_behind() {
         let registry = NamedWorkspaceRegistry::new();
-        let Registered { id, .. } = registry.register();
+        let Registered { id, .. } = registry.register("list");
         drop(registry.forget_on_drop(&id));
         assert!(registry.take(&id).is_none());
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_held_request_waits_for_the_person_past_the_limit() {
         let registry = std::sync::Arc::new(NamedWorkspaceRegistry::new());
-        let Registered { id, reply, held } = registry.register();
+        let Registered { id, reply, held } = registry.register("tile.close");
         registry.hold(&id);
         registry.hold(&id);
         let answer = std::sync::Arc::clone(&registry);
@@ -526,18 +545,18 @@ mod tests {
         assert_eq!(reply["closed"], "tab");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_answer_within_the_limit_returns_at_once() {
         let registry = NamedWorkspaceRegistry::new();
-        let Registered { id, reply, held } = registry.register();
+        let Registered { id, reply, held } = registry.register("tile.close");
         registry
             .take(&id)
             .unwrap()
             .send(Err("unknown tab".into()))
             .unwrap();
-        let started = std::time::Instant::now();
+        let started = tokio::time::Instant::now();
         let reply = await_reply(reply, held, REQUEST_TIMEOUT, HELD_LIMIT).await;
         assert_eq!(reply.unwrap().unwrap().unwrap_err(), "unknown tab");
-        assert!(started.elapsed() < Duration::from_secs(1));
+        assert_eq!(started.elapsed(), Duration::ZERO);
     }
 }

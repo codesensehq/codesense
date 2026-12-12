@@ -219,7 +219,7 @@ describe("handleNamedWorkspaceRequest", () => {
 });
 
 describe("answerNamedWorkspaceRequest", () => {
-  it("holds a close or an export before it runs, so the tool waits for the person", async () => {
+  it("holds every request before it runs, so a close or an export waits for the person", async () => {
     const reply = vi.fn().mockResolvedValue(undefined);
     const hold = vi.fn().mockResolvedValue(undefined);
     await answerNamedWorkspaceRequest({ requestId: "r7", op: "tile.close", args: {} }, reply, hold);
@@ -231,9 +231,9 @@ describe("answerNamedWorkspaceRequest", () => {
       hold,
     );
     expect(hold).toHaveBeenLastCalledWith("r8");
-    hold.mockClear();
+    // Rust decides which ops may wait past the limit; the window holds them all.
     await answerNamedWorkspaceRequest({ requestId: "r9", op: "list" }, reply, hold);
-    expect(hold).not.toHaveBeenCalled();
+    expect(hold).toHaveBeenLastCalledWith("r9");
   });
 
   it("sends the reply, or the error, back under the request id", async () => {

@@ -154,11 +154,6 @@ export async function handleNamedWorkspaceRequest(
   }
 }
 
-/** Ops that can outlast the tool's wait limit while the window works on them: a close that
- *  asks the person first (a shell's confirm), an export that renders. They are held at once, so
- *  the tool waits for the person's answer rather than report a window that did not answer. */
-const HELD_OPS = new Set(["tile.close", "file.export"]);
-
 /** Answer one request: the reply, or the error it hit, goes back to the waiting tool. */
 export async function answerNamedWorkspaceRequest(
   payload: NamedWorkspaceRequestPayload,
@@ -167,10 +162,11 @@ export async function answerNamedWorkspaceRequest(
 ): Promise<void> {
   let result: unknown = null;
   let error: string | null = null;
-  if (HELD_OPS.has(payload.op))
-    await hold(payload.requestId).catch((e: unknown) =>
-      logger.warn("mcp", `named workspace hold ${payload.requestId} failed: ${String(e)}`),
-    );
+  // Every request is held as it starts: Rust decides which ops may then wait for the person (a
+  // close that asks first, an export), so the window never keeps its own list of them.
+  await hold(payload.requestId).catch((e: unknown) =>
+    logger.warn("mcp", `named workspace hold ${payload.requestId} failed: ${String(e)}`),
+  );
   try {
     result = await handleNamedWorkspaceRequest(payload.op, payload.args ?? {});
   } catch (e) {
