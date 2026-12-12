@@ -445,6 +445,14 @@ impl RepoRoles {
         if last.kind != EventKind::Taken {
             return Ok(Vec::new());
         }
+        // A registration lapsed past the handoff window is a holder that is gone, not one gone
+        // quiet: drop it, so a later holder's release reads as a release (and the next take as a
+        // handoff), and lapsed rows never pile up. One that comes back registers anew, under a
+        // new generation, which still fences its old claim tokens.
+        self.repo.conn()?.execute(
+            "DELETE FROM wv_role_registration WHERE role=?1 AND expires_at <= ?2",
+            params![repo_role, now - HANDOFF_WINDOW_SECS],
+        )?;
         let (live, any): (i64, i64) = self.repo.conn()?.query_row(
             "SELECT COALESCE(SUM(expires_at > ?2), 0), COUNT(*) FROM wv_role_registration WHERE role=?1",
             params![repo_role, now],

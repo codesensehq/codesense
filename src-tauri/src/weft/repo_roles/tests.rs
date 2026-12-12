@@ -437,6 +437,28 @@ fn a_release_then_a_take_within_five_minutes_is_a_handoff_line() {
 }
 
 #[test]
+fn a_holder_gone_long_ago_never_turns_a_later_release_into_going_quiet() {
+    let org = Org::new();
+    let roles = org.roles("alpha");
+    // tab-1 lapsed long ago and never came back.
+    take(&roles, "tab-1", "ws:a", NOW);
+    roles.sweep(NOW + 20).unwrap();
+    // tab-2 took the role much later, then released it; tab-3 takes over a minute on.
+    let later = NOW + 10 * HANDOFF_WINDOW_SECS;
+    let (_, generation) = take_gen(&roles, "tab-2", "ws:a", later);
+    roles
+        .release("boss", "tab-2", generation, later + 10)
+        .unwrap();
+    assert!(
+        roles.sweep(later + 20).unwrap().is_empty(),
+        "a release is not going quiet"
+    );
+    let next = take(&roles, "tab-3", "ws:a", later + 60);
+    assert_eq!(next.lines.len(), 1);
+    assert_eq!(next.lines[0].kind, LineKind::HandedOff);
+}
+
+#[test]
 fn a_take_after_the_handoff_window_is_not_a_handoff() {
     let org = Org::new();
     let roles = org.roles("alpha");
