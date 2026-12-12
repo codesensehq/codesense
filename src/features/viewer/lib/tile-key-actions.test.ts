@@ -1102,6 +1102,16 @@ describe("a tile's view", () => {
 });
 
 describe("a tile closes", () => {
+  it("comes back with one ⇧⌘T, every tab it held, the one it showed shown", async () => {
+    seed();
+    expect(await closeTileIn(TEAM, BOARD)).toBe(true);
+    expect(leafWorkspaceIds(tree())).not.toContain(BOARD);
+    // The close is one step; the reopen is a step of its own.
+    expect(undo.record).toHaveBeenCalledOnce();
+    expect(reopenLastClosed()).toBe(true);
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, NOTES], active: NOTES });
+  });
+
   it("every tab after one ask; the tile beside takes its space and focus, one step", async () => {
     seed();
     setTileFileDirty(NOTES, true);
