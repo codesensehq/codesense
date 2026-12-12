@@ -2519,10 +2519,10 @@ fn inbox_inputs<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> InboxInputs {
 /// repeats (a startup burst runs dozens before the profile is readable), and its end.
 fn inbox_failure_line(last: &mut Option<String>, result: &Result<(), String>) -> Option<String> {
     match result {
-        Err(error) if Option::as_deref(last) == Some(String::as_str(error)) => None,
+        Err(error) if last.as_ref() == Some(error) => None,
         Err(error) => {
-            *last = Some(String::clone(error));
-            Some(String::clone(error))
+            *last = Some(error.clone());
+            Some(error.clone())
         }
         Ok(()) => Option::take(last).map(|error| format!("recovered from \"{error}\"")),
     }
