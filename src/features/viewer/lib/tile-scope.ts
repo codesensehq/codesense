@@ -99,7 +99,9 @@ export function targetOfScope(state: ViewerState, id: TileScopeId): LayoutTarget
  * leaves its slot area: every tab of every other tile of the tree, in tree order, becomes a tab
  * of the workspace's cell, after its own, not shown; those tiles' cells go. A key `held` names (a
  * tile the foreground or another tree shows) or another cell holds is not added twice, and one
- * `keep` refuses is left out (a terminal, which its session brings back).
+ * `keep` refuses is left out (a terminal, which its session brings back). A tab the workspace's
+ * cell has no room for (it holds `TABS_MAX`) closes, and `dropped` hears which, so the person is
+ * told.
  */
 export function flattenedCells(
   cells: CellTabsMap,
@@ -107,19 +109,23 @@ export function flattenedCells(
   workspaceId: string,
   held: ReadonlySet<string>,
   keep: (key: string) => boolean = () => true,
+  dropped: (keys: string[]) => void = () => {},
 ): CellTabsMap {
   const leaves = leafWorkspaceIds(tree).filter((id) => id !== workspaceId);
   const folded = new Set([workspaceId, ...leaves]);
   let next = cells;
+  const closed: string[] = [];
   for (const cell of leaves) {
     for (const key of tabsOf(cells, cell).keys) {
       if (key === workspaceId || held.has(key) || !keep(key)) continue;
       if (tabsOf(next, workspaceId).keys.includes(key)) continue;
       if (cellHoldingTab(next, key, (other) => !folded.has(other)) !== null) continue;
       next = openTab(next, workspaceId, key, { index: Number.MAX_SAFE_INTEGER, activate: false });
+      if (!tabsOf(next, workspaceId).keys.includes(key)) closed.push(key);
     }
     if (next.has(cell)) next = withCell(next, cell, null);
   }
+  if (closed.length > 0) dropped(closed);
   return next;
 }
 

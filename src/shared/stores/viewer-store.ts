@@ -290,7 +290,7 @@ import {
 import type { LayoutCause } from "@/shared/tiling/gestures";
 import type { KitOp } from "@/shared/tiling/kit-op";
 import type { LayoutActor } from "@/shared/tiling/layout-undo";
-import { closeTab, openTab, tabsOf } from "@/shared/tiling/tile-tabs";
+import { closeTab, openTab, TABS_MAX, tabsOf } from "@/shared/tiling/tile-tabs";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { terminalTileRefusal } from "@/shared/tiling/terminal-tile-window";
@@ -2243,7 +2243,9 @@ async function flattenSavedTrees(
         const held = heldElsewhere(get(), key);
         useTileCellTabs
           .getState()
-          .update(teamKey, (cells) => flattenedCells(cells, head, ws.id, held, keepsTab));
+          .update(teamKey, (cells) =>
+            flattenedCells(cells, head, ws.id, held, keepsTab, sayTabsDropped),
+          );
         // The folded tabs reach their file before this one is emptied (`closeWorkspaceScope`).
         void flushGroupCommits();
         saveLayout(target, null, { system: "workspace.flatten" });
@@ -2252,6 +2254,14 @@ async function flattenSavedTrees(
     set({ boundWorkspaceKeys: get().boundWorkspaceKeys.filter((k) => k !== key) });
   }
   get().persistState();
+}
+
+/** Says that folding a workspace's tiles back into its own tile closed `keys`: the tile was full. */
+function sayTabsDropped(keys: readonly string[]): void {
+  const n = keys.length;
+  toast(
+    `${n} ${n === 1 ? "tab" : "tabs"} didn't fit in the workspace's tile (${TABS_MAX} at most) and closed.`,
+  );
 }
 
 /** The key of `teamKey`'s workspace `workspaceId` while a slot area shows it, else null. */
@@ -9258,7 +9268,9 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       const held = heldElsewhere(get(), key);
       useTileCellTabs
         .getState()
-        .update(teamKey, (cells) => flattenedCells(cells, tree, ws.id, held));
+        .update(teamKey, (cells) =>
+          flattenedCells(cells, tree, ws.id, held, undefined, sayTabsDropped),
+        );
       // Its leaf stayed in the stored tree; one the foreground doesn't draw (it only drew the
       // active one then) joins it, so the tabs it took are on screen.
       let drawn = null as MosaicNode | null;

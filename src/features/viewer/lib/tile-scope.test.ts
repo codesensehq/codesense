@@ -13,7 +13,7 @@ import { workspaceKey } from "@/shared/lib/workspace-key";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { selectScopeTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
 import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
-import { tabsOf, withCell } from "@/shared/tiling/tile-tabs";
+import { TABS_MAX, tabsOf, withCell } from "@/shared/tiling/tile-tabs";
 
 import { tilesLandmarkLabel } from "./tiles-landmark-label";
 import {
@@ -202,6 +202,15 @@ describe("flattenedCells", () => {
     const next = flattenedCells(cells, tree, "w1", new Set(["doc:c"]));
     expect(tabsOf(next, "w1").keys).toEqual(["w1", "doc:d"]);
     expect(tabsOf(next, "elsewhere").keys).toEqual(["elsewhere", "doc:a"]);
+  });
+
+  it("says which tabs a full workspace cell had no room for", () => {
+    // The workspace's cell is full: the folded tiles' tabs can't join it.
+    const full = Array.from({ length: TABS_MAX }, (_, i) => (i === 0 ? "w1" : `doc:full-${i}`));
+    const cells = withCell(new Map(), "w1", { keys: full, active: "w1" });
+    const dropped = vi.fn();
+    flattenedCells(cells, tree, "w1", new Set(), undefined, dropped);
+    expect(dropped).toHaveBeenCalledExactlyOnceWith(["doc:a", "doc:c", "doc:d"]);
   });
 
   it("leaves out what `keep` refuses, and with no tree changes nothing", () => {
