@@ -212,10 +212,10 @@ describe("ChatCliSwitch pending cover", () => {
 
 describe("ChatCliSwitch needs-you flag", () => {
   it.each(["permission", "startup", "question"] as const)(
-    "a %s turns the CLI segment to the needs tone with Input needed",
+    "a %s turns the CLI segment to the needs tone with Waiting on you",
     (needs) => {
       render(<Harness needs={needs} heldLines={12} />);
-      expect(cli()).toHaveTextContent("Input needed");
+      expect(cli()).toHaveTextContent("Waiting on you");
       expect(cli()).not.toHaveTextContent("12 new");
       expect(cli()).toHaveAttribute("data-needs", "true");
       expect(cli()).toHaveAccessibleName("CLI, input needed");
@@ -225,7 +225,7 @@ describe("ChatCliSwitch needs-you flag", () => {
   it("is a needs ring (no words) when icons only", () => {
     render(<Harness needs="permission" width={300} />);
     expect(cli()).toHaveAttribute("data-needs", "true");
-    expect(cli()).not.toHaveTextContent("Input needed");
+    expect(cli()).not.toHaveTextContent("Waiting on you");
     expect(cli()).toHaveAccessibleName("CLI, input needed");
   });
 

@@ -5,7 +5,6 @@ import { appPopoverBounds } from "@/shared/lib/popover-bounds";
 import { closeQuickView, quickViewTarget } from "@/features/viewer/lib/quick-view-store";
 import { queryShown } from "@/shared/lib/warm-scopes";
 import { activityLine } from "../lib/agent-list-search";
-import { ringWithRollUp, tabRingWith } from "../lib/tab-status-ring";
 export { searchTextOf, activityLine, type SearchIdentity } from "../lib/agent-list-search";
 import { RowMenu } from "./agent-row-menu";
 import { Identity, type IdentityContext } from "./agent-row-identity-context";
@@ -74,6 +73,7 @@ import { SessionRoleChips } from "./session-role-chips";
 import {
   AlarmClock,
   ChevronDown,
+  Eye,
   EyeOff,
   Filter,
   GripVertical,
@@ -81,10 +81,8 @@ import {
   ListFilter,
   MessageSquare,
   Pin,
-  PinOff,
   ScrollText,
   Search,
-  Terminal,
   WifiOff,
   X,
 } from "lucide-react";
@@ -102,6 +100,7 @@ import {
   presenceMenuActions,
 } from "@/features/presence/components/presence-face-menu";
 import { usePresenceControl } from "@/features/presence/lib/presence-control";
+import { openAgentQuickLook } from "@/features/presence/lib/presence-quick-look";
 import { useUsingApp } from "../hooks/use-using-app";
 import { usePresenceFollow } from "@/features/presence/lib/presence-follow";
 import { roleKeyOf } from "@/features/presence/lib/presence-item";
@@ -204,6 +203,9 @@ import type { SessionProgress } from "@/shared/stores/viewer-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { type AgentSessionRow, type RoutineRow } from "@/tauri/commands";
 import { isRemoteMachineId } from "@/features/machines/lib/machine-offline";
+
+/** The row's quick look: it goes to the agent, as the one present agent, with its chat. */
+const QUICK_LOOK_HINT = "Quick look: go to where it works, with its chat";
 
 /** Left inset of a row. */
 const ROW_INSET_PX = 2;
@@ -2637,10 +2639,6 @@ function avatarStatusGroup(mark: StatusMarkKind): AvatarStatusGroup {
   }
 }
 
-/** The colour family of a mark that waits on the person; read from the mapping above so a row
- *  that asks "does the dot call for you" follows it instead of restating the predicate. */
-const CALLING_GROUP = avatarStatusGroup("question");
-
 function AvatarStatusDot({
   mark,
   sizePx,
@@ -2766,7 +2764,6 @@ export interface RowFacts {
   launched: number;
   choice: AgentIdentityChoice | undefined;
   faces: FaceSource;
-  faceTag: number | undefined;
   current: boolean;
   workspaceCurrent?: boolean;
   hidden: boolean;
@@ -2803,7 +2800,6 @@ export function rowFactsOf(
     launched: identity.launched.get(agentRowKey(rowTeam, row.handle)) ?? 0,
     choice: identity.choicesOf(rowTeam)[row.handle],
     faces: identity.facesOf(rowTeam),
-    faceTag: identity.faceTagsOf(rowTeam).get(row.handle),
     current: row.sessionId !== null && row.sessionId === identity.currentSessionId,
     workspaceCurrent:
       !!node.workspace &&
@@ -2904,7 +2900,7 @@ type AgentListRowProps = {
   ownColour?: string;
   /** It waits on the person: the host's needs-you set holds an item from it (`waitsOn`). */
   needsYou?: boolean;
-  /** Something it launched waits on the person: its face rolls up to yellow. */
+  /** Something it launched waits on the person: its status dot rolls up to the needs tone. */
   needsBelow?: boolean;
   /** A new session took this role over from an exited one (a handoff) a moment ago. */
   freshContext?: boolean;
@@ -3010,7 +3006,6 @@ const AgentListRow = memo(function AgentListRow({
   };
   const following = usePresenceFollow((s) => s.session);
   const usingApp = useUsingApp(row, status);
-  const quickViewHint = `Quick view: ${label}'s chat or CLI in a popup (Q)`;
   const chatHint = `Messages with ${label}: its inbox, without leaving your tab (M)`;
   const rowEl = useRef<HTMLDivElement>(null);
   const ctxAnchor = (): HTMLElement | null =>
@@ -3020,6 +3015,9 @@ const AgentListRow = memo(function AgentListRow({
   // An agent on an offline machine has no live terminal, so it offers no quick view.
   const quickSendFn = offlineMachine ? undefined : onQuickSend;
   const rowMark = markWithAvailability(markOfAgentStatus(status), !!offlineMachine);
+  // The status dot's tone: its own mark's, or the needs tone while the needs-you set holds it or
+  // something it launched.
+  const tone = needsYou || needsBelow ? "needs" : avatarStatusGroup(rowMark);
   // A pinned agent stays in its place in its workspace, dimmed.
   const dimmed = pinned && !inPinned;
   const pinLabel = pinned ? "Unpin" : "Pin";
@@ -3039,11 +3037,12 @@ const AgentListRow = memo(function AgentListRow({
     facts.narrow,
   );
   const showActions = !facts.narrow;
-  // The hover actions drawn: Quick view (not while the machine is offline), Messages (when the
-  // list offers the chat) and Pin.
-  const actionCount = showActions
-    ? (quickSendFn ? 1 : 0) + (inboxEligible && onChat ? 1 : 0) + (onTogglePin ? 1 : 0)
-    : 0;
+  // The hover actions drawn: Quick look (presence goes to the agent, with its chat) and Messages
+  // (when the list offers the chat). Pin lives in the row's menu.
+  const chatOpen = inboxEligible ? onChat : undefined;
+  // Quick look goes to a live agent where it works; an ended or unreachable one has nowhere to go.
+  const quickLook = rowMark !== "ended" && rowMark !== "crashed" && rowMark !== "offline";
+  const actionCount = showActions ? Number(quickLook) + Number(!!chatOpen) : 0;
   const subagents = useSubagentsOpen(row.sessionId);
   // An unreachable machine's row hides its status word; the prompt it was started with stays.
   const task = offlineMachine ? (row.startedWith ?? "") : rowTask(row, status, subagents);
@@ -3101,18 +3100,19 @@ const AgentListRow = memo(function AgentListRow({
   // note of a block the agent reports; on the other waiting rows their own ask line wins.
   const progress = useSessionProgress(row.sessionId ?? "");
   const mood = readAgentMood(progress?.mood);
-  const dotIsNeeds = avatarStatusGroup(rowMark) === CALLING_GROUP;
+  // What it waits on, under the status word (which already says "Waiting on you"): the question
+  // itself, or the approval it asks for; a question with no text adds no line.
   const waiting =
     status === "awaiting-answer"
-      ? (question ?? "Waiting for your answer")
+      ? (question ?? null)
       : status === "paused"
-        ? "Waiting for your approval"
+        ? "Approve a request"
         : status === "blocked"
           ? blockedLine(progress)
           : null;
   // Line one drops the bare status word only where something else on the row already says it:
   // an ask line that says the word itself ("Blocked: …"), or a stopped run whose line two says
-  // Ended. An ask line that shows only the question leaves "Input needed" on line one.
+  // Ended. An ask line that shows only the question leaves the status word in place.
   const statusWord = limited ? LIMITED_WORD : AGENT_STATUS_WORDS[status];
   const askSaysWord = waiting !== null && askLeadsWithWord(waiting, statusWord);
   const lineOneTask =
@@ -3120,7 +3120,7 @@ const AgentListRow = memo(function AgentListRow({
     (lineTask === statusWord || lineTask.startsWith(`${statusWord} · `))
       ? lineTask.slice(statusWord.length + 3)
       : lineTask;
-  // Line one's status word, which never truncates, and the launch prompt after it, which does.
+  // The status line's word, which never truncates, and the launch prompt after it, which does.
   // A line with no status word (an offline machine's row, or nothing reporting) is the prompt
   // alone.
   const prompt = row.startedWith;
@@ -3182,7 +3182,6 @@ const AgentListRow = memo(function AgentListRow({
           ref={rowEl}
           className={cn("ag-row", arrivedLate && "ag-enter")}
           data-needs={needsYou || undefined}
-          data-needs-below={(!needsYou && needsBelow) || undefined}
           data-current={current || undefined}
           data-offline={rowMark === "offline" || undefined}
           data-dead={rowMark === "ended" || rowMark === "crashed" || undefined}
@@ -3296,10 +3295,7 @@ const AgentListRow = memo(function AgentListRow({
               <DropdownMenuTrigger asChild>
                 <span
                   className="ag-avatar-wrap mt-px"
-                  data-tone={avatarStatusGroup(rowMark)}
-                  data-ring={
-                    ringWithRollUp(tabRingWith(rowMark, needsYou), needsBelow) ?? undefined
-                  }
+                  data-tone={tone}
                   data-present={presenceControl.present || undefined}
                   data-testid="agent-face-menu"
                   style={
@@ -3309,16 +3305,11 @@ const AgentListRow = memo(function AgentListRow({
                   }
                   onClick={(e) => e.stopPropagation()}
                 >
-                  <AgentAvatar
-                    face={face}
-                    role={null}
-                    pieceTone={NEUTRAL_PIECE}
-                    size={AVATAR_PX}
-                    tag={facts.faceTag}
-                  />
-                  {mood && <AgentMoodBadge mood={mood} topRight={dotIsNeeds} />}
-                  {/* A mood takes the dot's place; the amber ? keeps the bottom right. */}
-                  {(!mood || dotIsNeeds) && (
+                  <AgentAvatar face={face} role={null} pieceTone={NEUTRAL_PIECE} size={AVATAR_PX} />
+                  {mood && <AgentMoodBadge mood={mood} topRight={false} />}
+                  {/* A mood takes the corner mark's place; the mark is for screen readers only,
+                      since the status line shows the state. */}
+                  {!mood && (
                     <AvatarStatusDot
                       mark={rowMark}
                       sizePx={STATUS_DOT_PX}
@@ -3339,8 +3330,8 @@ const AgentListRow = memo(function AgentListRow({
             <span className="ml-1 flex min-w-0 flex-1 flex-col">
               {quiet ? (
                 // By work (the nav): line one is the name and the lead's work, line two one quiet
-                // line, what it is doing or the app it is using. The ring says the state; the ask
-                // is in the row's tooltip; no status word, no cost.
+                // line: the status dot, then what it is doing or the app it is using. The ask is
+                // in the row's tooltip; no status word, no cost.
                 <>
                   <span className="ag-line1 flex min-w-0 items-baseline">
                     <span className="ag-title ag-title-line min-w-0 flex-1">
@@ -3359,7 +3350,8 @@ const AgentListRow = memo(function AgentListRow({
                       )}
                     </span>
                   </span>
-                  <span className="ag-doing truncate" data-testid="agent-doing">
+                  <span className="ag-doing truncate" data-tone={tone} data-testid="agent-doing">
+                    <span className="ag-status-dot" aria-hidden />
                     {managerView && onFoldManager && managerFolded && !managerFoldsFrozen && (
                       <span
                         className="ag-folded-count"
@@ -3392,98 +3384,29 @@ const AgentListRow = memo(function AgentListRow({
                     </span>
                   )}
                   <span className="ag-line1 flex min-w-0 items-baseline">
-                    {subsAfter ? (
-                      // While subagents run, the title splits so the mark never truncates away: the
-                      // launch prompt gives way first, then the name.
-                      <span className="ag-title ag-title-split min-w-0 flex-1">
-                        <span className="ag-title-lead">
-                          <span className="ag-name" title={names.full} aria-label={names.full}>
-                            {label}
-                          </span>
-                          {work && <span className="ag-work">{` · ${work}`}</span>}
-                          {remoteMachine && (
-                            <MachineMark
-                              identity={remoteMachine}
-                              size={10}
-                              testId="agent-row-machine"
-                            />
-                          )}
-                          <span className="ag-task" data-tone={avatarStatusGroup(rowMark)}>
-                            {` · ${subsAfter}`}
-                          </span>
-                        </span>
-                        <span
-                          className="ag-task ag-subs-slot"
-                          data-tone={avatarStatusGroup(rowMark)}
-                        >
-                          <span
-                            onClick={
-                              managerView && quickSendFn
-                                ? (e) => {
-                                    e.stopPropagation();
-                                    quickSendFn(
-                                      row,
-                                      rowTeam,
-                                      e.currentTarget,
-                                      waiting ?? undefined,
-                                    );
-                                  }
-                                : undefined
-                            }
-                          >
-                            <SubagentMark count={subagentsShown} />
-                          </span>
-                        </span>
-                        {lineOneTask.length > subsAfter.length && (
-                          <span
-                            className="ag-task ag-title-rest"
-                            data-tone={avatarStatusGroup(rowMark)}
-                          >
-                            {lineOneTask.slice(subsAfter.length)}
-                          </span>
-                        )}
+                    {/* Line one is the name alone (with what it works on and where it runs); the
+                        status sits on its own line below it. */}
+                    <span className="ag-title ag-title-line min-w-0 flex-1">
+                      <span
+                        className="ag-name ag-title-name"
+                        title={names.full}
+                        aria-label={names.full}
+                      >
+                        {label}
                       </span>
-                    ) : (
-                      // The name gives way before the status word, so the hover actions never cut
-                      // the word; a launch prompt after the word truncates.
-                      <span className="ag-title ag-title-line min-w-0 flex-1">
-                        <span
-                          className="ag-name ag-title-name"
-                          title={names.full}
-                          aria-label={names.full}
-                        >
-                          {label}
+                      {work && (
+                        <span className="ag-work" data-testid="agent-work">
+                          {` · ${work}`}
                         </span>
-                        {work && (
-                          <span className="ag-work" data-testid="agent-work">
-                            {` · ${work}`}
-                          </span>
-                        )}
-                        {remoteMachine && (
-                          <MachineMark
-                            identity={remoteMachine}
-                            size={10}
-                            testId="agent-row-machine"
-                          />
-                        )}
-                        {lineOneTask && (
-                          <span
-                            className="ag-task ag-title-task"
-                            data-tone={avatarStatusGroup(rowMark)}
-                          >
-                            {lineOneWord && (
-                              <span className="ag-title-word">{` · ${lineOneWord}`}</span>
-                            )}
-                            {lineOnePrompt && (
-                              <span className="ag-title-more">
-                                <span className="ag-title-sep"> · </span>
-                                {lineOnePrompt}
-                              </span>
-                            )}
-                          </span>
-                        )}
-                      </span>
-                    )}
+                      )}
+                      {remoteMachine && (
+                        <MachineMark
+                          identity={remoteMachine}
+                          size={10}
+                          testId="agent-row-machine"
+                        />
+                      )}
+                    </span>
                     {offlineMachine && (
                       <span className="ag-offline-tag" title={`${offlineMachine} can't be reached`}>
                         <WifiOff className="mr-0.5 inline size-2.5" aria-hidden />
@@ -3511,6 +3434,58 @@ const AgentListRow = memo(function AgentListRow({
                       </span>
                     )}
                   </span>
+                  {(subsAfter || lineOneTask || needsBelow) && (
+                    // The status line: a still dot and the status word, then what it is doing.
+                    // While subagents run, their mark follows the word and the prompt gives way.
+                    <span
+                      className="ag-status flex min-w-0 items-baseline"
+                      data-tone={tone}
+                      data-testid="agent-status-line"
+                    >
+                      <span className="ag-status-dot" aria-hidden />
+                      {subsAfter ? (
+                        <>
+                          <span className="ag-task" data-tone={tone}>
+                            {subsAfter}
+                          </span>
+                          <span className="ag-task ag-subs-slot" data-tone={tone}>
+                            <span
+                              onClick={
+                                managerView && quickSendFn
+                                  ? (e) => {
+                                      e.stopPropagation();
+                                      quickSendFn(
+                                        row,
+                                        rowTeam,
+                                        e.currentTarget,
+                                        waiting ?? undefined,
+                                      );
+                                    }
+                                  : undefined
+                              }
+                            >
+                              <SubagentMark count={subagentsShown} />
+                            </span>
+                          </span>
+                          {lineOneTask.length > subsAfter.length && (
+                            <span className="ag-task ag-title-rest" data-tone={tone}>
+                              {lineOneTask.slice(subsAfter.length)}
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <span className="ag-task ag-title-task" data-tone={tone}>
+                          {lineOneWord && <span className="ag-title-word">{lineOneWord}</span>}
+                          {lineOnePrompt && (
+                            <span className="ag-title-more">
+                              {lineOneWord && <span className="ag-title-sep"> · </span>}
+                              {lineOnePrompt}
+                            </span>
+                          )}
+                        </span>
+                      )}
+                    </span>
+                  )}
                   {node.scopeContext && <span className="ag-chosen-manager">Manager context</span>}
                   {chosenManagerName && (
                     <span
@@ -3618,7 +3593,9 @@ const AgentListRow = memo(function AgentListRow({
           </button>
           {/* Its own wrapping lines under the row's button, outside line two's fixed-height,
               clipped via line, so their actions are buttons of their own and a launcher's name
-              or a workspace badge can never squeeze them out. */}
+              or a workspace badge can never squeeze them out: every role it holds, then its
+              notices. */}
+          <SessionRoleChips holds={holds} />
           <SessionNotices
             sessionId={row.sessionId}
             cli={rowCli}
@@ -3639,28 +3616,28 @@ const AgentListRow = memo(function AgentListRow({
               {subagentsShown} native subagents working
             </button>
           )}
-          <SessionRoleChips holds={holds} />
           {/* Narrow, these live in the row's menu only. */}
           {showActions && (
             <span className="ag-row-actions">
-              {quickSendFn && (
-                <span className="ag-row-action" title={quickViewHint}>
+              {quickLook && (
+                <span className="ag-row-action" title={QUICK_LOOK_HINT}>
                   <button
                     type="button"
-                    aria-label="Quick view"
-                    aria-description={quickViewHint}
-                    data-testid="agent-row-cli"
-                    onClick={(e) => {
-                      // The popup only: the CLI stays on the user's current tab, and no inbox
-                      // opens (the chat icon is the inbox's way in).
-                      quickSendFn(row, rowTeam, e.currentTarget, waiting ?? undefined);
-                    }}
+                    aria-label="Quick look"
+                    aria-description={QUICK_LOOK_HINT}
+                    data-testid="agent-row-quick-look"
+                    onClick={() =>
+                      openAgentQuickLook({
+                        role: presenceRole,
+                        session: row.sessionId ?? row.handle,
+                      })
+                    }
                   >
-                    <Terminal className="size-3.5" aria-hidden />
+                    <Eye className="size-3.5" aria-hidden />
                   </button>
                 </span>
               )}
-              {inboxEligible && onChat && (
+              {chatOpen && (
                 <span className="ag-row-action" title={chatHint}>
                   <button
                     type="button"
@@ -3669,28 +3646,10 @@ const AgentListRow = memo(function AgentListRow({
                     data-testid="agent-row-message"
                     onClick={(e) => {
                       // The chat popup only: the CLI stays on the user's current tab.
-                      onChat(row, rowTeam, e.currentTarget, waiting ?? undefined);
+                      chatOpen(row, rowTeam, e.currentTarget, waiting ?? undefined);
                     }}
                   >
                     <MessageSquare className="size-3.5" aria-hidden />
-                  </button>
-                </span>
-              )}
-              {onTogglePin && (
-                <span className="ag-row-action" title={pinHint}>
-                  <button
-                    type="button"
-                    aria-label={pinLabel}
-                    aria-description={pinHint}
-                    aria-pressed={pinned}
-                    data-testid="agent-row-pin"
-                    onClick={() => onTogglePin(rowTeam, row, label)}
-                  >
-                    {pinned ? (
-                      <PinOff className="size-3.5" aria-hidden />
-                    ) : (
-                      <Pin className="size-3.5" aria-hidden />
-                    )}
                   </button>
                 </span>
               )}

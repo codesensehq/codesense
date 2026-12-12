@@ -13,7 +13,7 @@
  * ask ("‹agent›: edit ‹file›", "+N" when more wait) and Review, which opens the full stack in place
  * until it is answered, Esc'd from inside it, or its asks clear.
  *
- * Nothing here renders with the tiles flag off: the chat is as it was, "Input needed" included.
+ * Nothing here renders with the tiles flag off: the chat is as it was, its waiting line included.
  */
 import {
   type KeyboardEvent,

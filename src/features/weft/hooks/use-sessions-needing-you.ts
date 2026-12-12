@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { useMemo } from "react";
+import { AGENT_STATUS_WORDS } from "@/shared/lib/agent-status-config";
 
 import {
   type NeedsYouKind,
@@ -37,15 +38,15 @@ export interface SessionNeedingYou {
 /**
  * Why a session waits, in the status marks' words: a question, a crash or an
  * error by name; for a permission, the agent's own blocked note, "Blocked" when it
- * reported blocked without one, else "Needs approval" (a prompt is open).
+ * reported blocked without one, else the waiting word (a prompt is open).
  */
 export function waitingReason(kind: NeedsYouKind, progress: SessionProgress | undefined): string {
-  if (kind === "question") return "Input needed";
+  if (kind === "question") return AGENT_STATUS_WORDS["awaiting-answer"];
   if (kind === "crashed") return "Crashed";
   if (kind === "failed") return "Error";
   if (kind === "attention") return "Needs you";
   if (kind === "startup") return "Waiting on a startup screen";
-  if (kind === "permission") return "Needs approval";
+  if (kind === "permission") return AGENT_STATUS_WORDS.paused;
   const note = progress?.phase === "blocked" ? progress.note?.trim() : undefined;
   return note ? `Blocked: ${note}` : "Blocked";
 }

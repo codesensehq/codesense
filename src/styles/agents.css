@@ -103,7 +103,6 @@
 .ag-row[data-current="true"]::before {
   content: "";
   position: absolute;
-  /* The same x as the needs-you bar, so a row's one bar always sits in one column. */
   left: 3px;
   top: 7px;
   bottom: 7px;
@@ -113,38 +112,6 @@
   opacity: 0.55;
 }
 
-.ag-row[data-needs="true"][data-current="true"]::before {
-  /* The needs-you bar alone marks the row; the open row keeps its fill. */
-  display: none;
-}
-.ag-row[data-needs="true"]::after {
-  content: "";
-  position: absolute;
-  left: 3px;
-  top: 7px;
-  bottom: 7px;
-  width: 2px;
-  background: var(--cs-status-needs);
-  border-radius: 2px;
-  pointer-events: none;
-  transition: width 140ms ease;
-}
-/* A lead whose launched agent waits on the person carries the same bar. */
-.ag-row[data-needs-below="true"]::after {
-  content: "";
-  position: absolute;
-  left: 3px;
-  top: 7px;
-  bottom: 7px;
-  width: 2px;
-  background: var(--cs-status-needs);
-  border-radius: 2px;
-  pointer-events: none;
-}
-.ag-row[data-needs="true"]:hover::after,
-.ag-row[data-needs="true"]:focus-within::after {
-  width: 3px;
-}
 /* The agent the side panel shows: lit like a selection, ringed so it reads beside a needs wash. */
 .ag-row[data-panel="true"],
 .ag-row[data-panel="true"]:hover {
@@ -172,6 +139,12 @@
   font-size: 11px;
   line-height: var(--ag-line2-lh, 15px);
   color: var(--ag-muted);
+}
+/* By work's quiet line two leads with the status dot, the row's only state cue. */
+.ag-doing > .ag-status-dot {
+  display: inline-block;
+  margin-inline-end: 5px;
+  vertical-align: 1px;
 }
 .ag-doing .ag-folded-count {
   margin-left: 0;
@@ -266,6 +239,41 @@
   font-weight: 500;
   color: var(--ag-needs-text);
 }
+/* The status line under the name: a still dot in the status tone, the word, then what it is doing
+   (the prompt or tool), which truncates first. */
+.ag-status {
+  margin-top: 1px;
+  gap: 5px;
+  overflow: hidden;
+  font-size: 11.5px;
+  line-height: 15px;
+  white-space: nowrap;
+}
+.ag-status-dot {
+  flex: none;
+  align-self: center;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ag-faint);
+}
+[data-tone="working"] > .ag-status-dot {
+  background: var(--cs-status-busy);
+}
+[data-tone="needs"] > .ag-status-dot {
+  background: var(--cs-status-needs);
+}
+.ag-status .ag-title-task {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+}
+.ag-status .ag-title-word {
+  font-weight: 600;
+}
+.ag-status .ag-title-more {
+  color: var(--ag-muted);
+}
 .ag-task[data-tone="working"] {
   color: var(--cs-status-busy);
 }
@@ -276,7 +284,7 @@
   color: color-mix(in oklab, var(--ag-text) 78%, var(--ag-bg));
 }
 /* Running subagents: a branch glyph and their count right after the status word, in that word's
-   ink, so line one stays "Working" and the name keeps its room. The words are its tooltip. */
+   ink, so the status line stays "Working". The words are its tooltip. */
 .ag-subs {
   display: inline-flex;
   align-items: center;
@@ -294,16 +302,9 @@
   width: 10px;
   height: 10px;
 }
-/* A row whose subagents run splits its title so the mark always shows: the name and "Working"
-   keep their width, the launch prompt after the mark takes what is left and truncates first. */
-.ag-title-split {
-  display: flex;
-  align-items: center;
-  white-space: nowrap;
-}
-/* Line one without subagents. The launch prompt gives way first (it takes only the room left),
-   then the name, down to a few characters; the status word never does. The task's parts sit in
-   the line itself (`display: contents`), so each shrinks on its own terms. */
+/* Line one is the name, which truncates down to a few characters. On the status line the prompt
+   gives way first (it takes only the room left); the status word never does. The task's parts
+   sit in the line itself (`display: contents`), so each shrinks on its own terms. */
 .ag-title-line {
   display: flex;
   align-items: baseline;
@@ -332,18 +333,12 @@
 .ag-title-sep {
   white-space: pre;
 }
-.ag-title-lead,
+/* With subagents running, the prompt after their mark takes what is left and truncates first. */
 .ag-title-rest {
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ag-title-lead {
-  flex: 0 1 auto;
-}
-.ag-title-rest {
-  flex: 1 1 0;
 }
 .ag-subs-slot {
   display: inline-flex;
@@ -379,9 +374,18 @@
 .ag-row[data-pinned="dim"]:where(:hover, :focus-within) .ag-avatar {
   opacity: 0.85;
 }
-/* Who holds a role, after the row's place on line two. */
+/* A session's roles: their own wrapping line under its name, in the text column. */
 .ag-holds {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  padding: 0 8px 6px 40px;
   color: var(--ag-muted);
+}
+.ag-row:has(> .ag-holds) > .ag-main {
+  padding-bottom: 2px;
 }
 /* A row's pin marker. (The Pinned group is a quiet label above its rows; the team header
    below it, with its own rule, closes it.) */
@@ -849,11 +853,6 @@
 .ag-row[data-actions]:focus-within .ag-line1 {
   padding-inline-end: calc(var(--ag-row-actions-n, 3) * 26px);
 }
-/* The Pin action says it while the actions show; the marker would only repeat it. */
-.ag-row[data-actions]:hover .ag-pin-mark,
-.ag-row[data-actions]:focus-within .ag-pin-mark {
-  display: none;
-}
 .ag-row-actions {
   position: absolute;
   /* Centred on line one: the row's 6px top inset plus half of line one, less half a 20px button. */
@@ -1008,10 +1007,8 @@
   display: inline-flex;
   flex: none;
 }
-/* The status ring on the face (D52): working pulses slightly, needs-you and ready hold steady.
-   Where a ring shows, it replaces the corner status mark, which stays for screen readers. */
 /* The present ring (D51): an agent the person let use their apps wears a bright ring in its own
-   colour, outside the status ring and its pulse, so both read at once. */
+   colour. It is the face's only ring: the status line under the name says what it is doing. */
 .ag-avatar-wrap[data-present]::after,
 .ag-tab-face[data-present]::after {
   content: "";
@@ -1028,49 +1025,6 @@
 /* The face opens the presence menu. */
 .ag-avatar-wrap[data-testid="agent-face-menu"] {
   cursor: pointer;
-}
-.ag-avatar-wrap[data-ring]::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: 999px;
-  pointer-events: none;
-  box-shadow: 0 0 0 2px var(--ag-ring);
-}
-.ag-avatar-wrap[data-ring="working"] {
-  --ag-ring: var(--cs-status-added);
-}
-.ag-avatar-wrap[data-ring="needs"] {
-  --ag-ring: var(--cs-status-needs);
-}
-.ag-avatar-wrap[data-ring="ready"] {
-  --ag-ring: var(--cs-status-added);
-}
-.ag-avatar-wrap[data-ring="failed"] {
-  --ag-ring: var(--cs-status-failed);
-}
-.ag-avatar-wrap[data-ring="stopped"] {
-  --ag-ring: var(--ag-faint);
-}
-.ag-avatar-wrap[data-ring="working"]::before {
-  animation: ag-ring-pulse 1.6s ease-out infinite;
-}
-@keyframes ag-ring-pulse {
-  0% {
-    box-shadow:
-      0 0 0 2px var(--ag-ring),
-      0 0 0 2px color-mix(in oklab, var(--ag-ring) 40%, transparent);
-  }
-  100% {
-    box-shadow:
-      0 0 0 2px var(--ag-ring),
-      0 0 0 6px color-mix(in oklab, var(--ag-ring) 0%, transparent);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ag-avatar-wrap[data-ring="working"]::before {
-    animation: none;
-  }
 }
 /* A role's new session (a handoff): a small mark above the name that fades. */
 .ag-fresh {
@@ -1095,7 +1049,9 @@
     animation: none;
   }
 }
-.ag-avatar-wrap[data-ring] > .ag-avatar-dot {
+/* The face's corner status mark stays for screen readers only: the status line under the name
+   shows the dot and the word. */
+.ag-avatar-wrap > .ag-avatar-dot {
   opacity: 0;
   clip-path: inset(50%);
 }
@@ -1127,25 +1083,7 @@
    reads as a pale disc on a light panel. The row's amber bar and ask line keep calling. */
 .ag-avatar-dot .cs-mark-halo {
   opacity: 0.22;
-  animation-name: ag-dot-call;
-}
-@keyframes ag-dot-call {
-  0% {
-    transform: scale(1);
-    opacity: 0.55;
-  }
-  65% {
-    transform: scale(1.45);
-    opacity: 0;
-  }
-  66% {
-    transform: scale(1);
-    opacity: 0;
-  }
-  100% {
-    transform: scale(1);
-    opacity: 0.22;
-  }
+  animation: none;
 }
 @media (prefers-reduced-motion: reduce) {
   .ag-avatar-dot .cs-mark-halo {
@@ -1482,13 +1420,10 @@
     opacity 120ms ease,
     rotate 120ms ease;
 }
-/* Reduced motion: a fold's chevron turns at once, and the needs-you bar does not grow. */
+/* Reduced motion: a fold's chevron turns at once. */
 @media (prefers-reduced-motion: reduce) {
   .ag-ws-chevron {
     transition: opacity 120ms ease;
-  }
-  .ag-row[data-needs="true"]::after {
-    transition: none;
   }
 }
 .ag-ws-arrow {

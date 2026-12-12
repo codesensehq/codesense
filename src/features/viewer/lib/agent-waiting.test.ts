@@ -75,12 +75,12 @@ describe("what an agent waits on", () => {
 
   it("words the Waiting line by the question, else by what it waits on", () => {
     expect(waitingLine({ kind: "question", question: "pins per window or per group?" })).toBe(
-      "Waiting for you · pins per window or per group?",
+      "Waiting on you · pins per window or per group?",
     );
     expect(waitingLine({ kind: "permission", question: null })).toBe(
-      "Waiting for you · it asks for permission",
+      "Waiting on you · it asks for permission",
     );
-    expect(waitingLine({ kind: "question", question: null })).toBe("Waiting for you");
+    expect(waitingLine({ kind: "question", question: null })).toBe("Waiting on you");
   });
 
   it("an item about another agent leaves this agent's read as it was", () => {

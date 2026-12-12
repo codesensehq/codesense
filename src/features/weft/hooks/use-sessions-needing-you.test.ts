@@ -35,7 +35,7 @@ beforeEach(() => {
 describe("Weft's needs-you list reads the one definition", () => {
   it("names the current waiting kind, regardless of a retained progress note", () => {
     expect(waitingReason("permission", { phase: "blocked", note: "old block" })).toBe(
-      "Needs approval",
+      "Waiting on you",
     );
     expect(waitingReason("blocked", { phase: "blocked", note: "disk full" })).toBe(
       "Blocked: disk full",

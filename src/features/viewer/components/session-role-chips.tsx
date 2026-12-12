@@ -3,14 +3,13 @@ import { openRoleEditor } from "@/features/agents/stores/role-editor-store";
 import { QueueRole } from "@/shared/components/queue-role";
 import type { RoleHolding } from "../hooks/use-role-holdings";
 
+/** Every role a session holds, as chips on their own line under its name: one session keeps one
+ *  name, and its roles show beside it, all of them, wrapping rather than cut to "+N". */
 export function SessionRoleChips({ holds }: { holds: readonly RoleHolding[] }) {
   if (!holds.length) return null;
   return (
-    <span
-      className="ag-holds mt-6 mr-2 min-w-0 max-w-[65%] shrink-0 self-start truncate"
-      data-testid="agent-holds"
-    >
-      {holds.slice(0, 2).map((h) => (
+    <span className="ag-holds" data-testid="agent-holds">
+      {holds.map((h) => (
         <button
           key={`${h.teamKey}/${h.role}`}
           type="button"
@@ -24,9 +23,6 @@ export function SessionRoleChips({ holds }: { holds: readonly RoleHolding[] }) {
           <QueueRole role={h.role} teamKey={h.teamKey} />
         </button>
       ))}
-      {holds.length > 2 && (
-        <span title={holds.map((h) => h.label).join(", ")}>+{holds.length - 2}</span>
-      )}
     </span>
   );
 }

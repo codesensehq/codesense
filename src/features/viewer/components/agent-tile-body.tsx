@@ -214,7 +214,7 @@ export function AgentTileBody({
   const interrupt = useAgentTileInterrupt(tileKey, waiting !== null);
   const lastMessages = short ? SHORT_TILE_MESSAGES : null;
   const chatState = useMemo(
-    // The activity row above the composer already says "Waiting for you · ‹question›", so the
+    // The activity row above the composer already says "Waiting on you · ‹question›", so the
     // chat draws no second Waiting line in a tile.
     () => ({ interrupt, waiting: null, lastMessages }),
     [interrupt, lastMessages],

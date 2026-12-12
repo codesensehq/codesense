@@ -11,6 +11,7 @@
  * Stop… dimmed with the reason. The Foreman's tile has no Stop…: it is stopped from its page.
  */
 import { Check, MessageSquare, SquareTerminal } from "lucide-react";
+import { AGENT_STATUS_WORDS } from "@/shared/lib/agent-status-config";
 import { useEffect, useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 
@@ -133,7 +134,7 @@ function AgentViewRow({ tileKey }: { tileKey: string }) {
         ? `${counts.direct} unread`
         : null
       : inputNeeded
-        ? "Input needed"
+        ? AGENT_STATUS_WORDS.paused
         : heldLines > 0
           ? heldLabel(heldLines)
           : null;

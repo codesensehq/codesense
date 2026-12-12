@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { AGENT_STATUS_WORDS } from "@/shared/lib/agent-status-config";
 import { MessageSquare, SquareTerminal } from "lucide-react";
 
 import { InfoTip } from "@/components/ui/tooltip";
@@ -58,7 +59,7 @@ export interface ChatCliSwitchProps {
 /**
  * The tab caption's Chat | CLI switch: an ARIA radio group. While the chat covers the tab the
  * CLI segment says what it is holding ("214 new", or a dot on icons only) and, when it needs the
- * person, turns to the needs tone ("Input needed", or a ring on icons only).
+ * person, turns to the needs tone (the waiting word, or a ring on icons only).
  */
 export function ChatCliSwitch({
   tabId,
@@ -244,7 +245,7 @@ export function ChatCliSwitch({
         >
           <SquareTerminal size={14} strokeWidth={1.75} aria-hidden />
           {labels && <span>CLI</span>}
-          {labels && flagged && <span className="ibx-sw-more">Input needed</span>}
+          {labels && flagged && <span className="ibx-sw-more">{AGENT_STATUS_WORDS.paused}</span>}
           {labels && held > 0 && <span className="ibx-sw-more">{heldLabel(held)}</span>}
           {!labels && held > 0 && <span className="ibx-sw-dot" data-held-dot aria-hidden="true" />}
           {hint && mode === "chat" && <kbd className="ibx-sw-kbd">{shortcut}</kbd>}
