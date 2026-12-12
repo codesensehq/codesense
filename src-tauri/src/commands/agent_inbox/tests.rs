@@ -9310,6 +9310,7 @@ async fn a_relaunched_app_renews_the_roles_its_sessions_already_hold() {
 /// never turns the call into an error, which would leave that mail read but never handed over.
 #[tokio::test]
 async fn read_messages_hands_over_the_mail_it_took_even_when_reactions_fail() {
+    use crate::mcp::handler::ReadMessagesParams;
     let fake = FakeHost::new();
     send_message(
         &port(&fake),
