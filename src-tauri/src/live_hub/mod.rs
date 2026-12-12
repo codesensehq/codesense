@@ -916,6 +916,7 @@ pub fn start(app: &tauri::AppHandle) {
             app: handle.clone(),
         };
         let mut inbox_gate = InboxGate::default();
+        let mut inbox_failure = None;
         let mut sweeps = 0;
         let mut swept_at = tokio::time::Instant::now();
         loop {
@@ -940,8 +941,12 @@ pub fn start(app: &tauri::AppHandle) {
                     log::warn!("sessions projection: {e}");
                 }
             }
-            if let Err(e) = inbox_pass(&handle, &host, flags, &mut inbox_gate).await {
-                log::warn!("inbox projection: {e}");
+            let inbox = inbox_pass(&handle, &host, flags, &mut inbox_gate).await;
+            // A skipped pass, or one that read only some teams, still owes a retry: not recovered.
+            if Result::is_err(&inbox) || Option::is_none(&inbox_gate.retry_at) {
+                if let Some(line) = inbox_failure_line(&mut inbox_failure, &inbox) {
+                    log::warn!("inbox projection: {line}");
+                }
             }
             // Time-gated, so a burst of passes doesn't walk every view under the lock.
             if swept_at.elapsed() >= SWEEP_INTERVAL {
@@ -2450,6 +2455,19 @@ fn inbox_inputs<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> InboxInputs {
     InboxInputs { active, rows }
 }
 
+/// What to log for an inbox pass's result: a failure once, not again on each pass while it
+/// repeats (a startup burst runs dozens before the profile is readable), and its end.
+fn inbox_failure_line(last: &mut Option<String>, result: &Result<(), String>) -> Option<String> {
+    match result {
+        Err(error) if Option::as_deref(last) == Some(String::as_str(error)) => None,
+        Err(error) => {
+            *last = Some(String::clone(error));
+            Some(String::clone(error))
+        }
+        Ok(()) => Option::take(last).map(|error| format!("recovered from \"{error}\"")),
+    }
+}
+
 /// How long after a failed or incomplete inbox pass it runs again; each further failure
 /// doubles the pause, up to `INBOX_RETRY_MAX`.
 const INBOX_RETRY: Duration = Duration::from_secs(5);
@@ -2530,11 +2548,10 @@ async fn refresh_inbox_with_host<R: tauri::Runtime>(
     };
     let had_pending = !pending.is_empty();
     let active = host.active_team().await.ok();
-    let synced = host.synced_teams().await;
-    if let Err(error) = &synced {
-        log::warn!(target: "inbox", "synced teams unreadable, reading active/session teams: {error}");
-    }
-    let synced = synced.ok();
+    let (synced, synced_error) = match host.synced_teams().await {
+        Ok(teams) => (Some(teams), None),
+        Err(error) => (None, Some(error)),
+    };
     // No team selected is a state, not a failure; failed discovery is retried.
     let mut complete = synced.is_some();
     // Store resolution is best-effort; only successful discovery can retire a team.
@@ -2553,7 +2570,13 @@ async fn refresh_inbox_with_host<R: tauri::Runtime>(
     };
     if synced.is_none() && active.is_none() {
         restore_pending(&hub, pending);
-        return Err("no inbox to read: synced teams and active team unreadable".into());
+        let reason = synced_error.unwrap_or_default();
+        return Err(format!(
+            "no inbox to read: synced teams unreadable ({reason}) and no active team"
+        ));
+    }
+    if let Some(error) = synced_error {
+        log::warn!(target: "inbox", "synced teams unreadable, reading active/session teams: {error}");
     }
     // The synced teams and the active one, one store each: teams sharing a store read it once.
     let mut stores: Vec<(LaunchTeam, std::path::PathBuf)> = Vec::new();
