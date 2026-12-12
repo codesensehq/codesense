@@ -1893,7 +1893,7 @@ pub(crate) async fn launch_managed_dir_session_typed(
             handle,
             crate::commands::dashboard_launch::ResumeFacts {
                 cli: agent.runtime,
-                cli_session_id: String::clone(id),
+                cli_session_id: str::to_owned(id),
                 cwd: Some(std::path::PathBuf::from(&cwd)),
             },
         );

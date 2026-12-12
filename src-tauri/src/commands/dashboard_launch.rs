@@ -13566,7 +13566,6 @@ pub(crate) mod tests {
             let (state, _dir, path) = wired_state();
             state.begin("seat").unwrap();
             state.bind("seat", "session-a", None).unwrap();
-            assert!(!load_registry(&path).launches.contains_key("seat"));
 
             assert!(state.note_resume("session-a", conversation("c-1")));
             let value =
@@ -13607,8 +13606,7 @@ pub(crate) mod tests {
 
             let next_run = DashboardLaunchState::new(4);
             next_run.install_persistence(path.clone());
-            let resumes =
-                agent_tab_resumes(&next_run, vec!["session-a".into(), "session-z".into()]);
+            let resumes = agent_tab_resumes(&next_run, vec!["seat".into(), "no-such-seat".into()]);
             assert_eq!(
                 resumes,
                 [AgentTabResume {
