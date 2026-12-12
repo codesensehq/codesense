@@ -1705,12 +1705,14 @@ export async function closeTileIn(
   const before = tileLayoutOf(scopeId);
   const cause: LayoutCause = { gesture: "sizes.closeTile" };
   let closed = false;
-  for (const [i, key] of keys.entries()) {
+  for (const key of keys) {
     // A tile is named for a tab of its own: with that tab gone it goes by another.
     const now = scopeOf(scopeId);
     const at = now && cellHoldingKey(now.layout, key);
     if (!now || !at) continue;
-    const refocus = mayRefocus && i === keys.length - 1;
+    // Each close keeps focus in the tile, and the one that empties it, whichever tab that is (one
+    // may go meanwhile), passes it to the tile that takes its space.
+    const refocus = mayRefocus;
     const one = await closeTabOf(now, at, key, { cause, confirm: true, record: false, refocus });
     closed ||= one.closed;
   }

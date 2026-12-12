@@ -2574,6 +2574,30 @@ describe("a file tab closed with the tiles on", () => {
     expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, NOTES], active: NOTES });
   });
 
+  it("moves focus to the tile beside even when its last tab went away during the close", async () => {
+    seed(TREE, BOARD);
+    draw(BOARD);
+    // While the board's own tab asks, its notes tab goes (an agent closed it).
+    let once = true;
+    const off = registerBeforeClose((keys) => {
+      if (once && keys.length === 1 && keys[0] === BOARD) {
+        once = false;
+        useTileCellTabs
+          .getState()
+          .update(TEAM, (all) => new Map(all).set(BOARD, { keys: [BOARD], active: BOARD }));
+      }
+      return { closed: true };
+    });
+    try {
+      expect(await closeTileIn(TEAM, BOARD)).toBe(true);
+      await frames();
+      expect(leafWorkspaceIds(tree())).toEqual(["w1", PLAN]);
+      expect(domFocus()[0]).not.toBe(BOARD);
+    } finally {
+      off();
+    }
+  });
+
   it("resolves why its close didn't happen: a check that throws, or a declined discard", async () => {
     seed();
     const off = registerBeforeClose(() => {
