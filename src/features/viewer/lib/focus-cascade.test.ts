@@ -436,6 +436,22 @@ describe("activateAndFocus (OC-5 coordinator)", () => {
     }
   });
 
+  it("with main a workspace slot, a workspace main draws takes focus while the bottom pane is hidden", () => {
+    state.terminalVisible = false;
+    state.layoutMode = "viewer";
+    (state as any).terminalLayout = { bottomSlot: true, mainSlot: true };
+    try {
+      state.activeWorkspace["acme:default"] = "ws-b";
+      buildTwoWorkspaces();
+      activateAndFocus({ teamKey: "acme:default" });
+      raf.flush();
+      expect(document.activeElement?.id).toBe("ta-b");
+    } finally {
+      delete (state as any).terminalLayout;
+      state.layoutMode = null;
+    }
+  });
+
   it("does not focus an off-screen terminal (terminalVisible false)", () => {
     state.terminalVisible = false;
     state.activeWorkspace["acme:default"] = "ws-b";

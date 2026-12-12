@@ -349,18 +349,18 @@ export function useNavItems({
     ],
   );
 
-  // SLW-NC-7 — the "Pinned" section. Pins are stored repo-relative (to `rootAnchor`)
-  // so a git-shared TEAM pin resolves for every teammate regardless of their clone
-  // path; `toRel`/`toAbs` bridge that key space and the nav's absolute paths.
+  // SLW-NC-7 — the "Pinned" section. Pins are stored repo-relative so a git-shared TEAM pin
+  // resolves for every teammate regardless of their clone path; `toRel`/`toAbs` bridge that
+  // key space and the nav's absolute paths. They are relative to the team's root, not the
+  // list's (`rootAnchor`): Files rooted at a workspace's own folder keys pins and merge marks
+  // as every other workspace does.
   const rootAnchor = useMemo(
     () => trimTrailingSeparators(rootPath ?? tree.absoluteDirPath),
     [rootPath, tree.absoluteDirPath],
   );
-  const toRel = useCallback(
-    (abs: string): string | null => relative(rootAnchor, abs),
-    [rootAnchor],
-  );
-  const toAbs = useCallback((rel: string) => join(rootAnchor, rel), [rootAnchor]);
+  const keyAnchor = viewerRootPath ? trimTrailingSeparators(viewerRootPath) : rootAnchor;
+  const toRel = useCallback((abs: string): string | null => relative(keyAnchor, abs), [keyAnchor]);
+  const toAbs = useCallback((rel: string) => join(keyAnchor, rel), [keyAnchor]);
 
   // Personal pins: local per-team app-state (never committed). Team pins: git-shared
   // in `designations.yml`, re-fetched on the SLW-NC-5 composite-refresh nonce so a

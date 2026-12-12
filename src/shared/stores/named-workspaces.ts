@@ -107,6 +107,8 @@ function memoryPersistence(): NamedWorkspacesPersistence {
 
 let entries = new Map<string, Entry>();
 let rows: NamedWorkspaceRow[] = [];
+/** Whether the saved records have been read (`loadNamedWorkspaces`). */
+let loaded = false;
 let persistence: NamedWorkspacesPersistence = memoryPersistence();
 let stopAgents: (agents: NamedWorkspaceAgent[]) => void = () => {};
 let dropTabs: (id: string) => void = () => {};
@@ -248,7 +250,13 @@ export async function loadNamedWorkspaces(): Promise<void> {
     next.set(record.id, { record, open: false });
   }
   entries = next;
+  loaded = true;
   emit();
+}
+
+/** Whether the saved records have been read, so a missing one is really gone. */
+export function namedWorkspacesLoaded(): boolean {
+  return loaded;
 }
 
 /** The name the Foreman workspace is made with. */
@@ -492,6 +500,7 @@ export function setDeletedTabsDropper(drop: (id: string) => void): void {
 /** Forgets everything and restores the in-memory backend, so a test starts clean. */
 export function resetNamedWorkspacesForTests(clock?: () => number): void {
   entries = new Map();
+  loaded = false;
   persistence = memoryPersistence();
   stopAgents = () => {};
   dropTabs = () => {};

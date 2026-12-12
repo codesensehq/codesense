@@ -264,6 +264,21 @@ describe("saving a layout", () => {
     expect(commitOps(0)).toEqual([close]);
   });
 
+  it("saves a gesture that folds a tile into another's tabs, or moves its last tab out, as rebuilt", async () => {
+    // These remove a leaf with no close of their own: a guard on saves must never refuse them.
+    commands.groupRead.mockResolvedValue({ rev: 3, tree: wire(TREE) });
+    save(FG, TREE);
+    await flushGroupCommits();
+    const joined = split("row", [leaf("ws-a"), leaf("ws-b")], [40, 60]);
+    saveLayout(FG, joined, { gesture: "tile.dragJoin" });
+    await flushGroupCommits();
+    expect(commands.groupCommit).toHaveBeenCalledTimes(1);
+    expect(saved(applyAll(TREE, commitOps(0)))).toBe(saved(joined));
+    saveLayout(FG, leaf("ws-a"), { gesture: "tile.moveTo" });
+    await flushGroupCommits();
+    expect(commands.groupCommit).toHaveBeenCalledTimes(2);
+  });
+
   it("builds a layout with no group file yet from nothing", async () => {
     commands.groupRead.mockResolvedValue(null);
     commands.groupCommit.mockResolvedValue({ rev: 1 });
@@ -663,6 +678,42 @@ describe("hydrating", () => {
     save(FG, next, { op: "swap", a: "ws-a", b: "ws-c" });
     await flushGroupCommits();
     expect(commands.groupCommit).toHaveBeenCalledTimes(1);
+    expect(commitOps(0)).toEqual([{ op: "swap", a: "ws-a", b: "ws-c" }]);
+  });
+});
+
+describe("hydrating with a file that can't be read", () => {
+  it("reads every other file, and saves nothing over the one it couldn't read", async () => {
+    // app-state.json's tree for the foreground, older than its group file.
+    const stale = split("row", [leaf("ws-old-1"), leaf("ws-old-2")]);
+    commands.groupRead
+      .mockRejectedValueOnce(new Error("the store can't read this file"))
+      .mockResolvedValue({ rev: 3, tree: wire(TREE) });
+    const state = {
+      ...emptyState(),
+      foregroundLayout: { [TEAM]: { sizes: [], direction: "row", preset: "rows", root: stale } },
+      foregroundLayoutByRail: {
+        [TEAM]: { "": { sizes: [], direction: "row", preset: "rows", root: null } },
+      },
+    } as unknown as LayoutSlices;
+    const set = vi.fn((update: (s: LayoutSlices) => Partial<LayoutSlices>) =>
+      Object.assign(state, update(state)),
+    );
+    await hydrateLayouts(state, set);
+    // The file after the one that failed still shows.
+    expect(saved(state.foregroundLayoutByRail[TEAM][""].root)).toBe(saved(TREE));
+
+    // A gesture on the unread foreground is drawn from app-state's stale tree: it writes nothing,
+    // and the file, read now, shows in its place.
+    save(FG, split("row", [leaf("ws-old-1"), leaf("ws-old-2"), leaf("ws-new")]));
+    await flushGroupCommits();
+    expect(commands.groupCommit).not.toHaveBeenCalled();
+    expect(saved(state.foregroundLayout[TEAM].root)).toBe(saved(TREE));
+
+    // From then on its saves go through as ever.
+    const next = applyAll(TREE, [{ op: "swap", a: "ws-a", b: "ws-c" }]);
+    save(FG, next, { op: "swap", a: "ws-a", b: "ws-c" });
+    await flushGroupCommits();
     expect(commitOps(0)).toEqual([{ op: "swap", a: "ws-a", b: "ws-c" }]);
   });
 });

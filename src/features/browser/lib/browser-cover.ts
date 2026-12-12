@@ -36,3 +36,18 @@ export function appLayerOver(
 /** A popper wrapper that holds a tooltip (Radix puts `role="tooltip"` inside its content). */
 const isTooltip = (el: HTMLElement) =>
   el.getAttribute("role") === "tooltip" || !!el.querySelector('[role="tooltip"]');
+
+/** How long the page may stay shown over an app layer while its picture is taken. */
+export const PICTURE_WAIT_MS = 300;
+
+/** `picture`, calling `hide` once it has taken longer than `waitMs`: the page under an app layer
+ *  hides at once then, rather than stay shown over the app until a slow (or never answering)
+ *  engine sends the picture. The picture still counts when it comes. */
+export function hideIfSlow<T>(
+  picture: Promise<T>,
+  hide: () => void,
+  waitMs = PICTURE_WAIT_MS,
+): Promise<T> {
+  const timer = setTimeout(hide, waitMs);
+  return picture.finally(() => clearTimeout(timer));
+}

@@ -34,8 +34,10 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
+import { toast } from "sonner";
 
 import { AgentFaceView } from "@/features/viewer/components/agent-identity";
+import { ErrorBoundary } from "@/shared/components/error-boundary";
 import { useAgentChat } from "@/features/inbox/hooks/use-agent-chat";
 import { useAgentSessions } from "@/features/viewer/hooks/use-agent-sessions";
 import type { AgentFace } from "@/features/viewer/lib/agent-list-view";
@@ -789,8 +791,21 @@ function useGlides(): boolean {
   return choice === "glide" && !reduced;
 }
 
-/** Every online agent's cursor. Mount once, in main. */
+/** Every online agent's cursor. Mount once, in main. A render error in them stays in them: the
+ *  cursors and their chats go, with one note, and the rest of the window keeps running. Under the
+ *  root boundary alone, it unmounted the whole app shell. */
 export function AgentCursors() {
+  return (
+    <ErrorBoundary scope="presence" fallback={null} onError={presenceFailed}>
+      <AgentCursorsLayer />
+    </ErrorBoundary>
+  );
+}
+
+const presenceFailed = () =>
+  toast.error("Agent cursors hit an error and are off until the window reloads.");
+
+function AgentCursorsLayer() {
   const bySession = usePresenceStore((s) => s.bySession);
   const { sessions } = useAgentSessions();
   // The team's own faces, so an agent's custom avatar image is its face here too (C13).

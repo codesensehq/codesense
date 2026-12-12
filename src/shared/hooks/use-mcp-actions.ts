@@ -17,7 +17,7 @@ import {
 } from "@/features/shell/right-pane/right-pane-layout";
 import { logger } from "@/shared/lib/logger";
 import { useOrgStore } from "@/shared/stores/org-store";
-import { getActiveTeamKey, parseTeamKey } from "@/shared/lib/team-key";
+import { parseTeamKey } from "@/shared/lib/team-key";
 import {
   currentPrivateAuthorityEpoch,
   onPrivateAuthorityRetired,
@@ -41,6 +41,7 @@ import {
   type RemoteTerminalRevealPayload,
 } from "@/tauri/events";
 import { openAppliedCanvas } from "@/features/viewer/lib/open-applied-canvas";
+import { revealKeepingPanes } from "@/features/viewer/lib/reveal-keeps-panes";
 import { workspaceKey } from "@/shared/lib/workspace-key";
 import { machineWorkspace } from "@/features/machines/stores/machine-projection-selectors";
 import { keepWorkspaceClosedInApp } from "@/features/viewer/lib/story-workspace-app";
@@ -258,16 +259,15 @@ export function useMcpActions() {
             useViewerStore.getState().applyLayout({ kind: "snapshot", replies });
             if (!isCurrent() || !revealedRemoteTab(payload)) return;
             // A reveal the user did not click switches or opens no team: it focuses the workspace and
-            // its tab in that team's memory, and shows the terminal only in the active team.
+            // its tab in that team's memory, and opens no pane or moves no workspace (in the active
+            // team, a hidden bottom pane is offered instead).
             activating = true;
             try {
               if (!accessible()) return;
               asAgent(() =>
                 useViewerStore.getState().switchWorkspace(payload.teamKey, payload.workspaceId),
               );
-              if (getActiveTeamKey() === payload.teamKey) {
-                useViewerStore.getState().revealTerminalInPlace();
-              }
+              revealKeepingPanes(payload.teamKey, payload.workspaceId, undefined, { move: false });
             } finally {
               activating = false;
             }

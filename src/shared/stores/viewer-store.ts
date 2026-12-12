@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { namedWorkspaceById, namedWorkspacesLoaded } from "@/shared/stores/named-workspaces";
 import type { AgentMood } from "@/shared/lib/agent-mood";
 import { DEFAULT_APP_THEME, type AppTheme } from "@/themes";
 import { warmScopes } from "@/shared/lib/warm-scopes";
@@ -291,7 +292,13 @@ import { closeTab, openTab, tabsOf } from "@/shared/tiling/tile-tabs";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { terminalTileRefusal } from "@/shared/tiling/terminal-tile-window";
-import { cellsOfTeam, keepsTab, setTerminalSessionCheck, useTileCellTabs } from "./tile-cell-tabs";
+import {
+  cellsOfTeam,
+  keepsTab,
+  restoredShellKeys,
+  setTerminalSessionCheck,
+  useTileCellTabs,
+} from "./tile-cell-tabs";
 import { flattenedCells } from "@/features/viewer/lib/tile-scope";
 import {
   type MosaicNode,
@@ -2495,32 +2502,34 @@ function foregroundSlotForRail(
 ): ForegroundSlot {
   const workspaces = readTeamKeyed(state.workspaces, teamKey, []);
   if (railKey === null) {
+    const tileIds = foregroundTilesFor(workspaces, teamTileOrder(state, teamKey)).map((w) => w.id);
     return {
       layout: state.foregroundLayout[teamKey],
-      tileIds: foregroundTilesFor(workspaces, teamTileOrder(state, teamKey)).map((w) => w.id),
+      tileIds,
       write: (next) => ({
         foregroundLayout: updateTeamKeyed(
           state.foregroundLayout,
           teamKey,
-          keepBoundLeaves(state, teamKey, state.foregroundLayout[teamKey]?.root, next),
+          keepHiddenLeaves(state, teamKey, state.foregroundLayout[teamKey]?.root, next),
         ),
       }),
     };
   }
+  const tileIds = epicForegroundTiles(
+    workspaces,
+    state.railKeyByWorkspaceId[teamKey],
+    railKey,
+    teamTileOrder(state, teamKey),
+  ).map((w) => w.id);
   return {
     layout: state.foregroundLayoutByRail[teamKey]?.[railKey],
-    tileIds: epicForegroundTiles(
-      workspaces,
-      state.railKeyByWorkspaceId[teamKey],
-      railKey,
-      teamTileOrder(state, teamKey),
-    ).map((w) => w.id),
+    tileIds,
     write: (next) => ({
       foregroundLayoutByRail: {
         ...state.foregroundLayoutByRail,
         [teamKey]: {
           ...readTeamKeyed(state.foregroundLayoutByRail, teamKey, {}),
-          [railKey]: keepBoundLeaves(
+          [railKey]: keepHiddenLeaves(
             state,
             teamKey,
             state.foregroundLayoutByRail[teamKey]?.[railKey]?.root,
@@ -2532,25 +2541,54 @@ function foregroundSlotForRail(
   };
 }
 
-/** `next` with the leaves of the workspaces a slot area shows that `before` held and its drawn
- *  edit dropped put back where they were: the foreground draws without them, and a save of what
- *  it draws must not lose them. */
-function keepBoundLeaves(
+/** The leaves `before` holds that a reload hides from its foreground, and that a save of what it
+ *  draws must keep: a workspace a slot area shows; a named workspace that is saved but not open
+ *  (every one loads closed until it is shown again); a shell put back at launch whose session is
+ *  gone. A leaf the person removed, or one a move rolls back, is none of these. */
+function hiddenLeavesOf(
+  state: ForegroundSlotState,
+  teamKey: string,
+  before: MosaicNode,
+): Set<string> {
+  const bound = boundWorkspaceIds(state, teamKey);
+  const open = new Set(readTeamKeyed(state.workspaces, teamKey, []).map((w) => w.id));
+  const full = "terminalLayout" in state ? (state as ViewerState) : null;
+  const savedNamed = (id: string) =>
+    id.startsWith("ws:") &&
+    !open.has(id) &&
+    (!namedWorkspacesLoaded() || namedWorkspaceById(id) !== undefined);
+  const goneShell = (id: string) =>
+    full !== null && restoredShellKeys.has(id) && selectTerminalPlace(full, id) === null;
+  return new Set(
+    leafWorkspaceIds(before).filter((id) => bound.has(id) || savedNamed(id) || goneShell(id)),
+  );
+}
+
+/** `next` with the leaves `before` held that a reload hides (`hiddenLeavesOf`) put back where
+ *  they were: a save of what the foreground draws must never lose a tile the person couldn't
+ *  see. One a gesture removed was drawn, so it stays removed. */
+function keepHiddenLeaves(
   state: ForegroundSlotState,
   teamKey: string,
   before: MosaicNode | null | undefined,
   next: ForegroundLayout,
 ): ForegroundLayout {
-  if (!before || next.root == null) return next;
-  const bound = boundWorkspaceIds(state, teamKey);
-  if (bound.size === 0) return next;
-  let root: MosaicNode = next.root;
+  if (!before) return next;
+  const hidden = hiddenLeavesOf(state, teamKey, before);
+  if (hidden.size === 0) return next;
+  let root: MosaicNode | null = next.root;
+  const has = new Set(leafWorkspaceIds(root));
   for (const id of leafWorkspaceIds(before)) {
-    if (!bound.has(id) || leafWorkspaceIds(root).includes(id)) continue;
+    if (!hidden.has(id) || has.has(id)) continue;
+    has.add(id);
+    if (root === null) {
+      root = { kind: "leaf", id };
+      continue;
+    }
     const place = leafPlace(before, id);
     root = (place && restoreLeaf(root, place, id)?.tree) ?? appendLeaf(root, id);
   }
-  return root === next.root ? next : { ...next, root };
+  return root === next.root ? next : { ...next, root, preset: storedPresetOf(root, next.preset) };
 }
 
 /** The active foreground slot for the current mode + selected rail — the seam
@@ -2577,7 +2615,7 @@ function saveActiveForeground(
       : tileMosaicRoot(state, teamKey, defaultForegroundLayout(slot.layout), slot.tileIds);
   saveLayout(
     target,
-    withBoundLeaves(state, teamKey, slot.layout?.root, tree),
+    withHiddenLeaves(state, teamKey, slot.layout?.root, tree),
     cause,
     gesture,
     closes,
@@ -2585,22 +2623,15 @@ function saveActiveForeground(
 }
 
 /** The tree to save for a foreground that draws `drawn` and stores `stored`: `drawn` with the
- *  leaves of the workspaces a slot area shows put back, so the file keeps them as the store does.
- *  `drawn` itself with none shown. */
-function withBoundLeaves(
+ *  leaves `stored` holds that the foreground doesn't draw put back (`keepHiddenLeaves`), so the
+ *  file keeps them as the store does. */
+function withHiddenLeaves(
   state: ViewerState,
   teamKey: string,
   stored: MosaicNode | null | undefined,
   drawn: MosaicNode | null,
 ): MosaicNode | null {
-  const bound = boundWorkspaceIds(state, teamKey);
-  if (bound.size === 0 || !stored) return drawn;
-  if (drawn)
-    return keepBoundLeaves(state, teamKey, stored, defaultForegroundLayout({ root: drawn })).root;
-  return leafWorkspaceIds(stored).reduce<MosaicNode | null>(
-    (tree, id) => (bound.has(id) ? tree : pruneLeaf(tree, id)),
-    stored,
-  );
+  return keepHiddenLeaves(state, teamKey, stored, defaultForegroundLayout({ root: drawn })).root;
 }
 
 /** The group file `teamKey`'s active foreground is saved to: its rail's when a rail is active. */
@@ -3687,13 +3718,6 @@ export interface ViewerState {
   toggleEpicReposOpen: (workspaceId: string) => void;
   setLayoutMode: (mode: LayoutMode) => void;
   toggleConsoleShared: () => void;
-  /** SW-FX-35: the single "a workspace just opened/restored → bring the terminal
-   *  forward" intent. Routes through `setLayoutMode` (the canonical pair-setter)
-   *  so `layoutMode` + `terminalVisible` always move together, keeping full-screen
-   *  CLI or restoring the user's last terminal mode. Every open/restore path
-   *  MUST use this rather than a bare `setTerminalVisible(true)`, which leaves
-   *  `layoutMode` "viewer" and the cli-bottom-chrome gate hides the tray. */
-  expandTerminalOnOpen: (teamKey?: string) => void;
   /** SW-LN-B38: show the terminal for a just-launched agent WITHOUT changing the
    *  user's layout mode. `shared`/`console` stay as they are; a collapsed pane
    *  (`viewer`) expands to the bottom pane (`shared`) — never jumps to console. */
@@ -9319,16 +9343,6 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     set((s) => ({ selectedEpicDirName: updateTeamKeyed(s.selectedEpicDirName, teamKey, railKey) }));
   },
 
-  expandTerminalOnOpen: (teamKey = getActiveTeamKey()) => {
-    if (teamKey !== getActiveTeamKey()) return;
-    // Already-visible chrome, including its saved reopen mode, survives unrelated opens.
-    const s = get();
-    if (s.layoutMode === "console" || (s.layoutMode === "shared" && s.terminalVisible)) return;
-    // An automatic reveal is part of the pending open, not a newer user navigation.
-    set({ layoutMode: s.lastTerminalMode, terminalVisible: true });
-    get().persistState();
-  },
-
   revealTerminalInPlace: (teamKey = getActiveTeamKey()) => {
     if (teamKey !== getActiveTeamKey()) return;
     const s = get();
@@ -10923,7 +10937,6 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       );
     void get().adoptTerminalSession(teamKey, tabId, workspaceId);
     get().switchWorkspace(teamKey, workspaceId);
-    get().expandTerminalOnOpen(teamKey);
   },
 
   closeWorkspace: (teamKey, workspaceId, opts) => {

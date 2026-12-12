@@ -57,14 +57,6 @@ describe("SW-LN-B37 — no terminal pane before there is a terminal", () => {
     expect(s.terminalVisible).toBe(false);
   });
 
-  it("opening the first workspace expands the pane", () => {
-    useViewerStore.getState().settleInitialLayout(TEAM);
-    useViewerStore.getState().expandTerminalOnOpen();
-    const s = useViewerStore.getState();
-    expect(s.layoutMode).toBe("shared");
-    expect(s.terminalVisible).toBe(true);
-  });
-
   it("a team whose pane already has a foreground workspace starts with it shown", () => {
     const ws: Workspace = { id: "S-1", kind: "story", cwd: "/wt/S-1", status: "ready" };
     useViewerStore.setState({ workspaces: { [TEAM]: [ws] } });

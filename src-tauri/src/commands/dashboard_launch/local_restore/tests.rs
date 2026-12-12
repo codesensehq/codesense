@@ -215,7 +215,7 @@ fn the_launch_identity_is_tagged_on_the_tab_and_restored() {
     assert_eq!(meta.persona.as_deref(), Some("coordinator"));
     assert!(meta.name_set_by_person);
     // A tab from an older build carries neither tag: no persona, and the name was not a
-    // person's, so a later claim may replace it.
+    // person's.
     let older = restorable_launches(&snapshot(vec![tab(
         "s-old",
         tags(&[

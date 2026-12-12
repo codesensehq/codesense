@@ -53,7 +53,6 @@ const TAB_PLACE = {
   area: null,
   sessionId: "s-1",
   inBottom: false,
-  showArea: false,
   minimized: false,
 } as const;
 

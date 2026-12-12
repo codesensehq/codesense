@@ -107,6 +107,11 @@ function restoresTab(key: string): boolean {
  *  not reattached in their tile, nor found gone (`settleRestoredTerminals`). */
 export const restoredTerminalKeys = new Set<string>();
 
+/** The shell keys put back at launch, as a tile's tab or as a tile of its own. A save keeps the
+ *  place of one whose session is gone (every session died with the app, say) rather than its
+ *  group losing it. */
+export const restoredShellKeys = new Set<string>();
+
 /**
  * `cells` with `saved` put back in `cell`: after the tabs it holds, in their order, showing the
  * saved active one. A key another cell already holds or a tile of its own shows (`shown`, the
@@ -134,9 +139,11 @@ export function restoreCellTabs(
     }
     keys.push(key);
   }
-  for (const key of keys.slice(0, TABS_MAX))
+  for (const key of keys.slice(0, TABS_MAX)) {
+    if (tileKindOf(key) === "shell") restoredShellKeys.add(key);
     if (key !== cell && isTerminalTab(key) && !before.keys.includes(key))
       restoredTerminalKeys.add(key);
+  }
   if (!keys.includes(cell)) keys.unshift(cell);
   keys.splice(TABS_MAX);
   const active = saved.active && keys.includes(saved.active) ? saved.active : before.active;

@@ -1197,8 +1197,8 @@ fn place_tab_in(
     host.place_tab(session, workspace, placement, index, descriptor)
 }
 
-/// A person renames a tab (the tab bar, `rename_terminal_tab`): the name is kept through a
-/// later role claim. The app's own renames use [`rename_tab_as_app`].
+/// A person renames a tab (the tab bar, `rename_terminal_tab`), recorded as their name. The
+/// app's own renames use [`rename_tab_as_app`].
 #[tauri::command]
 pub async fn terminal_rename_tab(
     app: tauri::AppHandle,
@@ -1213,7 +1213,7 @@ pub async fn terminal_rename_tab(
     Ok(())
 }
 
-/// Rename a tab on the app's own behalf (a role claim, a handoff): the layout host shows
+/// Rename a tab on the app's own behalf: the layout host shows
 /// the new name at once; who named the tab is not recorded.
 pub(crate) async fn rename_tab_as_app(
     app: tauri::AppHandle,

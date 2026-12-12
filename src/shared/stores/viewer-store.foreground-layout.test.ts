@@ -95,36 +95,6 @@ describe("foregroundLayout — setters", () => {
   });
 });
 
-describe("expandTerminalOnOpen (SW-FX-35) — pair-safe show-the-terminal", () => {
-  it("from a cold viewer layoutMode, sets the gate pair (visible + non-viewer)", () => {
-    useViewerStore.setState({ layoutMode: "viewer", lastTerminalMode: "shared" });
-    useViewerStore.getState().expandTerminalOnOpen();
-    const s = useViewerStore.getState();
-    expect(s.terminalVisible).toBe(true);
-    expect(s.layoutMode).toBe("shared"); // unset lastTerminalMode → shared
-  });
-
-  it("restores the user's last terminal mode ('console')", () => {
-    useViewerStore.setState({
-      layoutMode: "viewer",
-      lastTerminalMode: "console",
-    });
-    useViewerStore.getState().expandTerminalOnOpen();
-    expect(useViewerStore.getState().layoutMode).toBe("console");
-  });
-
-  it("is a no-downgrade when already shared (idempotent for the already-open case)", () => {
-    useViewerStore.setState({
-      layoutMode: "shared",
-      lastTerminalMode: "shared",
-    });
-    useViewerStore.getState().expandTerminalOnOpen();
-    const s = useViewerStore.getState();
-    expect(s.layoutMode).toBe("shared");
-    expect(s.terminalVisible).toBe(true);
-  });
-});
-
 describe("foregroundLayout — persistence", () => {
   it("round-trips sizes + direction through persist → reload", async () => {
     useViewerStore.getState().setForegroundDirection(TEAM, "column");

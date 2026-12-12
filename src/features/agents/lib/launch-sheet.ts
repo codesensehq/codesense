@@ -85,7 +85,7 @@ export interface LaunchSheetForm {
   face: string | null;
   /** The role whose persona it wears (a role id with a persona); null or missing for None. */
   persona?: string | null;
-  /** The person typed the name (it differs from the suggested default): a role claim keeps it. */
+  /** The person typed the name (it differs from the suggested default). */
   nameSetByPerson?: boolean;
   /** What it should do: its first prompt. */
   task: string;

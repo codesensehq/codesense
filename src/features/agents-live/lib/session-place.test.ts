@@ -17,7 +17,6 @@ const base: PlaceInput = {
   workspaceOpen: true,
   area: null,
   ownerElsewhere: null,
-  areaHidden: false,
   mainSlot: true,
   tileKey: "tab-1",
 };
@@ -34,7 +33,6 @@ describe("selectSessionPlace", () => {
       area: null,
       sessionId: "s-1",
       inBottom: false,
-      showArea: false,
       minimized: false,
     });
   });
@@ -56,21 +54,6 @@ describe("selectSessionPlace", () => {
     expect(selectSessionPlace(base)).toMatchObject({ inBottom: false });
     expect(selectSessionPlace(at({ area: "bottom", mainSlot: false }))).toMatchObject({
       inBottom: false,
-    });
-  });
-
-  it("asks to show the only workspace slot when ⌘\\ hid it, and only then", () => {
-    const only = { area: "bottom", mainSlot: false };
-    expect(selectSessionPlace(at({ ...only, areaHidden: true }))).toMatchObject({
-      showArea: true,
-    });
-    expect(selectSessionPlace(at({ ...only, areaHidden: false }))).toMatchObject({
-      showArea: false,
-    });
-    // With main a workspace slot, a click never shows it (D67).
-    expect(selectSessionPlace(at({ area: "bottom", areaHidden: true }))).toMatchObject({
-      showArea: false,
-      inBottom: true,
     });
   });
 

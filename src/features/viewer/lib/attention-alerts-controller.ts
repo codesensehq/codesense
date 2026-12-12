@@ -9,6 +9,7 @@ import {
   selectNeedsYouKind,
   selectSessionsNeedingYou,
 } from "@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors";
+import { revealKeepingPanes } from "@/features/viewer/lib/reveal-keeps-panes";
 import { showAgent } from "@/features/viewer/lib/show-agent";
 import {
   switchContext,
@@ -176,7 +177,7 @@ export async function routeToAttention(
   const changed = switchContext({ teamKey, workspaceId, tabId }, "agent", origin);
   // A same-place selection is a successful no-op; a refused cross-team switch is not.
   if ((!changed && origin?.teamKey !== teamKey) || getActiveTeamKey() !== teamKey) return false;
-  useViewerStore.getState().expandTerminalOnOpen(teamKey);
+  revealKeepingPanes(teamKey, workspaceId);
   // No terminal intent: supersede any pending terminal focus, then park once
   // the selection has rendered.
   activateAndFocus({ teamKey, workspaceId, focus: "preserve-focus" });
