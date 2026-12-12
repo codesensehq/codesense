@@ -3,6 +3,7 @@
 pub mod agent_definitions;
 pub mod agent_list;
 pub mod agent_marks;
+pub mod boot;
 pub mod configuration;
 pub(crate) mod effective_status;
 pub use agent_marks::*;
@@ -340,6 +341,9 @@ pub struct LiveHub {
     wake: std::sync::Arc<tokio::sync::Notify>,
     run_review: std::sync::Arc<Mutex<run_review::Owner>>,
     changes: tokio::sync::watch::Sender<u64>,
+    /// True once the app's setup has registered every state the hub reads (`setup_registered`):
+    /// the hub's first pass waits for it, so it never reads before the team state exists.
+    setup: tokio::sync::watch::Sender<bool>,
     providers: FieldProviders,
 }
 impl LiveHub {
@@ -428,6 +432,7 @@ impl Default for LiveHub {
             wake: std::sync::Arc::new(tokio::sync::Notify::new()),
             run_review: Default::default(),
             changes: tokio::sync::watch::channel(0).0,
+            setup: tokio::sync::watch::channel(false).0,
             providers,
         }
     }
@@ -911,7 +916,17 @@ pub fn start(app: &tauri::AppHandle) {
         {
             log::warn!("agent marks: {error}");
         }
+        // The first pass reads the team state and the roster: not before setup has registered them.
+        let mut setup = hub.setup.subscribe();
+        if tokio::time::timeout(SETUP_WAIT, setup.wait_for(|done| *done))
+            .await
+            .is_err()
+        {
+            log::warn!(target: "boot", "the live hub starts without setup's go-ahead after {SETUP_WAIT:?}");
+        }
+        boot::mark("hub first pass");
         hub.invalidate(REBUILD | INBOX | HOSTS | DEFINITIONS | TEAMS);
+        let mut roster_retry = boot::Backoff::default();
         let host = AppInboxHost {
             app: handle.clone(),
         };
@@ -937,8 +952,16 @@ pub fn start(app: &tauri::AppHandle) {
                 teams::refresh_and_project(&handle).await;
             }
             if flags & REBUILD != 0 {
-                if let Err(e) = rebuild(&handle, cause).await {
-                    log::warn!("sessions projection: {e}");
+                match rebuild(&handle, cause).await {
+                    Ok(true) => {
+                        roster_retry.succeeded();
+                        boot::mark("agent list roster read");
+                    }
+                    // The roster couldn't be read (the team state isn't there yet, or its store
+                    // is busy) or the session server is still being reached: try again shortly
+                    // rather than wait for an unrelated change.
+                    Ok(false) => retry_rebuild(&handle, roster_retry.failed()),
+                    Err(e) => log::warn!("sessions projection: {e}"),
                 }
             }
             let inbox = inbox_pass(&handle, &host, flags, &mut inbox_gate).await;
@@ -1604,8 +1627,41 @@ fn enrich_rows(
     }
 }
 
-async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<(), String> {
+/// How long the hub waits for setup's go-ahead before it starts anyway.
+const SETUP_WAIT: Duration = Duration::from_secs(30);
+
+/// Setup has registered every state the hub reads: its first pass may run. Called once, from the
+/// app's setup.
+pub fn setup_registered(app: &tauri::AppHandle) {
+    boot::mark("setup registered");
+    app.state::<LiveHub>().setup.send_replace(true);
+}
+
+/// Queues one rebuild after `wait`; a retry already queued covers this one.
+fn retry_rebuild(app: &tauri::AppHandle, wait: Duration) {
+    static QUEUED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if QUEUED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(wait).await;
+        QUEUED.store(false, Ordering::SeqCst);
+        LiveHub::invalidate(&app.state::<LiveHub>(), REBUILD);
+    });
+}
+
+/// Rebuilds the sessions and agent-list projections. `Ok(true)` when the durable roster was read
+/// (the agent list can be ready), `Ok(false)` when it couldn't be.
+async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<bool, String> {
     count_rebuild(cause);
+    // A sidecar still being reached hasn't said which sessions run: the list stays not ready and
+    // asks again, never reading a pending connection as no agents.
+    if let crate::terminal::session_server::Presence::Unknown(_) =
+        crate::commands::pty_backend::session_server_presence(app)
+    {
+        return Ok(false);
+    }
     use crate::commands::agent_inbox::InboxHost;
     let hub = app.state::<LiveHub>();
     let launch = app.state::<DashboardLaunchState>();
@@ -1997,7 +2053,7 @@ async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<(), String> {
             log::warn!("agent marks prune: {error}");
         }
     }
-    Ok(())
+    Ok(durable_ready)
 }
 
 /// A host-only topic never reaches a frame, whatever its grant: the native gate refuses the

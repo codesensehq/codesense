@@ -495,6 +495,8 @@ pub fn prepare_browser() {
 }
 
 pub fn run() {
+    // The clock the boot timing in the log is measured from.
+    live_hub::boot::started();
     // A WebDriver build started outside the test harness (e.g. relaunched by
     // macOS after a crash) must not touch the real profile or default port.
     #[cfg(feature = "e2e-webdriver")]
@@ -1347,6 +1349,8 @@ pub fn run() {
             mcp::start_mcp_server(app.handle().clone());
 
             log::info!(target: "system", "startup complete — all managers initialized");
+            // Every state the live hub reads is registered: its first pass may run.
+            live_hub::setup_registered(app.handle());
             Ok(())
         })
         .append_invoke_initialization_script(app_channel::init_script())
