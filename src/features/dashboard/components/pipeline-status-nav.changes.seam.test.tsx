@@ -374,3 +374,26 @@ it("explains a vanished source even when the clone has no changes", () => {
   renderNav();
   expect(screen.getByText("Sprint no longer exists; showing your clone.")).toBeInTheDocument();
 });
+
+describe("searching Files at the top of a workspace's own folder", () => {
+  it("finds files across every workspace, not only in that folder", () => {
+    const full = tree();
+    const folder = full.subEpics.find((s) => s.absoluteDirPath === "/ctx/26-inbox")!;
+    render(
+      <PipelineStatusNav
+        tree={folder}
+        scopeTree={full}
+        repoPath="/ctx"
+        rootPath="/ctx/26-inbox"
+        viewerRootPath="/ctx"
+        selectedPath={null}
+        onFileSelect={() => {}}
+      />,
+    );
+    expect(document.querySelector('[data-filepath="/ctx/27-nav/icons.md"]')).toBeNull();
+    fireEvent.change(screen.getByRole("textbox", { name: "Filter files in the nav" }), {
+      target: { value: "icons" },
+    });
+    expect(document.querySelector('[data-filepath="/ctx/27-nav/icons.md"]')).not.toBeNull();
+  });
+});
