@@ -14,6 +14,7 @@ vi.mock("./layout-store-client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./layout-store-client")>()),
   saveLayout: vi.fn(),
   readLayout: vi.fn(async () => null),
+  flushGroupCommits: vi.fn(async () => {}),
 }));
 
 import {
@@ -38,7 +39,7 @@ import { registerLandmark } from "@/shared/tiling/landmarks";
 import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
 import { closeTab, moveTab, openTab, tabsOf } from "@/shared/tiling/tile-tabs";
 
-import { saveLayout } from "./layout-store-client";
+import { flushGroupCommits, saveLayout } from "./layout-store-client";
 import { useTileCellTabs } from "./tile-cell-tabs";
 import { selectForegroundTileRoot, selectScopeTileRoot, useViewerStore } from "./viewer-store";
 
@@ -241,6 +242,32 @@ describe("a workspace a slot area shows", () => {
     expect(state().workspaceTileLayout).toEqual({});
     expect(state().boundWorkspaceKeys).toEqual([]);
     expect(drawn()).toEqual(["w1", "w2"]);
+  });
+
+  it("unbound, its folded tabs are sent before its own file is saved empty", () => {
+    sendWorkspaceToArea(W2, "probe-a");
+    const tree = {
+      kind: "split" as const,
+      axis: "row" as const,
+      children: [
+        { kind: "leaf" as const, id: "w2" },
+        { kind: "leaf" as const, id: DOC },
+      ],
+      sizes: [50, 50],
+    };
+    state().commitWorkspaceTileTree(W2, tree, { gesture: "tile.drop" });
+    vi.mocked(saveLayout).mockClear();
+    vi.mocked(flushGroupCommits).mockClear();
+    unbindArea("probe-a");
+    const emptied = vi
+      .mocked(saveLayout)
+      .mock.calls.findIndex(([target, next]) => target.kind === "workspace" && next === null);
+    expect(emptied).toBeGreaterThanOrEqual(0);
+    // A crash between the two writes keeps the tabs: they are queued first.
+    expect(vi.mocked(flushGroupCommits)).toHaveBeenCalled();
+    expect(vi.mocked(flushGroupCommits).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(saveLayout).mock.invocationCallOrder[emptied],
+    );
   });
 
   it("sending to an unregistered area is a programming error", () => {
