@@ -147,7 +147,7 @@ import {
   useWorkspaceTrees,
   type WorkspaceTree,
 } from "../lib/workspace-tree";
-import { NAV_ROW, NAV_ROW_TRAIL } from "./nav-row";
+import { NAV_ROW } from "./nav-row";
 import { MoveIntoMenu } from "./workspace-move-menu";
 
 /** `text` with its first match of `find` marked. */
@@ -1047,7 +1047,8 @@ const WorkspaceRow = memo(function WorkspaceRow({
           dropZone === "before" && "before:top-0",
           dropZone === "after" && "before:bottom-0",
           current && "cs-workspace-card-selected",
-          onTrail && NAV_ROW_TRAIL,
+          // On the trail: a bolder name and its left edge bar.
+          onTrail && "cs-workspace-trail cs-edge-bar-left",
           // A closed workspace under a parent reads muted.
           depth > 0 && !row.open && "text-muted-foreground",
         )}

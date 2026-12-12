@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: MIT */
-/* An edge bar: a straight line along one edge of an element, the one way the app draws such a
-   mark (the focused tile's tab line, the Workspaces tree's trail). An inset box-shadow drawn for
+/* An edge bar: a straight line along one edge of an element, the way to draw such a mark (the
+   focused tile's tab line, the Workspaces tree's trail). An inset box-shadow drawn for
    it follows the element's border radius and curls up at both ends; the bar stops short of the
    corners instead.
 
    An element takes the side's class and draws the bar while `--cs-edge-bar` holds a colour;
    unset, it draws none, so a state rule (selected, focused, on the trail) sets only the colour.
-   `--cs-edge-bar-inset` keeps the bar clear of the corners (the element's radius) and
-   `--cs-edge-bar-size` is its thickness. `edge-bar.guard.test.ts` keeps inset edge shadows out.
+   `--cs-edge-bar-inset` keeps the bar clear of the corners (the element's radius); the bar is
+   2 px thick. `edge-bar.guard.test.ts` keeps inset edge shadows out.
 
    In the components layer, so a utility on the element (`sticky`, `after:*`) still wins. */
 
@@ -18,7 +18,6 @@
   :where(.cs-edge-bar-bottom, .cs-edge-bar-left) {
     --cs-edge-bar: initial;
     --cs-edge-bar-inset: initial;
-    --cs-edge-bar-size: initial;
     position: relative;
   }
   .cs-edge-bar-bottom::after,
@@ -33,12 +32,12 @@
     left: var(--cs-edge-bar-inset, 6px);
     right: var(--cs-edge-bar-inset, 6px);
     bottom: 0;
-    height: var(--cs-edge-bar-size, 2px);
+    height: 2px;
   }
   .cs-edge-bar-left::after {
     top: var(--cs-edge-bar-inset, 6px);
     bottom: var(--cs-edge-bar-inset, 6px);
     left: 0;
-    width: var(--cs-edge-bar-size, 2px);
+    width: 2px;
   }
 }

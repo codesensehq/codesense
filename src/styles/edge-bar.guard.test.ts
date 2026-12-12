@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { NAV_ROW, NAV_ROW_TRAIL } from "@/features/workspaces-nav/components/nav-row";
+import { NAV_ROW } from "@/features/workspaces-nav/components/nav-row";
+import { sourceFiles } from "@/shared/lib/__test-utils__/copy-strings";
 import { cssRules } from "@/test/css-rules";
 
 /**
@@ -15,9 +16,7 @@ import { cssRules } from "@/test/css-rules";
  */
 
 const REPO = resolve(__dirname, "../..");
-const SKIP_DIRS = new Set(["node_modules", "dist"]);
-const SOURCE = /\.(css|ts|tsx)$/;
-const TEST = /\.test\.tsx?$/;
+const SOURCE = /\.(css|tsx?)$/;
 
 const SEP = String.raw`[\s_]+`;
 const UNIT = String.raw`(?:px|rem|em)`;
@@ -36,20 +35,6 @@ const ALLOWED: Record<string, string[]> = {
     "box-shadow: inset 0 -1px 0 color-mix(in oklab, var(--foreground) 14%, transparent);",
   ],
 };
-
-function sourceFiles(dir: string): string[] {
-  const out: string[] = [];
-  for (const name of readdirSync(dir)) {
-    if (SKIP_DIRS.has(name)) continue;
-    const abs = join(dir, name);
-    // lstat: a symlink is never followed, so a dangling or cyclic link can't break the scan.
-    const st = lstatSync(abs);
-    if (st.isSymbolicLink()) continue;
-    if (st.isDirectory()) out.push(...sourceFiles(abs));
-    else if (SOURCE.test(name) && !TEST.test(name)) out.push(abs);
-  }
-  return out;
-}
 
 /** The code of `text`, comments blanked so they may name the shadows they replace, line numbers
  *  kept. A stylesheet's comments are all `/* … *\/`; in a script only whole comment lines go, so
@@ -70,15 +55,9 @@ function edgeShadowsIn(path: string, text: string): string[] {
   return found;
 }
 
-/** `edge-bar.css`'s rules: they sit in the components layer, read as top-level ones. */
-function edgeBarRules() {
-  const css = readFileSync(join(REPO, "src/styles/edge-bar.css"), "utf8");
-  return cssRules(css.replace(/@layer components\s*\{([\s\S]*)\}\s*$/, "$1"));
-}
-
 describe("edge marks", () => {
   it("are edge bars, never one-sided inset shadows", () => {
-    const found = sourceFiles(join(REPO, "src")).flatMap((abs) =>
+    const found = sourceFiles(join(REPO, "src"), undefined, SOURCE).flatMap((abs) =>
       edgeShadowsIn(relative(REPO, abs), readFileSync(abs, "utf8")),
     );
     expect(found).toEqual([]);
@@ -119,18 +98,18 @@ describe("edge marks", () => {
   });
 
   it("draw a straight bar clear of the corners, painted on both sides", () => {
-    const rules = edgeBarRules();
+    const rules = cssRules(readFileSync(join(REPO, "src/styles/edge-bar.css"), "utf8"));
     expect(rules.get(".cs-edge-bar-bottom::after")).toMatchObject({
       left: "var(--cs-edge-bar-inset, 6px)",
       right: "var(--cs-edge-bar-inset, 6px)",
       bottom: "0",
-      height: "var(--cs-edge-bar-size, 2px)",
+      height: "2px",
     });
     expect(rules.get(".cs-edge-bar-left::after")).toMatchObject({
       top: "var(--cs-edge-bar-inset, 6px)",
       bottom: "var(--cs-edge-bar-inset, 6px)",
       left: "0",
-      width: "var(--cs-edge-bar-size, 2px)",
+      width: "2px",
     });
     for (const side of [".cs-edge-bar-bottom::after", ".cs-edge-bar-left::after"])
       expect(rules.get(side)).toMatchObject({
@@ -146,7 +125,6 @@ describe("edge marks", () => {
     const reset = css.match(/:where\(\.cs-edge-bar-bottom, \.cs-edge-bar-left\)\s*\{([^}]*)\}/);
     expect(reset?.[1]).toMatch(/--cs-edge-bar:\s*initial/);
     expect(reset?.[1]).toMatch(/--cs-edge-bar-inset:\s*initial/);
-    expect(reset?.[1]).toMatch(/--cs-edge-bar-size:\s*initial/);
     // Registered non-inherited, the value would never reach the bar's `::after`.
     expect(css).not.toMatch(/@property\s+--cs-edge-bar/);
   });
@@ -157,7 +135,6 @@ describe("edge marks", () => {
     expect(trail?.["--cs-edge-bar"]).toBe("color-mix(in srgb, var(--primary) 38%, transparent)");
     expect(trail?.["--cs-edge-bar-inset"]).toBe("4px");
     expect(trail?.["box-shadow"]).toBeUndefined();
-    expect(NAV_ROW_TRAIL.split(" ")).toEqual(["cs-workspace-trail", "cs-edge-bar-left"]);
     expect(NAV_ROW.split(" ")).not.toContain("cs-edge-bar-left");
   });
 });

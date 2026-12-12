@@ -393,7 +393,7 @@ export function TerminalTabBar({
                       aria-haspopup={onContextMenu ? "menu" : undefined}
                       aria-expanded={onContextMenu ? menuOpenTabId === tab.id : undefined}
                       onKeyDown={(e) => onPillKeyDown(e, tab, idx)}
-                      className={`cs-edge-bar-bottom flex grow items-center ${tabGap} ${tabPx} ${CLOSE_BUTTON_ROOM} ${tabH} rounded-[6px] text-xs transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 min-w-0 ${
+                      className={`${isActive ? "cs-edge-bar-bottom " : ""}flex grow items-center ${tabGap} ${tabPx} ${CLOSE_BUTTON_ROOM} ${tabH} rounded-[6px] text-xs transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 min-w-0 ${
                         isActive
                           ? "text-foreground font-medium"
                           : "text-muted-foreground hover:text-foreground hover:bg-foreground/[0.07]"
