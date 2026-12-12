@@ -60,7 +60,11 @@ import type { KitOp } from "@/shared/tiling/kit-op";
 import {
   appendLeaf,
   leafPlace,
+  nodeAt,
   replaceLeafWorkspaceId,
+  splitAt,
+  type Axis,
+  type SplitSide,
   parseMosaicNode,
   presetOfTree,
   pruneLeaf,
@@ -983,12 +987,34 @@ function withArrivedSince(
       has.delete(old);
       continue;
     }
+    // Beside the tile it sits beside in the head, wherever the gesture moved that one.
+    const beside = neighbourOf(f.tree, id);
+    if (tree && beside && has.has(beside.anchor)) {
+      tree = splitAt(tree, beside.anchor, beside.axis, beside.side, id);
+      continue;
+    }
     const place = leafPlace(f.tree, id);
     tree = !tree
       ? { kind: "leaf", id }
       : ((place && restoreLeaf(tree, place, id)?.tree) ?? appendLeaf(tree, id));
   }
   return tree;
+}
+
+/** The leaf `id` sits beside in `head` (the sibling before it, else the one after), with the
+ *  axis and the side of it `id` is on; null for a root leaf or one alone in its split. */
+function neighbourOf(
+  head: MosaicNode,
+  id: string,
+): { anchor: string; axis: Axis; side: SplitSide } | null {
+  const place = leafPlace(head, id);
+  const parent = place ? nodeAt(head, place.parent) : null;
+  if (!place || parent?.kind !== "split") return null;
+  const before = parent.children[place.index - 1];
+  const after = parent.children[place.index + 1];
+  if (before) return { anchor: leafIds(before).at(-1)!, axis: parent.axis, side: "after" };
+  if (after) return { anchor: leafIds(after)[0], axis: parent.axis, side: "before" };
+  return null;
 }
 
 let closedVersion = 0;

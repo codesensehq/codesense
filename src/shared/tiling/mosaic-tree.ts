@@ -185,7 +185,7 @@ export function splitAt(
 }
 
 /** The node at an index path (inverse of findLeafPath). */
-function nodeAt(node: MosaicNode, path: number[]): MosaicNode | null {
+export function nodeAt(node: MosaicNode, path: number[]): MosaicNode | null {
   let cur: MosaicNode = node;
   for (const i of path) {
     if (cur.kind !== "split") return null;
