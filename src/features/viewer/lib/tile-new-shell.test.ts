@@ -73,6 +73,7 @@ import {
   placeOpenedTerminalInTile,
   splitFocusedTileWithShell,
 } from "./tile-new-shell";
+import { handleTileGroupRequest } from "./tile-group-requests";
 import { moveStripSession } from "./tile-strip-session";
 
 installTerminalLayoutHarness();
@@ -509,5 +510,55 @@ describe("tile_move's sessionId: a strip session into the tiles", () => {
     expect(() => moveStripSession("t2", { group: null, side: null }, AGENT)).toThrow(
       /tile tab already/,
     );
+  });
+});
+
+describe("tile_move's sessionId with to.workspace: a session into another workspace", () => {
+  const AGENT = { kind: "agent", id: "dev" } as const;
+  const strip = (w: string) => selectWorkspaceTabs(s(), TEAM, w).map((t) => t.id);
+  function seedTwo() {
+    seed();
+    useViewerStore.setState({ workspaces: { [TEAM]: [ws("w1"), ws("w2")] } });
+    seedTerminalTabs(TEAM, "w1", ["t2"], { active: "t2" });
+    seedTerminalTabs(TEAM, "w2", ["t3"], { active: "t3" });
+  }
+
+  it("moves the same session from its strip into that workspace, saying how to move it back", async () => {
+    seedTwo();
+    const reply = await handleTileGroupRequest("tile.move", {
+      stripSession: "t2",
+      to: { workspace: "w2" },
+    });
+    expect(reply).toMatchObject({
+      moved: true,
+      session: "t2",
+      workspace: "w2",
+      from: "w1",
+      undoable: false,
+    });
+    await vi.waitFor(() => expect(strip("w2")).toContain("t2"));
+    expect(strip("w1")).not.toContain("t2");
+    expect(opened()).not.toContain("t2");
+  });
+
+  it("moves a terminal's tile tab out of its tile into that workspace", async () => {
+    seedTwo();
+    moveStripSession("t2", { group: null, side: null }, AGENT);
+    expect(tabsOf(cells(), BOARD).keys).toContain("t2");
+    await handleTileGroupRequest("tile.move", { tab: "t2", to: { workspace: "w2" } });
+    await vi.waitFor(() => expect(strip("w2")).toContain("t2"));
+    expect(tabsOf(cells(), BOARD).keys).not.toContain("t2");
+    expect(opened()).not.toContain("t2");
+  });
+
+  it("refuses a workspace it is in already, and one that doesn't exist", async () => {
+    seedTwo();
+    await expect(
+      handleTileGroupRequest("tile.move", { stripSession: "t2", to: { workspace: "w1" } }),
+    ).rejects.toThrow(/already/);
+    await expect(
+      handleTileGroupRequest("tile.move", { stripSession: "t2", to: { workspace: "nope" } }),
+    ).rejects.toThrow(/No workspace nope/);
+    expect(strip("w1")).toContain("t2");
   });
 });
