@@ -60,6 +60,9 @@ pub(crate) struct FakeHost {
     pin_events: Mutex<Vec<(String, crate::weft::pins::ThreadKey)>>,
     /// Every store noted for the role renewer.
     noted_role_stores: Mutex<Vec<PathBuf>>,
+    /// How many more `sessions()` calls succeed before they fail (a host gone mid-call);
+    /// unlimited by default.
+    sessions_left: Mutex<Option<usize>>,
     /// The reply reminder's record, this fake's own.
     owed: crate::commands::reply_owed::RepliesOwed,
     /// The app's media state, for tests of the memory-only media path; none by default.
@@ -211,6 +214,7 @@ impl FakeHost {
             threads: Mutex::default(),
             pin_events: Mutex::default(),
             noted_role_stores: Mutex::default(),
+            sessions_left: Mutex::default(),
             owed: Default::default(),
             media: Mutex::default(),
             own_media: Mutex::default(),
@@ -813,6 +817,12 @@ impl InboxHost for FakeHost {
         self.names.get(handle).cloned()
     }
     async fn sessions(&self) -> Result<KnownSessions, String> {
+        if let Some(left) = self.sessions_left.lock().unwrap().as_mut() {
+            if *left == 0 {
+                return Err("the session list is unavailable".into());
+            }
+            *left -= 1;
+        }
         Ok(KnownSessions::new(self.sessions.lock().unwrap().clone()))
     }
     fn inbox_changed(&self, changes: &InboxChanges) {
@@ -9294,4 +9304,37 @@ async fn a_relaunched_app_renews_the_roles_its_sessions_already_hold() {
             .is_some_and(|name| name == crate::weft::repo_roles::REPO_TEAM)
     };
     assert!(noted.iter().any(repo), "the repo store is renewed");
+}
+
+/// Mail `read_messages` took is the caller's reply: a failure reading reactions after the take
+/// never turns the call into an error, which would leave that mail read but never handed over.
+#[tokio::test]
+async fn read_messages_hands_over_the_mail_it_took_even_when_reactions_fail() {
+    use crate::mcp::handler::ReadMessagesParams;
+    let fake = FakeHost::new();
+    send_message(
+        &port(&fake),
+        Some("S1"),
+        "H2",
+        "keep me",
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    // The read itself lists sessions once; the reaction pass after it finds none.
+    *fake.sessions_left.lock().unwrap() = Some(1);
+    let read = crate::mcp::caller_tools::read_messages(
+        &*fake,
+        Caller::Named(Some("S2")),
+        ReadMessagesParams { session_id: None },
+    )
+    .await
+    .expect("the taken mail comes back");
+    let body: serde_json::Value =
+        serde_json::from_str(&read.content[0].as_text().unwrap().text).unwrap();
+    assert_eq!(body["messages"][0]["text"], "keep me", "{body}");
 }
