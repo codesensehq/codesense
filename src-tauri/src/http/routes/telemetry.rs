@@ -161,6 +161,7 @@ mod tests {
         for (handle, tab) in [("seat-a", "tab-a"), ("seat-b", "tab-b")] {
             launch.begin(handle).unwrap();
             launch.bind(handle, tab, None).unwrap();
+            launch.set_worktree_dir_if_absent(handle, "/work/repo".into());
         }
         let app = tauri::Manager::app_handle(&app);
         note_conversation(
@@ -189,6 +190,8 @@ mod tests {
             let facts = launch.resume_of_handle(handle).expect(handle);
             assert_eq!(facts.cli, AgentCli::Codex);
             assert_eq!(facts.cli_session_id, conversation);
+            // Its export doesn't say where it runs: it runs where it was launched.
+            assert_eq!(facts.cwd.as_deref(), Some(std::path::Path::new("/work/repo")));
         }
     }
 

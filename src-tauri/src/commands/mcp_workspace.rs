@@ -1998,8 +1998,8 @@ fn stamp_raw_capture_for_fresh_launch(
     }
 }
 
-/// The id a fresh launch gives its CLI's conversation, with `launch_args` extended by the
-/// argv that hands it over. `None` for a focus, or a CLI that takes no id at launch.
+/// The id a fresh launch gives its CLI's conversation, with the argv that hands it over put
+/// into `launch_args`. `None` for a focus, or a CLI that takes no id at launch.
 pub(crate) fn mint_conversation(
     conversation: Option<&codesense_pty_core::agent_cli::Conversation>,
     fresh: bool,
@@ -2015,7 +2015,10 @@ pub(crate) fn mint_conversation(
         return Ok(None);
     }
     let id = codesense_pty_core::agent_cli::IdShape::mint(conversation.id_shape, now_ms);
-    Vec::extend(launch_args, adapter::expand_session_id_argv(template, &id)?);
+    let argv = adapter::expand_session_id_argv(template, &id)?;
+    // Before any prompt operand, which must stay last.
+    let end = codesense_pty_core::agent_cli::operands_at(launch_args);
+    drop(Vec::splice(launch_args, end..end, argv));
     Ok(Some(id))
 }
 

@@ -497,7 +497,7 @@ fn emit_hook_status<R: tauri::Runtime>(
         .filter(|id| !str::is_empty(id))
         .map(str::to_owned);
     // The tab's own agent (a subagent's hook names its parent's) names the conversation a
-    // relaunch after a restart resumes. Only Claude Code posts these hooks.
+    // relaunch after a restart resumes. Only the project-hook CLI posts these hooks.
     if let (Some(conversation), None) = (Option::as_deref(&event.cli_session), &payload.agent_id) {
         use crate::commands::dashboard_launch::{DashboardLaunchState, ResumeFacts};
         if let Some(launch) = tauri::Manager::try_state::<DashboardLaunchState>(app) {
@@ -505,7 +505,7 @@ fn emit_hook_status<R: tauri::Runtime>(
                 &launch,
                 tab_session_id,
                 ResumeFacts {
-                    cli: codesense_pty_core::agent_cli::AgentCli::Claude,
+                    cli: codesense_pty_core::agent_cli::project_hook_cli(),
                     cli_session_id: String::from(conversation),
                     cwd: Option::map(Option::as_deref(&payload.cwd), std::path::PathBuf::from),
                 },

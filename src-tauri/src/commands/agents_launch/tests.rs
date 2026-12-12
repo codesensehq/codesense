@@ -295,6 +295,7 @@ fn two_claude_agents_in_one_folder_get_disjoint_files_that_live_with_their_sessi
         registry.stage_agent_launch(
             &id,
             StagedAgentLaunch {
+                resume: None,
                 queue_role: None,
                 agent_revision: prepared.agent.clone(),
                 settings,
@@ -354,6 +355,7 @@ fn two_claude_agents_in_one_folder_get_disjoint_files_that_live_with_their_sessi
     registry.stage_agent_launch(
         &id,
         StagedAgentLaunch {
+            resume: None,
             queue_role: None,
             agent_revision: prepared.agent.clone(),
             settings,
@@ -549,6 +551,7 @@ fn a_staged_binary_reaches_the_bind_telemetry_and_is_taken_with_the_launch() {
     registry.stage_agent_launch(
         "s1",
         StagedAgentLaunch {
+            resume: None,
             queue_role: None,
             agent_revision: "acme/api/backend/triage@1".into(),
             settings: None,
@@ -599,6 +602,7 @@ fn a_fresh_bind_clears_the_superseded_sessions_stamps_and_a_rebind_keeps_them() 
     registry.stage_agent_launch(
         "s1",
         StagedAgentLaunch {
+            resume: None,
             queue_role: None,
             agent_revision: "acme/api/backend/triage@1".into(),
             settings: Some(launch::LaunchSettingsFile::adopt(file.clone())),
@@ -653,6 +657,7 @@ fn a_consented_agent_launch_captures_its_raw_terminal_and_a_plain_successor_does
     registry.stage_agent_launch(
         "s1",
         StagedAgentLaunch {
+            resume: None,
             queue_role: None,
             agent_revision: "acme/api/backend/triage@1".into(),
             settings: None,
@@ -687,6 +692,7 @@ fn a_session_removed_before_its_bind_drops_its_staged_launch() {
     registry.stage_agent_launch(
         "unbound",
         StagedAgentLaunch {
+            resume: None,
             queue_role: None,
             agent_revision: "acme/api/backend/triage@1".into(),
             settings: Some(launch::LaunchSettingsFile::adopt(file.clone())),

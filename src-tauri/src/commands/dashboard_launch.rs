@@ -1496,6 +1496,8 @@ pub(crate) struct StagedAgentLaunch {
     pub binary: Option<super::deps::ResolvedAgentBinary>,
     /// What preparation knew about the launch, for its session record at bind.
     pub facts: Option<crate::session_usage::record::LaunchFacts>,
+    /// The conversation preparation gave the CLI, for the launch's record at bind.
+    pub resume: Option<persistence::ResumeFacts>,
 }
 
 /// How long a layout read that found no team for a handle stands before it is read again.
@@ -2029,15 +2031,20 @@ impl DashboardLaunchState {
     }
 
     /// The conversation the tab of launch `handle` resumes: this run's entry's, else the one
-    /// the record a prior run saved holds.
+    /// the record a prior run saved holds. One whose CLI didn't say where it runs (Codex, named
+    /// by its usage export) runs where the launch did.
     pub(crate) fn resume_of_handle(&self, handle: &str) -> Option<persistence::ResumeFacts> {
         let live = Option::and_then(HashMap::get(&self.lock().by_handle, handle), |entry| {
-            Option::clone(&entry.resume)
+            Some((Option::clone(&entry.resume)?, Option::clone(&entry.worktree_dir)))
         });
-        Option::or_else(live, || {
+        let (facts, launched_in) = Option::or_else(live, || {
             let guard = self.persistence.lock().unwrap_or_else(|e| e.into_inner());
             let record = persistence::Store::get(Option::as_ref(&*guard)?, handle)?;
-            Option::clone(&record.resume)
+            Some((Option::clone(&record.resume)?, Option::clone(&record.worktree_dir)))
+        })?;
+        Some(persistence::ResumeFacts {
+            cwd: Option::or(facts.cwd, launched_in),
+            ..facts
         })
     }
 
@@ -5081,6 +5088,9 @@ pub(crate) fn record_bound_launch(
     }
     if let Some(settings) = staged.settings {
         state.hold_launch_settings(handle, settings);
+    }
+    if let (true, Some(resume)) = (fresh, staged.resume) {
+        state.note_resume_of_handle(handle, resume);
     }
 }
 
@@ -10755,6 +10765,7 @@ pub(crate) mod tests {
         state.stage_agent_launch(
             "sess-r",
             StagedAgentLaunch {
+                resume: None,
                 queue_role: None,
                 agent_revision: "acme/dev/worker@3".into(),
                 settings: None,
