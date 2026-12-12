@@ -129,14 +129,14 @@ export function unavailableHere(
 ): string | undefined {
   const reason = action.unavailableReason?.();
   if (reason) return passesGate(action, state) ? reason : undefined;
-  const wantsWorkspace = action.scope === "workspace" && !action.tiles && !state.hasActiveWorkspace;
-  if (
-    wantsWorkspace &&
-    state.tilesOnScreen &&
-    passesGate(action, { ...state, hasActiveWorkspace: true })
-  )
-    return NEEDS_WORKSPACE;
-  return undefined;
+  // It would pass with a workspace focused: only the workspace stops it.
+  const needsWorkspace =
+    action.scope === "workspace" &&
+    !action.tiles &&
+    !state.hasActiveWorkspace &&
+    !!state.tilesOnScreen &&
+    passesGate(action, { ...state, hasActiveWorkspace: true });
+  return needsWorkspace ? NEEDS_WORKSPACE : undefined;
 }
 
 function passesGate(action: ShortcutAction, state: DispatchGateState): boolean {

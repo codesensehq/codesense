@@ -212,6 +212,12 @@ export function tileLayoutOf(scopeId: TileScopeId): TileLayout {
   };
 }
 
+/** Whether a tree's `leaves` hold a tile group: a leaf that is none of the team's `workspaces`. A
+ *  tree of workspaces alone keeps today's keys. */
+function holdsTileGroup(leaves: readonly string[], workspaces: ReadonlySet<string>): boolean {
+  return leaves.some((leaf) => !workspaces.has(leaf));
+}
+
 /** `teamKey`'s workspace leaves: their tabs are the workspace's own, so no tile tab joins one. */
 export function workspaceLeavesOf(teamKey: string): ReadonlySet<string> {
   return new Set((useViewerStore.getState().workspaces[teamKey] ?? []).map((w) => w.id));
@@ -235,9 +241,7 @@ function scopeOf(
   if (!tree && !anyTree && !seed) return null;
   const leaves = leafWorkspaceIds(tree);
   const workspaces = workspaceLeavesOf(teamKey);
-  if (!anyTree && !seed && !workspacesOnly && leaves.every((leaf) => workspaces.has(leaf))) {
-    return null;
-  }
+  if (!anyTree && !seed && !workspacesOnly && !holdsTileGroup(leaves, workspaces)) return null;
   const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey);
   // The tile-focus store first: it is the one source of truth, fed by focus, by a press into any
   // tile and by a frame's press (`tile-focus-feed.ts`), and it draws the focus edge. A press that
@@ -269,7 +273,16 @@ function groupsTakingNoOpens(workspaces: ReadonlySet<string>): ReadonlySet<strin
  *  its tree holds a group, not only workspaces. A workspace key's gate reads it, so a key works
  *  with tile groups alone on screen, before any workspace is open. */
 export function tilesOnScreen(): boolean {
-  return scopeOf(focusedScopeId()) !== null;
+  const scopeId = focusedScopeId();
+  if (!tileKeysOn() || !scopeId) return false;
+  const s = useViewerStore.getState();
+  const scope = resolveScope(s, scopeId);
+  if (!scope) return false;
+  // As `scopeOf` asks it, without building the scope the keys act on.
+  return holdsTileGroup(
+    leafWorkspaceIds(selectScopeTileRoot(s, scopeId)),
+    workspaceLeavesOf(scope.teamKey),
+  );
 }
 
 /** The tile the keys act on in `scopeId` (the active team by default): the one holding keyboard

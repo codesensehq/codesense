@@ -44,10 +44,11 @@ export function satelliteGate(): DispatchGateState {
  *  workspace, as `main`'s gate reads them. It has no Settings tab and no Agents row popup. */
 function shellGate(): DispatchGateState {
   const teamKey = getActiveTeamKey();
+  const hasActiveWorkspace = focusedWorkspaceOf(getViewerState(), teamKey) !== null;
   return {
     settingsPanelOpen: false,
-    hasActiveWorkspace: focusedWorkspaceOf(getViewerState(), teamKey) !== null,
-    tilesOnScreen: tilesOnScreen(),
+    hasActiveWorkspace,
+    tilesOnScreen: !hasActiveWorkspace && tilesOnScreen(),
     hasTeam: teamKey !== NO_TEAM_SENTINEL,
     rowPopupFocused: false,
   };

@@ -63,7 +63,8 @@ import { feedTileFocus } from "@/features/viewer/lib/tile-focus-feed";
 import { replayChord } from "@/features/browser/lib/browser-shortcuts";
 import { dispatchMenuAction } from "@/app/menu-action-dispatch";
 import { dispatchFrameKey } from "@/features/dashboard/components/html-viewer";
-import { parseKeystroke } from "./keystroke";
+import { keydown } from "@/test/keydown";
+import { parseKeystroke, SYMBOL_KEY_TO_CODE } from "./keystroke";
 import { SHORTCUT_ACTIONS, type ShortcutAction } from "./registry";
 
 installTerminalLayoutHarness();
@@ -191,7 +192,7 @@ function draw(): Record<Exclude<Place, "browser tile">, HTMLElement> & {
 }
 
 /** The `keydown` macOS gives a keystroke: ⌘ for CmdOrCtrl, the key's own code. */
-function eventInit(keystroke: string): KeyboardEventInit & { key: string } {
+function eventInit(keystroke: string): KeyboardEventInit & { key: string; code: string } {
   const parts = parseKeystroke(keystroke);
   const key =
     parts.key.length === 1 ? (parts.shift ? parts.key : parts.key.toLowerCase()) : parts.key;
@@ -199,7 +200,7 @@ function eventInit(keystroke: string): KeyboardEventInit & { key: string } {
     ? `Key${parts.key}`
     : /^[0-9]$/.test(parts.key)
       ? `Digit${parts.key}`
-      : (CODES[parts.key] ?? parts.key);
+      : (SYMBOL_KEY_TO_CODE[parts.key] ?? parts.key);
   return {
     key: parts.key === "Space" ? " " : key,
     code,
@@ -209,20 +210,6 @@ function eventInit(keystroke: string): KeyboardEventInit & { key: string } {
     shiftKey: parts.shift,
   };
 }
-const CODES: Record<string, string> = {
-  "[": "BracketLeft",
-  "]": "BracketRight",
-  "\\": "Backslash",
-  ";": "Semicolon",
-  "'": "Quote",
-  ",": "Comma",
-  ".": "Period",
-  "/": "Slash",
-  "`": "Backquote",
-  "-": "Minus",
-  "=": "Equal",
-  Space: "Space",
-};
 
 /** The actions a key can reach: bound by default, on this OS, acting in this layout. */
 function pressable(): ShortcutAction[] {
@@ -233,21 +220,17 @@ function pressable(): ShortcutAction[] {
 
 let stopFeed: () => void = () => {};
 let now = 0;
-const runs = new Map<string, ReturnType<typeof vi.fn>>();
-const realRuns = new Map<string, () => void>();
+const runs = new Map<string, { mock: { calls: unknown[] }; mockClear(): void }>();
 
 beforeAll(() => {
-  for (const action of SHORTCUT_ACTIONS) {
-    realRuns.set(action.id, action.run);
-    const spy = vi.fn();
-    runs.set(action.id, spy);
-    (action as { run: () => void }).run = spy;
-  }
+  for (const action of SHORTCUT_ACTIONS)
+    runs.set(
+      action.id,
+      vi.spyOn(action, "run").mockImplementation(() => {}),
+    );
 });
 afterAll(() => {
-  for (const action of SHORTCUT_ACTIONS) {
-    (action as { run: () => void }).run = realRuns.get(action.id)!;
-  }
+  for (const action of SHORTCUT_ACTIONS) vi.mocked(action.run).mockRestore();
 });
 
 async function seed(world: World) {
@@ -265,7 +248,7 @@ async function seed(world: World) {
   useOrgStore.setState({ activeOrgSlug: "acme", activeTeamName: "default" });
   // The shells' home: a workspace the host runs them in, as tiles, which the team's list doesn't
   // name.
-  if (!(world === "workspace"))
+  if (world !== "workspace")
     seedTerminalTabs(TEAM, HOME, [
       { session: SHELL, placement: "background", tags: { tile: HOME } },
     ]);
@@ -304,13 +287,11 @@ function pressAt(action: ShortcutAction, place: Place, targets: ReturnType<typeo
   } else if (place === "frame tile") {
     // The page's shim forwards the key; the host matches it with the window's gate.
     targets[place].focus();
-    dispatchFrameKey({ ...init, code: init.code ?? "" });
+    dispatchFrameKey(init);
   } else {
     const target = targets[place];
     target.focus();
-    target.dispatchEvent(
-      new KeyboardEvent("keydown", { ...init, bubbles: true, cancelable: true }),
-    );
+    target.dispatchEvent(keydown(init));
   }
   return runs.get(action.id)!.mock.calls.length > 0 || said.toast.mock.calls.length > 0;
 }

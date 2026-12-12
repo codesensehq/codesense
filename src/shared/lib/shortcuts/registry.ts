@@ -29,6 +29,7 @@ import {
   useAgentInboxRailStore,
 } from "@/features/viewer/stores/agent-inbox-rail-store";
 import { toast } from "sonner";
+import { NEEDS_WORKSPACE } from "./is-dispatchable";
 import {
   liveStoryDashboardDeps,
   openStoryDashboard,
@@ -355,6 +356,10 @@ export const ARRANGE_NOT_IN_RIGHT =
   "Not yet available: Arrange and Even sizes don't reach the right slot yet.";
 const arrangeNotInRight = () =>
   inRightSlot() && focusedSlotArea() === RIGHT_AREA ? ARRANGE_NOT_IN_RIGHT : undefined;
+
+/** A workspace key that acts on tiles, with no tile to act on and no workspace focused: it took
+ *  the key, so it says why nothing happened rather than nothing. */
+const sayNoWorkspace = () => void toast(NEEDS_WORKSPACE, { id: "needs-workspace" });
 
 export interface ShortcutAction {
   id: string;
@@ -1265,7 +1270,7 @@ const shortcutActions: readonly ShortcutAction[] = [
         // With tiles on, focus moves between the tiles.
         if (focusTileToward(dir)) return;
         const { teamKey, workspace } = getActiveWorkspaceContext();
-        if (!workspace) return;
+        if (!workspace) return sayNoWorkspace();
         // SW-EW-46 (D6): the panes are the tab-grid CELLS when the expanded
         // workspace is gridded, else the workspace tiles (today). Same geometric
         // resolver either way — only the pane id + switch action differ.
@@ -1545,7 +1550,7 @@ const shortcutActions: readonly ShortcutAction[] = [
       // Tiles on: a focused file tile exports its own file.
       if (exportFocusedFileTile()) return;
       const { teamKey, workspace, sourceRepoSlug, repoPath } = getActiveWorkspaceContext();
-      if (!workspace) return;
+      if (!workspace) return sayNoWorkspace();
       // T.4 Phase 5: activeTab is team-keyed.
       const tab = useViewerStore.getState().activeTab[teamKey];
       if (!tab) return;
@@ -1660,7 +1665,7 @@ const shortcutActions: readonly ShortcutAction[] = [
       // With tiles on and an agent tile focused, a new shell tab in that tile.
       if (newShellInFocusedAgentTile(teamKey)) return;
       // Tile groups alone: the focused tile takes the shell, as its + New tab's Terminal row.
-      if (!workspace) return void newShellInFocusedTile(teamKey);
+      if (!workspace) return void (newShellInFocusedTile(teamKey) || sayNoWorkspace());
       newTerminalTab(teamKey, workspace.id);
     },
   },
@@ -1800,7 +1805,7 @@ const shortcutActions: readonly ShortcutAction[] = [
       // With tiles on and a tile focused, a new shell in a new tile right of it, workspace or
       // none: the status line says when there is none to start it in.
       if (splitFocusedTileWithShell(teamKey)) return;
-      if (!workspace) return;
+      if (!workspace) return sayNoWorkspace();
       if (!splitTerminal(teamKey)) flashBlockedNavForWorkspace(workspace.id, "pulse");
     },
   },

@@ -28,8 +28,13 @@ import { focusActiveWorkspaceTerminal } from "@/features/viewer/lib/focus-cascad
 import { buildTeamKey, parseTeamKey } from "@/shared/lib/team-key";
 import { useViewerStore, selectFocusedSession } from "@/shared/stores/viewer-store";
 import { messageFrameHeight } from "@/features/weft/lib/inbox-message-frame";
-import { matchShortcut } from "@/shared/hooks/handle-shortcut-keydown";
-import { dispatchFrameShortcut, getMenuActionGate } from "@/app/menu-action-dispatch";
+import {
+  matchShortcut,
+  sayUnavailable,
+  windowDispatchGate,
+} from "@/shared/hooks/handle-shortcut-keydown";
+import { unavailableHere } from "@/shared/lib/shortcuts/is-dispatchable";
+import { dispatchFrameShortcut } from "@/app/menu-action-dispatch";
 import { useShortcutsStore } from "@/shared/stores/shortcuts-store";
 import {
   registerRenderedDocument,
@@ -315,14 +320,21 @@ export function dispatchFrameKey(
   textFieldTarget = false,
 ): boolean {
   const main = isMainWindow();
+  const gate = main ? windowDispatchGate() : satelliteGate();
   const action = matchShortcut(
     keydownEvent(key),
     useShortcutsStore.getState().shortcuts,
-    main ? getMenuActionGate() : satelliteGate(),
+    gate,
     editorTarget,
     textFieldTarget,
   );
   if (!action) return false;
+  // A key that can't act here says why, in this window: forwarded, it would act on `main`'s own.
+  const reason = unavailableHere(action, gate);
+  if (reason) {
+    sayUnavailable(action, reason);
+    return true;
+  }
   if (main) {
     dispatchFrameShortcut(action.id);
     return true;
