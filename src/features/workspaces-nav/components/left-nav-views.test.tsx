@@ -11,12 +11,13 @@ vi.mock("./nav-agents-section", () => ({
     return <p>agents</p>;
   },
 }));
-vi.mock("./workspaces-list", () => ({
-  WorkspacesList: () => {
+vi.mock("./workspaces-tree", () => ({
+  WorkspacesTree: () => {
     useEffect(() => void mounts.workspaces++, []);
     return <p>workspaces</p>;
   },
 }));
+vi.mock("./workspaces-list", () => ({ CurrentWorkspaceTiles: () => <p>tiles</p> }));
 vi.mock("./left-nav-toggle", () => ({ LeftNavToggle: () => null }));
 const docs = vi.hoisted(() => ({ open: vi.fn(() => true) }));
 vi.mock("@/features/org/lib/codesense-docs-landing", () => ({ openCodesenseDocs: docs.open }));
@@ -50,6 +51,39 @@ describe("LeftNavViews", () => {
         expect(pane(id)?.hidden ?? true).toBe(id !== view);
     }
     expect(mounts).toEqual({ agents: 1, workspaces: 1, context: 1 });
+  });
+
+  it("moves the file list into the Files section while it is unfolded, never mounting it again", () => {
+    render(
+      <LeftNavViews on teamKey="org:team" view="workspaces" onChange={() => {}}>
+        <Context />
+      </LeftNavViews>,
+    );
+    const files = screen.getByRole("button", { name: "Files" });
+    expect(files.getAttribute("aria-expanded")).toBe("false");
+    expect(pane("context")?.contains(screen.getByText("context"))).toBe(true);
+
+    act(() => files.click());
+    expect(pane("workspaces")?.contains(screen.getByText("context"))).toBe(true);
+    act(() => files.click());
+    expect(pane("context")?.contains(screen.getByText("context"))).toBe(true);
+    expect(mounts.context).toBe(1);
+  });
+
+  it("lands on Workspaces unfolded, Open and Files folded", () => {
+    render(
+      <LeftNavViews on teamKey="org:team" view="workspaces" onChange={() => {}}>
+        <Context />
+      </LeftNavViews>,
+    );
+    const folded = (name: string) =>
+      screen.getByRole("button", { name }).getAttribute("aria-expanded");
+    expect([folded("Open"), folded("Files"), folded("Workspaces")]).toEqual([
+      "false",
+      "false",
+      "true",
+    ]);
+    expect(screen.getByText("workspaces")).toBeTruthy();
   });
 
   it("has no Docs row: the docs are an app, opened from a + menu or Help", () => {

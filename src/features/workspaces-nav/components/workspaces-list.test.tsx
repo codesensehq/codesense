@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
- * The Workspaces list, as a person reads it: a story workspace's agents sit in its tile groups,
- * a workspace no area shows reads its own layout, no row has a dot, no "No workspace" row, rows
- * of one name are told apart by folder, and the empty state shows only with no rows.
+ * The Workspaces tree's rows and the workspace view's Open section, as a person reads them: the
+ * current workspace's agents sit in its tile groups, no row has a dot, rows of one name are told
+ * apart by folder, and rows nest, drag, close and search.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -61,7 +61,14 @@ vi.mock("@/features/shell/slots/slot-areas", async (original) => ({
 }));
 
 import { renderHook } from "@testing-library/react";
-import { useReveal, WorkspacesList } from "@/features/workspaces-nav/components/workspaces-list";
+import {
+  CurrentWorkspaceTiles,
+  useReveal,
+  WorkspacesList,
+} from "@/features/workspaces-nav/components/workspaces-list";
+import { WorkspacesTree } from "@/features/workspaces-nav/components/workspaces-tree";
+import { useOrgStore } from "@/shared/stores/org-store";
+import type { Org } from "@/shared/types/domain";
 import { requestWorkspaceReveal } from "@/features/workspaces-nav/lib/workspace-reveal-request";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useTileFocus } from "@/shared/stores/tile-focus";
@@ -82,6 +89,7 @@ import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
 import type { AgentSessionRow } from "@/tauri/commands";
 
 import { rememberClosedStory, resetClosedStoriesForTests } from "../lib/closed-stories";
+import { moveWorkspace } from "../lib/workspace-placement";
 import { resetStoredLayoutsForTests, useStoredLayouts } from "../lib/stored-layouts";
 
 const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
@@ -111,9 +119,32 @@ afterEach(() => {
 });
 
 const open = (name: RegExp | string) =>
-  fireEvent.click(screen.getByRole("button", { name: new RegExp(`^Show ${name}'s tiles$`) }));
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(`^Show ${name}'s workspaces$`) }));
 
-describe("a story workspace with agents", () => {
+/** The Workspaces tree with the test team's one context repo, which starts open. */
+const renderTree = () => {
+  useOrgStore.setState({
+    orgs: [
+      {
+        slug: "acme",
+        display_name: "Acme",
+        org_root: "/ctx/acme",
+        teams: [{ name: "delivery", source_repos: [] }],
+      } as unknown as Org,
+    ],
+    disabledOrgSlugs: [],
+    lastTeamByOrgSlug: {},
+  });
+  return render(<WorkspacesTree teamKey={TEAM} />);
+};
+
+/** The Open section, showing `id`'s tile groups. */
+const renderTiles = (id: string) => {
+  useViewerStore.setState((s) => ({ activeWorkspace: { ...s.activeWorkspace, [TEAM]: id } }));
+  return render(<CurrentWorkspaceTiles teamKey={TEAM} />);
+};
+
+describe("the Open section: the current workspace's tiles, its agents among them", () => {
   it("lists 8 agents in its tile groups, with no 'No tiles', no flat rows and no dot", () => {
     const ws = storyWs("story-1");
     seedStrip([ws]);
@@ -125,8 +156,7 @@ describe("a story workspace with agents", () => {
       sizes: [1, 1, 1],
       children: [leaf(ws.id), leaf("tile-a"), leaf("tile-b")],
     } as MosaicNode;
-    render(<WorkspacesList teamKey={TEAM} />);
-    open("story-1");
+    renderTiles(ws.id);
     // The file isn't read yet: placeholders, not "No tiles".
     expect(screen.queryByText("No tiles")).toBeNull();
     act(() =>
@@ -161,40 +191,12 @@ describe("a story workspace with agents", () => {
   it("marks an unreadable layout and offers to open it", () => {
     const ws = storyWs("story-2");
     seedStrip([ws]);
-    render(<WorkspacesList teamKey={TEAM} />);
-    open("story-2");
+    renderTiles(ws.id);
     act(() =>
       useStoredLayouts.setState({ byKey: { [workspaceKey(TEAM, ws)]: { status: "error" } } }),
     );
     expect(screen.getByText(/Layout unavailable/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open it" })).toBeInTheDocument();
-  });
-
-  it("drops the chevron, and says nothing, once the layout is read and holds no tiles", () => {
-    const ws = storyWs("story-3");
-    seedStrip([ws]);
-    render(<WorkspacesList teamKey={TEAM} />);
-    open("story-3");
-    expect(screen.queryByText("No tiles")).toBeNull();
-    act(() =>
-      useStoredLayouts.setState({
-        byKey: {
-          [workspaceKey(TEAM, ws)]: {
-            status: "ready",
-            tree: leaf(ws.id),
-            tabs: new Map(),
-            minimized: [],
-          },
-        },
-      }),
-    );
-    // Nothing to open: no "No tiles" line, no chevron, and the row is not an open/closed item.
-    expect(screen.queryByText("No tiles")).toBeNull();
-    expect(screen.queryByRole("button", { name: /story-3's tiles$/ })).toBeNull();
-    expect(screen.queryByRole("group", { name: "story-3's tiles" })).toBeNull();
-    expect(
-      document.querySelector(`[data-workspace-row="${ws.id}"]`)?.closest("[role=treeitem]"),
-    ).not.toHaveAttribute("aria-expanded");
   });
 });
 
@@ -203,7 +205,7 @@ describe("icons and names", () => {
     const a = { ...shellWs("alpha"), cwd: "/code/site-ctx/content" };
     const b = { ...shellWs("beta"), cwd: "/code/docs-main/content" };
     seedStrip([a, b]);
-    render(<WorkspacesList teamKey={TEAM} />);
+    renderTree();
     const icons = document.querySelectorAll("[data-workspace-icon]");
     expect(icons).toHaveLength(2);
     for (const icon of icons) {
@@ -218,19 +220,6 @@ describe("icons and names", () => {
   });
 });
 
-describe("the empty state", () => {
-  it("shows with no rows, and not above or below rows", () => {
-    seedStrip([]);
-    const { unmount } = render(<WorkspacesList teamKey={TEAM} />);
-    expect(screen.getByText("No workspaces yet")).toBeInTheDocument();
-    unmount();
-    seedStrip([shellWs("one")]);
-    render(<WorkspacesList teamKey={TEAM} />);
-    expect(screen.queryByText("No workspaces yet")).toBeNull();
-    expect(within(screen.getByRole("tree")).getAllByRole("treeitem").length).toBeGreaterThan(0);
-  });
-});
-
 describe("a workspace is just open or closed", () => {
   afterEach(() => resetNamedWorkspacesForTests());
 
@@ -240,7 +229,7 @@ describe("a workspace is just open or closed", () => {
     createNamedWorkspace({ name: "Fresh", createdBy: "person" });
     const gone = createNamedWorkspace({ name: "Gone", createdBy: "person" });
     closeNamedWorkspace(gone);
-    render(<WorkspacesList teamKey={TEAM} />);
+    renderTree();
     const fresh = screen.getByRole("treeitem", { name: /^Fresh, open/ });
     const closed = screen.getByRole("treeitem", { name: /^Gone, closed/ });
     expect(fresh).toBeInTheDocument();
@@ -269,24 +258,20 @@ describe("nested workspaces", () => {
     useViewerStore.setState({
       workspaceParentsByRepo: {},
       workspaceParentsMigrated: {},
-      workspaceDrillByRepo: {},
     });
     localStorage.clear();
   });
 
-  it("shows a child under its parent after the parent's tiles, behind a 1px separator", () => {
+  it("shows a child under its parent, counted while the parent is collapsed", () => {
     seedStrip([a, b, c]);
     nest({ [b.id]: a.id });
-    render(<WorkspacesList teamKey={TEAM} />);
+    renderTree();
     expect(document.querySelector(`[data-workspace-row="${b.id}"]`)).toBeNull();
     const roll = document.querySelector("[data-rollup]");
     expect(roll?.textContent).toBe("1");
     open("checkout");
     expect(document.querySelector("[data-rollup]")).toBeNull();
-    const sep = document.querySelector("[data-nested-separator]");
-    expect(sep).not.toBeNull();
     const child = document.querySelector(`[data-workspace-row="${b.id}"]`)!;
-    expect(sep!.compareDocumentPosition(child) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(child.getAttribute("data-depth")).toBe("1");
     expect(screen.getByRole("group", { name: "checkout's workspaces" })).toContainElement(
       child as HTMLElement,
@@ -295,17 +280,17 @@ describe("nested workspaces", () => {
 
   it("looks as it does today when nothing is nested", () => {
     seedStrip([a, b]);
-    render(<WorkspacesList teamKey={TEAM} />);
+    renderTree();
     expect(document.querySelector("[data-rollup]")).toBeNull();
     expect(document.querySelector("[data-depth]")).toBeNull();
-    open("checkout");
-    expect(document.querySelector("[data-nested-separator]")).toBeNull();
+    // A workspace with no child workspaces has nothing to open.
+    expect(screen.queryByRole("button", { name: "Show checkout's workspaces" })).toBeNull();
   });
 
   it("shows a search match under its parents, open", () => {
     seedStrip([a, b, c]);
     nest({ [b.id]: a.id });
-    render(<WorkspacesList teamKey={TEAM} />);
+    renderTree();
     fireEvent.change(screen.getByRole("searchbox", { name: "Find a workspace" }), {
       target: { value: "payments" },
     });
@@ -341,7 +326,7 @@ describe("nested workspaces", () => {
   it("nests a dragged workspace under the one it is dropped on, and drops it beside a row", () => {
     seedStrip([a, b, c]);
     nest({ [b.id]: a.id });
-    render(<WorkspacesList teamKey={TEAM} />);
+    renderTree();
     open("checkout");
     expect(drag(c.id, a.id).over).toBe(false);
     expect(parentsNow()).toEqual({ [b.id]: a.id, [c.id]: a.id });
@@ -367,7 +352,7 @@ describe("nested workspaces", () => {
   it("refuses a drop onto itself or a descendant: no drop cursor, nothing moves", () => {
     seedStrip([a, b, c]);
     nest({ [b.id]: a.id });
-    render(<WorkspacesList teamKey={TEAM} />);
+    renderTree();
     open("checkout");
     const transfer = dataTransfer();
     fireEvent.dragStart(rowEl(a.id), { dataTransfer: transfer });
@@ -392,7 +377,7 @@ describe("nested workspaces", () => {
     try {
       seedStrip([a, b, c]);
       nest({ [b.id]: a.id });
-      render(<WorkspacesList teamKey={TEAM} />);
+      renderTree();
       const transfer = dataTransfer();
       fireEvent.dragStart(rowEl(c.id), { dataTransfer: transfer });
       fireEvent.dragOver(rowEl(a.id), { dataTransfer: transfer });
@@ -405,63 +390,10 @@ describe("nested workspaces", () => {
     }
   });
 
-  it("drills into a workspace: its subtree is the list, under a trail, until Esc or back", () => {
-    seedStrip([a, b, c]);
-    nest({ [b.id]: a.id });
-    render(<WorkspacesList teamKey={TEAM} />);
-    // ⌘↓ drills in; the row draws no drill button of its own.
-    expect(screen.queryByRole("button", { name: /^Drill into/ })).toBeNull();
-    fireEvent.keyDown(nameButton(a.id), { key: "ArrowDown", metaKey: true });
-    expect(useViewerStore.getState().workspaceDrillByRepo).toEqual({ acme: a.id });
-    expect(rowEl(c.id)).toBeNull();
-    expect(rowEl(b.id)).not.toBeNull();
-    const trail = screen.getByRole("navigation", { name: "Drilled into" });
-    expect(trail.textContent).toBe("All workspacescheckout");
-    // The list has focus on the root, so Esc reaches it.
-    expect(document.activeElement).toBe(nameButton(a.id));
-    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-    expect(useViewerStore.getState().workspaceDrillByRepo).toEqual({});
-    expect(rowEl(c.id)).not.toBeNull();
-    expect(screen.queryByTestId("workspaces-drill-trail")).toBeNull();
-  });
-
-  it("walks the trail of a nested drill, one level back at a time, and searches inside it", () => {
+  it("goes to the parent row on ←, expands on →, and to the top of the tree on ⌘↑", () => {
     seedStrip([a, b, c]);
     nest({ [b.id]: a.id, [c.id]: b.id });
-    useViewerStore.setState({ workspaceDrillByRepo: { acme: b.id } });
-    render(<WorkspacesList teamKey={TEAM} />);
-    expect(screen.getByRole("navigation", { name: "Drilled into" }).textContent).toBe(
-      "All workspacescheckoutpayments",
-    );
-    expect(rowEl(a.id)).toBeNull();
-    fireEvent.change(screen.getByRole("searchbox", { name: "Find a workspace" }), {
-      target: { value: "research" },
-    });
-    expect(rowEl(c.id)).not.toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    expect(useViewerStore.getState().workspaceDrillByRepo).toEqual({ acme: a.id });
-    fireEvent.click(screen.getByRole("button", { name: "All workspaces" }));
-    expect(useViewerStore.getState().workspaceDrillByRepo).toEqual({});
-  });
-
-  it("keeps what was open while drilled in, and shows the whole list when the drill's workspace is gone", () => {
-    seedStrip([a, b, c]);
-    nest({ [b.id]: a.id });
-    render(<WorkspacesList teamKey={TEAM} />);
-    open("checkout");
-    nameButton(a.id).focus();
-    fireEvent.keyDown(nameButton(a.id), { key: "ArrowDown", metaKey: true });
-    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-    expect(rowEl(b.id)).not.toBeNull();
-    act(() => useViewerStore.setState({ workspaceDrillByRepo: { acme: "gone" } }));
-    expect(rowEl(c.id)).not.toBeNull();
-    expect(screen.queryByTestId("workspaces-drill-trail")).toBeNull();
-  });
-
-  it("goes to the parent row on ←, expands on →, and to the top-level row on ⌘↑", () => {
-    seedStrip([a, b, c]);
-    nest({ [b.id]: a.id, [c.id]: b.id });
-    render(<WorkspacesList teamKey={TEAM} />);
+    renderTree();
     open("checkout");
     open("payments");
     nameButton(c.id).focus();
@@ -476,18 +408,13 @@ describe("nested workspaces", () => {
     fireEvent.keyDown(nameButton(b.id), { key: "ArrowRight" });
     expect(rowEl(c.id)).not.toBeNull();
     fireEvent.keyDown(nameButton(c.id), { key: "ArrowUp", metaKey: true });
-    expect(document.activeElement).toBe(nameButton(a.id));
-    // ⌘↓ drills into a row with workspaces inside; a leaf has nothing to drill into.
-    fireEvent.keyDown(nameButton(c.id), { key: "ArrowDown", metaKey: true });
-    expect(useViewerStore.getState().workspaceDrillByRepo).toEqual({});
-    fireEvent.keyDown(nameButton(b.id), { key: "ArrowDown", metaKey: true });
-    expect(useViewerStore.getState().workspaceDrillByRepo).toEqual({ acme: b.id });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /^All workspaces, / }));
   });
 
   it("draws no group sections: a saved group is not a header", () => {
     seedStrip([a, b]);
     useViewerStore.setState({ workspaceParentsMigrated: { acme: true } });
-    render(<WorkspacesList teamKey={TEAM} />);
+    renderTree();
     expect(document.querySelector("[data-workspace-group]")).toBeNull();
   });
 });
@@ -505,18 +432,24 @@ describe("the one list: open first, then closed", () => {
     useViewerStore.setState({ workspaceParentsByRepo: {}, trayOrderByTeam: {} });
   });
 
-  it("offers no sort: the open workspaces head the list, and the closed ones sit under Closed", () => {
-    seedStrip([a, b]);
-    render(<WorkspacesList teamKey={TEAM} />);
+  it("offers no sort and no sections: the open workspaces head the list, then the closed", () => {
+    resetNamedWorkspacesForTests();
+    seedStrip([a]);
+    closeNamedWorkspace(createNamedWorkspace({ name: "Archive", createdBy: "person" }));
+    renderTree();
     expect(screen.queryByTestId("workspaces-sort")).toBeNull();
-    expect(screen.queryByTestId("workspaces-show-all")).toBeNull();
-    expect(screen.getByText("Open")).toBeInTheDocument();
+    expect(screen.queryByText("Closed")).toBeNull();
+    const names = [...document.querySelectorAll("[data-workspace-row]")].map((el) =>
+      el.getAttribute("data-state"),
+    );
+    expect(names).toEqual(["open", "closed"]);
+    resetNamedWorkspacesForTests();
   });
 
   it("shows each open row's ⌘1…9 number from the tray order", () => {
     seedStrip([a, b, c]);
     act(() => useViewerStore.setState({ trayOrderByTeam: { [TEAM]: [b.id, a.id] } }));
-    render(<WorkspacesList teamKey={TEAM} />);
+    renderTree();
     expect(rowEl(b.id).querySelector("[data-jump-slot]")?.textContent).toBe("1");
     expect(rowEl(a.id).querySelector("[data-jump-slot]")?.textContent).toBe("2");
     expect(rowEl(c.id).querySelector("[data-jump-slot]")).toBeNull();
@@ -532,7 +465,7 @@ describe("the one list: open first, then closed", () => {
       children: [],
     }));
     waiting.set = new Set(["term-tab-1", "term-tab-3"]);
-    render(<WorkspacesList teamKey={TEAM} />);
+    renderTree();
     // Collapsed, the parent carries its child's two.
     expect(rowEl(a.id).querySelector("[data-needs-you]")?.textContent).toBe("2");
     open("checkout");
@@ -544,7 +477,7 @@ describe("the one list: open first, then closed", () => {
     seedStrip([a, b]);
     party.unread = { [`generic:${a.cwd}`]: 3 };
     party.opened = [];
-    render(<WorkspacesList teamKey={TEAM} />);
+    renderTree();
     const count = rowEl(a.id).querySelector<HTMLElement>("[data-party-count]");
     expect(count?.textContent).toBe("◉3");
     expect(rowEl(b.id).querySelector("[data-party-count]")).toBeNull();
@@ -558,7 +491,7 @@ describe("the one list: open first, then closed", () => {
   it("selects on click without opening the row; the chevron or Space opens it", () => {
     seedStrip([a, b]);
     act(() => useViewerStore.setState({ workspaceParentsByRepo: { acme: { [b.id]: a.id } } }));
-    render(<WorkspacesList teamKey={TEAM} />);
+    renderTree();
     fireEvent.click(nameButton(a.id));
     expect(useViewerStore.getState().activeWorkspace[TEAM]).toBe(a.id);
     expect(document.querySelector(`[data-workspace-row="${b.id}"]`)).toBeNull();
@@ -568,7 +501,7 @@ describe("the one list: open first, then closed", () => {
 
   it("has one Tab stop for the whole tree, which follows focus", () => {
     seedStrip([a, b, c]);
-    render(<WorkspacesList teamKey={TEAM} />);
+    renderTree();
     const tree = screen.getByRole("tree", { name: "Workspaces" });
     const stops = () =>
       [...tree.querySelectorAll<HTMLElement>("[data-tree-nav]")].filter((el) => el.tabIndex === 0);
@@ -587,7 +520,7 @@ describe("the one list: open first, then closed", () => {
     });
     try {
       seedStrip([a, b, c]);
-      render(<WorkspacesList teamKey={TEAM} />);
+      renderTree();
       act(() =>
         useViewerStore.setState((s) => ({
           activeWorkspace: { ...s.activeWorkspace, [TEAM]: c.id },
@@ -622,7 +555,7 @@ describe("Close stops the workspace's agents", () => {
   it("closes a leaf whose agents are idle at once, with no dialog", async () => {
     seedStrip([a, b]);
     nodes.list = [agentIn(1, a.id, "idle")];
-    render(<WorkspacesList teamKey={TEAM} />);
+    renderTree();
     fireEvent.click(closeButton(a.id));
     expect(screen.queryByTestId("workspace-close-confirm")).toBeNull();
     await vi.waitFor(() => expect(closed.ids).toEqual([a.id]));
@@ -631,7 +564,7 @@ describe("Close stops the workspace's agents", () => {
   it("asks first when an agent is working, naming it; Cancel closes nothing", async () => {
     seedStrip([a, b]);
     nodes.list = [agentIn(1, a.id, "thinking"), agentIn(2, a.id, "idle")];
-    render(<WorkspacesList teamKey={TEAM} />);
+    renderTree();
     fireEvent.click(closeButton(a.id));
     const dialog = await screen.findByTestId("workspace-close-confirm");
     expect(dialog.querySelector('[data-closing-agent="agent-1"]')).toHaveAttribute("data-busy");
@@ -651,7 +584,7 @@ describe("Close stops the workspace's agents", () => {
     seedStrip([a, b]);
     act(() => useViewerStore.setState({ workspaceParentsByRepo: { acme: { [b.id]: a.id } } }));
     nodes.list = [agentIn(1, a.id, "idle"), agentIn(2, b.id, "idle")];
-    render(<WorkspacesList teamKey={TEAM} />);
+    renderTree();
     fireEvent.click(closeButton(a.id));
     const dialog = await screen.findByTestId("workspace-close-confirm");
     expect(dialog.querySelectorAll("[data-closing-workspace]")).toHaveLength(2);
@@ -661,7 +594,7 @@ describe("Close stops the workspace's agents", () => {
 
   it("closes the focused row on Delete, with the same rules", async () => {
     seedStrip([a, b]);
-    render(<WorkspacesList teamKey={TEAM} />);
+    renderTree();
     const name = rowEl(b.id).querySelector<HTMLElement>("[data-tree-nav]")!;
     fireEvent.keyDown(name, { key: "Delete" });
     await vi.waitFor(() => expect(closed.ids).toEqual([b.id]));
@@ -674,7 +607,7 @@ describe("a story workspace closed from the list", () => {
     useViewerStore.setState({ workspaceParentsByRepo: {} });
   });
 
-  it("keeps its row under Closed, nested under its parent, until it opens again", () => {
+  it("keeps its row, closed and nested under its parent, until it opens again", () => {
     const parent = shellWs("checkout");
     const story = storyWs("431");
     seedStrip([parent]);
@@ -687,7 +620,7 @@ describe("a story workspace closed from the list", () => {
       storyId: "431",
       closedAtMs: 1,
     });
-    render(<WorkspacesList teamKey={TEAM} />);
+    renderTree();
     // Collapsed, the parent counts it; open, it shows closed at depth 1.
     expect(document.querySelector("[data-rollup]")?.textContent).toBe("1");
     open("checkout");
@@ -702,12 +635,11 @@ describe("a story workspace closed from the list", () => {
   });
 });
 
-describe("tile groups and search keys", () => {
+describe("the Open section's tile groups", () => {
   const seedTwoGroups = (id: string) => {
     const ws = storyWs(id);
     seedStrip([ws]);
-    render(<WorkspacesList teamKey={TEAM} />);
-    open(id);
+    renderTiles(ws.id);
     act(() =>
       useStoredLayouts.setState({
         byKey: {
@@ -760,17 +692,19 @@ describe("tile groups and search keys", () => {
   });
 
   it("starts a search when a letter is typed on a row, and ⌘F goes to the search", () => {
-    seedTwoGroups("story-ta");
+    seedStrip([storyWs("story-ta"), shellWs("checkout")]);
+    renderTree();
     const search = screen.getByRole("searchbox", { name: "Find a workspace" });
-    groupButton("tile-a").focus();
-    fireEvent.keyDown(groupButton("tile-a"), { key: "f", metaKey: true });
+    const row = screen.getByRole("button", { name: "checkout" });
+    row.focus();
+    fireEvent.keyDown(row, { key: "f", metaKey: true });
     expect(document.activeElement).toBe(search);
     expect(search).toHaveValue("");
     // A key with ⌘ or ⌥, or Space (which toggles the row), types nothing.
-    fireEvent.keyDown(groupButton("tile-b"), { key: "x", altKey: true });
-    fireEvent.keyDown(groupButton("tile-b"), { key: " " });
+    fireEvent.keyDown(row, { key: "x", altKey: true });
+    fireEvent.keyDown(row, { key: " " });
     expect(search).toHaveValue("");
-    fireEvent.keyDown(groupButton("tile-b"), { key: "p" });
+    fireEvent.keyDown(row, { key: "p" });
     expect(document.activeElement).toBe(search);
     expect(search).toHaveValue("p");
   });
@@ -826,7 +760,7 @@ describe("the nav scrolls only when the main area's workspace changes", () => {
       const a = shellWs("checkout");
       const b = shellWs("payments");
       seedStrip([a, b]);
-      render(<WorkspacesList teamKey={TEAM} />);
+      renderTree();
       scrolled.length = 0;
       act(() => requestWorkspaceReveal(TEAM, b.id));
       expect(scrolled).toEqual([b.id]);
@@ -834,5 +768,63 @@ describe("the nav scrolls only when the main area's workspace changes", () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe("one repo's part of the Workspaces tree", () => {
+  beforeEach(() => {
+    resetNamedWorkspacesForTests();
+    useViewerStore.setState({ activeWorkspace: {}, workspaceParentsByRepo: {} });
+  });
+
+  const part = (over: Partial<{ query: string; current: boolean }> = {}) => ({
+    query: "",
+    current: true,
+    holds: (cwd: string | undefined) => !cwd?.startsWith("/elsewhere"),
+    ...over,
+  });
+
+  it("lists the repo's workspaces only, opening to child workspaces and never tiles", () => {
+    const parent = createNamedWorkspace({ name: "Invoice app", createdBy: "person" });
+    const child = createNamedWorkspace({ name: "Backend", createdBy: "person" });
+    createNamedWorkspace({ name: "Other repo's", cwd: "/elsewhere/x", createdBy: "person" });
+    moveWorkspace(TEAM, child, parent);
+    render(<WorkspacesList teamKey={TEAM} part={part()} />);
+    expect(screen.getByTestId("workspaces-tree-part")).toBeTruthy();
+    expect(screen.queryByText("Other repo's")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Find a workspace" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show Invoice app's workspaces" }));
+    expect(screen.getByText("Backend")).toBeTruthy();
+    expect(document.querySelector("[data-nested-separator]")).toBeNull();
+  });
+
+  it("highlights the current workspace and marks the trail through its parents", () => {
+    const parent = createNamedWorkspace({ name: "Invoice app", createdBy: "person" });
+    const child = createNamedWorkspace({ name: "Backend", createdBy: "person" });
+    moveWorkspace(TEAM, child, parent);
+    useViewerStore.setState({ activeWorkspace: { [TEAM]: child } });
+    render(<WorkspacesList teamKey={TEAM} part={part()} />);
+    const rowOf = (id: string) => document.querySelector(`[data-workspace-row="${id}"]`)!;
+    const show = screen.queryByRole("button", { name: "Show Invoice app's workspaces" });
+    if (show) fireEvent.click(show);
+    expect(rowOf(parent).classList.contains("cs-workspace-trail")).toBe(true);
+    expect(rowOf(child).classList.contains("cs-workspace-card-selected")).toBe(true);
+    expect(rowOf(child).classList.contains("cs-workspace-trail")).toBe(false);
+  });
+
+  it("has no current workspace in a repo the window doesn't show", () => {
+    const id = createNamedWorkspace({ name: "Invoice app", createdBy: "person" });
+    useViewerStore.setState({ activeWorkspace: { [TEAM]: id } });
+    render(<WorkspacesList teamKey={TEAM} part={part({ current: false })} />);
+    const el = document.querySelector(`[data-workspace-row="${id}"]`)!;
+    expect(el.classList.contains("cs-workspace-card-selected")).toBe(false);
+  });
+
+  it("searches with the tree's query", () => {
+    createNamedWorkspace({ name: "Invoice app", createdBy: "person" });
+    createNamedWorkspace({ name: "Hiring", createdBy: "person" });
+    render(<WorkspacesList teamKey={TEAM} part={part({ query: "hir" })} />);
+    expect(screen.queryByText("Invoice app")).toBeNull();
+    expect(screen.getByText("Hir")).toBeTruthy();
   });
 });

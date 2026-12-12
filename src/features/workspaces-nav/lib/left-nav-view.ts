@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
- * Which view the left nav shows: Context, Agents or Workspaces, in that order. The choice is kept per local
- * profile, so each person on this Mac comes back to the view they left. With tiles off the nav
- * is today's nav, Context only.
+ * Which view the left nav shows: Context, Agents or Workspaces, in that order. Launch always
+ * lands on Workspaces, the workspace view; a choice is kept per local profile until the app
+ * quits. With tiles off the nav is today's nav, Context only.
  */
 import { useEffect, useState } from "react";
 import { create } from "zustand";
@@ -21,50 +21,15 @@ export const LEFT_NAV_VIEWS: readonly { id: LeftNavView; label: string }[] = [
   { id: "workspaces", label: "Workspaces" },
 ];
 
-const STORAGE_KEY = "codesense.left-nav-view";
-/** The Workspaces list is the one list of workspaces, so the nav opens on it until the person
- *  picks another view; a saved choice is kept. */
+/** Where launch lands: the workspace view, with the tree of every workspace. */
 const DEFAULT_VIEW: LeftNavView = "workspaces";
-
-const isView = (value: unknown): value is LeftNavView => LEFT_NAV_VIEWS.some((v) => v.id === value);
-
-/** Each profile's choice, by principal. A bad entry reads as never chosen. */
-export function readNavViews(raw: string | null): Record<string, LeftNavView> {
-  if (!raw) return {};
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    return Object.fromEntries(Object.entries(parsed).filter(([, v]) => isView(v))) as Record<
-      string,
-      LeftNavView
-    >;
-  } catch {
-    return {};
-  }
-}
-
-function load(): Record<string, LeftNavView> {
-  try {
-    return readNavViews(globalThis.localStorage?.getItem(STORAGE_KEY) ?? null);
-  } catch {
-    return {};
-  }
-}
 
 export const useLeftNavViewStore = create<{
   byProfile: Record<string, LeftNavView>;
   setView: (principal: string, view: LeftNavView) => void;
 }>((set, get) => ({
-  byProfile: load(),
-  setView: (principal, view) => {
-    const byProfile = { ...get().byProfile, [principal]: view };
-    set({ byProfile });
-    try {
-      globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(byProfile));
-    } catch {
-      // A failed write only loses the choice on the next launch.
-    }
-  },
+  byProfile: {},
+  setView: (principal, view) => set({ byProfile: { ...get().byProfile, [principal]: view } }),
 }));
 
 const NO_PROFILE = "";
