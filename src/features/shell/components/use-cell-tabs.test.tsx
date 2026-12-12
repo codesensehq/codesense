@@ -63,6 +63,8 @@ import {
   setTilePrivateOverride,
   showTilePrivateVersion,
 } from "@/features/viewer/lib/tile-private-override";
+import { reopenLastClosed } from "@/features/viewer/lib/tile-key-actions";
+import { nextLayoutUndo } from "@/shared/tiling/layout-undo";
 import { cellsOfTeam } from "@/shared/stores/tile-cell-tabs";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useOrgStore } from "@/shared/stores/org-store";
@@ -261,10 +263,25 @@ describe("a file tab's unsaved edits in the cell tabs", () => {
     expect(keys()).toContain(NOTES);
   });
 
-  it("leaves a terminal's ✕ to the tile close", () => {
+  it("closes every tab by its ✕ as ⌘W does: a shell, an agent, any other tab", () => {
     const { hook } = mount();
-    act(() => hook.result.current.view.onClose(BOARD, SHELL));
-    expect(tiles.closeTabInTiles).not.toHaveBeenCalledWith(TEAM, BOARD, SHELL);
+    for (const key of [SHELL, AGENT, "browser:site"])
+      act(() => hook.result.current.view.onClose(BOARD, key));
+    expect(tiles.closeTabInTiles.mock.calls).toEqual([
+      [TEAM, BOARD, SHELL],
+      [TEAM, BOARD, AGENT],
+      [TEAM, BOARD, "browser:site"],
+    ]);
+  });
+
+  it("an agent's ✕ can be reopened by ⇧⌘T, and undone", async () => {
+    const { hook } = mount();
+    act(() => hook.result.current.view.onClose(BOARD, AGENT));
+    await settle();
+    expect(keys()).not.toContain(AGENT);
+    expect(nextLayoutUndo(`foreground:${TEAM}`)).not.toBeNull();
+    expect(reopenLastClosed()).toBe(true);
+    expect(keys()).toContain(AGENT);
   });
 
   it("closes a clean file without asking", async () => {
