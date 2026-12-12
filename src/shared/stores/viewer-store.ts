@@ -9306,6 +9306,9 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
         saveActiveForeground(get(), teamKey, { system: "workspace.flatten" }, undefined, drawn);
     }
     get().persistState();
+    // With its record gone nothing was folded: its file keeps its tiles, for a workspace that
+    // comes back.
+    if (!ws) return;
     // The tabs folded into the cells are sent first, in the same lane: a crash between the two
     // writes then leaves them in the foreground's file, never with the workspace's tiles in
     // neither.
