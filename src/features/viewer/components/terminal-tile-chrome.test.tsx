@@ -522,8 +522,7 @@ describe("TerminalTileChrome — focused title highlight (SW-EW-12)", () => {
 });
 
 describe("TerminalTileChrome — the selected tab pill", () => {
-  const focusCss = (el: Element, prop: string, pseudo?: "after") =>
-    declared("src/styles/tile-focus.css", el, prop, pseudo);
+  const focusCss = (el: Element, prop: string) => declared("src/styles/tile-focus.css", el, prop);
   const selected = () => screen.getByRole("tab", { selected: true });
   afterEach(() => document.documentElement.classList.remove("dark"));
 
@@ -552,7 +551,8 @@ describe("TerminalTileChrome — the selected tab pill", () => {
   it("marks the focused tile's selected tab with the focus line, its fill and ring unchanged", () => {
     renderChrome({ isFocused: true });
     expect(focusCss(selected(), "box-shadow")).toBe("var(--cs-tab-ring)");
-    expect(focusCss(selected(), "background", "after")).toBe("var(--ring)");
+    expect(focusCss(selected(), "--cs-edge-bar")).toBe("var(--ring)");
+    expect(selected().classList).toContain("cs-edge-bar-bottom");
     expect(focusCss(selected(), "--cs-tab-fill")).toBe("var(--background)");
     expect(focusCss(selected(), "--cs-tab-ring")).toBe("inset 0 0 0 1px var(--foreground)");
   });
@@ -561,7 +561,8 @@ describe("TerminalTileChrome — the selected tab pill", () => {
     document.documentElement.classList.add("dark");
     renderChrome({ isFocused: true });
     expect(focusCss(selected(), "box-shadow")).toBe("var(--cs-tab-ring)");
-    expect(focusCss(selected(), "background", "after")).toBe("var(--ring)");
+    expect(focusCss(selected(), "--cs-edge-bar")).toBe("var(--ring)");
+    expect(selected().classList).toContain("cs-edge-bar-bottom");
     expect(focusCss(selected(), "--cs-tab-fill")).toBe("var(--theme-surface-viewer-raised)");
     expect(focusCss(selected(), "--cs-tab-ring")).not.toContain("--ring");
   });

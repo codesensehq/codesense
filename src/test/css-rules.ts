@@ -2,7 +2,7 @@
 /**
  * A stylesheet's top-level style rules as declarations, keyed by every selector in each rule's list.
  * At-rule blocks (@media, @keyframes, @supports) are skipped whole, so their inner rules never pass
- * for top-level ones.
+ * for top-level ones; a cascade layer's (@layer) are read as top-level rules.
  */
 export function cssRules(css: string): Map<string, Record<string, string>> {
   const out = new Map<string, Record<string, string>>();
@@ -20,6 +20,11 @@ export function cssRules(css: string): Map<string, Record<string, string>> {
     }
     const body = flat.slice(open + 1, close - 1);
     at = close;
+    // A cascade layer's rules count as top-level ones: the layer orders them, it hides none.
+    if (prelude.startsWith("@layer") && body.includes("{")) {
+      for (const [sel, decls] of cssRules(body)) out.set(sel, { ...out.get(sel), ...decls });
+      continue;
+    }
     if (prelude.startsWith("@") || body.includes("{")) continue;
     const decls = Object.fromEntries(
       body
